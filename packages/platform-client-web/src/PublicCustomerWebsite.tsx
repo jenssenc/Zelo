@@ -100,12 +100,23 @@ function WebsiteFrame({ view, brand, publicPages, publicHistoryNamespace, pageVi
       return url && url.origin === window.location.origin && (url.pathname === "/" || matchPage(pages, url.pathname)) ? rememberedHref(url) : "/"; }
     catch { return "/"; }
   });
-  const [invitation] = useState(() => {
+  const [invitation, setInvitation] = useState(() => {
     if (window.location.pathname !== "/account/register") return undefined;
     const value = new URLSearchParams(window.location.hash.slice(1)).get("invitation");
     if (!value || !/^[A-Za-z0-9_-]{43,128}$/u.test(value)) return undefined;
     return value;
   });
+  useEffect(() => {
+    const inspect = () => {
+      if (window.location.pathname !== "/account/register") return;
+      const value = new URLSearchParams(window.location.hash.slice(1)).get("invitation");
+      setInvitation(value && /^[A-Za-z0-9_-]{43,128}$/u.test(value) ? value : undefined);
+      if (value !== null) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    };
+    // 在同一注册路径打开另一份邀请只触发hashchange；重新绑定原邀请并清除旧表单，不能沿用首次挂载的凭证。
+    window.addEventListener("hashchange", inspect);
+    return () => window.removeEventListener("hashchange", inspect);
+  }, []);
   // StrictMode会再次调用初始化器。提交后才移除地址栏的私有片段，避免第二次初始化丢失本人邀请。
   useEffect(() => {
     if (invitation && window.location.pathname === "/account/register"
@@ -185,7 +196,7 @@ function WebsiteFrame({ view, brand, publicPages, publicHistoryNamespace, pageVi
           : view.runtime.session.externalCustomer && ["anonymous", "authenticated"].includes(state.session.status)
             ? state.session.status === "authenticated" ? <><p>{en ? "You are already signed in." : "你已登录客户账号。"}</p><a href="/customer">{en ? "Open customer centre" : "进入客户中心"}</a>
                 <ActionButton variant="secondary" label={en ? "Sign out" : "退出登录"} onAction={() => view.signOut()} /></>
-              : <ExternalCustomerAuth view={view} locale={locale} initialMode={location.pathname === "/account/register" ? "register" : location.pathname === "/account/recovery" ? "reset" : "password"} invitation={invitation} />
+              : <ExternalCustomerAuth key={location.pathname} view={view} locale={locale} initialMode={location.pathname === "/account/register" ? "register" : location.pathname === "/account/recovery" ? "reset" : "password"} invitation={invitation} />
             : <ClientShell view={view} brand={brand} locale={locale} dark={dark} embedded bindBrowser={false} />}
       </main> : selected ? <main className="zc-main">
         {publicState.status === "loading" || publicState.href !== location.pathname + location.search ? <p role="status">{en ? "Loading published content…" : "正在读取已发布内容…"}</p>

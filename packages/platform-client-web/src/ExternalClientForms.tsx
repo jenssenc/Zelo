@@ -11,7 +11,9 @@ type Props = { view: ClientView; locale: ClientLocale };
 type PhoneProof = { phone: string; requestKey: string; proof: ClientVerificationProof };
 const nonce = () => crypto.randomUUID().replace(/-/gu, "");
 const errorCode = (error: unknown) => error instanceof ClientError ? error.code : "unavailable";
-const stateLabel = { pending: "待开通", active: "已开通", rejected: "开通未通过", suspended: "已停用", closure_pending: "注销审核中", closed: "已注销" } as const;
+const stateLabels = { pending: ["待开通", "Pending activation"], active: ["已开通", "Active"], rejected: ["开通未通过", "Registration rejected"],
+  suspended: ["已停用", "Suspended"], closure_pending: ["注销审核中", "Closure under review"], closed: ["已注销", "Closed"] } as const;
+const stateLabel = (state: keyof typeof stateLabels, locale: ClientLocale) => stateLabels[state][locale === "en-US" ? 1 : 0];
 const kindLabel: Record<ExternalClientOperationKind, readonly [string, string]> = { registration: ["客户注册", "Registration"], sms_login: ["短信登录", "SMS sign-in"],
   reset_password: ["找回密码", "Password recovery"], change_phone: ["变更登录手机号", "Login phone change"], closure: ["注销申请", "Account closure"] };
 const emptyRecoveries: readonly ExternalClientRecovery[] = [];
@@ -54,7 +56,7 @@ export function ExternalClientRecoveries({ view, locale }: Props) {
   const en = locale === "en-US";
   return <section className="zc-receipts"><h2>{en ? "Your requests" : "我的申请与原结果"}</h2>
     <ul>{records.map(record => <li key={record.id}><div>
-      <strong>{kindLabel[record.kind][en ? 1 : 0]}</strong><span>{progress[record.id] ? stateLabel[progress[record.id].account.state]
+      <strong>{kindLabel[record.kind][en ? 1 : 0]}</strong><span>{progress[record.id] ? stateLabel(progress[record.id].account.state, locale)
         : record.status === "pending" ? en ? "Result unconfirmed" : "结果待核对" : record.status === "cancelled" ? en ? "Original request closed" : "原请求已关闭" : en ? "Request completed" : "请求已完成"}</span>
       {progress[record.id]?.application && <><p>{progress[record.id].application!.reason}</p>
         {progress[record.id].application!.decisionReason && <p>{en ? "Review: " : "审核依据："}{progress[record.id].application!.decisionReason}</p>}</>}
@@ -156,19 +158,49 @@ export function ExternalCustomerAuth({ view, locale, initialMode = "password", i
 }) {
   const port = view.runtime.session.externalCustomer, en = locale === "en-US", prefix = useId();
   const [mode, setMode] = useState(initialMode), [policy, setPolicy] = useState<ExternalClientPolicySummary>();
-  const [policyFailed, setPolicyFailed] = useState(false), [phoneProof, setPhoneProof] = useState<PhoneProof>();
+  const [policyFailed, setPolicyFailed] = useState(false), [policyPending, setPolicyPending] = useState(true), [policyEpoch, setPolicyEpoch] = useState(0);
+  const [phoneProof, setPhoneProof] = useState<PhoneProof>();
   const [account, setAccount] = useState(""), [password, setPassword] = useState(""), [confirm, setConfirm] = useState(""), [name, setName] = useState(""), [agreed, setAgreed] = useState(false);
-  const [result, setResult] = useState<string>(), command = useCommand(view, "external-auth-form"), form = useRef<HTMLDivElement>(null);
+  const [result, setResult] = useState<string>(), command = useCommand(view, `external-auth-form:${prefix}`, JSON.stringify([initialMode, invitation ?? null])), form = useRef<HTMLDivElement>(null);
   const recoveries = useRecoveries(view);
+  const modeAvailable = Boolean(policy?.enabled && !policyPending && !policyFailed && (mode === "password" ? policy.passwordLogin
+    : mode === "sms" ? policy.smsLogin : mode === "register" ? policy.registration !== "disabled" || invitation : true));
+  async function readPolicy(life: ClientLifetime) {
+    life.assertCurrent(); setPolicyPending(true); setPolicy(undefined); setPolicyFailed(false);
+    try {
+      if (!port) throw new ClientError("unavailable");
+      const value = await port.policy(life); life.assertCurrent(); setPolicy(value);
+    } catch (error) { if (life.current()) setPolicyFailed(true); throw error; }
+    finally { if (life.current()) setPolicyPending(false); }
+  }
   useEffect(() => {
-    if (!port) return;
-    const life = view.runtime.captureLifetime("external-auth-policy");
-    void port.policy(life).then(value => { life.assertCurrent(); setPolicy(value); setPolicyFailed(false); }).catch(() => { if (life.current()) setPolicyFailed(true); });
-    return () => view.runtime.cancel("external-auth-policy");
-  }, [port, view]);
+    const key = `external-auth-policy:${prefix}`, life = view.runtime.captureLifetime(key);
+    void readPolicy(life).catch(() => undefined);
+    return () => view.runtime.cancel(key);
+  }, [port, view, prefix, policyEpoch]);
+  useEffect(() => {
+    const foreground = () => {
+      if (document.visibilityState === "visible") setPolicyEpoch(value => value + 1);
+      else { setPolicy(undefined); setPolicyPending(true); }
+    };
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) setPolicyEpoch(value => value + 1); };
+    document.addEventListener("visibilitychange", foreground); window.addEventListener("pageshow", restored);
+    return () => { document.removeEventListener("visibilitychange", foreground); window.removeEventListener("pageshow", restored); };
+  }, []);
+  useEffect(() => {
+    setMode(initialMode); setAccount(""); setPassword(""); setConfirm(""); setPhoneProof(undefined); setAgreed(false); setResult(undefined);
+  }, [initialMode, invitation]);
+  useEffect(() => {
+    if (!policy?.enabled || mode !== "password" && mode !== "sms") return;
+    // 默认登录方式来自当前政策；关闭的方式不保留成看似可用的表单。注册／找回深链仍明确显示自己的可用状态。
+    if (mode === "password" && !policy.passwordLogin && policy.smsLogin) setMode("sms");
+    else if (mode === "sms" && !policy.smsLogin && policy.passwordLogin) setMode("password");
+  }, [policy, mode]);
+  useEffect(() => { setPassword(""); setConfirm(""); setPhoneProof(undefined); setAgreed(false); }, [policy?.revision, mode]);
   const kind: ExternalClientOperationKind = mode === "register" ? "registration" : mode === "reset" ? "reset_password" : "sms_login";
   const pending = recoveries.some(record => record.status === "pending" && record.kind === kind);
   const submit = () => command.run(async life => {
+    if (!modeAvailable) throw new ClientError("denied");
     const nativeForm = form.current?.querySelector("form");
     if (!nativeForm?.reportValidity()) throw new ClientError("proof_invalid");
     if (mode === "password") { await view.signIn({ account, password }); }
@@ -193,17 +225,18 @@ export function ExternalCustomerAuth({ view, locale, initialMode = "password", i
   });
   return <div ref={form} className="zc-external-auth"><h1>{en ? "Customer account" : "客户账号"}</h1>
     <p>{en ? "Use one customer account for services explicitly opened by this tenant." : "使用同一客户账号进入本租户已开放的业务服务。"}</p>
-    <Segmented value={mode} disabled={command.busy} options={[
-      { value: "password", label: en ? "Password" : "密码登录" },
-      ...(policy?.enabled && policy.smsLogin ? [{ value: "sms", label: en ? "SMS" : "短信登录" }] : []),
-      ...(policy?.enabled && (policy.registration !== "disabled" || invitation) ? [{ value: "register", label: en ? "Register" : "注册" }] : []),
-      ...(policy?.enabled ? [{ value: "reset", label: en ? "Recover" : "找回密码" }] : []),
-    ]} onChange={value => { setMode(value as typeof mode); setPhoneProof(undefined); setPassword(""); setConfirm(""); setResult(undefined); command.clearError(); }} />
-    {policyFailed && <p role="status">{en ? "Self-service is unavailable. Existing customer accounts can still use the sign-in form." : "客户自助入口暂不可用，可使用原客户账号登录。"}</p>}
-    {policy && !policy.enabled && <p role="status">{en ? "Customer self-service is disabled." : "本租户已关闭客户自助入口。"}</p>}
-    {mode !== "password" && (!policy?.enabled || mode === "sms" && !policy.smsLogin || mode === "register" && policy.registration === "disabled" && !invitation)
-      ? <p role="status">{en ? "This service is unavailable." : "此客户服务当前未开放，请选择可用的登录方式。"}</p>
-      : <AccountForm busy={command.busy} onSubmit={submit}>
+    {policy?.enabled && <Segmented value={mode} disabled={command.busy || policyPending} options={[
+      ...(policy.passwordLogin ? [{ value: "password", label: en ? "Password" : "密码登录" }] : []),
+      ...(policy.smsLogin ? [{ value: "sms", label: en ? "SMS" : "短信登录" }] : []),
+      ...(policy.registration !== "disabled" || invitation ? [{ value: "register", label: en ? "Register" : "注册" }] : []),
+      { value: "reset", label: en ? "Recover" : "找回密码" },
+    ]} onChange={value => { setMode(value as typeof mode); setPhoneProof(undefined); setPassword(""); setConfirm(""); setResult(undefined); command.clearError(); }} />}
+    {policyPending && <p role="status">{en ? "Reading available account services…" : "正在读取可用的客户账号服务…"}</p>}
+    {policyFailed && <><p role="alert">{en ? "Account services could not be read. Reload to check the current sign-in and registration options." : "客户账号服务暂不可读取，请重新读取当前登录和注册方式。"}</p>
+      <ActionButton variant="secondary" label={en ? "Reload account services" : "重新读取客户服务"} onAction={() => command.run(readPolicy)} /></>}
+    {policy && !policy.enabled && <p role="status">{en ? "This tenant has disabled external customer access. You can still check your original requests below." : "本租户已关闭外部客户入口，已有申请仍可在下方查询原结果。"}</p>}
+    {policy?.enabled && !policyPending && !policyFailed && !modeAvailable && <p role="status">{en ? "This service is unavailable. Select an available sign-in method." : "此客户服务当前未开放，请选择可用的登录方式。"}</p>}
+    {modeAvailable && <AccountForm busy={command.busy} onSubmit={submit}>
         {mode === "password" ? <label htmlFor={`${prefix}-account`}>{view.runtime.session.loginFields[0]?.label[locale] ?? (en ? "Account" : "账号")}
           <Input id={`${prefix}-account`} autoComplete="username" value={account} maxLength={191} required disabled={command.busy} onChange={event => setAccount(event.target.value)} /></label>
           : <CustomerPhoneVerification key={mode} view={view} locale={locale} purpose={mode === "sms" ? "login" : mode === "register" ? "register" : "reset_password"}
@@ -263,7 +296,7 @@ export function ExternalCustomerAccount({ view, locale }: Props) {
       { value: "phone", label: en ? "Phone" : "登录手机号" }, { value: "closure", label: en ? "Closure" : "注销申请" }]}
       onChange={value => { setMode(String(value)); setCurrent(""); setNext(""); setConfirm(""); setPhoneProof(undefined); setResult(undefined); command.clearError(); }} />
     {mode === "profile" ? data ? <><dl className="zc-account-facts"><dt>{en ? "Customer" : "客户"}</dt><dd>{data.account.displayName}</dd>
-      <dt>{en ? "Login phone" : "登录手机号"}</dt><dd>{data.account.maskedPhone}</dd><dt>{en ? "State" : "状态"}</dt><dd>{stateLabel[data.account.state]}</dd></dl>
+      <dt>{en ? "Login phone" : "登录手机号"}</dt><dd>{data.account.maskedPhone}</dd><dt>{en ? "State" : "状态"}</dt><dd>{stateLabel(data.account.state, locale)}</dd></dl>
       {data.applications.length > 0 && <ul className="zc-items">{data.applications.map(application => <li key={application.id}><div><h2>{application.kind === "closure" ? en ? "Closure request" : "注销申请" : en ? "Registration request" : "开通申请"}</h2>
         <p>{application.reason}</p>{application.decisionReason && <p>{en ? "Review: " : "审核依据："}{application.decisionReason}</p>}
         {application.handledAt && <p>{en ? "Reviewed at: " : "审核时间："}{application.handledAt}</p>}</div>
