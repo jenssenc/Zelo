@@ -57,6 +57,7 @@ export function createBrowserPublicPortal(options: { readonly baseURL: string; r
       throw new ClientError("unavailable"); return url.origin;
   }));
   let epoch = 0, controller = new AbortController(), disposed = false, writable = true;
+  let suspended = document.visibilityState !== "visible";
   const cacheKey = `zelo:public:${base.origin}:${options.tenantCode}:${options.namespace}:original-requests`;
   let storage: Storage | undefined, records: Record[] = [], projected: readonly PublicClientPending[] = [];
   const listeners = new Set<() => void>();
@@ -87,7 +88,8 @@ export function createBrowserPublicPortal(options: { readonly baseURL: string; r
     if (disposed || !operation || purpose && operation.purpose !== purpose) throw new ClientError("denied"); return operation;
   }
   async function request<T>(path: string, input: unknown, method: "GET" | "POST", life: ClientLifetime): Promise<T> {
-    life.assertCurrent(); const expected = epoch, cancellation = new AbortController();
+    life.assertCurrent(); if (disposed || suspended) throw new ClientError("stale");
+    const expected = epoch, cancellation = new AbortController();
     const release = life.onCancel(() => cancellation.abort());
     try {
       const result = await transport.request<T>(path, { method: method === "GET" ? "get" : "post", ...(method === "GET" ? { params: input } : { data: input }),
@@ -135,9 +137,23 @@ export function createBrowserPublicPortal(options: { readonly baseURL: string; r
       { coreId: record.coreId, operationId: record.operationId, requestKey: record.requestKey }, "POST", life);
     life.assertCurrent(); return accept(record, value);
   }
+  function suspend() {
+    if (disposed) return;
+    suspended = true; epoch++; controller.abort(); controller = new AbortController();
+    for (const record of records) { delete record.preparation; if (!terminal(record.state)) record.state = "unknown"; }
+    try { save(); } catch { /* 原缓存保留，恢复不重派。 */ }
+  }
+  function resume() {
+    if (disposed || document.visibilityState !== "visible") return;
+    suspended = false; emit();
+  }
+  const visibility = () => { if (document.visibilityState === "visible") resume(); else suspend(); };
+  // 公开办理也受真实页面寿命约束。BFCache恢复只允许新的读取，不恢复旧执行闭包。
+  document.addEventListener("visibilitychange", visibility);
+  window.addEventListener("pagehide", suspend); window.addEventListener("pageshow", resume);
   emit();
   return {
-    get writable() { return writable && !disposed; },
+    get writable() { return writable && !disposed && !suspended; },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     read<T>(coreId: string, operationId: string, input: unknown, life: ClientLifetime): Promise<T> {
       const operation = find(coreId, operationId, "anonymous_read");
@@ -149,7 +165,8 @@ export function createBrowserPublicPortal(options: { readonly baseURL: string; r
         throw new ClientError("proof_invalid");
       if (records.some(value => value.coreId === coreId && value.operationId === operationId && !terminal(value.state)))
         throw new ClientError("operation_pending");
-      life.assertCurrent(); const snapshot = jsonSnapshot(input);
+      life.assertCurrent(); if (disposed || suspended) throw new ClientError("stale");
+      const snapshot = jsonSnapshot(input);
       if (records.length >= 100) records = records.filter(record => !["completed", "cancelled"].includes(record.state));
       if (records.length >= 100) throw new ClientError("storage_unavailable");
       const requestKey = nonce(), record: Record = { id: requestKey, requestKey, coreId, operationId, state: "preparing", ...(grant ? { grant } : {}) };
@@ -157,12 +174,16 @@ export function createBrowserPublicPortal(options: { readonly baseURL: string; r
       let preparation: PublicOperationPreparation;
       try { preparation = accept(record, await request<PublicOperationPreparation>(`${PLATFORM_PUBLIC_CORE_PATH}/operations/prepare`,
         { coreId, operationId, requestKey, input: snapshot, ...(grant ? { grant } : {}) }, "POST", life)); }
-      catch (error) { record.state = "unknown"; try { save(); } catch { /* 原定位保持。 */ } throw error; }
+      catch (error) {
+        // 核原结果或关闭请求可能先确认终态；迟到的准备失败不能把它降回unknown。
+        if (!terminal(record.state)) record.state = "unknown";
+        try { save(); } catch { /* 原定位保持。 */ } throw error;
+      }
       let dispatched = false; const preparedEpoch = epoch;
       return { id: record.id, preparation,
         async execute(executionLife: ClientLifetime) {
           executionLife.assertCurrent();
-          if (disposed || preparedEpoch !== epoch) throw new ClientError("stale");
+          if (disposed || suspended || preparedEpoch !== epoch) throw new ClientError("stale");
           if (dispatched || record.state !== "prepared" || !writable) throw new ClientError("operation_pending");
           // 输入只留在本次准备闭包，不持久化。刷新后的原记录只能查询或请求原子取消。
           dispatched = true; record.state = "unknown"; save();
@@ -201,10 +222,9 @@ export function createBrowserPublicPortal(options: { readonly baseURL: string; r
     },
     dismiss(id: string) { const record = original(id); if (!["completed", "cancelled"].includes(record.state)) throw new ClientError("operation_pending");
       records = records.filter(value => value.id !== id); save(); },
-    suspend() { epoch++; controller.abort(); controller = new AbortController();
-      for (const record of records) { delete record.preparation; if (!terminal(record.state)) record.state = "unknown"; }
-      try { save(); } catch { /* 原缓存保留，恢复不重派。 */ } },
-    dispose() { disposed = true; epoch++; controller.abort(); records = []; projected = []; listeners.clear(); },
+    suspend, resume,
+    dispose() { disposed = true; epoch++; controller.abort(); records = []; projected = []; listeners.clear();
+      document.removeEventListener("visibilitychange", visibility); window.removeEventListener("pagehide", suspend); window.removeEventListener("pageshow", resume); },
   };
 }
 export type BrowserPublicPortal = ReturnType<typeof createBrowserPublicPortal>;

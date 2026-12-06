@@ -26,7 +26,8 @@ export interface PublicPortalHost<Tx extends ExternalClientTransaction> {
   checkGrant(tx: Tx, grant: PublicGrantRow, purpose: "business" | "original_receipt"): Promise<void>;
 }
 const operationId = z.string().min(1).max(128).regex(/^[a-z][a-z0-9.-]*$(?![\s\S])/);
-export const publicPreparationRequest = z.object({ coreId: operationId, operationId, requestKey, input: z.unknown(), grant: secret.optional() }).strict();
+export const publicPreparationRequest = z.object({ coreId: operationId, operationId, requestKey,
+  input: z.unknown().refine(value => value !== undefined, "必须提供当前Core操作输入"), grant: secret.optional() }).strict();
 export const publicPreparationStatus = publicPreparationRequest.pick({ coreId: true, operationId: true, requestKey: true });
 export const publicPreparationResponse = z.object({ reference: z.object({ coreId: operationId, operationId, operationKey: z.string().length(64) }).strict(),
   receiptToken: secret, receiptOperations: z.array(operationId).max(200), state: z.enum(["prepared", "completed", "cancelled"]) }).strict();
@@ -71,11 +72,13 @@ export class PublicPortalService<Tx extends ExternalClientTransaction = External
   private readonly operations = new Map<string, Entry<Tx>>();
   private readonly sites: readonly TrustedPublicSite[];
   constructor(readonly host: PublicPortalHost<Tx>) {
+    if (host.sites.length > 100) throw new Error("官网来源登记数量超出上限");
     this.sites = host.sites.map(site => {
       const url = new URL(site.origin);
       if (!/^[a-zA-Z0-9_-]{1,100}$/.test(site.id) || !/^[a-z0-9_-]{1,100}$/i.test(site.tenantCode)
         || url.username || url.password || url.search || url.hash || url.pathname !== "/"
-        || !["http:", "https:"].includes(url.protocol) || !site.host || site.host !== url.host.toLowerCase()
+        || url.protocol !== "https:" && !(url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
+        || !site.host || site.host !== url.host.toLowerCase()
         || /[\s/\\@?#]/.test(site.host)) throw new Error("官网来源必须由受信宿主固定");
       return Object.freeze({ ...site, origin: url.origin });
     });

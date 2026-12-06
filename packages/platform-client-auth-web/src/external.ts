@@ -173,13 +173,9 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
       life.assertCurrent(); complete(id, receipt); changedCredentials(records.find(record => record.id === id)!);
       return receipt;
     } catch (error) {
-      // 明确的输入/权威拒绝不留待派发槽；未知/旧寿命保留原定位，永不自动重发。
-      if (error instanceof ClientError && ["proof_invalid", "denied", "auth_limited", "anonymous"].includes(error.code)) {
-        if (credentialRecoveryId === id) credentialRecoveryId = undefined;
-        records = records.filter(record => record.id !== id); try { save(); } catch { /* 已禁止继续写。 */ }
-        throw error;
-      }
-      throw error instanceof ClientError && error.code === "stale" ? error : new ClientError("client_operation_unknown");
+      // 运输层的普通拒绝码不证明账号事务未提交；保留原证明，只核原结果或原子关闭。
+      if (error instanceof ClientError && ["proof_invalid", "denied", "auth_limited", "anonymous", "stale"].includes(error.code)) throw error;
+      throw new ClientError("client_operation_unknown");
     }
   }
   function originalAction(id: string) { const action = actions.find(row => row.id === id);
@@ -216,16 +212,10 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
         ...(["change_phone", "closure"].includes(value.purpose) ? { ownerId: input.owner() } : {}),
         ...(value.grant ? { grant: value.grant } : {}), ...(value.invitation ? { invitation: value.invitation } : {}) };
       verifications.push(record); save();
-      try {
-        const summary = checkedSummary(await input.request<ClientVerificationSummary>(`${PLATFORM_EXTERNAL_CLIENT_PATH}/verification/request`, life, { method: "post", data: value }));
-        life.assertCurrent(); if (summary.purpose !== record.purpose) throw new ClientError("unavailable"); record.summary = summary;
-        try { save(); } catch { /* 发送已确认，本机保存失败不会重发。 */ } return summary;
-      } catch (error) {
-        if (error instanceof ClientError && ["proof_invalid", "denied", "auth_limited", "anonymous"].includes(error.code)) {
-          verifications = verifications.filter(row => row.requestKey !== record.requestKey); try { save(); } catch { /* 后续写关闭。 */ }
-        }
-        throw error;
-      }
+      // 原发送可能已持久或外发，普通HTTP错误也保留请求定位，不允许换键重发。
+      const summary = checkedSummary(await input.request<ClientVerificationSummary>(`${PLATFORM_EXTERNAL_CLIENT_PATH}/verification/request`, life, { method: "post", data: value }));
+      life.assertCurrent(); if (summary.purpose !== record.purpose) throw new ClientError("unavailable"); record.summary = summary;
+      try { save(); } catch { /* 发送已确认，本机保存失败不会重发。 */ } return summary;
     },
     async verificationStatus(requestKey, life) {
       if (!projectedVerifications.some(row => row.requestKey === requestKey)) throw new ClientError("denied");
@@ -310,8 +300,6 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
   };
   emit();
   return { port, begin, complete,
-    abandon(id: string) { if (credentialRecoveryId === id) credentialRecoveryId = undefined;
-      records = records.filter(record => record.id !== id); try { save(); } catch { emit(); } },
     adopt(ownerId: string, authenticatedRecordId?: string) { records = records.filter(record => !record.ownerId || record.ownerId === ownerId);
       verifications = verifications.filter(record => !record.ownerId || record.ownerId === ownerId);
       if (!records.some(record => record.id === credentialRecoveryId && record.ownerId === ownerId)) credentialRecoveryId = undefined;

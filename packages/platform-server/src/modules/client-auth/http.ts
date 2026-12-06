@@ -53,7 +53,7 @@ export function createPlatformClientAuthOpenApi<T extends { paths: Record<string
     result.paths[path] ??= {};
     if (result.paths[path][method]) throw new Error("client_auth_openapi_conflict");
     result.paths[path][method] = { operationId: `platform_client_${operation.id}`, tags: ["Client identity"],
-      security: operation.anonymous ? [] : [{ bearerAuth: [] }], "x-audience": "client", "x-permissions": [],
+      security: operation.anonymous ? [] : [{ bearerAuth: [] }], "x-audience": "client", "x-requiredPermissions": [], "x-permissions": [],
       ...(operation.request ? { requestBody: { required: true, content: { "application/json": { schema: coreOpenApiSchema(operation.request) } } } } : {}),
       responses: { [operation.method === "POST" ? "201" : "200"]: { description: "公共客户会话；不授Core或对象使用权",
         content: { "application/json": { schema: { type: "object", required: ["data", "requestId"], properties: {

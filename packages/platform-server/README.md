@@ -1,5 +1,7 @@
 # 公共 SaaS 服务
 
+外部客户注册与双区官网从 `/external-clients` [显式装配](src/modules/external-clients/README.md)：复用原账号／Auth／短信／文件／限流和原结果，客户不占员工席位，内部入口拒绝外部身份。公开读取、匿名申请与单次办理使用正式独立声明；组织、KYC、订单及客户 Agent 业务权威仍由 Core 提供。默认管理 API 不自动启用此选装能力。
+
 新 Core 客户网站可从 `/client-auth` [显式接入公共客户身份](src/modules/client-auth/README.md)：复用原公共账号、会话算法和同事务主体，固定 `client` 受众；客户组织、对象及业务操作仍由所属 Core 核验，默认管理宿主不自动开启。
 
 受控宿主从`/automation`使用[可靠事件与自动化](src/modules/automation/README.md)，复用唯一数据库、原AsyncJob及Core动作权威，worker默认关闭。零Core根已挂载受权管理HTTP；所选Core静态接入事实和原结果。

@@ -1,6 +1,8 @@
 # 按需选择的客户端模板
 
-客户网站、员工门店 Web、微信客户和微信员工是四个独立入口；选择一个端不启用其他端，零 Core 底座不加载这些模板。公共合同来自 `@rental-os/platform-client-contracts`，Web 外壳来自 `@rental-os/platform-client-web`，微信使用原生 App/Page/WXML/WXSS。当前 Rental 开发位于本仓 `packages/rental-core`；下述历史单端组合仍消费其明确固定的独立来源，不随同仓开发版自动替换。
+客户网站、员工门店 Web、微信客户和微信员工保留原四个独立入口；新增[公共双区官网](public-customer-web/README.md)提供匿名官网及底座外部客户账号，行业业务由所选 Core 显式接入。选择一个端不启用其他端，零 Core 默认宿主不加载这些模板。公共合同来自 `@rental-os/platform-client-contracts`，Web 外壳来自 `@rental-os/platform-client-web`，微信使用原生 App/Page/WXML/WXSS。当前 Rental 开发位于本仓 `packages/rental-core`；下述历史 Rental 单端组合仍消费其明确固定的独立来源，不随同仓开发版自动替换。
+
+公共双区官网选择 `--surface public-customer-web`，无需 Rental 来源，只准备公共客户端及 UI 的实际依赖闭包。固定源码准备、原锁构建、同源代理、外部注册及生命周期见[本模板说明](public-customer-web/README.md)。此候选的源码与类型检查不继承下文历史四端的真实业务验收。
 
 本目录已接入正式 Rental 贡献工厂，提供运输、凭据槽及生命周期适配。普通页面、动作和原收据分别消费原服务当前门禁；缺宿主设置或原权威时保持不可用。客户和员工 Web 已取得下文固定组合的完整代表链及当前 401 注销证据；后继后台寿命修复另列离线边界，微信已完成指定测试号的原生页面及基本交互验证，业务链和真机仍未验，不能据此宣称 A03 完成。
 
@@ -14,6 +16,7 @@
 | 员工门店 Web | [staff-web](staff-web/main.tsx) / `assembleStaff` | `npm run build:client-staff-web` |
 | 微信客户 | [wechat-customer](wechat-customer/app.ts) / `assembleCustomer` | `npm run build:client-wechat-customer` |
 | 微信员工 | [wechat-staff](wechat-staff/app.ts) / `assembleStaff` | `npm run build:client-wechat-staff` |
+| 公共双区官网 | [public-customer-web](public-customer-web/main.tsx) / 底座外部客户与明确 Core 贡献 | `npm run build:client-public-customer-web` |
 
 所选宿主显式提供同版 `platform-contracts`、`core-contracts`、`platform-client-contracts` 构建产物。Web 再选择 `platform-client-web`；微信再选择 [原生适配](wechat/src/index.ts)，两者不互相依赖。UIArc 配色与字体从 `platform-admin` 正式窄出口复用，不采用管理员会话。微信产物不引入 React 或浏览器 DOM。
 
@@ -29,7 +32,7 @@
 npm run prepare:client -- --surface customer-web --client-commit <客户端完整SHA> --rental-repo D:/sources/Zelo-rental-core --rental-commit 2457a57b26fabe6c5d04bfb58250dabbc9a22195 --plan
 ```
 
-将 `--plan` 改为 `--out D:/clients/customer-web` 才写出源码。父目录须已存在，目标目录须不存在；既有目录或链接明确拒绝覆盖。`--surface` 只接受表中四个入口中的一个，其他三个端不会加入输出 workspace 或锁。原公共主题包声明的依赖仍按其正式锁保留；这不启用管理员登录、其他客户端或服务端。
+将 `--plan` 改为 `--out D:/clients/customer-web` 才写出源码。父目录须已存在，目标目录须不存在；既有目录或链接明确拒绝覆盖。`--surface` 只接受表中五个入口中的一个，其他端不会加入输出 workspace 或锁。原公共主题包声明的依赖仍按其正式锁保留；这不启用管理员登录、其他客户端或服务端。上面的 Rental 来源参数只用于原四端，公共官网拒绝隐式 Rental 来源。
 
 默认公共底座源码来自同一个 `--client-commit`。显式装配另一固定底座时，同时指定 `--platform-repo <Zelo目录> --platform-commit <底座完整SHA>`；准备器只叠加本客户端拥有的包与锁条目，其他公共包仍来自所选底座。Rental SHA、包版本和贡献出口必须与模板已固定来源一致，不能传入浮动分支或同版本的其他提交。该操作仅准备客户端源码，不核定远端 API 的安装、兼容、权限或业务就绪。
 
@@ -56,7 +59,7 @@ export const connection: RentalClientHostConfiguration = {
 
 各端 `assembly.ts` 调用真实 `createRentalWebAssembly` / `createRentalWechatAssembly`，直接采用固定原工厂的 `session/access/contribution`，不自行实现业务或额外注入页面授权。运输按正式宿主公共 `RequestIdInterceptor` 解开一层 `{ data, requestId }` JSON 信封，再交给工厂；缺少 `data` 的成功响应保持不可用，不递归解包业务对象。普通页面请求原 `contribution-page-access`：客户核本人订单读范围，员工核 `order:view` 和原地点/dataScope；外层原 Core 门禁拒绝停用，不能用 `canAct` 或 `order:operate` 写权代替只读页。动作继续走原 `contribution-access`，原收据独立走历史许可。若改接其他 Core，只替换 `assembly.ts` 的正式贡献、会话和准入，外壳合同保持通用。
 
-所有模板使用 `envDir: false`，构建不读 `.env`；没有默认服务器或 HTTP 代理。Web build 输出各模板 `dist/`，由实际宿主托管。跨来源时由原 API 明确允许该网站来源及 `Authorization` / `Idempotency-Key`，不能让模板代理绕过服务端策略。Web hash 只携带登记路由与对象定位，不携带身份。
+原四个 Rental 模板使用 `envDir: false`，构建不读 `.env`；没有默认服务器或 HTTP 代理。Web build 输出各模板 `dist/`，由实际宿主托管。跨来源时由原 API 明确允许该网站来源及 `Authorization` / `Idempotency-Key`，不能让模板代理绕过服务端策略。Web hash 只携带登记路由与对象定位，不携带身份。新增公共官网同样不读 `.env`，但有显式回环开发代理与干净路径，按[其独立说明](public-customer-web/README.md#配置与同源代理)核受信 Host／origin，不沿用旧四端的跨来源装配。
 
 微信 build 输出独立 `dist/app.js`、`dist/pages/client/index.js`、共享代码及原生视图资产。用微信开发者工具分别导入 `wechat-customer` 和 `wechat-staff`，两份 `project.config.json` 均指向自己的 `dist/`。导入时分别填写已获授权的真实 AppID；开发者工具写入的应用设置保留在各自选装工作区，不复制已有业务应用配置冒充本模板授权。合法域名校验保持开启，并在原应用配置所用 API 的 request 合法域名。客户连接设置的 AppID 必须与导入的应用一致。客户、员工是两个独立应用/会话，不用管理员登录替代。
 

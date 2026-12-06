@@ -179,7 +179,7 @@ export function createBrowserClientSession(options: BrowserClientSessionOptions)
         throw error;
       }
       const status = statusOf(error);
-      if (operation === "sms-login" && recoveryId && [400, 401, 403, 409, 429].includes(status ?? 0)) external?.abandon(recoveryId);
+      // 短信登录可能已消费原证明并签发会话；普通拒绝也须保留原定位，不自行放弃后重派。
       if (status === 429) throw new ClientError("auth_limited");
       if (operation === "login") throw new ClientError(status === 400 || status === 401 || status === 403 ? "auth_invalid" : "unavailable");
       if (operation === "sms-login") throw new ClientError(status === 400 || status === 401 || status === 403 || status === 409 ? "proof_invalid" : "client_operation_unknown");

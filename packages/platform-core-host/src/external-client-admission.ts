@@ -152,7 +152,8 @@ export function createPlatformExternalClientParticipants<Tx extends PlatformCore
     if (!input.catalogue.registrations.has(participant.coreId)) throw new CoreAccessError("core_unavailable", "客户责任/发布参加者不在当前固定部署中");
   }
   const admission = createExternalClientAdmission(input);
-  return { cores: input.cores, publications: input.publications, lifecycle: input.lifecycle, checkGrant: input.checkGrant,
+  // 公开操作在宿主externalClients.cores静态登记。工厂只返回权威参加者，不能另带一份运行目录。
+  return { publications: input.publications, lifecycle: input.lifecycle, checkGrant: input.checkGrant,
     coreCatalogue: admission.coreCatalogue, validateCorePolicy: admission.validateCorePolicy, requireCore: admission.requirePublicCore,
     clientCoreHttp: (customers: ExternalCustomerService<Tx>) => composePlatformClientCoreHttpAccess({ ...input, externalCustomers: customers }),
     /** 原Task authority的clientPermissions参数；创建/恢复/工具仍由原Runtime逐次核准。 */

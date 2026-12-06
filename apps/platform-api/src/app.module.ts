@@ -184,6 +184,7 @@ export function createSelectedPlatformAppModule(contribution: PlatformHostContri
       useFactory: (authentication: PlatformAuthenticationRepository, config: ConfigService, database: PlatformDatabaseClient) =>
         new PlatformClientAuthService(authentication, config, undefined, undefined, database) } }) : undefined;
   const externalClients = contribution.externalClients ? ExternalClientsModule.register({ imports: [platform, PlatformDatabaseModule, ...(contribution.externalClients.imports ?? [])],
+    publicCoreMethods: [...new Set(publicCoreEntries(contribution.externalClients.cores ?? []).map(({ operation }) => operation.method))],
     provider: { inject: [PlatformDatabaseClient, PlatformAuthenticationRepository, ConfigService, TenantIntegrationRuntimeService, TenantIntegrationService, ...(contribution.externalClients.inject ?? [])],
       useFactory: (database: PlatformDatabaseClient, authentication: PlatformAuthenticationRepository, config: ConfigService,
         sms: TenantIntegrationRuntimeService, integrations: TenantIntegrationService, ...dependencies: unknown[]) => {

@@ -2,6 +2,8 @@
 
 客户网站与员工门店端共用会话隔离和 UIArc 视觉基础，分别从 `@rental-os/platform-client-web/customer`、`/staff` 选择入口。包根只导出浏览器辅助与类型；零 Core 底座没有反向依赖。源码出口沿现有公共 UI 包惯例交由宿主打包，不携带独立 Auth 或 Rental 业务。
 
+新外部客户官网从 `/customer` 选择 `PublicCustomerWebsite`，同源匿名区与认证区共用原公开壳和 UIArc Provider；Provider 只从 `@rental-os/platform-admin/ui-provider` 导入，不带入管理应用。`PublicWebsitePage` 和 `pageViews` 为行业富视图插槽，Core 自行提供发布内容、真实关系和原业务。注册／短信／找回／改号／注销以及 `VerifiedPublicAction` 复用本包的公共表单。[双区模板、干净路径与代理说明](../../templates/platform-clients/public-customer-web/README.md)。
+
 [外壳](src/Shell.tsx) → [浏览器路由和原定位](src/browser.ts) → [客户端合同](../platform-client-contracts/README.md)。外壳只消费原服务投影与 Core 贡献。客户使用 `client`，门店使用 `staff`，选错受众拒绝装配。
 
 ## 显式装配
@@ -24,10 +26,10 @@ const view = createClientView(runtime, store);
 
 ## 页面行为
 
-- 客户导航置顶；门店采用工作范围与导航侧栏，窄屏转为纵向。公共配色、字体、翻译函数沿 `platform-admin` 正式窄出口复用，未采用管理员登录、管理员 LocaleProvider 存储或后台权限上下文。
+- 客户导航置顶；门店采用工作范围与导航侧栏，窄屏转为纵向。公共配色、字体和翻译沿 `platform-admin` 正式窄出口复用。双区官网共享原语言／外观／反馈 Provider，但不采用管理员身份、请求或后台权限；普通历史单区外壳继续使用自己的语言和外观状态。
 - 搜索交 Core 读取；扫码枪可直接输入并确认。相机扫码为微信原入口；Web 不承诺收银硬件或相机权限兼容。扫码结果只能进入已登记路由。
 - 所有控件至少 48px 高，支持键盘、明确焦点和中英切换。列表、空态、加载、拒绝、停用、不可用、原结果待核分开显示。Core 文本按原事实展示，不翻译业务内容。
-- 路由 hash 只携带页面与业务定位，不采用 URL 中的身份/租户/地点。导航只列 `navigation: true`，详情按原登记参数进入。直接进入仍经过同一当前准入。会话变化同步清页面、输入与搜索；隐藏或 bfcache 离开时清展示并取消读取，恢复前台先核原会话。
+- 原单区路由 hash 只携带页面与业务定位；双区官网使用登记的干净路径，邀请片段读取后移除。两者都不采用 URL 中的身份／租户／地点。导航只列登记入口，详情按原登记参数进入。直接进入仍经过同一当前准入。会话变化同步清私有页面、输入与搜索；隐藏或 BFCache 离开时清展示并取消读取，恢复前台先核原会话。公开浏览只保留明确允许的路径和筛选，不保存证明或私有内容。
 - 动作需展开确认；有待核原操作时仅可读取原结果。持久存储无法写入时不派发。取消请求、退出、弱网和失应答均不自动重发。原收据独立于普通页面停用检查，是否可读仍由当前权威决定。
 
 宿主必须订阅原撤权/Core停用事件，更新会话权限修订或调用 `runtime.invalidate()`。这个通知不能替代请求前后及服务端的当前复权。原请求运输与 Auth 采用必须遵守 `ClientLifetime`；通用 UI 无法修复原 Auth 在旧响应中错误地保存令牌。

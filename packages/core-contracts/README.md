@@ -1,8 +1,12 @@
 # Core 接入契约
 
+公开官网和外部客户使用正式窄出口 `/public-portal`，包含公开读取、窄提交、原收据、单次办理、发布素材及客户 Agent 声明。[合同](src/public-portal.ts) · [宿主接线与恢复](../platform-server/src/modules/external-clients/README.md) · [双区网页](../../templates/platform-clients/public-customer-web/README.md)。匿名访问没有虚拟客户主体；公开处理器仍调用所属 Core 原服务。Core 必须声明提交对应的原收据、真实发布／对象授权和固定实现版本；手机号验证不授组织、签收数量或财务权限。
+
 可靠事件与自动化使用窄出口`/events`、`/automation`和`/automation/http`，共用原manifest、对象引用、版本与权限。明确的平台能力来源使用独立`/platform-events`，不构造Core ID或清单，也不取得Core动作权限。[接入和恢复说明](../platform-server/src/modules/automation/README.md)覆盖同事务事实交接、静态动作权威、原结果恢复及下游执行/事件引用保留；目录登记不授业务权限。
 
 这个包让底座和业务 Core 使用同一份清单、版本规则和对象引用。正式入口为 `@rental-os/core-contracts`；目录检查使用 Node 专用出口 `@rental-os/core-contracts/package`。包不导入 Rental、Nest、Prisma 或模型 SDK。
+
+`coreOpenApiSchema` 按原 Zod3 校验生成有限 OpenAPI 3.0 schema。普通联合使用 `anyOf`，允许原分支重叠；带判别字段的联合保持 `oneOf`，纯空值使用明确的 nullable 类型和仅 null 枚举。分支中的长度、枚举及严格对象约束保留；未知校验仍显式拒绝，不自动去掉 refinement 或把行业输入改成任意对象。选定公开网关的输入由具体 Core schema 裁定，公共服务在同源文档中明确这层运行时校验。
 
 这个包提供清单/页面/服务端合同、包检查、OpenAPI 贡献组合、独立升级预检及本地/固定 GitHub Release 包准备。[公共宿主适配](../platform-core-host/README.md)负责真实身份、租户授权、成员分配、绑定和HTTP接入；默认无Core宿主消费空目录，所选Core由固定包与部署锁装配。开发新Core从下面的五步开始，本手册与代码一起公开发布。
 

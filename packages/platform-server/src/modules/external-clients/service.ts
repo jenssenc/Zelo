@@ -3,13 +3,14 @@ import { BadRequestException, ConflictException, ForbiddenException, ServiceUnav
 import { randomBytes, randomUUID } from "node:crypto";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { ExternalClientApplication, ExternalClientPolicy, ExternalClientPolicySummary, ClientOperationReceipt, ClientRegistrationProgress,
-  ClientProofSubmission, ClientRegistrationRequest, ExternalClientSummary, ClientAccountOriginalResult, ClientVerificationPurpose } from "@rental-os/platform-contracts/external-client";
+  ClientProofSubmission, ClientRegistrationRequest, ExternalClientSummary, ClientAccountOriginalResult, ClientVerificationPurpose,
+  ClientManagementOriginal, ClientManagementResult } from "@rental-os/platform-contracts/external-client";
 import { PLATFORM_CLIENT_MANAGE_PERMISSION } from "@rental-os/platform-contracts/external-client";
 import type { PlatformClientLoginResponse } from "@rental-os/platform-contracts/client-session";
 import type { NewPlatformAuthenticationSession } from "../auth/auth-session.service";
 import { hashPassword, verifyPassword } from "../../common/password";
 import { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
-import { clientPolicy } from "./contracts";
+import { clientPolicy, managementAccountQuery, managementApplicationQuery } from "./contracts";
 import { activeAccount, externalAccountSummary, lockClientTenant, normalizeClientPhone, readClientOperation,
   readClientPolicy, readExternalAccount, saveClientOperation, equalClientHash, maskClientPhone,
   type ExternalAccountRow, type ExternalClientDatabase, type ExternalClientTransaction } from "./store";
@@ -38,10 +39,12 @@ export interface ExternalCustomerHost<Tx extends ExternalClientTransaction> {
   readonly websites?: readonly { readonly id: string; readonly tenantCode: string; readonly origin: string }[];
 }
 type ApplicationRow = { id: string; userId: string; kind: ExternalClientApplication["kind"]; state: ExternalClientApplication["state"];
-  reason: string; revision: number; createdAt: Date };
-const applicationSummary = (row: ApplicationRow): ExternalClientApplication => ({ ...row, createdAt: row.createdAt.toISOString() });
+  reason: string; decisionReason?: string | null; handledAt?: Date | null; revision: number; createdAt: Date };
+const applicationSummary = ({ decisionReason, handledAt, ...row }: ApplicationRow): ExternalClientApplication => ({ ...row,
+  createdAt: row.createdAt.toISOString(), ...(decisionReason ? { decisionReason } : {}), ...(handledAt ? { handledAt: handledAt.toISOString() } : {}) });
 const operationPurpose: Readonly<Record<string, ClientVerificationPurpose>> = { registration: "register", sms_login: "login",
   reset_password: "reset_password", change_phone: "change_phone", closure: "closure" };
+const searchPattern = (value: string) => `%${value.replace(/[!%_]/gu, character => `!${character}`)}%`;
 
 export class ExternalCustomerService<Tx extends ExternalClientTransaction = ExternalClientTransaction> {
   private issuer?: { prepare(account: ExternalAccountRow): Promise<PreparedClientSession>; assertPassword(password: string): Promise<void> };
@@ -110,27 +113,31 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
       return { ...policy, revision };
     });
   }
-  async managementReceipt(input: import("@rental-os/platform-contracts/external-client").ClientManagementOriginal): Promise<import("@rental-os/platform-contracts/external-client").ClientManagementResult> {
+  /** 查询和原子关闭共用原结果投影；已完成邀请仍返回当前可用的本人链接，不把关闭说成撤回。 */
+  private async managementOriginalResult(tx: Tx, tenantId: string, actorId: string, input: ClientManagementOriginal,
+    original: NonNullable<Awaited<ReturnType<typeof readClientOperation>>>): Promise<ClientManagementResult> {
+    if (original.actorId !== actorId || original.kind !== input.kind && original.kind !== "management_cancelled")
+      throw new ForbiddenException("原客户管理操作不属于当前人员或用途");
+    if (original.kind === "management_cancelled") return { state: "cancelled" };
+    if (input.kind !== "invitation" || !original.receipt.account) return { state: "completed", receipt: original.receipt };
+    const account = await readExternalAccount(tx, tenantId, { userId: original.receipt.account.id });
+    const operationId = this.operationId(tenantId, input.kind, input.requestKey);
+    const invitation = this.host.verification.hash("invitation-value", [tenantId, operationId]);
+    const usable = account?.state === "pending" && account.invitationExpiresAt && account.invitationExpiresAt > new Date()
+      && equalClientHash(this.host.verification.hash("invitation", invitation), account.invitationHash);
+    return { state: "completed", receipt: original.receipt, ...(usable ? { invitation } : {}) };
+  }
+  async managementReceipt(input: ClientManagementOriginal): Promise<ClientManagementResult> {
     return this.management(async (tx, tenantId, actor) => {
       const operationId = this.operationId(tenantId, input.kind, input.requestKey), original = await readClientOperation(tx, tenantId, operationId);
       if (!original) return { state: "unknown" };
-      if (original.actorId !== actor.id || original.kind !== input.kind && original.kind !== "management_cancelled") throw new ForbiddenException("原客户管理操作不属于当前人员或用途");
-      if (original.kind === "management_cancelled") return { state: "cancelled" };
-      if (input.kind !== "invitation" || !original.receipt.account) return { state: "completed", receipt: original.receipt };
-      const account = await readExternalAccount(tx, tenantId, { userId: original.receipt.account.id });
-      const invitation = this.host.verification.hash("invitation-value", [tenantId, operationId]);
-      const usable = account?.state === "pending" && account.invitationExpiresAt && account.invitationExpiresAt > new Date()
-        && equalClientHash(this.host.verification.hash("invitation", invitation), account.invitationHash);
-      return { state: "completed", receipt: original.receipt, ...(usable ? { invitation } : {}) };
+      return this.managementOriginalResult(tx, tenantId, actor.id, input, original);
     });
   }
-  async cancelManagementOperation(input: import("@rental-os/platform-contracts/external-client").ClientManagementOriginal): Promise<import("@rental-os/platform-contracts/external-client").ClientManagementResult> {
+  async cancelManagementOperation(input: ClientManagementOriginal): Promise<ClientManagementResult> {
     return this.management(async (tx, tenantId, actor) => {
       const operationId = this.operationId(tenantId, input.kind, input.requestKey), original = await readClientOperation(tx, tenantId, operationId);
-      if (original) {
-        if (original.actorId !== actor.id || original.kind !== input.kind && original.kind !== "management_cancelled") throw new ForbiddenException("原管理操作不属于当前人员或用途");
-        return original.kind === "management_cancelled" ? { state: "cancelled" } : { state: "completed", receipt: original.receipt };
-      }
+      if (original) return this.managementOriginalResult(tx, tenantId, actor.id, input, original);
       await saveClientOperation(tx, tenantId, { operationId, kind: "management_cancelled", state: "completed" },
         this.host.verification.hash("management-cancelled", [tenantId, actor.id, input]), actor.id);
       return { state: "cancelled" };
@@ -381,7 +388,7 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
       await this.host.verification.assertOriginalProof(tx, tenantId, input.challengeId, input.proof, id);
       const account = await readExternalAccount(tx, tenantId, { userId: original.receipt.account.id });
       if (!account) throw new ForbiddenException("原注册身份不能核定");
-      const rows = await tx.$queryRaw<ApplicationRow[]>`SELECT id,userId,kind,state,reason,revision,createdAt
+      const rows = await tx.$queryRaw<ApplicationRow[]>`SELECT id,userId,kind,state,reason,decisionReason,handledAt,revision,createdAt
         FROM platform_client_applications WHERE tenantId=${tenantId} AND userId=${account.userId} AND kind='registration'
         ORDER BY createdAt DESC,id DESC LIMIT 1`;
       // 注册证明只恢复原开户及审核状态，不把此长期原定位扩成读取后来登录号码/资料的权利。
@@ -417,30 +424,38 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
       return { receipt, invitation };
     });
   }
-  async accounts(after = ""): Promise<import("@rental-os/platform-contracts/external-client").ExternalClientPage<ExternalClientSummary>> {
+  async accounts(query: import("@rental-os/platform-contracts/external-client").ExternalClientAccountQuery = {}): Promise<import("@rental-os/platform-contracts/external-client").ExternalClientPage<ExternalClientSummary>> {
+    const input = managementAccountQuery.parse(query), after = input.after ?? "", search = input.search ?? "", pattern = searchPattern(search);
+    const phoneTail = /^[0-9]{4}$/u.test(search) ? search : "";
     return this.management(async (tx, tenantId) => {
       const rows = await tx.$queryRaw<Array<Pick<ExternalAccountRow, "userId" | "displayName" | "phone" | "state" | "revision" | "createdAt">>>`
         SELECT c.userId,u.displayName,c.phone,c.state,c.revision,c.createdAt,c.invitationExpiresAt FROM platform_customer_accounts c
-        JOIN User u ON u.id=c.userId AND u.tenantId=c.tenantId
-        WHERE c.tenantId=${tenantId} AND c.userId>${after} ORDER BY c.userId LIMIT 101`;
+        JOIN User u ON u.id=c.userId AND u.tenantId=c.tenantId AND u.identityKind='external'
+        WHERE c.tenantId=${tenantId} AND c.userId>${after} AND (${input.state ?? ""}='' OR c.state=${input.state ?? ""})
+          AND (${search}='' OR u.displayName LIKE ${pattern} ESCAPE '!' OR (${phoneTail}<>'' AND RIGHT(c.phone,4)=${phoneTail}))
+        ORDER BY c.userId LIMIT 101`;
       return { items: rows.slice(0, 100).map(row => externalAccountSummary(row as ExternalAccountRow)),
         ...(rows.length > 100 ? { nextCursor: rows[99].userId } : {}) };
     });
   }
-  async applications(after = "", state: ExternalClientApplication["state"] = "pending"): Promise<import("@rental-os/platform-contracts/external-client").ExternalClientPage<ExternalClientApplication>> {
+  async applications(query: import("@rental-os/platform-contracts/external-client").ExternalClientApplicationQuery = {}): Promise<import("@rental-os/platform-contracts/external-client").ExternalClientPage<ExternalClientApplication>> {
+    const input = managementApplicationQuery.parse(query), after = input.after ?? "", search = input.search ?? "", pattern = searchPattern(search);
+    const phoneTail = /^[0-9]{4}$/u.test(search) ? search : "";
     return this.management(async (tx, tenantId) => {
       const rows = await tx.$queryRaw<Array<ApplicationRow & { displayName: string; phone: string }>>`
-        SELECT a.id,a.userId,a.kind,a.state,a.reason,a.revision,a.createdAt,u.displayName,c.phone
+        SELECT a.id,a.userId,a.kind,a.state,a.reason,a.decisionReason,a.handledAt,a.revision,a.createdAt,u.displayName,c.phone
         FROM platform_client_applications a JOIN platform_customer_accounts c ON c.tenantId=a.tenantId AND c.userId=a.userId
         JOIN User u ON u.id=c.userId AND u.tenantId=c.tenantId AND u.identityKind='external'
-        WHERE a.tenantId=${tenantId} AND a.state=${state} AND a.id>${after} ORDER BY a.id LIMIT 101`;
+        WHERE a.tenantId=${tenantId} AND a.state=${input.state} AND a.id>${after}
+          AND (${search}='' OR u.displayName LIKE ${pattern} ESCAPE '!' OR (${phoneTail}<>'' AND RIGHT(c.phone,4)=${phoneTail}))
+        ORDER BY a.id LIMIT 101`;
       return { items: rows.slice(0, 100).map(({ displayName, phone, ...row }) => ({ ...applicationSummary(row),
         customer: { displayName, maskedPhone: maskClientPhone(phone) } })), ...(rows.length > 100 ? { nextCursor: rows[99].id } : {}) };
     });
   }
   async inspectApplication(id: string): Promise<import("@rental-os/platform-contracts/external-client").ClientApplicationInspection> {
     return this.management(async (tx, tenantId) => {
-      const rows = await tx.$queryRaw<ApplicationRow[]>`SELECT id,userId,kind,state,reason,revision,createdAt FROM platform_client_applications
+      const rows = await tx.$queryRaw<ApplicationRow[]>`SELECT id,userId,kind,state,reason,decisionReason,handledAt,revision,createdAt FROM platform_client_applications
         WHERE tenantId=${tenantId} AND id=${id} FOR UPDATE`;
       if (rows.length !== 1) throw new ForbiddenException("客户申请不属于当前租户");
       const application = rows[0], account = await readExternalAccount(tx, tenantId, { userId: application.userId });
@@ -499,7 +514,7 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
   async ownAccount(tenantId: string, actor: VerifiedExternalActor) {
     return this.host.database.$transaction(async tx => {
       await lockClientTenant(tx, tenantId); const account = await lockExternalActor(tx, actor, tenantId);
-      const applications = await tx.$queryRaw<ApplicationRow[]>`SELECT id,userId,kind,state,reason,revision,createdAt
+      const applications = await tx.$queryRaw<ApplicationRow[]>`SELECT id,userId,kind,state,reason,decisionReason,handledAt,revision,createdAt
         FROM platform_client_applications WHERE tenantId=${tenantId} AND userId=${actor.userId} ORDER BY createdAt DESC,id DESC LIMIT 20`;
       return { account: externalAccountSummary(account), applications: applications.map(applicationSummary) };
     }, { isolationLevel: "ReadCommitted" });
@@ -509,7 +524,7 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
       const id = this.operationId(tenantId, "application_decision", input.requestKey), inputHash = this.host.verification.hash("operation-input", { ...input, actorId: actor.id });
       const original = await readClientOperation(tx, tenantId, id);
       if (original) { if (original.actorId !== actor.id || !equalClientHash(inputHash, original.inputHash)) throw new ConflictException("原申请处理不匹配"); return original.receipt; }
-      const rows = await tx.$queryRaw<ApplicationRow[]>`SELECT id,userId,kind,state,reason,revision,createdAt FROM platform_client_applications
+      const rows = await tx.$queryRaw<ApplicationRow[]>`SELECT id,userId,kind,state,reason,decisionReason,handledAt,revision,createdAt FROM platform_client_applications
         WHERE tenantId=${tenantId} AND id=${input.id} FOR UPDATE`;
       const application = rows[0];
       if (rows.length !== 1 || application.state !== "pending" || application.revision !== input.revision) throw new ConflictException("客户申请已被处理");
@@ -526,7 +541,7 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
       await tx.$executeRaw`UPDATE User SET isActive=${state === "active"},tokenVersion=tokenVersion+1,updatedAt=NOW(3) WHERE tenantId=${tenantId} AND id=${account.userId}`;
       await tx.authSession.updateMany({ where: { userId: account.userId, revokedAt: null }, data: { revokedAt: new Date() } });
       await tx.$executeRaw`UPDATE platform_client_applications SET state=${input.approve ? "approved" : "rejected"},revision=revision+1,
-        reason=${input.reason},handledBy=${actor.id},handledAt=NOW(3),updatedAt=NOW(3) WHERE tenantId=${tenantId} AND id=${input.id}`;
+        decisionReason=${input.reason},handledBy=${actor.id},handledAt=NOW(3),updatedAt=NOW(3) WHERE tenantId=${tenantId} AND id=${input.id}`;
       const receipt: ClientOperationReceipt = { operationId: id, kind: "application_decision", state: "completed",
         account: externalAccountSummary((await readExternalAccount(tx, tenantId, { userId: account.userId }))!) };
       await saveClientOperation(tx, tenantId, receipt, inputHash, actor.id); return receipt;

@@ -8,9 +8,12 @@ const { isDeepStrictEqual } = require('node:util');
 const { readBuildSnapshot, assertSourcePath } = require('../../scripts/rental-build-snapshot.cjs');
 const { projectWorkspaceLock, lockedDependency } = require('../../scripts/rental-host-lock.cjs');
 const repository = path.resolve(__dirname, '../..');
-const surfaces = ['customer-web', 'staff-web', 'wechat-customer', 'wechat-staff'];
+const rentalSurfaces = ['customer-web', 'staff-web', 'wechat-customer', 'wechat-staff'];
+const surfaces = [...rentalSurfaces, 'public-customer-web'];
 const clientDirectories = ['packages/platform-client-contracts', 'packages/platform-client-web',
-  ...['rental', 'wechat', ...surfaces].map(name => 'templates/platform-clients/' + name)];
+  ...['rental', 'wechat', ...rentalSurfaces].map(name => 'templates/platform-clients/' + name)];
+const publicClientDirectories = ['packages/platform-client-contracts', 'packages/platform-client-auth-web',
+  'packages/platform-client-web', 'templates/platform-clients/public-customer-web'];
 const dependencyFields = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta'];
 const json = value => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -32,7 +35,8 @@ function assertMetadata(value, locked, directory) {
 }
 
 function prepareClientWorkspace(options) {
-  if (!surfaces.includes(options.surface)) throw Error('必须明确选择 customer-web、staff-web、wechat-customer 或 wechat-staff');
+  if (!surfaces.includes(options.surface)) throw Error('须明确选择 customer-web、staff-web、wechat-customer、wechat-staff 或 public-customer-web');
+  if (options.surface === 'public-customer-web') return preparePublicCustomerWorkspace(options);
   const clientRepo = options.clientRepo ?? repository;
   const platformRepo = options.platformRepo ?? clientRepo, platformCommit = options.platformCommit ?? options.clientCommit;
   if (!options.rentalRepo || !options.rentalCommit) throw Error('首个 Rental 接线须提供独立仓目录与完整固定 SHA');
@@ -155,6 +159,73 @@ function prepareClientWorkspace(options) {
     + `产物位于 ${entry}/dist。微信另需本端已授权 AppID、合法域名、开发者工具与真机证据。\n\n`
     + `接入、当前固定组合缺项及会话/原收据边界见 [同版公开说明](https://github.com/JinPen-G/Zelo/blob/${options.clientCommit}/templates/platform-clients/README.md)。`
     + '单端工作区中的 Rental 源码来自独立仓固定提交，只消费其正式贡献出口；不编辑此副本替代独立仓交付。\n'));
+  return { files, provenance };
+}
+
+/** 公共双区官网只选择公共客户端与其真实依赖，不携带任何行业Core或其他客户端入口。 */
+function preparePublicCustomerWorkspace(options) {
+  if (options.rentalRepo || options.rentalCommit) throw Error('公共官网不接受隐式Rental来源；行业接线由明确宿主另行装配');
+  const clientRepo = options.clientRepo ?? repository;
+  const platformRepo = options.platformRepo ?? clientRepo, platformCommit = options.platformCommit ?? options.clientCommit;
+  const base = snapshot(platformRepo, platformCommit, ['package.json', 'package-lock.json']);
+  const client = snapshot(clientRepo, options.clientCommit, ['package-lock.json', ...publicClientDirectories.map(directory => directory + '/package.json')]);
+  const platform = metadata(base, 'package.json'), originalLock = metadata(base, 'package-lock.json'), candidate = metadata(client, 'package-lock.json');
+  if (platform.name !== 'zelo' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.test(platform.version)
+    || originalLock.lockfileVersion !== 3 || candidate.lockfileVersion !== 3) throw Error('公共官网需要有效的固定Zelo来源及npm v3锁');
+  const lock = { ...originalLock, packages: { ...originalLock.packages } }, definitions = new Map();
+  for (const directory of publicClientDirectories) {
+    const value = metadata(client, directory + '/package.json'), link = 'node_modules/' + value.name;
+    assertMetadata(value, candidate.packages[directory], directory);
+    if (!candidate.packages[link]?.link || candidate.packages[link].resolved !== directory)
+      throw Error('缺少公共客户端的原工作区链接：' + value.name);
+    definitions.set(directory, value); lock.packages[directory] = candidate.packages[directory]; lock.packages[link] = candidate.packages[link];
+  }
+  const selected = new Map(), entry = 'templates/platform-clients/public-customer-web', queue = [entry];
+  while (queue.length) {
+    const directory = queue.shift();
+    if (selected.has(directory)) continue;
+    if (directory !== entry && !/^packages\/(?:platform-[a-z0-9-]+|core-contracts|core-host)$/u.test(directory))
+      throw Error('公共官网依赖越出公共平台范围：' + directory);
+    const value = definitions.get(directory) ?? metadata(snapshot(platformRepo, platformCommit, [directory + '/package.json']), directory + '/package.json');
+    assertMetadata(value, lock.packages[directory], directory); selected.set(directory, value);
+    const dependencies = { ...value.dependencies, ...value.devDependencies, ...value.optionalDependencies };
+    for (const [name, version] of Object.entries(value.peerDependencies ?? {}))
+      if (!value.peerDependenciesMeta?.[name]?.optional) dependencies[name] = version;
+    for (const name of Object.keys(dependencies)) {
+      const linked = lock.packages[lockedDependency(lock, directory, name)];
+      if (linked?.link) queue.push(linked.resolved);
+    }
+  }
+  const leaf = selected.get(entry), root = { name: 'zelo-client-public-customer-web', version: '0.1.0', private: true, license: 'MIT',
+    workspaces: [...selected.keys()].sort(), dependencies: { [leaf.name]: leaf.version },
+    scripts: { 'build:contracts': 'npm run build -w @rental-os/core-contracts && npm run build -w @rental-os/platform-contracts && npm run build -w @rental-os/platform-client-contracts',
+      lint: `npm run build:contracts && npm run lint -w ${leaf.name}`, build: `npm run build:contracts && npm run build -w ${leaf.name}` } };
+  const projected = projectWorkspaceLock(lock, selected, root, { verifySpecifications: true }), files = new Map();
+  const add = source => { for (const [file, bytes] of source) {
+    assertSourcePath(file); if (files.has(file)) throw Error('公共官网源码来源重叠：' + file); files.set(file, bytes);
+  } };
+  // UIArc及表格/动效是公共后台正式构建素材，保留许可；不把它们冒称独立workspace。
+  add(snapshot(platformRepo, platformCommit, ['LICENSE', 'tsconfig.base.json', 'packages/ui-arc', 'packages/ui-motiq', 'packages/ui-tablecn',
+    ...root.workspaces.filter(directory => !publicClientDirectories.includes(directory))]));
+  add(snapshot(clientRepo, options.clientCommit, publicClientDirectories));
+  // 原Vite适配在独立根中不能从工程版本猜底座版本；只补固定来源声明，依赖/出口保持原元数据。
+  const adminFile = 'packages/platform-admin/package.json', admin = metadata(files, adminFile);
+  if (admin.zeloPlatformVersion !== undefined && admin.zeloPlatformVersion !== platform.version) throw Error('公共后台底座来源版本冲突');
+  files.set(adminFile, json({ ...admin, zeloPlatformVersion: platform.version }));
+  files.set('package.json', json(projected.root)); files.set('package-lock.json', json(projected.lock));
+  const provenance = { format: 'zelo-client-workspace-1', surface: options.surface,
+    client: { repository: 'https://github.com/JinPen-G/Zelo', commit: options.clientCommit },
+    platform: { repository: 'https://github.com/JinPen-G/Zelo', commit: platformCommit, version: platform.version },
+    workspaces: root.workspaces, sourceLocks: { platform: hash(base.get('package-lock.json')), client: hash(client.get('package-lock.json')) },
+    selectedLock: hash(files.get('package-lock.json')), platformAdminSourceDeclaration: platform.version,
+    installed: false, built: false, hostChecked: false };
+  files.set('client.workspace.json', json(provenance));
+  files.set('README.md', Buffer.from('# 公共双区官网源码工作区\n\n'
+    + '固定来源、所选依赖及原锁摘要见 [client.workspace.json](client.workspace.json)。不含Rental或其他业务Core；准备完成不代表认证、短信、文件或数据库已接通。\n\n'
+    + '使用Node >=22.12及原npm锁，在获准后执行 `npm ci --ignore-scripts --no-audit --no-fund` 与 `npm run build`。'
+    + '此入口只生成公共合同和官网浏览器产物，不构建服务端、不生成Prisma、不读取.env或启动API。\n\n'
+    + `部署者在 [connection.ts](${entry}/connection.ts) 配置已核租户、品牌和明确登记的公开页/客户业务参加者；缺配置显示不可用。`
+    + `产物位于 ${entry}/dist，同源代理与固定API装配见 [接入说明](${entry}/README.md)。\n`));
   return { files, provenance };
 }
 

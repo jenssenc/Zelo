@@ -1,6 +1,6 @@
 # 公共客户浏览器会话
 
-`@rental-os/platform-client-auth-web` 显式消费[公共客户认证](../platform-server/src/modules/client-auth/README.md)，返回正式 `ClientSessionPort` 和受寿命约束的业务请求。身份、密码、刷新和撤销仍由原 Auth 处理；本包不创建账号、客户关系、Core 分配或业务权限，不兼容 Rental 原客户认证协议。
+`@rental-os/platform-client-auth-web` 显式消费[公共客户认证](../platform-server/src/modules/client-auth/README.md)，返回正式 `ClientSessionPort` 和受寿命约束的业务请求。身份、密码、刷新和撤销仍由原 Auth 处理；浏览器不签发身份、客户关系或业务权限。新外部客户模式由[外部客户服务](../platform-server/src/modules/external-clients/README.md)在同一账号内核开户，不兼容或迁移 Rental 原客户认证协议。
 
 [入口](src/index.ts) → [公共 HTTP 单源](../platform-admin/src/runtime/browser-http.ts) → [公共客户会话合同](../platform-contracts/src/client-session.ts) → [客户服务](../platform-server/src/modules/client-auth/service.ts)。展示沿[客户端合同](../platform-client-contracts/README.md)和[Web 外壳](../platform-client-web/README.md)，不引入另一套 UI、模型网关或业务缓存。
 
@@ -26,7 +26,17 @@ void view.refreshSession();
 
 服务端必须选择同版客户认证与 Core 客户 HTTP 参加者。客户端只接受当前站点 `/api`，跨域服务由宿主配置同源代理；不从查询参数或模型输出选择目标。存储及刷新锁按客户受众、API 来源、租户与宿主命名空间隔离，不复用后台或员工凭据。存储只保存访问／刷新凭据，不保存可用来绕过复核的身份投影；宿主遵守原同源内容与脚本控制。新标签或存储变化清旧身份后，必须通过服务端 `/session` 才恢复业务。
 
-客户使用原公共租户账号及原席位规则。`ClientAccessPort` 仍须逐次核 Core 授权、成员、客户组织关系、对象、字段和原收据；本包不会根据菜单、缓存或角色名称放行。业务调用只接受 `/api` 下的受信登记路径，参数使用 `params`，写入默认禁用认证重派。业务失应答仍沿 Core 的原键和原收据核对。
+未选择外部模式的客户使用原公共租户内部账号及原席位规则；`externalCustomer: true` 须与同版 `externalClients` API 配对，外部身份不占员工席位、不取得员工角色。既有内部客户身份仍保留原规则。`ClientAccessPort` 须逐次核 Core 授权、实际客户关系、对象、字段和原收据；本包不会根据菜单、缓存或角色名称放行。业务调用只接受 `/api` 下的受信登记路径，参数使用 `params`，写入默认禁用认证重派。业务失应答仍沿 Core 的原键和原收据核对。
+
+## 外部账号与公开官网
+
+外部模式提供 `session.externalCustomer` 的政策、短信挑战／核验／原请求关闭、注册、找回、改号、注销和原结果。短信登录仍经原会话执行者，改密沿原密码接口。私有恢复槽使用本标签 `sessionStorage`，只保存原定位和核验所需证明，不保存密码、验证码、完整手机号、公开历史或可自授权的业务事实。切账号只展示本人原记录；隐藏页面和取消寿命拒绝迟到采用。
+
+单次办理核验必须同时绑定原验证码请求键、原挑战、号码证明和 Core 办理凭证，不能仅以相同手机号匹配。证明过期只关闭新消费，未知结果仍可按原定位查询或原子关闭；不自动重发。存储失败停止新写入。
+
+验证码申请、账号办理和短信登录在普通 HTTP 错误后也保留原请求定位；状态码本身不能证明未持久化、未发送或未签发会话。查询原结果或服务端原子关闭确认后才能开始新的办理。迟到的准备失败不能覆盖已确认的完成／关闭状态。
+
+`createBrowserPublicPortal` 使用不带 Auth 的正式公开运输，静态登记 Core 操作和合法文件来源。提交先持久原请求再准备，执行闭包只派发一次；刷新、隐藏或 BFCache 恢复丢弃旧派发权，只读原状态／收据或请求原子取消。公开 JSON 有界、文件地址短时且来源受控，不接受模型提供的 URL、HTML 或新操作。[独立官网模板](../../templates/platform-clients/public-customer-web/README.md)。
 
 ## 登录、改密与恢复
 

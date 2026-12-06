@@ -65,7 +65,7 @@ export function createPlatformDiagnosticsOpenApi<T extends { paths: Record<strin
     result.components.schemas[key] = toOpenApi(schema) as Record<string, unknown>;
   }
   result.paths[path] = { get: { operationId: "readPlatformDiagnostics", summary: "读取当前维护权限下的脱敏分层状态和有界采样",
-    tags: ["Diagnostics"], security: [{ bearerAuth: [] }], "x-permissions": [PLATFORM_DIAGNOSTICS_PERMISSION],
+    tags: ["Diagnostics"], security: [{ bearerAuth: [] }], "x-requiredPermissions": [PLATFORM_DIAGNOSTICS_PERMISSION], "x-permissions": [PLATFORM_DIAGNOSTICS_PERMISSION],
     parameters: [{ name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 200, default: 100 } }],
     responses: { "200": { description: "原信封；未知不证明未执行，关联不授予历史读取或执行权",
       content: { "application/json": { schema: { type: "object", required: ["data", "requestId"], properties: {

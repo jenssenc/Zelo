@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ClientInvitationResult, ClientManagementResult, ExternalClientPolicy, ExternalClientPolicySummary,
   ExternalClientSummary, ExternalClientApplication, ExternalClientCoreCatalogue, ClientWebsiteSummary } from "@rental-os/platform-contracts/external-client";
-import { ActionButton, Alert, Button, ConfirmAction, CopyButton, Form, FormSection, Input, Modal, SaveButton, Select, Switch, Table, Tabs } from "../../components/ui";
+import { ActionButton, Alert, Button, ConfirmAction, CopyButton, Form, FormSection, Input, ListFilterItem, Modal, SaveButton, Select, Switch, Table, Tabs } from "../../components/ui";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { PageHeading, QueryState } from "../../shell";
 import { useLocale } from "../../app/locale";
@@ -86,7 +86,9 @@ function CustomerEditor({ editor, command, onSaved, onClose, onInvitation }: { e
   return <div className={styles.stack}><UnsavedChangesGuard dirty={dirty} busy={command.busy} />
     {editor.kind === "application" && <QueryState loading={inspection.isPending} error={inspection.error} onRetry={() => inspection.refetch({ throwOnError: true })}>
       {inspection.data && <><dl className={styles.facts}><dt>{text("客户", "Customer")}</dt><dd>{inspection.data.account.displayName}</dd><dt>{text("登录手机号", "Login phone")}</dt><dd>{inspection.data.account.maskedPhone}</dd>
-        <dt>{text("申请原因", "Application reason")}</dt><dd>{inspection.data.application.reason}</dd></dl>
+        <dt>{text("申请原因", "Application reason")}</dt><dd>{inspection.data.application.reason}</dd>
+        {inspection.data.application.decisionReason && <><dt>{text("审核依据", "Decision reason")}</dt><dd>{inspection.data.application.decisionReason}</dd></>}
+        {inspection.data.application.handledAt && <><dt>{text("审核时间", "Reviewed at")}</dt><dd>{inspection.data.application.handledAt}</dd></>}</dl>
         {inspection.data.closureChecks?.map(check => <Alert key={check.coreId} type={check.allowed ? "info" : "warning"} title={check.coreId}
           description={check.reasons.length ? check.reasons.join("；") : text(check.allowed ? "当前责任检查允许关闭" : "当前责任检查未通过", check.allowed ? "Closure is currently allowed" : "Closure is not currently allowed")} />)}</>}
     </QueryState>}
@@ -123,12 +125,17 @@ function CustomerManagement() {
   const [tab, setTab] = useState("accounts"), [editor, setEditor] = useState<Editor>(), [invitation, setInvitation] = useState<ClientInvitationResult>();
   const [policyDirty, setPolicyDirty] = useState(false), [nextTab, setNextTab] = useState<string>();
   const [accountCursors, setAccountCursors] = useState<string[]>([]), [applicationCursors, setApplicationCursors] = useState<string[]>([]);
+  const [accountSearch, setAccountSearch] = useState(""), [appliedAccountSearch, setAppliedAccountSearch] = useState("");
+  const [applicationSearch, setApplicationSearch] = useState(""), [appliedApplicationSearch, setAppliedApplicationSearch] = useState("");
+  const [accountState, setAccountState] = useState<ExternalClientSummary["state"]>();
   const [applicationState, setApplicationState] = useState<ExternalClientApplication["state"]>("pending");
   const policy = useQuery({ queryKey: ["external-customer", epoch, "policy"], queryFn: ({ signal }) => api.policy(signal), meta: { liveRefresh: false } });
   const catalogue = useQuery({ queryKey: ["external-customer", epoch, "catalogue"], queryFn: ({ signal }) => api.catalogue(signal), meta: { liveRefresh: false } });
   const sites = useQuery({ queryKey: ["external-customer", epoch, "websites"], queryFn: ({ signal }) => api.websites(signal), meta: { liveRefresh: false } });
-  const accounts = useQuery({ queryKey: ["external-customer", epoch, "accounts", accountCursors.at(-1)], queryFn: ({ signal }) => api.accounts(signal, accountCursors.at(-1)), meta: { liveRefresh: false } });
-  const applications = useQuery({ queryKey: ["external-customer", epoch, "applications", applicationState, applicationCursors.at(-1)], queryFn: ({ signal }) => api.applications(signal, applicationCursors.at(-1), applicationState), meta: { liveRefresh: false } });
+  const accounts = useQuery({ queryKey: ["external-customer", epoch, "accounts", accountCursors.at(-1), appliedAccountSearch, accountState],
+    queryFn: ({ signal }) => api.accounts(signal, { after: accountCursors.at(-1), search: appliedAccountSearch, state: accountState }), meta: { liveRefresh: false } });
+  const applications = useQuery({ queryKey: ["external-customer", epoch, "applications", applicationState, applicationCursors.at(-1), appliedApplicationSearch],
+    queryFn: ({ signal }) => api.applications(signal, { after: applicationCursors.at(-1), state: applicationState, search: appliedApplicationSearch }), meta: { liveRefresh: false } });
   const refresh = async () => { await Promise.all([policy.refetch({ throwOnError: true }), accounts.refetch({ throwOnError: true }), applications.refetch({ throwOnError: true })]); };
   const acceptOriginal = async (result: ClientManagementResult) => {
     if (result.state === "completed" && result.invitation) setInvitation({ receipt: result.receipt, invitation: result.invitation });
@@ -151,21 +158,33 @@ function CustomerManagement() {
         <ContentTransition value={tab}>{tab === "policy" ? <QueryState loading={policy.isPending || catalogue.isPending} error={policy.error ?? catalogue.error} onRetry={async () => { await policy.refetch({ throwOnError: true }); await catalogue.refetch({ throwOnError: true }); }}>
           {policy.data && catalogue.data && <PolicyEditor key={policy.data.revision} row={policy.data} catalogue={catalogue.data} command={command} onSaved={refresh} onDirtyChange={setPolicyDirty} />}</QueryState>
           : tab === "accounts" ? <QueryState loading={accounts.isPending} error={accounts.error} onRetry={() => accounts.refetch({ throwOnError: true })}>
-            <Table<ExternalClientSummary> rowKey="id" dataSource={[...accounts.data?.items ?? []]} pagination={false} toolbar={<div className={styles.actions}>
+            <Table<ExternalClientSummary> rowKey="id" dataSource={[...accounts.data?.items ?? []]} pagination={false} loading={accounts.isFetching} toolbar={<>
+              <ListFilterItem kind="search" label={text("查找客户", "Find customer")} width="search"><Input.Search value={accountSearch} maxLength={100} allowClear
+                placeholder={text("客户名称或手机号尾四位，回车查询", "Name or last four phone digits; press Enter")}
+                onChange={event => { setAccountSearch(event.target.value); if (!event.target.value) { setAppliedAccountSearch(""); setAccountCursors([]); } }}
+                onSearch={value => { setAppliedAccountSearch(value.trim()); setAccountCursors([]); }} /></ListFilterItem>
+              <ListFilterItem label={text("客户状态", "Customer state")} width="select"><Select value={accountState} allowClear
+                placeholder={text("全部状态", "All states")} onChange={value => { setAccountState(value); setAccountCursors([]); }}
+                options={Object.entries(states).map(([value, labels]) => ({ value, label: text(labels[0], labels[1]) }))} /></ListFilterItem>
               <Button type="primary" disabled={command.locked || !policy.data || "policy" in policy.data || !policy.data.enabled} onClick={() => setEditor({ kind: "invite" })}>{text("人工开户邀请", "Invite customer")}</Button>
-              <ActionButton variant="secondary" label={text("刷新", "Refresh")} onAction={refresh} /></div>} columns={[
+              </>} onRefresh={() => accounts.refetch({ throwOnError: true })} columns={[
               { title: text("客户", "Customer"), render: (_, row) => <span>{row.displayName}</span> }, { title: text("登录手机号", "Login phone"), dataIndex: "maskedPhone" },
               { title: text("状态", "State"), render: (_, row) => text(states[row.state][0], states[row.state][1]) }, { title: text("开户邀请到期", "Invitation expiry"), render: (_, row) => row.invitationExpiresAt ?? "—" },
-              { title: text("操作", "Actions"), render: (_, row) => ["active", "suspended"].includes(row.state) ? <Button type="link" disabled={command.locked} onClick={() => setEditor({ kind: "account", row })}>{text(row.state === "active" ? "停用" : "恢复", row.state === "active" ? "Suspend" : "Restore")}</Button> : null },
+              { title: text("操作", "Actions"), render: (_, row) => ["active", "suspended"].includes(row.state) ? <Button type="link" disabled={command.locked || accounts.isFetching} onClick={() => setEditor({ kind: "account", row })}>{text(row.state === "active" ? "停用" : "恢复", row.state === "active" ? "Suspend" : "Restore")}</Button> : null },
             ]} /><div className={styles.actions}><Button disabled={!accountCursors.length} onClick={() => setAccountCursors(value => value.slice(0, -1))}>{text("上一页", "Previous")}</Button>
               <Button disabled={!accounts.data?.nextCursor} onClick={() => { if (accounts.data?.nextCursor) setAccountCursors(value => [...value, accounts.data!.nextCursor!]); }}>{text("下一页", "Next")}</Button></div>
           </QueryState> : <QueryState loading={applications.isPending} error={applications.error} onRetry={() => applications.refetch({ throwOnError: true })}>
-            <Table<ExternalClientApplication> rowKey="id" dataSource={[...applications.data?.items ?? []]} pagination={false} toolbar={<Select value={applicationState} aria-label={text("审核状态", "Review state")}
-              onChange={value => { setApplicationState(value); setApplicationCursors([]); }} options={[{ value: "pending", label: text("待审核", "Pending") }, { value: "approved", label: text("已通过", "Approved") }, { value: "rejected", label: text("未通过", "Rejected") }]} />}
+            <Table<ExternalClientApplication> rowKey="id" dataSource={[...applications.data?.items ?? []]} pagination={false} loading={applications.isFetching} onRefresh={() => applications.refetch({ throwOnError: true })} toolbar={<>
+              <ListFilterItem kind="search" label={text("查找申请客户", "Find applicant")} width="search"><Input.Search value={applicationSearch} maxLength={100} allowClear
+                placeholder={text("客户名称或手机号尾四位，回车查询", "Name or last four phone digits; press Enter")}
+                onChange={event => { setApplicationSearch(event.target.value); if (!event.target.value) { setAppliedApplicationSearch(""); setApplicationCursors([]); } }}
+                onSearch={value => { setAppliedApplicationSearch(value.trim()); setApplicationCursors([]); }} /></ListFilterItem>
+              <ListFilterItem label={text("审核状态", "Review state")} width="select"><Select value={applicationState} aria-label={text("审核状态", "Review state")}
+              onChange={value => { setApplicationState(value); setApplicationCursors([]); }} options={[{ value: "pending", label: text("待审核", "Pending") }, { value: "approved", label: text("已通过", "Approved") }, { value: "rejected", label: text("未通过", "Rejected") }]} /></ListFilterItem></>}
               columns={[{ title: text("申请类型", "Application"), render: (_, row) => text(row.kind === "closure" ? "注销" : "开通", row.kind === "closure" ? "Closure" : "Registration") },
                 { title: text("客户", "Customer"), render: (_, row) => <span>{row.customer?.displayName ?? row.userId}{row.customer && <small className={styles.note}> · {row.customer.maskedPhone}</small>}</span> },
                 { title: text("原因", "Reason"), dataIndex: "reason" }, { title: text("申请时间", "Created"), dataIndex: "createdAt" },
-                { title: text("操作", "Actions"), render: (_, row) => <Button type="link" disabled={command.busy} onClick={() => setEditor({ kind: "application", row })}>{text(row.state === "pending" ? "审核" : "查看", row.state === "pending" ? "Review" : "View")}</Button> }]} />
+                { title: text("操作", "Actions"), render: (_, row) => <Button type="link" disabled={command.busy || applications.isFetching} onClick={() => setEditor({ kind: "application", row })}>{text(row.state === "pending" ? "审核" : "查看", row.state === "pending" ? "Review" : "View")}</Button> }]} />
             <div className={styles.actions}><Button disabled={!applicationCursors.length} onClick={() => setApplicationCursors(value => value.slice(0, -1))}>{text("上一页", "Previous")}</Button>
               <Button disabled={!applications.data?.nextCursor} onClick={() => { if (applications.data?.nextCursor) setApplicationCursors(value => [...value, applications.data!.nextCursor!]); }}>{text("下一页", "Next")}</Button></div>
           </QueryState>}</ContentTransition>

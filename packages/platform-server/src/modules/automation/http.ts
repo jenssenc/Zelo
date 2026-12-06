@@ -143,7 +143,7 @@ export function createPlatformAutomationOpenApi<T extends { paths: Record<string
     if (result.paths[path][method]) throw new Error("automation_openapi_path_conflict");
     const querySchema = operation.query ? automationOpenApiSchema(AUTOMATION_REQUEST_SCHEMAS[operation.query]) : null;
     result.paths[path][method] = { operationId: `automation_${operation.id}`, summary: operation.summary,
-      tags: ["Automation"], security: [{ bearerAuth: [] }], "x-permissions": [PLATFORM_AUTOMATION_PERMISSION],
+      tags: ["Automation"], security: [{ bearerAuth: [] }], "x-requiredPermissions": [PLATFORM_AUTOMATION_PERMISSION], "x-permissions": [PLATFORM_AUTOMATION_PERMISSION],
       parameters: [...(operation.path.includes(":id") ? [{ name: "id", in: "path", required: true,
         schema: automationOpenApiSchema(operation.path.startsWith("/rules") ? AutomationRuleIdSchema : AutomationExecutionIdSchema) }] : []),
         ...Object.entries(querySchema?.properties ?? {}).map(([name, schema]) => ({ name, in: "query", required: false, schema }))],

@@ -1,5 +1,7 @@
 # 公共 SaaS 契约
 
+`/external-client` 提供统一内核的外部身份类别、注册政策、目的化短信、申请／审核、原结果与精确 Core 客户政策。外部客户不占员工席位、不取得组织或后台角色；客户业务、KYC 和对象权限由 Core 裁定。[合同](src/external-client.ts) · [服务接入与兼容恢复](../platform-server/src/modules/external-clients/README.md)。原 `/client-session` 继续使用同一会话，显式投影内部／外部身份，不按手机号自动关联历史客户。
+
 `/events`、`/automation`提供受权事件元数据、规则及执行状态投影，事实信封和规则输入复用Core正式窄出口。[装配/权限/恢复说明](../platform-server/src/modules/automation/README.md)；状态不会授予业务写入权。
 
 运维及原任务消费者从 `/diagnostics` 复用[分层状态、脱敏关联、当前权限投影及同源验证](src/diagnostics.ts)。详细读权威、采样边界和对象接入见[诊断说明](../platform-server/src/diagnostics/README.md)；本合同不赋予历史读取或执行权限。

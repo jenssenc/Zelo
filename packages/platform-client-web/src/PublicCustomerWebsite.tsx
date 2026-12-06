@@ -1,7 +1,7 @@
 /** 同源双区官网。公开内容按登记组件呈现，私有页面沿原ClientView和会话寿命，不接受HTML/任意跳转。 */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type MouseEvent } from "react";
 import { QueryClient } from "@tanstack/react-query";
-import { AdminUiProvider } from "@rental-os/platform-admin";
+import { AdminUiProvider } from "@rental-os/platform-admin/ui-provider";
 import { ActionButton, Button, Select } from "@rental-os/platform-admin/ui";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { useAppearance } from "@rental-os/platform-admin/theme";
@@ -143,8 +143,10 @@ function WebsiteFrame({ view, brand, publicPages, publicHistoryNamespace, pageVi
       setPublicState({ status: "ready", href, title: value.title, description: value.description, content: value.content });
     }).catch(() => { if (life.current()) setPublicState({ status: "error", href }); });
     const hide = () => { if (document.visibilityState !== "visible") { cancel.abort(); setPublicState({ status: "loading" }); } };
+    const pageHide = () => { cancel.abort(); setPublicState({ status: "loading" }); };
     document.addEventListener("visibilitychange", hide);
-    return () => { cancel.abort(); document.removeEventListener("visibilitychange", hide); };
+    window.addEventListener("pagehide", pageHide);
+    return () => { cancel.abort(); document.removeEventListener("visibilitychange", hide); window.removeEventListener("pagehide", pageHide); };
   }, [location.pathname, location.search, publicPages, historyKey, publicEpoch]);
   useEffect(() => {
     const foreground = () => { if (document.visibilityState === "visible") setPublicEpoch(value => value + 1); };

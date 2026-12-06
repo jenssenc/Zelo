@@ -21,6 +21,7 @@
 | [商业运营页面](src/features/commerce/index.ts)、[正式经营合同与办理说明](../platform-server/src/modules/commerce/README.md) | `/commerce` 显式选装自助开通、租户套餐/用量/原账单与经营者目录/核款/退款；沿原会话和权限，不替换旧年费合同 |
 | [公共第三方服务](src/features/integrations/README.md) | 原目录、配置抽屉和测试反馈；零Core与工单宿主共用同一路由、权限、请求及双语文案 |
 | [公共租户/人员/角色](src/features/access/PublicManagementPages.tsx)、[权限编辑器](src/features/access/PermissionMatrix.tsx) | SaaS租户创建/资料/状态与本租户人员角色管理；共用原目录、保存、草稿与权限组件，旧Rental入口转接 |
+| [外部客户管理](src/features/external-customers/README.md) | `/external-customers` 显式选装客户政策、人工开户邀请、申请审核及账号生命周期；沿基础租户 membership 与同版外部客户 API，不占员工席位或授予员工角色 |
 | [公共平台管理](src/features/platform-settings/README.md) | 原组织、安全、平台参数/运维、演示预约和官方日历，保持原字段、列表、弹层与双语文案；公共应用和原后台消费同一实现 |
 | [公共字典与编号](src/features/platform-tools/README.md) | 原两个页签、列表与表单、首组字典创建和取号结果，原后台与公共应用共用请求及词条 |
 | [公共邀请、寄件与客服](src/features/messaging/README.md)、[成员入口](src/features/access/PublicMemberInvitations.tsx) | `/messaging` 提供原页面和请求工厂；公共应用登记匿名邀请、对应租户登录及受保护邮件目录，基础角色/组织和原操作键保持 |
@@ -28,7 +29,7 @@
 | [运行时端口](src/runtime/index.ts)、[查询边界](src/runtime/session-queries.ts) | 宿主提供当前服务端会话、请求、订阅及代次；切身份先中止旧请求再清缓存，不推断业务回滚 |
 | [公共浏览器会话](src/runtime/browser-session.ts)、[HTTP](src/runtime/browser-http.ts)、[登录/改密](src/session-pages.tsx) | 独立公共Web宿主使用同一认证执行者；请求绑定发出时的会话与凭据，旧401在同一主体已刷新后只沿当前凭据重读一次，切身份或取消即停止。原Rental只适配原存储、空间与刷新收据 |
 | [页面接入手册](src/core/README.md)、[Core 出口](src/core/index.ts)、[路由](src/core/CoreRoutes.tsx)、[页面](src/core/CorePage.tsx) | 路由、主按钮、真实就绪/范围、表单/列表和原结果管理；服务端继续复核授权 |
-| [UI 出口](src/components/ui/index.ts)、[主题](src/app/theme.tsx)、[语言](src/app/locale.tsx) | 单一 Context 与原组件适配，提供卡片事实、原图标及列表宽度；Core 可提供字典；只读自身登记的词条，未知文案保留原文，原后台保留完整业务字典 |
+| [UI 出口](src/components/ui/index.ts)、[独立 Provider](src/AdminUiProvider.tsx)、[主题](src/app/theme.tsx)、[语言](src/app/locale.tsx) | `/ui-provider` 供官网等独立页面复用同一主题、语言及 UI Context，不加载管理应用；Core 可提供字典；只读自身登记的词条，未知文案保留原文，原后台保留完整业务字典 |
 | [原生卡片控件](src/native-ui.ts) | `/native-ui` 提供原 UIArc Button / Checkbox、HoverCard / HoverCardProfile、BarChart 及头像样式，保留原变体、命中区域和动效；一般业务 Form / Button 使用 `/ui` |
 | [外壳](src/components/BusinessShell.tsx)、[页头插槽](src/components/workspace/WorkspaceHeader.tsx) | 原几何与动效、单个活动路由、表单原生提交关联及卸载清理 |
 | [详情与事实布局](src/components/RecordDetailLayout.tsx)、[看板](src/components/kanban-board/KanbanBoard.tsx) | `/ui` 供给原记录布局/内容栈、事实/可选展开、QueryState/内容切换、列表控件和受控看板，Core提供业务事实和回调 |
@@ -81,6 +82,8 @@ Rental 的[租户网站](../../apps/tenant-website/README.md)、[企业门户](.
 ## 宿主接入
 
 普通宿主从 `/runtime` 创建一次 `createBrowserAdminSession`，将它与品牌、可选页面注册表传给 `/application` 的 `createPlatformAdminApplication` 即可挂载。零Core省略 `pages`；增加Core只改宿主组合与Core自身贡献。实际最小组合见[零Core App](../../apps/platform-admin/src/App.tsx)和[工单入口](../../apps/example-tickets-admin/src/main.tsx)。公共应用创建唯一 Data Router，并将同一注册表用于菜单、直接路由和面包屑。
+
+外部客户运营宿主从 `/external-customers` 导入 `ExternalCustomersPage`，通过 `externalCustomersPage` 登记。服务端必须显式选择同版 `externalClients`；普通后台不会因前端加页面而开放 API。完整接点与专用本机端口见[外部客户与公开官网](../../apps/platform-api/README.md#外部客户与公开官网)。公开网站另使用[双区网页壳](../platform-client-web/README.md)及 `/ui-provider`，不采用内部后台会话。
 
 无可用菜单时首页使用[导航状态提示](src/coreNavigationMessage.ts)，只有 `coreNavigationEntries(pages, context, locale)` 生成可访问侧栏入口时才提示选择 Core。当前 Core 已授权而宿主未装配其页面时提示部署管理员处理，已有登记页但没有可导航入口时提示核对页面入口与权限。租户未开通、成员未分配、部署准入不可用和 SaaS 管理提示继续分别呈现，中文与英文使用同一判断。
 

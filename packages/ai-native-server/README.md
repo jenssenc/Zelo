@@ -1,6 +1,6 @@
 # Zelo 公共 AI 服务端
 
-公共 `0.2.1` 服务包提供模型配置、SaaS 设置、Task／Run／Step、会话与原结果、唯一 Gateway 及预算账、通用审批、知识和正文保留。业务 Core 的场景、工具、授权、业务执行和结果字段由其所属宿主提供。
+公共 `0.2.2` 服务包候选提供模型配置、SaaS 设置、Task／Run／Step、会话与原结果、唯一 Gateway 及预算账、通用审批、知识和正文保留。业务 Core 的场景、工具、授权、业务执行和结果字段由其所属宿主提供。
 
 ### 公共客户账号 Agent
 
@@ -8,7 +8,9 @@
 
 客户工厂必须提供 `clientPermissions(database, { tenantId, userId }, transaction?)`：所属 Core 从传入数据库读取当前客户成员、权益及已发布场景，只返回明确的客户能力名；不能从后台角色、请求体或模型生成权限。投影固定为 `dataScope: own`、空地点范围，不接受通配权限。`assertTaskAction`、`assertReference` 继续核原对象、字段、工具发布、批准、数据准入和原键；写入时所有参加者使用传入的同一 Native，权限变化使当前绑定失效，不能替旧任务换身份继续。后台管理配置及公共文本诊断仍只接受 operator。
 
-客户数据须选择[数据 SDK](../ai-native-data/README.md) `0.2.17`／能力发行 `0.2.16`／数据 `0.2.1`，并在装配时调用 `assertPublicAiClientAccountData(contribution)`，再通过原部署锁、迁移账和物理观察提供 `assertDataAvailable`。零 Core 数据观察可显式设置 `clientAccounts: true`。旧数据包仍可读取，缺客户账号迁移时不能启用客户任务；不能修改 initial SQL 或用虚假的 availability 回调绕过。
+底座外部客户使用同一出口的 `createPublicExternalClientTaskAuthority`。向工厂传入原 `externalClients` 实例、`users` 及原 Task 的数据／场景／动作／对象参加者；它从实例复用客户 Auth、就绪检查和 `customerAgentPermissions`，不另建客户凭据或 Runtime。该权限参加者由[精确客户 Core 接入](../platform-core-host/README.md#external-client-admission)装配，求交当前租户客户政策、当前 Core 关系和明确的普通业务／原收据权限。已有内部账号客户模式继续用原工厂，不按手机号自动迁移。外部客户不能借管理员角色或工作空间权限执行任务。
+
+本片公共数据 `0.1.16` 组合须选择[数据 SDK](../ai-native-data/README.md) `0.2.21`／能力发行 `0.2.20`／数据 `0.2.1`，并在装配时调用 `assertPublicAiClientAccountData(contribution)`，再通过原部署锁、迁移账和物理观察提供 `assertDataAvailable`。零 Core 数据观察可显式设置 `clientAccounts: true`。历史 `0.2.16`／SDK `0.2.17` 与 `0.2.18`／SDK `0.2.19` 保持各自公共数据上界，不自动兼容本片。缺客户账号迁移时不能启用客户任务；不能修改 initial SQL 或用虚假的 availability 回调绕过。
 
 同一 bound 可接原 `task-persistence`、`task-runner-resources`、`task-measured-effects`、批准仓储及 `createPublicTenantTaskGateway`；Gateway 仍按原 Task、保存输入、当前场景、预算、数据和能力证据准入，在最后派发的同一 Native 读取真实 audience。原操作查询保持 Task 归属，不用新调用替代 unknown。这个工厂不自动注册客户 HTTP、工具或产品页面；具体 Core 还须提供上述真实参加者和客户操作界面，并核真实宿主完整流程。现有管理工作中心不能改成货主助手或作为其验收替代。
 
@@ -110,7 +112,7 @@ Runner 原有可选 `diagnostic` 同时观察准备计量的原单时钟样本�
 
 ## 源码与构建边界
 
-[公共保留清单](public-source-files.json) 列出本包的189个 TypeScript 源、metadata、构建配置、装包函数和说明。入口清单继续标识原7个后继出口，已在正式 metadata 中完整登记；投影仅接受与之完全一致的声明。通过 `projectPublicAiServerSources(sources, ts)` 取得同一次固定公共投影，再以所选115模型 Client 编译和装包。
+[公共保留清单](public-source-files.json) 列出本包的公共 TypeScript 源、metadata、构建配置、装包函数和说明。入口清单继续标识原7个后继出口，已在正式 metadata 中完整登记；投影仅接受与之完全一致的声明。通过 `projectPublicAiServerSources(sources, ts)` 取得同一次固定公共投影，再以同版底座和所选公共 AI 数据贡献的完整 Client 编译和装包。
 
 直接宿主见 [公共 API 选装入口](../../apps/platform-api/src/ai-main.ts)及[公共数据准入](../ai-native-data/README.md)。服务端依赖公共 `platform-contracts`、`platform-server`、NestJS Common、Ajv、Ajv Formats、Zod 和宿主的 Prisma 5.22 Client。包本身不提供依赖默认混合 Client 的构建钩子，固定宿主构建沿 [prepare-platform-public-ai](../../scripts/prepare-platform-public-ai.cjs)。
 

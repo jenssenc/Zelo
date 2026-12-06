@@ -4,7 +4,7 @@ import { createSelectedPlatformAppModule } from "./app.module";
 import type { TrustedPublicSite } from "@rental-os/platform-server/external-clients";
 export function bootstrapExternalClients(sites: readonly TrustedPublicSite[]) {
   return bootstrapPlatform(async () => createSelectedPlatformAppModule({ externalClients: { sites },
-    extendHttp: access => access, extendOpenApi: document => document, modules: () => [] }));
+    extendHttp: access => access, extendOpenApi: document => document, modules: () => [] }), { defaultPort: 3092, loopback: true });
 }
 if (require.main === module) void (async () => {
   const sites: unknown = JSON.parse(process.env.ZELO_EXTERNAL_CLIENT_SITES ?? "null");

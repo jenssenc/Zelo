@@ -29,7 +29,7 @@ const migrations = [
   { id: "platform.collaboration", name: "20261129030000_public_collaboration", sha256: "ae6f4e723f5987238ae41e0a47c83c1ef7fcd612e4122cb1f716acb70c00ac57" },
   { id: "platform.external-integrations", name: "20261129040000_public_external_integrations", sha256: "d231d3fd5f240343ba36f2525247b4efe164e44ef0c624fab5c6c51bbd5c97be" },
   { id: "platform.personal-notifications", name: "20261205000000_public_personal_notifications", sha256: "037dd49ab77dced9919a17adec79e879d32df7dd5a0028d8cb9b3d6508faa57f" },
-  { id: "platform.external-clients", name: "20261207000000_public_external_clients", sha256: "7eebf7c62a10b6e1067fdac944bb29ff0acfb6dd47e90752e2ec629dcc124240" }
+  { id: "platform.external-clients", name: "20261207000000_public_external_clients", sha256: "d32fa95e7d4901954e670576e523ab1d123c8ebabb266cab3c485720d0adadc6" }
 ] as const;
 
 export function createPublicPlatformDataPlan(coreForeignKeys: readonly MysqlForeignKeyExtension[] = []): CoreMysqlDataPlan {

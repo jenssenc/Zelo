@@ -4,7 +4,9 @@
 
 首次自部署从[零 Core 安装、首次登录与选装导航](../../scripts/ops/self-host/README.md#从零开始自部署)开始；发行接手见[公开顺序](../../scripts/ops/deployment/README.md#自部署开源版发行接手)。本页含当前源码候选及历史固定验证，二者不能代替已发布 Tag/资产。当前公共数据版本、完整迁移集合与摘要由[唯一数据计划](src/platform-data.ts)提供，模型定义由[同源 schema](prisma/schema.prisma)提供；部署前按所选提交读取，不手填文档中的历史计数。
 
-当前公共数据候选 `0.1.14` 在固定第18基线后追加[第19份外部系统接入迁移](prisma/migrations/20261129040000_public_external_integrations/migration.sql)，共75个公共模型、19份前进SQL。新组合为AI数据包 `0.2.16` / SDK `0.2.17`、MCP `0.1.7`，均拒绝未知公共数据 `0.1.15`；前18份SQL及旧发行兼容范围不变。新表存在不启用外发或SSO，所有能力仍由 selected 宿主显式装配。[服务身份](../../packages/platform-server/src/modules/service-identities/README.md) · [Webhook与SMTP](../../packages/platform-server/src/modules/integrations/README.md) · [企业联邦登录](../../packages/platform-server/src/modules/federation/README.md)。
+当前公共数据候选 `0.1.16` 在原19份迁移后登记[本人通知迁移](prisma/migrations/20261205000000_public_personal_notifications/migration.sql)和[外部客户迁移](prisma/migrations/20261207000000_public_external_clients/migration.sql)，共84个公共模型、21份前进SQL。新组合为AI数据包 `0.2.20`／SDK `0.2.21`／服务 SDK `0.2.2`、MCP `0.1.9`，公共数据上界拒绝未知 `0.1.17`；原19份SQL和旧发行兼容范围不改。外部客户和公开官网只由 selected 宿主显式装配，详见[外部客户与公开官网](#外部客户与公开官网)。候选、源码检查和追加SQL不表示实际环境已迁移或开户。
+
+历史公共数据候选 `0.1.14` 在固定第18基线后追加[第19份外部系统接入迁移](prisma/migrations/20261129040000_public_external_integrations/migration.sql)，当时共75个公共模型、19份前进SQL。其组合为AI数据包 `0.2.16` / SDK `0.2.17`、MCP `0.1.7`，均拒绝公共数据 `0.1.15`；前18份SQL及旧发行兼容范围不变。新表存在不启用外发或SSO，所有能力仍由 selected 宿主显式装配。[服务身份](../../packages/platform-server/src/modules/service-identities/README.md) · [Webhook与SMTP](../../packages/platform-server/src/modules/integrations/README.md) · [企业联邦登录](../../packages/platform-server/src/modules/federation/README.md)。
 
 前一公共数据候选 `0.1.13` 在固定第17基线后登记[第18份协作迁移](prisma/migrations/20261129030000_public_collaboration/migration.sql)，共62个公共模型、18份前进SQL。默认协作目录为空，双方Core只在独立宿主静态选择；公共模块不加载行业包。步骤状态/unknown仍来自原AutomationExecution和AsyncJob。[协作接入与恢复](../../packages/platform-server/src/modules/collaboration/README.md)。新组合使用AI数据 `0.2.12` / SDK `0.2.13`、MCP `0.1.6`，拒绝公共数据 `0.1.14`；原17份SQL及历史发行上界保持。
 
@@ -254,6 +256,30 @@ npm run start -w @rental-os/platform-api
 
 完整 Git 根的本地依赖预检接受根清单已登记的 `apps/*`、`packages/*` 与 `templates/platform-clients/*` workspace；只核启动所需的依赖闭包，仍拒绝未登记路径、跨工作树或错误的现有链接。
 
+## 外部客户与公开官网
+
+`external-client-main.ts` 显式选择底座外部账号服务，复用原 User、密码、JWT、刷新表、Guard、短信、文件及同一数据库。默认 `start` 不开放这些接口，已有内部账号客户模式和 Rental 历史客户链保持原入口，不按手机号合并。客户身份类别为 `external`，没有员工角色、经营空间或后台权，也不计员工席位。
+
+| 入口 | 原命令与默认本机地址 | 需要的受信输入 |
+| --- | --- | --- |
+| [外部客户 API](src/external-client-main.ts) | 构建后 `npm run start:external-client -w @rental-os/platform-api`，仅监听 `127.0.0.1:3092` | 原 `DATABASE_URL`、`AUTH_TOKEN_SECRET`，以及固定 `ZELO_EXTERNAL_CLIENT_SITES` |
+| [客户管理后台](../platform-admin/src/start-external-client.tsx) | `npm run dev:external-client -w @rental-os/platform-admin-app`，`127.0.0.1:5178` | 已核租户管理员或具完整租户范围与 `system:client:manage` 的普通管理账号 |
+| [公共双区官网](../../templates/platform-clients/public-customer-web/README.md) | `npm run dev -w @rental-os/client-template-public-customer-web`，`127.0.0.1:5179` | 本模板 `connection.ts` 中的真实租户、品牌和登记公开页面，行业读写另由 Core 提供 |
+
+API 的 `API_PORT` 可显式覆盖默认端口，专用入口仍只监听本机；生产由受控代理转发。前端端口分别由 `ZELO_EXTERNAL_CLIENT_ADMIN_PORT`、`ZELO_EXTERNAL_CLIENT_WEB_PORT` 设置，代理目标由 `ZELO_EXTERNAL_CLIENT_API_ORIGIN` 设置且只接受合法回环 HTTP。两份 Vite 配置均不读 `.env`、端口冲突即退出，不占用现有 Agent 预览。构建不会启动服务或应用迁移。
+
+`ZELO_EXTERNAL_CLIENT_SITES` 是宿主预先审核的 JSON 数组，每项为 `{ id, host, origin, tenantCode }`。`host` 包含准确端口，`origin` 必须完全匹配；生产只接受 HTTPS，回环开发站点可显式使用 HTTP。同源代理保留原 Host，外部请求不能从 URL、请求体或转发头选择租户。可信代理跳数仍按原 `TRUST_PROXY_HOPS` 配置。API 不读网站品牌配置来授权，浏览器也不取得短信、存储或身份密钥。
+
+先由获权人员在“账号权限 → 外部客户”保存租户客户政策和协议版本，再开放注册。自助关闭／手机号验证后开通／手机号验证后审核分别处理，人工开户也必须通过本人手机号证明。真实短信通道缺配置或投递结果未知时保持拒绝或原键核对，不返回伪验证码。申请原因、人工处理依据和时间分别保存。账号、审核、停用／恢复与注销使用原事务、请求键和原结果读取。
+
+具体 Core 宿主通过 `createSelectedPlatformAppModule` 的 `externalClients` 登记 `sites`、静态 `cores` 和 `useFactory`。Core 工厂使用[精确客户接入](../../packages/platform-core-host/README.md#external-client-admission)，公开声明同时生成实际目录及 OpenAPI；第四个 `modules` 参数提供原 `externalClients` 模块，可接原客户 Task 权威。行业客户组织、KYC、订单、资格、发布范围、文件绑定、签收和原收据由 Core 维护。缺真实 Core、当前准入或发布证明时不可用，零 Core 不生成业务或默认 Agent 场景。
+
+运行前固定同版来源、原安装锁、迁移账和可恢复备份。当前公共计划为 `0.1.16`／21份迁移／84模型，最后一份SQL为 `20261207000000_public_external_clients`，SHA-256 `d32fa95e7d4901954e670576e523ab1d123c8ebabb266cab3c485720d0adadc6`。只在获批环境沿原 `status → migrate --approve → initialize` 办理；`initializePublicPlatform` 补当前权限定义，保留已有口令、账号及角色，实际人员授权仍须明确办理。启动沿[完整公共数据前置](src/external-client-data.ts)核21份原账和物理结构，带Core／AI组合另提供同版完整观察，不能只核新表或版本号。
+
+**产生外部 User 后，不能直接换回没有身份隔离的旧应用。** 兼容恢复必须保留新身份类别、原结果和当前隔离，关闭新注册／业务入口，保留本人原收据及获权管理善后。数据库恢复另核完整备份与所有Core／AI原账，不能删除客户行、缩回新字段或回写迁移记录。
+
+实际本地核收须覆盖公开直达／刷新、注册与人工审核／邀请、短信错误次数和未知结果、密码／号码变更及旧会话撤销、客户与后台隔离、精确Core撤权、公开／私有文件、单次办理和注销原结果。[服务完整接入与恢复](../../packages/platform-server/src/modules/external-clients/README.md) · [客户端身份](../../packages/platform-client-auth-web/README.md) · [客户管理](../../packages/platform-admin/src/features/external-customers/README.md)。源码、类型和浏览器构建各自记证，不能代替真实数据库、短信、文件和业务链。
+
 ## 选装公共 AI 管理
 
 ### 工单 AI 运行材料
@@ -264,7 +290,7 @@ npm run start -w @rental-os/platform-api
 
 静态宿主调用 `readPlatformRuntimeEvidence` 时，通过 `capabilities` 传入所选完整数据包与正式组合器生成的 schema，使用对应的组合部署锁路径。读取会核完整文件表、原发行、编译来源和实际材料；这些运行证据不代替迁移账、初始化、部署许可或业务授权。
 
-默认入口没有 AI。本次公共数据 `0.1.14` 组合使用公共 AI 服务 SDK `0.2.1`、数据 SDK `0.2.17` 和独立数据包 `0.2.16`；它们是源码候选，尚未发行。数据版本 `0.2.1` 在原 initial 后追加客户账号约束迁移，原 schema／SQL／provenance 不改；客户 Agent 仍由具体宿主显式装配，默认管理工作中心不开放给 client。新AI数据前置 `[0.1.8, 0.1.15)` 覆盖公共文件存储键扩容、自动化、商业运营、显式协作和外部系统接入；`0.2.12` 保留原 `<0.1.14` 上界；`0.2.10` 保留原 `<0.1.13` 上界；`0.2.6`、`0.2.8` 分别保留原 `<0.1.11`、`<0.1.12` 上界；历史数据发行 `0.2.0/0.2.2/0.2.4` 仍保持原公共数据上界 `<0.1.10`，SDK `0.2.3/0.2.5` 与旧归档不改。从原公共 schema 与锁定的数据包生成此宿主的 149 模型 Client，再运行 `npm run build:ai -w @rental-os/platform-api`。选装工程不使用默认 Client 或旧混合 SDK。[服务包构建配置](../../packages/ai-native-server/tsconfig.public.json) · [数据包工厂](../../packages/ai-native-data/src/public-data-package.ts)
+默认入口没有 AI。本片公共数据 `0.1.16` 组合使用公共 AI 服务 SDK `0.2.2`、数据 SDK `0.2.21` 和独立数据包 `0.2.20`；它们是源码候选，尚未发行。AI数据版本仍为 `0.2.1`，客户账号约束使用原追加迁移，原 schema／SQL／provenance 不改；客户 Agent 仍由具体宿主显式装配，默认管理工作中心不开放给 client。新AI公共数据前置为 `[0.1.8, 0.1.17)`。历史 `0.2.18` 保留 `<0.1.16`，`0.2.14`／`0.2.16` 保留 `<0.1.15`，更早发行保持[各自原上界及SDK映射](../../packages/ai-native-data/README.md)，不放宽旧包或改旧归档。从同版公共 schema 与锁定AI数据贡献生成完整所选 Client，再运行 `npm run build:ai -w @rental-os/platform-api`。选装工程不使用默认 Client 或旧混合 SDK。[服务包构建配置](../../packages/ai-native-server/tsconfig.public.json) · [数据包工厂](../../packages/ai-native-data/src/public-data-package.ts)
 
 `start:ai` 使用原 `CORE_DEPLOYMENT_LOCK_FILE`、新安装的 `PLATFORM_AI_DATA_PACKAGE_DIR` 两个绝对路径，以及服务端固定的 `PLATFORM_AI_PROFILE_ID`。锁只能包含公共底座和一个公共 AI 数据包，包目录、版本、摘要及所选 Client 均须匹配。此入口不会安装包、应用迁移、建立默认模型或发起模型调用。实际接口走原 Guard、同一数据库/事务和原账观察；使用者仍须具有 `system:ai-provider:view` 或 `system:ai-provider:manage`，选装入口不会给默认角色授权。[显式启动与装配](src/ai-main.ts)
 
@@ -314,7 +340,7 @@ node scripts/prepare-platform-public-ai.cjs --repo . --repository https://github
 
 默认零 Core 的数据库仍沿原 `onModuleInit` 可选连接和 `onModuleDestroy` 断开。所选宿主若需统一等待权限登记及在途请求，可在任何生命周期钩子开始前调用 `PlatformDatabaseClient.manageLifecycle`，绑定唯一实际宿主。数据库自己的 init/destroy 随后只委托该宿主，接管者在 HTTP dispose 后的 shutdown 断开同一池；重复绑定同一对象保持原归属，其他对象或晚到的接管拒绝。[公共数据库接点](src/database.ts) · [单工单实际接管](../example-tickets-api/src/lifecycle.ts)
 
-Client 输出在本宿主 `generated/client`，运行产物从同一宿主目录读取。公共构建消费 `platform-contracts`、`platform-server` 和标准 `core-contracts` / `core-host` / `platform-core-host`。当前 schema 的75个模型均属平台，在原41模型后新增7个自动化模型、10个经营模型、4个协作引用模型和13个外部系统接入模型；原41模型包含6个 Core 授权/绑定及原收据表、2个统一期限表、5个订阅办理表、2个基础集成表、2个官方日历来源表、2个文件/上传表、2个通知表、1个异步任务表、3个邀请/客服邮件表、1个官网演示申请表和1个公共限流桶表。公共数据版本为 `0.1.14`，十九份迁移摘要由数据计划固定；文件、通知与任务的原字段、唯一键、清理收据及外键保留。官网演示申请、SaaS预约列表和租户筛选预设已由公共模块挂载。匿名预约使用公共持久限流桶，完整Rental组合继续其原表与计数。[预约接入](../../packages/platform-server/src/modules/demo-requests/README.md) · [筛选预设](../../packages/platform-server/src/modules/platform-tools/README.md#筛选预设)。命令是否可执行取决于当前环境许可。
+Client 输出在本宿主 `generated/client`，运行产物从同一宿主目录读取。公共构建消费 `platform-contracts`、`platform-server` 和标准 `core-contracts` / `core-host` / `platform-core-host`。当前 schema 的84个模型均属平台；公共数据版本为 `0.1.16`，21份迁移摘要由数据计划固定。原文件、通知、任务的字段、唯一键、清理收据及外键保留，新增本人通知与外部客户表不授予业务权限。官网演示申请、SaaS预约列表和租户筛选预设仍由公共模块挂载。匿名预约使用公共持久限流桶，完整Rental组合继续其原表与计数。[预约接入](../../packages/platform-server/src/modules/demo-requests/README.md) · [筛选预设](../../packages/platform-server/src/modules/platform-tools/README.md#筛选预设)。命令是否可执行取决于当前环境许可。
 
 新公共库按 `npm run prisma:migrate:deploy -w @rental-os/platform-api` 应用本链。**不能把本基线套在已有 Rental 组合库**，已有库切换须先按原迁移来源和数据所有权演练兼容迁移。
 

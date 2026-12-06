@@ -23,6 +23,9 @@ export interface ExternalClientCoreCatalogue {
   readonly agentReceiptPermissions: readonly { readonly code: string; readonly name: string }[];
 }
 export interface ExternalClientPage<T> { readonly items: readonly T[]; readonly nextCursor?: string }
+/** 管理查找覆盖本租户匹配记录后再游标分页；手机号只按尾四位查找，不提供明文目录。 */
+export interface ExternalClientAccountQuery { readonly after?: string; readonly search?: string; readonly state?: ExternalClientState }
+export interface ExternalClientApplicationQuery { readonly after?: string; readonly search?: string; readonly state?: ExternalClientApplication["state"] }
 export type ClientManagementOperationKind = "policy" | "invitation" | "application_decision" | "account_state";
 export interface ClientManagementOriginal { readonly requestKey: string; readonly kind: ClientManagementOperationKind }
 export type ClientManagementResult = { readonly state: "completed"; readonly receipt: ClientOperationReceipt; readonly invitation?: string }
@@ -78,6 +81,9 @@ export interface ExternalClientApplication {
   readonly kind: "registration" | "closure";
   readonly state: "pending" | "approved" | "rejected";
   readonly reason: string;
+  /** 原申请原因保持；人工审核依据另存，不覆盖客户提交。 */
+  readonly decisionReason?: string;
+  readonly handledAt?: string;
   readonly revision: number;
   readonly createdAt: string;
   /** 管理列表的当前脱敏身份；本人原注册查询仍返回原申请投影。 */

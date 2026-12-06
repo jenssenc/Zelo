@@ -1,5 +1,5 @@
 /**
- * 把接入合同使用的简单Zod3对象转换为OpenAPI 3.0 schema，供同版本离线文档。
+ * 把接入合同使用的有限Zod3对象、联合和空值转换为OpenAPI 3.0 schema，供同版本离线文档。
  * 不生成业务实现；未支持的校验必须显式处理，不能静默丢掉约束。
  */
 import { z } from "zod";
@@ -11,7 +11,9 @@ export function coreOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown>
   } else if (schema instanceof z.ZodOptional) {
     result = coreOpenApiSchema(schema.unwrap());
   } else if (schema instanceof z.ZodNullable) {
-    result = { ...coreOpenApiSchema(schema.unwrap()), nullable: true };
+    const inner = coreOpenApiSchema(schema.unwrap());
+    // OpenAPI 3.0的nullable只作用于同层type；联合必须另列null分支，不能让判别联合的null匹配多支。
+    result = inner.type ? { ...inner, nullable: true } : { anyOf: [inner, coreOpenApiSchema(z.null())] };
     if (Array.isArray(result.enum)) result.enum = [...result.enum, null];
   } else if (schema instanceof z.ZodString) {
     result = { type: "string" };
@@ -56,6 +58,12 @@ export function coreOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown>
     }
   } else if (schema instanceof z.ZodDiscriminatedUnion) {
     result = { oneOf: schema.options.map((option: z.ZodTypeAny) => coreOpenApiSchema(option)), discriminator: { propertyName: schema.discriminator } };
+  } else if (schema instanceof z.ZodUnion) {
+    // 普通union允许分支重叠，不能用要求恰好匹配一支的oneOf收窄原校验。
+    result = { anyOf: schema.options.map((option: z.ZodTypeAny) => coreOpenApiSchema(option)) };
+  } else if (schema instanceof z.ZodNull) {
+    // OpenAPI 3.0没有null类型；显式类型加nullable与仅null枚举保留原空值约束。
+    result = { type: "string", nullable: true, enum: [null] };
   } else if (schema instanceof z.ZodBoolean) result = { type: "boolean" };
   else if (schema instanceof z.ZodEnum) result = { type: "string", enum: schema.options };
   else if (schema instanceof z.ZodLiteral) {

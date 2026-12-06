@@ -266,6 +266,7 @@ model ExternalClientApplication {
   kind String @db.VarChar(24)
   state String @db.VarChar(16)
   reason String @db.VarChar(1000)
+  decisionReason String? @db.VarChar(1000)
   revision Int @default(1)
   handledBy String?
   handledAt DateTime?

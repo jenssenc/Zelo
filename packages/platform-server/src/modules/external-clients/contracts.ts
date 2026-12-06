@@ -35,5 +35,6 @@ export const clientPolicy = z.object({ enabled: z.boolean(), registration: z.enu
   });
 export const policyRequest = z.object({ requestKey, revision: z.number().int().nonnegative(), policy: clientPolicy }).strict();
 export const managementOriginal = z.object({ requestKey, kind: z.enum(["policy", "invitation", "application_decision", "account_state"]) }).strict();
-export const managementPageQuery = z.object({ after: z.string().uuid().optional() }).strict();
+export const managementPageQuery = z.object({ after: z.string().uuid().optional(), search: z.string().trim().max(100).optional() }).strict();
+export const managementAccountQuery = managementPageQuery.extend({ state: z.enum(["pending", "active", "rejected", "suspended", "closure_pending", "closed"]).optional() }).strict();
 export const managementApplicationQuery = managementPageQuery.extend({ state: z.enum(["pending", "approved", "rejected"]).default("pending") }).strict();

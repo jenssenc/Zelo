@@ -11,7 +11,7 @@ import { PLATFORM_CLIENT_AUTH_PATH } from "@rental-os/platform-contracts/client-
 import { PLATFORM_EXTERNAL_CLIENTS, type ExternalClientRuntime } from "./runtime";
 import { challengeRequest, verifyRequest, registrationRequest, resetRequest, proofSubmission, phone, purpose,
   changePhoneRequest, closureRequest, invitationRequest, applicationDecision, accountDecision, policyRequest, clientPolicy, requestKey, secret,
-  managementOriginal, managementPageQuery, managementApplicationQuery, accountOriginal } from "./contracts";
+  managementOriginal, managementAccountQuery, managementApplicationQuery, accountOriginal } from "./contracts";
 import { publicPreparationRequest, publicPreparationStatus, publicPreparationResponse, type TrustedPublicRequest } from "./public-portal";
 import { publicMediaQuery, publicMediaResponse } from "./public-media";
 import type { VerifiedExternalActor } from "./verification";
@@ -20,7 +20,7 @@ const text = (max: number) => z.string().min(1).max(max);
 const account = z.object({ id: text(191), displayName: text(100), maskedPhone: text(32), state: z.enum(["pending", "active", "rejected", "suspended", "closure_pending", "closed"]),
   revision: z.number().int().positive(), createdAt: text(40), invitationExpiresAt: text(40).optional() }).strict();
 const application = z.object({ id: z.string().uuid(), userId: text(191), kind: z.enum(["registration", "closure"]), state: z.enum(["pending", "approved", "rejected"]),
-  reason: text(1000), revision: z.number().int().positive(), createdAt: text(40),
+  reason: text(1000), decisionReason: text(1000).optional(), handledAt: text(40).optional(), revision: z.number().int().positive(), createdAt: text(40),
   customer: z.object({ displayName: text(100), maskedPhone: text(32) }).strict().optional() }).strict();
 const receipt = z.object({ operationId: text(64), kind: text(32), state: z.literal("completed"), account: account.optional(), application: application.optional(), signInRequired: z.boolean().optional(),
   policyRevision: z.number().int().positive().optional() }).strict();
@@ -60,7 +60,7 @@ export const EXTERNAL_CLIENT_HTTP = [
   { id: "grant_verify", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/grant/verify`, access: "anonymous", request: grantVerification, response: z.object({ verifiedToken: secret, scope }).strict() },
   { id: "management_policy", method: "GET", path: `${adminPath}/policy`, access: "operator", response: z.union([policy, z.object({ revision: z.literal(0), policy: z.null() }).strict()]) },
   { id: "management_save_policy", method: "PUT", path: `${adminPath}/policy`, access: "operator", request: policyRequest, response: policy },
-  { id: "management_accounts", method: "GET", path: `${adminPath}/accounts`, access: "operator", query: managementPageQuery, response: page(account) },
+  { id: "management_accounts", method: "GET", path: `${adminPath}/accounts`, access: "operator", query: managementAccountQuery, response: page(account) },
   { id: "management_invite", method: "POST", path: `${adminPath}/invitations`, access: "operator", request: invitationRequest, response: z.object({ receipt, invitation: secret }).strict() },
   { id: "management_applications", method: "GET", path: `${adminPath}/applications`, access: "operator", query: managementApplicationQuery, response: page(application) },
   { id: "management_decision", method: "POST", path: `${adminPath}/applications/decide`, access: "operator", request: applicationDecision, response: receipt },
@@ -152,9 +152,9 @@ export class ExternalClientManagementController {
   constructor(@Inject(PLATFORM_EXTERNAL_CLIENTS) private readonly runtime: ExternalClientRuntime) {}
   @Get("policy") policy() { return this.runtime.customers.managementPolicy(); }
   @Put("policy") savePolicy(@Body() body: unknown) { return this.runtime.customers.savePolicy(parse(policyRequest, body)); }
-  @Get("accounts") accounts(@Query() query: unknown) { return this.runtime.customers.accounts(parse(managementPageQuery, query).after); }
+  @Get("accounts") accounts(@Query() query: unknown) { return this.runtime.customers.accounts(parse(managementAccountQuery, query)); }
   @Post("invitations") invite(@Body() body: unknown) { return this.runtime.customers.invite(parse(invitationRequest, body)); }
-  @Get("applications") applications(@Query() query: unknown) { const input = parse(managementApplicationQuery, query); return this.runtime.customers.applications(input.after, input.state); }
+  @Get("applications") applications(@Query() query: unknown) { return this.runtime.customers.applications(parse(managementApplicationQuery, query)); }
   @Post("applications/decide") decide(@Body() body: unknown) { return this.runtime.customers.decideApplication(parse(applicationDecision, body)); }
   @Post("accounts/state") state(@Body() body: unknown) { return this.runtime.customers.setActive(parse(accountDecision, body)); }
   @Get("catalogue") catalogue() { return this.runtime.customers.coreCatalogue(); }
@@ -174,19 +174,49 @@ export class PublicCoreController {
     this.runtime.assertReady(); return this.runtime.portal.cancelPreparation(req, body); }
   @Get("operations/media") media(@Req() req: TrustedPublicRequest, @Query() query: unknown) {
     this.runtime.assertReady(); return this.runtime.media.download(req, parse(publicMediaQuery, query)); }
+}
+/** 仅在同一静态Core目录声明了GET操作时挂载；未声明操作仍由原公开网关拒绝。 */
+@Controller(PLATFORM_PUBLIC_CORE_PATH.slice(1))
+export class PublicCoreReadController {
+  constructor(@Inject(PLATFORM_EXTERNAL_CLIENTS) private readonly runtime: ExternalClientRuntime) {}
   @Get(":coreId/:operationId") get(@Req() req: TrustedPublicRequest, @Param("coreId") coreId: string, @Param("operationId") operationId: string, @Query() query: unknown) {
     this.runtime.assertReady(); return this.runtime.portal.execute(req, coreId, operationId, "GET", query); }
+}
+/** 提交与原收据分发只消费已登记POST操作，不因账号能力启用而自动开放业务路由。 */
+@Controller(PLATFORM_PUBLIC_CORE_PATH.slice(1))
+export class PublicCoreCommandController {
+  constructor(@Inject(PLATFORM_EXTERNAL_CLIENTS) private readonly runtime: ExternalClientRuntime) {}
   @Post(":coreId/:operationId") post(@Req() req: TrustedPublicRequest, @Param("coreId") coreId: string, @Param("operationId") operationId: string, @Body() body: unknown) {
     this.runtime.assertReady(); return this.runtime.portal.execute(req, coreId, operationId, "POST", body); }
 }
 @Module({})
 export class ExternalClientsModule {
-  static register(options: { imports?: ModuleMetadata["imports"]; provider: Omit<FactoryProvider<ExternalClientRuntime>, "provide"> }): DynamicModule {
+  static register(options: { imports?: ModuleMetadata["imports"]; provider: Omit<FactoryProvider<ExternalClientRuntime>, "provide">;
+    /** 宿主从生成OpenAPI的同一静态Core贡献提取方法；零Core不挂业务分发。 */
+    publicCoreMethods?: readonly ("GET" | "POST")[] }): DynamicModule {
     return { module: ExternalClientsModule, imports: options.imports,
-      controllers: [ExternalClientController, ExternalClientManagementController, PublicCoreController, ExternalClientSessionController],
+      controllers: [ExternalClientController, ExternalClientManagementController, PublicCoreController, ExternalClientSessionController,
+        ...(options.publicCoreMethods?.includes("GET") ? [PublicCoreReadController] : []),
+        ...(options.publicCoreMethods?.includes("POST") ? [PublicCoreCommandController] : [])],
       providers: [{ ...options.provider, provide: PLATFORM_EXTERNAL_CLIENTS }, { provide: PlatformClientAuthService, inject: [PLATFORM_EXTERNAL_CLIENTS],
         useFactory: (runtime: ExternalClientRuntime) => runtime.auth }], exports: [PLATFORM_EXTERNAL_CLIENTS, PlatformClientAuthService] };
   }
+}
+/** 仅对本模块确切的政策refinement和按Core选择的JSON输入补文档；不自动剥离其他校验。 */
+function externalClientOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  const policySchema = () => ({ ...coreOpenApiSchema(clientPolicy.innerType()),
+    "x-server-validation": "开启客户入口须至少一种登录方式；Core及其权限不得重复、权限必须精确属于该Core，并由当前固定目录及准入再次核验" });
+  if (schema === clientPolicy) return policySchema();
+  if (schema === policy) return { ...coreOpenApiSchema(policy), "x-server-validation": policySchema()["x-server-validation"] };
+  if (schema === policyRequest || schema === publicPreparationRequest) {
+    const field = schema === policyRequest ? "policy" : "input";
+    const base = coreOpenApiSchema(schema === policyRequest ? policyRequest.omit({ policy: true }) : publicPreparationRequest.omit({ input: true }));
+    return { ...base, properties: { ...base.properties as Record<string, unknown>, [field]: schema === policyRequest ? policySchema() : {
+      description: "必填JSON输入；具体结构由coreId和operationId对应的固定Core处理器schema裁定",
+      "x-server-validation": "公开网关先核有界JSON及明确登记的操作，再按同一Core输入schema、发布范围、对象和提交点核验" } },
+      required: [...((base.required as string[] | undefined) ?? []), field] };
+  }
+  return coreOpenApiSchema(schema);
 }
 export function createExternalClientsOpenApi<T extends { paths: Record<string, Record<string, unknown>> }>(document: T): T {
   const result = structuredClone(document);
@@ -195,11 +225,11 @@ export function createExternalClientsOpenApi<T extends { paths: Record<string, R
     if (result.paths[path][method]) throw new Error("external_client_openapi_conflict");
     result.paths[path][method] = { operationId: `external_client_${operation.id}`, tags: [operation.access === "operator" ? "Customer management" : "External customers"],
       security: operation.access === "anonymous" ? [] : [{ bearerAuth: [] }], "x-audience": operation.access,
-      "x-permissions": operation.access === "operator" ? [PLATFORM_CLIENT_MANAGE_PERMISSION] : [],
-      ...("request" in operation ? { requestBody: { required: true, content: { "application/json": { schema: coreOpenApiSchema(operation.request) } } } } : {}),
+      "x-requiredPermissions": operation.access === "operator" ? [PLATFORM_CLIENT_MANAGE_PERMISSION] : [],
+      ...("request" in operation ? { requestBody: { required: true, content: { "application/json": { schema: externalClientOpenApiSchema(operation.request) } } } } : {}),
       ...("query" in operation ? { parameters: queryParameters(operation.query) } : {}),
       responses: { [operation.method === "POST" ? "201" : "200"]: { description: "原响应信封；不会授予Core业务身份", content: { "application/json": {
-        schema: { type: "object", required: ["data", "requestId"], properties: { data: coreOpenApiSchema(operation.response), requestId: { type: "string" } } } } } },
+        schema: { type: "object", required: ["data", "requestId"], properties: { data: externalClientOpenApiSchema(operation.response), requestId: { type: "string" } } } } } },
         "400": { description: "字段/手机号/验证码无效" }, "401": { description: "原客户或管理会话无效" }, "403": { description: "用途/来源/权限不匹配" },
         "409": { description: "原操作或状态冲突" }, "429": { description: "频率/错误次数限制" }, "503": { description: "原数据或实际服务不可用" } } };
   }
@@ -222,7 +252,7 @@ export function createPublicCoreOpenApi<T extends { paths: Record<string, Record
     const response = ["submission", "verified_action"].includes(operation.purpose)
       ? publicPreparationResponse.extend({ original: z.boolean(), result: output.optional() }).strict() : output;
     result.paths[path][method] = { operationId: `public_core_${coreId}_${operation.id}`, tags: [`Public ${coreId}`], security: [],
-      "x-audience": "public", "x-purpose": operation.purpose, "x-starts-new-business": operation.startsNewBusiness,
+      "x-audience": "public", "x-requiredPermissions": [], "x-purpose": operation.purpose, "x-starts-new-business": operation.startsNewBusiness,
       ...(operation.method === "GET" ? { parameters: queryParameters(request) } : { requestBody: { required: true,
         content: { "application/json": { schema: coreOpenApiSchema(request) } } } }),
       responses: { [operation.method === "POST" ? "201" : "200"]: { description: "当前发布投影或原操作回执", content: { "application/json": { schema: {

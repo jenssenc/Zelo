@@ -27,5 +27,5 @@ else {
   root.render(<PublicCustomerWebsite view={view} brand={connection.brand} publicPages={connection.publicPages}
     publicHistoryNamespace={`${connection.tenantCode}:${connection.namespace}`} pageViews={connection.customer?.pageViews} />);
   void view.refreshSession().catch(error => { if (!(error instanceof ClientError)) throw error; });
-  window.addEventListener("pagehide", event => { if (!event.persisted) { root.unmount(); view.dispose(); runtime.dispose(); session.dispose(); } }, { once: true });
+  window.addEventListener("pagehide", event => { if (!event.persisted) { root.unmount(); view.dispose(); runtime.dispose(); session.dispose(); } });
 }

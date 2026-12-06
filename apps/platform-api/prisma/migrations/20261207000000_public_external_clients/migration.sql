@@ -48,6 +48,7 @@ CREATE TABLE `platform_client_operations` (
 CREATE TABLE `platform_client_applications` (
   `id` VARCHAR(36) NOT NULL, `tenantId` VARCHAR(191) NOT NULL, `userId` VARCHAR(191) NOT NULL,
   `kind` VARCHAR(24) NOT NULL, `state` VARCHAR(16) NOT NULL, `reason` VARCHAR(1000) NOT NULL,
+  `decisionReason` VARCHAR(1000) NULL,
   `revision` INTEGER NOT NULL DEFAULT 1, `handledBy` VARCHAR(191) NULL, `handledAt` DATETIME(3) NULL,
   `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), `updatedAt` DATETIME(3) NOT NULL,
   INDEX `platform_client_applications_pending_idx` (`tenantId`, `state`, `kind`, `createdAt`, `id`),

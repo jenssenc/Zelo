@@ -56,7 +56,8 @@ export function ExternalClientRecoveries({ view, locale }: Props) {
     <ul>{records.map(record => <li key={record.id}><div>
       <strong>{kindLabel[record.kind][en ? 1 : 0]}</strong><span>{progress[record.id] ? stateLabel[progress[record.id].account.state]
         : record.status === "pending" ? en ? "Result unconfirmed" : "结果待核对" : record.status === "cancelled" ? en ? "Original request closed" : "原请求已关闭" : en ? "Request completed" : "请求已完成"}</span>
-      {progress[record.id]?.application && <p>{progress[record.id].application!.reason}</p>}
+      {progress[record.id]?.application && <><p>{progress[record.id].application!.reason}</p>
+        {progress[record.id].application!.decisionReason && <p>{en ? "Review: " : "审核依据："}{progress[record.id].application!.decisionReason}</p>}</>}
     </div><div className="zc-controls"><ActionButton variant="secondary" label={en ? "Check original result" : "查询原结果"} disabled={command.busy}
       onAction={() => command.run(async life => {
         const result = await port.readReceipt(record.id, life);
@@ -263,8 +264,10 @@ export function ExternalCustomerAccount({ view, locale }: Props) {
       onChange={value => { setMode(String(value)); setCurrent(""); setNext(""); setConfirm(""); setPhoneProof(undefined); setResult(undefined); command.clearError(); }} />
     {mode === "profile" ? data ? <><dl className="zc-account-facts"><dt>{en ? "Customer" : "客户"}</dt><dd>{data.account.displayName}</dd>
       <dt>{en ? "Login phone" : "登录手机号"}</dt><dd>{data.account.maskedPhone}</dd><dt>{en ? "State" : "状态"}</dt><dd>{stateLabel[data.account.state]}</dd></dl>
-      {data.applications.length > 0 && <ul className="zc-items">{data.applications.map(application => <li key={application.id}><div><h2>{application.kind === "closure" ? "注销申请" : "开通申请"}</h2>
-        <p>{application.reason}</p></div><span>{application.state === "pending" ? "待审核" : application.state === "approved" ? "已通过" : "未通过"}</span></li>)}</ul>}</>
+      {data.applications.length > 0 && <ul className="zc-items">{data.applications.map(application => <li key={application.id}><div><h2>{application.kind === "closure" ? en ? "Closure request" : "注销申请" : en ? "Registration request" : "开通申请"}</h2>
+        <p>{application.reason}</p>{application.decisionReason && <p>{en ? "Review: " : "审核依据："}{application.decisionReason}</p>}
+        {application.handledAt && <p>{en ? "Reviewed at: " : "审核时间："}{application.handledAt}</p>}</div>
+        <span>{application.state === "pending" ? en ? "Pending review" : "待审核" : application.state === "approved" ? en ? "Approved" : "已通过" : en ? "Rejected" : "未通过"}</span></li>)}</ul>}</>
       : <p role="status">{en ? "Account details are unavailable." : "账号资料暂不可读取。"}<ActionButton variant="secondary" label={en ? "Retry" : "重新读取"} onAction={() => command.run(async life => { const refreshed = await port.ownAccount(life); life.assertCurrent(); setData(refreshed); })} /></p>
       : <AccountForm busy={command.busy} onSubmit={submit}>
         {mode === "password" ? <>

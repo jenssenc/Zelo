@@ -86,7 +86,7 @@ export function createPlatformCollaborationOpenApi<T extends { paths: Record<str
     if (result.paths[path][method]) throw new Error("collaboration_openapi_path_conflict");
     const query = "query" in operation ? collaborationOpenApiSchema(COLLABORATION_REQUESTS[operation.query]) : null;
     result.paths[path][method] = { operationId: `collaboration_${operation.id}`, summary: operation.summary,
-      tags: ["Collaboration"], security: [{ bearerAuth: [] }], "x-permissions": [COLLABORATION_PERMISSION],
+      tags: ["Collaboration"], security: [{ bearerAuth: [] }], "x-requiredPermissions": [COLLABORATION_PERMISSION], "x-permissions": [COLLABORATION_PERMISSION],
       parameters: [...(operation.path.includes(":id") ? [{ name: "id", in: "path", required: true,
         schema: collaborationOpenApiSchema(CollaborationIdSchema) }] : []),
         ...Object.entries(query?.properties ?? {}).map(([name, schema]) => ({ name, in: "query", required: false, schema }))],

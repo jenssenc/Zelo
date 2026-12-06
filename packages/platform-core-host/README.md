@@ -1,5 +1,7 @@
 # 公共平台与 Core 宿主
 
+新外部客户从 `/external-client-admission` 选择 [createPlatformExternalClientParticipants](src/external-client-admission.ts)。HTTP、公开操作、客户 Agent 和注销责任使用同一固定 Core 目录；租户精确客户政策与 Core 当前本人／组织／对象权限求交，不使用员工角色或逐人普通 Core 成员分配。辅助函数返回宿主工厂所需权威参加者，公开 `cores` 在宿主静态登记。[完整接入、文件与原结果](../platform-server/src/modules/external-clients/README.md)。原内部账号客户模式继续使用下述成员规则，不因此免员工席位。
+
 客户网站采用公共租户账号时，从 `/client-access` 选择 [composePlatformClientCoreHttpAccess](src/platform-client-core-http-access.ts)，配合[显式客户认证与 Guard](../platform-server/src/modules/client-auth/README.md)。它复用原 Core 授权／成员／部署和统一期限，领域客户关系及提交点仍由 Core 核验，不将 `client` 转换成 `operator`。
 
 `@rental-os/platform-core-host` 把标准 Core 授权、绑定和 HTTP 接到真实公共身份、当前角色、有限数据库事务、订阅与审计。它不依赖 `apps/api`、Rental、shared 行业合同或生成的 Prisma 模型。具体 Core 和所需数据观察由宿主显式选择。[正式出口](package.json) · [公共身份服务](../platform-server/README.md) · [Core 合同](../core-contracts/README.md)
@@ -42,6 +44,18 @@ SQL宿主通过 `deploymentForTransaction(tx)` 将同一固定目录的部署观
 物理读取的外键关联同时限定库、所属表和约束名，避免在持有业务锁时反复扫描整个库的约束。每次仍读取当前结构并核对完整外键规则；不以缓存结果或延长事务超时替代当前数据就绪检查。
 
 CHECK 元数据使用 `STRAIGHT_JOIN`，从按当前库和所选表限定的 `TABLE_CONSTRAINTS` 连接 `CHECK_CONSTRAINTS`，避免 MySQL 反向展开信息模式的全部检查约束。原关联谓词、参数、排序、执行状态及表达式核验保持，返回行和结构摘要含义不变；读取异常仍拒绝就绪，不缓存授权或改变事务、计量期限。
+
+<a id="external-client-admission"></a>
+
+## 外部客户 Core 准入与 Agent
+
+从 `/external-client-admission` 使用 `createPlatformExternalClientParticipants`，传入同一个 `database`、`users`、固定 `catalogue`、原订阅 `term`，以及明确选择的 `cores`、`publications`、`lifecycle`、`customerAgents` 和办理 `checkGrant`。目录声明只接受当前部署的同一 manifest 与版本。每个 Core 提供客户当前本人／组织关系与对象权威，底座不生成KYC、组织或行业资格。
+
+辅助函数的返回值用于公共 API `externalClients.useFactory`，不含另一份 `cores`。宿主静态 `externalClients.cores` 须与辅助函数输入一致，同一目录生成 OpenAPI 和运行操作。`clientCoreHttp` 复用粗准入；提交点和字段释放仍由原 Core 实现。客户政策只允许目录中已登记的精确业务／原收据／Agent权限，不使用通配符或员工Core分配。
+
+`customerAgentPermissions` 从同一实例和Native读取当前政策及Core关系；新业务受当前Core开关／授权约束，原结果另核历史收据准入。具体宿主把原外部客户模块交给 `createPublicExternalClientTaskAuthority`，继续使用原 Task、Gateway、场景发布、批准、数据与对象参加者。没有真实场景或关系时不可用，前端菜单不能提供权限。注销参加者必须覆盖当前及历史客户准入Core，关闭身份与相关关系使用同一事务，不删除原订单／账票。
+
+[客户服务、文件及恢复](../platform-server/src/modules/external-clients/README.md) · [同版API装配](../../apps/platform-api/README.md#外部客户与公开官网) · [客户Task权威](../ai-native-server/README.md#公共客户账号-agent)。
 
 ## 部署准入与存量切换
 
