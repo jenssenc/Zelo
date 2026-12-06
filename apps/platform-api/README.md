@@ -274,7 +274,7 @@ API 的 `API_PORT` 可显式覆盖默认端口，专用入口仍只监听本机�
 
 具体 Core 宿主通过 `createSelectedPlatformAppModule` 的 `externalClients` 登记 `sites`、静态 `cores` 和 `useFactory`。Core 工厂使用[精确客户接入](../../packages/platform-core-host/README.md#external-client-admission)，公开声明同时生成实际目录及 OpenAPI；第四个 `modules` 参数提供原 `externalClients` 模块，可接原客户 Task 权威。行业客户组织、KYC、订单、资格、发布范围、文件绑定、签收和原收据由 Core 维护。缺真实 Core、当前准入或发布证明时不可用，零 Core 不生成业务或默认 Agent 场景。
 
-运行前固定同版来源、原安装锁、迁移账和可恢复备份。当前公共计划为 `0.1.16`／21份迁移／84模型，最后一份SQL为 `20261207000000_public_external_clients`，SHA-256 `d32fa95e7d4901954e670576e523ab1d123c8ebabb266cab3c485720d0adadc6`。只在获批环境沿原 `status → migrate --approve → initialize` 办理；`initializePublicPlatform` 补当前权限定义，保留已有口令、账号及角色，实际人员授权仍须明确办理。启动沿[完整公共数据前置](src/external-client-data.ts)核21份原账和物理结构，带Core／AI组合另提供同版完整观察，不能只核新表或版本号。
+运行前固定同版来源、原安装锁、迁移账和可恢复备份。当前公共计划为 `0.1.16`／21份迁移／84模型，最后一份SQL为 `20261207000000_public_external_clients`，SHA-256 `d32fa95e7d4901954e670576e523ab1d123c8ebabb266cab3c485720d0adadc6`。只在获批环境沿原 `status → migrate --approve → initialize` 办理；`initializePublicPlatform` 补当前权限定义，保留已有口令、账号及角色，实际人员授权仍须明确办理。启动沿[完整公共数据前置](src/external-client-data.ts)核21份原账和物理结构，零Core默认组合拒绝额外／未核迁移账；带Core／AI组合另提供同版完整观察，不能只核新表或版本号。
 
 **产生外部 User 后，不能直接换回没有身份隔离的旧应用。** 兼容恢复必须保留新身份类别、原结果和当前隔离，关闭新注册／业务入口，保留本人原收据及获权管理善后。数据库恢复另核完整备份与所有Core／AI原账，不能删除客户行、缩回新字段或回写迁移记录。
 

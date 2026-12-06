@@ -106,6 +106,7 @@ function WebsiteFrame({ view, brand, publicPages, publicHistoryNamespace, pageVi
     if (!value || !/^[A-Za-z0-9_-]{43,128}$/u.test(value)) return undefined;
     return value;
   });
+  useEffect(() => { if (location.pathname !== "/account/register") setInvitation(undefined); }, [location.pathname]);
   useEffect(() => {
     const inspect = () => {
       if (window.location.pathname !== "/account/register") return;

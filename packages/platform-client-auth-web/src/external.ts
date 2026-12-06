@@ -2,7 +2,7 @@
 import { ClientError, type ClientLifetime, type ExternalCustomerAccountPort, type ExternalClientOperationKind,
   type ExternalClientRecovery, type ClientVerificationRecovery, type PublicActionVerificationRecovery } from "@rental-os/platform-client-contracts";
 import { PLATFORM_EXTERNAL_CLIENT_PATH, type ClientOperationReceipt, type ClientProofSubmission,
-  type ClientVerificationSummary, type ClientVerificationProof, type ClientVerificationRequest, type ClientRegistrationProgress,
+  type ClientVerificationSummary, type ClientVerificationProof, type ClientVerificationRequest, type ClientRegistrationProgress, type ClientClosureProgress,
   type ExternalClientPolicySummary, type ExternalClientOwnAccount, type PublicActionVerificationResponse, type ClientVerificationPurpose,
   type ClientAccountOriginalResult, type PublicActionVerificationResult, type PublicActionVerificationOriginal } from "@rental-os/platform-contracts/external-client";
 
@@ -45,6 +45,7 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
   let writable = Boolean(storage), disposed = false;
   let records: StoredRecovery[] = [];
   let credentialRecoveryId: string | undefined;
+  let closureRecoveryId: string | undefined;
   let verifications: StoredVerification[] = [];
   let actions: StoredAction[] = [];
   let projectedActions = new Map<string, readonly PublicActionVerificationRecovery[]>();
@@ -55,7 +56,7 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
   try {
     const raw = storage?.getItem(input.storageKey) ?? "[]";
     if (raw.length > 256 * 1024) throw new Error("invalid_auth_recovery");
-    const loaded = JSON.parse(raw), value: unknown = Array.isArray(loaded) ? loaded : [2, 3, 4, 5].includes(loaded?.version) ? loaded.operations : undefined;
+    const loaded = JSON.parse(raw), value: unknown = Array.isArray(loaded) ? loaded : [2, 3, 4, 5, 6].includes(loaded?.version) ? loaded.operations : undefined;
     if (!Array.isArray(value) || value.length > 100 || value.some(row => !row || !uuid.test(row.id) || !kinds.includes(row.kind)
       || !keyPattern.test(row.requestKey) || !uuid.test(row.challengeId) || !proofPattern.test(row.proof)
       || !["pending", "completed", "cancelled"].includes(row.status) || row.ownerId !== undefined && (typeof row.ownerId !== "string" || row.ownerId.length > 191)
@@ -70,6 +71,14 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
         throw new Error("invalid_credential_recovery");
       credentialRecoveryId = loaded.credentialRecoveryId;
     }
+    if (loaded?.closureRecoveryId !== undefined) {
+      if (!uuid.test(loaded.closureRecoveryId) || !records.some(row => row.id === loaded.closureRecoveryId && row.kind === "closure" && row.ownerId))
+        throw new Error("invalid_closure_recovery");
+      closureRecoveryId = loaded.closureRecoveryId;
+    } else if (loaded?.version !== 6) {
+      // 旧槽已保存本人原注销证明；仅迁移最后一份定位，服务端仍复核原目的、主体和申请，缓存不授业务权。
+      closureRecoveryId = records.filter(row => row.kind === "closure" && row.ownerId).at(-1)?.id;
+    }
     const pending = Array.isArray(loaded) ? [] : loaded.verifications;
     if (!Array.isArray(pending) || pending.length > 100 || pending.some(row => !row || !keyPattern.test(row.requestKey)
       || !purposes.includes(row.purpose) || typeof row.maskedPhone !== "string" || !/^[+0-9*]{1,32}$/u.test(row.maskedPhone)
@@ -81,7 +90,7 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
       ...(row.grant ? { grant: row.grant } : {}), ...(row.invitation ? { invitation: row.invitation } : {}),
       // 旧缓存没有消费状态，必须查询原记录，不能将缺字段解释为尚未使用。
       ...(row.summary && typeof row.summary.consumed === "boolean" ? { summary: checkedSummary(row.summary) } : {}) }));
-    const previousActions = [4, 5].includes(loaded?.version) ? loaded.actions : [];
+    const previousActions = [4, 5, 6].includes(loaded?.version) ? loaded.actions : [];
     if (!Array.isArray(previousActions) || previousActions.length > 100 || previousActions.some(row => !row || !uuid.test(row.id)
       || !keyPattern.test(row.requestKey) || !uuid.test(row.challengeId) || !proofPattern.test(row.proof) || !proofPattern.test(row.grant)
       || row.verificationRequestKey !== undefined && !keyPattern.test(row.verificationRequestKey)
@@ -89,11 +98,12 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
       || new Set(previousActions.map(row => row.requestKey)).size !== previousActions.length) throw new Error("invalid_public_action_recovery");
     actions = previousActions.map(({ id, requestKey, challengeId, proof, grant, status, verificationRequestKey }) => ({ id, requestKey, challengeId, proof, grant, status,
       ...(verificationRequestKey ? { verificationRequestKey } : {}) }));
-    if (storage) storage.setItem(input.storageKey, JSON.stringify({ version: 5, operations: records, verifications, credentialRecoveryId, actions }));
-  } catch { writable = false; records = []; verifications = []; actions = []; credentialRecoveryId = undefined; }
-  // 改号仅留下本标签明确发起的单个原结果入口。另一账号登录会清除此入口，加载/未核会话不显示它。
+    if (storage) storage.setItem(input.storageKey, JSON.stringify({ version: 6, operations: records, verifications, credentialRecoveryId, closureRecoveryId, actions }));
+  } catch { writable = false; records = []; verifications = []; actions = []; credentialRecoveryId = undefined; closureRecoveryId = undefined; }
+  // 改号与注销各保留本标签最后一份原结果定位。另一账号登录清除它们，加载/未核会话不展示原身份。
   const visible = (record: StoredRecovery) => input.owner() ? record.ownerId === input.owner() || record.receipt?.account?.id === input.owner()
-    : input.signedOut() && (!record.ownerId || record.kind === "change_phone" && record.id === credentialRecoveryId);
+    : input.signedOut() && (!record.ownerId || record.kind === "change_phone" && record.id === credentialRecoveryId
+      || record.kind === "closure" && record.id === closureRecoveryId);
   function emit() {
     projected = records.filter(visible).map(({ id, kind, status, receipt }) => ({ id, kind, status, ...(receipt ? { receipt } : {}) }));
     const visibleVerifications = verifications.filter(record => record.purpose === "public_action"
@@ -114,7 +124,7 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
   }
   function save() {
     if (disposed || !writable || !storage) throw new ClientError("storage_unavailable");
-    try { const raw = JSON.stringify({ version: 5, operations: records, verifications, credentialRecoveryId,
+    try { const raw = JSON.stringify({ version: 6, operations: records, verifications, credentialRecoveryId, closureRecoveryId,
       actions: actions.map(({ id, requestKey, challengeId, proof, grant, status, verificationRequestKey }) => ({ id, requestKey, challengeId, proof, grant, status,
         ...(verificationRequestKey ? { verificationRequestKey } : {}) })) });
       if (raw.length > 256 * 1024) throw new Error("recovery_limit"); storage.setItem(input.storageKey, raw); }
@@ -125,14 +135,17 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
     if (!writable || disposed) throw new ClientError("storage_unavailable");
     if (!keyPattern.test(proof.requestKey) || !uuid.test(proof.challengeId) || !proofPattern.test(proof.proof)) throw new ClientError("proof_invalid");
     if (records.some(record => record.kind === kind && record.requestKey === proof.requestKey)) throw new ClientError("operation_pending");
-    if (records.length >= 100) { records = records.filter(record => record.status === "pending"); }
+    if (records.length >= 100) { records = records.filter(record => record.status === "pending"
+      || record.id === credentialRecoveryId || record.id === closureRecoveryId); }
     if (!records.some(record => record.id === credentialRecoveryId)) credentialRecoveryId = undefined;
+    if (!records.some(record => record.id === closureRecoveryId)) closureRecoveryId = undefined;
     if (records.length >= 100) throw new ClientError("storage_unavailable");
     const record: StoredRecovery = { id: crypto.randomUUID(), kind, requestKey: proof.requestKey, challengeId: proof.challengeId,
       proof: proof.proof, ownerId: input.owner(), sessionRevision: input.ownerSession(), status: "pending" };
-    if (kind === "change_phone") {
+    if (kind === "change_phone" || kind === "closure") {
       if (!record.ownerId || !record.sessionRevision) throw new ClientError("anonymous");
-      credentialRecoveryId = record.id;
+      if (kind === "change_phone") credentialRecoveryId = record.id;
+      else closureRecoveryId = record.id;
     }
     records = [...records, record]; save(); return record.id;
   }
@@ -271,8 +284,14 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
       return input.request<ClientRegistrationProgress>(`${PLATFORM_EXTERNAL_CLIENT_PATH}/registration/status`, life,
         { method: "post", data: { requestKey: record.requestKey, challengeId: record.challengeId, proof: record.proof } });
     },
+    closureProgress(id, life) {
+      const record = original(id); if (record.kind !== "closure") throw new ClientError("denied");
+      return input.request<ClientClosureProgress>(`${PLATFORM_EXTERNAL_CLIENT_PATH}/closure/status`, life,
+        { method: "post", data: { requestKey: record.requestKey, challengeId: record.challengeId, proof: record.proof } });
+    },
     dismissCompleted(id) { const record = original(id); if (record.status === "pending") throw new ClientError("operation_pending");
       if (credentialRecoveryId === id) credentialRecoveryId = undefined;
+      if (closureRecoveryId === id) closureRecoveryId = undefined;
       records = records.filter(row => row.id !== id); save(); },
     async verifyPublicAction(value, life) {
       life.assertCurrent();
@@ -303,6 +322,7 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
     adopt(ownerId: string, authenticatedRecordId?: string) { records = records.filter(record => !record.ownerId || record.ownerId === ownerId);
       verifications = verifications.filter(record => !record.ownerId || record.ownerId === ownerId);
       if (!records.some(record => record.id === credentialRecoveryId && record.ownerId === ownerId)) credentialRecoveryId = undefined;
+      if (!records.some(record => record.id === closureRecoveryId && record.ownerId === ownerId)) closureRecoveryId = undefined;
       for (const record of records) if (record.receipt?.account?.id === ownerId || record.id === authenticatedRecordId && record.kind === "sms_login") record.ownerId = ownerId;
       try { save(); } catch { /* 身份切换仍清内存。 */ } },
     refreshVisibility() { if (!input.owner()) for (const record of records) if (record.ownerId) delete record.receipt;

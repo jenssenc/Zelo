@@ -1,7 +1,7 @@
 /** 外部客户账号端口，不拥有令牌或Core业务；认证恢复证明由原浏览器认证适配私有保存。 */
 import type { ClientLifetime } from "./contracts";
 import type { ClientVerificationRequest, ClientVerificationSummary, ClientVerificationProof, ClientRegistrationRequest,
-  ClientOperationReceipt, ClientRegistrationProgress, ExternalClientPolicySummary, ExternalClientOwnAccount,
+  ClientOperationReceipt, ClientRegistrationProgress, ClientClosureProgress, ExternalClientPolicySummary, ExternalClientOwnAccount,
   ClientResetPasswordRequest, ClientChangePhoneRequest, ClientClosureRequest,
   PublicActionVerificationResponse, PublicActionVerificationResult, PublicActionVerificationRequest, PublicActionGrantSummary,
   ClientVerificationPurpose, ClientAccountOriginalResult } from "@rental-os/platform-contracts/external-client";
@@ -39,6 +39,8 @@ export interface ExternalCustomerAccountPort {
   readReceipt(id: string, lifetime: ClientLifetime): Promise<ClientAccountOriginalResult>;
   cancelRecovery(id: string, lifetime: ClientLifetime): Promise<ClientAccountOriginalResult>;
   registrationProgress(id: string, lifetime: ClientLifetime): Promise<ClientRegistrationProgress>;
+  /** 注销或拒绝处理撤销会话后，仍只按原证明查询同一申请。 */
+  closureProgress(id: string, lifetime: ClientLifetime): Promise<ClientClosureProgress>;
   dismissCompleted(id: string): void;
   verifyPublicAction(input: PublicActionVerificationRequest, lifetime: ClientLifetime): Promise<PublicActionVerificationResponse>;
   publicActionRecoveries(grant: string): readonly PublicActionVerificationRecovery[];

@@ -2,7 +2,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
-import type { ExternalClientApplication, ExternalClientPolicy, ExternalClientPolicySummary, ClientOperationReceipt, ClientRegistrationProgress,
+import type { ExternalClientApplication, ExternalClientPolicy, ExternalClientPolicySummary, ClientOperationReceipt, ClientRegistrationProgress, ClientClosureProgress,
   ClientProofSubmission, ClientRegistrationRequest, ExternalClientSummary, ClientAccountOriginalResult, ClientVerificationPurpose,
   ClientManagementOriginal, ClientManagementResult } from "@rental-os/platform-contracts/external-client";
 import { PLATFORM_CLIENT_MANAGE_PERMISSION } from "@rental-os/platform-contracts/external-client";
@@ -394,6 +394,26 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
       // 注册证明只恢复原开户及审核状态，不把此长期原定位扩成读取后来登录号码/资料的权利。
       return { account: { ...original.receipt.account, state: account.state, revision: account.revision },
         ...(rows[0] ? { application: applicationSummary(rows[0]) } : {}) };
+    }, { isolationLevel: "ReadCommitted" });
+  }
+  async closureProgress(tenantId: string, input: ClientProofSubmission, address: TrustedPublicRequest): Promise<ClientClosureProgress> {
+    await this.host.verification.limitRecovery(tenantId, address);
+    return this.host.database.$transaction(async tx => {
+      await lockClientTenant(tx, tenantId);
+      const id = this.operationId(tenantId, "closure", input.requestKey), original = await readClientOperation(tx, tenantId, id);
+      const application = original?.receipt.application;
+      if (!original || original.kind !== "closure" || original.challengeId !== input.challengeId || !original.actorId
+        || !application || application.kind !== "closure" || application.userId !== original.actorId)
+        throw new ForbiddenException("原注销申请不能核定");
+      const challenge = await this.host.verification.recoveryProof(tx, tenantId, input.challengeId, input.proof, "closure", id);
+      if (!challenge.consumedAt || challenge.subjectId !== original.actorId) throw new ForbiddenException("原注销证明与申请主体不匹配");
+      const rows = await tx.$queryRaw<ApplicationRow[]>`SELECT id,userId,kind,state,reason,decisionReason,handledAt,revision,createdAt
+        FROM platform_client_applications WHERE tenantId=${tenantId} AND id=${application.id} AND userId=${original.actorId} AND kind='closure' FOR UPDATE`;
+      if (rows.length !== 1) throw new ServiceUnavailableException("原注销申请处理进度不可核定");
+      const current = applicationSummary(rows[0]);
+      // 审核会撤销会话。原消费证明只恢复这份申请的结果，不能查询后来申请或账号资料，也不改变原提交回执。
+      return { application: { ...application, state: current.state, revision: current.revision,
+        ...(current.decisionReason ? { decisionReason: current.decisionReason } : {}), ...(current.handledAt ? { handledAt: current.handledAt } : {}) } };
     }, { isolationLevel: "ReadCommitted" });
   }
   async invite(input: { requestKey: string; phone: string; displayName: string }) {

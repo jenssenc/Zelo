@@ -78,6 +78,8 @@ export const EXTERNAL_CLIENT_HTTP = [
   { id: "account_cancel", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/cancel-original`, access: "anonymous", request: accountOriginal, response: accountResult },
   { id: "grant_original", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/grant/status`, access: "anonymous", request: grantOriginal, response: grantResult },
   { id: "grant_cancel", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/grant/cancel`, access: "anonymous", request: grantOriginal, response: grantResult },
+  { id: "closure_status", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/closure/status`, access: "anonymous", request: proofSubmission,
+    response: z.object({ application }).strict() },
 ] as const;
 export const PUBLIC_PORTAL_HTTP = [
   { id: "public_prepare", method: "POST", path: `${PLATFORM_PUBLIC_CORE_PATH}/operations/prepare`, access: "anonymous", request: publicPreparationRequest, response: publicPreparationResponse },
@@ -140,6 +142,7 @@ export class ExternalClientController {
   @Post("receipt") async receipt(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.receipt(await this.tenant(req), parse(EXTERNAL_CLIENT_HTTP[7].request, body), req); }
   @Post("cancel-original") async cancelOriginal(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.cancelOriginal(await this.tenant(req), parse(accountOriginal, body), req); }
   @Post("registration/status") async progress(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.registrationProgress(await this.tenant(req), parse(proofSubmission, body), req); }
+  @Post("closure/status") async closureProgress(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.closureProgress(await this.tenant(req), parse(proofSubmission, body), req); }
   @Get("account") async account(@Req() req: TrustedPublicRequest) { return this.runtime.customers.ownAccount(await this.tenant(req), (await this.actor(req))!); }
   @Post("change-phone") async changePhone(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.changePhone(await this.tenant(req), (await this.actor(req))!, parse(changePhoneRequest, body)); }
   @Post("closure") async closure(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.requestClosure(await this.tenant(req), (await this.actor(req))!, parse(closureRequest, body)); }

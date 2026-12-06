@@ -5,7 +5,7 @@ import { ClientError, clientErrorText, type ClientLifetime, type ClientLocale, t
   type ExternalClientRecovery, type ExternalClientOperationKind, type ClientVerificationRecovery,
   type PublicActionVerificationRecovery } from "@rental-os/platform-client-contracts";
 import type { ClientVerificationPurpose, ClientVerificationProof, ClientVerificationSummary, ExternalClientPolicySummary,
-  ClientRegistrationProgress, ExternalClientOwnAccount, PublicActionVerificationResponse } from "@rental-os/platform-contracts/external-client";
+  ClientRegistrationProgress, ClientClosureProgress, ExternalClientOwnAccount, PublicActionVerificationResponse } from "@rental-os/platform-contracts/external-client";
 
 type Props = { view: ClientView; locale: ClientLocale };
 type PhoneProof = { phone: string; requestKey: string; proof: ClientVerificationProof };
@@ -14,6 +14,7 @@ const errorCode = (error: unknown) => error instanceof ClientError ? error.code 
 const stateLabels = { pending: ["待开通", "Pending activation"], active: ["已开通", "Active"], rejected: ["开通未通过", "Registration rejected"],
   suspended: ["已停用", "Suspended"], closure_pending: ["注销审核中", "Closure under review"], closed: ["已注销", "Closed"] } as const;
 const stateLabel = (state: keyof typeof stateLabels, locale: ClientLocale) => stateLabels[state][locale === "en-US" ? 1 : 0];
+const closureLabels = { pending: ["注销审核中", "Closure under review"], approved: ["已注销", "Closed"], rejected: ["注销未通过", "Closure rejected"] } as const;
 const kindLabel: Record<ExternalClientOperationKind, readonly [string, string]> = { registration: ["客户注册", "Registration"], sms_login: ["短信登录", "SMS sign-in"],
   reset_password: ["找回密码", "Password recovery"], change_phone: ["变更登录手机号", "Login phone change"], closure: ["注销申请", "Account closure"] };
 const emptyRecoveries: readonly ExternalClientRecovery[] = [];
@@ -50,17 +51,27 @@ function AccountForm({ onSubmit, children, busy }: { onSubmit(): Promise<void>; 
 export function ExternalClientRecoveries({ view, locale }: Props) {
   const port = view.runtime.session.externalCustomer;
   const records = useRecoveries(view);
-  const [progress, setProgress] = useState<Record<string, ClientRegistrationProgress>>({});
+  const [progress, setProgress] = useState<Record<string, ClientRegistrationProgress | ClientClosureProgress>>({});
   const command = useCommand(view, "external-receipts");
+  const generation = view.getSnapshot().generation;
+  useEffect(() => { setProgress({}); }, [view, generation]);
+  useEffect(() => {
+    const clear = () => setProgress({});
+    document.addEventListener("visibilitychange", clear); window.addEventListener("pagehide", clear);
+    return () => { document.removeEventListener("visibilitychange", clear); window.removeEventListener("pagehide", clear); };
+  }, []);
   if (!port || !records.length) return null;
   const en = locale === "en-US";
   return <section className="zc-receipts"><h2>{en ? "Your requests" : "我的申请与原结果"}</h2>
-    <ul>{records.map(record => <li key={record.id}><div>
-      <strong>{kindLabel[record.kind][en ? 1 : 0]}</strong><span>{progress[record.id] ? stateLabel(progress[record.id].account.state, locale)
+    <ul>{records.map(record => { const current = progress[record.id]; return <li key={record.id}><div>
+      <strong>{kindLabel[record.kind][en ? 1 : 0]}</strong><span>{current && "account" in current ? stateLabel(current.account.state, locale)
+        : current?.application?.kind === "closure" ? closureLabels[current.application.state][en ? 1 : 0]
         : record.status === "pending" ? en ? "Result unconfirmed" : "结果待核对" : record.status === "cancelled" ? en ? "Original request closed" : "原请求已关闭" : en ? "Request completed" : "请求已完成"}</span>
-      {progress[record.id]?.application && <><p>{progress[record.id].application!.reason}</p>
-        {progress[record.id].application!.decisionReason && <p>{en ? "Review: " : "审核依据："}{progress[record.id].application!.decisionReason}</p>}</>}
-    </div><div className="zc-controls"><ActionButton variant="secondary" label={en ? "Check original result" : "查询原结果"} disabled={command.busy}
+      {current?.application && <><p>{current.application.reason}</p>
+        {current.application.decisionReason && <p>{en ? "Review: " : "审核依据："}{current.application.decisionReason}</p>}
+        {current.application.handledAt && <p>{en ? "Reviewed at: " : "审核时间："}{current.application.handledAt}</p>}</>}
+    </div><div className="zc-controls"><ActionButton variant="secondary" label={record.kind === "registration" || record.kind === "closure"
+      ? en ? "Check request progress" : "查询申请进度" : en ? "Check original result" : "查询原结果"} disabled={command.busy}
       onAction={() => command.run(async life => {
         const result = await port.readReceipt(record.id, life);
         if (!life.current()) return;
@@ -68,13 +79,16 @@ export function ExternalClientRecoveries({ view, locale }: Props) {
         if (result.state === "completed" && record.kind === "registration") {
           const current = await port.registrationProgress(record.id, life); life.assertCurrent();
           setProgress(value => ({ ...value, [record.id]: current }));
+        } else if (result.state === "completed" && record.kind === "closure") {
+          const current = await port.closureProgress(record.id, life); life.assertCurrent();
+          setProgress(value => ({ ...value, [record.id]: current }));
         }
       })} />
       {record.status === "pending" && <ConfirmAction tone="neutral" label={en ? "Close original request" : "关闭原请求"} disabled={command.busy}
         onConfirm={() => command.run(async life => { await port.cancelRecovery(record.id, life); })} />}
       {record.status !== "pending" && <ActionButton variant="secondary" label={en ? "Remove local reference" : "清除本机记录"} disabled={command.busy}
         onAction={() => command.run(async life => { life.assertCurrent(); port.dismissCompleted(record.id); })} />}
-    </div></li>)}</ul><Feedback code={command.error} locale={locale} />
+    </div></li>; })}</ul><Feedback code={command.error} locale={locale} />
   </section>;
 }
 

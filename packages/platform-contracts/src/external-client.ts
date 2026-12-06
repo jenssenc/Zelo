@@ -93,6 +93,10 @@ export interface ClientRegistrationProgress {
   readonly account: ExternalClientSummary;
   readonly application?: ExternalClientApplication;
 }
+/** 原注销证明只读取同一申请的处理进度，不恢复账号登录、资料或Core业务权限。 */
+export interface ClientClosureProgress {
+  readonly application: ExternalClientApplication;
+}
 export interface ClientOperationReceipt {
   readonly operationId: string;
   readonly kind: string;
