@@ -31,12 +31,14 @@ const publicDataSdkVersions = new Map([
   ['0.2.13', Object.freeze({ ...publicDataSdk, version: '0.2.13', declaration: '0.2.13',
     archive: 'vendor/ai-native-data-public-0.2.13.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.13.tgz' })],
   ['0.2.15', Object.freeze({ ...publicDataSdk, version: '0.2.15', declaration: '0.2.15',
-    archive: 'vendor/ai-native-data-public-0.2.15.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.15.tgz' })]
+    archive: 'vendor/ai-native-data-public-0.2.15.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.15.tgz' })],
+  ['0.2.17', Object.freeze({ ...publicDataSdk, version: '0.2.17', declaration: '0.2.17',
+    archive: 'vendor/ai-native-data-public-0.2.17.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.17.tgz' })]
 ]);
 /** 由固定源码的 package.public.json 选择准确归档；未知版本不猜测路径或放宽范围。 */
 function publicDataSdkFor(metadata) {
   const selected = publicDataSdkVersions.get(metadata?.version);
-  if (!selected || metadata.name !== selected.packageName) throw Error('公共数据 SDK 仅接受固定源码的 0.2.3、0.2.5、0.2.7、0.2.9、0.2.11、0.2.13 或 0.2.15');
+  if (!selected || metadata.name !== selected.packageName) throw Error('公共数据 SDK 仅接受固定源码的 0.2.3、0.2.5、0.2.7、0.2.9、0.2.11、0.2.13、0.2.15 或 0.2.17');
   return selected;
 }
 function publicDataSdkLock(metadata, bytes) {

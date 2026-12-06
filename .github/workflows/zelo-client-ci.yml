@@ -613,7 +613,8 @@ jobs:
               ] }] });
             }
             async function fill(selector, value) {
-              const element = await waitFor(() => dom('return document.querySelector(arguments[0])', selector), selector);
+              // 退出先隐藏旧身份，原撤销完成后才解除表单忙状态；出现不等于已经可输入。
+              const element = await waitFor(() => dom('const e = document.querySelector(arguments[0]); return e?.checkVisibility() && !e.disabled && !e.readOnly ? e : null', selector), selector);
               await driver(`${prefix}/element/${element['element-6066-11e4-a52e-4f735466cecf']}/value`, { text: value });
             }
             for (const [surface, port, account, password, order] of [

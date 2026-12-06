@@ -17,6 +17,7 @@
     "packages/example-tickets-core",
     "packages/mcp-server",
     "packages/platform-admin",
+    "packages/platform-client-auth-web",
     "packages/platform-client-contracts",
     "packages/platform-client-web",
     "packages/platform-contracts",

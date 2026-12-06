@@ -1,5 +1,7 @@
 # 公共 SaaS 服务
 
+新 Core 客户网站可从 `/client-auth` [显式接入公共客户身份](src/modules/client-auth/README.md)：复用原公共账号、会话算法和同事务主体，固定 `client` 受众；客户组织、对象及业务操作仍由所属 Core 核验，默认管理宿主不自动开启。
+
 受控宿主从`/automation`使用[可靠事件与自动化](src/modules/automation/README.md)，复用唯一数据库、原AsyncJob及Core动作权威，worker默认关闭。零Core根已挂载受权管理HTTP；所选Core静态接入事实和原结果。
 
 自部署维护者和原任务消费者从 `/diagnostics` 使用[分层状态、有界采样与当前权限投影](src/diagnostics/README.md)。详细 HTTP 沿原 SaaS 会话/角色复验，原 `/health` 仍只给最小存活信息。

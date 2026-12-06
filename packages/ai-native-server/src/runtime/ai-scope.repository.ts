@@ -181,7 +181,7 @@ export class PublicTenantNativeTaskScopes extends AiScopeRepository {
   async resolveTaskOwner(taskId: string, access: ReturnType<typeof aiTaskAccessFromContext>,
     credential?: object, operation?: AiTaskRepositoryOperation) {
     // Other actor predicates (including automation policy expiry) keep the ORM path.
-    if (access.scope.kind !== 'TENANT' || access.actor.kind !== 'user' || access.audience !== 'OPERATOR')
+    if (access.scope.kind !== 'TENANT' || access.actor.kind !== 'user' || !['OPERATOR', 'CLIENT'].includes(access.audience))
       throw new AiScopeResolutionError('AI_ACCESS_DENIED');
     const initial = credential === undefined ? await this.current() : this.adjacentIdentity(credential, taskId, operation);
     const columns = initial.columns;

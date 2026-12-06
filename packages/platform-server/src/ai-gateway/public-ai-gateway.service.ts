@@ -74,7 +74,7 @@ export class PublicAiGatewayService<TToolRequest = never> implements AiGatewayPo
     if (!isAiExecutionContext(value)) throw new ModelGatewayError('FORBIDDEN');
     const scope = value.scope;
     const platformCall = scope.kind === 'platform' && value.audience === 'operator' && value.actor.kind === 'saas_admin';
-    const tenantCall = this.tenantScope && scope.kind === 'tenant' && value.audience === 'operator' && value.actor.kind === 'user';
+    const tenantCall = this.tenantScope && scope.kind === 'tenant' && ['operator', 'client'].includes(value.audience) && value.actor.kind === 'user';
     const workspaceCall = scope.kind === 'workspace' && ['operator', 'staff', 'client', 'automation'].includes(value.audience)
       && (value.audience === 'client' ? value.actor.kind === 'customer'
         : value.audience === 'automation' ? value.actor.kind === 'automation' : value.actor.kind === 'user');

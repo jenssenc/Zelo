@@ -22,6 +22,8 @@ export interface ClientScope {
 
 export type ClientSession =
   | { readonly status: "loading" | "anonymous" | "unavailable" }
+  | { readonly status: "password_required"; readonly sessionRevision: string;
+      readonly displayName: string; readonly tenantName: string }
   | { readonly status: "authenticated"; readonly scope: ClientScope; readonly displayName: string;
       readonly tenantName: string; readonly workspaceName?: string; readonly locationName?: string };
 
@@ -50,6 +52,8 @@ export interface ClientSessionPort {
   signIn(fields: Readonly<Record<string, string>>, lifetime: ClientLifetime): Promise<void>;
   /** 同步清理原私有会话和缓存，再沿原凭据撤销；旧撤销不得清除新登录。 */
   signOut(): Promise<void>;
+  /** 强制改密不授业务范围；原服务确认并重新投影会话后才能进入 authenticated。 */
+  changePassword?(input: { readonly currentPassword: string; readonly newPassword: string }, lifetime: ClientLifetime): Promise<void>;
   scopeChoices?(lifetime: ClientLifetime): Promise<readonly ClientScopeChoice[]>;
   /** id 仅定位候选；原服务复权成功后才采用新范围。 */
   selectScope?(id: string, lifetime: ClientLifetime): Promise<void>;
@@ -153,7 +157,8 @@ export interface ClientOperationStore {
 }
 
 export class ClientError extends Error {
-  constructor(readonly code: "stale" | "anonymous" | "denied" | "disabled" | "unavailable" | "route_missing" | "operation_pending") {
+  constructor(readonly code: "stale" | "anonymous" | "denied" | "disabled" | "unavailable" | "route_missing" | "operation_pending"
+    | "auth_invalid" | "auth_limited" | "auth_pending" | "password_invalid" | "password_unknown" | "signout_unknown") {
     super(code); this.name = "ClientError";
   }
 }

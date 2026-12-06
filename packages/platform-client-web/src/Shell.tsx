@@ -15,6 +15,28 @@ export interface ClientShellProps {
 }
 const values = (form: HTMLFormElement) => Object.fromEntries([...new FormData(form)].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 
+function PasswordForm({ view, locale, busy }: { view: ClientView; locale: ClientLocale; busy: boolean }) {
+  const [mismatch, setMismatch] = useState(false), prefix = useId();
+  const confirmation = useRef<HTMLInputElement>(null);
+  const t = (text: ClientMessage) => translateAdminText(text, locale, undefined, CLIENT_ENGLISH);
+  return <form aria-busy={busy} onSubmit={event => {
+    event.preventDefault();
+    if (busy) return;
+    const input = values(event.currentTarget);
+    if (input.newPassword !== input.confirmPassword) { setMismatch(true); confirmation.current?.focus(); return; }
+    event.currentTarget.reset(); setMismatch(false);
+    void view.changePassword({ currentPassword: input.currentPassword, newPassword: input.newPassword });
+  }}>
+    <label htmlFor={`${prefix}-current`}>{t("当前密码")}<input id={`${prefix}-current`} name="currentPassword" type="password" autoComplete="current-password" maxLength={1024} required disabled={busy} /></label>
+    <label htmlFor={`${prefix}-new`}>{t("新密码")}<input id={`${prefix}-new`} name="newPassword" type="password" autoComplete="new-password" maxLength={1024} required disabled={busy} onInput={() => setMismatch(false)} /></label>
+    <label htmlFor={`${prefix}-confirm`}>{t("确认新密码")}<input ref={confirmation} id={`${prefix}-confirm`} name="confirmPassword" type="password" autoComplete="new-password" maxLength={1024} required disabled={busy}
+      aria-invalid={mismatch || undefined} aria-describedby={mismatch ? `${prefix}-error` : undefined} onInput={() => setMismatch(false)} /></label>
+    {mismatch && <p id={`${prefix}-error`} role="alert">{t("两次输入的新密码不一致。")}</p>}
+    <div className="zc-controls"><button type="submit" className="zc-primary" disabled={busy}>{t("保存密码并继续")}</button>
+      <button type="button" onClick={() => { void view.signOut(); }}>{t("退出登录")}</button></div>
+  </form>;
+}
+
 function ActionForm({ action, view, locale, disabled }: { action: ClientAction; view: ClientView; locale: ClientLocale; disabled: boolean }) {
   const [open, setOpen] = useState(false), prefix = useId();
   const t = (text: ClientMessage) => translateAdminText(text, locale, undefined, CLIENT_ENGLISH);
@@ -110,14 +132,18 @@ export function ClientShell({ view, brand, initialLocale = "zh-CN", initialDark 
         </section>}
       </main>
     </> : <main className="zc-login" key={state.generation}>
-      <h1>{t(staff ? "门店工作台" : "客户服务")}</h1>
+      <h1>{t(session.status === "password_required" ? "更新登录密码" : staff ? "门店工作台" : "客户服务")}</h1>
       {session.status === "anonymous" ? <><p>{t(staff ? "使用你的员工账号登录。" : "使用你的客户账号登录。")}</p>
-        <form onSubmit={event => { event.preventDefault(); const input = values(event.currentTarget); event.currentTarget.reset(); void view.signIn(input); }}>
-          {view.runtime.session.loginFields.map(field => <label key={field.name} htmlFor={`login-${field.name}`}>{field.label[locale]}<input id={`login-${field.name}`} name={field.name} type={field.kind} autoComplete={field.autocomplete} required /></label>)}
-          <button type="submit" className="zc-primary">{t("登录")}</button>
-        </form></> : <p role="status">{t(session.status === "loading" ? "正在核对会话…" : "当前登录服务不可用。")}</p>}
-      {session.status === "unavailable" && <div className="zc-controls"><button type="button" onClick={() => { void view.refreshSession(); }}>{t("重新连接")}</button>
-        <button type="button" onClick={() => { void view.signOut(); }}>{t("重新登录")}</button></div>}
+        <form aria-busy={state.sessionBusy} onSubmit={event => { event.preventDefault(); if (state.sessionBusy) return; const input = values(event.currentTarget); event.currentTarget.reset(); void view.signIn(input); }}>
+          {view.runtime.session.loginFields.map(field => <label key={field.name} htmlFor={`login-${field.name}`}>{field.label[locale]}<input id={`login-${field.name}`} name={field.name} type={field.kind} autoComplete={field.autocomplete} required disabled={state.sessionBusy} /></label>)}
+          <button type="submit" className="zc-primary" disabled={state.sessionBusy}>{t("登录")}</button>
+        </form></> : session.status === "password_required" ? <>
+          <p>{session.displayName} · {session.tenantName}</p><p>{t("继续使用前，请先更新登录密码。")}</p>
+          <PasswordForm view={view} locale={locale} busy={state.sessionBusy} />
+        </> : <p role="status">{t(session.status === "loading" ? "正在核对会话…" : "当前登录服务不可用。")}</p>}
+      {session.status === "unavailable" && <div className="zc-controls"><button type="button" disabled={state.sessionBusy} onClick={() => { void view.refreshSession(); }}>{t("重新连接")}</button>
+        <button type="button" disabled={state.sessionBusy} onClick={() => { void view.signOut(); }}>{t("重新登录")}</button></div>}
+      {session.status === "loading" && <button type="button" onClick={() => { void view.signOut(); }}>{t("取消")}</button>}
       {feedback?.status === "error" && <p role="alert">{clientErrorText(feedback.code, locale)}</p>}
     </main>}
   </div>;
