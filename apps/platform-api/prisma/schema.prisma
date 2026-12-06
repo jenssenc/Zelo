@@ -50,6 +50,13 @@ enum ConfigStatus {
 }
 
 model Tenant {
+  externalClientPolicy ExternalClientPolicy?
+  externalClients ExternalClientAccount[]
+  clientChallenges ClientVerificationChallenge[]
+  clientOperations ExternalClientOperation[]
+  clientApplications ExternalClientApplication[]
+  publicActionGrants PublicActionGrant[]
+  clientCoreAdmissions ClientCoreAdmission[]
   serviceIdentities ServiceIdentity[]
   federationProviders FederationProvider[]
   federationPolicy FederationPolicy?
@@ -126,6 +133,7 @@ model OrganizationUnit {
 }
 
 model User {
+  externalClientAccount ExternalClientAccount?
   ownedServiceIdentities ServiceIdentity[]
   federationBindings FederationBinding[]
   id                 String            @id @default(uuid())
@@ -136,6 +144,8 @@ model User {
   roleId             String?
   role               Role?             @relation(fields: [roleId], references: [id])
   account            String
+  /// 持久身份类别；旧账号保持internal，external禁止员工角色/后台/员工席位。
+  identityKind       String            @default("internal") @db.VarChar(16)
   displayName        String
   phone              String?
   passwordHash       String
@@ -159,7 +169,135 @@ model User {
   /// 保留原租户/账号复合身份键；Core成员或业务关联仍须指向同租户账号。
   @@unique([tenantId, id], map: "users_tenant_id_key")
   @@index([tenantId, organizationId])
+  @@index([tenantId, identityKind, isActive], map: "users_identity_seats_idx")
 
+}
+
+model ExternalClientPolicy {
+  tenantId String @id
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  revision Int @default(1)
+  policy Json
+  updatedBy String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@map("platform_client_policies")
+}
+
+model ExternalClientAccount {
+  userId String @id
+  tenantId String
+  user User @relation(fields: [tenantId, userId], references: [tenantId, id], onDelete: Restrict)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  phone String @db.VarChar(32)
+  state String @db.VarChar(24)
+  revision Int @default(1)
+  agreementVersion String @db.VarChar(100)
+  phoneVerifiedAt DateTime?
+  invitationHash String? @db.Char(64)
+  invitationExpiresAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([tenantId, userId], map: "platform_clients_tenant_user_key")
+  @@unique([tenantId, phone], map: "platform_clients_phone_key")
+  @@index([tenantId, state, createdAt, userId], map: "platform_clients_list_idx")
+  @@map("platform_customer_accounts")
+}
+
+model ClientVerificationChallenge {
+  id String @id @db.VarChar(36)
+  tenantId String
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  requestKeyHash String @db.Char(64)
+  inputHash String @db.Char(64)
+  purpose String @db.VarChar(32)
+  phone String @db.VarChar(32)
+  subjectId String?
+  credentialVersion Int?
+  bindingHash String @db.Char(64)
+  codeHash String @db.Char(64)
+  attempts Int @default(0)
+  delivery String @db.VarChar(16)
+  provider String? @db.VarChar(64)
+  externalRequestId String? @db.VarChar(191)
+  expiresAt DateTime
+  verifiedAt DateTime?
+  proofHash String? @db.Char(64)
+  proofExpiresAt DateTime?
+  consumedAt DateTime?
+  operationId String? @db.Char(64)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([tenantId, requestKeyHash], map: "platform_client_challenges_request_key")
+  @@index([tenantId, phone, createdAt], map: "platform_client_challenges_phone_idx")
+  @@index([expiresAt], map: "platform_client_challenges_expiry_idx")
+  @@map("platform_client_challenges")
+}
+
+model ClientCoreAdmission {
+  tenantId String
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  userId String
+  coreId String @db.VarChar(128)
+  createdAt DateTime @default(now())
+  @@id([tenantId, userId, coreId])
+  @@map("platform_client_core_admissions")
+}
+
+model ExternalClientOperation {
+  id String @id @db.Char(64)
+  tenantId String
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  actorId String?
+  challengeId String? @db.VarChar(36)
+  kind String @db.VarChar(32)
+  inputHash String @db.Char(64)
+  receipt Json
+  createdAt DateTime @default(now())
+  @@index([tenantId, actorId, createdAt], map: "platform_client_operations_owner_idx")
+  @@map("platform_client_operations")
+}
+
+model ExternalClientApplication {
+  id String @id @db.VarChar(36)
+  tenantId String
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  userId String
+  kind String @db.VarChar(24)
+  state String @db.VarChar(16)
+  reason String @db.VarChar(1000)
+  revision Int @default(1)
+  handledBy String?
+  handledAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([tenantId, state, kind, createdAt, id], map: "platform_client_applications_pending_idx")
+  @@index([tenantId, userId, kind], map: "platform_client_applications_user_idx")
+  @@map("platform_client_applications")
+}
+
+model PublicActionGrant {
+  id String @id @db.VarChar(36)
+  tenantId String
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tokenHash String @unique(map: "platform_public_grants_token_key") @db.Char(64)
+  verifiedTokenHash String? @unique(map: "platform_public_grants_verified_token_key") @db.Char(64)
+  coreId String @db.VarChar(128)
+  purpose String @db.VarChar(80)
+  objectType String @db.VarChar(80)
+  objectId String @db.VarChar(191)
+  batchId String @db.VarChar(191)
+  version String @db.VarChar(191)
+  phone String @db.VarChar(32)
+  expiresAt DateTime
+  verifiedAt DateTime?
+  revokedAt DateTime?
+  consumedAt DateTime?
+  operationId String? @db.Char(64)
+  createdAt DateTime @default(now())
+  @@index([tenantId, coreId, objectId], map: "platform_public_grants_object_idx")
+  @@index([expiresAt], map: "platform_public_grants_expiry_idx")
+  @@map("platform_public_action_grants")
 }
 
 model UserAppearancePreference {
@@ -985,6 +1123,32 @@ model NotificationSendLog {
   @@index([tenantId, businessType, businessId])
   @@index([tenantId, templateCode, createdAt])
   @@index([tenantId, status, createdAt])
+  @@index([tenantId, targetName, sentAt, id], map: "NotificationSendLog_personal_sent_idx")
+}
+
+/// 仅本人处理状态；通知正文和投递仍由NotificationSendLog负责，原清理事务一并移除状态。
+model PersonalNotificationState {
+  tenantId String @db.VarChar(191)
+  userId String @db.VarChar(191)
+  notificationId String @db.VarChar(191)
+  isRead Boolean
+  archived Boolean
+  revision Int
+  updatedAt DateTime @db.DateTime(3)
+  @@id([tenantId, userId, notificationId])
+  @@map("personal_notification_states")
+}
+
+/// 原键的结果/停止围栏，不保存消息正文；通知清理后保留，避免迟到命令重新执行。
+model PersonalNotificationOperation {
+  tenantId String @db.VarChar(191)
+  userId String @db.VarChar(191)
+  operationId String @db.VarChar(36)
+  requestHash String @db.VarChar(64)
+  receipt Json
+  createdAt DateTime @db.DateTime(3)
+  @@id([tenantId, userId, operationId])
+  @@map("personal_notification_operations")
 }
 
 model ExternalAdapterLog {

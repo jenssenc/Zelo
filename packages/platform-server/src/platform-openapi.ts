@@ -99,7 +99,7 @@ export const PLATFORM_OPENAPI_SCHEMAS = {
   "Platform.SystemUser": object({ id: string, tenantId: string, account: string, displayName: string, phone: string, organizationId: string,
     organizationName: string, roleIds: strings, roleNames: strings, scope: string, isPlatformAdmin: boolean, isSaasAdmin: boolean,
     mustChangePassword: boolean, temporaryPassword: { ...string, readOnly: true }, isActive: boolean, permissions: strings,
-    dataScope: string, locationScope: location
+    dataScope: string, locationScope: location, identityKind: { type: "string", enum: ["internal", "external"] }
   } satisfies Record<keyof SystemUserRow, Schema>, ["id", "tenantId", "account", "displayName", "roleIds", "roleNames", "scope", "isPlatformAdmin", "isActive", "permissions", "dataScope"]),
   "Platform.Users": array("SystemUser"),
   "Platform.SaveUser": object({ id: string,

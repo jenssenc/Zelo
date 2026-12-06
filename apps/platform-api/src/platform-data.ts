@@ -7,7 +7,7 @@ import { mysqlStructureFromMigrations, readMysqlPhysicalData, extendMysqlPublicF
   type MysqlForeignKeyExtension } from "@rental-os/platform-core-host";
 import type { CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
 
-export const PUBLIC_PLATFORM_DATA_VERSION = "0.1.14";
+export const PUBLIC_PLATFORM_DATA_VERSION = "0.1.16";
 const migrations = [
   { id: "platform.foundation", name: "20261115000000_public_foundation", sha256: "b220ba5046f16900f7d475351ec466ae56c8b9c02cc5de703c8ded83784a710a" },
   { id: "platform.core-access", name: "20261115010000_core_access", sha256: "ef03bb4bae3ff0337213cb1f87aa2ebeb8338faec016be05de645dfea54c2411" },
@@ -27,7 +27,9 @@ const migrations = [
   { id: "platform.automation", name: "20261129010000_public_automation", sha256: "ac6026e1d1d701a31ecd75ea527bfa0ac6dfead49f4010302b962879b8dc3254" },
   { id: "platform.commerce", name: "20261129020000_public_commerce", sha256: "baccad53dc0d01fd55ff35437b5d01c57c670ea21c4624597d60d0fdfadf3858" },
   { id: "platform.collaboration", name: "20261129030000_public_collaboration", sha256: "ae6f4e723f5987238ae41e0a47c83c1ef7fcd612e4122cb1f716acb70c00ac57" },
-  { id: "platform.external-integrations", name: "20261129040000_public_external_integrations", sha256: "d231d3fd5f240343ba36f2525247b4efe164e44ef0c624fab5c6c51bbd5c97be" }
+  { id: "platform.external-integrations", name: "20261129040000_public_external_integrations", sha256: "d231d3fd5f240343ba36f2525247b4efe164e44ef0c624fab5c6c51bbd5c97be" },
+  { id: "platform.personal-notifications", name: "20261205000000_public_personal_notifications", sha256: "037dd49ab77dced9919a17adec79e879d32df7dd5a0028d8cb9b3d6508faa57f" },
+  { id: "platform.external-clients", name: "20261207000000_public_external_clients", sha256: "7eebf7c62a10b6e1067fdac944bb29ff0acfb6dd47e90752e2ec629dcc124240" }
 ] as const;
 
 export function createPublicPlatformDataPlan(coreForeignKeys: readonly MysqlForeignKeyExtension[] = []): CoreMysqlDataPlan {

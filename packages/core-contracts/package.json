@@ -8,6 +8,7 @@
   "types": "dist/index.d.ts",
   "typesVersions": {
     "*": {
+      "public-portal": ["dist/public-portal.d.ts"],
       "external-webhooks": ["dist/external-webhooks.d.ts"],
       "connectors": ["dist/connectors.d.ts"],
       "federation": ["dist/federation.d.ts"],
@@ -75,6 +76,7 @@
     }
   },
   "exports": {
+    "./public-portal": { "types": "./dist/public-portal.d.ts", "default": "./dist/public-portal.js" },
     "./external-webhooks": { "types": "./dist/external-webhooks.d.ts", "default": "./dist/external-webhooks.js" },
     "./connectors": { "types": "./dist/connectors.d.ts", "default": "./dist/connectors.js" },
     "./federation": { "types": "./dist/federation.d.ts", "default": "./dist/federation.js" },

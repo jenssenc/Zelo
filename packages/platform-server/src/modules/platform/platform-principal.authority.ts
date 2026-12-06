@@ -132,6 +132,7 @@ class TenantSessionPrincipalAuthority<Tx extends PlatformAuthTransaction, Audien
         throw new UnauthorizedException("原管理会话已经撤销或切换");
       const user = this.currentIdentity ? observed?.user : await this.users.findUserById(principal.subjectId, transaction);
       if (!user || user.id !== principal.subjectId || user.tenantId !== principal.tenantId || !user.isActive || user.mustChangePassword
+        || this.audience !== "client" && user.identityKind === "external"
         || this.audience === "client" && user.isSaasAdmin)
         throw new ForbiddenException("当前管理账号已不可用");
       validTime();

@@ -48,7 +48,7 @@ export class PlatformAuthService extends AuthSessionService<
     if ((payload.wid ?? null) !== session.currentWorkspaceId)
       throw new ConflictException("原会话范围已变化，请刷新页面后核对");
     const user = await this.identity.findUserById(payload.sub);
-    if (!user?.isActive || user.tenantId !== payload.tid) return undefined;
+    if (!user?.isActive || user.identityKind === "external" || user.tenantId !== payload.tid) return undefined;
     // 原会话可能仍关联已移除Core的空间；公共操作只消费租户身份，绝不沿旧ID恢复业务权。
     return {
       user,

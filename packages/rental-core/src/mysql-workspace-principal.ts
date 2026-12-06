@@ -120,6 +120,7 @@ export class RentalWorkspacePrincipalRepository<Transaction extends RentalWorksp
   /** 成员角色与范围沿原覆盖次序投影，历史空角色继续使用原租户级默认值。 */
   async findWorkspaceScopedUser(userId: string, workspaceId?: string, tenantUser?: SystemUserRow, transaction?: Transaction): Promise<SystemUserRow | undefined> {
     const base = tenantUser ?? await this.native.findUserById(userId, transaction);
+    if (base?.identityKind === "external") return undefined;
     if (!base || !workspaceId) return base;
     const member = await (transaction ?? this.prisma).workspaceMember.findFirst({
       where: {
@@ -175,7 +176,7 @@ export class RentalWorkspacePrincipalRepository<Transaction extends RentalWorksp
   async resolveTrustedWorkspacePrincipal(binding: { userId: string; tenantId: string; workspaceId: string }, transaction: Transaction) {
     if (!transaction?.user || !transaction.workspaceMember || !transaction.businessWorkspace) throw new ForbiddenException('可信身份事务未就绪');
     const tenantUser = await this.native.findUserById(binding.userId, transaction);
-    if (!tenantUser || tenantUser.tenantId !== binding.tenantId) return undefined;
+    if (!tenantUser || tenantUser.identityKind === "external" || tenantUser.tenantId !== binding.tenantId) return undefined;
     const workspace = await transaction.businessWorkspace.findFirst({
       where: { id: binding.workspaceId, tenantId: binding.tenantId, status: ("ACTIVE" as const) }, select: { id: true }
     });
@@ -240,7 +241,7 @@ export class RentalWorkspacePrincipalRepository<Transaction extends RentalWorksp
     if (!session || session.audience !== expected.audience) throw new UnauthorizedException("原会话已撤销、到期或受众不一致");
     if (session.currentWorkspaceId !== expected.workspaceId) throw new ConflictException("原会话经营空间已变化，操作未执行");
     const base = await this.native.findUserById(expected.userId, tx);
-    if (!base || base.id !== expected.userId || base.tenantId !== expected.tenantId || !base.isActive || base.mustChangePassword)
+    if (!base || base.identityKind === "external" || base.id !== expected.userId || base.tenantId !== expected.tenantId || !base.isActive || base.mustChangePassword)
       throw new UnauthorizedException("账号或租户已停用或需要重新验证");
     const scoped = expected.workspaceId === null ? undefined
       : await this.findWorkspaceScopedUser(expected.userId, expected.workspaceId, base, tx);

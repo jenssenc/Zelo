@@ -228,6 +228,8 @@ export interface SaveSystemRoleRequest {
 }
 
 export interface SystemUserRow {
+  /** 缺省保持历史内部账号；外部账号不能取得人员管理、角色或席位。 */
+  identityKind?: "internal" | "external";
   id: string;
   tenantId: string;
   account: string;

@@ -60,9 +60,9 @@ export async function federationVersion(tx: FederationTransaction, tenantId: str
   return rows[0];
 }
 export async function assertFederationMember(tx: FederationTransaction, tenantId: string, userId: string) {
-  const rows = await tx.$queryRaw<Array<{ isActive: number | boolean; isSaasAdmin: number | boolean; mustChangePassword: number | boolean }>>`
-    SELECT isActive,isSaasAdmin,mustChangePassword FROM User WHERE tenantId=${tenantId} AND id=${userId} FOR UPDATE`;
-  if (rows.length !== 1 || !rows[0].isActive || rows[0].isSaasAdmin || rows[0].mustChangePassword)
+  const rows = await tx.$queryRaw<Array<{ identityKind: string; isActive: number | boolean; isSaasAdmin: number | boolean; mustChangePassword: number | boolean }>>`
+    SELECT identityKind,isActive,isSaasAdmin,mustChangePassword FROM User WHERE tenantId=${tenantId} AND id=${userId} FOR UPDATE`;
+  if (rows.length !== 1 || rows[0].identityKind === "external" || !rows[0].isActive || rows[0].isSaasAdmin || rows[0].mustChangePassword)
     throw new UnauthorizedException("联邦绑定只接受当前已验证的租户成员");
 }
 export async function federationAudit(tx: FederationTransaction, tenantId: string, userId: string | null,

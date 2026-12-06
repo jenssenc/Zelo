@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./external-client": { "types": "./dist/external-client.d.ts", "default": "./dist/external-client.js" },
     "./client-session": { "types": "./dist/client-session.d.ts", "default": "./dist/client-session.js" },
     "./commerce": {
       "types": "./dist/commerce.d.ts",
@@ -117,6 +118,7 @@
   },
   "typesVersions": {
     "*": {
+      "external-client": ["dist/external-client.d.ts"],
       "client-session": ["dist/client-session.d.ts"],
       "commerce": ["dist/commerce.d.ts"],
       "external-webhooks": ["dist/external-webhooks.d.ts"],

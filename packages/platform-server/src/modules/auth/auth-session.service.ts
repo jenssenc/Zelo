@@ -227,6 +227,8 @@ export abstract class AuthSessionService<
       targetId: loginResult.user.id,
       detail: "登录成功。",
     });
+    if (audience !== "client" && loginResult.user.identityKind === "external")
+      throw new UnauthorizedException("外部客户账号不能登录内部入口");
     if (audience === "staff" && loginResult.user.isSaasAdmin) {
       throw new UnauthorizedException("该账号不能登录租户员工端");
     }
@@ -266,6 +268,7 @@ export abstract class AuthSessionService<
       throw new UnauthorizedException("会话已失效，请重新登录");
     const user = await this.identity.findUserById(session.userId);
     if (!user) throw new UnauthorizedException("账号或租户已停用");
+    if (audience !== "client" && user.identityKind === "external") throw new UnauthorizedException("外部客户账号不能刷新内部会话");
     const tenant = await this.identity.findTenantByIdForAuth(user.tenantId);
     // 续期优先保留当前空间；空间在会话存续期内被撤销或停用时，退回账号仍可进入
     // 的默认空间。先解析再轮换，避免拿到新令牌后才发现上下文无效。
@@ -361,6 +364,7 @@ export abstract class AuthSessionService<
     passwordMode: "login" | "recovery" = "login",
   ): Promise<TLogin> {
     this.assertAudience(audience);
+    if (audience !== "client" && user.identityKind === "external") throw new UnauthorizedException("外部客户账号不能签发内部会话");
     if (audience === "client" && user.isSaasAdmin) throw new UnauthorizedException("平台运营账号不签发客户会话");
     const sessionId = `${audience === "client" ? CLIENT_AUTH_SESSION_PREFIX : ""}${randomUUID()}`;
     const refreshToken = randomBytes(48).toString("base64url");
@@ -428,6 +432,7 @@ export abstract class AuthSessionService<
   }
 
   protected async toAuthUser(user: SystemUserRow, baseUser?: SystemUserRow): Promise<AuthUser> {
+    if (user.identityKind === "external") throw new UnauthorizedException("外部客户账号不能投影为内部人员");
     const tenantUser = baseUser ?? (await this.identity.findUserById(user.id));
     if (!tenantUser?.isActive || tenantUser.tenantId !== user.tenantId)
       throw new UnauthorizedException("账号或租户已停用");

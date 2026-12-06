@@ -21,6 +21,7 @@ import { isFederatedAuthSession, isPlatformClientSession } from "./platform-auth
 
 type CurrentPlatformUser = Omit<StoredPlatformUser, "passwordHash" | "needsTenantOnboarding">;
 type MysqlIdentityRow = {
+  identityKind?: string;
   id: string; tenantId: string; account: string; displayName: string; phone: string | null;
   organizationId: string | null; organizationRowId: string | null; organizationName: string | null; organizationType: string | null;
   isPlatformAdmin: unknown; isSaasAdmin: unknown; isActive: unknown; mustChangePassword: unknown;
@@ -81,7 +82,7 @@ export class PlatformIdentityRepository {
       where: { tenantId: tenant.id, account, isActive: true },
       include: this.userInclude(),
     });
-    if (!user || !verifyPassword(user.passwordHash, password)) return undefined;
+    if (!user || user.identityKind === "external" || !verifyPassword(user.passwordHash, password)) return undefined;
     const needsTenantOnboarding = Boolean(
       user.needsTenantOnboarding && user.mustChangePassword && user.isPlatformAdmin && !user.isSaasAdmin,
     );
@@ -121,7 +122,7 @@ export class PlatformIdentityRepository {
     const rows = await transaction.$queryRaw<MysqlIdentityRow[]>`
       WITH selected_user AS (
         SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
-          u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
+          u.identityKind, u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
           o.id AS organizationRowId, o.name AS organizationName, o.type AS organizationType
         FROM \`User\` u INNER JOIN Tenant t ON t.id = u.tenantId
         LEFT JOIN OrganizationUnit o ON o.id = u.organizationId
@@ -135,7 +136,7 @@ export class PlatformIdentityRepository {
       )
       SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
         u.organizationRowId, u.organizationName, u.organizationType,
-        u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
+        u.identityKind, u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
         m.source AS membershipSource, m.roleId AS membershipRoleId, r.id AS roleId, r.name AS roleName,
         r.isActive AS roleIsActive, r.fixedAllPermissions AS roleFixedAllPermissions,
         r.scope AS roleScope, r.dataScope AS roleDataScope, CAST(r.buttonPermissions AS CHAR) AS roleButtonsJson,
@@ -164,7 +165,7 @@ export class PlatformIdentityRepository {
           AND currentWorkspaceId <=> ${input.workspaceId} AND revokedAt IS NULL AND expiresAt > ${input.now}
       ), selected_user AS (
         SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
-          u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
+          u.identityKind, u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
           o.id AS organizationRowId, o.name AS organizationName, o.type AS organizationType
         FROM \`User\` u INNER JOIN Tenant t ON t.id = u.tenantId
         LEFT JOIN OrganizationUnit o ON o.id = u.organizationId
@@ -180,7 +181,7 @@ export class PlatformIdentityRepository {
         s.currentWorkspaceId AS sessionWorkspaceId, s.expiresAt AS sessionExpiresAt, s.revokedAt AS sessionRevokedAt,
         u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
         u.organizationRowId, u.organizationName, u.organizationType,
-        u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
+        u.identityKind, u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
         m.source AS membershipSource, m.roleId AS membershipRoleId, r.id AS roleId, r.name AS roleName,
         r.isActive AS roleIsActive, r.fixedAllPermissions AS roleFixedAllPermissions,
         r.scope AS roleScope, r.dataScope AS roleDataScope, CAST(r.buttonPermissions AS CHAR) AS roleButtonsJson,
@@ -227,6 +228,7 @@ export class PlatformIdentityRepository {
       || first.organizationRowId !== null && typeof first.organizationName !== "string") throw invalidIdentity();
     const user: CurrentPlatformUser = {
       id: first.id, tenantId: first.tenantId, account: first.account, displayName: first.displayName,
+      identityKind: first.identityKind,
       phone: first.phone, organizationId: first.organizationId,
       organization: first.organizationRowId === null ? null : {
         name: first.organizationName!, type: mysqlScope(first.organizationType)
@@ -276,7 +278,7 @@ export class PlatformIdentityRepository {
     const actor = actorUserId
       ? await transaction.user.findFirst({ where: { id: actorUserId, tenantId, isActive: true }, include: this.userInclude() })
       : null;
-    if (!actor || actor.isSaasAdmin) throw new ForbiddenException("缺少当前租户管理身份");
+    if (!actor || actor.isSaasAdmin || actor.identityKind === "external") throw new ForbiddenException("缺少当前租户管理身份");
     const user = this.toUserRow(actor);
     if (!user.isPlatformAdmin && (user.dataScope !== "all" || !user.permissions.includes(permission))) {
       throw new ForbiddenException(`租户管理操作需要完整租户范围及权限：${permission}`);
@@ -309,15 +311,13 @@ export class PlatformIdentityRepository {
       throw new UnauthorizedException("公共客户会话来源或范围不匹配");
     if (input.audience === "client" && (!Number.isSafeInteger(expectedVersion) || expectedVersion! < 0))
       throw new UnauthorizedException("公共客户会话缺少原密码版本证据");
-    if (expectedVersion === undefined && !this.sessionExtension && passwordMode === "login") return this.prisma.authSession.create({ data: input });
     return this.prisma.$transaction(async transaction => {
       if (passwordMode === "recovery" && !this.sessionExtension) throw new ForbiddenException("联邦恢复入口尚未装配");
       if (this.sessionExtension) await this.sessionExtension.assertPassword(transaction, input.userId, input.audience ?? "operator", passwordMode);
-      if (expectedVersion !== undefined) {
-        const users = await transaction.$queryRaw<Array<{ tokenVersion: number }>>`
-          SELECT tokenVersion FROM User WHERE id = ${input.userId} FOR UPDATE`;
-        if (users.length !== 1 || users[0].tokenVersion !== expectedVersion) throw new ConflictException("密码已变化，请重新登录");
-      }
+      const users = await transaction.$queryRaw<Array<{ tokenVersion: number; identityKind: string; isActive: boolean | number }>>`
+        SELECT tokenVersion,identityKind,isActive FROM User WHERE id = ${input.userId} FOR UPDATE`;
+      if (users.length !== 1 || !users[0].isActive || users[0].identityKind === "external"
+        || expectedVersion !== undefined && users[0].tokenVersion !== expectedVersion) throw new ConflictException("账号或凭据已变化，请重新登录");
       return transaction.authSession.create({ data: input });
     });
   }
@@ -329,7 +329,7 @@ export class PlatformIdentityRepository {
     return this.prisma.$transaction(async tx => {
       const grant = await extension.consumeTicket(tx, ticket);
       const user = await this.findUserByIdInMysqlTransaction(grant.userId, tx);
-      if (!user || user.tenantId !== grant.tenantId || !user.isActive || user.isSaasAdmin || user.mustChangePassword)
+      if (!user || user.identityKind === "external" || user.tenantId !== grant.tenantId || !user.isActive || user.isSaasAdmin || user.mustChangePassword)
         throw new UnauthorizedException("联邦绑定的租户成员已不可用");
       const tenants = await tx.$queryRaw<Array<StoredPlatformTenant & { status: string }>>`
         SELECT id,code,name,operatorShortName,status FROM Tenant WHERE id=${grant.tenantId} FOR UPDATE`;
@@ -357,6 +357,8 @@ export class PlatformIdentityRepository {
       || input.audience === "client" && input.currentWorkspaceId != null)
       throw new UnauthorizedException("刷新不能改变公共客户会话来源或范围");
     return this.prisma.$transaction(async (tx) => {
+      const owners = await tx.$queryRaw<Array<{ identityKind: string }>>`SELECT identityKind FROM User WHERE id=${input.userId}`;
+      if (owners.length !== 1 || owners[0].identityKind === "external") throw new UnauthorizedException("外部客户须由已选客户会话参加者续期");
       let next = input;
       let associate: ((session: PlatformAuthenticationSession) => Promise<void>) | undefined;
       if (this.sessionExtension) {
@@ -455,7 +457,7 @@ export class PlatformIdentityRepository {
 
   async changeUserPassword(userId: string, currentPassword: string, nextPassword: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || !verifyPassword(user.passwordHash, currentPassword)) {
+    if (!user || user.identityKind === "external" || !verifyPassword(user.passwordHash, currentPassword)) {
       throw new BadRequestException("当前密码不正确");
     }
     if (!Number.isSafeInteger(user.tokenVersion)) throw new ConflictException("密码版本不可用，请重新登录");
@@ -514,6 +516,15 @@ export class PlatformIdentityRepository {
   protected toUserRow(
     user: CurrentPlatformUser,
   ): SystemUserRow {
+    if (user.identityKind !== undefined && !["internal", "external"].includes(user.identityKind)) throw invalidIdentity();
+    if (user.identityKind === "external") {
+      if (user.isSaasAdmin || user.isPlatformAdmin || user.organizationId || user.role || user.roleAssignments.length)
+        throw invalidIdentity();
+      return { id: user.id, tenantId: user.tenantId, account: user.account, displayName: user.displayName,
+        phone: user.phone ?? undefined, identityKind: "external", roleIds: [], roleNames: [], scope: RoleScope.Operator,
+        isPlatformAdmin: false, isSaasAdmin: false, mustChangePassword: user.mustChangePassword,
+        isActive: user.isActive, permissions: [], dataScope: "own" };
+    }
     const roles = [
       ...user.roleAssignments.map((item) => item.role),
       ...(user.role ? [user.role] : []),
@@ -533,6 +544,7 @@ export class PlatformIdentityRepository {
 
     return {
       id: user.id,
+      identityKind: "internal",
       tenantId: user.tenantId,
       account: user.account,
       displayName: user.displayName,

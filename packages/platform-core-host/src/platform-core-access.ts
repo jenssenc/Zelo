@@ -23,6 +23,17 @@ export class PlatformCoreAccess<Tx extends PlatformCoreTransaction> {
     return this.requireCurrentMember(transaction, user, coreId, false);
   }
 
+  /** 客户/公开入口不借员工分配；当前租户授权与固定部署仍不可省略。 */
+  async requireTenant(transaction: Tx, tenantId: string, coreId: string): Promise<void> {
+    const rows = await transaction.$queryRaw<Array<{ state: string; revision: number | bigint; operationId: string }>>`
+      SELECT state,revision,operation_id AS operationId FROM platform_tenant_core_grants
+      WHERE tenant_id=${tenantId} AND core_id=${coreId} FOR UPDATE`;
+    if (rows.length !== 1) throw new ForbiddenException("租户尚未获得该Core使用权");
+    const grant = TenantCoreGrantSchema.parse({ ...rows[0], tenantId, coreId, revision: Number(rows[0].revision) });
+    if (grant.state !== "enabled") throw new ForbiddenException("该Core租户授权已停用");
+    await (this.deploymentForTransaction?.(transaction) ?? this.deployment).requireAvailable(coreId, tenantId);
+  }
+
   /** 只供原主体共享锁内的纯读取；同样阻止授权/分配被改写，不参与后续业务写事务。 */
   async requireMemberRead(transaction: Tx, user: SystemUserRow, coreId: string): Promise<void> {
     return this.requireCurrentMember(transaction, user, coreId, true);

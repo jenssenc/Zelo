@@ -7,6 +7,7 @@ export const PLATFORM_PERMISSIONS = [
   { code: "system:tenant:manage", name: "租户管理", module: "SaaS平台" },
   { code: "system:tenant:bootstrap", name: "租户初始化", module: "SaaS平台" },
   { code: "system:user:manage", name: "账号管理", module: "系统设置" },
+  { code: "system:client:manage", name: "外部客户管理", module: "系统设置" },
   { code: "system:role:manage", name: "角色权限", module: "系统设置" },
   { code: "system:integration:manage", name: "公共外观与集成设置", module: "系统设置" },
   { code: "system:params:manage", name: "公共参数与安全基线", module: "系统设置" },

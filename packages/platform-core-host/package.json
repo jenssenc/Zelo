@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./external-client-admission": { "types": "./dist/external-client-admission.d.ts", "default": "./dist/external-client-admission.js" },
     "./client-access": { "types": "./dist/platform-client-core-http-access.d.ts", "default": "./dist/platform-client-core-http-access.js" },
     ".": {
       "types": "./dist/index.d.ts",
@@ -151,6 +152,7 @@
   },
   "typesVersions": {
     "*": {
+      "external-client-admission": ["dist/external-client-admission.d.ts"],
       "client-access": ["dist/platform-client-core-http-access.d.ts"],
       "access": [
         "dist/platform-core-access.d.ts"

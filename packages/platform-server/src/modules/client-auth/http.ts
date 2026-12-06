@@ -10,7 +10,7 @@ const login = z.object({ tenantCode: text(100), account: text(191), password: te
 const refresh = z.object({ refreshToken: text(1024) }).strict();
 const password = z.object({ currentPassword: text(1024), newPassword: text(1024) }).strict();
 const session = z.object({ audience: z.literal("client"), tenant: z.object({ id: text(191), code: text(100), name: text(300) }).strict(),
-  user: z.object({ id: text(191), displayName: text(300), mustChangePassword: z.boolean() }).strict(),
+  user: z.object({ id: text(191), displayName: text(300), mustChangePassword: z.boolean(), identityKind: z.enum(["internal", "external"]).optional() }).strict(),
   sessionRevision: text(64), authorizationRevision: text(64) }).strict();
 const signedIn = z.object({ accessToken: text(8192), refreshToken: text(1024), expiresIn: z.number().int().positive(), session }).strict();
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {

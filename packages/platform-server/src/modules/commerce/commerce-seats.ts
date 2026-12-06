@@ -32,7 +32,7 @@ export class CommerceSeats implements CommerceMemberSeats {
     const plan = await readCommercePlan(tx, current.commercePlanVersionId);
     if (!plan || current.plan !== "STANDARD") throw new ServiceUnavailableException("原商业目录版本或映射不可用");
     const members = count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(*) AS count FROM \`User\`
-      WHERE tenantId = ${tenantId} AND isActive = TRUE AND isSaasAdmin = FALSE`);
+      WHERE tenantId = ${tenantId} AND isActive = TRUE AND isSaasAdmin = FALSE AND identityKind = 'internal'`);
     // 旧导入的邀请若已有原成员，不重复预留；原接受入口仍拒绝已有账号。
     const reserved = count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(DISTINCT i.email) AS count FROM tenant_operator_invitations i
       WHERE i.tenantId = ${tenantId} AND i.status = 'pending' AND i.expiresAt > COALESCE(${at ?? null}, NOW(3))

@@ -160,7 +160,7 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
 
   async user(tx: PlatformManagementTransaction, id: string, tenantId: string) {
     const row = await tx.user.findFirst({ where: { id, tenantId }, include: this.userInclude() });
-    if (!row || row.isSaasAdmin) throw new NotFoundException("租户账号不存在");
+    if (!row || row.isSaasAdmin || row.identityKind === "external") throw new NotFoundException("内部人员账号不存在");
     return this.toUserRow(row);
   }
 
@@ -189,7 +189,7 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
       where.organizationId = { in: allowedOrganizationIds };
     }
     const rows = await tx.user.findMany({ where, include: this.userInclude(), orderBy: { account: "asc" } });
-    return rows.map(row => this.toUserRow(row));
+    return rows.filter(row => row.identityKind !== "external").map(row => this.toUserRow(row));
   }
 
   private permissionCodes(codes: readonly string[], compatibility?: LegacyPlatformManagementCompatibility) {
@@ -305,6 +305,7 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
     if (input.isSaasAdmin || input.tenantId !== undefined && input.tenantId !== tenantId) throw new ForbiddenException("租户账号不能成为SaaS主体或跨租户");
     const storedExisting = input.id ? await tx.user.findFirst({ where: { id: input.id, tenantId }, include: this.userInclude() }) : undefined;
     if (input.id && (!storedExisting || storedExisting.isSaasAdmin)) throw new NotFoundException("租户账号不存在");
+    if (storedExisting?.identityKind === "external") throw new ForbiddenException("外部客户须通过客户管理办理，不得分配员工角色");
     const existing = storedExisting ? this.toUserRow(storedExisting) : undefined;
     const account = input.account.trim(), displayName = input.displayName.trim();
     if (!account || !displayName) throw new BadRequestException("账号和姓名不能为空");

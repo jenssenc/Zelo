@@ -35,6 +35,11 @@ import { createPlatformCollaboration, createCollaborationRetention, PlatformColl
 import type { PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
 import { PlatformClientAuthModule, PlatformClientAuthService, createPlatformClientAuthOpenApi, withPlatformClientGuard,
   type RegisteredClientCoreHttpAccess } from "@rental-os/platform-server/client-auth";
+import { ExternalClientsModule, createExternalClientRuntime, createExternalClientsOpenApi, withExternalClientGuard,
+  withExternalClientManagementAccess, PLATFORM_EXTERNAL_CLIENTS, type ExternalClientRuntime,
+  type ExternalClientParticipants, type TrustedPublicSite } from "@rental-os/platform-server/external-clients";
+import { TenantIntegrationRuntimeService } from "@rental-os/platform-server/integration-sms";
+import { requireExternalClientData } from "./external-client-data";
 
 @Module({ imports: [PlatformDatabaseModule], providers: [{
   provide: PlatformApplicationLifecycle, inject: [PlatformDatabaseClient],
@@ -48,6 +53,11 @@ const createOpenApi = () => createPlatformCollaborationOpenApi(createPlatformAut
 export interface PlatformHostContribution {
   /** 显式选装公共账号的独立客户会话；Core客户关系与数据由静态业务参加者核定。 */
   clientIdentity?: { coreHttp?: RegisteredClientCoreHttpAccess };
+  externalClients?: { sites: readonly TrustedPublicSite[]; imports?: DynamicModule["imports"];
+    inject?: import("@nestjs/common").FactoryProvider["inject"];
+    useFactory?: (...dependencies: any[]) => ExternalClientParticipants<PublicDatabaseTransaction>;
+    /** Core组合提供同一实际公共结构/迁移观察；默认只用于零Core公共基线。 */
+    requireData?: (database: PlatformDatabaseClient) => Promise<void> };
   /** 受控宿主静态贡献；不来自请求/模型，不在运行时注册或替换Recorder。 */
   diagnosticOperations?: readonly string[];
   /** 明确选装租户成员SSO；固定origin和网络策略由受信宿主代码持有，不取租户输入。 */
@@ -81,7 +91,8 @@ function platformServer(contribution?: PlatformHostContribution, federationSessi
   const serviceDocument = contribution?.serviceIdentities ? createServiceIdentitiesOpenApi(baseDocument) : baseDocument;
   const webhookDocument = contribution?.webhooks ? createWebhooksOpenApi(serviceDocument) : serviceDocument;
   const connectorDocument = contribution?.connectors ? createConnectorsOpenApi(webhookDocument) : webhookDocument;
-  const document = contribution?.clientIdentity ? createPlatformClientAuthOpenApi(connectorDocument) : connectorDocument;
+  const clientDocument = contribution?.clientIdentity || contribution?.externalClients ? createPlatformClientAuthOpenApi(connectorDocument) : connectorDocument;
+  const document = contribution?.externalClients ? createExternalClientsOpenApi(clientDocument) : clientDocument;
   return PlatformServerModule.register({ imports: [PlatformDatabaseModule, publicCoreModule, publicCorePackagesModule, PlatformLifecycleModule,
     ...(federationSessions ? [federationSessions.runtime] : []),
     ...(contribution?.connectors ? [createSmtpNetworkPolicyModule(contribution.connectors.smtpNetwork)] : [])],
@@ -96,8 +107,10 @@ function platformServer(contribution?: PlatformHostContribution, federationSessi
         const federated = contribution?.federation ? withFederationGuard(guard) : guard;
         const access = contribution?.webhooks ? withWebhookGuard(federated) : federated;
         return { canActivate: (context: ExecutionContext) => lifecycle.runRequest(async () => {
-          const selected = contribution?.clientIdentity ? withPlatformClientGuard(access,
-            modules.get(PlatformClientAuthService, { strict: false }), contribution.clientIdentity.coreHttp) : access;
+          const customers = contribution?.externalClients ? modules.get<ExternalClientRuntime>(PLATFORM_EXTERNAL_CLIENTS, { strict: false }) : undefined;
+          const client = contribution?.clientIdentity || customers ? withPlatformClientGuard(access,
+            modules.get(PlatformClientAuthService, { strict: false }), customers?.clientCoreHttp ?? contribution?.clientIdentity?.coreHttp) : access;
+          const selected = customers ? withExternalClientGuard(client, customers) : client;
           // 同一应用图中的唯一静态模块；只在请求阶段取实例，避免装配循环，不从请求注册运行代码。
           const guarded = contribution?.serviceIdentities ? withServiceIdentityGuard(selected,
             modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false })) : selected;
@@ -111,7 +124,8 @@ function platformServer(contribution?: PlatformHostContribution, federationSessi
         const federated = contribution?.federation ? withFederationHttpAccess(base) : base;
         const services = contribution?.serviceIdentities ? withServiceIdentityHttpAccess(federated) : federated;
         const webhook = contribution?.webhooks ? withWebhookHttpAccess(services) : services;
-        const access = contribution?.connectors ? withConnectorsHttpAccess(webhook) : webhook;
+        const connectors = contribution?.connectors ? withConnectorsHttpAccess(webhook) : webhook;
+        const access = contribution?.externalClients ? withExternalClientManagementAccess(connectors) : connectors;
         return contribution ? contribution.extendHttp(access) : access;
       } },
     openApiDocument: contribution ? contribution.extendOpenApi(document) : document });
@@ -160,10 +174,18 @@ export function createSelectedPlatformAppModule(contribution: PlatformHostContri
   if (contribution.webhooks && !contribution.serviceIdentities) throw new Error("webhooks_require_service_identities");
   const federationSessions = contribution.federation ? createFederationSessionBridge() : undefined;
   const platform = platformServer(contribution, federationSessions);
-  const clientIdentity = contribution.clientIdentity ? PlatformClientAuthModule.register({ imports: [platform, PlatformDatabaseModule],
+  const clientIdentity = contribution.clientIdentity && !contribution.externalClients ? PlatformClientAuthModule.register({ imports: [platform, PlatformDatabaseModule],
     provider: { inject: [PlatformAuthenticationRepository, ConfigService, PlatformDatabaseClient],
       useFactory: (authentication: PlatformAuthenticationRepository, config: ConfigService, database: PlatformDatabaseClient) =>
         new PlatformClientAuthService(authentication, config, undefined, undefined, database) } }) : undefined;
+  const externalClients = contribution.externalClients ? ExternalClientsModule.register({ imports: [platform, PlatformDatabaseModule, ...(contribution.externalClients.imports ?? [])],
+    provider: { inject: [PlatformDatabaseClient, PlatformAuthenticationRepository, ConfigService, TenantIntegrationRuntimeService, TenantIntegrationService, ...(contribution.externalClients.inject ?? [])],
+      useFactory: (database: PlatformDatabaseClient, authentication: PlatformAuthenticationRepository, config: ConfigService,
+        sms: TenantIntegrationRuntimeService, integrations: TenantIntegrationService, ...dependencies: unknown[]) => createExternalClientRuntime({ database, authentication, config, sms,
+          fileStorage: { runtimeConfig: (tenantId, provider) => integrations.runtimeConfig("file", tenantId, provider),
+            assertEnabled: (tx, tenantId, original) => integrations.assertEnabledInTransaction(tx, tenantId, "file", original.provider, { configRevision: original.revision }) },
+          sites: contribution.externalClients!.sites, participants: contribution.externalClients!.useFactory?.(...dependencies),
+          requireData: () => contribution.externalClients!.requireData ? contribution.externalClients!.requireData(database) : requireExternalClientData(database) }) } }) : undefined;
   const selectedDiagnostics = publicDiagnostics(PlatformLifecycleModule, true, [...AUTOMATION_DIAGNOSTIC_OPERATIONS,
     ...(contribution.webhooks ? WEBHOOK_DIAGNOSTIC_OPERATIONS : []), ...(contribution.diagnosticOperations ?? [])], platform);
   const federation = contribution.federation && federationSessions ? PlatformFederationModule.register({
@@ -196,7 +218,7 @@ export function createSelectedPlatformAppModule(contribution: PlatformHostContri
   }) : undefined;
   return { module: SelectedPlatformAppModule, imports: [PlatformLifecycleModule, platform, selectedDiagnostics.runtime, selectedDiagnostics.http,
     selectedAutomation, collaboration(platform, selectedAutomation, contribution.collaboration),
-    ...(clientIdentity ? [clientIdentity] : []), ...(federation ? [federation] : []), ...(services ? [services] : []), ...(webhooks ? [webhooks] : []), ...(connectors ? [connectors] : []),
+    ...(clientIdentity ? [clientIdentity] : []), ...(externalClients ? [externalClients] : []), ...(federation ? [federation] : []), ...(services ? [services] : []), ...(webhooks ? [webhooks] : []), ...(connectors ? [connectors] : []),
     ...contribution.modules(platform, selectedDiagnostics.bridge, { runtime: selectedAutomation, token: PLATFORM_AUTOMATION })],
     providers: [lifecycle] };
 }

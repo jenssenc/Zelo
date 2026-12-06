@@ -23,6 +23,7 @@ export interface StoredPlatformRole {
   buttonPermissions: unknown; permissions: Array<{ permission: { code: string } }>;
 }
 export interface StoredPlatformUser {
+  identityKind?: string;
   id: string; tenantId: string; account: string; displayName: string; phone: string | null;
   organizationId: string | null; organization: { name: string; type: StoredPlatformRoleScope } | null;
   isPlatformAdmin: boolean; isSaasAdmin: boolean; isActive: boolean; mustChangePassword: boolean;
@@ -40,7 +41,7 @@ type StoredUserWrite = { lastLoginAt?: Date; passwordHash?: string; mustChangePa
 export interface PlatformUserStore {
   findFirst(query: { where: { id?: string; tenantId?: string; account?: string; isActive?: boolean;
     tenant?: { status: StoredTenantStatus } }; include: UserRolesInclude }): PromiseLike<StoredPlatformUser | null>;
-  findUnique(query: { where: { id: string } }): PromiseLike<{ passwordHash: string; tokenVersion: number } | null>;
+  findUnique(query: { where: { id: string } }): PromiseLike<{ passwordHash: string; tokenVersion: number; identityKind?: string } | null>;
   findUniqueOrThrow(query: { where: { id: string }; include: UserRolesInclude }): PromiseLike<StoredPlatformUser>;
   update(query: { where: { id: string }; data: StoredUserWrite }): PromiseLike<unknown>;
   updateMany(query: { where: { id: string; passwordHash: string; tokenVersion: number };

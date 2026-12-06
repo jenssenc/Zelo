@@ -378,7 +378,7 @@ export class RentalAuthService extends AuthSessionService<LoginResponse, AuthAcc
     // 若分两次查询，授权恰好在两次查询之间恢复时，可能出现「租户级身份 +
     // workspaceValid=true」的瞬时组合，使该请求绕过空间角色权限。
     const tenantUser = await this.platformService.findUserById(payload.sub);
-    if (!tenantUser?.isActive || tenantUser.tenantId !== payload.tid) return undefined;
+    if (!tenantUser?.isActive || tenantUser.identityKind === "external" || tenantUser.tenantId !== payload.tid) return undefined;
     const workspaceUser = await this.platformService.findWorkspaceScopedUser(payload.sub, workspaceId, tenantUser);
     const user = workspaceUser ?? (options.allowInvalidWorkspace ? tenantUser : undefined);
     if (!user || user.tenantId !== payload.tid) return undefined;
