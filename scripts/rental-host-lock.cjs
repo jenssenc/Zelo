@@ -11,6 +11,16 @@ const retentionSdk = Object.freeze({
   install: 'packages/rental-ai-adapters/node_modules/@rental-os/ai-native-server',
   archive: 'vendor/ai-native-server-public-0.2.1.tgz', spec: 'file:../../vendor/ai-native-server-public-0.2.1.tgz'
 });
+const retentionSdkVersions = new Map([
+  [retentionSdk.version, retentionSdk],
+  ['0.2.2', Object.freeze({ ...retentionSdk, version: '0.2.2',
+    archive: 'vendor/ai-native-server-public-0.2.2.tgz', spec: 'file:../../vendor/ai-native-server-public-0.2.2.tgz' })]
+]);
+function retentionSdkFor(metadata) {
+  const selected = retentionSdkVersions.get(metadata?.version);
+  if (!selected || metadata.name !== selected.name) throw Error('公共保留 SDK 只接受已登记的固定源码版本');
+  return selected;
+}
 
 const publicDataSdk = Object.freeze({
   owner: 'apps/rental-api', name: '@rental-os/public-ai-data', packageName: '@rental-os/ai-native-data', version: '0.2.3',
@@ -33,12 +43,16 @@ const publicDataSdkVersions = new Map([
   ['0.2.15', Object.freeze({ ...publicDataSdk, version: '0.2.15', declaration: '0.2.15',
     archive: 'vendor/ai-native-data-public-0.2.15.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.15.tgz' })],
   ['0.2.17', Object.freeze({ ...publicDataSdk, version: '0.2.17', declaration: '0.2.17',
-    archive: 'vendor/ai-native-data-public-0.2.17.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.17.tgz' })]
+    archive: 'vendor/ai-native-data-public-0.2.17.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.17.tgz' })],
+  ['0.2.19', Object.freeze({ ...publicDataSdk, version: '0.2.19', declaration: '0.2.19',
+    archive: 'vendor/ai-native-data-public-0.2.19.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.19.tgz' })],
+  ['0.2.21', Object.freeze({ ...publicDataSdk, version: '0.2.21', declaration: '0.2.21',
+    archive: 'vendor/ai-native-data-public-0.2.21.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.21.tgz' })]
 ]);
 /** 由固定源码的 package.public.json 选择准确归档；未知版本不猜测路径或放宽范围。 */
 function publicDataSdkFor(metadata) {
   const selected = publicDataSdkVersions.get(metadata?.version);
-  if (!selected || metadata.name !== selected.packageName) throw Error('公共数据 SDK 仅接受固定源码的 0.2.3、0.2.5、0.2.7、0.2.9、0.2.11、0.2.13、0.2.15 或 0.2.17');
+  if (!selected || metadata.name !== selected.packageName) throw Error('公共数据 SDK 只接受已登记的固定源码版本');
   return selected;
 }
 function publicDataSdkLock(metadata, bytes) {
@@ -59,17 +73,19 @@ function isPublicDataSdkDependency(lock, owner, name, specification, sdk) {
 
 /** Only the scoped, same-build SDK tar may enter a lock as a local artifact. */
 function retentionSdkLock(metadata, bytes) {
-  if (metadata.name !== retentionSdk.name || metadata.version !== retentionSdk.version || !(bytes instanceof Uint8Array) || !bytes.length)
-    throw Error('公共保留 SDK 不是同次固定构建的 0.2.1 正式包');
-  return { version: metadata.version, resolved: 'file:' + retentionSdk.archive,
+  const selected = retentionSdkFor(metadata);
+  if (!(bytes instanceof Uint8Array) || !bytes.length) throw Error('公共保留 SDK 缺少同次固定构建的正式包');
+  return { version: metadata.version, resolved: 'file:' + selected.archive,
     integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64'), license: metadata.license,
     ...Object.fromEntries(dependencyFields.filter(field => metadata[field]).map(field => [field, metadata[field]])) };
 }
 
 function isRetentionSdkDependency(lock, owner, name, specification, sdk) {
   if (!sdk || owner !== retentionSdk.owner || name !== retentionSdk.name) return false;
+  const selected = retentionSdkFor(sdk.metadata);
   const key = lockedDependency(lock, owner, name);
-  if (specification !== retentionSdk.spec || key !== retentionSdk.install || !isDeepStrictEqual(lock.packages[key], sdk.lock))
+  if (specification !== selected.spec || key !== selected.install
+    || !isDeepStrictEqual(sdk.lock, retentionSdkLock(sdk.metadata, sdk.bytes)) || !isDeepStrictEqual(lock.packages[key], sdk.lock))
     throw Error('公共保留 SDK 只接受适配包自己的固定归档锁');
   return true;
 }
@@ -263,4 +279,4 @@ function projectWorkspaceLock(lock, workspaces, root, options = {}) {
 }
 
 module.exports = { selectWorkspaces, projectHostLock, projectWorkspaceLock, mergeSourceLocks, lockedDependency, hostDirectory,
-  retentionSdk, retentionSdkLock, isRetentionSdkDependency, publicDataSdk, publicDataSdkFor, publicDataSdkLock, isPublicDataSdkDependency };
+  retentionSdk, retentionSdkFor, retentionSdkLock, isRetentionSdkDependency, publicDataSdk, publicDataSdkFor, publicDataSdkLock, isPublicDataSdkDependency };

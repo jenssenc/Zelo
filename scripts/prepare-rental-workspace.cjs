@@ -9,7 +9,7 @@ const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { createRequire } = require('node:module');
 const { readBuildSnapshot, snapshotFromFiles, assertSourcePath } = require('./rental-build-snapshot.cjs');
-const { projectWorkspaceLock, mergeSourceLocks, lockedDependency, retentionSdk, retentionSdkLock,
+const { projectWorkspaceLock, mergeSourceLocks, lockedDependency, retentionSdk, retentionSdkFor, retentionSdkLock,
   isRetentionSdkDependency, publicDataSdk, publicDataSdkFor, publicDataSdkLock, isPublicDataSdkDependency } = require('./rental-host-lock.cjs');
 const root = path.resolve(__dirname, '..');
 const slash = file => path.resolve(file).split(path.sep).join('/');
@@ -546,9 +546,10 @@ function projectRentalDevelopmentWorkspace(options, platform, rental, api) {
     }
     if (metadata.scripts) metadata.scripts = Object.fromEntries(Object.entries(metadata.scripts).filter(([name]) => name !== 'test'));
     if (publicRetention && directory === retentionSdk.owner) {
-      if (metadata.dependencies?.[retentionSdk.name] !== retentionSdk.version)
+      const selected = retentionSdkFor(publicRetention.metadata);
+      if (metadata.dependencies?.[selected.name] !== selected.version)
         throw Error('Rental 适配声明没有选择固定的公共 SDK 版本');
-      metadata.dependencies[retentionSdk.name] = retentionSdk.spec;
+      metadata.dependencies[selected.name] = selected.spec;
     }
     if (publicRetention && directory === freshHost.target) metadata.dependencies = { ...metadata.dependencies,
       '@rental-os/rental-ai-adapters': '0.1.0' };
@@ -637,7 +638,7 @@ function projectRentalDevelopmentWorkspace(options, platform, rental, api) {
     const lock = retentionSdkLock(publicRetention.metadata, publicRetention.bytes);
     if (JSON.stringify(lock) !== JSON.stringify(publicRetention.lock)) throw Error('公共保留 SDK 字节与锁不一致');
     mergedLock = { ...mergedLock, packages: { ...mergedLock.packages, [retentionSdk.install]: lock } };
-    files.set(retentionSdk.archive, publicRetention.bytes);
+    files.set(retentionSdkFor(publicRetention.metadata).archive, publicRetention.bytes);
   }
   if (publicAiDataSdk) {
     if (mergedLock.packages[publicDataSdk.install]) throw Error('公共数据 SDK 安装路径已有占用');
@@ -707,7 +708,7 @@ function projectRentalDevelopmentWorkspace(options, platform, rental, api) {
     files.set(file, Buffer.from(text));
   }
   const generated = new Set(['README.md', 'package.json', 'package-lock.json', 'platform.source.json']);
-  if (publicRetention) generated.add(retentionSdk.archive);
+  if (publicRetention) generated.add(retentionSdkFor(publicRetention.metadata).archive);
   if (publicAiDataSdk) generated.add(readerDefinition.archive);
   const describe = (file, bytes) => ({ path: file, bytes: bytes.length, sha256: sha256(bytes) });
   const declaration = file => describe(file, files.get(file));

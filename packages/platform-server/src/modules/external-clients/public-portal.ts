@@ -4,7 +4,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CorePublicPortalSchema, PLATFORM_PUBLIC_CORE_PATH, type CorePublicPortalContribution, type CorePublicOperation,
   type CorePublicHandler, type CorePublicContext, type PublicOperationReference, type PublicOperationPreparation } from "@rental-os/core-contracts/public-portal";
-import type { ClientProofSubmission, PublicActionGrantSummary } from "@rental-os/platform-contracts/external-client";
+import type { PublicActionVerificationRequest, PublicActionVerificationOriginal,
+  PublicActionVerificationResult, PublicActionVerificationResponse } from "@rental-os/platform-contracts/external-client";
 import { consumeRateLimitBucket, clientAddress } from "../public-rate-limit/mysql-rate-limit";
 import { PLATFORM_API_RATE_LIMIT_TABLE } from "../public-rate-limit/rate-limit.store";
 import { lockClientTenant, readClientPolicy, readClientOperation, saveClientOperation, normalizeClientPhone,
@@ -28,7 +29,7 @@ const operationId = z.string().min(1).max(128).regex(/^[a-z][a-z0-9.-]*$(?![\s\S
 export const publicPreparationRequest = z.object({ coreId: operationId, operationId, requestKey, input: z.unknown(), grant: secret.optional() }).strict();
 export const publicPreparationStatus = publicPreparationRequest.pick({ coreId: true, operationId: true, requestKey: true });
 export const publicPreparationResponse = z.object({ reference: z.object({ coreId: operationId, operationId, operationKey: z.string().length(64) }).strict(),
-  receiptToken: secret, receiptOperations: z.array(operationId).max(200), state: z.enum(["prepared", "completed"]) }).strict();
+  receiptToken: secret, receiptOperations: z.array(operationId).max(200), state: z.enum(["prepared", "completed", "cancelled"]) }).strict();
 const submission = publicPreparationRequest.omit({ coreId: true, operationId: true });
 const receiptQuery = z.object({ reference: publicPreparationResponse.shape.reference, receiptToken: secret,
   input: z.unknown().optional(), grant: secret.optional() }).strict();
@@ -37,33 +38,23 @@ type Entry<Tx> = { coreId: string; operation: CorePublicOperation; handler: Core
 const sameReference = (a: PublicOperationReference | undefined, b: PublicOperationReference) => a?.coreId === b.coreId
   && a.operationId === b.operationId && a.operationKey === b.operationKey;
 
-export class PublicPortalService<Tx extends ExternalClientTransaction = ExternalClientTransaction> {
-  private readonly operations = new Map<string, Entry<Tx>>();
-  private readonly sites: readonly TrustedPublicSite[];
-  constructor(readonly host: PublicPortalHost<Tx>) {
-    this.sites = host.sites.map(site => {
-      const url = new URL(site.origin);
-      if (!/^[a-zA-Z0-9_-]{1,100}$/.test(site.id) || !/^[a-z0-9_-]{1,100}$/i.test(site.tenantCode)
-        || url.username || url.password || url.search || url.hash || url.pathname !== "/"
-        || !["http:", "https:"].includes(url.protocol) || !site.host || site.host !== site.host.toLowerCase()
-        || /[\s/\\@?#]/.test(site.host)) throw new Error("官网来源必须由受信宿主固定");
-      return Object.freeze({ ...site, origin: url.origin });
-    });
-    if (new Set(this.sites.map(site => site.host)).size !== this.sites.length || new Set(this.sites.map(site => site.id)).size !== this.sites.length)
-      throw new Error("官网Host及网站ID必须唯一");
-    for (const core of host.cores) {
+/** HTTP运行与OpenAPI共用同一静态贡献检查，登记不构成租户/对象授权。 */
+export function publicCoreEntries<Tx>(cores: readonly CorePublicPortalContribution<Tx>[]) {
+  if (cores.length > 100 || new Set(cores.map(core => core.manifest.id)).size !== cores.length) throw new Error("公开Core目录重复或过大");
+  const operations = new Map<string, Entry<Tx>>();
+    for (const core of cores) {
       const declared = CorePublicPortalSchema.parse(core.declaration);
       if (declared.coreId === "operations" || declared.coreId !== core.manifest.id || declared.implementationVersion !== core.manifest.version
         || new Set(core.handlers.map(handler => handler.id)).size !== core.handlers.length) throw new Error("公开Core必须固定同一清单/版本");
       for (const operation of declared.operations) {
         const handler = core.handlers.find(value => value.id === operation.id), key = `${declared.coreId}:${operation.id}`;
-        if (this.operations.has(key) || !handler || typeof handler.authorize !== "function"
+        if (operations.has(key) || !handler || typeof handler.authorize !== "function"
           || typeof handler.input?.safeParse !== "function" || typeof handler.output?.safeParse !== "function"
           || ["submission", "verified_action"].includes(operation.purpose) && typeof handler.execute !== "function"
           || operation.purpose === "anonymous_read" && typeof handler.read !== "function"
           || operation.purpose === "original_receipt" && typeof handler.readReceipt !== "function") throw new Error("公开Core接点不完整或重复");
         assertPublicJsonSchema(handler.input, "公开输入"); assertPublicJsonSchema(handler.output, "公开输出");
-        this.operations.set(key, { coreId: declared.coreId, operation, handler });
+        operations.set(key, { coreId: declared.coreId, operation, handler });
       }
       if (core.handlers.length !== declared.operations.length) throw new Error("公开处理器没有对应声明");
       for (const operation of declared.operations) {
@@ -73,11 +64,29 @@ export class PublicPortalService<Tx extends ExternalClientTransaction = External
           throw new Error("原收据来源须为本Core已登记的提交或办理");
       }
     }
+  return [...operations.values()];
+}
+
+export class PublicPortalService<Tx extends ExternalClientTransaction = ExternalClientTransaction> {
+  private readonly operations = new Map<string, Entry<Tx>>();
+  private readonly sites: readonly TrustedPublicSite[];
+  constructor(readonly host: PublicPortalHost<Tx>) {
+    this.sites = host.sites.map(site => {
+      const url = new URL(site.origin);
+      if (!/^[a-zA-Z0-9_-]{1,100}$/.test(site.id) || !/^[a-z0-9_-]{1,100}$/i.test(site.tenantCode)
+        || url.username || url.password || url.search || url.hash || url.pathname !== "/"
+        || !["http:", "https:"].includes(url.protocol) || !site.host || site.host !== url.host.toLowerCase()
+        || /[\s/\\@?#]/.test(site.host)) throw new Error("官网来源必须由受信宿主固定");
+      return Object.freeze({ ...site, origin: url.origin });
+    });
+    if (new Set(this.sites.map(site => site.host)).size !== this.sites.length || new Set(this.sites.map(site => site.id)).size !== this.sites.length)
+      throw new Error("官网Host及网站ID必须唯一");
+    for (const entry of publicCoreEntries(host.cores)) this.operations.set(`${entry.coreId}:${entry.operation.id}`, entry);
   }
   entries() { return [...this.operations.values()].map(({ coreId, operation, handler }) => ({ coreId, operation: structuredClone(operation), input: handler.input, output: handler.output })); }
   registered(method: string, path: string) {
     if (method === "GET" && path === `${PLATFORM_PUBLIC_CORE_PATH}/operations/media`) return true;
-    if (method === "POST" && [`${PLATFORM_PUBLIC_CORE_PATH}/operations/prepare`, `${PLATFORM_PUBLIC_CORE_PATH}/operations/status`].includes(path)) return true;
+    if (method === "POST" && ["prepare", "status", "cancel"].some(id => path === `${PLATFORM_PUBLIC_CORE_PATH}/operations/${id}`)) return true;
     const match = new RegExp(`^${PLATFORM_PUBLIC_CORE_PATH}/([a-z][a-z0-9.-]*)/([a-z][a-z0-9.-]*)$`).exec(path);
     return Boolean(match && this.operations.get(`${match[1]}:${match[2]}`)?.operation.method === method);
   }
@@ -117,11 +126,11 @@ export class PublicPortalService<Tx extends ExternalClientTransaction = External
   private preparation(tenantId: string, siteId: string, reference: PublicOperationReference, kind: string): PublicOperationPreparation {
     return { reference, receiptToken: this.host.verification.hash("public-receipt-token", [tenantId, siteId, reference]),
       receiptOperations: [...this.operations.values()].filter(entry => entry.coreId === reference.coreId && entry.operation.receiptFor?.includes(reference.operationId))
-        .map(entry => entry.operation.id), state: kind === "public_submission" ? "completed" : "prepared" };
+        .map(entry => entry.operation.id), state: kind === "public_submission" ? "completed" : kind === "public_cancelled" ? "cancelled" : "prepared" };
   }
   private record(original: NonNullable<Awaited<ReturnType<typeof readClientOperation>>>, reference: PublicOperationReference, siteId: string): PublicRecord {
     const record = original.receipt as unknown as PublicRecord;
-    if (!["public_preparation", "public_submission"].includes(original.kind) || !record || record.siteId !== siteId || !sameReference(record.reference, reference))
+    if (!["public_preparation", "public_submission", "public_cancelled"].includes(original.kind) || !record || record.siteId !== siteId || !sameReference(record.reference, reference))
       throw new ForbiddenException("原公开操作来源不匹配");
     return record;
   }
@@ -149,6 +158,7 @@ export class PublicPortalService<Tx extends ExternalClientTransaction = External
       await lockClientTenant(tx, tenantId); const original = await readClientOperation(tx, tenantId, reference.operationKey);
       if (original) {
         this.record(original, reference, site.id);
+        if (original.kind === "public_cancelled") return this.preparation(tenantId, site.id, reference, original.kind);
         if (!equalClientHash(inputHash, original.inputHash)) throw new ConflictException("原公开请求不能更换输入");
         return this.preparation(tenantId, site.id, reference, original.kind);
       }
@@ -165,12 +175,41 @@ export class PublicPortalService<Tx extends ExternalClientTransaction = External
   async preparationStatus(http: TrustedPublicRequest, value: unknown): Promise<PublicOperationPreparation> {
     const parsed = publicPreparationStatus.safeParse(value); if (!parsed.success) throw new BadRequestException("原公开准备定位无效");
     const { site, tenantId } = await this.site(http), input = parsed.data;
+    if (!["submission", "verified_action"].includes(this.entry(input.coreId, input.operationId).operation.purpose))
+      throw new BadRequestException("原定位须属于已登记的提交或办理");
     await this.rate(http, tenantId, `${input.coreId}:${input.operationId}:status`, true);
     const reference = this.reference(tenantId, site.id, input.coreId, input.operationId, input.requestKey);
     return this.host.database.$transaction(async tx => {
       await lockClientTenant(tx, tenantId); const original = await readClientOperation(tx, tenantId, reference.operationKey);
       if (!original) throw new ForbiddenException("原公开准备尚无可核定记录");
       this.record(original, reference, site.id); return this.preparation(tenantId, site.id, reference, original.kind);
+    }, { isolationLevel: "ReadCommitted" });
+  }
+  async cancelPreparation(http: TrustedPublicRequest, value: unknown): Promise<PublicOperationPreparation> {
+    const parsed = publicPreparationStatus.safeParse(value); if (!parsed.success) throw new BadRequestException("原公开准备定位无效");
+    const { site, tenantId } = await this.site(http), input = parsed.data;
+    if (!["submission", "verified_action"].includes(this.entry(input.coreId, input.operationId).operation.purpose))
+      throw new BadRequestException("只能取消已登记提交的原准备");
+    await this.rate(http, tenantId, `${input.coreId}:${input.operationId}:cancel`);
+    const reference = this.reference(tenantId, site.id, input.coreId, input.operationId, input.requestKey);
+    return this.host.database.$transaction(async tx => {
+      await lockClientTenant(tx, tenantId); const original = await readClientOperation(tx, tenantId, reference.operationKey);
+      if (!original) {
+        // 与prepare同一租户父锁，记录取消墓碑以阻止已在途的迟到准备；查询缺行本身不证明未执行。
+        await tx.$executeRaw`INSERT INTO platform_client_operations (id,tenantId,kind,inputHash,receipt,createdAt)
+          VALUES (${reference.operationKey},${tenantId},'public_cancelled',${this.host.verification.hash("public-cancelled", reference)},
+            ${JSON.stringify({ reference, siteId: site.id })},NOW(3))`;
+        return this.preparation(tenantId, site.id, reference, "public_cancelled");
+      }
+      this.record(original, reference, site.id);
+      // 与execute共用原行和Native锁；已提交返回completed，只有未执行准备才能关闭派发。
+      if (original.kind === "public_preparation") {
+        const changed = await tx.$executeRaw`UPDATE platform_client_operations SET kind='public_cancelled'
+          WHERE tenantId=${tenantId} AND id=${reference.operationKey} AND kind='public_preparation'`;
+        if (changed !== 1) throw new ConflictException("原准备状态已变化");
+        return this.preparation(tenantId, site.id, reference, "public_cancelled");
+      }
+      return this.preparation(tenantId, site.id, reference, original.kind);
     }, { isolationLevel: "ReadCommitted" });
   }
   async execute(http: TrustedPublicRequest, coreId: string, id: string, method: string, value: unknown) {
@@ -213,6 +252,7 @@ export class PublicPortalService<Tx extends ExternalClientTransaction = External
       const record = this.record(original, reference, site.id);
       if (!equalClientHash(inputHash, original.inputHash)) throw new ConflictException("原公开操作键不能更换输入");
       if (original.kind === "public_submission") return { ...this.preparation(tenantId, site.id, reference, original.kind), original: true };
+      if (original.kind === "public_cancelled") throw new ConflictException("原公开准备已经取消，不能执行");
       await this.host.requireCore(tx, tenantId, coreId, "business", operation.startsNewBusiness);
       const grant = await this.action(tx, tenantId, entry, input.grant);
       if (grant?.id !== record.grantId) throw new ForbiddenException("原准备与办理凭证不匹配");
@@ -251,30 +291,72 @@ export class PublicPortalService<Tx extends ExternalClientTransaction = External
         ${grant.objectId},${grant.batchId},${grant.version},${grant.phone},${grant.expiresAt},NOW(3))`;
     return { token, expiresAt: grant.expiresAt.toISOString() };
   }
-  async verifyAction(tenantId: string, input: ClientProofSubmission & { grant: string; phone: string }) {
+  private verificationResponse(tenantId: string, id: string, grant: PublicGrantRow): PublicActionVerificationResponse {
+    return { verifiedToken: this.host.verification.hash("verified-grant-value", [tenantId, id]),
+      scope: { coreId: grant.coreId, purpose: grant.purpose, objectType: grant.objectType,
+        objectId: grant.objectId, batchId: grant.batchId, version: grant.version, expiresAt: grant.expiresAt.toISOString() } };
+  }
+  async verifyAction(tenantId: string, input: PublicActionVerificationRequest, http: TrustedPublicRequest) {
+    await this.host.verification.limitRecovery(tenantId, http, true);
     const id = this.host.verification.hash("public-verification", [tenantId, input.requestKey]);
     const verifiedToken = this.host.verification.hash("verified-grant-value", [tenantId, id]);
     return this.host.database.$transaction(async tx => {
       await lockClientTenant(tx, tenantId); const original = await readClientOperation(tx, tenantId, id);
       const grant = await this.host.verification.grant(tx, tenantId, input.grant, false, original ? "original_receipt" : "business");
       if (original) {
-        if (original.kind !== "public_verification" || !equalClientHash(this.host.verification.hash("operation-input", input), original.inputHash))
+        if (original.kind !== "public_verification" || original.challengeId !== input.challengeId
+          || (original.receipt as typeof original.receipt & { grantId?: string }).grantId !== grant.id
+          || !equalClientHash(this.host.verification.hash("operation-input", input), original.inputHash))
           throw new ConflictException("原办理核验输入不匹配");
         await this.host.verification.assertOriginalProof(tx, tenantId, input.challengeId, input.proof, id);
+        await this.host.checkGrant(tx, grant, "original_receipt");
       } else {
         const policy = await readClientPolicy(tx, tenantId);
-        await this.host.verification.consume(tx, tenantId, policy, { ...input, purpose: "public_action" }, id);
+        await this.host.requireCore(tx, tenantId, grant.coreId, "business", false);
+        const challenge = await this.host.verification.consume(tx, tenantId, policy, { ...input, purpose: "public_action" }, id);
+        this.host.verification.assertPublicActionRecoveryBinding(challenge, input);
         if (grant.verifiedAt) throw new ConflictException("办理凭证已有原核验，不换键重复核验");
         await this.host.checkGrant(tx, grant, "business");
         const changed = await tx.$executeRaw`UPDATE platform_public_action_grants SET verifiedAt=NOW(3),verifiedTokenHash=${this.host.verification.hash("verified-grant", verifiedToken)}
           WHERE tenantId=${tenantId} AND id=${grant.id} AND verifiedAt IS NULL AND revokedAt IS NULL AND expiresAt>NOW(3)`;
         if (changed !== 1) throw new ConflictException("办理凭证已核验、撤回或到期");
-        await saveClientOperation(tx, tenantId, { operationId: id, kind: "public_verification", state: "completed" },
+        const receipt = { operationId: id, kind: "public_verification", state: "completed" as const, grantId: grant.id };
+        await saveClientOperation(tx, tenantId, receipt,
           this.host.verification.hash("operation-input", input), undefined, input.challengeId);
       }
-      const scope: PublicActionGrantSummary = { coreId: grant.coreId, purpose: grant.purpose, objectType: grant.objectType,
-        objectId: grant.objectId, batchId: grant.batchId, version: grant.version, expiresAt: grant.expiresAt.toISOString() };
-      return { verifiedToken, scope };
+      return this.verificationResponse(tenantId, id, grant);
+    }, { isolationLevel: "ReadCommitted" });
+  }
+  /** 原证明可过期查询/关闭；关闭与核验共用父锁和消费行，不能撤销已核验或已完成的Core业务。 */
+  async verificationOriginal(tenantId: string, input: PublicActionVerificationOriginal, http: TrustedPublicRequest,
+    cancel = false): Promise<PublicActionVerificationResult> {
+    await this.host.verification.limitRecovery(tenantId, http, cancel);
+    const id = this.host.verification.hash("public-verification", [tenantId, input.requestKey]);
+    return this.host.database.$transaction(async tx => {
+      await lockClientTenant(tx, tenantId);
+      const challenge = await this.host.verification.recoveryProof(tx, tenantId, input.challengeId, input.proof, "public_action", id);
+      const grant = await this.host.verification.grant(tx, tenantId, input.grant, false, "original_receipt");
+      if (challenge.phone !== grant.phone) throw new ForbiddenException("原号码证明与办理凭证不匹配");
+      const original = await readClientOperation(tx, tenantId, id);
+      if (original) {
+        if (!["public_verification", "public_verification_cancelled"].includes(original.kind) || original.challengeId !== input.challengeId
+          || (original.receipt as typeof original.receipt & { grantId?: string }).grantId !== grant.id)
+          throw new ForbiddenException("原办理核验定位不匹配");
+        await this.host.verification.assertOriginalProof(tx, tenantId, input.challengeId, input.proof, id);
+        if (original.kind === "public_verification_cancelled") return { state: "cancelled" };
+        await this.host.checkGrant(tx, grant, "original_receipt");
+        return { state: "completed", verification: this.verificationResponse(tenantId, id, grant) };
+      }
+      // 同号的另一张办理凭证不能消费本次证明；政策修订/期限变化也不能改写原短信绑定。
+      this.host.verification.assertPublicActionRecoveryBinding(challenge, input);
+      if (!cancel) return { state: "unknown" };
+      if (challenge.consumedAt) throw new ConflictException("号码证明已消费但原核验结果不可核定");
+      const changed = await tx.$executeRaw`UPDATE platform_client_challenges SET consumedAt=NOW(3),operationId=${id},updatedAt=NOW(3)
+        WHERE tenantId=${tenantId} AND id=${input.challengeId} AND consumedAt IS NULL`;
+      if (changed !== 1) throw new ConflictException("原号码证明已变化");
+      const receipt = { operationId: id, kind: "public_verification_cancelled", state: "completed" as const, grantId: grant.id };
+      await saveClientOperation(tx, tenantId, receipt, this.host.verification.hash("public-verification-cancel", [input.challengeId, grant.id]), undefined, input.challengeId);
+      return { state: "cancelled" };
     }, { isolationLevel: "ReadCommitted" });
   }
 }

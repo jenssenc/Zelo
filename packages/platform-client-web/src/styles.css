@@ -1,15 +1,15 @@
 .zc-shell { min-height: 100dvh; background: var(--zc-background); color: var(--zc-foreground); font-size: 16px; line-height: 1.55; display: grid; grid-template-rows: auto 1fr; caret-color: var(--zc-primary); scrollbar-color: var(--zc-secondary) var(--zc-muted); }
 .zc-shell *, .zc-shell *::before, .zc-shell *::after { box-sizing: border-box; }
 .zc-shell ::selection { background: var(--zc-foreground); color: var(--zc-background); }
-.zc-shell :focus-visible { outline: 2px solid var(--zc-foreground); outline-offset: 4px; }
+.zc-shell :where(a:focus-visible, [data-client-native-control]:focus-visible) { outline: 2px solid var(--zc-foreground); outline-offset: 4px; }
 .zc-shell a { color: inherit; text-underline-offset: .22em; }
-.zc-shell button, .zc-shell input, .zc-shell select, .zc-shell textarea { font: inherit; color: inherit; min-height: 48px; border: 1px solid var(--zc-secondary); border-radius: 10px; background: var(--zc-surface); padding: 10px 14px; }
-.zc-shell button, .zc-shell select { cursor: pointer; }
-.zc-shell button:hover:not(:disabled), .zc-shell nav a:hover { background: var(--zc-muted); }
-.zc-shell button:disabled { cursor: not-allowed; color: var(--zc-secondary); border-style: dashed; }
-.zc-shell input, .zc-shell select, .zc-shell textarea { width: 100%; min-width: 0; }
-.zc-shell textarea { resize: vertical; min-height: 100px; }
-.zc-shell label { display: grid; gap: 7px; }
+.zc-shell :where([data-client-native-control]:not(label)) { font: inherit; color: inherit; min-height: 48px; border: 1px solid var(--zc-secondary); border-radius: var(--radius-control, 8px); background: var(--zc-surface); padding: 10px 14px; }
+.zc-shell :where(button, select)[data-client-native-control] { cursor: pointer; }
+.zc-shell button[data-client-native-control]:hover:not(:disabled), .zc-shell nav a:hover { background: var(--zc-muted); }
+.zc-shell button[data-client-native-control]:disabled { cursor: not-allowed; color: var(--zc-secondary); border-style: dashed; }
+.zc-shell :where(input, select, textarea)[data-client-native-control] { width: 100%; min-width: 0; }
+.zc-shell textarea[data-client-native-control] { resize: vertical; min-height: 100px; }
+.zc-shell label[data-client-native-control], .zc-account-form > label, .zc-phone-verification > label { display: grid; gap: 7px; }
 .zc-shell h1 { font-size: clamp(1.5rem, 2.2vw, 2rem); line-height: 1.25; font-weight: 650; margin: 0; text-wrap: balance; }
 .zc-shell h2 { font-size: 1.0625rem; line-height: 1.4; margin: 0; font-weight: 600; }
 .zc-shell p { max-width: 72ch; margin: 8px 0 0; color: var(--zc-secondary); overflow-wrap: anywhere; }
@@ -52,7 +52,7 @@
 .zc-receipts { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--zc-border); }
 .zc-receipts ul { padding: 0; list-style: none; }
 .zc-receipts li { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; }
-.zc-receipts li div { min-width: 0; display: grid; overflow-wrap: anywhere; }
+.zc-receipts li > div:not(.zc-controls) { min-width: 0; display: grid; overflow-wrap: anywhere; }
 .zc-receipts li span { color: var(--zc-secondary); font-size: .875rem; }
 .zc-receipts button { flex-shrink: 0; }
 .zc-login { grid-column: 1 / -1; width: min(100%, 464px); margin: 64px auto; padding: 0 24px; }
@@ -65,6 +65,21 @@
 .zc-customer .zc-signout { margin: 0; }
 .zc-customer .zc-main { margin-inline: auto; }
 .zc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.zc-embedded { min-height: 0; grid-template-rows: auto 1fr; }
+.zc-public-website { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+.zc-public-website > .zc-main { margin-inline: auto; }
+.zc-public-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: 20px; }
+.zc-public-navigation a { min-height: 44px; display: inline-flex; align-items: center; text-decoration: none; }
+.zc-public-navigation a[aria-current] { text-decoration: underline; }
+.zc-account-main { max-width: 760px; }
+.zc-account, .zc-external-auth { display: grid; gap: 24px; min-width: 0; }
+.zc-account-form { display: grid; gap: 24px; }
+.zc-account-form .zc-phone-verification { border: 0; padding: 0; margin: 0; display: grid; gap: 16px; min-width: 0; }
+.zc-phone-verification legend { margin-bottom: 12px; font-weight: 600; }
+.zc-account-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 24px; margin: 0; }
+.zc-account-facts dt { color: var(--zc-secondary); }
+.zc-account-facts dd { margin: 0; overflow-wrap: anywhere; }
+.zc-external-auth > .zc-receipts { margin-top: 0; }
 @media (max-width: 760px) {
   .zc-staff { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; }
   .zc-header { padding: 16px 20px; gap: 10px 16px; }

@@ -50,6 +50,8 @@ export interface PlatformAdminApplicationOptions {
   RouterBridge?: ComponentType;
   /** 原客户端授权内容，固定公共路径及租户 system:params:manage 守卫。 */
   clientAuthorizationPage?: ComponentType;
+  /** 与同版externalClients API配对；独立客户管理权限，不能借当前Core角色或员工开户。 */
+  externalCustomersPage?: ComponentType;
   /** 显式选装商业运营；不改变旧订阅或登录权威，匿名向导只使用宿主原公开HTTP。 */
   commerce?: {
     tenantPage: ComponentType;

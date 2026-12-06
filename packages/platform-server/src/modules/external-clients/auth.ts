@@ -9,6 +9,7 @@ import { verifyPassword, hashOpaqueToken } from "../../common/password";
 import { ExternalCustomerService } from "./service";
 import type { ChangePasswordRequest } from "@rental-os/platform-contracts";
 import type { PlatformClientLoginResponse } from "@rental-os/platform-contracts/client-session";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 
 class ExternalClientAuthenticationSource<Tx extends ExternalClientTransaction> implements PlatformAuthenticationSource {
   constructor(private readonly base: PlatformAuthenticationRepository, private readonly customers: ExternalCustomerService<Tx>) {}
@@ -65,8 +66,17 @@ export class ExternalClientAuthService<Tx extends ExternalClientTransaction = Ex
       prepare: async (account: ExternalAccountRow) => {
         const user = await base.findUserById(account.userId), tenant = await base.findTenantByIdForAuth(account.tenantId);
         if (!user || user.identityKind !== "external" || user.tenantId !== account.tenantId) throw new UnauthorizedException("外部客户账号不可用");
-        return { ...await this.prepareClientSession(user, tenant), credentialVersion: account.tokenVersion };
+        const prepared = await this.prepareClientSession(user, tenant);
+        const response = { ...prepared.response, session: { ...prepared.response.session, authorizationRevision: requestFingerprint([
+          prepared.response.session.authorizationRevision, await customers.authorizationRevision(account.tenantId, account.userId)]) } };
+        return { ...prepared, response, credentialVersion: account.tokenVersion };
       } });
+  }
+  async clientSession(authorization?: string) {
+    const value = await super.clientSession(authorization);
+    if (value.user.identityKind !== "external") return value;
+    return { ...value, authorizationRevision: requestFingerprint([value.authorizationRevision,
+      await this.customers.authorizationRevision(value.tenant.id, value.user.id)]) };
   }
   async assertRefreshTenant(refreshToken: string, tenantId: string): Promise<void> {
     const session = await this.identity.getAuthSessionByRefreshHash(hashOpaqueToken(refreshToken));

@@ -25,7 +25,7 @@ export interface PublicOperationPreparation {
   readonly receiptToken: string;
   readonly receiptOperations: readonly string[];
   /** prepared也不证明迟到请求不会执行；失应答始终查询原结果，不自动重派。 */
-  readonly state: "prepared" | "completed";
+  readonly state: "prepared" | "completed" | "cancelled";
 }
 export interface VerifiedPublicActionScope {
   readonly grantId: string; readonly purpose: string; readonly objectType: string; readonly objectId: string;
@@ -71,4 +71,19 @@ export interface CorePublicMediaParticipant<Tx> {
   resolvePublished(transaction: Tx, context: CorePublicContext, reference: PublicMediaReference): Promise<{
     readonly fileAssetId: string; readonly bindingRevision: string;
   } | undefined>;
+}
+
+/** 客户Agent权限不来自员工角色。声明固定到Core清单，当前客户关系由Core在原事务读取。 */
+export const CoreCustomerAgentSchema = z.object({ coreId: CoreIdSchema, implementationVersion: CoreReleaseVersionSchema,
+  businessPermissions: z.array(z.string().min(1).max(240)).max(500),
+  /** 普通业务读取与收尾不冒充新业务；只有明确声明的权限再核订阅新业务门禁。 */
+  newBusinessPermissions: z.array(z.string().min(1).max(240)).max(500),
+  receiptPermissions: z.array(z.string().min(1).max(240)).max(500) }).strict();
+export interface CoreCustomerAgentContribution<Tx> {
+  readonly manifest: CoreManifest;
+  readonly declaration: z.infer<typeof CoreCustomerAgentSchema>;
+  /** 只返回当前本人/组织关系明确拥有的已登记权限；未知关系返回空集合或拒绝。 */
+  resolvePermissions(transaction: Tx, subject: { readonly tenantId: string; readonly userId: string }): Promise<{
+    readonly businessPermissions: readonly string[]; readonly receiptPermissions: readonly string[];
+  }>;
 }

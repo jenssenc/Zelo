@@ -3,6 +3,8 @@
  * 本合同不保存令牌，不将界面准入、路由参数或扫码内容变成服务端授权。
  */
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import type { ExternalCustomerAccountPort } from "./external";
+import type { ClientProofSubmission } from "@rental-os/platform-contracts/external-client";
 
 export type ClientAudience = Exclude<CorePrincipal["audience"], "operator">;
 export type ClientSurface = "customer-web" | "staff-web" | "wechat-customer" | "wechat-staff";
@@ -25,7 +27,8 @@ export type ClientSession =
   | { readonly status: "password_required"; readonly sessionRevision: string;
       readonly displayName: string; readonly tenantName: string }
   | { readonly status: "authenticated"; readonly scope: ClientScope; readonly displayName: string;
-      readonly tenantName: string; readonly workspaceName?: string; readonly locationName?: string };
+      readonly tenantName: string; readonly workspaceName?: string; readonly locationName?: string;
+      readonly identityKind?: "internal" | "external" };
 
 /** 浏览器和微信共用取消合同；微信不依赖浏览器 AbortController 全局。 */
 export interface ClientLifetime {
@@ -50,6 +53,9 @@ export interface ClientSessionPort {
   readonly loginFields: readonly ClientLoginField[];
   /** 原适配必须在采用会话前检查 lifetime，旧登录不得覆盖新会话。 */
   signIn(fields: Readonly<Record<string, string>>, lifetime: ClientLifetime): Promise<void>;
+  /** 选装外部客户使用同一个凭据采用/刷新/撤销机制，不另建客户会话。 */
+  signInWithSms?(input: ClientProofSubmission & { readonly phone: string }, lifetime: ClientLifetime): Promise<void>;
+  readonly externalCustomer?: ExternalCustomerAccountPort;
   /** 同步清理原私有会话和缓存，再沿原凭据撤销；旧撤销不得清除新登录。 */
   signOut(): Promise<void>;
   /** 强制改密不授业务范围；原服务确认并重新投影会话后才能进入 authenticated。 */
@@ -100,6 +106,8 @@ export interface ClientPageData {
   readonly items: readonly ClientItem[];
   readonly emptyText: string;
   readonly actionBasis?: string;
+  /** 所属Core的已校验投影，只有宿主按登记routeId装配的视图组件消费；不作为HTML或权限。 */
+  readonly content?: unknown;
 }
 
 /** 只持久化原服务生成的安全定位；不保存密码、令牌或完整业务正文。 */
@@ -158,7 +166,8 @@ export interface ClientOperationStore {
 
 export class ClientError extends Error {
   constructor(readonly code: "stale" | "anonymous" | "denied" | "disabled" | "unavailable" | "route_missing" | "operation_pending"
-    | "auth_invalid" | "auth_limited" | "auth_pending" | "password_invalid" | "password_unknown" | "signout_unknown") {
+    | "auth_invalid" | "auth_limited" | "auth_pending" | "password_invalid" | "password_unknown" | "signout_unknown"
+    | "proof_invalid" | "client_operation_unknown" | "signin_required" | "storage_unavailable") {
     super(code); this.name = "ClientError";
   }
 }

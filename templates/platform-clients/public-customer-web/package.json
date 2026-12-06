@@ -1,0 +1,12 @@
+{
+  "name": "@rental-os/client-template-public-customer-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": { "dev": "vite --host 127.0.0.1 --strictPort", "build": "tsc -p tsconfig.json && vite build", "lint": "tsc -p tsconfig.json" },
+  "dependencies": { "@rental-os/platform-client-auth-web": "0.1.0", "@rental-os/platform-client-contracts": "0.1.0",
+    "@rental-os/platform-client-web": "0.1.0", "@rental-os/platform-admin": "0.1.0", "motion": "14.6.0", "react": "19.2.8", "react-dom": "19.2.8" },
+  "devDependencies": { "@tailwindcss/vite": "4.3.3", "@types/react": "19.2.18", "@types/react-dom": "19.2.4",
+    "@vitejs/plugin-react": "6.0.5", "tailwindcss": "4.3.3", "typescript": "5.9.3", "vite": "8.2.1" }
+}

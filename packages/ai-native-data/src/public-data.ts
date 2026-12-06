@@ -22,7 +22,7 @@ export function publicAiDataFiles(version = PUBLIC_AI_DATA_VERSION) {
   return version === "0.2.0" ? legacyFiles : PUBLIC_AI_DATA_FILES;
 }
 export const PUBLIC_AI_DATA_PREREQUISITES = {
-  platform: { minInclusive: "0.1.8", maxExclusive: "0.1.15" }, cores: []
+  platform: { minInclusive: "0.1.8", maxExclusive: "0.1.17" }, cores: []
 } as const;
 const hash = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const initialMigration = {

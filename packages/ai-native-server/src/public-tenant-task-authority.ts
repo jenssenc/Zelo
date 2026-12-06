@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import type { PlatformAuthService, PlatformPrincipalAuthority } from '@rental-os/platform-server';
-import type { PlatformClientAuthService, PlatformClientPrincipalAuthority } from '@rental-os/platform-server/client-auth';
+import { PlatformClientPrincipalAuthority, type PlatformClientAuthService } from '@rental-os/platform-server/client-auth';
+import type { createExternalClientRuntime } from '@rental-os/platform-server/external-clients';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { AI_CONTRACT_DRAFT_VERSION, type AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
 import type { SystemUserRow } from '@rental-os/platform-contracts';
@@ -70,6 +71,30 @@ export function createPublicClientTaskAuthority(input: AccountAuthorityInput<'cl
 }) {
   if (typeof input?.clientPermissions !== 'function') throw unavailable();
   return createAccountTaskAuthority(input, 'client', input.clientPermissions);
+}
+
+/** 外部客户直接装配原Task权威。当前客户政策/同版Core关系来自原外部客户实例，
+ * 真实场景、权益、原对象与Task动作仍由原assertTaskAction/assertReference参加者核定。 */
+export function createPublicExternalClientTaskAuthority(input: Omit<AccountAuthorityInput<'client'>, 'auth' | 'principals'> & {
+  externalClients: Pick<ReturnType<typeof createExternalClientRuntime<Tx>>, 'auth' | 'assertReady' | 'customerAgentPermissions'>;
+  users: ConstructorParameters<typeof PlatformClientPrincipalAuthority<Tx>>[0];
+}) {
+  const { externalClients, users, ...task } = input;
+  const clientPermissions = externalClients?.customerAgentPermissions;
+  if (typeof clientPermissions !== 'function' || typeof externalClients.assertReady !== 'function'
+    || typeof externalClients.auth?.resolveAccessContext !== 'function' || typeof users?.findUserById !== 'function') throw unavailable();
+  return createPublicClientTaskAuthority({ ...task, principals: new PlatformClientPrincipalAuthority<Tx>(users),
+    auth: { async resolveAccessContext(authorization) {
+      externalClients.assertReady();
+      const current = await externalClients.auth.resolveAccessContext(authorization);
+      if (current && current.user.identityKind !== 'external') throw denied();
+      return current;
+    } },
+    async clientPermissions(reader, subject, transaction) {
+      externalClients.assertReady();
+      // 回调核根数据库/同一Native，最终再读身份、政策和Core权限；不从模型或客户端补权限。
+      return clientPermissions(reader, subject, transaction);
+    } });
 }
 
 function createAccountTaskAuthority<Audience extends 'operator' | 'client'>(input: AccountAuthorityInput<Audience>,

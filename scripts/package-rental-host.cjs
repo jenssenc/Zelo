@@ -12,7 +12,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { selectedCompilerOptions, samePrismaSchema, prismaSchemaTokens } = require('./build-selected-prisma.cjs');
 const { compileRentalPlatformSource, requireMatchingPublicRuntime, publicDirectories } = require('./rental-platform-build.cjs');
 const { selectWorkspaces, projectHostLock, lockedDependency, hostDirectory,
-  retentionSdk, retentionSdkLock, isRetentionSdkDependency, publicDataSdk, publicDataSdkFor, isPublicDataSdkDependency } = require('./rental-host-lock.cjs');
+  retentionSdk, retentionSdkFor, retentionSdkLock, isRetentionSdkDependency, publicDataSdk, publicDataSdkFor, isPublicDataSdkDependency } = require('./rental-host-lock.cjs');
 const root = path.resolve(__dirname, '..');
 const targetNodeVersion = '24.13.0';
 const sourceProvenanceFile = 'development.workspace.json';
@@ -674,10 +674,10 @@ function compilePublicRetentionSdk(build, workspace, publicAi, archiveApi, repo)
   const archive = archiveApi.readCoreArchive(bytes, sha256).files;
   if (archive.size !== files.size || [...files].some(([file, body]) => !Buffer.from(archive.get('package/' + file) ?? []).equals(body)))
     throw Error('公共保留 SDK 归档不能按实际编译字节回读');
-  const lock = retentionSdkLock(metadata, bytes), source = workspace.platform.source;
+  const selected = retentionSdkFor(metadata), lock = retentionSdkLock(metadata, bytes), source = workspace.platform.source;
   return { files, metadata, bytes, sha256, lock, source, projects: publicBuild.stages,
     receipt: { name: metadata.name, version: metadata.version, legacyVersion: retentionSdk.legacyVersion, source,
-      archive: retentionSdk.archive, install: retentionSdk.install, sha256, integrity: lock.integrity, schemaSha256: hash(schema) } };
+      archive: selected.archive, install: selected.install, sha256, integrity: lock.integrity, schemaSha256: hash(schema) } };
 }
 
 function createRentalHostContext(input) {
@@ -799,7 +799,7 @@ function createRentalHostContext(input) {
     files.set('apps/rental-api/prisma/ai-extension/runtime-source.json', json(expected.runtimeSource));
     for (const [file, bytes] of aiFiles) files.set('public-ai-data/' + file, bytes);
   }
-  if (publicRetention) files.set(retentionSdk.archive, sourceFiles.get(retentionSdk.archive));
+  if (publicRetention) { const archive = retentionSdkFor(publicRetention.metadata).archive; files.set(archive, sourceFiles.get(archive)); }
   if (publicAiDataSdk) {
     const archive = publicDataSdkFor(publicAiDataSdk.metadata).archive;
     files.set(archive, sourceFiles.get(archive));

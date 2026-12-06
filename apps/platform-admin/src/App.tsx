@@ -6,7 +6,7 @@ import { CommerceTenantPage, CommerceOperatorPage, CommerceOnboardingPage } from
 import { AutomationPage } from "@rental-os/platform-admin/automation";
 import { session } from "./session";
 
-export function createPublicAdminApp(platformAiPage?: ComponentType, tenantAiPage?: ComponentType, agentPage?: ComponentType<PlatformAgentPageProps>) {
-  return createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, platformAiPage, tenantAiPage, agentPage, automationPage: AutomationPage,
+export function createPublicAdminApp(platformAiPage?: ComponentType, tenantAiPage?: ComponentType, agentPage?: ComponentType<PlatformAgentPageProps>, externalCustomersPage?: ComponentType) {
+  return createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, platformAiPage, tenantAiPage, agentPage, externalCustomersPage, automationPage: AutomationPage,
     commerce: { tenantPage: CommerceTenantPage, operatorPage: CommerceOperatorPage, onboardingPage: CommerceOnboardingPage } });
 }

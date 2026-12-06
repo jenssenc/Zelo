@@ -119,8 +119,8 @@
     "@rental-os/platform-contracts": "0.1.0",
     "@rental-os/core-host": "0.1.0",
     "@rental-os/platform-admin": "0.1.0",
-    "@rental-os/ai-native-server": "0.2.1",
-    "@rental-os/mcp-server": "0.1.7"
+    "@rental-os/ai-native-server": "0.2.2",
+    "@rental-os/mcp-server": "0.1.9"
   },
   "peerDependenciesMeta": {
     "@prisma/client": {

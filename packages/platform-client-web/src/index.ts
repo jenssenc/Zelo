@@ -1,2 +1,2 @@
-export type { ClientShellProps } from "./Shell";
+export type { ClientShellProps, ClientBusinessViewProps } from "./Shell";
 export * from "./browser";

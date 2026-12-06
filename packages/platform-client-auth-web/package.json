@@ -8,6 +8,7 @@
   "files": ["src", "README.md", "LICENSE"],
   "scripts": { "build": "tsc -p tsconfig.json", "lint": "tsc -p tsconfig.json" },
   "dependencies": {
+    "@rental-os/core-contracts": "0.1.0",
     "@rental-os/platform-admin": "0.1.0",
     "@rental-os/platform-client-contracts": "0.1.0",
     "@rental-os/platform-contracts": "0.1.0"

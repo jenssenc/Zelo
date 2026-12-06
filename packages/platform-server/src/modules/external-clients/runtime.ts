@@ -10,17 +10,21 @@ import { ClientVerificationService, type PublicGrantRow } from "./verification";
 import { ExternalCustomerService, type CustomerLifecycleParticipant } from "./service";
 import { ExternalClientAuthService } from "./auth";
 import { PublicPortalService, type TrustedPublicSite } from "./public-portal";
-import type { ExternalClientPolicy } from "@rental-os/platform-contracts/external-client";
+import type { ExternalClientPolicy, ExternalClientCoreCatalogue } from "@rental-os/platform-contracts/external-client";
 import type { ExternalClientDatabase, ExternalClientTransaction } from "./store";
 import { PublicMediaService, type PublicMediaStorage } from "./public-media";
 export interface ExternalClientParticipants<Tx extends ExternalClientTransaction> {
   readonly cores?: readonly CorePublicPortalContribution<Tx>[];
   readonly publications?: readonly CorePublicMediaParticipant<Tx>[];
   readonly lifecycle?: readonly CustomerLifecycleParticipant<Tx>[];
-  readonly validateCorePolicy?: (tx: Tx, policy: ExternalClientPolicy) => Promise<void>;
+  readonly validateCorePolicy?: (tx: Tx, policy: ExternalClientPolicy, tenantId: string) => Promise<void>;
+  readonly coreCatalogue?: () => readonly ExternalClientCoreCatalogue[];
   readonly requireCore?: (tx: Tx, tenantId: string, coreId: string, purpose: "business" | "original_receipt", startsNewBusiness: boolean) => Promise<void>;
   readonly checkGrant?: (tx: Tx, grant: PublicGrantRow, purpose: "business" | "original_receipt") => Promise<void>;
   readonly clientCoreHttp?: (customers: ExternalCustomerService<Tx>) => RegisteredClientCoreHttpAccess;
+  /** 直接接原createPublicClientTaskAuthority；不提供默认关系、恒真场景或额外Runtime。 */
+  readonly customerAgentPermissions?: (customers: ExternalCustomerService<Tx>) =>
+    (reader: Pick<Tx, "$queryRaw">, subject: { tenantId: string; userId: string }, transaction?: Tx) => Promise<readonly string[]>;
 }
 export function createExternalClientRuntime<Tx extends ExternalClientTransaction>(input: {
   database: ExternalClientDatabase<Tx>; authentication: PlatformAuthenticationRepository; config: ConfigService;
@@ -36,7 +40,7 @@ export function createExternalClientRuntime<Tx extends ExternalClientTransaction
   const verification = new ClientVerificationService({ database: input.database, secret: input.config.get<string>("AUTH_TOKEN_SECRET")?.trim() ?? "",
     sms: input.sms, checkGrant: participants.checkGrant });
   const customers = new ExternalCustomerService({ database: input.database, verification, users: input.authentication,
-    lifecycle: participants.lifecycle, validateCorePolicy: participants.validateCorePolicy });
+    lifecycle: participants.lifecycle, validateCorePolicy: participants.validateCorePolicy, coreCatalogue: participants.coreCatalogue, websites: input.sites });
   const auth = new ExternalClientAuthService(input.authentication, input.config, customers, input.database);
   const portal = new PublicPortalService({ database: input.database, verification, sites: input.sites, cores,
     requireCore: participants.requireCore ?? (async () => { throw new Error("未装配公开Core"); }),
@@ -47,6 +51,7 @@ export function createExternalClientRuntime<Tx extends ExternalClientTransaction
     requireCore: participants.requireCore ?? (async () => { throw new Error("未装配公开Core"); }) });
   let ready = false;
   return { auth, customers, verification, portal, media, clientCoreHttp: participants.clientCoreHttp?.(customers),
+    customerAgentPermissions: participants.customerAgentPermissions?.(customers),
     async onModuleInit() { await input.requireData(); ready = true; },
     assertReady() { if (!ready) throw new ServiceUnavailableException("外部客户数据尚未核定"); } };
 }
@@ -54,9 +59,9 @@ export function createExternalClientRuntime<Tx extends ExternalClientTransaction
 export interface ExternalClientRuntime {
   readonly auth: PlatformClientAuthService & { assertRefreshTenant(refreshToken: string, tenantId: string): Promise<void> };
   readonly customers: Pick<ExternalCustomerService, "policy" | "managementPolicy" | "savePolicy" | "register" | "smsLogin" | "resetPassword"
-    | "receipt" | "registrationProgress" | "ownAccount" | "changePhone" | "requestClosure" | "accounts" | "invite" | "applications" | "decideApplication" | "setActive">;
-  readonly verification: Pick<ClientVerificationService, "request" | "read" | "verify">;
-  readonly portal: Pick<PublicPortalService, "site" | "registered" | "execute" | "entries" | "verifyAction" | "prepare" | "preparationStatus">;
+    | "receipt" | "cancelOriginal" | "registrationProgress" | "ownAccount" | "changePhone" | "requestClosure" | "accounts" | "invite" | "applications" | "decideApplication" | "setActive" | "coreCatalogue" | "managementReceipt" | "cancelManagementOperation" | "inspectApplication" | "websites">;
+  readonly verification: Pick<ClientVerificationService, "request" | "read" | "verify" | "cancel">;
+  readonly portal: Pick<PublicPortalService, "site" | "registered" | "execute" | "entries" | "verifyAction" | "verificationOriginal" | "prepare" | "preparationStatus" | "cancelPreparation">;
   readonly media: Pick<PublicMediaService<ExternalClientTransaction>, "download">;
   readonly clientCoreHttp?: RegisteredClientCoreHttpAccess;
   onModuleInit(): Promise<void>;

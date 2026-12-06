@@ -4,7 +4,7 @@
 const { createHash } = require("node:crypto");
 const { posix } = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
-const { publicDataSdkFor } = require("../rental-host-lock.cjs");
+const { publicDataSdkFor, retentionSdkFor } = require("../rental-host-lock.cjs");
 
 const CONTEXT_FILE = "rental-host.context.json";
 const SOURCE_FILE = "development.workspace.json";
@@ -30,7 +30,9 @@ const FRESH_AI_RELEASES = new Map([
   ["0.2.10", { extensionMaximum: "0.2.11", platformDataMaximum: "0.1.13" }],
   ["0.2.12", { extensionMaximum: "0.2.13", platformDataMaximum: "0.1.14" }],
   ["0.2.14", { extensionMaximum: "0.2.15", platformDataMaximum: "0.1.15" }],
-  ["0.2.16", { extensionMaximum: "0.2.17", platformDataMaximum: "0.1.15" }]
+  ["0.2.16", { extensionMaximum: "0.2.17", platformDataMaximum: "0.1.15" }],
+  ["0.2.18", { extensionMaximum: "0.2.19", platformDataMaximum: "0.1.16" }],
+  ["0.2.20", { extensionMaximum: "0.2.21", platformDataMaximum: "0.1.17" }]
 ]);
 // 与 Rental 的 rentalAiExtensionPrerequisites 逐版对应；旧锁范围不变，未知数据版不推断兼容。
 const FRESH_RENTAL_DATA_RANGES = new Map([
@@ -42,7 +44,7 @@ const FRESH_RENTAL_DATA_RANGES = new Map([
 ]);
 const AI_RELEASES = new Map([
   ["0.1.1", { dataVersion: "0.1.0", schema: "prisma/schema.prisma", entries: ["data", "prisma-schema", "preparation", "data-package", "mysql-data"] }],
-  ...[...FRESH_AI_RELEASES.keys()].map(version => [version, { dataVersion: version === "0.2.16" ? "0.2.1" : "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }])
+  ...[...FRESH_AI_RELEASES.keys()].map(version => [version, { dataVersion: ["0.2.16", "0.2.18", "0.2.20"].includes(version) ? "0.2.1" : "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }])
 ]);
 const MCP_MIGRATIONS = [
   ["mcp.0001-oauth", "mysql-oauth-schema.sql"],
@@ -155,7 +157,7 @@ function verifyAiData(capability, context, files, digests) {
   verifyCapabilityExports(material, variant.entries, "default", "AI");
   if (FRESH_AI_RELEASES.has(capability.version)) {
     const [initial] = capability.data.migrations;
-    const clientAccounts = capability.version === "0.2.16", client = capability.data.migrations[1];
+    const clientAccounts = ["0.2.16", "0.2.18", "0.2.20"].includes(capability.version), client = capability.data.migrations[1];
     requireEvidence(material.declared.size === (clientAccounts ? 13 : 12) && material.declared.has("prisma-public/provenance.json")
       && capability.data.migrations.length === (clientAccounts ? 2 : 1) && initial.id === "ai-native.20261126000000-public-initial"
       && initial.file === "prisma-public/20261126000000-initial.sql"
@@ -172,10 +174,10 @@ function verifyAiData(capability, context, files, digests) {
 }
 
 function verifyMcpData(capability, files, digests) {
-  requireEvidence(["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7"].includes(capability.version) && capability.data?.version === "0.1.0", "MCP 数据包发行版本不一致");
+  requireEvidence(["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9"].includes(capability.version) && capability.data?.version === "0.1.0", "MCP 数据包发行版本不一致");
   if (capability.version !== "0.1.0") requireEvidence(isDeepStrictEqual(capability.prerequisites,
     { platform: { minInclusive: "0.1.9",
-      maxExclusive: capability.version === "0.1.7" ? "0.1.15" : capability.version === "0.1.6" ? "0.1.14" : capability.version === "0.1.5" ? "0.1.13" : capability.version === "0.1.4" ? "0.1.12" : capability.version === "0.1.3" ? "0.1.11" : "0.1.10" }, cores: [] }),
+      maxExclusive: capability.version === "0.1.9" ? "0.1.17" : capability.version === "0.1.8" ? "0.1.16" : capability.version === "0.1.7" ? "0.1.15" : capability.version === "0.1.6" ? "0.1.14" : capability.version === "0.1.5" ? "0.1.13" : capability.version === "0.1.4" ? "0.1.12" : capability.version === "0.1.3" ? "0.1.11" : "0.1.10" }, cores: [] }),
   "MCP 数据包公共数据前置与发行版本不一致");
   const material = verifyCapabilityFiles(capability, files, digests, "prisma/schema.prisma", "MCP");
   verifyCapabilityExports(material, ["data-capability", "mysql-data"], "import", "MCP");
@@ -369,7 +371,7 @@ function verifyPublicSdk(files, source, context, field, dataSdk) {
   requireEvidence(sdk && original, "公共保留缺少实际 SDK 收据");
   const { installedFiles, ...receipt } = sdk;
   const name = dataSdk ? "@rental-os/ai-native-data" : "@rental-os/ai-native-server";
-  const version = dataSdk ? publicDataSdkFor(sdk).version : "0.2.1";
+  const version = dataSdk ? publicDataSdkFor(sdk).version : retentionSdkFor(sdk).version;
   const owner = dataSdk ? "apps/rental-api" : "packages/rental-ai-adapters";
   const alias = dataSdk ? "@rental-os/public-ai-data" : name;
   const archive = `vendor/${dataSdk ? "ai-native-data" : "ai-native-server"}-public-${version}.tgz`;

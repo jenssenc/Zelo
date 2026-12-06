@@ -38,6 +38,7 @@ import { AcceptOperatorInvitationPage, CustomerSupportPage, TenantDispatchPage, 
   hasTenantMessagingPermission } from "./features/messaging";
 
 const clientAuthorizationPath = "/settings/client-authorization";
+import { EXTERNAL_CUSTOMERS_PATH, canManageExternalCustomers } from "./features/external-customers/client";
 import { AUTOMATION_PAGE_PATH, canManageAutomation } from "./features/automation/client";
 import { EXTERNAL_INTEGRATIONS_PATH, canManageExternalIntegrations, createExternalIntegrationsApi } from "./features/external-integrations/client";
 import { continueFederation, type FederationLoginPageProps } from "./features/external-integrations/FederationLogin";
@@ -63,6 +64,11 @@ function applicationPublicSections(options: ApplicationOptions, user: AuthUser, 
       sections.splice(following < 0 ? sections.length : following, 0, group);
     }
     group.routes.push({ path: clientAuthorizationPath, label: "客户端授权", icon: <SafetyCertificateOutlined /> });
+  }
+  if (options.externalCustomersPage && canManageExternalCustomers(user)) {
+    let group = sections.find(section => section.key === "account-access");
+    if (!group) { group = { key: "account-access", label: "账号与权限", displayLabel: "账号权限", icon: <AnimatedIcon name="access" />, routes: [] }; sections.push(group); }
+    group.routes.push({ path: EXTERNAL_CUSTOMERS_PATH, label: "外部客户", icon: <AnimatedIcon name="users" /> });
   }
   if (options.automationPage && canManageAutomation(user)) sections.push({ key: "automation", label: "自动化", routes: [
     { path: AUTOMATION_PAGE_PATH, label: "自动化" }
@@ -116,6 +122,11 @@ function ClientAuthorization() {
   const { user, sessionVerified } = useAdminSession();
   return Page && sessionVerified && canManagePublicResource(user, "tenant", "system:params:manage")
     ? <Page /> : <Result status="403" title="403" />;
+}
+function ExternalCustomers() {
+  const { externalCustomersPage: Page } = usePlatformApplication();
+  const { user, sessionVerified } = useAdminSession();
+  return Page && sessionVerified && canManageExternalCustomers(user) ? <Page /> : <Result status="403" title="403" />;
 }
 
 function ProtectedLayout() {
@@ -278,6 +289,7 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
     ...(CommerceOperator ? [COMMERCE_OPERATOR_PATH, `${COMMERCE_OPERATOR_PATH}/invoices/:invoiceId`].map(path => ({ path,
       element: <SaasPage permission="system:tenant:manage"><CommerceOperator /></SaasPage> })) : []),
     ...(options.clientAuthorizationPage ? [{ path: clientAuthorizationPath, element: <ClientAuthorization /> }] : []),
+    ...(options.externalCustomersPage ? [{ path: EXTERNAL_CUSTOMERS_PATH, element: <ExternalCustomers /> }] : []),
     { path: "/settings/appearance", element: <AccountAppearancePage /> },
     { path: "/settings/tenant", element: <TenantSetting /> }, { path: "/settings/tenant-appearance", element: <AccountAppearancePage /> },
     { path: TENANT_INTEGRATIONS_ROUTE.path, element: <TenantIntegrationsPage /> },
@@ -354,6 +366,11 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
     return Boolean(options.clientAuthorizationPage && state.sessionVerified
       && canManagePublicResource(state.user, "tenant", "system:params:manage"));
   };
+  const customersLocation = (href: string) => {
+    const state = session.getSnapshot();
+    return href === EXTERNAL_CUSTOMERS_PATH && options.externalCustomersPage && state.sessionVerified && canManageExternalCustomers(state.user)
+      ? EXTERNAL_CUSTOMERS_PATH : null;
+  };
   const agentLocation = (href: string) => {
     const state = session.getSnapshot();
     if (!options.agentPage || !state.sessionVerified || !state.user || state.user.isSaasAdmin
@@ -372,13 +389,14 @@ export function createPlatformAdminApplication(options: ApplicationOptions) {
     } catch { return null; }
   };
   const publicAccess = {
-    canAccess: (route: { path: string }) => commerceLocation(route.path) !== null || automationLocation(route.path) !== null || agentLocation(route.path) !== null || (route.path === clientAuthorizationPath
+    canAccess: (route: { path: string }) => route.path === EXTERNAL_CUSTOMERS_PATH ? customersLocation(route.path) !== null
+      : commerceLocation(route.path) !== null || automationLocation(route.path) !== null || agentLocation(route.path) !== null || (route.path === clientAuthorizationPath
       ? canClientAuthorization() : navigation.canAccess(route)),
-    resolve: (href: string) => commerceLocation(href) ?? automationLocation(href) ?? agentLocation(href) ?? (href === clientAuthorizationPath && canClientAuthorization()
+    resolve: (href: string) => customersLocation(href) ?? commerceLocation(href) ?? automationLocation(href) ?? agentLocation(href) ?? (href === clientAuthorizationPath && canClientAuthorization()
       ? clientAuthorizationPath : navigation.resolve(href)),
-    originalPath: (pathname: string) => commerceLocation(pathname) !== null ? pathname.startsWith(COMMERCE_OPERATOR_PATH) ? COMMERCE_OPERATOR_PATH : COMMERCE_TENANT_PATH
+    originalPath: (pathname: string) => customersLocation(pathname) ?? (commerceLocation(pathname) !== null ? pathname.startsWith(COMMERCE_OPERATOR_PATH) ? COMMERCE_OPERATOR_PATH : COMMERCE_TENANT_PATH
       : automationLocation(pathname) !== null ? AUTOMATION_PAGE_PATH : agentLocation(pathname) !== null ? "/agent" : pathname === clientAuthorizationPath && canClientAuthorization()
-      ? clientAuthorizationPath : navigation.originalPath(pathname),
+      ? clientAuthorizationPath : navigation.originalPath(pathname)),
   };
   function commerceLocation(href: string) {
     const state = session.getSnapshot();

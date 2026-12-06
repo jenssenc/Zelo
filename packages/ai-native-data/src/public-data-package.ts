@@ -8,7 +8,7 @@ import { readPlatformDataCapabilityPackage, requirePlatformDataCapabilityFiles }
 import { createPublicAiDataContribution, publicAiDataFiles, PUBLIC_AI_DATA_VERSION, PUBLIC_AI_DATA_FILES, PUBLIC_AI_DATA_OWNER,
   PUBLIC_AI_DATA_PREREQUISITES, type PublicAiDataContribution } from "./public-data";
 
-export const PUBLIC_AI_DATA_PACKAGE_VERSION = "0.2.16";
+export const PUBLIC_AI_DATA_PACKAGE_VERSION = "0.2.20";
 const entries = ["public-data", "public-data-package", "public-mysql-data"] as const;
 const entry = (name: typeof entries[number]) => ({ types: `./dist/${name}.d.ts`, default: `./dist/${name}.js` });
 const manifest = {
@@ -19,13 +19,13 @@ const manifest = {
   dependencies: { "@rental-os/core-contracts": "0.1.0", "@rental-os/platform-core-host": "0.1.0", "@rental-os/core-host": "0.1.0" }
 };
 const packageJson = (version: string) => Buffer.from(JSON.stringify({ ...manifest, version }, null, 2) + "\n");
-const dataVersion = (release: string) => release === PUBLIC_AI_DATA_PACKAGE_VERSION ? PUBLIC_AI_DATA_VERSION : "0.2.0";
+const dataVersion = (release: string) => ["0.2.16", "0.2.18", "0.2.20"].includes(release) ? PUBLIC_AI_DATA_VERSION : "0.2.0";
 const packageFiles = (release = PUBLIC_AI_DATA_PACKAGE_VERSION) => ["package.json", "README.md", "LICENSE", ...publicAiDataFiles(dataVersion(release)).map(asset => asset.file),
   ...entries.flatMap(name => [`dist/${name}.js`, `dist/${name}.d.ts`])];
 
 function releaseMetadata(contribution: PublicAiDataContribution, version = PUBLIC_AI_DATA_PACKAGE_VERSION) {
   // 已发行的范围属于原包身份；新增兼容范围仅用于新发行，不能扩大旧包的运行许可。
-  const platformMaximum = { "0.2.0": "0.2.0", "0.2.2": "0.3.0", "0.2.4": "0.4.0", "0.2.6": "0.4.0", "0.2.8": "0.4.0", "0.2.10": "0.4.0", "0.2.12": "0.4.0", "0.2.14": "0.4.0", "0.2.16": "0.4.0" } as const;
+  const platformMaximum = { "0.2.0": "0.2.0", "0.2.2": "0.3.0", "0.2.4": "0.4.0", "0.2.6": "0.4.0", "0.2.8": "0.4.0", "0.2.10": "0.4.0", "0.2.12": "0.4.0", "0.2.14": "0.4.0", "0.2.16": "0.4.0", "0.2.18": "0.4.0", "0.2.20": "0.4.0" } as const;
   if (!Object.hasOwn(platformMaximum, version))
     throw new Error("公共 AI 数据发行版本不受本读取器支持");
   return { id: PUBLIC_AI_DATA_OWNER.id, version,
@@ -34,7 +34,9 @@ function releaseMetadata(contribution: PublicAiDataContribution, version = PUBLI
     runtime: { node: { minInclusive: "22.0.0", maxExclusive: "25.0.0" } },
     schema: PUBLIC_AI_DATA_FILES[0], data: contribution.data,
     // 原发行仍指向原公共数据范围，不因SDK识别新底座而改变历史包身份。
-    prerequisites: version === "0.2.14" || version === "0.2.16" ? PUBLIC_AI_DATA_PREREQUISITES
+    prerequisites: version === "0.2.20" ? PUBLIC_AI_DATA_PREREQUISITES
+      : version === "0.2.18" ? { platform: { minInclusive: "0.1.8", maxExclusive: "0.1.16" }, cores: [] }
+      : version === "0.2.14" || version === "0.2.16" ? { platform: { minInclusive: "0.1.8", maxExclusive: "0.1.15" }, cores: [] }
       : { platform: { minInclusive: "0.1.8", maxExclusive: version === "0.2.12" ? "0.1.14" : version === "0.2.10" ? "0.1.13" : version === "0.2.8" ? "0.1.12" : version === "0.2.6" ? "0.1.11" : "0.1.10" }, cores: [] } };
 }
 

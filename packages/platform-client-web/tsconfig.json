@@ -1,6 +1,6 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "../platform-admin/tsconfig.json",
   "compilerOptions": { "module": "ESNext", "moduleResolution": "bundler", "jsx": "react-jsx", "noEmit": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": ["react", "react-dom"] },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "../platform-admin/src/vite-env.d.ts"]
 }

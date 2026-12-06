@@ -3,6 +3,7 @@
 import axios, { type InternalAxiosRequestConfig } from "axios";
 import type { ApiResult, PlatformLoginResponse, TenantIdentity } from "@rental-os/platform-contracts";
 import { PLATFORM_CLIENT_AUTH_PATH } from "@rental-os/platform-contracts/client-session";
+import { PLATFORM_EXTERNAL_CLIENT_PATH } from "@rental-os/platform-contracts/external-client";
 import type { AdminRequestOptions } from "./index";
 
 export interface BrowserSessionCredentials { accessToken: string; refreshToken: string }
@@ -68,14 +69,19 @@ function createBrowserHttpClient<T extends BrowserSessionCredentials>({ baseURL,
   };
   // 这些固定入口用授权码/一次票据或原密码证明身份。其401不能证明现有会话失效。
   const federationEntry = (url?: string) => /^\/auth\/federation\/(?:discover|start|exchange|recovery|tenant\/[a-zA-Z0-9_-]{1,100}\/(?:discover|start|exchange))$/.test(url ?? "");
-  const anonymousEntry = (url?: string) => authPath === "/auth" ? federationEntry(url)
-    : ["login", "refresh", "logout"].some(operation => url === `${authPath}/${operation}`);
+  const externalEntry = (url?: string) => authPath !== "/auth" && ["policy", "register", "sms-login", "reset-password", "receipt", "cancel-original",
+    "verification/request", "verification/verify", "verification/status", "verification/cancel", "registration/status", "grant/verify", "grant/status", "grant/cancel"]
+    .some(operation => url === `${PLATFORM_EXTERNAL_CLIENT_PATH}/${operation}`);
+  const anonymousEntry = (url?: string, data?: unknown) => authPath === "/auth" ? federationEntry(url)
+    : ["login", "refresh", "logout"].some(operation => url === `${authPath}/${operation}`)
+      || externalEntry(url) && (url !== `${PLATFORM_EXTERNAL_CLIENT_PATH}/verification/request`
+        || data !== null && typeof data === "object" && "purpose" in data && ["register", "login", "reset_password", "public_action"].includes(String(data.purpose)));
   const credentialEntry = (url?: string) => authPath === "/auth" ? federationEntry(url)
-    : anonymousEntry(url) || url === `${authPath}/change-password`;
+    : externalEntry(url) || ["login", "refresh", "logout", "change-password"].some(operation => url === `${authPath}/${operation}`);
   http.interceptors.request.use(config => {
     (config as TrackedRequest)._assertCurrent?.();
     const token = session.accessToken(), tenant = session.tenant();
-    const anonymous = anonymousEntry(config.url);
+    const anonymous = anonymousEntry(config.url, config.data);
     if (anonymous) {
       for (const name of ["Authorization", "x-tenant-id", "x-tenant-code", "x-workspace-id"]) config.headers.delete(name);
     } else if (token) config.headers.Authorization = `Bearer ${token}`;
@@ -152,8 +158,10 @@ function createBrowserHttpClient<T extends BrowserSessionCredentials>({ baseURL,
     return response.data;
   }
   /** 固定认证提交在真正派发前再核寿命；已派发后保留回执供调用方撤销迟到凭据。 */
-  async function requestCredentials(operation: "login" | "change-password", data: unknown, assertCurrent: () => void): Promise<T> {
-    const response = await http.request<ApiResult<T>>({ url: `${authPath}/${operation}`, method: "post", data,
+  async function requestCredentials<Output = T>(operation: "login" | "change-password" | "sms-login", data: unknown, assertCurrent: () => void): Promise<Output> {
+    if (operation === "sms-login" && authPath === "/auth") throw new Error("external_client_transport_required");
+    const path = operation === "sms-login" ? `${PLATFORM_EXTERNAL_CLIENT_PATH}/sms-login` : `${authPath}/${operation}`;
+    const response = await http.request<ApiResult<Output>>({ url: path, method: "post", data,
       signal: new AbortController().signal, ...({ _authRetry: true, _assertCurrent: assertCurrent } as object) });
     return response.data.data;
   }

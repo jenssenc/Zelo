@@ -73,7 +73,7 @@ export async function readExternalAccount(tx: ExternalClientTransaction, tenantI
 }
 export function externalAccountSummary(row: ExternalAccountRow): ExternalClientSummary {
   return { id: row.userId, displayName: row.displayName, maskedPhone: maskClientPhone(row.phone), state: row.state,
-    revision: row.revision, createdAt: row.createdAt.toISOString() };
+    revision: row.revision, createdAt: row.createdAt.toISOString(), ...(row.invitationExpiresAt ? { invitationExpiresAt: row.invitationExpiresAt.toISOString() } : {}) };
 }
 export async function readClientOperation(tx: ExternalClientTransaction, tenantId: string, id: string) {
   const rows = await tx.$queryRaw<Array<{ kind: string; inputHash: string; actorId: string | null; challengeId: string | null; receipt: ClientOperationReceipt }>>`

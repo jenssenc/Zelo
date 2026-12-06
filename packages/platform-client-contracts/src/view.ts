@@ -143,6 +143,7 @@ export function createClientView(runtime: ClientRuntime, store?: ClientOperation
       } catch (error) { if (current(expected) && code(error) !== "stale") update({ feedback: { status: "error", code: code(error) } }); }
     },
     signIn(fields: Readonly<Record<string, string>>) { return sessionChange(() => runtime.signIn(fields)); },
+    signInWithSms(input: Parameters<ClientRuntime["signInWithSms"]>[0]) { return sessionChange(() => runtime.signInWithSms(input)); },
     signOut() { queuedDestination = undefined; return sessionChange(() => runtime.signOut(), true); },
     changePassword(input: { readonly currentPassword: string; readonly newPassword: string }) {
       return sessionChange(() => runtime.changePassword(input));

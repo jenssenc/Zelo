@@ -19,7 +19,7 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
 
   async tenants(tx: PlatformManagementTransaction, tenantId?: string): Promise<PlatformTenantSummary[]> {
     const rows = await tx.tenant.findMany({ where: tenantId ? { id: tenantId } : { code: { not: "platform" } },
-      orderBy: { code: "asc" }, include: { _count: { select: { users: true, organizations: true } } } });
+      orderBy: { code: "asc" }, include: { _count: { select: { users: { where: { identityKind: "internal" } }, organizations: true } } } });
     return rows.map(row => ({ ...this.toTenantIdentity(row), userCount: row._count.users, organizationCount: row._count.organizations,
       statusReason: row.statusReason ?? undefined, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() }));
   }
@@ -177,7 +177,7 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
   async users(tx: PlatformManagementTransaction, tenantId: string, currentUser?: SystemUserRow) {
     const scopedTenantId = resolveTenantIdForQuery(tenantId, currentUser) ?? tenantId;
     const where: Parameters<PlatformManagementTransaction["user"]["findMany"]>[0]["where"] = {
-      ...buildSystemUserWhere(tenantId, currentUser), tenantId: scopedTenantId, isSaasAdmin: false
+      ...buildSystemUserWhere(tenantId, currentUser), tenantId: scopedTenantId, isSaasAdmin: false, identityKind: "internal"
     };
     if (isOrganizationScopedUser(currentUser)) {
       if (!currentUser.organizationId) return [];
@@ -189,7 +189,7 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
       where.organizationId = { in: allowedOrganizationIds };
     }
     const rows = await tx.user.findMany({ where, include: this.userInclude(), orderBy: { account: "asc" } });
-    return rows.filter(row => row.identityKind !== "external").map(row => this.toUserRow(row));
+    return rows.map(row => this.toUserRow(row));
   }
 
   private permissionCodes(codes: readonly string[], compatibility?: LegacyPlatformManagementCompatibility) {

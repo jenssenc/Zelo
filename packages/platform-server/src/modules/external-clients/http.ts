@@ -10,25 +10,40 @@ import { PlatformClientAuthService } from "../client-auth/service";
 import { PLATFORM_CLIENT_AUTH_PATH } from "@rental-os/platform-contracts/client-session";
 import { PLATFORM_EXTERNAL_CLIENTS, type ExternalClientRuntime } from "./runtime";
 import { challengeRequest, verifyRequest, registrationRequest, resetRequest, proofSubmission, phone, purpose,
-  changePhoneRequest, closureRequest, invitationRequest, applicationDecision, accountDecision, policyRequest, clientPolicy, requestKey, secret } from "./contracts";
+  changePhoneRequest, closureRequest, invitationRequest, applicationDecision, accountDecision, policyRequest, clientPolicy, requestKey, secret,
+  managementOriginal, managementPageQuery, managementApplicationQuery, accountOriginal } from "./contracts";
 import { publicPreparationRequest, publicPreparationStatus, publicPreparationResponse, type TrustedPublicRequest } from "./public-portal";
 import { publicMediaQuery, publicMediaResponse } from "./public-media";
 import type { VerifiedExternalActor } from "./verification";
 
 const text = (max: number) => z.string().min(1).max(max);
 const account = z.object({ id: text(191), displayName: text(100), maskedPhone: text(32), state: z.enum(["pending", "active", "rejected", "suspended", "closure_pending", "closed"]),
-  revision: z.number().int().positive(), createdAt: text(40) }).strict();
+  revision: z.number().int().positive(), createdAt: text(40), invitationExpiresAt: text(40).optional() }).strict();
 const application = z.object({ id: z.string().uuid(), userId: text(191), kind: z.enum(["registration", "closure"]), state: z.enum(["pending", "approved", "rejected"]),
-  reason: text(1000), revision: z.number().int().positive(), createdAt: text(40) }).strict();
-const receipt = z.object({ operationId: text(64), kind: text(32), state: z.literal("completed"), account: account.optional(), application: application.optional(), signInRequired: z.boolean().optional() }).strict();
+  reason: text(1000), revision: z.number().int().positive(), createdAt: text(40),
+  customer: z.object({ displayName: text(100), maskedPhone: text(32) }).strict().optional() }).strict();
+const receipt = z.object({ operationId: text(64), kind: text(32), state: z.literal("completed"), account: account.optional(), application: application.optional(), signInRequired: z.boolean().optional(),
+  policyRevision: z.number().int().positive().optional() }).strict();
 const policy = clientPolicy.innerType().extend({ revision: z.number().int().positive() });
-const challenge = z.object({ challengeId: z.string().uuid(), purpose, delivery: z.enum(["sending", "sent", "unknown", "failed"]), expiresAt: text(40), retryAfterSeconds: z.number().int().nonnegative() }).strict();
+const challenge = z.object({ challengeId: z.string().uuid(), purpose, delivery: z.enum(["sending", "sent", "unknown", "failed", "cancelled"]),
+  expiresAt: text(40), retryAfterSeconds: z.number().int().nonnegative(), consumed: z.boolean() }).strict();
 const proof = z.object({ challengeId: z.string().uuid(), proof: secret, expiresAt: text(40) }).strict();
 const signedIn = z.object({ accessToken: text(8192), refreshToken: text(1024), expiresIn: z.number().int().positive(), session: z.object({ audience: z.literal("client"),
   tenant: z.object({ id: text(191), code: text(100), name: text(300) }).strict(), user: z.object({ id: text(191), displayName: text(300), mustChangePassword: z.boolean(), identityKind: z.enum(["internal", "external"]).optional() }).strict(),
   sessionRevision: text(64), authorizationRevision: text(64) }).strict() }).strict();
 const scope = z.object({ coreId: text(128), purpose: text(80), objectType: text(80), objectId: text(191), batchId: text(191), version: text(191), expiresAt: text(40) }).strict();
 const adminPath = "/platform/customer-management";
+const page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item).max(100), nextCursor: z.string().uuid().optional() }).strict();
+const permission = z.object({ code: text(240), name: text(100) }).strict();
+const coreCatalogue = z.array(z.object({ coreId: text(128), name: text(100), version: text(40), businessPermissions: z.array(permission).max(500),
+  receiptPermissions: z.array(permission).max(500), agentPermissions: z.array(permission).max(500), agentReceiptPermissions: z.array(permission).max(500) }).strict()).max(100);
+const managementResult = z.union([z.object({ state: z.literal("completed"), receipt, invitation: secret.optional() }).strict(),
+  z.object({ state: z.enum(["unknown", "cancelled"]) }).strict()]);
+const accountResult = z.union([z.object({ state: z.literal("completed"), receipt }).strict(), z.object({ state: z.enum(["unknown", "cancelled"]) }).strict()]);
+const grantOriginal = proofSubmission.extend({ grant: secret, verificationRequestKey: requestKey.optional() }).strict();
+const grantVerification = grantOriginal.extend({ phone, verificationRequestKey: requestKey }).strict();
+const grantResult = z.union([z.object({ state: z.literal("completed"), verification: z.object({ verifiedToken: secret, scope }).strict() }).strict(),
+  z.object({ state: z.enum(["unknown", "cancelled"]) }).strict()]);
 export const EXTERNAL_CLIENT_HTTP = [
   { id: "policy", method: "GET", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/policy`, access: "anonymous", response: policy },
   { id: "challenge", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/verification/request`, access: "anonymous", request: challengeRequest, response: challenge },
@@ -38,25 +53,37 @@ export const EXTERNAL_CLIENT_HTTP = [
   { id: "sms_login", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/sms-login`, access: "anonymous", request: proofSubmission.extend({ phone }).strict(),
     response: z.union([z.object({ status: z.literal("authenticated"), operationId: text(64), login: signedIn }).strict(), z.object({ status: z.literal("completed"), receipt }).strict()]) },
   { id: "reset", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/reset-password`, access: "anonymous", request: resetRequest, response: receipt },
-  { id: "receipt", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/receipt`, access: "anonymous", request: proofSubmission.extend({ kind: z.enum(["registration", "sms_login", "reset_password", "change_phone", "closure"]) }).strict(), response: receipt },
+  { id: "receipt", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/receipt`, access: "anonymous", request: accountOriginal, response: accountResult },
   { id: "account", method: "GET", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/account`, access: "client", response: z.object({ account, applications: z.array(application) }).strict() },
   { id: "change_phone", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/change-phone`, access: "client", request: changePhoneRequest, response: receipt },
   { id: "closure", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/closure`, access: "client", request: closureRequest, response: receipt },
-  { id: "grant_verify", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/grant/verify`, access: "anonymous", request: proofSubmission.extend({ grant: secret, phone }).strict(), response: z.object({ verifiedToken: secret, scope }).strict() },
+  { id: "grant_verify", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/grant/verify`, access: "anonymous", request: grantVerification, response: z.object({ verifiedToken: secret, scope }).strict() },
   { id: "management_policy", method: "GET", path: `${adminPath}/policy`, access: "operator", response: z.union([policy, z.object({ revision: z.literal(0), policy: z.null() }).strict()]) },
   { id: "management_save_policy", method: "PUT", path: `${adminPath}/policy`, access: "operator", request: policyRequest, response: policy },
-  { id: "management_accounts", method: "GET", path: `${adminPath}/accounts`, access: "operator", response: z.array(account) },
+  { id: "management_accounts", method: "GET", path: `${adminPath}/accounts`, access: "operator", query: managementPageQuery, response: page(account) },
   { id: "management_invite", method: "POST", path: `${adminPath}/invitations`, access: "operator", request: invitationRequest, response: z.object({ receipt, invitation: secret }).strict() },
-  { id: "management_applications", method: "GET", path: `${adminPath}/applications`, access: "operator", response: z.array(application) },
+  { id: "management_applications", method: "GET", path: `${adminPath}/applications`, access: "operator", query: managementApplicationQuery, response: page(application) },
   { id: "management_decision", method: "POST", path: `${adminPath}/applications/decide`, access: "operator", request: applicationDecision, response: receipt },
   { id: "management_state", method: "POST", path: `${adminPath}/accounts/state`, access: "operator", request: accountDecision, response: receipt },
   { id: "registration_status", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/registration/status`, access: "anonymous", request: proofSubmission,
     response: z.object({ account, application: application.optional() }).strict() },
+  { id: "management_catalogue", method: "GET", path: `${adminPath}/catalogue`, access: "operator", response: coreCatalogue },
+  { id: "management_original", method: "POST", path: `${adminPath}/original-result`, access: "operator", request: managementOriginal,
+    response: managementResult },
+  { id: "management_cancel", method: "POST", path: `${adminPath}/cancel-original`, access: "operator", request: managementOriginal, response: managementResult },
+  { id: "management_websites", method: "GET", path: `${adminPath}/websites`, access: "operator", response: z.array(z.object({ id: text(100), origin: text(500) }).strict()).max(100) },
+  { id: "management_inspect", method: "POST", path: `${adminPath}/applications/inspect`, access: "operator", request: z.object({ id: z.string().uuid() }).strict(),
+    response: z.object({ account, application, closureChecks: z.array(z.object({ coreId: text(128), allowed: z.boolean(), reasons: z.array(text(1000)).max(100) }).strict()).max(100).optional() }).strict() },
+  { id: "challenge_cancel", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/verification/cancel`, access: "anonymous", request: z.object({ requestKey, purpose }).strict(), response: challenge },
+  { id: "account_cancel", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/cancel-original`, access: "anonymous", request: accountOriginal, response: accountResult },
+  { id: "grant_original", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/grant/status`, access: "anonymous", request: grantOriginal, response: grantResult },
+  { id: "grant_cancel", method: "POST", path: `${PLATFORM_EXTERNAL_CLIENT_PATH}/grant/cancel`, access: "anonymous", request: grantOriginal, response: grantResult },
 ] as const;
 export const PUBLIC_PORTAL_HTTP = [
   { id: "public_prepare", method: "POST", path: `${PLATFORM_PUBLIC_CORE_PATH}/operations/prepare`, access: "anonymous", request: publicPreparationRequest, response: publicPreparationResponse },
   { id: "public_preparation_status", method: "POST", path: `${PLATFORM_PUBLIC_CORE_PATH}/operations/status`, access: "anonymous", request: publicPreparationStatus, response: publicPreparationResponse },
-  { id: "public_media", method: "GET", path: `${PLATFORM_PUBLIC_CORE_PATH}/operations/media`, access: "anonymous", response: publicMediaResponse },
+  { id: "public_preparation_cancel", method: "POST", path: `${PLATFORM_PUBLIC_CORE_PATH}/operations/cancel`, access: "anonymous", request: publicPreparationStatus, response: publicPreparationResponse },
+  { id: "public_media", method: "GET", path: `${PLATFORM_PUBLIC_CORE_PATH}/operations/media`, access: "anonymous", query: publicMediaQuery, response: publicMediaResponse },
 ] as const;
 function parse<T>(schema: z.ZodType<T>, body: unknown): T { const result = schema.safeParse(body);
   if (!result.success) throw new BadRequestException("客户操作字段不符合合同"); return result.data; }
@@ -104,27 +131,37 @@ export class ExternalClientController {
   @Post("verification/verify") async verify(@Req() req: TrustedPublicRequest, @Body() body: unknown) {
     const input = parse(verifyRequest, body); return this.runtime.verification.verify(await this.tenant(req), input.challengeId, input.code, req); }
   @Post("verification/status") async status(@Req() req: TrustedPublicRequest, @Body() body: unknown) {
-    const input = parse(EXTERNAL_CLIENT_HTTP[3].request, body); return this.runtime.verification.read(await this.tenant(req), input.challengeId, input.requestKey); }
+    const input = parse(EXTERNAL_CLIENT_HTTP[3].request, body); return this.runtime.verification.read(await this.tenant(req), input.challengeId, input.requestKey, req); }
+  @Post("verification/cancel") async cancel(@Req() req: TrustedPublicRequest, @Body() body: unknown) {
+    const input = parse(z.object({ requestKey, purpose }).strict(), body); return this.runtime.verification.cancel(await this.tenant(req), input.requestKey, input.purpose, req); }
   @Post("register") async register(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.register(await this.tenant(req), parse(registrationRequest, body)); }
   @Post("sms-login") async login(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.smsLogin(await this.tenant(req), parse(proofSubmission.extend({ phone }).strict(), body)); }
   @Post("reset-password") async reset(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.resetPassword(await this.tenant(req), parse(resetRequest, body)); }
-  @Post("receipt") async receipt(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.receipt(await this.tenant(req), parse(EXTERNAL_CLIENT_HTTP[7].request, body)); }
-  @Post("registration/status") async progress(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.registrationProgress(await this.tenant(req), parse(proofSubmission, body)); }
+  @Post("receipt") async receipt(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.receipt(await this.tenant(req), parse(EXTERNAL_CLIENT_HTTP[7].request, body), req); }
+  @Post("cancel-original") async cancelOriginal(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.cancelOriginal(await this.tenant(req), parse(accountOriginal, body), req); }
+  @Post("registration/status") async progress(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.registrationProgress(await this.tenant(req), parse(proofSubmission, body), req); }
   @Get("account") async account(@Req() req: TrustedPublicRequest) { return this.runtime.customers.ownAccount(await this.tenant(req), (await this.actor(req))!); }
   @Post("change-phone") async changePhone(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.changePhone(await this.tenant(req), (await this.actor(req))!, parse(changePhoneRequest, body)); }
   @Post("closure") async closure(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.requestClosure(await this.tenant(req), (await this.actor(req))!, parse(closureRequest, body)); }
-  @Post("grant/verify") async grant(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.portal.verifyAction(await this.tenant(req), parse(proofSubmission.extend({ grant: secret, phone }).strict(), body)); }
+  @Post("grant/verify") async grant(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.portal.verifyAction(await this.tenant(req), parse(grantVerification, body), req); }
+  @Post("grant/status") async grantStatus(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.portal.verificationOriginal(await this.tenant(req), parse(grantOriginal, body), req); }
+  @Post("grant/cancel") async grantCancel(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.portal.verificationOriginal(await this.tenant(req), parse(grantOriginal, body), req, true); }
 }
 @Controller(adminPath.slice(1))
 export class ExternalClientManagementController {
   constructor(@Inject(PLATFORM_EXTERNAL_CLIENTS) private readonly runtime: ExternalClientRuntime) {}
   @Get("policy") policy() { return this.runtime.customers.managementPolicy(); }
   @Put("policy") savePolicy(@Body() body: unknown) { return this.runtime.customers.savePolicy(parse(policyRequest, body)); }
-  @Get("accounts") accounts(@Query("after") after?: string) { if (after && after.length > 191) throw new BadRequestException("客户分页定位无效"); return this.runtime.customers.accounts(after); }
+  @Get("accounts") accounts(@Query() query: unknown) { return this.runtime.customers.accounts(parse(managementPageQuery, query).after); }
   @Post("invitations") invite(@Body() body: unknown) { return this.runtime.customers.invite(parse(invitationRequest, body)); }
-  @Get("applications") applications() { return this.runtime.customers.applications(); }
+  @Get("applications") applications(@Query() query: unknown) { const input = parse(managementApplicationQuery, query); return this.runtime.customers.applications(input.after, input.state); }
   @Post("applications/decide") decide(@Body() body: unknown) { return this.runtime.customers.decideApplication(parse(applicationDecision, body)); }
   @Post("accounts/state") state(@Body() body: unknown) { return this.runtime.customers.setActive(parse(accountDecision, body)); }
+  @Get("catalogue") catalogue() { return this.runtime.customers.coreCatalogue(); }
+  @Post("original-result") original(@Body() body: unknown) { return this.runtime.customers.managementReceipt(parse(managementOriginal, body)); }
+  @Post("cancel-original") cancel(@Body() body: unknown) { return this.runtime.customers.cancelManagementOperation(parse(managementOriginal, body)); }
+  @Get("websites") websites() { return this.runtime.customers.websites(); }
+  @Post("applications/inspect") inspect(@Body() body: unknown) { return this.runtime.customers.inspectApplication(parse(z.object({ id: z.string().uuid() }).strict(), body).id); }
 }
 @Controller(PLATFORM_PUBLIC_CORE_PATH.slice(1))
 export class PublicCoreController {
@@ -133,6 +170,8 @@ export class PublicCoreController {
     this.runtime.assertReady(); return this.runtime.portal.prepare(req, body); }
   @Post("operations/status") status(@Req() req: TrustedPublicRequest, @Body() body: unknown) {
     this.runtime.assertReady(); return this.runtime.portal.preparationStatus(req, body); }
+  @Post("operations/cancel") cancel(@Req() req: TrustedPublicRequest, @Body() body: unknown) {
+    this.runtime.assertReady(); return this.runtime.portal.cancelPreparation(req, body); }
   @Get("operations/media") media(@Req() req: TrustedPublicRequest, @Query() query: unknown) {
     this.runtime.assertReady(); return this.runtime.media.download(req, parse(publicMediaQuery, query)); }
   @Get(":coreId/:operationId") get(@Req() req: TrustedPublicRequest, @Param("coreId") coreId: string, @Param("operationId") operationId: string, @Query() query: unknown) {
@@ -158,6 +197,7 @@ export function createExternalClientsOpenApi<T extends { paths: Record<string, R
       security: operation.access === "anonymous" ? [] : [{ bearerAuth: [] }], "x-audience": operation.access,
       "x-permissions": operation.access === "operator" ? [PLATFORM_CLIENT_MANAGE_PERMISSION] : [],
       ...("request" in operation ? { requestBody: { required: true, content: { "application/json": { schema: coreOpenApiSchema(operation.request) } } } } : {}),
+      ...("query" in operation ? { parameters: queryParameters(operation.query) } : {}),
       responses: { [operation.method === "POST" ? "201" : "200"]: { description: "原响应信封；不会授予Core业务身份", content: { "application/json": {
         schema: { type: "object", required: ["data", "requestId"], properties: { data: coreOpenApiSchema(operation.response), requestId: { type: "string" } } } } } },
         "400": { description: "字段/手机号/验证码无效" }, "401": { description: "原客户或管理会话无效" }, "403": { description: "用途/来源/权限不匹配" },
@@ -165,3 +205,32 @@ export function createExternalClientsOpenApi<T extends { paths: Record<string, R
   }
   return result;
 }
+
+function queryParameters(schema: z.ZodType): unknown[] {
+  const description = coreOpenApiSchema(schema) as { properties?: Record<string, unknown>; required?: string[] };
+  return Object.entries(description.properties ?? {}).map(([name, value]) => ({ name, in: "query", required: description.required?.includes(name) ?? false, schema: value }));
+}
+/** 注册操作与真实handler的schema同源；宿主使用实际贡献生成文档，未登记操作不会出现在文档中。 */
+export function createPublicCoreOpenApi<T extends { paths: Record<string, Record<string, unknown>> }>(document: T,
+  entries: ReturnType<ExternalClientRuntime["portal"]["entries"]>): T {
+  const result = structuredClone(document);
+  for (const { coreId, operation, input, output } of entries) {
+    const path = `/api${PLATFORM_PUBLIC_CORE_PATH}/${coreId}/${operation.id}`, method = operation.method.toLowerCase(); result.paths[path] ??= {};
+    if (result.paths[path][method]) throw new Error("public_core_openapi_conflict");
+    const request = operation.purpose === "anonymous_read" ? input : operation.purpose === "original_receipt"
+      ? publicReceiptInput(input) : publicPreparationRequest.omit({ coreId: true, operationId: true }).extend({ input });
+    const response = ["submission", "verified_action"].includes(operation.purpose)
+      ? publicPreparationResponse.extend({ original: z.boolean(), result: output.optional() }).strict() : output;
+    result.paths[path][method] = { operationId: `public_core_${coreId}_${operation.id}`, tags: [`Public ${coreId}`], security: [],
+      "x-audience": "public", "x-purpose": operation.purpose, "x-starts-new-business": operation.startsNewBusiness,
+      ...(operation.method === "GET" ? { parameters: queryParameters(request) } : { requestBody: { required: true,
+        content: { "application/json": { schema: coreOpenApiSchema(request) } } } }),
+      responses: { [operation.method === "POST" ? "201" : "200"]: { description: "当前发布投影或原操作回执", content: { "application/json": { schema: {
+        type: "object", required: ["data", "requestId"], properties: { data: coreOpenApiSchema(response), requestId: { type: "string" } } } } } },
+        "400": { description: "公开字段无效" }, "403": { description: "发布/对象/来源或用途不匹配" }, "409": { description: "原状态冲突或结果待核" },
+        "429": { description: "访问频率限制" }, "503": { description: "实际Core/发布依据不可用" } } };
+  }
+  return result;
+}
+function publicReceiptInput(input: z.ZodType) { return z.object({ reference: publicPreparationResponse.shape.reference, receiptToken: secret,
+  input: input.optional(), grant: secret.optional() }).strict(); }

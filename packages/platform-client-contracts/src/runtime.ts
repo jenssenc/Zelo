@@ -48,6 +48,7 @@ export function createClientRuntime(options: ClientRuntimeOptions) {
       || !scope.sessionRevision || !scope.authorizationRevision) return { status: "unavailable" };
     return { status: "authenticated", displayName: value.displayName, tenantName: value.tenantName,
       workspaceName: value.workspaceName, locationName: value.locationName,
+      identityKind: value.identityKind,
       scope: { principal: { audience: scope.principal.audience, tenantId: scope.principal.tenantId, subjectId: scope.principal.subjectId },
         sessionRevision: scope.sessionRevision, authorizationRevision: scope.authorizationRevision,
         workspaceId: scope.workspaceId, locationId: scope.locationId } };
@@ -121,9 +122,10 @@ export function createClientRuntime(options: ClientRuntimeOptions) {
     } catch (error) {
       if (attempt !== transition || disposed) throw new ClientError("stale");
       const recovered = options.session.getSnapshot();
-      const editable = error instanceof ClientError && ["auth_invalid", "auth_limited", "auth_pending", "password_invalid", "password_unknown"].includes(error.code);
+      const editable = error instanceof ClientError && ["auth_invalid", "auth_limited", "auth_pending", "password_invalid", "password_unknown", "proof_invalid", "signin_required", "client_operation_unknown", "storage_unavailable"].includes(error.code);
       // 仅保留可修正的登录/改密状态，失败不能恢复旧的业务授权。
-      override = editable && (recovered.status === "anonymous" || recovered.status === "password_required") ? undefined
+      override = editable && (recovered.status === "anonymous" || recovered.status === "password_required"
+        || recovered.status === "authenticated" && error instanceof ClientError && ["password_invalid", "auth_limited"].includes(error.code)) ? undefined
         : { status: kind === "anonymous" || error instanceof ClientError && error.code === "anonymous" ? "anonymous" : "unavailable" };
       sync(); changed();
       throw error instanceof ClientError ? error : new ClientError("unavailable");
@@ -144,13 +146,18 @@ export function createClientRuntime(options: ClientRuntimeOptions) {
     invalidate() { changed(); },
     refresh() { return changeSession("loading", life => options.session.refresh(life)); },
     signIn(fields: Readonly<Record<string, string>>) { return changeSession("loading", life => options.session.signIn(fields, life)); },
+    signInWithSms(input: Parameters<NonNullable<ClientSessionPort["signInWithSms"]>>[0]) {
+      const signIn = options.session.signInWithSms;
+      if (!signIn) return Promise.reject(new ClientError("unavailable"));
+      return changeSession("loading", life => signIn.call(options.session, input, life));
+    },
     signOut() { return changeSession("anonymous", async () => {
       await options.session.signOut();
       if (options.session.getSnapshot().status !== "anonymous") throw new ClientError("unavailable");
     }); },
     changePassword(input: { readonly currentPassword: string; readonly newPassword: string }) {
       const change = options.session.changePassword;
-      if (snapshot().status !== "password_required" || !change) return Promise.reject(new ClientError("unavailable"));
+      if (!["password_required", "authenticated"].includes(snapshot().status) || !change) return Promise.reject(new ClientError("unavailable"));
       return changeSession("loading", life => change.call(options.session, input, life));
     },
     selectScope(id: string) {

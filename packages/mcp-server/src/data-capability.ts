@@ -10,6 +10,8 @@ const schema = { file: 'prisma/schema.prisma', sha256: '8c3ad36c896693d3d056a9d1
 // Each build shape is pinned independently; existing installed shapes keep
 // their original data version and migration identities.
 const packageShapes = new Map([
+  ['dc29a1175448663cc175fd3ea7f5b328269f1564605c420be04a5fe96c1ea3f9', 'ecd9f801f0e9d5f871ad95782942f794645b523282490ceabb23192f2e04c4d6'],
+  ['eef6741fbba52c0e428ddd1f2efd60d87a6b0a76ddc78eb5e326f74436701796', 'ecd9f801f0e9d5f871ad95782942f794645b523282490ceabb23192f2e04c4d6'],
   ['670cce0b2164baeebe9ed6ab362d2acd7765f4f1750ef69eb7406e36fff2aa97', 'ecd9f801f0e9d5f871ad95782942f794645b523282490ceabb23192f2e04c4d6'],
   ['5c89d9acd9f812c912c5b6baf81e9bba579187519ed4005114e2bfceb25a64ce', 'ecd9f801f0e9d5f871ad95782942f794645b523282490ceabb23192f2e04c4d6'],
   ['36fc16d938e6627aa03b6d26f6844a4b4e4124035ee258e8c040530bac6e61c8', '25d80b0e0fbeae7dfbf8cfc889d52e33772cb36f43a700156bf5c082042a07ca'],
@@ -33,18 +35,18 @@ const migrations = [
   { id: 'mcp.0005-catalog-adoption', file: 'mysql-catalog-goal-adoption-schema.sql', sha256: '1b3e6d471224bf49c77da04d6970829634979cc340786907f1348e2ec098e929', requires: ['mysql-catalog-goal-intent-schema.sql'] }
 ] as const;
 
-export const MCP_DATA_CAPABILITY_VERSION = '0.1.7';
+export const MCP_DATA_CAPABILITY_VERSION = '0.1.9';
 
 /** 本数据版仅声明已核定的公共数据基线；运行时业务依赖仍由原宿主提供。 */
 export function mcpDataPrerequisites(version = MCP_DATA_CAPABILITY_VERSION): CorePlatformDataCapabilityRelease['prerequisites'] {
-  if (!['0.1.1', '0.1.2', '0.1.3', '0.1.4', '0.1.5', '0.1.6', '0.1.7'].includes(version)) throw new Error('MCP 发行版本不受支持');
+  if (!['0.1.1', '0.1.2', '0.1.3', '0.1.4', '0.1.5', '0.1.6', '0.1.7', '0.1.8', '0.1.9'].includes(version)) throw new Error('MCP 发行版本不受支持');
   return { platform: { minInclusive: '0.1.9',
-    maxExclusive: version === '0.1.7' ? '0.1.15' : version === '0.1.6' ? '0.1.14' : version === '0.1.5' ? '0.1.13' : version === '0.1.4' ? '0.1.12' : version === '0.1.3' ? '0.1.11' : '0.1.10' }, cores: [] };
+    maxExclusive: version === '0.1.9' ? '0.1.17' : version === '0.1.8' ? '0.1.16' : version === '0.1.7' ? '0.1.15' : version === '0.1.6' ? '0.1.14' : version === '0.1.5' ? '0.1.13' : version === '0.1.4' ? '0.1.12' : version === '0.1.3' ? '0.1.11' : '0.1.10' }, cores: [] };
 }
 
 function releaseMetadata(version = MCP_DATA_CAPABILITY_VERSION): Omit<CorePlatformDataCapabilityRelease, 'source' | 'sha256' | 'files'> {
   // 平台发行版本与公共数据版本分开；旧包的许可范围不能随新 SDK 扩大。
-  if (!['0.1.1', '0.1.2', '0.1.3', '0.1.4', '0.1.5', '0.1.6', '0.1.7'].includes(version)) throw new Error('MCP 发行版本不受支持');
+  if (!['0.1.1', '0.1.2', '0.1.3', '0.1.4', '0.1.5', '0.1.6', '0.1.7', '0.1.8', '0.1.9'].includes(version)) throw new Error('MCP 发行版本不受支持');
   return {
     id: 'mcp', version,
     compatibility: { platform: { minInclusive: '0.1.0', maxExclusive: version === '0.1.1' ? '0.3.0' : '0.4.0' },

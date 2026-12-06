@@ -3,7 +3,7 @@ import { BadRequestException, ConflictException, ForbiddenException, ServiceUnav
 import { randomBytes, randomUUID } from "node:crypto";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { ExternalClientApplication, ExternalClientPolicy, ExternalClientPolicySummary, ClientOperationReceipt, ClientRegistrationProgress,
-  ClientProofSubmission, ClientRegistrationRequest, ExternalClientSummary } from "@rental-os/platform-contracts/external-client";
+  ClientProofSubmission, ClientRegistrationRequest, ExternalClientSummary, ClientAccountOriginalResult, ClientVerificationPurpose } from "@rental-os/platform-contracts/external-client";
 import { PLATFORM_CLIENT_MANAGE_PERMISSION } from "@rental-os/platform-contracts/external-client";
 import type { PlatformClientLoginResponse } from "@rental-os/platform-contracts/client-session";
 import type { NewPlatformAuthenticationSession } from "../auth/auth-session.service";
@@ -11,9 +11,10 @@ import { hashPassword, verifyPassword } from "../../common/password";
 import { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
 import { clientPolicy } from "./contracts";
 import { activeAccount, externalAccountSummary, lockClientTenant, normalizeClientPhone, readClientOperation,
-  readClientPolicy, readExternalAccount, saveClientOperation, equalClientHash,
+  readClientPolicy, readExternalAccount, saveClientOperation, equalClientHash, maskClientPhone,
   type ExternalAccountRow, type ExternalClientDatabase, type ExternalClientTransaction } from "./store";
 import { ClientVerificationService, lockExternalActor, type VerifiedExternalActor } from "./verification";
+import type { TrustedPublicRequest } from "./public-portal";
 
 export interface CustomerLifecycleParticipant<Tx extends ExternalClientTransaction> {
   readonly coreId: string;
@@ -32,11 +33,15 @@ export interface ExternalCustomerHost<Tx extends ExternalClientTransaction> {
   readonly users: { findUserById(id: string, tx?: Tx): Promise<SystemUserRow | undefined> };
   readonly lifecycle?: readonly CustomerLifecycleParticipant<Tx>[];
   /** 必须对当前固定Core声明及部署核验；租户配置不能制造客户权限。 */
-  readonly validateCorePolicy?: (tx: Tx, policy: ExternalClientPolicy) => Promise<void>;
+  readonly validateCorePolicy?: (tx: Tx, policy: ExternalClientPolicy, tenantId: string) => Promise<void>;
+  readonly coreCatalogue?: () => readonly import("@rental-os/platform-contracts/external-client").ExternalClientCoreCatalogue[];
+  readonly websites?: readonly { readonly id: string; readonly tenantCode: string; readonly origin: string }[];
 }
 type ApplicationRow = { id: string; userId: string; kind: ExternalClientApplication["kind"]; state: ExternalClientApplication["state"];
   reason: string; revision: number; createdAt: Date };
 const applicationSummary = (row: ApplicationRow): ExternalClientApplication => ({ ...row, createdAt: row.createdAt.toISOString() });
+const operationPurpose: Readonly<Record<string, ClientVerificationPurpose>> = { registration: "register", sms_login: "login",
+  reset_password: "reset_password", change_phone: "change_phone", closure: "closure" };
 
 export class ExternalCustomerService<Tx extends ExternalClientTransaction = ExternalClientTransaction> {
   private issuer?: { prepare(account: ExternalAccountRow): Promise<PreparedClientSession>; assertPassword(password: string): Promise<void> };
@@ -76,20 +81,59 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
       return rows.length ? readClientPolicy(tx, tenantId) : { revision: 0, policy: null };
     });
   }
-  async savePolicy(input: { revision: number; policy: ExternalClientPolicy }) {
+  async coreCatalogue() { return this.management(async () => this.host.coreCatalogue?.() ?? []); }
+  async websites() { return this.management(async (tx, tenantId) => {
+    const tenants = await tx.$queryRaw<Array<{ code: string }>>`SELECT code FROM Tenant WHERE id=${tenantId}`;
+    return (this.host.websites ?? []).filter(site => site.tenantCode.toLowerCase() === tenants[0]?.code.toLowerCase()).map(({ id, origin }) => ({ id, origin }));
+  }); }
+  async savePolicy(input: import("@rental-os/platform-contracts/external-client").ClientPolicySaveRequest) {
     const policy = clientPolicy.parse(input.policy);
     return this.management(async (tx, tenantId, actor) => {
+      const operationId = this.operationId(tenantId, "policy", input.requestKey), inputHash = this.host.verification.hash("operation-input", { ...input, actorId: actor.id });
+      const original = await readClientOperation(tx, tenantId, operationId);
+      if (original) {
+        if (original.kind !== "policy" || original.actorId !== actor.id || !equalClientHash(inputHash, original.inputHash))
+          throw new ConflictException("原客户政策操作不能更换输入或人员");
+        return readClientPolicy(tx, tenantId);
+      }
       const rows = await tx.$queryRaw<Array<{ revision: number }>>`SELECT revision FROM platform_client_policies WHERE tenantId=${tenantId} FOR UPDATE`;
       if ((rows[0]?.revision ?? 0) !== input.revision) throw new ConflictException("客户政策已变化，请重新读取");
       if (policy.cores.length && !this.host.validateCorePolicy) throw new ServiceUnavailableException("客户Core政策校验参加者未配置");
-      await this.host.validateCorePolicy?.(tx, policy);
+      await this.host.validateCorePolicy?.(tx, policy, tenantId);
       const revision = input.revision + 1;
       await tx.$executeRaw`INSERT INTO platform_client_policies (tenantId,revision,policy,updatedBy,createdAt,updatedAt)
         VALUES (${tenantId},${revision},${JSON.stringify(policy)},${actor.id},NOW(3),NOW(3))
         ON DUPLICATE KEY UPDATE revision=VALUES(revision),policy=VALUES(policy),updatedBy=VALUES(updatedBy),updatedAt=NOW(3)`;
       await tx.$executeRaw`INSERT INTO OperationLog (id,tenantId,userId,action,detail,createdAt)
         VALUES (UUID(),${tenantId},${actor.id},'client.policy.changed',${JSON.stringify({ revision })},NOW(3))`;
+      await saveClientOperation(tx, tenantId, { operationId, kind: "policy", state: "completed", policyRevision: revision }, inputHash, actor.id);
       return { ...policy, revision };
+    });
+  }
+  async managementReceipt(input: import("@rental-os/platform-contracts/external-client").ClientManagementOriginal): Promise<import("@rental-os/platform-contracts/external-client").ClientManagementResult> {
+    return this.management(async (tx, tenantId, actor) => {
+      const operationId = this.operationId(tenantId, input.kind, input.requestKey), original = await readClientOperation(tx, tenantId, operationId);
+      if (!original) return { state: "unknown" };
+      if (original.actorId !== actor.id || original.kind !== input.kind && original.kind !== "management_cancelled") throw new ForbiddenException("原客户管理操作不属于当前人员或用途");
+      if (original.kind === "management_cancelled") return { state: "cancelled" };
+      if (input.kind !== "invitation" || !original.receipt.account) return { state: "completed", receipt: original.receipt };
+      const account = await readExternalAccount(tx, tenantId, { userId: original.receipt.account.id });
+      const invitation = this.host.verification.hash("invitation-value", [tenantId, operationId]);
+      const usable = account?.state === "pending" && account.invitationExpiresAt && account.invitationExpiresAt > new Date()
+        && equalClientHash(this.host.verification.hash("invitation", invitation), account.invitationHash);
+      return { state: "completed", receipt: original.receipt, ...(usable ? { invitation } : {}) };
+    });
+  }
+  async cancelManagementOperation(input: import("@rental-os/platform-contracts/external-client").ClientManagementOriginal): Promise<import("@rental-os/platform-contracts/external-client").ClientManagementResult> {
+    return this.management(async (tx, tenantId, actor) => {
+      const operationId = this.operationId(tenantId, input.kind, input.requestKey), original = await readClientOperation(tx, tenantId, operationId);
+      if (original) {
+        if (original.actorId !== actor.id || original.kind !== input.kind && original.kind !== "management_cancelled") throw new ForbiddenException("原管理操作不属于当前人员或用途");
+        return original.kind === "management_cancelled" ? { state: "cancelled" } : { state: "completed", receipt: original.receipt };
+      }
+      await saveClientOperation(tx, tenantId, { operationId, kind: "management_cancelled", state: "completed" },
+        this.host.verification.hash("management-cancelled", [tenantId, actor.id, input]), actor.id);
+      return { state: "cancelled" };
     });
   }
   async passwordCandidate(tenantId: string, phone: string): Promise<ExternalAccountRow | undefined> {
@@ -105,6 +149,14 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
       const account = await readExternalAccount(tx, tenantId, { userId });
       // 入口关闭在新登录/业务处裁定；现有会话仍可按原收据合同读取本人结果。
       return Boolean(account && activeAccount(account));
+    }, { isolationLevel: "ReadCommitted" });
+  }
+  async authorizationRevision(tenantId: string, userId: string): Promise<string> {
+    return this.host.database.$transaction(async tx => {
+      await lockClientTenant(tx, tenantId);
+      const account = await readExternalAccount(tx, tenantId, { userId }), policy = await readClientPolicy(tx, tenantId);
+      if (!account || !activeAccount(account)) throw new UnauthorizedException("客户账号不可用");
+      return this.host.verification.hash("authorization", [account.userId, account.revision, account.state, policy.revision, policy.enabled, policy.cores]);
     }, { isolationLevel: "ReadCommitted" });
   }
   async createPasswordSession(input: NewPlatformAuthenticationSession, expectedVersion?: number) {
@@ -225,10 +277,17 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
   }
   async smsLogin(tenantId: string, input: ClientProofSubmission & { phone: string }) {
     const phone = normalizeClientPhone(input.phone), candidate = await this.host.database.$transaction(async tx => {
-      await lockClientTenant(tx, tenantId); return readExternalAccount(tx, tenantId, { phone });
+      await lockClientTenant(tx, tenantId);
+      const original = await this.duplicate(tx, tenantId, "sms_login", input);
+      if (original) return { original };
+      const policy = await readClientPolicy(tx, tenantId);
+      // 先核号码控制权再判断账号，避免任意无效proof探测已注册/已停用手机号。
+      await this.host.verification.usableProof(tx, tenantId, policy, { ...input, phone, purpose: "login" });
+      return { account: await readExternalAccount(tx, tenantId, { phone }) };
     }, { isolationLevel: "ReadCommitted" });
-    if (!candidate || !activeAccount(candidate)) throw new UnauthorizedException("当前客户账号不可登录");
-    const prepared = await this.requireIssuer().prepare(candidate);
+    if (candidate.original) return { status: "completed" as const, receipt: candidate.original };
+    if (!candidate.account || !activeAccount(candidate.account)) throw new UnauthorizedException("当前客户账号不可登录");
+    const account = candidate.account, prepared = await this.requireIssuer().prepare(account);
     return this.host.database.$transaction(async tx => {
       await lockClientTenant(tx, tenantId);
       const original = await this.duplicate(tx, tenantId, "sms_login", input);
@@ -239,7 +298,7 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
       await this.host.verification.consume(tx, tenantId, policy, { ...input, phone, purpose: "login" }, operationId);
       await this.persistSession(tx, tenantId, prepared.session, prepared.credentialVersion);
       const receipt: ClientOperationReceipt = { operationId, kind: "sms_login", state: "completed", signInRequired: true };
-      await saveClientOperation(tx, tenantId, receipt, this.host.verification.hash("operation-input", input), candidate.userId, input.challengeId);
+      await saveClientOperation(tx, tenantId, receipt, this.host.verification.hash("operation-input", input), account.userId, input.challengeId);
       return { status: "authenticated" as const, operationId, login: prepared.response };
     }, { isolationLevel: "ReadCommitted" });
   }
@@ -277,16 +336,43 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
       return receipt;
     }, { isolationLevel: "ReadCommitted" });
   }
-  async receipt(tenantId: string, input: ClientProofSubmission & { kind: string }): Promise<ClientOperationReceipt> {
+  async receipt(tenantId: string, input: ClientProofSubmission & { kind: string }, address: TrustedPublicRequest): Promise<ClientAccountOriginalResult> {
+    await this.host.verification.limitRecovery(tenantId, address);
     return this.host.database.$transaction(async tx => {
       await lockClientTenant(tx, tenantId); const id = this.operationId(tenantId, input.kind, input.requestKey);
+      const purpose = operationPurpose[input.kind]; if (!purpose) throw new BadRequestException("原办理用途未登记");
+      const challenge = await this.host.verification.recoveryProof(tx, tenantId, input.challengeId, input.proof, purpose, id);
       const original = await readClientOperation(tx, tenantId, id);
-      if (!original || original.challengeId !== input.challengeId) throw new ForbiddenException("原客户操作尚无可核定回执");
+      if (!original) return { state: "unknown" };
+      if (original.challengeId !== input.challengeId || !challenge.consumedAt
+        || ![input.kind, `${input.kind}_cancelled`].includes(original.kind)) throw new ForbiddenException("原客户办理定位不匹配");
       await this.host.verification.assertOriginalProof(tx, tenantId, input.challengeId, input.proof, id);
-      return original.receipt;
+      return original.kind === `${input.kind}_cancelled` ? { state: "cancelled" } : { state: "completed", receipt: original.receipt };
     }, { isolationLevel: "ReadCommitted" });
   }
-  async registrationProgress(tenantId: string, input: ClientProofSubmission): Promise<ClientRegistrationProgress> {
+  async cancelOriginal(tenantId: string, input: ClientProofSubmission & { kind: string }, address: TrustedPublicRequest): Promise<ClientAccountOriginalResult> {
+    await this.host.verification.limitRecovery(tenantId, address, true);
+    return this.host.database.$transaction(async tx => {
+      await lockClientTenant(tx, tenantId); const id = this.operationId(tenantId, input.kind, input.requestKey);
+      const purpose = operationPurpose[input.kind]; if (!purpose) throw new BadRequestException("原办理用途未登记");
+      const challenge = await this.host.verification.recoveryProof(tx, tenantId, input.challengeId, input.proof, purpose, id);
+      const original = await readClientOperation(tx, tenantId, id);
+      if (original) {
+        if (original.challengeId !== input.challengeId || !challenge.consumedAt
+          || ![input.kind, `${input.kind}_cancelled`].includes(original.kind)) throw new ForbiddenException("原办理定位不匹配");
+        return original.kind === `${input.kind}_cancelled` ? { state: "cancelled" } : { state: "completed", receipt: original.receipt };
+      }
+      if (challenge.consumedAt) throw new ServiceUnavailableException("原证明已消费但原办理记录缺失，不能取消或重做");
+      // 同一租户锁内关闭原键并消费恢复证明。迟到办理在duplicate处拒绝，不能换输入复活。
+      await tx.$executeRaw`UPDATE platform_client_challenges SET consumedAt=NOW(3),operationId=${id},proofExpiresAt=NOW(3),updatedAt=NOW(3)
+        WHERE tenantId=${tenantId} AND id=${input.challengeId} AND consumedAt IS NULL`;
+      await saveClientOperation(tx, tenantId, { operationId: id, kind: `${input.kind}_cancelled`, state: "completed" },
+        this.host.verification.hash("account-cancelled", input), challenge.subjectId ?? undefined, input.challengeId);
+      return { state: "cancelled" };
+    }, { isolationLevel: "ReadCommitted" });
+  }
+  async registrationProgress(tenantId: string, input: ClientProofSubmission, address: TrustedPublicRequest): Promise<ClientRegistrationProgress> {
+    await this.host.verification.limitRecovery(tenantId, address);
     return this.host.database.$transaction(async tx => {
       await lockClientTenant(tx, tenantId);
       const id = this.operationId(tenantId, "registration", input.requestKey), original = await readClientOperation(tx, tenantId, id);
@@ -298,7 +384,9 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
       const rows = await tx.$queryRaw<ApplicationRow[]>`SELECT id,userId,kind,state,reason,revision,createdAt
         FROM platform_client_applications WHERE tenantId=${tenantId} AND userId=${account.userId} AND kind='registration'
         ORDER BY createdAt DESC,id DESC LIMIT 1`;
-      return { account: externalAccountSummary(account), ...(rows[0] ? { application: applicationSummary(rows[0]) } : {}) };
+      // 注册证明只恢复原开户及审核状态，不把此长期原定位扩成读取后来登录号码/资料的权利。
+      return { account: { ...original.receipt.account, state: account.state, revision: account.revision },
+        ...(rows[0] ? { application: applicationSummary(rows[0]) } : {}) };
     }, { isolationLevel: "ReadCommitted" });
   }
   async invite(input: { requestKey: string; phone: string; displayName: string }) {
@@ -313,28 +401,54 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
         if (original.actorId !== actor.id || !equalClientHash(inputHash, original.inputHash)) throw new ConflictException("原开户邀请不能更换输入或人员");
         return { receipt: original.receipt, invitation };
       }
-      if (await readExternalAccount(tx, tenantId, { phone })) throw new ConflictException("该号码已有客户账号，请从原客户处理");
-      const account = await this.createAccount(tx, tenantId, { phone, displayName: input.displayName, passwordHash,
-        active: false, agreementVersion: "", invitationHash: this.host.verification.hash("invitation", invitation) });
+      let account = await readExternalAccount(tx, tenantId, { phone });
+      if (account) {
+        if (account.state !== "pending" || !account.invitationHash || !account.invitationExpiresAt || account.invitationExpiresAt > new Date())
+          throw new ConflictException("该号码已有客户账号或有效邀请，请从原客户处理");
+        // 仅续发已经到期、尚未验证的人工开户；新凭据版本使旧短信证明和邀请同时失效。
+        await this.updatePassword(tx, account, passwordHash);
+        await tx.$executeRaw`UPDATE platform_customer_accounts SET invitationHash=${this.host.verification.hash("invitation", invitation)},
+          invitationExpiresAt=${new Date(Date.now() + 48 * 60 * 60_000)},revision=revision+1,updatedAt=NOW(3) WHERE tenantId=${tenantId} AND userId=${account.userId}`;
+        account = (await readExternalAccount(tx, tenantId, { userId: account.userId }))!;
+      } else account = await this.createAccount(tx, tenantId, { phone, displayName: input.displayName, passwordHash,
+          active: false, agreementVersion: "", invitationHash: this.host.verification.hash("invitation", invitation) });
       const receipt: ClientOperationReceipt = { operationId, kind: "invitation", state: "completed", account: externalAccountSummary(account) };
       await saveClientOperation(tx, tenantId, receipt, inputHash, actor.id);
       return { receipt, invitation };
     });
   }
-  async accounts(after = ""): Promise<ExternalClientSummary[]> {
+  async accounts(after = ""): Promise<import("@rental-os/platform-contracts/external-client").ExternalClientPage<ExternalClientSummary>> {
     return this.management(async (tx, tenantId) => {
       const rows = await tx.$queryRaw<Array<Pick<ExternalAccountRow, "userId" | "displayName" | "phone" | "state" | "revision" | "createdAt">>>`
-        SELECT c.userId,u.displayName,c.phone,c.state,c.revision,c.createdAt FROM platform_customer_accounts c
+        SELECT c.userId,u.displayName,c.phone,c.state,c.revision,c.createdAt,c.invitationExpiresAt FROM platform_customer_accounts c
         JOIN User u ON u.id=c.userId AND u.tenantId=c.tenantId
-        WHERE c.tenantId=${tenantId} AND c.userId>${after} ORDER BY c.userId LIMIT 100`;
-      return rows.map(row => externalAccountSummary(row as ExternalAccountRow));
+        WHERE c.tenantId=${tenantId} AND c.userId>${after} ORDER BY c.userId LIMIT 101`;
+      return { items: rows.slice(0, 100).map(row => externalAccountSummary(row as ExternalAccountRow)),
+        ...(rows.length > 100 ? { nextCursor: rows[99].userId } : {}) };
     });
   }
-  async applications(): Promise<ExternalClientApplication[]> {
+  async applications(after = "", state: ExternalClientApplication["state"] = "pending"): Promise<import("@rental-os/platform-contracts/external-client").ExternalClientPage<ExternalClientApplication>> {
+    return this.management(async (tx, tenantId) => {
+      const rows = await tx.$queryRaw<Array<ApplicationRow & { displayName: string; phone: string }>>`
+        SELECT a.id,a.userId,a.kind,a.state,a.reason,a.revision,a.createdAt,u.displayName,c.phone
+        FROM platform_client_applications a JOIN platform_customer_accounts c ON c.tenantId=a.tenantId AND c.userId=a.userId
+        JOIN User u ON u.id=c.userId AND u.tenantId=c.tenantId AND u.identityKind='external'
+        WHERE a.tenantId=${tenantId} AND a.state=${state} AND a.id>${after} ORDER BY a.id LIMIT 101`;
+      return { items: rows.slice(0, 100).map(({ displayName, phone, ...row }) => ({ ...applicationSummary(row),
+        customer: { displayName, maskedPhone: maskClientPhone(phone) } })), ...(rows.length > 100 ? { nextCursor: rows[99].id } : {}) };
+    });
+  }
+  async inspectApplication(id: string): Promise<import("@rental-os/platform-contracts/external-client").ClientApplicationInspection> {
     return this.management(async (tx, tenantId) => {
       const rows = await tx.$queryRaw<ApplicationRow[]>`SELECT id,userId,kind,state,reason,revision,createdAt FROM platform_client_applications
-        WHERE tenantId=${tenantId} AND state='pending' ORDER BY createdAt,id LIMIT 100`;
-      return rows.map(applicationSummary);
+        WHERE tenantId=${tenantId} AND id=${id} FOR UPDATE`;
+      if (rows.length !== 1) throw new ForbiddenException("客户申请不属于当前租户");
+      const application = rows[0], account = await readExternalAccount(tx, tenantId, { userId: application.userId });
+      if (!account) throw new ForbiddenException("客户申请身份不能核定");
+      const checks = application.kind === "closure" && application.state === "pending"
+        ? await this.closureParticipants(tx, tenantId, account.userId, application.reason) : undefined;
+      return { application: applicationSummary(application), account: externalAccountSummary(account),
+        ...(checks ? { closureChecks: checks.map(({ coreId, allowed, reasons }) => ({ coreId, allowed, reasons })) } : {}) };
     });
   }
   async setActive(input: { requestKey: string; id: string; revision: number; active: boolean; reason: string }) {
@@ -428,5 +542,13 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
     if (purpose === "business") await tx.$executeRaw`INSERT IGNORE INTO platform_client_core_admissions (tenantId,userId,coreId,createdAt)
       VALUES (${user.tenantId},${user.id},${coreId},NOW(3))`;
     return { policyRevision: policy.revision, accountRevision: account.revision, permissions: [...allowed] };
+  }
+  async agentPolicy(tx: Tx, user: SystemUserRow): Promise<readonly import("@rental-os/platform-contracts/external-client").CustomerCorePolicy[]> {
+    if (user.identityKind !== "external" || user.isSaasAdmin || user.isPlatformAdmin || user.permissions.length) throw new ForbiddenException("客户Agent需要原外部客户身份");
+    const policy = await readClientPolicy(tx, user.tenantId), account = await readExternalAccount(tx, user.tenantId, { userId: user.id });
+    if (!account || !activeAccount(account)) throw new ForbiddenException("客户账号不可用");
+    return policy.cores.map(core => ({ ...core,
+      agentPermissions: policy.enabled && account.state === "active" ? core.agentPermissions ?? [] : [],
+      agentReceiptPermissions: core.agentReceiptPermissions ?? [] }));
   }
 }

@@ -11,6 +11,8 @@
     "prebuild": "npm run build -w @rental-os/platform-core-host",
     "build": "tsc -p tsconfig.json && vite build",
     "build:ai": "tsc -p tsconfig.ai.json && vite build --mode public-ai --outDir dist-ai",
+    "dev:external-client": "vite --config vite.external-client.config.ts",
+    "build:external-client": "tsc -p tsconfig.json && vite build --config vite.external-client.config.ts",
     "lint": "tsc -p tsconfig.json",
     "prelint": "npm run build -w @rental-os/platform-core-host"
   },

@@ -13,13 +13,18 @@ export function withExternalClientGuard(previous: CanActivate, runtime: External
   return { canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<{ method: string; url: string; headers: Record<string, string | string[] | undefined> }>();
     const method = request.method.toUpperCase(), path = matchableRequestPath(request.url);
+    if (path.startsWith(`${PLATFORM_CLIENT_AUTH_PATH}/`) || path.startsWith(`${PLATFORM_EXTERNAL_CLIENT_PATH}/`)
+      || path.startsWith(`${PLATFORM_PUBLIC_CORE_PATH}/`) || path.startsWith("/platform/customer-management/")) {
+      // 验证证明、邀请、私有账号和短时文件引用不进入浏览器/代理响应缓存。
+      context.switchToHttp().getResponse<{ setHeader(name: string, value: string): void }>().setHeader("Cache-Control", "no-store");
+    }
     if (method === "OPTIONS") return previous.canActivate(context);
     if (path.startsWith(`${PLATFORM_CLIENT_AUTH_PATH}/`)) return (async () => {
       runtime.assertReady(); await runtime.portal.site(request);
       const decision = previous.canActivate(context); return isObservable(decision) ? lastValueFrom(decision) : decision;
     })();
     const operation = EXTERNAL_CLIENT_HTTP.find(value => value.method === method && value.path === path);
-    if (operation?.access === "operator") return previous.canActivate(context);
+    if (operation?.access === "operator") { runtime.assertReady(); return previous.canActivate(context); }
     if (operation || path.startsWith(`${PLATFORM_PUBLIC_CORE_PATH}/`)) return (async () => {
       runtime.assertReady(); const { tenantId } = await runtime.portal.site(request);
       if (!operation) { if (!runtime.portal.registered(method, path)) throw new ForbiddenException("公开操作未登记"); return true; }

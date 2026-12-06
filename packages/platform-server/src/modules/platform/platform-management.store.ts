@@ -8,6 +8,7 @@ type PublicUserWhere = Omit<Parameters<PlatformUserStore["findFirst"]>[0]["where
   id?: string | { not: string };
   isSaasAdmin?: boolean;
   isPlatformAdmin?: boolean;
+  identityKind?: "internal";
   organizationId?: string | { in: string[] };
 };
 type UserWrite = {
@@ -55,7 +56,7 @@ export interface PlatformManagementTransaction extends PlatformAuthTransaction {
   tenant: {
     findUnique: PlatformAuthDataStore["tenant"]["findUnique"];
     findMany(query: { where: { id?: string; code?: { not: string } }; orderBy: { code: "asc" };
-      include: { _count: { select: { users: true; organizations: true } } } }): PromiseLike<Array<StoredPlatformTenant & {
+      include: { _count: { select: { users: { where: { identityKind: "internal" } }; organizations: true } } } }): PromiseLike<Array<StoredPlatformTenant & {
         statusReason: string | null; createdAt: Date; updatedAt: Date; _count: { users: number; organizations: number }
       }>>;
     create(query: { data: { id: string; code: string; name: string; operatorShortName?: string | null; status: "ACTIVE" } }): PromiseLike<StoredPlatformTenant>;
