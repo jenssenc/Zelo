@@ -68,6 +68,11 @@
 .zc-embedded { min-height: 0; grid-template-rows: auto 1fr; }
 .zc-public-website { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
 .zc-public-website > .zc-main { margin-inline: auto; }
+.zc-public-website .zc-preferences { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.zc-public-website .zc-language-control { flex: 0 0 auto; width: max-content; max-width: 100%; }
+.zc-public-website .zc-preferences > button { flex-shrink: 0; }
+.zc-public-website .zc-account-link { display: inline-flex; align-items: center; min-height: 44px; min-width: 0; max-width: min(24ch, 100%); }
+.zc-public-website .zc-account-link > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .zc-public-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: 20px; }
 .zc-public-navigation a { min-height: 44px; display: inline-flex; align-items: center; text-decoration: none; }
 .zc-public-navigation a[aria-current] { text-decoration: underline; }

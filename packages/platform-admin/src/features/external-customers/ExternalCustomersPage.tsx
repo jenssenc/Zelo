@@ -1,10 +1,11 @@
 /** 原公共后台客户政策、人工开户及生命周期办理；所有写入继续由原身份和同库服务裁定。 */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ClientInvitationResult, ClientManagementResult, ExternalClientPolicy, ExternalClientPolicySummary,
   ExternalClientSummary, ExternalClientApplication, ExternalClientCoreCatalogue, ClientWebsiteSummary } from "@rental-os/platform-contracts/external-client";
 import { ActionButton, Alert, Button, ConfirmAction, CopyButton, Form, FormSection, Input, ListFilterItem, Modal, SaveButton, Select, Switch, Table, Tabs } from "../../components/ui";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
+import { isTransientRefreshError } from "../../runtime/query-errors";
 import { PageHeading, QueryState } from "../../shell";
 import { useLocale } from "../../app/locale";
 import { usePlatformApplication } from "../../application-context";
@@ -16,8 +17,9 @@ const states = { pending: ["待开通", "Pending"], active: ["已开通", "Activ
   closure_pending: ["注销审核中", "Closure review"], closed: ["已注销", "Closed"] } as const;
 function useText() { const { locale } = useLocale(); return (zh: string, en: string) => locale === "en-US" ? en : zh; }
 
-function PolicyEditor({ row, catalogue, command, onSaved, onDirtyChange }: { row: ExternalClientPolicySummary | { revision: 0; policy: null };
-  catalogue: readonly ExternalClientCoreCatalogue[]; command: CustomerCommand; onSaved(): Promise<unknown>; onDirtyChange(dirty: boolean): void }) {
+function PolicyEditor({ row, catalogue, command, refreshing, readFailed, onReload, onSaved, onDirtyChange }: { row: ExternalClientPolicySummary | { revision: 0; policy: null };
+  catalogue: readonly ExternalClientCoreCatalogue[]; command: CustomerCommand; refreshing: boolean; readFailed: boolean;
+  onReload(): Promise<unknown>; onSaved(): Promise<unknown>; onDirtyChange(dirty: boolean): void }) {
   const text = useText(), api = useExternalCustomersClient(), [form] = Form.useForm<ExternalClientPolicy>(), [dirty, setDirty] = useState(false);
   const current = "policy" in row ? undefined : row;
   const coreIds = [...new Set([...catalogue.map(core => core.coreId), ...current?.cores.map(core => core.coreId) ?? []])];
@@ -31,7 +33,7 @@ function PolicyEditor({ row, catalogue, command, onSaved, onDirtyChange }: { row
   const options = (coreId: string, property: "businessPermissions" | "receiptPermissions" | "agentPermissions" | "agentReceiptPermissions") =>
     (catalogue.find(core => core.coreId === coreId)?.[property] ?? []).map(value => ({ value: value.code, label: `${value.name} · ${value.code}` }));
   return <div className={styles.stack}><UnsavedChangesGuard dirty={dirty} busy={command.busy} />
-    <Form form={form} name="external-customer-policy" layout="vertical" initialValues={initial} disabled={command.locked}
+    <Form form={form} name="external-customer-policy" layout="vertical" initialValues={initial} disabled={command.locked || refreshing || readFailed}
       onValuesChange={() => { setDirty(true); onDirtyChange(true); }} onFinish={values => { void save(values).catch(() => undefined); }} scrollToFirstError>
       <div className={styles.grid}><Form.Item name="enabled" label={text("客户入口", "Customer access")} valuePropName="checked"><Switch /></Form.Item>
         <Form.Item name="registration" label={text("自助注册", "Self-service registration")}><Select options={[
@@ -57,8 +59,11 @@ function PolicyEditor({ row, catalogue, command, onSaved, onDirtyChange }: { row
           <Form.Item name={["cores", index, "agentPermissions"]} label={text("客户Agent工作", "Customer Agent work")}><Select mode="multiple" options={options(coreId, "agentPermissions")} /></Form.Item>
           <Form.Item name={["cores", index, "agentReceiptPermissions"]} label={text("客户Agent原结果", "Customer Agent receipts")}><Select mode="multiple" options={options(coreId, "agentReceiptPermissions")} /></Form.Item></div>
       </FormSection>)}
-      <SaveButton form={form} label={text("保存客户政策", "Save customer policy")} pending={command.busy} disabled={command.locked} onSave={save} />
-    </Form></div>;
+      <SaveButton form={form} label={text("保存客户政策", "Save customer policy")} pending={command.busy || refreshing} disabled={command.locked || readFailed} onSave={save} />
+    </Form>
+    {dirty ? <ConfirmAction tone="neutral" label={text("放弃草稿并重新读取", "Discard draft and reload")} disabled={command.busy || refreshing} onConfirm={onReload} />
+      : <ActionButton variant="secondary" label={text("重新读取客户政策", "Reload customer policy")} disabled={command.busy || refreshing} onAction={onReload} />}
+  </div>;
 }
 type Editor = { kind: "invite" } | { kind: "account"; row: ExternalClientSummary } | { kind: "application"; row: ExternalClientApplication };
 function CustomerEditor({ editor, command, onSaved, onClose, onInvitation }: { editor: Editor; command: CustomerCommand;
@@ -124,6 +129,7 @@ function CustomerManagement() {
   const { brandName } = usePlatformApplication(), epoch = runtime.currentSessionEpoch();
   const [tab, setTab] = useState("accounts"), [editor, setEditor] = useState<Editor>(), [invitation, setInvitation] = useState<ClientInvitationResult>();
   const [policyDirty, setPolicyDirty] = useState(false), [nextTab, setNextTab] = useState<string>();
+  const [policyReloadEpoch, setPolicyReloadEpoch] = useState(0);
   const [accountCursors, setAccountCursors] = useState<string[]>([]), [applicationCursors, setApplicationCursors] = useState<string[]>([]);
   const [accountSearch, setAccountSearch] = useState(""), [appliedAccountSearch, setAppliedAccountSearch] = useState("");
   const [applicationSearch, setApplicationSearch] = useState(""), [appliedApplicationSearch, setAppliedApplicationSearch] = useState("");
@@ -136,7 +142,28 @@ function CustomerManagement() {
     queryFn: ({ signal }) => api.accounts(signal, { after: accountCursors.at(-1), search: appliedAccountSearch, state: accountState }), meta: { liveRefresh: false } });
   const applications = useQuery({ queryKey: ["external-customer", epoch, "applications", applicationState, applicationCursors.at(-1), appliedApplicationSearch],
     queryFn: ({ signal }) => api.applications(signal, { after: applicationCursors.at(-1), state: applicationState, search: appliedApplicationSearch }), meta: { liveRefresh: false } });
+  const [policyView, setPolicyView] = useState<{ row: ExternalClientPolicySummary | { revision: 0; policy: null };
+    catalogue: readonly ExternalClientCoreCatalogue[] }>();
+  const policyReadError = [policy.error, catalogue.error].find(error => error && !isTransientRefreshError(error)) ?? policy.error ?? catalogue.error;
+  const policyReadable = !policyReadError || isTransientRefreshError(policyReadError);
+  useEffect(() => {
+    if (!policyReadable) {
+      // 永久拒绝必须清掉原受保护依据；保留草稿只适用于暂时读取失败。
+      setPolicyView(undefined); setPolicyDirty(false); setNextTab(undefined); return;
+    }
+    // 政策和目录必须一起读完才替换表单依据；另一项失败不能用部分新结果重挂并丢失草稿。
+    if (!policyDirty && !policy.isFetching && !catalogue.isFetching && !policy.error && !catalogue.error && policy.data && catalogue.data)
+      setPolicyView(current => current?.row === policy.data && current.catalogue === catalogue.data ? current : { row: policy.data!, catalogue: catalogue.data! });
+  }, [policyReadable, policyDirty, policy.data, policy.isFetching, policy.error, catalogue.data, catalogue.isFetching, catalogue.error]);
   const refresh = async () => { await Promise.all([policy.refetch({ throwOnError: true }), accounts.refetch({ throwOnError: true }), applications.refetch({ throwOnError: true })]); };
+  const reloadPolicy = () => command.read(async () => {
+    const [nextPolicy, nextCatalogue] = await Promise.all([policy.refetch({ throwOnError: true }), catalogue.refetch({ throwOnError: true })]);
+    if (!nextPolicy.data || !nextCatalogue.data) throw new Error(text("客户政策读取未完成", "Customer policy read is incomplete"));
+    return { row: nextPolicy.data, catalogue: nextCatalogue.data };
+  }, next => {
+    setPolicyView(next);
+    setPolicyDirty(false); setPolicyReloadEpoch(value => value + 1);
+  });
   const acceptOriginal = async (result: ClientManagementResult) => {
     if (result.state === "completed" && result.invitation) setInvitation({ receipt: result.receipt, invitation: result.invitation });
     if (result.state !== "unknown") { setEditor(undefined); await refresh(); }
@@ -155,8 +182,14 @@ function CustomerManagement() {
     {editor ? <CustomerEditor key={editor.kind === "invite" ? "invite" : editor.row.id} editor={editor} command={command} onClose={() => setEditor(undefined)} onSaved={refresh} onInvitation={setInvitation} />
       : <><Tabs activeKey={tab} onChange={key => { if (command.busy) return; if (policyDirty) setNextTab(key); else setTab(key); }} items={[
         { key: "accounts", label: text("客户账号", "Accounts") }, { key: "applications", label: text("申请审核", "Applications") }, { key: "policy", label: text("客户政策", "Policy") }]} />
-        <ContentTransition value={tab}>{tab === "policy" ? <QueryState loading={policy.isPending || catalogue.isPending} error={policy.error ?? catalogue.error} onRetry={async () => { await policy.refetch({ throwOnError: true }); await catalogue.refetch({ throwOnError: true }); }}>
-          {policy.data && catalogue.data && <PolicyEditor key={policy.data.revision} row={policy.data} catalogue={catalogue.data} command={command} onSaved={refresh} onDirtyChange={setPolicyDirty} />}</QueryState>
+        <ContentTransition value={tab}>{tab === "policy" ? <QueryState loading={!policyView && (policy.isPending || catalogue.isPending)}
+          error={policyView && policyReadable ? undefined : policyReadError} onRetry={reloadPolicy}>
+          {policyView && policyReadable && <>
+            {policyReadError && <Alert type="warning" title={text("重新读取失败，草稿已保留；请重新读取后再保存。", "Reload failed. Your draft is retained; reload before saving.")} />}
+            <PolicyEditor key={`${policyView.row.revision}:${policyReloadEpoch}`} row={policyView.row} catalogue={policyView.catalogue} command={command}
+              refreshing={policy.isFetching || catalogue.isFetching} readFailed={Boolean(policyReadError)} onReload={reloadPolicy}
+              onSaved={refresh} onDirtyChange={setPolicyDirty} />
+          </>}</QueryState>
           : tab === "accounts" ? <QueryState loading={accounts.isPending} error={accounts.error} onRetry={() => accounts.refetch({ throwOnError: true })}>
             <Table<ExternalClientSummary> rowKey="id" dataSource={[...accounts.data?.items ?? []]} pagination={false} loading={accounts.isFetching} toolbar={<>
               <ListFilterItem kind="search" label={text("查找客户", "Find customer")} width="search"><Input.Search value={accountSearch} maxLength={100} allowClear

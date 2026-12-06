@@ -12,7 +12,8 @@ export default defineConfig(() => {
   return { envDir: false as const, envPrefix: [], publicDir: platform.publicDir,
     plugins: [{ name: "external-client-management-entry", transformIndexHtml: { order: "pre" as const,
       handler: (html: string) => html.replace("/src/start.tsx", "/src/start-external-client.tsx") } }, ...platform.plugins, tailwindcss(), react()],
-    css: { postcss: { plugins: platform.postcss } }, resolve: { alias: platform.alias, extensions: platform.extensions },
+    css: { postcss: { plugins: platform.postcss } }, resolve: { alias: platform.alias, extensions: platform.extensions, dedupe: ["react", "react-dom"] },
+    optimizeDeps: { ...platform.optimizeDeps, entries: ["src/start-external-client.tsx"] },
     server: { host: "127.0.0.1", port, strictPort: true, proxy: { "/api": { target: api.origin, changeOrigin: false } } },
     build: { outDir: "dist-external-client" } };
 });

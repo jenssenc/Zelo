@@ -22,9 +22,13 @@ node templates/platform-clients/prepare.cjs --surface public-customer-web --clie
 
 `connection.ts` 默认 `undefined`，缺失时显示不可用。部署者填入已核 tenantCode、独立 namespace、真实品牌和公开页；客户业务的 `access`、`contributions`、`pageViews` 由 Core 原工厂返回，不创建恒真适配。
 
+本机预览可在同目录使用已忽略的 `connection.local.ts`，沿相同合同导出 `connection`。仅开发服务器替换本模板入口的配置导入，正式构建仍读取 `connection.ts`；本地测试租户和页面不会成为模板默认配置。结束预览后清理该本地文件，不在其中保存凭据。
+
 API 的 `externalClients.sites` 固定登记网站 `id`、准确 `host`（含端口）、完整 `origin` 和 `tenantCode`。生产仅 HTTPS；显式回环开发站点可用 HTTP。本站只请求同源 `/api`，租户与 API 不能来自查询参数或模型。代理必须保留登记的原 Host，并限制可信代理来源；不能信任任意 `X-Forwarded-Host` 或开放通配来源。存在 Origin 请求头时须准确匹配登记值。
 
 本机 Vite 默认 `127.0.0.1:5179`，只代理到 `127.0.0.1:3092`，`changeOrigin:false`。`ZELO_EXTERNAL_CLIENT_WEB_PORT`／`ZELO_EXTERNAL_CLIENT_API_ORIGIN` 只接受显式有效回环配置，端口被占用即拒绝，不自动另占现有 Agent 端口。管理页另用 `5178`。API 原密钥、数据库、短信和文件配置通过已有受控配置供给，绝不放进 `connection.ts`。
+
+开发服务器沿公共 Vite 适配显式预构建浏览器使用的 linked workspace 合同，并指定真实入口和同一 React 实例。合同继续消费正式 CommonJS 产物；不要用源码副本或另一份运行时类解决开发页的命名出口错误。生产构建与开发实页须分别核收。
 
 托管时将 `/api` 交给同版 API，已登记页面、客户页及账号页通过原浏览器历史回退到 `index.html`；静态文件正常处理，不把 API 错误转成 HTML。必须逐项验证直接打开和刷新行业详情／客户深链，不能只核首页跳转。
 

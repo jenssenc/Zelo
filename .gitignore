@@ -21,6 +21,8 @@ apps/*/prisma-development/
 apps/*/prisma-development-schema/
 apps/*/dist-collaboration/
 apps/*/dist-ai/
+apps/*/dist-external-client/
+templates/platform-clients/public-customer-web/connection.local.ts
 apps/*/dist-mcp/
 packages/rental-core/core.manifest.json
 packages/rental-core/CORE_GUIDE.md

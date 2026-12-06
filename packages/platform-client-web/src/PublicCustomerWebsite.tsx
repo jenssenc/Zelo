@@ -184,9 +184,10 @@ function WebsiteFrame({ view, brand, publicPages, publicHistoryNamespace, pageVi
       <nav className="zc-public-navigation" aria-label={en ? "Website navigation" : "官网导航"}><a href={lastPublic} aria-current={!accountPath && !customerPath ? "page" : undefined}>{en ? "Website" : "官网"}</a>
         {pages.filter(page => page.navigation && !page.path.includes(":" )).map(page => <a href={page.path} key={page.id}>{page.label[locale]}</a>)}
         <a href="/customer" aria-current={customerPath ? "page" : undefined}>{en ? "Customer centre" : "客户中心"}</a>
-      </nav><div className="zc-preferences"><Select value={locale} aria-label={en ? "Language" : "语言"} options={[{ value: "zh-CN", label: "简体中文" }, { value: "en-US", label: "English" }]} onChange={value => setLocale(value)} />
+      </nav><div className="zc-preferences"><Select className="zc-language-control" value={locale} aria-label={en ? "Language" : "语言"} options={[{ value: "zh-CN", label: "简体中文" }, { value: "en-US", label: "English" }]} onChange={value => setLocale(value)} />
         <Button onClick={() => setMode(dark ? "default" : "dark")}>{en ? dark ? "Light" : "Dark" : dark ? "浅色" : "深色"}</Button>
-        <a href={state.session.status === "authenticated" ? "/account" : "/account/login"}>{state.session.status === "authenticated" ? state.session.displayName : en ? "Sign in" : "登录"}</a>
+        <a className="zc-account-link" href={state.session.status === "authenticated" ? "/account" : "/account/login"}
+          title={state.session.status === "authenticated" ? state.session.displayName : undefined}><span>{state.session.status === "authenticated" ? state.session.displayName : en ? "Sign in" : "登录"}</span></a>
       </div></header>
     {customerPath || location.pathname === "/account/login" ? <ClientShell view={view} brand={brand} locale={locale} dark={dark} embedded bindBrowser={false}
       navigation={{ home: lastPublic, href: clientPath, account: "/account" }} pageViews={pageViews}
