@@ -257,7 +257,17 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
   }
   async register(tenantId: string, input: ClientRegistrationRequest): Promise<ClientOperationReceipt> {
     await this.requireIssuer().assertPassword(input.password);
-    const phone = normalizeClientPhone(input.phone), passwordHash = hashPassword(input.password);
+    const phone = normalizeClientPhone(input.phone);
+    const original = await this.host.database.$transaction(async tx => {
+      await lockClientTenant(tx, tenantId);
+      const receipt = await this.duplicate(tx, tenantId, "registration", input); if (receipt) return receipt;
+      const policy = await readClientPolicy(tx, tenantId);
+      if (policy.agreement.version !== input.agreementVersion) throw new ConflictException("注册协议已更新，请阅读后重新确认");
+      await this.host.verification.usableProof(tx, tenantId, policy, { ...input, phone, purpose: "register" });
+    }, { isolationLevel: "ReadCommitted" });
+    if (original) return original;
+    // 匿名无效证明和原请求重读不触发昂贵密码运算；运算在锁外，提交事务仍重新核验并消费证明。
+    const passwordHash = hashPassword(input.password);
     return this.host.database.$transaction(async tx => {
       await lockClientTenant(tx, tenantId);
       const original = await this.duplicate(tx, tenantId, "registration", input); if (original) return original;
@@ -311,7 +321,15 @@ export class ExternalCustomerService<Tx extends ExternalClientTransaction = Exte
   }
   async resetPassword(tenantId: string, input: ClientProofSubmission & { phone: string; newPassword: string }): Promise<ClientOperationReceipt> {
     await this.requireIssuer().assertPassword(input.newPassword);
-    const phone = normalizeClientPhone(input.phone), passwordHash = hashPassword(input.newPassword);
+    const phone = normalizeClientPhone(input.phone);
+    const original = await this.host.database.$transaction(async tx => {
+      await lockClientTenant(tx, tenantId);
+      const receipt = await this.duplicate(tx, tenantId, "reset_password", input); if (receipt) return receipt;
+      const policy = await readClientPolicy(tx, tenantId);
+      await this.host.verification.usableProof(tx, tenantId, policy, { ...input, phone, purpose: "reset_password" });
+    }, { isolationLevel: "ReadCommitted" });
+    if (original) return original;
+    const passwordHash = hashPassword(input.newPassword);
     return this.host.database.$transaction(async tx => {
       await lockClientTenant(tx, tenantId);
       const original = await this.duplicate(tx, tenantId, "reset_password", input); if (original) return original;

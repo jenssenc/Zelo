@@ -60,7 +60,7 @@ export interface ExternalClientRuntime {
   readonly auth: PlatformClientAuthService & { assertRefreshTenant(refreshToken: string, tenantId: string): Promise<void> };
   readonly customers: Pick<ExternalCustomerService, "policy" | "managementPolicy" | "savePolicy" | "register" | "smsLogin" | "resetPassword"
     | "receipt" | "cancelOriginal" | "registrationProgress" | "closureProgress" | "ownAccount" | "changePhone" | "requestClosure" | "accounts" | "invite" | "applications" | "decideApplication" | "setActive" | "coreCatalogue" | "managementReceipt" | "cancelManagementOperation" | "inspectApplication" | "websites">;
-  readonly verification: Pick<ClientVerificationService, "request" | "read" | "verify" | "cancel">;
+  readonly verification: Pick<ClientVerificationService, "request" | "read" | "verify" | "cancel" | "limitCredentialSubmission">;
   readonly portal: Pick<PublicPortalService, "site" | "registered" | "execute" | "entries" | "verifyAction" | "verificationOriginal" | "prepare" | "preparationStatus" | "cancelPreparation">;
   readonly media: Pick<PublicMediaService<ExternalClientTransaction>, "download">;
   readonly clientCoreHttp?: RegisteredClientCoreHttpAccess;

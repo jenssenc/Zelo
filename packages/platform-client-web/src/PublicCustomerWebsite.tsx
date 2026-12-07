@@ -2,7 +2,8 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type MouseEvent } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { AdminUiProvider } from "@rental-os/platform-admin/ui-provider";
-import { ActionButton, Button, Select } from "@rental-os/platform-admin/ui";
+import { ActionButton, Button, Modal, Select } from "@rental-os/platform-admin/ui";
+import type { ExternalClientPolicySummary } from "@rental-os/platform-contracts/external-client";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { useAppearance } from "@rental-os/platform-admin/theme";
 import { getArcPalette } from "@rental-os/platform-admin/source/app/arcTokens";
@@ -68,6 +69,39 @@ function matchPage(pages: readonly PublicWebsitePage[], pathname: string) {
     if (matches) return { page, params };
   }
   return undefined;
+}
+/** 只读已登记的同源协议，不切路由、不保存注册输入，也不替客户勾选同意。 */
+function WebsiteAgreement({ agreement, pages, locale }: {
+  agreement: ExternalClientPolicySummary["agreement"]; pages: readonly PublicWebsitePage[]; locale: ClientLocale;
+}) {
+  const en = locale === "en-US", selected = useMemo(() => matchPage(pages, agreement.path), [pages, agreement.path]);
+  const [open, setOpen] = useState(false), [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ status: "loading" | "ready" | "error"; content?: unknown; description?: string }>({ status: "loading" });
+  useEffect(() => {
+    if (!open) return;
+    const cancel = new AbortController();
+    const life: ClientLifetime = { current: () => !cancel.signal.aborted, assertCurrent() { if (cancel.signal.aborted) throw new ClientError("stale"); },
+      onCancel(listener) { if (cancel.signal.aborted) { listener(); return () => {}; }
+        cancel.signal.addEventListener("abort", listener, { once: true }); return () => cancel.signal.removeEventListener("abort", listener); } };
+    setResult({ status: "loading" });
+    if (!selected) setResult({ status: "error" });
+    else void Promise.resolve().then(() => { life.assertCurrent(); return selected.page.load({ params: selected.params, search: "" }, life); }).then(value => {
+      life.assertCurrent();
+      if (!value || typeof value.title !== "string" || value.title.length > 300
+        || value.description !== undefined && (typeof value.description !== "string" || value.description.length > 2000)) throw new ClientError("unavailable");
+      setResult({ status: "ready", content: value.content, description: value.description });
+    }).catch(() => { if (life.current()) setResult({ status: "error" }); });
+    return () => cancel.abort();
+  }, [open, attempt, selected]);
+  return <><a href={agreement.path} onClick={event => { event.preventDefault(); setOpen(true); }}>{en ? "Read agreement" : "阅读协议"}</a>
+    <Modal presentation="side" open={open} title={agreement.title} onCancel={() => setOpen(false)} destroyOnHidden
+      footer={<Button onClick={() => setOpen(false)}>{en ? "Return to registration" : "返回注册"}</Button>}>
+      {result.status === "loading" ? <p role="status">{en ? "Loading agreement…" : "正在读取协议…"}</p>
+        : result.status === "error" ? <><p role="alert">{en ? "The registered agreement could not be read. Your form is unchanged." : "当前登记的协议暂不可读取，已填写的注册内容保留。"}</p>
+          <Button onClick={() => setAttempt(value => value + 1)}>{en ? "Reload agreement" : "重新读取协议"}</Button></>
+          : selected && <>{result.description && <p>{result.description}</p>}<selected.page.View content={result.content}
+            request={{ params: selected.params, search: "" }} locale={locale} /></>}
+    </Modal></>;
 }
 export function PublicCustomerWebsite(props: PublicCustomerWebsiteProps) {
   if (!/^[a-zA-Z0-9_.:-]{1,128}$/u.test(props.publicHistoryNamespace)) throw new ClientError("unavailable");
@@ -149,7 +183,7 @@ function WebsiteFrame({ view, brand, publicPages, publicHistoryNamespace, pageVi
     const href = location.pathname + location.search, publicHref = rememberedHref(new URL(href, window.location.origin));
     setLastPublic(publicHref); try { window.sessionStorage.setItem(historyKey, publicHref); } catch { /* 不影响公开读取。 */ }
     setPublicState({ status: "loading", href });
-    void page.load({ params, search: location.search }, life).then(value => {
+    void Promise.resolve().then(() => { life.assertCurrent(); return page.load({ params, search: location.search }, life); }).then(value => {
       life.assertCurrent(); if (!value || typeof value.title !== "string" || value.title.length > 300
         || value.description !== undefined && (typeof value.description !== "string" || value.description.length > 2000)) throw new ClientError("unavailable");
       setPublicState({ status: "ready", href, title: value.title, description: value.description, content: value.content });
@@ -170,6 +204,8 @@ function WebsiteFrame({ view, brand, publicPages, publicHistoryNamespace, pageVi
   const palette = getArcPalette(dark, brand.primaryColor), style = { fontFamily: ADMIN_FONT_FAMILY, colorScheme: dark ? "dark" : "light",
     ...Object.fromEntries(Object.entries(palette).filter(([, value]) => typeof value === "string").map(([key, value]) => [`--zc-${key}`, value])) } as CSSProperties;
   const accountPath = /^\/account(?:\/(?:login|register|recovery))?$/u.test(location.pathname), customerPath = /^\/customer(?:\/|$)/u.test(location.pathname);
+  const renderAgreement = (agreement: ExternalClientPolicySummary["agreement"]) => <WebsiteAgreement key={`${agreement.path}:${agreement.version}`}
+    agreement={agreement} pages={pages} locale={locale} />;
   const intercept = (event: MouseEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
@@ -191,14 +227,14 @@ function WebsiteFrame({ view, brand, publicPages, publicHistoryNamespace, pageVi
       </div></header>
     {customerPath || location.pathname === "/account/login" ? <ClientShell view={view} brand={brand} locale={locale} dark={dark} embedded bindBrowser={false}
       navigation={{ home: lastPublic, href: clientPath, account: "/account" }} pageViews={pageViews}
-      renderLogin={view.runtime.session.externalCustomer ? props => <ExternalCustomerAuth {...props} /> : undefined} />
+      renderLogin={view.runtime.session.externalCustomer ? props => <ExternalCustomerAuth {...props} renderAgreement={renderAgreement} /> : undefined} />
       : accountPath ? <main className="zc-main zc-account-main" key={state.generation}>
         {location.pathname === "/account" && state.session.status === "authenticated" && state.session.identityKind === "external"
           ? <ExternalCustomerAccount view={view} locale={locale} />
           : view.runtime.session.externalCustomer && ["anonymous", "authenticated"].includes(state.session.status)
             ? state.session.status === "authenticated" ? <><p>{en ? "You are already signed in." : "你已登录客户账号。"}</p><a href="/customer">{en ? "Open customer centre" : "进入客户中心"}</a>
                 <ActionButton variant="secondary" label={en ? "Sign out" : "退出登录"} onAction={() => view.signOut()} /></>
-              : <ExternalCustomerAuth key={location.pathname} view={view} locale={locale} initialMode={location.pathname === "/account/register" ? "register" : location.pathname === "/account/recovery" ? "reset" : "password"} invitation={invitation} />
+              : <ExternalCustomerAuth key={location.pathname} view={view} locale={locale} initialMode={location.pathname === "/account/register" ? "register" : location.pathname === "/account/recovery" ? "reset" : "password"} invitation={invitation} renderAgreement={renderAgreement} />
             : <ClientShell view={view} brand={brand} locale={locale} dark={dark} embedded bindBrowser={false} />}
       </main> : selected ? <main className="zc-main">
         {publicState.status === "loading" || publicState.href !== location.pathname + location.search ? <p role="status">{en ? "Loading published content…" : "正在读取已发布内容…"}</p>

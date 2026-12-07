@@ -101,8 +101,9 @@ export class ExternalClientSessionController {
     return authorization;
   }
   @Post("login") async login(@Req() req: TrustedPublicRequest, @Body() body: unknown) {
-    const { site } = await this.site(req), input = parse(PLATFORM_CLIENT_AUTH_HTTP[0].request, body);
+    const { site, tenantId } = await this.site(req), input = parse(PLATFORM_CLIENT_AUTH_HTTP[0].request, body);
     if (input.tenantCode.toLowerCase() !== site.tenantCode.toLowerCase()) throw new UnauthorizedException("客户登录不属于当前官网");
+    await this.runtime.verification.limitCredentialSubmission(tenantId, req);
     return this.runtime.auth.clientLogin(input);
   }
   @Post("refresh") async refresh(@Req() req: TrustedPublicRequest, @Body() body: unknown) {
@@ -136,9 +137,15 @@ export class ExternalClientController {
     const input = parse(EXTERNAL_CLIENT_HTTP[3].request, body); return this.runtime.verification.read(await this.tenant(req), input.challengeId, input.requestKey, req); }
   @Post("verification/cancel") async cancel(@Req() req: TrustedPublicRequest, @Body() body: unknown) {
     const input = parse(z.object({ requestKey, purpose }).strict(), body); return this.runtime.verification.cancel(await this.tenant(req), input.requestKey, input.purpose, req); }
-  @Post("register") async register(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.register(await this.tenant(req), parse(registrationRequest, body)); }
-  @Post("sms-login") async login(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.smsLogin(await this.tenant(req), parse(proofSubmission.extend({ phone }).strict(), body)); }
-  @Post("reset-password") async reset(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.resetPassword(await this.tenant(req), parse(resetRequest, body)); }
+  @Post("register") async register(@Req() req: TrustedPublicRequest, @Body() body: unknown) {
+    const input = parse(registrationRequest, body), tenantId = await this.tenant(req);
+    await this.runtime.verification.limitCredentialSubmission(tenantId, req); return this.runtime.customers.register(tenantId, input); }
+  @Post("sms-login") async login(@Req() req: TrustedPublicRequest, @Body() body: unknown) {
+    const input = parse(proofSubmission.extend({ phone }).strict(), body), tenantId = await this.tenant(req);
+    await this.runtime.verification.limitCredentialSubmission(tenantId, req); return this.runtime.customers.smsLogin(tenantId, input); }
+  @Post("reset-password") async reset(@Req() req: TrustedPublicRequest, @Body() body: unknown) {
+    const input = parse(resetRequest, body), tenantId = await this.tenant(req);
+    await this.runtime.verification.limitCredentialSubmission(tenantId, req); return this.runtime.customers.resetPassword(tenantId, input); }
   @Post("receipt") async receipt(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.receipt(await this.tenant(req), parse(EXTERNAL_CLIENT_HTTP[7].request, body), req); }
   @Post("cancel-original") async cancelOriginal(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.cancelOriginal(await this.tenant(req), parse(accountOriginal, body), req); }
   @Post("registration/status") async progress(@Req() req: TrustedPublicRequest, @Body() body: unknown) { return this.runtime.customers.registrationProgress(await this.tenant(req), parse(proofSubmission, body), req); }

@@ -64,6 +64,11 @@ export class ClientVerificationService<Tx extends ExternalClientTransaction = Ex
       this.hash("recovery-rate", [tenantId, clientAddress(address)]), Date.now(), tx => lockClientTenant(tx, tenantId), PLATFORM_API_RATE_LIMIT_TABLE);
     if (count > (writing ? 20 : 120)) throw new HttpException("原办理结果核对过于频繁", 429);
   }
+  async limitCredentialSubmission(tenantId: string, address: Parameters<typeof clientAddress>[0]) {
+    const count = await consumeRateLimitBucket(this.host.database, { code: "external_client_credential_submit", windowSeconds: 60 },
+      this.hash("credential-submit-rate", [tenantId, clientAddress(address)]), Date.now(), tx => lockClientTenant(tx, tenantId), PLATFORM_API_RATE_LIMIT_TABLE);
+    if (count > 20) throw new HttpException("客户账号办理过于频繁，请稍后核对原结果", 429);
+  }
   private async reconcile(tx: Tx, row: ChallengeRow): Promise<ChallengeRow> {
     if (!["sending", "unknown"].includes(row.delivery)) return row;
     // 发送应答后的原SMS审计可恢复崩溃窗口；没有确定原回执继续unknown，不再调用发送。

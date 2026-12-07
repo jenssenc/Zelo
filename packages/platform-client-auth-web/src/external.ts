@@ -156,7 +156,8 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
   }
   function complete(id: string, receipt: ClientOperationReceipt, ownerId?: string) {
     const record = original(id);
-    if (!receipt || receipt.state !== "completed" || receipt.kind !== record.kind || !hashPattern.test(receipt.operationId))
+    if (record.status === "cancelled" || !receipt || receipt.state !== "completed" || receipt.kind !== record.kind || !hashPattern.test(receipt.operationId)
+      || record.receipt && record.receipt.operationId !== receipt.operationId)
       throw new ClientError("unavailable");
     record.status = "completed"; record.receipt = receipt;
     // 匿名注册的查询证明在登录前仍须可用；不能把回执主体当成当前已认证身份。
@@ -171,6 +172,10 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
   }
   function settleOriginal(record: StoredRecovery, result: ClientAccountOriginalResult) {
     if (!result || !["completed", "unknown", "cancelled"].includes(result.state)) throw new ClientError("unavailable");
+    // 查询可能早于提交、却晚于提交回执到达；已确认的原结果不能被迟到unknown降回待核。
+    if (result.state === "unknown") return record.status === "cancelled" ? { state: "cancelled" as const }
+      : record.status === "completed" && record.receipt ? { state: "completed" as const, receipt: record.receipt } : result;
+    if (record.status !== "pending" && record.status !== result.state) throw new ClientError("unavailable");
     if (result.state === "completed") { complete(record.id, result.receipt); changedCredentials(record); }
     else if (result.state === "cancelled") {
       record.status = "cancelled"; delete record.receipt;
@@ -195,7 +200,8 @@ export function createExternalCustomerAccount(input: { storage?: Storage; storag
     if (disposed || !action) throw new ClientError("denied"); return action; }
   function settleAction(action: StoredAction, result: PublicActionVerificationResult) {
     if (!result || !["completed", "unknown", "cancelled"].includes(result.state)) throw new ClientError("unavailable");
-    if (result.state === "unknown") return result;
+    if (result.state === "unknown") return action.status === "cancelled" ? { state: "cancelled" as const }
+      : action.status === "completed" && action.verification ? { state: "completed" as const, verification: action.verification } : result;
     if (action.status !== "pending" && action.status !== result.state) throw new ClientError("unavailable");
     if (result.state === "completed") action.verification = checkedAction(result.verification);
     action.status = result.state;

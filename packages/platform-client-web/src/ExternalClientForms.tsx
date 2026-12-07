@@ -167,8 +167,10 @@ export function CustomerPhoneVerification({ view, locale, purpose, onProof, invi
   </fieldset>;
 }
 
-export function ExternalCustomerAuth({ view, locale, initialMode = "password", invitation }: Props & {
+export function ExternalCustomerAuth({ view, locale, initialMode = "password", invitation, renderAgreement }: Props & {
   initialMode?: "password" | "sms" | "register" | "reset"; invitation?: string;
+  /** 宿主以登记的公开页面原位展示协议，不离开正在填写的注册表单。 */
+  renderAgreement?: (agreement: ExternalClientPolicySummary["agreement"]) => ReactNode;
 }) {
   const port = view.runtime.session.externalCustomer, en = locale === "en-US", prefix = useId();
   const [mode, setMode] = useState(initialMode), [policy, setPolicy] = useState<ExternalClientPolicySummary>();
@@ -202,7 +204,7 @@ export function ExternalCustomerAuth({ view, locale, initialMode = "password", i
     return () => { document.removeEventListener("visibilitychange", foreground); window.removeEventListener("pageshow", restored); };
   }, []);
   useEffect(() => {
-    setMode(initialMode); setAccount(""); setPassword(""); setConfirm(""); setPhoneProof(undefined); setAgreed(false); setResult(undefined);
+    setMode(initialMode); setAccount(""); setName(""); setPassword(""); setConfirm(""); setPhoneProof(undefined); setAgreed(false); setResult(undefined);
   }, [initialMode, invitation]);
   useEffect(() => {
     if (!policy?.enabled || mode !== "password" && mode !== "sms") return;
@@ -260,8 +262,11 @@ export function ExternalCustomerAuth({ view, locale, initialMode = "password", i
           <Input.Password id={`${prefix}-password`} value={password} autoComplete={mode === "password" ? "current-password" : "new-password"} maxLength={1024} required disabled={command.busy} onChange={event => setPassword(event.target.value)} /></label>}
         {mode !== "sms" && mode !== "password" && <label htmlFor={`${prefix}-confirm`}>{en ? "Confirm password" : "确认密码"}<Input.Password id={`${prefix}-confirm`} value={confirm}
           autoComplete="new-password" maxLength={1024} required disabled={command.busy} onChange={event => setConfirm(event.target.value)} /></label>}
-        {mode === "register" && policy && <Checkbox checked={agreed} disabled={command.busy} onChange={event => setAgreed(event.target.checked)}>
-          {en ? "I have read and accept " : "我已阅读并同意"}<a href={policy.agreement.path}>{policy.agreement.title}</a></Checkbox>}
+        {mode === "register" && policy && <div className="zc-controls">
+          <Checkbox checked={agreed} disabled={command.busy}
+            onChange={event => setAgreed(event.target.checked)}>{`${en ? "I have read and accept " : "我已阅读并同意"}《${policy.agreement.title}》`}</Checkbox>
+          {renderAgreement ? renderAgreement(policy.agreement) : <a href={policy.agreement.path}>{en ? "Read agreement" : "阅读协议"}</a>}
+        </div>}
         <ActionButton type="submit" label={mode === "register" ? en ? "Submit registration" : "提交注册" : mode === "reset" ? en ? "Update password" : "重置密码" : en ? "Sign in" : "登录"}
           disabled={command.busy || Boolean(pending) || mode !== "password" && (!port?.writable || !phoneProof) || mode === "register" && !agreed}
           onClickCapture={event => event.preventDefault()} onAction={submit} />
