@@ -44,7 +44,7 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
   } });
   const receipt = operation.receipt ? ReportingReceiptSchema.parse(operation.receipt) : undefined;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回说明事项", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind: "supervision-cases" }) }];
-  if (!receipt && value?.record.state !== "closed") actions.push({ id: "save", kind: "command", label: reply ? "提交企业说明" : "确认复核意见", intent: "review", execute: async () => editor.submit(await form.validateFields()),
+  if (!receipt && value && can(permission) && value.record.state !== "closed") actions.push({ id: "save", kind: "command", label: reply ? "提交企业说明" : "确认复核意见", intent: "review", execute: async () => editor.submit(await form.validateFields()),
     confirmation: reply ? "提交本次企业说明及原依据？提交后保留往返记录。" : "确认本次复核结果？将保留原意见并更新事项阶段。",
     permissions: permit(permission), disabled: disabled || !operation.ready });
   if (operation.unknown) actions.push({ id: "original", kind: "command", label: "核对原办理结果", intent: "review", execute: () => operation.reconcile() });
@@ -64,7 +64,7 @@ function Supervision({ context }: { context?: ReportingAdminContext }) {
           { key: "question", label: "待说明事项", value: value.record.question, wide: true }, { key: "evidence", label: "原核查依据", value: value.record.evidence, wide: true },
           { key: "source", label: "原关联记录", value: <RowAction onClick={() => navigate("reporting-case-source", { enterpriseId, caseId: recordId, kind: value.record.reference.kind, recordId: value.record.reference.id, version: value.record.reference.version })}>查看原明细</RowAction> }
         ]} /></ListSection>
-        {supplementCurrent && context?.renderSupervisionSupplement?.({ enterpriseId: value.record.enterpriseId,
+        {supplementCurrent && reply && can(permission) && context?.renderSupervisionSupplement?.({ enterpriseId: value.record.enterpriseId,
           caseId: value.record.id, revision: value.record.revision, disabled: locked || !operation.ready })}
         <ListSection title="双方往返依据"><Table rowKey="id" pagination={{ pageSize: 10 }} dataSource={value.events} columns={[
           { title: "次序", dataIndex: "caseRevision", ...columnRole.compact(72), render: value => <TabularText>{`#${value}`}</TabularText> },
@@ -105,7 +105,7 @@ function Performance() {
     const result = await request(reportPath(enterpriseId, `${kind}/${recordId}`), { signal }); return policy ? PerformancePolicySchema.parse(result) : PerformanceReviewSchema.parse(result);
   } });
   const unavailable = !valid || recordId !== "new" && (!query.data || query.isFetching || Boolean(query.error));
-  const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || operation.busy || operation.unknown || Boolean(operation.receipt), onSave: async values => {
+  const editor = useCoreForm({ form, permissions: permit(permission), disabled: !can(permission) || unavailable || operation.busy || operation.unknown || Boolean(operation.receipt), onSave: async values => {
     const input = { ...values, operationId: crypto.randomUUID(), replacesId: values.replacesId || null };
     const parsed = policy ? SavePerformancePolicy.parse(input) : ConfirmPerformanceReview.parse(input), { operationId: _operationId, ...body } = parsed;
     return operation.execute(reportPath(enterpriseId, kind), body);
@@ -121,7 +121,7 @@ function Performance() {
   const locked = unavailable || editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt) || !can(permission);
   const receipt = operation.receipt ? ReportingReceiptSchema.parse(operation.receipt) : undefined, value = query.error ? undefined : query.data;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回绩效记录", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind }) }];
-  if (!receipt) actions.push({ id: "save", kind: "command", label: policy ? "确认新权重版本" : "确认奖励或改进记录", intent: "review", permissions: permit(permission),
+  if (!receipt && can(permission)) actions.push({ id: "save", kind: "command", label: policy ? "确认新权重版本" : "确认奖励或改进记录", intent: "review", permissions: permit(permission),
     confirmation: policy ? "确认此企业绩效权重？原版本和历史报告继续保留。" : "确认本次奖励或改进记录？记录会保留引用的原绩效样本。", disabled: locked || !operation.ready, execute: async () => editor.submit(await form.validateFields()) });
   if (operation.unknown) actions.push({ id: "original", kind: "command", label: "核对原确认结果", intent: "review", execute: () => operation.reconcile() });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
@@ -137,7 +137,8 @@ function Performance() {
           ...Object.entries(performanceWeightLabels).map(([key, label]) => ({ key, label, value: value.weights[key as keyof typeof value.weights] }))
         ] : [{ key: "record", label: "确认内容", value: `${value.text}；样本${value.snapshot.sampleCount}，综合分${value.snapshot.weightedScore ?? "待核"}`, wide: true }])
       ]} /></ListSection>}
-      <Alert type="info" title={policy ? "五项权重须合计为1，历史报告保留原权重" : "确认记录保留原报告样本，不自动发放资金或扣罚工资"} />
+      {!can(permission) && recordId === "new" && <Alert type="info" title="请由所属物流企业的授权人员办理" />}
+      {can(permission) && <><Alert type="info" title={policy ? "五项权重须合计为1，历史报告保留原权重" : "确认记录保留原报告样本，不自动发放资金或扣罚工资"} />
       <FormSection title={value ? "追加更正确认" : "企业确认内容"}>
         {policy ? <>{Object.entries(performanceWeightLabels).map(([name, label]) => <Form.Item key={name} name={["weights", name]} label={label} rules={[{ required: true }]}><Input disabled={locked} inputMode="decimal" /></Form.Item>)}
           <Form.Item name="effectiveAt" label="生效时间（含时区）" rules={[{ required: true }]}><Input disabled={locked} /></Form.Item></>
@@ -148,7 +149,7 @@ function Performance() {
             <Form.Item name="text" label="确认内容" rules={[{ required: true }, { max: 5000 }]}><Input.TextArea disabled={locked} /></Form.Item></>}
         <Form.Item name="replacesId" label="关联原版本（首次留空）"><Input disabled={locked} /></Form.Item>
         <Form.Item name="evidence" label="企业确认依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} /></Form.Item>
-      </FormSection>
+      </FormSection></>}
     </CorePage>
   </Form>;
 }

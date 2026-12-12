@@ -15,7 +15,7 @@ export function ReportingWorkspace({ context, direct }: { context?: ReportingAdm
   const { params } = useReportingNavigation(), { queryKey } = useCoreRequest(); return <Workspace key={JSON.stringify([queryKey, params, direct])} context={context} direct={direct} />;
 }
 function Workspace({ context, direct }: { context?: ReportingAdminContext; direct?: string }) {
-  const { params } = useReportingNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest(), session = useCoreSession(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId);
+  const { params, can, observer } = useReportingNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest(), session = useCoreSession(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId);
   const [target, setTarget] = useState<{ query: z.infer<typeof ReportQuery>; scope: Values["scope"]; attempt: number }>();
   const initial = context ? { ...businessWeekWindow(new Date(), context.timeZone), cutoff: new Date().toISOString(), scope: "enterprise" as const } : undefined;
   const editor = useCoreForm({ form, permissions: permit("reporting:read"), disabled: !context, onSave: async values => {
@@ -43,7 +43,7 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
     { id: "reviews", kind: "navigate", label: "奖励与改进确认", to: destination("reporting-records", { enterpriseId, kind: "performance-reviews" }) },
     { id: "query", kind: "save", presentation: { control: "button" }, pending: editor.busy, label: "按范围核对指标", emphasis: "primary", form, onSave: editor.submit, disabled: !context }
   ];
-  if (target?.scope === "enterprise" && query.data && !operation.receipt) actions.push({ id: "save-report", kind: "command", label: "保存本次周期报告", intent: "review", permissions: permit("reporting:reports"),
+  if (can("reporting:reports") && target?.scope === "enterprise" && query.data && !operation.receipt) actions.push({ id: "save-report", kind: "command", label: "保存本次周期报告", intent: "review", permissions: permit("reporting:reports"),
     disabled: !ready || operation.busy || operation.unknown || !operation.ready, execute: () => {
       if (!ready) throw new Error("请先完成本次报表核对后再保存");
       return operation.execute(reportPath(enterpriseId, "reports"), {
@@ -55,7 +55,7 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
       {!context && <Alert type="warning" title="原业务时区尚未接入" description="统计周须以业务时区周一零时起算。" />}
       {Boolean(editor.error || operation.failure) && <Alert type="error" title="查询或保存未完成" description={enterpriseOperationFailure(editor.error || operation.failure)} />}
       {receipt && <Alert type="success" title="已保存原周期报告" description={receipt.operationId} />}
-      <FormSection title="统计口径"><Form.Item name="scope" label="当前读取范围" rules={[{ required: true }]}><Select options={[{ value: "enterprise", label: "本企业" }, { value: "supervision", label: "政府全局（服务端独立核权）" }]} /></Form.Item>
+      <FormSection title="统计口径"><Form.Item name="scope" label="当前读取范围" rules={[{ required: true }]}><Select options={[{ value: "enterprise", label: observer ? "所选物流企业" : "本企业" }, ...(can("supervision:read") ? [{ value: "supervision", label: "全市监管统计" }] : [])]} /></Form.Item>
         {[["from", "开始时间（含时区）"], ["until", "结束时间（不含）"], ["cutoff", "来源截止时间"], ["timeZone", "业务时区"]].map(([name, label]) => <Form.Item key={name} name={name} label={label} rules={[{ required: true }]}><Input /></Form.Item>)}
         {[["customerId", "客户"], ["routeId", "线路"], ["region", "区域"], ["comparisonFrom", "同比期间开始（可选）"], ["comparisonUntil", "同比期间结束（可选）"]].map(([name, label]) => <Form.Item key={name} name={name} label={label}><Input /></Form.Item>)}
         <Form.Item name="mode" label="运输方式"><Select allowClear options={[{ value: "road", label: "公路" }, { value: "rail", label: "铁路" }, { value: "water", label: "水运" }, { value: "air", label: "航空" }, { value: "transfer", label: "中转" }]} /></Form.Item>

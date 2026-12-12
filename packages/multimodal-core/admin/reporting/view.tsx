@@ -71,7 +71,7 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
       { title: "原趟次", key: "references", render: (_, row) => row.references.map(reference => <Button key={reference.id} onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原趟次</Button>) }
     ]} /></ListSection>}
     {display.group === "modes" && <ListSection title="分段与中转周期报告"><Table rowKey="key" dataSource={[...value.modeRows, ...value.transferRows]} pagination={{ pageSize: 10 }} columns={[
-      { title: "原任务", dataIndex: "label" }, { title: "处理量", key: "value", render: (_, row) => row.value === null ? "待核" : `${row.value} ${row.unit}` },
+      { title: "原任务", dataIndex: "label", render: (label: string) => label.replace(/^(road|rail|water|air|transfer)(?=分段实际运输)/, mode => term(mode)) }, { title: "处理量", key: "value", render: (_, row) => row.value === null ? "待核" : `${row.value} ${row.unit}` },
       { title: "实际时点", dataIndex: "at", render: stamp => stamp ? time(stamp) : "—" }, { title: "时效、容量及消耗", key: "facts", render: (_, row) => row.facts.map(item => `${item.label}：${/方式|状态|类型/.test(item.label) ? term(item.value) : item.value ?? "待核"}`).join("；") }
     ]} /></ListSection>}
     {display.group === "performance" && <ListSection title="司机与承运商绩效"><Table rowKey={row => `${row.enterpriseId}:${row.subjectKind}:${row.subjectId}`} dataSource={value.performance} pagination={{ pageSize: 10 }} columns={[

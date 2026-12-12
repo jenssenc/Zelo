@@ -36,7 +36,7 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
   const query = useQuery({ queryKey: [...queryKey, "report-reference", reference], queryFn: async ({ signal }) => ReportingReferenceDetail.parse(await request(reportPath(enterpriseId, "reference"),
     { method: "post", data: reference, signal, retryAuthentication: false })) });
   const unavailable = !query.data || query.isFetching || Boolean(query.error);
-  const editor = useCoreForm({ form, permissions: permit("reporting:supervision-note"), disabled: unavailable || operation.busy || operation.unknown || Boolean(operation.receipt), onSave: async values => {
+  const editor = useCoreForm({ form, permissions: permit("reporting:supervision-note"), disabled: !can("reporting:supervision-note") || unavailable || operation.busy || operation.unknown || Boolean(operation.receipt), onSave: async values => {
     const parsed = values.mode === "request" ? OpenSupervisionCase.parse({ reference, question: values.text, evidence: values.evidence, operationId: crypto.randomUUID() })
       : SaveSupervisionNote.parse({ text: values.text, evidence: values.evidence, reference, previousId: values.previousId || null, operationId: crypto.randomUUID() });
     const { operationId: _operationId, ...body } = parsed; return operation.execute(reportPath(enterpriseId, values.mode === "request" ? "supervision-cases" : "supervision-notes"), body);

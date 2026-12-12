@@ -13,7 +13,7 @@ import { PerformancePolicyPage, PerformanceReviewPage, PeriodPage as PeriodDataP
   type PerformancePolicy, type PerformanceReview, type PeriodData, type ReportSnapshot, type SupervisionCase } from "../../src/reporting/contracts";
 import { PeriodPage } from "./period";
 import { ReportingWorkspace } from "./workspace";
-import { reportTime } from "./shared";
+import { reportTime, sourceNames } from "./shared";
 import { ReportingOutput } from "./view";
 import { ReportingReferencePage } from "./reference";
 import { ReportingGovernancePage } from "./governance";
@@ -34,7 +34,7 @@ function Home({ context }: { context?: ReportingAdminContext }) {
   </EnterpriseBusinessEntry>;
 }
 function Records() {
-  const { params, navigate } = useReportingNavigation(), { enterpriseId, kind } = params, { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
+  const { params, navigate, can } = useReportingNavigation(), { enterpriseId, kind } = params, { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const [range, setRange] = useMultimodalListState<{ from?: string; until?: string }>(queryKey, "report-window:" + enterpriseId + ":" + kind, {});
   const key = [...queryKey, "reporting-records", enterpriseId, kind, offset, limit, range];
   type Row = PeriodData | ReportSnapshot | SupervisionCase | PerformancePolicy | PerformanceReview;
@@ -53,10 +53,11 @@ function Records() {
   };
   const rowTitle = (row: Row) => "title" in row ? row.title : "question" in row ? row.question : "weights" in row ? `权重生效 ${shortAt(row.effectiveAt)}`
     : "subjectId" in row ? `${row.subjectId} · ${row.action === "reward" ? "奖励记录" : "改进记录"}` : `${reportTime(row.from, row.timeZone)} 至 ${reportTime(row.until, row.timeZone)}（不含）`;
+  const reportTypes = { overview: "综合", road: "公路", rail: "铁路", water: "水运", air: "航空", transfer: "中转" };
   const rowStatus = (row: Row) => {
     if ("question" in row) return <StatusPill tone={row.state === "closed" ? "success" : "warning"}>{supervisionStateLabels[row.state]}</StatusPill>;
     if ("state" in row) return <StatusPill tone={row.state === "confirmed" ? "success" : "warning"}>{row.state === "confirmed" ? "已确认" : "待确认草稿"}</StatusPill>;
-    return <StatusPill tone="info">原版本已保留</StatusPill>;
+    return <StatusPill tone="info">{"weights" in row || "subjectId" in row ? row.replacesId ? "更正版本" : "首次确认" : "已保存"}</StatusPill>;
   };
   const cardView: ListCard<Row> & { defaultView: "list" } = {
     defaultView: "list",
@@ -85,15 +86,37 @@ function Records() {
     ),
   };
   return <CorePage title={definition?.title ?? "报表记录"} actions={[{ id: "back", kind: "navigate", label: "返回统计", slot: "navigation", to: destination("reporting-workspace", { enterpriseId }) },
-    ...(kind === "periods" ? [{ id: "create", kind: "navigate" as const, label: "录入或导入期间数据", to: destination("reporting-period", { enterpriseId, recordId: "new" }), permissions: permit("reporting:period") }]
-      : kind.startsWith("performance-") ? [{ id: "create", kind: "navigate" as const, label: kind === "performance-policies" ? "新增绩效权重" : "新增奖励或改进记录", to: destination("reporting-governance", { enterpriseId, kind, recordId: "new" }),
+    ...(kind === "periods" && can("reporting:period") ? [{ id: "create", kind: "navigate" as const, label: "录入或导入期间数据", to: destination("reporting-period", { enterpriseId, recordId: "new" }), permissions: permit("reporting:period") }]
+      : kind.startsWith("performance-") && can(kind === "performance-policies" ? "reporting:performance-configure" : "reporting:performance-confirm") ? [{ id: "create", kind: "navigate" as const, label: kind === "performance-policies" ? "新增绩效权重" : "新增奖励或改进记录", to: destination("reporting-governance", { enterpriseId, kind, recordId: "new" }),
         permissions: permit(kind === "performance-policies" ? "reporting:performance-configure" : "reporting:performance-confirm") }] : [])]}>
     <MultimodalList<Row> query={query} queryKey={key} rowKey="id" caption={definition?.title ?? "报表记录"} cardView={cardView} controls={<ListFilterItem label="创建日期" active={Boolean(range.from)}><DatePicker.RangePicker placeholder={["创建开始日期", "创建截止日期"]} value={range.from && range.until ? [dayjs(range.from), dayjs(range.until).subtract(1, "day")] : null}
       onChange={dates => { setOffset(0); setRange(dates?.[0] && dates?.[1] ? { from: dates[0].startOf("day").toISOString(), until: dates[1].startOf("day").add(1, "day").toISOString() } : {}); }} /></ListFilterItem>} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
       { title: kind === "reports" ? "报告名称" : kind === "periods" ? "损益期间" : kind === "supervision-cases" ? "待说明事项" : kind === "performance-policies" ? "生效时间" : "考核对象", key: "title", ...columnRole.primary(240), render: (_, row) => <DataTableText primary={rowTitle(row)} secondary={<ShortCode value={row.id} />} /> },
       { title: kind === "reports" ? "统计期间" : kind === "periods" ? "会计口径" : kind === "supervision-cases" ? "原业务" : "依据", key: "basis", ...columnRole.text(220), render: (_, row) =>
           "output" in row ? reportTime(row.query.from, row.query.timeZone) + " 至 " + reportTime(row.query.until, row.query.timeZone) + "（不含）"
-            : "accountingBasis" in row ? row.accountingBasis : "question" in row ? <ShortCode value={row.reference.id} /> : row.evidence },
+            : "accountingBasis" in row ? row.accountingBasis : "question" in row ? <DataTableText primary={sourceNames[row.reference.kind]} secondary={<ShortCode value={row.reference.id} />} /> : row.evidence },
+      ...(kind === "periods" ? [
+        { title:"资料核实", key:"coverage", ...columnRole.compact(110), render:(_:unknown,row:Row) => "coverage" in row && Object.values(row.coverage).filter(Boolean).length + " / " + Object.keys(row.coverage).length + " 项" },
+        { title:"补充明细", key:"items", ...columnRole.text(126), render:(_:unknown,row:Row) => "items" in row && <DataTableText primary={row.items.length + " 项"} secondary={row.currency} /> },
+        { title:"确认时间", key:"confirmed", ...columnRole.dateTime(148), render:(_:unknown,row:Row) => "confirmedAt" in row && shortAt(row.confirmedAt, "—") },
+      ] : kind === "reports" ? [
+        { title:"报告类型", key:"kind", ...columnRole.compact(98), render:(_:unknown,row:Row) => "output" in row && reportTypes[row.kind] },
+        { title:"来源截止", key:"cutoff", ...columnRole.dateTime(148), render:(_:unknown,row:Row) => "output" in row && reportTime(row.query.cutoff,row.query.timeZone) },
+        { title:"统计范围", key:"scope", ...columnRole.text(150), render:(_:unknown,row:Row) => "output" in row && [row.query.filter.region, row.query.filter.mode && reportTypes[row.query.filter.mode], row.query.filter.routeId && "指定线路", row.query.filter.customerId && "指定客户"].filter(Boolean).join(" · ") || "企业全部授权范围" },
+      ] : kind === "supervision-cases" ? [
+        { title:"核查依据", key:"evidence", ...columnRole.text(196), render:(_:unknown,row:Row) => row.evidence },
+        { title:"当前责任方", key:"party", ...columnRole.text(118), render:(_:unknown,row:Row) => "question" in row && (row.state === "awaiting_reply" ? "物流企业" : row.state === "awaiting_review" ? "政府监管" : "已结案") },
+        { title:"最近办理", key:"updated", ...columnRole.dateTime(148), render:(_:unknown,row:Row) => shortAt(row.updatedAt) },
+      ] : kind === "performance-policies" ? [
+        ...([["onTime","准时"],["completion","完成"],["safety","安全"],["damage","货损"],["rating","评价"]] as const).map(([field,label]) => ({
+          title:label+"权重", key:field, ...columnRole.compact(95), render:(_:unknown,row:Row) => "weights" in row && row.weights[field]
+        })),
+      ] : [
+        { title:"对象类型", key:"subject", ...columnRole.compact(108), render:(_:unknown,row:Row) => "subjectKind" in row && (row.subjectKind === "driver" ? "司机" : "承运商") },
+        { title:"样本数", key:"samples", ...columnRole.compact(96), render:(_:unknown,row:Row) => "snapshot" in row && row.snapshot.sampleCount },
+        { title:"原综合分", key:"score", ...columnRole.compact(96), render:(_:unknown,row:Row) => "snapshot" in row && (row.snapshot.weightedScore ?? "待核实") },
+        { title:"确认内容", key:"decision", ...columnRole.text(180), render:(_:unknown,row:Row) => "text" in row && row.text },
+      ]),
       { title: "状态", key: "state", ...columnRole.status(136), render: (_, row) => rowStatus(row) },
       { title: "创建时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
       { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => openRow(row)}>查看记录</RowAction></RowActions> },

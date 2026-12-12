@@ -1,7 +1,19 @@
 /** 报表页面沿原后台导航、HTTP与主题；宿主提供业务时区、公共文件及监管待办插槽。 */
 import type { ReactNode } from "react";
 export { at } from "../billing/shared";
-export { destination, options, permit, useDirectoryNavigation as useReportingNavigation } from "../directory-shared";
+import { useDirectoryNavigation, useFinanceObserver } from "../directory-shared";
+export { destination, options, permit } from "../directory-shared";
+
+// 跨企业读取、监管办理与企业经营分别核对。服务端继续逐对象复核范围、在岗关系与原版本。
+export function useReportingNavigation() {
+  const nav = useDirectoryNavigation(), observer = useFinanceObserver();
+  return { ...nav, observer, can: (permission: string) => {
+    if (permission === "reporting:supervision-note" && !nav.can("supervision:read")) return false;
+    if (observer && ["reporting:supervision-reply", "reporting:performance-configure",
+      "reporting:performance-confirm", "reporting:period", "reporting:reports"].includes(permission)) return false;
+    return nav.can(permission);
+  } };
+}
 export interface ReportingAdminContext {
   timeZone: string;
   renderSupervisionSupplement?: (input: { enterpriseId: string; caseId: string; revision: number; disabled: boolean }) => ReactNode;
