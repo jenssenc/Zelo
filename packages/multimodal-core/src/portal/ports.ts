@@ -5,7 +5,7 @@ import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest } from ".
 import type { TransportResourcesRepository } from "../transport-resources/ports";
 import type { TransportQuery, TransportRecord } from "../transport-resources/contracts";
 import type { ContentDecision, PortalAudience, PortalContent, PortalMedia, PortalPageQuery, PortalPermission, PortalPreference, PortalReceipt, PortalRecord, PortalRecordOf } from "./contracts";
-export type PortalAccess = EnterpriseAccess & { portalPermissions: readonly PortalPermission[] };
+export type PortalAccess = EnterpriseAccess & import("../reporting/operations/access").PlatformOperationsReadAccess & { portalPermissions: readonly PortalPermission[] };
 export interface PortalStore extends EnterpriseRepository { portal: PortalRepository; transportResources: TransportResourcesRepository }
 export interface PortalContext { principal: CorePrincipal; access: PortalAccess; store: PortalStore }
 export interface PortalExecution {

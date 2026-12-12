@@ -16,14 +16,30 @@ import { CreateSupportCase, SupportAction, SupportCase, SupportDetail, SupportPa
 import { CARRIER_WEBHOOK_SUPPORT_PENDING } from "../../src/integrations/carrier-logistics/webhook-support-contracts";
 import { actionLabels, at, CommunicationFeedback, destination, options, permit, supportCategories, supportStates, useCommunicationNavigation, useCommunicationOperation } from "./shared";
 const state = (value: SupportCase["state"]) => <DataTableStatus variant="soft" tone={value === "closed" || value === "resolved" ? "success" : value === "open" ? "warning" : value === "awaiting_customer" ? "info" : "neutral"}>{supportStates[value]}</DataTableStatus>;
+const supportChannel = (value: SupportCase) => value.requesterAudience === "client" ? "客户官网" : "管理后台";
+const supportSource = (value: SupportCase) => value.source
+  ? ({ order: "运输订单", service: "独立服务", statement: "费用对账单" })[value.source.kind] : value.governance ? "监管事项" : "未关联";
+const supportOwner = (value: SupportCase) => value.enterpriseId ? "物流企业" : "公共运营";
+const supportAssignment = (value: SupportCase) => value.pendingAssignment ? "转交待接手" : value.assignedUserId ? "已指派" : "责任范围受理";
+const decisionLabel = (value: SupportCase) => value.category === "suggestion"
+  ? ({ pending: "待评估", approved: "已采纳", revoked: "已撤销采纳" })[value.suggestionDecision] : undefined;
+
 export function SupportListPage() {
   const { request, queryKey } = useCoreRequest(), { navigate } = useCommunicationNavigation();
   const [filters, update] = useMultimodalListState(queryKey, "support", {
-    offset: 0, limit: 20, search: "", filter: undefined as string | undefined, category: undefined as string | undefined,
+    offset: 0, limit: 20, search: "", from: "", until: "", filter: undefined as string | undefined, category: undefined as string | undefined,
   });
-  const { offset, limit, search, filter, category } = filters;
-  const key = [...queryKey, "support", offset, limit, search, filter, category];
-  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => SupportPage.parse(await request("/support-pages", { params: { offset, limit, search, state: filter, category }, signal })) });
+  const { offset, limit, search, filter, category, from, until } = filters;
+  const [rangeError, setRangeError] = useState(false);
+  const changeDate = (part: "from" | "until", date: Dayjs | null) => {
+    const value = date ? (part === "from" ? date.startOf("day") : date.endOf("day")).toISOString() : "";
+    const next = { ...filters, [part]: value, offset: 0 };
+    const invalid = Boolean(next.from && next.until && dayjs(next.from).isAfter(dayjs(next.until)));
+    setRangeError(invalid);
+    if (!invalid) update(next);
+  };
+  const key = [...queryKey, "support", offset, limit, search, filter, category, from, until];
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => SupportPage.parse(await request("/support-pages", { params: { offset, limit, search, state: filter, category, from: from || undefined, until: until || undefined }, signal })) });
   const cardView: ListCard<SupportCase> & { defaultView: "list" } = {
     defaultView: "list",
     title: row => row.title,
@@ -43,6 +59,10 @@ export function SupportListPage() {
         <CardFacts items={[
           { label: "工单编号", value: row.id },
           { label: "工单类别", value: supportCategories[row.category] },
+          { label: "发起端", value: supportChannel(row) }, { label: "关联业务", value: supportSource(row) },
+          { label: "责任范围", value: supportOwner(row) }, { label: "分派进度", value: supportAssignment(row) },
+          { label: "提交时间", value: shortAt(row.createdAt) },
+          ...(decisionLabel(row) ? [{ label: "采纳情况", value: decisionLabel(row) }] : []),
           { label: "严重程度", value: row.severity === "serious" ? "严重" : "普通" },
           { label: "办理状态", value: supportStates[row.state] },
           { label: "响应期限", value: shortAt(row.dueAt, "未限定") },
@@ -57,15 +77,22 @@ export function SupportListPage() {
     ),
   };
   return <CorePage actions={[{ id: "create", kind: "navigate", label: "发起咨询或投诉", emphasis: "primary", permissions: permit("support:create"), to: destination("support-create") }]}>
+    {rangeError && <Alert type="warning" title="办理结束日期不能早于开始日期" />}
     <MultimodalList<SupportCase> query={query} queryKey={key} rowKey="id" caption="客服与投诉" cardView={cardView}
       pagination={{ offset, limit, onChange: (next, size) => update({ ...filters, offset: next, limit: size }) }}
       controls={<><AppliedListSearch label="搜索工单标题" placeholder="搜索工单标题" value={search} onApply={value => update({ ...filters, search: value, offset: 0 })} />
         <Select value={filter} allowClear placeholder="全部状态" options={options(supportStates)} onChange={value => update({ ...filters, filter: value, offset: 0 })} />
-        <Select value={category} allowClear placeholder="全部类别" options={options(supportCategories)} onChange={value => update({ ...filters, category: value, offset: 0 })} /></>}
+        <Select value={category} allowClear placeholder="全部类别" options={options(supportCategories)} onChange={value => update({ ...filters, category: value, offset: 0 })} />
+        <DatePicker aria-label="办理开始日期" placeholder="办理开始日期" value={from ? dayjs(from) : null} onChange={date => changeDate("from", date)} />
+        <DatePicker aria-label="办理结束日期" placeholder="办理结束日期" value={until ? dayjs(until) : null} onChange={date => changeDate("until", date)} /></>}
       columns={[{ title: "工单", key: "title", ...columnRole.primary(230), render: (_, value) => <DataTableText primary={value.title} secondary={<ShortCode value={value.id} />} /> },
-        { title: "工单类别", key: "category", ...columnRole.compact(88), render: (_, value) => supportCategories[value.category] },
+        { title: "类别 / 发起端", key: "category", ...columnRole.compact(116), render: (_, value) => <DataTableText primary={supportCategories[value.category]} secondary={supportChannel(value)} /> },
+        { title: "关联业务", key: "source", ...columnRole.text(132), render: (_, value) => <DataTableText primary={supportSource(value)} secondary={value.source ? <ShortCode value={value.source.id} /> : undefined} /> },
+        { title: "责任范围", key: "owner", ...columnRole.text(140), render: (_, value) => <DataTableText primary={supportOwner(value)} secondary={value.enterpriseId ? <ShortCode value={value.enterpriseId} /> : undefined} /> },
+        { title: "分派进度", key: "assignment", ...columnRole.text(128), render: (_, value) => <DataTableText primary={supportAssignment(value)} secondary={value.pendingAssignment ? "原责任方跟进" : undefined} /> },
         { title: "严重程度", key: "severity", ...columnRole.status(92), render: (_, value) => <StatusPill tone={value.severity === "serious" ? "error" : "neutral"}>{value.severity === "serious" ? "严重" : "普通"}</StatusPill> },
-        { title: "办理状态", dataIndex: "state", ...columnRole.status(124), render: state },
+        { title: "办理状态", dataIndex: "state", ...columnRole.status(124), render: (_, value) => <DataTableText primary={state(value.state)} secondary={decisionLabel(value)} /> },
+        { title: "提交时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
         { title: "响应期限", dataIndex: "dueAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value, "未限定")}</TabularText> },
         { title: "最近办理", dataIndex: "updatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value, "未记录")}</TabularText> },
         { title: "操作", ...columnRole.actions(96), render: (_, value) => <RowActions><RowAction onClick={() => navigate("support-detail", { recordId: value.id })}>查看工单</RowAction></RowActions> }]} />
@@ -204,6 +231,9 @@ export function SupportDetailPage() {
         ? "原承运接口投递待核对，办理依据已关联原工单，请继续补证及处理。" : value.description, wide: true },
         ...(value.source ? [{ key: "source", label: "关联对象", value: `${({ order: "运输订单", service: "服务", statement: "费用对账单" })[value.source.kind]} · ${value.source.id}` }] : []),
         { key: "severity", label: "严重程度", value: value.severity === "serious" ? "严重" : "普通" }, { key: "due", label: "响应期限", value: at(value.dueAt) },
+        { key: "channel", label: "发起端", value: supportChannel(value) },
+        { key: "scope", label: "责任范围", value: value.enterpriseId ? supportOwner(value) + " · " + value.enterpriseId : supportOwner(value) },
+        { key: "assignment", label: "分派进度", value: supportAssignment(value) },
         { key: "owner", label: "责任人", value: value.assignedUserId ?? "责任范围受理" }, { key: "result", label: "处理结果", value: value.resolution ?? "尚未登记", wide: true }]} /></ListSection>
       {query.data?.governance && <ListSection title="治理处理材料"><RecordFacts items={[
         { key: "requirement", label: "处理要求", value: query.data.governance.requirement, wide: true },

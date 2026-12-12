@@ -1,5 +1,5 @@
 /** 箱货当前索引和不可变版本沿原SQL事务；全域操作号索引与原收据同次保存，不另建业务操作账。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty, join, sqltag as sql } from "@prisma/client/runtime/library";
 import { EnterpriseSchema, type Enterprise } from "../../enterprise-contracts";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../mysql";
@@ -53,9 +53,22 @@ export class MysqlContainersRepository implements ContainersRepository {
     return rows[0] ? this.decode(rows[0]).value as ContainerRecordOf<Kind> : undefined;
   }
   async page(enterpriseId: string, query: ContainerQuery) {
+    // 只检索本行可显示的业务字段，禁止从其他企业的箱档案反查授权、封志或轨迹。
+    const fields = {
+      container: ["identifier", "registry", "ownerLegalName", "containerType"],
+      grant: ["receiverEnterpriseId", "id"],
+      binding: ["identifier", "containerType", "sealAtPacking", "sealAtUnpacking"],
+      seal: ["previousSeal", "seal"],
+      tracking: ["provider", "originalEventId"]
+    };
+    const search = query.search ? join(fields[query.kind].map(name => {
+      const field = sql`JSON_EXTRACT(v.body, ${"$.value." + name})`;
+      return sql`(JSON_TYPE(${field})='STRING' AND LOCATE(LOWER(${query.search}), LOWER(JSON_UNQUOTE(${field})))>0)`;
+    }), " OR ") : empty;
     const rows = await this.tx.$queryRaw<Array<Indexed & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},c.updated_at AS updatedAt
       FROM multimodal_container_records c JOIN multimodal_container_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
       WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind} AND (c.enterprise_id=${enterpriseId} OR c.operator_enterprise_id=${enterpriseId} OR c.receiver_enterprise_id=${enterpriseId} OR c.unpacking_enterprise_id=${enterpriseId})
+      ${query.search ? sql`AND (${search})` : empty}
       ${query.containerId ? sql`AND (c.container_id=${query.containerId} OR c.kind='container' AND c.id=${query.containerId})` : empty}
       ${query.orderId ? sql`AND c.order_id=${query.orderId}` : empty}) SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals LEFT JOIN
       (SELECT * FROM visible ORDER BY updatedAt DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page.updatedAt DESC,page.id DESC`);

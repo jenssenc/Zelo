@@ -52,20 +52,22 @@ function Enterprise({ direct }: { direct?: string } = {}) {
   const { params, navigate } = useContainerNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest();
   const [kind, setKind] = useMultimodalListState<ContainerRecordKind>([...queryKey, enterpriseId], "container-tab", "container");
   const [filters, setFilters] = useMultimodalListState([...queryKey, enterpriseId, kind], "container-filters", {
-    offset: 0, limit: 20, containerId: "", orderId: ""
+    offset: 0, limit: 20, containerId: "", orderId: "", search: ""
   });
-  const [error, setError] = useState<string>();
-  const { offset, limit, containerId, orderId } = filters;
+  const [error, setError] = useState<"containerId" | "orderId">();
+  const { offset, limit, containerId, orderId, search = "" } = filters;
+  const hint = {container:"箱号、箱主、箱型或登记体系",grant:"接收企业编号或授权编号",binding:"箱号、箱型或封志号",
+    seal:"原封志或新封志",tracking:"提供方或原事件号"}[kind];
   const apply = (field: "containerId" | "orderId", value: string) => {
     if (value && !ContainerQuery.shape[field].safeParse(value).success) {
-      setError(field === "containerId" ? "请输入完整的箱档案 ID" : "请输入完整的订单 ID");
+      setError(field);
       return;
     }
     setError(undefined);
     setFilters({ ...filters, [field]: value, offset: 0 });
   };
   const key = [...queryKey, "container-records", enterpriseId, kind, filters];
-  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => ContainerPage.parse(await request(`/enterprises/${enterpriseId}/containers/records`, { signal, params: { kind, offset, limit, containerId: containerId || undefined, orderId: orderId || undefined } })) });
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => ContainerPage.parse(await request(`/enterprises/${enterpriseId}/containers/records`, { signal, params: { kind, offset, limit, search: search || undefined, containerId: containerId || undefined, orderId: orderId || undefined } })) });
 
   const containerCardView: ListCard<ContainerRecord> & { defaultView: "list" } = {
     defaultView: "list",
@@ -154,10 +156,12 @@ function Enterprise({ direct }: { direct?: string } = {}) {
     { id: "pack", kind: "navigate", label: "办理装箱", permissions: permit("handovers:manage"), to: destination("containers-pack", { enterpriseId }) },
     { id: "tracking", kind: "navigate", label: "登记来源轨迹", permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId: "new", mode: "tracking" }) }
   ]} view={<Tabs activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as ContainerRecordKind); setError(undefined); }} />}>
-    {error && <Alert type="warning" title={error} />}
+    {error && <Alert type="warning" title={error === "containerId" ? "请输入完整的箱档案编号" : "请输入完整的订单编号"} />}
     <MultimodalList<ContainerRecord> key={kind} caption={kinds[kind]} cardView={containerCardView} controls={<>
-      <AppliedListSearch key={kind} label="箱档案 ID" placeholder="箱档案 ID" value={containerId} onApply={value => apply("containerId", value)} />
-      {kind === "binding" && <AppliedListSearch label="关联订单 ID" placeholder="订单 ID" value={orderId} onApply={value => apply("orderId", value)} />}
+      <AppliedListSearch key={"keyword-"+kind} label={hint} placeholder={hint} maxLength={100} value={search}
+        onApply={value => { setError(undefined); setFilters({ ...filters, search:value, offset:0 }); }} />
+      <AppliedListSearch key={kind} label="箱档案编号" placeholder="完整箱档案编号" value={containerId} onEdit={() => { if (error === "containerId") setError(undefined); }} onApply={value => apply("containerId", value)} />
+      {kind === "binding" && <AppliedListSearch label="关联订单编号" placeholder="完整订单编号" value={orderId} onEdit={() => { if (error === "orderId") setError(undefined); }} onApply={value => apply("orderId", value)} />}
     </>} query={query} queryKey={key} rowKey={row => row.value.id} pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }} columns={[
       { title: kind === "tracking" ? "轨迹来源" : "箱号 / 档案", key: "object", ...columnRole.primary(200), render: (_, row) => <DataTableText
         primary={row.kind === "container" || row.kind === "binding" ? row.value.identifier : row.kind === "tracking" ? row.value.provider : <ShortCode value={row.value.containerId} />}
@@ -183,6 +187,15 @@ function Enterprise({ direct }: { direct?: string } = {}) {
           if (row.kind === "binding") return shortAt(row.value.unpackedAt, "未拆箱");
           if (row.kind === "seal") return row.value.bindingIds.length + " 笔";
           return shortAt(row.value.receivedAt);
+        } },
+      { title: ({ container: "管理依据 / 标箱", grant: "本方角色", binding: "箱型 / 拆箱封志", seal: "变更类型", tracking: "定位类型 / 事件" })[kind],
+        key: "context", ...columnRole.text(142), render: (_, row) => {
+          if (row.kind === "container") return <DataTableText primary={row.value.controlBasis === "owned" ? "自有" : "合同使用"} secondary={row.value.teu + " TEU"} />;
+          if (row.kind === "grant") return row.value.receiverEnterpriseId === enterpriseId ? "接收授权" : "发出授权";
+          if (row.kind === "binding") return <DataTableText primary={row.value.containerType} secondary={row.value.unpackedAt ? row.value.sealAtUnpacking ?? "拆箱时无封志" : "未拆箱"} />;
+          if (row.kind === "seal") return row.value.seal ? row.value.previousSeal ? "换封" : "施封" : "拆封";
+          return <DataTableText primary={({container:"集装箱",resource:"运输资源",trip:"趟次"})[row.value.target.kind]}
+            secondary={({position:"位置上报",station_event:"场站事件",manual:"人工记录"})[row.value.kind]} />;
         } },
       { title: "状态", key: "state", ...columnRole.status(104), render: (_, row) => "state" in row.value ? <StatusPill tone={containerStateTone(row.value.state)}>{states[row.value.state] ?? row.value.state}</StatusPill> : <StatusPill tone="info">已登记</StatusPill> },
       { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, row) => <TabularText>{shortAt(row.value.updatedAt)}</TabularText> },

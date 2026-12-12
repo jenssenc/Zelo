@@ -22,7 +22,7 @@ const menus = new Map([
   ["transport","transport-enterprise"], ["resource-safety","resource-safety-list"],
   ["payment-integrations","payment-merchants"], ["merchant-verification-home","merchant-verifications"],
   ["carrier-integrations","carrier-enterprise"], ["directory","accounts"], ["shipper-management","customers"],
-  ["carrier-management","detail"]
+  ["carrier-management","detail"], ["portal","portal"], ["portal-edit","portal-edit"]
 ]);
 // 只记住当前登录会话中的主动选择，不写浏览器存储。新查询每次复核关系与修订。
 const preferences = new WeakMap<object,Pick<Workplace,"enterpriseId"|"membershipRevision">>();

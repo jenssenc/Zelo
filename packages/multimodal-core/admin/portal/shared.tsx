@@ -11,7 +11,10 @@ export const permit = (permission: string) => { const [resource, action] = permi
 export const options = (labels: Record<string, string>) => Object.entries(labels).map(([value, label]) => ({ value, label }));
 export const destination = (pageId: string, params: Record<string, string> = {}) => ({ coreId: "multimodal", pageId, params });
 export function usePortalNavigation() {
-  const host = useCorePageHost(); return { params: host.params ?? {}, can: (permission: string) => host.canAccess("multimodal", permit(permission)),
+  const host = useCorePageHost();
+  const allowed = (permission: string) => host.canAccess("multimodal", permit(permission));
+  const platform = ["platform-operations:read", "supervision:read", "onboarding:review", "onboarding:activate", "onboarding:suspend"].some(allowed);
+  return { params: host.params ?? {}, can: (permission: string) => !(platform && permission === "portal-enterprise:manage") && allowed(permission),
     navigate: (pageId: string, params: Record<string, string> = {}) => {
       const target = host.pages.get(corePageKey("multimodal", pageId)); if (!target || !host.canAccess("multimodal", target.definition.permissions)) throw new Error("当前页面不可用");
       host.navigate(resolveCorePageLocation(host.pages, destination(pageId, params)));
@@ -27,3 +30,8 @@ export function PortalOperationState({ operation, error }: { operation: ReturnTy
     {!operation.unknown && Boolean(operation.failure || error) && <Alert type="error" title="本次未完成" description={enterpriseOperationFailure(operation.failure || error)} />}</>;
 }
 export const recordTitle = (record: PortalRecord) => record.kind === "content" ? record.title : record.kind === "category" ? record.name : record.kind === "cooperation" ? record.companyName : record.kind === "comment" ? record.body : record.kind === "report" ? record.reason : "兴趣设置";
+
+export function audienceName(row: import("../../src/portal/contracts").PortalContent) {
+  return row.audience.kind === "public" ? "公开" : row.audience.kind === "clients" ? "登录客户" : "指定客户（" + row.audience.customerIds.length + "）";
+}
+export const cooperationNames: Record<string, string> = { logistics: "物流", technology: "技术", storage: "仓储", other: "其他" };

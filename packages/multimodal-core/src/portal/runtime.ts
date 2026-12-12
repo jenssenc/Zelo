@@ -30,7 +30,7 @@ export class PortalRuntime {
   async enterprise(context: PortalContext, enterpriseId: string, write = false, review = false) {
     const { store, access } = context, value = await store.find(Id.parse(enterpriseId));
     if (!value || value.tenantId !== access.tenantId) return missing();
-    if (write && access.supervisionRead) deny("政府监管身份不能代企业经营或修订企业展示稿");
+    if (write && (access.supervisionRead || access.globalRead || access.operationsRead)) deny("平台和监管账号不能代物流企业修订或提交展示稿");
     if (review && access.dataScope === "all" && (access.portalPermissions.includes("portal:review") || access.portalPermissions.includes("portal:publish") || access.supervisionRead)) return value;
     const within = access.dataScope === "all" || access.dataScope === "own" && value.createdBy === access.userId || access.dataScope === "organization" && access.organizationId !== null && value.organizationId === access.organizationId;
     const member = (await store.members(enterpriseId)).find(m => m.active && m.userId === access.userId);

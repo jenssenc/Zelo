@@ -79,7 +79,10 @@ export class MysqlPortalRepository implements PortalRepository {
         FROM multimodal_portal_records c JOIN multimodal_portal_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=${isPublic && scope.kind === "public" ? sql`(SELECT MAX(pv.revision) FROM multimodal_portal_versions pv WHERE pv.tenant_id=c.tenant_id AND pv.id=c.id AND pv.state='published' AND pv.revision<=c.published_revision AND pv.revision>=c.publication_floor_revision AND pv.publish_at<=${new Date(scope.at)})` : sql`c.revision`}
         WHERE c.tenant_id=${this.tenantId} AND c.kind=${kind} AND c.state<>'deleted' ${predicate}
         ${query.state && scope.kind !== "public" ? sql`AND v.state=${query.state}` : empty}
-        ${query.search ? sql`AND (LOCATE(${query.search},v.title)>0 OR LOCATE(${query.search},JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.summary')))>0)` : empty}
+        ${!query.search ? empty
+          : scope.kind === "admin" && kind === "comment" ? sql`AND LOCATE(${query.search},JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.body')))>0`
+          : scope.kind === "admin" && kind === "report" ? sql`AND LOCATE(${query.search},JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.reason')))>0`
+          : sql`AND (LOCATE(${query.search},v.title)>0 OR LOCATE(${query.search},JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.summary')))>0)`}
         ${query.categoryId ? sql`AND v.category_id=${query.categoryId}` : empty} ${query.contentKind ? sql`AND v.content_kind=${query.contentKind}` : empty}
         ${query.cooperationType ? sql`AND v.content_kind='opportunity' AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.data.cooperationType'))=${query.cooperationType}` : empty}
         ${query.serviceType ? sql`AND v.content_kind='service' AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.data.serviceType'))=${query.serviceType}` : empty}
