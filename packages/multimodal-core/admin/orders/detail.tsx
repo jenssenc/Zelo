@@ -9,7 +9,7 @@ import { ConfirmTrunkFormation, TrunkFormationPreview } from "../../src/orders/t
 import { ReleaseTrunkFailure, TrunkFailureChoices } from "../../src/orders/trunk-failure-contracts";
 import { StatusPill } from "../list-ui";
 import { OrderAcceptanceFacts } from "./acceptance";
-import { DemandFacts, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, stateLabels, textField, useOrderOperation, useOrdersNavigation } from "./shared";
+import { orderStatus, DemandFacts, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
 
 const orderTone = (state: string): DataTableStatusTone => {
   if (["accepted", "approved", "customer_confirmed", "active"].includes(state)) return "success";
@@ -26,7 +26,7 @@ export function OrderDetailPage() {
   const { params } = useOrdersNavigation(); return <OrderDetail key={`${params.enterpriseId}:${params.kind}:${params.recordId}`} />;
 }
 function OrderDetail() {
-  const { params, can, navigate } = useOrdersNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest();
+  const { params, can, navigate } = useOrdersNavigation(), { enterpriseId, sourceQuoteId, recordId } = params, kind = sourceQuoteId ? "inquiry" : params.kind, { request, queryKey } = useCoreRequest();
   const [form] = Form.useForm<Values>(), [action, setAction] = useState<string>(), operation = useOrderOperation(recordId, enterpriseId);
   const query = useQuery({ queryKey: [...queryKey, "orders-detail", enterpriseId, kind, recordId], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     OrderRecordKind.parse(kind); const document = OrderDocumentSchema.parse(await request(`/enterprises/${enterpriseId}/orders/${kind}/${recordId}`, { signal }));
@@ -109,8 +109,14 @@ function OrderDetail() {
   }
   if (allowed && can("orders:review") && document?.kind === "quote" && document.value.state === "under_review") { if (active) available.approve = "审核通过并发给客户"; available.reject = "退回报价"; }
   const title = detailTitles[kind] ?? "业务详情";
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: `返回${listTitles[kind] ?? "业务列表"}`,
-    slot: "navigation", to: destination("orders-enterprise", { enterpriseId, kind }) }];
+  const back = sourceQuoteId ? destination("orders-detail", { enterpriseId, kind: "quote", recordId: sourceQuoteId })
+    : destination("orders-enterprise", { enterpriseId, kind });
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: sourceQuoteId ? "返回原报价" : `返回${listTitles[kind] ?? "业务列表"}`,
+    slot: "navigation", to: back }];
+  if (document?.kind === "quote" && !query.error && !query.isFetching) actions.push({
+    id: "source", kind: "navigate", label: "查看原询价", permissions: permit("orders:read"), disabled: editor.dirty || editor.busy || operation.unknown,
+    to: destination("orders-quote-inquiry", { enterpriseId, sourceQuoteId: recordId, recordId: document.value.inquiryId })
+  });
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", pending: operation.busy, execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => { await query.refetch({ throwOnError: true }); if (kind === "inquiry") await inquiry.refetch({ throwOnError: true }); if (formation.data && operation.receipt?.action !== "release_trunk_failure") await formation.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else {
@@ -127,7 +133,7 @@ function OrderDetail() {
       actions.push({ id: "edit", kind: "navigate", label: draft ? "编辑报价" : "创建替代报价版本", permissions: permit("orders:manage"),
         disabled: unavailable || editor.dirty, to: destination("orders-quote-edit", { enterpriseId, inquiryId: document.value.inquiryId, quoteId: recordId, mode: draft ? "edit" : "successor" }) });
     }
-    if (document?.kind === "inquiry" && latest) actions.push({ id: "current-quote", kind: "navigate", label: "查看当前报价",
+    if (document?.kind === "inquiry" && latest && latest.id !== sourceQuoteId) actions.push({ id: "current-quote", kind: "navigate", label: "查看当前报价",
       to: destination("orders-detail", { enterpriseId, kind: "quote", recordId: latest.id }) });
     if (allowed && active && document?.kind === "inquiry" && document.value.customerPartyId && !latest && canPrepareQuote) actions.push({ id: "quote", kind: "navigate",
       label: "创建报价", emphasis: "primary", permissions: permit("orders:manage"), disabled: unavailable || editor.dirty,
@@ -137,7 +143,7 @@ function OrderDetail() {
   }
   const disabled = unavailable || editor.busy;
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title={title} status={value && <StatusPill tone={orderTone(value.state)}>{stateLabels[value.state] ?? value.state}</StatusPill>} onBack={() => navigate("orders-enterprise", { enterpriseId, kind })}
+    <RecordDetailLayout title={title} status={value && <StatusPill tone={orderTone(value.state)}>{document && orderStatus(document)}</StatusPill>} onBack={() => navigate(back.pageId, back.params)}
       header={<CorePage<Values> title={title} actions={actions}>{null}</CorePage>}>
       <OrderOperationFeedback operation={operation} error={editor.error} />
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{document && <OrderFacts document={document} />}</QueryState>

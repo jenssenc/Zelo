@@ -19,6 +19,21 @@ export const kindLabels = { inquiry: "询价受理", quote: "报价版本", orde
 export const stateLabels: Record<string, string> = { draft: "草稿", invited: "已获邀", submitted: "待受理／确认", assigned: "已分派询价", partially_accepted: "部分份额成交", accepted: "已确认",
   withdrawn: "已撤回", open: "待成交", split: "已拆分", under_review: "待审核", approved: "已发给客户", rejected: "已退回", expired: "已过期", superseded: "已替代",
   received: "已受理未成交", customer_confirmed: "客户已接受", cancelled: "已取消", disputed: "存在争议", active: "已启用", paused: "已暂停", ended: "已结束" };
+const demandUnits: Record<string, string> = { tonne: "吨", kg: "千克", m3: "立方米", piece: "件", container: "箱", vehicle: "车" };
+export const demandUnit = (unit: string) => Object.prototype.hasOwnProperty.call(demandUnits, unit) ? demandUnits[unit] : unit;
+export function orderStatus(record: OrderDocument) {
+  if (record.kind === "inquiry" && record.value.state === "invited") return record.value.customerPartyId ? "已受理" : "待受理";
+  if (record.kind === "demand" && record.value.state === "submitted") return "待分派";
+  if (record.kind === "delivery" && record.value.state === "submitted") return "待客户确认";
+  if (record.kind === "quote" && record.value.state === "approved" && Date.parse(record.value.validUntil) <= Date.now()) return "已发送 · 有效期已过";
+  return stateLabels[record.value.state] ?? record.value.state;
+}
+function handlingNotes(row: Extract<DemandPayload, { kind: "transport" }>["cargo"][number]) {
+  const condition = (label: string, value: "yes" | "no" | "unknown") =>
+    value === "no" ? "" : value === "yes" ? label : label + "待核实";
+  return [condition("危险品", row.dangerousGoods), condition("冷链", row.coldChain),
+    condition("超限", row.oversize), row.specialRequirements].filter(Boolean).join("、") || "无特殊要求";
+}
 export function useOrderOperation(recordId?: string, enterpriseId?: string | null) {
   return useMultimodalOriginalOperation({ module: "orders", receipt: OrdersReceiptSchema.parse, lookup: OrdersReceiptLookup.parse,
     identity: receipt => ({ id: receipt.records.find(value => value.id === recordId)?.id ?? receipt.records[0].id, tenantId: receipt.tenantId, enterpriseId: receipt.enterpriseId }) }, recordId, enterpriseId);
@@ -58,17 +73,24 @@ export function DemandFacts({ payload }: { payload: DemandPayload }) {
     { key: "from", label: "起点", value: `${payload.origin.region} · ${payload.origin.address}`, wide: true }, { key: "to", label: "终点", value: `${payload.destination.region} · ${payload.destination.address}`, wide: true },
     { key: "ready", label: "备货窗口", value: `${at(payload.readyFrom)} 至 ${at(payload.readyUntil)}`, wide: true }, { key: "arrival", label: "要求到达", value: at(payload.requestedArrivalAt) }
   ]} /></ListSection><ListSection title="本份额货物"><Table rowKey="lineId" dataSource={payload.cargo} pagination={false} columns={[
-    { title: "货物", dataIndex: "title" }, { title: "类别", dataIndex: "category" }, { title: "数量／单位", key: "quantity", render: (_, row) => `${row.quantity} ${row.unit}` },
-    { title: "申报价值", key: "value", render: (_, row) => row.declaredValue ?? "待核" }, { title: "特殊要求", key: "special", render: (_, row) => `${row.specialRequirements || "未说明"}（危险品 ${row.dangerousGoods}，冷链 ${row.coldChain}，超限 ${row.oversize}）` }
+    { title: "货物", dataIndex: "title" }, { title: "类别", dataIndex: "category" }, { title: "数量／单位", key: "quantity", render: (_, row) => `${row.quantity} ${demandUnit(row.unit)}` },
+    { title: "申报价值", key: "value", render: (_, row) => row.declaredValue ?? "待核" }, { title: "特殊要求", key: "special", render: (_, row) => handlingNotes(row) }
   ]} /></ListSection></RecordDetailStack> : <ListSection title="独立服务范围"><RecordFacts items={[{ key: "at", label: "服务地点", value: payload.contact.address }, { key: "window", label: "服务窗口", value: `${at(payload.serviceFrom)} 至 ${at(payload.serviceUntil)}` }]} />
-    <Table rowKey="lineId" dataSource={payload.services} pagination={false} columns={[{ title: "服务", dataIndex: "title" }, { title: "数量／单位", key: "quantity", render: (_, row) => `${row.quantity} ${row.unit}` }, { title: "完成条件", dataIndex: "completionCondition" }]} /></ListSection>;
+    <Table rowKey="lineId" dataSource={payload.services} pagination={false} columns={[{ title: "服务", dataIndex: "title" }, { title: "数量／单位", key: "quantity", render: (_, row) => `${row.quantity} ${demandUnit(row.unit)}` }, { title: "完成条件", dataIndex: "completionCondition" }]} /></ListSection>;
 }
 export function OrderFacts({ document }: { document: OrderDocument }) {
   const { kind, value } = document, quote = document.kind === "quote" ? document.value : document.kind === "order" ? document.value.acceptedQuote : null;
   const project = document.kind === "order" || document.kind === "quote" ? document.value.projectScope : undefined;
-  return <RecordDetailStack><ListSection title="原业务事实"><RecordFacts items={[
+  return <RecordDetailStack><ListSection title="单据信息"><RecordFacts items={[
     { key: "type", label: "类型", value: kindLabels[kind] }, { key: "id", label: "原编号", value: "internalNumber" in value ? value.internalNumber : value.id },
-    { key: "state", label: "状态", value: stateLabels[value.state] ?? value.state }, { key: "revision", label: "当前修订", value: value.revision }, { key: "at", label: "更新时间", value: at(value.updatedAt) }
+    { key: "state", label: "状态", value: orderStatus(document) }, { key: "revision", label: "当前修订", value: value.revision }, { key: "at", label: "更新时间", value: at(value.updatedAt) },
+    ...(document.kind === "inquiry" ? [
+      { key: "demand", label: "需求单号", value: document.value.demandId },
+      { key: "share", label: "需求份额", value: document.value.shareId },
+      { key: "party", label: "客户档案编号", value: document.value.customerPartyId ?? "待关联" },
+      { key: "received", label: "询价时间", value: at(document.value.createdAt) },
+      { key: "evidence", label: "询价依据", value: document.value.inquiryEvidence, wide: true },
+    ] : [])
   ]} /></ListSection>{"payload" in value && <DemandFacts payload={value.payload} />}
     {"addressSnapshots" in value && <OrderAddressFacts snapshots={value.addressSnapshots} />}
     {project && <ListSection title="本合同项目与结构化服务范围"><RecordFacts items={[
@@ -118,7 +140,7 @@ export function OrderFacts({ document }: { document: OrderDocument }) {
     ]} /></ListSection>}
     {document.kind === "order" && Boolean(document.value.contractAdjustments?.length || document.value.trunkFailureRelease) && <><ListSection title="原签约量与当前有效义务">
       <Table rowKey="lineId" dataSource={effectiveOrderAllocations(document.value)} pagination={false} columns={[
-        { title: "货物行", dataIndex: "lineId" }, { title: "单位", dataIndex: "unit" },
+        { title: "货物行", dataIndex: "lineId" }, { title: "单位", dataIndex: "unit", render: unit => demandUnit(unit) },
         { title: "原签约量", key: "original", render: (_, line) => document.value.allocations.find(value => value.lineId === line.lineId)?.quantity },
         { title: "调整后有效义务", dataIndex: "quantity" }
       ]} />

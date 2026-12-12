@@ -9,7 +9,7 @@ import { ContractLinePricing } from "../../src/billing/contract-line-pricing";
 import { InquiryView, OrderDocumentSchema, SaveQuote } from "../../src/orders/contracts";
 import { TrunkFormationChoices, TrunkFormationCondition } from "../../src/orders/trunk-formation-contracts";
 import { ReferenceSelect } from "../transport-resources/fields";
-import { dateField, destination, noteField, options, OrderChoice, OrderOperationFeedback, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
+import { demandUnit, dateField, destination, noteField, options, OrderChoice, OrderOperationFeedback, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
 import { MeasurementToleranceFields } from "./measurement-tolerances";
 
 type Values = Record<string, unknown>;
@@ -128,7 +128,7 @@ function QuoteEditor() {
       {inquiry.data?.payload.kind === "transport" && <MeasurementToleranceFields cargo={inquiry.data.payload.cargo} disabled={disabled} />}
       <FormSection title="费用与计量"><Form.List name="lines">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`费用 ${field.name + 1}`}>
         <Form.Item hidden name={[field.name, "lineId"]}><Input /></Form.Item>{textField([field.name, "title"], "费用名称", 160, disabled)}
-        <Form.Item name={[field.name, "demandLineIds"]} label="对应货物或服务" rules={[{ required: true }]}><Select mode="multiple" disabled={disabled} options={demandLines.map(line => ({ value: line.lineId, label: `${line.title} · ${line.quantity} ${line.unit}` }))} /></Form.Item>
+        <Form.Item name={[field.name, "demandLineIds"]} label="对应货物或服务" rules={[{ required: true }]}><Select mode="multiple" disabled={disabled} options={demandLines.map(line => ({ value: line.lineId, label: `${line.title} · ${line.quantity} ${demandUnit(line.unit)}` }))} /></Form.Item>
         <Form.Item name={[field.name, "billingInput", "ruleId"]} label="原已发布销售规则" rules={[{ required: true }]}><OrderChoice kind="rule" enterpriseId={enterpriseId} disabled={disabled} /></Form.Item>
         <QuotePricingFields index={field.name} transport={inquiry.data?.payload.kind === "transport"} disabled={disabled} />
         {[["quantity", "计费数量"], ["weightTonnes", "重量（吨）"], ["actualWeightKg", "实际重量（千克）"], ["volumeCubicMetres", "体积（立方米）"], ["distanceKm", "距离（千米）"]].map(([key, label]) => quantityField([field.name, "billingInput", "measurements", key], label, disabled))}
