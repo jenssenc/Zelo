@@ -139,6 +139,7 @@ function projectUser(user: SystemUserRow, audience: "operator" | "client" = "ope
     dataScope: user.dataScope as "all" | "organization" | "own",
     globalRead: user.dataScope === "all" && (permitted(user, "supervision:read") || permitted(user, "onboarding:review") || permitted(user, "onboarding:activate") || permitted(user, "onboarding:suspend")),
     supervisionRead: user.dataScope === "all" && permitted(user, "supervision:read"),
+    admissionRead: user.dataScope === "all" && (permitted(user, "onboarding:review") || permitted(user, "onboarding:activate") || permitted(user, "onboarding:suspend")),
     operationsRead: user.dataScope === "all" && permitted(user, "platform-operations:read"),
     operationsPermissions: permitted(user, "platform-operations:read") ? ["platform-operations:read"] : [],
     directoryPermissions: directoryPermissions.filter(permission => permitted(user, permission)),

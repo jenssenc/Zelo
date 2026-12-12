@@ -46,8 +46,8 @@ export function OrderQuoteEditorPage() {
   const { params, can } = useOrdersNavigation();
   const access = useEnterpriseWorkAccess(params.enterpriseId, "orders");
   if (!access.allowed || !access.active || !can("orders:manage")) return <CorePage actions={[{
-    id: "back", kind: "navigate", slot: "navigation", label: "返回询价",
-    to: destination("orders-detail", { enterpriseId: params.enterpriseId, recordId: params.inquiryId, kind: "inquiry" })
+    id: "back", kind: "navigate", slot: "navigation", label: params.quoteId === "new" ? "返回询价" : "返回原报价",
+    to: destination("orders-detail", { enterpriseId: params.enterpriseId, recordId: params.quoteId === "new" ? params.inquiryId : params.quoteId, kind: params.quoteId === "new" ? "inquiry" : "quote" })
   }]}>
     <QueryState loading={access.pending} error={access.error} onRetry={access.retry}>
       <Alert type="info" title={access.allowed && !access.active ? "该企业已暂停新增业务" : "请由物流企业获权业务人员办理报价"} />
@@ -102,7 +102,8 @@ function QuoteEditor() {
       lines: demandLines.map(line => ({ lineId: crypto.randomUUID(), title: line.title, demandLineIds: [line.lineId], routeReferences: [], billingInput: { ruleId: undefined, measurements: measurements() } }))
     }) }); initialized.current = true; editor.markClean();
   }, [unavailable, previous, inquiry.data, operation.unknown]);
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回询价", slot: "navigation", to: destination("orders-detail", { enterpriseId, kind: "inquiry", recordId: inquiryId }) }];
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: quoteId === "new" ? "返回询价" : "返回原报价", slot: "navigation",
+    to: destination("orders-detail", { enterpriseId, kind: quoteId === "new" ? "inquiry" : "quote", recordId: quoteId === "new" ? inquiryId : quoteId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原保存", pending: operation.busy, execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看报价并提交审核", emphasis: "primary", to: destination("orders-detail", { enterpriseId, kind: "quote", recordId: operation.receipt.records[0].id }) });
   else actions.push({ id: "save", kind: "save", label: "保存报价草稿", intent: "save", form, onSave: editor.submit, disabled, emphasis: "primary", permissions: permit("orders:manage") },

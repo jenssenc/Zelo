@@ -17,7 +17,8 @@ export function ReportingWorkspace({ context, direct }: { context?: ReportingAdm
 function Workspace({ context, direct }: { context?: ReportingAdminContext; direct?: string }) {
   const { params, can, observer } = useReportingNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest(), session = useCoreSession(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId);
   const [target, setTarget] = useState<{ query: z.infer<typeof ReportQuery>; scope: Values["scope"]; attempt: number }>();
-  const initial = context ? { ...businessWeekWindow(new Date(), context.timeZone), cutoff: new Date().toISOString(), scope: "enterprise" as const } : undefined;
+  const city = can("supervision:read") && !can("platform-operations:read");
+  const initial = context ? { ...businessWeekWindow(new Date(), context.timeZone), cutoff: new Date().toISOString(), scope: city ? "supervision" as const : "enterprise" as const } : undefined;
   const editor = useCoreForm({ form, permissions: permit("reporting:read"), disabled: !context, onSave: async values => {
     const filter = Object.fromEntries(["customerId", "routeId", "mode", "region"].filter(key => values[key as keyof Values]).map(key => [key, values[key as keyof Values]]));
     const query = ReportQuery.parse({ from: values.from, until: values.until, timeZone: values.timeZone, cutoff: values.cutoff, filter,
@@ -35,8 +36,8 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
   const ready = query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle";
   const receipt = operation.receipt ? ReportingReceiptSchema.parse(operation.receipt) : undefined;
   const actions: CoreAdminPageAction<Values>[] = [
-    ...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("reporting") }]),
-    { id: "periods", kind: "navigate", label: "期间损益资料", to: destination("reporting-records", { enterpriseId, kind: "periods" }) },
+    ...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: city ? "返回监管范围" : observer ? "选择企业" : "返回统计入口", slot: "navigation" as const, to: destination("reporting") }]),
+    ...(can("settlements:read") || can("reporting:period") ? [{ id: "periods", kind: "navigate" as const, label: "期间损益资料", to: destination("reporting-records", { enterpriseId, kind: "periods" }) }] : []),
     { id: "reports", kind: "navigate", label: "已保存周期报告", to: destination("reporting-records", { enterpriseId, kind: "reports" }) },
     { id: "cases", kind: "navigate", label: "监管说明事项", to: destination("reporting-records", { enterpriseId, kind: "supervision-cases" }) },
     { id: "policies", kind: "navigate", label: "绩效权重", to: destination("reporting-records", { enterpriseId, kind: "performance-policies" }) },
@@ -51,7 +52,7 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
     } });
   if (operation.unknown) actions.push({ id: "receipt", kind: "command", label: "核对原保存结果", intent: "review", execute: () => operation.reconcile() });
   return <Form form={form} layout="vertical" initialValues={initial} {...editor.formProps} onValuesChange={(changed, values) => { editor.formProps.onValuesChange?.(changed, values); setTarget(undefined); }}><UnsavedChangesGuard dirty={operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage title="企业与政府统计报表" actions={actions}>
+    <CorePage title={city ? "监管统计" : "企业经营统计"} actions={actions}>
       {!context && <Alert type="warning" title="原业务时区尚未接入" description="统计周须以业务时区周一零时起算。" />}
       {Boolean(editor.error || operation.failure) && <Alert type="error" title="查询或保存未完成" description={enterpriseOperationFailure(editor.error || operation.failure)} />}
       {receipt && <Alert type="success" title="已保存原周期报告" description={receipt.operationId} />}
@@ -59,7 +60,7 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
         <ReportQueryFields />
         <Form.Item name="mode" label="运输方式"><Select allowClear options={[{ value: "road", label: "公路" }, { value: "rail", label: "铁路" }, { value: "water", label: "水运" }, { value: "air", label: "航空" }, { value: "transfer", label: "中转" }]} /></Form.Item>
       </FormSection>
-      {target && <QueryState transitionKey={JSON.stringify([target, query.fetchStatus])} loading={query.isPending || query.isFetching || query.isPlaceholderData} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{ready && query.data && <ReportingOutput value={query.data} />}</QueryState>}
+      {target && (query.error as {response?: {status?: number}} | null)?.response?.status === 403 ? <Alert type="info" title="当前授权不包含本次指标所需的原业务数据" description="已授权的企业统计范围仍可查阅。" /> : target && <QueryState transitionKey={JSON.stringify([target, query.fetchStatus])} loading={query.isPending || query.isFetching || query.isPlaceholderData} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{ready && query.data && <ReportingOutput value={query.data} />}</QueryState>}
       {target && query.fetchStatus === "paused" && <Alert type="info" title="报表查询已暂停" description="恢复连接后请重新核对，当前结果尚不能保存。" />}
     </CorePage>
   </Form>;

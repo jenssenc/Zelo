@@ -6,8 +6,9 @@ import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import dayjs from "dayjs";
 import { EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
 import { EnterpriseBusinessEntry } from "../enterprise-workspace";
-import { CorePage, DataTableText, QueryState, useCoreRequest } from "@rental-os/platform-admin/core";
-import { CardFacts, CardSection, DatePicker, ListFilterItem, RecordDetailLayout, type ListCard } from "@rental-os/platform-admin/ui";
+import { EnterprisePage } from "@rental-os/multimodal-core/contracts";
+import { Alert, CorePage, DataTableText, QueryState, useCoreRequest } from "@rental-os/platform-admin/core";
+import { ListSection, RecordFacts, CardFacts, CardSection, DatePicker, ListFilterItem, RecordDetailLayout, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { PerformancePolicyPage, PerformanceReviewPage, PeriodPage as PeriodDataPage, ReportExportSchema, ReportPage, ReportSnapshotSchema, SupervisionCasePage,
   type PerformancePolicy, type PerformanceReview, type PeriodData, type ReportSnapshot, type SupervisionCase } from "../../src/reporting/contracts";
@@ -23,9 +24,11 @@ import { destination, permit, reportPath, supervisionStateLabels, useReportingNa
 import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
 export type { ReportingAdminContext } from "./shared";
 function Home({ context }: { context?: ReportingAdminContext }) {
-  const { navigate } = useReportingNavigation();
+  const { navigate, can } = useReportingNavigation();
+  const city = can("supervision:read") && !can("platform-operations:read");
+  if (city && !can("enterprise:read")) return <CorePage><Alert type="info" title="未授权企业统计范围" /></CorePage>;
   return <EnterpriseBusinessEntry pageId="reporting-workspace" render={id => <ReportingWorkspace direct={id} context={context} />}>
-    <CorePage><EnterprisePickerList
+    <CorePage>{city && <CityCoverage />}<EnterprisePickerList statisticsOnly={city}
     actions={row => <RowAction onClick={() => navigate("reporting-workspace", { enterpriseId: row.id })}>查看统计与监管</RowAction>}
     cardActions={(row, afterClose) => (
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("reporting-workspace", { enterpriseId: row.id }))}>查看统计与监管</NativeButton>
@@ -33,7 +36,34 @@ function Home({ context }: { context?: ReportingAdminContext }) {
     /></CorePage>
   </EnterpriseBusinessEntry>;
 }
+// 仅按原授权分页总数统计，不把本页行数、企业登记数当作运输量或全市经营指标。
+function CityCoverage() {
+  const { request, queryKey } = useCoreRequest();
+  const counts = useQuery({ queryKey: [...queryKey, "city-enterprise-coverage"], gcTime: 0,
+    meta: { liveRefresh: false }, refetchOnMount: "always", queryFn: ({ signal }) =>
+      Promise.all((["active", "suspended"] as const).map(async state => {
+        const page = EnterprisePage.parse(await request("/enterprise-pages", { params: { state, offset: 0, limit: 1 }, signal }));
+        if (page.rows.some(row => row.state !== state) || page.rows.length !== Math.min(1, page.total)) throw new Error("统计范围已变化");
+        return page.total;
+      })) });
+  return <ListSection title="监管范围"><QueryState loading={counts.isPending || counts.isFetching} error={counts.error}
+    onRetry={() => counts.refetch({ throwOnError: true })}>
+    {counts.isSuccess && counts.isFetchedAfterMount && !counts.isFetching && <RecordFacts items={[
+      { key: "active", label: "已开通物流企业", value: String(counts.data[0]) },
+      { key: "suspended", label: "暂停新增业务", value: String(counts.data[1]) }
+    ]} />}
+  </QueryState></ListSection>;
+}
 function Records() {
+  const { can, params } = useReportingNavigation();
+  if (params.kind === "periods" && !can("settlements:read") && !can("reporting:period"))
+    return <CorePage actions={[{ id: "back", kind: "navigate", label: "返回统计", slot: "navigation",
+      to: destination("reporting-workspace", { enterpriseId: params.enterpriseId }) }]}>
+      <Alert type="info" title="当前岗位未获准查阅期间财务资料" />
+    </CorePage>;
+  return <RecordList key={JSON.stringify([params.enterpriseId, params.kind])} />;
+}
+function RecordList() {
   const { params, navigate, can } = useReportingNavigation(), { enterpriseId, kind } = params, { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const [range, setRange] = useMultimodalListState<{ from?: string; until?: string }>(queryKey, "report-window:" + enterpriseId + ":" + kind, {});
   const key = [...queryKey, "reporting-records", enterpriseId, kind, offset, limit, range];
@@ -85,6 +115,12 @@ function Records() {
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => openRow(row))}>查看记录</NativeButton>
     ),
   };
+  const failed = (query.error as { response?: { status?: number; data?: { code?: string } } } | null)?.response;
+  if (failed?.status === 403 || (failed?.status === 404 && failed.data?.code === "not_found")) {
+    return <CorePage title={definition?.title ?? "报表记录"} actions={[{ id: "back", kind: "navigate", label: "返回统计", slot: "navigation", to: destination("reporting-workspace", { enterpriseId }) }]}>
+      <Alert type="info" title={failed.status === 403 ? "当前岗位未获准查看这些明细" : "原业务记录或版本缺失，或不在当前可见范围"} description="可返回统计查看已授权的指标。" />
+    </CorePage>;
+  }
   return <CorePage title={definition?.title ?? "报表记录"} actions={[{ id: "back", kind: "navigate", label: "返回统计", slot: "navigation", to: destination("reporting-workspace", { enterpriseId }) },
     ...(kind === "periods" && can("reporting:period") ? [{ id: "create", kind: "navigate" as const, label: "录入或导入期间数据", to: destination("reporting-period", { enterpriseId, recordId: "new" }), permissions: permit("reporting:period") }]
       : kind.startsWith("performance-") && can(kind === "performance-policies" ? "reporting:performance-configure" : "reporting:performance-confirm") ? [{ id: "create", kind: "navigate" as const, label: kind === "performance-policies" ? "新增绩效权重" : "新增奖励或改进记录", to: destination("reporting-governance", { enterpriseId, kind, recordId: "new" }),
@@ -127,16 +163,16 @@ function ReportDetail() {
   const { params } = useReportingNavigation(); return <ReportRecord key={`${params.enterpriseId}:${params.recordId}`} />;
 }
 function ReportRecord() {
-  const { params, navigate } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest();
+  const { params, navigate, observer } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest();
   const lifetime = useRef(new AbortController()); useEffect(() => () => lifetime.current.abort(), []);
   const query = useQuery({ queryKey: [...queryKey, "report-snapshot", enterpriseId, recordId], queryFn: async ({ signal }) => ReportSnapshotSchema.parse(await request(reportPath(enterpriseId, `reports/${recordId}`), { signal })) });
   return <RecordDetailLayout title="原周期报告" onBack={() => navigate("reporting-records", { enterpriseId, kind: "reports" })} header={<CorePage actions={[
     { id: "back", kind: "navigate", label: "返回周期报告", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind: "reports" }) },
-    { id: "export", kind: "command", label: "导出原报告", intent: "review", disabled: !query.data || query.isFetching || Boolean(query.error), execute: async () => {
+    ...(observer ? [] : [{ id: "export", kind: "command" as const, label: "导出原报告", intent: "review" as const, disabled: !query.data || query.isFetching || Boolean(query.error), execute: async () => {
       const value = ReportExportSchema.parse(await request(reportPath(enterpriseId, `reports/${recordId}/export`), { signal: lifetime.current.signal }));
       lifetime.current.signal.throwIfAborted(); const url = URL.createObjectURL(new Blob([value.content], { type: value.mediaType }));
       try { const link = document.createElement("a"); link.href = url; link.download = `multimodal-report-${query.data!.id}.json`; link.click(); } finally { URL.revokeObjectURL(url); }
-    } }
+    } }])
   ]}>{null}</CorePage>}><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
     {query.data && !query.error && <ReportingOutput value={query.data.output} />}</QueryState></RecordDetailLayout>;
 }

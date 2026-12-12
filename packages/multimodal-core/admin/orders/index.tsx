@@ -78,7 +78,7 @@ function OrdersHome() {
   </EnterpriseEntry>;
 }
 function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string }) {
-  const { params, navigate } = useOrdersNavigation(), { request, queryKey } = useCoreRequest();
+  const { params, navigate, can } = useOrdersNavigation(), { request, queryKey } = useCoreRequest();
   const [localKind, setLocalKind] = useMultimodalListState<BusinessList>([...queryKey, direct], "own-orders", "inquiry");
   const kind = pool ? "demand" : direct ? localKind : (Object.keys(businessLists) as BusinessList[]).find(value => value === params.kind);
   const enterpriseId = pool ? undefined : direct ?? params.enterpriseId;
@@ -316,7 +316,7 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
     actionCol,
   ];
 
-  return <CorePage title={kind === "demand" ? "待受理需求" : businessLists[kind]} actions={pool || direct ? []
+  return <CorePage title={kind === "demand" ? "待受理需求" : businessLists[kind]} actions={pool || direct || !can("platform-operations:read") ? []
     : [{ id: "back", kind: "navigate", label: "返回企业选择", slot: "navigation", to: destination("orders") }]}
     view={!pool && <Tabs activeKey={kind} onChange={next => direct ? setLocalKind(next as BusinessList) : navigate("orders-enterprise", { enterpriseId: enterpriseId!, kind: next })}
       items={Object.entries(businessLists).map(([key, label]) => ({ key, label }))} />}>

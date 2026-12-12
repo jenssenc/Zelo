@@ -75,11 +75,13 @@ export { EnterpriseBusinessEntry as EnterpriseEntry } from "../enterprise-worksp
 export function EnterprisePickerList({
   label = "物流企业",
   contact = true,
+  statisticsOnly = false,
   actions,
   cardActions,
 }: {
   label?: string;
   contact?: boolean;
+  statisticsOnly?: boolean;
   actions: (enterprise: Enterprise) => ReactNode;
   cardActions?: (enterprise: Enterprise, afterClose: (operation: () => void) => void) => ReactNode;
 }) {
@@ -107,10 +109,10 @@ export function EnterprisePickerList({
     ),
     body: row => (
       <CardStack>
-        <CardMetaList>
+        {!statisticsOnly && <CardMetaList>
           <CardMetaRow icon={User}>{row.contactName || "未登记联系人"}</CardMetaRow>
           <CardMetaRow icon={Phone} muted>{row.contactPhone || "未登记联系电话"}</CardMetaRow>
-        </CardMetaList>
+        </CardMetaList>}
         <CardDividerRow label="更新时间" value={shortAt(row.updatedAt)} />
       </CardStack>
     ),
@@ -119,8 +121,8 @@ export function EnterprisePickerList({
         <CardFacts items={[
           { label: "统一社会信用代码", value: row.creditCode },
           { label: "企业状态", value: row.state === "active" ? "已开通" : "暂停新增业务" },
-          { label: "联系人", value: row.contactName || "未登记" },
-          { label: "联系电话", value: row.contactPhone || "未登记" },
+          ...(statisticsOnly ? [] : [{ label: "联系人", value: row.contactName || "未登记" },
+          { label: "联系电话", value: row.contactPhone || "未登记" }]),
           { label: "建档时间", value: shortAt(row.createdAt) },
           { label: "更新时间", value: shortAt(row.updatedAt) },
         ]} />
@@ -141,15 +143,15 @@ export function EnterprisePickerList({
       {input.trim() !== search && <ListFilterItem kind="action"><Button onClick={() => applySearch(input)}>查询</Button></ListFilterItem>}
     </>}
     columns={[
-      { title: label, key: "legalName", ...columnRole.primary(176), render: (_, row) => <DataTableText primary={row.legalName} secondary={!contact ? row.contactName : undefined} /> },
+      { title: label, key: "legalName", ...columnRole.primary(176), render: (_, row) => <DataTableText primary={row.legalName} secondary={!statisticsOnly && !contact ? row.contactName : undefined} /> },
       { title: "统一社会信用代码", dataIndex: "creditCode", ...columnRole.code(152), render: value => <TabularText>{value}</TabularText> },
-      ...(contact ? [
+      ...(contact && !statisticsOnly ? [
         { title: "联系人", dataIndex: "contactName" as const, ...columnRole.compact(84) },
         { title: "联系电话", dataIndex: "contactPhone" as const, ...columnRole.code(120), render: (value: string) => <TabularText>{value || "—"}</TabularText> },
       ] : []),
       { title: "企业状态", key: "state", ...columnRole.status(88), render: (_, row) => <StatusPill tone={row.state === "active" ? "success" : "neutral"}>
         {row.state === "active" ? "已开通" : "暂停新增业务"}</StatusPill> },
-      { title: "企业管理员", key: "admin", ...columnRole.compact(96), render: (_, row) => row.administratorId ? "已指定" : "未指定" },
+      ...(statisticsOnly ? [] : [{ title: "企业管理员", key: "admin", ...columnRole.compact(96), render: (_: unknown, row: Enterprise) => row.administratorId ? "已指定" : "未指定" }]),
       { title: "登记时间", key: "registered", ...columnRole.dateTime(136), render: (_, row) => <TabularText>{shortAt(row.createdAt)}</TabularText> },
       { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(136), render: (_, row) => <TabularText>{shortAt(row.updatedAt)}</TabularText> },
       { title: "操作", ...columnRole.actions(104), render: (_, row) => <RowActions>{actions(row)}</RowActions> },

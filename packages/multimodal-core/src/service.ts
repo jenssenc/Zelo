@@ -189,7 +189,7 @@ export interface EnterpriseAccess {
   dataScope: "all" | "organization" | "own";
   /** 政府跨企业读取须有独立权限且原数据范围为all；企业成员关系仍由仓储逐对象核对。 */
   globalRead: boolean;
-  supervisionRead?: boolean; directoryPermissions?: Permission[];
+  supervisionRead?: boolean; admissionRead?: boolean; directoryPermissions?: Permission[];
   membersRead?: boolean; enterpriseRead?: boolean;
   authorizedAdministratorId?: string;
   administratorScope?: { dataScope: "all" | "organization" | "own"; organizationId: string | null };
@@ -757,7 +757,22 @@ export class MultimodalService {
   }
   page(principal: CorePrincipal, input: unknown) {
     const query = EnterpriseQuery.parse(input);
-    return this.execution.run({ principal, permission: "enterprise:read", purpose: "business" }, (store, access) => store.page(query, access));
+    return this.execution.run({ principal, permission: "enterprise:read", purpose: "business" }, async (store, access) => {
+      if (!access.supervisionRead || access.admissionRead || access.operationsRead) return store.page(query, access);
+      // 监管选择统计对象仅需运营中的主体，先限制状态再分页，不能从总数推断未审核的申请。
+      if (!access.reportingPermissions.includes("reporting:read") || !access.enterpriseRead || access.dataScope !== "all"
+        || (query.state !== "active" && query.state !== "suspended"))
+        throw new MultimodalError("denied", "监管仅可查询已开通或暂停新增业务的统计对象");
+      const page = await store.page(query, access);
+      const rows = page.rows.map(row => {
+        if (row.tenantId !== access.tenantId || row.state !== query.state) throw new MultimodalError("denied", "监管范围已变化");
+        // 历史合同要求联系信息为非空文本。只在响应中标明已隐藏，原企业资料不变。
+        return { ...row, contactName: "按权限隐藏", contactPhone: "按权限隐藏", evidence: "按权限隐藏",
+          createdBy: "按权限隐藏", organizationId: null, administratorId: null, reviewedBy: null, reviewNote: null, reviewedAt: null };
+      });
+      await access.revalidate?.();
+      return { rows, total: page.total };
+    });
   }
   async assertEnterpriseReadIn(store: EnterpriseRepository, access: EnterpriseAccess, id: string) {
     if (!access.enterpriseRead) throw new MultimodalError("denied", "缺少当前企业资料读取权限");
@@ -766,7 +781,11 @@ export class MultimodalService {
   get(principal: CorePrincipal, id: string) {
     Id.parse(id);
     return this.execution.run({ principal, permission: "enterprise:read", purpose: "business" },
-      async (store, access) => this.visible(store, await store.find(id), access));
+      async (store, access) => {
+        if (access.supervisionRead && !access.admissionRead && !access.operationsRead)
+          throw new MultimodalError("denied", "统计监察不能读取原企业登记材料");
+        return this.visible(store, await store.find(id), access);
+      });
   }
   receipt(principal: CorePrincipal, operationId: string) {
     Id.parse(operationId);

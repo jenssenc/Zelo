@@ -55,7 +55,7 @@ function OrderDetail() {
         throw new Error("报价与当前询价不符");
       return { current: rows.reduce<typeof rows[number] | undefined>((latest, row) => !latest || row.version > latest.version ? row : latest, undefined) };
     } });
-  const latest = quotes.error || quotes.isPlaceholderData ? undefined : quotes.data?.current;
+  const latest = quotes.error || quotes.isFetching || quotes.isPlaceholderData ? undefined : quotes.data?.current;
   const canPrepareQuote = Boolean(quoteSource?.share.state === "open" && quoteSource.inquiry.state === "invited" && !inquiry.isFetching
     && quotes.isSuccess && !quotes.isFetching && !quotes.isPlaceholderData);
   const value = document?.value, permission = action === "approve" || action === "reject" ? "orders:review" : "orders:manage";

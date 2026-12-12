@@ -75,7 +75,21 @@ function OnboardingReview() {
   </CorePage>;
 }
 
+// 监管查统计维度，企业档案和准入材料另按管理职责开放。
+function useStatisticsOnly() {
+  const { can } = useDirectoryNavigation();
+  return can("supervision:read") && !["platform-operations:read", "onboarding:review", "onboarding:activate", "onboarding:suspend"].some(can);
+}
+function SupervisionEntry() {
+  const { can } = useDirectoryNavigation();
+  return <CorePage actions={can("reporting:read") ? [{ id: "statistics", kind: "navigate", label: "统计与监管", to: page("reporting") }] : []}>
+    <Alert type="info" title="当前岗位仅可查看获权统计，企业登记材料由准入人员查阅" />
+  </CorePage>;
+}
 function EnterprisesPage() {
+  return useStatisticsOnly() ? <SupervisionEntry /> : <EnterpriseRegistry />;
+}
+function EnterpriseRegistry() {
   const directory = useDirectoryNavigation();
   const operational = (row: Enterprise) => row.state === "active" || row.state === "suspended";
   const { request, queryKey } = useCoreRequest(), navigate = useNavigation();
@@ -141,6 +155,9 @@ function EnterprisesPage() {
   </CorePage>;
 }
 function EnterpriseDetailPage() {
+  return useStatisticsOnly() ? <SupervisionEntry /> : <EnterpriseRecord />;
+}
+function EnterpriseRecord() {
   const id = useCorePageHost().params?.enterpriseId;
   if (!id) throw new Error("企业详情缺少登记路由参数");
   const { request, queryKey } = useCoreRequest(), session = useCoreSession(), navigate = useNavigation();
@@ -257,6 +274,7 @@ function EnterpriseForm({ kind }: { kind: EditKind }) {
 }
 function SetupPage() {
   const setting = useCoreBinding(MULTIMODAL_CORE_ID);
+  if (!setting.canManage) return <CorePage><Alert type="info" title="业务绑定由租户管理员维护" /></CorePage>;
   const actions: CoreAdminPageAction<unknown>[] = [];
   if (setting.original && setting.canManage) actions.push({ id: "reconcile", kind: "command", intent: "review", label: "核对原设置", emphasis: "primary", disabled: setting.busy, execute: setting.reconcile });
   else if (setting.binding) actions.push({ id: "open", kind: "navigate", label: "进入物流企业管理", emphasis: "primary", to: page("carrier-management") });

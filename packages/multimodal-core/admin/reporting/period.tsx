@@ -10,7 +10,16 @@ import { enterpriseOperationFailure, useEnterpriseOperation } from "../operation
 import { RecordFacts, RecordDetailStack, Table as ReadTable, ListSection } from "@rental-os/platform-admin/ui";
 import { shortAt, columnRole } from "../list-ui";
 import { destination, options, reportTime, periodCategoryLabels, permit, reportPath, useReportingNavigation, type ReportingAdminContext } from "./shared";
-export function PeriodPage({ context }: { context?: ReportingAdminContext }) { const { params } = useReportingNavigation(); return <PeriodForm key={`${params.enterpriseId}:${params.recordId}`} context={context} />; }
+export function PeriodPage({ context }: { context?: ReportingAdminContext }) {
+  const { params, can } = useReportingNavigation();
+  if (!can("settlements:read") && !can("reporting:period"))
+    return <CorePage actions={[{ id: "back", kind: "navigate", label: "返回统计", slot: "navigation",
+      to: destination("reporting-workspace", { enterpriseId: params.enterpriseId }) }]}>
+      <Alert type="info" title="当前岗位未获准查阅期间财务资料" />
+    </CorePage>;
+  return <AuthorizedPeriod context={context} />;
+}
+function AuthorizedPeriod({ context }: { context?: ReportingAdminContext }) { const { params } = useReportingNavigation(); return <PeriodForm key={`${params.enterpriseId}:${params.recordId}`} context={context} />; }
 function PeriodForm({ context }: { context?: ReportingAdminContext }) {
   const { params, can } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<PeriodData>();
   const initialized = useRef(false), lifetime = useRef(new AbortController()), [importError, setImportError] = useState<unknown>(), operation = useEnterpriseOperation(enterpriseId);
