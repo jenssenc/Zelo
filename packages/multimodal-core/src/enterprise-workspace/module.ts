@@ -1,13 +1,12 @@
 /** 无调用方指定的用户、企业或租户参数。沿现有企业读取权限和登录事务，不创建新权限。 */
 import { Controller, Get, Header, Inject, Param, Query } from "@nestjs/common";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { multimodalNative } from "../mysql";
 import type { MultimodalExecution } from "../service";
 import type { SubdomainModuleContribution } from "../subdomains/contracts";
 import { MULTIMODAL_HTTP_PRINCIPAL, MULTIMODAL_HTTP_SERVICE, invokeMultimodalHttp,
   type MultimodalHttpPrincipalSource } from "../subdomains/http-runtime";
 import { WORKSPACE_HTTP } from "./http";
-import { EnterpriseWorkspaceService } from "./service";
+import { createWorkspaceServices, type EnterpriseWorkspaceService } from "./service";
 
 export function currentWorkplaces(service: EnterpriseWorkspaceService, principal: CorePrincipal, input: unknown) {
   WORKSPACE_HTTP.currentWorkplaces.query.parse(input);
@@ -30,9 +29,6 @@ export class EnterpriseWorkspaceController {
       return this.service.profile(p,route.params.parse(params).enterpriseId);
     });
   }
-}
-export function createWorkspaceServices({execution}:{execution:MultimodalExecution}) {
-  return {enterpriseWorkspace:new EnterpriseWorkspaceService(execution,multimodalNative)};
 }
 type Services=ReturnType<typeof createWorkspaceServices>;
 export const enterpriseWorkspaceModule = {

@@ -3,7 +3,7 @@ import { StoredProcurementReceivableReceipt as ProcurementReceivableStoredSchema
 import type { ProcurementReceivableRepository } from "./settlements/procurement-receivables/ports";
 import { createProcurementAcceptanceReader } from "./finance-procurement-receivable-source";
 import { createHash, randomUUID } from "node:crypto";
-import { createWorkspaceServices } from "./enterprise-workspace/module";
+import { createWorkspaceServices } from "./enterprise-workspace/service";
 import { createPlanEtaServices, type PlanEtaModuleServices } from "./optimization/eta-services";
 import type { PlanEtaRepository, StoredPlanEtaReceipt } from "./optimization/eta-ports";
 import type { OptimizationPermission } from "./optimization/contracts";

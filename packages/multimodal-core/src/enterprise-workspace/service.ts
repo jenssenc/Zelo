@@ -1,7 +1,7 @@
 /** 同一认证事务读取当前用户的有效岗位。建档、同组织或曾经任职均不代表当前成员。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
-import type { MultimodalSqlTransaction } from "../mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../mysql";
 import type { MultimodalExecution, MultimodalRepository } from "../service";
 import { assertOperationsEnterprises } from "../reporting/operations/access";
 import { Id } from "../enterprise-contracts";
@@ -62,4 +62,8 @@ export class EnterpriseWorkspaceService {
       return scope;
     });
   }
+}
+
+export function createWorkspaceServices({execution}:{execution:MultimodalExecution}) {
+  return {enterpriseWorkspace:new EnterpriseWorkspaceService(execution,multimodalNative)};
 }
