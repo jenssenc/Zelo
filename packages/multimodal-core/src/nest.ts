@@ -371,6 +371,8 @@ export class MultimodalController {
   ordersPage(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.orders.ordersPage(who, params, query)); }
   @Get(HTTP.ordersGet.path) @Header("Cache-Control", "no-store")
   ordersGet(@Param() params: unknown) { return this.invoke(who => this.orders.ordersGet(who, params)); }
+  @Get(HTTP.ordersQuoteCollectionChoices.path) @Header("Cache-Control", "no-store")
+  ordersQuoteCollectionChoices(@Param() params: unknown) { return this.invoke(who => this.orders.ordersQuoteCollectionChoices(who, params)); }
   @Get(HTTP.ordersInquiry.path) @Header("Cache-Control", "no-store")
   ordersInquiry(@Param() params: unknown) { return this.invoke(who => this.orders.ordersInquiry(who, params)); }
   @Post(HTTP.ordersReceive.path) @HttpCode(200)

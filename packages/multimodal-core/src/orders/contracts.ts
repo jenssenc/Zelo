@@ -145,6 +145,12 @@ export const OrdersReceiptSchema = z.object({ operationId: Id, tenantId: Platfor
 export type OrdersReceipt = z.infer<typeof OrdersReceiptSchema>;
 export const OrdersReceiptLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("recorded"), receipt: OrdersReceiptSchema }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()]);
+/** 仅供办理原询价时选择，禁止把财务目录或完整账号投影到候选。 */
+export const QuoteCollectionChoices = z.object({
+  enterpriseId: Id, inquiryId: Id, accounts: z.array(z.object({
+    id: Id, bankName: AccountSchema.shape.bankName, lastFour: z.string().length(4)
+  }).strict())
+}).strict();
 export const InquiryView = z.object({ inquiry: InquiryTargetSchema, share: DemandShareSchema, requesterUserId: PlatformId, payload: DemandPayload }).strict();
 export const RepeatDemandDraft = z.object({ sourceDemandId: Id, evidence: TransportEvidence, payloadDraft: z.discriminatedUnion("kind", [
   TransportDemandPayload.extend({ readyFrom: At.nullable(), readyUntil: At.nullable(), requestedArrivalAt: At.nullable() }),

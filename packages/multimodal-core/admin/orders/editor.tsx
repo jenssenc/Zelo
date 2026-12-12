@@ -6,7 +6,7 @@ import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChange
 import { FormSection, Switch } from "@rental-os/platform-admin/ui";
 import { BillingCalculationSchema, CalculateBilling, type BillingCalculation } from "../../src/billing/contracts";
 import { ContractLinePricing } from "../../src/billing/contract-line-pricing";
-import { InquiryView, OrderDocumentSchema, SaveQuote } from "../../src/orders/contracts";
+import { InquiryView, OrderDocumentSchema, QuoteCollectionChoices, SaveQuote } from "../../src/orders/contracts";
 import { TrunkFormationChoices, TrunkFormationCondition } from "../../src/orders/trunk-formation-contracts";
 import { ReferenceSelect } from "../transport-resources/fields";
 import { demandUnit, dateField, destination, noteField, options, OrderChoice, OrderOperationFeedback, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
@@ -67,9 +67,18 @@ function QuoteEditor() {
     if (document.kind !== "quote" || document.value.enterpriseId !== enterpriseId || document.value.inquiryId !== inquiryId) throw new Error("原报价关系不符"); return document.value;
   } });
   const previous = original.data, editing = quoteId !== "new" && mode === "edit", operation = useOrderOperation(editing ? quoteId : undefined, enterpriseId);
+  const choices = useQuery({ queryKey: [...queryKey, "quote-collection", enterpriseId, inquiryId], meta: { liveRefresh: false },
+    enabled: !!inquiry.data && !inquiry.error && !operation.receipt && !operation.unknown, gcTime: 0, refetchOnMount: "always",
+    queryFn: async ({ signal }) => {
+      const result = QuoteCollectionChoices.parse(await request(`/enterprises/${enterpriseId}/inquiries/${inquiryId}/collection-choices`, { signal }));
+      if (result.enterpriseId !== enterpriseId || result.inquiryId !== inquiryId) throw new Error("收款选项与原询价不符");
+      return result.accounts;
+    } });
+  const accounts = choices.isSuccess && choices.isFetchedAfterMount && !choices.isFetching && !choices.isPlaceholderData ? choices.data : [];
+  const hasAccountSource = accounts.length > 0;
   const unavailable = !inquiry.data || Boolean(inquiry.error) || inquiry.isFetching || quoteId !== "new" && (!previous || Boolean(original.error) || original.isFetching);
-  const editor = useCoreForm({ form, permissions: permit("orders:manage"), disabled: unavailable || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), onSave: async values => {
-    if (!inquiry.data || unavailable || editing && previous?.state !== "draft") throw new Error("原询价或报价版本不可编辑");
+  const editor = useCoreForm({ form, permissions: permit("orders:manage"), disabled: unavailable || !hasAccountSource || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), onSave: async values => {
+    if (!inquiry.data || !hasAccountSource || unavailable || editing && previous?.state !== "draft") throw new Error("原询价或报价版本不可编辑");
     const { hasTrunkFormation: enabled, trunkFormationScopeId, trunkFormationDeadline, trunkFormationEvidence, ...complete } = form.getFieldsValue(true);
     const { trunkFormation: _originalCondition, ...terms } = complete.terms as Record<string, unknown>;
     const measurementTolerances = Array.isArray(terms.measurementTolerances) ? terms.measurementTolerances.map((value: { lineId: string; maximumDifference: string; evidence: string }) => ({
@@ -86,6 +95,7 @@ function QuoteEditor() {
       operationId: crypto.randomUUID(), expectedRevision: editing ? previous!.revision : 0,
       ...(editing ? { id: previous!.id } : {}), baseQuoteId: editing ? previous!.baseQuoteId : previous?.id ?? null,
       inquiryId, customerId: inquiry.data.inquiry.customerPartyId, customerUserId: inquiry.data.requesterUserId });
+    if (!accounts.some(row => row.id === body.collectionAccountId)) throw new Error("请重新选择本企业已核验的收款账户");
     return operation.execute(`/enterprises/${enterpriseId}/quotes`, body);
   } });
   const disabled = unavailable || editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt) || !operation.ready || !can("orders:manage");
@@ -106,7 +116,7 @@ function QuoteEditor() {
     to: destination("orders-detail", { enterpriseId, kind: quoteId === "new" ? "inquiry" : "quote", recordId: quoteId === "new" ? inquiryId : quoteId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原保存", pending: operation.busy, execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看报价并提交审核", emphasis: "primary", to: destination("orders-detail", { enterpriseId, kind: "quote", recordId: operation.receipt.records[0].id }) });
-  else actions.push({ id: "save", kind: "save", label: "保存报价草稿", intent: "save", form, onSave: editor.submit, disabled, emphasis: "primary", permissions: permit("orders:manage") },
+  else actions.push({ id: "save", kind: "save", label: "保存报价草稿", intent: "save", form, onSave: editor.submit, disabled: disabled || !hasAccountSource, emphasis: "primary", permissions: permit("orders:manage") },
     { id: "preview", kind: "command", label: "核对原计价", disabled, permissions: permit("billing:calculate"), execute: async () => {
       setPreviewError(undefined); try {
         const values = form.getFieldsValue(true), lines = (values.lines as Array<{ lineId: string; billingInput: object }>).map(line => ({ ...line.billingInput, lineId: line.lineId }));
@@ -119,12 +129,16 @@ function QuoteEditor() {
     <CorePage<Values> title={editing ? "编辑报价草稿" : "创建报价版本"} actions={actions}>
       <QueryState loading={inquiry.isPending || quoteId !== "new" && original.isPending} error={inquiry.error || original.error} onRetry={async () => { await inquiry.refetch({ throwOnError: true }); if (quoteId !== "new") await original.refetch({ throwOnError: true }); }}>{null}</QueryState>
       <OrderOperationFeedback operation={operation} error={editor.error} />
+      {!operation.receipt && !operation.unknown && !unavailable && <QueryState loading={choices.isPending || choices.isFetching} error={choices.error} onRetry={() => choices.refetch({ throwOnError: true })}>
+        {choices.isSuccess && !hasAccountSource && <Alert type="info" title="暂无可用收款账户" description="请财务核实本企业名下的人民币收款账户。" />}
+      </QueryState>}
       {calculation && <Alert type={calculation.status === "ready" ? "info" : "warning"} title={calculation.status === "ready" ? `本次原计价含税 ${calculation.totals!.gross} 元` : "计价依据尚不完整"}
         description="本观察未保存报价或占用优惠。请明确付款节点；提交审核时服务端重新核原规则、价税及权益。" />}
       {Boolean(previewError) && <Alert type="error" title="未取得原计价" description="请核对已发布规则、计量资料与当前计费权限。" />}
       <FormSection title="销售方案" description="报价通过内部审核后，客户才能查看。">{dateField(["validUntil"], "报价有效截止", disabled)}{noteField(["planSummary"], "方案摘要", disabled)}
         {inquiry.data?.payload.kind === "transport" && dateField(["promisedArrivalAt"], "预计到达", disabled)}
-        <Form.Item name="collectionAccountId" label="签约企业收款账户" rules={[{ required: true }]}><OrderChoice kind="account" enterpriseId={enterpriseId} disabled={disabled} /></Form.Item>
+        <Form.Item name="collectionAccountId" label="签约企业收款账户" rules={[{ required: true }]}><Select disabled={disabled || !hasAccountSource} placeholder="选择本企业已核验的收款账户"
+          options={accounts.map(row => ({ value: row.id, label: row.bankName + " · 尾号" + row.lastFour }))} /></Form.Item>
       </FormSection>
       {inquiry.data?.payload.kind === "transport" && <MeasurementToleranceFields cargo={inquiry.data.payload.cargo} disabled={disabled} />}
       <FormSection title="费用与计量"><Form.List name="lines">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`费用 ${field.name + 1}`}>

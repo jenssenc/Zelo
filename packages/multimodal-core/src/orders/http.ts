@@ -1,7 +1,7 @@
 /** 供原Guard/Nest与HTTP合同注册；普通客户、平台需求分派、企业报价各有显式权限，所有写入返回唯一原收据。 */
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { AcceptQuote, AssignInquiry, ConfirmServiceDelivery, DecideRecurringDemand, DemandShareSchema, GenerateRecurringDemands, InquiryView,
+import { AcceptQuote, AssignInquiry, ConfirmServiceDelivery, DecideRecurringDemand, DemandShareSchema, GenerateRecurringDemands, InquiryView, QuoteCollectionChoices,
   OrderDocumentSchema, OrderRecordKind, OrdersPage, OrdersQuery, OrdersReceiptSchema, ReceiveInquiry, RegisterSignature, RepeatDemandDraft, ReviewQuote,
   SaveDemand, SaveQuote, SaveRecurringDemand, SplitDemandShare, SubmitDemand, SubmitQuote, SubmitServiceDelivery, WithdrawDemand, type OrderPermission, type OrdersReceipt } from "./contracts";
 import { CustomerOrderDocument, CustomerOrdersPage } from "./projections";
@@ -27,6 +27,7 @@ type Client = { readonly audience: "client" };
 type OrdersHttp = typeof CUSTOMER_TRANSPORT_PROGRESS_HTTP & typeof CUSTOMER_PROJECT_TRANSPORT_HTTP & {
   ordersPage: Endpoint<typeof OrdersPage> & { params: typeof enterprise; query: typeof enterpriseQuery };
   ordersGet: Endpoint<typeof OrderDocumentSchema> & { params: typeof ownedRecord };
+  ordersQuoteCollectionChoices: Endpoint<typeof QuoteCollectionChoices> & { params: typeof owned };
   ordersInquiry: Endpoint<typeof InquiryView> & { params: typeof owned };
   ordersReceive: Write<typeof ReceiveInquiry> & { params: typeof owned };
   ordersQuoteSave: Write<typeof SaveQuote> & { params: typeof enterprise };
@@ -73,6 +74,7 @@ export const MULTIMODAL_ORDERS_HTTP: OrdersHttp = {
     summary: "只读核对本合同原成团条件、截止与当前有效覆盖量", params: owned, response: TrunkFormationPreview },
   ordersPage: { ...business, method: "GET", path: "enterprises/:enterpriseId/orders", permission: "orders:read", summary: "查询本企业询价、报价和合同", params: enterprise, query: enterpriseQuery, response: OrdersPage },
   ordersGet: { ...business, method: "GET", path: "enterprises/:enterpriseId/orders/:kind/:id", permission: "orders:read", summary: "读取本企业当前合同事实", params: ownedRecord, response: OrderDocumentSchema },
+  ordersQuoteCollectionChoices: { ...business, method: "GET", path: "enterprises/:enterpriseId/inquiries/:id/collection-choices", permission: "orders:manage", summary: "按本企业原询价选择已核验的人民币收款账户，仅返回银行和尾号", params: owned, response: QuoteCollectionChoices },
   ordersInquiry: { ...business, method: "GET", path: "enterprises/:enterpriseId/inquiries/:id", permission: "orders:read", summary: "读取获邀份额及本企业受理信息", params: owned, response: InquiryView },
   ordersReceive: { ...write, startsNewBusiness: true, path: "enterprises/:enterpriseId/inquiries/:id/receive", permission: "orders:manage", summary: "受理询价并生成未成交内部订单号", params: owned, body: ReceiveInquiry },
   ordersQuoteSave: { ...write, startsNewBusiness: true, path: "enterprises/:enterpriseId/quotes", permission: "orders:manage", summary: "保存本企业明确报价版本", params: enterprise, body: SaveQuote.describe(semantic) },
@@ -123,6 +125,7 @@ type CustomerWriteHandler = (principal: CorePrincipal, body: unknown) => Promise
 export type OrdersHttpHandlers = {
   ordersPage: (principal: CorePrincipal, params: unknown, query: unknown) => ReturnType<MultimodalOrdersService["page"]>;
   ordersGet: ReadHandler<Awaited<ReturnType<MultimodalOrdersService["get"]>>>;
+  ordersQuoteCollectionChoices: ReadHandler<Awaited<ReturnType<MultimodalOrdersService["quoteCollectionChoices"]>>>;
   ordersInquiry: ReadHandler<Awaited<ReturnType<MultimodalOrdersService["inquiry"]>>>;
   ordersReceive: WriteHandler; ordersQuoteSave: WriteHandler; ordersQuoteSubmit: WriteHandler; ordersQuoteReview: WriteHandler;
   ordersSignature: WriteHandler; ordersTrunkFormation: WriteHandler; ordersDelivery: WriteHandler;
@@ -155,6 +158,7 @@ export function createOrdersHttpHandlers(service: MultimodalOrdersService): Orde
     ordersTrunkFormationPreview: (principal, params) => { const scope = owned.parse(params); return service.trunkFormation.preview(principal, scope.enterpriseId, scope.id); },
     ordersPage: (principal: CorePrincipal, params: unknown, query: unknown) => service.page(principal, { ...routes.ordersPage.query.parse(paging(query)), ...enterprise.parse(params) }, "enterprise"),
     ordersGet: (principal: CorePrincipal, params: unknown) => { const scope = routes.ordersGet.params.parse(params); return service.get(principal, scope.kind, scope.id, "enterprise", scope.enterpriseId); },
+    ordersQuoteCollectionChoices: (principal: CorePrincipal, params: unknown) => { const scope = owned.parse(params); return service.quoteCollectionChoices(principal, scope.enterpriseId, scope.id); },
     ordersInquiry: (principal: CorePrincipal, params: unknown) => { const scope = owned.parse(params); return service.inquiry(principal, scope.enterpriseId, scope.id); },
     ordersReceive: (principal: CorePrincipal, params: unknown, body: unknown) => { const scope = owned.parse(params); return service.quotes.receive(principal, scope.enterpriseId, scope.id, ReceiveInquiry.parse(body)); },
     ordersQuoteSave: (principal: CorePrincipal, params: unknown, body: unknown) => service.quotes.save(principal, enterprise.parse(params).enterpriseId, SaveQuote.parse(body)),

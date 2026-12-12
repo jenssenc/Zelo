@@ -1,7 +1,7 @@
 /** 询价、报价与合同的模块入口；宿主供原身份事务，客户读取逐对象核原成员关系并采用专用字段投影。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
-import { OrderDocumentSchema, OrdersQuery, type OrderDocument, type OrderRecordKind } from "./contracts";
+import { OrderDocumentSchema, OrdersQuery, QuoteCollectionChoices, type OrderDocument, type OrderRecordKind } from "./contracts";
 import type { OrdersContext, OrdersDependencies, OrdersExecution, OrdersReadScope } from "./ports";
 import { OrdersWorkflow, orderDenied } from "./context";
 import { OrdersDemands } from "./demands";
@@ -114,6 +114,30 @@ export class MultimodalOrdersService {
     this.workflow.require(context, mode === "customer" ? "orders:self" : mode === "pool" ? "inquiries:assign" : "orders:read");
     const value = await this.workflow.get(context, kind, id), document = OrderDocumentSchema.parse({ kind, value });
     await this.assertReadIn(context, document, mode, enterpriseId); return this.project(context, document, mode === "customer", true);
+  }
+  /** 原销售方在可报价份额内选择已核准账户。沿报价办理岗位核权，不开放财务目录。 */
+  quoteCollectionChoices(principal: CorePrincipal, enterpriseId: string, id: string) {
+    return this.workflow.execution.run({ principal, permission: "orders:manage", purpose: "business" }, async (store, access) => {
+      const context = this.workflow.context(principal, { store, access });
+      this.workflow.require(context, "orders:read");
+      const seller = await this.workflow.enterprise(context, enterpriseId, "orders:manage", true, true);
+      const inquiry = await this.workflow.get(context, "inquiry", id);
+      if (inquiry.tenantId !== access.tenantId || inquiry.enterpriseId !== enterpriseId || inquiry.state !== "invited" || !inquiry.customerPartyId)
+        throw new MultimodalError("denied", "当前询价未受理或不属于本企业");
+      const share = await this.workflow.get(context, "share", inquiry.shareId);
+      const demand = await this.workflow.get(context, "demand", inquiry.demandId);
+      if (demand.tenantId !== access.tenantId || ["draft", "accepted", "withdrawn"].includes(demand.state)
+        || await store.orders.acceptedOrder(share.id) || share.tenantId !== access.tenantId || share.demandId !== inquiry.demandId || share.state !== "open")
+        throw new MultimodalError("state_conflict", "该询价份额已停止报价");
+      await this.projects.scopeIn(context, share);
+      await this.workflow.customerParty(context, enterpriseId, inquiry.customerPartyId, demand.requesterUserId, false, true);
+      const accounts = (await store.directory.accounts(enterpriseId, null))
+        .filter(row => row.tenantId === access.tenantId && row.enterpriseId === enterpriseId && row.partyId === null
+          && row.state === "verified" && row.accountName === seller.legalName && row.currency === "CNY")
+        .map(row => ({ id: row.id, bankName: row.bankName, lastFour: row.accountNumber.slice(-4) }));
+      await this.workflow.enterprise(context, enterpriseId, "orders:manage", true, true);
+      return QuoteCollectionChoices.parse({ enterpriseId, inquiryId: id, accounts });
+    });
   }
   inquiry(principal: CorePrincipal, enterpriseId: string, id: string) {
     return this.workflow.execution.run({ principal, permission: "orders:read", purpose: "business" }, async (store, access) => {
