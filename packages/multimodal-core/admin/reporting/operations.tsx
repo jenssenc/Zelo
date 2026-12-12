@@ -7,7 +7,7 @@ import { FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
 import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
 import { OperationsDataset, OperationsQuery, OperationsResult, OperationsStatisticsQuery, OperationsStatisticsResult, type OperationsRow, type OperationsStatisticRow } from "../../src/reporting/operations/contracts";
 import { MetricId, ReportMode } from "../../src/reporting/contracts";
-import { at, permit, useReportingNavigation } from "./shared";
+import { at, permit, useReportingNavigation, ReportQueryFields } from "./shared";
 import { OperationsEnterpriseProfile } from "../../src/enterprise-workspace/contracts";
 const labels: Record<OperationsDataset, string> = { enterprises: "企业", customers: "客户", relationships: "成员与合作关系", projects: "运输项目", contracts: "合同", waybills: "运单",
   cargo: "货物", exceptions: "异常", charges: "实际费用", movements: "款项", refunds: "退款", invoice_requests: "开票申请", invoice_books: "真实票据",
@@ -158,10 +158,7 @@ function OperationsWorkspace() {
       {mode === "statistics" && <FormSection title="统计口径">
         <Form.Item name="metric" label="指标" rules={[{ required: true }]}><Select options={MetricId.options.map(value => ({ value, label: metricLabels[value] }))} /></Form.Item>
         <Form.Item name="section" label="明细方式"><Select options={[{ value: "sources", label: "组成记录" }, { value: "groups", label: "分组汇总" }]} /></Form.Item>
-        {[["from", "开始时间（含时区）"], ["until", "结束时间（不含）"], ["cutoff", "来源截止时间"], ["timeZone", "业务时区"]].map(([name, label]) =>
-          <Form.Item key={name} name={name} label={label} rules={[{ required: true }]}><Input /></Form.Item>)}
-        {[["customerId", "客户编号"], ["routeId", "线路编号"], ["region", "区域"], ["comparisonFrom", "同比期间开始（可选）"], ["comparisonUntil", "同比期间结束（可选）"]].map(([name, label]) =>
-          <Form.Item key={name} name={name} label={label}><Input /></Form.Item>)}
+        <ReportQueryFields />
         <Form.Item name="transportMode" label="运输方式"><Select allowClear options={ReportMode.options.map(value => ({ value, label: { road: "公路", rail: "铁路", water: "水运", air: "航空", transfer: "中转" }[value] }))} /></Form.Item>
       </FormSection>}
       {mode === "records" && target && <MultimodalList<ResultRow> query={query} queryKey={key} rowKey={row => `${row.enterpriseId}:${row.dataset}:${row.id}`} caption={labels[target.dataset]} pagination={{ offset: target.offset, limit: target.limit,

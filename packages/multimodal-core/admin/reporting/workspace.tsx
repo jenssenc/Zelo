@@ -2,14 +2,14 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
-import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, Form, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
 import { ReportOutputSchema, ReportQuery } from "../../src/reporting/contracts";
 import { ReportingReceiptSchema } from "../../src/reporting/receipts";
 import { businessWeekWindow } from "../../src/reporting/time-window";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
 import { ReportingOutput } from "./view";
-import { destination, permit, reportPath, useReportingNavigation, type ReportingAdminContext } from "./shared";
+import { destination, permit, reportPath, useReportingNavigation, ReportQueryFields, type ReportingAdminContext } from "./shared";
 type Values = { from: string; until: string; timeZone: string; cutoff: string; scope: "enterprise" | "supervision"; customerId?: string; routeId?: string; mode?: string; region?: string; comparisonFrom?: string; comparisonUntil?: string };
 export function ReportingWorkspace({ context, direct }: { context?: ReportingAdminContext; direct?: string }) {
   const { params } = useReportingNavigation(), { queryKey } = useCoreRequest(); return <Workspace key={JSON.stringify([queryKey, params, direct])} context={context} direct={direct} />;
@@ -47,7 +47,7 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
     disabled: !ready || operation.busy || operation.unknown || !operation.ready, execute: () => {
       if (!ready) throw new Error("请先完成本次报表核对后再保存");
       return operation.execute(reportPath(enterpriseId, "reports"), {
-        kind: target.query.filter.mode ?? "overview", title: `${target.query.filter.mode ?? "综合"}周期报告`, query: target.query, evidence: "财务按当前查询参数保存原来源截止报告" });
+        kind: target.query.filter.mode ?? "overview", title: `${target.query.filter.mode ? ({ road:"公路", rail:"铁路", water:"水运", air:"航空", transfer:"中转" })[target.query.filter.mode] : "综合"}周期报告`, query: target.query, evidence: "财务按当前查询参数保存原来源截止报告" });
     } });
   if (operation.unknown) actions.push({ id: "receipt", kind: "command", label: "核对原保存结果", intent: "review", execute: () => operation.reconcile() });
   return <Form form={form} layout="vertical" initialValues={initial} {...editor.formProps} onValuesChange={(changed, values) => { editor.formProps.onValuesChange?.(changed, values); setTarget(undefined); }}><UnsavedChangesGuard dirty={operation.unknown} busy={editor.busy || operation.busy} />
@@ -56,8 +56,7 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
       {Boolean(editor.error || operation.failure) && <Alert type="error" title="查询或保存未完成" description={enterpriseOperationFailure(editor.error || operation.failure)} />}
       {receipt && <Alert type="success" title="已保存原周期报告" description={receipt.operationId} />}
       <FormSection title="统计口径"><Form.Item name="scope" label="当前读取范围" rules={[{ required: true }]}><Select options={[{ value: "enterprise", label: observer ? "所选物流企业" : "本企业" }, ...(can("supervision:read") ? [{ value: "supervision", label: "全市监管统计" }] : [])]} /></Form.Item>
-        {[["from", "开始时间（含时区）"], ["until", "结束时间（不含）"], ["cutoff", "来源截止时间"], ["timeZone", "业务时区"]].map(([name, label]) => <Form.Item key={name} name={name} label={label} rules={[{ required: true }]}><Input /></Form.Item>)}
-        {[["customerId", "客户"], ["routeId", "线路"], ["region", "区域"], ["comparisonFrom", "同比期间开始（可选）"], ["comparisonUntil", "同比期间结束（可选）"]].map(([name, label]) => <Form.Item key={name} name={name} label={label}><Input /></Form.Item>)}
+        <ReportQueryFields />
         <Form.Item name="mode" label="运输方式"><Select allowClear options={[{ value: "road", label: "公路" }, { value: "rail", label: "铁路" }, { value: "water", label: "水运" }, { value: "air", label: "航空" }, { value: "transfer", label: "中转" }]} /></Form.Item>
       </FormSection>
       {target && <QueryState transitionKey={JSON.stringify([target, query.fetchStatus])} loading={query.isPending || query.isFetching || query.isPlaceholderData} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{ready && query.data && <ReportingOutput value={query.data} />}</QueryState>}
