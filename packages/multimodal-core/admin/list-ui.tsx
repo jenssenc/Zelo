@@ -84,7 +84,9 @@ export function shortDate(value: string | null | undefined, empty = "未提供")
 /** 列表内安全展示长 UUID，悬停可读完整原编号，不撑破列宽。 */
 export function ShortCode({ value, empty = "—" }: { value?: string | null; empty?: string }) {
   if (!value) return <span className={styles.codeText}>{empty}</span>;
-  const compact = value.length > 22 && /^[0-9a-f-]{32,}$/i.test(value) ? `${value.slice(0, 8)}…${value.slice(-4)}` : value;
+  const compact = /^MM-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
+    ? value.slice(0, 11) + "…" + value.slice(-4)
+    : value.length > 22 && /^[0-9a-f-]{32,}$/i.test(value) ? value.slice(0, 8) + "…" + value.slice(-4) : value;
   return <span className={styles.codeText} title={value}>{compact}</span>;
 }
 

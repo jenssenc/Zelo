@@ -269,7 +269,9 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
     { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },
     actionCol,
   ] : kind === "order" ? [
-    { title: "合同编号", key: "number", ...columnRole.code(168), render: (_, record) => record.kind === "order" ? <TabularText>{record.value.internalNumber}</TabularText> : "—" },
+    { title: "合同编号", key: "number", ...columnRole.code(166), render: (_, record) => record.kind === "order" ?
+      <ShortCode value={record.value.internalNumber} /> : "—" },
+    { title: "状态", key: "state", ...columnRole.status(108), render: (_, record) => <StatusPill tone={orderStateTone(record.value.state)}>{orderStatus(record)}</StatusPill> },
     { title: "销售企业", key: "seller", ...columnRole.text(180), render: (_, r) => r.kind === "order" &&
       (r.value.acceptedQuote?.seller.legalName ?? (r.value.state === "received" ? "尚未成交" : "待核实")) },
     { title: "客户主体", key: "customer", ...columnRole.primary(200), render: (_, record) => record.kind === "order" ? <DataTableText primary={record.value.acceptedQuote?.customer.legalName ?? <ShortCode value={record.value.customerId} />} /> : "—" },
@@ -290,8 +292,7 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
     { title: "合同 / 发运条件", key: "gates", ...columnRole.text(150), render: (_, r) => r.kind === "order" &&
       (r.value.gateProjection ? <DataTableText primary={gateLabels[r.value.gateProjection.contract]}
         secondary={gateLabels[r.value.gateProjection.dispatch]} /> : "尚未核对") },
-    { title: "成交时间", key: "time", ...columnRole.dateTime(144), render: (_, r) => r.kind === "order" && shortAt(r.value.acceptedAt) },
-    { title: "状态", key: "state", ...columnRole.status(108), render: (_, record) => <StatusPill tone={orderStateTone(record.value.state)}>{orderStatus(record)}</StatusPill> },
+    { title: "成交时间", key: "time", ...columnRole.dateTime(144), render: (_, r) => r.kind === "order" && shortAt(r.value.acceptedAt, r.value.state === "received" ? "未成交" : "待核实") },
     { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },
     actionCol,
   ] : kind === "inquiry" ? [

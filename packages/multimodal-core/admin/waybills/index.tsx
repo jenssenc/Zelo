@@ -95,7 +95,7 @@ function TaskList({ enterpriseId, writable }: { enterpriseId: string; writable: 
     controls={<ListFilterItem label="任务来源"><Segmented value={side} options={[{ value: "supplier", label: "其他企业委托" }, { value: "owner", label: "本方组织执行" }]} onChange={next => setTaskPage({ side: next as typeof side, offset: 0, limit })} /></ListFilterItem>}
     pagination={{ offset, limit, onChange: (next, size) => setTaskPage({ side, offset: next, limit: size }) }} columns={[
       { title: "承运任务", key: "task", ...columnRole.primary(220), render: (_, value) => <DataTableText primary={value.segment.title} secondary={`委托版本 v${value.commissionVersion}`} /> },
-      { title: "主订单号", key: "order", ...columnRole.code(156), render: (_, value) => <TabularText>{value.orderNumber}</TabularText> },
+      { title: "主订单号", key: "order", ...columnRole.code(156), render: (_, value) => <ShortCode value={value.orderNumber} /> },
       { title: "运输方式", key: "mode", ...columnRole.compact(88), render: (_, value) => modeLabels[value.segment.mode] },
       { title: "受托货物", key: "cargo", ...columnRole.text(200), render: (_, value) => value.cargo.map(line => `${line.title} ${line.quantity} ${transportUnit(line.unit)}`).join("、") },
       { title: "发运时窗", key: "departureWindow", ...columnRole.dateTime(148), render: (_, value) => <DataTableText primary={shortAt(value.segment.departureFrom)} secondary={"至 " + shortAt(value.segment.departureUntil)} /> },
@@ -232,7 +232,7 @@ function EnterpriseWaybills({ direct }: { direct?: string } = {}) {
             : <TabularText>{"number" in row.value ? row.value.number : row.kind === "booking" ? row.value.railwayRequest?.number ?? row.value.requestedSchedule?.code ?? "未指定班次"
             : "—"}</TabularText> },
         { title: ({ waybill: "主订单号", trip: "计划发运", capacity: "占用开始", document: "签发方", booking: "联系人" })[view], key: "relation", ...(view === "trip" || view === "capacity" ? columnRole.dateTime(148) : view === "waybill" ? columnRole.code(168) : columnRole.text(148)),
-          render: (_, row) => row.kind === "waybill" ? <TabularText>{row.value.orderNumber}</TabularText> : row.kind === "trip" ? <TabularText>{shortAt(row.value.departureAt)}</TabularText>
+          render: (_, row) => row.kind === "waybill" ? <ShortCode value={row.value.orderNumber} /> : row.kind === "trip" ? <TabularText>{shortAt(row.value.departureAt)}</TabularText>
             : row.kind === "capacity" ? <TabularText>{shortAt(row.value.from)}</TabularText> : row.kind === "document" ? row.value.issuer : row.value.contactName },
         { title: view === "capacity" ? "占用结束" : view === "trip" ? "计划到达" : view === "booking" ? "申请编号" : "运输方式", key: "transport", ...(view === "capacity" || view === "trip" ? columnRole.dateTime(148) : view === "booking" ? columnRole.code(148) : columnRole.compact(88)),
           render: (_, row) => row.kind === "trip" ? <TabularText>{shortAt(row.value.arrivalAt)}</TabularText> : row.kind === "capacity" ? <TabularText>{shortAt(row.value.until)}</TabularText>
