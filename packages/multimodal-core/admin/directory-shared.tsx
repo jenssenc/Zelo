@@ -30,6 +30,25 @@ export function useDirectoryNavigation() {
     } };
 }
 
+// 仅控制企业办理入口。业务服务始终按当前身份、企业范围和单据状态重新核权。
+export function useEnterpriseWorkAccess(enterpriseId: string, operation: "orders" | "dispatch") {
+  const host = useCorePageHost(), session = useCoreSession(), { request, queryKey } = useCoreRequest();
+  const enabled = !!session.data && host.canAccess("multimodal", [{ resource: "enterprise", action: "read" }]);
+  const scope = useQuery({ queryKey: [...queryKey, "business-workplace"], enabled, gcTime: 0,
+    refetchOnMount: "always", refetchOnWindowFocus: false, meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      const value = WorkplaceScope.parse(await request("/enterprise-workspaces", { signal }));
+      if (!session.isCurrent("multimodal") || value.tenantId !== session.data?.tenantId || value.userId !== session.data?.subjectId)
+        throw new Error("当前企业岗位已变化，请重新进入");
+      return value;
+    } });
+  const current = enabled && scope.isSuccess && scope.isFetchedAfterMount && !scope.isPlaceholderData ? scope.data : undefined;
+  const member = current && !current.platform && current.rows.find(row => row.enterpriseId === enterpriseId);
+  return { pending: enabled && scope.isPending, error: scope.error, retry: () => scope.refetch({ throwOnError: true }),
+    platform: current?.platform, active: !!member && member.state === "active",
+    allowed: !!member && (member.role === "administrator" || (operation === "orders" ? member.role === "business" : ["dispatch", "operations"].includes(member.role))) };
+}
+
 // 岗位查询只用于收起不适用的企业动作。财务服务仍按当次身份、成员和原对象复核。
 export function useFinanceObserver() {
   const host = useCorePageHost();

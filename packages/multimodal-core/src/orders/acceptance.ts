@@ -17,7 +17,7 @@ export class OrdersAcceptance {
   async readIn(context: OrdersContext, enterpriseId: string, orderId: string, raw: unknown): Promise<OrderAcceptanceView> {
     const params = OrderAcceptanceParams.parse({ enterpriseId, id: orderId }), query = OrderAcceptanceQuery.parse(raw), workflow = this.workflow;
     workflow.context(context.principal, context);
-    if (context.principal.audience !== "operator" || context.access.supervisionRead) return orderDenied("原运输受理凭据仅向本合同企业的当前获权成员开放");
+    if (context.principal.audience !== "operator" || context.access.supervisionRead || context.access.operationsRead || context.access.globalRead) return orderDenied("原运输受理凭据仅向本合同企业的当前获权成员开放");
     await workflow.enterprise(context, params.enterpriseId, "orders:read");
     const order = await workflow.get(context, "order", params.id);
     if (order.enterpriseId !== params.enterpriseId || order.kind !== "transport") return orderDenied("原受理凭据须属于当前企业的运输合同");

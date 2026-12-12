@@ -320,9 +320,19 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
         <Select aria-label="业务状态" allowClear placeholder="全部状态" value={state}
           options={listStates[kind].map(value => ({ value, label: stateLabels[value] ?? value }))}
           onChange={next => setFilters({ ...filters, state: next, offset: 0 })} />
-        {text.trim() !== reference && <Button onClick={() => applySearch(text)}>查询</Button>}</>}
+        {text.trim() !== reference && <Button onClick={() => applySearch(text)}>查询</Button>}
+        {(reference || text || state) && <NativeButton size="sm" variant="secondary" onClick={() => {
+          setDraft(undefined); setFilters({ offset: 0, limit, state: undefined, reference: "" });
+        }}>重置筛选</NativeButton>}</>}
       columns={columns} />
   </CorePage>;
+}
+function PoolAccess({ detail = false }: { detail?: boolean }) {
+  const { can } = useOrdersNavigation();
+  if (!can("platform-operations:read") || !can("inquiries:assign")) return <CorePage>
+    <Alert type="info" title="待受理需求仅向获权的平台分派人员开放" />
+  </CorePage>;
+  return detail ? <PoolDetailPage /> : <OrdersList pool />;
 }
 function PoolDetailPage() {
   const { params } = useOrdersNavigation(), { recordId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Record<string, unknown>>();
@@ -356,7 +366,7 @@ export function ordersPages(): CoreAdminContribution<ComponentType>["pages"] {
     { id: "orders-enterprise", path: "/orders/enterprises/:enterpriseId/:kind", title: "企业询价与合同", parent: "orders", permissions: permit("orders:read"), component: OrdersList },
     { id: "orders-detail", path: "/orders/enterprises/:enterpriseId/:kind/:recordId", title: "询价与合同办理", parent: "orders", permissions: permit("orders:read"), component: OrderDetailPage },
     { id: "orders-quote-edit", path: "/orders/quote/:enterpriseId/:inquiryId/:quoteId/:mode", title: "编辑报价", parent: "orders", permissions: [...permit("orders:read"), ...permit("orders:manage")], component: OrderQuoteEditorPage },
-    { id: "orders-pool", path: "/inquiry-pool", title: "待受理需求", menu: { order: 5 }, permissions: permit("inquiries:assign"), component: () => <OrdersList pool /> },
-    { id: "orders-pool-detail", path: "/inquiry-pool/:recordId", title: "分派询价", parent: "orders-pool", permissions: permit("inquiries:assign"), component: PoolDetailPage }
+    { id: "orders-pool", path: "/inquiry-pool", title: "待受理需求", menu: { order: 5 }, permissions: [...permit("inquiries:assign"), ...permit("platform-operations:read")], component: PoolAccess },
+    { id: "orders-pool-detail", path: "/inquiry-pool/:recordId", title: "分派询价", parent: "orders-pool", permissions: [...permit("inquiries:assign"), ...permit("platform-operations:read")], component: () => <PoolAccess detail /> }
   ];
 }

@@ -1,4 +1,5 @@
 /** 企业报价编辑沿原询价和计费规则；保存草稿、原计价观察与提交审核分开，不能用页面计算冒充成交金额。 */
+import { useEnterpriseWorkAccess } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -42,7 +43,17 @@ function QuotePricingFields({ index, transport, disabled }: { index: number; tra
   </>;
 }
 export function OrderQuoteEditorPage() {
-  const { params } = useOrdersNavigation(); return <QuoteEditor key={`${params.enterpriseId}:${params.inquiryId}:${params.quoteId}:${params.mode}`} />;
+  const { params, can } = useOrdersNavigation();
+  const access = useEnterpriseWorkAccess(params.enterpriseId, "orders");
+  if (!access.allowed || !access.active || !can("orders:manage")) return <CorePage actions={[{
+    id: "back", kind: "navigate", slot: "navigation", label: "返回询价",
+    to: destination("orders-detail", { enterpriseId: params.enterpriseId, recordId: params.inquiryId, kind: "inquiry" })
+  }]}>
+    <QueryState loading={access.pending} error={access.error} onRetry={access.retry}>
+      <Alert type="info" title={access.allowed && !access.active ? "该企业已暂停新增业务" : "请由物流企业获权业务人员办理报价"} />
+    </QueryState>
+  </CorePage>;
+  return <QuoteEditor key={`${params.enterpriseId}:${params.inquiryId}:${params.quoteId}:${params.mode}`} />;
 }
 function QuoteEditor() {
   const { params, can } = useOrdersNavigation(), { enterpriseId, inquiryId, quoteId, mode } = params, { request, queryKey } = useCoreRequest();

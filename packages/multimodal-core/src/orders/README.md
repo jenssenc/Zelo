@@ -1,5 +1,7 @@
 # 询价、报价和合同
 
+[平台分派](demands.ts)须有运营范围及询价分派权，选中的物流企业逐一核对。企业办理按[原服务](context.ts)核对在岗、操作权限和单据状态。平台与监管账号不能代企业受理、签约或审核报价。货主通过官网确认原报价。
+
 [客户适配](client.ts)的每次prepare只允许派发一次写请求；首次发出后，无论响应丢失或再次点击，execute保持原reference并只调用本人原号读取。结果未找到继续unknown，不能换号重发；页面寿命和当前本人身份仍在每次调用前后核对。
 
 原成团失败解除在保存根收据后、同一Native提交前处理原已消费权益：仅`unstarted_no_custody`调用`benefits.returnForCancellation(store, access, enterpriseId, reservationId, operationId)`。原解除操作号作为取消来源，结果须回链同一租户、企业、订单和占用；参加者缺失、来源不符或返还失败均回滚原解除、重订份额、运输取消、索引及权益。普通同号恢复只读原结果，不再次返还。

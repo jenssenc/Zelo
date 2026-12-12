@@ -9,26 +9,8 @@ import { useMultimodalOriginalOperation, transportOperationFailure } from "../tr
 import { at, modeLabels, unitLabels } from "../transport-resources/shared";
 export { at, destination, modeLabels, options, permit, unitLabels, useTransportNavigation as useWaybillsNavigation } from "../transport-resources/shared";
 export { dateField, noteField, quantityField, numericField, textField, ReferenceSelect } from "../transport-resources/fields";
-import { useCorePageHost, useCoreSession } from "@rental-os/platform-admin/core";
-import { WorkplaceScope } from "../../src/enterprise-workspace/contracts";
-
-// 有运单读取权可以追溯，调度动作还要核对当前企业的实际岗位。
-export function useDispatchAccess(enterpriseId: string) {
-  const host = useCorePageHost(), session = useCoreSession(), { request, queryKey } = useCoreRequest();
-  const enabled = !!session.data && host.canAccess("multimodal", [{ resource: "enterprise", action: "read" }]);
-  const scope = useQuery({ queryKey: [...queryKey, "dispatch-workplace"], enabled, gcTime: 0,
-    refetchOnMount: "always", refetchOnWindowFocus: false, meta: { liveRefresh: false },
-    queryFn: async ({ signal }) => {
-      const value = WorkplaceScope.parse(await request("/enterprise-workspaces", { signal }));
-      if (!session.isCurrent("multimodal") || value.tenantId !== session.data?.tenantId || value.userId !== session.data?.subjectId)
-        throw new Error("当前企业岗位已变化，请重新进入");
-      return value;
-    } });
-  const current = enabled && scope.isSuccess && scope.isFetchedAfterMount && !scope.isPlaceholderData ? scope.data : undefined;
-  const member = current && !current.platform && current.rows.find(row => row.enterpriseId === enterpriseId);
-  return { pending: enabled && scope.isPending, error: scope.error, retry: () => scope.refetch({ throwOnError: true }),
-    allowed: !!member && ["administrator", "dispatch", "operations"].includes(member.role) };
-}
+import { useEnterpriseWorkAccess } from "../directory-shared";
+export const useDispatchAccess = (enterpriseId: string) => useEnterpriseWorkAccess(enterpriseId, "dispatch");
 
 export function assignedResource(value: import("../../src/waybills/contracts").WaybillAssignment) {
   switch (value.mode) {

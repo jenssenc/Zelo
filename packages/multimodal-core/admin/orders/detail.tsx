@@ -1,4 +1,5 @@
 /** 询价、审核、签署和独立服务动作共用原详情布局；确认、错误、加载、未保存保护和原结果恢复沿公共组件。 */
+import { useEnterpriseWorkAccess } from "../directory-shared";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -67,9 +68,10 @@ function OrderDetail() {
       const result = TrunkFailureChoices.parse(await request(`/enterprises/${enterpriseId}/orders/${recordId}/planning/trunk-failure-choices`, { signal }));
       if (result.orderId !== recordId) throw new Error("失败依据不属于当前合同"); return result;
     } });
+  const { allowed, active } = useEnterpriseWorkAccess(enterpriseId, "orders");
   const unavailable = !document || Boolean(query.error) || query.isFetching || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt);
-  const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || !action, onSave: async values => {
-    if (!document || !action || unavailable) throw new Error("请选择当前可办理动作");
+  const editor = useCoreForm({ form, permissions: permit(permission), disabled: !allowed || unavailable || !action, onSave: async values => {
+    if (!allowed || !document || !action || !available[action] || unavailable) throw new Error("请选择当前可办理动作");
     const base = { operationId: crypto.randomUUID(), expectedRevision: document.value.revision, evidence: values.evidence };
     if (action === "receive") return operation.execute(`/enterprises/${enterpriseId}/inquiries/${recordId}/receive`, ReceiveInquiry.parse({ ...base, customerId: values.customerId }));
     if (action === "submit") return operation.execute(`/enterprises/${enterpriseId}/quotes/${recordId}/submit`, SubmitQuote.parse({ ...base, couponIds: values.couponIds ?? [] }));
@@ -93,9 +95,9 @@ function OrderDetail() {
     throw new Error("动作与原对象不符");
   } });
   const available: Record<string, string> = {};
-  if (can("orders:manage")) {
-    if (document?.kind === "inquiry" && document.value.state === "invited" && !document.value.customerPartyId && quoteSource?.share.state === "open") available.receive = "关联原客户并受理询价";
-    if (document?.kind === "quote" && document.value.state === "draft") available.submit = "提交报价审核";
+  if (allowed && can("orders:manage")) {
+    if (active && document?.kind === "inquiry" && document.value.state === "invited" && !document.value.customerPartyId && quoteSource?.share.state === "open") available.receive = "关联原客户并受理询价";
+    if (active && document?.kind === "quote" && document.value.state === "draft") available.submit = "提交报价审核";
     if (document?.kind === "order" && document.value.state === "customer_confirmed") {
       if (document.value.signatures.length < 2) available.signature = "登记真实合同签署";
       if (document.value.kind === "service") available.delivery = "提交独立服务回执";
@@ -105,7 +107,7 @@ function OrderDetail() {
         available.trunk_failure_release = "按原干线失败条件解除";
     }
   }
-  if (can("orders:review") && document?.kind === "quote" && document.value.state === "under_review") { available.approve = "审核通过并发给客户"; available.reject = "退回报价"; }
+  if (allowed && can("orders:review") && document?.kind === "quote" && document.value.state === "under_review") { if (active) available.approve = "审核通过并发给客户"; available.reject = "退回报价"; }
   const title = detailTitles[kind] ?? "业务详情";
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: `返回${listTitles[kind] ?? "业务列表"}`,
     slot: "navigation", to: destination("orders-enterprise", { enterpriseId, kind }) }];
@@ -120,14 +122,14 @@ function OrderDetail() {
       if (can("exceptions:read")) actions.push({ id: "transport-exceptions", kind: "navigate", label: "签收与异常", permissions: permit("exceptions:read"),
         disabled: unavailable || editor.busy || editor.dirty, to: destination("exceptions-order", { enterpriseId, orderId: document.value.id, side: "owner" }) });
     }
-    if (document?.kind === "quote" && latest?.id === recordId && canPrepareQuote && document.value.state !== "accepted") {
+    if (allowed && active && document?.kind === "quote" && latest?.id === recordId && canPrepareQuote && document.value.state !== "accepted") {
       const draft = document.value.state === "draft";
       actions.push({ id: "edit", kind: "navigate", label: draft ? "编辑报价" : "创建替代报价版本", permissions: permit("orders:manage"),
         disabled: unavailable || editor.dirty, to: destination("orders-quote-edit", { enterpriseId, inquiryId: document.value.inquiryId, quoteId: recordId, mode: draft ? "edit" : "successor" }) });
     }
     if (document?.kind === "inquiry" && latest) actions.push({ id: "current-quote", kind: "navigate", label: "查看当前报价",
       to: destination("orders-detail", { enterpriseId, kind: "quote", recordId: latest.id }) });
-    if (document?.kind === "inquiry" && document.value.customerPartyId && !latest && canPrepareQuote) actions.push({ id: "quote", kind: "navigate",
+    if (allowed && active && document?.kind === "inquiry" && document.value.customerPartyId && !latest && canPrepareQuote) actions.push({ id: "quote", kind: "navigate",
       label: "创建报价", emphasis: "primary", permissions: permit("orders:manage"), disabled: unavailable || editor.dirty,
       to: destination("orders-quote-edit", { enterpriseId, inquiryId: recordId, quoteId: "new", mode: "new" }) });
     if (action && available[action]) actions.push({ id: "execute", kind: "command", label: available[action], emphasis: "primary", pending: editor.busy || operation.busy, disabled: unavailable,

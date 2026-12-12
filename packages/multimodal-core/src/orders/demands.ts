@@ -1,4 +1,5 @@
 /** 客户需求、互斥份额与获权询价；平台分派仅建立询价对象，不接受报价或替客户拆单。 */
+import { assertOperationsEnterprises } from "../reporting/operations/access";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { AssignInquiry, DemandSchema, DemandShareSchema, InquiryTargetSchema, SaveDemand, SplitDemandShare, SubmitDemand, WithdrawDemand,
   type Demand, type DemandShare, type InquiryTarget, type OrderDocument, type OrdersReceipt } from "./contracts";
@@ -128,7 +129,9 @@ export class OrdersDemands {
   assign(principal: CorePrincipal, shareId: string, input: unknown) {
     const parsed = AssignInquiry.parse(input), workflow = this.workflow;
     return workflow.change(principal, "inquiries:assign", "assign_inquiry", shareId, parsed, true, async context => {
-      workflow.pool(context); await context.store.orders.lockShare(shareId);
+      workflow.pool(context);
+      assertOperationsEnterprises(context.access, parsed.enterpriseIds);
+      await context.store.orders.lockShare(shareId);
       const share = await workflow.get(context, "share", shareId), demand = await workflow.get(context, "demand", share.demandId); expectedOrderRevision(share, parsed.expectedRevision);
       if (share.state !== "open" || !["submitted", "assigned", "partially_accepted"].includes(demand.state)) orderConflict("只能分派当前待成交需求份额");
       const invitations = await this.invite(context, demand, share, parsed.enterpriseIds, parsed.evidence);

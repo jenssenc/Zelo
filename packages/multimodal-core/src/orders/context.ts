@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
+import { assertOperationsEnterprises } from "../reporting/operations/access";
 import { qualificationValidity } from "../directory";
 import { OrderDocumentSchema, OrdersReceiptSchema, type OrderDocument, type OrderPermission, type OrderRecordKind, type OrderRecordOf, type OrdersReceipt, type Quote } from "./contracts";
 import type { OrdersContext, OrdersDependencies, OrdersEvent, OrdersExecution } from "./ports";
@@ -34,13 +35,16 @@ export class OrdersWorkflow {
     this.require(context, "orders:self"); if (userId !== context.access.userId) orderDenied("不能读取或办理他人的需求与订单");
   }
   pool(context: OrdersContext) {
-    this.require(context, "inquiries:assign"); if (context.access.dataScope !== "all") orderDenied("需求池分派须具有完整范围的显式授权");
+    this.require(context, "inquiries:assign");
+    assertOperationsEnterprises(context.access, []);
   }
   async enterprise(context: OrdersContext, enterpriseId: string, permission: OrderPermission, write = false, newBusiness = false) {
     this.require(context, permission);
-    if (write && context.access.supervisionRead) orderDenied("监管身份不能代企业经营办理");
+    if (write && (context.access.supervisionRead || context.access.operationsRead || context.access.globalRead))
+      orderDenied("平台及监管身份不能代物流企业受理、报价或办理合同");
     const enterprise = await context.store.find(Id.parse(enterpriseId));
     if (!enterprise || enterprise.tenantId !== context.access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见");
+    if (context.access.operationsRead) assertOperationsEnterprises(context.access, [enterpriseId]);
     const scope = context.access.dataScope === "all" || context.access.dataScope === "own" && enterprise.createdBy === context.access.userId
       || context.access.dataScope === "organization" && context.access.organizationId !== null && context.access.organizationId === enterprise.organizationId;
     if (!write && context.access.supervisionRead && context.access.dataScope === "all") return enterprise;

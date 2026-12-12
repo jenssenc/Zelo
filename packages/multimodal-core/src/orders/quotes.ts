@@ -148,7 +148,7 @@ export class OrdersQuotes {
   async observeReviewIn(context: OrdersContext, enterpriseId: string, id: string, raw: unknown): Promise<{ status: "unknown" } | { status: "recorded"; receipt: OrdersReceipt }> {
     const input = ReviewQuote.parse(raw), workflow = this.workflow;
     workflow.context(context.principal, context);
-    if (context.principal.audience !== "operator" || context.access.supervisionRead) return orderDenied("原报价办理号仅向当前企业办理人开放");
+    if (context.principal.audience !== "operator" || context.access.supervisionRead || context.access.operationsRead || context.access.globalRead) return orderDenied("原报价办理号仅向当前企业办理人开放");
     await workflow.enterprise(context, enterpriseId, "orders:read");
     const result = await context.store.orders.operation(input.operationId);
     if (result.status === "absent") return { status: "unknown" };
