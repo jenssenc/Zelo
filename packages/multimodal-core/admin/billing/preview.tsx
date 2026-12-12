@@ -32,7 +32,8 @@ function BillingPreviewForm() {
         throw new Error("返回的计费规则与当前企业、记录不一致");
       return value;
     } });
-  const basis = readable && rule.isSuccess && !rule.isPlaceholderData && !rule.isFetching && rule.fetchStatus === "idle" && !rule.error ? rule.data : undefined;
+  const current = readable && rule.isSuccess && !rule.isPlaceholderData && !rule.isFetching && rule.fetchStatus === "idle" && !rule.error ? rule.data : undefined;
+  const basis = current?.state === "published" && current.snapshot ? current : undefined;
   const live = useRef({ calculable, tenantId: session.data?.tenantId, basis }); live.current = { calculable, tenantId: session.data?.tenantId, basis };
   const editor = useCoreForm({ form, permissions: permit("billing:calculate"), disabled: !basis || !calculable,
     onSave: async values => {
@@ -59,7 +60,7 @@ function BillingPreviewForm() {
         throw new Error("返回的费用与本次企业、计费版本或输入依据不一致，请重新核对规则");
       setSaved({ revision: basis.revision, value }); return value;
     } });
-  const unit = basis?.unit, result = basis && !editor.busy && !editor.error && saved?.revision === basis.revision ? saved.value : undefined;
+  const unit = basis?.unit, result = calculable && basis && !editor.busy && !editor.error && saved?.revision === basis.revision ? saved.value : undefined;
   const field = (name: keyof Values, label: string) => <Form.Item name={name} label={label} extra="未知留空，实际为零时填写0。"
     rules={[{ pattern: /^(0|[1-9]\d{0,11})(\.\d{1,6})?$/, message: "填写非负十进制数" }]}><Input inputMode="decimal" disabled={editor.busy} /></Form.Item>;
   return <>
@@ -71,10 +72,10 @@ function BillingPreviewForm() {
       {readable && <QueryState loading={rule.fetchStatus !== "paused" && (rule.isPending || rule.isFetching || rule.isPlaceholderData)} error={rule.error}
         onRetry={() => rule.refetch({ throwOnError: true })}>{rule.fetchStatus === "paused" ? <Alert type="info" title="计费规则读取已暂停，恢复连接后请重新核对" /> : null}</QueryState>}
       {!readable && <Alert type="warning" title="当前计费读取权限不足" />}
-      <Alert type="info" title="费用预估" description="试算不保存报价，不确认实际应收应付，也不占用优惠或资金。" />
+      {current && !basis ? <Alert type="warning" title="该版本无法试算" description="请选择已发布且保留计费依据的规则版本。" /> : <Alert type="info" title="费用预估" description="试算不保存报价，不确认实际应收应付，也不占用优惠或资金。" />}
       {Boolean(editor.error) && <Alert type="error" title="本次费用未能计算，请核对输入、规则及当前权限" />}
       <Form form={form} layout="vertical" {...editor.formProps} onValuesChange={(...args) => { ++generation.current; setSaved(undefined); editor.formProps.onValuesChange?.(...args); }}>
-      <FormSection title="本次计费依据">
+      {(!current || basis) && <FormSection title="本次计费依据">
         {unit && ["piece", "container", "vehicle", "trip", "container_day"].includes(unit) && field("quantity", "件、箱、车或趟数")}
         {unit && ["tonne", "tonne_km", "tonne_day"].includes(unit) && field("weightTonnes", "重量（吨）")}
         {unit === "chargeable_kg" && field("actualWeightKg", "实际重量（千克）")}
@@ -82,7 +83,7 @@ function BillingPreviewForm() {
         {unit === "tonne_km" && field("distanceKm", "可信里程（公里）")}
         {unit?.endsWith("_day") && <Form.Item name="storagePeriod" label="仓储计费期间" extra={`${basis?.storage?.startBasis} → ${basis?.storage?.endBasis}`}><DatePicker.RangePicker showTime disabled={editor.busy} /></Form.Item>}
         <Form.Item name="evidence" label="数量、里程或固定收费依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={editor.busy} /></Form.Item>
-      </FormSection>
+      </FormSection>}
       </Form>
       {result && <ListSection title="试算结果"><Alert type={result.status === "ready" ? "success" : "warning"} title={result.status === "ready" ? "费用试算完成" : "费用依据待齐，暂不能确定总额"} />
         {result.totals && <RecordFacts items={[{ key: "net", label: "未税金额", value: <DataTableMoney formatted={`CNY ${result.totals.net}`} /> },

@@ -42,6 +42,10 @@ function taxRate(profile: TaxProfile): string {
   return percent + (fraction ? "." + fraction : "") + "%";
 }
 
+function hasPublishedBasis(row: RecordValue) {
+  return "snapshot" in row && row.state === "published" && row.snapshot !== null;
+}
+
 function billingSpecSummary(row: RecordValue): string {
   if ("category" in row) return `收 ${row.revenueAccount} / 支 ${row.expenseAccount}`;
   if ("treatment" in row) {
@@ -133,7 +137,7 @@ function BillingListPage({ kind }: { kind: BillingKind }) {
     ),
     actions: (row, afterClose) => <>
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate(`billing-${kind}-detail`, { enterpriseId, recordId: row.id }))}>查看详情</NativeButton>
-      {kind === "rules" && can("billing:calculate") && (
+      {kind === "rules" && hasPublishedBasis(row) && can("billing:calculate") && (
         <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("billing-list-preview", { enterpriseId, recordId: row.id }))}>费用试算</NativeButton>
       )}
     </>,
@@ -181,7 +185,7 @@ function BillingListPage({ kind }: { kind: BillingKind }) {
         { title: "最近修改", dataIndex: "updatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
         { title: "操作", ...columnRole.actions(kind === "rules" ? 136 : 96), render: (_, row) => <RowActions>
           <RowAction onClick={() => navigate(`billing-${kind}-detail`, { enterpriseId, recordId: row.id })}>查看详情</RowAction>
-          {kind === "rules" && can("billing:calculate") && <RowAction onClick={() => navigate("billing-list-preview", { enterpriseId, recordId: row.id })}>试算</RowAction>}
+          {kind === "rules" && hasPublishedBasis(row) && can("billing:calculate") && <RowAction onClick={() => navigate("billing-list-preview", { enterpriseId, recordId: row.id })}>试算</RowAction>}
         </RowActions> },
       ]} />
   </CorePage>;
@@ -202,7 +206,7 @@ function BillingDetailPage({ kind }: { kind: BillingKind }) {
       to: destination(`billing-${kind}-edit`, { enterpriseId, recordId: "new", baseId: recordId }) });
     if (!observer && value.state !== "retired") actions.push({ id: "decide", kind: "open", label: kind === "charges" ? "启停管理" : value.state === "draft" ? "发布审核" : "停止新使用",
       permissions: permit(kind === "charges" ? "billing:manage" : "billing:publish"), disabled: blocked, open: () => { operation.prepareNext(); setDeciding(true); } });
-    if (kind === "rules") actions.push({ id: "preview", kind: "navigate", label: "费用试算", permissions: permit("billing:calculate"), disabled: blocked,
+    if (kind === "rules" && hasPublishedBasis(value)) actions.push({ id: "preview", kind: "navigate", label: "费用试算", permissions: permit("billing:calculate"), disabled: blocked,
       to: destination("billing-preview", { enterpriseId, recordId }) });
   }
   if (operation.unknown && !deciding) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review", execute: operation.reconcile });
