@@ -30,6 +30,28 @@ import { invoiceRedRequestSource, invoiceRedRequestLines } from "./red-request";
 import { InvoiceRedRequestLine } from "./red-request-line";
 import { assertRedRegistrationRequest, invoiceRedRegistrationSource, invoiceRedRegistrationLines, invoiceRedRegistrationCharges, InvoiceRedRegistrationLine } from "./red-registration";
 import { correctionRedSource, InvoiceCorrectionRedSelect } from "./correction-red-select";
+// 只给出原申请状态允许的操作。外部结果、费用与占额仍由原服务在提交时复核。
+function decisionOptions(request: ReturnType<typeof InvoiceRequestSchema.parse> | undefined, prepare: boolean) {
+  const result: Record<string, string> = {};
+  if (!request) return result;
+  const { state, externalOperationId, documentId, colour, redConfirmation } = request;
+  const reversible = !externalOperationId && !documentId;
+  if (prepare) {
+    if (state === "draft") result.submit = "提交申请";
+    if (reversible && ["draft", "returned", "submitted", "approved"].includes(state)) result.withdraw = "撤回尚未外发申请";
+    return result;
+  }
+  if (reversible && (state === "submitted" || state === "approved")) result.return = "退回重审";
+  if (state === "submitted") result.approve = "审核并占用额度";
+  if (state === "approved" && (colour === "blue" || (redConfirmation && redConfirmation.state !== "pending")))
+    result.start_external = "登记开始官方渠道办理";
+  if ((state === "issuing" || state === "unknown") && externalOperationId) {
+    result.unknown = "原外发结果尚未核实";
+    if (!documentId) result.confirm_failed = "已取得确定失败依据";
+  }
+  return result;
+}
+
 export const invoiceForms = {
   request: { title: "准备开票或红冲申请", schema: SaveInvoiceRequest, permission: "invoices:prepare", group: "requests", path: "requests" },
   "correction-request": { title: "准备隔离原票红冲", schema: SaveInvoiceCorrectionRequest, permission: "invoices:prepare", group: "requests", path: "correction-requests" },
@@ -207,7 +229,11 @@ function InvoiceForm() {
       if (value.book.id !== id || value.book.enterpriseId !== enterpriseId) throw new Error("关联红票与当前企业记录不一致"); return value;
     })) });
   const revision = query.data?.kind === "book" ? query.data.value.book.revision : query.data?.value.revision ?? 0;
-  const unavailable = !definition || needsInvoiceRead && !invoiceReadable || loads && (!query.data || !queryReady(query))
+  const deciding = kind === "decision" || kind === "prepare-decision";
+  const choices = decisionOptions(query.data?.kind === "request" ? query.data.value : undefined, kind === "prepare-decision");
+  const noDecision = deciding && !Object.keys(choices).length;
+  const decision = Form.useWatch("decision", form);
+  const unavailable = noDecision || !definition || needsInvoiceRead && !invoiceReadable || loads && (!query.data || !queryReady(query))
     || fromRedRegistration && (!redRegistrationReady || !redRegistrationQuery.data || !redRegistrationBaseline || redRegistrationChanged)
     || fromCharge && (!chargeQuery.data || !chargeReady)
     || fromStatement && (!statementQuery.data || !statementReady || !statementBaseline || statementChanged)
@@ -238,6 +264,8 @@ function InvoiceForm() {
   const editor = useCoreForm({ form, permissions: permit(definition?.permission ?? "invoices:read"), disabled: !baseline || unavailable || changed || attachmentBusy || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt),
     onSave: async values => {
       if (!baseline || unavailable || changed || attachmentBusy) throw new Error("请先核对当前票据版本和原文件；来源变化后须重新办理");
+      if (deciding && !Object.prototype.hasOwnProperty.call(choices, String(values.decision)))
+        throw new Error("当前申请已不能执行该动作，请返回原申请核实");
       const fields = normalize({ ...form.getFieldsValue(true), ...values }) as Values;
       if (kind === "request") {
         fields.lines = (fields.lines as Array<Record<string, unknown>>).map(line => ({ ...line, originalAllocationId: line.originalAllocationId || null }));
@@ -262,7 +290,7 @@ function InvoiceForm() {
         fields.lines = invoiceCorrectionRequestLines(fields.lines, originalQuery.data);
       }
       if (["match", "corrected-match", "correction"].includes(kind)) fields.discrepancyEvidence ||= null;
-      if (kind === "decision" || kind === "prepare-decision") fields.externalReference ||= null;
+      if (deciding) fields.externalReference = ["start_external", "unknown", "confirm_failed"].includes(String(fields.decision)) ? fields.externalReference || null : null;
       if (kind === "correction") {
         if (!invoiceReadable || !queryReady(redQuery) || !redQuery.data || query.data?.kind !== "book"
           || redQuery.data.book.id !== fields.redBookId || redBookId !== fields.redBookId || !redBaseline) throw new Error("请先读取当前真实红票记录");
@@ -358,7 +386,8 @@ function InvoiceForm() {
   const reviewedRequest = reviewingRequest && query.data?.kind === "request"
     && queryReady(query) && !query.isFetching && !query.error && tenantId && session.isCurrent("multimodal") && can("invoices:read")
     ? query.data.value : undefined;
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回票据", slot: "navigation", to: destination("invoices-enterprise", { enterpriseId }) }];
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: loads ? (definition.group === "requests" ? "返回原申请" : definition.group === "books" ? "返回原账簿" : "返回原差异") : "返回票据", slot: "navigation",
+    to: loads ? destination("invoice-detail", { enterpriseId, kind: definition.group, recordId }) : destination("invoices-enterprise", { enterpriseId }) }];
   if (fromRedRegistration) actions.push({ id: "red-registration-original", kind: "navigate", label: "返回原蓝票", slot: "navigation", permissions: permit("invoices:read"),
     to: destination("invoice-detail", { enterpriseId, kind: "books", recordId: params.recordId }) });
   if (fromStatement || fromPayableStatement) actions.push({ id: "source-statement", kind: "navigate", label: "返回原账单", slot: "navigation", permissions: permit("settlements:read"),
@@ -463,9 +492,9 @@ function InvoiceForm() {
           {InvoiceId.safeParse(redBookId).success && <QueryState loading={redQuery.isPending} error={redQuery.error} onRetry={() => redQuery.refetch({ throwOnError: true })}>
             {redQuery.data && <Alert type="info" title={`原红票 ${redQuery.data.document.identityNumber}`} description={`真实金额 CNY ${redQuery.data.document.amounts.gross}，将按原蓝票行核实更正。`} />}</QueryState>}</>}
         {["match", "corrected-match", "correction"].includes(kind) && text(["discrepancyEvidence"], "原申请与实际开具差异处理依据（须已核明完整结果）", false)}
-        {kind === "prepare-decision" && select(["decision"], "办理动作", { submit: "提交申请", withdraw: "撤回尚未外发申请" })}
-        {kind === "decision" && <>{select(["decision"], "办理动作", { return: "退回重审", approve: "审核并占用额度",
-          start_external: "登记开始官方渠道办理", unknown: "原外发结果尚未核实", confirm_failed: "已取得确定失败依据" })}{text(["externalReference"], "官方渠道原受理或结果引用", false)}</>}
+        {noDecision && query.isSuccess && <Alert type="info" title="当前申请无可办理动作，请返回原申请" />}
+        {kind === "prepare-decision" && !noDecision && select(["decision"], "办理动作", choices)}
+        {kind === "decision" && !noDecision && <>{select(["decision"], "办理动作", choices)}{["start_external", "unknown", "confirm_failed"].includes(String(decision)) && text(["externalReference"], "官方渠道原受理或结果引用", decision !== "unknown")}</>}
         {kind === "red-information" && <><Form.Item name={["confirmation", "required"]} label="当前渠道是否要求对方确认" rules={[{ required: true }]}><Select disabled={locked} options={[{ value: true, label: "要求" }, { value: false, label: "不要求" }]} /></Form.Item>
           {select(["confirmation", "state"], "实际确认状态", { not_required: "不要求对方确认", pending: "待对方确认", confirmed: "已取得实际确认" })}{date(["confirmation", "deadline"], "官方实际确认期限", false)}{text(["confirmation", "evidence"], "红字信息要求及确认依据")}</>}
         {kind === "register" && <>{select(["direction"], "账簿方向", { outgoing: "本企业销项", incoming: "供应商来票" }, true, fromRequest || fromPayable || fromPayableStatement || fromRedRegistration)}

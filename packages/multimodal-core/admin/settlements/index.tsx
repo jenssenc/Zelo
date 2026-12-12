@@ -93,6 +93,7 @@ export function settlementPages(): CoreAdminContribution<ComponentType>["pages"]
     ...settlementPaymentPages(),
     { id: "settlements", path: "/settlements", title: "业务财务", parent: "directory", menu: { order: 5 }, permissions: permit("settlements:read"), component: SettlementsHome },
     { id: "settlements-enterprise", path: "/enterprises/:enterpriseId/settlements", title: "实际账务", parent: "settlements", permissions: permit("settlements:read"), component: SettlementsWorkspace },
+    { id: "statement-charge-source", path: "/enterprises/:enterpriseId/settlements/statements/:sourceStatementId/charges/:recordId", title: "账单费用来源", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementDetailPage },
     { id: "settlement-detail", path: "/enterprises/:enterpriseId/settlements/:kind/:recordId", title: "账务详情", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementDetailPage },
     { id: "settlement-form", path: "/enterprises/:enterpriseId/settlements/handle/:action/:recordId", title: "财务办理", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementFormPage },
     { id: "settlement-claim-receipt", path: "/enterprises/:enterpriseId/settlements/handle/:action/:recordId/claim/:claimChargeId", title: "理赔收付款", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementFormPage },

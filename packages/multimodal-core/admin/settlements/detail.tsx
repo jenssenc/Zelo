@@ -30,7 +30,7 @@ export function SettlementDetailPage() {
   return <SettlementDetail key={JSON.stringify([queryKey, params])} />;
 }
 function SettlementDetail() {
-  const { params, navigate, can } = useSettlementNavigation(), { enterpriseId, recordId, kind } = params, { request, queryKey } = useCoreRequest();
+  const { params, navigate, can } = useSettlementNavigation(), { enterpriseId, recordId, sourceStatementId } = params, kind = sourceStatementId ? "charges" : params.kind, { request, queryKey } = useCoreRequest();
   const session = useCoreSession();
   const query = useQuery<Detail>({ queryKey: [...queryKey, "settlement-detail", enterpriseId, kind, recordId], queryFn: async ({ signal }) => {
     if (!["charges", "movements", "refunds", "statements", "reconciliations"].includes(kind)) throw new Error("账务详情类型无效");
@@ -44,7 +44,9 @@ function SettlementDetail() {
     return detail;
   } });
   const value = query.error ? undefined : query.data, blocked = !value || query.isFetching;
-  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回财务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) },
+  const back = sourceStatementId ? destination("settlement-detail", { enterpriseId, kind: "statements", recordId: sourceStatementId })
+    : destination("settlements-enterprise", { enterpriseId });
+  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: sourceStatementId ? "返回原账单" : "返回财务", slot: "navigation", to: back },
     { id: "refresh", kind: "command", label: "刷新原账", slot: "tools", intent: "refresh", execute: () => query.refetch({ throwOnError: true }) }];
   const action = (id: SettlementFormKind, target = recordId) => actions.push({ id, kind: "navigate", label: settlementForms[id].title, permissions: permit(settlementForms[id].permission), disabled: blocked, to: actionDestination(enterpriseId, id, target) });
   const go = (id: SettlementFormKind, target: string) => navigate("settlement-form", { enterpriseId, action: id, recordId: target });
@@ -107,7 +109,7 @@ function SettlementDetail() {
   }
   const state = value?.kind === "charges" ? value.data.charge.state : value?.kind === "movements" ? value.data.movement.state
     : value?.kind === "reconciliations" ? value.data.draft.state : value?.data.state;
-  return <RecordDetailLayout title={({ charges: "费用详情", movements: "收付凭证", refunds: "退款详情", statements: "对账单详情", reconciliations: "对账建议" } as Record<string, string>)[kind] ?? "账务记录"} onBack={() => navigate("settlements-enterprise", { enterpriseId })} header={<CorePage actions={actions}>{null}</CorePage>}
+  return <RecordDetailLayout title={({ charges: "费用详情", movements: "收付凭证", refunds: "退款详情", statements: "对账单详情", reconciliations: "对账建议" } as Record<string, string>)[kind] ?? "账务记录"} onBack={() => navigate(back.pageId, back.params)} header={<CorePage actions={actions}>{null}</CorePage>}
     status={state && <SettlementStatus state={state} />} facts={[{ key: "id", label: "原编号", value: recordId }]}>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
       {value?.kind === "reconciliations" && <RecordDetailStack>
@@ -196,7 +198,7 @@ function SettlementDetail() {
         ]} /></ListSection>
         <ListSection title="原费用逐行归集"><Table rowKey="chargeId" pagination={false} dataSource={value.data.lines} columns={[
           { title: "原费用编号", dataIndex: "chargeId" }, { title: "归集金额", key: "amount", render: (_, row) => money(row.amount) },
-          { title: "操作", key: "action", render: (_, row) => <Button onClick={() => navigate("settlement-detail", { enterpriseId, kind: "charges", recordId: row.chargeId })}>查看费用来源</Button> }
+          { title: "操作", key: "action", render: (_, row) => <Button onClick={() => navigate("statement-charge-source", { enterpriseId, sourceStatementId: recordId, recordId: row.chargeId })}>查看费用来源</Button> }
         ]} /></ListSection>
       </RecordDetailStack>}
     </QueryState>

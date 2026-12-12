@@ -49,7 +49,7 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
     }
     if (["draft", "returned"].includes(value.value.state)) action(value.value.purpose === "correction" ? "correction-request" : "request");
     if (["draft", "returned", "submitted", "approved"].includes(value.value.state)) action("prepare-decision");
-    if (!["completed", "failed", "withdrawn"].includes(value.value.state)) action("decision");
+    if (["submitted", "approved", "issuing", "unknown"].includes(value.value.state)) action("decision");
     if (value.value.colour === "red" && ["draft", "submitted", "approved"].includes(value.value.state)) action("red-information");
     if (["approved", "issuing", "unknown", "completed"].includes(value.value.state)) actions.push({ id: "export", kind: "command", label: "导出开票资料", intent: "review", disabled: blocked,
       execute: async () => { const output = InvoiceRequestExportSchema.parse(await request(invoicePath(enterpriseId, `requests/${recordId}/export`), { signal: lifetime.current.signal }));
@@ -80,8 +80,14 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
     action("transcription");
   }
   const state = value?.kind === "books" ? value.value.book.state : value?.value.state;
-  return <RecordDetailLayout title="票据记录" onBack={() => navigate("invoices-enterprise", { enterpriseId })} header={<CorePage actions={actions}>{null}</CorePage>}
-    status={state && <InvoiceStatus state={state} />} facts={[{ key: "id", label: "原记录", value: recordId }]}>
+  const invoice = value?.kind === "books" ? value.value.document : value?.kind === "observations" ? value.value.registration : value?.value;
+  const title = kind === "requests" ? "开票与红冲申请" : kind === "books" ? "发票账簿详情" : "同号差异核对";
+  return <RecordDetailLayout title={title} onBack={() => navigate("invoices-enterprise", { enterpriseId })} header={<CorePage title={title} actions={actions}>{null}</CorePage>}
+    status={state && <InvoiceStatus state={state} />} facts={[
+      { key: "seller", label: "销售方", value: invoice?.header.seller.legalName ?? "—" },
+      { key: "buyer", label: "购买方", value: invoice?.header.buyer.legalName ?? "—" },
+      { key: "amount", label: kind === "observations" ? "待核含税额" : kind === "requests" ? "申请含税额" : "票面含税额", value: invoice ? money(invoice.amounts.gross) : "—" },
+      { key: "id", label: "记录编号", value: recordId }]}>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
       {value?.kind === "observations" && <RecordDetailStack>
         <ListSection title="同号异文原提交"><Alert type={value.value.state === "pending" ? "warning" : "info"} title={value.value.state === "pending" ? "受影响费用暂停继续开具" : "已保留核实依据"}
@@ -107,10 +113,10 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
           { key: "at", label: "核实时间", value: at(value.value.resolution.resolvedAt) }]} /></ListSection>}
       </RecordDetailStack>}
       {value?.kind === "requests" && <RecordDetailStack>
-        <ListSection title="原申请与占用依据"><RecordFacts items={[{ key: "seller", label: "销售方", value: value.value.header.seller.legalName }, { key: "buyer", label: "购买方", value: value.value.header.buyer.legalName },
-          { key: "net", label: "未税额", value: money(value.value.amounts.net) }, { key: "tax", label: "税额", value: money(value.value.amounts.tax) }, { key: "gross", label: "价税合计", value: money(value.value.amounts.gross) },
+        <ListSection title="原申请与占用依据"><RecordFacts items={[{ key: "taxChannel", label: "开票渠道", value: value.value.header.channel }, { key: "lines", label: "申请明细", value: value.value.lines.length + " 行" },
+          { key: "net", label: "未税额", value: money(value.value.amounts.net) }, { key: "tax", label: "税额", value: money(value.value.amounts.tax) },
           { key: "external", label: "原外发操作号", value: value.value.externalOperationId ?? "尚未登记外发" }, { key: "reference", label: "官方渠道原引用", value: value.value.externalReference ?? "尚无" },
-          { key: "red", label: "红字信息确认", value: value.value.redConfirmation?.state ?? "尚未核实／不适用" }, { key: "evidence", label: "原依据", value: value.value.evidence, wide: true },
+          { key: "red", label: "红字信息确认", value: value.value.colour === "blue" ? "不适用" : value.value.redConfirmation ? ({ pending: "待确认", confirmed: "已确认", not_required: "无需确认" })[value.value.redConfirmation.state] : "尚未核实" }, { key: "evidence", label: "原依据", value: value.value.evidence, wide: true },
           { key: "result-evidence", label: value.value.state === "returned" ? "退回说明" : "办理说明", value: value.value.resultEvidence ?? "尚无办理说明", wide: true }]} /></ListSection>
         <ListSection title="申请费用明细"><Table rowKey={row => `${row.chargeId}:${row.originalAllocationId}`} pagination={false} dataSource={value.value.lines} columns={[
           { title: "实际费用", dataIndex: "chargeId" }, { title: "服务", key: "service", render: (_, row) => row.basis?.serviceName ?? row.rawOriginal?.line.serviceName }, { title: "税目", key: "tax", render: (_, row) => row.basis?.tax.category ?? row.rawOriginal?.line.tax.category },
@@ -122,8 +128,8 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
       </RecordDetailStack>}
       {value?.kind === "books" && <RecordDetailStack>
         <ListSection title="真实原票"><RecordFacts items={[{ key: "number", label: "真实号码", value: value.value.document.identityNumber }, { key: "colour", label: "颜色", value: value.value.document.colour === "blue" ? "蓝票" : "红票" },
-          { key: "date", label: "开具时间", value: at(value.value.document.issuedAt) }, { key: "seller", label: "销售方", value: value.value.document.header.seller.legalName },
-          { key: "buyer", label: "购买方", value: value.value.document.header.buyer.legalName }, { key: "gross", label: "真实价税合计", value: money(value.value.document.amounts.gross) },
+          { key: "date", label: "开具时间", value: at(value.value.document.issuedAt) }, { key: "taxChannel", label: "开票渠道", value: value.value.document.header.channel },
+          { key: "net", label: "未税额", value: money(value.value.document.amounts.net) }, { key: "tax", label: "税额", value: money(value.value.document.amounts.tax) },
           { key: "verify", label: "自动税务查验", value: "未接入；人工查验见独立事实记录" }, { key: "channel", label: "登记来源", value: "外部开具、人工登记" },
           { key: "void", label: "原票合法作废事实", value: value.value.legallyVoided ? "已取得原票依法作废结果，双方有效分配均已移出" : "未登记合法作废事实" }]} />
           {value.value.book.differences.length > 0 && <Alert type="warning" title="票据待核差异" description={value.value.book.differences.join("；")} />}</ListSection>

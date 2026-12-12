@@ -108,7 +108,10 @@ function LegacyOrderPlans() {
   const key = [...queryKey, "plans-records", enterpriseId, orderId, kind, offset, limit], query = useQuery({ meta: { liveRefresh: false }, queryKey: key, queryFn: async ({ signal }) => PlansPage.parse(await request(`/enterprises/${enterpriseId}/transport-plans`, { signal, params: { kind, orderId, offset, limit } })) });
   const ledger = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "plans-cargo", enterpriseId, orderId], queryFn: async ({ signal }) => CargoLedger.parse(await request(`/enterprises/${enterpriseId}/transport-orders/${orderId}/cargo`, { signal })) });
   return <CorePage title="合同运输工作台" actions={[
-    { id: "back", kind: "navigate", label: "企业运输", slot: "navigation", to: destination("transport-plans-enterprise", { enterpriseId }) },
+    params.sourceWaybillId
+      ? { id: "back", kind: "navigate", label: "返回原运单", slot: "navigation", permissions: permit("waybills:read"),
+        to: destination("waybills-detail", { enterpriseId, kind: "waybill", recordId: params.sourceWaybillId }) }
+      : { id: "back", kind: "navigate", label: "企业运输", slot: "navigation", to: destination("transport-plans-enterprise", { enterpriseId }) },
     { id: "plan", kind: "navigate", label: "创建首版计划", permissions: permit("plans:manage"), to: destination("transport-plans-edit", { enterpriseId, orderId, recordId: "new", mode: "new" }) },
     { id: "cargo", kind: "navigate", label: "货物与单证办理", permissions: permit("plans:manage"), to: destination("transport-plans-cargo", { enterpriseId, orderId }) },
     { id: "commission", kind: "navigate", label: "准备分段委托", permissions: permit("plans:manage"), to: destination("transport-plans-commission-edit", { enterpriseId, orderId, recordId: "new", mode: "new" }) }
@@ -156,6 +159,8 @@ function LegacyOrderPlans() {
 export function transportPlansPages(): CoreAdminContribution<ComponentType>["pages"] {
   return [
     { id: "transport-plans", path: "/transport-plans", title: "运输组织", menu: { order: 6 }, permissions: permit("plans:read"), component: PlansHome },
+    { id: "transport-waybill-project", path: "/transport-plans/enterprises/:enterpriseId/waybills/:sourceWaybillId/projects/:projectId", title: "运单项目计划", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("waybills:read")], component: ProjectPlansPage },
+    { id: "transport-waybill-order", path: "/transport-plans/enterprises/:enterpriseId/waybills/:sourceWaybillId/orders/:orderId", title: "运单合同运输", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("waybills:read")], component: OrderPlans },
     { id: "transport-project-plans", path: "/transport-plans/enterprises/:enterpriseId/projects/:projectId", title: "项目共同计划", parent: "transport-plans", permissions: permit("plans:read"), component: ProjectPlansPage },
     { id: "transport-project-coordination", path: "/transport-plans/enterprises/:enterpriseId/projects/:projectId/coordination", title: "项目协调授权", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("orders:read")], component: ProjectCoordinationPage },
     { id: "transport-project-plan-edit", path: "/transport-plans/enterprises/:enterpriseId/projects/:projectId/plans/:recordId/:mode", title: "准备共同计划", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: ProjectPlanEditorPage },

@@ -68,13 +68,14 @@ function BenefitsRuleForm() {
   const integer = (name: string, label: string, required = true, max = 1000000) => <Form.Item name={name} label={label} normalize={value => value === "" || value === undefined ? null : /^\d+$/.test(String(value)) ? Number(value) : value}
     rules={[{ required }, { type: "integer", min: 1, max }]}><Input inputMode="numeric" disabled={locked} /></Form.Item>;
   const result = operation.receipt ? BenefitsReceiptSchema.parse(operation.receipt) : undefined;
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回权益", slot: "navigation", to: destination("benefits-enterprise", { enterpriseId }) }];
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: sourceId ? "返回原规则" : "返回权益", slot: "navigation",
+    to: sourceId ? destination("benefits-rule-detail", { enterpriseId, recordId: sourceId }) : destination("benefits-enterprise", { enterpriseId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review", execute: async () => { const value = await operation.reconcile(); editor.markClean(); return value; } });
   else if (result?.benefits.kind === "rule") actions.push({ id: "result", kind: "navigate", label: "查看保存结果", emphasis: "primary", to: destination("benefits-rule-detail", { enterpriseId, recordId: result.benefits.value.id }) });
   else if (!immutable) actions.push({ id: "save", kind: "save", label: "保存草稿", emphasis: "primary", form, onSave: editor.submit, permissions: permit("benefits:manage"), disabled: locked || !operation.ready });
   if (changed && sourceId && !operation.unknown && !operation.receipt) actions.push({ id: "current", kind: "navigate", label: "查看当前版本", to: destination("benefits-rule-detail", { enterpriseId, recordId: sourceId }) });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage<Values> actions={actions} summary={kind === "coupon" ? "企业优惠券规则" : "建议积分规则"}>
+    <CorePage<Values> actions={actions} title={`${!isNew ? "编辑" : sourceId ? "建立后继" : "新建"}${kind === "coupon" ? "企业优惠券" : "建议积分"}规则`}>
       {sourceId && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
       {changed && !result && <Alert type="warning" title="原权益规则已有新修订" description={`本页仍保留修订${previous!.revision}的输入；当前为修订${query.data!.revision}，请查看当前版本后重新办理。`} />}
       {result && <Alert type="success" title="权益草稿已保存，发布须另行确认" />}

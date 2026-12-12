@@ -57,7 +57,7 @@ function projectCargoChoices(plan: ReturnType<typeof ProjectPlansOverview.parse>
 }
 
 function ProjectWorkspace({ enterpriseId, projectId }: { enterpriseId: string; projectId: string }) {
-  const { request, queryKey } = useCoreRequest(), { can } = usePlansNavigation(), [form] = Form.useForm<Values>(), [selectedAction, setAction] = useState<"prepare" | "confirm" | "receive" | "reserve" | "release" | "restructure">(), [preparing, setPreparing] = useState(false);
+  const { request, queryKey } = useCoreRequest(), { can, params } = usePlansNavigation(), [form] = Form.useForm<Values>(), [selectedAction, setAction] = useState<"prepare" | "confirm" | "receive" | "reserve" | "release" | "restructure">(), [preparing, setPreparing] = useState(false);
   const operation = useMultimodalOriginalOperation({ module: "project-plans", receipt: ProjectPlansReceiptSchema.parse, lookup: ProjectPlansReceiptLookup.parse,
     identity: receipt => ({ id: receipt.projectId, tenantId: receipt.tenantId, enterpriseId: receipt.enterpriseId }) }, projectId, enterpriseId);
   const prefix = `/enterprises/${enterpriseId}`, query = useQuery({ queryKey: [...queryKey, "project-plans", enterpriseId, projectId], meta: { liveRefresh: false },
@@ -132,7 +132,10 @@ function ProjectWorkspace({ enterpriseId, projectId }: { enterpriseId: string; p
       batchTitle: values.batchTitle, receivedAt: values.receivedAt, measurement: { gross: values.gross || null, tare: values.tare || null, net: values.net || null,
         weightUnit: values.weightUnit, volumeM3: values.volumeM3 || null, measuredAt: values.measuredAt, source: values.source, externalReference: values.externalReference, evidence }, evidence }));
   } });
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "企业运输", slot: "navigation", to: destination("transport-plans-enterprise", { enterpriseId }) }];
+  const actions: CoreAdminPageAction<Values>[] = [params.sourceWaybillId
+      ? { id: "back", kind: "navigate", label: "返回原运单", slot: "navigation", permissions: permit("waybills:read"),
+        to: destination("waybills-detail", { enterpriseId, kind: "waybill", recordId: params.sourceWaybillId }) }
+      : { id: "back", kind: "navigate", label: "企业运输", slot: "navigation", to: destination("transport-plans-enterprise", { enterpriseId }) }];
   if (data?.visibility === "coordination") actions.push({ id: "edit", kind: "navigate", label: draft ? "编辑共同计划" : latest ? "准备后继计划" : "编辑首版共同计划", permissions: permit("plans:manage"),
     to: destination("transport-project-plan-edit", { enterpriseId, projectId, recordId: draft?.id ?? latest?.id ?? "new", mode: draft ? "edit" : "new" }) });
   if (operation.unknown) actions.push({ id: "recover", kind: "command", label: "读取原办理结果", execute: async () => { const value = await operation.reconcile(); editor.markClean(); return value; } });

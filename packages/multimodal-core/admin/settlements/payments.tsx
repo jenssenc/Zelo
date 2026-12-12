@@ -1,9 +1,13 @@
 /** 付款与分配集中工作台，复用公共列表/详情/表单和原操作恢复；不在页面确认外部资金。 */
 import { useState, type ComponentType } from "react";
+import { z } from "zod";
+import { SearchField } from "@rental-os/platform-admin/ui";
+import { useMultimodalListState } from "../transport-resources/shared";
+import { columnRole, MultimodalList, ShortCode } from "../list-ui";
 import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, QueryState, Select, Table, UnsavedChangesGuard,
+import { Alert, Button, CorePage, DataTableText, Form, Input, QueryState, Select, Table, UnsavedChangesGuard,
   useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DatePicker, FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
 import { AllocationReversalSchema, ConfirmPaymentOrder, DecideAllocationReversal, DecidePaymentAllocation, LinkPaymentReceipt, ObservePaymentResult,
@@ -39,7 +43,16 @@ type RecordView = Awaited<ReturnType<typeof readRecord>>;
 const recordValue = (value: RecordView) => value.kind === "payment-orders" ? value.data.order : value.kind === "payment-allocations" ? value.data.plan : value.data;
 export function SettlementPaymentsWorkspace() {
   const { params, navigate } = useSettlementNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest();
-  const [kind, setKind] = useState<"payment-orders" | "payment-items" | "payment-allocations">("payment-items"), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
+  const [kind, setKind] = useMultimodalListState<Exclude<Kind, "allocation-reversals">>([...queryKey, enterpriseId], "payment-tab", "payment-items");
+  const [{ offset, limit }, setPage] = useMultimodalListState([...queryKey, enterpriseId, kind], "payment-page", { offset: 0, limit: 20 });
+  const [lookup, setLookup] = useState(""), [invalid, setInvalid] = useState(false);
+  const subject = kind === "payment-items" ? "商户子单" : kind === "payment-orders" ? "付款总单" : "受益分配";
+  const locate = (input: string) => {
+    const id = input.trim();
+    const valid = z.string().uuid().safeParse(id).success;
+    setInvalid(Boolean(id) && !valid);
+    if (valid) navigate("settlement-payment-detail", { enterpriseId, kind, recordId: id });
+  };
   type Row = PaymentOrder | PaymentAllocationPlan | import("zod").z.infer<typeof SellerPaymentItemSchema>;
   const key = [...queryKey, "settlement-payments", enterpriseId, kind, offset, limit];
   const query = useQuery<{ rows: Row[]; total: number }>({ queryKey: key, queryFn: async ({ signal }) => {
@@ -51,12 +64,23 @@ export function SettlementPaymentsWorkspace() {
     { id: "prepare", kind: "navigate", label: "准备付款", permissions: permit("settlements:prepare"), to: formTo(enterpriseId, "prepare") },
     { id: "allocate", kind: "navigate", label: "准备受益分配", permissions: permit("settlements:money"), to: formTo(enterpriseId, "allocate") }
   ]} view={<Tabs activeKey={kind} items={[{ key: "payment-items", label: "本方商户子单" }, { key: "payment-orders", label: "获权付款总单" }, { key: "payment-allocations", label: "受益分配" }]}
-    onChange={value => { setKind(value as typeof kind); setOffset(0); }} />}>
-    <CoreList<Row> query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-      { title: "原记录", key: "record", render: (_, value) => <DataTableText primary={"item" in value ? value.item.contract.sellerName : "actualPayer" in value ? value.actualPayer : "供应商受益分配"} secondary={value.id} /> },
-      { title: "金额（元）", key: "amount", render: (_, value) => "item" in value ? value.item.amount : value.amount },
-      { title: "状态", key: "state", render: (_, value) => "item" in value ? labels[value.item.state] : "state" in value ? labels[value.state] : value.items.map(item => labels[item.state]).join("、") },
-      { title: "来源时间", dataIndex: "updatedAt", render: at },
+    onChange={value => { setLookup(""); setInvalid(false); setKind(value as typeof kind); }} />}>
+    {invalid && <Alert type="warning" title={`请填写完整的${subject}编号`} />}
+    <MultimodalList<Row> key={kind} controls={<SearchField label={`按编号打开${subject}`} placeholder={`输入完整${subject}编号，回车查看`}
+      value={lookup} onValueChange={value => { setLookup(value); setInvalid(false); }} onSearch={locate} />} caption="付款与受益分配" query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => setPage({ offset: next, limit: size }) }} columns={[
+      { title: kind === "payment-items" ? "销方 / 子单号" : kind === "payment-orders" ? "实际付款人 / 总单号" : "受益方 / 分配单号", key: "record", ...columnRole.primary(205), render: (_, value) => <DataTableText primary={"item" in value ? value.item.contract.sellerName : "actualPayer" in value ? value.actualPayer : [...new Set(value.items.map(i => i.beneficiary.accountName))].join("、")} secondary={<ShortCode value={value.id} />} /> },
+      { title: kind === "payment-items" ? "购方" : kind === "payment-orders" ? "合同销方" : "来源款项", key: "party", ...columnRole.text(180),
+          render: (_, r) => "item" in r ? r.item.contract.buyerName : "actualPayer" in r ? [...new Set(r.items.map(i => i.contract.sellerName))].join("、") : <ShortCode value={r.sourceMovementId} /> },
+        { title: kind === "payment-items" ? "关联合同" : kind === "payment-orders" ? "交易模式" : "关联总单", key: "source", ...columnRole.code(144),
+          render: (_, r) => "item" in r ? <ShortCode value={r.item.contract.business.id} /> : "actualPayer" in r ? (r.transactionMode === "MULTI_DIRECT" ? "多直接合同" : "单主承运") : <ShortCode value={r.paymentOrderId} /> },
+        { title: kind === "payment-items" ? "应收明细" : kind === "payment-orders" ? "商户子单" : "分配明细", key: "count", ...columnRole.compact(),
+          render: (_, r) => ("item" in r ? r.item.debts.length : r.items.length) + " 笔" },
+        { title: kind === "payment-items" ? "到账凭证" : kind === "payment-orders" ? "渠道接入" : "分配渠道", key: "channel", ...columnRole.text(124),
+          render: (_, r) => "item" in r ? <ShortCode value={r.item.receiptMovementId} empty="未关联" /> : "actualPayer" in r
+            ? ({ manual: "人工", ready: "已接入", not_connected: "未接入" })[r.channelStatus] : r.channelId ?? "人工" },
+        { title: "金额（元）", key: "amount", ...columnRole.money(128), render: (_, value) => "item" in value ? value.item.amount : value.amount },
+      { title: "状态", key: "state", ...columnRole.status(), render: (_, value) => "item" in value ? labels[value.item.state] : "state" in value ? labels[value.state] : value.items.map(item => labels[item.state]).join("、") },
+      { title: "来源时间", dataIndex: "updatedAt", ...columnRole.dateTime(), render: at },
       { title: "操作", key: "action", render: (_, value) => <Button onClick={() => navigate("settlement-payment-detail", { enterpriseId, kind, recordId: value.id })}>查看办理</Button> }
     ]} />
   </CorePage>;
@@ -64,7 +88,7 @@ export function SettlementPaymentsWorkspace() {
 export function SettlementPaymentDetailPage() {
   const { params, navigate } = useSettlementNavigation(), { enterpriseId, recordId } = params, kind = params.kind as Kind, { request, queryKey } = useCoreRequest();
   const query = useQuery({ queryKey: [...queryKey, "settlement-payment-detail", enterpriseId, kind, recordId], queryFn: ({ signal }) => readRecord(request, enterpriseId, kind, recordId, signal) }), view = query.data;
-  const actions: CoreAdminPageAction<unknown>[] = [];
+  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回付款分配", slot: "navigation", to: destination("settlement-payments", { enterpriseId }) }];
   const action = (name: Action) => actions.push({ id: name, kind: "navigate", label: definitions[name].title, permissions: permit(definitions[name].permission), to: formTo(enterpriseId, name, recordId) });
   if (view?.kind === "payment-orders") { if (view.data.order.state === "prepared") action("confirm"); action("payment"); if (view.data.order.dispatchOperationId) action("observe"); }
   if (view?.kind === "payment-items") { action("receipt"); if (!view.data.item.integrationBinding && ["pending", "unknown"].includes(view.data.item.state)) action("manual"); }
@@ -135,7 +159,8 @@ export function SettlementPaymentFormPage() {
   const date = (name: string | (string | number)[], label: string, required = true) => <Form.Item name={name} label={label} rules={[{ required }]} getValueProps={value => ({ value: value ? dayjs(value) : null })}
     getValueFromEvent={(value: Dayjs | null) => value?.toISOString() ?? null}><DatePicker showTime disabled={locked} /></Form.Item>;
   const selection = (name: string | (string | number)[], label: string, values: Record<string, string>) => <Form.Item name={name} label={label} rules={[{ required: true }]}><Select options={options(values)} disabled={locked} /></Form.Item>;
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回付款分配", slot: "navigation", to: destination("settlement-payments", { enterpriseId }) }];
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", slot: "navigation", label: needs && definition ? "返回原记录" : "返回付款分配",
+    to: needs && definition ? destination("settlement-payment-detail", { enterpriseId, kind: definition.kind, recordId }) : destination("settlement-payments", { enterpriseId }) }];
   if (operation.unknown) actions.push({ id: "recover", kind: "command", label: "核对原提交", intent: "review", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (!operation.receipt) actions.push({ id: "save", kind: "save", label: definition?.title ?? "办理", form, onSave: editor.submit, disabled: locked, permissions: permit(definition?.permission ?? "settlements:read") });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
