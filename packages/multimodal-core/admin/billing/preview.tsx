@@ -1,5 +1,6 @@
 /** 试算只调用原Core计算，不在客户端重新计价；未知行及未税、税额、含税额分别展示。 */
 import { useEffect, useRef, useState } from "react";
+import { useCorePageHost } from "@rental-os/platform-admin/core";
 import { useQuery } from "@tanstack/react-query";
 import type { Dayjs } from "dayjs";
 import { Alert, CorePage, Form, Input, ListSection, QueryState, Table, useCoreForm, useCoreRequest, useCoreSession } from "@rental-os/platform-admin/core";
@@ -17,6 +18,7 @@ export function BillingPreviewPage() {
 function BillingPreviewForm() {
   const { params, can } = useBillingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest(), session = useCoreSession();
   const readable = Boolean(session.data?.tenantId) && can("billing:read"), calculable = readable && can("billing:calculate");
+  const fromList = useCorePageHost().page.definition.id === "billing-list-preview";
   const [form] = Form.useForm<Values>(), [saved, setSaved] = useState<{ revision: number; value: BillingCalculation }>();
   const generation = useRef(0), lifetime = useRef(new AbortController());
   useEffect(() => {
@@ -63,7 +65,7 @@ function BillingPreviewForm() {
   return <>
 
     <CorePage<Values> summary={basis ? `${basis.name} · v${basis.version} · ${unitLabels[basis.unit]}` : undefined}
-      actions={[{ id: "back", kind: "navigate", label: "返回规则", slot: "navigation", to: destination("billing-rules-detail", { enterpriseId, recordId }) },
+      actions={[{ id: "back", kind: "navigate", label: fromList ? "返回计费规则列表" : "返回规则详情", slot: "navigation", to: fromList ? destination("billing-rules", { enterpriseId }) : destination("billing-rules-detail", { enterpriseId, recordId }) },
         { id: "refresh", kind: "command", label: "刷新规则", slot: "tools", intent: "refresh", permissions: permit("billing:read"), disabled: !readable || editor.busy, execute: () => rule.refetch({ throwOnError: true }) },
         { id: "calculate", kind: "save", presentation: { control: "button" }, pending: editor.busy, label: "计算费用", emphasis: "primary", form, onSave: editor.submit, permissions: permit("billing:calculate"), disabled: !basis || !calculable || editor.busy }]}>
       {readable && <QueryState loading={rule.fetchStatus !== "paused" && (rule.isPending || rule.isFetching || rule.isPlaceholderData)} error={rule.error}

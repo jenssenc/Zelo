@@ -34,7 +34,7 @@ export class MultimodalBillingService {
     if (!access.billingPermissions?.includes(permission) || !access.billingPermissions.includes("billing:read"))
       throw new MultimodalError("denied", "缺少当前计费业务权限");
     if (enterprise.tenantId !== access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见");
-    if (write && access.supervisionRead) throw new MultimodalError("denied", "政府监管身份不能代企业修改或发布计费规则");
+    if (write && (access.supervisionRead || access.globalRead || access.operationsRead)) throw new MultimodalError("denied", "平台及监管账号不能代物流企业修改或发布计费规则");
     if (!write && access.supervisionRead) return;
     const member = (await store.members(enterprise.id)).find(value => value.userId === access.userId && value.active);
     if (!member || !(write ? ["administrator", "finance"] : ["administrator", "finance", "business"]).includes(member.role))

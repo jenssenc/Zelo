@@ -1,5 +1,6 @@
 /** 企业收费目录、发布版本和试算的公共页面贡献；宿主负责登记同版清单、原会话和Core范围。 */
 import { useState, type ComponentType } from "react";
+import { useFinanceObserver } from "../directory-shared";
 import { useQuery } from "@tanstack/react-query";
 import { Calendar, Receipt, Tag } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
@@ -120,14 +121,15 @@ function BillingListPage({ kind }: { kind: BillingKind }) {
     actions: (row, afterClose) => <>
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate(`billing-${kind}-detail`, { enterpriseId, recordId: row.id }))}>查看详情</NativeButton>
       {kind === "rules" && can("billing:calculate") && (
-        <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("billing-preview", { enterpriseId, recordId: row.id }))}>费用试算</NativeButton>
+        <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("billing-list-preview", { enterpriseId, recordId: row.id }))}>费用试算</NativeButton>
       )}
     </>,
   };
+  const observer = useFinanceObserver();
   return <CorePage view={<Tabs activeKey={kind} onChange={value => navigate(`billing-${value}`, { enterpriseId })} items={options(kindLabels).map(item => ({ key: item.value, label: item.label }))} />}
     actions={[{ id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("billing") },
-      { id: "new", kind: "navigate", label: kind === "charges" ? "新增收费项" : kind === "taxes" ? "新建税务配置" : "新建计费规则", emphasis: "primary", permissions: permit("billing:manage"),
-        to: destination(`billing-${kind}-edit`, { enterpriseId, recordId: "new", baseId: "none" }) }]}>
+      ...(!observer && can("billing:manage") ? [{ id: "new", kind: "navigate" as const, label: kind === "charges" ? "新增收费项" : kind === "taxes" ? "新建税务配置" : "新建计费规则", emphasis: "primary" as const, permissions: permit("billing:manage"),
+        to: destination(`billing-${kind}-edit`, { enterpriseId, recordId: "new", baseId: "none" }) }] : [])]}>
     <MultimodalList<RecordValue> key={kind} query={query} queryKey={key} rowKey="id" caption={kindLabels[kind]} cardView={cardView}
       pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
       controls={<><AppliedListSearch label="搜索计费资料" placeholder="名称或编码" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
@@ -146,12 +148,13 @@ function BillingListPage({ kind }: { kind: BillingKind }) {
         { title: "最近修改", dataIndex: "updatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
         { title: "操作", ...columnRole.actions(kind === "rules" ? 136 : 96), render: (_, row) => <RowActions>
           <RowAction onClick={() => navigate(`billing-${kind}-detail`, { enterpriseId, recordId: row.id })}>查看详情</RowAction>
-          {kind === "rules" && can("billing:calculate") && <RowAction onClick={() => navigate("billing-preview", { enterpriseId, recordId: row.id })}>试算</RowAction>}
+          {kind === "rules" && can("billing:calculate") && <RowAction onClick={() => navigate("billing-list-preview", { enterpriseId, recordId: row.id })}>试算</RowAction>}
         </RowActions> },
       ]} />
   </CorePage>;
 }
 function BillingDetailPage({ kind }: { kind: BillingKind }) {
+  const observer = useFinanceObserver();
   const { params, navigate, can } = useBillingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest();
   const operation = useEnterpriseOperation(enterpriseId), [deciding, setDeciding] = useState(false);
   const query = useQuery<RecordValue>({ queryKey: [...queryKey, "billing-detail", enterpriseId, kind, recordId],
@@ -160,11 +163,11 @@ function BillingDetailPage({ kind }: { kind: BillingKind }) {
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回列表", slot: "navigation", to: destination(`billing-${kind}`, { enterpriseId }) },
     { id: "refresh", kind: "command", label: "刷新资料", intent: "refresh", slot: "tools", disabled: deciding, execute: () => query.refetch({ throwOnError: true }) }];
   if (value && !deciding) {
-    if (kind === "charges" || value.state === "draft") actions.push({ id: "edit", kind: "navigate", label: "编辑资料", permissions: permit("billing:manage"), disabled: blocked,
+    if (!observer && (kind === "charges" || value.state === "draft")) actions.push({ id: "edit", kind: "navigate", label: "编辑资料", permissions: permit("billing:manage"), disabled: blocked,
       to: destination(`billing-${kind}-edit`, { enterpriseId, recordId, baseId: "none" }) });
-    else actions.push({ id: "successor", kind: "navigate", label: "新建后继版本", permissions: permit("billing:manage"), disabled: blocked,
+    else if (!observer) actions.push({ id: "successor", kind: "navigate", label: "新建后继版本", permissions: permit("billing:manage"), disabled: blocked,
       to: destination(`billing-${kind}-edit`, { enterpriseId, recordId: "new", baseId: recordId }) });
-    if (value.state !== "retired") actions.push({ id: "decide", kind: "open", label: kind === "charges" ? "启停管理" : value.state === "draft" ? "发布审核" : "停止新使用",
+    if (!observer && value.state !== "retired") actions.push({ id: "decide", kind: "open", label: kind === "charges" ? "启停管理" : value.state === "draft" ? "发布审核" : "停止新使用",
       permissions: permit(kind === "charges" ? "billing:manage" : "billing:publish"), disabled: blocked, open: () => { operation.prepareNext(); setDeciding(true); } });
     if (kind === "rules") actions.push({ id: "preview", kind: "navigate", label: "费用试算", permissions: permit("billing:calculate"), disabled: blocked,
       to: destination("billing-preview", { enterpriseId, recordId }) });
@@ -218,12 +221,21 @@ function BillingDetailPage({ kind }: { kind: BillingKind }) {
       onClosed={() => setDeciding(false)} />}
   </RecordDetailLayout>;
 }
+function BillingEditEntry({ kind }: { kind: BillingKind }) {
+  const observer = useFinanceObserver(), { params, can } = useBillingNavigation();
+  if (!observer && can("billing:manage")) return <BillingEditorPage kind={kind} />;
+  return <CorePage actions={[{ id: "back", kind: "navigate", slot: "navigation", label: "返回列表",
+    to: destination(`billing-${kind}`, { enterpriseId: params.enterpriseId }) }]}>
+    <Alert type="info" title="计费资料由所属物流企业维护" />
+  </CorePage>;
+}
 export function billingPages(): CoreAdminContribution<ComponentType>["pages"] {
   return [{ id: "billing", path: "/billing", title: "计费与科目", menu: { order: 3 }, permissions: permit("billing:read"), component: BillingHome },
     ...(["charges", "taxes", "rules"] as const).flatMap(kind => [
       { id: `billing-${kind}`, path: `/enterprises/:enterpriseId/billing/${kind}`, title: kindLabels[kind], parent: "billing", permissions: permit("billing:read"), component: () => <BillingListPage kind={kind} /> },
       { id: `billing-${kind}-detail`, path: `/enterprises/:enterpriseId/billing/${kind}/:recordId`, title: `${kindLabels[kind]}详情`, parent: `billing-${kind}`, permissions: permit("billing:read"), component: () => <BillingDetailPage kind={kind} /> },
-      { id: `billing-${kind}-edit`, path: `/enterprises/:enterpriseId/billing/${kind}/:recordId/edit/:baseId`, title: `编辑${kindLabels[kind]}`, parent: `billing-${kind}`, permissions: permit("billing:read"), component: () => <BillingEditorPage kind={kind} /> }
+      { id: `billing-${kind}-edit`, path: `/enterprises/:enterpriseId/billing/${kind}/:recordId/edit/:baseId`, title: `编辑${kindLabels[kind]}`, parent: `billing-${kind}`, permissions: permit("billing:read"), component: () => <BillingEditEntry kind={kind} /> }
     ]),
+    { id: "billing-list-preview", path: "/enterprises/:enterpriseId/billing/rules/:recordId/list-preview", title: "费用试算", parent: "billing-rules", permissions: permit("billing:calculate"), component: BillingPreviewPage },
     { id: "billing-preview", path: "/enterprises/:enterpriseId/billing/rules/:recordId/preview", title: "费用试算", parent: "billing-rules", permissions: permit("billing:calculate"), component: BillingPreviewPage }];
 }
