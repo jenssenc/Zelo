@@ -11,7 +11,7 @@ import type { ColumnType } from "antd/es/table";
 import { AssignInquiry, DemandShareSchema, OrderDocumentSchema, OrdersPage, type OrderDocument } from "../../src/orders/contracts";
 import { OrderQuoteEditorPage } from "./editor";
 import { OrderDetailPage } from "./detail";
-import { demandUnit, orderStatus, OrderChoice, OrderFacts, OrderOperationFeedback, destination, kindLabels, noteField, permit, stateLabels, useOrderOperation, useOrdersNavigation } from "./shared";
+import { demandUnit, gateLabels, signatureSummary, orderStatus, OrderChoice, OrderFacts, OrderOperationFeedback, destination, kindLabels, noteField, permit, stateLabels, useOrderOperation, useOrdersNavigation } from "./shared";
 import { modeLabels, EnterpriseEntry, EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
 import {
   CardDividerRow,
@@ -31,7 +31,7 @@ import {
 
 function contractMode(order: Extract<OrderDocument, { kind: "order" }>["value"]) {
   if (order.projectScope) return order.projectScope.mode === "MULTI_DIRECT" ? "多直接合同" : "单主承运";
-  return order.kind === "service" ? "独立服务" : "单主承运";
+  return order.kind === "service" ? "不适用" : "未记录模式";
 }
 
 const businessLists = { inquiry: "企业询价", quote: "销售报价", order: "合同订单", delivery: "服务回执" } as const;
@@ -198,6 +198,10 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
           ] : []),
           ...(record.kind === "order" ? [
             { label: "客户主体", value: record.value.acceptedQuote?.customer.legalName ?? "未提供" },
+            { label: "销售企业", value: record.value.acceptedQuote?.seller.legalName ?? (record.value.state === "received" ? "尚未成交" : "待核实") },
+            { label: "签署情况", value: signatureSummary(record.value) },
+            { label: "合同条件", value: record.value.gateProjection ? gateLabels[record.value.gateProjection.contract] : "尚未核对" },
+            { label: "发运条件", value: record.value.gateProjection ? gateLabels[record.value.gateProjection.dispatch] : "尚未核对" },
             { label: "合同类型", value: record.value.kind === "transport" ? "运输合同" : "独立服务合同" },
           ] : []),
           ...(record.kind === "inquiry" ? [
@@ -266,6 +270,8 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
     actionCol,
   ] : kind === "order" ? [
     { title: "合同编号", key: "number", ...columnRole.code(168), render: (_, record) => record.kind === "order" ? <TabularText>{record.value.internalNumber}</TabularText> : "—" },
+    { title: "销售企业", key: "seller", ...columnRole.text(180), render: (_, r) => r.kind === "order" &&
+      (r.value.acceptedQuote?.seller.legalName ?? (r.value.state === "received" ? "尚未成交" : "待核实")) },
     { title: "客户主体", key: "customer", ...columnRole.primary(200), render: (_, record) => record.kind === "order" ? <DataTableText primary={record.value.acceptedQuote?.customer.legalName ?? <ShortCode value={record.value.customerId} />} /> : "—" },
     { title: "业务类型", key: "type", ...columnRole.compact(104), render: (_, record) => record.kind === "order" ? (record.value.kind === "transport" ? "运输合同" : "独立服务") : "—" },
     { title: "签约模式", key: "mode", ...columnRole.compact(104), render: (_, record) => record.kind === "order" ? contractMode(record.value) : "—" },
@@ -280,7 +286,10 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
       const amount = quoteAmount({ kind: "quote", value: r.value.acceptedQuote });
       return amount ? <DataTableMoney formatted={"CNY " + amount} /> : "待核价";
     } },
-    { title: "签署情况", key: "sign", ...columnRole.compact(110), render: (_, r) => r.kind === "order" && (r.value.signatures.map(x => x.party === "customer" ? "客户" : "企业").join("、") || "未登记") },
+    { title: "签署情况", key: "sign", ...columnRole.text(138), render: (_, r) => r.kind === "order" && signatureSummary(r.value) },
+    { title: "合同 / 发运条件", key: "gates", ...columnRole.text(150), render: (_, r) => r.kind === "order" &&
+      (r.value.gateProjection ? <DataTableText primary={gateLabels[r.value.gateProjection.contract]}
+        secondary={gateLabels[r.value.gateProjection.dispatch]} /> : "尚未核对") },
     { title: "成交时间", key: "time", ...columnRole.dateTime(144), render: (_, r) => r.kind === "order" && shortAt(r.value.acceptedAt) },
     { title: "状态", key: "state", ...columnRole.status(108), render: (_, record) => <StatusPill tone={orderStateTone(record.value.state)}>{orderStatus(record)}</StatusPill> },
     { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },

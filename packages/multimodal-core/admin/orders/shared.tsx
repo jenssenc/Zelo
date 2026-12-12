@@ -21,6 +21,22 @@ export const stateLabels: Record<string, string> = { draft: "草稿", invited: "
   received: "已受理未成交", customer_confirmed: "客户已接受", cancelled: "已取消", disputed: "存在争议", active: "已启用", paused: "已暂停", ended: "已结束" };
 const demandUnits: Record<string, string> = { tonne: "吨", kg: "千克", m3: "立方米", piece: "件", container: "箱", vehicle: "车" };
 export const demandUnit = (unit: string) => Object.prototype.hasOwnProperty.call(demandUnits, unit) ? demandUnits[unit] : unit;
+type Contract = Extract<OrderDocument, { kind: "order" }>["value"];
+export const gateLabels = {
+  pending_acceptance: "待客户接受", pending_signature: "待签署", pending_payment: "待付款",
+  pending_trunk_formation: "待干线成团", needs_reconciliation: "待核对账务", effective: "已生效", cancelled: "已取消",
+  contract_unavailable: "合同未就绪", ready_for_transport_checks: "可核发运条件", not_applicable: "不适用"
+};
+export function signatureSummary(order: Contract) {
+  const terms = order.acceptedQuote?.terms;
+  if (!terms) return order.state === "received" ? "尚未成交" : "要求待核";
+  const signed = new Set(order.signatures.map(x => x.party));
+  const missing = [terms.customerSignatureRequired && !signed.has("customer") ? "客户" : "",
+    terms.enterpriseSignatureRequired && !signed.has("enterprise") ? "企业" : ""].filter(Boolean);
+  if (missing.length) return "待" + missing.join("、") + "签署";
+  if (terms.customerSignatureRequired || terms.enterpriseSignatureRequired) return "已按约签署";
+  return signed.size ? "已登记签署" : "未约定必签";
+}
 export function orderStatus(record: OrderDocument) {
   if (record.kind === "inquiry" && record.value.state === "invited") return record.value.customerPartyId ? "已受理" : "待受理";
   if (record.kind === "demand" && record.value.state === "submitted") return "待分派";
@@ -125,8 +141,10 @@ export function OrderFacts({ document }: { document: OrderDocument }) {
       { key: "failure", label: "失败处置", value: "关联干线失败后，未发运短驳无责解除并释放预留；预付款沿原支付退款，实际结果分别核对", wide: true },
       { key: "confirmed", label: "原成团确认", value: document.kind === "order" && document.value.trunkFormation ? at(document.value.trunkFormation.confirmedAt) : "尚无原确认" }
     ]} /></ListSection>}
-    {document.kind === "order" && <ListSection title="当前合同与发运门槛"><RecordFacts items={[{ key: "contract", label: "合同", value: document.value.gateProjection?.contract === "pending_trunk_formation" ? "待干线成团生效" : document.value.gateProjection?.contract ?? "尚未核对" },
-      { key: "dispatch", label: "发运", value: document.value.gateProjection?.dispatch ?? "尚未核对" }, { key: "reasons", label: "依据", value: document.value.gateProjection?.reasons.join("；") || "须继续核原履约与运力事实", wide: true },
+    {document.kind === "order" && <ListSection title="当前合同与发运门槛"><RecordFacts items={[{ key: "contract", label: "合同", value: document.value.gateProjection ? gateLabels[document.value.gateProjection.contract] : "尚未核对" },
+      { key: "dispatch", label: "发运", value: document.value.gateProjection ? gateLabels[document.value.gateProjection.dispatch] : "尚未核对" }, { key: "reasons", label: "依据", value: document.value.gateProjection?.reasons.join("；") || "须继续核原履约与运力事实", wide: true },
+      { key: "requirement", label: "签署要求", value: signatureSummary(document.value) },
+      { key: "evaluated", label: "核对时间", value: document.value.gateProjection ? at(document.value.gateProjection.evaluatedAt) : "尚未核对" },
       { key: "signature", label: "已登记签署", value: document.value.signatures.map(value => `${value.party === "customer" ? "客户" : "企业"}：${value.signedBy}，${at(value.signedAt)}`).join("；") || "尚未登记" }
     ]} /></ListSection>}
     {document.kind === "order" && document.value.trunkFailureRelease && <ListSection title="原成团条件解除"><RecordFacts items={[
