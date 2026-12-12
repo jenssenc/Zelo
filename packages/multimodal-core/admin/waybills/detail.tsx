@@ -203,7 +203,7 @@ function TripWaybills({ enterpriseId, trip, disabled }: { enterpriseId: string; 
 }
 
 function WaybillDetail() {
-  const { params, can, navigate } = useWaybillsNavigation(), { enterpriseId, recordId, sourceWaybillId, sourceCapacityId } = params, kind = sourceWaybillId ? "trip" : params.kind, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
+  const { params, can, navigate } = useWaybillsNavigation(), { enterpriseId, recordId, sourceWaybillId, sourceCapacityId, sourceBookingId } = params, kind = sourceWaybillId ? "trip" : sourceBookingId ? "waybill" : params.kind, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
   const [selection, setSelection] = useState<{ action: string; revision: number }>(), action = selection?.action;
   const capacityBasis = useRef<string | undefined>(undefined), operation = useWaybillOperation(recordId, enterpriseId);
   const session = useCoreSession(), client = useQueryClient(), detailKey = [...queryKey, "waybill-detail", enterpriseId, kind, recordId];
@@ -347,11 +347,12 @@ function WaybillDetail() {
     if (!tripResult?.waybills.some(value => value.id === id) || receiptNavigationDisabled || !session.isCurrent("multimodal") || !can("waybills:read")) return;
     navigate("waybills-detail", { enterpriseId, kind: "waybill", recordId: id });
   };
-  const back = sourceCapacityId ? destination("waybills-detail", { enterpriseId, kind: "capacity", recordId: sourceCapacityId }) : sourceWaybillId
+  const back = sourceBookingId ? destination("waybills-detail", { enterpriseId, kind: "booking", recordId: sourceBookingId })
+    : sourceCapacityId ? destination("waybills-detail", { enterpriseId, kind: "capacity", recordId: sourceCapacityId }) : sourceWaybillId
     ? destination("waybills-detail", { enterpriseId, kind: "waybill", recordId: sourceWaybillId })
     : destination("waybills-view", { enterpriseId, listView: kind });
   const title = record ? waybillKinds[record.kind] + "详情" : "运输执行办理";
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: sourceCapacityId ? "返回资源占用" : sourceWaybillId ? "返回原运单" : record ? "返回" + waybillKinds[record.kind] + "列表" : "返回运单与调度", slot: "navigation", to: back }];
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: sourceBookingId ? "返回原班期申请" : sourceCapacityId ? "返回资源占用" : sourceWaybillId ? "返回原运单" : record ? "返回" + waybillKinds[record.kind] + "列表" : "返回运单与调度", slot: "navigation", to: back }];
   if (record?.kind === "capacity" && !query.error && !query.isFetching && record.value.enterpriseId === enterpriseId) {
     const reference = (kind: "waybill" | "booking" | "trip", id: string | null) => {
       if (id) actions.push({ id: "source-" + kind, kind: "navigate", label: "查看关联" + waybillKinds[kind],

@@ -30,6 +30,15 @@ export function useDispatchAccess(enterpriseId: string) {
     allowed: !!member && ["administrator", "dispatch", "operations"].includes(member.role) };
 }
 
+export function assignedResource(value: import("../../src/waybills/contracts").WaybillAssignment) {
+  switch (value.mode) {
+    case "water": return { label: "航次", text: value.voyage, id: value.vessel.id, version: value.vessel.version, resource: "船舶" };
+    case "air": return { label: "航班", text: value.airline + " " + value.flight, id: value.quota.id, version: value.quota.version, resource: "舱位" };
+    case "rail": return { label: "铁路配车", text: value.wagons.length + " 辆", id: value.schedule.id, version: value.schedule.version, resource: "班列" };
+    case "road": return { label: "随车驾驶员", text: value.drivers.length + " 人", id: value.vehicle.id, version: value.vehicle.version, resource: "车辆" };
+  }
+}
+
 export const transportUnit = (unit: string) => unit === "container" ? "箱" : unitLabels[unit as keyof typeof unitLabels] ?? unit;
 export const waybillKinds: Record<WaybillRecordKind, string> = { waybill: "运单", trip: "趟次", capacity: "资源占用", document: "承运原单", booking: "班期申请" };
 export const waybillStates: Record<string, string> = { draft: "待安排", planned: "待装载", loaded: "已装载待发", departed: "已发运", arrived: "到达待交接", handover: "交接中", completed: "已结束",
@@ -66,10 +75,15 @@ export function OccurrenceFields({ disabled }: { disabled: boolean }) {
 }
 export function WaybillFacts({ record }: { record: WaybillRecord }) {
   const value = record.value;
+  const resource = record.kind === "trip" ? assignedResource(record.value.assignment) : undefined;
   return <RecordDetailStack><ListSection title="基本信息"><RecordFacts items={[{ key: "number", label: "编号", value: "number" in value ? value.number : value.id },
     { key: "revision", label: "当前修订", value: value.revision }, { key: "time", label: "更新时间", value: at(value.updatedAt) }, { key: "created", label: "创建时间", value: at(value.createdAt) }]} /></ListSection>
     {record.kind === "waybill" && <><ListSection title="承运范围"><RecordFacts items={[{ key: "order", label: "原主订单", value: record.value.orderNumber }, { key: "mode", label: "运输方式", value: modeLabels[record.value.mode] },
       { key: "direction", label: "履约方向", value: record.value.reverseExecution ? "原同批货物逆向运输" : "正向运输" },
+      { key: "execution", label: "执行企业编号", value: record.value.operatorEnterpriseId },
+      { key: "segment", label: "运输段编号", value: record.value.segmentId },
+      { key: "trip", label: "关联趟次", value: record.value.tripId ?? "未分派" },
+      { key: "loaded", label: "实际装载", value: at(record.value.loadedAt) },
       { key: "from", label: "装货", value: `${record.value.sender.region} ${record.value.sender.address} · ${record.value.sender.contactName} ${record.value.sender.contactPhone}`, wide: true },
       { key: "to", label: "卸货", value: `${record.value.receiver.region} ${record.value.receiver.address} · ${record.value.receiver.contactName} ${record.value.receiver.contactPhone}`, wide: true },
       { key: "departure", label: "实际发运", value: at(record.value.departedAt) }, { key: "arrival", label: "实际到达", value: at(record.value.arrivedAt) }]} /></ListSection>
@@ -87,7 +101,13 @@ export function WaybillFacts({ record }: { record: WaybillRecord }) {
         { title: "原凭证", dataIndex: "originalReference", ...columnRole.code(148), render: value => <TabularText>{value}</TabularText> },
         { title: "依据", dataIndex: "evidence", ...columnRole.primary(200) }
       ]} /></ListSection></>}
-    {record.kind === "trip" && <ListSection title="趟次安排"><RecordFacts items={[{ key: "mode", label: "方式", value: modeLabels[record.value.assignment.mode] }, { key: "load", label: "计划开始装载", value: at(record.value.loadFrom) },
+    {record.kind === "trip" && resource && <ListSection title="趟次安排"><RecordFacts items={[
+      { key: "assignment", label: resource.label, value: resource.text },
+      { key: "target", label: resource.resource + "编号", value: resource.id + " · v" + resource.version },
+      { key: "from", label: "起点编号", value: record.value.from.id },
+      { key: "to", label: "终点编号", value: record.value.to.id },
+      { key: "observed", label: "来源时间", value: at(record.value.observedAt) },
+      { key: "mode", label: "方式", value: modeLabels[record.value.assignment.mode] }, { key: "load", label: "计划开始装载", value: at(record.value.loadFrom) },
       { key: "departure", label: "计划发运", value: at(record.value.departureAt) }, { key: "arrival", label: "计划到达", value: at(record.value.arrivalAt) }, { key: "release", label: "计划资源结束", value: at(record.value.releaseUntil) },
       { key: "actualDeparture", label: "实际发运", value: at(record.value.actualDepartureAt) }, { key: "actualArrival", label: "实际到达", value: at(record.value.actualArrivalAt) }, { key: "evidence", label: "来源凭证", value: record.value.sourceEvidence, wide: true }]} /></ListSection>}
     {record.kind === "capacity" && <ListSection title="占用与释放"><RecordFacts items={[

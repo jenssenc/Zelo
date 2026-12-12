@@ -44,6 +44,11 @@ export function BookingDetailPage() {
   } });
   const disabled = unavailable || editor.busy;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: params.sourceCapacityId ? "返回资源占用" : "返回班期申请", slot: "navigation", to: back }];
+  if (value?.state === "allocated" && value.linkedWaybillId && !query.error && !query.isFetching) {
+    actions.push({ id: "waybill", kind: "navigate", label: "查看关联运单", permissions: permit("waybills:read"),
+      disabled: editor.busy || editor.dirty || operation.unknown,
+      to: destination("waybills-booking-waybill", { enterpriseId, sourceBookingId: recordId, recordId: value.linkedWaybillId }) });
+  }
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本", execute: async () => { await query.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else if (action && available[action]) actions.push({ id: "execute", kind: "command", label: available[action], permissions: permit("waybills:manage"), disabled, pending: editor.busy, emphasis: "primary",
@@ -54,8 +59,13 @@ export function BookingDetailPage() {
     <RecordDetailLayout title={allowed ? "班期预订办理" : "班期申请详情"} status={value ? <StatusPill tone={bookingTone(value.state)}>{waybillStates[value.state] ?? value.state}</StatusPill> : undefined} onBack={() => navigate(back.pageId, back.params)}
       header={<CorePage<Values> title={allowed ? "班期预订办理" : "班期申请详情"} actions={actions}>{null}</CorePage>}>
       <WaybillFeedback operation={operation} error={editor.error} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
-        <ListSection title="客户原申请"><RecordFacts items={[{ key: "schedule", label: "原班次", value: value.requestedSchedule ? `${value.requestedSchedule.title} · ${value.requestedSchedule.code}` : "尚无原班期" }, { key: "time", label: "原发到时间", value: value.requestedSchedule ? `${at(value.requestedSchedule.departureAt)} → ${at(value.requestedSchedule.arrivalAt)}` : "待核原安排" },
-          { key: "quantities", label: "原申请量", value: value.requested.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") }, { key: "contact", label: "联系人", value: `${value.contactName} · ${value.contactPhone}` },
+        <ListSection title="班期申请"><RecordFacts items={[
+          { key: "id", label: "申请编号", value: value.id },
+          { key: "created", label: "申请时间", value: at(value.createdAt) },
+          { key: "revision", label: "申请版本", value: "v" + value.revision },
+          { key: "schedule", label: "原班次", value: value.requestedSchedule ? `${value.requestedSchedule.title} · ${value.requestedSchedule.code}` : "尚无原班期" }, { key: "time", label: "原发到时间", value: value.requestedSchedule ? `${at(value.requestedSchedule.departureAt)} → ${at(value.requestedSchedule.arrivalAt)}` : "待核原安排" },
+          { key: "cutoff", label: "原班期截止", value: value.requestedSchedule?.cutoffAt ? at(value.requestedSchedule.cutoffAt) : "待核实" },
+          { key: "quantities", label: "原申请量", value: value.requested.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") }, { key: "contact", label: "联系人", value: allowed ? `${value.contactName} · ${value.contactPhone}` : value.contactName },
           { key: "cargo", label: "货物", value: value.cargoDescription, wide: true }, { key: "requirements", label: "客户要求", value: value.customerRequirements, wide: true }]} /></ListSection>
         {value.contractSource && <ListSection title="客户关联的干线合同"><RecordFacts items={[
           { key: "order", label: "合同", value: value.contractSource.orderNumber }, { key: "project", label: "联运项目", value: value.contractSource.projectNumber },
@@ -65,7 +75,13 @@ export function BookingDetailPage() {
           { key: "time", label: "提议发到时间", value: `${at(value.offer.schedule.departureAt)} → ${at(value.offer.schedule.arrivalAt)}` }, { key: "valid", label: "提议有效至", value: at(value.offer.validUntil) },
           { key: "capacity", label: "可供份额", value: value.offer.capacities.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") }, { key: "gap", label: "申请余量缺口", value: gaps.length ? gaps.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") : "本次提议覆盖原申请维度" },
           { key: "terms", label: "提议条件", value: value.offer.terms, wide: true }, { key: "decision", label: "客户决定", value: value.customerDecision ? `${value.customerDecision.decision === "accept" ? "接受" : "拒绝"} · ${at(value.customerDecision.decidedAt)} · ${value.customerDecision.evidence}` : "尚未确认", wide: true }]} /></ListSection>}
-        <ListSection title="外部原申请核对"><p>当前外部系统未接入；以下均为据实登记的原凭证。</p><Table rowKey={row => `${row.occurredAt}:${row.status}`} pagination={false} dataSource={value.observations}
+        <ListSection title="承运回执"><RecordFacts items={[
+          { key: "accepted", label: "客户接受版本", value: value.acceptedOfferVersion ? "v" + value.acceptedOfferVersion : "暂无已接受版本" },
+          { key: "observations", label: "回执来源", value: value.observations.length ? "人工登记凭证" : "尚无回执" },
+          { key: "waybill", label: "关联运单编号", value: value.linkedWaybillId ?? (value.state === "allocated" ? "待核实" : "尚未转运单") },
+          ...(value.cancellationEvidence ? [{ key: "cancellation", label: "取消依据", value: value.cancellationEvidence, wide: true }] : []),
+        ]} />
+        {value.observations.length > 0 && <Table rowKey="sequence" pagination={false} dataSource={value.observations.map((item, sequence) => ({ ...item, sequence }))}
           columns={[
             { title: "来源", dataIndex: "provider", ...columnRole.text(140) },
             { title: "原申请号", dataIndex: "reference", ...columnRole.code(148), render: value => <TabularText>{value}</TabularText> },
@@ -73,7 +89,7 @@ export function BookingDetailPage() {
             { title: "发生时间", dataIndex: "occurredAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
             { title: "登记时间", dataIndex: "recordedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
             { title: "依据", dataIndex: "evidence", ...columnRole.primary(200) }
-          ]} /></ListSection>
+          ]} />}</ListSection>
         {value.cancellationEvidence && <ListSection title="原取消申请"><p>{value.cancellationEvidence}</p></ListSection>}
       </>}</QueryState>
       {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理"><Select aria-label="预订动作" placeholder="请选择预订办理动作" disabled={disabled || editor.dirty} value={action} options={options(available)} onChange={next => {
