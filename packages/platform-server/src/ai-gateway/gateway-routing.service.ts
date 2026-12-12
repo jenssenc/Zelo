@@ -56,7 +56,7 @@ export class AiGatewayRoutingService<Context extends ConsumerContext = Workspace
 
   private match(expected: ConsumerContext, current: AiExecutionContext, stored: AiProfileScope) {
     if ('scopeKind' in expected) {
-      if (current.audience !== 'operator' || current.actor.kind !== 'user' || current.actor.userId !== expected.actorId
+      if (!['operator', 'client'].includes(current.audience) || current.actor.kind !== 'user' || current.actor.userId !== expected.actorId
         || current.scope.kind !== 'tenant' || current.scope.tenantId !== expected.tenantId
         || stored.kind !== 'TENANT' || stored.tenantId !== expected.tenantId || stored.workspaceId !== undefined)
         throw new ModelGatewayError('FORBIDDEN');

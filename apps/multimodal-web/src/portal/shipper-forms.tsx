@@ -1,0 +1,1267 @@
+/** 货主中心结构化业务表单渲染器：将底层协议扁平字符串字段映射为真实的 UIArc 分组表单（货物明细行编辑器、地址簿/手填切换、本地日期时间选择器、下拉选择与多选分类标签），保持原提交协议 100% 兼容。 */
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { MapPin, Plus, Trash2 } from "lucide-react";
+import { Alert } from "@/registry/components/alert/alert";
+import { Badge } from "@/registry/components/badge/badge";
+import { Button } from "@/registry/components/button/button";
+import { ChipGroup } from "@/registry/components/chip-group/chip-group";
+import { Input } from "@/registry/components/input/input";
+import SegmentedControl from "@/registry/components/segmented-control/segmented-control";
+import { Select } from "@/registry/components/select/select";
+import { Textarea } from "@/registry/components/textarea/textarea";
+import type {
+  ClientAction,
+  ClientActionField,
+  ClientDestination,
+  ClientItem,
+  ClientLifetime,
+  ClientLocale,
+} from "@rental-os/platform-client-contracts";
+import type {
+  ClientActionFieldContext,
+  ClientEditorActivity,
+  ClientPageSupplementContext,
+  ClientShellProps,
+} from "@rental-os/platform-client-web/customer";
+import { DEMAND_DRAFT_LINES, DemandDraftLinesBasis } from "@rental-os/multimodal-core/client-orders";
+
+export interface ShipperStructuredFieldsProps {
+  shortRouteId: string;
+  action: ClientAction;
+  draft: Readonly<Record<string, string>>;
+  disabled: boolean;
+  busy: boolean;
+  locale: ClientLocale;
+  pageItems: readonly ClientItem[];
+  context: Omit<ClientPageSupplementContext, "onActivityChange">;
+  renderField?: ClientShellProps["renderActionField"];
+  onUpdate: (patch: Readonly<Record<string, string>>, life?: ClientLifetime, silentInit?: boolean) => void;
+  onFieldActivity: (fieldName: string, activity: ClientEditorActivity) => void;
+  onNavigate: (dest: ClientDestination) => void;
+}
+
+const DATETIME_FIELD_NAMES = new Set([
+  "readyFrom",
+  "readyUntil",
+  "requestedArrivalAt",
+  "serviceFrom",
+  "serviceUntil",
+  "validFrom",
+  "validUntil",
+  "signedAt",
+  "occurredAt",
+  "expiresAt",
+]);
+
+const CLEAN_DATETIME_LABELS: Record<string, string> = {
+  readyFrom: "最早备货时间",
+  readyUntil: "最晚提货时间",
+  requestedArrivalAt: "期望送达时间",
+  serviceFrom: "服务开始时间",
+  serviceUntil: "服务截止时间",
+  validFrom: "授权生效时间",
+  validUntil: "授权截止时间",
+  signedAt: "实际签署时间",
+  occurredAt: "银行转账发生时间",
+  expiresAt: "付款方案有效期至",
+};
+
+/** 将 ISO-8601 带时区时间转为 input[type=datetime-local] 的 YYYY-MM-DDTHH:mm 本地值。 */
+function isoToLocalInput(iso: string | undefined): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** 将 YYYY-MM-DDTHH:mm 本地输入编码为带本地时区偏移的 ISO-8601 字符串（如 2026-12-12T09:00:00+08:00）。 */
+function localInputToIso(localVal: string): string {
+  if (!localVal) return "";
+  const d = new Date(localVal);
+  if (!Number.isFinite(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const tzOffsetMin = -d.getTimezoneOffset();
+  const sign = tzOffsetMin >= 0 ? "+" : "-";
+  const absMin = Math.abs(tzOffsetMin);
+  const tzH = pad(Math.floor(absMin / 60));
+  const tzM = pad(absMin % 60);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00${sign}${tzH}:${tzM}`;
+}
+
+function cleanFieldLabel(raw: string, required?: boolean): string {
+  const cleaned = raw
+    .replace(/（含时区时间）|（含时区）/gu, "")
+    .replace(/（手填时必填）/gu, "")
+    .replace(/（班期支持时填写）/gu, "")
+    .replace(/（新建必填）/gu, "")
+    .trim();
+  return required ? cleaned : `${cleaned}${cleaned.includes("选填") ? "" : "（选填）"}`;
+}
+
+function DateTimeField({
+  label,
+  value,
+  required,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  required?: boolean;
+  disabled: boolean;
+  onChange: (iso: string) => void;
+}) {
+  return (
+    <div className="mm-ws-dt-field">
+      <label className="mm-ws-dt-label">{label}</label>
+      <input
+        type="datetime-local"
+        className="mm-ws-dt-input"
+        value={isoToLocalInput(value)}
+        required={required}
+        disabled={disabled}
+        onChange={e => onChange(localInputToIso(e.target.value))}
+      />
+    </div>
+  );
+}
+
+interface TransportCargoDraftRow {
+  lineId?: string;
+  title: string;
+  category: string;
+  quantity: string;
+  unit: string;
+  dangerousGoods: string;
+  coldChain: string;
+  oversize: string;
+  weightTonnes: string;
+  volumeM3: string;
+  declaredValue: string;
+  cargoSaleValue: string;
+  specialRequirements: string;
+}
+
+interface ServiceDraftRow {
+  lineId?: string;
+  title: string;
+  category: string;
+  quantity: string;
+  unit: string;
+  description: string;
+  completionCondition: string;
+}
+
+const EMPTY_CARGO_ROW: TransportCargoDraftRow = {
+  title: "",
+  category: "普通货物",
+  quantity: "",
+  unit: "tonne",
+  dangerousGoods: "no",
+  coldChain: "no",
+  oversize: "no",
+  weightTonnes: "",
+  volumeM3: "",
+  declaredValue: "",
+  cargoSaleValue: "",
+  specialRequirements: "",
+};
+
+const EMPTY_SERVICE_ROW: ServiceDraftRow = {
+  title: "",
+  category: "storage",
+  quantity: "1",
+  unit: "批",
+  description: "",
+  completionCondition: "",
+};
+
+function DemandLinesEditor({
+  kind,
+  actionBasis,
+  disabled,
+  onSerialize,
+}: {
+  kind: "transport" | "service";
+  actionBasis?: string;
+  disabled: boolean;
+  onSerialize: (serialized: string, silentInit?: boolean) => void;
+}) {
+  const parsedBasis = useMemo(() => {
+    if (!actionBasis) return null;
+    try {
+      const res = DemandDraftLinesBasis.safeParse(JSON.parse(actionBasis));
+      return res.success ? res.data : null;
+    } catch {
+      return null;
+    }
+  }, [actionBasis]);
+
+  const [cargoRows, setCargoRows] = useState<TransportCargoDraftRow[]>(() => {
+    if (parsedBasis?.kind === "transport" && parsedBasis.rows.length > 0) {
+      return parsedBasis.rows.map(r => ({
+        lineId: r.lineId,
+        title: r.title,
+        category: r.category,
+        quantity: r.quantity,
+        unit: r.unit,
+        dangerousGoods: r.dangerousGoods,
+        coldChain: r.coldChain,
+        oversize: r.oversize,
+        weightTonnes: r.weightTonnes ?? "",
+        volumeM3: r.volumeM3 ?? "",
+        declaredValue: r.declaredValue ?? "",
+        cargoSaleValue: r.cargoSaleValue ?? "",
+        specialRequirements: r.specialRequirements ?? "",
+      }));
+    }
+    return [{ ...EMPTY_CARGO_ROW }];
+  });
+
+  const [serviceRows, setServiceRows] = useState<ServiceDraftRow[]>(() => {
+    if (parsedBasis?.kind === "service" && parsedBasis.rows.length > 0) {
+      return parsedBasis.rows.map(r => ({
+        lineId: r.lineId,
+        title: r.title,
+        category: r.category,
+        quantity: r.quantity,
+        unit: r.unit,
+        description: r.description,
+        completionCondition: r.completionCondition,
+      }));
+    }
+    return [{ ...EMPTY_SERVICE_ROW }];
+  });
+
+  const syncCargo = (next: TransportCargoDraftRow[], silentInit = false) => {
+    setCargoRows(next);
+    const source = parsedBasis ? { id: parsedBasis.id, revision: parsedBasis.revision } : null;
+    const rows = next.map(r => ({
+      ...(r.lineId ? { lineId: r.lineId } : {}),
+      title: r.title.trim(),
+      category: r.category.trim(),
+      quantity: r.quantity.trim(),
+      unit: r.unit,
+      weightTonnes: r.weightTonnes.trim() || null,
+      volumeM3: r.volumeM3.trim() || null,
+      declaredValue: r.declaredValue.trim() || null,
+      cargoSaleValue: r.cargoSaleValue.trim() || null,
+      dangerousGoods: r.dangerousGoods,
+      coldChain: r.coldChain,
+      oversize: r.oversize,
+      specialRequirements: r.specialRequirements.trim(),
+    }));
+    onSerialize(JSON.stringify({ source, rows }), silentInit);
+  };
+
+  const syncService = (next: ServiceDraftRow[], silentInit = false) => {
+    setServiceRows(next);
+    const source = parsedBasis ? { id: parsedBasis.id, revision: parsedBasis.revision } : null;
+    const rows = next.map(r => ({
+      ...(r.lineId ? { lineId: r.lineId } : {}),
+      title: r.title.trim(),
+      category: r.category,
+      quantity: r.quantity.trim(),
+      unit: r.unit.trim(),
+      description: r.description.trim(),
+      completionCondition: r.completionCondition.trim(),
+    }));
+    onSerialize(JSON.stringify({ source, rows }), silentInit);
+  };
+
+  // Mount initial value once so unchanged basis rows can be saved cleanly
+  useEffect(() => {
+    if (kind === "transport") syncCargo(cargoRows, true);
+    else syncService(serviceRows, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (kind === "service") {
+    return (
+      <div className="mm-ws-subform-block">
+        <div className="mm-ws-subform-head">
+          <div>
+            <h3>服务需求明细</h3>
+            <p>逐项填写需要的仓储、报关、保险或装卸配套服务内容与验收标准。</p>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={disabled || serviceRows.length >= 20}
+            onClick={() => syncService([...serviceRows, { ...EMPTY_SERVICE_ROW }])}
+          >
+            <Plus size={14} /> 添加服务项
+          </Button>
+        </div>
+
+        <div style={{ display: "grid", gap: 14 }}>
+          {serviceRows.map((row, idx) => {
+            const patchRow = (patch: Partial<ServiceDraftRow>) => {
+              const next = serviceRows.map((r, i) => (i === idx ? { ...r, ...patch } : r));
+              syncService(next);
+            };
+            return (
+              <div key={idx} className="mm-ws-line-card">
+                <div className="mm-ws-line-card-head">
+                  <strong>服务项 #{idx + 1}</strong>
+                  {serviceRows.length > 1 && (
+                    <button
+                      type="button"
+                      className="mm-text-link"
+                      disabled={disabled}
+                      onClick={() => syncService(serviceRows.filter((_, i) => i !== idx))}
+                    >
+                      <Trash2 size={13} /> 移除
+                    </button>
+                  )}
+                </div>
+                <div className="mm-grid-4">
+                  <Input
+                    label="服务名称"
+                    placeholder="例如：港口集装箱暂存"
+                    value={row.title}
+                    disabled={disabled}
+                    required
+                    onChange={e => patchRow({ title: e.target.value })}
+                  />
+                  <Select
+                    label="服务类别"
+                    value={row.category}
+                    disabled={disabled}
+                    onValueChange={val => patchRow({ category: val })}
+                    options={[
+                      { value: "storage", label: "仓储保管服务" },
+                      { value: "customs", label: "报关与通关服务" },
+                      { value: "insurance_service", label: "货运保险相关服务" },
+                      { value: "handling", label: "场站装卸与加固" },
+                      { value: "other", label: "其他综合配套服务" },
+                    ]}
+                  />
+                  <Input
+                    label="计划数量"
+                    placeholder="例如：100"
+                    value={row.quantity}
+                    disabled={disabled}
+                    required
+                    onChange={e => patchRow({ quantity: e.target.value })}
+                  />
+                  <Input
+                    label="计量单位"
+                    placeholder="例如：吨 / 标准箱 / 批"
+                    value={row.unit}
+                    disabled={disabled}
+                    required
+                    onChange={e => patchRow({ unit: e.target.value })}
+                  />
+                </div>
+                <div className="mm-grid-2">
+                  <Textarea
+                    label="服务需求说明"
+                    placeholder="说明场地、库位、货物包装或代理口岸等具体要求"
+                    rows={2}
+                    value={row.description}
+                    disabled={disabled}
+                    required
+                    onChange={e => patchRow({ description: e.target.value })}
+                  />
+                  <Textarea
+                    label="交付与验收标准"
+                    placeholder="说明服务完成的核验凭据（如入库单、通关回执等）"
+                    rows={2}
+                    value={row.completionCondition}
+                    disabled={disabled}
+                    required
+                    onChange={e => patchRow({ completionCondition: e.target.value })}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mm-ws-subform-block">
+      <div className="mm-ws-subform-head">
+        <div>
+          <h3>托运货物明细</h3>
+          <p>逐行填写货名、品类、数量及温控/危化/超限要求，支持一单多货类同时询价。</p>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={disabled || cargoRows.length >= 20}
+          onClick={() => syncCargo([...cargoRows, { ...EMPTY_CARGO_ROW }])}
+        >
+          <Plus size={14} /> 添加货物行
+        </Button>
+      </div>
+
+      <div style={{ display: "grid", gap: 14 }}>
+        {cargoRows.map((row, idx) => {
+          const patchRow = (patch: Partial<TransportCargoDraftRow>) => {
+            const next = cargoRows.map((r, i) => (i === idx ? { ...r, ...patch } : r));
+            syncCargo(next);
+          };
+          return (
+            <div key={idx} className="mm-ws-line-card">
+              <div className="mm-ws-line-card-head">
+                <strong>货物明细 #{idx + 1}</strong>
+                {cargoRows.length > 1 && (
+                  <button
+                    type="button"
+                    className="mm-text-link"
+                    disabled={disabled}
+                    onClick={() => syncCargo(cargoRows.filter((_, i) => i !== idx))}
+                  >
+                    <Trash2 size={13} /> 移除此行
+                  </button>
+                )}
+              </div>
+
+              <div className="mm-grid-4">
+                <Input
+                  label="货物名称"
+                  placeholder="例如：热轧卷板 / 工业树脂"
+                  value={row.title}
+                  disabled={disabled}
+                  required
+                  onChange={e => patchRow({ title: e.target.value })}
+                />
+                <Input
+                  label="货物品类"
+                  placeholder="例如：钢材 / 化工品 / 集装箱货"
+                  value={row.category}
+                  disabled={disabled}
+                  required
+                  onChange={e => patchRow({ category: e.target.value })}
+                />
+                <Input
+                  label="托运数量"
+                  placeholder="例如：120"
+                  value={row.quantity}
+                  disabled={disabled}
+                  required
+                  onChange={e => patchRow({ quantity: e.target.value })}
+                />
+                <Select
+                  label="计量单位"
+                  value={row.unit}
+                  disabled={disabled}
+                  onValueChange={val => patchRow({ unit: val })}
+                  options={[
+                    { value: "tonne", label: "吨 (t)" },
+                    { value: "container", label: "集装箱 (箱)" },
+                    { value: "piece", label: "件" },
+                    { value: "m3", label: "立方米 (m³)" },
+                    { value: "kg", label: "千克 (kg)" },
+                    { value: "vehicle", label: "整车 (车)" },
+                  ]}
+                />
+              </div>
+
+              <div className="mm-grid-3">
+                <Select
+                  label="危险品属性"
+                  value={row.dangerousGoods}
+                  disabled={disabled}
+                  onValueChange={val => patchRow({ dangerousGoods: val })}
+                  options={[
+                    { value: "no", label: "非危险品" },
+                    { value: "yes", label: "涉及危险品（需核资质）" },
+                    { value: "unknown", label: "待人工核实" },
+                  ]}
+                />
+                <Select
+                  label="冷链温控"
+                  value={row.coldChain}
+                  disabled={disabled}
+                  onValueChange={val => patchRow({ coldChain: val })}
+                  options={[
+                    { value: "no", label: "常温普货" },
+                    { value: "yes", label: "需冷链温控" },
+                    { value: "unknown", label: "待人工核实" },
+                  ]}
+                />
+                <Select
+                  label="超限大件"
+                  value={row.oversize}
+                  disabled={disabled}
+                  onValueChange={val => patchRow({ oversize: val })}
+                  options={[
+                    { value: "no", label: "标准尺寸" },
+                    { value: "yes", label: "超限 / 大件货物" },
+                    { value: "unknown", label: "待人工核实" },
+                  ]}
+                />
+              </div>
+
+              <div className="mm-grid-3">
+                <Input
+                  label="预估总重（吨，选填）"
+                  placeholder="用于计费参考"
+                  value={row.weightTonnes}
+                  disabled={disabled}
+                  onChange={e => patchRow({ weightTonnes: e.target.value })}
+                />
+                <Input
+                  label="预估体积（m³，选填）"
+                  placeholder="用于配载参考"
+                  value={row.volumeM3}
+                  disabled={disabled}
+                  onChange={e => patchRow({ volumeM3: e.target.value })}
+                />
+                <Input
+                  label="保价申报价值（元，选填）"
+                  placeholder="需办理货运险时填写"
+                  value={row.declaredValue}
+                  disabled={disabled}
+                  onChange={e => patchRow({ declaredValue: e.target.value })}
+                />
+              </div>
+
+              <Input
+                label="装卸与包装特殊要求（选填）"
+                placeholder="例如：防潮苫盖、指定吊装方式或箱型要求"
+                value={row.specialRequirements}
+                disabled={disabled}
+                onChange={e => patchRow({ specialRequirements: e.target.value })}
+              />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function AddressGroupSection({
+  prefix,
+  title,
+  draft,
+  disabled,
+  selectedItem,
+  chooseItem,
+  onUpdate,
+  onNavigate,
+}: {
+  prefix: "origin" | "destination" | "contact";
+  title: string;
+  draft: Readonly<Record<string, string>>;
+  disabled: boolean;
+  selectedItem?: ClientItem;
+  chooseItem?: ClientItem;
+  onUpdate: (patch: Readonly<Record<string, string>>) => void;
+  onNavigate: (dest: ClientDestination) => void;
+}) {
+  const hasSelected = Boolean(selectedItem);
+  const currentMode = draft[`${prefix}Mode`];
+  const isManual = currentMode === "手填" || (!hasSelected && currentMode !== "已选");
+
+  const setMode = (mode: "book" | "manual") => {
+    if (mode === "book") {
+      onUpdate({
+        [`${prefix}Mode`]: hasSelected ? "已选" : "",
+        [`${prefix}Region`]: "",
+        [`${prefix}Address`]: "",
+        [`${prefix}ContactName`]: "",
+        [`${prefix}ContactPhone`]: "",
+      });
+    } else {
+      onUpdate({ [`${prefix}Mode`]: "手填" });
+    }
+  };
+
+  return (
+    <div className="mm-ws-subform-block">
+      <div className="mm-ws-subform-head">
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <MapPin size={16} strokeWidth={1.75} />
+          <h3>{title}</h3>
+          {hasSelected && <Badge tone="success" size="sm">已选地址簿</Badge>}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <SegmentedControl
+            value={isManual ? "manual" : "book"}
+            onValueChange={val => setMode(val === "manual" ? "manual" : "book")}
+            options={[
+              { value: "manual", label: "手动填写" },
+              { value: "book", label: "从地址簿选取" },
+            ]}
+          />
+          {chooseItem?.destination && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={disabled}
+              onClick={() => onNavigate(chooseItem.destination!)}
+            >
+              打开地址簿
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {!isManual ? (
+        selectedItem ? (
+          <Alert tone="success" title={selectedItem.title}>
+            {selectedItem.detail}
+          </Alert>
+        ) : (
+          <Alert tone="info" title="尚未选定地址簿记录">
+            请点击右上角「打开地址簿」选取已保存的常用地址，或切换至「手动填写」直接录入本次联系与地址信息。
+          </Alert>
+        )
+      ) : (
+        <div style={{ display: "grid", gap: 12 }}>
+          <div className="mm-grid-3">
+            <Input
+              label="联系人姓名"
+              placeholder="现场对接联系人"
+              value={draft[`${prefix}ContactName`] ?? ""}
+              disabled={disabled}
+              required
+              onChange={e => onUpdate({ [`${prefix}Mode`]: "手填", [`${prefix}ContactName`]: e.target.value })}
+            />
+            <Input
+              label="联系电话"
+              placeholder="手机或座机号码"
+              value={draft[`${prefix}ContactPhone`] ?? ""}
+              disabled={disabled}
+              required
+              onChange={e => onUpdate({ [`${prefix}Mode`]: "手填", [`${prefix}ContactPhone`]: e.target.value })}
+            />
+            <Input
+              label="所在省市区 / 港站区域"
+              placeholder="例如：河南省郑州市管城区"
+              value={draft[`${prefix}Region`] ?? ""}
+              disabled={disabled}
+              required
+              onChange={e => onUpdate({ [`${prefix}Mode`]: "手填", [`${prefix}Region`]: e.target.value })}
+            />
+          </div>
+          <Input
+            label="详细街道门牌 / 园区场站地址"
+            placeholder="请输入准确的提送货场站、仓库或街道门牌号"
+            value={draft[`${prefix}Address`] ?? ""}
+            disabled={disabled}
+            required
+            onChange={e => onUpdate({ [`${prefix}Mode`]: "手填", [`${prefix}Address`]: e.target.value })}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NewsSubscriptionFields({
+  draft,
+  disabled,
+  pageItems,
+  onUpdate,
+}: {
+  draft: Readonly<Record<string, string>>;
+  disabled: boolean;
+  pageItems: readonly ClientItem[];
+  onUpdate: (patch: Readonly<Record<string, string>>, life?: ClientLifetime, silentInit?: boolean) => void;
+}) {
+  const enabledVal = draft.enabled || "订阅";
+  const categoryItems = pageItems.filter(
+    i => !["state", "categories", "scope", "empty"].includes(i.id) && !i.destination && i.detail,
+  );
+  const selectedIds = (draft.categoryIds ?? "")
+    .split(/[,，]+/u)
+    .map(s => s.trim())
+    .filter(Boolean);
+  const isAll = draft.categoryIds?.trim() === "全部";
+
+  useEffect(() => {
+    if (!draft.enabled) {
+      onUpdate({ enabled: "订阅", categoryMode: "名称", categoryIds: "全部" }, undefined, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div>
+        <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>新闻分类订阅状态</div>
+        <SegmentedControl
+          value={enabledVal}
+          onValueChange={val => onUpdate({ enabled: val })}
+          options={[
+            { value: "订阅", label: "开启新闻订阅" },
+            { value: "停用", label: "暂停新闻订阅" },
+          ]}
+        />
+      </div>
+
+      {enabledVal === "订阅" && (
+        <div className="mm-ws-subform-block">
+          <div className="mm-ws-subform-head">
+            <div>
+              <h3>订阅范围设置</h3>
+              <p>可订阅全部分类，或按需勾选关注的行业资讯分类。</p>
+            </div>
+            <SegmentedControl
+              value={isAll ? "all" : "custom"}
+              onValueChange={val => {
+                if (val === "all") onUpdate({ categoryMode: "名称", categoryIds: "全部" });
+                else onUpdate({ categoryMode: "名称", categoryIds: "" });
+              }}
+              options={[
+                { value: "all", label: "全部分类" },
+                { value: "custom", label: "指定分类" },
+              ]}
+            />
+          </div>
+
+          {!isAll &&
+            (categoryItems.length > 0 ? (
+              <ChipGroup
+                label="选择订阅的新闻分类"
+                options={categoryItems.map(c => ({ value: c.title, label: c.title }))}
+                value={selectedIds}
+                onValueChange={vals => onUpdate({ categoryMode: "名称", categoryIds: vals.join("，") })}
+              />
+            ) : (
+              <Input
+                label="指定订阅分类名称（多个分类用逗号分隔）"
+                placeholder="例如：政策动态，班列资讯"
+                value={draft.categoryIds ?? ""}
+                disabled={disabled}
+                onChange={e => onUpdate({ categoryMode: "名称", categoryIds: e.target.value })}
+              />
+            ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PortalPreferencesFields({
+  draft,
+  pageItems,
+  onUpdate,
+}: {
+  draft: Readonly<Record<string, string>>;
+  pageItems: readonly ClientItem[];
+  onUpdate: (patch: Readonly<Record<string, string>>, life?: ClientLifetime, silentInit?: boolean) => void;
+}) {
+  const enabledVal = draft.enabled || "是";
+  const categoryOptions = pageItems.filter(i => i.id !== "current" && i.detail);
+  const selectedIds = (draft.categoryIds ?? "")
+    .split(/\r?\n/u)
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  useEffect(() => {
+    if (!draft.enabled) onUpdate({ enabled: "是" }, undefined, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div>
+        <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>资讯推荐排序方式</div>
+        <SegmentedControl
+          value={enabledVal}
+          onValueChange={val => onUpdate({ enabled: val })}
+          options={[
+            { value: "是", label: "启用兴趣优先排序" },
+            { value: "否", label: "恢复平台综合排序" },
+          ]}
+        />
+      </div>
+
+      {enabledVal === "是" && categoryOptions.length > 0 && (
+        <div className="mm-ws-subform-block">
+          <div className="mm-ws-subform-head">
+            <div>
+              <h3>关注的资讯分类</h3>
+              <p>勾选您希望优先展示的公开资讯栏目。</p>
+            </div>
+          </div>
+          <ChipGroup
+            label="关注分类"
+            options={categoryOptions.map(c => ({ value: c.id, label: c.title }))}
+            value={selectedIds}
+            onValueChange={vals => onUpdate({ categoryIds: vals.join("\n") })}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ShipperStructuredFields({
+  shortRouteId,
+  action,
+  draft,
+  disabled,
+  busy,
+  locale,
+  pageItems,
+  context,
+  renderField,
+  onUpdate,
+  onFieldActivity,
+  onNavigate,
+}: ShipperStructuredFieldsProps): ReactNode {
+  const fields = action.fields ?? [];
+
+  // 1. 运输需求草稿 / 独立服务需求草稿 / 修改草稿地址
+  if (
+    action.id === "save-transport-draft" ||
+    action.id === "save-service-draft" ||
+    action.id === "save-demand-addresses"
+  ) {
+    const isTransport = action.id === "save-transport-draft";
+    const isService = action.id === "save-service-draft";
+    const isAddressesOnly = action.id === "save-demand-addresses";
+
+    return (
+      <div style={{ display: "grid", gap: 18 }}>
+        {(isTransport || isService) && (
+          <DemandLinesEditor
+            kind={isTransport ? "transport" : "service"}
+            actionBasis={context.page.actionBasis}
+            disabled={disabled || busy}
+            onSerialize={(serialized, silentInit) =>
+              onUpdate({ [DEMAND_DRAFT_LINES.field]: serialized }, undefined, silentInit)
+            }
+          />
+        )}
+
+        {(isTransport || isAddressesOnly) && (
+          <>
+            <AddressGroupSection
+              prefix="origin"
+              title="发货方与起运地址"
+              draft={draft}
+              disabled={disabled || busy}
+              selectedItem={pageItems.find(i => i.id === "selected-origin")}
+              chooseItem={pageItems.find(i => i.id === "choose-origin")}
+              onUpdate={onUpdate}
+              onNavigate={onNavigate}
+            />
+            <AddressGroupSection
+              prefix="destination"
+              title="收货方与目的地址"
+              draft={draft}
+              disabled={disabled || busy}
+              selectedItem={pageItems.find(i => i.id === "selected-destination")}
+              chooseItem={pageItems.find(i => i.id === "choose-destination")}
+              onUpdate={onUpdate}
+              onNavigate={onNavigate}
+            />
+          </>
+        )}
+
+        {(isService || isAddressesOnly) && fields.some(f => f.name === "contactMode") && (
+          <AddressGroupSection
+            prefix="contact"
+            title="服务对接与联系地址"
+            draft={draft}
+            disabled={disabled || busy}
+            selectedItem={pageItems.find(i => i.id === "selected-contact")}
+            chooseItem={pageItems.find(i => i.id === "choose-contact")}
+            onUpdate={onUpdate}
+            onNavigate={onNavigate}
+          />
+        )}
+
+        {isTransport && (
+          <div className="mm-ws-subform-block">
+            <div className="mm-ws-subform-head">
+              <div>
+                <h3>提送货时间要求</h3>
+                <p>选择货物备妥可提时间区间及期望送达时间。</p>
+              </div>
+            </div>
+            <div className="mm-grid-3">
+              <DateTimeField
+                label="最早备货时间"
+                value={draft.readyFrom ?? ""}
+                required
+                disabled={disabled || busy}
+                onChange={iso => onUpdate({ readyFrom: iso })}
+              />
+              <DateTimeField
+                label="最晚提货时间"
+                value={draft.readyUntil ?? ""}
+                required
+                disabled={disabled || busy}
+                onChange={iso => onUpdate({ readyUntil: iso })}
+              />
+              <DateTimeField
+                label="期望送达时间"
+                value={draft.requestedArrivalAt ?? ""}
+                required
+                disabled={disabled || busy}
+                onChange={iso => onUpdate({ requestedArrivalAt: iso })}
+              />
+            </div>
+          </div>
+        )}
+
+        {isService && (
+          <div className="mm-ws-subform-block">
+            <div className="mm-ws-subform-head">
+              <div>
+                <h3>服务执行期间</h3>
+                <p>选择预计开始与结束时间。</p>
+              </div>
+            </div>
+            <div className="mm-grid-2">
+              <DateTimeField
+                label="服务开始时间"
+                value={draft.serviceFrom ?? ""}
+                required
+                disabled={disabled || busy}
+                onChange={iso => onUpdate({ serviceFrom: iso })}
+              />
+              <DateTimeField
+                label="服务截止时间"
+                value={draft.serviceUntil ?? ""}
+                required
+                disabled={disabled || busy}
+                onChange={iso => onUpdate({ serviceUntil: iso })}
+              />
+            </div>
+          </div>
+        )}
+
+        <Textarea
+          label="托运备注与办理说明"
+          placeholder="填写合同结算偏好、优先承运方式或其他需承运企业知悉的说明"
+          rows={3}
+          value={draft.evidence ?? ""}
+          disabled={disabled || busy}
+          required
+          onChange={e => onUpdate({ evidence: e.target.value })}
+        />
+      </div>
+    );
+  }
+
+  // 2. 编辑既有需求草稿明细页
+  if (action.id === DEMAND_DRAFT_LINES.action) {
+    const isService = context.page.title.includes("服务");
+    return (
+      <div style={{ display: "grid", gap: 18 }}>
+        <DemandLinesEditor
+          kind={isService ? "service" : "transport"}
+          actionBasis={context.page.actionBasis}
+          disabled={disabled || busy}
+          onSerialize={serialized => onUpdate({ [DEMAND_DRAFT_LINES.field]: serialized })}
+        />
+        <Textarea
+          label="修改原因与说明"
+          placeholder="简要说明本次明细调整内容"
+          rows={2}
+          value={draft.evidence ?? ""}
+          disabled={disabled || busy}
+          required
+          onChange={e => onUpdate({ evidence: e.target.value })}
+        />
+      </div>
+    );
+  }
+
+  // 3. 新闻分类订阅
+  if (action.id === "save-news-subscription") {
+    return (
+      <NewsSubscriptionFields
+        draft={draft}
+        disabled={disabled || busy}
+        pageItems={pageItems}
+        onUpdate={onUpdate}
+      />
+    );
+  }
+
+  // 4. 资讯兴趣偏好
+  if (action.id === "save-preferences") {
+    return <PortalPreferencesFields draft={draft} pageItems={pageItems} onUpdate={onUpdate} />;
+  }
+
+  // 5. 新增 / 编辑收发地址簿记录
+  if (action.id === "save-address") {
+    const isCreate = shortRouteId === "profile-address-create";
+    return (
+      <div style={{ display: "grid", gap: 16 }}>
+        <div className="mm-grid-2">
+          <Input
+            label="联系人姓名"
+            placeholder="收发货对接人姓名"
+            value={draft.contactName ?? ""}
+            disabled={disabled || busy}
+            required={isCreate}
+            onChange={e => onUpdate({ contactName: e.target.value })}
+          />
+          <Input
+            label="联系电话"
+            placeholder="手机或固定电话"
+            value={draft.contactPhone ?? ""}
+            disabled={disabled || busy}
+            required={isCreate}
+            onChange={e => onUpdate({ contactPhone: e.target.value })}
+          />
+        </div>
+        <div className="mm-grid-3">
+          <Input
+            label="省份 / 直辖市"
+            placeholder="例如：河南省"
+            value={draft.province ?? ""}
+            disabled={disabled || busy}
+            onChange={e => onUpdate({ province: e.target.value })}
+          />
+          <Input
+            label="城市"
+            placeholder="例如：郑州市"
+            value={draft.city ?? ""}
+            disabled={disabled || busy}
+            onChange={e => onUpdate({ city: e.target.value })}
+          />
+          <Input
+            label="区 / 县"
+            placeholder="例如：管城回族区"
+            value={draft.district ?? ""}
+            disabled={disabled || busy}
+            onChange={e => onUpdate({ district: e.target.value })}
+          />
+        </div>
+        <Input
+          label="街道门牌 / 场站详细地址"
+          placeholder="请输入准确的仓库、铁路货场、码头或街道门牌地址"
+          value={draft.street ?? ""}
+          disabled={disabled || busy}
+          required={isCreate}
+          onChange={e => onUpdate({ street: e.target.value })}
+        />
+        <div className="mm-grid-2">
+          <Input
+            label="地址简称标签（选填）"
+            placeholder="例如：华中成品仓 / 二号站台"
+            value={draft.label ?? ""}
+            disabled={disabled || busy}
+            onChange={e => onUpdate({ label: e.target.value })}
+          />
+          <Input
+            label="邮政编码（选填）"
+            placeholder="6 位邮编"
+            value={draft.postalCode ?? ""}
+            disabled={disabled || busy}
+            onChange={e => onUpdate({ postalCode: e.target.value })}
+          />
+        </div>
+        <Textarea
+          label="进场与装卸备注（选填）"
+          placeholder="例如：园区限高、收货作业时间窗或门岗预约要求"
+          rows={2}
+          value={draft.notes ?? ""}
+          disabled={disabled || busy}
+          onChange={e => onUpdate({ notes: e.target.value })}
+        />
+      </div>
+    );
+  }
+
+  // 6. 公开班期预订申请
+  if (action.id === "request-booking") {
+    return (
+      <div style={{ display: "grid", gap: 18 }}>
+        <div className="mm-grid-2">
+          <Input
+            label="业务联系人"
+            placeholder="订舱对接人姓名"
+            value={draft.contactName ?? ""}
+            disabled={disabled || busy}
+            required
+            onChange={e => onUpdate({ contactName: e.target.value })}
+          />
+          <Input
+            label="联系电话"
+            placeholder="用于接收配额核定通知"
+            value={draft.contactPhone ?? ""}
+            disabled={disabled || busy}
+            required
+            onChange={e => onUpdate({ contactPhone: e.target.value })}
+          />
+        </div>
+
+        <div className="mm-ws-subform-block">
+          <div className="mm-ws-subform-head">
+            <div>
+              <h3>申请舱位 / 配额数量</h3>
+              <p>按本班次支持的计量口径填写其中一项或多项需求。</p>
+            </div>
+          </div>
+          <div className="mm-grid-3">
+            <Input label="重量（吨）" placeholder="如：60" value={draft.tonne ?? ""} disabled={disabled || busy} onChange={e => onUpdate({ tonne: e.target.value })} />
+            <Input label="标准箱位（TEU）" placeholder="如：2" value={draft.teu ?? ""} disabled={disabled || busy} onChange={e => onUpdate({ teu: e.target.value })} />
+            <Input label="铁路车皮数" placeholder="如：1" value={draft.wagon ?? ""} disabled={disabled || busy} onChange={e => onUpdate({ wagon: e.target.value })} />
+            <Input label="体积（m³）" placeholder="如：45" value={draft.m3 ?? ""} disabled={disabled || busy} onChange={e => onUpdate({ m3: e.target.value })} />
+            <Input label="件数" placeholder="如：120" value={draft.piece ?? ""} disabled={disabled || busy} onChange={e => onUpdate({ piece: e.target.value })} />
+            <Input label="重量（千克 kg）" placeholder="航空散货适用" value={draft.kg ?? ""} disabled={disabled || busy} onChange={e => onUpdate({ kg: e.target.value })} />
+          </div>
+        </div>
+
+        <div className="mm-grid-2">
+          <Textarea
+            label="货物名称与包装说明"
+            placeholder="说明货物品名、件重尺寸与包装形态"
+            rows={3}
+            value={draft.cargoDescription ?? ""}
+            disabled={disabled || busy}
+            required
+            onChange={e => onUpdate({ cargoDescription: e.target.value })}
+          />
+          <Textarea
+            label="装卸及运输衔接要求"
+            placeholder="说明预计进港/进站时间、箱型要求或关联订单说明"
+            rows={3}
+            value={draft.customerRequirements ?? ""}
+            disabled={disabled || busy}
+            required
+            onChange={e => onUpdate({ customerRequirements: e.target.value })}
+          />
+        </div>
+
+        <Textarea
+          label="申请补充依据"
+          placeholder="填写订舱备注说明"
+          rows={2}
+          value={draft.evidence ?? ""}
+          disabled={disabled || busy}
+          required
+          onChange={e => onUpdate({ evidence: e.target.value })}
+        />
+      </div>
+    );
+  }
+
+  // 7. 通用字段智能升级（日期时间选择器、枚举下拉框、多列紧凑编排）
+  return (
+    <div style={{ display: "grid", gap: 14 }}>
+      {fields.map(field => {
+        const fieldContext: ClientActionFieldContext = {
+          ...context,
+          disabled: disabled || busy,
+          action,
+          field,
+          values: draft,
+          setValue: value => onUpdate({ [field.name]: value }),
+          setFields: onUpdate,
+          onActivityChange: next => onFieldActivity(field.name, next),
+        };
+        const custom = renderField?.(fieldContext);
+        if (custom !== undefined) {
+          return (
+            <div key={field.name} className="mm-ws-custom-field">
+              {custom}
+            </div>
+          );
+        }
+
+        if (DATETIME_FIELD_NAMES.has(field.name)) {
+          return (
+            <DateTimeField
+              key={field.name}
+              label={CLEAN_DATETIME_LABELS[field.name] ?? cleanFieldLabel(field.label[locale], field.required)}
+              value={draft[field.name] ?? ""}
+              required={field.required}
+              disabled={disabled || busy}
+              onChange={iso => onUpdate({ [field.name]: iso })}
+            />
+          );
+        }
+
+        if (field.name === "cycle") {
+          return (
+            <Select
+              key={field.name}
+              label="发运生成周期"
+              value={draft.cycle || "每周"}
+              disabled={disabled || busy}
+              onValueChange={val => onUpdate({ cycle: val })}
+              options={[
+                { value: "每日", label: "每日定期发运" },
+                { value: "每周", label: "每周定期发运" },
+                { value: "每月", label: "每月定期发运" },
+              ]}
+            />
+          );
+        }
+
+        if (field.name === "method" && action.id === "register-customer-signature") {
+          return (
+            <Select
+              key={field.name}
+              label="签署凭证方式"
+              value={draft.method || "纸签"}
+              disabled={disabled || busy}
+              onValueChange={val => onUpdate({ method: val })}
+              options={[
+                { value: "纸签", label: "纸质合同盖章签署" },
+                { value: "外部电子签", label: "外部合规电子签章" },
+              ]}
+            />
+          );
+        }
+
+        if (field.name === "state" && action.id === "progress-cooperation") {
+          return (
+            <Select
+              key={field.name}
+              label="任务执行状态"
+              value={draft.state || "working"}
+              disabled={disabled || busy}
+              onValueChange={val => onUpdate({ state: val })}
+              options={[
+                { value: "working", label: "实施推进中" },
+                { value: "completed", label: "已完成交付" },
+              ]}
+            />
+          );
+        }
+
+        const niceLabel = cleanFieldLabel(field.label[locale], field.required);
+        return (
+          <Fragment key={field.name}>
+            {field.kind === "textarea" ? (
+              <Textarea
+                label={niceLabel}
+                name={field.name}
+                rows={3}
+                value={draft[field.name] ?? ""}
+                disabled={disabled || busy}
+                required={field.required}
+                maxLength={field.maxLength}
+                onChange={e => onUpdate({ [field.name]: e.target.value })}
+              />
+            ) : (
+              <Input
+                label={niceLabel}
+                name={field.name}
+                value={draft[field.name] ?? ""}
+                disabled={disabled || busy}
+                required={field.required}
+                maxLength={field.maxLength}
+                onChange={e => onUpdate({ [field.name]: e.target.value })}
+              />
+            )}
+          </Fragment>
+        );
+      })}
+    </div>
+  );
+}

@@ -6,6 +6,7 @@ import type { FileUploadSessionSummary } from "@rental-os/platform-contracts/fil
 import { ActionButton, Alert, Button, ConfirmAction, FileUpload, Input, ListSection, Table, type FileUploadItem } from "../components/ui";
 import { Space } from "antd";
 import { useAdminSession } from "../runtime";
+import { originalFileUrl as fileUrl, putOriginalFile } from "../runtime/browser-files";
 import { isBusinessRejection, useBusinessRequest, useBusinessReferenceKey } from "./client";
 import { useBusinessOperation, validBusinessOperation } from "./operation-reference";
 
@@ -16,12 +17,6 @@ function validCommentReference(raw: string) {
   try { const value = JSON.parse(raw) as CommentRef;
     return validBusinessOperation(value.id) && validBusinessOperation(value.operationId) && Number.isSafeInteger(value.revision) && value.revision > 0;
   } catch { return false; }
-}
-function fileUrl(value: string): string {
-  const url = new URL(value);
-  if (url.username || url.password || url.hash || url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
-    throw new Error("文件引用需要HTTPS或本机独占开发入口");
-  return url.href;
 }
 export function BusinessDiscussion({ objectType, objectId, descriptor }: { objectType: string; objectId: string; descriptor: BusinessDescriptor }) {
   const { call, queryKey } = useBusinessRequest(objectType), [text, setText] = useState(""), [editing, setEditing] = useState<Comment>();
@@ -101,10 +96,7 @@ export function BusinessDiscussion({ objectType, objectId, descriptor }: { objec
           const original = await call<FileUploadSessionSummary>("create-upload", { objectId, operationId, fileName: file.name,
             mimeType: file.type || "application/octet-stream", sizeBytes: file.size });
           await scope.accept(operationId, () => setUpload({ key: operationId, value: original })); scope.assertCurrent();
-          if (!original.uploadUrl || original.mode !== "provider") throw new Error("原上传准备尚未确认");
-          const response = await fetch(fileUrl(original.uploadUrl), { method: "PUT", headers: original.uploadHeaders, body: file, signal, credentials: "omit", redirect: "error" });
-          scope.assertCurrent();
-          if (!response.ok) throw new Error("上传结果待核对，请保留原会话");
+          await putOriginalFile(original, file, { signal, assertCurrent: () => scope.assertCurrent() });
           await scope.accept(operationId, () => {}); scope.assertCurrent();
           await call("complete-upload", { objectId, sessionId: original.sessionId });
           if (await scope.release(operationId, completed)) await attachments.refetch();

@@ -1,0 +1,8 @@
+{
+  "name": "@rental-os/multimodal-web", "version": "0.1.0", "private": true, "license": "MIT", "type": "module",
+  "description": "多式联运独立货主官网的正式客户端装配接点",
+  "exports": { "./application": "./src/application.tsx", "./browser": "./src/browser.tsx" },
+  "scripts": { "lint": "tsc -p tsconfig.json", "build": "vite build --configLoader runner", "dev": "vite --configLoader runner" },
+  "dependencies": { "@rental-os/multimodal-core": "0.1.0", "@rental-os/platform-client-auth-web": "0.1.0", "@rental-os/platform-client-contracts": "0.1.0", "@rental-os/platform-client-web": "0.1.0", "react": "19.2.8", "react-dom": "19.2.8" },
+  "devDependencies": { "@types/react": "19.2.18", "@types/react-dom": "19.2.4", "typescript": "5.9.3", "vite": "8.2.1" }
+}

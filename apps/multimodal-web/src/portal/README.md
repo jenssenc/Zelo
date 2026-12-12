@@ -1,0 +1,15 @@
+# 多式联运官网内容贡献
+
+[index.ts](index.ts) 导出 [public.tsx](public.tsx) 的 `MultimodalPublicPortal` 与 [client.ts](client.ts) 的 `portalClientRoutes`。公共内容区域接已有网站 Shell、路由、主题和只读公共 HTTP；本人操作加入原 `CustomerWebsite` 的正式 client contribution，由原会话、准入、未保存保护和原操作存储处理。
+
+正式依赖为 `@rental-os/multimodal-core/portal-contracts` 及 `@rental-os/multimodal-core/client-portal`。站点绑定、公共 QR、受控文件流及版本下载的业务边界见 [Core 模块导读](../../../../packages/multimodal-core/src/portal/README.md)。页面只消费同源发布投影和原公共样式。
+
+[urls.ts](urls.ts) 的 `createPortalPublicUrls({siteOrigin, basePath, corePath})` 编解码宿主固定挂载内的八个原栏目。例如固定 `basePath=/portal` 时，列表为 `/portal/news`，原版本为 `/portal/news/<id>/versions/<revision>`；列表筛选只接原有限字段，客户 hash、身份参数、重复参数、外源和路径逃逸均拒绝。`read` 对未登记或损坏地址返回 `undefined`，宿主显示真实不可用状态，不回退到另一站点。原版本为零仍可分享；详情按响应核版本，不把最新正文当作所分享原版本。
+
+[http.ts](http.ts) 的 `createPortalPublicHttp` 只消费原 [六个公开 JSON GET](../../../../packages/multimodal-core/src/portal/http.ts) 和公共 `ApiResult` 信封。`corePath` 是宿主登记的 `/api/cores/multimodal` 等固定本源根；`assertCurrent` 核原站点绑定与挂载寿命。请求不带会话、Cookie 或 Bearer，采用 `credentials:omit`、`same-origin`、`no-store`、`redirect:error`、原取消信号，不自动重试。失败、撤回和返回页面继续由原组件重新读取。`readTarget` 核准确 id/revision，只返回原目标投影，不能把其 URL 直接用作备用导航；媒体不进入 JSON 读取器。
+
+[host.ts](host.ts) 的 `createPortalPublicHost` 将这些端口交原 `MultimodalPublicPortal`，导航只把已生成路径交宿主。客户目的地转换只接受原合作、评论、订阅、兴趣、需求及班期入口，在原唯一官网实际登记的 `multimodal.*` 集合中查找；缺项拒绝，原参数与版本保持，登录、准入及后续业务仍交原客户区。二维码必须注入真实 `renderQr`，只编码本源原版本／目标入口，无占位二维码。
+
+宿主还须接公开干净路径的首次解析、push/pop 导航、卸载及站点变更寿命；不能用会随客户会话清 hash 的 `bindClientBrowser` 顶替。原 `PortalPublicRoute` 的 `target` 路径为 `/portal/download|external_link/<id>/versions/<revision>/target`，必须由宿主登记并在每次进入／返回时用同一公开 HTTP 复核后沿受控目标映射处理；本目录不另建目标页或 Router。`media` 路径准确指向原公开媒体端点，只由宿主匿名 Guard、只读事务及受控文件流返回，禁止公开 `internalFilePath`。站点租户绑定、公开限流与真实媒体流仍需根装配。
+
+原详情 GET 将分享 revision 传给服务端，服务端和页面都核当前仍可读的准确发布版本；旧链接不扩大历史可见性。target/media 与 `PortalReference` 使用同一非负版本合同，零版本仍指原对象，不换号或外链回退。以上源码接点不代表公开宿主、真实 HTTP、媒体、二维码或浏览器已验收。

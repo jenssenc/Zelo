@@ -7,7 +7,7 @@ const { isBuiltin } = require('node:module');
 
 const publicDependencies = new Set(['platform-contracts', 'platform-server', 'platform-core-host',
   'platform-admin', 'core-contracts', 'core-host'].map(name => `@rental-os/${name}`));
-const dataAssets = ['schema.prisma', '20261126000000-initial.sql', 'provenance.json'].map(file => `prisma-public/${file}`);
+const dataAssets = ['schema.prisma', '20261126000000-initial.sql', 'provenance.json', '20261205000000-client-accounts.sql'].map(file => `prisma-public/${file}`);
 const valid = file => typeof file === 'string' && !/[\\:*\u0000-\u001f]/u.test(file)
   && file.split('/').every(part => part && !['.', '..', 'node_modules'].includes(part));
 const bytes = (value, file) => {

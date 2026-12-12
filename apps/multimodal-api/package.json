@@ -1,0 +1,49 @@
+{
+  "name": "@rental-os/multimodal-api",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "多式联运Core与原公共API的薄装配",
+  "scripts": {
+    "prebuild": "npm run build -w @rental-os/platform-api && npm run build -w @rental-os/multimodal-core",
+    "build": "tsc -p tsconfig.json",
+    "build:client-ai-prepare": "tsc -p tsconfig.client-ai-prepare.json",
+    "build:client-ai": "tsc -p tsconfig.client-ai.json",
+    "prelint": "npm run build -w @rental-os/platform-api && npm run build -w @rental-os/multimodal-core",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/main.js",
+    "start:client-ai": "node dist-client-ai/client-ai-main.js",
+    "prepare:deployment": "node dist/prepare-deployment.js",
+    "prepare:deployment:client-ai": "node dist-client-ai/client-ai-data.js"
+  },
+  "dependencies": {
+    "@rental-os/platform-contracts": "0.1.0",
+    "@rental-os/platform-api": "0.1.0",
+    "@rental-os/platform-server": "0.1.0",
+    "@rental-os/platform-core-host": "0.1.0",
+    "@rental-os/core-host": "0.1.0",
+    "@rental-os/core-contracts": "0.1.0",
+    "@nestjs/common": "^10.4.15",
+    "@nestjs/core": "^10.4.15",
+    "@nestjs/config": "^3.3.0",
+    "@nestjs/platform-express": "^10.4.15",
+    "@prisma/client": "^5.22.0",
+    "class-validator": "^0.14.1",
+    "class-transformer": "^0.5.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "@rental-os/multimodal-core": "0.1.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.9.0"
+  },
+  "peerDependencies": {
+    "@rental-os/ai-native-data": "0.2.17",
+    "@rental-os/ai-native-server": "0.2.1"
+  },
+  "peerDependenciesMeta": {
+    "@rental-os/ai-native-data": { "optional": true },
+    "@rental-os/ai-native-server": { "optional": true }
+  }
+}

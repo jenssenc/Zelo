@@ -7,6 +7,7 @@
     "package.public.json",
     "prisma-public/.gitattributes",
     "prisma-public/20261126000000-initial.sql",
+    "prisma-public/20261205000000-client-accounts.sql",
     "prisma-public/provenance.json",
     "prisma-public/schema.prisma",
     "public-source-files.json",

@@ -27,7 +27,7 @@ export function gatewayBudgetPrincipal(value: AiExecutionContext) {
 }
 
 export function gatewayTenantBudgetPrincipal(value: AiExecutionContext): TenantGatewayContext & { actorKind: 'USER' } {
-  if (!isAiStepExecutionContext(value) || value.audience !== 'operator' || value.scope.kind !== 'tenant' || value.actor.kind !== 'user')
+  if (!isAiStepExecutionContext(value) || !['operator', 'client'].includes(value.audience) || value.scope.kind !== 'tenant' || value.actor.kind !== 'user')
     throw new BudgetError('FORBIDDEN');
   return { scopeKind: 'TENANT', tenantId: value.scope.tenantId, actorId: value.actor.userId, actorKind: 'USER' };
 }

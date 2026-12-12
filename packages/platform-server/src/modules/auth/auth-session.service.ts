@@ -24,9 +24,9 @@ import type {
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { hashOpaqueToken } from "../../common/password";
 import type { PlatformAuthDataStore } from "../platform/platform-auth-data-store";
-import { FEDERATED_AUTH_SESSION_PREFIX, isFederatedAuthSession } from "../platform/platform-auth-data-store";
+import { CLIENT_AUTH_SESSION_PREFIX, FEDERATED_AUTH_SESSION_PREFIX, isFederatedAuthSession } from "../platform/platform-auth-data-store";
 
-export type AuthAudience = "operator" | "staff";
+export type AuthAudience = "operator" | "staff" | "client";
 export interface AuthAccessTokenPayload {
   sub: string;
   tid: string;
@@ -77,6 +77,8 @@ export interface PlatformAuthenticationSource {
         tenant: PlatformTenantSummary;
         user: SystemUserRow;
         needsTenantOnboarding: boolean;
+        /** 与已验证密码同一读取的版本；公共持久源提供，客户端适配要求它。 */
+        credentialVersion?: number;
       }
     | undefined
   >;
@@ -168,6 +170,14 @@ export abstract class AuthSessionService<
 
   protected readonly loginFailures = new Map<string, LoginFailureState>();
 
+  /** 只有显式客户适配选择client；原公共/Rental运营与员工消费者不会因类型扩展接纳客户令牌。 */
+  protected readonly supportedAudiences: readonly AuthAudience[] = ["operator", "staff"];
+  protected readonly requireCredentialVersion: boolean = false;
+
+  protected assertAudience(audience: AuthAudience): void {
+    if (!this.supportedAudiences.includes(audience)) throw new UnauthorizedException("当前入口不接受该会话分面");
+  }
+
   protected failedLoginPruneCounter = 0;
 
   protected readonly accessTtlSeconds = 15 * 60;
@@ -175,6 +185,7 @@ export abstract class AuthSessionService<
   protected readonly refreshTtlMs = 30 * 24 * 60 * 60 * 1000;
 
   async login(input: LoginRequest, audience: AuthAudience = "operator"): Promise<TLogin> {
+    this.assertAudience(audience);
     return this.passwordLogin(input, audience, "login");
   }
 
@@ -185,6 +196,7 @@ export abstract class AuthSessionService<
   }
 
   private async passwordLogin(input: LoginRequest, audience: AuthAudience, mode: "login" | "recovery"): Promise<TLogin> {
+    this.assertAudience(audience);
     const tenantCode = input.tenantCode.trim().toLowerCase();
     const account = input.account.trim();
     if (!tenantCode || !account || !input.password) {
@@ -218,19 +230,22 @@ export abstract class AuthSessionService<
     if (audience === "staff" && loginResult.user.isSaasAdmin) {
       throw new UnauthorizedException("该账号不能登录租户员工端");
     }
+    if (this.requireCredentialVersion && (!Number.isSafeInteger(loginResult.credentialVersion) || loginResult.credentialVersion! < 0))
+      throw new UnauthorizedException("原密码版本证据不可用");
     return this.issueSession(
       loginResult.user,
       loginResult.tenant,
       undefined,
       loginResult.needsTenantOnboarding,
       audience,
-      undefined,
+      loginResult.credentialVersion,
       mode,
     );
   }
 
   /** 协议库只产生一次性核准票据；令牌签名和原响应始终留在本服务。 */
   async exchangeFederatedSession(ticket: string): Promise<TLogin> {
+    this.assertAudience("operator");
     if (!this.identity.createFederatedAuthSession) throw new ForbiddenException("当前宿主未装配联邦登录");
     if (!/^[A-Za-z0-9_-]{64}$(?![\s\S])/.test(ticket)) throw new UnauthorizedException("联邦登录票据无效");
     const sessionId = `${FEDERATED_AUTH_SESSION_PREFIX}${randomUUID()}`, refreshToken = randomBytes(48).toString("base64url");
@@ -244,6 +259,7 @@ export abstract class AuthSessionService<
   }
 
   async refresh(input: RefreshSessionRequest, audience: AuthAudience = "operator"): Promise<TLogin> {
+    this.assertAudience(audience);
     if (!input.refreshToken) throw new UnauthorizedException("刷新令牌缺失");
     const session = await this.identity.getAuthSessionByRefreshHash(hashOpaqueToken(input.refreshToken));
     if (!session || this.sessionAudience(session) !== audience)
@@ -256,7 +272,8 @@ export abstract class AuthSessionService<
     const workspaceId =
       (await this.resolveSessionWorkspaceId(user.id, session.currentWorkspaceId ?? undefined)) ??
       (await this.resolveSessionWorkspaceId(user.id));
-    const sessionId = `${isFederatedAuthSession(session.id) ? FEDERATED_AUTH_SESSION_PREFIX : ""}${randomUUID()}`;
+    const sessionId = `${isFederatedAuthSession(session.id) ? FEDERATED_AUTH_SESSION_PREFIX
+      : audience === "client" ? CLIENT_AUTH_SESSION_PREFIX : ""}${randomUUID()}`;
     const refreshToken = randomBytes(48).toString("base64url");
     const scoped = (await this.findWorkspaceScopedUser(user.id, workspaceId)) ?? user;
     // 响应可在写库前计算；令牌中的 sid 只有 rotate 成功创建会话后才会交给客户端。
@@ -284,6 +301,7 @@ export abstract class AuthSessionService<
   }
 
   async logout(input: RefreshSessionRequest, audience: AuthAudience = "operator") {
+    this.assertAudience(audience);
     if (input.refreshToken) {
       const session = await this.identity.getAuthSessionByRefreshHash(hashOpaqueToken(input.refreshToken));
       if (session && this.sessionAudience(session) === audience)
@@ -297,6 +315,7 @@ export abstract class AuthSessionService<
     input: ChangePasswordRequest,
     audience: AuthAudience = "operator",
   ): Promise<TLogin> {
+    this.assertAudience(audience);
     const user = await this.resolveAccessToken(authorization, audience);
     if (!user) throw new UnauthorizedException("请先登录");
     const security = await this.identity.getSecurityBaseline();
@@ -341,7 +360,9 @@ export abstract class AuthSessionService<
     expectedVersion?: number,
     passwordMode: "login" | "recovery" = "login",
   ): Promise<TLogin> {
-    const sessionId = randomUUID();
+    this.assertAudience(audience);
+    if (audience === "client" && user.isSaasAdmin) throw new UnauthorizedException("平台运营账号不签发客户会话");
+    const sessionId = `${audience === "client" ? CLIENT_AUTH_SESSION_PREFIX : ""}${randomUUID()}`;
     const refreshToken = randomBytes(48).toString("base64url");
     // 受控宿主解析可进入的业务空间。公共 operator 会话允许无空间，
     // staff 入口继续要求并复验当前经营空间。
@@ -444,19 +465,28 @@ export abstract class AuthSessionService<
   }
 
   protected sessionAudience(session: { audience?: string | null }): AuthAudience | undefined {
-    if (session.audience === "staff") return "staff";
-    return session.audience == null || session.audience === "operator" ? "operator" : undefined;
+    const audience = session.audience ?? "operator";
+    return this.supportedAudiences.includes(audience as AuthAudience) ? audience as AuthAudience : undefined;
   }
 
   protected verifyAccessToken(token: string): AccessTokenPayload | undefined {
-    const [header, body, signature] = token.split(".");
+    const parts = token.split(".");
+    if (parts.length !== 3) return undefined;
+    const [header, body, signature] = parts;
     if (!header || !body || !signature) return undefined;
     const expected = Buffer.from(this.sign(`${header}.${body}`));
     const actual = Buffer.from(signature);
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return undefined;
     try {
+      const metadata = JSON.parse(Buffer.from(header, "base64url").toString("utf8"));
       const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as AccessTokenPayload;
-      return payload.exp > Math.floor(Date.now() / 1000) ? payload : undefined;
+      return metadata?.alg === "HS256" && metadata?.typ === "JWT"
+        && typeof payload?.sub === "string" && payload.sub.length > 0
+        && typeof payload.tid === "string" && payload.tid.length > 0
+        && typeof payload.sid === "string" && payload.sid.length > 0
+        && (payload.wid === undefined || typeof payload.wid === "string") && Number.isSafeInteger(payload.exp)
+        && this.supportedAudiences.includes(payload.aud ?? "operator")
+        && payload.exp > Math.floor(Date.now() / 1000) ? payload : undefined;
     } catch {
       return undefined;
     }

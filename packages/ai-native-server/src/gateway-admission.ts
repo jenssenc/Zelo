@@ -23,7 +23,7 @@ export function createPublicTenantGatewayAdmission(input: {
 
   async function subject(target: { scope: AiProfileScope; actorId: string }) {
     const { context, scope } = await scopes.resolveCurrent();
-    if (context.scope.kind !== 'tenant' || context.actor.kind !== 'user' || context.audience !== 'operator'
+    if (context.scope.kind !== 'tenant' || context.actor.kind !== 'user' || !['operator', 'client'].includes(context.audience)
       || target.actorId !== context.actor.userId || target.scope.kind !== 'TENANT'
       || target.scope.id !== scope.id || target.scope.tenantId !== context.scope.tenantId) throw new ModelGatewayError('FORBIDDEN');
     const { requestId: _, authorizedAt: __, ...identity } = context;

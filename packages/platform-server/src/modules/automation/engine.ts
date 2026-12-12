@@ -11,11 +11,14 @@ import { deliverAutomationNotification, readAutomationNotificationResult } from 
 import { automationActionInput, automationConditionsMatch } from "./definition";
 import { AutomationQueue } from "./queue";
 import { AUTOMATION_POLICY, AUTOMATION_TRANSACTION_OPTIONS, type AutomationClaim, type AutomationTransaction, type LoadedAutomationExecution } from "./store";
+import type { CoreAutomationDelegateRequest } from "./authority";
 
 export const AUTOMATION_DIAGNOSTIC_OPERATIONS = ["automation.event.handoff", "automation.job.advance", "automation.job.reconcile"] as const;
 export interface AutomationExecutionAuthority<Tx extends AutomationTransaction> {
   /** 事务必须是原动作的事务，不能在这里另开根事务。 */
   withDelegate<T>(transaction: Tx, actor: AutomationActor, work: () => Promise<T>): Promise<T>;
+  /** 仅Core动作可消费原权威签发的窄范围，通知与未选范围继续走原管理委托。 */
+  withCoreDelegate?<T>(transaction: Tx, request: CoreAutomationDelegateRequest, work: () => Promise<T>): Promise<T>;
   /** 按本次用途复核原对象/字段读权；原结果观察不借道新业务准入，也不复用旧授权。 */
   eventFields(transaction: Tx, actor: AutomationActor, event: AutomationEventEnvelope, purpose: AutomationObservationPurpose): Promise<readonly string[]>;
 }
@@ -112,13 +115,21 @@ export class AutomationEngine<Tx extends AutomationTransaction = AutomationTrans
       const action = loaded.definition.action;
       const participant = this.participants.get(`${action.coreId}:${action.id}:${action.version}`);
       if (!participant) throw new Error("automation_action_version_unavailable");
-      const within = <T>(purpose: "prepare" | "execute" | "read_original_result", work: (transaction: Tx, current: AutomationActionInvocation) => Promise<T>) =>
-        participant.withCurrentAuthority({ actor, actionKey: loaded.execution.actionKey, executionId: loaded.execution.id,
+      const within = <T>(purpose: "prepare" | "execute" | "read_original_result", work: (transaction: Tx, current: AutomationActionInvocation) => Promise<T>) => {
+        const invocation = { actor, actionKey: loaded.execution.actionKey, executionId: loaded.execution.id,
           ruleId: loaded.execution.ruleId, ruleVersion: loaded.execution.ruleVersion, ruleHash: loaded.version.definitionHash,
-          actionVersion: action.version, attempt: loaded.execution.attempt }, purpose, transaction => this.authority.withDelegate(transaction, actor, async () => {
-          const visible = await this.visibleEvent(transaction, loaded, purpose === "read_original_result" ? "original_receipt" : "business");
-          return work(transaction, this.invocation(loaded, visible));
-        }));
+          actionVersion: action.version, attempt: loaded.execution.attempt };
+        return participant.withCurrentAuthority(invocation, purpose, transaction => {
+          const run = async () => {
+            const visible = await this.visibleEvent(transaction, loaded, purpose === "read_original_result" ? "original_receipt" : "business");
+            return work(transaction, this.invocation(loaded, visible));
+          };
+          return this.authority.withCoreDelegate ? this.authority.withCoreDelegate(transaction,
+            { action: { coreId: action.coreId, id: action.id, version: action.version }, invocation,
+              purpose: purpose === "read_original_result" ? "original_receipt" : "business" }, run)
+            : this.authority.withDelegate(transaction, actor, run);
+        });
+      };
       if (claim.recovery) {
         const outcome = await within("read_original_result", (transaction, current) => participant.readOriginalResult(transaction, current));
         return this.recordOutcome(claim, loaded, outcome);

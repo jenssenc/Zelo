@@ -41,6 +41,7 @@ export function createClientRuntime(options: ClientRuntimeOptions) {
     if (disposed) return { status: "unavailable" };
     if (override) return override;
     const value = options.session.getSnapshot();
+    if (value.status === "password_required" && (!value.sessionRevision || !options.session.changePassword)) return { status: "unavailable" };
     if (value.status !== "authenticated") return value;
     const scope = value.scope;
     if (scope.principal.audience !== audience || !scope.principal.tenantId || !scope.principal.subjectId
@@ -58,7 +59,8 @@ export function createClientRuntime(options: ClientRuntimeOptions) {
     for (const listener of listeners) { try { listener(); } catch { /* 单个宿主展示错误不能保留其他旧页面。 */ } }
   }
   function sync() {
-    const state = snapshot(), key = state.status === "authenticated" ? clientScopeKey(state.scope) : state.status;
+    const state = snapshot(), key = state.status === "authenticated" ? clientScopeKey(state.scope)
+      : state.status === "password_required" ? JSON.stringify([state.status, state.sessionRevision]) : state.status;
     if (key !== sessionKey) { sessionKey = key; changed(); }
   }
   const unsubscribe = options.session.subscribe(sync);
@@ -114,10 +116,16 @@ export function createClientRuntime(options: ClientRuntimeOptions) {
       await work(life);
       // 原适配采用新会话会通知订阅；override 使这次采用不误取消自身。
       if (attempt !== transition || disposed) throw new ClientError("stale");
+      life.assertCurrent();
       override = undefined; sync();
     } catch (error) {
       if (attempt !== transition || disposed) throw new ClientError("stale");
-      override = { status: kind === "anonymous" || error instanceof ClientError && error.code === "anonymous" ? "anonymous" : "unavailable" }; changed();
+      const recovered = options.session.getSnapshot();
+      const editable = error instanceof ClientError && ["auth_invalid", "auth_limited", "auth_pending", "password_invalid", "password_unknown"].includes(error.code);
+      // 仅保留可修正的登录/改密状态，失败不能恢复旧的业务授权。
+      override = editable && (recovered.status === "anonymous" || recovered.status === "password_required") ? undefined
+        : { status: kind === "anonymous" || error instanceof ClientError && error.code === "anonymous" ? "anonymous" : "unavailable" };
+      sync(); changed();
       throw error instanceof ClientError ? error : new ClientError("unavailable");
     }
   }
@@ -138,8 +146,13 @@ export function createClientRuntime(options: ClientRuntimeOptions) {
     signIn(fields: Readonly<Record<string, string>>) { return changeSession("loading", life => options.session.signIn(fields, life)); },
     signOut() { return changeSession("anonymous", async () => {
       await options.session.signOut();
-      if (options.session.getSnapshot().status === "authenticated") throw new ClientError("unavailable");
+      if (options.session.getSnapshot().status !== "anonymous") throw new ClientError("unavailable");
     }); },
+    changePassword(input: { readonly currentPassword: string; readonly newPassword: string }) {
+      const change = options.session.changePassword;
+      if (snapshot().status !== "password_required" || !change) return Promise.reject(new ClientError("unavailable"));
+      return changeSession("loading", life => change.call(options.session, input, life));
+    },
     selectScope(id: string) {
       const select = options.session.selectScope;
       if (!select) return Promise.reject(new ClientError("unavailable"));

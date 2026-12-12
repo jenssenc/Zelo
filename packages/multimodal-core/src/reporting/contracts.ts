@@ -1,0 +1,118 @@
+/** 报表合同保存时间口径、来源及缺项；期间补充资料单独确认，不把业务毛利冒充企业完整净利润。 */
+import { z } from "zod";
+import { BillingDecimal, BillingEvidence, BillingMoney } from "../billing/contracts";
+import { BusinessReference, SignedSettlementMoney } from "../settlements/contracts";
+export const ReportingId = z.string().uuid();
+const PlatformId = z.string().min(1).max(191), Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+const stamp = { id: ReportingId, tenantId: PlatformId, enterpriseId: ReportingId, revision: Revision, createdBy: PlatformId, updatedBy: PlatformId,
+  createdAt: z.string().datetime(), updatedAt: z.string().datetime() };
+export const ReportMode = z.enum(["road", "rail", "water", "air", "transfer"]);
+export const ReportWindow = z.object({ from: z.string().datetime(), until: z.string().datetime(), timeZone: z.string().min(1).max(80) }).strict();
+export type ReportWindow = z.infer<typeof ReportWindow>;
+export const ReportFilter = z.object({ customerId: ReportingId.optional(), routeId: ReportingId.optional(), mode: ReportMode.optional(), region: z.string().max(160).optional() }).strict();
+export const ReportQuery = ReportWindow.extend({ cutoff: z.string().datetime(), filter: ReportFilter, comparison: ReportWindow.nullable() }).strict();
+export type ReportQuery = z.infer<typeof ReportQuery>;
+export const ReportReference = z.object({ enterpriseId: ReportingId, kind: z.enum(["order", "waybill", "trip", "freight", "capacity", "transfer", "performance", "charge", "revenue", "allocation", "cost", "invoice", "period"]),
+  id: z.string().min(1).max(191), version: z.string().min(1).max(191) }).strict();
+export type ReportReference = z.infer<typeof ReportReference>;
+export const ReportRow = z.object({ key: z.string().min(1).max(300), label: z.string().max(300), value: z.string().nullable(), unit: z.string().max(30), at: z.string().datetime().nullable(),
+  region: z.string().nullable(), references: z.array(ReportReference).min(1), facts: z.array(z.object({ label: z.string(), value: z.string().nullable() }).strict()) }).strict();
+export type ReportRow = z.infer<typeof ReportRow>;
+export const MetricId = z.enum(["orders_created", "orders_completed", "orders_in_transit", "orders_waiting", "duration_trend", "region_ranking", "order_map", "orders_trend", "latest_orders",
+  "first_received_weight", "freight_publications", "route_adoptions", "online_deals", "regional_weight", "revenue", "receivables", "gross_margin", "net_profit", "revenue_share", "year_over_year", "taxes", "revenue_trend", "regional_revenue"]);
+export const ReportMetric = z.object({ id: MetricId, label: z.string(), unit: z.string(), timeBasis: z.string(), value: z.string().nullable(),
+  status: z.enum(["ready", "incomplete", "unavailable"]), missing: z.array(z.string()), rows: z.array(ReportRow) }).strict();
+export type ReportMetric = z.infer<typeof ReportMetric>;
+export const ReportAggregate = z.object({ metricId: MetricId, key: z.string().max(300), label: z.string().max(300), unit: z.string(),
+  value: z.string().nullable(), samples: z.number().int().min(0), references: z.array(ReportReference), missing: z.array(z.string()) }).strict();
+export const ReportOrderComposition = z.object({ effective: z.number().int().min(0).nullable(), effectiveGross: BillingMoney.nullable(),
+  projectCount: z.number().int().min(0).nullable().default(null), contractCount: z.number().int().min(0).nullable().default(null),
+  onlineContractCount: z.number().int().min(0).nullable().default(null), offlineContractCount: z.number().int().min(0).nullable().default(null),
+  onlineContractGross: BillingMoney.nullable().default(null), offlineContractGross: BillingMoney.nullable().default(null),
+  actualMultimodal: z.number().int().min(0).nullable(), plannedMultimodalOnly: z.number().int().min(0).nullable(), singleMode: z.number().int().min(0).nullable(),
+  actualModeUnknown: z.number().int().min(0).nullable(), cancelled: z.number().int().min(0).nullable(), terminated: z.number().int().min(0).nullable(),
+  references: z.array(ReportReference), missing: z.array(z.string()) }).strict();
+export const ReportTripSummary = z.object({ mode: ReportMode, finishedTrips: z.number().int().min(0), verifiedLoadingTrips: z.number().int().min(0),
+  emptyTrips: z.number().int().min(0), emptyTripRate: z.string().nullable(), unknownLoadingTrips: z.number().int().min(0),
+  knownEmptyDistanceKm: BillingDecimal.nullable(), consumption: z.array(z.object({ unit: z.string().min(1), quantity: BillingDecimal.nullable(), references: z.array(ReportReference) }).strict()),
+  references: z.array(ReportReference), missing: z.array(z.string()) }).strict();
+export const CoreFinancialSummary = z.object({ revenueNet: SignedSettlementMoney.nullable(), cost: SignedSettlementMoney.nullable(), receivableGross: SignedSettlementMoney.nullable(),
+  invoiceTax: SignedSettlementMoney.nullable(), estimatedCost: SignedSettlementMoney.nullable(), missing: z.array(z.string()), fingerprint: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+export type CoreFinancialSummary = z.infer<typeof CoreFinancialSummary>;
+export const PeriodCategory = z.enum(["external_revenue", "external_cost", "period_expense", "tax_paid", "other_gain", "other_loss"]);
+export const PeriodItem = z.object({ category: PeriodCategory, amount: BillingMoney.nullable(), sourceReference: z.string().trim().min(1).max(191),
+  coreExclusionConfirmed: z.boolean(), evidence: BillingEvidence }).strict();
+export const PeriodCoverage = z.object({ revenue: z.boolean(), cost: z.boolean(), expenses: z.boolean(), taxes: z.boolean(), otherPnl: z.boolean() }).strict();
+export const PeriodFields = ReportWindow.extend({ currency: z.literal("CNY"), accountingBasis: z.string().trim().min(1).max(500), coverage: PeriodCoverage,
+  items: z.array(PeriodItem).min(1).max(600), replacesId: ReportingId.nullable(), evidence: BillingEvidence }).strict();
+export const PeriodDataSchema = PeriodFields.extend({ ...stamp, state: z.enum(["draft", "confirmed"]), confirmedBy: PlatformId.nullable(), confirmedAt: z.string().datetime().nullable(),
+  reconciliation: CoreFinancialSummary.nullable() }).strict();
+export type PeriodData = z.infer<typeof PeriodDataSchema>;
+export const SavePeriodData = PeriodFields.extend({ operationId: ReportingId, id: ReportingId.optional(), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1) }).strict();
+export const ConfirmPeriodData = z.object({ operationId: ReportingId, expectedRevision: Revision, evidence: BillingEvidence }).strict();
+export const ReportCapacitySummary = z.object({ mode: ReportMode, resourceId: z.string(), unit: z.string(), window: ReportWindow,
+  supply: BillingDecimal.nullable(), occupied: BillingDecimal.nullable(), utilization: z.string().nullable(), missing: z.array(z.string()), references: z.array(ReportReference) }).strict();
+export const PerformanceWeights = z.object({ onTime: BillingDecimal, completion: BillingDecimal, safety: BillingDecimal, damage: BillingDecimal, rating: BillingDecimal }).strict();
+export const ReportPerformanceSummary = z.object({ enterpriseId: ReportingId, policyId: ReportingId.nullable(), subjectId: z.string(), subjectKind: z.enum(["driver", "carrier"]), sampleCount: z.number().int().min(0),
+  onTimeRate: z.string().nullable(), completionRate: z.string().nullable(), confirmedSafetyEvents: z.number().int().min(0), confirmedDamageEvents: z.number().int().min(0),
+  averageRating: z.string().nullable(), weightedScore: z.string().nullable(), weights: PerformanceWeights.nullable(), missing: z.array(z.string()), references: z.array(ReportReference) }).strict();
+export const ReportOutputSchema = z.object({ query: ReportQuery, generatedAt: z.string().datetime(), definitionVersion: z.literal("multimodal-v0.2"),
+  scope: z.object({ tenantId: PlatformId, enterpriseIds: z.array(ReportingId).min(1), audience: z.literal("operator"), supervision: z.boolean() }).strict(),
+  metrics: z.array(ReportMetric), financial: CoreFinancialSummary, capacities: z.array(ReportCapacitySummary), performance: z.array(ReportPerformanceSummary),
+  modeRows: z.array(ReportRow), transferRows: z.array(ReportRow), aggregates: z.array(ReportAggregate), orderComposition: ReportOrderComposition,
+  trips: z.array(ReportTripSummary), missing: z.array(z.string()) }).strict();
+export type ReportOutput = z.infer<typeof ReportOutputSchema>;
+export const ReportSnapshotSchema = z.object({ ...stamp, kind: z.enum(["overview", "road", "rail", "water", "air", "transfer"]), title: z.string().trim().min(1).max(160),
+  query: ReportQuery, output: ReportOutputSchema, evidence: BillingEvidence }).strict();
+export type ReportSnapshot = z.infer<typeof ReportSnapshotSchema>;
+export const SaveReport = z.object({ operationId: ReportingId, kind: ReportSnapshotSchema.shape.kind, title: ReportSnapshotSchema.shape.title,
+  query: ReportQuery, evidence: BillingEvidence }).strict();
+export const ReportingQuery = z.object({ offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20),
+  from: z.string().datetime().optional(), until: z.string().datetime().optional() }).strict();
+export type ReportingQuery = z.infer<typeof ReportingQuery>;
+export const PeriodPage = z.object({ rows: z.array(PeriodDataSchema), total: z.number().int().min(0) }).strict();
+export const ReportPage = z.object({ rows: z.array(ReportSnapshotSchema), total: z.number().int().min(0) }).strict();
+export const ReportExportSchema = z.object({ fileName: z.string(), mediaType: z.literal("application/json"), content: z.string() }).strict();
+export const SupervisionNoteSchema = z.object({ ...stamp, reference: ReportReference, sourceVersion: z.string().min(1).max(191),
+  text: z.string().trim().min(1).max(5000), evidence: BillingEvidence, previousId: ReportingId.nullable() }).strict();
+export type SupervisionNote = z.infer<typeof SupervisionNoteSchema>;
+export const SaveSupervisionNote = z.object({ operationId: ReportingId, reference: ReportReference, text: z.string().trim().min(1).max(5000),
+  evidence: BillingEvidence, previousId: ReportingId.nullable() }).strict();
+export const ReportingReferenceDetail = z.object({ tenantId: PlatformId, enterpriseId: ReportingId, reference: ReportReference, sourceVersion: z.string().min(1).max(191),
+  fields: z.array(z.object({ label: z.string(), value: z.string().nullable() }).strict()),
+  attachments: z.array(z.object({ attachmentId: PlatformId, fileName: z.string() }).strict()), notes: z.array(SupervisionNoteSchema) }).strict();
+export const ReportAttachment = z.object({ attachmentId: PlatformId, fileName: z.string().min(1).max(300), sha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+export const SupervisionCaseSchema = z.object({ ...stamp, reference: ReportReference, sourceVersion: z.string().min(1).max(191),
+  question: z.string().trim().min(1).max(5000), state: z.enum(["awaiting_reply", "awaiting_review", "closed"]), evidence: BillingEvidence }).strict();
+export type SupervisionCase = z.infer<typeof SupervisionCaseSchema>;
+export const SupervisionCaseEventSchema = z.object({ ...stamp, caseId: ReportingId, caseRevision: Revision, kind: z.enum(["requested", "replied", "supplement_requested", "closed"]),
+  actorKind: z.enum(["government", "enterprise"]), text: z.string().trim().min(1).max(5000), evidence: BillingEvidence,
+  attachments: z.array(ReportAttachment).max(20), withheldAttachments: z.number().int().min(0).default(0), corrections: z.array(ReportReference).max(50) }).strict();
+export type SupervisionCaseEvent = z.infer<typeof SupervisionCaseEventSchema>;
+export const SupervisionCasePage = z.object({ rows: z.array(SupervisionCaseSchema), total: z.number().int().min(0) }).strict();
+export const SupervisionCaseDetail = z.object({ record: SupervisionCaseSchema, events: z.array(SupervisionCaseEventSchema) }).strict();
+export const OpenSupervisionCase = z.object({ operationId: ReportingId, reference: ReportReference, question: SupervisionCaseSchema.shape.question, evidence: BillingEvidence }).strict();
+export const ReplySupervisionCase = z.object({ operationId: ReportingId, expectedRevision: Revision, text: SupervisionCaseEventSchema.shape.text, evidence: BillingEvidence,
+  attachments: z.array(ReportAttachment).max(20), corrections: z.array(ReportReference).max(50) }).strict();
+export const ReviewSupervisionCase = z.object({ operationId: ReportingId, expectedRevision: Revision, decision: z.enum(["supplement", "close"]),
+  text: SupervisionCaseEventSchema.shape.text, evidence: BillingEvidence }).strict();
+export const PerformancePolicySchema = z.object({ ...stamp, weights: PerformanceWeights, effectiveAt: z.string().datetime(), replacesId: ReportingId.nullable(), evidence: BillingEvidence }).strict();
+export type PerformancePolicy = z.infer<typeof PerformancePolicySchema>;
+export const SavePerformancePolicy = z.object({ operationId: ReportingId, weights: PerformanceWeights, effectiveAt: z.string().datetime(),
+  replacesId: ReportingId.nullable(), evidence: BillingEvidence }).strict();
+export const PerformancePolicyPage = z.object({ rows: z.array(PerformancePolicySchema), total: z.number().int().min(0) }).strict();
+export const PerformanceReviewSchema = z.object({ ...stamp, reportId: ReportingId, subjectId: z.string().min(1).max(191), subjectKind: z.enum(["driver", "carrier"]),
+  action: z.enum(["reward", "improvement"]), text: z.string().trim().min(1).max(5000), evidence: BillingEvidence,
+  replacesId: ReportingId.nullable(), snapshot: ReportPerformanceSummary, confirmedBy: PlatformId, confirmedAt: z.string().datetime() }).strict();
+export type PerformanceReview = z.infer<typeof PerformanceReviewSchema>;
+export const ConfirmPerformanceReview = z.object({ operationId: ReportingId, reportId: ReportingId, subjectId: PerformanceReviewSchema.shape.subjectId,
+  subjectKind: PerformanceReviewSchema.shape.subjectKind, action: PerformanceReviewSchema.shape.action, text: PerformanceReviewSchema.shape.text,
+  evidence: BillingEvidence, replacesId: ReportingId.nullable() }).strict();
+export const PerformanceReviewPage = z.object({ rows: z.array(PerformanceReviewSchema), total: z.number().int().min(0) }).strict();
+export const ReportingResultSchema = z.discriminatedUnion("kind", [z.object({ kind: z.literal("period"), value: PeriodDataSchema }).strict(),
+  z.object({ kind: z.literal("report"), value: ReportSnapshotSchema }).strict(), z.object({ kind: z.literal("supervision_note"), value: SupervisionNoteSchema }).strict(),
+  z.object({ kind: z.literal("supervision_case"), value: SupervisionCaseSchema }).strict(), z.object({ kind: z.literal("performance_policy"), value: PerformancePolicySchema }).strict(),
+  z.object({ kind: z.literal("performance_review"), value: PerformanceReviewSchema }).strict()]);
+export type ReportingResult = z.infer<typeof ReportingResultSchema>;
+export const REPORTING_PERMISSIONS = ["reporting:read", "reporting:period", "reporting:reports", "reporting:supervision-note", "reporting:supervision-reply", "reporting:performance-configure", "reporting:performance-confirm"] as const;
+export type ReportingPermission = typeof REPORTING_PERMISSIONS[number];

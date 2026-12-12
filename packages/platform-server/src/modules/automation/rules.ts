@@ -28,8 +28,10 @@ export class AutomationRulesApplication<Tx extends AutomationTransaction = Autom
     try { return validateAutomationDefinition(input, this.events, this.actions); }
     catch { throw new BadRequestException("规则与当前事件/动作字段或有限计划不兼容，请核登记版本、字段绑定和计划政策"); }
   }
-  private run<T>(work: (transaction: Tx, user: SystemUserRow) => Promise<T>): Promise<T> {
-    return this.database.$transaction(transaction => this.authority.withCurrent(transaction, workUser => work(transaction, workUser)),
+  private run<T>(work: (transaction: Tx, user: SystemUserRow) => Promise<T>, disablingRuleId?: string): Promise<T> {
+    return this.database.$transaction(transaction => disablingRuleId !== undefined && this.authority.withDisable
+      ? this.authority.withDisable(transaction, disablingRuleId, workUser => work(transaction, workUser))
+      : this.authority.withCurrent(transaction, workUser => work(transaction, workUser)),
       AUTOMATION_TRANSACTION_OPTIONS);
   }
   private async rule(transaction: Tx, tenantId: string, id: string): Promise<StoredAutomationRule> {
@@ -122,7 +124,7 @@ export class AutomationRulesApplication<Tx extends AutomationTransaction = Autom
         WHERE tenantId=${user.tenantId} AND id=${id}`;
       await writeAutomationAudit(transaction, user.tenantId, user.id, "automation.rule.disable", id, {});
       return AutomationRuleDisabledSchema.parse({ id, revision: row.revision + 1, enabled: false, publishedVersion: row.publishedVersion });
-    });
+    }, id);
   }
   previewSchedule(input: unknown, after: string, through: string) {
     return this.run(async () => {

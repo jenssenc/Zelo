@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./client-access": { "types": "./dist/platform-client-core-http-access.d.ts", "default": "./dist/platform-client-core-http-access.js" },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
@@ -150,6 +151,7 @@
   },
   "typesVersions": {
     "*": {
+      "client-access": ["dist/platform-client-core-http-access.d.ts"],
       "access": [
         "dist/platform-core-access.d.ts"
       ],

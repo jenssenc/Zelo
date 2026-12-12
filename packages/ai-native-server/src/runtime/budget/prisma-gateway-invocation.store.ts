@@ -23,6 +23,8 @@ type Db = Pick<PrismaClient, '$transaction' | 'aiGatewayInvocation' | 'aiBudgetR
 export type GatewayInvocationReader = Omit<Db, '$transaction'>;
 type Reader = GatewayInvocationReader;
 export interface GatewayInvocationChecks {
+  /** Exact current Native principal; request fields cannot select an audience. */
+  tenantPrincipal?(transaction: Prisma.TransactionClient): Promise<AiExecutionContext>;
   prepare(db: Reader, step: AiStep, context: AiExecutionContext, input: RegisterGatewayInvocation): Promise<string>;
   verify(db: Reader, step: AiStep, invocation: { sceneCode: string; intentHash: string }, audience: string): Promise<void>;
   profile?(db: Reader, step: AiStep, input: RegisterGatewayInvocation, profile: AiProviderProfile): Promise<void>;
@@ -235,7 +237,16 @@ export class GatewayInvocationStore implements BudgetGatewayBindingSource {
       || request.mode !== undefined && invocation.mode !== request.mode) throw new BudgetError('FORBIDDEN');
     const configuration = this.configuration(invocation);
     if (configuration.model !== request.model) throw new BudgetError('FORBIDDEN');
-    await this.active(tx, invocation, 'operator', 'USER');
+    let audience = 'operator';
+    if (this.checks.tenantPrincipal) {
+      const principal = await this.checks.tenantPrincipal(tx);
+      const subject = gatewayTenantBudgetPrincipal(principal);
+      if (subject.tenantId !== tenantId || subject.actorId !== actorId) throw new BudgetError('FORBIDDEN');
+      audience = principal.audience;
+    }
+    // Historical callers remain operator-only. Client callers must supply the
+    // original same-Native authority, and Task audience is checked separately.
+    await this.active(tx, invocation, audience, 'USER');
     const profile = await this.profile(tx, configuration, { tenantId });
     if (requireCurrentSelection) await this.assertSelection(tx, tenantId, configuration);
     if (request.profileHash !== undefined) {

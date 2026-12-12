@@ -31,12 +31,16 @@ AiLocationScope: {
     ]
   },
 AiOperatorAccess: closed(accessProperties, ["permissions", "dataScope", "locationScope"]),
+AiClientAccountAccess: closed({ permissions: list({ type: "string", minLength: 1, maxLength: 128,
+    pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]*$" }, 0, 256), dataScope: choice("own"),
+  locationScope: closed({ mode: choice("selected"), locationIds: list(id(), 0, 0) }) }),
 AiExecutionContext: {
     description: "DRAFT: server-established context only; schema validity grants no authority. Reauthorize before every step and replay.",
     oneOf: [
       closed({ ...contextBase, audience: choice("operator"), actor: closed({ kind: choice("saas_admin"), userId: id() }), scope: ref("AiPlatformScope"), permissions: list(text(128), 0, 256) }),
       closed({ ...contextBase, audience: choice("operator", "staff"), actor: closed({ kind: choice("user"), userId: id() }), scope: tenantOrWorkspace, access: ref("AiOperatorAccess") }),
       closed({ ...contextBase, audience: choice("client"), actor: closed({ kind: choice("customer"), customerId: id() }), scope: tenantOrWorkspace }),
+      closed({ ...contextBase, audience: choice("client"), actor: closed({ kind: choice("user"), userId: id() }), scope: ref("AiTenantScope"), access: ref("AiClientAccountAccess") }),
       closed({ ...contextBase, audience: choice("automation"), actor: closed({ kind: choice("automation"), subjectId: id(), policyId: id(), policyRevision: positiveInteger, expiresAt: timestamp }), scope: tenantOrWorkspace, access: ref("AiOperatorAccess") })
     ]
   }

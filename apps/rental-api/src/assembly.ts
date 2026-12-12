@@ -186,6 +186,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
     }
   });
   const bound = additional.map(item => ({ item, value: item.bind({ database, users: rental.authSource,
+    integrations: { service: rental.integrations.integrations, transaction: tx => tx },
     resolveTransaction: (handle, scope) => {
       if (!bindings) throw new Error("Core绑定运行时尚未完成同宿主装配");
       return bindings.resolveTransaction(handle, scope);

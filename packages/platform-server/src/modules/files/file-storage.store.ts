@@ -61,9 +61,10 @@ export interface FileAssetListQuery {
     businessId?: string;
     uploadScene?: string;
     status?: string;
+    id?: { gt: string };
     NOT?: { uploadScene: string };
   };
-  orderBy: { createdAt: "desc" };
+  orderBy: { createdAt: "desc" } | { id: "asc" };
   take: number;
 }
 

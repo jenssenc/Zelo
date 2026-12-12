@@ -29,10 +29,14 @@
     "react-router-dom": "7.18.2"
   },
   "peerDependencies": {
-    "@rental-os/rental-core": "0.2.2"
+    "@rental-os/rental-core": "0.2.2",
+    "@rental-os/multimodal-core": "0.1.0"
   },
   "peerDependenciesMeta": {
     "@rental-os/rental-core": {
+      "optional": true
+    },
+    "@rental-os/multimodal-core": {
       "optional": true
     }
   },

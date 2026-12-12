@@ -774,7 +774,27 @@ jobs:
           npm run db:initialize
           node apps/platform-api/dist-ai/ai-main.js > "$task/public-agent-api.log" 2>&1 &
           api_pid=$!
-          trap 'result=$?; if ((result != 0)) && [[ -f "$task/public-agent-proxy.log" ]]; then cat "$task/public-agent-proxy.log"; fi; kill "$api_pid" ${web_pid:+"$web_pid"} ${driver_pid:+"$driver_pid"} ${proxy_pid:+"$proxy_pid"} 2>/dev/null || true; wait || true' EXIT
+          public_agent_failure_logs() {
+            node --input-type=module - "$task" <<'NODE'
+          import { existsSync, readFileSync } from 'node:fs';
+          for (const name of ['public-agent-api.log', 'public-agent-web.log', 'public-agent-proxy.log']) {
+            const file = process.argv[2] + '/' + name;
+            if (!existsSync(file)) continue;
+            let text = readFileSync(file, 'utf8');
+            for (const key of ['DATABASE_URL', 'AUTH_TOKEN_SECRET', 'INTEGRATION_ENCRYPTION_KEY', 'SEED_PLATFORM_PASSWORD']) {
+              if (process.env[key]) text = text.replaceAll(process.env[key], '[redacted]');
+            }
+            text = text.replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+/giu, '$1[redacted]');
+            console.error(name + '\n' + text.slice(-6000));
+             // 日志读取可能截去整个失败步骤；短批注保留原脱敏异常，仍由原退出码阻断。
+             const annotation = text.slice(-2400).replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+             console.error('::error title=' + name + '::' + annotation);
+          }
+          NODE
+          }
+          trap 'result=$?; if ((result != 0)); then public_agent_failure_logs || true; fi; kill "$api_pid" ${web_pid:+"$web_pid"} ${driver_pid:+"$driver_pid"} ${proxy_pid:+"$proxy_pid"} 2>/dev/null || true; wait || true' EXIT
+          # 分别核原API和后继页面代理，启动失败不再只剩代理的HTTP错误。
+          curl -fsS --retry 30 --retry-delay 1 --retry-max-time 60 --retry-connrefused --max-time 5 http://127.0.0.1:3096/api/health -o "$task/public-agent-api-health.json"
           # 只丢弃一次真实已提交create的响应；不伪造业务结果、不重复请求或调用模型。
           node --input-type=module - "$task" > "$task/public-agent-proxy.log" 2>&1 <<'NODE' &
           import { createServer, request } from 'node:http';

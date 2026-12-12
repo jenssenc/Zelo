@@ -21,6 +21,15 @@ export const CLIENT_ENGLISH = {
   "此操作仍待核对，请先读取原结果。": "This action still needs checking. Read its original result first.",
   "请补全必填信息并核对输入长度。": "Complete required fields and check input length.",
   "重新登录": "Sign in again",
+  "更新登录密码": "Update your password", "继续使用前，请先更新登录密码。": "Update your password before continuing.",
+  "当前密码": "Current password", "新密码": "New password", "确认新密码": "Confirm new password",
+  "保存密码并继续": "Save password and continue", "两次输入的新密码不一致。": "The new passwords do not match.",
+  "账号或密码不正确，请核对后重新登录。": "Check your account and password, then sign in again.",
+  "登录尝试过于频繁，请稍后再试。": "Too many sign-in attempts. Try again later.",
+  "登录或改密仍在处理中，请稍后重新连接。": "Sign-in or password update is still processing. Reconnect shortly.",
+  "请核对当前密码，并使用符合账号安全要求且不同于旧密码的新密码。": "Check your current password and choose a different new password that meets your account's security requirements.",
+  "改密结果尚未确认。请重新登录核对新密码，不要重复提交改密。": "The password update is unconfirmed. Sign in with the new password to check; do not repeat the update.",
+  "本机已退出，服务端撤销结果尚未确认。": "You are signed out on this device. Server revocation is not confirmed.",
 } as const;
 export type ClientMessage = keyof typeof CLIENT_ENGLISH;
 export function clientText(message: ClientMessage, locale: ClientLocale): string {
@@ -31,6 +40,11 @@ export function clientErrorText(error: ClientError["code"], locale: ClientLocale
     stale: "会话已变化，请重新打开页面。", anonymous: "请先登录。", denied: "你没有此页面或操作的权限。",
     disabled: "这项服务已停用。", unavailable: "服务暂不可用，请稍后重试。", route_missing: "找不到此页面，请从导航重新进入。",
     operation_pending: "此操作仍待核对，请先读取原结果。",
+    auth_invalid: "账号或密码不正确，请核对后重新登录。", auth_limited: "登录尝试过于频繁，请稍后再试。",
+    auth_pending: "登录或改密仍在处理中，请稍后重新连接。",
+    password_invalid: "请核对当前密码，并使用符合账号安全要求且不同于旧密码的新密码。",
+    password_unknown: "改密结果尚未确认。请重新登录核对新密码，不要重复提交改密。",
+    signout_unknown: "本机已退出，服务端撤销结果尚未确认。",
   };
   return clientText(messages[error], locale);
 }

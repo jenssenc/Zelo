@@ -2,7 +2,8 @@
  * 业务调用须使用 withCredential 的同一原事务和 Core 权威，不能拿解析结果当永久授权。 */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { ConflictException, ForbiddenException, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
-import { ServiceIdentityDefinitionSchema, ServiceIdentityIdSchema, ServiceOperationScopeSchema, serviceOperationSource,
+import { CoreServiceOperationScopeSchema, PlatformServiceOperationScopeSchema,
+  ServiceIdentityDefinitionSchema, ServiceIdentityIdSchema, ServiceOperationScopeSchema, serviceOperationSource,
   type ServiceIdentityDefinition, type ServiceOperationScope, type ServicePrincipal, type ServiceOperationTarget,
   type ServiceIdentityLease, type CoreServiceIdentityAuthority, type PlatformServiceIdentityAuthority } from "@rental-os/core-contracts/service-identities";
 import type { ServiceCredentialIssued, ServiceIdentitySummary, ServiceIdentityRevoked } from "@rental-os/platform-contracts/service-identities";
@@ -10,6 +11,11 @@ import { hashOpaqueToken } from "../../common/password";
 import type { ServiceIdentityManagement, ServiceIdentityEntitlements } from "./authority";
 import { SERVICE_IDENTITY_POLICY, serviceAudit, serviceClock, serviceIdentityRow, serviceScopes,
   type ServiceIdentityTransaction, type ServiceIdentityDatabase, type StoredServiceCredential, type StoredServiceIdentity } from "./store";
+
+// 目录只是已登记字段的集合；身份配置及调用继续使用原最多64字段的Scope合同。
+const catalogFields = CoreServiceOperationScopeSchema.shape.fields.element.array().max(256);
+const coreCatalogOperation = CoreServiceOperationScopeSchema.extend({ fields: catalogFields });
+const platformCatalogOperation = PlatformServiceOperationScopeSchema.extend({ fields: catalogFields });
 
 const credentialPattern = /^zsi1\.([0-9a-f-]{36})\.([0-9a-f-]{36})\.([A-Za-z0-9_-]{43})$(?![\s\S])/;
 function sameHash(a: string, b: string): boolean {
@@ -39,7 +45,7 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
     for (const core of cores) {
       if (core.operations.length > 100 || new Set(core.operations.map(op => `${op.id}:${op.version}`)).size !== core.operations.length)
         throw new Error("service_operation_registration_invalid");
-      for (const operation of core.operations) ServiceOperationScopeSchema.parse({ coreId: core.coreId, operation: operation.id,
+      for (const operation of core.operations) coreCatalogOperation.parse({ coreId: core.coreId, operation: operation.id,
         version: operation.version, fields: [...operation.fields], objects: { mode: "tenant" } });
     }
     this.cores = new Map(cores.map(core => [core.coreId, Object.freeze({ coreId: core.coreId,
@@ -48,7 +54,7 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
     for (const source of platform) {
       if (!source.operations.length || source.operations.length > 100 || new Set(source.operations.map(op => `${op.id}:${op.version}`)).size !== source.operations.length)
         throw new Error("service_platform_operations_invalid");
-      for (const operation of source.operations) ServiceOperationScopeSchema.parse({ kind: "platform", source: source.source, operation: operation.id,
+      for (const operation of source.operations) platformCatalogOperation.parse({ kind: "platform", source: source.source, operation: operation.id,
         version: operation.version, fields: [...operation.fields], objects: { mode: "tenant" } });
     }
     this.platform = new Map(platform.map(value => [value.source, Object.freeze({ source: value.source, operations: structuredClone(value.operations),

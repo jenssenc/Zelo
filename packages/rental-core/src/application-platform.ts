@@ -33,8 +33,9 @@ export function createRentalPlatformApplications(application: RentalApplication,
   } : managedCoreAccess;
   const publicGuard = new PlatformAuthGuard({
     async resolveAccessContext(authorization, options) {
+      if (options?.audience === "client") return undefined;
       const current = await application.auth.resolveAccessContext(authorization, {
-        ...options, allowInvalidWorkspace: true
+        audience: options?.audience, allowInvalidWorkspace: true
       });
       if (!current) return;
       // 公共 ALS 不设置业务 workspace；保留已验签 wid 供同一个 Core 会话读取器复核原会话。

@@ -28,13 +28,14 @@ export default defineConfig(({ mode, command }) => {
     throw new Error("源码开发须使用当前工作区 dev:prepare 的部署锁");
   const lock = CoreDeploymentLockSchema.parse(JSON.parse(readFileSync(lockFile, "utf8")));
   const crm = lock.cores.find(pin => pin.manifest.id === "crm");
+  const multimodal = lock.cores.find(pin => pin.manifest.id === "multimodal");
   if (source && source.receipt.cores.some((core: { id: string; version: string }) =>
     lock.cores.find(pin => pin.manifest.id === core.id)?.manifest.version !== core.version))
     throw new Error("源码版本和开发部署锁不一致，请重新 dev:prepare");
   if (!crm || crm.manifest.scope.kind !== "tenant" || lock.dataCapabilities?.length
-    || collaboration && (lock.cores.length !== 2 || !lock.cores.some(pin => pin.manifest.id === "rental"))
+    || collaboration && (lock.cores.some(pin => !["rental", "crm", "multimodal"].includes(pin.manifest.id)) || !lock.cores.some(pin => pin.manifest.id === "rental"))
     || !collaboration && lock.cores.length !== 1)
-    throw new Error("CRM后台须选择单CRM，或显式rental-collaboration模式的固定Rental＋CRM组合");
+    throw new Error("CRM后台须选择单CRM，或Rental＋CRM及可选多式联运的固定组合");
   const require = createRequire(import.meta.url);
   const packageRoot = resolve(dirname(require.resolve("@rental-os/crm-core")), "..");
   const { root, manifest } = source ? { root: packageRoot, manifest: crm.manifest }
@@ -45,6 +46,13 @@ export default defineConfig(({ mode, command }) => {
   }
   if (!manifest.entries.admin || resolve(require.resolve("@rental-os/crm-core/admin")) !== resolve(root, manifest.entries.admin))
     throw new Error("CRM 后台正式出口与已核定清单入口不一致");
+  if (multimodal) {
+    const multimodalRoot = resolve(dirname(require.resolve("@rental-os/multimodal-core")), "..");
+    if (!source) requireCorePackagePin(multimodalRoot, multimodal, lock.platform.versions);
+    if (!multimodal.manifest.entries.admin
+      || resolve(require.resolve("@rental-os/multimodal-core/admin")) !== resolve(multimodalRoot, multimodal.manifest.entries.admin))
+      throw new Error("多式联运后台正式出口与所选清单不一致");
+  }
   const port = Number(process.env.PORT ?? 5180);
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error("PORT 须为有效的后台开发端口");
   const platform = platformAdminVite(), virtual = "\0crm-core-manifest";
@@ -55,9 +63,9 @@ export default defineConfig(({ mode, command }) => {
     define: publicEnvironmentDefinitions("admin", env),
     plugins: [...platform.plugins, { name: "crm-core-manifest",
       resolveId: (source: string) => source === "virtual:crm-core-manifest" ? virtual : undefined,
-      load: (id: string) => id === virtual ? `export default ${JSON.stringify(manifest)}; export const collaboration = ${collaboration}; export const rental = ${JSON.stringify(collaboration ? lock.cores.find(pin => pin.manifest.id === "rental")!.manifest : null)};` : undefined,
+      load: (id: string) => id === virtual ? `export default ${JSON.stringify(manifest)}; ${multimodal ? `import { createMultimodalAdmin } from "@rental-os/multimodal-core/admin"; export const multimodal = { manifest: ${JSON.stringify(multimodal.manifest)}, contribution: createMultimodalAdmin() };` : "export const multimodal = null;"} export const collaboration = ${collaboration}; export const rental = ${JSON.stringify(collaboration ? lock.cores.find(pin => pin.manifest.id === "rental")!.manifest : null)};` : undefined,
       transformIndexHtml: { order: "pre", handler: (html: string) => collaboration
-        ? html.replace('src="/src/main.tsx"', 'src="/src/rental-collaboration-main.tsx"').replace("Zelo · CRM", "Zelo · Rental 与 CRM") : html }
+        ? html.replace('src="/src/main.tsx"', 'src="/src/rental-collaboration-main.tsx"').replace("Zelo · CRM", multimodal ? "Zelo · 多式联运与业务协作" : "Zelo · Rental 与 CRM") : html }
     }, tailwindcss(), react()],
     css: { postcss: { plugins: platform.postcss } },
     resolve: { alias: [...source?.aliases ?? [], ...Object.entries(platform.alias).map(([find, replacement]) => ({ find, replacement }))],
@@ -67,6 +75,7 @@ export default defineConfig(({ mode, command }) => {
       // HTML 在 serve 时才改入口；扫描器直接读原文件，须与实际单/双Core入口显式一致。
       entries: [collaboration ? "src/rental-collaboration-main.tsx" : "src/main.tsx"],
       include: [...source?.compiled ?? [],
+      ...multimodal ? ["@rental-os/multimodal-core/contracts", "@rental-os/multimodal-core/http"] : [],
       "@rental-os/core-contracts", "@rental-os/core-contracts/automation", "@rental-os/core-contracts/automation/http",
       "@rental-os/core-contracts/business-components", "@rental-os/core-contracts/business-components-http",
       "@rental-os/core-contracts/collaboration", "@rental-os/core-contracts/collaboration/http", "@rental-os/core-contracts/github-discovery",

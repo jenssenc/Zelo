@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "outDir": "dist-client-ai", "noEmitOnError": true,
+    "paths": { "@prisma/client": ["../platform-api/generated/client/index.d.ts"] } },
+  "include": ["src/client-ai-main.ts"],
+  "exclude": ["dist", "dist-client-ai"]
+}

@@ -1,0 +1,140 @@
+/** 询价、报价与合同的模块入口；宿主供原身份事务，客户读取逐对象核原成员关系并采用专用字段投影。 */
+import type { CorePrincipal } from "@rental-os/core-contracts";
+import { MultimodalError } from "../contracts";
+import { OrderDocumentSchema, OrdersQuery, type OrderDocument, type OrderRecordKind } from "./contracts";
+import type { OrdersContext, OrdersDependencies, OrdersExecution, OrdersReadScope } from "./ports";
+import { OrdersWorkflow, orderDenied } from "./context";
+import { OrdersDemands } from "./demands";
+import { OrdersQuotes } from "./quotes";
+import { OrdersAcceptance } from "./acceptance";
+import { OrdersFulfillment } from "./fulfillment";
+import { OrdersRecurring } from "./recurring";
+import { OrdersProjects } from "./projects";
+import { OrdersContractAdjustments } from "./contract-adjustments";
+import { OrdersTrunkFormation } from "./trunk-formation";
+import { OrdersTrunkFailureRelease } from "./trunk-failure-release";
+import { CustomerOrderDocument, CustomerOrderSchema, customerQuote, customerConditionalRelease, customerPreviousPublishedQuote } from "./projections";
+import { payloadForShare, repeatDemandDraft } from "./rules";
+import { randomUUID } from "node:crypto";
+
+export class MultimodalOrdersService {
+  readonly workflow: OrdersWorkflow;
+  readonly demands: OrdersDemands;
+  readonly quotes: OrdersQuotes;
+  readonly acceptance: OrdersAcceptance;
+  readonly fulfillment: OrdersFulfillment;
+  readonly recurring: OrdersRecurring;
+  readonly projects: OrdersProjects;
+  readonly contractAdjustments: OrdersContractAdjustments;
+  readonly trunkFormation: OrdersTrunkFormation;
+  readonly trunkFailureRelease: OrdersTrunkFailureRelease;
+  constructor(execution: OrdersExecution, dependencies: OrdersDependencies, clock: () => Date = () => new Date()) {
+    this.workflow = new OrdersWorkflow(execution, dependencies, clock); this.demands = new OrdersDemands(this.workflow);
+    this.acceptance = new OrdersAcceptance(this.workflow);
+    this.contractAdjustments = new OrdersContractAdjustments(this.workflow);
+    this.trunkFormation = new OrdersTrunkFormation(this.workflow);
+    this.trunkFailureRelease = new OrdersTrunkFailureRelease(this.workflow);
+    this.projects = new OrdersProjects(this.workflow); this.quotes = new OrdersQuotes(this.workflow, this.projects); this.fulfillment = new OrdersFulfillment(this.workflow); this.recurring = new OrdersRecurring(this.workflow);
+  }
+  async assertReceipt(context: OrdersContext, receipt: Parameters<OrdersWorkflow["assertReceipt"]>[1]) { return this.workflow.assertReceipt(context, receipt); }
+  async assertReadIn(context: OrdersContext, document: OrderDocument, mode: "customer" | "enterprise" | "pool", enterpriseId?: string) {
+    const { workflow } = this;
+    workflow.context(context.principal, context);
+    if (document.value.tenantId !== context.access.tenantId) orderDenied("原订单对象不属于当前租户");
+    if (mode === "pool") {
+      workflow.pool(context);
+      const demand = document.kind === "demand" ? document.value : document.kind === "share" ? await workflow.get(context, "demand", document.value.demandId) : null;
+      if (!demand || !["submitted", "assigned", "partially_accepted"].includes(demand.state)) orderDenied("待受理池只提供当前可分派需求及份额");
+      return;
+    }
+    if (mode === "enterprise") {
+      if (!enterpriseId || !("enterpriseId" in document.value) || document.value.enterpriseId !== enterpriseId) orderDenied("企业入口不能读取公共需求或其他企业报价");
+      await workflow.enterprise(context, enterpriseId!, "orders:read"); return;
+    }
+    const value = document.value;
+    if (document.kind === "inquiry") orderDenied("客户报价查询不提供企业内部受理资料");
+    const userId = "requesterUserId" in value ? value.requesterUserId : "customerUserId" in value ? value.customerUserId
+      : document.kind === "share" ? (await workflow.get(context, "demand", document.value.demandId)).requesterUserId
+        : document.kind === "delivery" ? (await workflow.get(context, "order", document.value.orderId)).customerUserId : null;
+    if (!userId) orderDenied("缺少原需求拥有者"); workflow.customer(context, userId!);
+    if ("customerId" in value && "enterpriseId" in value) await workflow.customerParty(context, value.enterpriseId, value.customerId, context.access.userId);
+    if (document.kind === "quote" && (!document.value.releasedAt || !["approved", "accepted", "expired", "superseded"].includes(value.state))) orderDenied("该报价未向客户发布");
+  }
+  private async project(context: OrdersContext, document: OrderDocument, customer: boolean, detail = false) {
+    if (!customer) {
+      if (document.kind === "order") return { ...document, value: { ...document.value, gateProjection: await this.fulfillment.gatesIn(context, document.value) } };
+      return document;
+    }
+    if (document.kind === "quote") {
+      const current = document.value, value = customerQuote(current, await this.workflow.get(context, "demand", current.demandId),
+        await this.workflow.get(context, "share", current.shareId));
+      const previous = detail && current.version > 1 && await context.store.orders.previousPublishedQuote(current.inquiryId, current.version);
+      if (previous) {
+        if (previous.id === current.id || previous.version >= current.version || previous.inquiryId !== current.inquiryId
+          || previous.enterpriseId !== current.enterpriseId || previous.customerId !== current.customerId || previous.customerUserId !== current.customerUserId
+          || previous.demandId !== current.demandId || previous.shareId !== current.shareId) orderDenied("上一正式报价不属于本次询价及客户");
+        await this.assertReadIn(context, { kind: "quote", value: previous }, "customer");
+        return CustomerOrderDocument.parse({ kind: "quote", value: { ...value, previousPublished: customerPreviousPublishedQuote(previous) } });
+      }
+      return CustomerOrderDocument.parse({ kind: "quote", value });
+    }
+    if (document.kind === "order") {
+      const order = document.value, acceptedQuote = order.acceptedQuote ? customerQuote(order.acceptedQuote,
+        await this.workflow.get(context, "demand", order.demandId), await this.workflow.get(context, "share", order.shareId)) : null;
+      return CustomerOrderDocument.parse({ kind: "order", value: { ...CustomerOrderSchema.omit({ acceptedQuote: true, benefitReservationId: true }).strip().parse(order), acceptedQuote, benefitReservationId: order.benefitReservation?.id ?? null,
+        ...(order.trunkFailureRelease ? { conditionalRelease: customerConditionalRelease(order.trunkFailureRelease) } : {}),
+        gateProjection: await this.fulfillment.gatesIn(context, order) } });
+    }
+    return CustomerOrderDocument.parse(document);
+  }
+  page(principal: CorePrincipal, input: unknown, mode: "customer" | "enterprise" | "pool") {
+    const query = OrdersQuery.parse(input), permission = mode === "customer" ? "orders:self" : mode === "pool" ? "inquiries:assign" : "orders:read";
+    return this.workflow.execution.run({ principal, permission, purpose: "business" }, async (store, access) => {
+      const context = this.workflow.context(principal, { store, access }); this.workflow.require(context, permission);
+      let scope: OrdersReadScope;
+      if (mode === "customer") { this.workflow.customer(context, access.userId); scope = { kind: "customer", userId: access.userId }; }
+      else if (mode === "pool") { this.workflow.pool(context); if (query.kind !== "demand") orderDenied("待受理池按需求查询"); scope = { kind: "pool" }; }
+      else {
+        if (!query.enterpriseId || ["demand", "share", "template"].includes(query.kind)) orderDenied("须选择当前企业的询价、报价或合同");
+        await this.workflow.enterprise(context, query.enterpriseId!, "orders:read"); scope = { kind: "enterprise", enterpriseId: query.enterpriseId! };
+      }
+      const page = await store.orders.page(query, scope);
+      const rows = await Promise.all(page.rows.map(async document => { await this.assertReadIn(context, document, mode, query.enterpriseId); return this.project(context, document, mode === "customer"); }));
+      return { rows, total: page.total };
+    });
+  }
+  get(principal: CorePrincipal, kind: OrderRecordKind, id: string, mode: "customer" | "enterprise" | "pool", enterpriseId?: string) {
+    const permission = mode === "customer" ? "orders:self" : mode === "pool" ? "inquiries:assign" : "orders:read";
+    return this.workflow.execution.run({ principal, permission, purpose: "business" }, async (store, access) => {
+      return this.getIn(this.workflow.context(principal, { store, access }), kind, id, mode, enterpriseId);
+    });
+  }
+  /** 同 Native 消费原读取和字段投影，仍由本领域核当前对象权限。 */
+  async getIn(context: OrdersContext, kind: OrderRecordKind, id: string, mode: "customer" | "enterprise" | "pool", enterpriseId?: string) {
+    this.workflow.require(context, mode === "customer" ? "orders:self" : mode === "pool" ? "inquiries:assign" : "orders:read");
+    const value = await this.workflow.get(context, kind, id), document = OrderDocumentSchema.parse({ kind, value });
+    await this.assertReadIn(context, document, mode, enterpriseId); return this.project(context, document, mode === "customer", true);
+  }
+  inquiry(principal: CorePrincipal, enterpriseId: string, id: string) {
+    return this.workflow.execution.run({ principal, permission: "orders:read", purpose: "business" }, async (store, access) => {
+      const context = this.workflow.context(principal, { store, access }); await this.workflow.enterprise(context, enterpriseId, "orders:read");
+      const inquiry = await this.workflow.get(context, "inquiry", id);
+      if (inquiry.enterpriseId !== enterpriseId) throw new MultimodalError("not_found", "询价不存在或不可见");
+      const share = await this.workflow.get(context, "share", inquiry.shareId), demand = await this.workflow.get(context, "demand", inquiry.demandId);
+      return { inquiry, share, requesterUserId: demand.requesterUserId, payload: payloadForShare(demand.payload, share.allocations) };
+    });
+  }
+  shares(principal: CorePrincipal, demandId: string, pool = false) {
+    const permission = pool ? "inquiries:assign" : "orders:self";
+    return this.workflow.execution.run({ principal, permission, purpose: "business" }, async (store, access) => {
+      const context = this.workflow.context(principal, { store, access }), demand = await this.workflow.get(context, "demand", demandId);
+      await this.assertReadIn(context, { kind: "demand", value: demand }, pool ? "pool" : "customer"); return store.orders.shares(demandId);
+    });
+  }
+  repeat(principal: CorePrincipal, demandId: string) {
+    return this.workflow.execution.run({ principal, permission: "orders:self", purpose: "business" }, async (store, access) => {
+      const context = this.workflow.context(principal, { store, access }), demand = await this.workflow.get(context, "demand", demandId);
+      this.workflow.customer(context, demand.requesterUserId); return repeatDemandDraft(demand, randomUUID);
+    });
+  }
+}

@@ -93,6 +93,7 @@ export function createAiProposalDraftSchemas(tools: readonly [string, ...string[
   const humanIdentities = [
     { audience: choice('operator'), scope: ref('AiPlatformScope'), actor: obj({ kind: choice('saas_admin'), userId: id() }) },
     { audience: choice('operator', 'staff'), scope: tenantScope, actor: obj({ kind: choice('user'), userId: id() }) },
+    { audience: choice('client'), scope: ref('AiTenantScope'), actor: obj({ kind: choice('user'), userId: id() }) },
     { audience: choice('client'), scope: tenantScope, actor: obj({ kind: choice('customer'), customerId: id() }) }
   ];
   const payloadBase = { contractVersion: version, proposalId: id(), taskId: id(), revision, failurePolicy: choice('stop_and_reconcile'), expiresAt: time };

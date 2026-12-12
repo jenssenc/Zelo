@@ -17,7 +17,7 @@ import type { PlatformAuthDataStore, PlatformAuthTransaction, StoredPlatformUser
   StoredPlatformTenant, StoredPlatformRole, StoredPlatformRoleScope, StoredPlatformDataScope, StoredTenantStatus,
   PlatformAuthSessionExtension } from "./platform-auth-data-store";
 import type { NewPlatformAuthenticationSession, PlatformAuthenticationSession } from "../auth/auth-session.service";
-import { isFederatedAuthSession } from "./platform-auth-data-store";
+import { isFederatedAuthSession, isPlatformClientSession } from "./platform-auth-data-store";
 
 type CurrentPlatformUser = Omit<StoredPlatformUser, "passwordHash" | "needsTenantOnboarding">;
 type MysqlIdentityRow = {
@@ -86,7 +86,8 @@ export class PlatformIdentityRepository {
       user.needsTenantOnboarding && user.mustChangePassword && user.isPlatformAdmin && !user.isSaasAdmin,
     );
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-    return { tenant: this.toTenantIdentity(tenant), user: this.toUserRow(user), needsTenantOnboarding };
+    return { tenant: this.toTenantIdentity(tenant), user: this.toUserRow(user), needsTenantOnboarding,
+      credentialVersion: user.tokenVersion };
   }
 
   protected toTenantIdentity(tenant: StoredPlatformTenant): PlatformTenantSummary {
@@ -301,15 +302,13 @@ export class PlatformIdentityRepository {
   }
 
   /** 改密回执的版本须在会话创建事务的用户行锁内核对，防止重置后继续签发。 */
-  async createAuthSession(input: {
-    id: string;
-    userId: string;
-    refreshTokenHash: string;
-    expiresAt: Date;
-    currentWorkspaceId?: string | null;
-    audience?: "operator" | "staff";
-  }, expectedVersion?: number, passwordMode: "login" | "recovery" = "login") {
+  async createAuthSession(input: NewPlatformAuthenticationSession, expectedVersion?: number, passwordMode: "login" | "recovery" = "login") {
     if (isFederatedAuthSession(input.id)) throw new UnauthorizedException("普通登录不能创建联邦会话");
+    if (isPlatformClientSession(input.id) !== (input.audience === "client")
+      || input.audience === "client" && input.currentWorkspaceId != null)
+      throw new UnauthorizedException("公共客户会话来源或范围不匹配");
+    if (input.audience === "client" && (!Number.isSafeInteger(expectedVersion) || expectedVersion! < 0))
+      throw new UnauthorizedException("公共客户会话缺少原密码版本证据");
     if (expectedVersion === undefined && !this.sessionExtension && passwordMode === "login") return this.prisma.authSession.create({ data: input });
     return this.prisma.$transaction(async transaction => {
       if (passwordMode === "recovery" && !this.sessionExtension) throw new ForbiddenException("联邦恢复入口尚未装配");
@@ -348,18 +347,15 @@ export class PlatformIdentityRepository {
   /** 单次刷新令牌的消费和新会话创建必须同事务完成，避免旧令牌已作废却没有替代会话。 */
   async rotateAuthSession(
     previousSessionId: string,
-    input: {
-      id: string;
-      userId: string;
-      refreshTokenHash: string;
-      expiresAt: Date;
-      currentWorkspaceId?: string | null;
-      audience?: "operator" | "staff";
-    },
+    input: NewPlatformAuthenticationSession,
   ): Promise<boolean> {
     this.requireSessionExtension(previousSessionId);
     if (isFederatedAuthSession(previousSessionId) !== isFederatedAuthSession(input.id))
       throw new UnauthorizedException("刷新不能改变原会话认证来源");
+    if (isPlatformClientSession(previousSessionId) !== isPlatformClientSession(input.id)
+      || isPlatformClientSession(input.id) !== (input.audience === "client")
+      || input.audience === "client" && input.currentWorkspaceId != null)
+      throw new UnauthorizedException("刷新不能改变公共客户会话来源或范围");
     return this.prisma.$transaction(async (tx) => {
       let next = input;
       let associate: ((session: PlatformAuthenticationSession) => Promise<void>) | undefined;
@@ -372,7 +368,8 @@ export class PlatformIdentityRepository {
         next = rotation.input; associate = rotation.associate;
       }
       const revoked = await tx.authSession.updateMany({
-        where: { id: previousSessionId, revokedAt: null, expiresAt: { gt: new Date() } },
+        where: { id: previousSessionId, userId: input.userId, ...(input.audience === "client" ? { audience: "client" } : {}),
+          revokedAt: null, expiresAt: { gt: new Date() } },
         data: { revokedAt: new Date() },
       });
       if (revoked.count !== 1) return false;

@@ -34,6 +34,16 @@ export class FileStorageRepository {
     return this.database.fileUploadSession.findFirst({ where: { tenantId, ...reference } });
   }
 
+  /** 供同一读取事务逐页完整枚举；这些仍是候选，须经FileLedgerAuthority逐件复权。 */
+  async scanFiles(tenantId: string, query: FileAssetQuery, afterId: string | undefined, excludedScene?: string): Promise<FileAssetSummary[]> {
+    if (!tenantId) throw new BadRequestException("文件读取缺少当前租户");
+    const rows = await this.database.fileAsset.findMany({ where: { tenantId, businessModule: query.businessModule,
+      businessType: query.businessType, businessId: query.businessId, uploadScene: query.uploadScene, status: query.status,
+      ...(afterId ? { id: { gt: afterId } } : {}), ...(excludedScene ? { NOT: { uploadScene: excludedScene } } : {}) },
+      orderBy: { id: "asc" }, take: 200 });
+    return rows.map(fileAssetSummary);
+  }
+
   async persistUploadFacts(tx: FileStorageTransaction, tenantId: string, facts: FileUploadFacts, metadata: Record<string, unknown>) {
     if (!tenantId) throw new BadRequestException("上传事实缺少当前租户");
     const { input, owner, assetId, sessionId, expiresAt, provider, storageKey, mimeType } = facts;

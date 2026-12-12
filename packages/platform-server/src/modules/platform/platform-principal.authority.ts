@@ -4,9 +4,11 @@ import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import type { PlatformPrincipal, SystemUserRow } from "@rental-os/platform-contracts";
 import { getRequestIdentity } from "../../common/request-identity";
 import type { PlatformAuthTransaction } from "./platform-auth-data-store";
+import { isPlatformClientSession } from "./platform-auth-data-store";
 
-export interface PlatformPrincipalLease {
-  readonly principal: PlatformPrincipal;
+type Principal<Audience extends "operator" | "client"> = Omit<PlatformPrincipal, "audience"> & { audience: Audience };
+export interface PlatformPrincipalLease<Audience extends "operator" | "client" = "operator"> {
+  readonly principal: Principal<Audience>;
   readonly user: SystemUserRow;
   revalidate(): Promise<SystemUserRow>;
 }
@@ -22,45 +24,51 @@ function principalLockQuery(query: TemplateStringsArray, shared: boolean): Templ
   return Object.assign(replace(query), { raw: replace(query.raw) });
 }
 
-export class PlatformPrincipalAuthority<Tx extends PlatformAuthTransaction = PlatformAuthTransaction> {
-  constructor(private readonly users: { findUserById(id: string, transaction?: Tx): Promise<SystemUserRow | undefined> },
+class TenantSessionPrincipalAuthority<Tx extends PlatformAuthTransaction, Audience extends "operator" | "client"> {
+  constructor(private readonly audience: Audience,
+    private readonly users: { findUserById(id: string, transaction?: Tx): Promise<SystemUserRow | undefined> },
     private readonly clock: () => number = Date.now,
     /** Explicit server participant. Each call reads both original facts on the
      * supplied Native; a same-named users method does not select this path. */
     private readonly currentIdentity?: {
       read(transaction: Tx, input: { sessionId: string; userId: string; tenantId: string;
-        audience: "operator"; workspaceId: string | null; now: Date }): Promise<{
+        audience: Audience; workspaceId: string | null; now: Date }): Promise<{
         session: { id: string; userId: string; audience: string; currentWorkspaceId: string | null;
           expiresAt: Date; revokedAt: Date | null } | null;
         user: SystemUserRow | undefined;
       }>;
     }) {}
 
-  current(): PlatformPrincipal {
+  current(): Principal<Audience> {
     const identity = getRequestIdentity();
-    if (!identity?.tenantId || !identity.userId || identity.audience !== "operator" || !identity.accessSession)
+    if (!identity?.tenantId || !identity.userId || identity.audience !== this.audience || !identity.accessSession)
       throw new UnauthorizedException("缺少原公共管理会话身份");
-    return { tenantId: identity.tenantId, subjectId: identity.userId, audience: identity.audience };
+    if (this.audience === "client" && (!isPlatformClientSession(identity.accessSession.sessionId)
+      || identity.accessSession.workspaceId != null || identity.workspaceId != null || identity.isSaasAdmin))
+      throw new UnauthorizedException("缺少原公共客户会话身份");
+    return { tenantId: identity.tenantId, subjectId: identity.userId, audience: this.audience };
   }
 
   async lock(transaction: Tx, actor: Omit<PlatformPrincipal, "audience"> & { audience: "operator" | "staff" | "client" }, tenantId: string, memberId?: string,
-    enabling = true): Promise<PlatformPrincipalLease> {
+    enabling = true): Promise<PlatformPrincipalLease<Audience>> {
     return this.lockFacts(transaction, actor, tenantId, memberId, enabling, false);
   }
 
   /** 同租户的纯读取共持主体事实；撤权、刷新及管理写入仍须等待这些行的排他锁。
    * 只由已登记读取器选择，不能在此事务内升级为管理写入或跨外部/Core回调持锁。 */
-  async lockRead(transaction: Tx, actor: PlatformPrincipal): Promise<PlatformPrincipalLease> {
+  async lockRead(transaction: Tx, actor: Principal<Audience>): Promise<PlatformPrincipalLease<Audience>> {
     return this.lockFacts(transaction, actor, actor.tenantId, undefined, true, true);
   }
 
   private async lockFacts(transaction: Tx, actor: Omit<PlatformPrincipal, "audience"> & { audience: "operator" | "staff" | "client" },
-    tenantId: string, memberId: string | undefined, enabling: boolean, shared: boolean): Promise<PlatformPrincipalLease> {
+    tenantId: string, memberId: string | undefined, enabling: boolean, shared: boolean): Promise<PlatformPrincipalLease<Audience>> {
     const locked = <T = unknown>(query: TemplateStringsArray, ...values: unknown[]) =>
       transaction.$queryRaw<T>(principalLockQuery(query, shared), ...values);
     const principal = this.current(), identity = getRequestIdentity()!;
     if (actor.tenantId !== principal.tenantId || actor.subjectId !== principal.subjectId || actor.audience !== principal.audience)
       throw new ForbiddenException("管理请求与原签名主体不一致");
+    if (this.audience === "client" && (tenantId !== principal.tenantId || memberId && memberId !== principal.subjectId))
+      throw new ForbiddenException("客户身份只能锁定本租户本人");
     if (memberId === principal.subjectId && tenantId !== principal.tenantId)
       throw new ForbiddenException("目标成员不属于指定租户");
     const sessionId = identity.accessSession!.sessionId, expiresAt = identity.accessSession!.expiresAt;
@@ -113,22 +121,40 @@ export class PlatformPrincipalAuthority<Tx extends PlatformAuthTransaction = Pla
       validTime();
       const at = new Date(this.clock());
       const observed = this.currentIdentity ? await this.currentIdentity.read(transaction, {
-        sessionId, userId: principal.subjectId, tenantId: principal.tenantId, audience: "operator", workspaceId, now: at
+        sessionId, userId: principal.subjectId, tenantId: principal.tenantId, audience: this.audience, workspaceId, now: at
       }) : undefined;
       const session = this.currentIdentity ? observed?.session : await transaction.authSession.findFirst({
-        where: { id: sessionId, userId: principal.subjectId, audience: "operator", revokedAt: null, expiresAt: { gt: at } } });
+        where: { id: sessionId, userId: principal.subjectId, audience: this.audience, revokedAt: null, expiresAt: { gt: at } } });
       if (!session || session.userId !== principal.subjectId || session.currentWorkspaceId !== workspaceId
-        || (session.audience ?? "operator") !== "operator"
+        || (session.audience ?? "operator") !== this.audience
         || this.currentIdentity && (session.id !== sessionId || session.revokedAt !== null
           || !(session.expiresAt instanceof Date) || !Number.isFinite(session.expiresAt.getTime()) || session.expiresAt <= at))
         throw new UnauthorizedException("原管理会话已经撤销或切换");
       const user = this.currentIdentity ? observed?.user : await this.users.findUserById(principal.subjectId, transaction);
-      if (!user || user.id !== principal.subjectId || user.tenantId !== principal.tenantId || !user.isActive || user.mustChangePassword)
+      if (!user || user.id !== principal.subjectId || user.tenantId !== principal.tenantId || !user.isActive || user.mustChangePassword
+        || this.audience === "client" && user.isSaasAdmin)
         throw new ForbiddenException("当前管理账号已不可用");
       validTime();
       if (session.expiresAt.getTime() <= this.clock()) throw new UnauthorizedException("原管理会话已到期");
       return user;
     };
     return { principal, user: await read(), revalidate: read };
+  }
+}
+
+/** 公共管理权威固定operator；不会因客户适配装配而放宽任何管理入口。 */
+export class PlatformPrincipalAuthority<Tx extends PlatformAuthTransaction = PlatformAuthTransaction>
+  extends TenantSessionPrincipalAuthority<Tx, "operator"> {
+  constructor(users: { findUserById(id: string, transaction?: Tx): Promise<SystemUserRow | undefined> }, clock: () => number = Date.now,
+    currentIdentity?: ConstructorParameters<typeof TenantSessionPrincipalAuthority<Tx, "operator">>[3]) {
+    super("operator", users, clock, currentIdentity);
+  }
+}
+
+/** 显式公共客户会话在调用方原事务复权；不授Core、客户组织或对象权限。 */
+export class PlatformClientPrincipalAuthority<Tx extends PlatformAuthTransaction = PlatformAuthTransaction>
+  extends TenantSessionPrincipalAuthority<Tx, "client"> {
+  constructor(users: { findUserById(id: string, transaction?: Tx): Promise<SystemUserRow | undefined> }, clock: () => number = Date.now) {
+    super("client", users, clock);
   }
 }

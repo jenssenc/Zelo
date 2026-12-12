@@ -142,8 +142,13 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     Object.fromEntries(Object.entries(matched?.params ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string")), cores.data, locale) : [];
   // 菜单沿 Router 已匹配的路径定位，编码后的 Core 和静态页片段也对应同一登记项。
   const currentPathname = matched?.pathname ?? publicPathname;
-  const current = sections.flatMap(section => section.routes).filter(route => currentPathname === route.path || currentPathname.startsWith(`${route.path}/`))
-    .sort((a, b) => b.path.length - a.path.length)[0];
+  const menuRoutes = sections.flatMap(section => section.routes);
+  // Core details often have a shared URL prefix; use their registered parent to select the business menu.
+  const ancestor = breadcrumbs.slice().reverse().find(crumb => entries.some(entry => entry.key === crumb.key));
+  const ancestorPath = ancestor && entries.find(entry => entry.key === ancestor.key)?.path;
+  const current = (ancestorPath ? menuRoutes.find(route => route.path === ancestorPath) : undefined)
+    ?? menuRoutes.filter(route => currentPathname === route.path || currentPathname.startsWith(`${route.path}/`))
+      .sort((a, b) => b.path.length - a.path.length)[0];
   const currentSection = sections.find(section => section.routes.some(route => route.path === current?.path));
   const sectionCrumb = currentSection?.label ? [{ key: "section", title: <span className="breadcrumb-section">{t(currentSection.label)}</span> }] : [];
   const items = breadcrumbs.length ? [...sectionCrumb, ...breadcrumbs.map((crumb, index) => ({ key: crumb.key, title: crumb.path

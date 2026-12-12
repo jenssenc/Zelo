@@ -1,0 +1,16 @@
+{
+  "name": "@rental-os/platform-client-auth-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "显式选装的公共客户浏览器会话，复用原 Auth 与公共 HTTP 运输",
+  "exports": { ".": "./src/index.ts" },
+  "files": ["src", "README.md", "LICENSE"],
+  "scripts": { "build": "tsc -p tsconfig.json", "lint": "tsc -p tsconfig.json" },
+  "dependencies": {
+    "@rental-os/platform-admin": "0.1.0",
+    "@rental-os/platform-client-contracts": "0.1.0",
+    "@rental-os/platform-contracts": "0.1.0"
+  },
+  "devDependencies": { "typescript": "5.9.3" }
+}

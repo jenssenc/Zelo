@@ -5,10 +5,10 @@ import { isDeepStrictEqual } from "node:util";
 import { CorePlatformDataCapabilityReleaseSchema, type CorePlatformDataCapabilityRelease } from "@rental-os/core-contracts";
 import { createCoreArchive } from "@rental-os/core-contracts/archive";
 import { readPlatformDataCapabilityPackage, requirePlatformDataCapabilityFiles } from "@rental-os/core-contracts/platform-data-package";
-import { createPublicAiDataContribution, PUBLIC_AI_DATA_FILES, PUBLIC_AI_DATA_OWNER,
+import { createPublicAiDataContribution, publicAiDataFiles, PUBLIC_AI_DATA_VERSION, PUBLIC_AI_DATA_FILES, PUBLIC_AI_DATA_OWNER,
   PUBLIC_AI_DATA_PREREQUISITES, type PublicAiDataContribution } from "./public-data";
 
-export const PUBLIC_AI_DATA_PACKAGE_VERSION = "0.2.14";
+export const PUBLIC_AI_DATA_PACKAGE_VERSION = "0.2.16";
 const entries = ["public-data", "public-data-package", "public-mysql-data"] as const;
 const entry = (name: typeof entries[number]) => ({ types: `./dist/${name}.d.ts`, default: `./dist/${name}.js` });
 const manifest = {
@@ -19,12 +19,13 @@ const manifest = {
   dependencies: { "@rental-os/core-contracts": "0.1.0", "@rental-os/platform-core-host": "0.1.0", "@rental-os/core-host": "0.1.0" }
 };
 const packageJson = (version: string) => Buffer.from(JSON.stringify({ ...manifest, version }, null, 2) + "\n");
-const packageFiles = ["package.json", "README.md", "LICENSE", ...PUBLIC_AI_DATA_FILES.map(asset => asset.file),
+const dataVersion = (release: string) => release === PUBLIC_AI_DATA_PACKAGE_VERSION ? PUBLIC_AI_DATA_VERSION : "0.2.0";
+const packageFiles = (release = PUBLIC_AI_DATA_PACKAGE_VERSION) => ["package.json", "README.md", "LICENSE", ...publicAiDataFiles(dataVersion(release)).map(asset => asset.file),
   ...entries.flatMap(name => [`dist/${name}.js`, `dist/${name}.d.ts`])];
 
 function releaseMetadata(contribution: PublicAiDataContribution, version = PUBLIC_AI_DATA_PACKAGE_VERSION) {
   // 已发行的范围属于原包身份；新增兼容范围仅用于新发行，不能扩大旧包的运行许可。
-  const platformMaximum = { "0.2.0": "0.2.0", "0.2.2": "0.3.0", "0.2.4": "0.4.0", "0.2.6": "0.4.0", "0.2.8": "0.4.0", "0.2.10": "0.4.0", "0.2.12": "0.4.0", "0.2.14": "0.4.0" } as const;
+  const platformMaximum = { "0.2.0": "0.2.0", "0.2.2": "0.3.0", "0.2.4": "0.4.0", "0.2.6": "0.4.0", "0.2.8": "0.4.0", "0.2.10": "0.4.0", "0.2.12": "0.4.0", "0.2.14": "0.4.0", "0.2.16": "0.4.0" } as const;
   if (!Object.hasOwn(platformMaximum, version))
     throw new Error("公共 AI 数据发行版本不受本读取器支持");
   return { id: PUBLIC_AI_DATA_OWNER.id, version,
@@ -33,7 +34,7 @@ function releaseMetadata(contribution: PublicAiDataContribution, version = PUBLI
     runtime: { node: { minInclusive: "22.0.0", maxExclusive: "25.0.0" } },
     schema: PUBLIC_AI_DATA_FILES[0], data: contribution.data,
     // 原发行仍指向原公共数据范围，不因SDK识别新底座而改变历史包身份。
-    prerequisites: version === "0.2.14" ? PUBLIC_AI_DATA_PREREQUISITES
+    prerequisites: version === "0.2.14" || version === "0.2.16" ? PUBLIC_AI_DATA_PREREQUISITES
       : { platform: { minInclusive: "0.1.8", maxExclusive: version === "0.2.12" ? "0.1.14" : version === "0.2.10" ? "0.1.13" : version === "0.2.8" ? "0.1.12" : version === "0.2.6" ? "0.1.11" : "0.1.10" }, cores: [] } };
 }
 
@@ -43,7 +44,7 @@ export function createPublicAiDataRelease(input: {
   readonly source: CorePlatformDataCapabilityRelease["source"];
 }) {
   const files = new Map<string, Uint8Array>();
-  for (const file of packageFiles) {
+  for (const file of packageFiles()) {
     const bytes = file === "package.json" ? packageJson(PUBLIC_AI_DATA_PACKAGE_VERSION) : input.files.get(file === "README.md" ? "README.public.md" : file);
     if (!(bytes instanceof Uint8Array) || !bytes.byteLength) throw new Error(`公共 AI 发行缺少构建材料：${file}`);
     files.set(file, Uint8Array.from(bytes));
@@ -57,9 +58,10 @@ export function createPublicAiDataRelease(input: {
 }
 
 function readVerified(files: ReadonlyMap<string, Uint8Array>, release: CorePlatformDataCapabilityRelease) {
-  if (files.size !== packageFiles.length || packageFiles.some(file => !files.get(file)?.byteLength)
+  const required = packageFiles(release.version);
+  if (files.size !== required.length || required.some(file => !files.get(file)?.byteLength)
     || !packageJson(release.version).equals(files.get("package.json")!)) throw new Error("公共 AI 发行含非本版包文件或缺少正式构建入口");
-  const contribution = createPublicAiDataContribution(files);
+  const contribution = createPublicAiDataContribution(files, dataVersion(release.version));
   const { source: _source, sha256: _sha256, files: _files, ...metadata } = release;
   // Zod returns mutable arrays while fixed metadata is readonly in TypeScript.
   if (!isDeepStrictEqual(metadata, releaseMetadata(contribution, release.version))) throw new Error("公共 AI 发行版本、数据或前置与本版不一致");

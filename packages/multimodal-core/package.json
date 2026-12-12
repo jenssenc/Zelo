@@ -1,0 +1,357 @@
+{
+  "name": "@rental-os/multimodal-core",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "多式联运企业入驻与运输业务Core",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "contracts": [
+        "dist/contracts.d.ts"
+      ],
+      "http": [
+        "dist/http.d.ts"
+      ],
+      "package": [
+        "dist/package.d.ts"
+      ],
+      "admin": [
+        "admin/index.tsx"
+      ],
+      "mysql": [
+        "dist/mysql.d.ts"
+      ],
+      "nest": [
+        "dist/nest.d.ts"
+      ],
+      "platform-host": [
+        "dist/platform-host.d.ts"
+      ],
+      "data": [
+        "dist/data.d.ts"
+      ],
+      "client-orders": [
+        "dist/orders/client.d.ts"
+      ],
+      "client-quote-negotiation": [
+        "dist/quote-negotiation/client.d.ts"
+      ],
+      "client-bookings": [
+        "dist/waybills/client-bookings.d.ts"
+      ],
+      "client-settlements": [
+        "dist/settlements/client.d.ts"
+      ],
+      "client-refund-applications": [
+        "dist/settlements/refund-applications/client.d.ts"
+      ],
+      "client-prepaid-balances": [
+        "dist/settlements/prepaid-balances/client.d.ts"
+      ],
+      "client-statement-disputes": [
+        "dist/settlements/statement-disputes/client.d.ts"
+      ],
+      "client-benefits": [
+        "dist/benefits/client.d.ts"
+      ],
+      "client-invoices": [
+        "dist/invoices/client.d.ts"
+      ],
+      "client-invoice-splits": [
+        "dist/invoices/request-splits/client.d.ts"
+      ],
+      "client-customer": [
+        "dist/customer-center.d.ts"
+      ],
+      "client-transport-progress": [
+        "dist/orders/customer-transport/client.d.ts"
+      ],
+      "client-transport-task": [
+        "dist/orders/customer-transport/task-client.d.ts"
+      ],
+      "ai-transport": [
+        "dist/ai/transport/index.d.ts"
+      ],
+      "agent-transport-progress": [
+        "dist/orders/customer-transport/agent-entry.d.ts"
+      ],
+      "client-tracking": [
+        "dist/handovers/containers/client.d.ts"
+      ],
+      "client-profile": [
+        "dist/customer-profile/client.d.ts"
+      ],
+      "client-portal": [
+        "dist/portal/client.d.ts"
+      ],
+      "portal-contracts": [
+        "dist/portal/contracts.d.ts"
+      ],
+      "portal-public-contracts": [
+        "dist/portal/public-handler-contracts.d.ts"
+      ],
+      "portal-public-media": [
+        "dist/portal/public-media-source.d.ts"
+      ],
+      "client-publishing": [
+        "dist/communications/publishing/client.d.ts"
+      ],
+      "client-communications": [
+        "dist/communications/customer/client.d.ts"
+      ],
+      "sms-delivery": [
+        "dist/communications/delivery/index.d.ts"
+      ],
+      "client-attachments": [
+        "dist/attachments/browser.d.ts"
+      ],
+      "admin/attachments": [
+        "admin/attachments/index.ts"
+      ],
+      "knowledge-bindings": [
+        "dist/knowledge-bindings/index.d.ts"
+      ],
+      "event-work-items": [
+        "dist/communications/work-items/contracts.d.ts"
+      ],
+      "knowledge-references": [
+        "dist/knowledge-bindings/reference-types.d.ts"
+      ],
+      "client-benefit-returns": [
+        "dist/benefits/customer-returns/client.d.ts"
+      ],
+      "client-exceptions": [
+        "dist/exceptions/client.d.ts"
+      ]
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./contracts": {
+      "types": "./dist/contracts.d.ts",
+      "default": "./dist/contracts.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "default": "./dist/http.js"
+    },
+    "./package": {
+      "types": "./dist/package.d.ts",
+      "default": "./dist/package.js"
+    },
+    "./admin": "./admin/index.tsx",
+    "./mysql": {
+      "types": "./dist/mysql.d.ts",
+      "default": "./dist/mysql.js"
+    },
+    "./nest": {
+      "types": "./dist/nest.d.ts",
+      "default": "./dist/nest.js"
+    },
+    "./platform-host": {
+      "types": "./dist/platform-host.d.ts",
+      "default": "./dist/platform-host.js"
+    },
+    "./data": {
+      "types": "./dist/data.d.ts",
+      "default": "./dist/data.js"
+    },
+    "./client-orders": {
+      "types": "./dist/orders/client.d.ts",
+      "default": "./dist/orders/client.js"
+    },
+    "./client-quote-negotiation": {
+      "types": "./dist/quote-negotiation/client.d.ts",
+      "default": "./dist/quote-negotiation/client.js"
+    },
+    "./client-bookings": {
+      "types": "./dist/waybills/client-bookings.d.ts",
+      "default": "./dist/waybills/client-bookings.js"
+    },
+    "./client-settlements": {
+      "types": "./dist/settlements/client.d.ts",
+      "default": "./dist/settlements/client.js"
+    },
+    "./client-refund-applications": {
+      "types": "./dist/settlements/refund-applications/client.d.ts",
+      "default": "./dist/settlements/refund-applications/client.js"
+    },
+    "./client-prepaid-balances": {
+      "types": "./dist/settlements/prepaid-balances/client.d.ts",
+      "default": "./dist/settlements/prepaid-balances/client.js"
+    },
+    "./client-statement-disputes": {
+      "types": "./dist/settlements/statement-disputes/client.d.ts",
+      "default": "./dist/settlements/statement-disputes/client.js"
+    },
+    "./client-benefits": {
+      "types": "./dist/benefits/client.d.ts",
+      "default": "./dist/benefits/client.js"
+    },
+    "./client-invoices": {
+      "types": "./dist/invoices/client.d.ts",
+      "default": "./dist/invoices/client.js"
+    },
+    "./client-invoice-splits": {
+      "types": "./dist/invoices/request-splits/client.d.ts",
+      "default": "./dist/invoices/request-splits/client.js"
+    },
+    "./client-customer": {
+      "types": "./dist/customer-center.d.ts",
+      "default": "./dist/customer-center.js"
+    },
+    "./client-transport-progress": {
+      "types": "./dist/orders/customer-transport/client.d.ts",
+      "default": "./dist/orders/customer-transport/client.js"
+    },
+    "./client-transport-task": {
+      "types": "./dist/orders/customer-transport/task-client.d.ts",
+      "default": "./dist/orders/customer-transport/task-client.js"
+    },
+    "./ai-transport": {
+      "types": "./dist/ai/transport/index.d.ts",
+      "default": "./dist/ai/transport/index.js"
+    },
+    "./agent-transport-progress": {
+      "types": "./dist/orders/customer-transport/agent-entry.d.ts",
+      "default": "./dist/orders/customer-transport/agent-entry.js"
+    },
+    "./client-tracking": {
+      "types": "./dist/handovers/containers/client.d.ts",
+      "default": "./dist/handovers/containers/client.js"
+    },
+    "./client-profile": {
+      "types": "./dist/customer-profile/client.d.ts",
+      "require": "./dist/customer-profile/client.js",
+      "default": "./dist/customer-profile/client.js"
+    },
+    "./client-portal": {
+      "types": "./dist/portal/client.d.ts",
+      "default": "./dist/portal/client.js"
+    },
+    "./portal-contracts": {
+      "types": "./dist/portal/contracts.d.ts",
+      "default": "./dist/portal/contracts.js"
+    },
+    "./portal-public-contracts": {
+      "types": "./dist/portal/public-handler-contracts.d.ts",
+      "default": "./dist/portal/public-handler-contracts.js"
+    },
+    "./portal-public-media": {
+      "types": "./dist/portal/public-media-source.d.ts",
+      "default": "./dist/portal/public-media-source.js"
+    },
+    "./client-publishing": {
+      "types": "./dist/communications/publishing/client.d.ts",
+      "default": "./dist/communications/publishing/client.js"
+    },
+    "./client-communications": {
+      "types": "./dist/communications/customer/client.d.ts",
+      "default": "./dist/communications/customer/client.js"
+    },
+    "./sms-delivery": {
+      "types": "./dist/communications/delivery/index.d.ts",
+      "default": "./dist/communications/delivery/index.js"
+    },
+    "./client-attachments": {
+      "types": "./dist/attachments/browser.d.ts",
+      "default": "./dist/attachments/browser.js"
+    },
+    "./admin/attachments": "./admin/attachments/index.ts",
+    "./knowledge-bindings": {
+      "types": "./dist/knowledge-bindings/index.d.ts",
+      "default": "./dist/knowledge-bindings/index.js"
+    },
+    "./event-work-items": {
+      "types": "./dist/communications/work-items/contracts.d.ts",
+      "default": "./dist/communications/work-items/contracts.js"
+    },
+    "./knowledge-references": {
+      "types": "./dist/knowledge-bindings/reference-types.d.ts",
+      "default": "./dist/knowledge-bindings/reference-types.js"
+    },
+    "./client-benefit-returns": {
+      "types": "./dist/benefits/customer-returns/client.d.ts",
+      "default": "./dist/benefits/customer-returns/client.js"
+    },
+    "./client-exceptions": {
+      "types": "./dist/exceptions/client.d.ts",
+      "default": "./dist/exceptions/client.js"
+    }
+  },
+  "scripts": {
+    "prebuild": "npm run build -w @rental-os/platform-core-host && npm run build -w @rental-os/platform-client-contracts",
+    "build": "tsc -p tsconfig.json",
+    "prelint": "npm run build -w @rental-os/platform-core-host && npm run build -w @rental-os/platform-client-contracts",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "prepack:core": "npm run build",
+    "pack:core": "node dist/metadata.js package",
+    "prelint:admin": "npm run build",
+    "lint:admin": "tsc -p admin/tsconfig.json"
+  },
+  "dependencies": {
+    "@rental-os/core-contracts": "0.1.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "@prisma/client": "^5.22.0",
+    "@nestjs/common": "^10.4.15",
+    "react": "19.2.8",
+    "@tanstack/react-query": "5.101.4",
+    "@rental-os/platform-core-host": "0.1.0",
+    "@rental-os/platform-server": "0.1.0",
+    "@rental-os/platform-contracts": "0.1.0",
+    "@rental-os/core-host": "0.1.0",
+    "@rental-os/platform-admin": "0.1.0",
+    "@rental-os/platform-client-contracts": "0.1.0",
+    "dayjs": "1.11.21",
+    "@rental-os/ai-native-server": "0.2.1"
+  },
+  "peerDependenciesMeta": {
+    "@prisma/client": {
+      "optional": true
+    },
+    "@nestjs/common": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "@tanstack/react-query": {
+      "optional": true
+    },
+    "@rental-os/platform-core-host": {
+      "optional": true
+    },
+    "@rental-os/platform-server": {
+      "optional": true
+    },
+    "@rental-os/platform-contracts": {
+      "optional": true
+    },
+    "@rental-os/core-host": {
+      "optional": true
+    },
+    "@rental-os/platform-admin": {
+      "optional": true
+    },
+    "@rental-os/platform-client-contracts": {
+      "optional": true
+    },
+    "dayjs": {
+      "optional": true
+    },
+    "@rental-os/ai-native-server": {
+      "optional": true
+    }
+  }
+}

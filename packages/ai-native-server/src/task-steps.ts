@@ -15,6 +15,7 @@ export { aiStepActionId, AiStepOriginalRegistrationUnavailableError, AiStepRegis
   type AiStepReplayCommand, type AiStepReplayAuthority } from './runtime/task-step-registration.repository';
 export { AiStepTransitionResultUnknownError, type AiStepTransitionCommand, type AiStepTransitionAuthority,
   type AiStepTransitionGrant } from './runtime/task-step-transition.repository';
+export { TaskStepEvidenceAuthority } from './runtime/runner/task-step-evidence.authority';
 export type { AiTaskRunnerRepositoryCommandFactory } from './runtime/runner/ai-task-runner.repository-adapter';
 
 export function createPublicAiTaskSteps(input: {

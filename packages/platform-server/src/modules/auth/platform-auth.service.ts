@@ -37,7 +37,7 @@ export class PlatformAuthService extends AuthSessionService<
     authorization?: string,
     options: { audience?: AuthAudience } = {},
   ): Promise<PlatformAuthAccessContext | undefined> {
-    if (options.audience === "staff") return undefined;
+    if (options.audience !== undefined && options.audience !== "operator") return undefined;
     const token = authorization?.replace(/^Bearer\s+/i, "").trim();
     if (!token) return undefined;
     const payload = this.verifyAccessToken(token);

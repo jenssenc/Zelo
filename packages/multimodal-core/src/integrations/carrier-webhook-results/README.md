@@ -1,0 +1,13 @@
+# 标准Webhook原结果读取
+
+[createCarrierWebhookResultReader](service.ts) → [定点公共持久来源](storage.ts)，输入和返回沿[只读合同](contracts.ts)。只消费真实deliveryId／eventId／connectionId／targetVersion，不查询租户全量列表，不重建旧CarrierOutbox或AsyncJob。原公共Webhook仍负责投递、签名与接收；本目录只有原结果读取，没有新账、网络调用或重投动作。
+
+[CarrierWebhookResultOptions](ports.ts)须交同一个已安装的`createCarrierWebhooks`连接器及宿主原`joinIn`。`readIn(native,lease,request)`使用公共服务身份原运行器给出的真实ServiceIdentityLease；lease须授权`commission.issued/v1`、原合同selected范围及本次字段，principal保留service身份。不能用ownerUserId构造人工主体或用空revalidate替代认证。普通后台还须由宿主独立核当前人工身份及本合同读权，再沿真实公共服务租约调用；服务HTTP也由宿主接同源目标及原凭据入口，本目录不注册新权限或路由。
+
+请求中的contractId只定位待核原合同，不能自授权。当前连接、当前及历史目标版本必须仍属于同一真实服务身份及原出站连接器，本次字段同时在两版本的原订阅中；缺版本待核，撤回字段或换服务身份拒绝。连接停用阻止新业务发送，原结果读取可在原公共`original_receipt`租约及当前读权下保留；旧目标版不换地址。读取不选签名密钥，不解密webhook_receipts接收信封，目标配置仅在服务内部核历史版本／字段，不向消费者返回。
+
+冻结连接器的project继续核原委托／合同／计划段、当前成员／服务期限、同Native、原automation_events、receiptReference及统一索引／原操作收据。本目录只返回该来源已获权的有限字段和原委托定位，不释放原事件完整信封、客户目录或原源办理人／指纹；state只有被选择并获权时才出现在source.values中。源操作号及办理人若需用于额外恢复入口，须继续经原获权收据接口取得，不能凭事件字段权扩大释放。
+
+结果将transport原状态、reception原WebhookReceipt及source.values原业务状态分开。available只表示本次原引用及投影可读；接收accepted／business=pending不使平台委托完成。原回执的receiptId／deliveryId／eventId与持久原引用必须一致；缺原回执依据或损坏引用保持pending_authority，不用HTTP成功码补回执。unknown保持原状，recovery只指向再次读取同一原引用。不存在投递返回unavailable，缺表／SQL失败继续抛真实失败，不当空窗口。
+
+当前只提供单项定点读取，根普通后台、服务HTTP、包／清单及真实数据库安装由中心核收；不提供公共管理列表、分页、接收处理、advance或reconcile。必要自检沿原Core类型入口与短stdin原方法；内存fixture与源码通过不证明真实Auth／SQL／并发回滚／外部回执或MM20差异关闭已完成。

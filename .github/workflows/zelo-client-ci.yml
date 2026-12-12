@@ -575,11 +575,13 @@ jobs:
           async function driver(path, body, method = body === undefined ? 'GET' : 'POST') {
             const response = await fetch('http://127.0.0.1:9515' + path, { method, headers: { 'Content-Type': 'application/json' },
               ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(30000) });
-            const { value } = await response.json(); assert(response.ok && !value?.error, `浏览器 ${path}: ${value?.error ?? response.status}`); return value;
+            const { value } = await response.json();
+            if (!response.ok || value?.error) throw Object.assign(new Error(`浏览器 ${path}: ${value?.error ?? response.status}`), { webDriverError: value?.error });
+            return value;
           }
           let browser;
           try {
-            browser = await driver('/session', { capabilities: { alwaysMatch: { browserName: 'chrome', acceptInsecureCerts: true,
+            browser = await driver('/session', { capabilities: { alwaysMatch: { browserName: 'chrome', acceptInsecureCerts: true, unhandledPromptBehavior: 'ignore',
               'goog:chromeOptions': { args: ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1440,1000', '--lang=zh-CN',
                 '--disable-background-networking', '--disable-component-update', '--no-first-run', '--disable-sync', '--no-proxy-server',
                 '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', `--user-data-dir=${resolve(task, 'browser-profile')}`] } } } });
@@ -595,6 +597,20 @@ jobs:
               throw new Error('页面等待超时：' + label);
             }
             const text = (value, timeout) => waitFor(() => dom('return document.body.innerText.includes(arguments[0])', value), value, timeout);
+            async function receiptText(value) {
+              let confirmed = false;
+              return waitFor(async () => {
+                try { return await dom('return document.body.innerText.includes(arguments[0])', value); }
+                catch (error) {
+                  if (error?.webDriverError !== 'unexpected alert open') throw error;
+                  // 原收据完成后离开仍保留的编辑稿，显式确认原未保存保护；其他弹窗或重复确认仍失败。
+                  assert.equal(confirmed, false, '原结果读取不能反复要求放弃编辑稿');
+                  assert.equal(await driver(prefix + '/alert/text'), '有未保存的改动，确定放弃吗？');
+                  await driver(prefix + '/alert/accept', {}); confirmed = true;
+                  return false;
+                }
+              }, value);
+            }
             async function selectScope(value, expectedOrder) {
               const option = await waitFor(() => dom('return [...document.querySelectorAll(".zc-sidebar select option")].find(e => e.value === arguments[0]) ?? null', value), '当前受权范围选项');
               await driver(`${prefix}/element/${option['element-6066-11e4-a52e-4f735466cecf']}/click`, {});
@@ -613,7 +629,8 @@ jobs:
               ] }] });
             }
             async function fill(selector, value) {
-              const element = await waitFor(() => dom('return document.querySelector(arguments[0])', selector), selector);
+              // 退出先隐藏旧身份，原撤销完成后才解除表单忙状态；出现不等于已经可输入。
+              const element = await waitFor(() => dom('const e = document.querySelector(arguments[0]); return e?.checkVisibility() && !e.disabled && !e.readOnly ? e : null', selector), selector);
               await driver(`${prefix}/element/${element['element-6066-11e4-a52e-4f735466cecf']}/value`, { text: value });
             }
             for (const [surface, port, account, password, order] of [
@@ -674,10 +691,10 @@ jobs:
                 assert.equal(cancelDispatches, 1);
                 // 停用普通 Core 页面后仍沿历史读取复核原取消结果；不能借恢复把业务重新打开。
                 grant = await manage('tenant-grants', saas.accessToken, { tenantId, state: 'disabled', expectedRevision: grant.revision, operationId: randomUUID() });
-                await click('读取原结果'); await text('原取消操作已记录'); assert.equal(cancelDispatches, 1);
+                await click('读取原结果'); await receiptText('原取消操作已记录'); assert.equal(cancelDispatches, 1);
                 assert(await dom('return Object.keys(localStorage).every(key => !key.includes(":original:"))'));
                 grant = await manage('tenant-grants', saas.accessToken, { tenantId, state: 'enabled', expectedRevision: grant.revision, operationId: randomUUID() });
-                await click('刷新页面'); await text('cancelled');
+                await click('刷新页面'); await receiptText('cancelled');
                 // 原客户 auth 的同来源地址配额为 30 次/60 秒。取消恢复已完成后再进入下一组场景，
                 // 等待一个原窗口，避免自动化把完整复权链挤成突发；不捕获 429 重试或改变限流。
                 await new Promise(resolve => setTimeout(resolve, 60_000));

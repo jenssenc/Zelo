@@ -26,6 +26,13 @@ export interface AiOperatorAccess {
   organizationId?: string;
 }
 
+/** 公共客户账号只投影Core明确授予的客户能力，不能继承后台角色或组织/地点范围。 */
+export interface AiClientAccountAccess {
+  permissions: string[];
+  dataScope: "own";
+  locationScope: { mode: "selected"; locationIds: [] };
+}
+
 export interface AiContextBase {
   contractVersion: typeof AI_CONTRACT_DRAFT_VERSION;
   requestId: string;
@@ -43,5 +50,6 @@ export type AiExecutionContext = AiContextBase & (
   | { audience: "operator"; actor: { kind: "saas_admin"; userId: string }; scope: AiPlatformScope; permissions: string[] }
   | { audience: "operator" | "staff"; actor: { kind: "user"; userId: string }; scope: AiTenantScope | AiWorkspaceScope; access: AiOperatorAccess }
   | { audience: "client"; actor: { kind: "customer"; customerId: string }; scope: AiTenantScope | AiWorkspaceScope }
+  | { audience: "client"; actor: { kind: "user"; userId: string }; scope: AiTenantScope; access: AiClientAccountAccess }
   | { audience: "automation"; actor: { kind: "automation"; subjectId: string; policyId: string; policyRevision: number; expiresAt: string }; scope: AiTenantScope | AiWorkspaceScope; access: AiOperatorAccess }
 );

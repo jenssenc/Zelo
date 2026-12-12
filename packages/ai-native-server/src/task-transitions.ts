@@ -1,7 +1,7 @@
 /** Public Runner aggregate commits under the original request and Native lease.
  * Persisted Steps decide outcomes; this entry grants no tool or business action. */
 import type { Prisma, PrismaClient } from '@prisma/client';
-import type { createPublicTenantTaskAuthority } from './public-tenant-task-authority';
+import type { PublicAccountTaskAuthority } from './public-tenant-task-authority';
 import type { createPublicAiTaskPersistence } from './task-persistence';
 import { isStrictAiTaskTransactionBoundary, type AiTaskTransactionBoundary } from './task-transactions';
 import { AiTaskRepositoryError } from './task-errors';
@@ -14,7 +14,7 @@ import type { AiTaskRunnerOutcomeAdapters } from './runtime/runner/ai-task-runne
 import { TaskPersistenceRepository } from './runtime/task-persistence.repository';
 
 export { AiTaskTransitionResultUnknownError } from './runtime/task-transition-commit';
-type BoundAuthority = Awaited<ReturnType<ReturnType<typeof createPublicTenantTaskAuthority>['bind']>>;
+type BoundAuthority = PublicAccountTaskAuthority;
 type Operation = 'transition_task' | 'read_step_terminal';
 const transactionOptions = { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 } as const;
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');

@@ -1,9 +1,12 @@
 /** 认证私有存储端口，仅包含真实公共身份操作；ORM及业务模型不穿过此边界。 */
-import type { NewPlatformAuthenticationSession, PlatformAuthenticationSession } from "../auth/auth-session.service";
+import type { AuthAudience, NewPlatformAuthenticationSession, PlatformAuthenticationSession } from "../auth/auth-session.service";
 
 /** 原会话ID中的持久来源标记；关闭选装不能把已签发联邦会话当作普通密码会话。 */
 export const FEDERATED_AUTH_SESSION_PREFIX = "zf1.";
 export const isFederatedAuthSession = (id: string) => id.startsWith(FEDERATED_AUTH_SESSION_PREFIX);
+/** 公共客户会话与运营及各Core既有客户会话保留独立来源；不据此前缀授予身份。 */
+export const CLIENT_AUTH_SESSION_PREFIX = "zc1.";
+export const isPlatformClientSession = (id: string) => id.startsWith(CLIENT_AUTH_SESSION_PREFIX);
 
 export type StoredPlatformRoleScope = "OPERATOR" | "CAR_SHOP" | "STORE" | "STATION";
 export type StoredPlatformDataScope = "ALL" | "ORGANIZATION" | "STORE" | "OWN";
@@ -24,6 +27,7 @@ export interface StoredPlatformUser {
   organizationId: string | null; organization: { name: string; type: StoredPlatformRoleScope } | null;
   isPlatformAdmin: boolean; isSaasAdmin: boolean; isActive: boolean; mustChangePassword: boolean;
   needsTenantOnboarding: boolean; passwordHash: string;
+  tokenVersion?: number;
   role: StoredPlatformRole | null; roleAssignments: Array<{ role: StoredPlatformRole }>;
 }
 type UserRolesInclude = {
@@ -46,7 +50,7 @@ export interface PlatformSessionStore {
   create(query: { data: NewPlatformAuthenticationSession }): PromiseLike<PlatformAuthenticationSession>;
   findFirst(query: { where: { id?: string; userId?: string; audience?: string; refreshTokenHash?: string; revokedAt: null; expiresAt: { gt: Date } };
     include?: { user: { include: { tenant: true } } } }): PromiseLike<PlatformAuthenticationSession | null>;
-  updateMany(query: { where: { id?: string; userId?: string; revokedAt: null; expiresAt?: { gt: Date } };
+  updateMany(query: { where: { id?: string; userId?: string; audience?: string; revokedAt: null; expiresAt?: { gt: Date } };
     data: { revokedAt: Date } }): PromiseLike<{ count: number }>;
 }
 interface LoginFailureRecord {
@@ -72,7 +76,7 @@ export interface PlatformFederatedSessionGrant {
 }
 export interface PlatformAuthSessionExtension {
   assertPassword(transaction: PlatformAuthTransaction, userId: string,
-    audience: "operator" | "staff", mode: "login" | "recovery"): Promise<void>;
+    audience: AuthAudience, mode: "login" | "recovery"): Promise<void>;
   consumeTicket(transaction: PlatformAuthTransaction, ticket: string): Promise<PlatformFederatedSessionGrant>;
   associate(transaction: PlatformAuthTransaction, grant: PlatformFederatedSessionGrant,
     session: PlatformAuthenticationSession): Promise<void>;

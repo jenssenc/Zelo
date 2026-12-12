@@ -25,6 +25,11 @@ import type { RentalApplication } from "@rental-os/rental-core/application";
 import type { RentalDatabaseClient, RentalDatabaseTransaction } from "./database";
 
 export interface RentalHostCoreContext {
+  /** 同宿主既有公共配置服务和原事务映射；不暴露租赁支付或另一配置实例。 */
+  readonly integrations?: {
+    service: Pick<import("@rental-os/platform-server/tenant-integration").TenantIntegrationService, "assertEnabledInTransaction" | "runtimeConfig">;
+    transaction(tx: RentalDatabaseTransaction): import("@rental-os/platform-server/integration-store").TenantIntegrationTransaction;
+  };
   readonly database: RentalDatabaseClient;
   readonly users: RentalAuthenticationSource & Pick<RentalApplication["authSource"], "findUserByIdInMysqlTransaction">;
   readonly audit: PlatformCoreBusinessAudit<RentalDatabaseTransaction>;

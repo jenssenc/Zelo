@@ -2,6 +2,16 @@
 
 公共 `0.2.1` 服务包提供模型配置、SaaS 设置、Task／Run／Step、会话与原结果、唯一 Gateway 及预算账、通用审批、知识和正文保留。业务 Core 的场景、工具、授权、业务执行和结果字段由其所属宿主提供。
 
+### 公共客户账号 Agent
+
+`@rental-os/ai-native-server/public-tenant-task-authority` 显式导出 `createPublicClientTaskAuthority`。客户官网使用[公共 client 认证及主体锁](../platform-server/src/modules/client-auth/README.md)，在原 Guard／ALS 请求内绑定原 bearer；后台继续使用 `createPublicTenantTaskAuthority`。客户账号是 `user/userId + client + tenant`，原行业 `customer/customerId` 不迁移、不复用 ID，客户不能采用 workspace 或平台管理身份。原 Task／提案／批准／Gateway 的归属指纹保留 audience 和 actor kind，因此同一个 User 的后台任务和客户任务仍隔离。
+
+客户工厂必须提供 `clientPermissions(database, { tenantId, userId }, transaction?)`：所属 Core 从传入数据库读取当前客户成员、权益及已发布场景，只返回明确的客户能力名；不能从后台角色、请求体或模型生成权限。投影固定为 `dataScope: own`、空地点范围，不接受通配权限。`assertTaskAction`、`assertReference` 继续核原对象、字段、工具发布、批准、数据准入和原键；写入时所有参加者使用传入的同一 Native，权限变化使当前绑定失效，不能替旧任务换身份继续。后台管理配置及公共文本诊断仍只接受 operator。
+
+客户数据须选择[数据 SDK](../ai-native-data/README.md) `0.2.17`／能力发行 `0.2.16`／数据 `0.2.1`，并在装配时调用 `assertPublicAiClientAccountData(contribution)`，再通过原部署锁、迁移账和物理观察提供 `assertDataAvailable`。零 Core 数据观察可显式设置 `clientAccounts: true`。旧数据包仍可读取，缺客户账号迁移时不能启用客户任务；不能修改 initial SQL 或用虚假的 availability 回调绕过。
+
+同一 bound 可接原 `task-persistence`、`task-runner-resources`、`task-measured-effects`、批准仓储及 `createPublicTenantTaskGateway`；Gateway 仍按原 Task、保存输入、当前场景、预算、数据和能力证据准入，在最后派发的同一 Native 读取真实 audience。原操作查询保持 Task 归属，不用新调用替代 unknown。这个工厂不自动注册客户 HTTP、工具或产品页面；具体 Core 还须提供上述真实参加者和客户操作界面，并核真实宿主完整流程。现有管理工作中心不能改成货主助手或作为其验收替代。
+
 使用 `public-package.cjs` 的 `publicAiClientPaths(ts, client, expectedSchema, readFile)` 核宿主已选择的公共 AI Prisma Client，并将返回值传给编译 `tsconfig.public.json` 的 `compilerOptions.paths`。`expectedSchema` 来自同一宿主底座及固定公共 AI 数据贡献。该检查只读已生成声明，不生成 Client。
 
 用 `assemblePublicAiPackage('server', sources, emitted, ts)` 从同一固定源码、包相对材料和本次 `dist-public` 相对输出组装安装文件，可交现有确定性归档入口。服务端构建仅使用公共依赖。[package.json](package.json) 和 [package.public.json](package.public.json) 使用同一公共身份和31个显式出口；[tsconfig.json](tsconfig.json) 与 [tsconfig.public.json](tsconfig.public.json) 编译相同入口，输出目录分别是 `dist` 和 `dist-public`。旧兼容 `0.1.0` 由独立 Rental 仓库的固定快照提供，既有安装继续使用原包、原锁和原收据。

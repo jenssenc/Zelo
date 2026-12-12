@@ -4,7 +4,7 @@ import { UnauthorizedException, ForbiddenException } from "@nestjs/common";
 import { hashOpaqueToken } from "../../common/password";
 import type { PlatformAuthSessionExtension, PlatformAuthTransaction, PlatformFederatedSessionGrant } from "../platform/platform-auth-data-store";
 import { isFederatedAuthSession } from "../platform/platform-auth-data-store";
-import type { NewPlatformAuthenticationSession, PlatformAuthenticationSession } from "../auth/auth-session.service";
+import type { AuthAudience, NewPlatformAuthenticationSession, PlatformAuthenticationSession } from "../auth/auth-session.service";
 import { serviceClock } from "../service-identities/store";
 import { federationTransaction, lockFederationTenant, federationProvider, federationVersion, assertFederationMember,
   federationAudit, jsonValue, type StoredFederationPolicy, type StoredFederationBinding, type StoredFederationFlow,
@@ -16,7 +16,7 @@ export class FederationSessionAuthority implements PlatformAuthSessionExtension 
   private workspaceAllowed(workspaceId: string | null | undefined) {
     return workspaceId == null || this.options.allowWorkspaceSessions === true;
   }
-  async assertPassword(input: PlatformAuthTransaction, userId: string, audience: "operator" | "staff", mode: "login" | "recovery") {
+  async assertPassword(input: PlatformAuthTransaction, userId: string, audience: AuthAudience, mode: "login" | "recovery") {
     const tx = federationTransaction(input);
     const rows = await tx.$queryRaw<Array<{ tenantId: string; isSaasAdmin: number | boolean }>>`SELECT tenantId,isSaasAdmin FROM User WHERE id=${userId}`;
     if (rows.length !== 1) throw new UnauthorizedException("账号已不可用");
