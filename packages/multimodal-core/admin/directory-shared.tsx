@@ -1,6 +1,8 @@
 /** 主体页面只组合底座公开组件与已登记路由；数据范围、金额和资格由Core服务确定。 */
 import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
-import { useCorePageHost } from "@rental-os/platform-admin/core";
+import { useQuery } from "@tanstack/react-query";
+import { WorkplaceScope } from "../src/enterprise-workspace/contracts";
+import { Alert, CorePage, useCorePageHost, useCoreSession, useCoreRequest } from "@rental-os/platform-admin/core";
 import { DataTableStatus } from "@rental-os/platform-admin/ui";
 import type { Party } from "@rental-os/multimodal-core/contracts";
 export const scopeLabels = { road: "公路", rail: "铁路", water: "水运", air: "航空", warehouse: "仓储", customs: "通关", handling: "装卸", "dangerous-goods": "特殊货物" };
@@ -26,4 +28,28 @@ export function useDirectoryNavigation() {
       if (!target || !host.canAccess("multimodal", target.definition.permissions)) throw new Error("当前页面不可用");
       host.navigate(resolveCorePageLocation(host.pages, destination(pageId, params)));
     } };
+}
+
+// 岗位查询只用于收起不适用的企业动作。财务服务仍按当次身份、成员和原对象复核。
+export function useFinanceObserver() {
+  const host = useCorePageHost();
+  const possible = ["platform-operations:read","supervision:read"].some(key => host.canAccess("multimodal", permit(key)));
+  const session = useCoreSession(), { request, queryKey } = useCoreRequest();
+  const scope = useQuery({ queryKey: [...queryKey, "finance-workplace"], enabled: possible && !!session.data
+    && host.canAccess("multimodal", permit("enterprise:read")), gcTime: 0, refetchOnMount: "always",
+    refetchOnWindowFocus: false, meta: { liveRefresh: false }, queryFn: async ({signal}) => {
+      const result = WorkplaceScope.parse(await request("/enterprise-workspaces", { signal }));
+      if (!session.isCurrent("multimodal") || result.tenantId !== session.data?.tenantId || result.userId !== session.data?.subjectId)
+        throw new Error("请重新确认当前岗位");
+      return result.platform;
+    } });
+  return possible && (!scope.isSuccess || !scope.isFetchedAfterMount || scope.isPlaceholderData || scope.data);
+}
+
+export function FinanceObserverNotice({ pageId }: { pageId: string }) {
+  const { params } = useDirectoryNavigation();
+  return <CorePage actions={[{ id: "back", kind: "navigate", label: "返回查询", slot: "navigation",
+    to: destination(pageId, { enterpriseId: params.enterpriseId }) }]}>
+    <Alert type="info" title="当前账号仅可查询" description="请由交易企业的财务人员或管理员办理。" />
+  </CorePage>;
 }

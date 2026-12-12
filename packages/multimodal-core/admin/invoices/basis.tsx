@@ -1,4 +1,5 @@
 /** 人工核实开票依据集中页。已知主体/金额读取原费用，缺失税务事实人工填写，保存追加原收据与版本。 */
+import { useFinanceObserver, FinanceObserverNotice } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
@@ -17,6 +18,9 @@ export function InvoiceBasisLaunch({ enterpriseId }: { enterpriseId: string }) {
     <Button disabled={!InvoiceId.safeParse(id).success} onClick={() => navigate("invoice-basis", { enterpriseId, recordId: id })}>核对原费用与开票资料</Button></ListSection>;
 }
 export function InvoiceBasisPage() {
+  return useFinanceObserver() ? <FinanceObserverNotice pageId="invoices-enterprise" /> : <EnterpriseInvoiceBasisPage />;
+}
+function EnterpriseInvoiceBasisPage() {
   const { params } = useInvoiceNavigation(); return <InvoiceBasisEditor key={`${params.enterpriseId}:${params.recordId}`} enterpriseId={params.enterpriseId} recordId={params.recordId} />;
 }
 function InvoiceBasisEditor({ enterpriseId, recordId }: { enterpriseId: string; recordId: string }) {

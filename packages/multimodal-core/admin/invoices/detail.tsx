@@ -1,4 +1,5 @@
 /** 票据详情分列原申请、真实原票、业务匹配和税务事件；只显示原Core金额及独立状态。 */
+import { useFinanceObserver } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
@@ -37,6 +38,7 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
     return detail;
   } });
   const value = query.error ? undefined : query.data, blocked = !value || query.isFetching;
+  const observer = useFinanceObserver();
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回票据", slot: "navigation", to: destination("invoices-enterprise", { enterpriseId }) },
     { id: "refresh", kind: "command", label: "刷新原记录", slot: "tools", intent: "refresh", execute: () => query.refetch({ throwOnError: true }) }];
   const action = (id: InvoiceFormKind) => actions.push({ id, kind: "navigate", label: invoiceForms[id].title, permissions: permit(invoiceForms[id].permission), disabled: blocked, to: invoiceAction(enterpriseId, id, recordId) });
@@ -82,7 +84,7 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
   const state = value?.kind === "books" ? value.value.book.state : value?.value.state;
   const invoice = value?.kind === "books" ? value.value.document : value?.kind === "observations" ? value.value.registration : value?.value;
   const title = kind === "requests" ? "开票与红冲申请" : kind === "books" ? "发票账簿详情" : "同号差异核对";
-  return <RecordDetailLayout title={title} onBack={() => navigate("invoices-enterprise", { enterpriseId })} header={<CorePage title={title} actions={actions}>{null}</CorePage>}
+  return <RecordDetailLayout title={title} onBack={() => navigate("invoices-enterprise", { enterpriseId })} header={<CorePage title={title} actions={observer ? actions.filter(item => ["back","refresh","source-funds","adjusted-receipt"].includes(item.id)) : actions}>{null}</CorePage>}
     status={state && <InvoiceStatus state={state} />} facts={[
       { key: "seller", label: "销售方", value: invoice?.header.seller.legalName ?? "—" },
       { key: "buyer", label: "购买方", value: invoice?.header.buyer.legalName ?? "—" },

@@ -1,4 +1,5 @@
 /** 财务模块表单集中承载原业务动作；确认金额和核销余额来自Core，原unknown只能核收据恢复。 */
+import { useFinanceObserver, FinanceObserverNotice } from "../directory-shared";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
@@ -34,6 +35,9 @@ function normalizeAmounts(value: unknown, key = ""): unknown {
   return value;
 }
 export function SettlementFormPage() {
+  return useFinanceObserver() ? <FinanceObserverNotice pageId="settlements-enterprise" /> : <EnterpriseSettlementFormPage />;
+}
+function EnterpriseSettlementFormPage() {
   const { params } = useSettlementNavigation(), { queryKey } = useCoreRequest();
   return <SettlementForm key={JSON.stringify([queryKey, params])} />;
 }

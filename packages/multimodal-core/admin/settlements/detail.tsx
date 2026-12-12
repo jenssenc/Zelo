@@ -1,4 +1,5 @@
 /** 原账详情及财务结单读取；退款、收入、款项和票据状态分别显示，不合并为单个已完成标记。 */
+import { useFinanceObserver } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
@@ -46,6 +47,7 @@ function SettlementDetail() {
   const value = query.error ? undefined : query.data, blocked = !value || query.isFetching;
   const back = sourceStatementId ? destination("settlement-detail", { enterpriseId, kind: "statements", recordId: sourceStatementId })
     : destination("settlements-enterprise", { enterpriseId });
+  const observer = useFinanceObserver();
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: sourceStatementId ? "返回原账单" : "返回财务", slot: "navigation", to: back },
     { id: "refresh", kind: "command", label: "刷新原账", slot: "tools", intent: "refresh", execute: () => query.refetch({ throwOnError: true }) }];
   const action = (id: SettlementFormKind, target = recordId) => actions.push({ id, kind: "navigate", label: settlementForms[id].title, permissions: permit(settlementForms[id].permission), disabled: blocked, to: actionDestination(enterpriseId, id, target) });
@@ -109,7 +111,7 @@ function SettlementDetail() {
   }
   const state = value?.kind === "charges" ? value.data.charge.state : value?.kind === "movements" ? value.data.movement.state
     : value?.kind === "reconciliations" ? value.data.draft.state : value?.data.state;
-  return <RecordDetailLayout title={({ charges: "费用详情", movements: "收付凭证", refunds: "退款详情", statements: "对账单详情", reconciliations: "对账建议" } as Record<string, string>)[kind] ?? "账务记录"} onBack={() => navigate(back.pageId, back.params)} header={<CorePage actions={actions}>{null}</CorePage>}
+  return <RecordDetailLayout title={({ charges: "费用详情", movements: "收付凭证", refunds: "退款详情", statements: "对账单详情", reconciliations: "对账建议" } as Record<string, string>)[kind] ?? "账务记录"} onBack={() => navigate(back.pageId, back.params)} header={<CorePage actions={observer ? actions.filter(item => ["back","refresh","source-funds","adjusted-receipt"].includes(item.id)) : actions}>{null}</CorePage>}
     status={state && <SettlementStatus state={state} />} facts={[{ key: "id", label: "原编号", value: recordId }]}>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
       {value?.kind === "reconciliations" && <RecordDetailStack>
@@ -208,6 +210,7 @@ export function SettlementCloseoutPage() {
   const { params } = useSettlementNavigation(); return <SettlementCloseout key={params.enterpriseId} />;
 }
 function SettlementCloseout() {
+  const observer = useFinanceObserver();
   const { params } = useSettlementNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<{ kind: "transport" | "service"; id: string }>();
   const [scope, setScope] = useState<z.infer<typeof BusinessReference>>();
   const lifetime = useRef(new AbortController()), [downloadError, setDownloadError] = useState<unknown>(), [downloading, setDownloading] = useState(false);
@@ -227,7 +230,7 @@ function SettlementCloseout() {
   return <Form form={form} layout="vertical" {...editor.formProps} onValuesChange={(changed, values) => { editor.formProps.onValuesChange?.(changed, values); setScope(undefined); }}><CorePage actions={[
     { id: "back", kind: "navigate", label: "返回财务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) },
     { id: "query", kind: "save", presentation: { control: "button" }, pending: editor.busy, label: "读取当前结单", form, onSave: editor.submit, emphasis: "primary", permissions: permit("settlements:read") },
-    { id: "save", kind: "navigate", label: "保存报告或确认结清", permissions: permit("settlements:close"), to: actionDestination(enterpriseId, "create-closeout") },
+    ...(observer ? [] : [{ id: "save", kind: "navigate" as const, label: "保存报告或确认结清", permissions: permit("settlements:close"), to: actionDestination(enterpriseId, "create-closeout") }]),
     { id: "export", kind: "command", label: "导出当前报告", intent: "review", disabled: !value || query.isFetching || downloading, execute: () => download(null) }
   ]}>
     {Boolean(downloadError) && <Alert type="error" title="结单导出未完成" description={enterpriseOperationFailure(downloadError)} />}

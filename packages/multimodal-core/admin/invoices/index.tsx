@@ -1,4 +1,5 @@
 /** 票据模块入口与列表贡献；原宿主提供权限、主题和文件服务，不创建独立外壳或HTTP客户端。 */
+import { useFinanceObserver } from "../directory-shared";
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
@@ -50,11 +51,12 @@ function InvoiceWorkspace({ files, direct }: { files?: InvoiceAdminFiles; direct
       ...(refs.counterpartyId ? { counterpartyId: refs.counterpartyId } : {}), ...(refs.chargeId ? { chargeId: refs.chargeId } : {}), ...(tab === "books" && direction ? { direction } : {}) }, signal });
     return tab === "requests" ? InvoiceRequestPage.parse(result) : tab === "observations" ? InvoiceObservationPage.parse(result) : InvoiceBookPage.parse(result);
   } });
+  const observer = useFinanceObserver();
   const actions: CoreAdminPageAction<unknown>[] = [...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("invoices") }]),
     { id: "prepare", kind: "navigate", label: "准备开票／红冲", emphasis: "primary", permissions: permit("invoices:prepare"), to: invoiceAction(enterpriseId, "request") },
     { id: "register", kind: "navigate", label: "登记真实外部票", permissions: permit("invoices:register"), to: invoiceAction(enterpriseId, "register") },
     invoiceRedCorrectionTaskAction(enterpriseId)];
-  return <CorePage actions={actions} view={<Tabs activeKey={tab} items={[{ key: "requests", label: "开票与红冲申请" }, { key: "books", label: "销项及来票账簿" }, { key: "observations", label: "同号待核差异" }]} onChange={value => { setInvalid({}); setTab(value); }} />}>
+  return <CorePage actions={observer ? actions.filter(item => ["back","refresh","source-funds","adjusted-receipt"].includes(item.id)) : actions} view={<Tabs activeKey={tab} items={[{ key: "requests", label: "开票与红冲申请" }, { key: "books", label: "销项及来票账簿" }, { key: "observations", label: "同号待核差异" }]} onChange={value => { setInvalid({}); setTab(value); }} />}>
     {(invalid.chargeId || invalid.counterpartyId) && <Alert type="warning" title={`请填写完整的${[invalid.counterpartyId && "往来方", invalid.chargeId && "费用"].filter(Boolean).join("、")}编号，该条件仍按上次有效值查询`} />}
     <MultimodalList<InvoiceRequest | InvoiceBook | InvoiceObservation> key={tab} query={query} queryKey={key} rowKey="id"
       caption={tab === "requests" ? "开票与红冲申请" : tab === "books" ? "销项及来票账簿" : "同号待核差异"}
@@ -85,10 +87,10 @@ function InvoiceWorkspace({ files, direct }: { files?: InvoiceAdminFiles; direct
           ? <ShortCode value={row.activeMatchId} empty="未关联" /> : "registration" in row ? shortAt(row.registration.issuedAt) : row.header.channel },
         { title: "状态", dataIndex: "state", ...columnRole.status(128), render: value => <InvoiceStatus state={value} /> },
         { title: "登记时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
-        { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("invoice-detail", { enterpriseId, kind: tab, recordId: row.id })}>查看办理</RowAction></RowActions> }]} />
+        { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("invoice-detail", { enterpriseId, kind: tab, recordId: row.id })}>{observer ? "查看详情" : "查看办理"}</RowAction></RowActions> }]} />
     <InvoiceQuotaPanel enterpriseId={enterpriseId} />
-    <InvoiceBasisLaunch enterpriseId={enterpriseId} />
-    {tab === "books" && <ExternalInvoiceImportPanel enterpriseId={enterpriseId} files={files} />}
+    {!observer && <InvoiceBasisLaunch enterpriseId={enterpriseId} />}
+    {!observer && tab === "books" && <ExternalInvoiceImportPanel enterpriseId={enterpriseId} files={files} />}
   </CorePage>;
 }
 export function invoicePages(files?: InvoiceAdminFiles): CoreAdminContribution<ComponentType>["pages"] {

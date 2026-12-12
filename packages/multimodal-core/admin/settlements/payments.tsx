@@ -1,4 +1,5 @@
 /** 付款与分配集中工作台，复用公共列表/详情/表单和原操作恢复；不在页面确认外部资金。 */
+import { useFinanceObserver, FinanceObserverNotice } from "../directory-shared";
 import { useState, type ComponentType } from "react";
 import { z } from "zod";
 import { SearchField } from "@rental-os/platform-admin/ui";
@@ -42,6 +43,7 @@ async function readRecord(request: ReturnType<typeof useCoreRequest>["request"],
 type RecordView = Awaited<ReturnType<typeof readRecord>>;
 const recordValue = (value: RecordView) => value.kind === "payment-orders" ? value.data.order : value.kind === "payment-allocations" ? value.data.plan : value.data;
 export function SettlementPaymentsWorkspace() {
+  const observer = useFinanceObserver();
   const { params, navigate } = useSettlementNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest();
   const [kind, setKind] = useMultimodalListState<Exclude<Kind, "allocation-reversals">>([...queryKey, enterpriseId], "payment-tab", "payment-items");
   const [{ offset, limit }, setPage] = useMultimodalListState([...queryKey, enterpriseId, kind], "payment-page", { offset: 0, limit: 20 });
@@ -59,11 +61,12 @@ export function SettlementPaymentsWorkspace() {
     const value = await request(settlementPath(enterpriseId, kind), { params: { offset, limit }, signal });
     return kind === "payment-orders" ? PaymentOrderPage.parse(value) : kind === "payment-items" ? SellerPaymentItemPage.parse(value) : PaymentAllocationPage.parse(value);
   } });
-  return <CorePage actions={[
+  const workspaceActions: CoreAdminPageAction<unknown>[] = [
     { id: "back", kind: "navigate", label: "返回账务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) },
     { id: "prepare", kind: "navigate", label: "准备付款", permissions: permit("settlements:prepare"), to: formTo(enterpriseId, "prepare") },
     { id: "allocate", kind: "navigate", label: "准备受益分配", permissions: permit("settlements:money"), to: formTo(enterpriseId, "allocate") }
-  ]} view={<Tabs activeKey={kind} items={[{ key: "payment-items", label: "本方商户子单" }, { key: "payment-orders", label: "获权付款总单" }, { key: "payment-allocations", label: "受益分配" }]}
+  ];
+  return <CorePage actions={observer ? workspaceActions.filter(item => item.id === "back") : workspaceActions} view={<Tabs activeKey={kind} items={[{ key: "payment-items", label: "本方商户子单" }, { key: "payment-orders", label: "获权付款总单" }, { key: "payment-allocations", label: "受益分配" }]}
     onChange={value => { setLookup(""); setInvalid(false); setKind(value as typeof kind); }} />}>
     {invalid && <Alert type="warning" title={`请填写完整的${subject}编号`} />}
     <MultimodalList<Row> key={kind} controls={<SearchField label={`按编号打开${subject}`} placeholder={`输入完整${subject}编号，回车查看`}
@@ -88,6 +91,7 @@ export function SettlementPaymentsWorkspace() {
 export function SettlementPaymentDetailPage() {
   const { params, navigate } = useSettlementNavigation(), { enterpriseId, recordId } = params, kind = params.kind as Kind, { request, queryKey } = useCoreRequest();
   const query = useQuery({ queryKey: [...queryKey, "settlement-payment-detail", enterpriseId, kind, recordId], queryFn: ({ signal }) => readRecord(request, enterpriseId, kind, recordId, signal) }), view = query.data;
+  const observer = useFinanceObserver();
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回付款分配", slot: "navigation", to: destination("settlement-payments", { enterpriseId }) }];
   const action = (name: Action) => actions.push({ id: name, kind: "navigate", label: definitions[name].title, permissions: permit(definitions[name].permission), to: formTo(enterpriseId, name, recordId) });
   if (view?.kind === "payment-orders") { if (view.data.order.state === "prepared") action("confirm"); action("payment"); if (view.data.order.dispatchOperationId) action("observe"); }
@@ -95,7 +99,7 @@ export function SettlementPaymentDetailPage() {
   if (view?.kind === "payment-allocations") { action("allocation"); action("reverse"); }
   if (view?.kind === "allocation-reversals") action("reversal");
   const items = view?.kind === "payment-orders" ? view.data.order.items : view?.kind === "payment-items" ? [view.data.item] : [];
-  return <RecordDetailLayout title="付款与分配原记录" onBack={() => navigate("settlement-payments", { enterpriseId })} header={<CorePage actions={actions}>{null}</CorePage>}
+  return <RecordDetailLayout title="付款与分配原记录" onBack={() => navigate("settlement-payments", { enterpriseId })} header={<CorePage actions={observer ? actions.filter(item => ["back","adjusted-receipt","source-funds"].includes(item.id)) : actions}>{null}</CorePage>}
     facts={view ? [{ key: "id", label: "原编号", value: recordId }, { key: "revision", label: "修订", value: recordValue(view).revision }, { key: "time", label: "来源更新", value: at(recordValue(view).updatedAt) }] : []}>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}><RecordDetailStack>
       {view?.kind === "payment-orders" && <><RecordFacts items={[
@@ -132,6 +136,9 @@ export function SettlementPaymentDetailPage() {
   </RecordDetailLayout>;
 }
 export function SettlementPaymentFormPage() {
+  return useFinanceObserver() ? <FinanceObserverNotice pageId="settlement-payments" /> : <EnterpriseSettlementPaymentFormPage />;
+}
+function EnterpriseSettlementPaymentFormPage() {
   const { params, can } = useSettlementNavigation(), { enterpriseId, recordId } = params, action = params.action as Action, definition = definitions[action];
   const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId), needs = recordId !== "new";
   const query = useQuery({ queryKey: [...queryKey, "settlement-payment-form", enterpriseId, action, recordId], enabled: needs && Boolean(definition), meta: { liveRefresh: false },

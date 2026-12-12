@@ -1,4 +1,5 @@
 /** 实际财务模块公共工作台；金额和状态均读取原Core，源版本、业务与资金结果分别呈现。 */
+import { useFinanceObserver } from "../directory-shared";
 import { useState, type ComponentType } from "react";
 import { Alert } from "@rental-os/platform-admin/core";
 import { SettlementId } from "../../src/settlements/contracts";
@@ -44,6 +45,7 @@ function SettlementsWorkspace({ direct, focus }: { direct?: string; focus?: "cha
   } });
   const action = tab === "charges" ? "prepare-charge" : tab === "movements" ? "save-movement" : tab === "refunds" ? "save-refund" : tab === "statements" ? "save-statement" : tab === "reconciliations" ? "save-reconciliation" : "allocate-cost";
   const permission = ["charges", "refunds", "reconciliations"].includes(tab) ? "settlements:prepare" : tab === "movements" ? "settlements:money" : tab === "statements" ? "settlements:reconcile" : "settlements:cost";
+  const observer = useFinanceObserver();
   const actions: CoreAdminPageAction<unknown>[] = [...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: focus ? "返回业务首页" : "选择企业", slot: "navigation" as const, to: destination(focus ? "my-business" : "settlements") }]),
     { id: "payments", kind: "navigate", label: "付款与受益分配", slot: "tools", to: destination("settlement-payments", { enterpriseId }) },
     { id: "new", kind: "navigate", label: tab === "charges" ? "准备实际费用" : tab === "movements" ? "登记收付凭证" : tab === "refunds" ? "准备退款申请" : tab === "statements" ? "编制对账单" : tab === "reconciliations" ? "保存对账建议" : "分摊自营成本", emphasis: "primary", permissions: permit(permission), to: actionDestination(enterpriseId, action) },
@@ -63,7 +65,7 @@ function SettlementsWorkspace({ direct, focus }: { direct?: string; focus?: "cha
     actions.push(...originals.map(targetAction => ({ ...targetAction, id: `${targetAction.id}:${row.id}`,
       slot: `content:prepaid-${row.id}` as const, disabled: query.isFetching })));
   }
-  return <CorePage actions={actions} view={<Tabs activeKey={tab} items={options(settlementTabs).map(value => ({ key: value.value, label: value.label }))}
+  return <CorePage actions={observer ? actions.filter(item => ["back","payments","closeout"].includes(item.id)) : actions} view={<Tabs activeKey={tab} items={options(settlementTabs).map(value => ({ key: value.value, label: value.label }))}
     onChange={value => { setInvalid(undefined); setTab(value as SettlementTab); }} />}>
     {invalid && <Alert type="warning" title="请填写完整的合同或独立服务编号，列表仍保留上次查询结果" />}
     <CoreList<Row> key={tab} query={query} queryKey={key} rowKey="id" pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
@@ -86,10 +88,10 @@ function SettlementsWorkspace({ direct, focus }: { direct?: string; focus?: "cha
         { title: "登记时间", dataIndex: "createdAt", render: value => at(value) },
         { title: "操作", key: "actions", render: (_, row) => tab === "costs" ? <><RecordFacts items={(row as CostAllocation).allocations.map(line => ({ key: line.business.id,
           label: line.business.id, value: <DataTableMoney formatted={`CNY ${line.amount}`} /> }))} /><CorePageActions slot={`content:cost-reversal-${row.id}`} /></>
-          : <><Button onClick={() => navigate("settlement-detail", { enterpriseId, kind: tab, recordId: row.id })}>查看办理</Button><CorePageActions slot={`content:prepaid-${row.id}`} /></> }
+          : <><Button onClick={() => navigate("settlement-detail", { enterpriseId, kind: tab, recordId: row.id })}>{observer ? "查看详情" : "查看办理"}</Button><CorePageActions slot={`content:prepaid-${row.id}`} /></> }
       ]} />
-    {tab === "movements" && <MovementImportPanel key={JSON.stringify([...queryKey, enterpriseId])} enterpriseId={enterpriseId} />}
-    {tab === "charges" && <ChargeImportPanel key={JSON.stringify([...queryKey, enterpriseId])} enterpriseId={enterpriseId} />}
+    {!observer && tab === "movements" && <MovementImportPanel key={JSON.stringify([...queryKey, enterpriseId])} enterpriseId={enterpriseId} />}
+    {!observer && tab === "charges" && <ChargeImportPanel key={JSON.stringify([...queryKey, enterpriseId])} enterpriseId={enterpriseId} />}
   </CorePage>;
 }
 export function settlementPages(): CoreAdminContribution<ComponentType>["pages"] {

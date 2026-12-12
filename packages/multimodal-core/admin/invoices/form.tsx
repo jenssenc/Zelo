@@ -1,4 +1,5 @@
 /** 票据集中办理页：输入绑定首次读取的原票及关联版本，来源变化保留材料并停止新保存；金额只作十进制格式校验。 */
+import { useFinanceObserver, FinanceObserverNotice } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { ConfirmedChargeSelect } from "../settlements/charge-select";
 import { InvoiceRequestLineQuota } from "./request-line-quota";
@@ -82,7 +83,10 @@ function normalize(value: unknown, key = ""): unknown {
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([name, child]) => [name, normalize(child, name)]));
   return value;
 }
-export function InvoiceFormPage(_props: { files?: InvoiceAdminFiles }) {
+export function InvoiceFormPage(props: { files?: InvoiceAdminFiles }) {
+  return useFinanceObserver() ? <FinanceObserverNotice pageId="invoices-enterprise" /> : <EnterpriseInvoiceFormPage {...props} />;
+}
+function EnterpriseInvoiceFormPage(_props: { files?: InvoiceAdminFiles }) {
   const { params } = useInvoiceNavigation(), { queryKey } = useCoreRequest(); return <InvoiceForm key={JSON.stringify([queryKey, params])} />;
 }
 function InvoiceForm() {
