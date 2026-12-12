@@ -1,10 +1,10 @@
 /** 企业收费目录、发布版本和试算的公共页面贡献；宿主负责登记同版清单、原会话和Core范围。 */
 import { useState, type ComponentType } from "react";
-import { useFinanceObserver } from "../directory-shared";
+import { scopeLabels, useFinanceObserver } from "../directory-shared";
 import { useQuery } from "@tanstack/react-query";
 import { Calendar, Receipt, Tag } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { AppliedListSearch, EnterprisePickerList } from "../transport-resources/shared";
+import { AppliedListSearch, EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
 import { CorePage, DataTableText, ListSection, QueryState, Select, Table, UnsavedChangesGuard,
   useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { Alert, CardBadge, CardFacts, CardSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
@@ -33,10 +33,19 @@ import {
 } from "../list-ui";
 type RecordValue = ChargeDefinition | TaxProfile | PricingRule;
 
+// 税率原值允许六位小数。按字符串移动小数点，避免把小税率展示为 0%。
+function taxRate(profile: TaxProfile): string {
+  if (profile.rate === null) return profile.treatment === "standard" ? "待核实" : treatmentLabels[profile.treatment];
+  const [whole, decimals = ""] = profile.rate.split(".");
+  const percent = (whole + decimals.padEnd(2, "0").slice(0, 2)).replace(/^0+(?=\d)/, "");
+  const fraction = decimals.slice(2).replace(/0+$/, "");
+  return percent + (fraction ? "." + fraction : "") + "%";
+}
+
 function billingSpecSummary(row: RecordValue): string {
   if ("category" in row) return `收 ${row.revenueAccount} / 支 ${row.expenseAccount}`;
   if ("treatment" in row) {
-    const rate = row.rate ? `${(Number(row.rate) * 100).toFixed(Number(row.rate) * 100 % 1 === 0 ? 0 : 2)}%` : treatmentLabels[row.treatment];
+    const rate = taxRate(row);
     return `${row.taxpayerIdentity} · ${rate}`;
   }
   const basis = row.priceBasis === "inclusive" ? "含税" : "未税";
@@ -56,8 +65,12 @@ function BillingHome() {
 }
 function BillingListPage({ kind }: { kind: BillingKind }) {
   const { params, navigate, can } = useBillingNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest();
-  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState(""), [state, setState] = useState<string>(),
-    [category, setCategory] = useState<string>(), [direction, setDirection] = useState<string>(), [sort, setSort] = useState("updated_desc");
+  const [filters, update] = useMultimodalListState([...queryKey, enterpriseId, kind], "billing-filters", {
+    offset: 0, limit: 20, search: "", state: undefined as string | undefined, category: undefined as string | undefined,
+    direction: undefined as string | undefined, sort: "updated_desc",
+  });
+  const { offset, limit, search, state, category, direction, sort } = filters;
+  const apply = (patch: Partial<typeof filters>) => update({ ...filters, offset: 0, ...patch });
   const key = [...queryKey, "billing-list", enterpriseId, kind, offset, limit, search, state, category, direction, sort];
   const query = useQuery<{ rows: RecordValue[]; total: number }>({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const response = await request(billingPath(enterpriseId, kind), { params: { offset, limit, search, state, category, direction, sort }, signal });
@@ -88,7 +101,7 @@ function BillingListPage({ kind }: { kind: BillingKind }) {
         </CardStack>;
       }
       if ("treatment" in row) {
-        const ratePct = row.rate ? `${(Number(row.rate) * 100).toFixed((Number(row.rate) * 100) % 1 === 0 ? 0 : 2)}%` : treatmentLabels[row.treatment];
+        const ratePct = taxRate(row);
         return <CardStack>
           <CardPriceBoard label={row.taxpayerIdentity} value={ratePct} unit={row.taxCategory} muted={row.state !== "published"} />
           <CardMetaList>
@@ -101,7 +114,7 @@ function BillingListPage({ kind }: { kind: BillingKind }) {
           { label: "收入科目", value: row.revenueAccount },
           { label: "成本科目", value: row.expenseAccount },
         ]} />
-        <CardMetaRow icon={Receipt} muted>{row.serviceScope ? `资格要求：${row.serviceScope}` : "无特殊资格要求"}</CardMetaRow>
+        <CardMetaRow icon={Receipt} muted>{row.serviceScope ? `资格要求：${scopeLabels[row.serviceScope]}` : "无特殊资格要求"}</CardMetaRow>
         <CardDividerRow label="最近修改" value={shortAt(row.updatedAt)} />
       </CardStack>;
     },
@@ -131,19 +144,39 @@ function BillingListPage({ kind }: { kind: BillingKind }) {
       ...(!observer && can("billing:manage") ? [{ id: "new", kind: "navigate" as const, label: kind === "charges" ? "新增收费项" : kind === "taxes" ? "新建税务配置" : "新建计费规则", emphasis: "primary" as const, permissions: permit("billing:manage"),
         to: destination(`billing-${kind}-edit`, { enterpriseId, recordId: "new", baseId: "none" }) }] : [])]}>
     <MultimodalList<RecordValue> key={kind} query={query} queryKey={key} rowKey="id" caption={kindLabels[kind]} cardView={cardView}
-      pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
-      controls={<><AppliedListSearch label="搜索计费资料" placeholder="名称或编码" value={search} onApply={value => { setSearch(value); setOffset(0); }} />
+      pagination={{ offset, limit, onChange: (next, size) => apply({ offset: next, limit: size }) }}
+      controls={<><AppliedListSearch label="搜索计费资料" placeholder="名称或编码" value={search} onApply={value => apply({ search: value })} />
         <Select value={state} allowClear placeholder="全部状态" aria-label="计费状态" options={options(kind === "charges" ? { draft: stateLabels.draft, active: stateLabels.active, inactive: stateLabels.inactive }
-          : { draft: stateLabels.draft, published: stateLabels.published, retired: stateLabels.retired })} onChange={value => { setState(value); setOffset(0); }} />
-        {kind === "charges" && <Select value={category} allowClear placeholder="收费类别" aria-label="收费类别" options={options(categoryLabels)} onChange={value => { setCategory(value); setOffset(0); }} />}
-        {kind === "rules" && <Select value={direction} allowClear placeholder="价格用途" aria-label="价格用途" options={options(directionLabels)} onChange={value => { setDirection(value); setOffset(0); }} />}
-        <Select value={sort} aria-label="排序" options={options({ updated_desc: "最近修改", code_asc: "编码顺序", ...(kind !== "charges" ? { version_desc: "版本从新到旧" } : {}) })} onChange={value => { setSort(value); setOffset(0); }} /></>}
+          : { draft: stateLabels.draft, published: stateLabels.published, retired: stateLabels.retired })} onChange={value => apply({ state: value })} />
+        {kind === "charges" && <Select value={category} allowClear placeholder="收费类别" aria-label="收费类别" options={options(categoryLabels)} onChange={value => apply({ category: value })} />}
+        {kind === "rules" && <Select value={direction} allowClear placeholder="价格用途" aria-label="价格用途" options={options(directionLabels)} onChange={value => apply({ direction: value })} />}
+        <Select value={sort} aria-label="排序" options={options({ updated_desc: "最近修改", code_asc: "编码顺序", ...(kind !== "charges" ? { version_desc: "版本从新到旧" } : {}) })} onChange={value => apply({ sort: value })} /></>}
       columns={[
-        { title: "名称", key: "name", ...columnRole.primary(200), render: (_, row) => <DataTableText primary={row.name} /> },
+        { title: "名称", key: "name", ...columnRole.primary(200), render: (_, row) => <DataTableText primary={row.name} secondary={"snapshot" in row && row.snapshot ? row.snapshot.charge.name : undefined} /> },
         { title: "编码", dataIndex: "code", ...columnRole.code(120), render: value => <TabularText>{value}</TabularText> },
         { title: "版本", key: "version", ...columnRole.compact(68), render: (_, row) => <TabularText>v{"version" in row ? row.version : row.revision}</TabularText> },
         { title: kind === "charges" ? "收费类别" : kind === "rules" ? "用途 / 单位" : "计税方式", key: "kind", ...columnRole.compact(128), render: (_, row) => "category" in row ? categoryLabels[row.category] : "direction" in row ? `${directionLabels[row.direction]} · ${unitLabels[row.unit]}` : treatmentLabels[row.treatment] },
-        { title: kind === "charges" ? "收支科目" : kind === "rules" ? "计价方式" : "纳税人 / 税率", key: "spec", ...columnRole.text(176), render: (_, row) => <TabularText>{billingSpecSummary(row)}</TabularText> },
+        ...(kind === "charges" ? [
+          { title: "收入科目", key: "revenue", ...columnRole.text(160), render: (_: unknown, row: RecordValue) => "category" in row && row.revenueAccount },
+          { title: "成本科目", key: "expense", ...columnRole.text(160), render: (_: unknown, row: RecordValue) => "category" in row && row.expenseAccount },
+          { title: "服务资格", key: "scope", ...columnRole.compact(116), render: (_: unknown, row: RecordValue) => "category" in row && (row.serviceScope ? scopeLabels[row.serviceScope] : "无特殊要求") },
+          { title: "创建时间", key: "created", ...columnRole.dateTime(148), render: (_: unknown, row: RecordValue) => <TabularText>{shortAt(row.createdAt)}</TabularText> },
+        ] : [
+          ...(kind === "rules" ? [
+            { title: "计价方式", key: "spec", ...columnRole.text(172), render: (_: unknown, row: RecordValue) => billingSpecSummary(row) },
+            { title: "最低收费", key: "minimum", ...columnRole.money(110), render: (_: unknown, row: RecordValue) => "pricing" in row && (row.minimumAmount === null ? "未设" : "¥" + row.minimumAmount) },
+            { title: "发布时税务版本", key: "tax", ...columnRole.text(158), render: (_: unknown, row: RecordValue) => "snapshot" in row && (row.snapshot
+              ? <DataTableText primary={row.snapshot.tax.name} secondary={"v" + row.snapshot.tax.version + " · " + taxRate(row.snapshot.tax)} /> : "—") },
+          ] : [
+            { title: "纳税人身份", key: "identity", ...columnRole.text(140), render: (_: unknown, row: RecordValue) => "treatment" in row && row.taxpayerIdentity },
+            { title: "税收分类", key: "taxCategory", ...columnRole.text(135), render: (_: unknown, row: RecordValue) => "treatment" in row && row.taxCategory },
+            { title: "税率", key: "rate", ...columnRole.compact(92), render: (_: unknown, row: RecordValue) => "treatment" in row && taxRate(row) },
+          ]),
+          { title: "销售方", key: "seller", ...columnRole.text(170), render: (_: unknown, row: RecordValue) => ("snapshot" in row ? row.snapshot?.seller : "seller" in row ? row.seller : null)?.legalName ?? (row.state === "draft" ? "待发布核实" : "未提供") },
+          { title: "有效期间", key: "validity", ...columnRole.dateTime(166), render: (_: unknown, row: RecordValue) => "validFrom" in row &&
+            <DataTableText primary={shortAt(row.validFrom)} secondary={row.validUntil ? "至 " + shortAt(row.validUntil) : "未设截止"} /> },
+          { title: "发布时间", key: "published", ...columnRole.dateTime(148), render: (_: unknown, row: RecordValue) => "publishedAt" in row && <TabularText>{shortAt(row.publishedAt, "—")}</TabularText> },
+        ]),
         { title: "状态", dataIndex: "state", ...columnRole.status(108), render: value => <BillingStatus state={value} /> },
         { title: "最近修改", dataIndex: "updatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
         { title: "操作", ...columnRole.actions(kind === "rules" ? 136 : 96), render: (_, row) => <RowActions>
@@ -183,11 +216,11 @@ function BillingDetailPage({ kind }: { kind: BillingKind }) {
       {value && <RecordDetailStack>
         <ListSection title="配置内容"><RecordFacts items={"category" in value ? [
           { key: "category", label: "收费类别", value: categoryLabels[value.category] }, { key: "revenue", label: "收入科目", value: value.revenueAccount },
-          { key: "expense", label: "成本科目", value: value.expenseAccount }, { key: "scope", label: "服务资格", value: value.serviceScope ?? "无对应运输或作业资格要求" }
+          { key: "expense", label: "成本科目", value: value.expenseAccount }, { key: "scope", label: "服务资格", value: value.serviceScope ? scopeLabels[value.serviceScope] : "无特殊资格要求" }
         ] : "treatment" in value ? [
           { key: "seller", label: "销售方", value: value.seller?.legalName ?? (value.sellerPartyId ? "合作方，待发布核实" : "本企业，待发布核实") },
           { key: "identity", label: "纳税人身份", value: value.taxpayerIdentity }, { key: "category", label: "税收分类", value: value.taxCategory },
-          { key: "treatment", label: "计税方式", value: treatmentLabels[value.treatment] }, { key: "rate", label: "税率小数", value: value.rate ?? "不适用普通税率" },
+          { key: "treatment", label: "计税方式", value: treatmentLabels[value.treatment] }, { key: "rate", label: "税率", value: taxRate(value) },
           { key: "rounding", label: "税额舍入", value: roundingLabels[value.rounding] }
         ] : [
           { key: "direction", label: "价格用途", value: directionLabels[value.direction] }, { key: "unit", label: "计费单位", value: unitLabels[value.unit] },
