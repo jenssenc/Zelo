@@ -1,4 +1,5 @@
 /** 分派、装卸及发到沿原对象版本和公共确认；未知结果仅核原收据，实际发生时间不从页面猜测。 */
+import { useDispatchAccess } from "./shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -198,11 +199,11 @@ function TripWaybills({ enterpriseId, trip, disabled }: { enterpriseId: string; 
     columns={[{ title: "运单", key: "waybill", render: (_, value) => <DataTableText primary={value.number} secondary={value.orderNumber} /> },
       { title: "状态", key: "state", render: (_, value) => waybillStates[value.state] },
       { title: "操作", key: "actions", render: (_, value) => <Button disabled={disabled || !page} onClick={() => open(value)}>
-        {value.state === "planned" && can("waybills:execute") ? "办理装载" : "查看运单"}</Button> }]} /></ListSection>;
+        查看运单</Button> }]} /></ListSection>;
 }
 
 function WaybillDetail() {
-  const { params, can, navigate } = useWaybillsNavigation(), { enterpriseId, recordId, sourceWaybillId } = params, kind = sourceWaybillId ? "trip" : params.kind, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
+  const { params, can, navigate } = useWaybillsNavigation(), { enterpriseId, recordId, sourceWaybillId, sourceCapacityId } = params, kind = sourceWaybillId ? "trip" : params.kind, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
   const [selection, setSelection] = useState<{ action: string; revision: number }>(), action = selection?.action;
   const capacityBasis = useRef<string | undefined>(undefined), operation = useWaybillOperation(recordId, enterpriseId);
   const session = useCoreSession(), client = useQueryClient(), detailKey = [...queryKey, "waybill-detail", enterpriseId, kind, recordId];
@@ -210,6 +211,7 @@ function WaybillDetail() {
     const record = WaybillRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-execution/${kind}/${recordId}`, { signal }));
     if (record.kind !== kind || record.value.id !== recordId) throw new Error("原运输对象不符"); return record;
   } });
+  const { allowed } = useDispatchAccess(enterpriseId);
   const record = query.data, value = record?.value, operator = value && ("operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId) === enterpriseId;
   const currentSource = query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData
     && value?.tenantId === session.data?.tenantId && session.isCurrent("multimodal") && can("waybills:read");
@@ -288,12 +290,12 @@ function WaybillDetail() {
     } });
   const finishBlocked = action === "finish" && (!finishCheck.data || finishCheck.isFetching || Boolean(finishCheck.error) || finishCheck.data.pending.length > 0);
   const available: Record<string, string> = {};
-  if (operator && record?.kind === "waybill") {
+  if (allowed && operator && record?.kind === "waybill") {
     if (record.value.state === "draft" && can("waybills:manage")) { Object.assign(available, { assign: "分派货物与趟次", cancel: "取消本运单" }); if (!record.value.railwayBookingId) available["delete-draft"] = "删除未使用草稿"; }
     if (record.value.state === "planned") { if (can("waybills:execute")) available.load = "确认实际装载"; if (can("waybills:manage")) available.cancel = bulk ? "取消本单并恢复原份额" : "取消并释放预留"; }
     if (record.value.state === "loaded" && !record.value.directLoad && can("waybills:execute")) available.unload = "未发货物卸回原节点";
   }
-  if (operator && record?.kind === "trip") {
+  if (allowed && operator && record?.kind === "trip") {
     if (record.value.state === "draft" && can("waybills:manage")) available.schedule = "确认资源预留";
     if (can("waybills:execute")) {
       if (["draft", "scheduled"].includes(record.value.state)) available.cancel = "取消未发趟次";
@@ -345,11 +347,22 @@ function WaybillDetail() {
     if (!tripResult?.waybills.some(value => value.id === id) || receiptNavigationDisabled || !session.isCurrent("multimodal") || !can("waybills:read")) return;
     navigate("waybills-detail", { enterpriseId, kind: "waybill", recordId: id });
   };
-  const back = sourceWaybillId
+  const back = sourceCapacityId ? destination("waybills-detail", { enterpriseId, kind: "capacity", recordId: sourceCapacityId }) : sourceWaybillId
     ? destination("waybills-detail", { enterpriseId, kind: "waybill", recordId: sourceWaybillId })
-    : destination("waybills-enterprise", { enterpriseId });
+    : destination("waybills-view", { enterpriseId, listView: kind });
   const title = record ? waybillKinds[record.kind] + "详情" : "运输执行办理";
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: sourceWaybillId ? "返回原运单" : "返回运单与调度", slot: "navigation", to: back }];
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: sourceCapacityId ? "返回资源占用" : sourceWaybillId ? "返回原运单" : record ? "返回" + waybillKinds[record.kind] + "列表" : "返回运单与调度", slot: "navigation", to: back }];
+  if (record?.kind === "capacity" && !query.error && !query.isFetching && record.value.enterpriseId === enterpriseId) {
+    const reference = (kind: "waybill" | "booking" | "trip", id: string | null) => {
+      if (id) actions.push({ id: "source-" + kind, kind: "navigate", label: "查看关联" + waybillKinds[kind],
+        permissions: permit("waybills:read"), to: destination("waybills-capacity-source", {
+          enterpriseId, sourceCapacityId: record.value.id, kind, recordId: id
+        }) });
+    };
+    reference("waybill", record.value.waybillId);
+    reference("trip", record.value.tripId);
+    reference("booking", record.value.bookingId);
+  }
   if (record?.kind === "waybill") {
     if (operator && record.value.railwayBookingId && !railwayLoadResult) actions.push({ id: "railway-request", kind: "navigate", label: "原铁路请车与货票核对",
       permissions: permit("waybills:read"), disabled: sourceNavigationDisabled, to: destination("railway-request-detail", { enterpriseId, bookingId: record.value.railwayBookingId }) });
@@ -357,24 +370,24 @@ function WaybillDetail() {
       { id: "plan", kind: "navigate", label: "运输计划与货物", permissions: permit("plans:read"), to: record.value.projectExecution
         ? destination("transport-waybill-project", { enterpriseId, sourceWaybillId: record.value.id, projectId: record.value.projectExecution.projectId })
         : destination("transport-waybill-order", { enterpriseId, sourceWaybillId: record.value.id, orderId: record.value.orderId }) });
-    if (operator && record.value.state === "arrived" && record.value.arrivedAt) actions.push({ id: "handover", kind: "navigate", label: "准备本运单交接",
+    if (allowed && operator && record.value.state === "arrived" && record.value.arrivedAt) actions.push({ id: "handover", kind: "navigate", label: "准备本运单交接",
       disabled: sourceNavigationDisabled, permissions: [...permit("handovers:read"), ...permit("handovers:manage")],
       to: destination("handovers-prepare", { enterpriseId, kind: "handover", sourceId: record.value.id }) });
-    if (operator && record.value.projectExecution && record.value.state === "arrived" && record.value.arrivedAt)
+    if (allowed && operator && record.value.projectExecution && record.value.state === "arrived" && record.value.arrivedAt)
       actions.push({ id: "direct-source", kind: "navigate", label: "准备直接过驳", disabled: sourceNavigationDisabled,
         permissions: [...permit("handovers:read"), ...permit("handovers:manage")], to: destination("direct-transfer-source", { enterpriseId, recordId }) });
-    if (operator && record.value.projectExecution && record.value.state === "draft" && record.value.railwayService !== "bulk_request")
+    if (allowed && operator && record.value.projectExecution && record.value.state === "draft" && record.value.railwayService !== "bulk_request")
       actions.push({ id: "direct-load", kind: "navigate", label: "核对待收过驳", disabled: sourceNavigationDisabled,
         permissions: [...permit("handovers:read"), ...permit("handovers:confirm"), ...permit("waybills:manage"), ...permit("waybills:execute")],
         to: destination("direct-transfer-load", { enterpriseId, recordId }) });
-    if (!record.value.reverseExecution && record.value.state === "arrived") actions.push({ id: "delivery", kind: "navigate", label: "核对本批交付",
+    if (allowed && !record.value.reverseExecution && record.value.state === "arrived") actions.push({ id: "delivery", kind: "navigate", label: "核对本批交付",
       disabled: unavailable || editor.busy || editor.dirty, permissions: permit("exceptions:read"),
       to: destination("exceptions-delivery-from-waybill", { enterpriseId, orderId: record.value.orderId,
         side: record.value.enterpriseId === enterpriseId ? "owner" : "supplier", waybillId: record.value.id }) });
     if (!["draft", "cancelled", "deleted"].includes(record.value.state)) actions.push({ id: "exceptions", kind: "navigate", label: "签收与异常记录",
       disabled: unavailable || editor.busy || editor.dirty, permissions: permit("exceptions:read"),
       to: destination("exceptions-order", { enterpriseId, orderId: record.value.orderId, side: record.value.enterpriseId === enterpriseId ? "owner" : "supplier" }) });
-    if (operator && record.value.reverseExecution && record.value.state === "arrived") actions.push({ id: "reverse-return-handover", kind: "navigate", label: "最终退回交出",
+    if (allowed && operator && record.value.reverseExecution && record.value.state === "arrived") actions.push({ id: "reverse-return-handover", kind: "navigate", label: "最终退回交出",
       permissions: permit("exceptions:read"), to: destination("exceptions-reverse-return-handover", { enterpriseId, waybillId: recordId }) });
     const origin = waybillCommissionOrigin(record.value, enterpriseId, session.data?.tenantId);
     if (origin) actions.push({ id: "commission", kind: "navigate", label: "原分段委托", permissions: permit("plans:read"), disabled: sourceNavigationDisabled,
@@ -382,13 +395,13 @@ function WaybillDetail() {
     if (operator && record.value.tripId) {
       if (!loadResult) actions.push({ id: "trip", kind: "navigate", label: "查看原趟次", permissions: permit("waybills:read"), disabled: sourceNavigationDisabled,
         to: destination("waybills-linked-trip", { enterpriseId, sourceWaybillId: record.value.id, recordId: record.value.tripId }) });
-      if (["loaded", "departed"].includes(record.value.state)) actions.push({ id: "event-draft", kind: "navigate", label: "准备整趟物流材料",
+      if (allowed && ["loaded", "departed"].includes(record.value.state)) actions.push({ id: "event-draft", kind: "navigate", label: "准备整趟物流材料",
         disabled: unavailable || editor.busy || editor.dirty, permissions: permit("waybills:execute"), to: destination("transport-event-draft-create", {
           enterpriseId, waybillId: record.value.id, eventKind: record.value.state === "loaded" ? "depart" : "arrive"
         }) });
     }
   }
-  if (operator && value?.state === "draft" && (kind === "waybill" || kind === "trip")) actions.push({ id: "edit", kind: "navigate", label: "编辑草稿", permissions: permit("waybills:manage"), to: destination("waybills-edit", { enterpriseId, kind, recordId, commissionId: record?.kind === "waybill" ? record.value.commissionId ?? "none" : "none" }) });
+  if (allowed && operator && value?.state === "draft" && (kind === "waybill" || kind === "trip")) actions.push({ id: "edit", kind: "navigate", label: "编辑草稿", permissions: permit("waybills:manage"), to: destination("waybills-edit", { enterpriseId, kind, recordId, commissionId: record?.kind === "waybill" ? record.value.commissionId ?? "none" : "none" }) });
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) {
     if (tripResult?.state === "departed" && record?.kind === "trip" && can("waybills:execute")) {

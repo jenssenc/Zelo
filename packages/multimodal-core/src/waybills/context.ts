@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
+import { assertOperationsEnterprises } from "../reporting/operations/access";
 import { qualificationValidity } from "../directory";
 import { evaluateContractGates } from "../orders/rules";
 import { expectPlanRevision } from "../transport-plans/context";
@@ -33,10 +34,15 @@ export class WaybillsWorkflow {
   }
   async enterprise(context: WaybillsContext, id: string, permission: WaybillPermission, write = false, newBusiness = false) {
     this.context(context.principal, context);
-    if (write && context.access.supervisionRead) waybillDenied("监管身份不能代企业办理运输执行");
+    if (write && (context.access.supervisionRead || context.access.operationsRead || context.access.globalRead))
+      waybillDenied("平台及监管人员不能代物流企业调度或登记运输执行");
     if (!context.access.waybillPermissions.includes(permission)) waybillDenied("缺少当前运输执行权限");
     const enterprise = await context.store.find(Id.parse(id));
     if (!enterprise || enterprise.tenantId !== context.access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见");
+    if (!write && permission === "waybills:read" && context.access.operationsRead) {
+      assertOperationsEnterprises(context.access, [id]);
+      return enterprise;
+    }
     if (!write && context.access.supervisionRead && context.access.dataScope === "all") return enterprise;
     const scope = context.access.dataScope === "all" || context.access.dataScope === "own" && enterprise.createdBy === context.access.userId
       || context.access.dataScope === "organization" && context.access.organizationId !== null && enterprise.organizationId === context.access.organizationId;

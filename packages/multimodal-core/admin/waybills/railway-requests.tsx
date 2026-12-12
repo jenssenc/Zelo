@@ -1,4 +1,5 @@
 /** 普通铁路请车列表、建立与办理；沿原执行任务读取来源，原结果未知时保留原号与表单，不自动重发。 */
+import { useDispatchAccess } from "./shared";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, CoreList, CorePage, DataTableText, Form, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession,
@@ -58,7 +59,8 @@ function RailwayRequestCreate() {
       if (value.source.operatorEnterpriseId !== enterpriseId || value.source.orderId !== task.data?.orderId || value.source.flowId !== flowId || value.source.planId !== task.data.planId)
         throw new Error("请车来源与原任务不符"); return value;
     } });
-  const unavailable = !task.data || Boolean(task.error) || task.isFetching || !execution || !source.data || Boolean(source.error) || source.isFetching
+  const access = useDispatchAccess(enterpriseId);
+  const unavailable = !access.allowed || !task.data || Boolean(task.error) || task.isFetching || !execution || !source.data || Boolean(source.error) || source.isFetching
     || !operation.ready || operation.unknown || operation.busy || Boolean(operation.receipt);
   const editor = useCoreForm({ form, permissions: permit("waybills:manage"), disabled: unavailable, onSave: async () => {
     if (unavailable || !source.data || !execution) throw new Error("请先核原铁路任务及起点实货");
@@ -102,7 +104,8 @@ function RailwayRequestDetail({ bookingId }: { bookingId: string }) {
   const value = query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData ? query.data : undefined,
     currentBasis = value ? JSON.stringify([queryKey, session.data?.tenantId, session.data?.subjectId, enterpriseId, bookingId, value.revision]) : undefined,
     changed = Boolean(action && basis !== currentBasis), available: Partial<Record<RailwayRequestAction, string>> = {};
-  if (value?.request && can("waybills:manage")) {
+  const { allowed } = useDispatchAccess(enterpriseId);
+  if (allowed && value?.request && can("waybills:manage")) {
     if (!value.request.submission) { available.record_rail_arrival = railwayActions.record_rail_arrival; available.record_rail_plan = railwayActions.record_rail_plan;
       if (value.request.internalPlan) available.submit_rail_request = railwayActions.submit_rail_request;
     } else { available.observe_rail_request = railwayActions.observe_rail_request;
@@ -110,7 +113,7 @@ function RailwayRequestDetail({ bookingId }: { bookingId: string }) {
       if (["rejected", "cancelled"].includes(value.phase) && value.bookingState === "unknown" && !value.request.assignments.some(item => item.state === "allocated")) available.release_rail_request = railwayActions.release_rail_request;
     }
   }
-  if (value?.request?.assignments.some(item => item.state === "allocated") && can("waybills:execute")) available.record_rail_loading = railwayActions.record_rail_loading;
+  if (allowed && value?.request?.assignments.some(item => item.state === "allocated") && can("waybills:execute")) available.record_rail_loading = railwayActions.record_rail_loading;
   const permission = action === "record_rail_loading" ? "waybills:execute" : "waybills:manage", unavailable = !value || Boolean(query.error) || query.isFetching
     || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt), editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || changed, onSave: async () => {
       const latest = client.getQueryState(detailKey);
@@ -119,8 +122,10 @@ function RailwayRequestDetail({ bookingId }: { bookingId: string }) {
         throw new Error("原请车版本或当前权限已变化，请保留输入，清除后重读并重新核对");
       return operation.executeRailway(action, railwayCommand(action, value, form.getFieldsValue(true), crypto.randomUUID()));
     } });
+  const back = params.sourceCapacityId ? destination("waybills-detail", { enterpriseId, kind: "capacity", recordId: params.sourceCapacityId })
+    : destination("railway-requests", { enterpriseId });
   const disabled = unavailable || changed || editor.busy || !can(permission), actions: CoreAdminPageAction<Values>[] = [
-    { id: "back", kind: "navigate", label: "原请车列表", slot: "navigation", to: destination("railway-requests", { enterpriseId }) }
+    { id: "back", kind: "navigate", label: params.sourceCapacityId ? "返回资源占用" : "返回请车列表", slot: "navigation", to: back }
   ];
   const origin = value && railwayExecutionOrigin(value, enterpriseId, session.data?.tenantId);
   const canOpenOrigin = () => !!origin && !unavailable && !editor.busy && !editor.dirty && query.isSuccess && !query.isPlaceholderData
@@ -160,7 +165,7 @@ function RailwayRequestDetail({ bookingId }: { bookingId: string }) {
       return query.refetch({ throwOnError: true });
     } });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title={value?.number ?? "原铁路请车"} status={value ? railwayPhases[value.phase] : undefined} onBack={() => navigate("railway-requests", { enterpriseId })}
+    <RecordDetailLayout title={value?.number ?? "原铁路请车"} status={value ? railwayPhases[value.phase] : undefined} onBack={() => navigate(back.pageId, back.params)}
       header={<CorePage<Values> actions={actions}>{null}</CorePage>}><WaybillFeedback operation={operation} error={editor.error} />
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
         {value.reasons.length > 0 && <Alert type="warning" title="原事项待处理" description={value.reasons.join("；")} />}<RailwayRequestFacts view={value} />

@@ -1,4 +1,5 @@
 /** 趟次、运单和承运原单共用模块表单；保存草稿不代替接受、装载或外部签发。 */
+import { useDispatchAccess } from "./shared";
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -88,7 +89,15 @@ function DocumentFields({ enterpriseId, disabled, railwayWaybill }: { enterprise
       <DocumentAllocation enterpriseId={enterpriseId} index={field.name} disabled={disabled} fixedWaybill={railwayWaybill} /><Button disabled={disabled || !!railwayWaybill || fields.length === 1} onClick={() => remove(field.name)}>移除此运单</Button>
     </FormSection>)}<Button disabled={disabled || !!railwayWaybill || fields.length >= 100} onClick={() => add({ waybillId: undefined, cargo: [] })}>关联另一张运单</Button></>}</Form.List></FormSection></>;
 }
-export function WaybillEditorPage() { const { params } = useWaybillsNavigation(), { queryKey } = useCoreRequest(); return <WaybillEditor key={JSON.stringify([queryKey, params])} />; }
+export function WaybillEditorPage() { const { params } = useWaybillsNavigation(), { queryKey } = useCoreRequest();
+  const access = useDispatchAccess(params.enterpriseId);
+  if (!access.allowed) return <CorePage actions={[{ id: "back", kind: "navigate", label: "返回运单与调度", slot: "navigation",
+    to: destination("waybills-enterprise", { enterpriseId: params.enterpriseId }) }]}>
+    <QueryState loading={access.pending} error={access.error} onRetry={access.retry}>
+      <Alert type="info" title="请由所属物流企业的调度、运输作业人员或企业管理员办理" />
+    </QueryState>
+  </CorePage>;
+  return <WaybillEditor key={JSON.stringify([queryKey, params])} />; }
 function WaybillEditor() {
   const { params, can } = useWaybillsNavigation(), { enterpriseId, commissionId } = params,
     fromRailway = Boolean(params.bookingId || params.waybillId), kind = fromRailway ? "document" : params.kind ?? "waybill", recordId = params.recordId ?? "new", { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), initialized = useRef(false);
@@ -195,7 +204,7 @@ function WaybillEditor() {
     form.setFieldValue("cargo", blankWaybillCargo(manualReceivingTask.cargo.filter(line =>
       flow?.cargo.some(item => item.lineId === line.lineId && item.unit === line.unit))));
   } : undefined;
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "运单与调度", slot: "navigation", to: destination("waybills-enterprise", { enterpriseId }) }];
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回运单与调度", slot: "navigation", to: destination("waybills-view", { enterpriseId, listView: kind === "waybill" && commissionId && commissionId !== "none" && recordId === "new" ? "tasks" : kind }) }];
   if (fromRailway) actions.push({ id: "railway-source", kind: "navigate", label: "返回原请车核对", permissions: permit("waybills:read"),
     disabled: !railwaySource || !canReadRailway() || operation.unknown || operation.busy || editor.busy || editor.dirty,
     to: destination("railway-request-detail", { enterpriseId, bookingId: params.bookingId }) });

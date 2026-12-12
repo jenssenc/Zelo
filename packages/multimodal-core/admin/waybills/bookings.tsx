@@ -1,4 +1,5 @@
 /** 企业预订处理复用模块详情、公共表单与原操作恢复；提议、客户接受和外部确认分别展示。 */
+import { useDispatchAccess } from "./shared";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -24,8 +25,11 @@ export function BookingDetailPage() {
     const record = WaybillRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-execution/booking/${recordId}`, { signal }));
     if (record.kind !== "booking" || record.value.id !== recordId || record.value.enterpriseId !== enterpriseId) throw new Error("原预订范围不符"); return record.value;
   } });
+  const { allowed } = useDispatchAccess(enterpriseId);
+  const back = params.sourceCapacityId ? destination("waybills-detail", { enterpriseId, kind: "capacity", recordId: params.sourceCapacityId })
+    : destination("waybills-view", { enterpriseId, listView: "booking" });
   const value = query.data, available: Record<string, string> = {};
-  if (value && !value.railwayRequest && can("waybills:manage")) {
+  if (allowed && value && !value.railwayRequest && can("waybills:manage")) {
     if (["submitted", "offered"].includes(value.state)) Object.assign(available, { offer: "提出可供份额", reject: "拒绝申请" });
     if (["accepted", "pending_external", "unknown", "confirmed", "cancel_requested"].includes(value.state)) available.external = "核对外部原申请";
     if (!["cancelled", "rejected", "allocated", "cancel_requested"].includes(value.state)) available.cancel = "请求取消预订";
@@ -39,7 +43,7 @@ export function BookingDetailPage() {
     return operation.execute(`/enterprises/${enterpriseId}/bookings/${recordId}/${action}`, body);
   } });
   const disabled = unavailable || editor.busy;
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "运单与调度", slot: "navigation", to: destination("waybills-enterprise", { enterpriseId }) }];
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: params.sourceCapacityId ? "返回资源占用" : "返回班期申请", slot: "navigation", to: back }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本", execute: async () => { await query.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else if (action && available[action]) actions.push({ id: "execute", kind: "command", label: available[action], permissions: permit("waybills:manage"), disabled, pending: editor.busy, emphasis: "primary",
@@ -47,8 +51,8 @@ export function BookingDetailPage() {
   const gaps = value ? bookingGaps(value) : [];
   if (value?.railwayRequest) return <RailwayRequestDetailPage bookingId={recordId} />;
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title="班期预订办理" status={value ? <StatusPill tone={bookingTone(value.state)}>{waybillStates[value.state] ?? value.state}</StatusPill> : undefined} onBack={() => navigate("waybills-enterprise", { enterpriseId })}
-      header={<CorePage<Values> title="班期预订办理" actions={actions}>{null}</CorePage>}>
+    <RecordDetailLayout title={allowed ? "班期预订办理" : "班期申请详情"} status={value ? <StatusPill tone={bookingTone(value.state)}>{waybillStates[value.state] ?? value.state}</StatusPill> : undefined} onBack={() => navigate(back.pageId, back.params)}
+      header={<CorePage<Values> title={allowed ? "班期预订办理" : "班期申请详情"} actions={actions}>{null}</CorePage>}>
       <WaybillFeedback operation={operation} error={editor.error} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <>
         <ListSection title="客户原申请"><RecordFacts items={[{ key: "schedule", label: "原班次", value: value.requestedSchedule ? `${value.requestedSchedule.title} · ${value.requestedSchedule.code}` : "尚无原班期" }, { key: "time", label: "原发到时间", value: value.requestedSchedule ? `${at(value.requestedSchedule.departureAt)} → ${at(value.requestedSchedule.arrivalAt)}` : "待核原安排" },
           { key: "quantities", label: "原申请量", value: value.requested.map(line => `${line.quantity} ${unitLabels[line.unit]}`).join("、") }, { key: "contact", label: "联系人", value: `${value.contactName} · ${value.contactPhone}` },
