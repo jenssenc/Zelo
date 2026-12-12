@@ -3,6 +3,7 @@ import { StoredProcurementReceivableReceipt as ProcurementReceivableStoredSchema
 import type { ProcurementReceivableRepository } from "./settlements/procurement-receivables/ports";
 import { createProcurementAcceptanceReader } from "./finance-procurement-receivable-source";
 import { createHash, randomUUID } from "node:crypto";
+import { createWorkspaceServices } from "./enterprise-workspace/module";
 import { createPlanEtaServices, type PlanEtaModuleServices } from "./optimization/eta-services";
 import type { PlanEtaRepository, StoredPlanEtaReceipt } from "./optimization/eta-ports";
 import type { OptimizationPermission } from "./optimization/contracts";
@@ -435,6 +436,7 @@ export class MultimodalService {
   readonly customerBenefitPointsLedger: BenefitCustomerReadServices["customerBenefitPointsLedger"];
   readonly customerSuggestionRewards: BenefitCustomerReadServices["customerSuggestionRewards"];
   readonly orders: MultimodalOrdersService;
+  readonly enterpriseWorkspace: ReturnType<typeof createWorkspaceServices>["enterpriseWorkspace"];
   readonly planEtas: PlanEtaModuleServices["planEtas"];
   readonly customerOrderTransport: CustomerOrderTransportService;
   readonly customerProjectTransport: CustomerProjectTransportService;
@@ -657,6 +659,7 @@ export class MultimodalService {
         await this.communications.appendIn(current, await bookingCommunicationEventIn(current.store, CommunicationEvent.parse(event)));
       } }
     }, clock);
+    this.enterpriseWorkspace = createWorkspaceServices({ execution }).enterpriseWorkspace;
     this.planEtas = createPlanEtaServices({ execution, orders: this.orders, plans: this.transportPlans, waybills: this.waybills, clock }).planEtas;
     this.customerOrderTransport = new CustomerOrderTransportService(execution, this.orders, this.waybills.workflow);
     this.railwayRequests = createRailwayRequestsServices({ waybills: this.waybills }).railwayRequests;

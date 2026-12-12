@@ -141,7 +141,13 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
     form.setFieldValue(["lines", index, "expectedRevision"], revision);
     editor.formProps.onValuesChange?.({}, form.getFieldsValue());
   };
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "交接与场站", slot: "navigation", to: destination("handovers-enterprise", { enterpriseId }) }];
+  const source = isNew && params.sourceId && origin.data && !origin.error ? params.sourceId : undefined;
+  const back = !isNew ? destination("handovers-detail", { enterpriseId, kind, recordId: id })
+    : source && kind === "handover" ? destination("waybills-detail", { enterpriseId, kind: "waybill", recordId: source })
+    : source ? destination("handovers-detail", { enterpriseId, kind: kind === "stay" ? "station" : kind === "task" ? "stay" : "quality", recordId: source })
+    : destination("handovers-enterprise", { enterpriseId });
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", slot: "navigation", to: back,
+    label: !isNew ? "返回资料详情" : source ? ({ handover: "返回原运单", stay: "返回场站资料", task: "返回存储预留", quality: "返回原检验" } as Record<string, string>)[kind] : "返回交接与场站列表" }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原保存", execute: async () => { const receipt = await operation.reconcile(); editor.markClean(); return receipt; } });
   else if (!operation.receipt) actions.push({ id: "save", kind: "save", label: "保存草稿", emphasis: "primary", form, onSave: editor.submit, disabled: disabled || attachments.busy, permissions: permit(permission) });
   if (!operation.unknown && !operation.receipt && (kind === "handover" && waybillId || kind === "stay" && stationId || kind === "task" && stayId))

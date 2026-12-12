@@ -11,11 +11,11 @@ import { enterpriseOperationFailure, useEnterpriseOperation } from "../operation
 import { ReportingOutput } from "./view";
 import { destination, permit, reportPath, useReportingNavigation, type ReportingAdminContext } from "./shared";
 type Values = { from: string; until: string; timeZone: string; cutoff: string; scope: "enterprise" | "supervision"; customerId?: string; routeId?: string; mode?: string; region?: string; comparisonFrom?: string; comparisonUntil?: string };
-export function ReportingWorkspace({ context }: { context?: ReportingAdminContext }) {
-  const { params } = useReportingNavigation(), { queryKey } = useCoreRequest(); return <Workspace key={JSON.stringify([queryKey, params])} context={context} />;
+export function ReportingWorkspace({ context, direct }: { context?: ReportingAdminContext; direct?: string }) {
+  const { params } = useReportingNavigation(), { queryKey } = useCoreRequest(); return <Workspace key={JSON.stringify([queryKey, params, direct])} context={context} direct={direct} />;
 }
-function Workspace({ context }: { context?: ReportingAdminContext }) {
-  const { params } = useReportingNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), session = useCoreSession(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId);
+function Workspace({ context, direct }: { context?: ReportingAdminContext; direct?: string }) {
+  const { params } = useReportingNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest(), session = useCoreSession(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId);
   const [target, setTarget] = useState<{ query: z.infer<typeof ReportQuery>; scope: Values["scope"]; attempt: number }>();
   const initial = context ? { ...businessWeekWindow(new Date(), context.timeZone), cutoff: new Date().toISOString(), scope: "enterprise" as const } : undefined;
   const editor = useCoreForm({ form, permissions: permit("reporting:read"), disabled: !context, onSave: async values => {
@@ -35,7 +35,7 @@ function Workspace({ context }: { context?: ReportingAdminContext }) {
   const ready = query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle";
   const receipt = operation.receipt ? ReportingReceiptSchema.parse(operation.receipt) : undefined;
   const actions: CoreAdminPageAction<Values>[] = [
-    { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("reporting") },
+    ...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("reporting") }]),
     { id: "periods", kind: "navigate", label: "期间损益资料", to: destination("reporting-records", { enterpriseId, kind: "periods" }) },
     { id: "reports", kind: "navigate", label: "已保存周期报告", to: destination("reporting-records", { enterpriseId, kind: "reports" }) },
     { id: "cases", kind: "navigate", label: "监管说明事项", to: destination("reporting-records", { enterpriseId, kind: "supervision-cases" }) },

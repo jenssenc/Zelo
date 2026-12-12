@@ -5,6 +5,7 @@ import { FileBarChart2 } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import dayjs from "dayjs";
 import { EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
+import { EnterpriseBusinessEntry } from "../enterprise-workspace";
 import { CorePage, DataTableText, QueryState, useCoreRequest } from "@rental-os/platform-admin/core";
 import { CardFacts, CardSection, DatePicker, ListFilterItem, RecordDetailLayout, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
@@ -21,14 +22,16 @@ import { operationsCasePages } from "./operations-cases";
 import { destination, permit, reportPath, supervisionStateLabels, useReportingNavigation, type ReportingAdminContext } from "./shared";
 import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
 export type { ReportingAdminContext } from "./shared";
-function Home() {
+function Home({ context }: { context?: ReportingAdminContext }) {
   const { navigate } = useReportingNavigation();
-  return <CorePage><EnterprisePickerList
+  return <EnterpriseBusinessEntry pageId="reporting-workspace" render={id => <ReportingWorkspace direct={id} context={context} />}>
+    <CorePage><EnterprisePickerList
     actions={row => <RowAction onClick={() => navigate("reporting-workspace", { enterpriseId: row.id })}>查看统计与监管</RowAction>}
     cardActions={(row, afterClose) => (
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("reporting-workspace", { enterpriseId: row.id }))}>查看统计与监管</NativeButton>
     )}
-  /></CorePage>;
+    /></CorePage>
+  </EnterpriseBusinessEntry>;
 }
 function Records() {
   const { params, navigate } = useReportingNavigation(), { enterpriseId, kind } = params, { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
@@ -117,7 +120,7 @@ function ReportRecord() {
 export function reportingPages(context?: ReportingAdminContext): CoreAdminContribution<ComponentType>["pages"] {
   return [
     ...reportingOperationsPages(), ...operationsCasePages(),
-    { id: "reporting", path: "/reporting", title: "统计与监管", menu: { order: 7 }, permissions: permit("reporting:read"), component: Home },
+    { id: "reporting", path: "/reporting", title: "统计与监管", menu: { order: 7 }, permissions: permit("reporting:read"), component: () => <Home context={context} /> },
     { id: "reporting-workspace", path: "/enterprises/:enterpriseId/reporting", title: "统计工作台", parent: "reporting", permissions: permit("reporting:read"), component: () => <ReportingWorkspace context={context} /> },
     { id: "reporting-records", path: "/enterprises/:enterpriseId/reporting/records/:kind", title: "报表记录", parent: "reporting-workspace", permissions: permit("reporting:read"), component: Records },
     { id: "reporting-period", path: "/enterprises/:enterpriseId/reporting/periods/:recordId", title: "期间财务资料", parent: "reporting-workspace", permissions: permit("reporting:read"), component: () => <PeriodPage context={context} /> },

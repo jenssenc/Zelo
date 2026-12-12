@@ -11,6 +11,7 @@ export const OperationsField = z.enum(["name", "business_kind", "business_id", "
   "owner_enterprise_id", "source_version", "quantity", "quantity_unit", "mode", "origin", "destination", "relationship", "coverage", "quality", "status_reason"]);
 export type OperationsField = z.infer<typeof OperationsField>;
 export const OperationsQuery = z.object({ dataset: OperationsDataset, enterpriseId: Id.nullable(), recordId: Id.nullable().default(null),
+  enterpriseSearch: z.string().trim().min(1).max(160).optional(),
   offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(50).default(20) }).strict();
 export type OperationsQuery = z.infer<typeof OperationsQuery>;
 export const OperationsRow = z.object({ enterpriseId: Id, dataset: OperationsDataset, id: Id, revision: Revision.nullable(),
@@ -23,7 +24,8 @@ export const OperationsSourcePage = z.object({ rows: z.array(OperationsRow).max(
 export type OperationsSourcePage = z.infer<typeof OperationsSourcePage>;
 export const OperationsResult = z.object({ query: OperationsQuery, scope: z.object({ tenantId: z.string().min(1), role: z.literal("operations"),
   authorityVersion: z.string().min(1).max(191), enterpriseCount: z.number().int().min(0), observedAt: Time }).strict(),
-  rows: z.array(OperationsRow).max(50), total: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), nextOffset: z.number().int().min(0).nullable(),
+  rows: z.array(OperationsRow.extend({ enterpriseName: z.string().min(2).max(160).optional() })).max(50),
+  total: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), nextOffset: z.number().int().min(0).nullable(),
   sourceFingerprint: z.string().regex(/^[0-9a-f]{64}$/), sourceUpdatedAt: Time.nullable(), missing: z.array(z.string()).max(1000),
   timeBasis: z.literal("current_original_records"), meaning: z.literal("当前原记录分页；查询时间不代替来源时间，金额不代表已确认收入或净到账") }).strict();
 export type OperationsResult = z.infer<typeof OperationsResult>;

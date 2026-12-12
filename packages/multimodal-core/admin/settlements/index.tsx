@@ -19,13 +19,17 @@ import { MovementImportPanel } from "./movement-import";
 import { ChargeImportPanel } from "./charge-import";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, settlementTabs, useSettlementNavigation, type SettlementTab } from "./shared";
 type Row = Charge | MoneyMovement | Refund | Statement | CostAllocation | ReconciliationDraft;
+import { EnterpriseBusinessEntry } from "../enterprise-workspace";
 function SettlementsHome() {
   const { navigate } = useSettlementNavigation();
-  return <CorePage><EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("settlements-enterprise", { enterpriseId: row.id })}>查看财务结算</Button>} /></CorePage>;
+  return <EnterpriseBusinessEntry pageId="settlements-enterprise" render={id => <SettlementsWorkspace direct={id} />}><CorePage><EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("settlements-enterprise", { enterpriseId: row.id })}>查看财务结算</Button>} /></CorePage></EnterpriseBusinessEntry>;
 }
-function SettlementsWorkspace() {
-  const { request, queryKey } = useCoreRequest(), { params, navigate } = useSettlementNavigation(), { enterpriseId } = params;
-  const [tab, setTab] = useMultimodalListState<SettlementTab>([...queryKey, enterpriseId], "finance-tab", "charges");
+function SettlementsWorkspace({ direct, focus }: { direct?: string; focus?: "charges" | "movements" } = {}) {
+  const { request, queryKey } = useCoreRequest(), { params, navigate } = useSettlementNavigation(), enterpriseId = direct ?? params.enterpriseId;
+  const [saved, remember] = useMultimodalListState<SettlementTab>([...queryKey, enterpriseId], "finance-tab", "charges");
+  const [opened, select] = useState<SettlementTab | undefined>(focus);
+  const tab = opened ?? saved;
+  const setTab = (next: SettlementTab) => { select(undefined); remember(next); };
   const [filters, setFilters] = useMultimodalListState([...queryKey, enterpriseId, tab], "filters", {
     offset: 0, limit: 20, search: "", direction: undefined as string | undefined, businessId: ""
   });
@@ -40,7 +44,7 @@ function SettlementsWorkspace() {
   } });
   const action = tab === "charges" ? "prepare-charge" : tab === "movements" ? "save-movement" : tab === "refunds" ? "save-refund" : tab === "statements" ? "save-statement" : tab === "reconciliations" ? "save-reconciliation" : "allocate-cost";
   const permission = ["charges", "refunds", "reconciliations"].includes(tab) ? "settlements:prepare" : tab === "movements" ? "settlements:money" : tab === "statements" ? "settlements:reconcile" : "settlements:cost";
-  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("settlements") },
+  const actions: CoreAdminPageAction<unknown>[] = [...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: focus ? "返回业务首页" : "选择企业", slot: "navigation" as const, to: destination(focus ? "my-business" : "settlements") }]),
     { id: "payments", kind: "navigate", label: "付款与受益分配", slot: "tools", to: destination("settlement-payments", { enterpriseId }) },
     { id: "new", kind: "navigate", label: tab === "charges" ? "准备实际费用" : tab === "movements" ? "登记收付凭证" : tab === "refunds" ? "准备退款申请" : tab === "statements" ? "编制对账单" : tab === "reconciliations" ? "保存对账建议" : "分摊自营成本", emphasis: "primary", permissions: permit(permission), to: actionDestination(enterpriseId, action) },
     { id: "closeout", kind: "navigate", label: "结单报告", slot: "tools", to: destination("settlement-closeout", { enterpriseId }) }];
@@ -92,6 +96,8 @@ export function settlementPages(): CoreAdminContribution<ComponentType>["pages"]
   return [
     ...settlementPaymentPages(),
     { id: "settlements", path: "/settlements", title: "业务财务", parent: "directory", menu: { order: 5 }, permissions: permit("settlements:read"), component: SettlementsHome },
+    { id: "workplace-charges", path: "/enterprises/:enterpriseId/workplace/charges", title: "实际费用", parent: "settlements", permissions: permit("settlements:read"), component: () => <SettlementsWorkspace focus="charges" /> },
+    { id: "workplace-movements", path: "/enterprises/:enterpriseId/workplace/movements", title: "收付款", parent: "settlements", permissions: permit("settlements:read"), component: () => <SettlementsWorkspace focus="movements" /> },
     { id: "settlements-enterprise", path: "/enterprises/:enterpriseId/settlements", title: "实际账务", parent: "settlements", permissions: permit("settlements:read"), component: SettlementsWorkspace },
     { id: "statement-charge-source", path: "/enterprises/:enterpriseId/settlements/statements/:sourceStatementId/charges/:recordId", title: "账单费用来源", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementDetailPage },
     { id: "settlement-detail", path: "/enterprises/:enterpriseId/settlements/:kind/:recordId", title: "账务详情", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementDetailPage },
