@@ -6,7 +6,7 @@ import { AcceptQuote, ConfirmServiceDelivery, DemandCargo, DemandShareSchema, Or
 import { CustomerOrderDocument, CustomerOrdersPage } from "./projections";
 import { effectiveOrderAllocations } from "./contract-obligations";
 import { customerBenefitReturnDestination } from "../benefits/customer-returns/client";
-import { createOrdersProjectClient, PROJECT_CLIENT_ROUTES, type OrdersClientBuild } from "./project-client";
+import { createOrdersProjectClient, projectCargoUnit, PROJECT_CLIENT_ROUTES, type OrdersClientBuild } from "./project-client";
 import { ADDRESS_CLIENT_ROUTES, addressSnapshotItems, createOrdersAddressClient, draftAddressInput } from "./address-client";
 export interface OrdersClientRequest {
   request(path: string, input: { method: "get" | "post"; query?: Record<string, unknown>; body?: unknown; retryAuthentication?: false }, lifetime: ClientLifetime): Promise<unknown>;
@@ -150,7 +150,7 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
     }
     if (payload) {
       if (payload.kind === "transport") items.push({ id: "route", title: "运输范围", detail: `${payload.origin.region} ${payload.origin.address} → ${payload.destination.region} ${payload.destination.address}` });
-      for (const line of payload.kind === "transport" ? payload.cargo : payload.services) items.push({ id: line.lineId, title: line.title, detail: `${line.quantity} ${line.unit}` });
+      for (const line of payload.kind === "transport" ? payload.cargo : payload.services) items.push({ id: line.lineId, title: line.title, detail: `${line.quantity} ${projectCargoUnit(line.unit)}` });
     }
     const quote = record.kind === "quote" ? record.value : record.kind === "order" ? record.value.acceptedQuote : null;
     const hasEstimate = quote?.lines.some(line => line.contractPricing?.kind === "reference_estimate") ?? false;
@@ -159,7 +159,7 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
     if (record.kind === "demand" && record.value.payload.kind === "transport" && record.value.state !== "draft") {
       const shares = z.array(DemandShareSchema).parse(await read(`/my/transport/demands/${record.value.id}/shares`, scope, lifetime));
       for (const share of shares.filter(value => !value.projectScope && value.state !== "withdrawn")) items.push({ id: `project-${share.id}`, title: "查看项目并确认交易模式",
-        detail: share.allocations.map(line => `${line.quantity} ${line.unit}`).join("；"), destination: { routeId: routes.project, params: { id: share.id } } });
+        detail: share.allocations.map(line => `${line.quantity} ${projectCargoUnit(line.unit)}`).join("；"), destination: { routeId: routes.project, params: { id: share.id } } });
     }
     if ((record.kind === "quote" || record.kind === "order") && record.value.projectScope) {
       const project = record.value.projectScope;

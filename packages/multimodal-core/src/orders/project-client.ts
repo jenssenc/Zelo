@@ -5,6 +5,12 @@ import { AuthorizeProjectCoordinator, ConfigureTransportProject, ProjectLookup, 
 import { CustomerOrderDocument } from "./projections";
 import { projectCoordinationStatus } from "./project-coordination-rules";
 import { CUSTOMER_PROJECT_TRACKING_ROUTE } from "./customer-transport/project-progress-contracts";
+export const projectCargoUnit = (unit: string) => ({
+  tonne: "吨", kg: "千克", m3: "立方米", piece: "件", container: "箱", vehicle: "车"
+} as Record<string, string>)[unit] ?? unit;
+const localTime = (at: string) => new Date(at).toLocaleString("zh-CN", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false
+});
 export const PROJECT_CLIENT_ROUTES = { project: "transport-project", projectRoutes: "transport-project-routes", projectConfirm: "transport-project-confirm", projectCoordinator: "transport-project-coordinator" } as const;
 export type OrdersClientBuild = (request: ClientPageRequest, values: Readonly<Record<string, string>>, operationId: string, scope: ClientScope, lifetime: ClientLifetime) => { path: string; body: unknown } | Promise<{ path: string; body: unknown }>;
 export interface ProjectClientDependencies {
@@ -33,8 +39,15 @@ export function createOrdersProjectClient({ read, prepare }: ProjectClientDepend
       const value = lookup.project;
       items.push({ id: "mode", title: value.mode === "SINGLE_LEAD" ? "单主承运" : "多直接合同", detail: value.modeLockedAt ? "模式已由首次成交锁定；各合同独立生效和办理。" : "尚未成交，可以重新确认模式和范围。" });
       if (value.contractIds.length) items.push({ id: "project-tracking", title: "查看项目运踪", destination: { routeId: CUSTOMER_PROJECT_TRACKING_ROUTE, params: { id: value.id } } });
-      for (const line of value.cargo) items.push({ id: `cargo-${line.lineId}`, title: "项目原货物", detail: `${line.quantity} ${line.unit}；跨段合同不增加首接数量。` });
-      for (const service of value.scopes) items.push({ id: service.id, title: service.title, detail: `${service.fromAt} 至 ${service.untilAt}；${service.includedInScopeId ? "已包含于原合同范围" : "独立合同服务范围"}` });
+      for (const line of value.cargo) items.push({ id: `cargo-${line.lineId}`, title: "项目原货物", detail: `${line.quantity} ${projectCargoUnit(line.unit)}` });
+      for (const service of value.scopes) {
+        const leg = value.segments.find(segment => segment.id === service.segmentId);
+        const mode = leg && ({ road: "公路", rail: "铁路", water: "水运", air: "航空" })[leg.mode];
+        const relation = service.includedInScopeId ? "包含在合同内" : value.mode === "SINGLE_LEAD" ? "全程合同范围" : "独立签约范围";
+        const reference = service.rootShareId ? " · 份额 " + service.rootShareId.slice(0, 8) : "";
+        items.push({ id: service.id, title: mode ? mode + " · " + service.title : service.title,
+          detail: localTime(service.fromAt) + " 至 " + localTime(service.untilAt) + "（北京时间） · " + relation + reference });
+      }
       for (const orderId of value.contractIds) items.push({ id: orderId, title: "查看合同与生效条件", destination: { routeId: "transport-order", params: { id: orderId } } });
       if (value.mode === "MULTI_DIRECT") {
         const status = value.coordinator && projectCoordinationStatus(value.coordinator, new Date());
