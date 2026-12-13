@@ -69,6 +69,12 @@ export class MysqlContainersRepository implements ContainersRepository {
       FROM multimodal_container_records c JOIN multimodal_container_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
       WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind} AND (c.enterprise_id=${enterpriseId} OR c.operator_enterprise_id=${enterpriseId} OR c.receiver_enterprise_id=${enterpriseId} OR c.unpacking_enterprise_id=${enterpriseId})
       ${query.search ? sql`AND (${search})` : empty}
+      ${query.state ? sql`AND c.state=${query.state}` : empty}
+      ${query.targetKind ? sql`AND c.target_kind=${query.targetKind}` : empty}
+      ${query.targetId ? sql`AND c.target_id=${query.targetId}` : empty}
+      ${query.quality ? sql`AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.quality'))=${query.quality}` : empty}
+      ${query.occurredFrom ? sql`AND CAST(REPLACE(REPLACE(JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.occurredAt')),'T',' '),'Z','') AS DATETIME(6)) >= CAST(REPLACE(REPLACE(${query.occurredFrom},'T',' '),'Z','') AS DATETIME(6))` : empty}
+      ${query.occurredUntil ? sql`AND CAST(REPLACE(REPLACE(JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.occurredAt')),'T',' '),'Z','') AS DATETIME(6)) < CAST(REPLACE(REPLACE(${query.occurredUntil},'T',' '),'Z','') AS DATETIME(6))` : empty}
       ${query.containerId ? sql`AND (c.container_id=${query.containerId} OR c.kind='container' AND c.id=${query.containerId})` : empty}
       ${query.orderId ? sql`AND c.order_id=${query.orderId}` : empty}) SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals LEFT JOIN
       (SELECT * FROM visible ORDER BY updatedAt DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page.updatedAt DESC,page.id DESC`);

@@ -4,8 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Box, Building2 } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { AppliedListSearch, EnterpriseEntry, EnterprisePickerList, useMultimodalListState } from "../../transport-resources/shared";
-import { Alert, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
-import { CardBadge, CardFacts, CardSection, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
+import { Alert, Button, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
+import dayjs from "dayjs";
+import { DatePicker, ListFilterItem, Select, CardBadge, CardFacts, CardSection, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { ContainerQuery, ContainerPage, type ContainerRecord, type ContainerRecordKind } from "../../../src/handovers/containers/contracts";
 import { destination, kinds, permit, states, useContainerNavigation } from "./shared";
@@ -52,9 +53,13 @@ function Enterprise({ direct }: { direct?: string } = {}) {
   const { params, navigate } = useContainerNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest();
   const [kind, setKind] = useMultimodalListState<ContainerRecordKind>([...queryKey, enterpriseId], "container-tab", "container");
   const [filters, setFilters] = useMultimodalListState([...queryKey, enterpriseId, kind], "container-filters", {
-    offset: 0, limit: 20, containerId: "", orderId: "", search: ""
+    offset: 0, limit: 20, containerId: "", orderId: "", search: "", state: "", targetKind: "", targetId: "", quality: "", occurredFrom: "", occurredUntil: ""
   });
-  const [error, setError] = useState<"containerId" | "orderId">();
+  const [reset, setReset] = useState(0);
+  const [error, setError] = useState<"containerId" | "orderId" | "targetId">();
+  const { state, targetKind, targetId, quality, occurredFrom, occurredUntil } = filters;
+  const stateChoices = { container: ["draft","active","retired"], grant: ["offered","accepted","rejected","revoked"],
+    tracking: ["recorded","corrected"], binding: ["packed","unpacked"], seal: [] }[kind];
   const { offset, limit, containerId, orderId, search = "" } = filters;
   const hint = {container:"箱号、箱主、箱型或登记体系",grant:"接收企业编号或授权编号",binding:"箱号、箱型或封志号",
     seal:"原封志或新封志",tracking:"提供方或原事件号"}[kind];
@@ -67,7 +72,9 @@ function Enterprise({ direct }: { direct?: string } = {}) {
     setFilters({ ...filters, [field]: value, offset: 0 });
   };
   const key = [...queryKey, "container-records", enterpriseId, kind, filters];
-  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => ContainerPage.parse(await request(`/enterprises/${enterpriseId}/containers/records`, { signal, params: { kind, offset, limit, search: search || undefined, containerId: containerId || undefined, orderId: orderId || undefined } })) });
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => ContainerPage.parse(await request(`/enterprises/${enterpriseId}/containers/records`, { signal, params: { kind, offset, limit, search: search || undefined, state: state || undefined,
+      ...(kind === "tracking" ? { targetKind: targetKind || undefined, targetId: targetId || undefined, quality: quality || undefined,
+        occurredFrom: occurredFrom || undefined, occurredUntil: occurredUntil || undefined } : { containerId: containerId || undefined, orderId: orderId || undefined }) } })) });
 
   const containerCardView: ListCard<ContainerRecord> & { defaultView: "list" } = {
     defaultView: "list",
@@ -156,12 +163,46 @@ function Enterprise({ direct }: { direct?: string } = {}) {
     { id: "pack", kind: "navigate", label: "办理装箱", permissions: permit("handovers:manage"), to: destination("containers-pack", { enterpriseId }) },
     { id: "tracking", kind: "navigate", label: "登记来源轨迹", permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId: "new", mode: "tracking" }) }
   ]} view={<Tabs activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as ContainerRecordKind); setError(undefined); }} />}>
-    {error && <Alert type="warning" title={error === "containerId" ? "请输入完整的箱档案编号" : "请输入完整的订单编号"} />}
+    {error && <Alert type="warning" title={error === "targetId" ? "请输入完整的定位对象编号" : error === "containerId" ? "请输入完整的箱档案编号" : "请输入完整的订单编号"} />}
     <MultimodalList<ContainerRecord> key={kind} caption={kinds[kind]} cardView={containerCardView} controls={<>
-      <AppliedListSearch key={"keyword-"+kind} label={hint} placeholder={hint} maxLength={100} value={search}
+      <AppliedListSearch key={"keyword-"+kind+reset} label={hint} placeholder={hint} maxLength={100} value={search}
         onApply={value => { setError(undefined); setFilters({ ...filters, search:value, offset:0 }); }} />
-      <AppliedListSearch key={kind} label="箱档案编号" placeholder="完整箱档案编号" value={containerId} onEdit={() => { if (error === "containerId") setError(undefined); }} onApply={value => apply("containerId", value)} />
-      {kind === "binding" && <AppliedListSearch label="关联订单编号" placeholder="完整订单编号" value={orderId} onEdit={() => { if (error === "orderId") setError(undefined); }} onApply={value => apply("orderId", value)} />}
+      {stateChoices.length > 0 && <ListFilterItem label="记录状态" active={!!state}>
+        <Select aria-label="记录状态" allowClear value={state || undefined} placeholder="全部状态"
+          options={stateChoices.map(value => ({ value, label: states[value] }))}
+          onChange={value => setFilters({ ...filters, state: value || "", offset: 0 })} />
+      </ListFilterItem>}
+      {kind === "tracking" && <ListFilterItem label="定位对象" active={!!targetKind}>
+        <Select aria-label="定位对象" allowClear value={targetKind || undefined} placeholder="全部对象"
+          options={[{ value:"container", label:"集装箱" },{ value:"resource", label:"运输资源" },{ value:"trip", label:"趟次" }]}
+          onChange={value => { setError(undefined); setFilters({ ...filters, targetKind: value || "", targetId: "", offset: 0 }); }} />
+      </ListFilterItem>}
+      {kind === "tracking" && <AppliedListSearch key={"target-" + targetKind + reset} label="定位对象编号" placeholder="箱档案、运输资源或趟次编号"
+        value={targetId || ""} onEdit={() => { if (error === "targetId") setError(undefined); }}
+        onApply={value => {
+          if (value && !ContainerQuery.shape.containerId.safeParse(value).success) return setError("targetId");
+          setError(undefined); setFilters({ ...filters, targetId: value, offset: 0 });
+        }} />}
+      {kind === "tracking" && <ListFilterItem label="轨迹质量" active={!!quality}>
+        <Select aria-label="轨迹质量" allowClear value={quality || undefined} placeholder="全部质量"
+          options={[{value:"reported",label:"已上报"},{value:"verified",label:"已核实"},{value:"suspect",label:"存疑"},{value:"invalid",label:"无效"}]}
+          onChange={value => setFilters({ ...filters, quality: value || "", offset: 0 })} />
+      </ListFilterItem>}
+      {kind === "tracking" && <ListFilterItem label="发生日期" active={!!occurredFrom}>
+        <DatePicker.RangePicker placeholder={["发生开始日期","发生截止日期"]}
+          value={occurredFrom && occurredUntil ? [dayjs(occurredFrom),dayjs(occurredUntil).subtract(1,"day")] : null}
+          onChange={dates => setFilters({ ...filters, offset: 0, occurredFrom: dates?.[0]?.startOf("day").toISOString() ?? "",
+            occurredUntil: dates?.[1]?.startOf("day").add(1,"day").toISOString() ?? "" })} />
+      </ListFilterItem>}
+      {kind !== "tracking" && <AppliedListSearch key={kind+reset} label="箱档案编号" placeholder="完整箱档案编号" value={containerId} onEdit={() => { if (error === "containerId") setError(undefined); }} onApply={value => apply("containerId", value)} />}
+      {kind === "binding" && <AppliedListSearch key={"order-"+reset} label="关联订单编号" placeholder="完整订单编号" value={orderId} onEdit={() => { if (error === "orderId") setError(undefined); }} onApply={value => apply("orderId", value)} />}
+      {/* 一次写入完整条件，避免逐个清除时后一个回调带回前一个旧值。 */}
+      {!!(error || search || containerId || orderId || state || targetKind || targetId || quality || occurredFrom || occurredUntil) &&
+        <Button type="text" data-list-filter-reset onClick={() => {
+          setError(undefined); setReset(previous => previous + 1);
+          setFilters({ offset: 0, limit, containerId: "", orderId: "", search: "", state: "", targetKind: "", targetId: "",
+            quality: "", occurredFrom: "", occurredUntil: "" });
+        }}>清除筛选</Button>}
     </>} query={query} queryKey={key} rowKey={row => row.value.id} pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }} columns={[
       { title: kind === "tracking" ? "轨迹来源" : "箱号 / 档案", key: "object", ...columnRole.primary(200), render: (_, row) => <DataTableText
         primary={row.kind === "container" || row.kind === "binding" ? row.value.identifier : row.kind === "tracking" ? row.value.provider : <ShortCode value={row.value.containerId} />}

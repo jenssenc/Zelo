@@ -1,5 +1,7 @@
 # 箱货与来源轨迹
 
+原记录列表按本企业权限先筛状态和来源再计数分页。轨迹的定位对象为集装箱、运输资源或趟次。发生时间按 UTC 比较，包含开始时刻、不含结束时刻；不以接收时间代替。
+
 [入口](index.ts) → [应用服务](service.ts) → [唯一箱与授权](registry.ts)、[装拆与换封](packing.ts)、[运单参加者](loading.ts)及[轨迹登记及投影](tracking.ts) → [原SQL事务仓储](mysql.ts)。普通后台贡献在 [containersPages](../../../admin/handovers/containers/index.tsx)，客户HTTP适配在 [client.ts](client.ts)，网站贡献在 [transportTrackingClientRoutes](../../../../../apps/multimodal-web/src/transport/tracking.ts)。
 
 ## 中心接点
