@@ -136,6 +136,7 @@ import type { ReportingPermission } from "./reporting/contracts";
 import type { ReportingRepository } from "./reporting/ports";
 
 import { createMultimodalFinanceSources, financeContext } from "./finance-sources";
+import { createCloseoutContractFeesSource } from "./settlements/closeout-obligations";
 import { createCloseoutDetailsParticipant } from "./settlements/closeout-details";
 import { createMultimodalCloseoutSource } from "./finance-closeout-sources";
 import { createMultimodalReportingSources } from "./finance-reporting-sources";
@@ -583,11 +584,17 @@ export class MultimodalService {
       orders: () => this.orders, plans: () => this.transportPlans, waybills: () => this.waybills, exceptions: () => this.exceptions,
     });
     financeSources.settlements.closeoutDetailsRead = closeoutDetails.assertReadIn;
+    const contractFees = createCloseoutContractFeesSource({
+      runner: settlementAuthority, readOrder: financeSources.readOrder, contextIn: financeContext,
+      nativeIn: (store, access) => multimodalNative(financeContext(store, access).store),
+      plans: () => this.transportPlans,
+    });
+    financeSources.settlements.closeoutContractFeesRead = contractFees.assertReadIn;
+    const originalCloseout = createMultimodalCloseoutSource({ runner: settlementAuthority, readOrder: financeSources.readOrder,
+      orders: () => this.orders, exceptions: () => this.exceptions, costBasis: this.directCostBasis,
+      claimFinance: claimParticipants.claimFinance, failedRefundIn: subdomains.refundFollowupResolutionIn });
     financeSources.settlements.closeout = subdomains.statementDisputeParticipants.wrapCloseoutSource(
-      closeoutDetails.wrapCloseoutSource(createMultimodalCloseoutSource({ runner: settlementAuthority, readOrder: financeSources.readOrder,
-        orders: () => this.orders,
-        exceptions: () => this.exceptions, costBasis: this.directCostBasis, claimFinance: claimParticipants.claimFinance,
-        failedRefundIn: subdomains.refundFollowupResolutionIn })));
+      contractFees.wrapCloseoutSource(closeoutDetails.wrapCloseoutSource(originalCloseout)));
     financeSources.settlements.changedIn = subdomains.invoiceRedCorrectionParticipants.settlementChangedIn;
     financeSources.settlements.invoiceCloseout = subdomains.invoiceRedCorrectionParticipants.invoiceCloseout;
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);

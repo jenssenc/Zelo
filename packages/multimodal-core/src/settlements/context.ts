@@ -71,6 +71,14 @@ export class SettlementContextRunner {
     const source = await this.sources.business?.(store, access, enterprise.id, value.business);
     if (value.tenantId !== access.tenantId || value.enterpriseId !== enterprise.id || !source || source.tenantId !== access.tenantId || source.enterpriseId !== enterprise.id
       || source.business.kind !== value.business.kind || source.business.id !== value.business.id) throw new MultimodalError("denied", "当前身份不可读取原结单业务");
+    const fees = value.contractFees;
+    if (fees && (fees.tenantId !== value.tenantId || fees.enterpriseId !== value.enterpriseId
+      || fees.business.kind !== value.business.kind || fees.business.id !== value.business.id))
+      throw new MultimodalError("denied", "原结单收费行越出当前业务范围");
+    if (fees?.rows.some(row => row.contract.kind === "commission" || row.source.kind === "commission" || row.direction === "payable")) {
+      if (!this.sources.closeoutContractFeesRead) throw new MultimodalError("denied", "缺少原结单采购收费行的当前读权来源");
+      await this.sources.closeoutContractFeesRead(context, fees);
+    }
     if (value.details) {
       if (!this.sources.closeoutDetailsRead) throw new MultimodalError("denied", "结单明细缺少当前读取权限来源");
       await this.sources.closeoutDetailsRead(context, value.business, value.details);

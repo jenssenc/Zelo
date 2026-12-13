@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
-import { AllocateDirectCost, BusinessReference, CloseoutDetails, CloseoutSchema, CloseoutViewSchema, CostAllocationSchema, CreateCloseout, ExportCloseout, SettlementExportSchema, SettlementQuery,
+import { AllocateDirectCost, BusinessReference, CloseoutContractFees, CloseoutDetails, CloseoutSchema, CloseoutViewSchema, CostAllocationSchema, CreateCloseout, ExportCloseout, SettlementExportSchema, SettlementQuery,
   type Closeout, type CostAllocation } from "./contracts";
 import type { SettlementContext, SettlementContextRunner } from "./context";
 import { activeRefund, chargeBalance, moneyCents, movementBalance, settlementConflict, splitDirectCost } from "./ledger";
@@ -71,10 +71,14 @@ export class SettlementCloseoutService {
     const source = this.runner.sources.invoiceCloseout ? await this.runner.sources.invoiceCloseout(context.store, context.access, enterpriseId, business, original!) : original!;
     if (source.tenantId !== original!.tenantId || source.enterpriseId !== original!.enterpriseId || source.business.kind !== business.kind || source.business.id !== business.id
       || !original!.financialSourceComplete && source.financialSourceComplete || source.fulfillmentComplete !== original!.fulfillmentComplete
-      || source.documentsComplete !== original!.documentsComplete || source.invoicesComplete !== original!.invoicesComplete)
+      || source.documentsComplete !== original!.documentsComplete || source.invoicesComplete !== original!.invoicesComplete
+      || JSON.stringify(source.contractFees) !== JSON.stringify(original!.contractFees))
       settlementConflict("票据结单参加者不能改写原业务范围或补造完整性");
     reasons.push(...source!.reasons);
     const details = source!.details ? CloseoutDetails.parse(source!.details) : null;
+    const contractFees = source!.contractFees ? CloseoutContractFees.parse(source!.contractFees) : undefined;
+    if (contractFees && (contractFees.tenantId !== context.access.tenantId || contractFees.enterpriseId !== enterpriseId
+      || contractFees.business.kind !== business.kind || contractFees.business.id !== business.id)) settlementConflict("合同收费行与原结单业务不一致");
     if (!details) reasons.push("原数量、单证、异常、票据义务及附件明细尚未接入，结单资料不完整");
     if (details && details.sourceVersion !== source!.sourceVersion) settlementConflict("结单明细与原来源版本不一致");
     if (!source!.financialSourceComplete) {
@@ -126,7 +130,7 @@ export class SettlementCloseoutService {
     financialBlockers.push(...payment.financialBlockers); if (payment.facts.length) financialFacts.push(payment.facts);
     const fingerprint = createHash("sha256").update(JSON.stringify({ source, financialFacts })).digest("hex");
     return { business, fulfillmentComplete: source!.fulfillmentComplete, documentsComplete: source!.documentsComplete, invoicesComplete: source!.invoicesComplete,
-      details, reasons: [...new Set([...reasons, ...financialBlockers])], balances, movements: movementBalances, sourceFingerprint: fingerprint, financialBlockers };
+      details, ...(contractFees ? { contractFees } : {}), reasons: [...new Set([...reasons, ...financialBlockers])], balances, movements: movementBalances, sourceFingerprint: fingerprint, financialBlockers };
   }
   get(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const business = BusinessReference.parse(input);

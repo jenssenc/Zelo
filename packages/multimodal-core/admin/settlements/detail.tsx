@@ -1,5 +1,6 @@
 /** 原账详情及财务结单读取；退款、收入、款项和票据状态分别显示，不合并为单个已完成标记。 */
 import { columnRole, RowAction, ShortCode } from "../list-ui";
+import { CloseoutContractFeeReview } from "./closeout-review";
 import { useFinanceObserver } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -294,6 +295,7 @@ function SettlementCloseout() {
         { key: "invoice", label: "发票", value: value.current.invoicesComplete === null ? "待核" : value.current.invoicesComplete ? "已齐备" : "尚有后续义务" }
       ]} />{value.originalReportChanged && <Alert type="warning" title="原报告后出现账务或依据变化，财务已重开待处理" />}
         {value.current.reasons.map((reason, index) => <Alert key={`${index}:${reason}`} type="info" title={reason} />)}</ListSection>
+      {value.current.contractFees && <CloseoutContractFeeReview value={value.current.contractFees} disabled={query.isFetching || downloading} />}
       <ListSection title="实际费用余额"><Table rowKey="chargeId" pagination={false} dataSource={value.current.balances} columns={[
         { title: "费用编号", dataIndex: "chargeId", ...columnRole.primary(168), render: feeLink }, { title: "确认净额", key: "net", ...columnRole.money(126), render: (_, row) => money(row.amounts.net) }, { title: "含税额", key: "gross", ...columnRole.money(126), render: (_, row) => money(row.amounts.gross) },
         { title: "净收付", key: "settled", ...columnRole.money(126), render: (_, row) => money(row.settledGross) }, { title: "待收付／应退", key: "balance", ...columnRole.money(126), render: (_, row) => money(row.outstandingGross) }
