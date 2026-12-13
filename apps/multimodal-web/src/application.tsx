@@ -39,7 +39,7 @@ import { withCustomerStatementPaymentSlots } from "./messages/statement-payments
 import { withCustomerTransferProgressSlots } from "./messages/customer-transfer-progress";
 import { withCustomerInvoiceColourLinks } from "./messages/invoice-colour-links";
 import { withCustomerOrderTransportProgress } from "./transport/order-progress";
-import { withCustomerTransportTaskPanel } from "./transport/task-panel";
+import { CustomerTaskContext, withCustomerTransportTaskPanel } from "./transport/task-panel";
 import type { CustomerTransportTaskFlow } from "./transport/task-flow";
 import { portalClientRoutes } from "./portal/client";
 import { MultimodalDualZoneWebsite } from "./portal/dual-zone";
@@ -110,6 +110,7 @@ export function createMultimodalWebsite(input: {
   const ClientCenter = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" {...slots} />;
   const applicantTransport = input.messageWorkItems ? { http: input.messageWorkItems, session: input.session } : undefined;
   const Website = () => (
+    <CustomerTaskContext.Provider value={input.transportTasks}>
     <MultimodalDualZoneWebsite
       applicantTransport={applicantTransport}
       view={view}
@@ -117,6 +118,7 @@ export function createMultimodalWebsite(input: {
       renderClientCenter={() => <ClientCenter />}
       clientSlots={slots}
     />
+    </CustomerTaskContext.Provider>
   );
   return { Website, ClientCenter, view, dispose: () => { view.dispose(); runtime.dispose(); } };
 }

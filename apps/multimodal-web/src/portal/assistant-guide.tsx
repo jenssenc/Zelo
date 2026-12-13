@@ -1,5 +1,6 @@
-/** 本人业务摘要与入口分流。正式任务只在原详情中按会话、发布与对象权限执行。 */
-import { useEffect, useState } from "react";
+/** 本人业务摘要与入口分流。查运任务复用原合同详情的读取、执行与恢复。 */
+import { CustomerTaskContext, WorkspaceTracking } from "../transport/task-panel";
+import { useContext, useEffect, useState } from "react";
 import { clientScopeKey, type ClientItem, type ClientView, type ClientDestination } from "@rental-os/platform-client-contracts";
 import { Sparkles } from "lucide-react";
 import { Button } from "@/registry/components/button/button";
@@ -35,6 +36,9 @@ interface Workspace {
 // 只有明确选择后才读取原列表。代次或客户范围改变即清除，详情仍走原页面的独立准入。
 function MyRecords({workspace,route,open}:{workspace:Workspace;route:string;open:(route:string)=>void}) {
   const {view,navigate}=workspace;
+  const flow=useContext(CustomerTaskContext);
+  const [contract,chooseContract]=useState<string>();
+  const tracking=route==="transport-orders";
   const {generation,session}=view.getSnapshot();
   const owner=session.status==="authenticated"?clientScopeKey(session.scope):"";
   const [attempt,retry]=useState(0);
@@ -59,14 +63,22 @@ function MyRecords({workspace,route,open}:{workspace:Workspace;route:string;open
     },undefined,{request}).then(rows=>{if(current())setResult(rows);},()=>{if(current())setResult(null);});
     return ()=>{active=false;stop();view.runtime.cancel(slot);};
   },[view,owner,generation,route,attempt]);
+  const selected=result?.find(row=>row.id===contract);
   return <div className="mm-guide-results" aria-live="polite">
     {result===undefined ? <p>正在查询…</p> : !result ? <div className="mm-guide-actions"><p>暂时无法读取。</p><Button size="sm" type="button" variant="secondary" onClick={()=>retry(n=>n+1)}>重新查询</Button></div> :
       result.length===0 ? <p>当前没有可查看的记录。</p> : result.map(item=>
         <div key={item.id} className="mm-guide-row">
           <div><strong>{item.title}</strong>{item.status && <span> · {item.status}</span>}
             {(route==="transport-quotes" || route==="transport-bookings") && item.detail && <p>{item.detail}</p>}</div>
-          <Button type="button" size="sm" variant="secondary" onClick={()=>navigate(item.destination!)}>查看详情</Button>
+          <div className="mm-guide-actions">
+            {tracking && flow && <Button type="button" size="sm" aria-pressed={item.id===contract}
+              onClick={()=>chooseContract(item.id===contract?undefined:item.id)}>{item.id===contract?"收起":"Agent 查运"}</Button>}
+            <Button type="button" size="sm" variant="secondary" onClick={()=>navigate(item.destination!)}>查看详情</Button>
+          </div>
         </div>)}
+    {tracking && !flow && <p>本站暂未开通 Agent 查运，已有订单可从合同详情查看运输进度。</p>}
+    {tracking && flow && selected && <div><strong>{selected.title}</strong>
+      <WorkspaceTracking key={selected.id} item={selected} view={view}/></div>}
     <Button type="button" size="sm" variant="ghost" onClick={()=>open(route)}>进入{({ "transport-orders":"我的订单","transport-quotes":"我的报价","transport-bookings":"班期申请","transport-demands":"我的需求","customer-finance":"账务中心" } as Record<string,string>)[route]}</Button>
   </div>;
 }

@@ -116,6 +116,11 @@ export function createCustomerTransportTaskFlow(http: OrdersClientRequest, store
         else if (current.kind !== "empty") return current;
 
         const operationId = globalThis.crypto.randomUUID();
+        // 仅对全新定位检查选装宿主。缺少服务时不留下永远无法核对的待办，旧操作仍只查原号。
+        const probe = await client.readPreparation(order.id, operationId, life, order.offset, order.section);
+        life.assertCurrent();
+        if (probe.state !== "not_observed" || (await retained(order, owner, life)).size)
+          throw new ClientError("operation_pending");
         await remember(order, owner, life, "prepare", operationId);
         const { original } = await client.prepare(order, operationId, life, focus);
         return original ? create(order, original, owner, life) : { kind: "checking" };

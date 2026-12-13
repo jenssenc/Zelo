@@ -1,7 +1,7 @@
 /** The signed customer order page owns the task entry and cancels stale replies. */
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { z } from "zod";
-import { ClientError, clientScopeKey } from "@rental-os/platform-client-contracts";
+import { ClientError, clientScopeKey, type ClientItem, type ClientView, type ClientPageData } from "@rental-os/platform-client-contracts";
 import type { ClientPageSupplementContext, ClientShellProps } from "@rental-os/platform-client-web/customer";
 import type { CustomerTransportTrackingFocus } from "@rental-os/multimodal-core/client-transport-task";
 import { TRANSPORT_CLIENT_ROUTES } from "./index";
@@ -22,21 +22,65 @@ type PanelStatus = CustomerTransportTaskState | { kind: "loading" | "running" | 
 type Interaction = "read" | "advance" | "repeat";
 
 type ExplanationSection = "summary" | "cargo" | "prices" | "plans";
-function TransportTaskPanel({ context, flow, order, project = false, explanation = false, onPage }: {
-  context: ClientPageSupplementContext; flow: CustomerTransportTaskFlow; order: z.infer<typeof basis> & { offset?: number; section?: ExplanationSection }; project?: boolean; explanation?: boolean; onPage?(offset: number): void;
+export const CustomerTaskContext = createContext<CustomerTransportTaskFlow | undefined>(undefined);
+
+function orderBasis(page:ClientPageData, id:string) {
+  if (!page.items.some(item=>item.destination && local(item.destination.routeId)==="transport-exceptions"
+    && item.destination.params?.id===id)) return;
+  try {
+    const value=basis.parse(JSON.parse(page.actionBasis ?? "null"));
+    if(value.id===id) return value;
+  } catch { return; }
+}
+
+/** 工作台选择只定位合同。重新读取原详情并取得修订，再使用详情的任务、结果和原号。 */
+export function WorkspaceTracking({view,item}:{view:ClientView;item:ClientItem}) {
+  const flow=useContext(CustomerTaskContext);
+  const {generation,session}=view.getSnapshot();
+  const id=item.destination?.params?.id, routeId=item.destination?.routeId;
+  const [detail,setDetail]=useState<ClientPageData|null>();
+  const owner=session.status==="authenticated" ? clientScopeKey(session.scope) : "";
+  useEffect(()=>{
+    if(!flow || !id || !routeId || !owner || local(routeId)!==TRANSPORT_CLIENT_ROUTES.order) return;
+    const source=view.runtime.routes.find(r=>r.id===routeId);
+    if(!source) return;
+    const slot="workspace-contract:"+generation;
+    const request={params:{id},search:""};
+    let active=true;
+    const current=()=>{
+      const now=view.getSnapshot();
+      return active && now.generation===generation && !now.sessionBusy && now.session.status==="authenticated"
+        && now.session.scope.principal.audience==="client" && clientScopeKey(now.session.scope)===owner;
+    };
+    const stop=view.subscribe(()=>{if(!current()){active=false;view.runtime.cancel(slot);setDetail(null);}});
+    void view.runtime.withAccess(routeId,"page",slot,(scope,life)=>source.load(request,scope,life),undefined,{request})
+      .then(page=>{if(current())setDetail(page);},()=>{if(current())setDetail(null);});
+    return ()=>{active=false;stop();view.runtime.cancel(slot);};
+  },[flow,view,generation,owner,routeId,id]);
+  if(!flow || !id || !routeId || !owner) return null;
+  if(detail===undefined)return <p role="status">正在核对合同…</p>;
+  const order=detail && orderBasis(detail,id);
+  if(!detail || !order)return <p role="status">该合同暂时无法查询运踪，请核对合同详情。</p>;
+  return <TransportTaskPanel workspace order={order} flow={flow}
+    context={{view,routeId,generation,disabled:false,page:detail,locale:"zh-CN"}}/>;
+}
+
+function TransportTaskPanel({ context, flow, order, project = false, explanation = false, onPage, workspace=false }: {
+  workspace?:boolean; context: Pick<ClientPageSupplementContext,"view"|"page"|"routeId"|"generation"|"disabled"|"locale">; flow: CustomerTransportTaskFlow; order: z.infer<typeof basis> & { offset?: number; section?: ExplanationSection }; project?: boolean; explanation?: boolean; onPage?(offset: number): void;
 }) {
   const { view, page, routeId, generation, disabled, locale } = context, { session } = view.getSnapshot();
   const owner = session.status === "authenticated" && session.scope.principal.audience === "client" ? clientScopeKey(session.scope) : undefined;
-  const title = useId(), slot = `transport-task:${generation}`, { id, revision, offset, section } = order;
+  const title = useId(), slot = `${workspace?"workspace":"detail"}-transport-task:${generation}`, { id, revision, offset, section } = order;
   const attempt = useRef<symbol | undefined>(undefined);
   const [latest, setLatest] = useState<{ owner: string; page: typeof page; status: PanelStatus }>();
   const state: PanelStatus = latest && latest.owner === owner && latest.page === page ? latest.status : { kind: "loading" };
   const isCurrent = useCallback(() => {
     const now = view.getSnapshot();
-    return Boolean(owner && !disabled && now.generation === generation && now.destination?.routeId === routeId
-      && now.destination.params?.id === id && now.page.status === "ready" && now.page.data === page && !now.busy
+    return Boolean(owner && !disabled && now.generation === generation && !now.sessionBusy && !now.busy
+      && (workspace || (now.destination?.routeId === routeId && now.destination.params?.id === id
+        && now.page.status === "ready" && now.page.data === page))
       && now.session.status === "authenticated" && now.session.scope.principal.audience === "client" && clientScopeKey(now.session.scope) === owner);
-  }, [view, page, routeId, generation, disabled, owner, id]);
+  }, [view, page, routeId, generation, disabled, owner, id, workspace]);
   const interact = useCallback((intent: Interaction, tracking?: CustomerTransportTrackingFocus) => {
     if (!owner || attempt.current || !isCurrent()) return;
     const ownAttempt = Symbol(); attempt.current = ownAttempt;
@@ -189,12 +233,9 @@ export function withCustomerTransportTaskPanel(flow: CustomerTransportTaskFlow, 
       return <><TransportTaskPanel key={`${context.generation}:${id}:${project.data.revision}:${project.data.offset}`} context={context}
         flow={projectFlow} order={project.data} project />{child}</>;
     }
-    if (local(context.routeId) !== TRANSPORT_CLIENT_ROUTES.order || !context.page.items.some(item => item.destination
-      && local(item.destination.routeId) === "transport-exceptions" && item.destination.params?.id === id)) return child;
-    let value: unknown;
-    try { value = JSON.parse(context.page.actionBasis ?? "null"); } catch { return child; }
-    const order = basis.safeParse(value);
-    if (!order.success || order.data.id !== id) return child;
-    return <><TransportTaskPanel key={`${context.generation}:${id}:${order.data.revision}`} context={context} flow={flow} order={order.data} />{child}</>;
+    if (!id || local(context.routeId) !== TRANSPORT_CLIENT_ROUTES.order) return child;
+    const order = orderBasis(context.page,id);
+    if (!order) return child;
+    return <><TransportTaskPanel key={`${context.generation}:${id}:${order.revision}`} context={context} flow={flow} order={order} />{child}</>;
   };
 }
