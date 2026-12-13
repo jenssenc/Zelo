@@ -157,6 +157,17 @@ export class MultimodalOrdersService {
       await this.assertReadIn(context, { kind: "demand", value: demand }, pool ? "pool" : "customer");
       const rows = await store.orders.shares(demandId);
       if (!pool) return rows;
+      // 同一次获权需求读取中汇总历史受邀企业，撤回的邀请也不得换号重复分派。
+      const invited = new Map<string, string[]>();
+      const targets = await store.orders.demandInquiries?.(demandId);
+      for (const target of targets ?? []) {
+        if (target.demandId !== demandId || target.tenantId !== access.tenantId)
+          throw new MultimodalError("state_conflict", "原询价与当前需求不符");
+        if (!access.operationsEnterpriseIds?.includes(target.enterpriseId)) continue;
+        const ids = invited.get(target.shareId) ?? [];
+        ids.push(target.enterpriseId);
+        invited.set(target.shareId, ids);
+      }
       const projects = new Map<string, TransportProject>();
       for (const share of rows) {
         const id = share.projectScope?.projectId;
@@ -167,9 +178,11 @@ export class MultimodalOrdersService {
         projects.set(id, project);
       }
       return rows.map(share => {
-        if (!share.projectScope || share.state !== "open") return share;
+        if (share.state !== "open") return share;
+        const row = targets ? { ...share, invitedEnterpriseIds: invited.get(share.id) ?? [] } : share;
+        if (!share.projectScope) return row;
         const { mode, service } = projectSnapshot(projects.get(share.projectScope.projectId)!, share);
-        return { ...share, serviceWindow: { mode, title: service.title, fromAt: service.fromAt, untilAt: service.untilAt } };
+        return { ...row, serviceWindow: { mode, title: service.title, fromAt: service.fromAt, untilAt: service.untilAt } };
       });
     });
   }

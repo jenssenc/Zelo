@@ -49,6 +49,7 @@ export const DemandShareSchema = z.object({ ...stamp, demandId: Id, parentShareI
 export type DemandShare = z.infer<typeof DemandShareSchema>;
 // 分派视图只带本段服务名称和约定时间，不把其他合同、授权及价格混入原份额。
 export const PoolShareSchema = DemandShareSchema.extend({
+  invitedEnterpriseIds: z.array(Id).optional(),
   serviceWindow: ContractProjectSnapshot.shape.service.pick({ title: true, fromAt: true, untilAt: true })
     .extend({ mode: ContractProjectSnapshot.shape.mode }).strict().optional()
 });

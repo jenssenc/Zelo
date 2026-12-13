@@ -59,9 +59,9 @@ export function OrderOperationFeedback({ operation, error }: { operation: Return
     {operation.unknown && <Alert type="warning" title="原结果待核对" description={`保留操作号 ${operation.operationId}，核清前不要重复提交。`} />}
     {!operation.unknown && Boolean(operation.failure || error) && <Alert type="error" title="本次办理未保存" description={transportOperationFailure(operation.failure || error)} />}</>;
 }
-export function OrderChoice({ kind, enterpriseId, customerId, userId, value, onChange, disabled, multiple = false }: {
+export function OrderChoice({ kind, enterpriseId, customerId, userId, value, onChange, disabled, multiple = false, invited }: {
   kind: "enterprise" | "customer" | "account" | "rule" | "coupon"; enterpriseId?: string; customerId?: string; userId?: string;
-  value?: string | string[] | null; onChange?: (value: string | string[] | null) => void; disabled: boolean; multiple?: boolean;
+  value?: string | string[] | null; onChange?: (value: string | string[] | null) => void; disabled: boolean; multiple?: boolean; invited?: readonly string[];
 }) {
   const { request, queryKey } = useCoreRequest(), { can } = useOrdersNavigation(), [offset, setOffset] = useState(0), [search, setSearch] = useState("");
   const permissions = { enterprise: "enterprise:read", customer: "parties:read", account: "accounts:read", rule: "billing:read", coupon: "benefits:read" }, allowed = can(permissions[kind]);
@@ -78,7 +78,8 @@ export function OrderChoice({ kind, enterpriseId, customerId, userId, value, onC
   for (const id of current) if (!options.some(option => option.value === id)) options.push({ value: id, label: `原已选资料 ${id}` });
   return <>{kind !== "account" && <Input value={search} aria-label="搜索原资料" placeholder="按名称搜索原资料" disabled={disabled || !allowed}
     onChange={event => { setSearch(event.target.value); setOffset(0); }} />}
-    <Select value={value ?? undefined} mode={multiple ? "multiple" : undefined} disabled={disabled || !allowed || Boolean(query.error)} options={options} allowClear
+    <Select value={value ?? undefined} mode={multiple ? "multiple" : undefined} disabled={disabled || !allowed || Boolean(query.error)} options={kind === "enterprise" && invited?.length ? options.map(row => invited.includes(row.value)
+      ? { ...row, disabled: true, label: row.label + "（已询价）" } : row) : options} allowClear
       onChange={(next: string | string[] | undefined) => onChange?.(next ?? (multiple ? [] : null))} />
     {kind !== "account" && <><Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页</Button>
       <Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页</Button></>}

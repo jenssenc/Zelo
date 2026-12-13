@@ -32,6 +32,7 @@ export interface OrdersRepository {
   save(document: OrderDocument, expectedRevision: number): Promise<void>;
   lockShare(id: string): Promise<void>;
   shares(demandId: string): Promise<OrderRecordOf<"share">[]>;
+  demandInquiries?(demandId: string): Promise<OrderRecordOf<"inquiry">[]>;
   inquiries(shareId: string): Promise<OrderRecordOf<"inquiry">[]>;
   latestQuote(inquiryId: string): Promise<OrderRecordOf<"quote"> | undefined>;
   /** 当前正式发出的报价；草稿及待审修订不替代它。时效由办理动作复核。 */

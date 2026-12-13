@@ -84,6 +84,7 @@ export class MysqlOrdersRepository implements OrdersRepository {
     return rows.map(row => this.decode(row).value as OrderRecordOf<Kind>);
   }
   shares(demandId: string) { return this.related("share", sql`c.demand_id=${demandId}`); }
+  demandInquiries(demandId: string) { return this.related("inquiry", sql`c.demand_id=${demandId}`); }
   inquiries(shareId: string) { return this.related("inquiry", sql`c.share_id=${shareId}`); }
   deliveries(orderId: string) { return this.related("delivery", sql`c.order_id=${orderId}`); }
   recurringBatches(templateId: string) { return this.related("demand", sql`c.template_id=${templateId}`); }
