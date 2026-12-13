@@ -12,7 +12,7 @@ import { createInvoiceRequestSplitServices, type InvoiceRequestSplitModuleContex
 const files = ["contracts", "http", "index", "integrity", "module", "mysql", "nest", "operations", "ports", "selection", "service", "services", "client", "red-observer"];
 export const invoiceRequestSplitModule = {
   id: "finance-invoice-request-splits", createServices: createInvoiceRequestSplitServices,
-  http: INVOICE_REQUEST_SPLIT_HTTP, serviceHttp: {}, permissions: [],
+  http: INVOICE_REQUEST_SPLIT_HTTP as typeof INVOICE_REQUEST_SPLIT_HTTP, serviceHttp: {}, permissions: [],
   openApiSchema(schema) {
     // 公开文档沿原字段合同投影；跨子申请的200行约束仍由原运行时refine执行。
     const fingerprint = z.string().regex(/^[a-f0-9]{64}$/), parts = InvoiceSplitParts.innerType();

@@ -47,7 +47,7 @@ const modules = ["assessment", "authority", "client", "contracts", "customer-con
   "operations", "ports", "refund", "service", "services", "module", "module-http", "nest"];
 export const prepaidBalanceModule = {
   id: "finance-prepaid-balances", createServices: createPrepaidBalanceServices,
-  http: MULTIMODAL_PREPAID_BALANCE_HTTP, serviceHttp: {}, permissions: [], openApiSchema: prepaidOpenApiSchema,
+  http: MULTIMODAL_PREPAID_BALANCE_HTTP as typeof MULTIMODAL_PREPAID_BALANCE_HTTP, serviceHttp: {}, permissions: [], openApiSchema: prepaidOpenApiSchema,
   controllers: [PrepaidBalanceController], providers: [], adminEntry: "admin/settlements/prepaid-balances.tsx",
   assets: ["admin/settlements/prepaid-balances.tsx", "admin/settlements/prepaid-operation.ts", "src/settlements/prepaid-balances/README.md",
     ...modules.flatMap(name => [`src/settlements/prepaid-balances/${name}.ts`, `dist/settlements/prepaid-balances/${name}.js`, `dist/settlements/prepaid-balances/${name}.d.ts`])]

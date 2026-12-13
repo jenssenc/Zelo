@@ -7,7 +7,7 @@ import { createStatementDisputeServices, type StatementDisputeModuleContext, typ
 const files = ["authority", "client", "contracts", "exposure", "http", "index", "integrity", "invoice-changes", "line-decisions", "module", "mysql", "nest", "operations", "ports", "service", "services"];
 export const statementDisputeModule = {
   id: "finance-statement-disputes", createServices: createStatementDisputeServices,
-  http: STATEMENT_DISPUTE_HTTP, serviceHttp: {}, permissions: [], openApiSchema: () => undefined,
+  http: STATEMENT_DISPUTE_HTTP as typeof STATEMENT_DISPUTE_HTTP, serviceHttp: {}, permissions: [], openApiSchema: () => undefined,
   controllers: [StatementDisputeController], providers: [{ provide: STATEMENT_DISPUTE_SERVICE, inject: [MULTIMODAL_HTTP_SERVICE],
     useFactory(service: StatementDisputeModuleServices) {
       if (!service.statementDisputes) throw new Error("原企业服务尚未装配逐行对账子域"); return service.statementDisputes;
