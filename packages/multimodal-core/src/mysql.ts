@@ -65,7 +65,7 @@ import { decodeInvoiceResult } from "./invoices/receipts";
 import { MysqlReportingRepository } from "./reporting/mysql";
 import { decodeReportingResult } from "./reporting/receipts";
 import { createOperationsCaseRepository, decodeOperationsCaseReceipt } from "./operations-storage";
-import { platformOperationsAuthority } from "./operations-sources";
+import { platformOperationsAuthority, requirePlatformOperations } from "./operations-sources";
 import { isKnowledgeBindingOperationReceipt, isOperationsCaseReceipt, isPrepaidOperationReceipt, isCarrierConnectionScopeOperationReceipt, isInvoiceRequestSplitOperationReceipt } from "./service";
 import { MysqlPaymentIntegrationRepository, decodePaymentIntegrationReceipt } from "./integrations/payments/mysql";
 import { decodeCarrierReceipt, MysqlCarrierRepository } from "./integrations/carriers/mysql";
@@ -188,6 +188,27 @@ class MysqlEnterpriseRepository implements MultimodalRepository {
   async flushCommunications() { await this.communications.flushEvents(); }
   private write() { if (!this.writable) throw new MultimodalError("denied", "只读事务不能办理业务"); }
   private own(value: Enterprise) { if (value.tenantId !== this.tenantId) throw new MultimodalError("denied", "对象不属于当前租户"); }
+  async operationsDirectory(access: import("./reporting/operations/service").OperationsAccess) {
+    requirePlatformOperations(access);
+    if (access.tenantId !== this.tenantId) throw new MultimodalError("denied", "运营目录不属于当前租户");
+    // 当前企业集合仍须完整。按原主键顺读有限批次，避免每次读取联系人、登记材料和每页重复 COUNT。
+    const entry = EnterpriseSchema.pick({ id: true, tenantId: true, legalName: true, revision: true }).strict();
+    const result: Array<Pick<Enterprise, "id" | "tenantId" | "legalName" | "revision">> = [];
+    let after: string | undefined;
+    const seen = new Set<string>();
+    for (;;) {
+      const rows = await this.tx.$queryRaw<Array<{ id: string; tenantId: string; legalName: string; revision: number | bigint }>>(
+        sql`SELECT e.id,e.tenant_id AS tenantId,e.legal_name AS legalName,e.revision FROM multimodal_enterprises e
+          WHERE e.tenant_id=${this.tenantId} ${after ? sql`AND e.id>${after}` : empty} ORDER BY e.id LIMIT 500`);
+      for (const row of rows) {
+        if (row.tenantId !== this.tenantId || seen.has(row.id)) throw new MultimodalError("state_conflict", "运营企业目录来源异常");
+        seen.add(row.id);
+        result.push(entry.parse({ ...row, revision: Number(row.revision) }));
+      }
+      if (rows.length < 500) return result;
+      after = rows[rows.length - 1].id;
+    }
+  }
   async page(query: EnterpriseQuery, access: EnterpriseAccess) {
     const member = sql`(e.created_by=${access.userId} OR EXISTS (SELECT 1 FROM multimodal_enterprise_members m
       WHERE m.tenant_id=e.tenant_id AND m.enterprise_id=e.id AND m.user_id=${access.userId} AND m.active=TRUE))`;

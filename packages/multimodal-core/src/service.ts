@@ -196,6 +196,9 @@ export interface EnterpriseAccess {
 }
 export interface EnterpriseRepository {
   directory: DirectoryRepository;
+  /** 同租户锁内的运营授权索引，不能用于客户、政府或企业成员查询。 */
+  operationsDirectory?(access: import("./reporting/operations/service").OperationsAccess):
+    Promise<readonly Pick<Enterprise, "id" | "tenantId" | "legalName" | "revision">[]>;
   page(query: EnterpriseQuery, access: EnterpriseAccess): Promise<{ rows: Enterprise[]; total: number }>;
   find(id: string): Promise<Enterprise | undefined>;
   findByCreditCode(code: string): Promise<Enterprise | undefined>;
