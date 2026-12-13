@@ -1,5 +1,5 @@
 /** 项目事实与版本参加原订单仓储；没有卖方字段或新操作表，不把协同对象变成虚构销售主体。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty, join, sqltag as sql } from "@prisma/client/runtime/library";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
 import { TransportProjectSchema, type TransportProject } from "./project-contracts";
@@ -18,6 +18,12 @@ export class OrderProjectsMysql {
     const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM multimodal_transport_projects p JOIN multimodal_transport_project_versions v
       ON v.tenant_id=p.tenant_id AND v.id=p.id AND v.revision=p.revision WHERE p.tenant_id=${this.tenantId} AND p.id=${id}`);
     return rows[0] ? this.decode(rows[0]) : undefined;
+  }
+  async forInquiries(ids: string[]) {
+    if (!ids.length) return [];
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM multimodal_transport_projects p JOIN multimodal_transport_project_versions v
+      ON v.tenant_id=p.tenant_id AND v.id=p.id AND v.revision=p.revision WHERE p.tenant_id=${this.tenantId} AND p.id IN (${join(ids)})`);
+    return rows.map(row => this.decode(row));
   }
   async version(id: string, revision: number) {
     const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM multimodal_transport_projects p JOIN multimodal_transport_project_versions v

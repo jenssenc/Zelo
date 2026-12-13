@@ -1,7 +1,7 @@
 /** 询价、报价与合同的模块入口；宿主供原身份事务，客户读取逐对象核原成员关系并采用专用字段投影。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
-import { OrderDocumentSchema, OrdersQuery, QuoteCollectionChoices, type DemandPayload, type OrderDocument, type OrderRecordKind } from "./contracts";
+import { InquirySummary, OrderDocumentSchema, OrdersQuery, QuoteCollectionChoices, type DemandPayload, type OrderDocument, type OrderRecordKind } from "./contracts";
 import type { OrdersContext, OrdersDependencies, OrdersExecution, OrdersReadScope } from "./ports";
 import { OrdersWorkflow, orderDenied } from "./context";
 import { OrdersDemands } from "./demands";
@@ -16,7 +16,7 @@ import { OrdersContractAdjustments } from "./contract-adjustments";
 import { OrdersTrunkFormation } from "./trunk-formation";
 import { OrdersTrunkFailureRelease } from "./trunk-failure-release";
 import { CustomerOrderDocument, CustomerOrderSchema, customerQuote, customerConditionalRelease, customerPreviousPublishedQuote } from "./projections";
-import { payloadForShare, repeatDemandDraft } from "./rules";
+import { payloadForShare, repeatDemandDraft, validateShareAllocations } from "./rules";
 import { randomUUID } from "node:crypto";
 
 // 受理和内部报价都不构成成交。保留计价所需区域与节点，不改原合同使用的需求与地址快照。
@@ -118,6 +118,41 @@ export class MultimodalOrdersService {
         await this.workflow.enterprise(context, query.enterpriseId!, "orders:read"); scope = { kind: "enterprise", enterpriseId: query.enterpriseId! };
       }
       const page = await store.orders.page(query, scope);
+      // 同一企业分页只复核一次当前岗位。逐条核对隔离键，避免每行另开详情查询。
+      if (scope.kind === "enterprise" && query.kind === "inquiry" && store.orders.inquirySources) {
+        const { enterpriseId } = scope, { tenantId } = access;
+        const invited = page.rows.flatMap(row => {
+          if (row.kind !== "inquiry" || row.value.tenantId !== tenantId || row.value.enterpriseId !== enterpriseId
+            || query.shareId && row.value.shareId !== query.shareId || query.demandId && row.value.demandId !== query.demandId
+            || query.state && row.value.state !== query.state) return orderDenied("询价与本企业查询范围不符");
+          return row.value.state === "invited" ? [row.value] : [];
+        });
+        const sources = await store.orders.inquirySources(invited);
+        const demands = new Map(sources.demands.map(row => [row.id, row]));
+        const shares = new Map(sources.shares.map(row => [row.id, row]));
+        const projects = new Map(sources.projects.map(row => [row.id, row]));
+        const inquirySummaries = invited.map(row => {
+          const demand = demands.get(row.demandId), share = shares.get(row.shareId);
+          if (!demand || !share || demand.tenantId !== tenantId || share.tenantId !== tenantId || share.demandId !== demand.id)
+            return orderDenied("本企业询价与原份额不一致");
+          const { payload } = demand;
+          validateShareAllocations(payload, share.allocations);
+          const titles = new Map((payload.kind === "transport" ? payload.cargo : payload.services).map(line => [line.lineId, line.title]));
+          const lines = share.allocations.map(({ lineId, quantity, unit }) => ({ lineId, title: titles.get(lineId), quantity, unit }));
+          const base = { inquiryId: row.id, enterpriseId, demandId: demand.id, shareId: share.id, shareState: share.state, kind: payload.kind, lines };
+          if (payload.kind === "service") return InquirySummary.parse({ ...base,
+            serviceTime: { serviceFrom: payload.serviceFrom, serviceUntil: payload.serviceUntil } });
+          if (!share.projectScope || share.state !== "open") return InquirySummary.parse(base);
+          const project = projects.get(share.projectScope.projectId);
+          if (!project || project.tenantId !== tenantId || project.requesterUserId !== demand.requesterUserId || project.demandId !== demand.id)
+            return orderDenied("询价份额与原项目不一致");
+          const { mode, service, legs } = this.projects.inquiryLegs(project, share);
+          return InquirySummary.parse({ ...base, serviceWindow: { title: service.title, mode, fromAt: service.fromAt,
+            untilAt: service.untilAt, modes: legs.map(leg => leg.mode) } });
+        });
+        await this.workflow.enterprise(context, enterpriseId, "orders:read");
+        return { rows: page.rows, total: page.total, inquirySummaries };
+      }
       const rows = await Promise.all(page.rows.map(async document => { await this.assertReadIn(context, document, mode, query.enterpriseId); return this.project(context, document, mode === "customer"); }));
       return { rows, total: page.total };
     });

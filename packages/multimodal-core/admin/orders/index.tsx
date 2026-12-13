@@ -82,14 +82,15 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
   const [localKind, setLocalKind] = useMultimodalListState<BusinessList>([...queryKey, direct], "own-orders", "inquiry");
   const kind = pool ? "demand" : direct ? localKind : (Object.keys(businessLists) as BusinessList[]).find(value => value === params.kind);
   const enterpriseId = pool ? undefined : direct ?? params.enterpriseId;
-  const [filters, setFilters] = useMultimodalListState([...queryKey, enterpriseId, kind], "orders-list", { offset: 0, limit: 20, state: undefined as string | undefined, reference: "" });
+  const [filters, setFilters] = useMultimodalListState([...queryKey, enterpriseId, kind], "orders-list", { offset: 0, limit: 20, state: undefined as string | undefined, reference: "", searchBy: "demandId" as "demandId" | "shareId" });
   const [draft, setDraft] = useState<{ kind: typeof kind; value: string; invalid: boolean }>();
   const text = draft && draft.kind === kind ? draft.value : filters.reference;
   const inputError = draft?.kind === kind && draft?.invalid;
   const setInputError = (invalid: boolean) => setDraft(invalid ? { kind, value: text, invalid } : undefined);
   const { offset, limit, state, reference } = filters;
   const demandReference = kind !== "order" && kind !== "delivery";
-  const referenceLabel = demandReference ? "原需求单号" : "合同编号";
+  const byShare = kind === "inquiry" && filters.searchBy === "shareId";
+  const referenceLabel = byShare ? "需求份额编号" : demandReference ? "原需求单号" : "合同编号";
   const applySearch = (value: string) => {
     const input = value.trim(), clean = demandReference ? input : input.replace(/^MM-/iu, "");
     if (input && !identifier.safeParse(clean).success) { setInputError(true); return; }
@@ -98,10 +99,30 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
   const key = [...queryKey, "orders-list", pool, enterpriseId, kind, filters];
   const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, enabled: Boolean(kind && (pool || enterpriseId)),
     queryFn: async ({ signal }) => OrdersPage.parse(await request(pool ? "/inquiry-pool" : `/enterprises/${enterpriseId}/orders`, {
-      signal, params: { kind, offset, limit, state, ...(reference ? demandReference ? { demandId: reference } : { orderId: reference } : {}) },
+      signal, params: { kind, offset, limit, state, ...(reference ? byShare ? { shareId: reference } : demandReference ? { demandId: reference } : { orderId: reference } : {}) },
     })) });
   if (!kind) return <CorePage><Alert type="warning" title="没有这个订单视图" description="请从「询价与合同」重新选择物流企业和业务类型。" /></CorePage>;
 
+  const summaries = new Map(query.data?.inquirySummaries?.map(item => [item.inquiryId, item]));
+  const summaryOf = (record: OrderDocument) => {
+    if (record.kind !== "inquiry" || record.value.state !== "invited") return undefined;
+    const item = summaries.get(record.value.id);
+    return item && item.enterpriseId === enterpriseId && item.enterpriseId === record.value.enterpriseId
+      && item.demandId === record.value.demandId && item.shareId === record.value.shareId ? item : undefined;
+  };
+  const inquiryMeta = (record: Extract<OrderDocument, { kind: "inquiry" }>) => {
+    const item = summaryOf(record);
+    if (item) {
+      const window = item.serviceWindow, time = item.serviceTime;
+      const label = item.lines.map(line => line.title + " " + line.quantity + " " + demandUnit(line.unit)).join("、");
+      const mode = window ? [window.mode === "MULTI_DIRECT" ? "分段直签" : "单主承运",
+        window.modes.map(value => modeLabels[value]).join(" / ")].filter(Boolean).join(" · ") : "";
+      return { label, service: window?.title ?? (time ? "独立服务" : item.shareState === "open" ? "范围待核" : "原份额已关闭"),
+        mode, from: window?.fromAt ?? time?.serviceFrom, until: window?.untilAt ?? time?.serviceUntil };
+    }
+    return { label: record.value.state === "withdrawn" ? "询价已撤回" : "原资料待核",
+      service: "", mode: "", from: undefined, until: undefined };
+  };
   const openRecord = (record: OrderDocument) => pool
     ? navigate("orders-pool-detail", { recordId: record.value.id })
     : navigate("orders-detail", { enterpriseId: enterpriseId!, kind: record.kind, recordId: record.value.id });
@@ -113,7 +134,7 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
       if (record.kind === "demand") return demandMeta(record).title;
       if (record.kind === "quote") return record.value.lines[0]?.title || "销售报价";
       if (record.kind === "order") return record.value.internalNumber;
-      if (record.kind === "inquiry") return "客户询价";
+      if (record.kind === "inquiry") return inquiryMeta(record).label;
       if (record.kind === "delivery") return record.value.providedBy;
       return record.value.id;
     },
@@ -161,8 +182,12 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
         </CardStack>;
       }
       if (record.kind === "inquiry") {
+        const meta = inquiryMeta(record);
         return <CardStack>
           <CardMetaList>
+            {meta.service && <CardMetaRow icon={MapPin}>{meta.service} {meta.mode}</CardMetaRow>}
+            {meta.from && meta.until && <CardMetaRow icon={MapPin}>{shortAt(meta.from)} 至 {shortAt(meta.until)}</CardMetaRow>}
+            <CardMetaRow icon={Building2}>{record.value.customerPartyId ? "客户已关联" : "客户待关联"}</CardMetaRow>
             <CardMetaRow icon={Package}>原需求：{record.value.demandId.slice(0, 8)}…{record.value.demandId.slice(-4)}</CardMetaRow>
           </CardMetaList>
           <CardDividerRow label="更新时间" value={shortAt(record.value.updatedAt)} />
@@ -296,7 +321,18 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
     { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },
     actionCol,
   ] : kind === "inquiry" ? [
-    { title: "询价编号", key: "name", ...columnRole.primary(154), render: (_, record) => record.kind === "inquiry" && <ShortCode value={record.value.id} /> },
+    { title: "货物或服务 / 询价编号", key: "name", ...columnRole.primary(250), render: (_, record) => record.kind === "inquiry" &&
+      <DataTableText primary={inquiryMeta(record).label} secondary={<ShortCode value={record.value.id} />} /> },
+    { title: "承运范围 / 方式", key: "range", ...columnRole.text(230), render: (_, record) => {
+      if (record.kind !== "inquiry") return "—";
+      const meta = inquiryMeta(record);
+      return meta.service ? <DataTableText primary={meta.service} secondary={meta.mode || undefined} /> : "—";
+    } },
+    { title: "约定服务时段", key: "period", ...columnRole.dateTime(160), render: (_, record) => {
+      if (record.kind !== "inquiry") return "—";
+      const { from, until } = inquiryMeta(record);
+      return from && until ? <DataTableText primary={shortAt(from)} secondary={"至 " + shortAt(until)} /> : "—";
+    } },
     { title: "客户档案", key: "customerRef", ...columnRole.code(144), render: (_, r) => r.kind === "inquiry" && <ShortCode value={r.value.customerPartyId} empty="待关联" /> },
     { title: "需求份额", key: "share", ...columnRole.code(144), render: (_, r) => r.kind === "inquiry" && <ShortCode value={r.value.shareId} /> },
     { title: "询价时间", key: "created", ...columnRole.dateTime(144), render: (_, r) => shortAt(r.value.createdAt) },
@@ -324,14 +360,17 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
     <MultimodalList<OrderDocument> key={kind} query={query} queryKey={key} rowKey={record => record.value.id}
       caption={kind === "demand" ? "待受理需求" : businessLists[kind]} cardView={cardView}
       pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
-      controls={<><SearchField label={`按${referenceLabel}查询`} placeholder={`输入完整${referenceLabel}`} value={text}
+      controls={<>{kind === "inquiry" && <Select aria-label="查询编号类型" value={byShare ? "shareId" : "demandId"}
+        options={[{ value: "demandId", label: "原需求单号" }, { value: "shareId", label: "需求份额编号" }]}
+        onChange={next => { setDraft(undefined); setFilters({ ...filters, offset: 0, reference: "", searchBy: next === "shareId" ? "shareId" : "demandId" }); }} />}
+        <SearchField label={`按${referenceLabel}查询`} placeholder={`输入完整${referenceLabel}`} value={text}
         onValueChange={value => { setDraft({ kind, value, invalid: false }); if (!value) applySearch(""); }} onSearch={applySearch} />
         <Select aria-label="业务状态" allowClear placeholder="全部状态" value={state}
           options={listStates[kind].map(value => ({ value, label: value === "invited" ? "有效邀请" : value === "submitted" ? (kind === "delivery" ? "待客户确认" : "待分派") : stateLabels[value] ?? value }))}
           onChange={next => setFilters({ ...filters, state: next, offset: 0 })} />
         {text.trim() !== reference && <Button onClick={() => applySearch(text)}>查询</Button>}
-        {(reference || text || state) && <NativeButton size="sm" variant="secondary" onClick={() => {
-          setDraft(undefined); setFilters({ offset: 0, limit, state: undefined, reference: "" });
+        {(reference || text || state || byShare) && <NativeButton size="sm" variant="secondary" onClick={() => {
+          setDraft(undefined); setFilters({ offset: 0, limit, state: undefined, reference: "", searchBy: "demandId" });
         }}>重置筛选</NativeButton>}</>}
       columns={columns} />
   </CorePage>;

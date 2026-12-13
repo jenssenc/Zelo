@@ -31,6 +31,10 @@ export interface OrdersRepository {
   page(query: OrdersQuery, scope: OrdersReadScope): Promise<{ rows: OrderDocument[]; total: number }>;
   save(document: OrderDocument, expectedRevision: number): Promise<void>;
   lockShare(id: string): Promise<void>;
+  /** 仅查本页受邀份额的原事实，缺该能力的仓储不提供列表摘要。 */
+  inquirySources?(rows: readonly OrderRecordOf<"inquiry">[]): Promise<{
+    shares: OrderRecordOf<"share">[]; demands: OrderRecordOf<"demand">[]; projects: TransportProject[];
+  }>;
   shares(demandId: string): Promise<OrderRecordOf<"share">[]>;
   demandInquiries?(demandId: string): Promise<OrderRecordOf<"inquiry">[]>;
   inquiries(shareId: string): Promise<OrderRecordOf<"inquiry">[]>;

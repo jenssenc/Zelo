@@ -142,7 +142,15 @@ export type OrderRecordOf<Kind extends OrderRecordKind> = OrderRecordMap[Kind];
 export const OrdersQuery = z.object({ kind: OrderRecordKind, enterpriseId: Id.optional(), demandId: Id.optional(), shareId: Id.optional(), orderId: Id.optional(),
   state: z.string().regex(/^[a-z_]+$/).max(32).optional(), offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20) }).strict();
 export type OrdersQuery = z.infer<typeof OrdersQuery>;
-export const OrdersPage = z.object({ rows: z.array(OrderDocumentSchema), total: z.number().int().min(0) }).strict();
+// 仅供受邀企业当前页使用。按三项原号绑定，不能作为报价依据或持久化订单正文。
+export const InquirySummary = InquiryTargetSchema.pick({ enterpriseId: true, demandId: true, shareId: true }).extend({
+  inquiryId: Id, kind: z.enum(["transport", "service"]), shareState: DemandShareSchema.shape.state,
+  lines: z.array(DemandAllocation.extend({ title }).strict()).min(1).max(100),
+  serviceWindow: PoolShareSchema.shape.serviceWindow.unwrap().extend({ modes: z.array(TransportMode).max(100) }).strict().optional(),
+  serviceTime: ServiceDemandPayload.pick({ serviceFrom: true, serviceUntil: true }).strict().optional()
+}).strict();
+export const OrdersPage = z.object({ rows: z.array(OrderDocumentSchema), total: z.number().int().min(0),
+  inquirySummaries: z.array(InquirySummary).max(100).optional() }).strict();
 export const OrderResultReference = z.object({ kind: OrderRecordKind, id: Id, revision: TransportRevision, state: z.string().min(1).max(32) }).strict();
 export const OrdersReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id.nullable(), requesterUserId: PlatformId,
   action: z.enum(["save_demand", "submit_demand", "withdraw_demand", "split_share", "assign_inquiry", "receive_inquiry", "save_quote", "submit_quote", "review_quote", "accept_quote",

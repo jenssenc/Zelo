@@ -1,5 +1,5 @@
 /** 需求、询价、合同版本和唯一份额成交的原仓储；业务历史与原收据分开，全域操作号索引与收据同事务。 */
-import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { empty, join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
@@ -82,6 +82,15 @@ export class MysqlOrdersRepository implements OrdersRepository {
     const rows = await this.tx.$queryRaw<Indexed[]>(sql`SELECT ${columns} FROM multimodal_order_records c JOIN multimodal_order_versions v
       ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision WHERE c.tenant_id=${this.tenantId} AND c.kind=${kind} AND ${filter} ORDER BY c.id`);
     return rows.map(row => this.decode(row).value as OrderRecordOf<Kind>);
+  }
+  async inquirySources(rows: readonly OrderRecordOf<"inquiry">[]) {
+    if (!rows.length) return { shares: [], demands: [], projects: [] };
+    if (rows.length > 100 || rows.some(row => row.tenantId !== this.tenantId || row.enterpriseId !== rows[0].enterpriseId || row.state !== "invited"))
+      throw new MultimodalError("denied", "只可读取本企业当前页的有效询价");
+    const shares = await this.related("share", sql`c.id IN (${join([...new Set(rows.map(row => row.shareId))])})`);
+    const demands = await this.related("demand", sql`c.id IN (${join([...new Set(rows.map(row => row.demandId))])})`);
+    const ids = shares.flatMap(row => row.state === "open" && row.projectScope ? [row.projectScope.projectId] : []);
+    return { shares, demands, projects: await this.projects().forInquiries([...new Set(ids)]) };
   }
   shares(demandId: string) { return this.related("share", sql`c.demand_id=${demandId}`); }
   demandInquiries(demandId: string) { return this.related("inquiry", sql`c.demand_id=${demandId}`); }
