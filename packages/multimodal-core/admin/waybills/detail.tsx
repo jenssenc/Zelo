@@ -1,5 +1,6 @@
 /** 分派、装卸及发到沿原对象版本和公共确认；未知结果仅核原收据，实际发生时间不从页面猜测。 */
 import { useDispatchAccess } from "./shared";
+import { TransportAgentReference } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -211,7 +212,7 @@ function WaybillDetail() {
     const record = WaybillRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-execution/${kind}/${recordId}`, { signal }));
     if (record.kind !== kind || record.value.id !== recordId) throw new Error("原运输对象不符"); return record;
   } });
-  const { allowed } = useDispatchAccess(enterpriseId);
+  const { allowed, active } = useDispatchAccess(enterpriseId);
   const record = query.data, value = record?.value, operator = value && ("operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId) === enterpriseId;
   const currentSource = query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData
     && value?.tenantId === session.data?.tenantId && session.isCurrent("multimodal") && can("waybills:read");
@@ -462,7 +463,13 @@ function WaybillDetail() {
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title={title} status={value ? waybillStates[value.state] : undefined} onBack={() => navigate(back.pageId, back.params)}
       header={<CorePage<Values> title={title} actions={actions}>{null}</CorePage>}>
-      <WaybillFeedback operation={operation} error={editor.error} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{record && <WaybillFacts record={record} />}</QueryState>
+      <WaybillFeedback operation={operation} error={editor.error} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
+        {allowed && active && operator && !query.error && !query.isFetching && !query.isPlaceholderData &&
+          record?.kind === "waybill" && record.value.id === recordId &&
+          <TransportAgentReference kind="record" id={record.value.id} revision={record.value.revision}
+            label={"运单 · " + record.value.number} skills={["freight-plan"]}
+            facts={[{ label: "状态", value: waybillStates[record.value.state] }]} />}
+        {record && <WaybillFacts record={record} />}</QueryState>
       {revisionChanged && <Alert type="warning" title="原办理版本已变化" description="本次输入尚未提交。请核对当前资料，清除本次输入后重新选择办理动作。" />}
       {operator && record?.kind === "trip" && (tripResult ? <ListSection title={tripResult.state === "departed" ? "本次发运更新的运单" : "本次到达更新的运单"}>
         {tripResult.waybills.length === 0 ? <p>本次记录未更新运单。</p> : <Table rowKey="id" dataSource={tripResult.waybills}

@@ -1,7 +1,7 @@
 /** 供原Guard/Nest与HTTP合同注册；普通客户、平台需求分派、企业报价各有显式权限，所有写入返回唯一原收据。 */
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { AcceptQuote, AssignInquiry, ConfirmServiceDelivery, DecideRecurringDemand, DemandShareSchema, GenerateRecurringDemands, InquiryView, QuoteCollectionChoices,
+import { AcceptQuote, AssignInquiry, ConfirmServiceDelivery, DecideRecurringDemand, DemandShareSchema, PoolShareSchema, GenerateRecurringDemands, InquiryView, QuoteCollectionChoices,
   OrderDocumentSchema, OrderRecordKind, OrdersPage, OrdersQuery, OrdersReceiptSchema, ReceiveInquiry, RegisterSignature, RepeatDemandDraft, ReviewQuote,
   SaveDemand, SaveQuote, SaveRecurringDemand, SplitDemandShare, SubmitDemand, SubmitQuote, SubmitServiceDelivery, WithdrawDemand, type OrderPermission, type OrdersReceipt } from "./contracts";
 import { CustomerOrderDocument, CustomerOrdersPage } from "./projections";
@@ -16,7 +16,7 @@ const id = z.object({ id: z.string().uuid() }).strict(), enterprise = z.object({
 const owned = enterprise.extend(id.shape), record = id.extend({ kind: OrderRecordKind });
 const ownedProject = enterprise.extend({ projectId: z.string().uuid() }), coordinationOperation = ownedProject.extend({ operationId: z.string().uuid() });
 const ownedRecord = enterprise.extend(record.shape), enterpriseQuery = OrdersQuery.omit({ enterpriseId: true });
-const poolQuery = enterpriseQuery.extend({ kind: z.literal("demand") }), shares = z.array(DemandShareSchema), customerSignature = RegisterSignature.extend({ party: z.literal("customer") });
+const poolQuery = enterpriseQuery.extend({ kind: z.literal("demand") }), shares = z.array(DemandShareSchema), poolShares = z.array(PoolShareSchema), customerSignature = RegisterSignature.extend({ party: z.literal("customer") });
 const business = { purpose: "business", startsNewBusiness: false } as const, write = { ...business, method: "POST", response: OrdersReceiptSchema } as const;
 const clientRead = { ...business, audience: "client" } as const, clientWrite = { ...write, audience: "client" } as const;
 const semantic = "原身份和事务逐对象复权，份额锁与唯一成交约束共同防重，原计价、权益及当前客户关系不可由输入替代；缺原业务事件时拒绝提交。";
@@ -40,7 +40,7 @@ type OrdersHttp = typeof CUSTOMER_TRANSPORT_PROGRESS_HTTP & typeof CUSTOMER_PROJ
   ordersDelivery: Write<typeof SubmitServiceDelivery> & { params: typeof owned };
   ordersPool: Endpoint<typeof OrdersPage> & { query: typeof poolQuery };
   ordersPoolGet: Endpoint<typeof OrderDocumentSchema> & { params: typeof id };
-  ordersPoolShares: Endpoint<typeof shares> & { params: typeof id };
+  ordersPoolShares: Endpoint<typeof poolShares> & { params: typeof id };
   ordersAssign: Write<typeof AssignInquiry> & { params: typeof id };
   customerOrdersPage: Client & Endpoint<typeof CustomerOrdersPage> & { query: typeof OrdersQuery };
   customerOrdersGet: Client & Endpoint<typeof CustomerOrderDocument> & { params: typeof record };
@@ -86,7 +86,7 @@ export const MULTIMODAL_ORDERS_HTTP: OrdersHttp = {
   ordersDelivery: { ...write, path: "enterprises/:enterpriseId/service-orders/:id/deliveries", permission: "orders:manage", summary: "提交独立服务完成事实", params: owned, body: SubmitServiceDelivery },
   ordersPool: { ...business, method: "GET", path: "inquiry-pool", permission: "inquiries:assign", summary: "获权平台人员查询待受理需求", query: poolQuery, response: OrdersPage },
   ordersPoolGet: { ...business, method: "GET", path: "inquiry-pool/:id", permission: "inquiries:assign", summary: "读取当前可分派需求", params: id, response: OrderDocumentSchema },
-  ordersPoolShares: { ...business, method: "GET", path: "inquiry-pool/:id/shares", permission: "inquiries:assign", summary: "读取待分派需求份额", params: id, response: shares },
+  ordersPoolShares: { ...business, method: "GET", path: "inquiry-pool/:id/shares", permission: "inquiries:assign", summary: "读取待分派需求份额和本段合同范围", params: id, response: poolShares },
   ordersAssign: { ...write, startsNewBusiness: true, path: "inquiry-shares/:id/assign", permission: "inquiries:assign", summary: "登记需求份额的询价企业", params: id, body: AssignInquiry },
   customerOrdersPage: { ...clientRead, method: "GET", path: "my/transport/records", permission: "orders:self", summary: "查询本人需求、已发布报价和合同", query: OrdersQuery, response: CustomerOrdersPage },
   customerOrdersGet: { ...clientRead, method: "GET", path: "my/transport/records/:kind/:id", permission: "orders:self", summary: "读取本人合同的允许字段", params: record, response: CustomerOrderDocument },

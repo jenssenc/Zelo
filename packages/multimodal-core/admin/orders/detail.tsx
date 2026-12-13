@@ -1,5 +1,5 @@
 /** 询价、审核、签署和独立服务动作共用原详情布局；确认、错误、加载、未保存保护和原结果恢复沿公共组件。 */
-import { useEnterpriseWorkAccess } from "../directory-shared";
+import { TransportAgentReference, useEnterpriseWorkAccess } from "../directory-shared";
 import { useState } from "react";
 import { ProjectPlansOverview } from "../../src/transport-plans/project-contracts";
 import { WaybillsPage, type Waybill } from "../../src/waybills/contracts";
@@ -215,7 +215,13 @@ function OrderDetail() {
       <OrderOperationFeedback operation={operation} error={editor.error} />
       {document?.kind === "order" && document.value.kind === "transport" && can("waybills:read") &&
         <ContractWaybills enterpriseId={enterpriseId} orderId={document.value.id} projectId={document.value.projectScope?.projectId} locked={editor.dirty || editor.busy || operation.unknown} />}
-      <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{document && <OrderFacts document={document} />}</QueryState>
+      <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
+        {allowed && active && !query.isFetching && document?.kind === "order" && document.value.kind === "transport"
+          && document.value.id === recordId && document.value.enterpriseId === enterpriseId &&
+          <TransportAgentReference kind="record" id={document.value.id} revision={document.value.revision}
+            label={"运输合同 · " + document.value.internalNumber} skills={["freight-plan"]}
+            facts={[{ label: "状态", value: orderStatus(document) }]} />}
+        {document && <OrderFacts document={document} />}</QueryState>
       {document?.kind === "order" && document.value.kind === "transport" && <OrderAcceptanceFacts order={document.value} enterpriseId={enterpriseId}
         canRead={can("orders:read")} disabled={unavailable || editor.busy || editor.dirty} />}
       {document?.kind === "order" && document.value.state === "customer_confirmed" && document.value.acceptedQuote?.terms.trunkFormation &&

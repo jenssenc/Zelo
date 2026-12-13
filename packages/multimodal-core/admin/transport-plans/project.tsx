@@ -1,6 +1,6 @@
 /** 普通项目工作台共用CorePage/Form及原操作恢复；逐合同确认，首接只能选择共同计划原源头。 */
 import { ShortCode } from "../list-ui";
-import { useEnterpriseWorkAccess } from "../directory-shared";
+import { TransportAgentReference, useEnterpriseWorkAccess } from "../directory-shared";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CoreList, CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -165,8 +165,12 @@ function ProjectWorkspace({ enterpriseId, projectId }: { enterpriseId: string; p
         <ListSection title="合同服务范围"><Table rowKey="orderId" dataSource={data.contracts} pagination={false} columns={[
           { title: "合同", dataIndex: "number" }, { title: "承接范围", dataIndex: "scopeTitle" },
           { title: "当前有效合同量", key: "cargo", render: (_, value) => value.cargo.map(line => `${line.title} ${line.quantity} ${unitName(line.unit)}`).join("；") },
-          { title: "合同与进度", key: "source", render: (_, value) => value.own && can("orders:read") ?
-            <Button disabled={editor.dirty || operation.busy || operation.unknown} onClick={() => navigate("orders-detail", { enterpriseId, kind: "order", recordId: value.orderId })}>查看合同运单</Button> : "—" },
+          { title: "合同与进度", key: "source", render: (_, value) => value.own && can("orders:read") ? <>
+            {canDispatch && !query.isPlaceholderData && <TransportAgentReference compact kind="record" id={value.orderId}
+              revision={value.orderRevision} label={"运输合同 · " + value.number} skills={["freight-plan"]}
+              facts={[{ label: "模式", value: data.mode === "SINGLE_LEAD" ? "单主承运" : "多直接合同" },
+                { label: "当前范围", value: data.visibility === "coordination" ? "共同协调" : "本方合同" }]} />}
+            <Button disabled={editor.dirty || operation.busy || operation.unknown} onClick={() => navigate("orders-detail", { enterpriseId, kind: "order", recordId: value.orderId })}>查看合同运单</Button></> : "—" },
           { title: "办理主体", key: "own", render: (_, value) => value.own ? "本企业" : "由原企业确认" }
         ]} /></ListSection>
         <ProjectCommissions enterpriseId={enterpriseId} projectId={projectId} contracts={own} manage={canManage && Boolean(confirmed)} />

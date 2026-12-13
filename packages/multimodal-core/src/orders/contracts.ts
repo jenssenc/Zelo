@@ -47,6 +47,11 @@ export const DemandShareSchema = z.object({ ...stamp, demandId: Id, parentShareI
   state: z.enum(["open", "split", "accepted", "withdrawn"]), acceptedQuoteId: Id.nullable(), orderId: Id.nullable(),
   confirmedBy: PlatformId, confirmationEvidence: TransportEvidence }).strict();
 export type DemandShare = z.infer<typeof DemandShareSchema>;
+// 分派视图只带本段服务名称和约定时间，不把其他合同、授权及价格混入原份额。
+export const PoolShareSchema = DemandShareSchema.extend({
+  serviceWindow: ContractProjectSnapshot.shape.service.pick({ title: true, fromAt: true, untilAt: true })
+    .extend({ mode: ContractProjectSnapshot.shape.mode }).strict().optional()
+});
 export const InquiryTargetSchema = z.object({ ...stamp, demandId: Id, shareId: Id, enterpriseId: Id, state: z.enum(["invited", "withdrawn"]),
   customerPartyId: Id.nullable(), inquiryEvidence: TransportEvidence }).strict();
 export type InquiryTarget = z.infer<typeof InquiryTargetSchema>;

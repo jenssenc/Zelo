@@ -10,6 +10,8 @@ import { OrdersAcceptance } from "./acceptance";
 import { OrdersFulfillment } from "./fulfillment";
 import { OrdersRecurring } from "./recurring";
 import { OrdersProjects } from "./projects";
+import { projectSnapshot } from "./project-rules";
+import type { TransportProject } from "./project-contracts";
 import { OrdersContractAdjustments } from "./contract-adjustments";
 import { OrdersTrunkFormation } from "./trunk-formation";
 import { OrdersTrunkFailureRelease } from "./trunk-failure-release";
@@ -152,7 +154,23 @@ export class MultimodalOrdersService {
     const permission = pool ? "inquiries:assign" : "orders:self";
     return this.workflow.execution.run({ principal, permission, purpose: "business" }, async (store, access) => {
       const context = this.workflow.context(principal, { store, access }), demand = await this.workflow.get(context, "demand", demandId);
-      await this.assertReadIn(context, { kind: "demand", value: demand }, pool ? "pool" : "customer"); return store.orders.shares(demandId);
+      await this.assertReadIn(context, { kind: "demand", value: demand }, pool ? "pool" : "customer");
+      const rows = await store.orders.shares(demandId);
+      if (!pool) return rows;
+      const projects = new Map<string, TransportProject>();
+      for (const share of rows) {
+        const id = share.projectScope?.projectId;
+        if (share.state !== "open" || !id || projects.has(id)) continue;
+        const project = await store.orders.project(id);
+        if (!project || project.id !== id || project.tenantId !== access.tenantId || project.demandId !== demand.id)
+          throw new MultimodalError("state_conflict", "分派项目与需求不一致");
+        projects.set(id, project);
+      }
+      return rows.map(share => {
+        if (!share.projectScope || share.state !== "open") return share;
+        const { mode, service } = projectSnapshot(projects.get(share.projectScope.projectId)!, share);
+        return { ...share, serviceWindow: { mode, title: service.title, fromAt: service.fromAt, untilAt: service.untilAt } };
+      });
     });
   }
   repeat(principal: CorePrincipal, demandId: string) {
