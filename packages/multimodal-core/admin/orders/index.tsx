@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Building2, MapPin, Package } from "lucide-react";
 import { z } from "zod";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, Button, CorePage, DataTableText, Form, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, DataTableText, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { CardBadge, CardFacts, CardSection, DataTableMoney, SearchField, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import type { ColumnType } from "antd/es/table";
@@ -217,7 +217,7 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
     ),
     actions: (record, afterClose) => (
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => openRecord(record))}>
-        {kind === "demand" ? (record.value.state === "submitted" ? "查看并分派" : "查看需求") : listAction[kind]}
+        {kind === "demand" ? (record.value.state === "submitted" ? "查看并分派" : "查看分派") : listAction[kind]}
       </NativeButton>
     ),
   };
@@ -226,7 +226,7 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
     title: "操作",
     ...columnRole.actions(108),
     render: (_, record) => <RowActions><RowAction onClick={() => openRecord(record)}>
-      {kind === "demand" ? (record.value.state === "submitted" ? "查看并分派" : "查看需求") : listAction[kind]}
+      {kind === "demand" ? (record.value.state === "submitted" ? "查看并分派" : "查看分派") : listAction[kind]}
     </RowAction></RowActions>,
   };
 
@@ -363,9 +363,18 @@ function PoolDetailPage() {
     if (command.enterpriseIds.some(id => share.invitedEnterpriseIds?.includes(id))) throw new Error("所选企业已收到该份额的询价，请核对原分派");
     return operation.execute(`/inquiry-shares/${share.id}/assign`, command);
   } });
-  const openShares = shares.data?.filter(value => value.state === "open" && value.demandId === recordId) ?? [];
+  const rows = query.data?.kind === "demand" && query.data.value.id === recordId && !query.error && !shares.error
+    && !query.isPlaceholderData && !shares.isPlaceholderData
+    ? shares.data?.filter(value => value.demandId === recordId && value.state !== "split") ?? [] : [];
+  const openShares = rows.filter(value => value.state === "open");
   const chosen = openShares.find(share => share.id === selected);
+  const selectShare = (id: string) => {
+    if (id !== selected) { if (selected) form.resetFields(); setSelected(id); }
+  };
   const actions: CoreAdminPageAction<Record<string, unknown>>[] = [{ id: "back", kind: "navigate", label: "返回待受理需求", slot: "navigation", to: destination("orders-pool") }];
+  if (selected && editor.dirty && !unavailable) actions.push({ id: "clear-selection", kind: "command",
+    label: "清空分派表单", permissions: permit("inquiries:assign"), confirmation: "放弃尚未提交的候选企业和确认依据，重新选择份额？",
+    execute: async () => { form.resetFields(); setSelected(undefined); editor.markClean(); } });
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原分派", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前份额", execute: async () => { await Promise.all([query.refetch({ throwOnError: true }), shares.refetch({ throwOnError: true })]); operation.prepareNext(); setSelected(undefined); form.resetFields(); editor.markClean(); } });
   else if (openShares.length) actions.push({ id: "assign", kind: "command", label: "分派询价", emphasis: "primary", disabled: unavailable || !chosen, pending: editor.busy, permissions: permit("inquiries:assign"),
@@ -373,12 +382,28 @@ function PoolDetailPage() {
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <CorePage title="分派客户询价" actions={actions}><OrderOperationFeedback operation={operation} error={editor.error} />
       <QueryState loading={query.isPending || shares.isPending} error={query.error || shares.error} onRetry={async () => { await query.refetch({ throwOnError: true }); await shares.refetch({ throwOnError: true }); }}>{query.data && <OrderFacts document={query.data} />}</QueryState>
-      {!shares.isPending && !shares.error && !openShares.length && <Alert type="info" title="当前没有可分派的需求份额" />}
-      {openShares.length > 0 && <ListSection title="分派询价"><Select aria-label="需求份额" placeholder="选择需求份额" value={chosen?.id} disabled={unavailable} onChange={id => {
-          if (id !== selected) { if (selected) form.resetFields(); setSelected(id); }
-        }} options={openShares.map(value => ({ value: value.id, label: shareLabel(value) }))} />
+      {rows.length > 0 && <ListSection title="各份额询价进度">
+        <Table rowKey="id" dataSource={rows} pagination={false} scroll={{ x: 850 }} columns={[
+          { title: "承运范围", key: "scope", ...columnRole.primary(230), render: (_, row) =>
+            <DataTableText primary={row.serviceWindow?.title ?? (row.projectScope ? "范围 " + row.projectScope.scopeId.slice(0, 8) : "原需求")}
+              secondary={"份额 " + row.id.slice(0, 8)} /> },
+          { title: "约定时段", key: "window", ...columnRole.dateTime(165), render: (_, row) => row.serviceWindow
+            ? <DataTableText primary={shortAt(row.serviceWindow.fromAt)} secondary={"至 " + shortAt(row.serviceWindow.untilAt)} /> : "—" },
+          { title: "本段货量", key: "quantity", ...columnRole.compact(125), render: (_, row) =>
+            <TabularText>{row.allocations.map(line => line.quantity + " " + demandUnit(line.unit)).join("、")}</TabularText> },
+          { title: "范围内已询价", key: "invited", ...columnRole.compact(120), render: (_, row) =>
+            row.invitedEnterpriseIds ? row.invitedEnterpriseIds.length + " 家" : "—" },
+          { title: "成交状态", key: "state", ...columnRole.status(100), render: (_, row) =>
+            <StatusPill tone={row.state === "accepted" ? "success" : "neutral"}>{row.state === "accepted" ? "已成交" : row.state === "open" ? "待成交" : "已撤回"}</StatusPill> },
+          { title: "操作", ...columnRole.actions(110), render: (_, row) => row.state === "open"
+            ? <Button disabled={unavailable || chosen?.id === row.id || Boolean(selected && editor.dirty)} onClick={() => selectShare(row.id)}>
+              {chosen?.id === row.id ? "已选中" : "选择份额"}</Button> : "—" }
+        ]} />
+      </ListSection>}
+      {!shares.isPending && !shares.error && !query.isPending && !query.error && !openShares.length && <Alert type="info" title="当前没有可分派的需求份额" />}
+      {openShares.length > 0 && <ListSection title="分派询价"><Select aria-label="需求份额" placeholder="选择需求份额" value={chosen?.id} disabled={unavailable || Boolean(selected && editor.dirty)} onChange={selectShare} options={openShares.map(value => ({ value: value.id, label: shareLabel(value) }))} />
         {chosen?.serviceWindow && <TabularText>约定服务时间　{shortAt(chosen.serviceWindow.fromAt)} 至 {shortAt(chosen.serviceWindow.untilAt)}</TabularText>}
-        <Form.Item name="enterpriseIds" label="候选询价企业" rules={[{ required: true }]}><OrderChoice kind="enterprise" multiple invited={chosen?.invitedEnterpriseIds} disabled={unavailable || !chosen} /></Form.Item>{noteField(["evidence"], "询价对象确认依据", unavailable)}
+        <Form.Item name="enterpriseIds" label="候选询价企业" rules={[{ required: true }]}><OrderChoice kind="enterprise" multiple invited={chosen?.invitedEnterpriseIds} disabled={unavailable || !chosen} /></Form.Item>{noteField(["evidence"], "询价对象确认依据", unavailable || !chosen)}
       </ListSection>}
     </CorePage>
   </Form>;

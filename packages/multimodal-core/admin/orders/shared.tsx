@@ -16,7 +16,7 @@ export { at, destination, options, permit } from "../transport-resources/shared"
 export { dateField, noteField, quantityField, textField } from "../transport-resources/fields";
 export const useOrdersNavigation = useTransportNavigation;
 export const kindLabels = { inquiry: "询价受理", quote: "报价版本", order: "合同订单", delivery: "独立服务回执", demand: "客户需求", share: "需求份额", template: "周期模板" };
-export const stateLabels: Record<string, string> = { draft: "草稿", invited: "已获邀", submitted: "待受理／确认", assigned: "已分派询价", partially_accepted: "部分份额成交", accepted: "已确认",
+export const stateLabels: Record<string, string> = { draft: "草稿", invited: "已获邀", submitted: "待受理／确认", assigned: "已有询价", partially_accepted: "部分份额成交", accepted: "已确认",
   withdrawn: "已撤回", open: "待成交", split: "已拆分", under_review: "待审核", approved: "已发给客户", rejected: "已退回", expired: "已过期", superseded: "已替代",
   received: "已受理未成交", customer_confirmed: "客户已接受", cancelled: "已取消", disputed: "存在争议", active: "已启用", paused: "已暂停", ended: "已结束" };
 const demandUnits: Record<string, string> = { tonne: "吨", kg: "千克", m3: "立方米", piece: "件", container: "箱", vehicle: "车" };
