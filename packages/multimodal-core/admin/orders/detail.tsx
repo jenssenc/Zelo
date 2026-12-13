@@ -5,7 +5,7 @@ import { ProjectPlansOverview } from "../../src/transport-plans/project-contract
 import { WaybillsPage, type Waybill } from "../../src/waybills/contracts";
 import { modeLabels, useMultimodalListState } from "../transport-resources/shared";
 import { transportUnit, waybillStates } from "../waybills/shared";
-import { Segmented } from "@rental-os/platform-admin/ui";
+import { SearchField, Segmented } from "@rental-os/platform-admin/ui";
 import { useQuery } from "@tanstack/react-query";
 import { DataTableText, Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
@@ -34,14 +34,19 @@ export function OrderDetailPage() {
 function ContractWaybills({ enterpriseId, orderId, projectId, locked }: { enterpriseId: string; orderId: string; projectId?: string; locked: boolean }) {
   const { request, queryKey } = useCoreRequest(), { navigate, can } = useOrdersNavigation();
   const [filters, update] = useMultimodalListState([...queryKey, enterpriseId, orderId], "contract-waybills",
-    { mode: undefined as string | undefined, offset: 0, limit: 10 });
+    { mode: undefined as string | undefined, state: undefined as string | undefined, search: "", offset: 0, limit: 10 });
+  const [term, setTerm] = useState(filters.search ?? "");
+  const search = (raw: string) => {
+    const value = raw.trim(); setTerm(value); update({ ...filters, search: value, offset: 0 });
+  };
   const key = [...queryKey, "contract-waybills", enterpriseId, orderId, filters];
   const bills = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const page = WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`,
-      { params: { kind: "waybill", orderId, ...filters }, signal }));
+      { params: { kind: "waybill", orderId, ...filters, search: filters.search || undefined }, signal }));
     const rows = page.rows.map(row => {
       if (row.kind !== "waybill" || row.value.orderId !== orderId || row.value.enterpriseId !== enterpriseId
-        || filters.mode && row.value.mode !== filters.mode) throw new Error("运单与当前合同或运输方式不符");
+        || filters.mode && row.value.mode !== filters.mode || filters.state && row.value.state !== filters.state)
+        throw new Error("运单与当前合同、方式或状态不符");
       return row.value;
     });
     return { rows, total: page.total };
@@ -65,8 +70,15 @@ function ContractWaybills({ enterpriseId, orderId, projectId, locked }: { enterp
   return <ListSection title={title}>
     <MultimodalList<Waybill> query={bills} queryKey={key} rowKey="id" caption="合同运单"
       pagination={{ offset: filters.offset, limit: filters.limit, onChange: (offset, limit) => update({ ...filters, offset, limit }) }}
-      controls={<Segmented aria-label="合同运单运输方式" value={filters.mode ?? "all"} options={options({ all: "全部", ...modeLabels })}
-        onChange={mode => update({ ...filters, mode: mode === "all" ? undefined : String(mode), offset: 0 })} />}
+      controls={<>
+        <SearchField label="查询合同运单" placeholder="运单号、订单号或承运单号" value={term}
+          onValueChange={value => { setTerm(value); if (!value) search(""); }} onSearch={search} />
+        <Select aria-label="合同运单装运状态" placeholder="全部装运状态" allowClear value={filters.state}
+          options={["draft", "planned", "loaded", "departed", "arrived", "handover", "completed", "cancelled"].map(value => ({ value, label: waybillStates[value] }))}
+          onChange={state => update({ ...filters, state, offset: 0 })} />
+        <Segmented aria-label="合同运单运输方式" value={filters.mode ?? "all"} options={options({ all: "全部", ...modeLabels })}
+        onChange={mode => update({ ...filters, mode: mode === "all" ? undefined : String(mode), offset: 0 })} />
+      </>}
       columns={[
         { title: "运单号 / 方式", key: "number", ...columnRole.primary(176), render: (_, row) =>
           <DataTableText primary={row.number} secondary={modeLabels[row.mode]} /> },

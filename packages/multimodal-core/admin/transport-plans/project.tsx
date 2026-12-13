@@ -1,6 +1,6 @@
 /** 普通项目工作台共用CorePage/Form及原操作恢复；逐合同确认，首接只能选择共同计划原源头。 */
 import { ShortCode, columnRole, RowAction, RowActions, shortAt } from "../list-ui";
-import { WaybillsPage } from "../../src/waybills/contracts";
+import { DirectContractTaskSchema, WaybillsPage, type Waybill } from "../../src/waybills/contracts";
 import { waybillStates } from "../waybills/shared";
 import { modeLabels, useMultimodalListState } from "../transport-resources/shared";
 import { TransportAgentReference, useEnterpriseWorkAccess } from "../directory-shared";
@@ -14,7 +14,7 @@ import { RestructureProjectCargo, ReserveProjectCargo } from "../../src/transpor
 import { EndCargoReservation, PlansPage, type PlanRecord } from "../../src/transport-plans/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
 import { at, dateField, destination, noteField, permit, planStates, quantityField, textField, usePlansNavigation } from "./shared";
-import { compare, decimal, exact } from "../../src/billing/decimal";
+import { add, compare, decimal, exact, fixed, subtract } from "../../src/billing/decimal";
 type Values = Record<string, unknown>;
 function ProjectCommissions({ enterpriseId, projectId, contracts, manage }: { manage: boolean; enterpriseId: string; projectId: string; contracts: { orderId: string; number: string; cargo: { quantity: string }[] }[] }) {
   const { request, queryKey } = useCoreRequest(), { can, navigate } = usePlansNavigation(), [selected, select] = useState<string>(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
@@ -37,6 +37,27 @@ function ProjectCommissions({ enterpriseId, projectId, contracts, manage }: { ma
 }
 import { planUnit as unitName } from "./shared";
 // 按本方合同、原计划版本及流向核本页运单，不能把各段相同货物相加当作项目实收。
+// 只核对同一版、同一合同和流向的可见拟单量。草稿也占建议量，不能把到达视为最终交付。
+function batchBalance(lines: { lineId: string; unit: string; quantity: string }[], bills: Waybill[]) {
+  const active = bills.filter(bill => bill.state !== "cancelled" && bill.state !== "deleted");
+  const zero = exact(0n), show = (v: typeof zero) => fixed(v, 6, "down").replace(/\.?0+$/, "");
+  if (!lines.length || new Set(lines.map(line => line.lineId)).size !== lines.length
+    || active.some(bill => bill.cargo.some(item => !lines.some(line => line.lineId === item.lineId && line.unit === item.unit)))) return;
+  return lines.map(line => {
+    let direct = zero, entrusted = zero, drafts = zero;
+    for (const bill of active) for (const item of bill.cargo) {
+      if (line.lineId !== item.lineId || line.unit !== item.unit) continue;
+      if (bill.state === "draft") drafts = add(drafts, decimal(item.quantity));
+      else if (bill.commissionId) entrusted = add(entrusted, decimal(item.quantity));
+      else direct = add(direct, decimal(item.quantity));
+    }
+    const left = subtract(decimal(line.quantity), add(add(direct, entrusted), drafts));
+    const parts = [["自营", direct], ["委托", entrusted], ["草稿", drafts]] as const;
+    return { ...line, remaining: compare(left, zero), label: show(compare(left, zero) < 0 ? subtract(zero, left) : left),
+      split: parts.filter(([, v]) => compare(v, zero) > 0).map(([title, v]) => title + " " + show(v)).join(" · ") };
+  });
+}
+
 function ProjectDispatch({ enterpriseId, overview, manage, locked }: {
   enterpriseId: string; overview: ReturnType<typeof ProjectPlansOverview.parse>; manage: boolean; locked: boolean;
 }) {
@@ -62,6 +83,25 @@ function ProjectDispatch({ enterpriseId, overview, manage, locked }: {
         throw new Error("运单页不完整，请重新核对");
       return { rows, total: page.total };
     } });
+  const [segmentId, chooseSegment] = useState<string>();
+  const segment = plan?.segments.find(item => item.id === segmentId);
+  const selected = plan?.flows.filter(flow => flow.segmentId === segmentId && flowIds.has(flow.id)) ?? [];
+  const detail = useQuery({ queryKey: [...queryKey, "dispatch-range", enterpriseId, orderId, plan?.id, plan?.revision, segmentId],
+    enabled: !!segment && selected.length > 0 && !!binding, retry: false, meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      if (!segment || !plan || !contract) throw new Error("请重新选择本合同运输段");
+      const task = DirectContractTaskSchema.parse(await request(`/enterprises/${enterpriseId}/transport-contract-tasks/${contract.orderId}`,
+        { params: { planId: plan.id, segmentId: segment.id }, signal }));
+      if (task.enterpriseId !== enterpriseId || task.ownerEnterpriseId !== enterpriseId || task.orderId !== contract.orderId
+        || task.planId !== plan.id || task.segment.id !== segment.id || task.segment.mode !== segment.mode
+        || task.flows.length !== selected.length || new Set(task.flows.map(flow => flow.id)).size !== selected.length
+        || task.flows.some(flow => {
+          const ref = flow.projectExecution;
+          return !selected.some(row => row.id === flow.id) || ref.projectId !== overview.projectId || ref.orderId !== contract.orderId
+            || ref.planId !== plan.id || ref.planVersion !== plan.version || ref.flowId !== flow.id || ref.basis.kind !== "direct_contract";
+        })) throw new Error("本段执行任务与当前合同批次不一致");
+      return task;
+    } });
   if (!contract || !plan) return null;
   const page = bills.isSuccess && !bills.isPlaceholderData ? bills.data : undefined;
   const complete = page && offset === 0 && page.total === page.rows.length;
@@ -77,7 +117,12 @@ function ProjectDispatch({ enterpriseId, overview, manage, locked }: {
         && ref.planId === plan.id && bill.planId === plan.id && bill.mode === segment.mode
         && bill.segmentId === segment.id && ref.flowId === flow.id && bill.flowId === flow.id;
     }) ?? [];
-    return [{ id: flow.id, flow, segment, matches }];
+    const task = detail.isSuccess && !detail.isPlaceholderData && detail.data.segment.id === segment.id
+      ? detail.data.flows.find(item => item.id === flow.id) : undefined;
+    const cargo = flow.cargo ?? task?.cargo;
+    const balance = complete && cargo ? batchBalance(cargo, matches) : undefined;
+    const full = balance && !balance.some(line => line.remaining > 0);
+    return [{ id: flow.id, flow, segment, matches, cargo, balance, full, title: flow.title ?? task?.title }];
   });
   if (binding && rows.length !== binding.flowIds.length) return <Alert type="warning" title="计划批次与合同绑定不完整，请重新核对计划" />;
   const matched = new Set(rows.flatMap(row => row.matches.map(bill => bill.id)));
@@ -90,6 +135,7 @@ function ProjectDispatch({ enterpriseId, overview, manage, locked }: {
       {binding && <RowAction disabled={blocked} onClick={() => void bills.refetch()}>刷新运单</RowAction>}
     </RowActions>
     {!binding ? <Alert type="info" title="当前计划尚未纳入这份合同" /> : <QueryState loading={bills.isPending} error={bills.error} onRetry={() => bills.refetch({ throwOnError: true })}>
+      {detail.isError && selected.length > 0 && <Alert type="warning" title="未能核对本段执行范围，请重试或查看合同原单" />}
       {page && <>
         {!complete && <RowActions>
           <span>合同运单共 {page.total} 张，按每 100 张核对当前页</span>
@@ -102,8 +148,16 @@ function ProjectDispatch({ enterpriseId, overview, manage, locked }: {
             <DataTableText primary={row.segment.title} secondary={modeLabels[row.segment.mode]} /> },
           { title: "计划发运 / 最迟到达", key: "window", ...columnRole.dateTime(174), render: (_, row) =>
             <DataTableText primary={shortAt(row.segment.departureFrom) + " 起"} secondary={shortAt(row.segment.arrivalUntil) + " 前"} /> },
-          { title: "计划批次 / 数量", key: "batch", ...columnRole.text(166), render: (_, row) =>
-            <DataTableText primary={row.flow.title ?? <ShortCode value={row.id} />} secondary={row.flow.cargo?.map(line => line.quantity + " " + unitName(line.unit)).join("、")} /> },
+          { title: "计划批次 / 数量", key: "batch", ...columnRole.text(170), render: (_, row) =>
+            <DataTableText primary={row.title ?? <ShortCode value={row.id} />} secondary={row.cargo
+              ? row.cargo.map(line => line.quantity + " " + unitName(line.unit)).join("、")
+              : <RowAction disabled={blocked || detail.isFetching} onClick={() => segmentId === row.segment.id
+                ? void detail.refetch() : chooseSegment(row.segment.id)}>核对本段批量</RowAction>} /> },
+          { title: "批次余量 / 可见运单", key: "balance", ...columnRole.text(202), render: (_, row) =>
+            !complete ? "分页中，暂不估算" : row.balance ? row.balance.map(line =>
+              <DataTableText key={line.lineId} primary={(contract.cargo.find(item => item.lineId === line.lineId && item.unit === line.unit)?.title ?? "货物")
+                + (line.remaining < 0 ? " · 超计划 " + line.label : line.remaining === 0 ? " · 已排满" : " · 余 " + line.label)
+                + (line.remaining === 0 ? "" : " " + unitName(line.unit))} secondary={line.split || "未见拟单"} />) : "待核对" },
           { title: "本批运单 / 装运状态", key: "bills", ...columnRole.text(225), render: (_, row) => row.matches.length
             ? row.matches.map(bill => <RowActions key={bill.id}>
               <RowAction disabled={blocked} onClick={() => navigate("waybills-detail", { enterpriseId, kind: "waybill", recordId: bill.id })}>{bill.number}</RowAction>
@@ -116,7 +170,7 @@ function ProjectDispatch({ enterpriseId, overview, manage, locked }: {
               secondary={bill.arrivedAt ? "到达 " + shortAt(bill.arrivedAt) : bill.departedAt ? "发运 " + shortAt(bill.departedAt)
                 : bill.loadedAt ? "装载 " + shortAt(bill.loadedAt) : bill.tripId ? "已关联趟次" : bill.state === "draft" ? "待排趟次" : "—"} />) },
           ...(manage && current && plan.contractBasisCurrent && can("waybills:manage") ? [{ title: "操作", ...columnRole.actions(120),
-            render: (_: unknown, row: typeof rows[number]) => <RowAction disabled={blocked} onClick={() => navigate("waybills-project-batch-edit",
+            render: (_: unknown, row: typeof rows[number]) => !row.balance ? "请先核对批量" : row.balance.some(line => line.remaining < 0) ? "请核对超量" : row.full ? "已排满" : <RowAction disabled={blocked || detail.isFetching} onClick={() => navigate("waybills-project-batch-edit",
               { enterpriseId, orderId, planId: plan.id, segmentId: row.segment.id, projectId: overview.projectId, sourceFlowId: row.id, sourceVersion: String(plan.version) })}>按批次制单</RowAction> }] : [])
         ]} />
       </>}
