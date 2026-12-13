@@ -1,4 +1,5 @@
 /** 原账详情及财务结单读取；退款、收入、款项和票据状态分别显示，不合并为单个已完成标记。 */
+import { columnRole, RowAction, ShortCode } from "../list-ui";
 import { useFinanceObserver } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -31,9 +32,9 @@ export function SettlementDetailPage() {
   return <SettlementDetail key={JSON.stringify([queryKey, params])} />;
 }
 function SettlementDetail() {
-  const { params, navigate, can } = useSettlementNavigation(), { enterpriseId, recordId, sourceStatementId } = params, kind = sourceStatementId ? "charges" : params.kind, { request, queryKey } = useCoreRequest();
+  const { params, navigate, can } = useSettlementNavigation(), { enterpriseId, recordId, sourceStatementId } = params, kind = sourceStatementId || params.businessId ? "charges" : params.kind, { request, queryKey } = useCoreRequest();
   const session = useCoreSession();
-  const query = useQuery<Detail>({ queryKey: [...queryKey, "settlement-detail", enterpriseId, kind, recordId], queryFn: async ({ signal }) => {
+  const query = useQuery<Detail>({ queryKey: [...queryKey, "settlement-detail", enterpriseId, kind, recordId, params.businessKind, params.businessId], queryFn: async ({ signal }) => {
     if (!["charges", "movements", "refunds", "statements", "reconciliations"].includes(kind)) throw new Error("账务详情类型无效");
     const result = await request(settlementPath(enterpriseId, `${kind}/${recordId}`), { signal });
     const detail: Detail = kind === "charges" ? { kind, data: ChargeDetailSchema.parse(result) } : kind === "movements" ? { kind, data: MovementDetailSchema.parse(result) }
@@ -42,13 +43,16 @@ function SettlementDetail() {
     const original = detail.kind === "charges" ? detail.data.charge : detail.kind === "movements" ? detail.data.movement
       : detail.kind === "reconciliations" ? detail.data.draft : detail.data;
     if (original.enterpriseId !== enterpriseId || original.id !== recordId) throw new Error("账务详情与原企业或记录不一致");
+    if (params.businessId && (detail.kind !== "charges" || detail.data.charge.business.id !== params.businessId
+      || detail.data.charge.business.kind !== params.businessKind)) throw new Error("费用不属于当前结单业务");
     return detail;
   } });
   const value = query.error ? undefined : query.data, blocked = !value || query.isFetching;
-  const back = sourceStatementId ? destination("settlement-detail", { enterpriseId, kind: "statements", recordId: sourceStatementId })
+  const back = params.businessId ? destination("settlement-closeout-business", { enterpriseId, businessKind: params.businessKind, businessId: params.businessId })
+    : sourceStatementId ? destination("settlement-detail", { enterpriseId, kind: "statements", recordId: sourceStatementId })
     : destination("settlements-enterprise", { enterpriseId });
   const observer = useFinanceObserver();
-  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: sourceStatementId ? "返回原账单" : "返回财务", slot: "navigation", to: back },
+  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: params.businessId ? "返回原结单" : sourceStatementId ? "返回原账单" : "返回财务", slot: "navigation", to: back },
     { id: "refresh", kind: "command", label: "刷新原账", slot: "tools", intent: "refresh", execute: () => query.refetch({ throwOnError: true }) }];
   const action = (id: SettlementFormKind, target = recordId) => actions.push({ id, kind: "navigate", label: settlementForms[id].title, permissions: permit(settlementForms[id].permission), disabled: blocked, to: actionDestination(enterpriseId, id, target) });
   const go = (id: SettlementFormKind, target: string) => navigate("settlement-form", { enterpriseId, action: id, recordId: target });
@@ -214,9 +218,14 @@ function closeoutId(kind: unknown, raw: string) {
   return kind === "transport" ? id.replace(/^MM-/i, "") : id;
 }
 
+const obligationStatus = new Map([
+  ["basis_pending", "依据待核"], ["charge_pending", "费用待确认"], ["red_required", "需红冲"],
+  ["difference_pending", "票据差异待核"], ["request_pending", "申请处理中"], ["dispute_pending", "争议待处理"],
+  ["basis_partial", "部分已核准"], ["outstanding", "尚未齐备"], ["balanced", "已核平"]
+]);
 function SettlementCloseout() {
   const observer = useFinanceObserver();
-  const { params, can } = useSettlementNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<{ kind: "transport" | "service"; id: string }>();
+  const { params, can, navigate } = useSettlementNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<{ kind: "transport" | "service"; id: string }>();
   const locator = BusinessReference.safeParse({ kind: params.businessKind, id: params.businessId });
   const initialBusiness = locator.success ? locator.data : undefined;
   const [scope, setScope] = useState<z.infer<typeof BusinessReference> | undefined>(initialBusiness);
@@ -238,6 +247,9 @@ function SettlementCloseout() {
   } });
   const value = scope && query.isSuccess && !query.isPlaceholderData ? query.data : undefined;
   const conflict = (query.error as { response?: { status?: number } } | null)?.response?.status === 409;
+  const feeLink = (recordId: string) => <RowAction disabled={!value || query.isFetching || downloading || !can("settlements:read")}
+    onClick={() => value && navigate("settlement-closeout-charge", { enterpriseId, businessKind: value.current.business.kind,
+      businessId: value.current.business.id, recordId })}><ShortCode value={recordId} /></RowAction>;
   const download = async (reportId: string | null) => {
     setDownloading(true); setDownloadError(undefined);
     try {
@@ -283,8 +295,8 @@ function SettlementCloseout() {
       ]} />{value.originalReportChanged && <Alert type="warning" title="原报告后出现账务或依据变化，财务已重开待处理" />}
         {value.current.reasons.map((reason, index) => <Alert key={`${index}:${reason}`} type="info" title={reason} />)}</ListSection>
       <ListSection title="实际费用余额"><Table rowKey="chargeId" pagination={false} dataSource={value.current.balances} columns={[
-        { title: "费用编号", dataIndex: "chargeId" }, { title: "确认净额", key: "net", render: (_, row) => money(row.amounts.net) }, { title: "含税额", key: "gross", render: (_, row) => money(row.amounts.gross) },
-        { title: "净收付", key: "settled", render: (_, row) => money(row.settledGross) }, { title: "待收付／应退", key: "balance", render: (_, row) => money(row.outstandingGross) }
+        { title: "费用编号", dataIndex: "chargeId", ...columnRole.primary(168), render: feeLink }, { title: "确认净额", key: "net", ...columnRole.money(126), render: (_, row) => money(row.amounts.net) }, { title: "含税额", key: "gross", ...columnRole.money(126), render: (_, row) => money(row.amounts.gross) },
+        { title: "净收付", key: "settled", ...columnRole.money(126), render: (_, row) => money(row.settledGross) }, { title: "待收付／应退", key: "balance", ...columnRole.money(126), render: (_, row) => money(row.outstandingGross) }
       ]} /></ListSection>
       {value.current.details && <>
         <ListSection title="原货物数量"><Table rowKey="cargoId" dataSource={value.current.details.quantities} pagination={{ pageSize: 10 }} columns={[
@@ -294,9 +306,9 @@ function SettlementCloseout() {
         ]} /></ListSection>
         <ListSection title="单证与异常"><Table rowKey="id" dataSource={value.current.details.documents} pagination={{ pageSize: 10 }} columns={[{ title: "原单证", dataIndex: "id" }, { title: "类型", dataIndex: "kind" }, { title: "状态", dataIndex: "state" }, { title: "版本", dataIndex: "version" }]} />
           <Table rowKey="id" dataSource={value.current.details.exceptions} pagination={{ pageSize: 10 }} columns={[{ title: "原异常", dataIndex: "id" }, { title: "状态", dataIndex: "state" }, { title: "说明", dataIndex: "summary" }, { title: "财务影响", dataIndex: "financialImpact", render: value => value === null ? "待核" : money(value) }]} /></ListSection>
-        <ListSection title="尚待处理的发票义务"><Table rowKey={row => `${row.direction}:${row.chargeId}`} dataSource={value.current.details.invoiceObligations} pagination={{ pageSize: 10 }} columns={[
-          { title: "原费用", dataIndex: "chargeId" }, { title: "方向", dataIndex: "direction", render: value => value === "outgoing" ? "对客销项" : "供应商来票" },
-          { title: "剩余含税额", dataIndex: "remainingGross", render: value => value === null ? "待核" : money(value) }, { title: "状态", dataIndex: "state" }, { title: "原依据", dataIndex: "evidence" }
+        <ListSection title="开票与收票核对"><Table rowKey={row => `${row.direction}:${row.chargeId}`} dataSource={value.current.details.invoiceObligations} pagination={{ pageSize: 10 }} columns={[
+          { title: "原费用", dataIndex: "chargeId", ...columnRole.primary(168), render: feeLink }, { title: "方向", dataIndex: "direction", render: value => value === "outgoing" ? "对客销项" : "供应商来票" },
+          { title: "剩余含税额", dataIndex: "remainingGross", render: value => value === null ? "待核" : money(value) }, { title: "状态", dataIndex: "state", ...columnRole.status(126), render: value => obligationStatus.get(value) ?? "待核" }, { title: "原依据", dataIndex: "evidence" }
         ]} /></ListSection>
         <ListSection title="关联附件目录"><Table rowKey="attachmentId" dataSource={value.current.details.attachments} pagination={{ pageSize: 10 }} columns={[{ title: "文件", dataIndex: "fileName" }, { title: "原受控引用", dataIndex: "attachmentId" }]} /></ListSection>
       </>}
