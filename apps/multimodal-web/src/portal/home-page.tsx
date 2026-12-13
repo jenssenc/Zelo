@@ -1,3 +1,4 @@
+import { AssistantGuide } from "./assistant-guide";
 import { useWebsiteChannel } from "./channel";
 /** 多式联运公开官网首页：直接复用 UIArc 官方官网区块（HeroContent / StatsBand / ComparisonTable / FaqSection / CtaSection）。 */
 import { useEffect, useState, type FormEvent } from "react";
@@ -216,6 +217,8 @@ export interface PortalHomePageProps {
   onOpenQuickSign: () => void;
   onOpenRegister: () => void;
   onEnterClient: () => void;
+  onOpenAssistant: (route:string) => void;
+  hasAssistantRoute: (route:string) => boolean;
   clientAuthenticated: boolean;
 }
 
@@ -225,7 +228,7 @@ export function PortalHomePage({
   onOpenTracking,
   onOpenQuickSign,
   onOpenRegister,
-  onEnterClient,
+  onEnterClient, onOpenAssistant, hasAssistantRoute,
   clientAuthenticated,
 }: PortalHomePageProps) {
   const profile = useWebsiteChannel();
@@ -324,6 +327,8 @@ export function PortalHomePage({
           }
         />
       </div>
+
+      <div className="mm-container"><AssistantGuide home open={onOpenAssistant} available={hasAssistantRoute} /></div>
 
       <StatsBand
         layout="divided"

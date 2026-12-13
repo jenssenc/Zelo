@@ -1,3 +1,5 @@
+import { ShippingPrompt } from "./shipping-assistant";
+import { AssistantGuide } from "./assistant-guide";
 import { ChannelName, WebsiteMark } from "./channel";
 /** 多式联运认证货主中心工作台：基于 UIArc 组件体系重构侧栏导航、工作台概览、结构化记录卡片与抽屉式业务表单，完整保留 ClientView 会话与原操作幂等寿命。 */
 import {
@@ -479,6 +481,8 @@ export function MultimodalShipperWorkspace({
     const h = window.location.hash;
     return !h || h === "#" || h === "#/";
   });
+  const [prompt,setPrompt]=useState<{generation:number; text:string}>();
+  useEffect(()=>{setPrompt(old=>old?.generation===state.generation?old:undefined);},[state.generation]);
   const [searchDraft, setSearchDraft] = useState(state.request.search ?? "");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [activeActionId, setActiveActionId] = useState<string | null>(null);
@@ -747,6 +751,7 @@ export function MultimodalShipperWorkspace({
   const activeAction = pageActions.find(a => a.id === activeActionId);
 
   return (
+    <ShippingPrompt.Provider value={currentShortId==="transport-draft" && prompt?.generation===state.generation?prompt.text:""}>
     <div className="mm-ws-layout">
       <aside className="mm-ws-sidebar" aria-label="货主中心主导航">
         {renderSidebarContent()}
@@ -896,26 +901,27 @@ export function MultimodalShipperWorkspace({
               <section className="mm-ws-hero-card">
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
                   <div style={{ maxWidth: 620 }}>
-                    <div style={{ display: "inline-flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-                      <Badge tone="success" size="sm">已登录认证工作台</Badge>
-                      {tenantName && <span style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>当前租户：{tenantName}</span>}
-                    </div>
                     <h1 style={{ margin: "0 0 8px", fontSize: "clamp(22px, 2.6vw, 28px)", fontWeight: 650, letterSpacing: "-0.02em" }}>
                       欢迎回来，{displayName}
                     </h1>
-                    <p style={{ margin: 0, fontSize: 14.5, color: "var(--text-secondary)", lineHeight: 1.65 }}>
-                      在此集中管理您的联运需求询价、合同订单与分段运踪、各承运主体独立对账单、开票申请及站内通知。
-                    </p>
                   </div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-                    <Button type="button" variant="primary" size="md" onClick={() => goShort("transport-demands")}>
-                      <Sparkles size={15} /> 运输需求与下单
-                    </Button>
+                  <div>
                     <Button type="button" variant="secondary" size="md" onClick={onOpenPublicSchedules}>
                       <Compass size={15} /> 检索公开班期
                     </Button>
                   </div>
                 </div>
+                <AssistantGuide key={state.generation} available={route=>route==="register" ? Boolean(onOpenApplications) : Boolean(toFullRouteId(route,view.runtime.routes))}
+                  workspace={{view,navigate:go,startDraft:text=>{
+                    const routeId=toFullRouteId("transport-draft",view.runtime.routes);
+                    if (!routeId || !canLeave() || state.sessionBusy || view.getSnapshot().generation!==state.generation) return;
+                    // 一次导航只交给紧接着的草稿，发货资料不进 URL、历史记录或本地存储。
+                    window.history.pushState(null,"",clientHash({routeId}));
+                    setShowOverview(false);
+                    setPrompt({text,generation:state.generation+1});
+                    view.navigate({routeId});
+                  }}}
+                  open={route=>{ if(route==="register"){ if(canLeave()) onOpenApplications?.(); } else goShort(route); }} />
               </section>
 
               <section>
@@ -1334,5 +1340,6 @@ export function MultimodalShipperWorkspace({
         </main>
       </div>
     </div>
+    </ShippingPrompt.Provider>
   );
 }

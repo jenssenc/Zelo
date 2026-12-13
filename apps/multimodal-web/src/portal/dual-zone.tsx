@@ -513,6 +513,11 @@ function WebsiteBody({
             onOpenQuickSign={() => navigateQuickSign()}
             onOpenRegister={() => navigatePublic(`${BASE_PATH}/register`)}
             onEnterClient={() => enterClient()}
+            hasAssistantRoute={route=>view.runtime.routes.some(item=>item.id==="multimodal."+route)}
+            onOpenAssistant={route=>{
+              const target = view.runtime.routes.find(item=>item.id==="multimodal."+route);
+              if (target) enterClient({routeId:target.id,params:{}});
+            }}
             clientAuthenticated={snapshot.session.status === "authenticated"}
           />
         ) : route?.kind === "tracking" ? (

@@ -1,4 +1,5 @@
 /** 货主中心结构化业务表单渲染器：将底层协议扁平字符串字段映射为真实的 UIArc 分组表单（货物明细行编辑器、地址簿/手填切换、本地日期时间选择器、下拉选择与多选分类标签），保持原提交协议 100% 兼容。 */
+import { ShippingAssistant } from "./shipping-assistant";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { MapPin, Plus, Trash2 } from "lucide-react";
 import { Alert } from "@/registry/components/alert/alert";
@@ -179,6 +180,7 @@ const EMPTY_SERVICE_ROW: ServiceDraftRow = {
 };
 
 function DemandLinesEditor({
+  fillRegions,
   kind,
   actionBasis,
   disabled,
@@ -188,6 +190,7 @@ function DemandLinesEditor({
   actionBasis?: string;
   disabled: boolean;
   onSerialize: (serialized: string, silentInit?: boolean) => void;
+  fillRegions?: (origin:string,destination:string) => string[];
 }) {
   const parsedBasis = useMemo(() => {
     if (!actionBasis) return null;
@@ -220,6 +223,7 @@ function DemandLinesEditor({
     return [{ ...EMPTY_CARGO_ROW }];
   });
 
+  const [cargoTouched, setCargoTouched] = useState(false);
   const [serviceRows, setServiceRows] = useState<ServiceDraftRow[]>(() => {
     if (parsedBasis?.kind === "service" && parsedBasis.rows.length > 0) {
       return parsedBasis.rows.map(r => ({
@@ -236,6 +240,7 @@ function DemandLinesEditor({
   });
 
   const syncCargo = (next: TransportCargoDraftRow[], silentInit = false) => {
+    if (!silentInit) setCargoTouched(true);
     setCargoRows(next);
     const source = parsedBasis ? { id: parsedBasis.id, revision: parsedBasis.revision } : null;
     const rows = next.map(r => ({
@@ -387,6 +392,16 @@ function DemandLinesEditor({
 
   return (
     <div className="mm-ws-subform-block">
+      {fillRegions && !parsedBasis && <ShippingAssistant disabled={disabled} apply={v => {
+        if (disabled) return "当前草稿不可编辑。";
+        const filled = fillRegions(v.origin,v.destination);
+        if (!cargoTouched && cargoRows.length === 1) {
+          syncCargo([{...cargoRows[0],title:v.title,category:"",quantity:v.quantity,unit:v.unit,
+            dangerousGoods:"unknown",coldChain:"unknown",oversize:"unknown"}]);
+          filled.push("货名及数量");
+        }
+        return filled.length ? "已填入"+filled.join("、")+"。请核对品类和运输条件，草稿尚未保存。" : "已保留原有明细与地址，未替换任何内容。";
+      }} />}
       <div className="mm-ws-subform-head">
         <div>
           <h3>托运货物明细</h3>
@@ -831,7 +846,18 @@ export function ShipperStructuredFields({
       <div style={{ display: "grid", gap: 18 }}>
         {(isTransport || isService) && (
           <DemandLinesEditor
+            key={context.generation}
             kind={isTransport ? "transport" : "service"}
+            fillRegions={isTransport ? (origin,destination) => {
+              const patch: Record<string,string> = {};
+              for (const [prefix,region] of Object.entries({origin,destination})) {
+                if (draft[prefix+"Region"] || draft[prefix+"Address"] || draft[prefix+"Mode"] === "已选"
+                  || pageItems.some(item=>item.id==="selected-"+prefix)) continue;
+                patch[prefix+"Mode"]="手填"; patch[prefix+"Region"]=region;
+              }
+              if (Object.keys(patch).length) onUpdate(patch);
+              return [...(patch.originRegion ? ["发货地"] : []),...(patch.destinationRegion ? ["收货地"] : [])];
+            } : undefined}
             actionBasis={context.page.actionBasis}
             disabled={disabled || busy}
             onSerialize={(serialized, silentInit) =>

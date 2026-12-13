@@ -11,6 +11,7 @@ import { PartyPage } from "../src/directory-contracts";
 import { WaybillsPage } from "../src/waybills/contracts";
 import { ChargePage, MovementPage } from "../src/settlements/contracts";
 import { InvoiceRequestPage } from "../src/invoices/contracts";
+import { EnterpriseGuide } from "./assistant/enterprise-guide";
 import { ReportingOperationsPage } from "./reporting/operations";
 
 const lists = {
@@ -83,7 +84,7 @@ function BusinessCount({kind, workplace}: {kind: Kind; workplace: Workplace}) {
 export function BusinessOverview({workplace}: {workplace: Workplace}) {
   const session = useCoreSession();
   const kinds = views[workplace.role].filter(k => session.canAccess("multimodal",[{resource:lists[k][1],action:"read"}]));
-  return <CorePage title="本企业业务"><ListSection title="当前可见记录">
+  return <CorePage title="本企业业务"><EnterpriseGuide workplace={workplace}/><ListSection title="当前可见记录">
     {kinds.length ? kinds.map(kind => <BusinessCount key={kind} kind={kind} workplace={workplace} />)
       : <Alert type="info" title="当前岗位没有可展示的业务列表，请从已授权菜单办理"/>}
   </ListSection></CorePage>;
