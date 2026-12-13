@@ -152,6 +152,33 @@ export class OrdersProjects {
         readyFrom: demand.payload.readyFrom, requestedArrivalAt: demand.payload.requestedArrivalAt, cargo: share.allocations, segments });
     });
   }
+  async inquiryRangeIn(context: OrdersContext, share: DemandShare, requesterUserId: string) {
+    const ref = share.projectScope;
+    if (!ref || share.state !== "open") return undefined;
+    const project = await context.store.orders.project(ref.projectId);
+    if (!project || project.id !== ref.projectId || project.tenantId !== context.access.tenantId
+      || project.requesterUserId !== requesterUserId || project.demandId !== share.demandId)
+      return orderConflict("询价与原项目不一致");
+    await this.assertShareTreeIn(context, project, share);
+    const { service, mode } = projectSnapshot(project, share);
+    const legs = service.category === "full_transport" ? project.segments
+      : project.segments.filter(leg => leg.id === service.segmentId);
+    if (service.category === "transport_segment" && (legs.length !== 1
+      || legs[0].from.id !== service.from.id || legs[0].from.version !== service.from.version
+      || legs[0].to.id !== service.to.id || legs[0].to.version !== service.to.version
+      || legs[0].fromAt !== service.fromAt || legs[0].untilAt !== service.untilAt))
+      return orderConflict("原运输段与本次服务范围不符");
+    // 只按原发布版本取节点名称，既不套用当前改名后的线路，也不透出门牌及联系人。
+    const station = async (reference: TransportReference) => {
+      const node = await context.store.transportResources.version(reference);
+      if (!node || node.id !== reference.id || node.revision !== reference.version || node.kind !== "node"
+        || node.tenantId !== context.access.tenantId || node.enterpriseId !== null || node.state !== "published")
+        return orderConflict("原项目节点不可用");
+      return node.title;
+    };
+    return { ...ref, mode, projectNumber: project.number, from: await station(service.from), to: await station(service.to),
+      fromAt: service.fromAt, untilAt: service.untilAt, modes: legs.map(leg => leg.mode) };
+  }
   async scopeIn(context: OrdersContext, share: DemandShare) {
     if (!share.projectScope) return undefined;
     const project = await context.store.orders.project(share.projectScope.projectId);

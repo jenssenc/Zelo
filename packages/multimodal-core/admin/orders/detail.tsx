@@ -9,12 +9,12 @@ import { Segmented } from "@rental-os/platform-admin/ui";
 import { useQuery } from "@tanstack/react-query";
 import { DataTableText, Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
-import { InquiryView, OrderDocumentSchema, OrderRecordKind, OrdersPage, ReceiveInquiry, RegisterSignature, ReviewQuote, SubmitQuote, SubmitServiceDelivery } from "../../src/orders/contracts";
+import { OrderDocumentSchema, OrderRecordKind, OrdersPage, ReceiveInquiry, RegisterSignature, ReviewQuote, SubmitQuote, SubmitServiceDelivery } from "../../src/orders/contracts";
 import { ConfirmTrunkFormation, TrunkFormationPreview } from "../../src/orders/trunk-formation-contracts";
 import { ReleaseTrunkFailure, TrunkFailureChoices } from "../../src/orders/trunk-failure-contracts";
 import { columnRole, MultimodalList, RowActions, RowAction, StatusPill, ShortCode, shortAt, TabularText } from "../list-ui";
 import { OrderAcceptanceFacts } from "./acceptance";
-import { orderStatus, DemandFacts, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
+import { orderStatus, readInquiry, InquiryFacts, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
 
 const orderTone = (state: string): DataTableStatusTone => {
   if (["accepted", "approved", "customer_confirmed", "active"].includes(state)) return "success";
@@ -96,16 +96,19 @@ function OrderDetail() {
   } });
   const document = query.error || query.isPlaceholderData ? undefined : query.data;
   const inquiryId = document?.kind === "inquiry" ? document.value.id : document?.kind === "quote" ? document.value.inquiryId : undefined;
-  const inquiry = useQuery({ queryKey: [...queryKey, "orders-inquiry", enterpriseId, inquiryId], enabled: Boolean(inquiryId),
+  const inquiry = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "orders-inquiry", enterpriseId, inquiryId], enabled: Boolean(inquiryId),
     queryFn: async ({ signal }) => {
-      const source = InquiryView.parse(await request(`/enterprises/${enterpriseId}/inquiries/${inquiryId}`, { signal }));
-      if (source.inquiry.id !== inquiryId || source.inquiry.enterpriseId !== enterpriseId || source.share.id !== source.inquiry.shareId)
-        throw new Error("询价与当前记录的关系不符");
-      return source;
+      if (!inquiryId) throw new Error("缺少原询价");
+      return readInquiry(await request(`/enterprises/${enterpriseId}/inquiries/${inquiryId}`, { signal }), enterpriseId, inquiryId);
     } });
   const quoteSource = inquiry.error || inquiry.isPlaceholderData ? undefined : inquiry.data;
+  const currentInquiry = document?.kind === "inquiry" && !query.isFetching && !inquiry.isFetching && quoteSource?.inquiry.revision === document.value.revision
+    && quoteSource.inquiry.id === document.value.id && quoteSource.inquiry.customerPartyId === document.value.customerPartyId
+    && quoteSource.share.id === document.value.shareId && quoteSource.share.demandId === document.value.demandId;
+  const canReceive = currentInquiry && quoteSource?.share.state === "open" && quoteSource.inquiry.state === "invited"
+    && !quoteSource.inquiry.customerPartyId && (!quoteSource.share.projectScope || Boolean(quoteSource.range));
   const needsQuoteHistory = Boolean(document?.kind === "quote" || document?.kind === "inquiry" && document.value.customerPartyId);
-  const quotes = useQuery({ queryKey: [...queryKey, "orders-quote-history", enterpriseId, inquiryId, quoteSource?.share.id],
+  const quotes = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "orders-quote-history", enterpriseId, inquiryId, quoteSource?.share.id],
     enabled: needsQuoteHistory && Boolean(quoteSource), staleTime: 0, queryFn: async ({ signal }) => {
       const source = quoteSource!;
       const result = OrdersPage.parse(await request(`/enterprises/${enterpriseId}/orders`, {
@@ -135,7 +138,7 @@ function OrderDetail() {
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: !allowed || unavailable || !action, onSave: async values => {
     if (!allowed || !document || !action || !available[action] || unavailable) throw new Error("请选择当前可办理动作");
     const base = { operationId: crypto.randomUUID(), expectedRevision: document.value.revision, evidence: values.evidence };
-    if (action === "receive") return operation.execute(`/enterprises/${enterpriseId}/inquiries/${recordId}/receive`, ReceiveInquiry.parse({ ...base, customerId: values.customerId }));
+    if (action === "receive" && canReceive && allowed && active) return operation.execute(`/enterprises/${enterpriseId}/inquiries/${recordId}/receive`, ReceiveInquiry.parse({ ...base, customerId: values.customerId }));
     if (action === "submit") return operation.execute(`/enterprises/${enterpriseId}/quotes/${recordId}/submit`, SubmitQuote.parse({ ...base, couponIds: values.couponIds ?? [] }));
     if (action === "approve" || action === "reject") return operation.execute(`/enterprises/${enterpriseId}/quotes/${recordId}/review`, ReviewQuote.parse({ ...base, decision: action === "approve" ? "approve" : "reject" }));
     if (action === "signature") return operation.execute(`/orders/${recordId}/signatures`, RegisterSignature.parse({ ...base, party: values.party, signedBy: values.signedBy, signedAt: values.signedAt, method: values.method }));
@@ -158,7 +161,7 @@ function OrderDetail() {
   } });
   const available: Record<string, string> = {};
   if (allowed && can("orders:manage")) {
-    if (active && document?.kind === "inquiry" && document.value.state === "invited" && !document.value.customerPartyId && quoteSource?.share.state === "open") available.receive = "关联原客户并受理询价";
+    if (active && canReceive) available.receive = "关联原客户并受理询价";
     if (active && document?.kind === "quote" && document.value.state === "draft") available.submit = "提交报价审核";
     if (document?.kind === "order" && document.value.state === "customer_confirmed") {
       if (document.value.signatures.length < 2) available.signature = "登记真实合同签署";
@@ -175,6 +178,10 @@ function OrderDetail() {
     : destination("orders-enterprise", { enterpriseId, kind });
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: sourceQuoteId ? "返回原报价" : `返回${listTitles[kind] ?? "业务列表"}`,
     slot: "navigation", to: back }];
+  if (currentInquiry && quoteSource?.receivedOrder && !query.isFetching && !operation.unknown && !operation.busy)
+    actions.push({ id: "received-order", kind: "navigate", label: quoteSource.receivedOrder.state === "customer_confirmed" ? "查看已成交合同" : "查看受理单",
+      permissions: permit("orders:read"), disabled: editor.dirty || editor.busy,
+      to: destination("orders-detail", { enterpriseId, kind: "order", recordId: quoteSource.receivedOrder.id }) });
   if (document?.kind === "quote" && !query.error && !query.isFetching) actions.push({
     id: "source", kind: "navigate", label: "查看原询价", permissions: permit("orders:read"), disabled: editor.dirty || editor.busy || operation.unknown,
     to: destination("orders-quote-inquiry", { enterpriseId, sourceQuoteId: recordId, recordId: document.value.inquiryId })
@@ -202,7 +209,7 @@ function OrderDetail() {
     }
     if (document?.kind === "inquiry" && latest && latest.id !== sourceQuoteId) actions.push({ id: "current-quote", kind: "navigate", label: "查看当前报价",
       to: destination("orders-detail", { enterpriseId, kind: "quote", recordId: latest.id }) });
-    if (allowed && active && document?.kind === "inquiry" && document.value.customerPartyId && !latest && canPrepareQuote) actions.push({ id: "quote", kind: "navigate",
+    if (allowed && active && currentInquiry && document?.kind === "inquiry" && document.value.customerPartyId && !latest && canPrepareQuote) actions.push({ id: "quote", kind: "navigate",
       label: "创建报价", emphasis: "primary", permissions: permit("orders:manage"), disabled: unavailable || editor.dirty,
       to: destination("orders-quote-edit", { enterpriseId, inquiryId: recordId, quoteId: "new", mode: "new" }) });
     if (action && available[action]) actions.push({ id: "execute", kind: "command", label: available[action], emphasis: "primary", pending: editor.busy || operation.busy, disabled: unavailable,
@@ -228,7 +235,7 @@ function OrderDetail() {
         <QueryState loading={formation.isPending} error={formation.error} onRetry={() => formation.refetch({ throwOnError: true })}>{formation.data &&
           <Alert type={formation.data.status === "formed" ? "info" : "warning"} title={formation.data.status === "formed" ? "原干线合同已成团" : "待干线成团核对"}
             description={`${formation.data.reasons.join("；")}。成团确认不代表配载、节点接收或发运完成。`} />}</QueryState>}
-      {kind === "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error} onRetry={() => inquiry.refetch({ throwOnError: true })}>{inquiry.data && <DemandFacts payload={inquiry.data.payload} />}</QueryState>}
+      {kind === "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error} onRetry={() => inquiry.refetch({ throwOnError: true })}>{currentInquiry && quoteSource && <InquiryFacts source={quoteSource} />}</QueryState>}
       {needsQuoteHistory && kind !== "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error}
         onRetry={() => inquiry.refetch({ throwOnError: true })}>{null}</QueryState>}
       {needsQuoteHistory && quoteSource && <QueryState loading={quotes.isPending} error={quotes.error}

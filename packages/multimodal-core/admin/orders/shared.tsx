@@ -7,7 +7,7 @@ import { RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import { AccountSchema, EnterprisePage, PartyPage } from "@rental-os/multimodal-core/contracts";
 import { PricingRulePage } from "../../src/billing/contracts";
 import { CouponIssuePage } from "../../src/benefits/contracts";
-import { OrdersReceiptLookup, OrdersReceiptSchema, type DemandPayload, type OrderDocument } from "../../src/orders/contracts";
+import { InquiryView, OrdersReceiptLookup, OrdersReceiptSchema, type DemandPayload, type OrderDocument } from "../../src/orders/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
 import { at, useTransportNavigation } from "../transport-resources/shared";
 import type { DemandAddressSnapshots } from "../../src/orders/address-selection";
@@ -85,14 +85,47 @@ export function OrderChoice({ kind, enterpriseId, customerId, userId, value, onC
       <Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页</Button></>}
     {!allowed ? <Alert type="info" title="缺少原目录读取权限" description="请由原授权人员核对当前权限。" /> : <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}</>;
 }
-export function DemandFacts({ payload }: { payload: DemandPayload }) {
-  return payload.kind === "transport" ? <RecordDetailStack><ListSection title="运输范围"><RecordFacts items={[
-    { key: "from", label: "起点", value: `${payload.origin.region} · ${payload.origin.address}`, wide: true }, { key: "to", label: "终点", value: `${payload.destination.region} · ${payload.destination.address}`, wide: true },
+export function readInquiry(input: unknown, enterpriseId: string, inquiryId: string) {
+  const source = InquiryView.parse(input), { inquiry, share } = source;
+  if (inquiry.id !== inquiryId || inquiry.enterpriseId !== enterpriseId || share.id !== inquiry.shareId
+    || inquiry.tenantId !== share.tenantId || share.demandId !== inquiry.demandId)
+    throw new Error("询价、企业与原需求份额不一致");
+  const range = source.range, ref = share.projectScope;
+  if (range && (!ref || range.projectId !== ref.projectId || range.configurationRevision !== ref.configurationRevision
+    || range.scopeId !== ref.scopeId || range.scopeRevision !== ref.scopeRevision)) throw new Error("询价引用的项目范围已变化");
+  if (source.receivedOrder && !inquiry.customerPartyId) throw new Error("原询价尚未受理");
+  return source;
+}
+
+export function InquiryFacts({ source }: { source: ReturnType<typeof readInquiry> }) {
+  const { share, payload } = source, ref = share.projectScope;
+  function rangeFacts() {
+    if (!ref || share.state !== "open" || source.inquiry.state !== "invited") return null;
+    const range = source.range;
+    if (!range) return <Alert type="warning" title="原承运范围待核对" description={"范围 " + ref.scopeId.slice(0, 8) + " · 份额 " + share.id.slice(0, 8)} />;
+    const modes = { road: "公路", water: "水运", rail: "铁路", air: "航空" };
+    return <ListSection title={range.mode === "SINGLE_LEAD" ? "本企业全程承运" : "本企业直签段"}>
+      <RecordFacts items={[
+        { key: "route", label: "承运区间", value: range.from + " → " + range.to, wide: true },
+        { key: "mode", label: "运输方式", value: range.modes.map(value => modes[value]).join(" → ") || "独立服务" },
+        { key: "time", label: "服务时段", value: at(range.fromAt) + " 至 " + at(range.untilAt), wide: true },
+        { key: "project", label: "项目编号", value: range.projectNumber },
+        { key: "share", label: "需求份额", value: share.id.slice(0, 8) },
+        { key: "scope", label: "范围版本", value: ref.scopeId.slice(0, 8) + " · 第 " + ref.scopeRevision + " 版" }
+      ]} />
+    </ListSection>;
+  }
+  return <RecordDetailStack>{rangeFacts()}<DemandFacts payload={payload} inquiry /></RecordDetailStack>;
+}
+
+export function DemandFacts({ payload, inquiry = false }: { payload: DemandPayload; inquiry?: boolean }) {
+  return payload.kind === "transport" ? <RecordDetailStack><ListSection title={inquiry ? "货主整票要求" : "运输范围"}><RecordFacts items={[
+    { key: "from", label: "起点", value: inquiry ? payload.origin.region : `${payload.origin.region} · ${payload.origin.address}`, wide: true }, { key: "to", label: "终点", value: inquiry ? payload.destination.region : `${payload.destination.region} · ${payload.destination.address}`, wide: true },
     { key: "ready", label: "备货窗口", value: `${at(payload.readyFrom)} 至 ${at(payload.readyUntil)}`, wide: true }, { key: "arrival", label: "要求到达", value: at(payload.requestedArrivalAt) }
   ]} /></ListSection><ListSection title="本份额货物"><Table rowKey="lineId" dataSource={payload.cargo} pagination={false} columns={[
     { title: "货物", dataIndex: "title" }, { title: "类别", dataIndex: "category" }, { title: "数量／单位", key: "quantity", render: (_, row) => `${row.quantity} ${demandUnit(row.unit)}` },
     { title: "申报价值", key: "value", render: (_, row) => row.declaredValue ?? "待核" }, { title: "特殊要求", key: "special", render: (_, row) => handlingNotes(row) }
-  ]} /></ListSection></RecordDetailStack> : <ListSection title="独立服务范围"><RecordFacts items={[{ key: "at", label: "服务地点", value: payload.contact.address }, { key: "window", label: "服务窗口", value: `${at(payload.serviceFrom)} 至 ${at(payload.serviceUntil)}` }]} />
+  ]} /></ListSection></RecordDetailStack> : <ListSection title="独立服务范围"><RecordFacts items={[{ key: "at", label: "服务地点", value: inquiry ? payload.contact.region : payload.contact.address }, { key: "window", label: "服务窗口", value: `${at(payload.serviceFrom)} 至 ${at(payload.serviceUntil)}` }]} />
     <Table rowKey="lineId" dataSource={payload.services} pagination={false} columns={[{ title: "服务", dataIndex: "title" }, { title: "数量／单位", key: "quantity", render: (_, row) => `${row.quantity} ${demandUnit(row.unit)}` }, { title: "完成条件", dataIndex: "completionCondition" }]} /></ListSection>;
 }
 export function OrderFacts({ document }: { document: OrderDocument }) {

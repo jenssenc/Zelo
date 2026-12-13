@@ -1,7 +1,7 @@
 /** 询价、报价与合同的模块入口；宿主供原身份事务，客户读取逐对象核原成员关系并采用专用字段投影。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
-import { OrderDocumentSchema, OrdersQuery, QuoteCollectionChoices, type OrderDocument, type OrderRecordKind } from "./contracts";
+import { OrderDocumentSchema, OrdersQuery, QuoteCollectionChoices, type DemandPayload, type OrderDocument, type OrderRecordKind } from "./contracts";
 import type { OrdersContext, OrdersDependencies, OrdersExecution, OrdersReadScope } from "./ports";
 import { OrdersWorkflow, orderDenied } from "./context";
 import { OrdersDemands } from "./demands";
@@ -18,6 +18,13 @@ import { OrdersTrunkFailureRelease } from "./trunk-failure-release";
 import { CustomerOrderDocument, CustomerOrderSchema, customerQuote, customerConditionalRelease, customerPreviousPublishedQuote } from "./projections";
 import { payloadForShare, repeatDemandDraft } from "./rules";
 import { randomUUID } from "node:crypto";
+
+// 受理和内部报价都不构成成交。保留计价所需区域与节点，不改原合同使用的需求与地址快照。
+const concealedContact = { address: "成交后可见", contactName: "成交后可见", contactPhone: "成交后可见" };
+function inquiryPayload(value: DemandPayload): DemandPayload {
+  if (value.kind === "service") return { ...value, contact: { ...value.contact, ...concealedContact }, documents: [] };
+  return { ...value, origin: { ...value.origin, ...concealedContact }, destination: { ...value.destination, ...concealedContact } };
+}
 
 export class MultimodalOrdersService {
   readonly workflow: OrdersWorkflow;
@@ -64,6 +71,16 @@ export class MultimodalOrdersService {
   }
   private async project(context: OrdersContext, document: OrderDocument, customer: boolean, detail = false) {
     if (!customer) {
+      if (document.kind === "order" && !document.value.acceptedQuote) {
+        const { addressSnapshots: _snapshots, ...order } = document.value;
+        return { kind: document.kind, value: { ...order, payload: inquiryPayload(order.payload),
+          gateProjection: await this.fulfillment.gatesIn(context, document.value) } };
+      }
+      if (document.kind === "quote" && document.value.state !== "accepted") {
+        // 报价另存地址簿原快照，包含门牌、联系人和电话，不能只遮盖客户档案。
+        const { addressSnapshots: _snapshots, ...quote } = document.value;
+        return { kind: document.kind, value: { ...quote, customer: { ...quote.customer, ...concealedContact } } };
+      }
       if (document.kind === "order") return { ...document, value: { ...document.value, gateProjection: await this.fulfillment.gatesIn(context, document.value) } };
       return document;
     }
@@ -147,7 +164,18 @@ export class MultimodalOrdersService {
       const inquiry = await this.workflow.get(context, "inquiry", id);
       if (inquiry.enterpriseId !== enterpriseId) throw new MultimodalError("not_found", "询价不存在或不可见");
       const share = await this.workflow.get(context, "share", inquiry.shareId), demand = await this.workflow.get(context, "demand", inquiry.demandId);
-      return { inquiry, share, requesterUserId: demand.requesterUserId, payload: payloadForShare(demand.payload, share.allocations) };
+      if (inquiry.id !== id || share.id !== inquiry.shareId || demand.id !== inquiry.demandId || share.demandId !== demand.id
+        || inquiry.tenantId !== access.tenantId || demand.tenantId !== access.tenantId || share.tenantId !== access.tenantId)
+        orderDenied("询价未关联当前租户的原需求份额");
+      const range = inquiry.state === "invited" ? await this.projects.inquiryRangeIn(context, share, demand.requesterUserId) : undefined;
+      const order = inquiry.customerPartyId ? await store.orders.orderForShare(enterpriseId, share.id) : undefined;
+      if (order && (order.enterpriseId !== enterpriseId || order.shareId !== share.id || order.demandId !== demand.id
+        || order.tenantId !== access.tenantId || order.customerId !== inquiry.customerPartyId || order.customerUserId !== demand.requesterUserId))
+        orderDenied("询价与原受理单关系不符");
+      await this.workflow.enterprise(context, enterpriseId, "orders:read");
+      return { inquiry, share, requesterUserId: demand.requesterUserId, payload: inquiryPayload(payloadForShare(demand.payload, share.allocations)),
+        ...(range ? { range } : {}), ...(order ? { receivedOrder: { id: order.id, internalNumber: order.internalNumber,
+          state: order.state, revision: order.revision } } : {}) };
     });
   }
   shares(principal: CorePrincipal, demandId: string, pool = false) {

@@ -6,10 +6,10 @@ import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChange
 import { FormSection, Switch } from "@rental-os/platform-admin/ui";
 import { BillingCalculationSchema, CalculateBilling, type BillingCalculation } from "../../src/billing/contracts";
 import { ContractLinePricing } from "../../src/billing/contract-line-pricing";
-import { InquiryView, OrderDocumentSchema, QuoteCollectionChoices, SaveQuote } from "../../src/orders/contracts";
+import { OrderDocumentSchema, QuoteCollectionChoices, SaveQuote } from "../../src/orders/contracts";
 import { TrunkFormationChoices, TrunkFormationCondition } from "../../src/orders/trunk-formation-contracts";
 import { ReferenceSelect } from "../transport-resources/fields";
-import { demandUnit, dateField, destination, noteField, options, OrderChoice, OrderOperationFeedback, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
+import { readInquiry, InquiryFacts, demandUnit, dateField, destination, noteField, options, OrderChoice, OrderOperationFeedback, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
 import { MeasurementToleranceFields } from "./measurement-tolerances";
 
 type Values = Record<string, unknown>;
@@ -59,7 +59,7 @@ function QuoteEditor() {
   const { params, can } = useOrdersNavigation(), { enterpriseId, inquiryId, quoteId, mode } = params, { request, queryKey } = useCoreRequest();
   const [form] = Form.useForm<Values>(), initialized = useRef(false), [calculation, setCalculation] = useState<BillingCalculation>(), [previewError, setPreviewError] = useState<unknown>();
   const hasTrunkFormation = Form.useWatch("hasTrunkFormation", form);
-  const inquiry = useQuery({ queryKey: [...queryKey, "orders-inquiry", enterpriseId, inquiryId], meta: { liveRefresh: false }, queryFn: async ({ signal }) => InquiryView.parse(await request(`/enterprises/${enterpriseId}/inquiries/${inquiryId}`, { signal })) });
+  const inquiry = useQuery({ queryKey: [...queryKey, "orders-inquiry", enterpriseId, inquiryId], meta: { liveRefresh: false }, queryFn: async ({ signal }) => readInquiry(await request(`/enterprises/${enterpriseId}/inquiries/${inquiryId}`, { signal }), enterpriseId, inquiryId) });
   const formations = useQuery({ queryKey: [...queryKey, "orders-trunk-choices", enterpriseId, inquiryId], enabled: Boolean(inquiry.data?.share.projectScope), meta: { liveRefresh: false },
     queryFn: async ({ signal }) => TrunkFormationChoices.parse(await request(`/enterprises/${enterpriseId}/inquiries/${inquiryId}/trunk-formation-choices`, { signal })) });
   const original = useQuery({ queryKey: [...queryKey, "orders-quote-edit", enterpriseId, quoteId], enabled: quoteId !== "new", meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
@@ -76,7 +76,13 @@ function QuoteEditor() {
     } });
   const accounts = choices.isSuccess && choices.isFetchedAfterMount && !choices.isFetching && !choices.isPlaceholderData ? choices.data : [];
   const hasAccountSource = accounts.length > 0;
-  const unavailable = !inquiry.data || Boolean(inquiry.error) || inquiry.isFetching || quoteId !== "new" && (!previous || Boolean(original.error) || original.isFetching);
+  const source = inquiry.error || inquiry.isPlaceholderData || inquiry.isFetching ? undefined : inquiry.data;
+  const available = source?.inquiry.state === "invited" && source.inquiry.customerPartyId && source.share.state === "open"
+    && (!source.share.projectScope || Boolean(source.range))
+    && (quoteId === "new" || previous && !original.error && !original.isFetching && !original.isPlaceholderData
+      && previous.id === quoteId && previous.shareId === source.share.id && previous.demandId === source.inquiry.demandId
+      && previous.customerId === source.inquiry.customerPartyId && previous.customerUserId === source.requesterUserId);
+  const unavailable = !available;
   const editor = useCoreForm({ form, permissions: permit("orders:manage"), disabled: unavailable || !hasAccountSource || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), onSave: async values => {
     if (!inquiry.data || !hasAccountSource || unavailable || editing && previous?.state !== "draft") throw new Error("原询价或报价版本不可编辑");
     const { hasTrunkFormation: enabled, trunkFormationScopeId, trunkFormationDeadline, trunkFormationEvidence, ...complete } = form.getFieldsValue(true);
@@ -129,6 +135,9 @@ function QuoteEditor() {
     <CorePage<Values> title={editing ? "编辑报价草稿" : "创建报价版本"} actions={actions}>
       <QueryState loading={inquiry.isPending || quoteId !== "new" && original.isPending} error={inquiry.error || original.error} onRetry={async () => { await inquiry.refetch({ throwOnError: true }); if (quoteId !== "new") await original.refetch({ throwOnError: true }); }}>{null}</QueryState>
       <OrderOperationFeedback operation={operation} error={editor.error} />
+      {source && <InquiryFacts source={source} />}
+      {source && !available && !original.isFetching && !original.error && !operation.receipt && !operation.unknown &&
+        <Alert type="warning" title="当前询价不可报价" description="请返回原询价，核对客户受理状态、份额及报价版本。" />}
       {!operation.receipt && !operation.unknown && !unavailable && <QueryState loading={choices.isPending || choices.isFetching} error={choices.error} onRetry={() => choices.refetch({ throwOnError: true })}>
         {choices.isSuccess && !hasAccountSource && <Alert type="info" title="暂无可用收款账户" description="请财务核实本企业名下的人民币收款账户。" />}
       </QueryState>}
@@ -136,7 +145,7 @@ function QuoteEditor() {
         description="本观察未保存报价或占用优惠。请明确付款节点；提交审核时服务端重新核原规则、价税及权益。" />}
       {Boolean(previewError) && <Alert type="error" title="未取得原计价" description="请核对已发布规则、计量资料与当前计费权限。" />}
       <FormSection title="销售方案" description="报价通过内部审核后，客户才能查看。">{dateField(["validUntil"], "报价有效截止", disabled)}{noteField(["planSummary"], "方案摘要", disabled)}
-        {inquiry.data?.payload.kind === "transport" && dateField(["promisedArrivalAt"], "预计到达", disabled)}
+        {inquiry.data?.payload.kind === "transport" && dateField(["promisedArrivalAt"], source?.range?.mode === "MULTI_DIRECT" ? "本段承诺到达" : "承诺到达", disabled)}
         <Form.Item name="collectionAccountId" label="签约企业收款账户" rules={[{ required: true }]}><Select disabled={disabled || !hasAccountSource} placeholder="选择本企业已核验的收款账户"
           options={accounts.map(row => ({ value: row.id, label: row.bankName + " · 尾号" + row.lastFour }))} /></Form.Item>
       </FormSection>

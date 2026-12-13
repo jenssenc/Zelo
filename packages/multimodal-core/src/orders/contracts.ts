@@ -157,7 +157,14 @@ export const QuoteCollectionChoices = z.object({
     id: Id, bankName: AccountSchema.shape.bankName, lastFour: z.string().length(4)
   }).strict())
 }).strict();
-export const InquiryView = z.object({ inquiry: InquiryTargetSchema, share: DemandShareSchema, requesterUserId: PlatformId, payload: DemandPayload }).strict();
+// 询价只给当前受邀企业的范围，不附带其他参与方、报价或完整项目。
+export const InquiryRange = ProjectShareReference.extend({
+  mode: ContractProjectSnapshot.shape.mode, projectNumber: title, from: title, to: title,
+  fromAt: At, untilAt: At, modes: z.array(TransportMode).max(100)
+}).strict();
+export const InquiryView = z.object({ inquiry: InquiryTargetSchema, share: DemandShareSchema, requesterUserId: PlatformId, payload: DemandPayload,
+  range: InquiryRange.optional(), receivedOrder: OrderSchema.pick({ id: true, internalNumber: true, state: true, revision: true }).strict().optional()
+}).strict();
 export const RepeatDemandDraft = z.object({ sourceDemandId: Id, evidence: TransportEvidence, payloadDraft: z.discriminatedUnion("kind", [
   TransportDemandPayload.extend({ readyFrom: At.nullable(), readyUntil: At.nullable(), requestedArrivalAt: At.nullable() }),
   ServiceDemandPayload.extend({ serviceFrom: At.nullable(), serviceUntil: At.nullable() })
