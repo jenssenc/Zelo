@@ -1,10 +1,13 @@
 /** 趟次、运单和承运原单共用模块表单；保存草稿不代替接受、装载或外部签发。 */
 import { useDispatchAccess } from "./shared";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
-import { RegisterCarrierDocument, SaveTrip, SaveWaybill, WaybillRecordSchema, WaybillExecutionTaskSchema, type Waybill } from "../../src/waybills/contracts";
+import { decimal, compare, exact, fixed, subtract } from "../../src/billing/decimal";
+import { TransportQuantity } from "../../src/transport-resources/contracts";
+import { transportUnit } from "./shared";
+import { WaybillsPage, RegisterCarrierDocument, SaveTrip, SaveWaybill, WaybillRecordSchema, WaybillExecutionTaskSchema, type Waybill } from "../../src/waybills/contracts";
 import { SafetyReferenceSelect } from "../resource-safety/fields";
 import { DirectorySelect } from "../transport-resources/fields";
 import { dateField, destination, documentTypes, modeLabels, noteField, numericField, options, permit, quantityField, ReferenceSelect, textField, useWaybillOperation, useWaybillsNavigation, WaybillFeedback, WaybillRecordChoice } from "./shared";
@@ -46,15 +49,94 @@ function TripFields({ enterpriseId, disabled }: { enterpriseId: string; disabled
       {textField(["assignment", "airline"], "航空公司", 160, disabled)}{textField(["assignment", "flight"], "航班", 160, disabled)}</>}
   </FormSection><FormSection title="来源凭证">{dateField(["observedAt"], "来源观察时间", disabled)}{noteField(["sourceEvidence"], "真实安排依据", disabled)}</FormSection></>;
 }
-function BillFields({ disabled, task, onFlowChange }: { disabled: boolean; task?: ExecutionTask; onFlowChange?: (flowId: string) => void }) {
+// 沿原计划流向和货物行做拆单测算。草稿只为避免重复拟单而扣除，库存和运力由正式配载另核。
+function splitSuggestion(total: string, maximum: string, unit: string) {
+  if (!TransportQuantity.safeParse(maximum).success || !TransportQuantity.safeParse(total).success) return;
+  const scale = Math.max(...[total, maximum].map(v => (v.split(".")[1] ?? "").replace(/0+$/, "").length));
+  if (scale && ["container", "vehicle", "piece"].includes(unit)) return;
+  const toUnits = (v: string) => BigInt(fixed(decimal(v), scale, "down").replace(".", ""));
+  const amount = toUnits(total), cap = toUnits(maximum);
+  if (!cap || !amount) return;
+  const count = (amount + cap - 1n) / cap, low = amount / count, extra = amount % count;
+  const print = (n: bigint) => fixed(exact(n, 10n ** BigInt(scale)), scale, "down");
+  return { count: String(count), large: print(low + (extra ? 1n : 0n)), extra: String(extra), small: print(low), normal: String(count - extra) };
+}
+
+function SplitQuantity({ task, lineIndex, disabled, value, onChange, id }: {
+  task: ReturnType<typeof WaybillExecutionTaskSchema.parse>; lineIndex: number; disabled: boolean;
+  value?: string | null; onChange?: (next: string | null) => void; id?: string;
+}) {
+  const { request, queryKey } = useCoreRequest(), { params, can } = useWaybillsNavigation();
+  const form = Form.useFormInstance(), selected = Form.useWatch("flowId", form);
+  const cargo = Form.useWatch("cargo", { form, preserve: true })?.[lineIndex];
+  const flow = task.flows.find(f => f.id === selected);
+  const line = flow?.cargo.find(item => item.lineId === cargo?.lineId && item.unit === cargo?.unit);
+  const source = task.cargo.find(item => item.lineId === cargo?.lineId && item.unit === cargo?.unit);
+  const [open, toggle] = useState(false), [maximum, setMaximum] = useState("");
+  const { enterpriseId, orderId, commissionId } = task;
+  const eligible = Boolean(line && source && flow && !("reverseExecution" in flow) && params.enterpriseId === enterpriseId && can("waybills:read"));
+  const list = useQuery({ queryKey: [...queryKey, "split-source", enterpriseId, orderId, commissionId, task.planId, task.segment.id],
+    enabled: open && eligible && !disabled, gcTime: 0, retry: false, refetchOnMount: "always", meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      const page = WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`, {
+        params: { kind: "waybill", orderId, ...(commissionId ? { commissionId } : {}), offset: 0, limit: 100 }, signal }));
+      if (page.rows.length !== page.total || new Set(page.rows.map(r => r.value.id)).size !== page.total)
+        throw new Error("运单未完整返回，请先核对本段原单");
+      return page.rows.map(row => {
+        if (row.kind !== "waybill" || row.value.tenantId !== task.tenantId || row.value.orderId !== orderId
+          || row.value.enterpriseId !== task.ownerEnterpriseId || (commissionId && (row.value.commissionId !== commissionId || row.value.operatorEnterpriseId !== enterpriseId)))
+          throw new Error("原运单范围不符");
+        return row.value;
+      });
+    } });
+  let reference: string | undefined, draft = false;
+  if (open && eligible && flow && line && source && list.isSuccess && !list.isPlaceholderData && !list.isFetching) {
+    let byFlow = decimal(line.quantity), byCommission = decimal(source.quantity);
+    for (const bill of list.data) {
+      if (["cancelled", "deleted"].includes(bill.state) || ("reverseExecution" in bill && bill.reverseExecution)) continue;
+      for (const item of bill.cargo) {
+        if (item.lineId !== line.lineId || item.unit !== line.unit) continue;
+        if (bill.flowId === flow.id) byFlow = subtract(byFlow, decimal(item.quantity));
+        if (commissionId) byCommission = subtract(byCommission, decimal(item.quantity));
+        if (bill.state === "draft" && (commissionId || bill.flowId === flow.id)) draft = true;
+      }
+    }
+    const left = commissionId && compare(byCommission, byFlow) < 0 ? byCommission : byFlow;
+    reference = compare(left, exact(0n)) <= 0 ? "0" : fixed(left, 6, "down").replace(/\.?0+$/, "");
+  }
+  const unit = transportUnit(line?.unit ?? cargo?.unit ?? "");
+  const suggestion = reference && line ? splitSuggestion(reference, maximum.trim(), line.unit) : undefined;
+  return <>
+    <Input id={id} disabled={disabled} inputMode="decimal" value={value ?? ""} placeholder="填写本单数量" onChange={e => onChange?.(e.target.value || null)} />
+    {eligible && <Button htmlType="button" disabled={disabled} onClick={() => { toggle(!open); setMaximum(""); }}>{open ? "收起测算" : "按单张上限拆单"}</Button>}
+    {eligible && open && <QueryState loading={list.isFetching} error={list.error} onRetry={() => list.refetch({ throwOnError: true })}>
+      {reference !== undefined && <FormSection title={reference === "0" ? "已有运单覆盖本行，请核对原单" : `本流向待拟 ${reference} ${unit}`}
+        description={draft ? "已扣除可见草稿。实收、预留和运力在配载时核对。" : "按可见运单测算，实收、预留和运力在配载时核对。"}>
+        {reference !== "0" && <>
+          <Input aria-label="单张运单数量上限" disabled={disabled} inputMode="decimal" placeholder={`单张上限（${unit}）`} value={maximum} onChange={e => setMaximum(e.target.value)} />
+          {maximum && !suggestion && <Alert type="warning" title="请填写有效的正数，件、箱、车按整数分配" />}
+          {suggestion && <><span>{suggestion.count} 张 · {suggestion.extra !== "0" && `${suggestion.extra} × ${suggestion.large} ＋ `}{suggestion.normal} × {suggestion.small} {unit}</span>
+            <Button htmlType="button" disabled={disabled || !!value} onClick={() => onChange?.(suggestion.large)}>填入本单 {suggestion.large} {unit}</Button></>}
+        </>}
+      </FormSection>}
+    </QueryState>}
+  </>;
+}
+
+function BillFields({ splitting, disabled, task, onFlowChange }: { splitting: boolean; disabled: boolean; task?: ExecutionTask; onFlowChange?: (flowId: string) => void }) {
   return <><FormSection title="本次承运范围">{textField(["number"], "内部运单编号", 160, disabled)}
     {task?.segment.mode === "rail" && <Form.Item name="railwayService" label="本次铁路业务" rules={[{ required: true }]}><Select disabled={disabled} options={options({ bulk_request: "大宗多阶段请车", container_train: "集装箱班列" })} /></Form.Item>}
-    <Form.Item name="flowId" label="原计划批次" rules={[{ required: true }]}><Select<string> disabled={disabled} onChange={onFlowChange}
-      options={task?.flows.map(value => ({ value: value.id, label: `${value.title} · ${value.cargo.map(line => `${line.quantity} ${line.unit}`).join("、")}` }))} /></Form.Item>
+    <Form.Item name="flowId" label="计划流向" rules={[{ required: true }]}><Select<string> disabled={disabled} onChange={onFlowChange}
+      options={task?.flows.map(value => ({ value: value.id, label: `${value.title} · ${value.cargo.map(line => `${line.quantity} ${transportUnit(line.unit)}`).join("、")}` }))} /></Form.Item>
     <Form.List name="cargo">{(fields, { remove }) => <>{fields.map(field => <FormSection key={field.key} title={`货物 ${field.name + 1}`}>
       <Form.Item hidden name={[field.name, "lineId"]}><Input /></Form.Item><Form.Item hidden name={[field.name, "unit"]}><Input /></Form.Item>
       <Form.Item name={[field.name, "title"]} label="原货物"><Input disabled /></Form.Item>
-      {quantityField([field.name, "quantity"], "本运单承运量（原单位）", disabled)}{textField([field.name, "packaging"], "包装", 160, disabled)}
+      {splitting && task ? <Form.Item name={[field.name, "quantity"]} label="本运单承运量（原单位）"
+        rules={[{ required: true, message: "请填写本单承运量" }, { validator: async (_, input) => {
+          if (input && (!TransportQuantity.safeParse(input).success || compare(decimal(input), exact(0n)) <= 0)) throw new Error("填写正数，最多六位小数");
+        } }]}>
+        <SplitQuantity key={field.key} task={task} lineIndex={field.name} disabled={disabled} />
+      </Form.Item> : quantityField([field.name, "quantity"], "本运单承运量（原单位）", disabled)}{textField([field.name, "packaging"], "包装", 160, disabled)}
       {quantityField([field.name, "weightTonnes"], "本次重量（吨）", disabled)}{quantityField([field.name, "volumeM3"], "本次体积（立方米）", disabled)}{numericField([field.name, "pieces"], "件数", disabled)}
       <Button disabled={disabled || fields.length === 1} onClick={() => remove(field.name)}>本单不承运此行</Button>
     </FormSection>)}</>}</Form.List>
@@ -235,7 +317,7 @@ function WaybillEditor() {
         description={receiving.data.reference
           ? `合同 ${receiving.data.reference.orderId} · 计划版本 ${receiving.data.reference.planVersion} · 原批次 ${receiving.data.reference.flowId}。保存仅建立草稿，后续仍需配载、原装车实绩和实际装载。`
           : `合同 ${receiving.data.task.orderNumber} · 委托版本 ${receiving.data.task.commissionVersion}。原实收未记录下段批次，请从原委托选择并填写承运量。切换批次会清空本次货物输入，实际可用量仍在配载时核对。`} />}
-      {kind === "trip" && <TripFields enterpriseId={enterpriseId} disabled={disabled} />}{kind === "waybill" && <BillFields disabled={disabled} task={task.data} onFlowChange={changeReceivingFlow} />}
+      {kind === "trip" && <TripFields enterpriseId={enterpriseId} disabled={disabled} />}{kind === "waybill" && <BillFields splitting={!editing && !reverse} disabled={disabled} task={task.data} onFlowChange={changeReceivingFlow} />}
       {kind === "document" && <DocumentFields enterpriseId={enterpriseId} disabled={disabled} railwayWaybill={fromRailway ? railwaySource?.bill : undefined} />}
       {kind === "waybill" && <Alert type="info" title="装箱运输须有原箱货记录" description="本入口先准备货物及装卸联系人；箱型容量和装箱记录接通后才能确认箱货装载。" />}
     </CorePage>

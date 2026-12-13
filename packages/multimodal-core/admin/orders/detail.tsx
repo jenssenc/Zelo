@@ -78,7 +78,10 @@ function ContractWaybills({ enterpriseId, orderId, projectId, locked }: { enterp
           <StatusPill tone={row.state === "completed" ? "success" : row.state === "departed" || row.state === "arrived" ? "info" : "neutral"}>{waybillStates[row.state] ?? row.state}</StatusPill> },
         { title: "实际发运", key: "departed", ...columnRole.dateTime(), render: (_, row) => <TabularText>{shortAt(row.departedAt, "—")}</TabularText> },
         { title: "实际到达", key: "arrived", ...columnRole.dateTime(), render: (_, row) => <TabularText>{shortAt(row.arrivedAt, "—")}</TabularText> },
-        { title: "操作", ...columnRole.actions(), render: (_, row) => <RowActions><RowAction disabled={locked || bills.isFetching}
+        { title: "操作", ...columnRole.actions(), render: (_, row) => <RowActions>
+          {row.tripId && row.operatorEnterpriseId === enterpriseId && <RowAction disabled={locked || bills.isFetching}
+            onClick={() => navigate("waybills-linked-trip", { enterpriseId, sourceWaybillId: row.id, recordId: row.tripId! })}>查看趟次</RowAction>}
+          <RowAction disabled={locked || bills.isFetching}
           onClick={() => navigate("waybills-detail", { enterpriseId, kind: "waybill", recordId: row.id })}>查看运单</RowAction></RowActions> }
       ]} />
   </ListSection>;
@@ -176,6 +179,11 @@ function OrderDetail() {
     id: "source", kind: "navigate", label: "查看原询价", permissions: permit("orders:read"), disabled: editor.dirty || editor.busy || operation.unknown,
     to: destination("orders-quote-inquiry", { enterpriseId, sourceQuoteId: recordId, recordId: document.value.inquiryId })
   });
+  if (document?.kind === "order" && document.value.kind === "transport" && !query.error) {
+    const disabled = query.isFetching || editor.busy || editor.dirty || operation.unknown || operation.busy;
+    if (can("settlements:read")) actions.push({ id: "contract-closeout", kind: "navigate", label: "结单核对", permissions: permit("settlements:read"), disabled,
+      to: destination("settlement-closeout-business", { enterpriseId, businessKind: "transport", businessId: document.value.id }) });
+  }
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", pending: operation.busy, execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => { await query.refetch({ throwOnError: true }); if (kind === "inquiry") await inquiry.refetch({ throwOnError: true }); if (formation.data && operation.receipt?.action !== "release_trunk_failure") await formation.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else {

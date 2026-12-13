@@ -168,6 +168,7 @@ export function settlementPages(): CoreAdminContribution<ComponentType>["pages"]
     { id: "settlement-suggested-allocation", path: "/enterprises/:enterpriseId/settlements/handle/:action/:recordId/suggestion/:reconciliationId", title: "按原建议核销", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementFormPage },
     { id: "settlement-approved-refund", path: "/enterprises/:enterpriseId/settlements/handle/:action/:recordId/payment/:movementId/approval/:refundApprovalId", title: "按原核准退款", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementFormPage },
     { id: "settlement-statement-movement", path: "/enterprises/:enterpriseId/settlements/handle/:action/:recordId/statement/:statementId", title: "账单收付款", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementFormPage },
-    { id: "settlement-closeout", path: "/enterprises/:enterpriseId/financial-closeout", title: "结单报告", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementCloseoutPage }
+    { id: "settlement-closeout", path: "/enterprises/:enterpriseId/financial-closeout", title: "结单报告", parent: "settlements-enterprise", permissions: permit("settlements:read"), component: SettlementCloseoutPage },
+    { id: "settlement-closeout-business", path: "/enterprises/:enterpriseId/financial-closeout/:businessKind/:businessId", title: "原业务结单报告", parent: "settlement-closeout", permissions: permit("settlements:read"), component: SettlementCloseoutPage }
   ];
 }

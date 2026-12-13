@@ -207,7 +207,7 @@ function SettlementDetail() {
   </RecordDetailLayout>;
 }
 export function SettlementCloseoutPage() {
-  const { params } = useSettlementNavigation(); return <SettlementCloseout key={params.enterpriseId} />;
+  const { params } = useSettlementNavigation(); return <SettlementCloseout key={JSON.stringify([params.enterpriseId, params.businessKind, params.businessId])} />;
 }
 function closeoutId(kind: unknown, raw: string) {
   const id = raw.trim();
@@ -216,8 +216,10 @@ function closeoutId(kind: unknown, raw: string) {
 
 function SettlementCloseout() {
   const observer = useFinanceObserver();
-  const { params } = useSettlementNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<{ kind: "transport" | "service"; id: string }>();
-  const [scope, setScope] = useState<z.infer<typeof BusinessReference>>();
+  const { params, can } = useSettlementNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<{ kind: "transport" | "service"; id: string }>();
+  const locator = BusinessReference.safeParse({ kind: params.businessKind, id: params.businessId });
+  const initialBusiness = locator.success ? locator.data : undefined;
+  const [scope, setScope] = useState<z.infer<typeof BusinessReference> | undefined>(initialBusiness);
   const lifetime = useRef(new AbortController()), [downloadError, setDownloadError] = useState<unknown>(), [downloading, setDownloading] = useState(false);
   useEffect(() => () => lifetime.current.abort(), []);
   const query = useQuery({ retry: false, meta: { liveRefresh: false }, queryKey: [...queryKey, "settlement-closeout", enterpriseId, scope], enabled: Boolean(scope), queryFn: async ({ signal }) => {
@@ -245,7 +247,7 @@ function SettlementCloseout() {
     } catch (error) { if (!lifetime.current.signal.aborted) setDownloadError(error); }
     finally { if (!lifetime.current.signal.aborted) setDownloading(false); }
   };
-  return <Form form={form} layout="vertical" disabled={downloading} {...editor.formProps} onValuesChange={(changed, values) => {
+  return <Form form={form} initialValues={initialBusiness} layout="vertical" disabled={downloading} {...editor.formProps} onValuesChange={(changed, values) => {
     editor.formProps.onValuesChange?.(changed, values);
     // 切换业务类型后不能把上一张合同的编号带入独立服务查询。
     if (Object.hasOwn(changed, "kind")) form.setFieldValue("id", "");
@@ -253,6 +255,9 @@ function SettlementCloseout() {
     setDownloadError(undefined);
   }}><CorePage actions={[
     { id: "back", kind: "navigate", label: "返回财务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) },
+    ...(value?.current.business.kind === "transport" && can("orders:read") ? [{ id: "source-contract", kind: "navigate" as const, label: "查看原合同",
+      disabled: downloading || query.isFetching, permissions: permit("orders:read"),
+      to: destination("orders-detail", { enterpriseId, kind: "order", recordId: value.current.business.id }) }] : []),
     { id: "query", kind: "save", presentation: { control: "button" }, pending: editor.busy, disabled: downloading || query.isFetching, label: "读取当前结单", form, onSave: editor.submit, emphasis: "primary", permissions: permit("settlements:read") },
     ...(observer || !value || query.isFetching || downloading ? [] : [{ id: "save", kind: "navigate" as const, label: "保存报告或确认结清", permissions: permit("settlements:close"), to: actionDestination(enterpriseId, "create-closeout") }]),
     { id: "export", kind: "command", label: "导出当前报告", intent: "review", disabled: !value || query.isFetching || downloading, execute: () => download(null) }
