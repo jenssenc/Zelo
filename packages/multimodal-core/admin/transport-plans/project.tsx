@@ -1,9 +1,12 @@
 /** 普通项目工作台共用CorePage/Form及原操作恢复；逐合同确认，首接只能选择共同计划原源头。 */
-import { ShortCode } from "../list-ui";
+import { ShortCode, columnRole, RowAction, RowActions, shortAt } from "../list-ui";
+import { WaybillsPage } from "../../src/waybills/contracts";
+import { waybillStates } from "../waybills/shared";
+import { modeLabels, useMultimodalListState } from "../transport-resources/shared";
 import { TransportAgentReference, useEnterpriseWorkAccess } from "../directory-shared";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, CoreList, CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, DataTableText, CoreList, CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordFacts } from "@rental-os/platform-admin/ui";
 import { ConfirmProjectPlan, ProjectCargoView, ProjectPlanPreparation, ProjectPlansOverview, ProjectPlansReceiptLookup, ProjectPlansReceiptSchema, ReceiveProjectCargo, SaveProjectPlan } from "../../src/transport-plans/project-contracts";
 import { ProjectBatchFields } from "./project-batches";
@@ -33,19 +36,92 @@ function ProjectCommissions({ enterpriseId, projectId, contracts, manage }: { ma
     ]} /></ListSection>;
 }
 import { planUnit as unitName } from "./shared";
-function ProjectDirectExecutions({ enterpriseId, overview }: { enterpriseId: string; overview: ReturnType<typeof ProjectPlansOverview.parse> }) {
-  const { can, navigate } = usePlansNavigation(), plan = overview.plans.find(value => value.state === "confirmed" && value.contractBasisCurrent);
-  const rows = plan ? overview.contracts.filter(value => value.own).flatMap(contract => {
-    const binding = plan.bindings.find(value => value.orderId === contract.orderId), segments = new Set(plan.flows.filter(flow => binding?.flowIds.includes(flow.id)).map(flow => flow.segmentId));
-    return plan.segments.filter(segment => segments.has(segment.id)).map(segment => ({ id: `${contract.orderId}:${segment.id}`, orderId: contract.orderId, number: contract.number, segment }));
-  }) : [];
-  if (!rows.length) return null;
-  return <ListSection title="本方合同直接执行"><Table rowKey="id" dataSource={rows} pagination={false} columns={[
-    { title: "合同", dataIndex: "number" }, { title: "本方承接段", key: "segment", render: (_, value) => value.segment.title },
-    { title: "办理", key: "actions", render: (_, value) => <Button disabled={!can("waybills:manage") || !can("waybills:read")} onClick={() => navigate("waybills-project-edit", {
-      enterpriseId, orderId: value.orderId, planId: plan!.id, segmentId: value.segment.id
-    })}>准备本段运单</Button> }
-  ]} /></ListSection>;
+// 按本方合同、原计划版本及流向核本页运单，不能把各段相同货物相加当作项目实收。
+function ProjectDispatch({ enterpriseId, overview, manage, locked }: {
+  enterpriseId: string; overview: ReturnType<typeof ProjectPlansOverview.parse>; manage: boolean; locked: boolean;
+}) {
+  const { can, navigate } = usePlansNavigation(), { request, queryKey } = useCoreRequest();
+  const own = overview.contracts.filter(contract => contract.own);
+  const plan = overview.plans.find(item => item.state === "confirmed");
+  const [view, setView] = useMultimodalListState([...queryKey, enterpriseId, overview.projectId, plan?.id], "dispatch-contract",
+    { orderId: "", offset: 0 });
+  const contract = own.find(item => item.orderId === view.orderId) ?? own[0], orderId = contract?.orderId;
+  const offset = view.orderId === orderId ? view.offset : 0;
+  const binding = plan?.bindings.find(item => item.orderId === orderId);
+  const flowIds = new Set(binding?.flowIds);
+  const bills = useQuery({ queryKey: [...queryKey, "dispatch-waybills", enterpriseId, orderId, overview.projectId, plan?.id, plan?.revision, offset],
+    enabled: Boolean(binding && orderId && plan), retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      const page = WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`,
+        { signal, params: { kind: "waybill", orderId, offset, limit: 100 } }));
+      const rows = page.rows.map(row => {
+        if (row.kind !== "waybill" || row.value.enterpriseId !== enterpriseId || row.value.orderId !== orderId)
+          throw new Error("运单与本企业合同不符");
+        return row.value;
+      });
+      if (rows.length !== Math.min(100, Math.max(0, page.total - offset)) || new Set(rows.map(row => row.id)).size !== rows.length)
+        throw new Error("运单页不完整，请重新核对");
+      return { rows, total: page.total };
+    } });
+  if (!contract || !plan) return null;
+  const page = bills.isSuccess && !bills.isPlaceholderData ? bills.data : undefined;
+  const complete = page && offset === 0 && page.total === page.rows.length;
+  const current = !!binding && binding.orderRevision === contract.orderRevision && binding.quoteId === contract.quoteId
+    && binding.quoteVersion === contract.quoteVersion && binding.scopeId === contract.scopeId && binding.scopeRevision === contract.scopeRevision;
+  const blocked = locked || bills.isFetching;
+  const rows = plan.flows.filter(flow => flowIds.has(flow.id)).flatMap(flow => {
+    const segment = plan.segments.find(s => s.id === flow.segmentId);
+    if (!segment) return [];
+    const matches = page?.rows.filter(bill => {
+      const ref = bill.projectExecution;
+      return ref?.projectId === overview.projectId && ref.orderId === orderId && ref.planVersion === plan.version
+        && ref.planId === plan.id && bill.planId === plan.id && bill.mode === segment.mode
+        && bill.segmentId === segment.id && ref.flowId === flow.id && bill.flowId === flow.id;
+    }) ?? [];
+    return [{ id: flow.id, flow, segment, matches }];
+  });
+  if (binding && rows.length !== binding.flowIds.length) return <Alert type="warning" title="计划批次与合同绑定不完整，请重新核对计划" />;
+  const matched = new Set(rows.flatMap(row => row.matches.map(bill => bill.id)));
+  return <ListSection title={overview.mode === "SINGLE_LEAD" ? "全程分段调度" : "本方直签段调度"}>
+    <RowActions>
+      {own.length > 1 && <Select aria-label="调度合同" value={orderId} options={own.map(item => ({ value: item.orderId, label: item.number + " · " + item.scopeTitle }))}
+        disabled={locked} onChange={id => setView({ orderId: id, offset: 0 })} />}
+      {can("orders:read") && <RowAction disabled={locked} onClick={() => navigate("orders-detail", { enterpriseId, kind: "order", recordId: orderId })}>合同全部运单</RowAction>}
+      {can("settlements:read") && <RowAction disabled={locked} onClick={() => navigate("settlement-closeout-business", { enterpriseId, businessKind: "transport", businessId: orderId })}>本合同结单核对</RowAction>}
+      {binding && <RowAction disabled={blocked} onClick={() => void bills.refetch()}>刷新运单</RowAction>}
+    </RowActions>
+    {!binding ? <Alert type="info" title="当前计划尚未纳入这份合同" /> : <QueryState loading={bills.isPending} error={bills.error} onRetry={() => bills.refetch({ throwOnError: true })}>
+      {page && <>
+        {!complete && <RowActions>
+          <span>合同运单共 {page.total} 张，按每 100 张核对当前页</span>
+          <RowAction disabled={blocked || !offset} onClick={() => setView({ orderId, offset: Math.max(0, offset - 100) })}>上一页运单</RowAction>
+          <RowAction disabled={blocked || offset + page.rows.length >= page.total} onClick={() => setView({ orderId, offset: offset + 100 })}>下一页运单</RowAction>
+        </RowActions>}
+        {page.rows.length > matched.size && <Alert type="info" title={`本页另有 ${page.rows.length - matched.size} 张运单未匹配本版计划，请在合同中核对`} />}
+        <Table rowKey="id" dataSource={rows} pagination={{ pageSize: 10 }} columns={[
+          { title: "运输段 / 方式", key: "segment", ...columnRole.primary(210), render: (_, row) =>
+            <DataTableText primary={row.segment.title} secondary={modeLabels[row.segment.mode]} /> },
+          { title: "计划发运 / 最迟到达", key: "window", ...columnRole.dateTime(174), render: (_, row) =>
+            <DataTableText primary={shortAt(row.segment.departureFrom) + " 起"} secondary={shortAt(row.segment.arrivalUntil) + " 前"} /> },
+          { title: "计划批次 / 数量", key: "batch", ...columnRole.text(166), render: (_, row) =>
+            <DataTableText primary={row.flow.title ?? <ShortCode value={row.id} />} secondary={row.flow.cargo?.map(line => line.quantity + " " + unitName(line.unit)).join("、")} /> },
+          { title: "本批运单 / 装运状态", key: "bills", ...columnRole.text(225), render: (_, row) => row.matches.length
+            ? row.matches.map(bill => <RowActions key={bill.id}>
+              <RowAction disabled={blocked} onClick={() => navigate("waybills-detail", { enterpriseId, kind: "waybill", recordId: bill.id })}>{bill.number}</RowAction>
+              <span>{waybillStates[bill.state] ?? bill.state}</span>
+              {bill.tripId && bill.operatorEnterpriseId === enterpriseId && <RowAction disabled={blocked}
+                onClick={() => navigate("waybills-linked-trip", { enterpriseId, sourceWaybillId: bill.id, recordId: bill.tripId! })}>查看趟次</RowAction>}
+            </RowActions>) : complete ? "未见关联运单" : "本页无关联运单" },
+          { title: "逐单货量 / 实际进度", key: "progress", ...columnRole.text(194), render: (_, row) => !row.matches.length ? "—" : row.matches.map(bill =>
+            <DataTableText key={bill.id} primary={bill.cargo.map(line => line.title + " " + line.quantity + " " + unitName(line.unit)).join("、")}
+              secondary={bill.arrivedAt ? "到达 " + shortAt(bill.arrivedAt) : bill.departedAt ? "发运 " + shortAt(bill.departedAt)
+                : bill.loadedAt ? "装载 " + shortAt(bill.loadedAt) : bill.tripId ? "已关联趟次" : bill.state === "draft" ? "待排趟次" : "—"} />) },
+          ...(manage && current && plan.contractBasisCurrent && can("waybills:manage") ? [{ title: "操作", ...columnRole.actions(120),
+            render: (_: unknown, row: typeof rows[number]) => <RowAction disabled={blocked} onClick={() => navigate("waybills-project-batch-edit",
+              { enterpriseId, orderId, planId: plan.id, segmentId: row.segment.id, projectId: overview.projectId, sourceFlowId: row.id, sourceVersion: String(plan.version) })}>按批次制单</RowAction> }] : [])
+        ]} />
+      </>}
+    </QueryState>}
+  </ListSection>;
 }
 export function ProjectPlansPage({ projectId: supplied }: { projectId?: string }) {
   const { params } = usePlansNavigation(), projectId = supplied ?? params.projectId;
@@ -174,7 +250,8 @@ function ProjectWorkspace({ enterpriseId, projectId }: { enterpriseId: string; p
           { title: "办理主体", key: "own", render: (_, value) => value.own ? "本企业" : "由原企业确认" }
         ]} /></ListSection>
         <ProjectCommissions enterpriseId={enterpriseId} projectId={projectId} contracts={own} manage={canManage && Boolean(confirmed)} />
-        {canDispatch && can("waybills:read") && can("waybills:manage") && <ProjectDirectExecutions enterpriseId={enterpriseId} overview={data} />}
+        {can("waybills:read") && own.length > 0 && !query.isPlaceholderData && !query.error && <ProjectDispatch enterpriseId={enterpriseId} overview={data} manage={canDispatch}
+          locked={query.isFetching || editor.dirty || editor.busy || operation.busy || operation.unknown} />}
         {latest && !latest.contractBasisCurrent && <Alert type="warning" title="原合同量或版本已调整，须确认后继共同计划" description="原计划及执行记录保留；当前不按旧合同依据新增首接或分派。" />}
         <ListSection title="共同计划"><Table rowKey="id" dataSource={data.plans} pagination={false} columns={[
           { title: "版本", dataIndex: "version" }, { title: "状态", key: "state", render: (_, value) => ({ draft: "待逐方确认", confirmed: "已确认", superseded: "历史版本" })[value.state] },

@@ -58,6 +58,7 @@ export const ProjectPlansOverview = z.object({ projectId: Id, projectRevision: T
   plans: z.array(z.object({ id: Id, revision: TransportRevision, version: TransportRevision, state: ProjectPlanSchema.shape.state, contractBasisCurrent: z.boolean(),
     segments: z.array(PlanSegment), flows: z.array(PlanFlow.pick({ id: true, segmentId: true }).extend({
       // 只投影当前可见批次的源头行；旧响应缺失时不能据此开放首接选择。
+      title: PlanFlow.shape.title.optional(), cargo: PlanFlow.shape.cargo.optional(),
       originLines: z.array(CargoLine.pick({ lineId: true, unit: true })).optional()
     }).strict()), bindings: z.array(ProjectPlanBinding), approvals: z.array(ProjectPlanApproval) }).strict()) }).strict();
 export const ProjectCargoView = z.discriminatedUnion("visibility", [

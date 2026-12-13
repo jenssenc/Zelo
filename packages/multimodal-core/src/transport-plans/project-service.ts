@@ -67,7 +67,7 @@ export class MultimodalProjectPlansService {
           try { validateProjectPlan(value, project, orders); }
           catch (error) { if (error instanceof MultimodalError && error.code === "state_conflict") contractBasisCurrent = false; else throw error; }
           return { id: value.id, revision: value.revision, version: value.version, state: value.state, contractBasisCurrent, segments: value.segments.filter(segment => segments.has(segment.id)),
-            flows: value.flows.filter(flow => flows.has(flow.id)).map(({ id, segmentId, sources, cargo }) => ({ id, segmentId,
+            flows: value.flows.filter(flow => flows.has(flow.id)).map(({ id, title, segmentId, sources, cargo }) => ({ id, title, segmentId, cargo,
               originLines: sources.length ? [] : cargo.map(({ lineId, unit }) => ({ lineId, unit })) })),
             bindings, approvals: value.approvals.filter(approval => ids.has(approval.orderId)) }; }) });
     });

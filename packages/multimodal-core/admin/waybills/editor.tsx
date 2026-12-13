@@ -123,10 +123,10 @@ function SplitQuantity({ task, lineIndex, disabled, value, onChange, id }: {
   </>;
 }
 
-function BillFields({ splitting, disabled, task, onFlowChange }: { splitting: boolean; disabled: boolean; task?: ExecutionTask; onFlowChange?: (flowId: string) => void }) {
+function BillFields({ fixedBatch, splitting, disabled, task, onFlowChange }: { fixedBatch?: boolean; splitting: boolean; disabled: boolean; task?: ExecutionTask; onFlowChange?: (flowId: string) => void }) {
   return <><FormSection title="本次承运范围">{textField(["number"], "内部运单编号", 160, disabled)}
     {task?.segment.mode === "rail" && <Form.Item name="railwayService" label="本次铁路业务" rules={[{ required: true }]}><Select disabled={disabled} options={options({ bulk_request: "大宗多阶段请车", container_train: "集装箱班列" })} /></Form.Item>}
-    <Form.Item name="flowId" label="计划流向" rules={[{ required: true }]}><Select<string> disabled={disabled} onChange={onFlowChange}
+    <Form.Item name="flowId" label="计划流向" rules={[{ required: true }]}><Select<string> disabled={disabled || fixedBatch} onChange={onFlowChange}
       options={task?.flows.map(value => ({ value: value.id, label: `${value.title} · ${value.cargo.map(line => `${line.quantity} ${transportUnit(line.unit)}`).join("、")}` }))} /></Form.Item>
     <Form.List name="cargo">{(fields, { remove }) => <>{fields.map(field => <FormSection key={field.key} title={`货物 ${field.name + 1}`}>
       <Form.Item hidden name={[field.name, "lineId"]}><Input /></Form.Item><Form.Item hidden name={[field.name, "unit"]}><Input /></Form.Item>
@@ -217,11 +217,23 @@ function WaybillEditor() {
   const task = fromReceiving ? { ...receiving, data: receiving.data?.task } : ordinaryTask;
   const manualReceivingTask = fromReceiving && receiving.data && !receiving.data.reference ? receiving.data.task : undefined;
   const receivingChanged = Boolean(fromReceiving && receiving.data && receivingBaseline.current && receivingBaseline.current !== receiving.data.fingerprint);
-  const unavailable = fromRailway && (!railwaySource || railwayChanged) || fromReceiving && (!receivingAllowed || !receiving.isSuccess || receiving.isPlaceholderData || receiving.fetchStatus !== "idle" || receivingChanged)
+  // URL 只是定位。必须从本企业当前合同执行依据核实项目、版本、运输段和批次。
+  const batch = params.sourceFlowId && direct && !editing && task.data && task.data.orderId === contractId
+    && task.data.enterpriseId === enterpriseId && task.data.ownerEnterpriseId === enterpriseId && task.data.commissionId === null
+    && task.data.planId === planId && task.data.segment.id === segmentId
+    ? task.data.flows.find(flow => {
+      const ref = "projectExecution" in flow ? flow.projectExecution : undefined;
+      return flow.id === params.sourceFlowId && ref?.basis.kind === "direct_contract" && ref.orderId === contractId
+        && ref.projectId === params.projectId && ref.flowId === flow.id && ref.planId === planId && String(ref.planVersion) === params.sourceVersion;
+    }) : undefined;
+  const batchMissing = Boolean(params.sourceFlowId && !batch);
+  const unavailable = batchMissing || fromRailway && (!railwaySource || railwayChanged) || fromReceiving && (!receivingAllowed || !receiving.isSuccess || receiving.isPlaceholderData || receiving.fetchStatus !== "idle" || receivingChanged)
     || editing && (!original.data || Boolean(original.error) || original.isFetching) || kind === "waybill" && (!task.data || Boolean(task.error) || task.isFetching);
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || operation.unknown || operation.busy || !operation.ready || Boolean(operation.receipt), onSave: async () => {
     if (unavailable || editing && original.data?.value.state !== "draft") throw new Error("原对象不可编辑，请重新读取");
-    const values = form.getFieldsValue(true), base = { operationId: crypto.randomUUID(), expectedRevision: original.data?.value.revision ?? 0, ...(editing ? { id: recordId } : {}) };
+    const values = form.getFieldsValue(true);
+    if (params.sourceFlowId && (!batch || values.flowId !== batch.id)) throw new Error("原计划批次已变化，请返回项目重新选择");
+    const base = { operationId: crypto.randomUUID(), expectedRevision: original.data?.value.revision ?? 0, ...(editing ? { id: recordId } : {}) };
     if (kind === "trip") return operation.execute(`/enterprises/${enterpriseId}/trips`, SaveTrip.parse({ ...values, ...base }));
     if (kind === "waybill") {
       let currentTask = task.data, manualFlow = false;
@@ -268,7 +280,7 @@ function WaybillEditor() {
     }
     if (kind === "waybill") form.setFieldsValue(previous?.kind === "waybill" ? { flowId: previous.value.flowId, number: previous.value.number, cargo: previous.value.cargo, sender: previous.value.sender,
       receiver: previous.value.receiver, ...(previous.value.railwayService ? { railwayService: previous.value.railwayService } : {}), airChargeableWeightKg: previous.value.airChargeableWeightKg, chargeableWeightEvidence: previous.value.chargeableWeightEvidence, evidence: previous.value.evidence } : {
-      number: "", flowId: fromReceiving ? receiving.data?.reference?.flowId : undefined, cargo: manualReceivingTask ? [] : blankWaybillCargo(task.data!.cargo),
+      number: "", flowId: fromReceiving ? receiving.data?.reference?.flowId : batch?.id, cargo: manualReceivingTask ? [] : blankWaybillCargo(task.data!.cargo.filter(line => !batch || batch.cargo.some(item => item.lineId === line.lineId && item.unit === line.unit))),
       sender: { region: "", address: "", contactName: "", contactPhone: "", node: task.data!.segment.from }, receiver: { region: "", address: "", contactName: "", contactPhone: "", node: task.data!.segment.to },
       airChargeableWeightKg: null, chargeableWeightEvidence: null, evidence: ""
     });
@@ -286,7 +298,9 @@ function WaybillEditor() {
     form.setFieldValue("cargo", blankWaybillCargo(manualReceivingTask.cargo.filter(line =>
       flow?.cargo.some(item => item.lineId === line.lineId && item.unit === line.unit))));
   } : undefined;
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回运单与调度", slot: "navigation", to: destination("waybills-view", { enterpriseId, listView: kind === "waybill" && commissionId && commissionId !== "none" && recordId === "new" ? "tasks" : kind }) }];
+  const actions: CoreAdminPageAction<Values>[] = [params.sourceFlowId
+    ? { id: "back", kind: "navigate", label: "返回项目调度", slot: "navigation", to: destination("transport-project-plans", { enterpriseId, projectId: params.projectId }) }
+    : { id: "back", kind: "navigate", label: "返回运单与调度", slot: "navigation", to: destination("waybills-view", { enterpriseId, listView: kind === "waybill" && commissionId && commissionId !== "none" && recordId === "new" ? "tasks" : kind }) }];
   if (fromRailway) actions.push({ id: "railway-source", kind: "navigate", label: "返回原请车核对", permissions: permit("waybills:read"),
     disabled: !railwaySource || !canReadRailway() || operation.unknown || operation.busy || editor.busy || editor.dirty,
     to: destination("railway-request-detail", { enterpriseId, bookingId: params.bookingId }) });
@@ -303,6 +317,7 @@ function WaybillEditor() {
   else actions.push({ id: "save", kind: "save", label: "保存草稿", intent: "save", form, onSave: editor.submit, disabled, permissions: permit(permission), emphasis: "primary" });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <CorePage<Values> title={kind === "trip" ? "安排运输趟次" : kind === "waybill" ? reverse ? "准备逆向运单" : "准备内部运单" : "登记承运原单"} actions={actions}>
+      {batchMissing && task.data && !task.isFetching && <Alert type="warning" title="本合同当前可执行范围不含该计划批次，请返回项目调度核对" />}
       <QueryState loading={editing && original.isPending || kind === "waybill" && task.isPending} error={original.error || task.error} onRetry={async () => { if (editing) await original.refetch({ throwOnError: true }); if (kind === "waybill") await task.refetch({ throwOnError: true }); }}>{null}</QueryState>
       {fromRailway && <QueryState loading={canReadRailway() && (railway.isPending || railway.isFetching)} error={railway.error}
         onRetry={() => railway.refetch({ throwOnError: true })}>{null}</QueryState>}
@@ -317,7 +332,7 @@ function WaybillEditor() {
         description={receiving.data.reference
           ? `合同 ${receiving.data.reference.orderId} · 计划版本 ${receiving.data.reference.planVersion} · 原批次 ${receiving.data.reference.flowId}。保存仅建立草稿，后续仍需配载、原装车实绩和实际装载。`
           : `合同 ${receiving.data.task.orderNumber} · 委托版本 ${receiving.data.task.commissionVersion}。原实收未记录下段批次，请从原委托选择并填写承运量。切换批次会清空本次货物输入，实际可用量仍在配载时核对。`} />}
-      {kind === "trip" && <TripFields enterpriseId={enterpriseId} disabled={disabled} />}{kind === "waybill" && <BillFields splitting={!editing && !reverse} disabled={disabled} task={task.data} onFlowChange={changeReceivingFlow} />}
+      {kind === "trip" && <TripFields enterpriseId={enterpriseId} disabled={disabled} />}{kind === "waybill" && <BillFields splitting={!editing && !reverse} disabled={disabled} task={task.data} fixedBatch={!!params.sourceFlowId} onFlowChange={changeReceivingFlow} />}
       {kind === "document" && <DocumentFields enterpriseId={enterpriseId} disabled={disabled} railwayWaybill={fromRailway ? railwaySource?.bill : undefined} />}
       {kind === "waybill" && <Alert type="info" title="装箱运输须有原箱货记录" description="本入口先准备货物及装卸联系人；箱型容量和装箱记录接通后才能确认箱货装载。" />}
     </CorePage>

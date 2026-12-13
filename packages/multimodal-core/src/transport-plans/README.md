@@ -1,5 +1,7 @@
 # 运输计划、货物位置与分段委托
 
+[项目调度](../../admin/transport-plans/project.tsx)按本企业合同、计划版本及流向核对运单和趟次。每次只查选定合同的一页，未匹配本版的原单回合同核对。计划量、单张实配、实际发运到达和最终签收分别读取，跨段不累计为交付。按批次制单进入原执行任务复核，预选本批货物行，不代填实际装运量或提交。
+
 本模块承担MM06。入口为[service.ts](service.ts)，[plans.ts](plans.ts)管理计划版本及单证草稿，[cargo.ts](cargo.ts)管理合同余量、真实首接、同节点拆合、出库预留和隔离，[commissions.ts](commissions.ts)管理自营与双边外委。[mysql.ts](mysql.ts)参加原SQL事务，业务修订保存到当前索引和不可变历史，原收据仍只写`multimodal_operations`。[HTTP定义](http.ts)和[后台工作台](../../admin/transport-plans/index.tsx)是直接消费者。
 
 ## 业务边界
