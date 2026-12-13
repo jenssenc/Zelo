@@ -247,7 +247,7 @@ function WebsiteBody({
     setZone("public");
     const parsed = new URL(path, resolvedOrigin);
     setRoute(readExtendedRoute(urls, parsed.pathname, parsed.search));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: "instant" });
   };
 
   const navigateSection = (location: PortalPublicLocation) => {
@@ -271,6 +271,7 @@ function WebsiteBody({
     mountEpoch.current += 1;
     const nextHash = destination ? clientHash(destination) : "#/";
     window.history.pushState(null, "", `/${nextHash}`);
+    window.scrollTo({ top: 0, behavior: "instant" });
     setZone("client");
     view.navigate(destination ?? readClientHash(nextHash));
     void view.refreshSession();
@@ -564,6 +565,7 @@ function WebsiteBody({
         {[profile.phone,profile.email,profile.hours,profile.address].map((item,i) => item && <span key={i}>{item}</span>)}
       </address>}
       <SiteFooter
+        className="mm-site-footer"
         variant="columns"
         brand={{
           name: profile.brandName,

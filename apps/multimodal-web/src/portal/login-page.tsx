@@ -152,12 +152,6 @@ export function PortalLoginPage({
 
   return (
     <div className="mm-login-stage">
-      <svg className="mm-login-rings" viewBox="-720 -720 1440 1440" aria-hidden="true">
-        {[180, 260, 340, 420, 500, 580, 660].map((r, idx) => (
-          <circle key={r} cx={0} cy={0} r={r} className={idx % 2 === 1 ? "mm-login-ring-major" : "mm-login-ring"} />
-        ))}
-      </svg>
-
       <div className="mm-login-card-wrap">
         <div className="mm-login-card">
           <div className="mm-login-brand-head">

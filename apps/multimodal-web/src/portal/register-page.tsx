@@ -60,6 +60,19 @@ const reasonLabel = {identity:"主体信息",contact:"联系方式",business:"�
 const qualifications={valid_record:"有有效资质记录，具体业务另核许可范围",pending:"待核验",no_valid_record:"暂无有效资质记录",unavailable:"当前不可查"};
 const publication={visible:"当前可见",not_visible:"当前未展示",unavailable:"当前不可查"};
 
+function ApplicationHeader({ onBackHome }: Pick<PortalRegisterPageProps, "onBackHome">) {
+  return (
+    <section className="mm-page-banner" data-section="register">
+      <div className="mm-container">
+        {onBackHome && <div className="mm-breadcrumb-row"><Breadcrumb ariaLabel="当前位置"
+          items={[{label:"首页",onClick:onBackHome},{label:"申请开户"}]}/></div>}
+        <h1>申请开户</h1>
+        <p>货主与物流企业分别审核。请按开户身份填写资料。</p>
+      </div>
+    </section>
+  );
+}
+
 export function PortalRegisterPage({ onBackHome, onEnterLogin,applicant }: PortalRegisterPageProps) {
   const profile=useWebsiteChannel();
   const [progressMode, setProgressMode]=useState(false);
@@ -77,8 +90,9 @@ export function PortalRegisterPage({ onBackHome, onEnterLogin,applicant }: Porta
   if(typeof access==="object")return <ApplicationForm key={access.partition} applicant={applicant}
     savedKey={"multimodal:portal:account-application:"+access.partition} onBackHome={onBackHome}
     onEnterLogin={onEnterLogin} initialType={type} canSubmit={access.submit} stop={()=>setAccess("unavailable")}/>;
-  return <section className="mm-section"><div className="mm-container mm-apply-entry">
-    <h1>申请开户</h1>
+  return <>
+    <ApplicationHeader onBackHome={onBackHome} />
+    <section className="mm-section"><div className="mm-container mm-apply-entry">
     <div className="mm-apply-options">
       <Button type="button" variant={progressMode?"ghost":"primary"} onClick={()=>setProgressMode(false)}>新申请</Button>
       <Button type="button" variant={progressMode?"primary":"ghost"} onClick={()=>setProgressMode(true)}>查询开户进度</Button>
@@ -105,7 +119,7 @@ export function PortalRegisterPage({ onBackHome, onEnterLogin,applicant }: Porta
         {onBackHome && <Button type="button" variant="ghost" onClick={onBackHome}>返回首页</Button>}
       </div>
     </div>
-  </div></section>;
+  </div></section></>;
 }
 
 function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,savedKey,initialType }: PortalRegisterPageProps & {
@@ -260,26 +274,7 @@ function ApplicationForm({ onBackHome, onEnterLogin,canSubmit,stop,applicant,sav
 
   return (
     <div>
-      <section className="mm-page-banner">
-        <div className="mm-container">
-          {onBackHome && (
-            <div className="mm-breadcrumb-row">
-              <Breadcrumb
-                ariaLabel="当前位置"
-                items={[
-                  { label: "首页", onClick: onBackHome },
-                  { label: "主体开户申请" },
-                ]}
-              />
-            </div>
-          )}
-          <h1>申请开户</h1>
-          <p>
-            货主与物流企业分别审核。请按开户身份填写资料。
-          </p>
-        </div>
-      </section>
-
+      <ApplicationHeader onBackHome={onBackHome} />
       <section className="mm-section">
         <div className="mm-container">
           <div className="mm-split-main-aside">

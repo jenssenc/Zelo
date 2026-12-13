@@ -56,9 +56,9 @@ export function WebsiteBrand({ origin, corePath, children }: { origin: string; c
     if (profile.favicon) { icon.rel = "icon"; icon.href = profile.favicon; document.head.appendChild(icon); }
     return () => { icon.remove(); document.title = title; if (meta) meta.content = description ?? ""; };
   }, [profile]);
-  return <Channel.Provider value={profile}><div className="mm-brand-scope" style={tokens(profile.themeColor)}>
-    {profile.themeColor && <style>{".mm-brand-scope ." + buttons.primary + ", .mm-brand-scope ." + header.primary +
-      ", .mm-brand-scope .mm-brand-mark { background:var(--accent);border-color:var(--accent);color:var(--accent-foreground) }"}</style>}
+  return <Channel.Provider value={profile}><div className="mm-brand-scope" style={tokens(profile.themeColor || "#0069ba")}>
+    <style>{".mm-brand-scope ." + buttons.primary + ", .mm-brand-scope ." + header.primary +
+      ", .mm-brand-scope .mm-brand-mark { background:var(--accent);border-color:var(--accent);color:var(--accent-foreground) }"}</style>
     {children}</div></Channel.Provider>;
 }
 

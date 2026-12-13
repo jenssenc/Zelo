@@ -324,7 +324,7 @@ export function PortalDirectoryPage({
 
   return (
     <div>
-      <section className="mm-page-banner">
+      <section className="mm-page-banner" data-section={location.section} data-mode={location.mode}>
         <div className="mm-container">
           {onBackHome && (
             <div className="mm-breadcrumb-row">
@@ -358,14 +358,16 @@ export function PortalDirectoryPage({
                 {location.section === "schedules" ? (
                   <div className="mm-scroll-x">
                     <SegmentedControl
+                      label="运输方式"
+                      className="mm-schedule-modes"
                       value={location.mode ?? "all"}
                       onValueChange={val => host.navigate({ ...location, offset: 0, mode: val === "all" ? undefined : val })}
                       options={[
-                        { value: "all", label: "全部方式" },
-                        { value: "air", label: "空运航班" },
-                        { value: "water", label: "水运船期" },
-                        { value: "rail", label: "铁运班列" },
-                        { value: "road", label: "公路干线" },
+                        { value: "all", label: "全部" },
+                        { value: "air", label: "空运" },
+                        { value: "water", label: "水运" },
+                        { value: "rail", label: "铁路" },
+                        { value: "road", label: "公路" },
                       ]}
                     />
                   </div>
@@ -647,8 +649,8 @@ export function PortalDirectoryPage({
           {!loading && error && (
             <EmptyState
               icon={sectionIcon()}
-              title="当前栏目内容正在同步中"
-              description="暂时未能加载公开发布资料，请稍后点击重新读取，或先浏览其他服务栏目。"
+              title="暂时无法载入内容"
+              description="请稍后重试，或先浏览其他栏目。"
               action={<Button type="button" variant="secondary" size="sm" onClick={retry}>重新读取</Button>}
             />
           )}

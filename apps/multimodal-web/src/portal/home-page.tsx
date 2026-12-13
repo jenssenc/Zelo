@@ -9,7 +9,6 @@ import {
   Globe,
   Handshake,
   Layers,
-  Newspaper,
   Plane,
   Route,
   Search,
@@ -25,7 +24,7 @@ import { FaqSection } from "@/registry/blocks/faq-section/faq-section";
 import { CtaSection } from "@/registry/blocks/cta-section/cta-section";
 import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
-import { EmptyState } from "@/registry/components/empty-state/empty-state";
+import { Alert } from "@/registry/components/alert/alert";
 import { Input } from "@/registry/components/input/input";
 import { RadioCards, type RadioCardOption } from "@/registry/components/radio-cards/radio-cards";
 import { Skeleton } from "@/registry/components/skeleton/skeleton";
@@ -234,7 +233,7 @@ export function PortalHomePage({
   const profile = useWebsiteChannel();
   const [orderNo, setOrderNo] = useState("");
   const [code, setCode] = useState("");
-  const [quickError, setQuickError] = useState<string | undefined>();
+  const [showErrors, setShowErrors] = useState(false);
   const [contractMode, setContractMode] = useState<string>("single");
   const [activeStage, setActiveStage] = useState<string>("discover");
   const [newsState, setNewsState] = useState<
@@ -260,16 +259,18 @@ export function PortalHomePage({
     const trimmedOrder = orderNo.trim();
     const trimmedCode = code.trim();
     if (trimmedOrder.length < 3 || trimmedCode.length < 4) {
-      setQuickError("请填写联运项目号／主订单号（至少 3 位）及查询验证码／收货手机后 4 位。");
+      setShowErrors(true);
       return;
     }
-    setQuickError(undefined);
+    setShowErrors(false);
     onOpenTracking({ orderNo: trimmedOrder, code: trimmedCode });
   };
 
   return (
     <div>
       <div className="mm-hero-wrap">
+        <img className="mm-hero-terminal" src={new URL("./corridors/terminal.webp", import.meta.url).href}
+          alt="" fetchPriority="high" width="1680" height="945" />
         <HeroContent
           layout="split"
           animateIn={false}
@@ -287,26 +288,21 @@ export function PortalHomePage({
           media={
             <div className="mm-hero-track-card">
               <h3>实时查询货物动态</h3>
-              <p>输入联运项目号或主订单号及验证码，查看最新发运、中转与到货状态。</p>
+              <p>查询发运、中转和到货记录。</p>
               <form className="mm-form-stack" onSubmit={handleQuickTrack}>
                 <Input
                   label="联运项目号 / 主订单号"
                   placeholder="例如：MM-2026-0001"
                   value={orderNo}
-                  onChange={event => {
-                    setOrderNo(event.target.value);
-                    if (quickError) setQuickError(undefined);
-                  }}
+                  error={showErrors && orderNo.trim().length < 3 ? "请输入至少 3 位项目号或主订单号" : undefined}
+                  onChange={event => setOrderNo(event.target.value)}
                 />
                 <Input
                   label="查询验证码 / 收货手机后 4 位"
                   placeholder="请输入 4 位及以上验证码"
                   value={code}
-                  onChange={event => {
-                    setCode(event.target.value);
-                    if (quickError) setQuickError(undefined);
-                  }}
-                  error={quickError}
+                  onChange={event => setCode(event.target.value)}
+                  error={showErrors && code.trim().length < 4 ? "请输入查询验证码或收货手机后 4 位" : undefined}
                 />
                 <div className="mm-hero-track-actions">
                   <Button type="submit" variant="primary" size="md" style={{ width: "100%" }}>
@@ -328,9 +324,13 @@ export function PortalHomePage({
         />
       </div>
 
-      <div className="mm-container"><AssistantGuide home open={onOpenAssistant} available={hasAssistantRoute} /></div>
+      <div className="mm-container mm-home-assistant">
+        <img src={new URL("./corridors/crossing.webp", import.meta.url).href} alt="铁路线与公路在田野间交会" width="910" height="426" loading="lazy" />
+        <AssistantGuide home open={onOpenAssistant} available={hasAssistantRoute} />
+      </div>
 
       <StatsBand
+        className="mm-network"
         layout="divided"
         title={profile.serviceTitle}
         description={profile.serviceIntro}
@@ -478,6 +478,7 @@ export function PortalHomePage({
 
           <RadioCards
             layout="grid"
+            className="mm-contract-options"
             minColumnWidth={280}
             options={CONTRACTING_MODES}
             value={contractMode}
@@ -633,20 +634,10 @@ export function PortalHomePage({
             </div>
           )}
           {newsState.status === "ready" && newsState.page.rows.length === 0 && (
-            <EmptyState
-              icon={<Newspaper size={22} />}
-              title="暂无公开发布的新闻动态"
-              description="最新行业资讯与平台动态发布后将在此展示。"
-              action={<Button type="button" variant="secondary" size="sm" onClick={() => onNavigateSection({ section: "news" })}>进入新闻中心</Button>}
-            />
+            <Alert role="status" title="近 7 天暂无新资讯，可在全部资讯中浏览往期内容。" />
           )}
           {newsState.status === "unavailable" && (
-            <EmptyState
-              icon={<Newspaper size={22} />}
-              title="最新资讯正在同步中"
-              description="当前暂无可展示的公开资讯，您可进入新闻中心查看或稍后刷新。"
-              action={<Button type="button" variant="secondary" size="sm" onClick={() => onNavigateSection({ section: "news" })}>进入新闻中心查看</Button>}
-            />
+            <Alert role="status" title="最新资讯暂时无法加载，请稍后再试。" />
           )}
         </div>
       </section>
@@ -668,6 +659,7 @@ export function PortalHomePage({
       </section>}
 
       <CtaSection
+        className="mm-closing"
         variant="centered"
         title={profile.closingTitle}
         description={profile.closingIntro}

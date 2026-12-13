@@ -674,37 +674,21 @@ body {
   }
 }
 
-/* UIArc 风格居中登录页 */
+/* 桌面端保留公路的消失点，小屏优先留出表单空间。 */
 .mm-login-stage {
   position: relative;
-  min-height: calc(100vh - 56px);
+  min-height: calc(100svh - 56px);
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: clamp(28px, 5vw, 56px) 16px;
-  overflow: hidden;
-  background: var(--background);
+  justify-content: flex-end;
+  box-sizing: border-box;
+  padding: clamp(28px, 5vw, 64px) max(6vw, (100vw - 1080px) / 2);
+  background: linear-gradient(95deg, rgb(10 38 64 / 5%), rgb(7 30 55 / 48%)),
+    #17334d url("./corridors/highway.webp") center 72% / cover no-repeat;
 }
 
-.mm-login-rings {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  opacity: 0.36;
-}
-
-.mm-login-ring {
-  fill: none;
-  stroke: var(--border-subtle);
-  stroke-width: 1;
-}
-
-.mm-login-ring-major {
-  fill: none;
-  stroke: var(--border);
-  stroke-width: 1.25;
+@media (max-width: 800px) {
+  .mm-login-stage { justify-content: center; padding: 32px 16px; }
 }
 
 .mm-login-card-wrap {
@@ -776,38 +760,133 @@ body {
   color: var(--foreground);
 }
 
+/* 官网品牌色仅随客户端渠道变化，深色模式保留同一操作色。 */
+.mm-brand-scope {
+  color-scheme: light;
+  --foreground: #112d44;
+  --text-secondary: #476075;
+  --text-muted: #60748a;
+  --surface-muted: #f2f7fb;
+  --border: #dce6ee;
+  --border-subtle: #e8eff5;
+  --border-strong: #b5c7d6;
+  --mm-link: color-mix(in srgb, var(--accent) 74%, var(--foreground));
+  --mm-wash: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+:root[data-theme="dark"] .mm-brand-scope {
+  color-scheme: dark;
+  --background: #0c1924;
+  --surface: #122432;
+  --surface-raised: #193041;
+  --surface-muted: #10202e;
+  --foreground: #edf6ff;
+  --text-secondary: #b8ccd9;
+  --text-muted: #94adbf;
+  --border: #2b4355;
+  --border-subtle: #233948;
+  --border-strong: #4a6275;
+  --mm-link: color-mix(in srgb, var(--accent) 36%, white);
+}
+.mm-brand-scope .mm-brand-mark { width: 29px; height: 29px; border-radius: 8px; font-size: 16px; }
+.mm-portal-header .mm-header-brand { font-weight: 650; }
+.mm-portal-root .mm-text-link { color: var(--mm-link); }
+.mm-portal-root .mm-text-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+.mm-portal-root .mm-mega-icon, .mm-mobile-drawer-icon { color: var(--mm-link); background: var(--mm-wash); }
+
+/* 码头的船艏固定在双栏留白中央，照片的左右边缘过渡到海水背景。 */
 .mm-hero-wrap {
-  padding-top: 0;
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  background: #073756;
 }
-
-/* 跟随 UIArc HeroContent 的单、双栏断点。两行标题中的八字长行始终能放下。 */
+.mm-hero-terminal {
+  position: absolute;
+  z-index: -2;
+  top: 0;
+  left: 51%;
+  transform: translateX(-29%);
+  width: clamp(850px, 86vw, 1220px);
+  max-width: none;
+  height: 100%;
+  object-fit: cover;
+  object-position: 29% top;
+  mask-image: linear-gradient(to right, transparent, black 19%, black 90%, transparent);
+}
+.mm-hero-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(100deg, #073858 1%, rgb(4 54 83 / 80%) 24%, rgb(1 48 71 / 8%) 50%, rgb(2 23 45 / 22%) 80%),
+    linear-gradient(0deg, rgb(2 29 51 / 28%), transparent 60%);
+}
+.mm-hero-wrap > section { background: transparent; }
+.mm-portal-root .mm-hero-wrap > section > div {
+  grid-template-columns: minmax(0, 43fr) minmax(0, 40fr);
+  column-gap: 18%;
+  padding: clamp(56px, 6.7vw, 100px) 32px;
+}
 .mm-hero-wrap h1 {
-  color: var(--foreground);
-  font-size: clamp(36px, 4.68cqi, 62px);
-  font-weight: 600;
+  color: white;
+  font-size: clamp(34px, 4.4cqi, 59px);
   letter-spacing: -.02em;
-  line-height: 1.23;
+  font-weight: 650;
+  line-height: 1.24;
   white-space: pre-line;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
-
-.mm-hero-wrap > section > div {
-  padding-block: clamp(48px, 6cqi, 84px);
-}
-
 .mm-hero-wrap h1 + p {
-  font-size: clamp(16px, 1.4cqi, 18px);
-  line-height: 1.78;
+  color: #e5f4fc;
+  font-size: clamp(15px, 1.3cqi, 17px);
+  line-height: 1.85;
+  max-width: min(28em, 100%);
+  text-wrap: balance;
 }
-
-@container hero (max-width: 800px) {
-  .mm-hero-wrap h1 {
-    font-size: clamp(26px, 8.9cqi, 48px);
-  }
-
-  .mm-hero-wrap > section > div {
-    padding-block: 34px;
-    gap: 28px;
-  }
+.mm-brand-scope .mm-hero-wrap h1 ~ div button {
+  background: white;
+  color: #063553;
+  border-color: white;
+  font-weight: 600;
+  border-radius: 12px;
+}
+.mm-brand-scope .mm-hero-wrap h1 ~ div button + button {
+  color: white;
+  background: rgb(9 48 72 / 40%);
+  border-color: rgb(255 255 255 / 60%);
+}
+.mm-hero-wrap h1 ~ div button:hover { filter: brightness(.93); }
+.mm-hero-wrap h1 ~ div button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+.mm-hero-wrap .mm-hero-track-card {
+  box-shadow: 0 18px 52px rgb(4 22 44 / 24%);
+  border-radius: 18px;
+  max-width: 446px;
+}
+.mm-hero-track-card h3 { font-size: 22px; }
+.mm-hero-track-card input { font-size: 15px; }
+.mm-hero-track-actions button[type=submit] { min-height: 44px; }
+@media (min-width: 801px) and (max-width: 1040px) {
+  .mm-portal-root .mm-hero-wrap > section > div { column-gap: 18%; padding-inline: 24px; }
+  .mm-hero-wrap h1 { font-size: 4.05cqi; }
+  .mm-hero-wrap h1 + p { max-width: 95%; }
+  .mm-hero-wrap .mm-hero-track-card { padding: 20px; }
+}
+@media (max-width: 800px) {
+  .mm-hero-wrap { background: #053653; }
+  .mm-portal-root .mm-hero-wrap > section > div { grid-template-columns: 1fr; gap: 30px; padding: 40px 20px 26px; max-width: 620px; }
+  .mm-hero-wrap h1 { font-size: clamp(25px, 7.8cqi, 44px); }
+  .mm-hero-wrap h1 + p { max-width: min(67vw, 24em); font-size: 14px; line-height: 1.68; }
+  .mm-hero-terminal { width: 820px; height: 100%; left: 89%; }
+  .mm-hero-wrap::before { background: linear-gradient(90deg,#053653 0%,rgb(4 47 77 / 86%) 55%,rgb(4 41 65 / 16%) 90%); }
+  .mm-hero-wrap .mm-hero-track-card { max-width: none; }
+  .mm-hero-track-card input { font-size: 16px; }
+}
+@media (max-width: 410px) {
+  .mm-portal-root .mm-hero-wrap > section > div { padding-inline: 16px; }
+  .mm-hero-wrap h1 ~ div { gap: 8px; }
+  .mm-hero-wrap::before { background:linear-gradient(90deg,#053653 0%,rgb(4 47 77 / 90%) 54%,rgb(4 41 65 / 55%) 71%,transparent 95%); }
+  .mm-brand-scope .mm-hero-wrap h1 ~ div button { padding-inline: 13px; }
 }
 
 .mm-breadcrumb-row {
@@ -1323,8 +1402,6 @@ body {
 }
 
 .mm-ws-nav-link[data-active="true"] {
-  background: var(--foreground);
-  color: var(--background);
   font-weight: 600;
 }
 
@@ -2087,3 +2164,114 @@ body {
 .mm-guide-row > div { min-width: 0; overflow-wrap: anywhere; }
 .mm-guide-row > button { flex-shrink: 0; }
 .mm-guide-row span { color: var(--text-secondary); }
+
+/* 交会点实拍连接首页的两类角色，工作台内的助手保持紧凑。 */
+.mm-home-assistant {
+  display: grid;
+  grid-template-columns: minmax(0, 36fr) minmax(0, 64fr);
+  gap: clamp(24px, 4vw, 60px);
+  padding-block: clamp(36px, 5vw, 68px);
+  align-items: center;
+}
+.mm-home-assistant > img { display:block; width:100%; height:100%; min-height:210px; max-height:300px; object-fit:cover; object-position: center 75%; border-radius:16px; }
+.mm-home-assistant .mm-guide { border: 0; padding: 0; gap: 20px; }
+.mm-home-assistant .mm-guide p { font-size: 15px; line-height: 1.8; }
+.mm-home-assistant .mm-guide h2 { font-size:clamp(23px,2.5vw,32px); font-weight:600; }
+.mm-home-assistant .mm-guide-actions { gap: 8px; }
+.mm-portal-root .mm-contract-options[data-layout="grid"] {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--min-column)), 1fr));
+}
+.mm-portal-root .mm-network { background: var(--surface-muted); }
+.mm-network > div { max-width:1200px; padding-block:clamp(42px,5cqi,70px); }
+.mm-portal-root .mm-network h2, .mm-portal-root .mm-closing h2 { max-width:none; font-size:clamp(26px,3vw,36px); font-weight:600; }
+.mm-network dl div dd:first-of-type { color:var(--mm-link); }
+.mm-service-tiles .mm-directory-tile { --tile-color: var(--mm-link); }
+.mm-service-tiles .mm-directory-tile:is(:nth-child(2),:nth-child(5)) { --tile-color:light-dark(#00786e, #64d6c3); }
+.mm-service-tiles .mm-directory-tile:is(:nth-child(3),:nth-child(7)) { --tile-color:light-dark(#b65420, #ffaf79); }
+.mm-service-tiles .mm-directory-tile-icon {
+  background:color-mix(in srgb,var(--tile-color) 9%,var(--surface));
+  color:var(--tile-color); width:44px; height:44px; border-radius:12px; justify-content:center;
+}
+.mm-service-tiles .mm-directory-tile:is(:hover,:focus-visible) { border-color:var(--tile-color); }
+.mm-service-tiles .mm-directory-tile:is(:hover,:focus-visible) .mm-directory-tile-icon { color:var(--tile-color); }
+.mm-portal-root .mm-section-head h2 { font-size:clamp(25px,2.6vw,34px); line-height:1.35; }
+.mm-portal-root .mm-closing { background: var(--surface-muted); }
+.mm-closing > div { max-width:1200px; }
+.mm-closing > div > div {
+  background: linear-gradient(90deg, rgb(9 31 55 / 92%),rgb(9 35 54 / 72%) 45%,rgb(13 31 51 / 14%)),
+    #112f4a url("./corridors/freight.webp") center 62% / cover;
+  border: none; border-radius: 18px; padding: clamp(36px,6vw,72px) clamp(24px,4vw,56px);
+  justify-items:start; text-align:left; color:white;
+}
+.mm-portal-root .mm-closing p { color:#f3f7fc; max-width:35em; font-size:16px; line-height:1.75; text-wrap:balance; }
+.mm-portal-root .mm-site-footer {
+  --background:#0d2840; --foreground:#fff; --text-secondary:#d3e3ed; --text-muted:#b3c9d9;
+  --border:#31495d; --border-subtle:#2a4255;
+}
+.mm-site-footer > div { max-width:1136px; margin-inline:auto; }
+.mm-site-footer :is(a,button):focus-visible { outline:2px solid white; outline-offset:3px; }
+
+/* 二级页保留原面包屑和操作顺序，场景图在右侧自然收边。 */
+.mm-page-banner {
+  --scene: url("./corridors/ocean.webp");
+  --scene-focus: 50%;
+  --banner: color-mix(in srgb,var(--accent) 7%,var(--surface));
+  background: var(--banner);
+  isolation: isolate;
+  position:relative;
+}
+.mm-page-banner[data-section="schedules"], .mm-page-banner[data-mode="rail"] { --scene:url("./corridors/freight.webp"); }
+.mm-page-banner[data-mode="air"] { --scene:url("./corridors/air.webp"); --scene-focus:21%; }
+.mm-page-banner[data-mode="water"] { --scene:url("./corridors/sea-rail.webp"); }
+.mm-page-banner:is([data-section="enterprise"],[data-section="register"],[data-section="opportunity"]) { --scene:url("./corridors/terminal.webp"); }
+.mm-page-banner:is([data-section="service"],[data-section="signature"],[data-section="download"]) { --scene:url("./corridors/highway.webp"); --scene-focus:65%; }
+.mm-page-banner::before {
+  content:""; position:absolute; inset:0 0 0 auto; z-index:-1; width:44%; max-width:calc(50% - 60px);
+  background:var(--scene) center var(--scene-focus) / cover;
+  mask-image:linear-gradient(90deg,transparent,black 42%);
+}
+.mm-page-banner .mm-container { padding-right: min(46vw,550px); overflow-wrap:anywhere; }
+.mm-page-banner h1 { line-height:1.3; }
+.mm-page-banner p { text-wrap:balance; }
+.mm-page-banner[data-mode="road"] { --scene:url("./corridors/highway.webp"); --scene-focus:65%; }
+.mm-portal-main .mm-surface-card:has(> .mm-toolbar) { grid-template-columns:minmax(0,1fr); }
+.mm-portal-main :is(.mm-form-row, .mm-toolbar, .mm-scroll-x, .mm-form-row > *, .mm-toolbar > *) { min-width:0; }
+@media (max-width:560px) {
+  .mm-toolbar .mm-scroll-x:has(.mm-schedule-modes), .mm-schedule-modes, .mm-schedule-modes > div { width:100%; }
+  .mm-schedule-modes button { flex:1 0 auto; padding-inline:4px; min-height:36px; }
+  .mm-portal-main .mm-surface-card:has(.mm-form-row) { padding:16px; }
+  .mm-portal-main .mm-form-row { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; }
+  .mm-portal-main .mm-form-row > div:last-child:has(> button) { flex-wrap:wrap; }
+  .mm-portal-main .mm-form-row button[type=submit] { flex:1; }
+  .mm-portal-main .mm-form-row input { font-size:16px; }
+  .mm-portal-main .mm-form-row button { min-height:42px; }
+}
+.mm-ws-hero-card .mm-assistant-head strong, .mm-ws-choice-cta, .mm-ws-choice-title svg {color:var(--mm-link);}
+.mm-ws-nav-link[data-active="true"] { background:var(--mm-wash); color:var(--mm-link); }
+.mm-ws-hero-card { border-color:color-mix(in srgb, var(--accent) 16%, var(--border)); }
+.mm-page-banner + .mm-section { padding-top:clamp(24px,3.2vw,44px); }
+.mm-apply-choice [role="radiogroup"] { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.mm-portal-main .mm-container:has(> .mm-detail-panel), .mm-detail-panel { grid-template-columns: minmax(0,1fr); }
+.mm-detail-panel > * { min-width:0; }
+.mm-portal-root .mm-closing h2 { max-width: 100%; text-wrap: balance; line-height:1.35; }
+@media(max-width:560px) {
+  .mm-apply-choice [role="radiogroup"] { grid-template-columns: minmax(0,1fr); }
+  .mm-detail-panel { padding:16px; }
+  .mm-home-assistant .mm-guide-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .mm-home-assistant .mm-guide-actions button:first-child { grid-column:span 2; }
+  .mm-home-assistant .mm-guide-actions button { width:100%; min-height:38px; }
+  .mm-home-assistant .mm-guide h2 { font-size:21px; }
+  .mm-hero-track-footer { gap:8px; }
+  .mm-portal-root .mm-section-head h2 { text-wrap:balance; }
+}
+@media(max-width:800px) {
+  .mm-home-assistant { grid-template-columns:1fr; gap:20px; }
+  .mm-home-assistant > img { height:clamp(135px,39vw,224px); min-height:0; }
+  .mm-home-assistant .mm-guide { gap:14px; }
+  .mm-home-assistant .mm-assistant-head { row-gap:12px; }
+  .mm-page-banner .mm-container { padding-right:clamp(16px,3vw,32px); }
+  .mm-page-banner::before { display:none; }
+  .mm-page-banner::after { content:""; display:block; background:var(--scene) center var(--scene-focus) / cover; height:clamp(90px,26vw,156px); margin-top:18px; }
+  .mm-page-banner { padding-bottom:0; }
+  .mm-closing > div > div { background-image:linear-gradient(rgb(9 31 55 / 67%),rgb(9 31 55 / 68%)),url("./corridors/freight.webp"); }
+}

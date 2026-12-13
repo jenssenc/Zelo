@@ -16,7 +16,9 @@
 
 ## 站点品牌与开户
 
-[渠道外壳](channel.tsx) 首次进入和窗口重新可见时读取当前站点发布版本。标志、浏览器图标和通道照片只引用本站 /branding/ 目录内预先发布的 PNG、JPG 或 WebP 图片。未配置时使用 Zelo 默认排版、UIArc 默认色和内置图片。内置通道照片来自 Unsplash 的[港口](https://images.unsplash.com/photo-1578575437130-527eed3abbec)、[铁路](https://images.unsplash.com/photo-1474487548417-781cb71495f3)和[机场](https://images.unsplash.com/photo-1542296332-2e4473faf563)。
+[渠道外壳](channel.tsx) 首次进入和窗口重新可见时读取当前站点发布版本。标志、浏览器图标和通道照片只引用本站 /branding/ 目录内预先发布的 PNG、JPG 或 WebP 图片。未配置时使用 Zelo 默认排版、品牌蓝（#0069ba）和内置图片，后台个人主题不影响官网。内置通道照片来自 Unsplash 的[港口](https://images.unsplash.com/photo-1578575437130-527eed3abbec)、[铁路](https://images.unsplash.com/photo-1474487548417-781cb71495f3)和[机场](https://images.unsplash.com/photo-1542296332-2e4473faf563)。
+
+首页、栏目页和登录页使用本地 WebP 照片，来源为 [集装箱码头](https://unsplash.com/photos/cargo-ship-loaded-with-colorful-containers-at-a-busy-port-4ZornyPnGlA)、[铁路与田野](https://unsplash.com/photos/an-aerial-view-of-a-train-on-the-tracks-cMGuoMtCdw8)、[货运列车](https://unsplash.com/photos/a-freight-train-travels-through-a-dry-rural-landscape-q2QWsSe26mA)、[公路运输](https://unsplash.com/photos/trucks-drive-on-a-highway-at-sunset-qms-kprAgJM)、[海上货轮](https://unsplash.com/photos/an-aerial-view-of-a-cargo-ship-in-the-ocean-0A7YwYhZhWw)。使用与分发遵循 [Unsplash 许可](https://unsplash.com/license)。
 
 [申请开户](register-page.tsx) 先选货主或物流企业，货主再选企业或个人。登录客户和站点申请人各沿原身份读取自己的申请。重复递件返回 existing 时切回原提交编号，补件沿原申请号和修订。身份未核实或服务未开放时只显示材料说明，不能查询他人申请或创建本地成功记录。
 

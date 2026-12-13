@@ -192,7 +192,7 @@ export function PortalQuickSignPage({
 
   return (
     <div>
-      <section className="mm-page-banner">
+      <section className="mm-page-banner" data-section="signature">
         <div className="mm-container">
           {onBackHome && (
             <div className="mm-breadcrumb-row">
