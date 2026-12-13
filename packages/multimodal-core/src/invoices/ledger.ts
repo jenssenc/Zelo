@@ -28,7 +28,7 @@ export function validateInvoiceAmounts(value: BillingTotals, tax: InvoiceBasis["
     if (tax.treatment === "exempt" && value.tax !== "0.00") invoiceConflict("免税申请税额须为零");
   }
 }
-export function invoiceQuota(basis: InvoiceBasis, allocations: InvoiceAllocation[], requests: InvoiceRequest[], books: InvoiceBook[], observations: InvoiceObservation[], excludingRequestId?: string, excludingBookId?: string) {
+export function invoiceQuota(basis: Pick<InvoiceBasis, "chargeId" | "eligible">, allocations: InvoiceAllocation[], requests: InvoiceRequest[], books: InvoiceBook[], observations: InvoiceObservation[], excludingRequestId?: string, excludingBookId?: string) {
   const lines = allocations.filter(value => value.chargeId === basis.chargeId && value.bookId !== excludingBookId);
   const blue = sumInvoiceAmounts(lines.filter(value => value.colour === "blue").map(value => value.amounts)), red = sumInvoiceAmounts(lines.filter(value => value.colour === "red").map(value => value.amounts));
   const reserved = sumInvoiceAmounts(requests.filter(value => value.id !== excludingRequestId && value.colour === "blue" && invoiceHeld(value)).flatMap(value => value.lines)

@@ -154,5 +154,7 @@ export interface SettlementSources {
     sourceId?: string): Promise<readonly SettlementSupplierRefundBasis[] | undefined>;
   directCost(store: SettlementStore, access: SettlementAccess, enterpriseId: string, sourceId: string): Promise<{ tenantId: string; enterpriseId: string; sourceId: string;
     replacesSourceId?: string | null; amount: string; items: CostAllocation["items"]; remainderBusinessId: string; basis: CostAllocation["basis"]; category: CostAllocation["category"]; occurredAt: string; taxStatus: CostAllocation["taxStatus"]; evidence: string } | undefined>;
+  /** 原报告、导出及收据按当前各域读权放行，不重算历史数量或票额。 */
+  closeoutDetailsRead?(context: SettlementContext, business: BusinessReference, details: CloseoutDetails): Promise<void>;
   closeout(store: SettlementStore, access: SettlementAccess, enterpriseId: string, business: BusinessReference): Promise<SettlementCloseoutFact | undefined>;
 }

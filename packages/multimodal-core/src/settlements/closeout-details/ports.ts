@@ -28,6 +28,7 @@ export interface CloseoutDetailsOptions<Native extends object> {
   exceptions(): Pick<MultimodalExceptionsService, "assertReadIn" | "fulfillmentIn" | "cargo">;
 }
 export interface CloseoutDetailsParticipant {
+  assertReadIn: NonNullable<SettlementSources["closeoutDetailsRead"]>;
   readIn(context: SettlementContext, business: BusinessReference): Promise<{
     details: CloseoutDetails; reasons: string[];
   } | undefined>;

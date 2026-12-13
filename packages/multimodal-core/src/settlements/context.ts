@@ -71,6 +71,10 @@ export class SettlementContextRunner {
     const source = await this.sources.business?.(store, access, enterprise.id, value.business);
     if (value.tenantId !== access.tenantId || value.enterpriseId !== enterprise.id || !source || source.tenantId !== access.tenantId || source.enterpriseId !== enterprise.id
       || source.business.kind !== value.business.kind || source.business.id !== value.business.id) throw new MultimodalError("denied", "当前身份不可读取原结单业务");
+    if (value.details) {
+      if (!this.sources.closeoutDetailsRead) throw new MultimodalError("denied", "结单明细缺少当前读取权限来源");
+      await this.sources.closeoutDetailsRead(context, value.business, value.details);
+    }
     for (const balance of value.balances) {
       const charge = await store.settlements.charge(enterprise.id, balance.chargeId);
       if (!charge || charge.tenantId !== access.tenantId || charge.enterpriseId !== enterprise.id || charge.business.kind !== value.business.kind || charge.business.id !== value.business.id)

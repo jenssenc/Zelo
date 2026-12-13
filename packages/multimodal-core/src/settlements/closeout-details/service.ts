@@ -1,6 +1,7 @@
 /** 同Native形成可追溯结单明细；只包装原来源，不改变其履约、单证、票据或财务齐备结论。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
+import { readInvoiceChargeIn } from "../../invoices/read-authority";
 import { OrderSchema } from "../../orders/contracts";
 import { BusinessReference, CloseoutDetails } from "../contracts";
 import { settlementConflict } from "../ledger";
@@ -52,7 +53,65 @@ export function createCloseoutDetailsParticipant<Native extends object>(options:
       exceptions: observed.transport.exceptions, invoiceObligations: observed.invoices.invoiceObligations, attachments: [] }),
       reasons: [...observed.transport.reasons, ...observed.invoices.reasons, "票据明细仅覆盖本合同已入账费用及原核准开票依据，全部应收应付和迟来费用仍须原完整来源确认"] };
   };
-  return { readIn, wrapCloseoutSource: original => async (store, access, enterpriseId, input) => {
+  // 仅核当前原对象关系和岗位。旧报告不要求当前数量、票额或版本与保存时相同。
+  const assertReadIn: CloseoutDetailsParticipant["assertReadIn"] = async (context, business, details) => {
+    const { store, access, enterprise } = context, joined = options.contextIn(store, access), id = enterprise.id;
+    const deny = (): never => { throw new MultimodalError("denied", "当前账号不可读取原结单关联明细"); };
+    if (!access.principal || access.principal.audience !== "operator" || joined.principal !== access.principal
+      || joined.store !== store || joined.access !== access || options.nativeIn(context) !== options.nativeIn(joined)) return deny();
+    const order = await joined.store.orders.get("order", business.id);
+    if (!order || order.id !== business.id || order.kind !== business.kind || order.tenantId !== access.tenantId || order.enterpriseId !== id) return deny();
+    await options.orders().assertReadIn(joined, { kind: "order", value: order }, "enterprise", id);
+    const belongs = (row: { tenantId: string; orderId: string; enterpriseId: string }) =>
+      row.tenantId === access.tenantId && row.enterpriseId === id && row.orderId === business.id;
+    const serviceIds = new Set<string>(), bills = new Set(details.documents.filter(doc => doc.kind === "waybill").map(doc => doc.id));
+    for (const doc of details.documents) {
+      if (business.kind === "service") {
+        const value = await joined.store.orders.get("delivery", doc.id);
+        if (doc.kind !== "service_delivery" || !value || value.id !== doc.id || !belongs(value) || value.customerId !== order.customerId) return deny();
+        await options.orders().assertReadIn(joined, { kind: "delivery", value }, "enterprise", id);
+        serviceIds.add(doc.id);
+      } else if (doc.kind === "waybill") {
+        const value = await joined.store.waybills.get("waybill", doc.id);
+        if (!value || value.id !== doc.id || !belongs(value)) return deny();
+        await options.waybills().assertReadIn(joined, id, { kind: "waybill", value });
+      } else if (doc.kind === "transport_document_draft") {
+        const value = await joined.store.transportPlans.get("document", doc.id);
+        if (!value || value.id !== doc.id || !belongs(value)) return deny();
+        await options.plans().assertReadIn(joined, { kind: "document", value }, id, "owner");
+      } else if (doc.kind === "delivery") {
+        const value = await joined.store.exceptions.get("delivery", doc.id);
+        if (!value || value.id !== doc.id || !belongs(value)) return deny();
+        await options.exceptions().assertReadIn(joined, { kind: "delivery", value }, id);
+      } else {
+        const value = await joined.store.waybills.get("document", doc.id);
+        if (!value || value.id !== doc.id || value.tenantId !== access.tenantId || value.operatorEnterpriseId !== id
+          || value.documentType !== doc.kind || !value.allocations.some(line => bills.has(line.waybillId))) return deny();
+        await options.waybills().assertReadIn(joined, id, { kind: "document", value });
+      }
+    }
+    for (const item of details.exceptions) {
+      if (business.kind === "service") {
+        if (!serviceIds.has(item.id)) return deny();
+      } else {
+        const value = await joined.store.exceptions.get("incident", item.id);
+        if (!value || value.id !== item.id || !belongs(value)) return deny();
+        await options.exceptions().assertReadIn(joined, { kind: "incident", value }, id);
+      }
+    }
+    if (details.invoiceObligations.length) {
+      const invoices = options.invoiceRunner, scoped = await invoices.context(joined.store, joined.access, id);
+      await invoices.authorize(scoped, "invoices:read");
+      for (const item of details.invoiceObligations) {
+        const charge = await readInvoiceChargeIn(scoped, invoices.sources, item.chargeId);
+        if (charge.id !== item.chargeId || charge.enterpriseId !== id || charge.tenantId !== access.tenantId
+          || charge.business.kind !== business.kind || charge.business.id !== business.id
+          || (charge.direction === "receivable" ? "outgoing" : "incoming") !== item.direction) return deny();
+      }
+    }
+    await joined.access.revalidate?.();
+  };
+  return { readIn, assertReadIn, wrapCloseoutSource: original => async (store, access, enterpriseId, input) => {
     const business = BusinessReference.parse(input), source = await original?.(store, access, enterpriseId, business);
     if (!source) return source;
     if (source.tenantId !== access.tenantId || source.enterpriseId !== enterpriseId || source.business.kind !== business.kind || source.business.id !== business.id)

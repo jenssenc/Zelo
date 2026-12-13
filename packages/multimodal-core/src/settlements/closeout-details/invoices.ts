@@ -2,7 +2,7 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
 import { InvoiceAllocationSchema, InvoiceBasisSchema, InvoiceBookSchema, InvoiceObservationSchema, InvoiceRequestSchema } from "../../invoices/contracts";
-import { invoiceHeld, invoiceQuota } from "../../invoices/ledger";
+import { amountFields, invoiceHeld, invoiceQuota } from "../../invoices/ledger";
 import { readInvoiceChargeIn, readInvoiceChargesIn } from "../../invoices/read-authority";
 import { readInvoiceDisputeQuotaIn } from "../../invoices/quota-read";
 import type { BusinessReference, CloseoutDetails } from "../contracts";
@@ -47,31 +47,37 @@ export async function invoiceDetailsIn<Native extends object>(context: CloseoutD
     for (const value of books) await readInvoiceChargesIn(current, runner.sources, value);
     for (const value of observations) await readInvoiceChargesIn(current, runner.sources, value.registration);
     const invoiceFacts = { charge, allocations, requests, books, observations };
+    const adjustments = charge.state === "confirmed" ? byId(await context.store.settlements.adjustments(enterpriseId, charge.id)) : [];
+    const amounts = charge.state === "confirmed" ? chargeAmounts(charge, adjustments) : undefined;
+    const zero = amounts && amountFields.every(field => moneyCents(amounts[field]) === 0n);
+    const direction = charge.direction === "receivable" ? "outgoing" : "incoming";
     let raw, basisIssue: string | null = null;
-    try { raw = charge.state === "confirmed" ? await runner.sources.basis?.(context.store, context.access, enterpriseId, charge.id) : undefined; }
+    try { raw = amounts && !zero ? await runner.sources.basis?.(context.store, context.access, enterpriseId, charge.id) : undefined; }
     catch (error) {
       // 费用调整后旧核准依据会明确失效；阶段报告保留待核，不拿旧额度或零替代，也不吞当前撤权。
       if (!(error instanceof MultimodalError) || error.code !== "state_conflict") throw error;
       basisIssue = error.message;
     }
-    if (!raw) {
-      invoiceObligations.push({ chargeId: charge.id, direction: charge.direction === "receivable" ? "outgoing" : "incoming",
+    if (!amounts || !raw && !zero) {
+      invoiceObligations.push({ chargeId: charge.id, direction,
         remainingGross: null, state: charge.state === "confirmed" ? "basis_pending" : "charge_pending",
         evidence: charge.state === "confirmed" ? "原费用尚无当前核准开票依据，未结票据义务待核" : "原费用尚未确认有效，票据义务待核" });
       facts.push({ ...invoiceFacts, basis: null, basisIssue }); continue;
     }
-    const basis = await runner.basis(current, charge.id);
-    if (requestFingerprint(basis) !== requestFingerprint(InvoiceBasisSchema.parse(raw))) settlementConflict("结单开票依据在读取中变化");
-    const adjustments = byId(await context.store.settlements.adjustments(enterpriseId, charge.id)), amounts = chargeAmounts(charge, adjustments);
-    const quota = await readInvoiceDisputeQuotaIn(current, invoiceQuota(basis, allocations, requests, books, observations), options.invoiceQuotaSources);
-    const remaining = moneyCents(quota.eligible.gross) - moneyCents(quota.blue.gross) + moneyCents(quota.red.gross);
+    // 已确认原账为零时无新增票据价税，仍须核销项或进项原蓝红票、差异和未结申请。
+    const basis = raw ? await runner.basis(current, charge.id) : null;
+    if (raw && requestFingerprint(basis) !== requestFingerprint(InvoiceBasisSchema.parse(raw))) settlementConflict("结单开票依据在读取中变化");
+    const originalQuota = invoiceQuota(basis ?? { chargeId: charge.id, eligible: amounts }, allocations, requests, books, observations);
+    const quota = basis ? await readInvoiceDisputeQuotaIn(current, originalQuota, options.invoiceQuotaSources) : { ...originalQuota, dispute: null };
+    const remaining = (field: typeof amountFields[number]) => moneyCents(quota.eligible[field]) - moneyCents(quota.blue[field]) + moneyCents(quota.red[field]);
     const pending = requests.some(value => invoiceHeld(value) && value.lines.some(line => line.chargeId === charge.id));
     const disputed = quota.dispute && (quota.dispute.resolutionPending || moneyCents(quota.dispute.disputedGross) > 0n);
-    const partial = quota.eligible.gross !== amounts.gross;
-    invoiceObligations.push({ chargeId: charge.id, direction: basis.direction, remainingGross: signedMoney(remaining),
-      state: remaining < 0n ? "red_required" : quota.frozen ? "difference_pending" : pending ? "request_pending"
-        : disputed ? "dispute_pending" : partial ? "basis_partial" : remaining > 0n ? "outstanding" : "balanced",
-      evidence: `费用含税${amounts.gross}，核准范围${quota.eligible.gross}；真实蓝票${quota.blue.gross}、红票${quota.red.gross}；申请占用${quota.reserved.gross}不抵消未结义务。${partial ? "核准范围尚未覆盖全部费用。" : ""}${quota.reasons.join("；")}` });
+    const partial = amountFields.some(field => quota.eligible[field] !== amounts[field]);
+    const excess = amountFields.some(field => remaining(field) < 0n);
+    invoiceObligations.push({ chargeId: charge.id, direction, remainingGross: signedMoney(remaining("gross")),
+      state: excess ? "red_required" : quota.frozen ? "difference_pending" : pending ? "request_pending"
+        : disputed ? "dispute_pending" : partial ? "basis_partial" : amountFields.some(field => remaining(field) > 0n) ? "outstanding" : "balanced",
+      evidence: `${basis ? `费用含税${amounts.gross}，核准范围${quota.eligible.gross}` : "原费用确认后的价税为零"}；真实蓝票${quota.blue.gross}、红票${quota.red.gross}；未结未税${signedMoney(remaining("net"))}、税额${signedMoney(remaining("tax"))}、含税${signedMoney(remaining("gross"))}；申请占用${quota.reserved.gross}不抵消未结义务。${partial ? "核准范围尚未覆盖全部费用。" : ""}${quota.reasons.join("；")}` });
     facts.push({ ...invoiceFacts, basis, adjustments, quota });
   }
   await runner.authorize(await runner.context(context.store, context.access, enterpriseId), "invoices:read");

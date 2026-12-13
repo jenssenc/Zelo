@@ -136,6 +136,7 @@ import type { ReportingPermission } from "./reporting/contracts";
 import type { ReportingRepository } from "./reporting/ports";
 
 import { createMultimodalFinanceSources, financeContext } from "./finance-sources";
+import { createCloseoutDetailsParticipant } from "./settlements/closeout-details";
 import { createMultimodalCloseoutSource } from "./finance-closeout-sources";
 import { createMultimodalReportingSources } from "./finance-reporting-sources";
 import { MultimodalCustomerProfileService } from "./customer-profile/service";
@@ -575,11 +576,18 @@ export class MultimodalService {
     const invoiceSplitCommunication = createInvoiceSplitCommunicationReader(MULTIMODAL_CORE_VERSION, this.invoiceRequestSplits);
     const invoiceSplitMessageSource = createInvoiceSplitCommunicationMessageSource(MULTIMODAL_CORE_VERSION, this.invoiceRequestSplits);
     financeSources.invoices.changes = subdomains.statementDisputeParticipants.wrapInvoiceChanges(subdomains.invoiceRedCorrectionParticipants.invoiceChanges);
+    const closeoutDetails = createCloseoutDetailsParticipant({
+      runner: settlementAuthority, invoiceRunner: invoiceAuthority,
+      invoiceQuotaSources: { disputeExposureIn: subdomains.statementDisputeParticipants.invoiceExposureIn },
+      contextIn: financeContext, nativeIn: context => multimodalNative(financeContext(context.store, context.access).store),
+      orders: () => this.orders, plans: () => this.transportPlans, waybills: () => this.waybills, exceptions: () => this.exceptions,
+    });
+    financeSources.settlements.closeoutDetailsRead = closeoutDetails.assertReadIn;
     financeSources.settlements.closeout = subdomains.statementDisputeParticipants.wrapCloseoutSource(
-      createMultimodalCloseoutSource({ runner: settlementAuthority, readOrder: financeSources.readOrder,
+      closeoutDetails.wrapCloseoutSource(createMultimodalCloseoutSource({ runner: settlementAuthority, readOrder: financeSources.readOrder,
         orders: () => this.orders,
         exceptions: () => this.exceptions, costBasis: this.directCostBasis, claimFinance: claimParticipants.claimFinance,
-        failedRefundIn: subdomains.refundFollowupResolutionIn }));
+        failedRefundIn: subdomains.refundFollowupResolutionIn })));
     financeSources.settlements.changedIn = subdomains.invoiceRedCorrectionParticipants.settlementChangedIn;
     financeSources.settlements.invoiceCloseout = subdomains.invoiceRedCorrectionParticipants.invoiceCloseout;
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
