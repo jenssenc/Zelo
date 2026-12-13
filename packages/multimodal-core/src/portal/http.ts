@@ -1,6 +1,8 @@
 /** 独立HTTP定义供负责人纳入原Guard/Nest/OpenAPI；公开路由必须先由宿主绑定站点和只读原事务。 */
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import { ChangeWebsiteChannel, PublicWebsiteChannel, SaveWebsiteChannel, WebsiteChannelView } from "./contracts";
+import { WebsiteChannelService, publishedWebsiteIn } from "./channel";
 import { Id } from "../enterprise-contracts";
 import { ChangeCooperation, ContentDecision, ModeratePortalComment, PortalCooperationProgress, PortalPage, PortalPageQuery, PortalPreference, PortalReceipt, PortalReceiptLookup, PortalRecord, PortalRecordKind, PortalRevision,
   PublicPortalCategory, PublicPortalComments, PublicPortalContent, PublicPortalPage, PublicPortalSchedules, RecordPortalRead, ReportPortalComment, ResolvePortalReport, SaveContentDraft, SavePortalCategory,
@@ -22,6 +24,10 @@ const write = { ...read, method: "POST", response: PortalReceipt } as const;
 const client = { ...read, audience: "client", permission: "portal:self" } as const;
 const clientWrite = { ...write, ...client, method: "POST" } as const;
 export const MULTIMODAL_PORTAL_HTTP = {
+  websiteChannel: { ...read, path: "portal/website-channel", response: WebsiteChannelView, summary: "读取官网渠道配置及发布版本" },
+  websiteSave: { ...write, permission: "portal:manage", path: "portal/website-channel/draft", body: SaveWebsiteChannel, summary: "保存官网渠道草稿" },
+  websitePublish: { ...write, permission: "portal:publish", path: "portal/website-channel/publish", body: ChangeWebsiteChannel, summary: "发布官网渠道版本" },
+  websiteWithdraw: { ...write, permission: "portal:publish", path: "portal/website-channel/withdraw", body: ChangeWebsiteChannel, summary: "撤回官网渠道发布" },
   portalPage: { ...read, path: "portal/records/:kind", params: record.pick({ kind: true }), query: PortalPageQuery, response: PortalPage, summary: "当前运营或企业展示内容列表" },
   portalGet: { ...read, path: "portal/records/:kind/:id", params: record, response: PortalRecord, summary: "读取获权内容后台资料" },
   portalHistory: { ...read, path: "portal/records/:kind/:id/history", params: record, query: PortalPageQuery.pick({ offset: true, limit: true }), response: PortalPage, summary: "读取不可变原版本" },
@@ -62,7 +68,12 @@ export function portalHttpQuery(input: unknown) {
 export function createPortalHttpHandlers(service: MultimodalPortalService): Record<keyof typeof MULTIMODAL_PORTAL_HTTP, Handler> {
   const args = (value: unknown) => record.parse(value), identifier = (value: unknown) => id.parse(value).id;
   const inClient = (principal: CorePrincipal, work: (context: PortalReadContext) => Promise<unknown>) => service.runtime.run(principal, "portal:self", actor => work({ tenantId: actor.access.tenantId, store: actor.store, actor }));
+  const channel = new WebsiteChannelService(service.runtime);
   return {
+    websiteChannel: i => channel.read(i.principal),
+    websiteSave: i => channel.change(i.principal, "save", i.body),
+    websitePublish: i => channel.change(i.principal, "publish", i.body),
+    websiteWithdraw: i => channel.change(i.principal, "withdraw", i.body),
     portalPage: i => service.page(i.principal, record.pick({ kind: true }).parse(i.params).kind, portalHttpQuery(i.query)),
     portalGet: i => service.get(i.principal, args(i.params).kind, args(i.params).id),
     portalHistory: i => service.history(i.principal, args(i.params).kind, args(i.params).id, portalHttpQuery(i.query)),
@@ -88,6 +99,7 @@ export function createPortalHttpHandlers(service: MultimodalPortalService): Reco
   };
 }
 export const MULTIMODAL_PORTAL_PUBLIC_HTTP = {
+  channel: { method: "GET", path: "public/portal/website-channel", response: PublicWebsiteChannel },
   page: { method: "GET", path: "public/portal/content", query: PortalPageQuery, response: PublicPortalPage },
   detail: { method: "GET", path: "public/portal/content/:id", params: id, query: detailQuery, response: PublicPortalContent },
   categories: { method: "GET", path: "public/portal/categories", response: z.object({ rows: z.array(PublicPortalCategory), total: z.number() }) },
@@ -107,7 +119,7 @@ export function createPortalClientMediaHandler(service: MultimodalPortalService)
 }
 /** ctx不能来自请求tenant/用户字段。公开HTTP宿主应禁共享正文缓存，并对媒体/二维码目标逐次复权。 */
 export function createPortalPublicHandlers(service: MultimodalPortalService) {
-  return { page: (ctx: PortalReadContext, query: unknown) => service.publicContent.pageIn(ctx, portalHttpQuery(query)),
+  return { channel: publishedWebsiteIn, page: (ctx: PortalReadContext, query: unknown) => service.publicContent.pageIn(ctx, portalHttpQuery(query)),
     detail: (ctx: PortalReadContext, params: unknown, query: unknown) => { const parsed = detailQuery.parse(portalHttpQuery(query));
       return service.publicContent.detailIn(ctx, id.parse(params).id, parsed.archive, parsed.revision); },
     categories: (ctx: PortalReadContext) => service.publicContent.categoriesIn(ctx), comments: (ctx: PortalReadContext, params: unknown) => service.publicContent.commentsIn(ctx, id.parse(params).id),

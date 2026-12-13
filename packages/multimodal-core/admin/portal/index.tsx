@@ -12,6 +12,7 @@ import { CardBadge, CardFacts, CardSection, DatePicker, Tabs, type ListCard } fr
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { PortalPageQuery, PortalContent, PortalComment, PortalReport, PortalCooperation, PortalPage, type PortalRecord } from "../../src/portal/contracts";
 import { audienceName, cooperationNames, destination, kinds, options, permit, recordTitle, states, usePortalNavigation } from "./shared";
+import { ChannelPage } from "./channel";
 import { PortalEditorPage } from "./editor";
 import { PortalDetailPage, PortalCategoryPage } from "./records";
 import { PortalSchedulesPage } from "./schedules";
@@ -190,7 +191,9 @@ function PortalList({ workplace }: { workplace?: Workplace }) {
   </CorePage>;
 }
 export function portalPages(): CoreAdminContribution<ComponentType>["pages"] {
-  return [{ id: "portal", path: "/portal", title: "官网内容与合作", menu: { order: 4 }, permissions: permit("portal:read"), component: PortalHome },
+  return [{ id: "client-channels", path: "/client-channels", title: "客户端渠道管理", menu: { order: 1 },
+    permissions: [...permit("platform-operations:read"), ...permit("portal:read")], component: ChannelPage },
+    { id: "portal", path: "/portal", title: "官网内容与合作", menu: { order: 4 }, permissions: permit("portal:read"), component: PortalHome },
     { id: "portal-edit", path: "/portal/edit/:id", title: "编辑官网内容", parent: "portal", permissions: permit("portal:read"), component: PortalEditorPage },
     { id: "portal-detail", path: "/portal/records/:kind/:id", title: "官网资料与办理", parent: "portal", permissions: permit("portal:read"), component: PortalDetailPage },
     { id: "portal-schedules", path: "/portal/content/:id/schedules", title: "定时发布", parent: "portal", permissions: permit("portal:read"), component: PortalSchedulesPage },

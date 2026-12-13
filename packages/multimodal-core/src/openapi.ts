@@ -227,6 +227,14 @@ export function createMultimodalOpenApi(): CoreOpenApiContribution {
 /** 服务凭据路由由公共身份模块挂载，不能混入operator/client的Core HTTP登记。 */
 export function createMultimodalServiceOpenApi<T extends { paths: Record<string, Record<string, unknown>> }>(document: T): T {
   const result = structuredClone(document), route = MULTIMODAL_CARRIERS_SERVICE_HTTP.query;
+  const channelPath = "cores/multimodal/" + MULTIMODAL_PORTAL_PUBLIC_HTTP.channel.path;
+  if (result.paths["/api/" + channelPath]) throw new Error("multimodal_channel_openapi_path_conflict");
+  result.paths["/api/" + channelPath] = { get: {
+    operationId: "multimodalPublicWebsiteChannel", summary: "读取本站已发布的官网渠道", security: [],
+    responses: { "200": { description: "公开配置", content: { "application/json": { schema: { type: "object",
+      required: ["data","requestId"], properties: { data: coreOpenApiSchema(MULTIMODAL_PORTAL_PUBLIC_HTTP.channel.response), requestId: { type: "string" } } } } } },
+      "400": { description: "不接受查询参数" }, "429": { description: "读取过于频繁" }, "503": { description: "站点不可用" } }
+  } };
   if (result.paths[route.path]) throw new Error("multimodal_service_openapi_path_conflict");
   const records = CarrierQueryResult.shape.records, record = records.element, values = record.shape.values;
   // 仅投影本已知Record和null标量；运行时继续使用原严格输出合同。

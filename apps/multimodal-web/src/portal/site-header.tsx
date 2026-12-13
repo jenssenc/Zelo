@@ -1,3 +1,4 @@
+import { WebsiteMark } from "./channel";
 /** 直接复用 UIArc 官方 site-header.module.css 样式与动效规范，适配 Vite 零 next/image 运行。 */
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
@@ -102,22 +103,7 @@ export function PortalSiteHeader({
                 onNavigate({ label: "首页" });
               }}
             >
-              <span
-                className={styles.brandMark}
-                aria-hidden="true"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderRadius: 6,
-                  background: "var(--accent)",
-                  color: "var(--accent-foreground)",
-                  fontSize: 12,
-                  fontWeight: 700,
-                }}
-              >
-                Z
-              </span>
+              <WebsiteMark />
               <span>{brandName}</span>
             </button>
           </div>

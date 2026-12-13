@@ -1,10 +1,10 @@
-/** 六项匿名读取的同源、有界 JSON 合同候选；不登记服务、执行读取或授予身份。
+/** 七项匿名读取的同源、有界 JSON 合同候选；不登记服务、执行读取或授予身份。
  * 领域上限复用原 schema／投影；wire 上限来自固定公共 SDK 5a201ab1 的 public-schema。
  * 超界拒绝整个结果，不截断正文或集合。未锁定的来源边界见下方 gaps，不能当成业务门槛。 */
 import { z } from "zod";
 import { EnterpriseFields } from "../enterprise-contracts";
 import { CargoLimits, ScheduleData, TransportCapacity, TransportQuantity, TransportQuery, TransportRecordSchema, TransportSource } from "../transport-resources/contracts";
-import { PortalCategory, PortalContentData, PortalContentFields, PortalPageQuery, PortalReference, PortalRevision,
+import { PublicWebsiteChannel, PortalCategory, PortalContentData, PortalContentFields, PortalPageQuery, PortalReference, PortalRevision,
   PublicPortalCategory, PublicPortalCategoryPage, PublicPortalComments, PublicPortalContent, PublicPortalPage,
   PublicPortalSchedule, PublicPortalSchedules } from "./contracts";
 import { MULTIMODAL_PORTAL_PUBLIC_HTTP } from "./http";
@@ -121,6 +121,7 @@ export const PortalPublicSchedulesOutput = PublicPortalSchedules.extend({ rows: 
 
 /** 只提供输入／输出 schema；原 CorePublicHandler 的 authorize/read 与同 Native 由根供给。 */
 export const PORTAL_PUBLIC_HANDLER_CONTRACTS = {
+  channel: { input: z.object({}).strict(), output: PublicWebsiteChannel },
   page: { input: PortalPublicPageInput, output: PortalPublicPageOutput },
   detail: { input: PortalPublicDetailInput, output: PortalPublicDetailOutput },
   categories: { input: PortalPublicCategoriesInput, output: PortalPublicCategoriesOutput },

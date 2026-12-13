@@ -6,10 +6,16 @@
 
 [urls.ts](urls.ts) 的 `createPortalPublicUrls({siteOrigin, basePath, corePath})` 编解码宿主固定挂载内的八个原栏目。例如固定 `basePath=/portal` 时，列表为 `/portal/news`，原版本为 `/portal/news/<id>/versions/<revision>`；列表筛选只接原有限字段，客户 hash、身份参数、重复参数、外源和路径逃逸均拒绝。`read` 对未登记或损坏地址返回 `undefined`，宿主显示真实不可用状态，不回退到另一站点。原版本为零仍可分享；详情按响应核版本，不把最新正文当作所分享原版本。
 
-[http.ts](http.ts) 的 `createPortalPublicHttp` 只消费原 [六个公开 JSON GET](../../../../packages/multimodal-core/src/portal/http.ts) 和公共 `ApiResult` 信封。`corePath` 是宿主登记的 `/api/cores/multimodal` 等固定本源根；`assertCurrent` 核原站点绑定与挂载寿命。请求不带会话、Cookie 或 Bearer，采用 `credentials:omit`、`same-origin`、`no-store`、`redirect:error`、原取消信号，不自动重试。失败、撤回和返回页面继续由原组件重新读取。`readTarget` 核准确 id/revision，只返回原目标投影，不能把其 URL 直接用作备用导航；媒体不进入 JSON 读取器。
+[http.ts](http.ts) 的 `createPortalPublicHttp` 只消费已登记的[七个公开 JSON GET](../../../../packages/multimodal-core/src/portal/http.ts) 和公共 `ApiResult` 信封。`corePath` 是宿主登记的 `/api/cores/multimodal` 等固定本源根；`assertCurrent` 核原站点绑定与挂载寿命。请求不带会话、Cookie 或 Bearer，采用 `credentials:omit`、`same-origin`、`no-store`、`redirect:error`、原取消信号，不自动重试。失败、撤回和返回页面继续由原组件重新读取。`readTarget` 核准确 id/revision，只返回原目标投影，不能把其 URL 直接用作备用导航；媒体不进入 JSON 读取器。
 
 [host.ts](host.ts) 的 `createPortalPublicHost` 将这些端口交原 `MultimodalPublicPortal`，导航只把已生成路径交宿主。客户目的地转换只接受原合作、评论、订阅、兴趣、需求及班期入口，在原唯一官网实际登记的 `multimodal.*` 集合中查找；缺项拒绝，原参数与版本保持，登录、准入及后续业务仍交原客户区。二维码必须注入真实 `renderQr`，只编码本源原版本／目标入口，无占位二维码。
 
 宿主还须接公开干净路径的首次解析、push/pop 导航、卸载及站点变更寿命；不能用会随客户会话清 hash 的 `bindClientBrowser` 顶替。原 `PortalPublicRoute` 的 `target` 路径为 `/portal/download|external_link/<id>/versions/<revision>/target`，必须由宿主登记并在每次进入／返回时用同一公开 HTTP 复核后沿受控目标映射处理；本目录不另建目标页或 Router。`media` 路径准确指向原公开媒体端点，只由宿主匿名 Guard、只读事务及受控文件流返回，禁止公开 `internalFilePath`。站点租户绑定、公开限流与真实媒体流仍需根装配。
 
 原详情 GET 将分享 revision 传给服务端，服务端和页面都核当前仍可读的准确发布版本；旧链接不扩大历史可见性。target/media 与 `PortalReference` 使用同一非负版本合同，零版本仍指原对象，不换号或外链回退。以上源码接点不代表公开宿主、真实 HTTP、媒体、二维码或浏览器已验收。
+
+## 站点品牌与开户
+
+[渠道外壳](channel.tsx) 首次进入和窗口重新可见时读取当前站点发布版本。标志、浏览器图标和通道照片只引用本站 /branding/ 目录内预先发布的 PNG、JPG 或 WebP 图片。未配置时使用 Zelo 默认排版、UIArc 默认色和内置图片。内置通道照片来自 Unsplash 的[港口](https://images.unsplash.com/photo-1578575437130-527eed3abbec)、[铁路](https://images.unsplash.com/photo-1474487548417-781cb71495f3)和[机场](https://images.unsplash.com/photo-1542296332-2e4473faf563)。
+
+[申请开户](register-page.tsx) 先选货主或物流企业，货主再选企业或个人。登录客户和站点申请人各沿原身份读取自己的申请。重复递件返回 existing 时切回原提交编号，补件沿原申请号和修订。身份未核实或服务未开放时只显示材料说明，不能查询他人申请或创建本地成功记录。

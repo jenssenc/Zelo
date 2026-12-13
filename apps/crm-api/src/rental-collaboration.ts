@@ -195,6 +195,7 @@ export function rentalCrmCollaborationModule(value: CoreDeploymentLock,
           const request = context.switchToHttp().getRequest();
           // 与原middleware完全同源；员工路径及未登记方法不能进入服务/签名Guard。
           if (!host.platform.routesToPlatform(request)) return host.platform.guard.canActivate(context);
+          if (multimodalSetup?.isWebsiteChannelRead(context)) return true;
           const base = external ? withWebhookGuard(host.platform.guard) : host.platform.guard;
           const guard = serviceIdentitySelected ? withServiceIdentityGuard(base, requireServices()) : base;
           const ordinary = federated ? withFederationGuard(guard) : guard;

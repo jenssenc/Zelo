@@ -63,7 +63,113 @@ export const PortalCooperation = z.object({ ...stamp, kind: z.literal("cooperati
 }).strict();
 export type PortalCooperation = z.infer<typeof PortalCooperation>;
 export const PortalCooperationProgress = z.object({ id: Id, revision: PortalRevision, observedAt: time, planned: z.number().int().min(0), completed: z.number().int().min(0), overdue: z.number().int().min(0), unresolved: z.number().int().min(0) }).strict();
-export const PortalRecord = z.discriminatedUnion("kind", [PortalContent, PortalCategory, PortalComment, PortalReport, PortalPreference, PortalCooperation]);
+/** 只允许站点静态资源目录中的图片。正文、业务链接和账户外观均不接收 CSS 或 HTML。 */
+const brandAsset = z.string().trim().max(160).regex(/^(?:\/branding\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}\.(?:png|webp|jpg|jpeg))?$/);
+const optionalText = (max: number) => z.string().trim().max(max);
+export const WebsiteChannel = z.object({
+  brandName: text(40), mark: text(2), logo: brandAsset, favicon: brandAsset,
+  themeColor: optionalText(7).regex(/^(?:#[0-9a-fA-F]{6})?$/), siteTitle: text(80), description: text(240),
+  loginTitle: text(40), loginIntro: text(160),
+  sections: z.array(z.object({ title: text(60), description: text(240) }).strict()).min(7).max(7),
+  headline: text(22), subheading: text(22), introduction: text(240),
+  noticeSchedules: optionalText(120), noticeSign: optionalText(120), noticeApply: optionalText(120),
+  serviceTitle: text(60), serviceIntro: text(240), closingTitle: text(60), closingIntro: text(240),
+  phone: optionalText(40), email: optionalText(120).regex(/^(?:[^\s@]+@[^\s@]+\.[^\s@]+)?$/), hours: optionalText(80),
+  address: optionalText(160), operator: optionalText(100), filing: optionalText(80), policeFiling: optionalText(80), footer: text(240),
+  corridors: z.array(z.object({ title: text(40), desc: text(240), caption: text(80), image: brandAsset }).strict()).min(3).max(3),
+  faq: z.array(z.object({ question: text(120), answer: text(600) }).strict()).max(12),
+}).strict();
+export type WebsiteChannel = z.infer<typeof WebsiteChannel>;
+export const defaultWebsiteChannel: WebsiteChannel = {
+  brandName: "Zelo 多式联运", mark: "Z", logo: "", favicon: "", themeColor: "",
+  siteTitle: "Zelo 多式联运", description: "公铁水空班期、货物运踪与联运服务。",
+  loginTitle: "登录多式联运货主中心", loginIntro: "一站办理在线下单、班期预订、分段签收与往来对账。",
+  sections: [
+  {
+    "title": "公开班期与业务服务直达",
+    "description": "快速检索空水铁干线班期、配套服务与入驻承运企业，随时衔接在线订舱与托运。"
+  },
+  {
+    "title": "典型联运通道",
+    "description": "覆盖大宗商品、跨境班列与高时效货运场景，按货物特性与时效目标灵活组合干线运力。"
+  },
+  {
+    "title": "按业务场景选择签约与结算模式",
+    "description": "支持单主承运总包与多段直签并行两种合作方式，切换下方卡片查看责任划分与结算安排。"
+  },
+  {
+    "title": "从查询班期到结算开票，四步清晰流转",
+    "description": "点击下方任意步骤，查看对应环节的在线服务与办理入口。"
+  },
+  {
+    "title": "最新动态与平台公告",
+    "description": "及时了解行业动态、口岸政策与平台服务通知，支持分类筛选与历史归档查阅。"
+  },
+  {
+    "title": "四类运输方式对比",
+    "description": "按货物特性与时效目标组合公、铁、水、空区段，同一项目号下透明呈现各段承运方、班期与对账主体。"
+  },
+  {
+    "title": "常见问题",
+    "description": "关于货物运踪查询、现场快捷签收、签约模式与申请开户的常见解答。"
+  }
+],
+  headline: "多式联运", subheading: "公共信息服务平台",
+  introduction: "汇聚公路、铁路、水运与航空持证运力资源，提供班期检索、全程运踪与线上履约协同，由签约承运企业独立承运结算。",
+  noticeSchedules: "", noticeSign: "", noticeApply: "",
+  serviceTitle: "全链路联运公共服务网络", serviceIntro: "面向大宗重载、集装箱及高时效货类，实现运力协同、节点透明与分主体规范结算。",
+  closingTitle: "开启更清晰的多式联运协作", closingIntro: "登录货主中心，一站管理您的联运订单、分段签收、往来账单与开票申请。",
+  phone: "", email: "", hours: "", address: "", operator: "", filing: "", policeFiling: "",
+  footer: "面向货主、持证物流企业与港站枢纽的多式联运公共信息服务平台，提供班期检索、全程运踪与线上履约协同。",
+  corridors: [
+  {
+    "caption": "港口码头与铁路专线直装衔接",
+    "title": "海铁联运大宗通道",
+    "desc": "覆盖沿海枢纽港与内陆铁路场站，支持整箱与大宗散货的港口换装、班列衔接与箱封追踪。",
+    "image": ""
+  },
+  {
+    "caption": "口岸换装与国际铁路干线发运",
+    "title": "跨境公铁快线网络",
+    "desc": "衔接口岸报关、换装转运与末端公路配送，清晰呈现各段承运方、截单时刻与在途状态。",
+    "image": ""
+  },
+  {
+    "caption": "航空货运干线与区域陆运接驳",
+    "title": "高时效空陆联运",
+    "desc": "面向精密制造与高时效货物，整合货运航班时刻、机场货站交接与门到门卡车接驳。",
+    "image": ""
+  }
+],
+  faq: [
+  {
+    "question": "未登录可以直接查询货物运踪或办理现场签收吗？",
+    "answer": "可以。在首页或「物流查询」输入项目号或订单号与查询验证码（或收货手机后 4 位），即可查看发运、中转与到达动态；订单约定的收货人也可通过「现场快捷签收」核验手机短信完成清点与电子签收。"
+  },
+  {
+    "question": "单主承运与多合同模式有什么区别？",
+    "answer": "单主承运模式下，货主仅与一家主承运企业签署主合同并由其组织分段委托；多合同模式下，货主按区段与多家承运企业分别签署直接合同，平台按项目号串联全程进度，同时严格隔离各企业的费用、账单与发票主体。"
+  },
+  {
+    "question": "在空运、水运、铁运班期页面提交订舱申请就等于订妥了吗？",
+    "answer": "不等于。提交后会生成可查询的申请编号，待承运企业审核确认舱位后才会显示已订妥；如遇改班、调价或部分可供，需由货主确认新方案。"
+  },
+  {
+    "question": "客户和物流企业如何申请开户？",
+    "answer": "选择「申请开户」，按个人客户、单位客户或物流企业准备资料。已提交的申请请在同一页面查询进度，退补时沿原申请补充资料。"
+  }
+],
+};
+export const websiteChannelId = "acb59142-d155-4cd9-800b-848787ff7298";
+export const PublicWebsiteChannel = z.object({ revision: PortalRevision, profile: WebsiteChannel }).strict();
+export const WebsiteChannelView = z.object({ revision: PortalRevision, draft: WebsiteChannel,
+  publishedRevision: PortalRevision.nullable(), state: z.enum(["default", "draft", "published", "withdrawn"]) }).strict();
+export const SaveWebsiteChannel = z.object({ operationId: Id, expectedRevision: PortalRevision, draft: WebsiteChannel }).strict();
+export const ChangeWebsiteChannel = SaveWebsiteChannel.omit({draft: true});
+const ChannelRecord = z.object({ ...stamp, kind: z.literal("website_channel"), state: z.enum(["draft", "published", "withdrawn"]),
+  draft: WebsiteChannel, publishedRevision: PortalRevision.nullable() }).strict();
+// 管理页使用专用入口。通用内容、历史与本人接口的 PortalRecordKind 保持原白名单。
+export const PortalRecord = z.discriminatedUnion("kind", [PortalContent, PortalCategory, PortalComment, PortalReport, PortalPreference, PortalCooperation, ChannelRecord]);
 export type PortalRecord = z.infer<typeof PortalRecord>;
 export type PortalRecordOf<K extends PortalRecord["kind"]> = Extract<PortalRecord, { kind: K }>;
 export const SaveContentDraft = PortalContentFields.extend({ operationId: Id, id: Id.optional(), expectedRevision: PortalRevision, changeReason: PortalNote }).strict();
@@ -96,7 +202,7 @@ export const PortalPageQuery = z.object({ offset: z.number().int().min(0).max(10
 export type PortalPageQuery = z.infer<typeof PortalPageQuery>;
 export const PortalPage = z.object({ rows: z.array(PortalRecord), total: z.number().int().min(0) }).strict();
 export const PortalReceipt = z.object({ domain: z.literal("portal"), operationId: Id, tenantId: PlatformId, enterpriseId: Id.nullable(), actorAudience: z.enum(["operator", "client"]), action: text(80),
-  records: z.array(z.object({ kind: z.enum(["content", "category", "comment", "report", "preference", "cooperation"]), id: Id, revision: PortalRevision }).strict()).min(1).max(10),
+  records: z.array(z.object({ kind: z.enum(["content", "category", "comment", "report", "preference", "cooperation", "website_channel"]), id: Id, revision: PortalRevision }).strict()).min(1).max(10),
   readCounted: z.boolean().optional() }).strict();
 export type PortalReceipt = z.infer<typeof PortalReceipt>;
 export const PortalReceiptLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("recorded"), receipt: PortalReceipt }).strict(), z.object({ status: z.literal("unavailable") }).strict()]);

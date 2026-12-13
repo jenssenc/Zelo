@@ -1,7 +1,7 @@
-/** 匿名只读运输仅消费原六个 JSON GET。固定站点由宿主绑定，不带凭据、不重定向、不缓存、不重试。 */
+/** 匿名只读运输仅消费七个 JSON GET。固定站点由宿主绑定，不带凭据、不重定向、不缓存、不重试。 */
 import { z } from "zod";
 import type { ApiResult } from "@rental-os/platform-contracts";
-import { PortalPageQuery, PortalReference, PublicPortalCategoryPage, PublicPortalComments, PublicPortalContent, PublicPortalPage, PublicPortalSchedule, PublicPortalSchedules } from "@rental-os/multimodal-core/portal-contracts";
+import { PublicWebsiteChannel, PortalPageQuery, PortalReference, PublicPortalCategoryPage, PublicPortalComments, PublicPortalContent, PublicPortalPage, PublicPortalSchedule, PublicPortalSchedules } from "@rental-os/multimodal-core/portal-contracts";
 import type { PortalPublicHttp } from "./public";
 import { portalPublicCorePath, portalPublicRevision, portalPublicSiteOrigin } from "./urls";
 
@@ -43,7 +43,9 @@ export function createPortalPublicHttp(input: {
   async function get(path: string, query: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
     current(signal);
     let params: Record<string, unknown>, parse: (value: unknown) => unknown;
-    if (path === "/public/portal/content") {
+    if (path === "/public/portal/website-channel") {
+      params = noQuery.parse(query); parse = value => PublicWebsiteChannel.parse(value);
+    } else if (path === "/public/portal/content") {
       params = pageQuery.parse(query);
       parse = value => { const page = PublicPortalPage.parse(value);
         if (page.ordering === "interest" || page.rows.length > Number(params.limit)

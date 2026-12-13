@@ -1,3 +1,4 @@
+import { ChannelName } from "./channel";
 /** UIArc 风格公开门户栏目页：完整承载 Q03/Q04 新闻公告及年月归档、Q05 企业合作、Q06 业务服务、Q07-Q09 空水铁班期及详情抽屉、Q15 客户端下载、Q32 企业展示与 Q33 外部服务。 */
 import { createElement, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
@@ -627,7 +628,7 @@ export function PortalDirectoryPage({
                   </div>
                 </div>
                 <div style={{ fontSize: 12, color: "var(--text-muted)", textAlign: "center", paddingTop: 10 }}>
-                  Zelo 多式联运移动服务
+                  <ChannelName />移动服务
                 </div>
               </div>
             </div>

@@ -47,6 +47,8 @@ import { PUBLISHING_PERMISSIONS } from "./communications/publishing/contracts";
 import { confirmPublishingEvent, readPublishingEvent } from "./communications/publishing/events";
 import { PORTAL_PERMISSIONS } from "./portal/contracts";
 import { portalAuditProjection } from "./portal/ports";
+import { consumeRateLimitBucket, PLATFORM_API_RATE_LIMIT_TABLE } from "@rental-os/platform-server/public-rate-limit";
+import { publishedWebsiteIn } from "./portal/channel";
 import { createPortalEventSource } from "./portal-communications";
 import { PROFILE_PERMISSIONS } from "./customer-profile/contracts";
 import { profileAuditProjection } from "./customer-profile/ports";
@@ -678,7 +680,30 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   };
   const operatorTransportNative = createOperatorTransportNativeSource({ principals, services: service,
     authorize: executionAuthority.authorize, withNativeIn: reportNativeSource.withNativeIn });
-  return { service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
+  // 单站绑定来自宿主，公开读取不构造后台成员或客户身份。
+  const readChannel = (tenantCode: string) => input.database.$transaction(async tx => {
+    if (!/^[a-zA-Z0-9_-]{1,100}$/u.test(tenantCode)) throw new MultimodalError("denied", "官网未绑定");
+    const tenants = await tx.$queryRaw<Array<{ id: string; code: string; status: string }>>`SELECT id, code, status FROM Tenant
+      WHERE code = ${tenantCode} LOCK IN SHARE MODE`;
+    if (tenants.length !== 1 || tenants[0].code.toLowerCase() !== tenantCode.toLowerCase() || tenants[0].status.toLowerCase() !== "active")
+      throw new MultimodalError("denied", "官网站点未启用");
+    const tenantId = tenants[0].id, coreId = MULTIMODAL_CORE_ID;
+    const grants = await tx.$queryRaw<Array<{ state: string }>>`SELECT state FROM platform_tenant_core_grants
+      WHERE tenant_id = ${tenantId} AND core_id = ${coreId} LOCK IN SHARE MODE`;
+    if (grants.length !== 1 || grants[0].state !== "enabled") throw new MultimodalError("denied", "官网渠道未授权");
+    await input.deploymentForTransaction(tx).requireAvailable(coreId, tenantId);
+    await access.requireBusinessAdmission(tx, coreId);
+    const binding = await access.binding(tx, { tenantId, coreId });
+    if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
+      throw new MultimodalError("denied", "官网渠道版本不可用");
+    return publishedWebsiteIn({ tenantId, store: createMysqlMultimodalRepository(tx, tenantId, false) });
+  }, { isolationLevel: "ReadCommitted" });
+  const websiteChannel = async (tenantCode: string, address: string) => {
+    const count = await consumeRateLimitBucket<Tx>({ $transaction: work => input.database.$transaction(work, { isolationLevel: "ReadCommitted" }) },
+      { code: "multimodal_website_channel", windowSeconds: 60 }, tenantCode + ":" + address, Date.now(), undefined, PLATFORM_API_RATE_LIMIT_TABLE);
+    return count > 120 ? null : readChannel(tenantCode);
+  };
+  return { websiteChannel, service, principals, clientPrincipals, httpPrincipals, customerTransportIn, authorizeCustomerTransportIn,
     operatorTransportDraftReceipts, operatorTransportNative,
     customerProjectExplanationIn, authorizeCustomerProjectExplanationIn,
     customerProjectTransportIn, authorizeCustomerProjectTransportIn,

@@ -9,7 +9,7 @@ const groups = [
   { title: "财务结算", pages: ["billing", "settlements", "invoices", "directory", "payment-integrations", "merchant-verification-home"] },
   { title: "运营服务", pages: ["portal", "notification-publishing", "messages", "support", "benefits", "knowledge-bindings"] },
   { title: "统计监管", pages: ["reporting", "reporting-operations", "report-subscriptions"] },
-  { title: "系统设置", pages: ["carrier-integrations", "setup"] },
+  { title: "系统设置", pages: ["client-channels", "carrier-integrations", "setup"] },
 ] as const;
 
 const menus = new Map<string, NonNullable<CoreAdminPage<unknown>["menu"]>>(

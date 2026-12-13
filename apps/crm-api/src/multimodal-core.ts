@@ -22,6 +22,7 @@ export function prepareMultimodalHost(lock: CoreDeploymentLock, handoff?: () => 
   const core: typeof import("@rental-os/multimodal-core") = require("@rental-os/multimodal-core");
   const data: typeof import("@rental-os/multimodal-core/data") = require("@rental-os/multimodal-core/data");
   const adapter: typeof import("@rental-os/multimodal-core/platform-host") = require("@rental-os/multimodal-core/platform-host");
+  const { isWebsiteChannelRead }: typeof import("@rental-os/multimodal-core/nest") = require("@rental-os/multimodal-core/nest");
   const setup: RentalHostCoreSetup<MultimodalBinding> = { coreId: "multimodal", entry,
     dataPlan: { data: fixed.manifest.data,
       migrationNames: fixed.manifest.data.migrations.map(m => corePrismaMigrationName("multimodal", m.id)),
@@ -40,8 +41,9 @@ export function prepareMultimodalHost(lock: CoreDeploymentLock, handoff?: () => 
     } };
   const registered = registerCoreHttpRoutes([{ manifest: fixed.manifest, contribution: setup.http }]);
   if (!registered.ok) throw new Error("多式联运客户HTTP目录与固定包不相符");
-  return { setup, combineAutomation: adapter.combineMultimodalAutomation<Tx>, serviceOpenApi: core.createMultimodalServiceOpenApi,
-    clientRegistered: (method: string, path: string) => Boolean(registered.registry.resolve(method, path, "client")
+  return { setup, isWebsiteChannelRead, combineAutomation: adapter.combineMultimodalAutomation<Tx>, serviceOpenApi: core.createMultimodalServiceOpenApi,
+    clientRegistered: (method: string, path: string) => Boolean(method === "GET" && path === "/cores/multimodal/public/portal/website-channel"
+      || registered.registry.resolve(method, path, "client")
       || PLATFORM_CLIENT_AUTH_HTTP.some(route => route.method === method && route.path === path)),
     openapi: { manifest: fixed.manifest, contribution: core.createMultimodalOpenApi() } };
 }

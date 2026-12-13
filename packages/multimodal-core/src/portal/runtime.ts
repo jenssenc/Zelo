@@ -63,6 +63,8 @@ export class PortalRuntime {
   async assertReceipt(context: PortalContext, receipt: StoredPortalReceipt | PortalReceipt) {
     if (receipt.tenantId !== context.access.tenantId || receipt.actorAudience !== context.principal.audience) deny("原收据范围已变化");
     for (const ref of receipt.records) {
+      if (ref.kind === "website_channel" && (context.principal.audience !== "operator" || !context.access.operationsRead
+        || !context.access.operationsPermissions?.includes("platform-operations:read") || context.access.dataScope !== "all")) deny("官网渠道读取权限已变化");
       if (context.principal.audience === "operator" && ref.kind === "cooperation") this.require(context, "portal-cooperation:manage");
       if (context.principal.audience === "operator" && ["comment", "report"].includes(ref.kind)) this.require(context, "portal-moderation:manage");
       // 阅读只返回原计数事实，不能借收据重新获得已撤回正文。

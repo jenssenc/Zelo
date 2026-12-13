@@ -38,11 +38,11 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 2. 原操作表新增 `portal_result`，根原收据联合、解码、HTTP/OpenAPI和 `assertReceipt` 分派识别 `domain: "portal"`。不能根据同名 `records` 字段把它当订单。事件只暂存本次事务，`saveReceipt` 后经既有 `flushCommunications` 确认原收据并提交；审计、版本、收据、事件一起成功或回滚。
 3. 原后台页面数组加入 `portalPages()`。根路由详情 `/operations/:operationId` 需能回读 PortalReceipt，页面继续使用原公共原操作 Hook，unknown 只查原号。
 4. 正式包出口为 `./client-portal` → `dist/portal/client.js` / `.d.ts`，`./portal-contracts` → `dist/portal/contracts.js` / `.d.ts`。官网只导入这两个出口，不以跨包源码深导入或临时 paths 补齐。客户总贡献合并 `portalClientRoutes(createPortalClientPort(http))`。
-5. 公共 HTTP 与普通 client HTTP 分开装配：`MULTIMODAL_PORTAL_HTTP` 为原身份接口；`MULTIMODAL_PORTAL_PUBLIC_HTTP` / `createPortalPublicHandlers` 接宿主已核站点绑定的只读原事务 `PortalReadContext`，不从 URL/body 接 tenantId，不伪装 operator。当前Core宿主尚未选择正式匿名门户SDK及真实站点／Core准入，不能将匿名访问改成client身份；宿主核齐绑定后才能挂载。
+5. 公共 HTTP 与普通 client HTTP 分开装配：`MULTIMODAL_PORTAL_HTTP` 为原身份接口；`MULTIMODAL_PORTAL_PUBLIC_HTTP` / `createPortalPublicHandlers` 接宿主已核站点绑定的只读原事务 `PortalReadContext`，不从 URL/body 接 tenantId，不伪装 operator。除下述官网渠道外，当前 Core 宿主尚未选择其余匿名门户 SDK 及真实站点／Core 准入，不能将匿名访问改成client身份；宿主核齐绑定后才能挂载。
 6. 官网只读内容组件 `MultimodalPublicPortal` 接现有公共 Shell/Router/主题区域和 `PortalPublicHost`：提供公共 HTTP、固定 HTTPS `siteOrigin`、登记导航/分享/下载/媒体路径、公共二维码渲染及进入真实客户区的入口。下载按钮和二维码使用同一个精确 `{id,revision}` 的本源绝对地址。没有核准目标时不显示有效下载或外链。二维码能力未注入时不得以空图宣称可扫码。
 7. 所有公开正文、文件、目标响应采用 `no-store`；媒体定义 `MULTIMODAL_PORTAL_MEDIA_HTTP` 的结果只供原文件流适配，`internalFilePath` 不得序列化为公共 JSON、302到私有地址或缓存为持久下载地址。客户媒体沿 `MULTIMODAL_PORTAL_CLIENT_MEDIA_HTTP` / `createPortalClientMediaHandler` 进入原 client Guard 和当前本人受众；不能借公开流提供私有内容。真实文件ACL负责版本绑定、许可、原用户与对象可见性。页面恢复前台清除旧展示再读取。
 
-匿名门户SDK使用正式出口 `@rental-os/multimodal-core/portal-public-contracts` 的[六对输入／输出合同](public-handler-contracts.ts)，与原领域schema及HTTP响应同源。版本字段为原数值版本，HTTP数字串先沿原portalHttpQuery归一；该出口不提供authorize/read、身份或事务。分页、媒体和班期等上限沿原领域，分类／评论全集及未定文本只使用SDK已有传输围栏；超界拒绝完整结果，不截断或补零。`PORTAL_PUBLIC_HANDLER_CONTRACT_GAPS`保留原总数、集合分页、时间／目标来源和整份JSON预算缺口，原SDK的boundedPublicJson仍须执行。合同可登记不证明匿名站点、授权、限流、媒体流或实际页面已接通。
+匿名门户SDK使用正式出口 `@rental-os/multimodal-core/portal-public-contracts` 的[七对输入／输出合同](public-handler-contracts.ts)，与原领域schema及HTTP响应同源。版本字段为原数值版本，HTTP数字串先沿原portalHttpQuery归一；该出口不提供authorize/read、身份或事务。分页、媒体和班期等上限沿原领域，分类／评论全集及未定文本只使用SDK已有传输围栏；超界拒绝完整结果，不截断或补零。`PORTAL_PUBLIC_HANDLER_CONTRACT_GAPS`保留原总数、集合分页、时间／目标来源和整份JSON预算缺口，原SDK的boundedPublicJson仍须执行。合同可登记不证明匿名站点、授权、限流、媒体流或实际页面已接通。
 
 ## 外部业务窄口与消费者
 
@@ -73,3 +73,9 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 只使用原 `scripts/check-selected-prisma-types.cjs --deps D:/工作文件/Zelo/node_modules --mode platform`。领域入口为本目录 `index.ts` 与 `client.ts`；后台入口为 `admin/portal/index.tsx` 加公共 `vite-env.d.ts` / `assets.d.ts`；官网入口为 `apps/multimodal-web/src/portal/index.ts`，需上述正式包出口。按各自原 tsconfig 检查，禁止落盘到 shared client/dist。
 
 这类检查只证明源码类型/合同成立，不证明数据库 SQL、真实原事务/Guard、MM20投递、文件ACL、公共站点或网页操作验收。正式 SQL 已登记在清单中，实际迁移、服务启动和浏览器验收仍须按当前环境授权办理。
+
+## 官网渠道
+
+[渠道服务](channel.ts) 在同一租户的原官网版本表保存唯一渠道，使用平台运营全范围、官网读权和对应的维护或发布权限。后台的 /portal/website-channel 负责读，draft、publish、withdraw 分别保存、发布、撤回。保存不改变已发布指针。版本冲突重新读取，响应未知沿原操作号核收据。
+
+[独立宿主](../../../../apps/multimodal-api/src/app.module.ts) 与[组合宿主](../../../../apps/crm-api/src/multimodal-core.ts) 共用[当前控制器](../nest.ts)的 GET /api/cores/multimodal/public/portal/website-channel 仅回传已发布的公开字段。服务端与官网使用相同的 MULTIMODAL_WEB_TENANT_CODE，单宿主单站点，服务端缺绑定时不读取。租户状态、授权、部署、绑定及版本检查在[原事务](../platform-host.ts)内进行，公共限流按站点及来源计数。该入口不授予访客递件权限。无发布或撤回使用默认配置。

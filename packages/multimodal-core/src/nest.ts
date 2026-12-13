@@ -1,5 +1,7 @@
 /** 原全局Guard建立身份，本适配仅解析业务合同并调用同一服务；导入不启动或连接数据库。 */
-import { Body, Controller, Get, Header, HttpCode, Inject, Module, Param, Post, Query, SetMetadata, StreamableFile,
+import { PublicWebsiteChannel } from "./portal/contracts";
+import { clientAddress } from "@rental-os/platform-server/public-rate-limit";
+import { Req, HttpException, type ExecutionContext, Body, Controller, Get, Header, HttpCode, Inject, Module, Param, Post, Query, SetMetadata, StreamableFile,
   type DynamicModule, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { RAW_HTTP_RESPONSE } from "@rental-os/platform-server/request-id";
@@ -33,6 +35,32 @@ import { MULTIMODAL_SUBDOMAIN_CONTROLLERS, MULTIMODAL_SUBDOMAIN_PROVIDERS } from
 import { MULTIMODAL_HTTP_APPLICATION as applicationToken, MULTIMODAL_HTTP_PRINCIPAL as principalToken,
   MULTIMODAL_HTTP_SERVICE, invokeMultimodalHttp, type MultimodalHttpApplication } from "./subdomains/http-runtime";
 export type { MultimodalHttpApplication } from "./subdomains/http-runtime";
+// 仅识别固定控制器的精确 GET，不以路径前缀开放其他门户读写。
+@Controller("cores/multimodal")
+class WebsiteChannelController {
+  private readonly site = process.env.MULTIMODAL_WEB_TENANT_CODE?.trim();
+  constructor(@Inject(applicationToken) private readonly application: MultimodalHttpApplication & {
+    websiteChannel?: (tenantCode: string, address: string) => Promise<unknown>;
+  }) {}
+  @Get("public/portal/website-channel") @Header("Cache-Control", "private, no-store")
+  async read(@Req() request: { ip?: string; socket?: { remoteAddress?: string }; url: string }) {
+    if (request.url.includes("?")) throw new HttpException("官网渠道不接受查询参数", 400);
+    if (!this.site || !this.application.websiteChannel) throw new HttpException("官网渠道尚未绑定", 503);
+    try {
+      const value = await this.application.websiteChannel(this.site, clientAddress(request));
+      if (value === null) throw new HttpException("请求过于频繁", 429);
+      return PublicWebsiteChannel.parse(value);
+    } catch (error) {
+      if (error instanceof HttpException && error.getStatus() === 429) throw error;
+      throw new HttpException("官网渠道当前不可用", 503);
+    }
+  }
+}
+export function isWebsiteChannelRead(context: ExecutionContext) {
+  return context.getClass() === WebsiteChannelController && context.getHandler() === WebsiteChannelController.prototype.read
+    && context.switchToHttp().getRequest<{ method: string }>().method === "GET";
+}
+
 @Controller("cores/multimodal")
 export class MultimodalController {
   constructor(@Inject(MultimodalService) private readonly service: MultimodalService,
@@ -857,6 +885,14 @@ export class MultimodalController {
   claimBenefitCoupon(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.claimCoupon(who, HTTP.claimBenefitCoupon.params.parse(params).enterpriseId, body)); }
   @Post(HTTP.exchangeBenefitPoints.path) @HttpCode(200)
   exchangeBenefitPoints(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.exchangePoints(who, HTTP.exchangeBenefitPoints.params.parse(params).enterpriseId, body)); }
+  @Get(HTTP.websiteChannel.path) @Header("Cache-Control", "no-store")
+  websiteChannel(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).websiteChannel({ principal, params, query, body })); }
+  @Post(HTTP.websiteSave.path) @HttpCode(200)
+  websiteSave(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).websiteSave({ principal, params, query, body })); }
+  @Post(HTTP.websitePublish.path) @HttpCode(200)
+  websitePublish(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).websitePublish({ principal, params, query, body })); }
+  @Post(HTTP.websiteWithdraw.path) @HttpCode(200)
+  websiteWithdraw(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).websiteWithdraw({ principal, params, query, body })); }
   @Get(HTTP.portalPage.path) @Header("Cache-Control", "no-store")
   portalPage(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalPage({ principal, params, query, body })); }
   @Get(HTTP.portalGet.path) @Header("Cache-Control", "no-store")
@@ -1127,7 +1163,7 @@ export class MultimodalController {
 @Module({})
 export class MultimodalHttpModule {
   static registerFactory(options: { imports?: ModuleMetadata["imports"] } & Pick<FactoryProvider<MultimodalHttpApplication>, "inject" | "useFactory">): DynamicModule {
-    return { module: MultimodalHttpModule, imports: options.imports ?? [], controllers: [MultimodalController, ...MULTIMODAL_SUBDOMAIN_CONTROLLERS], providers: [
+    return { module: MultimodalHttpModule, imports: options.imports ?? [], controllers: [MultimodalController, WebsiteChannelController, ...MULTIMODAL_SUBDOMAIN_CONTROLLERS], providers: [
       { provide: applicationToken, inject: options.inject ?? [], useFactory: options.useFactory },
       { provide: MultimodalService, inject: [applicationToken], useFactory: (application: MultimodalHttpApplication) => application.service },
       { provide: MULTIMODAL_HTTP_SERVICE, useExisting: MultimodalService },

@@ -1,3 +1,4 @@
+import { ChannelName, WebsiteMark, useWebsiteChannel } from "./channel";
 /** UIArc 风格认证货主中心登录页：直连原平台 client-auth 密码会话，并按 §1.4.1 预留短信快捷登录与找回密码交互。 */
 import { useState, type FormEvent } from "react";
 import { LockKeyhole, Smartphone, Truck } from "lucide-react";
@@ -29,6 +30,7 @@ export function PortalLoginPage({
   onOpenTracking,
 }: PortalLoginPageProps) {
   const fields = view.runtime.session.loginFields;
+  const profile = useWebsiteChannel();
   const [authTab, setAuthTab] = useState<AuthTab>("password");
   const [values, setValues] = useState<Record<string, string>>({});
   const [currentPassword, setCurrentPassword] = useState("");
@@ -160,8 +162,8 @@ export function PortalLoginPage({
         <div className="mm-login-card">
           <div className="mm-login-brand-head">
             <div style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-              <span className="mm-brand-mark" aria-hidden="true">Z</span>
-              <span style={{ fontWeight: 600, fontSize: 15, color: "var(--foreground)" }}>Zelo 多式联运</span>
+              <WebsiteMark />
+              <span style={{ fontWeight: 600, fontSize: 15, color: "var(--foreground)" }}><ChannelName /></span>
             </div>
 
             <h1 className="mm-login-title">
@@ -169,14 +171,14 @@ export function PortalLoginPage({
                 ? "请先更新登录密码"
                 : authTab === "recovery"
                   ? "找回货主账号密码"
-                  : "登录多式联运货主中心"}
+                  : profile.loginTitle}
             </h1>
             <p className="mm-login-subtitle">
               {session.status === "password_required"
                 ? "首次登录或安全策略要求更新密码后方可进入订单、签收与对账工作台。"
                 : authTab === "recovery"
                   ? "通过绑定手机号校验短信验证码，重新设置您的货主中心登录密码。"
-                  : "一站办理在线下单、班期预订、分段签收与往来对账。"}
+                  : profile.loginIntro}
             </p>
           </div>
 
@@ -356,7 +358,7 @@ export function PortalLoginPage({
 
           <div className="mm-login-footer-links">
             <button type="button" className="mm-text-link" onClick={onOpenRegister}>
-              还没有货主账号？申请开户
+              申请开户
             </button>
             <button type="button" className="mm-text-link" onClick={onOpenTracking}>
               <Truck size={14} /> 快速查运踪

@@ -22,6 +22,7 @@ import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
 import { ThemeSwitch, type Theme } from "@/registry/components/theme-switch/theme-switch";
 import type { ClientDestination, ClientRoute, ClientView } from "@rental-os/platform-client-contracts";
+import { clientScopeKey } from "@rental-os/platform-client-contracts";
 import { clientHash, readClientHash } from "@rental-os/platform-client-web";
 import type { ClientShellProps } from "@rental-os/platform-client-web/customer";
 import { PortalDirectoryPage } from "./directory-pages";
@@ -32,6 +33,7 @@ import { PortalLoginPage } from "./login-page";
 import type { PortalPublicLocation } from "./public";
 import { PortalQuickSignPage } from "./quick-sign-page";
 import { PortalRegisterPage } from "./register-page";
+import { applicantSession, type ApplicantTransport } from "./applicant-session";
 import { MultimodalShipperWorkspace } from "./shipper-workspace";
 import { PortalSiteHeader, type PortalHeaderItem } from "./site-header";
 import { PortalTrackingPage } from "./tracking-page";
@@ -144,6 +146,7 @@ function PublicTargetView({
 }
 
 export interface MultimodalDualZoneProps {
+  readonly applicantTransport?: ApplicantTransport;
   readonly view: ClientView;
   readonly registeredClientRoutes: readonly Pick<ClientRoute, "id">[];
   readonly renderClientCenter: () => ReactNode;
@@ -151,7 +154,13 @@ export interface MultimodalDualZoneProps {
   readonly siteOrigin?: string;
 }
 
-export function MultimodalDualZoneWebsite({
+import { useWebsiteChannel, WebsiteBrand, WebsiteMark } from "./channel";
+export function MultimodalDualZoneWebsite(props: MultimodalDualZoneProps) {
+  const origin = props.siteOrigin ?? (typeof window !== "undefined" ? window.location.origin : "https://localhost");
+  return <WebsiteBrand key={origin} origin={origin} corePath={CORE_PATH}><WebsiteBody {...props} /></WebsiteBrand>;
+}
+function WebsiteBody({
+  applicantTransport,
   view,
   registeredClientRoutes,
   renderClientCenter,
@@ -159,6 +168,9 @@ export function MultimodalDualZoneWebsite({
   siteOrigin,
 }: MultimodalDualZoneProps) {
   const snapshot = useSyncExternalStore(view.subscribe, view.getSnapshot, view.getSnapshot);
+  const profile = useWebsiteChannel();
+  const owner=snapshot.session.status==="authenticated"?clientScopeKey(snapshot.session.scope):undefined;
+  const applicant=useMemo(()=>owner?applicantSession(applicantTransport,owner):undefined,[owner,applicantTransport]);
   const resolvedOrigin = siteOrigin ?? (typeof window !== "undefined" ? window.location.origin : "https://localhost");
   const urls = useMemo(
     () => createPortalPublicUrls({ siteOrigin: resolvedOrigin, basePath: BASE_PATH, corePath: CORE_PATH }),
@@ -174,6 +186,16 @@ export function MultimodalDualZoneWebsite({
   const [theme, setTheme] = useState<Theme>("light");
   const mountEpoch = useRef(0);
   const activeRef = useRef(true);
+  const returnToApplication=useRef(false);
+  useEffect(()=>{
+    if(zone!=="client") {returnToApplication.current=false;return;}
+    if(!returnToApplication.current || !owner)return;
+    returnToApplication.current=false;
+    mountEpoch.current+=1;
+    window.history.replaceState(null,"",BASE_PATH+"/register");
+    setZone("public");
+    setRoute({kind:"register"});
+  },[zone,owner]);
 
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -271,6 +293,7 @@ export function MultimodalDualZoneWebsite({
               onReturnHome={returnToHome}
               onOpenPublicSchedules={() => navigateSection({ section: "schedules" })}
               onOpenPublicOpportunities={() => navigateSection({ section: "opportunity" })}
+              onOpenApplications={applicantTransport?()=>navigatePublic(BASE_PATH+"/register"):undefined}
               renderActionField={clientSlots.renderActionField}
               renderPageSupplement={clientSlots.renderPageSupplement}
             />
@@ -284,8 +307,8 @@ export function MultimodalDualZoneWebsite({
       <div className="mm-client-zone-wrap" lang="zh-CN">
         <div className="mm-client-zone-bar">
           <div className="mm-client-zone-bar-left">
-            <span className="mm-brand-mark" aria-hidden="true">Z</span>
-            <span className="mm-client-zone-title">多式联运 · 货主中心</span>
+            <WebsiteMark />
+            <span className="mm-client-zone-title">{profile.brandName} · 货主中心</span>
           </div>
           <div className="mm-client-zone-bar-right">
             <ThemeSwitch theme={theme} onThemeChange={next => setTheme(next)} iconOnly />
@@ -421,13 +444,13 @@ export function MultimodalDualZoneWebsite({
         { label: "最新动态与新闻" },
         { label: "平台公告" },
         { label: "客户端下载" },
-        { label: "申请货主开户" },
+        { label: "申请开户" },
       ],
     },
   ];
 
   const handleHeaderNavigate = (dest: { label: string; section?: string }) => {
-    if (dest.label === "首页" || dest.label === "多式联运 · Zelo") return returnToHome();
+    if (dest.label === "首页" || dest.label === profile.brandName) return returnToHome();
     if (dest.label.includes("快捷签收")) return navigateQuickSign();
     if (dest.label.includes("运踪") || dest.label === "物流查询") return navigateTracking();
     if (dest.label === "应用下载" || dest.label === "客户端下载") return navigateSection({ section: "download" });
@@ -446,7 +469,7 @@ export function MultimodalDualZoneWebsite({
 
   return (
     <div className="mm-portal-root" lang="zh-CN">
-      <AnnouncementBar
+      {(profile.noticeSchedules || profile.noticeSign || profile.noticeApply) && <AnnouncementBar
         id="mm-portal-top-notice-v1"
         tone="neutral"
         controls
@@ -455,23 +478,23 @@ export function MultimodalDualZoneWebsite({
         messages={[
           {
             id: "schedules",
-            message: "2026 春季公铁海空班期已更新，支持按起讫地与截单时间实时检索",
+            message: profile.noticeSchedules,
             action: { label: "查看班期", onClick: () => navigateSection({ section: "schedules" }) },
           },
           {
             id: "quicksign",
-            message: "收货人现可免安装客户端，凭手机短信验证码在线清点货量并完成电子签收",
+            message: profile.noticeSign,
             action: { label: "快捷签收", onClick: () => navigateQuickSign() },
           },
           {
             id: "register",
-            message: "企业与个人货主可在线提交开户申请，专人审核并开通联运服务",
+            message: profile.noticeApply,
             action: { label: "申请开户", onClick: () => navigatePublic(`${BASE_PATH}/register`) },
           },
-        ]}
-      />
+        ].filter(item => item.message)}
+      />}
       <PortalSiteHeader
-        brandName="Zelo 多式联运"
+        brandName={profile.brandName}
         items={headerItems}
         current={currentNav}
         onNavigate={handleHeaderNavigate}
@@ -507,7 +530,8 @@ export function MultimodalDualZoneWebsite({
             onEnterClient={() => enterClient()}
           />
         ) : route?.kind === "register" ? (
-          <PortalRegisterPage onBackHome={returnToHome} onEnterLogin={() => enterClient()} />
+          <PortalRegisterPage key={owner??snapshot.session.status} applicant={applicant}
+            onBackHome={returnToHome} onEnterLogin={() => {returnToApplication.current=!owner;enterClient();}} />
         ) : publicHost ? (
           <PortalDirectoryPage
             host={publicHost}
@@ -531,19 +555,22 @@ export function MultimodalDualZoneWebsite({
         )}
       </main>
 
+      {[profile.phone,profile.email,profile.hours,profile.address].some(Boolean) && <address className="mm-container mm-channel-info">
+        {[profile.phone,profile.email,profile.hours,profile.address].map((item,i) => item && <span key={i}>{item}</span>)}
+      </address>}
       <SiteFooter
         variant="columns"
         brand={{
-          name: "Zelo 多式联运",
-          mark: <span className="mm-brand-mark" aria-hidden="true">Z</span>,
+          name: profile.brandName,
+          mark: <WebsiteMark />,
         }}
-        tagline="面向货主、持证物流企业与港站枢纽的多式联运公共信息服务平台，提供班期检索、全程运踪与线上履约协同。"
+        tagline={profile.footer}
         columns={footerColumns}
         newsletter={null}
         legal={[{ label: "运踪查询" }, { label: "快捷签收" }, { label: "进入货主中心" }]}
         socials={[]}
         status={null}
-        year={2026}
+        year={new Date().getFullYear()}
         onNavigate={link => {
           if (link.label === "进入货主中心") return enterClient();
           if (link.label === "运踪查询") return navigateTracking();
@@ -551,6 +578,9 @@ export function MultimodalDualZoneWebsite({
           handleHeaderNavigate({ label: link.label });
         }}
       />
+      {[profile.operator,profile.filing,profile.policeFiling].some(Boolean) && <div className="mm-container mm-channel-info">
+        {[profile.operator,profile.filing,profile.policeFiling].map((item,i) => item && <span key={i}>{item}</span>)}
+      </div>}
     </div>
   );
 }

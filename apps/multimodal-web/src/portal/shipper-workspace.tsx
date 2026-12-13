@@ -1,3 +1,4 @@
+import { ChannelName, WebsiteMark } from "./channel";
 /** 多式联运认证货主中心工作台：基于 UIArc 组件体系重构侧栏导航、工作台概览、结构化记录卡片与抽屉式业务表单，完整保留 ClientView 会话与原操作幂等寿命。 */
 import {
   Fragment,
@@ -81,6 +82,7 @@ export interface MultimodalShipperWorkspaceProps {
   readonly onReturnHome: () => void;
   readonly onOpenPublicSchedules: () => void;
   readonly onOpenPublicOpportunities?: () => void;
+  readonly onOpenApplications?: () => void;
   readonly renderActionField?: ClientShellProps["renderActionField"];
   readonly renderPageSupplement?: ClientShellProps["renderPageSupplement"];
 }
@@ -177,7 +179,7 @@ const NAV_GROUPS: NavGroupSpec[] = [
         shortId: "profile-account",
         label: "账户资料",
         icon: <UserCheck size={16} />,
-        matchPrefixes: ["profile-account-"],
+        matchPrefixes: ["profile-account-", "profile-customer-"],
       },
       {
         shortId: "profile-address-books",
@@ -465,6 +467,7 @@ export function MultimodalShipperWorkspace({
   onReturnHome,
   onOpenPublicSchedules,
   onOpenPublicOpportunities,
+  onOpenApplications,
   renderActionField,
   renderPageSupplement,
 }: MultimodalShipperWorkspaceProps) {
@@ -657,8 +660,8 @@ export function MultimodalShipperWorkspace({
   const renderSidebarContent = () => (
     <div className="mm-ws-nav-inner">
       <div className="mm-ws-brand">
-        <span className="mm-brand-mark" aria-hidden="true">Z</span>
-        <span className="mm-ws-brand-title">Zelo 货主中心</span>
+        <WebsiteMark />
+        <span className="mm-ws-brand-title"><ChannelName /> · 货主中心</span>
       </div>
 
       <div className="mm-ws-nav-scroll">
@@ -1171,6 +1174,11 @@ export function MultimodalShipperWorkspace({
 
               {state.page.status === "ready" && (
                 <>
+                  {currentShortId==="profile-account" && onOpenApplications && (
+                    <Button type="button" variant="secondary" size="sm" onClick={()=>{
+                      if(canLeave())onOpenApplications();
+                    }}>查询开户进度</Button>
+                  )}
                   <ShipperRouteBody
                     shortRouteId={currentShortId}
                     request={state.request}

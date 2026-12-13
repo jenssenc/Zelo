@@ -226,7 +226,11 @@ body {
   transition: color 160ms ease, transform 160ms ease;
 }
 
-.mm-directory-tile:hover .mm-directory-tile-icon {
+.mm-directory-tile .mm-directory-tile-icon {
+  color: var(--foreground);
+}
+
+.mm-directory-tile:is(:hover, :focus-visible) .mm-directory-tile-icon {
   color: var(--foreground);
   transform: translateY(-1px);
 }
@@ -250,16 +254,17 @@ body {
   border: 1px solid var(--border);
   border-radius: 20px;
   padding: clamp(20px, 3vw, 28px);
-  box-shadow: var(--shadow-floating);
+  box-shadow: 0 12px 32px rgb(14 38 65 / 8%), 0 2px 6px rgb(14 38 65 / 4%);
   width: 100%;
   max-width: 480px;
+  margin-inline-start: auto;
   box-sizing: border-box;
   text-align: left;
 }
 
 .mm-hero-track-card h3 {
   margin: 0 0 6px;
-  font-size: 19px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.015em;
   color: var(--foreground);
@@ -267,7 +272,7 @@ body {
 
 .mm-hero-track-card p {
   margin: 0 0 18px;
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--text-secondary);
   line-height: 1.6;
 }
@@ -280,6 +285,8 @@ body {
 
 .mm-hero-track-footer {
   display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
   justify-content: center;
   padding-top: 2px;
 }
@@ -522,14 +529,21 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 36px;
-  color: var(--text-secondary);
+  width: 40px;
+  height: 40px;
+  background: var(--surface-muted);
+  border-radius: 10px;
+  color: var(--foreground);
   flex: none;
   transition: color 140ms ease, transform 160ms ease;
 }
 
-.mm-mega-link:hover .mm-mega-icon {
+.mm-mega-icon > svg {
+  width: 23px;
+  height: 23px;
+}
+
+.mm-mega-link:is(:hover, :focus-visible) .mm-mega-icon {
   color: var(--foreground);
   transform: translateY(-1px);
 }
@@ -609,6 +623,12 @@ body {
 .mm-mobile-drawer-link:hover,
 .mm-mobile-drawer-link[data-current] {
   background: var(--surface-muted);
+}
+
+.mm-mobile-drawer-icon > svg {
+  width: 21px;
+  height: 21px;
+  color: var(--foreground);
 }
 
 .mm-mobile-drawer-icon {
@@ -757,16 +777,37 @@ body {
 }
 
 .mm-hero-wrap {
-  padding-top: clamp(8px, 1.5vw, 18px);
+  padding-top: 0;
 }
 
-/* 首页主视觉中文标题断行优化，避免“一站式 / 多式联运”字间断行 */
+/* 跟随 UIArc HeroContent 的单、双栏断点。两行标题中的八字长行始终能放下。 */
 .mm-hero-wrap h1 {
-  max-width: 12.5em !important;
-  text-wrap: balance;
-  line-height: 1.18 !important;
-  letter-spacing: -0.025em;
+  color: var(--foreground);
+  font-size: clamp(36px, 4.68cqi, 62px);
+  font-weight: 600;
+  letter-spacing: -.02em;
+  line-height: 1.23;
   white-space: pre-line;
+}
+
+.mm-hero-wrap > section > div {
+  padding-block: clamp(48px, 6cqi, 84px);
+}
+
+.mm-hero-wrap h1 + p {
+  font-size: clamp(16px, 1.4cqi, 18px);
+  line-height: 1.78;
+}
+
+@container hero (max-width: 800px) {
+  .mm-hero-wrap h1 {
+    font-size: clamp(26px, 8.9cqi, 48px);
+  }
+
+  .mm-hero-wrap > section > div {
+    padding-block: 34px;
+    gap: 28px;
+  }
 }
 
 .mm-breadcrumb-row {
@@ -856,6 +897,33 @@ body {
   justify-content: flex-end;
   padding: 14px 16px;
   box-sizing: border-box;
+}
+
+.mm-corridor-photo img,
+.mm-corridor-photo::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mm-corridor-photo::after {
+  content: "";
+  background: linear-gradient(transparent 48%, rgb(6 19 34 / 80%));
+}
+
+.mm-corridor-photo .mm-visual-caption {
+  font-size: 13px;
+  line-height: 1.5;
+  color: white;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .mm-corridor-photo img { transition: transform 320ms ease-out; }
+  .mm-surface-card-interactive:is(:hover, :focus-within) .mm-corridor-photo img {
+    transform: scale(1.025);
+  }
 }
 
 .mm-visual-frame-wide {
@@ -1201,6 +1269,7 @@ body {
 }
 
 .mm-ws-nav-scroll {
+  scrollbar-width: thin;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -1208,6 +1277,11 @@ body {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+@media (min-width: 901px) and (max-height: 800px) {
+  .mm-ws-sidebar .mm-ws-nav-scroll { gap: 10px; }
+  .mm-ws-sidebar .mm-ws-nav-link { padding-block: 7px; }
 }
 
 .mm-ws-nav-group {
@@ -1368,6 +1442,27 @@ body {
   padding: clamp(22px, 3.5vw, 36px) clamp(16px, 3vw, 32px) 56px;
 }
 
+/* 货主工作台固定四个常用入口，避免宽屏三张一排、末张单独撑行。 */
+.mm-ws-content .mm-grid-2:has(> .mm-directory-tile) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 601px) and (max-width: 1090px) {
+  .mm-service-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 601px) and (max-width: 1315px) {
+  .mm-ws-content .mm-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 600px) {
+  .mm-ws-content .mm-grid-2:has(> .mm-directory-tile) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .mm-ws-hero-card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1427,6 +1522,12 @@ body {
   border-color: var(--border-strong);
   box-shadow: var(--shadow-raised);
   transform: translateY(-1px);
+}
+
+.mm-ws-record-title,
+.mm-ws-record-detail,
+.mm-ws-kv-value {
+  overflow-wrap: anywhere;
 }
 
 .mm-ws-record-title {
@@ -1953,3 +2054,18 @@ body {
   font-weight: 600;
   color: var(--foreground);
 }
+
+.mm-brand-scope { min-height: 100%; }
+.mm-brand-image { width: 28px; height: 28px; object-fit: contain; flex: none; }
+.mm-channel-info { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-block: 18px; color: var(--text-secondary); font-size: 13px; font-style: normal; overflow-wrap: anywhere; }
+.mm-header-brand, .mm-channel-info > span, .mm-ws-brand-title { overflow-wrap: anywhere; }
+
+.mm-apply-entry { max-width: 900px; display: grid; gap: 20px; }
+.mm-apply-entry h1, .mm-apply-entry h2, .mm-apply-entry p { margin: 0; }
+.mm-apply-entry h2 { font-size: 18px; }
+.mm-apply-entry p { color: var(--text-secondary); line-height: 1.8; }
+.mm-apply-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.mm-apply-choice { display: grid; gap: 16px; min-width: 0; }
+.mm-apply-subtype { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; font-size: 14px; }
+.mm-apply-subtype > span { color: var(--text-secondary); }

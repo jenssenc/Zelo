@@ -14,7 +14,7 @@ import { createPlatformServiceIdentities, createServiceIdentitiesOpenApi, servic
 import { CORE_HOST_APPLICATION, CoreHostModule, CoreHostPermissionStartup, createPlatformCoreHttpAccess,
   createPlatformCoreOpenApi, type CoreHostHttpApplication } from "@rental-os/platform-core-host";
 import { PlatformDatabaseClient, PlatformDatabaseModule, type PublicDatabaseTransaction } from "@rental-os/platform-api/database";
-import { MultimodalHttpModule } from "@rental-os/multimodal-core/nest";
+import { MultimodalHttpModule, isWebsiteChannelRead } from "@rental-os/multimodal-core/nest";
 import { createMultimodalOpenApi, createMultimodalServiceOpenApi } from "@rental-os/multimodal-core";
 import { composeMultimodalApplication, type MultimodalClientAiData } from "./assembly";
 import { MultimodalApplicationLifecycle } from "./lifecycle";
@@ -57,6 +57,7 @@ export function multimodalApplicationModule(input: CoreDeploymentLock, clientAi?
     guardProvider: { provide: "multimodal.guard", inject: [PlatformAuthGuard, MultimodalApplicationLifecycle, ModuleRef, token],
       useFactory: (guard: PlatformAuthGuard, lifecycle: MultimodalApplicationLifecycle, modules: ModuleRef, value: Assembly) => ({
         canActivate: (context: ExecutionContext) => lifecycle.runRequest(async () => {
+          if (isWebsiteChannelRead(context)) return true;
           const ordinary = withPlatformClientGuard(guard, modules.get(PlatformClientAuthService, { strict: false }), value.clientHttp);
           return withWebhookGuard(withServiceIdentityGuard(ordinary,
             modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false }))).canActivate(context);

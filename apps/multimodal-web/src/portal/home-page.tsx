@@ -1,3 +1,4 @@
+import { useWebsiteChannel } from "./channel";
 /** 多式联运公开官网首页：直接复用 UIArc 官方官网区块（HeroContent / StatsBand / ComparisonTable / FaqSection / CtaSection）。 */
 import { useEffect, useState, type FormEvent } from "react";
 import {
@@ -19,7 +20,7 @@ import { ChevronGlideIcon, DiagonalArrowIcon, MoveRightIcon, PortalEnterIcon } f
 import { HeroContent } from "@/registry/blocks/hero-section/hero-content";
 import { StatsBand, type Stat } from "@/registry/blocks/stats-band/stats-band";
 import type { ComparisonColumn, ComparisonSection } from "@/registry/blocks/comparison-table/comparison-table";
-import { FaqSection, type FaqItem } from "@/registry/blocks/faq-section/faq-section";
+import { FaqSection } from "@/registry/blocks/faq-section/faq-section";
 import { CtaSection } from "@/registry/blocks/cta-section/cta-section";
 import { Badge } from "@/registry/components/badge/badge";
 import { Button } from "@/registry/components/button/button";
@@ -112,29 +113,6 @@ const MODE_SECTIONS: ComparisonSection[] = [
   },
 ];
 
-const FAQ_ITEMS: FaqItem[] = [
-  {
-    id: "anon-tracking",
-    question: "未登录可以直接查询货物运踪或办理现场签收吗？",
-    answer: "可以。在首页或「物流查询」输入项目号或订单号与查询验证码（或收货手机后 4 位），即可查看发运、中转与到达动态；订单约定的收货人也可通过「现场快捷签收」核验手机短信完成清点与电子签收。",
-  },
-  {
-    id: "dual-mode",
-    question: "单主承运与多合同模式有什么区别？",
-    answer: "单主承运模式下，货主仅与一家主承运企业签署主合同并由其组织分段委托；多合同模式下，货主按区段与多家承运企业分别签署直接合同，平台按项目号串联全程进度，同时严格隔离各企业的费用、账单与发票主体。",
-  },
-  {
-    id: "schedule-confirm",
-    question: "在空运、水运、铁运班期页面提交订舱申请就等于订妥了吗？",
-    answer: "不等于。提交后会生成可查询的申请编号，待承运企业审核确认舱位后才会显示已订妥；如遇改班、调价或部分可供，需由货主确认新方案。",
-  },
-  {
-    id: "account-opening",
-    question: "新货主如何开通货主中心账号？",
-    answer: "点击「申请货主开户」在线提交企业或个人资料，运营审核通过后将为您开通账号；已有账号的客户可直接点击右上角「货主中心 / 登录」进入工作台。",
-  },
-];
-
 const CONTRACTING_MODES: RadioCardOption[] = [
   {
     value: "single",
@@ -213,68 +191,23 @@ const WORKFLOW_STAGES = [
 const CORRIDOR_SHOWCASE = [
   {
     id: "sea-rail" as const,
-    caption: "港口码头与铁路专线直装衔接",
-    title: "海铁联运大宗通道",
-    desc: "覆盖沿海枢纽港与内陆铁路场站，支持整箱与大宗散货的港口换装、班列衔接与箱封追踪。",
+    photo: new URL("./corridors/sea-rail.webp", import.meta.url).href,
     actionLabel: "查询水运船期",
     location: { section: "schedules" as const, mode: "water" },
   },
   {
     id: "cross-border-rail" as const,
-    caption: "口岸换装与国际铁路干线发运",
-    title: "跨境公铁快线网络",
-    desc: "衔接口岸报关、换装转运与末端公路配送，清晰呈现各段承运方、截单时刻与在途状态。",
+    photo: new URL("./corridors/rail.webp", import.meta.url).href,
     actionLabel: "查询铁运班列",
     location: { section: "schedules" as const, mode: "rail" },
   },
   {
     id: "air-road" as const,
-    caption: "航空货运干线与区域陆运接驳",
-    title: "高时效空陆联运",
-    desc: "面向精密制造与高时效货物，整合货运航班时刻、机场货站交接与门到门卡车接驳。",
+    photo: new URL("./corridors/air.webp", import.meta.url).href,
     actionLabel: "查询空运航班",
     location: { section: "schedules" as const, mode: "air" },
   },
 ];
-
-function CorridorDiagram({ kind }: { kind: "sea-rail" | "cross-border-rail" | "air-road" }) {
-  if (kind === "sea-rail") {
-    return (
-      <svg className="mm-visual-frame-svg" viewBox="0 0 360 225" fill="none" aria-hidden="true">
-        <line x1="36" y1="144" x2="188" y2="144" stroke="currentColor" strokeWidth="2.2" />
-        <line x1="36" y1="153" x2="188" y2="153" stroke="currentColor" strokeWidth="1.4" strokeDasharray="6 6" />
-        <path d="M188 144 C 236 144, 260 94, 326 78" stroke="currentColor" strokeWidth="2.2" />
-        <rect x="44" y="108" width="52" height="26" rx="5" stroke="currentColor" strokeWidth="1.6" fill="var(--surface)" />
-        <rect x="104" y="108" width="52" height="26" rx="5" stroke="currentColor" strokeWidth="1.6" fill="var(--surface)" />
-        <circle cx="36" cy="144" r="5" fill="currentColor" />
-        <circle cx="188" cy="144" r="6" fill="var(--surface)" stroke="currentColor" strokeWidth="2.2" />
-        <circle cx="326" cy="78" r="5" fill="currentColor" />
-      </svg>
-    );
-  }
-  if (kind === "cross-border-rail") {
-    return (
-      <svg className="mm-visual-frame-svg" viewBox="0 0 360 225" fill="none" aria-hidden="true">
-        <path d="M36 146 L 154 110 L 244 110 L 326 68" stroke="currentColor" strokeWidth="2.2" />
-        <line x1="154" y1="74" x2="154" y2="148" stroke="currentColor" strokeWidth="1.4" strokeDasharray="4 4" />
-        <line x1="244" y1="74" x2="244" y2="148" stroke="currentColor" strokeWidth="1.4" strokeDasharray="4 4" />
-        <circle cx="36" cy="146" r="5" fill="currentColor" />
-        <circle cx="154" cy="110" r="6.5" stroke="currentColor" strokeWidth="2.2" fill="var(--surface)" />
-        <circle cx="244" cy="110" r="6.5" stroke="currentColor" strokeWidth="2.2" fill="var(--surface)" />
-        <circle cx="326" cy="68" r="5" fill="currentColor" />
-      </svg>
-    );
-  }
-  return (
-    <svg className="mm-visual-frame-svg" viewBox="0 0 360 225" fill="none" aria-hidden="true">
-      <path d="M36 154 Q 176 36 320 92" stroke="currentColor" strokeWidth="2.2" strokeDasharray="6 5" />
-      <line x1="244" y1="138" x2="326" y2="138" stroke="currentColor" strokeWidth="2.2" />
-      <circle cx="36" cy="154" r="5" fill="currentColor" />
-      <circle cx="320" cy="92" r="6" fill="var(--surface)" stroke="currentColor" strokeWidth="2.2" />
-      <circle cx="244" cy="138" r="4.5" fill="currentColor" />
-    </svg>
-  );
-}
 
 export interface PortalHomePageProps {
   http: PortalPublicHttp;
@@ -295,6 +228,7 @@ export function PortalHomePage({
   onEnterClient,
   clientAuthenticated,
 }: PortalHomePageProps) {
+  const profile = useWebsiteChannel();
   const [orderNo, setOrderNo] = useState("");
   const [code, setCode] = useState("");
   const [quickError, setQuickError] = useState<string | undefined>();
@@ -336,15 +270,15 @@ export function PortalHomePage({
         <HeroContent
           layout="split"
           animateIn={false}
-          title={"多式联运\n公共信息服务平台"}
-          description="汇聚公路、铁路、水运与航空持证运力资源，提供班期检索、全程运踪与线上履约协同，由签约承运企业独立承运结算。"
+          title={profile.headline + "\n" + profile.subheading}
+          description={profile.introduction}
           primaryAction={{
             label: clientAuthenticated ? "进入货主中心" : "货主中心 / 登录",
             external: true,
             onClick: onEnterClient,
           }}
           secondaryAction={{
-            label: "申请货主开户",
+            label: "申请开户",
             onClick: onOpenRegister,
           }}
           media={
@@ -393,8 +327,8 @@ export function PortalHomePage({
 
       <StatsBand
         layout="divided"
-        title="全链路联运公共服务网络"
-        description="面向大宗重载、集装箱及高时效货类，实现运力协同、节点透明与分主体规范结算。"
+        title={profile.serviceTitle}
+        description={profile.serviceIntro}
         stats={CAPABILITY_STATS}
       />
 
@@ -402,11 +336,11 @@ export function PortalHomePage({
         <div className="mm-container">
           <div className="mm-section-head">
             <div>
-              <h2>公开班期与业务服务直达</h2>
-              <p>快速检索空水铁干线班期、配套服务与入驻承运企业，随时衔接在线订舱与托运。</p>
+              <h2>{profile.sections[0].title}</h2>
+              <p>{profile.sections[0].description}</p>
             </div>
           </div>
-          <div className="mm-grid-4">
+          <div className="mm-grid-4 mm-service-tiles">
             {[
               {
                 icon: <Plane size={24} strokeWidth={1.65} />,
@@ -488,23 +422,26 @@ export function PortalHomePage({
         <div className="mm-container">
           <div className="mm-section-head">
             <div>
-              <h2>典型联运通道</h2>
-              <p>覆盖大宗商品、跨境班列与高时效货运场景，按货物特性与时效目标灵活组合干线运力。</p>
+              <h2>{profile.sections[1].title}</h2>
+              <p>{profile.sections[1].description}</p>
             </div>
             <Button type="button" variant="secondary" size="sm" onClick={() => onNavigateSection({ section: "external_link" })}>
               <Globe size={14} /> 口岸与外部服务
             </Button>
           </div>
           <div className="mm-grid-3">
-            {CORRIDOR_SHOWCASE.map(item => (
+            {CORRIDOR_SHOWCASE.map((entry, index) => {
+              const config = profile.corridors[index];
+              const item = { ...entry, ...config, photo: config.image || entry.photo };
+              return (
               <article
                 key={item.id}
                 className="mm-surface-card mm-surface-card-interactive"
                 style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 16, padding: 16 }}
               >
                 <div style={{ display: "grid", gap: 14 }}>
-                  <div className="mm-visual-frame" role="img" aria-label={`${item.title}线路示意图`}>
-                    <CorridorDiagram kind={item.id} />
+                  <div className="mm-visual-frame mm-corridor-photo">
+                    <img src={item.photo} onError={event => { if (event.currentTarget.src !== entry.photo) event.currentTarget.src = entry.photo; }} alt={item.caption} width={840} height={525} loading="lazy" decoding="async" />
                     <div className="mm-visual-frame-bottom">
                       <span className="mm-visual-caption">{item.caption}</span>
                     </div>
@@ -520,7 +457,7 @@ export function PortalHomePage({
                   </Button>
                 </div>
               </article>
-            ))}
+            ); })}
           </div>
         </div>
       </section>
@@ -529,8 +466,8 @@ export function PortalHomePage({
         <div className="mm-container" style={{ display: "grid", gap: 24 }}>
           <div className="mm-section-head" style={{ marginBottom: 0 }}>
             <div>
-              <h2>按业务场景选择签约与结算模式</h2>
-              <p>支持单主承运总包与多段直签并行两种合作方式，切换下方卡片查看责任划分与结算安排。</p>
+              <h2>{profile.sections[2].title}</h2>
+              <p>{profile.sections[2].description}</p>
             </div>
           </div>
 
@@ -574,8 +511,8 @@ export function PortalHomePage({
         <div className="mm-container" style={{ display: "grid", gap: 24 }}>
           <div className="mm-section-head" style={{ marginBottom: 0 }}>
             <div>
-              <h2>从查询班期到结算开票，四步清晰流转</h2>
-              <p>点击下方任意步骤，查看对应环节的在线服务与办理入口。</p>
+              <h2>{profile.sections[3].title}</h2>
+              <p>{profile.sections[3].description}</p>
             </div>
           </div>
 
@@ -628,8 +565,8 @@ export function PortalHomePage({
       <section className="mm-section">
         <div className="mm-container">
           <PortalTransportComparison
-            title="四类运输方式对比"
-            description="按货物特性与时效目标组合公、铁、水、空区段，同一项目号下透明呈现各段承运方、班期与对账主体。"
+            title={profile.sections[5].title}
+            description={profile.sections[5].description}
             columns={MODE_COLUMNS}
             sections={MODE_SECTIONS}
             stickyTop={64}
@@ -642,8 +579,8 @@ export function PortalHomePage({
         <div className="mm-container">
           <div className="mm-section-head">
             <div>
-              <h2>最新动态与平台公告</h2>
-              <p>及时了解行业动态、口岸政策与平台服务通知，支持分类筛选与历史归档查阅。</p>
+              <h2>{profile.sections[4].title}</h2>
+              <p>{profile.sections[4].description}</p>
             </div>
             <div style={{ display: "flex", gap: 10 }}>
               <Button type="button" variant="secondary" size="sm" onClick={() => onNavigateSection({ section: "announcement" })}>
@@ -709,13 +646,13 @@ export function PortalHomePage({
         </div>
       </section>
 
-      <section className="mm-section">
+      {profile.faq.length > 0 && <section className="mm-section">
         <div className="mm-container">
           <FaqSection
             variant="accordion"
-            title="常见问题"
-            description="关于货物运踪查询、现场快捷签收、签约模式与货主开户的常见解答。"
-            items={FAQ_ITEMS}
+            title={profile.sections[6].title}
+            description={profile.sections[6].description}
+            items={profile.faq.map((item,i) => ({ ...item, id: String(i) }))}
             contact={{
               label: "进入货主中心或提交开户申请",
               description: "需要提交定制运输需求、查看账单或发起客服工单？",
@@ -723,14 +660,14 @@ export function PortalHomePage({
             }}
           />
         </div>
-      </section>
+      </section>}
 
       <CtaSection
         variant="centered"
-        title="开启更清晰的多式联运协作"
-        description="登录货主中心，一站管理您的联运订单、分段签收、往来账单与开票申请。"
+        title={profile.closingTitle}
+        description={profile.closingIntro}
         primaryAction={{ label: clientAuthenticated ? "进入货主中心" : "立即登录货主中心", onClick: onEnterClient }}
-        secondaryAction={{ label: "申请货主开户", onClick: onOpenRegister }}
+        secondaryAction={{ label: "申请开户", onClick: onOpenRegister }}
         note=""
         faces={[]}
       />

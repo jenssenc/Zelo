@@ -108,8 +108,10 @@ export function createMultimodalWebsite(input: {
   const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots,
     renderActionField: withCustomerDeliveryActualField(attachmentSlots.renderActionField), renderPageSupplement };
   const ClientCenter = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" {...slots} />;
+  const applicantTransport = input.messageWorkItems ? { http: input.messageWorkItems, session: input.session } : undefined;
   const Website = () => (
     <MultimodalDualZoneWebsite
+      applicantTransport={applicantTransport}
       view={view}
       registeredClientRoutes={registered.contribution.routes}
       renderClientCenter={() => <ClientCenter />}
