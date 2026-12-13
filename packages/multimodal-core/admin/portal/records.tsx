@@ -1,8 +1,9 @@
 /** 公共详情、版本和确认表单；所有动作携原版本，未知结果锁定原操作核对。 */
-import { useEffect, useRef, useState } from "react";
+import { createElement, useEffect, useRef, useState, type ReactNode } from "react";
+import { parseClientRichText, type ClientRichTextNode } from "@rental-os/platform-contracts/rich-text";
 import { useQuery } from "@tanstack/react-query";
 import { CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, RichTextEditor, Tabs } from "@rental-os/platform-admin/ui";
+import { FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
 import { ChangeCooperation, ContentDecision, ModeratePortalComment, PortalCategory, PortalCooperationProgress, PortalPage, PortalRecord, ResolvePortalReport, SavePortalCategory, type PortalCooperation } from "../../src/portal/contracts";
 import { bool, choose, field, lines, MediaFields, number, timestamp } from "./fields";
 import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
@@ -35,6 +36,15 @@ function contentFacts(data: import("../../src/portal/contracts").PortalContent["
     default: return {};
   }
 }
+// 沿用官网正文节点白名单，预览不跳转外链，也不挂载可编辑工具栏。
+function ArticleBody({ body }: { body: string }) {
+  const nodes = parseClientRichText(body);
+  const render = (items: ClientRichTextNode[]): ReactNode => items.map((node, index) =>
+    node.type === "text" ? node.text : createElement(node.name === "a" ? "span" : node.name,
+      { key: index }, node.name === "hr" || node.name === "br" ? undefined : render(node.children)));
+  return <article>{nodes ? render(nodes) : body.split("\n").map((line, index) => <p key={index}>{line}</p>)}</article>;
+}
+
 function PortalFacts({ record, historical = false }: { record: PortalRecord; historical?: boolean }) {
   return <RecordDetailStack>
     {record.kind === "content" && <><ListSection title="发布信息"><RecordFacts items={facts({
@@ -45,7 +55,7 @@ function PortalFacts({ record, historical = false }: { record: PortalRecord; his
     })} /></ListSection>
       <ListSection title="内容来源"><RecordFacts items={facts({ 来源: record.sourceName, 来源时间: shortAt(record.sourceObservedAt),
         来源依据: record.sourceReference, 转载许可: record.licenseEvidence })} /></ListSection>
-      <ListSection title="正文"><RichTextEditor value={record.body} disabled /></ListSection>
+      <ListSection title="正文"><ArticleBody body={record.body} /></ListSection>
       {record.media.length > 0 && <ListSection title="媒体文件"><Table dataSource={record.media} rowKey={row => `${row.fileId}:${row.version}`} pagination={false} columns={[
         { title: "说明", dataIndex: "caption", ...columnRole.primary(200) },
         { title: "类型", dataIndex: "kind", render: (kind: string) => ({ image: "图片", video: "视频", chart: "图表", document: "文档" } as Record<string, string>)[kind], ...columnRole.compact(92) },
@@ -131,9 +141,10 @@ export function PortalDetailPage() {
 function Detail({ kind, id }: { kind: string; id: string }) {
   const { request, queryKey } = useCoreRequest(), { can, navigate } = usePortalNavigation(), [form] = Form.useForm<Values>();
   const query = useQuery({ queryKey: [...queryKey, "portal-record", kind, id], meta: { liveRefresh: false }, queryFn: async ({ signal }) => PortalRecord.parse(await request(`/portal/records/${kind}/${id}`, { signal })) });
-  const operation = usePortalOperation(id), record = query.error ? undefined : query.data, [tab, setTab] = useState("current"), [selected, setSelected] = useState<PortalRecord>();
+  const operation = usePortalOperation(id), record = query.error ? undefined : query.data, [tab, setTab] = useState("current"), [selectedRevision, setSelectedRevision] = useState<number>();
   const [offset, setOffset] = useState(0), key = [...queryKey, "portal-history", kind, id, offset];
   const history = useQuery({ meta: { liveRefresh: false }, queryKey: key, enabled: tab === "history", queryFn: async ({ signal }) => PortalPage.parse(await request(`/portal/records/${kind}/${id}/history`, { params: { offset, limit: 20 }, signal })) });
+  const selected = history.isSuccess && !history.isPlaceholderData ? history.data.rows.find(row => row.id === id && row.kind === kind && row.revision === selectedRevision) : undefined;
   const action = Form.useWatch("action", form) as string, permission = record?.kind === "cooperation" ? "portal-cooperation:manage" : record?.kind === "comment" || record?.kind === "report" ? "portal-moderation:manage" : "portal:read";
   const disabled = !record || query.isFetching || Boolean(query.error) || operation.busy || !operation.ready || operation.unknown || Boolean(operation.receipt) || tab !== "current" || !can(permission);
   const editor = useCoreForm({ form, disabled, permissions: permit(permission), onSave: async (fields: Values) => {
@@ -159,30 +170,35 @@ function Detail({ kind, id }: { kind: string; id: string }) {
   else if (record?.kind === "cooperation") actionLabels = availableSteps(record);
   if (!can(permission)) actionLabels = {};
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: ({ content: "返回内容与新闻", comment: "返回评论审核", report: "返回举报处理", cooperation: "返回合作申请" } as Record<string, string>)[kind] ?? "返回列表", slot: "navigation", to: destination("portal") }];
-  if (record?.kind === "content") actions.push({ id: "schedules", kind: "navigate", label: "定时发布", to: destination("portal-schedules", { id }),
+  if (tab === "current" && record?.kind === "content") actions.push({ id: "schedules", kind: "navigate", label: "定时发布", to: destination("portal-schedules", { id }),
     permissions: permit("portal:read"), disabled: operation.unknown || operation.busy });
-  if (record?.kind === "content" && can(record.enterpriseId ? "portal-enterprise:manage" : "portal:manage") && !["in_review", "deleted"].includes(record.state)) actions.push({ id: "edit", kind: "navigate", label: "修订草稿", to: destination("portal-edit", { id }), permissions: permit(record.enterpriseId ? "portal-enterprise:manage" : "portal:manage"), disabled: operation.unknown || operation.busy });
+  if (tab === "current" && record?.kind === "content" && can(record.enterpriseId ? "portal-enterprise:manage" : "portal:manage") && !["in_review", "deleted"].includes(record.state)) actions.push({ id: "edit", kind: "navigate", label: "修订草稿", to: destination("portal-edit", { id }), permissions: permit(record.enterpriseId ? "portal-enterprise:manage" : "portal:manage"), disabled: operation.unknown || operation.busy });
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原操作", execute: () => operation.reconcile() });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本", execute: async () => { await query.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); editor.markClean(); } });
-  else if (Object.keys(actionLabels).length) actions.push({ id: "apply", kind: "command", label: actionLabels[action] ?? "办理所选动作", emphasis: "primary", disabled: disabled || !Object.hasOwn(actionLabels, action), confirmation: `确认${actionLabels[action] ?? "办理"}？请核对当前版本和依据。`,
+  else if (tab === "current" && Object.keys(actionLabels).length) actions.push({ id: "apply", kind: "command", label: actionLabels[action] ?? "办理所选动作", emphasis: "primary", disabled: disabled || !Object.hasOwn(actionLabels, action), confirmation: `确认${actionLabels[action] ?? "办理"}？请核对当前版本和依据。`,
     execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   return <Form form={form} layout="vertical" disabled={Boolean(record) && tab === "current" && disabled} {...editor.formProps} initialValues={{ note: "", requestedMaterials: [], training: "", files: [], completionEvidence: "", delayReason: "", agreement: { evidence: [], signedAt: null, evidenceNote: "" } }}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={operation.busy || editor.busy} />
     <RecordDetailLayout title={record ? recordTitle(record) : "官网资料"} onBack={() => navigate("portal")} status={record && "state" in record ? states[record.state] : undefined}
-      header={<CorePage<Values> title={record ? recordTitle(record) : "官网资料"} actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "current", label: "资料与办理" }, { key: "history", label: "原版本" }]} />}>{null}</CorePage>}>
+      header={<CorePage<Values> title={record ? recordTitle(record) : "官网资料"} actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "current", label: "资料与办理" }, ...(kind === "content" ? [{ key: "preview", label: "正文预览" }] : []), { key: "history", label: "原版本" }]} />}>{null}</CorePage>}>
       <PortalOperationState operation={operation} error={editor.error} />
-      {tab === "current" ? <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{record && <RecordDetailStack>
+      {tab === "preview" ? <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
+        {record?.kind === "content" && <ListSection title={record.title}>
+          <RecordFacts items={facts({ 来源: record.sourceName, 计划发布: shortAt(record.publishAt), 可见范围: audienceName(record), 当前版本: "v" + record.revision })} />
+          <ArticleBody body={record.body} />
+        </ListSection>}
+      </QueryState> : tab === "current" ? <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{record && <RecordDetailStack>
         {!operation.receipt && Object.keys(actionLabels).length > 0 && <ListSection title="本次办理"><Form.Item name="action" label="办理动作" rules={[{ required: true }]}><Select placeholder="请选择本次办理动作" options={options(actionLabels)} onChange={value => { const note = form.getFieldValue("note"); form.resetFields(); form.setFieldsValue({ action: value, note }); }} /></Form.Item>
           {record.kind === "cooperation" && <CooperationFields action={action} value={record} />}{field(["note"], "办理依据", 2000, true)}
         </ListSection>}<PortalFacts record={record} /></RecordDetailStack>}</QueryState> : <RecordDetailStack>
-          <MultimodalList<PortalRecord> query={history} queryKey={key} rowKey="revision" caption="历史原版本" pagination={{ offset, limit: 20, onChange: next => { setSelected(undefined); setOffset(next); } }} columns={[
+          <MultimodalList<PortalRecord> query={history} queryKey={key} rowKey="revision" caption="历史原版本" pagination={{ offset, limit: 20, onChange: next => { setSelectedRevision(undefined); setOffset(next); } }} columns={[
             { title: "资料", key: "subject", ...columnRole.primary(220), render: (_, row) => recordTitle(row) },
             { title: "版本", dataIndex: "revision", ...columnRole.compact(80), render: value => <TabularText>{`v${value}`}</TabularText> },
             { key: "state", title: "状态", ...columnRole.status(108), render: (_, row) => "state" in row ? <StatusPill tone={portalTone(row.state)}>{states[row.state] ?? row.state}</StatusPill> : <StatusPill tone="neutral">已保存</StatusPill> },
             { title: "记录时间", dataIndex: "updatedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
-            { title: "操作", ...columnRole.actions(104), render: (_, row) => <RowActions><RowAction onClick={() => setSelected(row)}>查看原版本</RowAction></RowActions> }
+            { title: "操作", ...columnRole.actions(104), render: (_, row) => <RowActions><RowAction onClick={() => setSelectedRevision(row.revision)}>查看原版本</RowAction></RowActions> }
           ]} />
-          {!history.error && !history.isFetching && selected && history.data?.rows.some(row => row.id === selected.id && row.revision === selected.revision) && <ListSection title={"历史版本 v" + selected.revision}><PortalFacts record={selected} historical /></ListSection>}</RecordDetailStack>}
+          {selected && <ListSection title={"历史版本 v" + selected.revision}><PortalFacts record={selected} historical /></ListSection>}</RecordDetailStack>}
     </RecordDetailLayout></Form>;
 }
 export function PortalCategoryPage() {
