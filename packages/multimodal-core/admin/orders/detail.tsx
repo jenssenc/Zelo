@@ -105,8 +105,9 @@ function OrderDetail() {
   const currentInquiry = document?.kind === "inquiry" && !query.isFetching && !inquiry.isFetching && quoteSource?.inquiry.revision === document.value.revision
     && quoteSource.inquiry.id === document.value.id && quoteSource.inquiry.customerPartyId === document.value.customerPartyId
     && quoteSource.share.id === document.value.shareId && quoteSource.share.demandId === document.value.demandId;
-  const canReceive = currentInquiry && quoteSource?.share.state === "open" && quoteSource.inquiry.state === "invited"
-    && !quoteSource.inquiry.customerPartyId && (!quoteSource.share.projectScope || Boolean(quoteSource.range));
+  const liveInvitation = quoteSource?.share.state === "open" && quoteSource.inquiry.state === "invited";
+  const rangeReady = Boolean(quoteSource && (!quoteSource.share.projectScope || quoteSource.range));
+  const canReceive = currentInquiry && liveInvitation && rangeReady && !quoteSource.inquiry.customerPartyId;
   const needsQuoteHistory = Boolean(document?.kind === "quote" || document?.kind === "inquiry" && document.value.customerPartyId);
   const quotes = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "orders-quote-history", enterpriseId, inquiryId, quoteSource?.share.id],
     enabled: needsQuoteHistory && Boolean(quoteSource), staleTime: 0, queryFn: async ({ signal }) => {
@@ -121,7 +122,7 @@ function OrderDetail() {
       return { current: rows.reduce<typeof rows[number] | undefined>((latest, row) => !latest || row.version > latest.version ? row : latest, undefined) };
     } });
   const latest = quotes.error || quotes.isFetching || quotes.isPlaceholderData ? undefined : quotes.data?.current;
-  const canPrepareQuote = Boolean(quoteSource?.share.state === "open" && quoteSource.inquiry.state === "invited" && !inquiry.isFetching
+  const canPrepareQuote = Boolean(liveInvitation && rangeReady && !inquiry.isFetching
     && quotes.isSuccess && !quotes.isFetching && !quotes.isPlaceholderData);
   const value = document?.value, permission = action === "approve" || action === "reject" ? "orders:review" : "orders:manage";
   const formation = useQuery({ queryKey: [...queryKey, "orders-trunk-preview", enterpriseId, recordId],
@@ -235,7 +236,19 @@ function OrderDetail() {
         <QueryState loading={formation.isPending} error={formation.error} onRetry={() => formation.refetch({ throwOnError: true })}>{formation.data &&
           <Alert type={formation.data.status === "formed" ? "info" : "warning"} title={formation.data.status === "formed" ? "原干线合同已成团" : "待干线成团核对"}
             description={`${formation.data.reasons.join("；")}。成团确认不代表配载、节点接收或发运完成。`} />}</QueryState>}
-      {kind === "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error} onRetry={() => inquiry.refetch({ throwOnError: true })}>{currentInquiry && quoteSource && <InquiryFacts source={quoteSource} />}</QueryState>}
+      {kind === "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error} onRetry={() => inquiry.refetch({ throwOnError: true })}>
+        {currentInquiry && quoteSource && <>
+          {allowed && active && can("orders:manage") && liveInvitation && rangeReady && quoteSource.payload.kind === "transport"
+            && !unavailable && !action && !editor.dirty && !editor.busy &&
+            <TransportAgentReference kind="record" id={quoteSource.inquiry.id} revision={quoteSource.inquiry.revision}
+              skills={["freight-inquiry"]} label={"运输询价 · " + quoteSource.inquiry.id.slice(0, 8)} facts={[
+                { label: "需求份额", value: quoteSource.share.id.slice(0, 8) },
+                { label: "货物行数", value: String(quoteSource.payload.cargo.length) },
+              ...(quoteSource.range ? [{ label: "承运模式", value: quoteSource.range.mode === "SINGLE_LEAD" ? "单主承运" : "分段直签" }] : []),
+              ]} />}
+          <InquiryFacts source={quoteSource} />
+        </>}
+      </QueryState>}
       {needsQuoteHistory && kind !== "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error}
         onRetry={() => inquiry.refetch({ throwOnError: true })}>{null}</QueryState>}
       {needsQuoteHistory && quoteSource && <QueryState loading={quotes.isPending} error={quotes.error}
