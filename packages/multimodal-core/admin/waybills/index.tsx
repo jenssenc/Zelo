@@ -206,8 +206,8 @@ function EnterpriseWaybills({ direct }: { direct?: string } = {}) {
       caption={waybillKinds[view]} cardView={cardView}
       controls={<>{view !== "capacity" && <><AppliedListSearch key={view} label={waybillKinds[view] + "编号查询"} value={search} placeholder={({ waybill: "运单号、主订单号或承运原单号", trip: "趟次号", document: "承运原单号", booking: "班次编号或联系人" })[view]}
         onApply={search => setFilters({ ...filters, search, offset: 0 })} />
-        <ListFilterItem label="运输方式" active={Boolean(mode)}><Select value={mode} aria-label="运输方式" placeholder="全部方式" allowClear options={options(modeLabels)}
-          onChange={mode => setFilters({ ...filters, mode, offset: 0 })} /></ListFilterItem></>}
+        <Segmented aria-label="运输方式" value={mode ?? "all"} options={options({ all: "全部", ...modeLabels })}
+          onChange={next => setFilters({ ...filters, mode: next === "all" ? undefined : String(next), offset: 0 })} /></>}
         <ListFilterItem label="更新日期" active={Boolean(range.from)}><DatePicker.RangePicker
           placeholder={["更新开始日期", "更新截止日期"]} value={range.from && range.until ? [dayjs(range.from), dayjs(range.until).subtract(1, "day")] : null}
           onChange={dates => { setFilters({ ...filters, offset: 0 }); setRange(dates?.[0] && dates?.[1]

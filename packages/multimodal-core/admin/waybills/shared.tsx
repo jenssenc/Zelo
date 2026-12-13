@@ -23,7 +23,7 @@ export function assignedResource(value: import("../../src/waybills/contracts").W
 
 export const transportUnit = (unit: string) => unit === "container" ? "箱" : unitLabels[unit as keyof typeof unitLabels] ?? unit;
 export const waybillKinds: Record<WaybillRecordKind, string> = { waybill: "运单", trip: "趟次", capacity: "资源占用", document: "承运原单", booking: "班期申请" };
-export const waybillStates: Record<string, string> = { draft: "待安排", planned: "待装载", loaded: "已装载待发", departed: "已发运", arrived: "到达待交接", handover: "交接中", completed: "已结束",
+export const waybillStates: Record<string, string> = { draft: "待安排", planned: "待装载", loaded: "已装载待发", departed: "已发运", arrived: "已到达", handover: "交接中", completed: "已结束",
   cancelled: "已取消", deleted: "已删除草稿", scheduled: "已安排资源", recorded: "已登记", reserved: "有效预留", occupied: "实际占用", released: "已释放",
   submitted: "待受理", offered: "待客户确认", accepted: "客户已接受", pending_external: "外部处理中", unknown: "外部结果未知", confirmed: "已确认份额", rejected: "已拒绝", cancel_requested: "待核原取消", allocated: "已转运单" };
 export const documentTypes = { road_original: "公路原单", rail_original: "铁路原单", water_original: "水运原单", air_master: "航空主单", air_house: "航空分单", related: "其他关联凭据" };

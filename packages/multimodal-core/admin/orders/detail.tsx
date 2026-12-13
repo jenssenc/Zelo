@@ -1,13 +1,18 @@
 /** 询价、审核、签署和独立服务动作共用原详情布局；确认、错误、加载、未保存保护和原结果恢复沿公共组件。 */
 import { useEnterpriseWorkAccess } from "../directory-shared";
 import { useState } from "react";
+import { ProjectPlansOverview } from "../../src/transport-plans/project-contracts";
+import { WaybillsPage, type Waybill } from "../../src/waybills/contracts";
+import { modeLabels, useMultimodalListState } from "../transport-resources/shared";
+import { transportUnit, waybillStates } from "../waybills/shared";
+import { Segmented } from "@rental-os/platform-admin/ui";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { DataTableText, Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { InquiryView, OrderDocumentSchema, OrderRecordKind, OrdersPage, ReceiveInquiry, RegisterSignature, ReviewQuote, SubmitQuote, SubmitServiceDelivery } from "../../src/orders/contracts";
 import { ConfirmTrunkFormation, TrunkFormationPreview } from "../../src/orders/trunk-formation-contracts";
 import { ReleaseTrunkFailure, TrunkFailureChoices } from "../../src/orders/trunk-failure-contracts";
-import { StatusPill } from "../list-ui";
+import { columnRole, MultimodalList, RowActions, RowAction, StatusPill, ShortCode, shortAt, TabularText } from "../list-ui";
 import { OrderAcceptanceFacts } from "./acceptance";
 import { orderStatus, DemandFacts, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
 
@@ -25,6 +30,60 @@ const listTitles: Record<string, string> = { inquiry: "企业询价", quote: "�
 export function OrderDetailPage() {
   const { params } = useOrdersNavigation(); return <OrderDetail key={`${params.enterpriseId}:${params.kind}:${params.recordId}`} />;
 }
+// 同一批货会跨段出现多次。这里仅列当前获权合同的逐单实配，不将各段重量累加成订单完成量。
+function ContractWaybills({ enterpriseId, orderId, projectId, locked }: { enterpriseId: string; orderId: string; projectId?: string; locked: boolean }) {
+  const { request, queryKey } = useCoreRequest(), { navigate, can } = useOrdersNavigation();
+  const [filters, update] = useMultimodalListState([...queryKey, enterpriseId, orderId], "contract-waybills",
+    { mode: undefined as string | undefined, offset: 0, limit: 10 });
+  const key = [...queryKey, "contract-waybills", enterpriseId, orderId, filters];
+  const bills = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+    const page = WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`,
+      { params: { kind: "waybill", orderId, ...filters }, signal }));
+    const rows = page.rows.map(row => {
+      if (row.kind !== "waybill" || row.value.orderId !== orderId || row.value.enterpriseId !== enterpriseId
+        || filters.mode && row.value.mode !== filters.mode) throw new Error("运单与当前合同或运输方式不符");
+      return row.value;
+    });
+    return { rows, total: page.total };
+  } });
+  const readPlan = !!projectId && can("plans:read");
+  const plan = useQuery({ queryKey: [...queryKey, "contract-segments", enterpriseId, projectId, orderId],
+    enabled: readPlan, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      const page = ProjectPlansOverview.parse(await request(`/enterprises/${enterpriseId}/transport-projects/${projectId}/plans`, { signal }));
+      if (page.projectId !== projectId || !page.contracts.some(contract => contract.orderId === orderId && contract.own))
+        throw new Error("当前合同不在获权计划内");
+      return page;
+    } });
+  const overview = readPlan && plan.isSuccess && !plan.isPlaceholderData ? plan.data : undefined;
+  const segment = (bill: Waybill) => {
+    const original = overview?.plans.find(p => p.id === bill.planId && p.version === bill.projectExecution?.planVersion
+      && p.bindings.some(b => b.orderId === orderId && b.flowIds.includes(bill.flowId)));
+    const match = original?.flows.find(flow => flow.id === bill.flowId && flow.segmentId === bill.segmentId);
+    return match && original?.segments.find(s => s.id === match.segmentId && s.mode === bill.mode)?.title;
+  };
+  const title = overview ? (overview.mode === "SINGLE_LEAD" ? "主承运合同运单" : "本方直签合同运单") : "合同运单";
+  return <ListSection title={title}>
+    <MultimodalList<Waybill> query={bills} queryKey={key} rowKey="id" caption="合同运单"
+      pagination={{ offset: filters.offset, limit: filters.limit, onChange: (offset, limit) => update({ ...filters, offset, limit }) }}
+      controls={<Segmented aria-label="合同运单运输方式" value={filters.mode ?? "all"} options={options({ all: "全部", ...modeLabels })}
+        onChange={mode => update({ ...filters, mode: mode === "all" ? undefined : String(mode), offset: 0 })} />}
+      columns={[
+        { title: "运单号 / 方式", key: "number", ...columnRole.primary(176), render: (_, row) =>
+          <DataTableText primary={row.number} secondary={modeLabels[row.mode]} /> },
+        { title: "运输段 / 流向编号", key: "flow", ...columnRole.text(194), render: (_, row) =>
+          <DataTableText primary={segment(row) ?? <ShortCode value={row.segmentId} />} secondary={<ShortCode value={row.flowId} />} /> },
+        { title: "货物 / 本单数量", key: "cargo", ...columnRole.text(189), render: (_, row) =>
+          row.cargo.map(line => line.title + " " + line.quantity + " " + transportUnit(line.unit)).join("、") },
+        { title: "装运状态", key: "state", ...columnRole.status(122), render: (_, row) =>
+          <StatusPill tone={row.state === "completed" ? "success" : row.state === "departed" || row.state === "arrived" ? "info" : "neutral"}>{waybillStates[row.state] ?? row.state}</StatusPill> },
+        { title: "实际发运", key: "departed", ...columnRole.dateTime(), render: (_, row) => <TabularText>{shortAt(row.departedAt, "—")}</TabularText> },
+        { title: "实际到达", key: "arrived", ...columnRole.dateTime(), render: (_, row) => <TabularText>{shortAt(row.arrivedAt, "—")}</TabularText> },
+        { title: "操作", ...columnRole.actions(), render: (_, row) => <RowActions><RowAction disabled={locked || bills.isFetching}
+          onClick={() => navigate("waybills-detail", { enterpriseId, kind: "waybill", recordId: row.id })}>查看运单</RowAction></RowActions> }
+      ]} />
+  </ListSection>;
+}
+
 function OrderDetail() {
   const { params, can, navigate } = useOrdersNavigation(), { enterpriseId, sourceQuoteId, recordId } = params, kind = sourceQuoteId ? "inquiry" : params.kind, { request, queryKey } = useCoreRequest();
   const [form] = Form.useForm<Values>(), [action, setAction] = useState<string>(), operation = useOrderOperation(recordId, enterpriseId);
@@ -146,6 +205,8 @@ function OrderDetail() {
     <RecordDetailLayout title={title} status={value && <StatusPill tone={orderTone(value.state)}>{document && orderStatus(document)}</StatusPill>} onBack={() => navigate(back.pageId, back.params)}
       header={<CorePage<Values> title={title} actions={actions}>{null}</CorePage>}>
       <OrderOperationFeedback operation={operation} error={editor.error} />
+      {document?.kind === "order" && document.value.kind === "transport" && can("waybills:read") &&
+        <ContractWaybills enterpriseId={enterpriseId} orderId={document.value.id} projectId={document.value.projectScope?.projectId} locked={editor.dirty || editor.busy || operation.unknown} />}
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{document && <OrderFacts document={document} />}</QueryState>
       {document?.kind === "order" && document.value.kind === "transport" && <OrderAcceptanceFacts order={document.value} enterpriseId={enterpriseId}
         canRead={can("orders:read")} disabled={unavailable || editor.busy || editor.dirty} />}
