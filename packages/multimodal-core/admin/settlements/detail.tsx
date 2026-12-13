@@ -209,15 +209,33 @@ function SettlementDetail() {
 export function SettlementCloseoutPage() {
   const { params } = useSettlementNavigation(); return <SettlementCloseout key={params.enterpriseId} />;
 }
+function closeoutId(kind: unknown, raw: string) {
+  const id = raw.trim();
+  return kind === "transport" ? id.replace(/^MM-/i, "") : id;
+}
+
 function SettlementCloseout() {
   const observer = useFinanceObserver();
   const { params } = useSettlementNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<{ kind: "transport" | "service"; id: string }>();
   const [scope, setScope] = useState<z.infer<typeof BusinessReference>>();
   const lifetime = useRef(new AbortController()), [downloadError, setDownloadError] = useState<unknown>(), [downloading, setDownloading] = useState(false);
   useEffect(() => () => lifetime.current.abort(), []);
-  const query = useQuery({ queryKey: [...queryKey, "settlement-closeout", enterpriseId, scope], enabled: Boolean(scope), queryFn: async ({ signal }) => CloseoutViewSchema.parse(await request(settlementPath(enterpriseId, "closeout"), { params: scope, signal })) });
-  const editor = useCoreForm({ form, permissions: permit("settlements:read"), onSave: async values => { setScope(BusinessReference.parse(values)); } });
-  const value = query.error ? undefined : query.data;
+  const query = useQuery({ retry: false, meta: { liveRefresh: false }, queryKey: [...queryKey, "settlement-closeout", enterpriseId, scope], enabled: Boolean(scope), queryFn: async ({ signal }) => {
+    if (!scope) throw new Error("请选择结单业务");
+    const result = CloseoutViewSchema.parse(await request(settlementPath(enterpriseId, "closeout"), { params: scope, signal }));
+    if ([result.current, ...result.history].some(report => report.enterpriseId !== enterpriseId || report.business.kind !== scope.kind || report.business.id !== scope.id))
+      throw new Error("结单报告与当前企业或业务不一致");
+    return result;
+  } });
+  const editor = useCoreForm({ form, permissions: permit("settlements:read"), onSave: async values => {
+    const business = BusinessReference.parse({ kind: values.kind, id: closeoutId(values.kind, values.id) });
+    form.setFieldValue("id", business.id);
+    setDownloadError(undefined);
+    if (scope?.id === business.id && scope.kind === business.kind) await query.refetch();
+    else setScope(business);
+  } });
+  const value = scope && query.isSuccess && !query.isPlaceholderData ? query.data : undefined;
+  const conflict = (query.error as { response?: { status?: number } } | null)?.response?.status === 409;
   const download = async (reportId: string | null) => {
     setDownloading(true); setDownloadError(undefined);
     try {
@@ -227,16 +245,31 @@ function SettlementCloseout() {
     } catch (error) { if (!lifetime.current.signal.aborted) setDownloadError(error); }
     finally { if (!lifetime.current.signal.aborted) setDownloading(false); }
   };
-  return <Form form={form} layout="vertical" {...editor.formProps} onValuesChange={(changed, values) => { editor.formProps.onValuesChange?.(changed, values); setScope(undefined); }}><CorePage actions={[
+  return <Form form={form} layout="vertical" disabled={downloading} {...editor.formProps} onValuesChange={(changed, values) => {
+    editor.formProps.onValuesChange?.(changed, values);
+    // 切换业务类型后不能把上一张合同的编号带入独立服务查询。
+    if (Object.hasOwn(changed, "kind")) form.setFieldValue("id", "");
+    setScope(undefined);
+    setDownloadError(undefined);
+  }}><CorePage actions={[
     { id: "back", kind: "navigate", label: "返回财务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) },
-    { id: "query", kind: "save", presentation: { control: "button" }, pending: editor.busy, label: "读取当前结单", form, onSave: editor.submit, emphasis: "primary", permissions: permit("settlements:read") },
-    ...(observer ? [] : [{ id: "save", kind: "navigate" as const, label: "保存报告或确认结清", permissions: permit("settlements:close"), to: actionDestination(enterpriseId, "create-closeout") }]),
+    { id: "query", kind: "save", presentation: { control: "button" }, pending: editor.busy, disabled: downloading || query.isFetching, label: "读取当前结单", form, onSave: editor.submit, emphasis: "primary", permissions: permit("settlements:read") },
+    ...(observer || !value || query.isFetching || downloading ? [] : [{ id: "save", kind: "navigate" as const, label: "保存报告或确认结清", permissions: permit("settlements:close"), to: actionDestination(enterpriseId, "create-closeout") }]),
     { id: "export", kind: "command", label: "导出当前报告", intent: "review", disabled: !value || query.isFetching || downloading, execute: () => download(null) }
   ]}>
     {Boolean(downloadError) && <Alert type="error" title="结单导出未完成" description={enterpriseOperationFailure(downloadError)} />}
     <FormSection title="结单业务"><Form.Item name="kind" label="业务类型" rules={[{ required: true }]}><Select options={options({ transport: "运输主订单", service: "独立服务委托" })} /></Form.Item>
-      <Form.Item name="id" label="原业务编号" rules={[{ required: true }]}><Input /></Form.Item></FormSection>
-    {scope && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <RecordDetailStack>
+      <Form.Item name="id" label="原业务编号" dependencies={["kind"]} rules={[
+        { required: true, message: "请输入完整合同号或独立服务编号" },
+        ({ getFieldValue }) => ({ validator: async (_, input?: string) => {
+          const kind = getFieldValue("kind");
+          if (input && kind && !BusinessReference.safeParse({ kind, id: closeoutId(kind, input) }).success)
+            throw new Error(kind === "transport" ? "请输入完整运输合同号，可包含 MM- 前缀" : "请输入完整独立服务编号");
+        } })
+      ]}><Input placeholder="运输合同号（可含 MM-）或独立服务编号" /></Form.Item></FormSection>
+    {scope && conflict &&
+      <Alert type="warning" title="当前业务暂不能生成结单报告" description={enterpriseOperationFailure(query.error)} />}
+    {scope && !conflict && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <RecordDetailStack>
       <ListSection title="当前业务与财务状态"><RecordFacts items={[
         { key: "financial", label: "财务", value: <SettlementStatus state={value.current.financialState} /> },
         { key: "fulfillment", label: "履约", value: value.current.fulfillmentComplete === null ? "待核" : value.current.fulfillmentComplete ? "已完成" : "尚未完成" },
