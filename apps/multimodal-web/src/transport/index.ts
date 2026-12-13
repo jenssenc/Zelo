@@ -28,7 +28,7 @@ const evidence = field("evidence", "办理依据与说明", "Evidence and explan
 const same = (left: ClientOperationReference, right: ClientOperationReference) => left.coreId === right.coreId && left.routeId === right.routeId && left.actionId === right.actionId
   && left.operationKey === right.operationKey && left.targetId === right.targetId;
 export function action(routeId: string, id: string, label: ClientText, fields: readonly ClientActionField[], prepare: ClientAction["prepare"], port: Pick<MultimodalTransportClientPort, "readReceipt">): ClientAction {
-  return { id, label, fields, prepare: async (request, values, scope, lifetime) => {
+  return { id, label, fields, ...(routeId === TRANSPORT_CLIENT_ROUTES.projectConfirm ? { pendingScope: "route-target" as const } : {}), prepare: async (request, values, scope, lifetime) => {
     lifetime.assertCurrent();
     if (scope.principal.audience !== "client") throw new ClientError("denied");
     const prepared = await prepare(request, values, scope, lifetime); lifetime.assertCurrent();

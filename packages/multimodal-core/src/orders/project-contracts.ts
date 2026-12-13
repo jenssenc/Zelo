@@ -66,6 +66,7 @@ export const ProjectRouteChoices = z.object({ rows: z.array(z.object({ id: Id, v
 export const ProjectPreparationQuery = z.object({ routeId: Id, routeVersion: TransportRevision }).strict();
 export const ProjectPreparation = z.object({ demandId: Id, sourceShareId: Id, expectedDemandRevision: TransportRevision, expectedShareRevision: TransportRevision,
   expectedProjectRevision: z.number().int().min(0), routeId: Id, routeVersion: TransportRevision, routeTitle: title,
+  endpointMatch: z.object({ origin: z.boolean(), destination: z.boolean() }).strict().optional(),
   readyFrom: At, requestedArrivalAt: At, cargo: z.array(ProjectCargo).min(1).max(100),
   segments: z.array(z.object({ id: Id, title, from: TransportReference, to: TransportReference, mode: TransportMode,
     fromTitle: title, toTitle: title, travelMinutes: z.number().int().min(0).nullable(), handlingMinutes: z.number().int().min(0).nullable() }).strict()).min(1).max(30)

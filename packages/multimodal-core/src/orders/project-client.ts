@@ -14,7 +14,14 @@ export interface ProjectClientDependencies {
 export function createOrdersProjectClient({ read, prepare }: ProjectClientDependencies) {
   const ids = PROJECT_CLIENT_ROUTES, shareId = (request: ClientPageRequest) => z.string().uuid().parse(request.params.id);
   const selectedRoute = (request: ClientPageRequest) => ProjectPreparationQuery.parse({ routeId: request.params.routeId, routeVersion: Number(request.params.routeVersion) });
-  const preparation = async (request: ClientPageRequest, scope: ClientScope, lifetime: ClientLifetime) => ProjectPreparation.parse(await read(`/my/transport/shares/${shareId(request)}/project-preparation`, scope, lifetime, selectedRoute(request)));
+  const preparation = async (request: ClientPageRequest, scope: ClientScope, lifetime: ClientLifetime) => {
+    const id = shareId(request), route = selectedRoute(request);
+    const value = ProjectPreparation.parse(await read(`/my/transport/shares/${id}/project-preparation`, scope, lifetime, route));
+    if (value.sourceShareId !== id || value.routeId !== route.routeId || value.routeVersion !== route.routeVersion) throw new ClientError("unavailable");
+    return value;
+  };
+  const missingLeg = (match: z.infer<typeof ProjectPreparation>["endpointMatch"]) =>
+    !match || match.origin && match.destination ? "" : !match.origin && !match.destination ? "首末段" : !match.origin ? "首段" : "末段";
   const basis = (value: z.infer<typeof ProjectPreparation>) => JSON.stringify({ sourceShareId: value.sourceShareId, demandRevision: value.expectedDemandRevision,
     shareRevision: value.expectedShareRevision, projectRevision: value.expectedProjectRevision, routeId: value.routeId, routeVersion: value.routeVersion });
   const project: ClientRoute["load"] = async (request, scope, lifetime) => {
@@ -52,6 +59,10 @@ export function createOrdersProjectClient({ read, prepare }: ProjectClientDepend
   };
   const projectConfirm: ClientRoute["load"] = async (request, scope, lifetime) => {
     const value = await preparation(request, scope, lifetime);
+    const gap = missingLeg(value.endpointMatch);
+    if (gap) return { title: value.routeTitle, description: gap + "与需求地址不符，请改选覆盖原地址的线路或先补齐接驳段。",
+      items: [{ id: "routes", title: "重新选择线路", destination: { routeId: ids.projectRoutes, params: { id: value.sourceShareId } } }],
+      availableActionIds: [], emptyText: "暂无匹配线路" };
     return { title: value.routeTitle, description: `请按下面段序填写每段出发及到达时间。原备货起点 ${value.readyFrom}，要求到达 ${value.requestedArrivalAt}。`,
       items: value.segments.map((segment, index) => ({ id: segment.id, title: `${index + 1}. ${segment.fromTitle} → ${segment.toTitle}`,
         detail: `${({ road: "公路", rail: "铁路", water: "水路", air: "航空" })[segment.mode]}；参考运行时间 ${segment.travelMinutes === null ? "待核" : `${segment.travelMinutes} 分钟`}；交接准备 ${segment.handlingMinutes === null ? "待核" : `${segment.handlingMinutes} 分钟`}` })),
@@ -77,7 +88,7 @@ export function createOrdersProjectClient({ read, prepare }: ProjectClientDepend
   });
   const mode = (mode: ProjectMode, actionId: string) => prepare(ids.projectConfirm, actionId, async (request, values, operationId, scope, lifetime) => {
     const value = await preparation(request, scope, lifetime);
-    if (request.actionBasis !== basis(value)) throw new ClientError("unavailable");
+    if (missingLeg(value.endpointMatch) || request.actionBasis !== basis(value)) throw new ClientError("unavailable");
     const dates = values.schedule?.trim().split(/\r?\n/).map(row => row.split("|").map(item => item.trim())) ?? [];
     if (dates.length !== value.segments.length || dates.some(row => row.length !== 2)) throw new Error("请按段序每行填写出发时间 | 到达时间");
     const at = (text: string) => { if (!/(Z|[+-]\d{2}:\d{2})$/.test(text) || !Number.isFinite(Date.parse(text))) throw new Error("请填写含时区的真实时间"); return new Date(text).toISOString(); };

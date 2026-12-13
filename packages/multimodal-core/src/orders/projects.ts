@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id } from "../enterprise-contracts";
+import type { TransportReference } from "../transport-resources/contracts";
 import { DemandSchema, DemandShareSchema, type DemandShare, type Order, type OrderDocument, type Quote } from "./contracts";
 import { AuthorizeProjectCoordinator, ConfigureTransportProject, ProjectLookup, ProjectPreparation, ProjectPreparationQuery, ProjectRouteChoices, ProjectRouteQuery, TransportProjectSchema, type TransportProject } from "./project-contracts";
 import type { OrdersContext } from "./ports";
@@ -10,6 +11,11 @@ import { assertTrunkFailureReleaseIn } from "./trunk-failure-receipts";
 import { legacyProject, projectSnapshot, validateProjectDefinition, validateProjectShareTree } from "./project-rules";
 import { retireShareQuotesIn } from "./quote-retirement";
 import { OrdersProjectCoordination } from "./project-coordination";
+
+// 选线预检和最终提交使用同一份节点或地址规则。起点与终点相同时仍分别核对。
+function matchesEndpoint(address: { node: TransportReference | null; address: string }, ref: TransportReference, nodeAddress: string) {
+  return address.node ? address.node.id === ref.id && address.node.version === ref.version : address.address.trim() === nodeAddress.trim();
+}
 
 export class OrdersProjects {
   readonly coordination: OrdersProjectCoordination;
@@ -55,8 +61,10 @@ export class OrdersProjects {
         if (!version || !current || version.tenantId !== context.access.tenantId || current.tenantId !== context.access.tenantId || version.kind !== "node"
           || version.state !== "published" || current.publishedVersion !== reference.version) return orderConflict("项目节点须来自当前发布的准确原公共节点版本");
         if (demand.payload.kind === "transport") {
-          const address = reference.id === command.segments[0].from.id ? demand.payload.origin : reference.id === command.segments.at(-1)!.to.id ? demand.payload.destination : null;
-          if (address && (version.data.kind !== "node" || (address.node ? address.node.id !== reference.id || address.node.version !== reference.version : address.address.trim() !== version.data.address.trim())))
+          const start = command.segments[0].from, end = command.segments.at(-1)!.to;
+          if (version.data.kind !== "node"
+            || reference.id === start.id && !matchesEndpoint(demand.payload.origin, reference, version.data.address)
+            || reference.id === end.id && !matchesEndpoint(demand.payload.destination, reference, version.data.address))
             orderConflict("所选项目起讫须符合原客户地址；缺少首末接驳段时请先补齐原线路");
         }
       }
@@ -127,15 +135,19 @@ export class OrdersProjects {
       if (!route || !current || route.tenantId !== access.tenantId || route.enterpriseId !== null || route.state !== "published" || current.publishedVersion !== route.revision
         || route.data.kind !== "reference_route" || demand.payload.kind !== "transport") orderConflict("须选择当前发布的原公共参考线路");
       if (!route || route.data.kind !== "reference_route" || demand.payload.kind !== "transport") throw new Error("线路范围未收窄");
-      const segments = await Promise.all(route.data.legs.map(async (leg, index) => {
+      const { origin, destination } = demand.payload, legs = route.data.legs;
+      const endpointMatch = { origin: false, destination: false };
+      const segments = await Promise.all(legs.map(async (leg, index) => {
         const from = await store.transportResources.version(leg.from), to = await store.transportResources.version(leg.to);
         if (!from || !to || from.tenantId !== access.tenantId || to.tenantId !== access.tenantId || from.kind !== "node" || to.kind !== "node") orderConflict("线路原节点版本缺失");
+        if (index === 0 && from?.data.kind === "node") endpointMatch.origin = matchesEndpoint(origin, leg.from, from.data.address);
+        if (index === legs.length - 1 && to?.data.kind === "node") endpointMatch.destination = matchesEndpoint(destination, leg.to, to.data.address);
         const hash = createHash("sha256").update(JSON.stringify([share.id, route.id, route.revision, index])).digest("hex");
         const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
         return { id, title: `${index + 1}. ${from!.title} → ${to!.title}`.slice(0, 160), from: leg.from, to: leg.to, mode: leg.mode,
           fromTitle: from!.title, toTitle: to!.title, travelMinutes: leg.travelMinutes, handlingMinutes: leg.handlingMinutes };
       }));
-      return ProjectPreparation.parse({ demandId: demand.id, sourceShareId: share.id, expectedDemandRevision: demand.revision, expectedShareRevision: share.revision,
+      return ProjectPreparation.parse({ endpointMatch, demandId: demand.id, sourceShareId: share.id, expectedDemandRevision: demand.revision, expectedShareRevision: share.revision,
         expectedProjectRevision: project?.revision ?? 0, routeId: route.id, routeVersion: route.revision, routeTitle: route.title,
         readyFrom: demand.payload.readyFrom, requestedArrivalAt: demand.payload.requestedArrivalAt, cargo: share.allocations, segments });
     });

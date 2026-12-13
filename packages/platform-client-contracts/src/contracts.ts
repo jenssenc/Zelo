@@ -124,6 +124,8 @@ export interface ClientActionField {
   readonly maxLength?: number;
 }
 export interface ClientAction {
+  /** 显式声明同页互斥动作以 params.id 为原目标。准备结果必须再次证明该目标。 */
+  readonly pendingScope?: "route-target";
   readonly id: string;
   readonly label: ClientText;
   readonly fields?: readonly ClientActionField[];

@@ -59,6 +59,7 @@ import { ThemeSwitch, type Theme } from "@/registry/components/theme-switch/them
 import {
   ClientError,
   clientErrorText,
+  clientActionPending,
   type ClientAction,
   type ClientDestination,
   type ClientItem,
@@ -1075,7 +1076,7 @@ export function MultimodalShipperWorkspace({
                           state.busy ||
                           otherBusy(act.id) ||
                           Boolean(state.receiptError) ||
-                          state.pending.some(ref => ref.actionId === act.id);
+                          clientActionPending(act, state.request, state.pending);
                         return (
                           <Button
                             key={act.id}
@@ -1226,7 +1227,7 @@ export function MultimodalShipperWorkspace({
                           snap.busy ||
                           Boolean(snap.receiptError) ||
                           otherBusy(targetAction.id) ||
-                          snap.pending.some(ref => ref.actionId === targetAction.id)
+                          clientActionPending(targetAction, snap.request, snap.pending)
                         );
                       }}
                       context={{
@@ -1242,7 +1243,7 @@ export function MultimodalShipperWorkspace({
                           state.busy ||
                           otherBusy(pageActions[0].id) ||
                           Boolean(state.receiptError) ||
-                          state.pending.some(ref => ref.actionId === pageActions[0].id),
+                          clientActionPending(pageActions[0], state.request, state.pending),
                       }}
                     />
                   )}
@@ -1314,7 +1315,7 @@ export function MultimodalShipperWorkspace({
                         snap.busy ||
                         Boolean(snap.receiptError) ||
                         otherBusy(activeAction.id) ||
-                        snap.pending.some(ref => ref.actionId === activeAction.id)
+                        clientActionPending(activeAction, snap.request, snap.pending)
                       );
                     }}
                     context={{
@@ -1330,7 +1331,7 @@ export function MultimodalShipperWorkspace({
                         state.busy ||
                         otherBusy(activeAction.id) ||
                         Boolean(state.receiptError) ||
-                        state.pending.some(ref => ref.actionId === activeAction.id),
+                        clientActionPending(activeAction, state.request, state.pending),
                     }}
                   />
                 </Fragment>
