@@ -1,4 +1,4 @@
-import { ChannelName } from "./channel";
+import { ChannelName, useWebsiteOverlayProps } from "./channel";
 /** UIArc 风格公开门户栏目页：完整承载 Q03/Q04 新闻公告及年月归档、Q05 企业合作、Q06 业务服务、Q07-Q09 空水铁班期及详情抽屉、Q15 客户端下载、Q32 企业展示与 Q33 外部服务。 */
 import { createElement, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
@@ -152,6 +152,7 @@ export function PortalDirectoryPage({
   onOpenQuickSign?: () => void;
 }) {
   const { location } = host;
+  const overlayProps = useWebsiteOverlayProps();
   const [generation, setGeneration] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | undefined>();
@@ -783,6 +784,7 @@ export function PortalDirectoryPage({
 
                 <Dialog open={qrOpen} onOpenChange={setQrOpen}>
                   <DialogContent
+                    {...overlayProps}
                     title={content.target === "download" ? "扫码下载官方发布版本" : "扫码在手机端阅读或分享"}
                     description="二维码与复制链接指向同一已发布公开版本。"
                   >
@@ -848,6 +850,7 @@ export function PortalDirectoryPage({
 
                 <Dialog open={Boolean(reportingComment)} onOpenChange={open => !open && setReportingComment(null)}>
                   <DialogContent
+                    {...overlayProps}
                     title="举报不当评论"
                     description={reportingComment ? `针对 ${reportingComment.author} 的公开评论提交审核核查。` : undefined}
                   >
@@ -1001,6 +1004,7 @@ export function PortalDirectoryPage({
 
 function ScheduleCards({ rows, enterClient }: { rows: PublicSchedule[]; enterClient: PortalPublicHost["enterClient"] }) {
   const [selected, setSelected] = useState<PublicSchedule | null>(null);
+  const overlayProps = useWebsiteOverlayProps();
 
   if (rows.length === 0) {
     return (
@@ -1059,6 +1063,7 @@ function ScheduleCards({ rows, enterClient }: { rows: PublicSchedule[]; enterCli
 
       <Drawer open={Boolean(selected)} onOpenChange={open => !open && setSelected(null)}>
         <DrawerContent
+          {...overlayProps}
           side="right"
           title={selected ? `${selected.code} · ${selected.title}` : "班期详情"}
           description={selected ? `${selected.from.title} → ${selected.to.title}` : undefined}

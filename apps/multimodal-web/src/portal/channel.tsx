@@ -14,17 +14,43 @@ export function WebsiteMark() {
     : <span className="mm-brand-mark" aria-hidden="true">{mark}</span>;
 }
 
+function luminance(rgb: number[]) {
+  const [r, g, b] = rgb.map(value => {
+    const n = value / 255;
+    return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+// 只调整与底色对比不足的文字，按钮填充保留原发布色。
+function linkInk(color: string, rgb: number[], dark: boolean) {
+  for (let step = 0; step <= 20; step++) {
+    const shade = rgb.map(n => Math.round(n + ((dark ? 255 : 0) - n) * step / 20));
+    if (dark ? luminance(shade) >= 0.24 : luminance(shade) <= 0.15) {
+      return step === 0 ? color : "rgb(" + shade.join(" ") + ")";
+    }
+  }
+  return dark ? "#fff" : "#000";
+}
+
 function tokens(color: string): CSSProperties | undefined {
   if (!color) return;
-  const [red, green, blue] = [1,3,5].map(i => {
-    const n = parseInt(color.slice(i, i+2), 16) / 255;
-    return n <= 0.04045 ? n/12.92 : ((n + 0.055) / 1.055) ** 2.4;
-  });
-  const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-  const ink = luminance > 0.179 ? "#000" : "#fff";
-  return { "--accent": color, "--accent-foreground": ink, "--control-on": color, "--control-glyph": ink,
-    "--accent-strong": "color-mix(in srgb, var(--accent) 68%, var(--foreground))",
-    "--accent-subtle": "color-mix(in srgb, var(--accent) 13%, transparent)" } as CSSProperties;
+  const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  return {
+    "--mm-brand": color,
+    "--mm-brand-ink": luminance(rgb) > 0.179 ? "#000" : "#fff",
+    "--mm-brand-light": linkInk(color, rgb, false),
+    "--mm-brand-dark": linkInk(color, rgb, true),
+  } as CSSProperties;
+}
+
+function brandScope(themeColor: string) {
+  return { className: "mm-brand-scope", style: tokens(themeColor) };
+}
+
+// UIArc 将弹窗挂在 body 下。沿用同一站点发布版本，避免改写全局主题。
+export function useWebsiteOverlayProps() {
+  return brandScope(useWebsiteChannel().themeColor);
 }
 
 export function WebsiteBrand({ origin, corePath, children }: { origin: string; corePath: string; children: ReactNode }) {
@@ -56,9 +82,9 @@ export function WebsiteBrand({ origin, corePath, children }: { origin: string; c
     if (profile.favicon) { icon.rel = "icon"; icon.href = profile.favicon; document.head.appendChild(icon); }
     return () => { icon.remove(); document.title = title; if (meta) meta.content = description ?? ""; };
   }, [profile]);
-  return <Channel.Provider value={profile}><div className="mm-brand-scope" style={tokens(profile.themeColor || "#0069ba")}>
+  return <Channel.Provider value={profile}><div {...brandScope(profile.themeColor)}>
     <style>{".mm-brand-scope ." + buttons.primary + ", .mm-brand-scope ." + header.primary +
-      ", .mm-brand-scope .mm-brand-mark { background:var(--accent);border-color:var(--accent);color:var(--accent-foreground) }"}</style>
+      ", .mm-brand-scope .mm-compare-action { background:var(--accent);border-color:var(--mm-link);color:var(--accent-foreground) }"}</style>
     {children}</div></Channel.Provider>;
 }
 

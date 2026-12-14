@@ -1,6 +1,6 @@
 import { ShippingPrompt } from "./shipping-assistant";
 import { AssistantGuide } from "./assistant-guide";
-import { ChannelName, WebsiteMark } from "./channel";
+import { ChannelName, WebsiteMark, useWebsiteOverlayProps } from "./channel";
 /** 多式联运认证货主中心工作台：基于 UIArc 组件体系重构侧栏导航、工作台概览、结构化记录卡片与抽屉式业务表单，完整保留 ClientView 会话与原操作幂等寿命。 */
 import {
   Fragment,
@@ -268,6 +268,7 @@ function ActionFormSurface({
   blocked(): boolean;
 }) {
   const { view, locale, disabled, generation, routeId } = context;
+  const overlayProps = useWebsiteOverlayProps();
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [activity, setActivity] = useState<ClientEditorActivity>({ dirty: false, busy: false });
   const fields = useRef(new Map<string, ClientEditorActivity>());
@@ -453,6 +454,7 @@ function ActionFormSurface({
   return (
     <Drawer open={open} onOpenChange={nextOpen => !nextOpen && requestClose()}>
       <DrawerContent
+        {...overlayProps}
         side="right"
         title={action.label[locale]}
         description="核对并填写本次业务办理信息，提交后将生成可追溯的原操作回执。"
@@ -475,6 +477,7 @@ export function MultimodalShipperWorkspace({
   renderPageSupplement,
 }: MultimodalShipperWorkspaceProps) {
   const locale: ClientLocale = "zh-CN";
+  const overlayProps = useWebsiteOverlayProps();
   const state = useSyncExternalStore(view.subscribe, view.getSnapshot, view.getSnapshot);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [showOverview, setShowOverview] = useState<boolean>(() => {
@@ -759,7 +762,7 @@ export function MultimodalShipperWorkspace({
       </aside>
 
       <Drawer open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-        <DrawerContent side="left" title="货主中心导航">
+        <DrawerContent {...overlayProps} side="left" title="货主中心导航">
           {renderSidebarContent()}
         </DrawerContent>
       </Drawer>

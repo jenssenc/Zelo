@@ -16,7 +16,11 @@
 
 ## 站点品牌与开户
 
-[渠道外壳](channel.tsx) 首次进入和窗口重新可见时读取当前站点发布版本。标志、浏览器图标和通道照片只引用本站 /branding/ 目录内预先发布的 PNG、JPG 或 WebP 图片。未配置时使用 Zelo 默认排版、品牌蓝（#0069ba）和内置图片，后台个人主题不影响官网。内置通道照片来自 Unsplash 的[港口](https://images.unsplash.com/photo-1578575437130-527eed3abbec)、[铁路](https://images.unsplash.com/photo-1474487548417-781cb71495f3)和[机场](https://images.unsplash.com/photo-1542296332-2e4473faf563)。
+[渠道外壳](channel.tsx) 首次进入和窗口重新可见时读取当前站点发布版本。标志、浏览器图标和通道照片只引用本站 /branding/ 目录内预先发布的 PNG、JPG 或 WebP 图片。未配置或读取失败时，使用 Zelo 默认排版、黑白配色和内置图片。浅色正文用纯白底、纯黑字，深色正文用纯黑底、纯白字。菜单、辅助文字及分隔线仅用 RGB 三通道相等的灰阶。
+
+后台「系统设置 → 客户端渠道管理」发布品牌色后，主按钮沿用发布色，文字在黑白之间自动选择。链接按明暗背景调整对比度，页面底色不染色。草稿和管理账号的个人主题不影响官网。
+
+内置通道照片来自 Unsplash 的[港口](https://images.unsplash.com/photo-1578575437130-527eed3abbec)、[铁路](https://images.unsplash.com/photo-1474487548417-781cb71495f3)和[机场](https://images.unsplash.com/photo-1542296332-2e4473faf563)。
 
 首页、栏目页和登录页使用本地 WebP 照片，来源为 [集装箱码头](https://unsplash.com/photos/cargo-ship-loaded-with-colorful-containers-at-a-busy-port-4ZornyPnGlA)、[铁路与田野](https://unsplash.com/photos/an-aerial-view-of-a-train-on-the-tracks-cMGuoMtCdw8)、[货运列车](https://unsplash.com/photos/a-freight-train-travels-through-a-dry-rural-landscape-q2QWsSe26mA)、[公路运输](https://unsplash.com/photos/trucks-drive-on-a-highway-at-sunset-qms-kprAgJM)、[海上货轮](https://unsplash.com/photos/an-aerial-view-of-a-cargo-ship-in-the-ocean-0A7YwYhZhWw)。使用与分发遵循 [Unsplash 许可](https://unsplash.com/license)。
 

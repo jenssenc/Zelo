@@ -128,8 +128,8 @@ export function PortalTransportComparison({
         )}
 
         <div className={styles.scroller}>
-          <div role="table" aria-labelledby={`${uid}-title`} className={styles.table} style={gridStyle}>
-            <div role="rowgroup" className={styles.head}>
+          <div role="table" aria-labelledby={`${uid}-title`} className={styles.table + " mm-compare-table"} style={gridStyle}>
+            <div role="rowgroup" className={styles.head + " mm-compare-head"}>
               <div role="row" className={styles.headRow}>
                 <div role="columnheader" className={styles.headFeature}><span className={styles.srOnly}>对比维度</span></div>
                 {visible.map(column => (
@@ -202,7 +202,7 @@ export function PortalTransportComparison({
                 {visible.map(column => (
                   <div key={column.id} role="cell" className={styles.footCell} data-own={column === own || undefined}>
                     {column === own && cta && (
-                      <button type="button" className={styles.cta} onClick={cta.onClick}>
+                      <button type="button" className={styles.cta + " mm-compare-action"} onClick={cta.onClick}>
                         <span className={styles.ctaLabel}>{cta.label}</span>
                       </button>
                     )}

@@ -23,8 +23,8 @@
 }
 
 :root[data-theme="dark"] {
-  --background: oklch(19% 0 none);
-  --surface: oklch(21.5% 0 none);
+  --background: #000;
+  --surface: #000;
   --surface-raised: oklch(24% 0 none);
   --surface-muted: oklch(26% 0 none);
   --foreground: oklch(96% 0 none);
@@ -94,7 +94,7 @@ body {
 }
 
 .mm-section-muted {
-  background: var(--surface-muted);
+  background: var(--background);
   border-top: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -127,7 +127,7 @@ body {
 .mm-page-banner {
   padding: clamp(28px, 4vw, 48px) 0 clamp(20px, 3vw, 32px);
   border-bottom: 1px solid var(--border);
-  background: var(--surface-muted);
+  background: var(--background);
 }
 
 .mm-page-banner h1 {
@@ -254,7 +254,7 @@ body {
   border: 1px solid var(--border);
   border-radius: 20px;
   padding: clamp(20px, 3vw, 28px);
-  box-shadow: 0 12px 32px rgb(14 38 65 / 8%), 0 2px 6px rgb(14 38 65 / 4%);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 8%), 0 2px 6px rgb(0 0 0 / 4%);
   width: 100%;
   max-width: 480px;
   margin-inline-start: auto;
@@ -353,7 +353,7 @@ body {
 
 .mm-pill[data-active="true"] {
   background: var(--accent);
-  border-color: var(--accent);
+  border-color: var(--mm-link);
   color: var(--accent-foreground);
 }
 
@@ -440,18 +440,16 @@ body {
   width: 24px;
   height: 24px;
   border-radius: 6px;
-  background: var(--foreground);
-  color: var(--background);
+  background: var(--accent);
+  color: var(--accent-foreground);
   font-size: 13px;
   font-weight: 700;
   flex: none;
 }
 
-.mm-portal-header {
-  background: color-mix(in srgb, var(--background) 92%, transparent) !important;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--border-subtle) !important;
+.mm-portal-root .mm-portal-header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .mm-header-brand {
@@ -544,7 +542,7 @@ body {
 }
 
 .mm-mega-link:is(:hover, :focus-visible) .mm-mega-icon {
-  color: var(--foreground);
+  color: var(--mm-link);
   transform: translateY(-1px);
 }
 
@@ -628,7 +626,6 @@ body {
 .mm-mobile-drawer-icon > svg {
   width: 21px;
   height: 21px;
-  color: var(--foreground);
 }
 
 .mm-mobile-drawer-icon {
@@ -683,8 +680,8 @@ body {
   justify-content: flex-end;
   box-sizing: border-box;
   padding: clamp(28px, 5vw, 64px) max(6vw, (100vw - 1080px) / 2);
-  background: linear-gradient(95deg, rgb(10 38 64 / 5%), rgb(7 30 55 / 48%)),
-    #17334d url("./corridors/highway.webp") center 72% / cover no-repeat;
+  background: linear-gradient(95deg, rgb(0 0 0 / 5%), rgb(0 0 0 / 48%)),
+    #000 url("./corridors/highway.webp") center 72% / cover no-repeat;
 }
 
 @media (max-width: 800px) {
@@ -760,45 +757,68 @@ body {
   color: var(--foreground);
 }
 
-/* 官网品牌色仅随客户端渠道变化，深色模式保留同一操作色。 */
+/* 品牌只用于操作及强调文字。页面底色和文字灰阶不随品牌或管理账号变化。 */
 .mm-brand-scope {
   color-scheme: light;
-  --foreground: #112d44;
-  --text-secondary: #476075;
-  --text-muted: #60748a;
-  --surface-muted: #f2f7fb;
-  --border: #dce6ee;
-  --border-subtle: #e8eff5;
-  --border-strong: #b5c7d6;
-  --mm-link: color-mix(in srgb, var(--accent) 74%, var(--foreground));
-  --mm-wash: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  --background: #fff;
+  --surface: #fff;
+  --surface-raised: #fff;
+  --surface-muted: #f7f7f7;
+  --foreground: #000;
+  --text-secondary: #555;
+  --text-muted: #696969;
+  --border: #e5e5e5;
+  --border-subtle: #eee;
+  --border-strong: #ccc;
+  --accent: var(--mm-brand, #000);
+  --accent-foreground: var(--mm-brand-ink, #fff);
+  --mm-link: var(--mm-brand-light, #000);
+  --accent-strong: var(--mm-link);
+  --accent-subtle: var(--surface-muted);
+  --control-on: var(--mm-link);
+  --control-fill: var(--control-on);
+  --control-glyph: #fff;
+  --control-thumb-on: #fff;
+  --control-on-subtle: var(--surface-muted);
 }
 :root[data-theme="dark"] .mm-brand-scope {
   color-scheme: dark;
-  --background: #0c1924;
-  --surface: #122432;
-  --surface-raised: #193041;
-  --surface-muted: #10202e;
-  --foreground: #edf6ff;
-  --text-secondary: #b8ccd9;
-  --text-muted: #94adbf;
-  --border: #2b4355;
-  --border-subtle: #233948;
-  --border-strong: #4a6275;
-  --mm-link: color-mix(in srgb, var(--accent) 36%, white);
+  --background: #000;
+  --surface: #000;
+  --surface-raised: #000;
+  --surface-muted: #101010;
+  --foreground: #fff;
+  --text-secondary: #ccc;
+  --text-muted: #aaa;
+  --border: #303030;
+  --border-subtle: #222;
+  --border-strong: #555;
+  --accent: var(--mm-brand, #fff);
+  --accent-foreground: var(--mm-brand-ink, #000);
+  --mm-link: var(--mm-brand-dark, #fff);
+  --control-glyph: #000;
+  --control-thumb-on: #000;
 }
+.mm-brand-scope .mm-compare-head {
+  background: var(--surface);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.mm-brand-scope .mm-compare-table { --band: var(--surface-muted); }
+.mm-brand-scope .mm-compare-table [role="row"]:hover > [data-own] { background: var(--surface-muted); }
+.mm-brand-scope .mm-contract-options [role="radio"][data-checked] { background: var(--surface); border-color: var(--mm-link); }
 .mm-brand-scope .mm-brand-mark { width: 29px; height: 29px; border-radius: 8px; font-size: 16px; }
 .mm-portal-header .mm-header-brand { font-weight: 650; }
-.mm-portal-root .mm-text-link { color: var(--mm-link); }
-.mm-portal-root .mm-text-link:hover { text-decoration: underline; text-underline-offset: 4px; }
-.mm-portal-root .mm-mega-icon, .mm-mobile-drawer-icon { color: var(--mm-link); background: var(--mm-wash); }
+.mm-brand-scope .mm-text-link { color: var(--mm-link); }
+.mm-brand-scope .mm-text-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+.mm-portal-root .mm-mega-icon, .mm-mobile-drawer-icon { color: var(--mm-link); background: var(--surface-muted); }
 
-/* 码头的船艏固定在双栏留白中央，照片的左右边缘过渡到海水背景。 */
+/* 码头的船艏固定在双栏留白中央，仅对照片加黑色遮罩，避免影响表单。 */
 .mm-hero-wrap {
   position: relative;
   isolation: isolate;
   overflow: clip;
-  background: #073756;
+  background: #000;
 }
 .mm-hero-terminal {
   position: absolute;
@@ -818,8 +838,8 @@ body {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: linear-gradient(100deg, #073858 1%, rgb(4 54 83 / 80%) 24%, rgb(1 48 71 / 8%) 50%, rgb(2 23 45 / 22%) 80%),
-    linear-gradient(0deg, rgb(2 29 51 / 28%), transparent 60%);
+  background: linear-gradient(100deg, #000 1%, rgb(0 0 0 / 80%) 24%, rgb(0 0 0 / 8%) 50%, rgb(0 0 0 / 22%) 80%),
+    linear-gradient(0deg, rgb(0 0 0 / 28%), transparent 60%);
 }
 .mm-hero-wrap > section { background: transparent; }
 .mm-portal-root .mm-hero-wrap > section > div {
@@ -838,7 +858,7 @@ body {
   overflow-wrap: anywhere;
 }
 .mm-hero-wrap h1 + p {
-  color: #e5f4fc;
+  color: #fff;
   font-size: clamp(15px, 1.3cqi, 17px);
   line-height: 1.85;
   max-width: min(28em, 100%);
@@ -846,20 +866,20 @@ body {
 }
 .mm-brand-scope .mm-hero-wrap h1 ~ div button {
   background: white;
-  color: #063553;
+  color: var(--mm-brand-light, #000);
   border-color: white;
   font-weight: 600;
   border-radius: 12px;
 }
 .mm-brand-scope .mm-hero-wrap h1 ~ div button + button {
   color: white;
-  background: rgb(9 48 72 / 40%);
+  background: rgb(0 0 0 / 30%);
   border-color: rgb(255 255 255 / 60%);
 }
 .mm-hero-wrap h1 ~ div button:hover { filter: brightness(.93); }
 .mm-hero-wrap h1 ~ div button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
 .mm-hero-wrap .mm-hero-track-card {
-  box-shadow: 0 18px 52px rgb(4 22 44 / 24%);
+  box-shadow: 0 18px 52px rgb(0 0 0 / 24%);
   border-radius: 18px;
   max-width: 446px;
 }
@@ -873,19 +893,18 @@ body {
   .mm-hero-wrap .mm-hero-track-card { padding: 20px; }
 }
 @media (max-width: 800px) {
-  .mm-hero-wrap { background: #053653; }
   .mm-portal-root .mm-hero-wrap > section > div { grid-template-columns: 1fr; gap: 30px; padding: 40px 20px 26px; max-width: 620px; }
   .mm-hero-wrap h1 { font-size: clamp(25px, 7.8cqi, 44px); }
   .mm-hero-wrap h1 + p { max-width: min(67vw, 24em); font-size: 14px; line-height: 1.68; }
   .mm-hero-terminal { width: 820px; height: 100%; left: 89%; }
-  .mm-hero-wrap::before { background: linear-gradient(90deg,#053653 0%,rgb(4 47 77 / 86%) 55%,rgb(4 41 65 / 16%) 90%); }
+  .mm-hero-wrap::before { background: linear-gradient(90deg,#000 0%,rgb(0 0 0 / 86%) 55%,rgb(0 0 0 / 16%) 90%); }
   .mm-hero-wrap .mm-hero-track-card { max-width: none; }
   .mm-hero-track-card input { font-size: 16px; }
 }
 @media (max-width: 410px) {
   .mm-portal-root .mm-hero-wrap > section > div { padding-inline: 16px; }
   .mm-hero-wrap h1 ~ div { gap: 8px; }
-  .mm-hero-wrap::before { background:linear-gradient(90deg,#053653 0%,rgb(4 47 77 / 90%) 54%,rgb(4 41 65 / 55%) 71%,transparent 95%); }
+  .mm-hero-wrap::before { background:linear-gradient(90deg,#000 0%,rgb(0 0 0 / 90%) 54%,rgb(0 0 0 / 55%) 71%,transparent 95%); }
   .mm-brand-scope .mm-hero-wrap h1 ~ div button { padding-inline: 13px; }
 }
 
@@ -989,7 +1008,7 @@ body {
 
 .mm-corridor-photo::after {
   content: "";
-  background: linear-gradient(transparent 48%, rgb(6 19 34 / 80%));
+  background: linear-gradient(transparent 48%, rgb(0 0 0 / 80%));
 }
 
 .mm-corridor-photo .mm-visual-caption {
@@ -1154,8 +1173,8 @@ body {
 }
 
 .mm-client-zone-wrap .zc-sidebar nav a[aria-current] {
-  background: var(--foreground);
-  color: var(--background);
+  background: var(--accent);
+  color: var(--accent-foreground);
   font-weight: 600;
   box-shadow: none;
 }
@@ -1184,17 +1203,14 @@ body {
   background: var(--surface-muted);
 }
 
-.mm-client-zone-wrap .zc-shell .zc-primary {
-  background: var(--foreground);
-  color: var(--background);
-  border-color: var(--foreground);
+.mm-client-zone-wrap .zc-shell .zc-primary,
+.mm-client-zone-wrap .zc-shell .zc-primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-color: var(--mm-link);
 }
 
-.mm-client-zone-wrap .zc-shell .zc-primary:hover:not(:disabled) {
-  opacity: 0.9;
-  background: var(--foreground);
-  color: var(--background);
-}
+.mm-client-zone-wrap .zc-shell .zc-primary:hover:not(:disabled) { opacity: .9; }
 
 .mm-client-zone-wrap .zc-shell input:focus,
 .mm-client-zone-wrap .zc-shell select:focus,
@@ -1308,7 +1324,7 @@ body {
   display: grid;
   grid-template-columns: 228px minmax(0, 1fr);
   min-height: 100vh;
-  background: var(--surface-muted);
+  background: var(--background);
   color: var(--foreground);
 }
 
@@ -1316,7 +1332,7 @@ body {
   position: sticky;
   top: 0;
   height: 100vh;
-  background: var(--surface);
+  background: var(--surface-muted);
   border-right: 1px solid var(--border);
   overflow: hidden;
 }
@@ -1326,6 +1342,7 @@ body {
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  background: var(--surface-muted);
 }
 
 .mm-ws-brand {
@@ -1397,11 +1414,13 @@ body {
 }
 
 .mm-ws-nav-link:hover {
-  background: var(--surface-muted);
+  background: var(--border-subtle);
   color: var(--foreground);
 }
 
 .mm-ws-nav-link[data-active="true"] {
+  background: var(--surface);
+  color: var(--mm-link, var(--foreground));
   font-weight: 600;
 }
 
@@ -1417,7 +1436,7 @@ body {
   flex: 0 0 auto;
   padding: 12px;
   border-top: 1px solid var(--border-subtle);
-  background: var(--surface);
+  background: var(--surface-muted);
 }
 
 .mm-ws-user-card {
@@ -1426,7 +1445,7 @@ body {
   gap: 10px;
   padding: 8px 10px;
   border-radius: 12px;
-  background: var(--surface-muted);
+  background: var(--surface);
   border: 1px solid var(--border-subtle);
 }
 
@@ -1483,8 +1502,7 @@ body {
   justify-content: space-between;
   gap: 12px;
   padding: 0 clamp(16px, 3vw, 32px);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  backdrop-filter: blur(12px);
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
@@ -2181,32 +2199,33 @@ body {
 .mm-portal-root .mm-contract-options[data-layout="grid"] {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--min-column)), 1fr));
 }
-.mm-portal-root .mm-network { background: var(--surface-muted); }
+.mm-portal-root .mm-network { background: var(--background); }
 .mm-network > div { max-width:1200px; padding-block:clamp(42px,5cqi,70px); }
 .mm-portal-root .mm-network h2, .mm-portal-root .mm-closing h2 { max-width:none; font-size:clamp(26px,3vw,36px); font-weight:600; }
 .mm-network dl div dd:first-of-type { color:var(--mm-link); }
-.mm-service-tiles .mm-directory-tile { --tile-color: var(--mm-link); }
-.mm-service-tiles .mm-directory-tile:is(:nth-child(2),:nth-child(5)) { --tile-color:light-dark(#00786e, #64d6c3); }
-.mm-service-tiles .mm-directory-tile:is(:nth-child(3),:nth-child(7)) { --tile-color:light-dark(#b65420, #ffaf79); }
 .mm-service-tiles .mm-directory-tile-icon {
-  background:color-mix(in srgb,var(--tile-color) 9%,var(--surface));
-  color:var(--tile-color); width:44px; height:44px; border-radius:12px; justify-content:center;
+  background:var(--surface-muted);
+  color:var(--mm-link); width:44px; height:44px; border-radius:12px; justify-content:center;
 }
-.mm-service-tiles .mm-directory-tile:is(:hover,:focus-visible) { border-color:var(--tile-color); }
-.mm-service-tiles .mm-directory-tile:is(:hover,:focus-visible) .mm-directory-tile-icon { color:var(--tile-color); }
+.mm-service-tiles .mm-directory-tile:is(:hover,:focus-visible) { border-color:var(--mm-link); }
+.mm-service-tiles .mm-directory-tile:is(:hover,:focus-visible) .mm-directory-tile-icon { color:var(--mm-link); }
 .mm-portal-root .mm-section-head h2 { font-size:clamp(25px,2.6vw,34px); line-height:1.35; }
-.mm-portal-root .mm-closing { background: var(--surface-muted); }
+.mm-portal-root .mm-closing { background: var(--background); }
 .mm-closing > div { max-width:1200px; }
 .mm-closing > div > div {
-  background: linear-gradient(90deg, rgb(9 31 55 / 92%),rgb(9 35 54 / 72%) 45%,rgb(13 31 51 / 14%)),
-    #112f4a url("./corridors/freight.webp") center 62% / cover;
+  background: linear-gradient(90deg, rgb(0 0 0 / 92%),rgb(0 0 0 / 72%) 45%,rgb(0 0 0 / 14%)),
+    #000 url("./corridors/freight.webp") center 62% / cover;
   border: none; border-radius: 18px; padding: clamp(36px,6vw,72px) clamp(24px,4vw,56px);
   justify-items:start; text-align:left; color:white;
 }
-.mm-portal-root .mm-closing p { color:#f3f7fc; max-width:35em; font-size:16px; line-height:1.75; text-wrap:balance; }
+.mm-portal-root .mm-closing p { color:#fff; max-width:35em; font-size:16px; line-height:1.75; text-wrap:balance; }
 .mm-portal-root .mm-site-footer {
-  --background:#0d2840; --foreground:#fff; --text-secondary:#d3e3ed; --text-muted:#b3c9d9;
-  --border:#31495d; --border-subtle:#2a4255;
+  --background: #000;
+  --foreground: #fff;
+  --text-secondary: #ccc;
+  --text-muted: #aaa;
+  --border: #333;
+  --border-subtle: #222;
 }
 .mm-site-footer > div { max-width:1136px; margin-inline:auto; }
 .mm-site-footer :is(a,button):focus-visible { outline:2px solid white; outline-offset:3px; }
@@ -2215,8 +2234,7 @@ body {
 .mm-page-banner {
   --scene: url("./corridors/ocean.webp");
   --scene-focus: 50%;
-  --banner: color-mix(in srgb,var(--accent) 7%,var(--surface));
-  background: var(--banner);
+  background: var(--surface);
   isolation: isolate;
   position:relative;
 }
@@ -2247,8 +2265,6 @@ body {
   .mm-portal-main .mm-form-row button { min-height:42px; }
 }
 .mm-ws-hero-card .mm-assistant-head strong, .mm-ws-choice-cta, .mm-ws-choice-title svg {color:var(--mm-link);}
-.mm-ws-nav-link[data-active="true"] { background:var(--mm-wash); color:var(--mm-link); }
-.mm-ws-hero-card { border-color:color-mix(in srgb, var(--accent) 16%, var(--border)); }
 .mm-page-banner + .mm-section { padding-top:clamp(24px,3.2vw,44px); }
 .mm-apply-choice [role="radiogroup"] { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .mm-portal-main .mm-container:has(> .mm-detail-panel), .mm-detail-panel { grid-template-columns: minmax(0,1fr); }
@@ -2273,5 +2289,5 @@ body {
   .mm-page-banner::before { display:none; }
   .mm-page-banner::after { content:""; display:block; background:var(--scene) center var(--scene-focus) / cover; height:clamp(90px,26vw,156px); margin-top:18px; }
   .mm-page-banner { padding-bottom:0; }
-  .mm-closing > div > div { background-image:linear-gradient(rgb(9 31 55 / 67%),rgb(9 31 55 / 68%)),url("./corridors/freight.webp"); }
+  .mm-closing > div > div { background-image:linear-gradient(rgb(0 0 0 / 67%),rgb(0 0 0 / 68%)),url("./corridors/freight.webp"); }
 }
