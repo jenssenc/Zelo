@@ -63,12 +63,22 @@ export const PortalCooperation = z.object({ ...stamp, kind: z.literal("cooperati
 }).strict();
 export type PortalCooperation = z.infer<typeof PortalCooperation>;
 export const PortalCooperationProgress = z.object({ id: Id, revision: PortalRevision, observedAt: time, planned: z.number().int().min(0), completed: z.number().int().min(0), overdue: z.number().int().min(0), unresolved: z.number().int().min(0) }).strict();
-/** 只允许站点静态资源目录中的图片。正文、业务链接和账户外观均不接收 CSS 或 HTML。 */
-const brandAsset = z.string().trim().max(160).regex(/^(?:\/branding\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}\.(?:png|webp|jpg|jpeg))?$/);
+/** 官网编辑只接收已发布的本站图片。租户上传路径仅由宿主核对归属后投影。 */
+const siteImagePath = /\/branding\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}\.(?:png|webp|jpg|jpeg)/;
+const tenantImagePath = /\/api\/client\/v1\/public\/website-assets\/[a-zA-Z0-9_-]{1,100}\/[a-zA-Z0-9_-]{1,191}/;
+const brandAsset = z.string().trim().max(160).regex(new RegExp(`^(?:${siteImagePath.source})?$`));
+const publicBrandAsset = z.string().trim().max(512).regex(new RegExp(`^(?:${siteImagePath.source}|${tenantImagePath.source})?$`));
 const optionalText = (max: number) => z.string().trim().max(max);
+export const WebsiteTenantBrand = z.object({
+  brandName: optionalText(120), logo: publicBrandAsset, favicon: publicBrandAsset,
+  themeColor: optionalText(7).regex(/^(?:#[0-9a-fA-F]{6})?$/),
+}).strict();
+export type WebsiteTenantBrand = z.infer<typeof WebsiteTenantBrand>;
 export const WebsiteChannel = z.object({
   brandName: text(40), mark: text(2), logo: brandAsset, favicon: brandAsset,
   themeColor: optionalText(7).regex(/^(?:#[0-9a-fA-F]{6})?$/), siteTitle: text(80), description: text(240),
+  seoKeywords: optionalText(160).optional(), heroImage: brandAsset.optional(), loginImage: brandAsset.optional(),
+  assistantImage: brandAsset.optional(), closingImage: brandAsset.optional(),
   loginTitle: text(40), loginIntro: text(160),
   sections: z.array(z.object({ title: text(60), description: text(240) }).strict()).min(7).max(7),
   headline: text(22), subheading: text(22), introduction: text(240),
@@ -161,8 +171,25 @@ export const defaultWebsiteChannel: WebsiteChannel = {
 ],
 };
 export const websiteChannelId = "acb59142-d155-4cd9-800b-848787ff7298";
-export const PublicWebsiteChannel = z.object({ revision: PortalRevision, profile: WebsiteChannel }).strict();
-export const WebsiteChannelView = z.object({ revision: PortalRevision, draft: WebsiteChannel,
+/** 继承值只供展示，不能随草稿保存或覆盖租户原配置。 */
+export function effectiveWebsiteBrand(channel: WebsiteChannel, tenant?: WebsiteTenantBrand) {
+  const brandName = tenant?.brandName || channel.brandName;
+  return {
+    brandName, logo: tenant?.logo || channel.logo, favicon: tenant?.favicon || channel.favicon,
+    ...(tenant?.logo && channel.logo && tenant.logo !== channel.logo && { fallbackLogo: channel.logo }),
+    ...(tenant?.favicon && channel.favicon && tenant.favicon !== channel.favicon && { fallbackFavicon: channel.favicon }),
+    themeColor: channel.themeColor || tenant?.themeColor || "",
+    mark: channel.mark === defaultWebsiteChannel.mark && brandName !== defaultWebsiteChannel.brandName
+      ? Array.from(brandName)[0] : channel.mark,
+    siteTitle: channel.siteTitle === defaultWebsiteChannel.siteTitle ? brandName : channel.siteTitle,
+  };
+}
+export const PublicWebsiteChannel = z.object({
+  revision: PortalRevision, tenantCode: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).optional(),
+  profile: WebsiteChannel.extend({ brandName: text(120), siteTitle: text(120), logo: publicBrandAsset, favicon: publicBrandAsset,
+    fallbackLogo: brandAsset.optional(), fallbackFavicon: brandAsset.optional() }),
+}).strict();
+export const WebsiteChannelView = z.object({ revision: PortalRevision, draft: WebsiteChannel, tenantBrand: WebsiteTenantBrand.optional(),
   publishedRevision: PortalRevision.nullable(), state: z.enum(["default", "draft", "published", "withdrawn"]) }).strict();
 export const SaveWebsiteChannel = z.object({ operationId: Id, expectedRevision: PortalRevision, draft: WebsiteChannel }).strict();
 export const ChangeWebsiteChannel = SaveWebsiteChannel.omit({draft: true});

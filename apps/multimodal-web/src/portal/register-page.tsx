@@ -16,7 +16,7 @@ import {
   submitShipperAccountApplication, readShipperAccountApplication, type ApplicationProgress,
   type ShipperApplicationResult,
 } from "./reserved-api";
-import { useWebsiteChannel } from "./channel";
+import { ChannelContact } from "./channel";
 import {lostApplicant,type ApplicantSession} from "./applicant-session";
 
 export interface PortalRegisterPageProps {
@@ -74,7 +74,6 @@ function ApplicationHeader({ onBackHome }: Pick<PortalRegisterPageProps, "onBack
 }
 
 export function PortalRegisterPage({ onBackHome, onEnterLogin,applicant }: PortalRegisterPageProps) {
-  const profile=useWebsiteChannel();
   const [progressMode, setProgressMode]=useState(false);
   const [type, setType]=useState<ApplicantType>("enterprise");
   const [attempt,retry]=useState(0);
@@ -111,8 +110,8 @@ export function PortalRegisterPage({ onBackHome, onEnterLogin,applicant }: Porta
       {access==="checking" ? <p role="status">正在检查开户服务…</p> :
         <Alert tone="info" title={access==="not_installed"?"本站暂未开放在线开户和进度查询":access==="identity"?"请使用原申请身份验证":"暂时无法连接开户服务"}>
           {access==="identity"?"已有货主账号可登录后办理。新用户请联系平台核验身份。":"已提交的申请请保留原提交编号，暂勿重复提交。"}
-          {[profile.phone,profile.email,profile.hours].filter(Boolean).join("　")}
         </Alert>}
+      {access !== "checking" && <ChannelContact />}
       <div className="mm-apply-options">
         {access!=="checking" && <Button type="button" variant="secondary" onClick={()=>retry(n=>n+1)}>重新连接</Button>}
         <Button type="button" variant="ghost" onClick={onEnterLogin}>{applicant?"返回货主中心":"已有货主账号，登录办理"}</Button>

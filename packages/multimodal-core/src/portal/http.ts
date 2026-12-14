@@ -119,7 +119,8 @@ export function createPortalClientMediaHandler(service: MultimodalPortalService)
 }
 /** ctx不能来自请求tenant/用户字段。公开HTTP宿主应禁共享正文缓存，并对媒体/二维码目标逐次复权。 */
 export function createPortalPublicHandlers(service: MultimodalPortalService) {
-  return { channel: publishedWebsiteIn, page: (ctx: PortalReadContext, query: unknown) => service.publicContent.pageIn(ctx, portalHttpQuery(query)),
+  return { channel: (ctx: PortalReadContext) => publishedWebsiteIn(ctx, service.runtime.sources.websiteBrandIn),
+    page: (ctx: PortalReadContext, query: unknown) => service.publicContent.pageIn(ctx, portalHttpQuery(query)),
     detail: (ctx: PortalReadContext, params: unknown, query: unknown) => { const parsed = detailQuery.parse(portalHttpQuery(query));
       return service.publicContent.detailIn(ctx, id.parse(params).id, parsed.archive, parsed.revision); },
     categories: (ctx: PortalReadContext) => service.publicContent.categoriesIn(ctx), comments: (ctx: PortalReadContext, params: unknown) => service.publicContent.commentsIn(ctx, id.parse(params).id),

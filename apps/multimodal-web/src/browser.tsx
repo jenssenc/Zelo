@@ -27,7 +27,7 @@ export function createMultimodalBrowserWebsite(input: { tenantCode: string; invo
   const attachments: CustomerAttachmentServices = { bridge: customerAttachmentBridge, transfer: customerAttachmentTransfer,
     api: (scope, locator) => createCustomerAttachmentHttp(customerAttachmentBridge, identity, attachmentHttpRoutes(locator.target, "client"), scope),
     originals: scope => createCustomerAttachmentOriginals(customerAttachmentBridge, identity.session, scope, storage) };
-  const website = createMultimodalWebsite({ session: identity.session,
+  const website = createMultimodalWebsite({ session: identity.session, tenantCode: input.tenantCode,
     access: createMultimodalClientAccess(http, identity.session, input.invoiceFiles, attachments), operations, attachments, messageWorkItems: http,
     ...(transportTasks && projectTransportTasks && projectExplanationTasks ? { transportTasks, projectTransportTasks, projectExplanationTasks } : {}),
     contribution: createMultimodalCustomerContribution(http, identity.session, input.invoiceFiles, attachments) });

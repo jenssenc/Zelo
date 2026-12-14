@@ -1,5 +1,6 @@
 /** 仅参加宿主既有事务。公开范围必须由宿主解析绑定；没有独立运行器、通知账或身份适配。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import type { TenantAppearanceProfile } from "@rental-os/platform-contracts";
 import type { z } from "zod";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest } from "../service";
 import type { TransportResourcesRepository } from "../transport-resources/ports";
@@ -40,6 +41,10 @@ export interface PortalPublicationEvent {
 export type PortalFileUse = { scene: "portal_content" | "portal_cooperation" | "portal_application"; id: string };
 export type PortalFilePurpose = "draft" | "review" | "publish" | "cooperation";
 export interface PortalSources {
+  websiteBrandIn?: (context: PortalReadContext) => Promise<{
+    tenantCode: string;
+    appearance: Pick<TenantAppearanceProfile, "brandName" | "brandLogoUrl" | "faviconUrl" | "themeColor">;
+  }>;
   /** 原文件服务在同一业务权限下核当前绑定/版本/公开许可。它不能把私有文件地址当获权结果。 */
   files?: {
     assertIn(context: PortalContext, media: readonly PortalMedia[], purpose: PortalFilePurpose, audience?: PortalAudience, use?: PortalFileUse): Promise<void>;

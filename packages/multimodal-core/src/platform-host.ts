@@ -37,7 +37,7 @@ import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal
 import { PlatformClientPrincipalAuthority } from "@rental-os/platform-server/client-auth";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
-import type { SystemUserRow } from "@rental-os/platform-contracts";
+import type { SystemUserRow, TenantAppearanceProfile } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
 import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, multimodalNative, withMultimodalNative, lockMultimodalTenant, type MultimodalSqlTransaction } from "./mysql";
 import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, isPrepaidOperationReceipt, isStatementDisputeOperationReceipt, isClaimAccountingOperationReceipt, isTransportEventDraftOperationReceipt, isCarrierConnectionScopeOperationReceipt, isInvoiceRequestSplitOperationReceipt, type MultimodalAccess } from "./service";
@@ -174,6 +174,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   database: CoreHostSqlClient<Tx> & Pick<Tx, "$queryRaw">; users: PlatformCoreUsers<Tx>;
   audit: PlatformCoreBusinessAudit<Tx>; term: PlatformCoreTermPolicy<Tx>; deployment: CoreDeploymentAvailability;
   deploymentForTransaction: (transaction: Tx) => CoreDeploymentAvailability;
+  /** 仅租户对外品牌，使用读取官网渠道的原事务。 */
+  websiteAppearanceIn?: (tx: Tx, tenantId: string) => Promise<Pick<TenantAppearanceProfile, "brandName" | "brandLogoUrl" | "faviconUrl" | "themeColor">>;
   /** 读取本宿主唯一公共服务身份实例的路由及原租约；缺省不开放连接启用或结果读取。 */
   serviceIdentityHttp?: () => MultimodalServiceIdentityHost<Tx>;
   integrations?: { service: Pick<TenantIntegrationService, "assertEnabledInTransaction">; transaction(tx: Tx): TenantIntegrationTransaction };
@@ -431,6 +433,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     await assertCarrierBoundIn(tx, user.tenantId);
     return user;
   } };
+  const readAppearance = input.websiteAppearanceIn;
   const service: MultimodalService = new MultimodalService(execution, undefined, {
     assignee: (context, enterpriseId, userId) => withMultimodalNative(context.store as import("./service").MultimodalRepository, async native => {
       const tx = native as Tx, user = await input.users.findUserById(userId, tx);
@@ -448,7 +451,13 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
           || !["administrator", "business", "operations"].includes(member.role)) throw new MultimodalError("denied", "目标客服不具备该企业当前受理关系");
       } else if (current.dataScope !== "all" || !current.communicationPermissions.includes("support:assign")) throw new MultimodalError("denied", "目标账号没有公共客服受理权");
     })
-  }, { scheduledPublishing: portalScheduling?.publishGuard ?? { async assertPublishIn() {
+  }, {
+    websiteBrandIn: readAppearance && (({ tenantId, store }) => withMultimodalNative(store as import("./service").MultimodalRepository, async native => {
+      const rows = await native.$queryRaw<Array<{ code: string }>>`SELECT code FROM Tenant WHERE id = ${tenantId} AND status = 'ACTIVE'`;
+      if (rows.length !== 1) throw new MultimodalError("denied", "当前租户不可用");
+      return { tenantCode: rows[0].code, appearance: await readAppearance(native as Tx, tenantId) };
+    })),
+    scheduledPublishing: portalScheduling?.publishGuard ?? { async assertPublishIn() {
     // 缺自动化装配也不能卸掉既有持久预约的发布围栏。
     throw new MultimodalError("state_conflict", "当前内容发布所需原自动化宿主未装配");
   } } }, {
@@ -696,7 +705,8 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     const binding = await access.binding(tx, { tenantId, coreId });
     if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
       throw new MultimodalError("denied", "官网渠道版本不可用");
-    return publishedWebsiteIn({ tenantId, store: createMysqlMultimodalRepository(tx, tenantId, false) });
+    return publishedWebsiteIn({ tenantId, store: createMysqlMultimodalRepository(tx, tenantId, false) },
+      readAppearance && (async () => ({ tenantCode: tenants[0].code, appearance: await readAppearance(tx, tenantId) })));
   }, { isolationLevel: "ReadCommitted" });
   const websiteChannel = async (tenantCode: string, address: string) => {
     const count = await consumeRateLimitBucket<Tx>({ $transaction: work => input.database.$transaction(work, { isolationLevel: "ReadCommitted" }) },

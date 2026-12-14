@@ -5,13 +5,46 @@ import buttons from "@/registry/components/button/button.module.css";
 import header from "@/registry/blocks/site-header/site-header.module.css";
 import { createPortalPublicHttp } from "./http";
 
-const Channel = createContext(defaultWebsiteChannel);
+type Profile = ReturnType<typeof PublicWebsiteChannel.parse>["profile"];
+const Channel = createContext<Profile>(defaultWebsiteChannel);
 export const useWebsiteChannel = () => useContext(Channel);
 export function WebsiteMark() {
-  const { logo, mark } = useWebsiteChannel();
-  const [failed, setFailed] = useState("");
-  return logo && failed !== logo ? <img className="mm-brand-image" src={logo} alt="" onError={() => setFailed(logo)} />
-    : <span className="mm-brand-mark" aria-hidden="true">{mark}</span>;
+  const { logo, fallbackLogo, mark } = useWebsiteChannel();
+  return <BrandImage key={`${logo}:${fallbackLogo}`} logo={logo} fallbackLogo={fallbackLogo} mark={mark} />;
+}
+
+function BrandImage({ logo, fallbackLogo, mark }: Pick<Profile, "logo" | "fallbackLogo" | "mark">) {
+  const [src, setSrc] = useState(logo);
+  if (!src) return <span className="mm-brand-mark" aria-hidden="true">{mark}</span>;
+  return <img key={src} className="mm-brand-image" src={src} alt="" referrerPolicy="no-referrer"
+    onError={() => setSrc(src === logo && fallbackLogo !== logo ? fallbackLogo || "" : "")} />;
+}
+
+export function ChannelContact({ includeAddress = false }: { includeAddress?: boolean }) {
+  const { phone, email, hours, address } = useWebsiteChannel();
+  if (!phone && !email && !hours && !(includeAddress && address)) return null;
+  const number = phone.replace(/[ ()（）-]/g, "");
+  const dial = /^\+?\d{5,20}$/.test(number);
+  const mail = /^[^\s@?#%]+@[^\s@?#%]+$/.test(email);
+  return <address className={includeAddress ? "mm-container mm-channel-info" : "mm-channel-info"}>
+    {phone && (dial ? <a href={`tel:${number}`} aria-label={`拨打客服电话 ${phone}`}>{phone}</a> : <span>{phone}</span>)}
+    {email && (mail ? <a href={`mailto:${email}`}>{email}</a> : <span>{email}</span>)}
+    {hours && <span>服务时间 {hours}</span>}
+    {includeAddress && address && <span>{address}</span>}
+  </address>;
+}
+
+// 切换图片时先保留内置照片，加载失败不会覆盖已可见的背景。
+export function useChannelPhoto(src?: string): CSSProperties | undefined {
+  const [ready, setReady] = useState("");
+  useEffect(() => {
+    if (!src) return;
+    const image = new Image();
+    image.onload = () => setReady(src);
+    image.src = src;
+    return () => { image.onload = null; };
+  }, [src]);
+  return src && ready === src ? { "--mm-channel-photo": `url("${src}")` } as CSSProperties : undefined;
 }
 
 function luminance(rgb: number[]) {
@@ -53,8 +86,10 @@ export function useWebsiteOverlayProps() {
   return brandScope(useWebsiteChannel().themeColor);
 }
 
-export function WebsiteBrand({ origin, corePath, children }: { origin: string; corePath: string; children: ReactNode }) {
-  const [profile, setProfile] = useState(defaultWebsiteChannel);
+export function WebsiteBrand({ origin, corePath, tenantCode, children }: {
+  origin: string; corePath: string; tenantCode?: string; children: ReactNode;
+}) {
+  const [profile, setProfile] = useState<Profile>(defaultWebsiteChannel);
   useEffect(() => {
     const abort = new AbortController();
     const http = createPortalPublicHttp({ siteOrigin: origin, corePath, assertCurrent: () => abort.signal.throwIfAborted() });
@@ -63,6 +98,12 @@ export function WebsiteBrand({ origin, corePath, children }: { origin: string; c
       const current = ++generation;
       try {
         const result = PublicWebsiteChannel.parse(await http.get("/public/portal/website-channel", {}, abort.signal));
+        if (result.tenantCode && tenantCode && result.tenantCode.toLowerCase() !== tenantCode.toLowerCase())
+          throw new Error("官网站点不一致");
+        for (const path of [result.profile.logo, result.profile.favicon]) {
+          if (path.startsWith("/api/") && (!result.tenantCode || !path.startsWith(`/api/client/v1/public/website-assets/${result.tenantCode}/`)))
+            throw new Error("官网标识不属于当前站点");
+        }
         if (!abort.signal.aborted && generation === current) setProfile(result.profile);
       } catch {
         if (!abort.signal.aborted && generation === current) setProfile(defaultWebsiteChannel);
@@ -72,16 +113,36 @@ export function WebsiteBrand({ origin, corePath, children }: { origin: string; c
     void read();
     document.addEventListener("visibilitychange", resume);
     return () => { abort.abort(); document.removeEventListener("visibilitychange", resume); };
-  }, [origin, corePath]);
+  }, [origin, corePath, tenantCode]);
   useEffect(() => {
     const title = document.title, meta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
     const description = meta?.content;
     document.title = profile.siteTitle;
     if (meta) meta.content = profile.description;
+    const keywords = document.createElement("meta");
+    if (profile.seoKeywords) {
+      keywords.name = "keywords";
+      keywords.content = profile.seoKeywords;
+      document.head.appendChild(keywords);
+    }
     const icon = document.createElement("link");
-    if (profile.favicon) { icon.rel = "icon"; icon.href = profile.favicon; document.head.appendChild(icon); }
-    return () => { icon.remove(); document.title = title; if (meta) meta.content = description ?? ""; };
-  }, [profile]);
+    const icons = [...new Set([profile.favicon, profile.fallbackFavicon, profile.logo, profile.fallbackLogo].filter(Boolean))];
+    const first = icons.shift();
+    if (first) {
+      icon.rel = "icon";
+      icon.href = first;
+      icon.onerror = () => {
+        const next = icons.shift();
+        if (next) icon.href = next;
+        else icon.remove();
+      };
+      document.head.appendChild(icon);
+    }
+    return () => {
+      keywords.remove(); icon.onerror = null; icon.remove(); document.title = title;
+      if (meta) meta.content = description ?? "";
+    };
+  }, [profile.siteTitle, profile.description, profile.seoKeywords, profile.favicon, profile.fallbackFavicon, profile.logo, profile.fallbackLogo]);
   return <Channel.Provider value={profile}><div {...brandScope(profile.themeColor)}>
     <style>{".mm-brand-scope ." + buttons.primary + ", .mm-brand-scope ." + header.primary +
       ", .mm-brand-scope .mm-compare-action { background:var(--accent);border-color:var(--mm-link);color:var(--accent-foreground) }"}</style>

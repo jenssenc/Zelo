@@ -1,6 +1,6 @@
 import { ShippingPrompt } from "./shipping-assistant";
 import { AssistantGuide } from "./assistant-guide";
-import { ChannelName, WebsiteMark, useWebsiteOverlayProps } from "./channel";
+import { WebsiteMark, useWebsiteChannel, useWebsiteOverlayProps } from "./channel";
 /** 多式联运认证货主中心工作台：基于 UIArc 组件体系重构侧栏导航、工作台概览、结构化记录卡片与抽屉式业务表单，完整保留 ClientView 会话与原操作幂等寿命。 */
 import {
   Fragment,
@@ -477,6 +477,7 @@ export function MultimodalShipperWorkspace({
   renderPageSupplement,
 }: MultimodalShipperWorkspaceProps) {
   const locale: ClientLocale = "zh-CN";
+  const { brandName } = useWebsiteChannel();
   const overlayProps = useWebsiteOverlayProps();
   const state = useSyncExternalStore(view.subscribe, view.getSnapshot, view.getSnapshot);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -667,9 +668,9 @@ export function MultimodalShipperWorkspace({
 
   const renderSidebarContent = () => (
     <div className="mm-ws-nav-inner">
-      <div className="mm-ws-brand">
+      <div className="mm-ws-brand" title={brandName}>
         <WebsiteMark />
-        <span className="mm-ws-brand-title"><ChannelName /> · 货主中心</span>
+        <span className="mm-ws-brand-title"><span>{brandName}</span><span>货主中心</span></span>
       </div>
 
       <div className="mm-ws-nav-scroll">

@@ -400,7 +400,6 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
   padding: 10px clamp(16px, 3vw, 32px);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -453,8 +452,15 @@ body {
 }
 
 .mm-header-brand {
-  white-space: nowrap !important;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mm-header-brand-name, .mm-ws-brand-title > span:first-child, .mm-client-zone-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .mm-header-theme-slot {
@@ -664,11 +670,19 @@ body {
   font-weight: 600;
   font-size: 14px;
 }
-
-@media (max-width: 640px) {
-  .mm-client-zone-title {
-    display: none;
-  }
+.mm-client-zone-bar-left {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.mm-client-zone-bar-right { flex: none; }
+@media (max-width: 374px) {
+  .mm-client-zone-bar .mm-login-return { width: 38px; height: 38px; padding: 0; }
+  .mm-login-return-label { display: none; }
 }
 
 /* 桌面端保留公路的消失点，小屏优先留出表单空间。 */
@@ -681,7 +695,7 @@ body {
   box-sizing: border-box;
   padding: clamp(28px, 5vw, 64px) max(6vw, (100vw - 1080px) / 2);
   background: linear-gradient(95deg, rgb(0 0 0 / 5%), rgb(0 0 0 / 48%)),
-    #000 url("./corridors/highway.webp") center 72% / cover no-repeat;
+    #000 var(--mm-channel-photo, url("./corridors/highway.webp")) center 72% / cover no-repeat;
 }
 
 @media (max-width: 800px) {
@@ -707,14 +721,16 @@ body {
 
 .mm-login-brand-head {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 10px;
 }
 
 .mm-login-title {
-  margin: 4px 0 0;
-  font-size: clamp(22px, 3vw, 26px);
+  margin: 0;
+  font-size: 24px;
   font-weight: 650;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   color: var(--foreground);
 }
 
@@ -1356,13 +1372,16 @@ body {
 }
 
 .mm-ws-brand-title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 3px;
   font-size: 14.5px;
   font-weight: 600;
-  letter-spacing: -0.01em;
   color: var(--foreground);
-  line-height: 1;
-  white-space: nowrap;
+  line-height: 1.3;
 }
+.mm-ws-brand-title > span + span { font-size: 12px; color: var(--text-secondary); font-weight: 400; }
 
 .mm-ws-nav-scroll {
   scrollbar-width: thin;
@@ -2151,8 +2170,21 @@ body {
 }
 
 .mm-brand-scope { min-height: 100%; }
-.mm-brand-image { width: 28px; height: 28px; object-fit: contain; flex: none; }
+.mm-brand-image { width: auto; height: 32px; max-width: 104px; object-fit: contain; flex: none; }
+.mm-ws-brand .mm-brand-image { max-width: 78px; }
+.mm-portal-header .mm-header-brand { max-width: 230px; }
+.mm-portal-header .mm-header-nav { flex-shrink: 0; }
+.mm-site-footer .mm-brand-image, :root[data-theme="dark"] .mm-brand-image { background: #fff; padding: 3px; border-radius: 4px; }
+.mm-site-footer .mm-brand-mark { background: #fff; color: #000; }
+.mm-site-footer :is(button, p, span) { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .mm-login-title { font-size: 22px; }
+  .mm-header-brand .mm-brand-image, .mm-client-zone-bar .mm-brand-image { max-width: 80px; }
+  .mm-portal-header .mm-header-brand { max-width: min(230px, calc(100vw - 160px)); }
+}
 .mm-channel-info { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-block: 18px; color: var(--text-secondary); font-size: 13px; font-style: normal; overflow-wrap: anywhere; }
+.mm-channel-info a { color: var(--mm-link); text-underline-offset: 3px; }
+.mm-channel-info:not(.mm-container) { padding-block: 0; gap: 4px 16px; }
 .mm-header-brand, .mm-channel-info > span, .mm-ws-brand-title { overflow-wrap: anywhere; }
 
 .mm-apply-entry { max-width: 900px; display: grid; gap: 20px; }
@@ -2214,7 +2246,7 @@ body {
 .mm-closing > div { max-width:1200px; }
 .mm-closing > div > div {
   background: linear-gradient(90deg, rgb(0 0 0 / 92%),rgb(0 0 0 / 72%) 45%,rgb(0 0 0 / 14%)),
-    #000 url("./corridors/freight.webp") center 62% / cover;
+    #000 var(--mm-channel-photo, url("./corridors/freight.webp")) center 62% / cover;
   border: none; border-radius: 18px; padding: clamp(36px,6vw,72px) clamp(24px,4vw,56px);
   justify-items:start; text-align:left; color:white;
 }
@@ -2289,5 +2321,5 @@ body {
   .mm-page-banner::before { display:none; }
   .mm-page-banner::after { content:""; display:block; background:var(--scene) center var(--scene-focus) / cover; height:clamp(90px,26vw,156px); margin-top:18px; }
   .mm-page-banner { padding-bottom:0; }
-  .mm-closing > div > div { background-image:linear-gradient(rgb(0 0 0 / 67%),rgb(0 0 0 / 68%)),url("./corridors/freight.webp"); }
+  .mm-closing > div > div { background-image:linear-gradient(rgb(0 0 0 / 67%),rgb(0 0 0 / 68%)),var(--mm-channel-photo, url("./corridors/freight.webp")); }
 }

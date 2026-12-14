@@ -146,6 +146,7 @@ function PublicTargetView({
 }
 
 export interface MultimodalDualZoneProps {
+  readonly tenantCode?: string;
   readonly applicantTransport?: ApplicantTransport;
   readonly view: ClientView;
   readonly registeredClientRoutes: readonly Pick<ClientRoute, "id">[];
@@ -154,10 +155,12 @@ export interface MultimodalDualZoneProps {
   readonly siteOrigin?: string;
 }
 
-import { useWebsiteChannel, WebsiteBrand, WebsiteMark } from "./channel";
+import { ChannelContact, useWebsiteChannel, WebsiteBrand, WebsiteMark } from "./channel";
 export function MultimodalDualZoneWebsite(props: MultimodalDualZoneProps) {
   const origin = props.siteOrigin ?? (typeof window !== "undefined" ? window.location.origin : "https://localhost");
-  return <WebsiteBrand key={origin} origin={origin} corePath={CORE_PATH}><WebsiteBody {...props} /></WebsiteBrand>;
+  return <WebsiteBrand key={`${origin}:${props.tenantCode ?? ""}`} origin={origin} corePath={CORE_PATH} tenantCode={props.tenantCode}>
+    <WebsiteBody {...props} />
+  </WebsiteBrand>;
 }
 function WebsiteBody({
   applicantTransport,
@@ -307,21 +310,22 @@ function WebsiteBody({
     return (
       <div className="mm-client-zone-wrap" lang="zh-CN">
         <div className="mm-client-zone-bar">
-          <div className="mm-client-zone-bar-left">
+          <button type="button" className="mm-client-zone-bar-left" title={profile.brandName} onClick={returnToHome}
+            aria-label={`${profile.brandName}，返回官网首页`}>
             <WebsiteMark />
-            <span className="mm-client-zone-title">{profile.brandName} · 货主中心</span>
-          </div>
+            <span className="mm-client-zone-title">{profile.brandName}</span>
+          </button>
           <div className="mm-client-zone-bar-right">
             <ThemeSwitch theme={theme} onThemeChange={next => setTheme(next)} iconOnly />
-            <Button type="button" variant="secondary" size="sm" onClick={returnToHome}>
-              <MoveLeftIcon size={15} /> 返回官网
+            <Button type="button" variant="secondary" size="sm" onClick={returnToHome}
+              className="mm-login-return" aria-label="返回官网" title="返回官网">
+              <MoveLeftIcon size={15} /><span className="mm-login-return-label">返回官网</span>
             </Button>
           </div>
         </div>
         <PortalLoginPage
           view={view}
           snapshot={snapshot}
-          onBackHome={returnToHome}
           onOpenRegister={() => navigatePublic(`${BASE_PATH}/register`)}
           onOpenTracking={() => navigateTracking()}
         />
@@ -451,7 +455,7 @@ function WebsiteBody({
   ];
 
   const handleHeaderNavigate = (dest: { label: string; section?: string }) => {
-    if (dest.label === "首页" || dest.label === profile.brandName) return returnToHome();
+    if (dest.label === "首页") return returnToHome();
     if (dest.label.includes("快捷签收")) return navigateQuickSign();
     if (dest.label.includes("运踪") || dest.label === "物流查询") return navigateTracking();
     if (dest.label === "应用下载" || dest.label === "客户端下载") return navigateSection({ section: "download" });
@@ -561,9 +565,7 @@ function WebsiteBody({
         )}
       </main>
 
-      {[profile.phone,profile.email,profile.hours,profile.address].some(Boolean) && <address className="mm-container mm-channel-info">
-        {[profile.phone,profile.email,profile.hours,profile.address].map((item,i) => item && <span key={i}>{item}</span>)}
-      </address>}
+      <ChannelContact includeAddress />
       <SiteFooter
         className="mm-site-footer"
         variant="columns"
@@ -579,6 +581,7 @@ function WebsiteBody({
         status={null}
         year={new Date().getFullYear()}
         onNavigate={link => {
+          if (link.label === profile.brandName) return returnToHome();
           if (link.label === "进入货主中心") return enterClient();
           if (link.label === "运踪查询") return navigateTracking();
           if (link.label === "快捷签收") return navigateQuickSign();

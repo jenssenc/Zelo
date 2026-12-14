@@ -1,5 +1,5 @@
 import { AssistantGuide } from "./assistant-guide";
-import { useWebsiteChannel } from "./channel";
+import { useChannelPhoto, useWebsiteChannel } from "./channel";
 /** 多式联运公开官网首页：直接复用 UIArc 官方官网区块（HeroContent / StatsBand / ComparisonTable / FaqSection / CtaSection）。 */
 import { useEffect, useState, type FormEvent } from "react";
 import {
@@ -231,6 +231,7 @@ export function PortalHomePage({
   clientAuthenticated,
 }: PortalHomePageProps) {
   const profile = useWebsiteChannel();
+  const closingPhoto = useChannelPhoto(profile.closingImage);
   const [orderNo, setOrderNo] = useState("");
   const [code, setCode] = useState("");
   const [showErrors, setShowErrors] = useState(false);
@@ -267,9 +268,10 @@ export function PortalHomePage({
   };
 
   return (
-    <div>
+    <div style={closingPhoto}>
       <div className="mm-hero-wrap">
-        <img className="mm-hero-terminal" src={new URL("./corridors/terminal.webp", import.meta.url).href}
+        <img className="mm-hero-terminal" src={profile.heroImage || new URL("./corridors/terminal.webp", import.meta.url).href}
+          onError={event => { if (event.currentTarget.getAttribute("src") === profile.heroImage) event.currentTarget.src = new URL("./corridors/terminal.webp", import.meta.url).href; }}
           alt="" fetchPriority="high" width="1680" height="945" />
         <HeroContent
           layout="split"
@@ -325,7 +327,8 @@ export function PortalHomePage({
       </div>
 
       <div className="mm-container mm-home-assistant">
-        <img src={new URL("./corridors/crossing.webp", import.meta.url).href} alt="铁路线与公路在田野间交会" width="910" height="426" loading="lazy" />
+        <img src={profile.assistantImage || new URL("./corridors/crossing.webp", import.meta.url).href} alt="" width="910" height="426" loading="lazy"
+          onError={event => { if (event.currentTarget.getAttribute("src") === profile.assistantImage) event.currentTarget.src = new URL("./corridors/crossing.webp", import.meta.url).href; }} />
         <AssistantGuide home open={onOpenAssistant} available={hasAssistantRoute} />
       </div>
 

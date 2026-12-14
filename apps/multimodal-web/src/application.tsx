@@ -43,6 +43,7 @@ import { CustomerTaskContext, withCustomerTransportTaskPanel } from "./transport
 import type { CustomerTransportTaskFlow } from "./transport/task-flow";
 import { portalClientRoutes } from "./portal/client";
 import { MultimodalDualZoneWebsite } from "./portal/dual-zone";
+import { useWebsiteChannel } from "./portal/channel";
 import { quoteNegotiationClientRoute, withQuoteNegotiationEntry } from "./quote-negotiation";
 import { createCustomerProfileContribution } from "./profile";
 import "@rental-os/platform-client-web/styles.css";
@@ -77,6 +78,7 @@ export function createMultimodalCustomerContribution(http: OrdersClientRequest, 
   ] };
 }
 export function createMultimodalWebsite(input: {
+  tenantCode?: string;
   session: ClientSessionPort; access: ClientAccessPort; operations: ClientOperationStore;
   contribution: ClientContribution;
   attachments?: CustomerAttachmentServices;
@@ -107,11 +109,15 @@ export function createMultimodalWebsite(input: {
   if (input.transportTasks) renderPageSupplement = withCustomerTransportTaskPanel(input.transportTasks, renderPageSupplement, input.projectTransportTasks, input.projectExplanationTasks);
   const slots: Pick<ClientShellProps, "renderActionField" | "renderPageSupplement"> = { ...attachmentSlots,
     renderActionField: withCustomerDeliveryActualField(attachmentSlots.renderActionField), renderPageSupplement };
-  const ClientCenter = () => <CustomerWebsite view={view} brand={{ name: "多式联运 · 货主中心" }} initialLocale="zh-CN" {...slots} />;
+  const ClientCenter = () => {
+    const channel = useWebsiteChannel();
+    return <CustomerWebsite view={view} brand={{ name: channel.brandName + " · 货主中心" }} initialLocale="zh-CN" {...slots} />;
+  };
   const applicantTransport = input.messageWorkItems ? { http: input.messageWorkItems, session: input.session } : undefined;
   const Website = () => (
     <CustomerTaskContext.Provider value={input.transportTasks}>
     <MultimodalDualZoneWebsite
+      tenantCode={input.tenantCode}
       applicantTransport={applicantTransport}
       view={view}
       registeredClientRoutes={registered.contribution.routes}

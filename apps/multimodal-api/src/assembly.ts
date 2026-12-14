@@ -14,6 +14,7 @@ import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-
 import { createMultimodalHttpContribution } from "@rental-os/multimodal-core";
 import { composeMultimodalPlatformHost, createMultimodalFileHost, type MultimodalServiceIdentityHost } from "@rental-os/multimodal-core/platform-host";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
+import { TenantAppearanceProfileService } from "@rental-os/platform-server/tenant-appearance";
 import { readMultimodalPhysicalData } from "@rental-os/multimodal-core/data";
 import { createPlatformAutomation, type PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
 import type { WebhookHttpRuntime } from "@rental-os/platform-server/external-webhooks";
@@ -58,6 +59,7 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   const deploymentForTransaction = (tx: PublicDatabaseTransaction) => catalogueForTransaction(tx).availability;
   let automation: PlatformAutomationRuntime<PublicDatabaseTransaction> | undefined;
   const multimodal = composeMultimodalPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction, serviceIdentityHttp,
+    websiteAppearanceIn: (tx, tenantId) => new TenantAppearanceProfileService(tx).getBranding(tenantId),
     ...(integrations ? { integrations: { service: { assertEnabledInTransaction: (...args) => integrations().assertEnabledInTransaction(...args) }, transaction: (tx: PublicDatabaseTransaction) => tx },
       files: createMultimodalFileHost<PublicDatabaseTransaction>(database, integrations) } : {}),
     communications: { manifest, handoff: () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; } }, deployment: {

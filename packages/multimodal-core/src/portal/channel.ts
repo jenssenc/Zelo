@@ -1,8 +1,8 @@
-/** 同租户单一官网渠道。修订另存原版本，匿名读只沿已发布指针，撤回后回到内置品牌。 */
+/** 同租户单一官网渠道。匿名读取当前租户品牌和已发布内容，撤回后保留租户品牌并使用默认内容。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { ChangeWebsiteChannel, defaultWebsiteChannel, PublicWebsiteChannel, SaveWebsiteChannel,
+import { ChangeWebsiteChannel, defaultWebsiteChannel, effectiveWebsiteBrand, PublicWebsiteChannel, SaveWebsiteChannel, WebsiteTenantBrand,
   websiteChannelId, WebsiteChannelView, type PortalRecordOf } from "./contracts";
-import type { PortalContext, PortalReadContext } from "./ports";
+import type { PortalContext, PortalReadContext, PortalSources } from "./ports";
 import { conflict, deny, expected, type PortalRuntime } from "./runtime";
 
 function operator(context: PortalContext) {
@@ -15,14 +15,35 @@ async function current({ store, tenantId }: PortalReadContext) {
   if (row && (row.tenantId !== tenantId || row.id !== websiteChannelId)) conflict("官网渠道归属不一致");
   return row;
 }
-export async function publishedWebsiteIn(context: PortalReadContext) {
+/** 租户标识只认宿主确认的站点。旧上传路径还须精确匹配租户代码，非法字段单独回退。 */
+async function tenantBrandIn(context: PortalReadContext, read: PortalSources["websiteBrandIn"]) {
+  if (!read) return;
+  const { tenantCode, appearance } = await read(context);
+  const image = (raw?: string) => {
+    const parsed = WebsiteTenantBrand.shape.logo.safeParse(raw?.trim());
+    if (!parsed.success) return "";
+    const path = parsed.data;
+    return path.startsWith("/branding/") || path.startsWith(`/api/client/v1/public/website-assets/${tenantCode}/`) ? path : "";
+  };
+  const name = WebsiteTenantBrand.shape.brandName.safeParse(appearance.brandName);
+  const color = appearance.themeColor?.trim().replace(/^#([\da-f])([\da-f])([\da-f])$/i, "#$1$1$2$2$3$3");
+  const brand = WebsiteTenantBrand.parse({ brandName: name.success ? name.data : "", logo: image(appearance.brandLogoUrl),
+    favicon: image(appearance.faviconUrl), themeColor: WebsiteTenantBrand.shape.themeColor.safeParse(color).success ? color : "" });
+  return { tenantCode, brand };
+}
+
+export async function publishedWebsiteIn(context: PortalReadContext, read?: PortalSources["websiteBrandIn"]) {
   const row = await current(context);
-  if (!row || row.publishedRevision === null) return PublicWebsiteChannel.parse({ revision: 0, profile: defaultWebsiteChannel });
+  const tenant = await tenantBrandIn(context, read);
+  const project = (revision: number, channel: typeof defaultWebsiteChannel) => PublicWebsiteChannel.parse({
+    revision, ...(tenant && { tenantCode: tenant.tenantCode }), profile: { ...channel, ...effectiveWebsiteBrand(channel, tenant?.brand) },
+  });
+  if (!row || row.publishedRevision === null) return project(0, defaultWebsiteChannel);
   const revision = row.publishedRevision;
   const source = revision === row.revision ? row : await context.store.portal.version("website_channel", websiteChannelId, revision);
   if (!source || source.tenantId !== context.tenantId || source.id !== websiteChannelId || source.state !== "published"
     || source.revision !== revision || source.publishedRevision !== revision || revision > row.revision) return conflict("官网发布版本不一致");
-  return PublicWebsiteChannel.parse({ revision, profile: source.draft });
+  return project(revision, source.draft);
 }
 
 export class WebsiteChannelService {
@@ -30,8 +51,11 @@ export class WebsiteChannelService {
   read(principal: CorePrincipal) {
     return this.runtime.run(principal, "portal:read", async context => {
       operator(context);
-      const row = await current({ store: context.store, tenantId: context.access.tenantId });
+      const scope = { store: context.store, tenantId: context.access.tenantId };
+      const row = await current(scope);
+      const tenant = await tenantBrandIn(scope, this.runtime.sources.websiteBrandIn);
       return WebsiteChannelView.parse({ revision: row?.revision ?? 0, state: row?.state ?? "default",
+        ...(tenant && { tenantBrand: tenant.brand }),
         draft: row?.draft ?? defaultWebsiteChannel, publishedRevision: row?.publishedRevision ?? null });
     });
   }

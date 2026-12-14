@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button, CorePage, Form, Input, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest,
   type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { ColorPicker, FormSection, Tabs } from "@rental-os/platform-admin/ui";
-import { WebsiteChannel, WebsiteChannelView, websiteChannelId } from "../../src/portal/contracts";
+import { effectiveWebsiteBrand, WebsiteChannel, WebsiteChannelView, websiteChannelId } from "../../src/portal/contracts";
 import { field } from "./fields";
 import { permit, PortalOperationState, usePortalNavigation, usePortalOperation } from "./shared";
 
@@ -12,9 +12,9 @@ const path = "/portal/website-channel";
 const tabs = [{ key: "brand", label: "品牌与站点" }, { key: "home", label: "首页与公告" }, { key: "sections", label: "栏目文案" }, { key: "routes", label: "联运通道" },
   { key: "faq", label: "常见问题" }, { key: "contact", label: "联系与备案" }];
 function asset(name: (string | number)[], label: string) {
-  return <Form.Item name={name} label={label} extra="填写本站已发布图片路径，如 /branding/logo.png。留空使用默认图。"
+  return <Form.Item name={name} label={label} extra="本站图片路径，如 /branding/logo.png"
     rules={[{ validator: async (_, value) => {
-      if (!WebsiteChannel.shape.logo.safeParse(value).success) throw new Error("请使用 /branding/ 下的 PNG、JPG 或 WebP 文件");
+      if (value !== undefined && !WebsiteChannel.shape.logo.safeParse(value).success) throw new Error("请使用 /branding/ 下的 PNG、JPG 或 WebP 文件");
     } }]}><Input maxLength={160} /></Form.Item>;
 }
 export function ChannelPage() {
@@ -27,12 +27,33 @@ export function ChannelPage() {
   </QueryState>;
 }
 type View = ReturnType<typeof WebsiteChannelView.parse>;
+function BrandPreviewImage({ src, backup, mark }: { src: string; backup?: string; mark?: string }) {
+  const [image, setImage] = useState(src);
+  if (!image) return mark ? <strong>{mark}</strong> : null;
+  return <img key={image} src={image} height={mark ? 32 : 18} style={{ maxWidth: mark ? 110 : 18, objectFit: "contain" }}
+    alt={mark ? "品牌标志" : "浏览器图标"} onError={() => setImage(image === src && backup !== src ? backup || "" : "")} />;
+}
+
 function ChannelForm({ initial, reload }: { initial: View; reload(): Promise<View> }) {
   const [model, setModel] = useState(initial), [tab, setTab] = useState("brand");
   const [form] = Form.useForm<WebsiteChannel>();
   const brand = Form.useWatch("brandName",form);
   const color = Form.useWatch("themeColor",form);
   const mark = Form.useWatch("mark",form);
+  const logo = Form.useWatch("logo", form);
+  const favicon = Form.useWatch("favicon", form);
+  const draftImage = (value: string | undefined) => {
+    const asset = WebsiteChannel.shape.logo.safeParse(value);
+    return asset.success ? asset.data : "";
+  };
+  const preview = effectiveWebsiteBrand({ ...model.draft,
+    brandName: brand?.trim() || model.draft.brandName, mark: mark?.trim() || model.draft.mark,
+    logo: draftImage(logo ?? model.draft.logo), favicon: draftImage(favicon ?? model.draft.favicon),
+    themeColor: color !== undefined && WebsiteChannel.shape.themeColor.safeParse(color).success ? color : model.draft.themeColor,
+  }, model.tenantBrand);
+  const inherited = [model.tenantBrand?.brandName && "名称", model.tenantBrand?.logo && "标志",
+    model.tenantBrand?.favicon && "浏览器图标", !(color ?? model.draft.themeColor) && model.tenantBrand?.themeColor && "品牌色"]
+    .filter(Boolean).join("、");
   const { can } = usePortalNavigation(), op = usePortalOperation(websiteChannelId);
   const busy = op.busy || !op.ready || op.unknown || Boolean(op.receipt);
   const editor = useCoreForm({ form, permissions: permit("portal:manage"), disabled: busy || !can("portal:manage"),
@@ -73,36 +94,50 @@ function ChannelForm({ initial, reload }: { initial: View; reload(): Promise<Vie
       disabled: busy || editor.busy || editor.dirty, confirmation: "确认将当前已保存版本公开到官网？",
       execute: () => op.execute(path + "/publish", { expectedRevision: model.revision }) });
     if (can("portal:publish") && model.publishedRevision) actions.push({ id: "withdraw", kind: "command", label: "撤回发布",
-      disabled: busy || editor.busy || editor.dirty, confirmation: "撤回后官网恢复默认品牌，当前配置仍保留。确认撤回？",
+      disabled: busy || editor.busy || editor.dirty, confirmation: "撤回后官网恢复租户品牌和默认内容，当前配置仍保留。确认撤回？",
       execute: () => op.execute(path + "/withdraw", { expectedRevision: model.revision }) });
   }
   const state = ({ default: "默认配置", draft: "草稿", published: "已发布", withdrawn: "已撤回" })[model.state];
   return <Form form={form} initialValues={model.draft} layout="vertical" {...editor.formProps}
     onFinishFailed={({ errorFields }) => {
       const key = String(errorFields[0]?.name[0]);
-      setTab(key === "sections" ? "sections" : key === "faq" ? "faq" : key === "corridors" ? "routes" : ["headline","subheading","introduction","serviceTitle","serviceIntro","closingTitle","closingIntro"].includes(key) ? "home" : ["email","footer","phone","operator","address","filing","policeFiling","hours"].includes(key) ? "contact" : "brand");
+      setTab(key === "sections" ? "sections" : key === "faq" ? "faq" : key === "corridors" ? "routes" : ["headline","subheading","introduction","serviceTitle","serviceIntro","closingTitle","closingIntro","heroImage","assistantImage","closingImage"].includes(key) ? "home" : ["email","footer","phone","operator","address","filing","policeFiling","hours"].includes(key) ? "contact" : "brand");
     }}>
     <UnsavedChangesGuard dirty={editor.dirty || op.unknown} busy={editor.busy || op.busy} />
     <CorePage<WebsiteChannel> title="客户端渠道管理" actions={actions} view={<Tabs items={tabs} activeKey={tab} onChange={setTab} />}>
       <PortalOperationState operation={op} error={editor.error} />
-      <div>{state} · {model.revision ? "版本 " + model.revision : "尚未保存"}　{model.publishedRevision ? "官网使用版本 " + model.publishedRevision : "官网使用默认配置"}</div>
+      <div>{state} · {model.revision ? "版本 " + model.revision : "尚未保存"}　{model.publishedRevision ? "官网使用版本 " + model.publishedRevision : "官网使用默认内容"}</div>
       <fieldset disabled={busy || editor.busy || !can("portal:manage")} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <div hidden={tab !== "brand"}>
-          <FormSection title="官网与货主中心">
-            <div aria-label="品牌预览" style={{display:"flex",alignItems:"center",gap:10}}>
-              <span aria-hidden="true" style={{height:26,width:26,borderRadius:6,
-                background: color && WebsiteChannel.shape.themeColor.safeParse(color).success ? color : "var(--foreground)"}} />
-              <strong>{mark ?? model.draft.mark}　{brand ?? model.draft.brandName}</strong>
+          <FormSection title="品牌预览">
+            <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",overflowWrap:"anywhere"}}>
+              <BrandPreviewImage key={`logo:${preview.logo}:${preview.fallbackLogo}`} src={preview.logo} backup={preview.fallbackLogo} mark={preview.mark} />
+              <strong>{preview.brandName}</strong>
+              {preview.favicon && <BrandPreviewImage key={`icon:${preview.favicon}:${preview.fallbackFavicon}`} src={preview.favicon} backup={preview.fallbackFavicon} />}
+              <span aria-hidden="true" style={{height:18,width:18,borderRadius:4,background:preview.themeColor || "#000",border:"1px solid var(--border)"}} />
+              <span>{preview.themeColor || "默认黑白"}</span>
             </div>
-            {field(["brandName"], "品牌名称", 40)}{field(["mark"], "文字标识", 2)}
-            <Form.Item name="themeColor" label="品牌色" extra="仅用于官网和货主中心。留空使用默认色。">
+            {inherited && <div>{inherited}沿用租户配置</div>}
+            <Form.Item name="themeColor" label="官网品牌色" extra="留空沿用租户品牌色，均未设置时使用黑白配色。">
               <ColorPicker label="品牌色" disabled={busy || editor.busy || !can("portal:manage")} /></Form.Item>
-            {asset(["logo"], "品牌标志")}{asset(["favicon"], "浏览器图标")}
-            {field(["loginTitle"], "登录页标题", 40)}{field(["loginIntro"], "登录页说明", 160, true)}
+          </FormSection>
+          <FormSection title="租户未设置时使用">
+            {field(["brandName"], "备用品牌名称", 40)}{field(["mark"], "文字标识", 2)}
+            {asset(["logo"], "备用标志")}{asset(["favicon"], "备用浏览器图标")}
+          </FormSection>
+          <FormSection title="站点与搜索">
             {field(["siteTitle"], "网页标题", 80)}{field(["description"], "网站简介", 240, true)}
+            {field(["seoKeywords"], "搜索关键词", 160, false, false)}
+          </FormSection>
+          <FormSection title="货主登录">
+            {field(["loginTitle"], "登录页标题", 40)}{field(["loginIntro"], "登录页说明", 160, true)}
+            {asset(["loginImage"], "登录背景图")}
           </FormSection>
         </div>
         <div hidden={tab !== "home"}>
+          <FormSection title="首页图片（留空使用内置照片）">
+            {asset(["heroImage"], "首页主图")}{asset(["assistantImage"], "助手配图")}{asset(["closingImage"], "页尾背景图")}
+          </FormSection>
           <FormSection title="首页首屏">{field(["headline"], "标题首行", 22)}{field(["subheading"], "标题次行", 22)}
             {field(["introduction"], "首屏介绍", 240, true)}</FormSection>
           <FormSection title="顶部公告（留空隐藏）">{field(["noticeSchedules"], "班期公告", 120, false, false)}

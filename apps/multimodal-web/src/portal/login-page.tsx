@@ -1,8 +1,8 @@
-import { ChannelName, WebsiteMark, useWebsiteChannel } from "./channel";
+import { ChannelContact, useChannelPhoto, useWebsiteChannel } from "./channel";
 /** UIArc 风格认证货主中心登录页：直连原平台 client-auth 密码会话，并按 §1.4.1 预留短信快捷登录与找回密码交互。 */
 import { useState, type FormEvent } from "react";
 import { LockKeyhole, Smartphone, Truck } from "lucide-react";
-import { MoveLeftIcon, PortalEnterIcon } from "./animated-icons";
+import { PortalEnterIcon } from "./animated-icons";
 import { Alert } from "@/registry/components/alert/alert";
 import { Button } from "@/registry/components/button/button";
 import { Input } from "@/registry/components/input/input";
@@ -15,7 +15,6 @@ import { requestClientSmsChallenge, submitClientSmsAuth } from "./reserved-api";
 export interface PortalLoginPageProps {
   view: ClientView;
   snapshot: ClientViewState;
-  onBackHome: () => void;
   onOpenRegister: () => void;
   onOpenTracking: () => void;
 }
@@ -25,12 +24,12 @@ type AuthTab = "password" | "sms" | "recovery";
 export function PortalLoginPage({
   view,
   snapshot,
-  onBackHome,
   onOpenRegister,
   onOpenTracking,
 }: PortalLoginPageProps) {
   const fields = view.runtime.session.loginFields;
   const profile = useWebsiteChannel();
+  const loginPhoto = useChannelPhoto(profile.loginImage);
   const [authTab, setAuthTab] = useState<AuthTab>("password");
   const [values, setValues] = useState<Record<string, string>>({});
   const [currentPassword, setCurrentPassword] = useState("");
@@ -151,14 +150,10 @@ export function PortalLoginPage({
   };
 
   return (
-    <div className="mm-login-stage">
+    <div className="mm-login-stage" style={loginPhoto}>
       <div className="mm-login-card-wrap">
         <div className="mm-login-card">
           <div className="mm-login-brand-head">
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-              <WebsiteMark />
-              <span style={{ fontWeight: 600, fontSize: 15, color: "var(--foreground)" }}><ChannelName /></span>
-            </div>
 
             <h1 className="mm-login-title">
               {session.status === "password_required"
@@ -348,6 +343,7 @@ export function PortalLoginPage({
             </form>
           )}
 
+          <ChannelContact />
           <div className="mm-login-divider" />
 
           <div className="mm-login-footer-links">
@@ -360,11 +356,6 @@ export function PortalLoginPage({
           </div>
         </div>
 
-        <div style={{ textAlign: "center", marginTop: 18 }}>
-          <Button type="button" variant="ghost" size="sm" onClick={onBackHome}>
-            <MoveLeftIcon size={15} /> 返回首页
-          </Button>
-        </div>
       </div>
     </div>
   );

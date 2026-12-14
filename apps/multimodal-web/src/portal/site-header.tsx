@@ -97,6 +97,7 @@ export function PortalSiteHeader({
             <button
               type="button"
               className={`${styles.brand} mm-header-brand`}
+              title={brandName}
               onClick={() => {
                 setOpenValue(null);
                 setMenuOpen(false);
@@ -104,7 +105,7 @@ export function PortalSiteHeader({
               }}
             >
               <WebsiteMark />
-              <span>{brandName}</span>
+              <span className="mm-header-brand-name">{brandName}</span>
             </button>
           </div>
 

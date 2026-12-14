@@ -8,6 +8,7 @@ import type { composeMultimodalPlatformHost, MultimodalServiceIdentityHost } fro
 import type { MultimodalHttpModule } from "@rental-os/multimodal-core/nest";
 import type { AutomationEventHandoff } from "@rental-os/platform-server/automation";
 import { PLATFORM_CLIENT_AUTH_HTTP } from "@rental-os/platform-server/client-auth";
+import { TenantAppearanceProfileService } from "@rental-os/platform-server/tenant-appearance";
 
 type Tx = Parameters<NonNullable<RentalHostCoreContext["deploymentForTransaction"]>>[0];
 export type MultimodalHost = ReturnType<typeof composeMultimodalPlatformHost<Tx>>;
@@ -30,6 +31,7 @@ export function prepareMultimodalHost(lock: CoreDeploymentLock, handoff?: () => 
     bind(context) {
       if (!context.deploymentForTransaction) throw new Error("多式联运缺少原事务内的当前部署准入");
       const host = adapter.composeMultimodalPlatformHost<Tx>({ ...context, serviceIdentityHttp,
+        websiteAppearanceIn: (tx, tenantId) => new TenantAppearanceProfileService(tx).getBranding(tenantId),
         ...(context.integrations ? { files: adapter.createMultimodalFileHost<Tx>(context.database, () => context.integrations!.service) } : {}),
         deploymentForTransaction: context.deploymentForTransaction,
         ...(handoff ? { communications: { manifest: fixed.manifest, handoff } } : {}),

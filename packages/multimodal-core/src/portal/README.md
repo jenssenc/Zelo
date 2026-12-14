@@ -78,4 +78,6 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 
 [渠道服务](channel.ts) 在同一租户的原官网版本表保存唯一渠道，使用平台运营全范围、官网读权和对应的维护或发布权限。后台的 /portal/website-channel 负责读，draft、publish、withdraw 分别保存、发布、撤回。保存不改变已发布指针。版本冲突重新读取，响应未知沿原操作号核收据。
 
-[独立宿主](../../../../apps/multimodal-api/src/app.module.ts) 与[组合宿主](../../../../apps/crm-api/src/multimodal-core.ts) 共用[当前控制器](../nest.ts)的 GET /api/cores/multimodal/public/portal/website-channel 仅回传已发布的公开字段。服务端与官网使用相同的 MULTIMODAL_WEB_TENANT_CODE，单宿主单站点，服务端缺绑定时不读取。租户状态、授权、部署、绑定及版本检查在[原事务](../platform-host.ts)内进行，公共限流按站点及来源计数。该入口不授予访客递件权限。无发布或撤回使用默认配置。
+[独立宿主](../../../../apps/multimodal-api/src/assembly.ts) 与[组合宿主](../../../../apps/crm-api/src/multimodal-core.ts) 共用[当前控制器](../nest.ts)的 `GET /api/cores/multimodal/public/portal/website-channel`。服务端与官网使用相同的 `MULTIMODAL_WEB_TENANT_CODE`，单宿主单站点，服务端缺绑定时不读取。租户状态、授权、部署、绑定及版本检查在[原事务](../platform-host.ts)内进行，公共限流按站点及来源计数。该入口不授予访客递件权限。
+
+宿主在同一事务中调用 `TenantAppearanceProfileService.getBranding`。公开响应仅合并租户品牌名称、标志、浏览器图标、品牌色和官网已发布内容。名称及图标优先沿用租户，品牌色优先采用官网发布值。无发布或撤回时使用租户品牌和默认内容。继承值与草稿分开返回，不写入历史版本。租户图片限 `/branding/` 或 `/api/client/v1/public/website-assets/<当前租户代码>/<资源编号>`，后者须由当前站点提供对应公开资源服务。备用值仅来自已发布版本。后台登录配置与个人外观不投影到官网。
