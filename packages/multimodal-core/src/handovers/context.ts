@@ -30,7 +30,8 @@ export class HandoversWorkflow {
   }
   async enterprise(context: HandoversContext, id: string, permission: HandoverPermission, write = false) {
     this.context(context.principal, context);
-    if (write && context.access.supervisionRead) handoverDenied("监管身份不能代企业办理交接或检验");
+    if (write && (context.access.supervisionRead || context.access.operationsRead || context.access.globalRead))
+      handoverDenied("平台及监管人员不能代物流企业办理交接或检验");
     if (!context.access.handoverPermissions.includes(permission)) handoverDenied("缺少当前交接作业权限");
     const value = await context.store.find(Id.parse(id));
     if (!value || value.tenantId !== context.access.tenantId) throw new MultimodalError("not_found", "原企业不存在或不可见");

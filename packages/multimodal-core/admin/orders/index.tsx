@@ -5,7 +5,7 @@ import { Building2, MapPin, Package } from "lucide-react";
 import { z } from "zod";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { Alert, Button, CorePage, DataTableText, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { CardBadge, CardFacts, CardSection, DataTableMoney, SearchField, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
+import { CardBadge, CardFacts, CardSection, DataTableMoney, ListFilterItem, SearchField, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import type { ColumnType } from "antd/es/table";
 import { AssignInquiry, PoolShareSchema, OrderDocumentSchema, OrdersPage, type OrderDocument } from "../../src/orders/contracts";
@@ -83,10 +83,11 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
   const kind = pool ? "demand" : direct ? localKind : (Object.keys(businessLists) as BusinessList[]).find(value => value === params.kind);
   const enterpriseId = pool ? undefined : direct ?? params.enterpriseId;
   const [filters, setFilters] = useMultimodalListState([...queryKey, enterpriseId, kind], "orders-list", { offset: 0, limit: 20, state: undefined as string | undefined, reference: "", searchBy: "demandId" as "demandId" | "shareId" });
-  const [draft, setDraft] = useState<{ kind: typeof kind; value: string; invalid: boolean }>();
-  const text = draft && draft.kind === kind ? draft.value : filters.reference;
-  const inputError = draft?.kind === kind && draft?.invalid;
-  const setInputError = (invalid: boolean) => setDraft(invalid ? { kind, value: text, invalid } : undefined);
+  const scope = JSON.stringify([queryKey, enterpriseId, kind]);
+  const [draft, setDraft] = useState<{ scope: string; value: string; invalid: boolean }>();
+  const text = draft?.scope === scope ? draft.value : filters.reference;
+  const inputError = draft?.scope === scope && draft.invalid;
+  const setInputError = (invalid: boolean) => setDraft(invalid ? { scope, value: text, invalid } : undefined);
   const { offset, limit, state, reference } = filters;
   const demandReference = kind !== "order" && kind !== "delivery";
   const byShare = kind === "inquiry" && filters.searchBy === "shareId";
@@ -360,18 +361,18 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
     <MultimodalList<OrderDocument> key={kind} query={query} queryKey={key} rowKey={record => record.value.id}
       caption={kind === "demand" ? "待受理需求" : businessLists[kind]} cardView={cardView}
       pagination={{ offset, limit, onChange: (next, size) => setFilters({ ...filters, offset: next, limit: size }) }}
-      controls={<>{kind === "inquiry" && <Select aria-label="查询编号类型" value={byShare ? "shareId" : "demandId"}
+      controls={<>{kind === "inquiry" && <ListFilterItem label="编号类型" active={byShare}><Select aria-label="查询编号类型" value={byShare ? "shareId" : "demandId"}
         options={[{ value: "demandId", label: "原需求单号" }, { value: "shareId", label: "需求份额编号" }]}
-        onChange={next => { setDraft(undefined); setFilters({ ...filters, offset: 0, reference: "", searchBy: next === "shareId" ? "shareId" : "demandId" }); }} />}
+        onChange={next => { setDraft(undefined); setFilters({ ...filters, offset: 0, reference: "", searchBy: next === "shareId" ? "shareId" : "demandId" }); }} /></ListFilterItem>}
         <SearchField label={`按${referenceLabel}查询`} placeholder={`输入完整${referenceLabel}`} value={text}
-        onValueChange={value => { setDraft({ kind, value, invalid: false }); if (!value) applySearch(""); }} onSearch={applySearch} />
-        <Select aria-label="业务状态" allowClear placeholder="全部状态" value={state}
+        onValueChange={value => { setDraft({ scope, value, invalid: false }); if (!value) applySearch(""); }} onSearch={applySearch} />
+        <ListFilterItem label="业务状态" active={Boolean(state)}><Select aria-label="业务状态" allowClear placeholder="全部状态" value={state}
           options={listStates[kind].map(value => ({ value, label: value === "invited" ? "有效邀请" : value === "submitted" ? (kind === "delivery" ? "待客户确认" : "待分派") : stateLabels[value] ?? value }))}
-          onChange={next => setFilters({ ...filters, state: next, offset: 0 })} />
+          onChange={next => setFilters({ ...filters, state: next, offset: 0 })} /></ListFilterItem>
         {text.trim() !== reference && <Button onClick={() => applySearch(text)}>查询</Button>}
-        {(reference || text || state || byShare) && <NativeButton size="sm" variant="secondary" onClick={() => {
+        {(reference || text || state || byShare) && <Button data-list-filter-reset="" onClick={() => {
           setDraft(undefined); setFilters({ offset: 0, limit, state: undefined, reference: "", searchBy: "demandId" });
-        }}>重置筛选</NativeButton>}</>}
+        }}>清除筛选</Button>}</>}
       columns={columns} />
   </CorePage>;
 }

@@ -1,41 +1,9 @@
 /* 多式联运管理后台共享列表与 UIArc 卡片视图样式；仅消费底座语义变量，不覆写 vendor 动效或全局主题。 */
-.pageShell {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4, 16px);
-  padding-block-start: var(--space-4, 16px);
-  padding-block-end: var(--space-2, 8px);
-  min-width: 0;
-}
-
-.pageShell > :global(.page-header-compact) {
-  margin-block-end: 0;
-}
-
-.pageShell > :global(.ant-form) {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4, 16px);
-  min-width: 0;
-}
-
-.pageShell :global([data-list-section]) {
-  gap: var(--space-3, 12px);
-}
-
 .inlineControls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2, 8px);
-}
-
-.inlineControls > :global(.ant-select),
-.inlineControls > :global(.ant-input-affix-wrapper),
-.inlineControls > :global(.ant-input) {
-  min-width: 200px;
-  flex: 1 1 240px;
-  max-width: 420px;
 }
 
 .rowActions {
@@ -44,13 +12,6 @@
   flex-wrap: nowrap;
   gap: var(--space-1);
   white-space: nowrap;
-}
-
-.rowActions :global(.ant-btn-link),
-.rowActions :global([data-rental-arc-button]) {
-  padding-inline: var(--space-1);
-  height: var(--rental-table-leading-height, 32px);
-  font-size: var(--rental-list-primary-size, 13px);
 }
 
 .tabular {
@@ -158,11 +119,8 @@
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--rental-ui-radius-container, 12px);
-  background: radial-gradient(
-    120% 140% at 100% 0%,
-    color-mix(in oklab, var(--accent) 10%, var(--surface-muted)) 0%,
-    var(--surface-muted) 65%
-  );
+  background: var(--surface);
+  border: 1px solid var(--border);
   min-width: 0;
 }
 
@@ -192,7 +150,6 @@
   font-size: var(--rental-record-card-metric-size, 22px);
   font-weight: 500;
   line-height: 1.2;
-  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -208,11 +165,6 @@
   --cut: 38%;
   --notch: 8px;
   --hole: 8px;
-  filter: drop-shadow(0 1px 1px oklch(0 0 0 / 0.05)) drop-shadow(0 6px 14px oklch(0 0 0 / 0.06));
-}
-
-:global(:root[data-theme="dark"]) .ticketWrap {
-  filter: drop-shadow(0 8px 18px oklch(0 0 0 / 0.36));
 }
 
 .ticket {
@@ -220,11 +172,8 @@
   grid-template-columns: var(--cut) minmax(0, 1fr);
   min-height: 98px;
   border-radius: var(--rental-ui-radius-container, 12px);
-  background: linear-gradient(
-    90deg,
-    var(--accent) var(--cut),
-    var(--surface-raised, var(--surface)) var(--cut)
-  );
+  border: 1px solid var(--border);
+  background: var(--surface);
   -webkit-mask:
     radial-gradient(circle var(--notch) at var(--cut) 0, #0000 calc(100% - 0.5px), #000 100%),
     radial-gradient(circle var(--notch) at var(--cut) 100%, #0000 calc(100% - 0.5px), #000 100%),
@@ -237,14 +186,6 @@
   mask-composite: intersect;
 }
 
-.ticketWrap[data-inactive] .ticket {
-  background: linear-gradient(
-    90deg,
-    var(--surface-muted) var(--cut),
-    var(--surface-raised, var(--surface)) var(--cut)
-  );
-}
-
 .ticketStub {
   display: grid;
   align-content: center;
@@ -252,7 +193,8 @@
   gap: 4px;
   min-width: 0;
   padding: var(--space-3) var(--space-2);
-  color: var(--accent-foreground);
+  background: var(--surface-muted);
+  color: var(--foreground);
   text-align: center;
 }
 
@@ -262,7 +204,7 @@
 
 .ticketStub span,
 .ticketStub small {
-  color: color-mix(in oklab, currentColor 78%, transparent);
+  color: var(--text-secondary);
   font-size: 11px;
   line-height: 1.25;
 }
@@ -272,7 +214,6 @@
   font-size: 22px;
   font-weight: 500;
   line-height: 1.15;
-  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }

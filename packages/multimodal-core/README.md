@@ -4,6 +4,8 @@
 
 ## 接入与入口
 
+后台页面在 [管理端登记](admin/index.tsx)，通过 [列表与布局适配](admin/list-ui.tsx) 复用 `@rental-os/platform-admin/ui` 的 `PageStack`；旧宿主使用同一出口的 `RecordDetailStack`。工作区边距、表单、详情栅格和明暗主题由宿主负责。业务表格的标题、筛选、操作和卡片沿用同一 `ListSection` 和 `Table`，业务域只决定授权字段、状态、去向与查询条件。
+
 [本人积分流水和建议奖励](src/benefits/customer-rewards/README.md)通过原子域模块登记两条客户 GET，复用原权益流水、客服工单及当前客户关系。官网“我的优惠与积分”可查看本人流水，发生额、历史批次余量和当前余额分别展示；建议审核与实发结果分开，缺原奖励资产保持待核。读取不发放或重新计算权益，来源缺失不显示为零。
 
 后台[业务菜单](admin/navigation.ts)的「客户与物流企业」分三个入口。

@@ -368,7 +368,7 @@ function WaybillDetail() {
   if (record?.kind === "waybill") {
     if (operator && record.value.railwayBookingId && !railwayLoadResult) actions.push({ id: "railway-request", kind: "navigate", label: "原铁路请车与货票核对",
       permissions: permit("waybills:read"), disabled: sourceNavigationDisabled, to: destination("railway-request-detail", { enterpriseId, bookingId: record.value.railwayBookingId }) });
-    if (record.value.enterpriseId === enterpriseId) actions.push({ id: "order", kind: "navigate", label: "原主合同", permissions: permit("orders:read"), to: destination("orders-detail", { enterpriseId, kind: "order", recordId: record.value.orderId }) },
+    if (record.value.enterpriseId === enterpriseId) actions.push({ id: "order", kind: "navigate", label: "关联合同", permissions: permit("orders:read"), to: destination("orders-detail", { enterpriseId, kind: "order", recordId: record.value.orderId }) },
       { id: "plan", kind: "navigate", label: "运输计划与货物", permissions: permit("plans:read"), to: record.value.projectExecution
         ? destination("transport-waybill-project", { enterpriseId, sourceWaybillId: record.value.id, projectId: record.value.projectExecution.projectId })
         : destination("transport-waybill-order", { enterpriseId, sourceWaybillId: record.value.id, orderId: record.value.orderId }) });

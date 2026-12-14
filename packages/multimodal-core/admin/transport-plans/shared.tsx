@@ -76,6 +76,31 @@ export function PlanFacts({ plan, origin = "原合同首发量" }: { plan: Pick<
     { title: "来源", key: "sources", ...columnRole.text(220), render: (_, value) => value.sources.length ? value.sources.map(source => `${plan.flows.find(flow => flow.id === source.flowId)?.title ?? source.flowId}：${source.cargo.map(line => `${line.quantity} ${planUnit(line.unit)}`).join("、")}`).join("；") : origin }
   ]} /></ListSection></RecordDetailStack>;
 }
+export const receivedState = (state: string) => state === "pending" ? "待本方应答" : state === "change_requested" ? "已建议变更"
+  : state === "cancel_pending" ? "待本方确认取消" : planStates[state] ?? state;
+
+const movementNames = { receive: "首次接货", receive_reversal: "首接冲回", restructure: "拆并批次", load: "装载", unload: "卸回",
+  handover: "交接", deliver: "交付", reverse_delivery: "交付后接回", return: "退回", loss: "损失" };
+
+export function cargoLocation(value: Extract<PlanRecord, { kind: "position" }>["value"]["location"]) {
+  if (value.kind === "node") return "在库节点";
+  if (value.kind === "waybill") return { loaded: "已装载", in_transit: "运输中", arrived: "已到达" }[value.phase];
+  return { delivered: "已交付", returned: "已退回", lost: "已损失" }[value.kind];
+}
+
+export function planRecordTitle(record: PlanRecord) {
+  switch (record.kind) {
+    case "plan": case "reverse_plan": return `${planKinds[record.kind]} v${record.value.version}`;
+    case "commission": return record.value.segment.title;
+    case "batch": return record.value.title;
+    case "position": return cargoLocation(record.value.location);
+    case "movement": return movementNames[record.value.movementType];
+    case "reservation": return record.value.waybillId ? "运单预留" : record.value.bookingId ? "班期预留" : "计划预留";
+    case "hold": return record.value.sourceId ? "业务隔离" : "人工隔离";
+    case "document": return record.value.proposedNumber || "待拟单号";
+  }
+}
+
 export function PlanRecordFacts({ record }: { record: PlanRecord }) {
   const value = record.value;
   return <RecordDetailStack><ListSection title="原业务事实"><RecordFacts items={[{ key: "kind", label: "类型", value: planKinds[record.kind] }, { key: "state", label: "状态", value: <StatusPill tone={planStateTone(value.state)}>{planStates[value.state] ?? value.state}</StatusPill> },
@@ -94,13 +119,15 @@ export function PlanRecordFacts({ record }: { record: PlanRecord }) {
       { key: "responsibility", label: "责任", value: record.value.responsibility, wide: true }, { key: "evidence", label: "交接凭证要求", value: record.value.evidenceRequirements, wide: true }]} /></ListSection>}
     {record.kind === "commission" && record.value.externalResponse && <ListSection title="真实外部应答凭证"><RecordFacts items={[{ key: "signer", label: "真实签署人", value: record.value.externalResponse.signedBy },
       { key: "at", label: "实际签署时间", value: at(record.value.externalResponse.signedAt) }, { key: "method", label: "来源", value: "外部凭证代录，未冒充平台内接受" }]} /></ListSection>}
-    {record.kind === "position" && <ListSection title="当前货物位置"><RecordFacts items={[{ key: "quantity", label: "原数量", value: `${record.value.quantity} ${record.value.unit}` },
-      { key: "location", label: "数量位置", value: record.value.location.kind === "node" ? `节点 ${record.value.location.node.id}` : record.value.location.kind === "waybill" ? `运单 ${record.value.location.waybillId} · ${record.value.location.phase}` : record.value.location.kind }]} /></ListSection>}
-    {record.kind === "movement" && <ListSection title="不可变货物移动"><RecordFacts items={[{ key: "type", label: "移动类型", value: record.value.movementType }, { key: "time", label: "实际发生", value: at(record.value.occurredAt) },
+    {record.kind === "position" && <ListSection title="当前货物位置"><RecordFacts items={[{ key: "quantity", label: "当前数量", value: `${record.value.quantity} ${planUnit(record.value.unit)}` },
+      { key: "batch", label: "批次号", value: record.value.batchId }, { key: "location", label: "所在环节", value: cargoLocation(record.value.location) },
+      { key: "source", label: record.value.location.kind === "node" ? "节点号" : record.value.location.kind === "waybill" ? "运单编号" : "凭证编号",
+        value: record.value.location.kind === "node" ? record.value.location.node.id : record.value.location.kind === "waybill" ? record.value.location.waybillId : record.value.location.evidenceId }]} /></ListSection>}
+    {record.kind === "movement" && <ListSection title="货物移动明细"><RecordFacts items={[{ key: "type", label: "移动类型", value: planRecordTitle(record) }, { key: "time", label: "实际发生", value: at(record.value.occurredAt) },
       { key: "evidence", label: "来源凭证", value: record.value.evidence, wide: true }, { key: "from", label: "原数量位置", value: record.value.from.map(line => `${line.batchId}：${line.quantity} ${planUnit(line.unit)}`).join("；") || "货主首次交货", wide: true },
       { key: "to", label: "去向位置", value: record.value.to.map(line => `${line.batchId}：${line.quantity} ${planUnit(line.unit)}`).join("；"), wide: true }]} /></ListSection>}
-    {record.kind === "batch" && <ListSection title="批次来源"><RecordFacts items={[{ key: "title", label: "名称", value: record.value.title }, { key: "sources", label: "来源数量", value: record.value.sources.map(value => `${value.batchId}：${value.quantity} ${record.value.unit}`).join("；") || "原合同首接", wide: true }]} /></ListSection>}
-    {(record.kind === "reservation" || record.kind === "hold") && <ListSection title="货物占用"><RecordFacts items={[{ key: "quantity", label: "数量", value: `${record.value.quantity} ${record.value.unit}` },
+    {record.kind === "batch" && <ListSection title="批次来源"><RecordFacts items={[{ key: "title", label: "名称", value: record.value.title }, { key: "sources", label: "来源数量", value: record.value.sources.map(value => `${value.batchId}：${value.quantity} ${planUnit(record.value.unit)}`).join("；") || "原合同首接", wide: true }]} /></ListSection>}
+    {(record.kind === "reservation" || record.kind === "hold") && <ListSection title="货物占用"><RecordFacts items={[{ key: "quantity", label: "数量", value: `${record.value.quantity} ${planUnit(record.value.unit)}` },
       { key: "position", label: "原位置", value: record.value.positionId }, { key: "evidence", label: "依据", value: "reason" in record.value ? record.value.reason : record.value.evidence, wide: true }]} /></ListSection>}
     {record.kind === "document" && <ListSection title="联运单证草稿"><RecordFacts items={[{ key: "issuer", label: "拟签发主体", value: record.value.issuerLegalName }, { key: "number", label: "拟单证编号", value: record.value.proposedNumber || "待拟定" },
       { key: "received", label: "实际接收量", value: record.value.receivedCargo.map(line => `${line.quantity} ${planUnit(line.unit)}`).join("、") || "尚未收货" }, { key: "state", label: "效力", value: "尚未签发，电子签章未接入" }]} /></ListSection>}

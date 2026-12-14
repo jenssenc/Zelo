@@ -28,7 +28,8 @@ export class PlansWorkflow {
   }
   async enterprise(context: PlansContext, enterpriseId: string, permission: PlanPermission, write = false, newBusiness = false) {
     this.context(context.principal, context);
-    if (write && context.access.supervisionRead) planDenied("监管身份不能代企业办理运输计划");
+    if (write && (context.access.supervisionRead || context.access.operationsRead || context.access.globalRead))
+      planDenied("平台及监管人员不能代物流企业办理运输计划");
     if (!context.access.planPermissions.includes(permission)) planDenied("缺少当前运输办理权限");
     const enterprise = await context.store.find(Id.parse(enterpriseId));
     if (!enterprise || enterprise.tenantId !== context.access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见");

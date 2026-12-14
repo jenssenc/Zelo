@@ -6,9 +6,11 @@
 import { useEffect, type ComponentType, type ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import type { CoreListQuery } from "@rental-os/platform-admin/core";
+import * as adminUI from "@rental-os/platform-admin/ui";
 import {
   Button,
   DataTableStatus,
+  ListFilterBar,
   ListSection,
   QueryState,
   Table,
@@ -21,16 +23,15 @@ import styles from "./list-ui.module.css";
 
 const wrappedPageCache = new WeakMap<ComponentType, ComponentType>();
 
-/** 为所有多式联运注册页面统一提供顶栏留白与区块垂直节奏，避免搜索栏/标签贴顶栏分割线；不改动平台底座样式。 */
+// 旧宿主只公开了内容栈。两版均由宿主决定正文边距和表单布局。
+const layouts: { PageStack?: typeof adminUI.RecordDetailStack; RecordDetailStack: typeof adminUI.RecordDetailStack } = adminUI;
+const PageStack = layouts.PageStack ?? layouts.RecordDetailStack;
+
 export function withMultimodalPageShell(Page: ComponentType): ComponentType {
   const existing = wrappedPageCache.get(Page);
   if (existing) return existing;
   function MultimodalPageShell() {
-    return (
-      <div className={styles.pageShell}>
-        <Page />
-      </div>
-    );
+    return <PageStack><Page /></PageStack>;
   }
   MultimodalPageShell.displayName = `MultimodalPageShell(${Page.displayName ?? Page.name ?? "Page"})`;
   wrappedPageCache.set(Page, MultimodalPageShell);
@@ -133,6 +134,9 @@ export function StatusPill({ tone, children }: { tone: DataTableStatusTone; chil
 export function MultimodalList<Row extends object>({
   query,
   queryKey,
+  title,
+  extra,
+  initiallyHidden,
   pagination,
   columns,
   rowKey,
@@ -144,6 +148,9 @@ export function MultimodalList<Row extends object>({
 }: {
   query: CoreListQuery<Row> & { isPlaceholderData?: boolean };
   queryKey: readonly unknown[];
+  title?: ReactNode;
+  extra?: ReactNode;
+  initiallyHidden?: readonly string[];
   pagination: { offset: number; limit: number; onChange: (offset: number, limit: number) => void };
   columns: ColumnType<Row>[];
   rowKey: NonNullable<TableProps<Row>["rowKey"]>;
@@ -165,7 +172,8 @@ export function MultimodalList<Row extends object>({
   const busy = loading || query.isFetching || Boolean(query.error);
 
   return (
-    <ListSection controls={controls}>
+    <ListSection title={title} extra={extra} controls={query.error ? undefined : controls}>
+      {query.error && controls ? <ListFilterBar>{controls}</ListFilterBar> : null}
       <QueryState
         loading={false}
         error={query.error}
@@ -173,6 +181,7 @@ export function MultimodalList<Row extends object>({
         transitionKey={JSON.stringify([queryKey, Boolean(query.error && !page)])}
       >
         <Table<Row>
+          {...(initiallyHidden && { initiallyHidden })}
           columns={columns}
           rowKey={rowKey}
           dataSource={page?.rows}

@@ -3,7 +3,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import { compare, decimal, exact } from "../billing/decimal";
 import { cargoBalances, planConflict, positionAvailability, quantity, sumQuantity } from "../transport-plans/rules";
-import { WaybillCargoOptions, WaybillDocumentsProjection, WaybillRecordSchema, WaybillTaskSchema, WaybillTasksPage, WaybillTasksQuery, DirectContractTaskQuery, DirectContractTaskSchema, ReverseWaybillTaskQuery, ReverseWaybillTaskSchema,
+import { DispatchSummary, WaybillCargoOptions, WaybillDocumentsProjection, WaybillRecordSchema, WaybillTaskSchema, WaybillTasksPage, WaybillTasksQuery, DirectContractTaskQuery, DirectContractTaskSchema, ReverseWaybillTaskQuery, ReverseWaybillTaskSchema,
   TripCapacityOptions, WaybillsQuery, type WaybillRecord, type WaybillRecordKind } from "./contracts";
 import { assignmentResources, overlaps, tripTargets } from "./rules";
 import { WaybillsWorkflow, waybillDenied } from "./context";
@@ -34,10 +34,13 @@ export class MultimodalWaybillsService {
   }
   assertReceipt(context: WaybillsContext, receipt: Parameters<WaybillsWorkflow["assertReceipt"]>[1]) { return this.workflow.assertReceipt(context, receipt); }
   async assertReadIn(context: WaybillsContext, enterpriseId: string, record: WaybillRecord) {
+    await this.readBasis(context, enterpriseId, record);
+  }
+  private async readBasis(context: WaybillsContext, enterpriseId: string, record: WaybillRecord) {
     await this.workflow.enterprise(context, enterpriseId, "waybills:read");
     const { value, kind } = record, operator = "operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId;
     if (value.tenantId !== context.access.tenantId || operator !== enterpriseId && !(kind === "waybill" && value.enterpriseId === enterpriseId && value.state !== "draft")) waybillDenied("运输对象不属于当前受权企业");
-    if (record.kind === "waybill") await this.workflow.basis(context, record.value, "read");
+    if (record.kind === "waybill") return this.workflow.basis(context, record.value, "read");
   }
   private read<Result>(principal: CorePrincipal, enterpriseId: string, work: (context: WaybillsContext) => Promise<Result>) {
     return this.workflow.execution.run({ principal, permission: "waybills:read", purpose: "business" }, async (store, access) => {
@@ -46,10 +49,26 @@ export class MultimodalWaybillsService {
   }
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = WaybillsQuery.parse(input);
+    if (query.summary && query.kind !== "waybill") planConflict("仅运单可查询调度摘要");
     if (query.from && query.until && Date.parse(query.from) >= Date.parse(query.until)) planConflict("查询时间范围无效");
     return this.read(principal, enterpriseId, async context => {
       const page = await context.store.waybills.page(enterpriseId, query);
-      for (const record of page.rows) await this.assertReadIn(context, enterpriseId, record); return page;
+      const dispatch = [];
+      for (const record of page.rows) {
+        const basis = await this.readBasis(context, enterpriseId, record);
+        if (!query.summary || !basis || record.kind !== "waybill") continue;
+        // 只摘取本次核权所用的原段与执行方，不能把卖方当作受托承运企业。
+        const bill = record.value, { order, commission, segment } = basis;
+        if (order.id !== bill.orderId || order.tenantId !== bill.tenantId || segment.id !== bill.segmentId || segment.mode !== bill.mode)
+          planConflict("运单与原运输段不一致");
+        const seller = order.acceptedQuote?.seller, supplier = commission?.supplier;
+        const operatorName = commission?.arrangement === "delegated"
+          ? supplier?.linkedEnterpriseId === bill.operatorEnterpriseId ? supplier.legalName : undefined
+          : seller?.id === bill.operatorEnterpriseId && seller.tenantId === bill.tenantId ? seller.legalName : undefined;
+        dispatch.push(DispatchSummary.parse({ waybillId: bill.id, revision: bill.revision, segmentId: segment.id,
+          segmentTitle: segment.title, contractMode: order.projectScope?.mode, operatorName }));
+      }
+      return query.summary ? { ...page, dispatch } : page;
     });
   }
   get(principal: CorePrincipal, enterpriseId: string, kind: WaybillRecordKind, id: string) {

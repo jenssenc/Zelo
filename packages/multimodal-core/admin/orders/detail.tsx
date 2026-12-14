@@ -5,14 +5,14 @@ import { ProjectPlansOverview } from "../../src/transport-plans/project-contract
 import { WaybillsPage, type Waybill } from "../../src/waybills/contracts";
 import { modeLabels, useMultimodalListState } from "../transport-resources/shared";
 import { transportUnit, waybillStates } from "../waybills/shared";
-import { SearchField, Segmented } from "@rental-os/platform-admin/ui";
+import { ListFilterItem, SearchField, Segmented } from "@rental-os/platform-admin/ui";
 import { useQuery } from "@tanstack/react-query";
 import { DataTableText, Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { OrderDocumentSchema, OrderRecordKind, OrdersPage, ReceiveInquiry, RegisterSignature, ReviewQuote, SubmitQuote, SubmitServiceDelivery } from "../../src/orders/contracts";
 import { ConfirmTrunkFormation, TrunkFormationPreview } from "../../src/orders/trunk-formation-contracts";
 import { ReleaseTrunkFailure, TrunkFailureChoices } from "../../src/orders/trunk-failure-contracts";
-import { columnRole, MultimodalList, RowActions, RowAction, StatusPill, ShortCode, shortAt, TabularText } from "../list-ui";
+import { columnRole, MultimodalList, RowActions, RowAction, StatusPill, ShortCode, shortAt } from "../list-ui";
 import { OrderAcceptanceFacts } from "./acceptance";
 import { orderStatus, readInquiry, InquiryFacts, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
 
@@ -37,7 +37,7 @@ function ContractWaybills({ enterpriseId, orderId, projectId, locked }: { enterp
     { mode: undefined as string | undefined, state: undefined as string | undefined, search: "", offset: 0, limit: 10 });
   const [term, setTerm] = useState(filters.search ?? "");
   const search = (raw: string) => {
-    const value = raw.trim(); setTerm(value); update({ ...filters, search: value, offset: 0 });
+    const value = raw.trim().slice(0, 160); setTerm(value); update({ ...filters, search: value, offset: 0 });
   };
   const key = [...queryKey, "contract-waybills", enterpriseId, orderId, filters];
   const bills = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
@@ -67,17 +67,21 @@ function ContractWaybills({ enterpriseId, orderId, projectId, locked }: { enterp
     return match && original?.segments.find(s => s.id === match.segmentId && s.mode === bill.mode)?.title;
   };
   const title = overview ? (overview.mode === "SINGLE_LEAD" ? "主承运合同运单" : "本方直签合同运单") : "合同运单";
-  return <ListSection title={title}>
-    <MultimodalList<Waybill> query={bills} queryKey={key} rowKey="id" caption="合同运单"
+  return <MultimodalList<Waybill> title={title} query={bills} queryKey={key} rowKey="id" caption="合同运单"
       pagination={{ offset: filters.offset, limit: filters.limit, onChange: (offset, limit) => update({ ...filters, offset, limit }) }}
       controls={<>
-        <SearchField label="查询合同运单" placeholder="运单号、订单号或承运单号" value={term}
+        <SearchField label="查询合同运单" placeholder="运单号、合同号或承运原单号" value={term}
           onValueChange={value => { setTerm(value); if (!value) search(""); }} onSearch={search} />
-        <Select aria-label="合同运单装运状态" placeholder="全部装运状态" allowClear value={filters.state}
-          options={["draft", "planned", "loaded", "departed", "arrived", "handover", "completed", "cancelled"].map(value => ({ value, label: waybillStates[value] }))}
-          onChange={state => update({ ...filters, state, offset: 0 })} />
         <Segmented aria-label="合同运单运输方式" value={filters.mode ?? "all"} options={options({ all: "全部", ...modeLabels })}
-        onChange={mode => update({ ...filters, mode: mode === "all" ? undefined : String(mode), offset: 0 })} />
+          onChange={mode => update({ ...filters, mode: mode === "all" ? undefined : String(mode), offset: 0 })} />
+        <ListFilterItem label="装运状态" active={Boolean(filters.state)}>
+          <Select aria-label="合同运单装运状态" placeholder="全部状态" allowClear value={filters.state}
+            options={["draft", "planned", "loaded", "departed", "arrived", "handover", "completed", "cancelled"].map(value => ({ value, label: waybillStates[value] }))}
+            onChange={state => update({ ...filters, state, offset: 0 })} />
+        </ListFilterItem>
+        {(term || filters.search || filters.state || filters.mode) && <Button data-list-filter-reset="" onClick={() => {
+          setTerm(""); update({ offset: 0, limit: filters.limit, mode: undefined, state: undefined, search: "" });
+        }}>清除筛选</Button>}
       </>}
       columns={[
         { title: "运单号 / 方式", key: "number", ...columnRole.primary(176), render: (_, row) =>
@@ -88,15 +92,14 @@ function ContractWaybills({ enterpriseId, orderId, projectId, locked }: { enterp
           row.cargo.map(line => line.title + " " + line.quantity + " " + transportUnit(line.unit)).join("、") },
         { title: "装运状态", key: "state", ...columnRole.status(122), render: (_, row) =>
           <StatusPill tone={row.state === "completed" ? "success" : row.state === "departed" || row.state === "arrived" ? "info" : "neutral"}>{waybillStates[row.state] ?? row.state}</StatusPill> },
-        { title: "实际发运", key: "departed", ...columnRole.dateTime(), render: (_, row) => <TabularText>{shortAt(row.departedAt, "—")}</TabularText> },
-        { title: "实际到达", key: "arrived", ...columnRole.dateTime(), render: (_, row) => <TabularText>{shortAt(row.arrivedAt, "—")}</TabularText> },
+        { title: "实际发运 / 到达", key: "actual", ...columnRole.dateTime(), render: (_, row) =>
+          <DataTableText primary={shortAt(row.departedAt, "未发运")} secondary={shortAt(row.arrivedAt, "未到达")} /> },
         { title: "操作", ...columnRole.actions(), render: (_, row) => <RowActions>
           {row.tripId && row.operatorEnterpriseId === enterpriseId && <RowAction disabled={locked || bills.isFetching}
             onClick={() => navigate("waybills-linked-trip", { enterpriseId, sourceWaybillId: row.id, recordId: row.tripId! })}>查看趟次</RowAction>}
           <RowAction disabled={locked || bills.isFetching}
           onClick={() => navigate("waybills-detail", { enterpriseId, kind: "waybill", recordId: row.id })}>查看运单</RowAction></RowActions> }
-      ]} />
-  </ListSection>;
+      ]} />;
 }
 
 function OrderDetail() {
@@ -234,7 +237,7 @@ function OrderDetail() {
       header={<CorePage<Values> title={title} actions={actions}>{null}</CorePage>}>
       <OrderOperationFeedback operation={operation} error={editor.error} />
       {document?.kind === "order" && document.value.kind === "transport" && can("waybills:read") &&
-        <ContractWaybills enterpriseId={enterpriseId} orderId={document.value.id} projectId={document.value.projectScope?.projectId} locked={editor.dirty || editor.busy || operation.unknown} />}
+        <ContractWaybills key={document.value.id} enterpriseId={enterpriseId} orderId={document.value.id} projectId={document.value.projectScope?.projectId} locked={editor.dirty || editor.busy || operation.unknown} />}
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
         {allowed && active && !query.isFetching && document?.kind === "order" && document.value.kind === "transport"
           && document.value.id === recordId && document.value.enterpriseId === enterpriseId &&

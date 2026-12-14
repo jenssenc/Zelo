@@ -52,6 +52,7 @@ export function useEnterpriseWorkAccess(enterpriseId: string, operation: "orders
   const current = enabled && scope.isSuccess && scope.isFetchedAfterMount && !scope.isPlaceholderData ? scope.data : undefined;
   const member = current && !current.platform && current.rows.find(row => row.enterpriseId === enterpriseId);
   return { pending: enabled && scope.isPending, error: scope.error, retry: () => scope.refetch({ throwOnError: true }),
+    canPlan: !!member && ["administrator", "business", "dispatch", "operations"].includes(member.role),
     platform: current?.platform, active: !!member && member.state === "active",
     allowed: !!member && (member.role === "administrator" || (operation === "orders" ? member.role === "business" : ["dispatch", "operations"].includes(member.role))) };
 }
