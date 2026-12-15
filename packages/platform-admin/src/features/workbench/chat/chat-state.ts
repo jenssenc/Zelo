@@ -27,7 +27,7 @@ export const uid = () => crypto.randomUUID();
 
 export function fromMessages(id: string, title: string, messages: AiChatMessage[], group = 'Today'): ChatConversation {
   let parent = ROOT;
-  const choices: Record<string, string> = {};
+  const choices: Record<string, string> = Object.create(null);
   const nodes = messages.map(message => {
     const node = { ...message, parent };
     choices[parent] = node.id;
@@ -38,12 +38,16 @@ export function fromMessages(id: string, title: string, messages: AiChatMessage[
 }
 
 export function visibleMessages(chat: ChatConversation): ChatNode[] {
-  const result: ChatNode[] = [], visited = new Set<string>();
+  const result: ChatNode[] = [];
+  // Keep the first occurrence, as in the original history reader. Consuming
+  // each id also bounds traversal if an older choice points back to itself.
+  const remaining = new Map<string, ChatNode>();
+  for (const node of chat.nodes) if (!remaining.has(node.id)) remaining.set(node.id, node);
   let next = chat.choices[ROOT];
-  while (next && !visited.has(next)) {
-    visited.add(next);
-    const node = chat.nodes.find(item => item.id === next);
+  while (next) {
+    const node = remaining.get(next);
     if (!node) break;
+    remaining.delete(next);
     result.push(node);
     next = chat.choices[node.id];
   }

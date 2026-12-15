@@ -1,7 +1,7 @@
 /** Shared conversational UI adapted from the original Rental AI chat archive.
  * Renders the visible thread only. The host owns admission, tools and receipts. */
 import { usePrefersReducedMotion } from '@/lib/usePrefersReducedMotion';
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Dispatch, type SetStateAction } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Dispatch, type SetStateAction } from 'react';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Database, FileText, Plus, Pencil, RotateCcw, Search, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp, X, AlertCircle, Zap } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { ChatSource, ChatTool } from './chat-state';
@@ -51,7 +51,7 @@ export type AiChatProps = {
   queuedPrompt?: { id: string; text: string; chatId: string } | null;
   onQueuedPromptUsed?: () => void;
 };
-type ActiveReply = { abort: AbortController; chatId: string; nodeId: string };
+const noVersions: ChatNode[] = [];
 
 type ChatContentLinks = 'web' | 'sources' | 'none';
 export type AgentChatPresentation = {
@@ -159,7 +159,6 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
     });
     const [localActiveId, setLocalActiveId] = useState<string | null>(() => initialMessages ? 'initial' : history?.[0]?.id ?? null);
     const chats = store ? store.chats : localChats;
-    const historyChats = historyConversationIds ? chats.filter(chat => historyConversationIds.includes(chat.id)) : chats;
     const setChats = store?.setChats ?? setLocalChats;
     const activeId = store ? store.activeId : localActiveId;
     const setActiveId = (id: string | null) => { if (store) { if (id) store.setActiveId(id); } else setLocalActiveId(id); };
@@ -174,36 +173,60 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
     const setDraft = host?.composer?.onChange ?? setLocalDraft;
     const changeDraft = (value: string) => { setEditConflict(false); setDraft(value); };
     const liveComposer = useRef({ activeId, draft, setDraft, mounted: false });
-    liveComposer.current = { ...liveComposer.current, activeId, draft, setDraft };
-    useEffect(() => { liveComposer.current.mounted = true; return () => { liveComposer.current.mounted = false; }; }, []);
+    useLayoutEffect(() => {
+      liveComposer.current = { activeId, draft, setDraft, mounted: true };
+      return () => { liveComposer.current.mounted = false; };
+    }, [activeId, draft, setDraft]);
     const [menu, setMenu] = useState<'chats' | 'models' | null>(null), [announcement, setAnnouncement] = useState(host.notice);
     const [busy, setBusy] = useState(false), [atBottom, setAtBottom] = useState(true);
-    const flight = useRef<ActiveReply | null>(null), root = useRef<HTMLElement>(null), thread = useRef<HTMLDivElement>(null), composer = useRef<HTMLTextAreaElement>(null), files = useRef<HTMLInputElement>(null);
+    const flight = useRef<(() => void) | null>(null), root = useRef<HTMLElement>(null), thread = useRef<HTMLDivElement>(null), composer = useRef<HTMLTextAreaElement>(null), files = useRef<HTMLInputElement>(null);
     const chatsButton = useRef<HTMLButtonElement>(null), modelsButton = useRef<HTMLButtonElement>(null);
     const modelPopup = useRef<HTMLDivElement>(null), modelFocus = useRef(false);
-    const scrollPositions = useRef<Record<string, { top: number; follow: boolean }>>({});
-    const follow = useRef(true), localObjectUrls = useRef<string[]>([]), currentChats = useRef(chats);
+    const scrollPositions = useRef(new Map<string, { top: number; follow: boolean }>());
+    const follow = useRef(true), localObjectUrls = useRef<string[]>([]);
     const objectUrls = store?.objectUrls ?? localObjectUrls;
     const followingFrame = useRef(0), lastScrollTop = useRef(0);
     const requestFollow = useRef<(() => void) | null>(null);
     const menuId = useId();
-    currentChats.current = chats;
+    const historyGroups = useMemo(() => {
+      if (menu !== 'chats') return [];
+      const ids = historyConversationIds && new Set(historyConversationIds);
+      const groups = new Map<string, ChatConversation[]>();
+      for (const item of chats) {
+        if (ids && !ids.has(item.id)) continue;
+        const group = item.group ?? '今天';
+        const rows = groups.get(group);
+        if (rows) rows.push(item);
+        else groups.set(group, [item]);
+      }
+      return [...groups];
+    }, [menu, chats, historyConversationIds]);
     const chat = chats.find(item => item.id === activeId);
-    const messages = chat ? visibleMessages(chat) : [];
-    const mutate = useCallback((id: string, update: (value: ChatConversation) => ChatConversation) => setChats(previous => previous.map(value => value.id === id ? update(value) : value)), []);
+    const messages = useMemo(() => chat ? visibleMessages(chat) : [], [chat]);
+    const versions = useMemo(() => {
+      const groups = { user: new Map<string, ChatNode[]>(), assistant: new Map<string, ChatNode[]>() };
+      for (const node of chat?.nodes ?? []) {
+        const group = groups[node.role];
+        const siblings = group.get(node.parent);
+        if (siblings) siblings.push(node);
+        else group.set(node.parent, [node]);
+      }
+      return groups;
+    }, [chat?.nodes]);
+    const mutate = useCallback((id: string, update: (value: ChatConversation) => ChatConversation) => setChats(previous => previous.map(value => value.id === id ? update(value) : value)), [setChats]);
     const cancelReply = useCallback(() => {
-      const reply = flight.current;
-      if (!reply) return false;
+      const cancel = flight.current;
+      if (!cancel) return false;
       // Invalidate this response before aborting its transport. A late iterator
       // must not alter a replacement reply or another conversation's node.
-      flight.current = null; reply.abort.abort();
-      mutate(reply.chatId, chat => {
-        const node = chat.nodes.find(item => item.id === reply.nodeId);
-        return node?.status === 'thinking' || node?.status === 'streaming' ? updateNode(chat, reply.nodeId, { status: 'stopped' }) : chat;
-      });
+      flight.current = null;
+      cancel();
       return true;
-    }, [mutate]);
-    const stop = () => { if (cancelReply()) setAnnouncement('回复已停止'); setBusy(false); };
+    }, []);
+    const stop = useCallback(() => {
+      if (cancelReply()) setAnnouncement('回复已停止');
+      setBusy(false);
+    }, [cancelReply]);
     const stopFromControl = () => { if (!flight.current) return; stop(); host?.onStop?.(); };
     useEffect(() => () => { cancelReply(); if (!store?.objectUrls) objectUrls.current.forEach(url => URL.revokeObjectURL(url)); }, [cancelReply]);
     useEffect(() => {
@@ -235,7 +258,7 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
     useEffect(() => { if (!host?.composer) setLocalDraft(''); setAttachments([]); setMenu(null); }, [activeId]);
     useEffect(() => { setEditConflict(false); }, [activeId, draft]);
     const saveScroll = useCallback(() => {
-      if (activeId && thread.current) scrollPositions.current[activeId] = { top: thread.current.scrollTop, follow: follow.current };
+      if (activeId && thread.current) scrollPositions.current.set(activeId, { top: thread.current.scrollTop, follow: follow.current });
     }, [activeId]);
     const followLatest = useCallback(() => { follow.current = true; requestFollow.current?.(); }, []);
     const pauseFollowing = (element: HTMLDivElement) => {
@@ -261,7 +284,7 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
     useLayoutEffect(() => {
       const element = thread.current;
       if (!element) return;
-      const position = activeId ? scrollPositions.current[activeId] : undefined;
+      const position = activeId ? scrollPositions.current.get(activeId) : undefined;
       const restoredTop = position && !position.follow ? position.top : element.scrollHeight;
       follow.current = position?.follow ?? true;
       element.scrollTop = activeId ? restoredTop : 0;
@@ -294,8 +317,17 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
     const run = useCallback(async (targetChat: ChatConversation, parent: string, context: AiChatMessage[], chosenModel: ChatModel) => {
       if (flight.current) return false;
       const abort = new AbortController(), id = uid();
-      const reply = { abort, chatId: targetChat.id, nodeId: id }; flight.current = reply;
-      const ownsReply = () => flight.current === reply && !abort.signal.aborted;
+      // Bind cancellation to the store that accepted this reply, even if a
+      // parent supplies a new dispatch function on its next render.
+      const cancel = () => {
+        abort.abort();
+        mutate(targetChat.id, value => {
+          const node = value.nodes.find(item => item.id === id);
+          return node?.status === 'thinking' || node?.status === 'streaming' ? updateNode(value, id, { status: 'stopped' }) : value;
+        });
+      };
+      flight.current = cancel;
+      const ownsReply = () => flight.current === cancel && !abort.signal.aborted;
       const displayModel = host?.pendingReplyModel ?? chosenModel;
       mutate(targetChat.id, value => appendNode(value, { id, parent, role: 'assistant', content: '', model: displayModel, status: 'thinking', tools: [], sources: [] }));
       setBusy(true);
@@ -331,14 +363,14 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
         setAnnouncement('Reply failed');
         return false;
       } finally {
-        if (flight.current === reply) { flight.current = null; setBusy(false); }
+        if (flight.current === cancel) { flight.current = null; setBusy(false); }
       }
     }, [mutate, respond, host.language, host?.onReplyStarted, host?.pendingReplyModel, followLatest]);
     const send = (text = draft) => {
       if (disabled || flight.current || (!text.trim() && !attachments.length) || model.disabled || !host.canSend(text)) return;
       let target = chat;
       if (!target) { target = fromMessages(uid(), text.trim().slice(0, 42) || 'Attachments', []); setChats(previous => [target!, ...previous]); setActiveId(target.id); }
-      const path = visibleMessages(target);
+      const path = messages;
       const user: ChatNode = { id: uid(), role: 'user', parent: path.at(-1)?.id ?? ROOT,
         content: host?.preserveInput ? text : text.trim(), attachments };
       mutate(target.id, value => appendNode(value, user));
@@ -368,42 +400,62 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
       try { await navigator.clipboard.writeText(text); setAnnouncement('已复制'); }
       catch { setAnnouncement('Copy unavailable. Select the text and copy it manually.'); }
     }, []);
-    const editMessage = (message: ChatNode, text: string) => {
-      if (!chat || disabled || flight.current || host?.readOnly) return false;
-      if (draft && draft !== text) {
+    // Typing should not invalidate every earlier message. Read the committed
+    // composer only on interaction and reject events from a previous chat.
+    const chatId = chat?.id;
+    const editMessage = useCallback((_message: ChatNode, text: string) => {
+      const current = liveComposer.current;
+      if (!chatId || !current.mounted || current.activeId !== chatId || disabled || flight.current) return false;
+      if (current.draft && current.draft !== text) {
         setEditConflict(true);
         setAnnouncement(host.editAsDraft?.conflict ?? (host.language === 'en-US' ? 'Keep or clear the current draft first.' : '请先处理当前草稿。'));
         composer.current?.focus();
         return false;
       }
-      changeDraft(text);
+      setEditConflict(false);
+      current.setDraft(text);
       composer.current?.focus();
       return true;
-    };
-    const retry = (message: ChatNode) => {
-      if (disabled || flight.current || host.readOnly) return;
+    }, [chatId, disabled, host.editAsDraft?.conflict, host.language]);
+    const retry = useCallback((message: ChatNode) => {
+      if (disabled || flight.current || liveComposer.current.activeId !== chatId) return;
       host.onRetry?.(message.id);
-    };
-    const pickVersion = (message: ChatNode) => {
-      if (!chat) return;
-      stop(); mutate(chat.id, value => ({ ...value, choices: { ...value.choices, [message.parent]: message.id } }));
+    }, [chatId, disabled, host.onRetry]);
+    const pickVersion = useCallback((message: ChatNode) => {
+      if (!chatId || liveComposer.current.activeId !== chatId) return;
+      stop(); mutate(chatId, value => ({ ...value, choices: { ...value.choices, [message.parent]: message.id } }));
       setAnnouncement('已切换消息版本');
-    };
-    const feedback = (message: ChatNode, value: 'up' | 'down') => {
-      if (!chat) return;
+    }, [chatId, mutate, stop]);
+    const feedback = useCallback((message: ChatNode, value: 'up' | 'down') => {
+      if (!chatId || liveComposer.current.activeId !== chatId) return;
       const next = message.feedback === value ? null : value;
-      mutate(chat.id, item => updateNode(item, message.id, { feedback: next }));
+      mutate(chatId, item => updateNode(item, message.id, { feedback: next }));
       onFeedback?.(message, next);
       setAnnouncement(onFeedback ? 'Feedback recorded' : '评价已保存在本地');
-    };
+    }, [chatId, mutate, onFeedback]);
     const switchChat = (id: string | null) => {
-      saveScroll(); stop(); setActiveId(id); setMenu(null); setDraft(''); setAttachments([]); setAnnouncement(id ? 'Conversation opened' : '新对话');
+      setMenu(null);
+      if (id && id === activeId) return;
+      saveScroll();
+      stop();
+      if (!host.composer) setLocalDraft('');
+      setAttachments([]);
+      setActiveId(id);
+      setAnnouncement(id ? 'Conversation opened' : '新对话');
       if (!id) onNewChat?.();
       composer.current?.focus();
     };
     const closeMenu = () => { const trigger = menu === 'chats' ? chatsButton : modelsButton; setMenu(null); trigger.current?.focus(); };
     const english = host?.language === 'en-US';
     const text = (zh: string, en: string) => english ? en : zh;
+    const turns = useMemo(() => messages.map(message => {
+      const siblings = versions[message.role].get(message.parent)!;
+      return <MessageTurn key={message.id} message={message} siblings={siblings.length > 1 ? siblings : noVersions}
+        onVersion={pickVersion} onEdit={editMessage} onRetry={host.onRetry ? retry : undefined} onCopy={copy} onFeedback={feedback}
+        busy={busy || disabled} hosted readOnly={host.readOnly} english={english} links={host.demoSourceLinks ? 'sources' : 'none'}
+        editDraftLabel={host.editAsDraft?.label} originalReplyLabel={host.originalReplyLabel} renderText={host.renderText} />;
+    }), [messages, versions, pickVersion, editMessage, host.onRetry, retry, copy, feedback, busy, disabled, host.readOnly, english,
+      host.demoSourceLinks, host.editAsDraft?.label, host.originalReplyLabel, host.renderText]);
     const hostedEmpty = () => host?.emptyState?.({ hasDraft: Boolean(draft.trim()), disabled: disabled || busy,
       fill: value => {
         if (disabled || busy || draft.trim() || !value.trim() || host?.maxInputLength !== undefined && value.length > host.maxInputLength) return;
@@ -414,7 +466,16 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
     }}>
       {host?.header !== false && <header className="chat-header">
         <div className="chat-menu-anchor" data-chat-menu="chats"><button ref={chatsButton} className="chat-title-button" aria-label={`最近对话，当前：${chat?.title ?? '新对话'}`} aria-expanded={menu === 'chats'} aria-haspopup="menu" aria-controls={menu === 'chats' ? menuId : undefined} onClick={() => { if (menu !== 'chats') host?.onHistory?.(); setMenu(menu === 'chats' ? null : 'chats'); }}><span>{chat?.title ?? '新对话'}</span><ChevronDown size={13} /></button>
-          {menu === 'chats' && <div id={menuId} className="chat-menu chat-history-menu" role="menu" aria-label="最近对话" onKeyDown={menuKeys}><button role="menuitem" onClick={() => switchChat(null)}><SquarePen size={16} />新对话</button><div className="chat-menu-divider" role="separator" />{[...new Set(historyChats.map(item => item.group ?? '今天'))].map(group => <div role="group" aria-label={group} key={group}><span className="chat-menu-label">{group}</span>{historyChats.filter(item => (item.group ?? '今天') === group).map(item => <button type="button" key={item.id} role="menuitemradio" aria-checked={item.id === activeId} onClick={() => switchChat(item.id)}><span>{item.title}</span>{item.id === activeId && <Check size={14} />}</button>)}</div>)}</div>}
+          {menu === 'chats' && <div id={menuId} className="chat-menu chat-history-menu" role="menu" aria-label="最近对话" onKeyDown={menuKeys}>
+            <button role="menuitem" onClick={() => switchChat(null)}><SquarePen size={16} />新对话</button>
+            <div className="chat-menu-divider" role="separator" />
+            {historyGroups.map(([group, rows]) => <div role="group" aria-label={group} key={group}>
+              <span className="chat-menu-label">{group}</span>
+              {rows.map(item => <button type="button" key={item.id} role="menuitemradio" aria-checked={item.id === activeId} onClick={() => switchChat(item.id)}>
+                <span>{item.title}</span>{item.id === activeId && <Check size={14} />}
+              </button>)}
+            </div>)}
+          </div>}
         </div>
         <div className="chat-header-end">{headerActions}<button className="chat-icon" aria-label="新对话" title="新对话" onClick={() => switchChat(null)}><SquarePen size={18} /></button></div>
       </header>}
@@ -424,9 +485,7 @@ export function createAgentChat(presentation: AgentChatPresentation = {}) {
           if (event.target === event.currentTarget && (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || event.key === ' ' && event.shiftKey))
             pauseFollowing(event.currentTarget);
         }} onScroll={event => trackScroll(event.currentTarget)}>
-        <div className="chat-column" key={activeId ?? 'empty'}>{messages.length ? messages.map(message => <MessageTurn key={message.id} message={message} siblings={chat!.nodes.filter(item => item.parent === message.parent && item.role === message.role)} onVersion={pickVersion} onEdit={editMessage} onRetry={host.onRetry ? retry : undefined} onCopy={copy} onFeedback={feedback} busy={busy || disabled} hosted readOnly={host?.readOnly} english={english}
-        links={host.demoSourceLinks ? 'sources' : 'none'}
-        editDraftLabel={host?.editAsDraft?.label} originalReplyLabel={host?.originalReplyLabel} renderText={host?.renderText} />)
+        <div className="chat-column" key={activeId ?? 'empty'}>{turns.length ? turns
         : hostedEmpty() ?? <div className="chat-empty"><h2>{greeting}</h2><div className="chat-suggestions">{suggestions.slice(0, 3).map(suggestion => <button key={suggestion.label} onClick={() => send(suggestion.prompt ?? suggestion.label)}>{suggestion.icon === 'database' ? <Database size={17} /> : suggestion.icon === 'search' ? <Search size={17} /> : <Zap size={17} />}<span>{suggestion.label}</span><ArrowUp size={14} /></button>)}</div></div>}</div></div>
         {!atBottom && messages.length > 0 && <button className="chat-jump" aria-label={text('回到最新消息', 'Jump to latest message')} onClick={followLatest}><ArrowDown size={16} /></button>}
       </div>
