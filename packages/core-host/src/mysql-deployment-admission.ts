@@ -3,6 +3,7 @@
  * canonical、不可变原收据及原审计同事务；失 COMMIT 应答只按原操作核对，不重试。
  */
 import { createHash, randomUUID } from "node:crypto";
+import { join, sqltag as sql } from "@prisma/client/runtime/library";
 import {
   CoreDeploymentAdmissionStateSchema, CoreIdSchema,
   type CoreDeploymentAdmissionState, type CoreDeploymentAdmissionObservation, type CorePrincipal
@@ -63,6 +64,46 @@ function duplicate(error: unknown): boolean {
     || error.code === "P2010" && object(error.meta) && (error.meta.code === "1062" || error.meta.code === 1062));
 }
 
+function observeCurrent(coreId: string, found?: Row[]): CoreDeploymentAdmissionObservation {
+  if (found) {
+    if (!found.length) return { coreId, state: "unknown", reason: "尚未登记部署准入" };
+    if (found.length !== 1) return { coreId, state: "unknown", reason: "部署准入当前记录不唯一" };
+    try { return canonical(found[0], coreId); } catch { /* 损坏只影响该 Core。 */ }
+  }
+  return { coreId, state: "unknown", reason: "部署准入当前记录不可核定" };
+}
+
+/** 仅供会话目录在授权与分配锁之后读取。按模块名取共享锁，观察只在本次原事务使用。 */
+export async function readMysqlCoreDeploymentAdmissions(tx: Reader, selected: readonly string[]) {
+  const ids = [...new Set(selected.map(value => CoreIdSchema.parse(value)))].sort();
+  const observations = new Map<string, CoreDeploymentAdmissionObservation>();
+  if (ids.length === 1) {
+    observations.set(ids[0], await createMysqlCoreDeploymentAdmission(tx).readCurrent(ids[0]));
+    return observations;
+  }
+  const batchSize = 128;
+  for (let offset = 0; offset < ids.length; offset += batchSize) {
+    const batch = ids.slice(offset, offset + batchSize);
+    const byModule = new Map<string, Row[]>(batch.map(coreId => [moduleName(coreId), []]));
+    try {
+      const found = rows(await tx.$queryRaw(sql`
+        SELECT id, tenantId, module, versionNo, status, content FROM SystemParameterSet
+        WHERE tenantId = ${tenantId} AND module IN (${join([...byModule.keys()])}) AND versionNo = 1
+        ORDER BY module LOCK IN SHARE MODE`));
+      for (const row of found) {
+        const entries = typeof row.module === "string" && byModule.get(row.module);
+        if (!entries) throw new CoreAccessError("core_unavailable", "部署准入返回了未请求的模块");
+        entries.push(row);
+      }
+    } catch {
+      // 整批来源不可核定时不能采用部分返回值，也不在原事务里重派查询。
+      byModule.clear();
+    }
+    for (const id of batch) observations.set(id, observeCurrent(id, byModule.get(moduleName(id))));
+  }
+  return observations;
+}
+
 /** tx 必须为调用方业务原事务；这里不锁平台父 Tenant，也不另开只读事务。 */
 export function createMysqlCoreDeploymentAdmission(tx: Reader): CoreDeploymentAdmission {
   const readCurrent = async (value: string): Promise<CoreDeploymentAdmissionObservation> => {
@@ -71,12 +112,10 @@ export function createMysqlCoreDeploymentAdmission(tx: Reader): CoreDeploymentAd
       const found = rows(await tx.$queryRaw`
         SELECT id, tenantId, module, versionNo, status, content, operator FROM SystemParameterSet
         WHERE tenantId = ${tenantId} AND module = ${moduleName(coreId)} AND versionNo = 1 LOCK IN SHARE MODE`);
-      if (!found.length) return { coreId, state: "unknown", reason: "尚未登记部署准入" };
-      if (found.length !== 1) return { coreId, state: "unknown", reason: "部署准入当前记录不唯一" };
-      return canonical(found[0], coreId);
+      return observeCurrent(coreId, found);
     } catch {
       // 不向调用方暴露驱动原文，也不把损坏/读失败解释成 stopped 或 accepting。
-      return { coreId, state: "unknown", reason: "部署准入当前记录不可核定" };
+      return observeCurrent(coreId);
     }
   };
   return { readCurrent, async requireAccepting(coreId) {

@@ -4,6 +4,8 @@
 
 `@rental-os/platform-core-host` 把标准 Core 授权、绑定和 HTTP 接到真实公共身份、当前角色、有限数据库事务、订阅与审计。它不依赖 `apps/api`、Rental、shared 行业合同或生成的 Prisma 模型。具体 Core 和所需数据观察由宿主显式选择。[正式出口](package.json) · [公共身份服务](../platform-server/README.md) · [Core 合同](../core-contracts/README.md)
 
+[成员使用目录](src/platform-core-session.ts)在原事务锁定当前成员、租户授权与分配后，只取已登记且已分配的部署准入。单个 Core 沿原查询，多个 Core 按模块名每批最多 128 个取共享锁。缺行、重复或内容损坏的 Core 返回 `unknown`，整批查询失败时该批均为 `unknown`。返回前再次核当前成员和精确权限，目录中的部署状态只对本次观察有效。[MySQL 读取](../core-host/src/mysql-deployment-admission.ts)
+
 ## 企业工作能力配置
 
 [公共应用工厂](src/platform-core-application.ts) 装配 [企业配置服务](src/platform-core-ai-configuration.ts)，由 [Controller](src/core-ai-configuration.controller.ts)、原 Guard 和 [正式合同/OpenAPI](../core-contracts/src/ai-http.ts) 接入五个 POST 入口，前缀为 `/api/platform/core-host/ai-configuration/`：`configurations/read`、`templates/read`、`read`、`change`、`operations/read`。需要当前租户管理员，或全数据范围及原 `system:user:manage` 权限；管理能力不授予任何业务工具权限。旧应用不提供此服务时明确返回不可用。零Core或未贡献AI的Core没有可执行模板。
