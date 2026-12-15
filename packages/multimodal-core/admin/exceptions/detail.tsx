@@ -264,7 +264,8 @@ function Detail() {
       to: destination("transport-reverse-plan-change-edit", { enterpriseId, orderId: record.value.orderId,
         pickupId: record.value.proposal.reversePlan.sourcePlan.pickupId, changeRequestId: recordId, recordId: "new", mode: "new" }) });
   if (owner && record?.kind === "change_request" && record.value.state === "agreement_accepted" && record.value.operatorEnterpriseId === enterpriseId
-    && record.value.proposal.kind !== "terminate_returned_delivery" && can("exceptions:confirm")) actions.push({ id: "change-contract", kind: "navigate", label: "核对原合同减量实施",
+    && can("exceptions:confirm")) actions.push({ id: "change-contract", kind: "navigate",
+      label: record.value.proposal.kind === "terminate_returned_delivery" ? record.value.agreement?.contractExecution ? "查看本批交付终止结果" : "核对并实施本批交付终止" : "核对原合同减量实施",
       permissions: permit("exceptions:confirm"), disabled: operation.unknown || operation.busy || editor.busy || editor.dirty,
       to: destination("exceptions-change-contract", { enterpriseId, recordId }) });
   if (owner && record?.kind === "change_request" && record.value.state === "agreement_accepted" && record.value.operatorEnterpriseId === enterpriseId

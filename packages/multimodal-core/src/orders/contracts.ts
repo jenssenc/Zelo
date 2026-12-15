@@ -10,7 +10,7 @@ import { ContractProjectSnapshot, ProjectCoordinationResponse, ProjectResultRefe
 import { DemandAddress } from "./address-contracts";
 export { DemandAddress } from "./address-contracts";
 import { DemandAddressSelections, DemandAddressSnapshots } from "./address-selection";
-import { OrderContractAdjustment, ProjectReleasedContractReference } from "./contract-adjustment-contracts";
+import { OrderContractAdjustment, OrderReturnedDeliveryTermination, ProjectReleasedContractReference } from "./contract-adjustment-contracts";
 import { ReleasedTrunkConditionReference, TrunkFailureRelease } from "./trunk-failure-contracts";
 import { TrunkFormationCondition, TrunkFormationRecord } from "./trunk-formation-contracts";
 import { ContractMeasurementTolerance } from "./measurement-tolerance-contracts";
@@ -112,7 +112,8 @@ export const OrderSchema = z.object({ ...stamp, enterpriseId: Id, customerId: Id
   benefitReservation: BenefitReservationSchema.nullable(), signatures: z.array(ContractSignature).max(2),
   acceptedAt: At.nullable(), acceptedBy: PlatformId.nullable(), acceptanceEvidence: TransportEvidence.nullable(),
   externalSignatureConnection: z.literal("not_connected"), gateProjection: ContractGateProjection.nullable(),
-  contractAdjustments: z.array(OrderContractAdjustment).max(200).optional(), trunkFormation: TrunkFormationRecord.optional(), trunkFailureRelease: TrunkFailureRelease.optional() }).strict();
+  contractAdjustments: z.array(OrderContractAdjustment).max(200).optional(), returnedDeliveryTerminations: z.array(OrderReturnedDeliveryTermination).max(200).optional(),
+  trunkFormation: TrunkFormationRecord.optional(), trunkFailureRelease: TrunkFailureRelease.optional() }).strict();
 export type Order = z.infer<typeof OrderSchema>;
 export const RegisterSignature = z.object({ operationId: Id, expectedRevision: TransportRevision,
   party: z.enum(["customer", "enterprise"]), signedBy: title, signedAt: At, method: z.enum(["paper", "external_electronic"]), evidence: TransportEvidence }).strict();

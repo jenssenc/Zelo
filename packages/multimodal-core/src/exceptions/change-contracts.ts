@@ -83,7 +83,7 @@ export const ApplyTransportChangeContract = z.object({ operationId: Id, expected
   expectedAgreementHash: z.string().regex(/^[a-f0-9]{64}$/), evidence: Evidence }).strict();
 export const TransportChangeContractPreparation = z.object({ request: TransportChangeRequestSchema, current: TransportChangeImpact,
   availability: z.enum(["available", "not_connected", "unsupported", "already_applied", "source_changed"]), basisAccepted: z.boolean(), reasons: z.array(Evidence),
-  businessEffect: z.literal("reduce_unreceived_contract_obligation") }).strict();
+  businessEffect: z.enum(["reduce_unreceived_contract_obligation", "terminate_returned_delivery_obligation"]) }).strict();
 export type TransportChangeContractPreparation = z.infer<typeof TransportChangeContractPreparation>;
 export const TransportChangeCommissionsPreparation = z.object({ request: TransportChangeRequestSchema, current: TransportChangeImpact,
   choices: z.array(TransportChangeCommissionChoice), previewHash: z.string().regex(/^[a-f0-9]{64}$/), reasons: z.array(Evidence),

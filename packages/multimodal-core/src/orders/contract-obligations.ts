@@ -1,8 +1,8 @@
 /** 纯数量投影供原领域及两端读取；按订单历史版本重建有效义务，不写库、不引入服务端执行器。 */
-import { compare, decimal, exact } from "../billing/decimal";
+import { add, compare, decimal, exact, subtract } from "../billing/decimal";
 import { MultimodalError } from "../contracts";
 import type { DemandAllocation, Order } from "./contracts";
-import { OrderContractAdjustment } from "./contract-adjustment-contracts";
+import { OrderContractAdjustment, OrderReturnedDeliveryTermination } from "./contract-adjustment-contracts";
 import { TrunkFailureRelease } from "./trunk-failure-contracts";
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 
@@ -52,4 +52,36 @@ export function effectiveOrderAllocations(order: ObligationOrder): DemandAllocat
 }
 export function activeOrderAllocations(order: ObligationOrder): DemandAllocation[] {
   return effectiveOrderAllocations(order).filter(line => compare(decimal(line.quantity), exact(0n)) > 0);
+}
+
+/** 仅扣末段交付义务；承运有效量、项目成交份额和首接上限仍沿原账。 */
+export function remainingDeliveryObligations(order: ObligationOrder & Pick<Order, "returnedDeliveryTerminations">) {
+  const allocations = effectiveOrderAllocations(order), original = order.contractAdjustments ?? [],
+    ids = new Set(original.map(value => value.id)), requests = new Set(original.map(value => value.requestId)),
+    operations = new Set(original.map(value => value.operationId)), revisions = new Set(original.map(value => value.resultOrderRevision)),
+    returns = new Set<string>(), totals = new Map<string, ReturnType<typeof decimal>>();
+  let previousRevision = 0;
+  for (const input of order.returnedDeliveryTerminations ?? []) {
+    const term = OrderReturnedDeliveryTermination.parse(input);
+    if (term.tenantId !== order.tenantId || term.enterpriseId !== order.enterpriseId || term.orderId !== order.id
+      || term.customerUserId !== order.customerUserId || term.customerConfirmation.by !== order.customerUserId
+      || term.previousOrderRevision < previousRevision || term.resultOrderRevision !== term.previousOrderRevision + 1 || term.resultOrderRevision > order.revision
+      || ids.has(term.id) || requests.has(term.requestId) || operations.has(term.operationId) || revisions.has(term.resultOrderRevision)
+      || returns.has(term.returnedDelivery.dispositionId) || term.returnedDelivery.confirmationOperationId === term.operationId
+      || Date.parse(term.enterpriseConfirmation.at) > Date.parse(term.customerConfirmation.at) || Date.parse(term.customerConfirmation.at) > Date.parse(term.appliedAt)
+      || new Set(term.lines.map(line => line.lineId)).size !== term.lines.length) conflict("原退回终止的主体、版本、签署或数量来源不符");
+    ids.add(term.id); requests.add(term.requestId); operations.add(term.operationId); revisions.add(term.resultOrderRevision);
+    returns.add(term.returnedDelivery.dispositionId); previousRevision = term.resultOrderRevision;
+    for (const line of term.lines) {
+      const allocation = allocations.find(value => value.lineId === line.lineId && value.unit === line.unit), amount = decimal(line.quantity);
+      if (!allocation || compare(amount, exact(0n)) <= 0 || ["piece", "container", "vehicle"].includes(line.unit) && amount.numerator % amount.denominator !== 0n)
+        conflict("只可终止准确原合同货物行及其计量单位的未交付义务");
+      totals.set(line.lineId, add(totals.get(line.lineId) ?? exact(0n), amount));
+    }
+  }
+  return allocations.map(line => {
+    const terminated = totals.get(line.lineId) ?? exact(0n), required = subtract(decimal(line.quantity), terminated);
+    if (compare(required, exact(0n)) < 0) conflict("累计终止交付量不能超过原有效交付范围");
+    return { lineId: line.lineId, unit: line.unit, terminated, required };
+  });
 }

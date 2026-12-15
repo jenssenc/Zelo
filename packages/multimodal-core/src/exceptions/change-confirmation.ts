@@ -1,6 +1,6 @@
 /** 双方确认只从原版本及原收据核对；自身已核实施可用准确前序重建确认来源，其他事实变化仍拒绝。 */
 import { OrderSchema, type Order } from "../orders/contracts";
-import { effectiveOrderAllocations } from "../orders/contract-obligations";
+import { effectiveOrderAllocations, remainingDeliveryObligations } from "../orders/contract-obligations";
 import { planConflict } from "../transport-plans/rules";
 import type { TransportPlansRepository } from "../transport-plans/ports";
 import type { Commission } from "../transport-plans/contracts";
@@ -12,7 +12,8 @@ import { assertChangeCommissionCancellationIn } from "./change-commission-result
 
 const terms = TransportChangeAgreementSchema.omit({ customerDecision: true, executionStatus: true, contractExecution: true, commissionExecutions: true }).strip();
 const orderBody = (order: Order) => {
-  const { revision: _revision, updatedBy: _by, updatedAt: _at, gateProjection: _gate, contractAdjustments: _adjustments, ...body } = order; return body;
+  const { revision: _revision, updatedBy: _by, updatedAt: _at, gateProjection: _gate,
+    contractAdjustments: _adjustments, returnedDeliveryTerminations: _terminations, ...body } = order; return body;
 };
 export async function confirmedTransportChangeIn(requests: TransportChangeRequests, context: ExceptionsContext, enterpriseId: string, id: string, write = false) {
   const workflow = requests.workflow, request = await workflow.get(context, "change_request", id), order = await workflow.order(context, request.orderId);
@@ -68,16 +69,30 @@ export async function confirmedTransportChangeFactsIn(requests: TransportChangeR
   if (!original) exceptionDenied("原双方确认所引合同历史缺失");
   const baselineOrder = OrderSchema.parse(original);
   if (JSON.stringify(orderBody(order)) !== JSON.stringify(orderBody(baselineOrder))) planConflict("原合同条款或主体已变化，须重新核定方案");
+  const sameTerminations = JSON.stringify(order.returnedDeliveryTerminations ?? []) === JSON.stringify(baselineOrder.returnedDeliveryTerminations ?? []),
+    sameAdjustments = JSON.stringify(order.contractAdjustments ?? []) === JSON.stringify(baselineOrder.contractAdjustments ?? []);
   if (order.revision !== baselineOrder.revision) {
-    const reference = agreement.contractExecution, adjustments = order.contractAdjustments ?? [], adjustment = adjustments[adjustments.length - 1];
+    const reference = agreement.contractExecution;
+    if (reference?.returnedDelivery) {
+      remainingDeliveryObligations(order);
+      const terminations = order.returnedDeliveryTerminations ?? [], term = terminations.at(-1);
+      if (!sameAdjustments || request.proposal.kind !== "terminate_returned_delivery" || reference.orderId !== order.id || reference.orderRevision !== order.revision
+        || !term || term.id !== reference.adjustmentId || term.operationId !== reference.operationId || term.requestId !== id
+        || term.requestRevision !== reference.requestRevision || term.agreementHash !== agreement.previewHash || term.previousOrderRevision !== baselineOrder.revision
+        || term.resultOrderRevision !== order.revision || JSON.stringify(term.returnedDelivery) !== JSON.stringify(reference.returnedDelivery)
+        || JSON.stringify(terminations.slice(0, -1)) !== JSON.stringify(baselineOrder.returnedDeliveryTerminations ?? []))
+        planConflict("合同后继版本不是本方案已核的原交付终止结果");
+      return { request, order, agreement, baselineOrder };
+    }
+    const adjustments = order.contractAdjustments ?? [], adjustment = adjustments[adjustments.length - 1];
     effectiveOrderAllocations(order);
-    if (!reference || reference.orderId !== order.id || reference.orderRevision !== order.revision || !adjustment
+    if (!sameTerminations || !reference || reference.orderId !== order.id || reference.orderRevision !== order.revision || !adjustment
       || adjustment.id !== reference.adjustmentId || adjustment.operationId !== reference.operationId || adjustment.requestId !== id
       || adjustment.requestRevision !== reference.requestRevision || adjustment.agreementHash !== agreement.previewHash
       || adjustment.previousOrderRevision !== baselineOrder.revision || adjustment.resultOrderRevision !== order.revision
       || JSON.stringify(adjustments.slice(0, -1)) !== JSON.stringify(baselineOrder.contractAdjustments ?? []))
       planConflict("合同后继版本不是本方案已核的原数量调整，不能借旧确认新增实施");
-  } else if (JSON.stringify(order.contractAdjustments ?? []) !== JSON.stringify(baselineOrder.contractAdjustments ?? []))
+  } else if (!sameAdjustments || !sameTerminations)
     planConflict("原合同同修订的调整历史不符");
   return { request, order, agreement, baselineOrder };
 }

@@ -214,16 +214,20 @@ export const DeliveryProxyObservation = z.discriminatedUnion("status", [z.object
 export const EXCEPTION_PERMISSIONS = ["exceptions:read", "exceptions:manage", "exceptions:confirm"] as const;
 export type ExceptionPermission = typeof EXCEPTION_PERMISSIONS[number];
 export const FulfillmentBalanceSchema = z.object({ lineId: Id, unit: CargoLine.shape.unit, contracted: Quantity, received: Quantity, unreceived: Quantity,
-  delivered: Quantity, returned: Quantity, lost: Quantity, atNodes: Quantity, inCustody: Quantity, handedOver: Quantity.optional() }).strict();
+  delivered: Quantity, returned: Quantity, lost: Quantity, atNodes: Quantity, inCustody: Quantity, handedOver: Quantity.optional(),
+  terminatedDelivery: Quantity.optional(), requiredDelivery: Quantity.optional() }).strict();
 const ProjectReleaseStatus = z.enum(["cleared", "pending_transport"]);
+const DeliveryTerminationStatus = z.enum(["transport_cleared", "pending_transport"]);
 export const ProjectFulfillmentStatusSchema = z.object({ projectId: Id, quantitySettled: z.boolean(), fulfillmentComplete: z.boolean(),
   balances: z.array(FulfillmentBalanceSchema), contracts: z.array(z.object({ orderId: Id, enterpriseId: Id, number: title,
-    quantitySettled: z.boolean(), fulfillmentComplete: z.boolean(), projectReleaseStatus: ProjectReleaseStatus.optional() }).strict()) }).strict();
+    quantitySettled: z.boolean(), fulfillmentComplete: z.boolean(), projectReleaseStatus: ProjectReleaseStatus.optional(),
+    deliveryTerminationStatus: DeliveryTerminationStatus.optional() }).strict()) }).strict();
 export type ProjectFulfillmentStatus = z.infer<typeof ProjectFulfillmentStatusSchema>;
 export const FulfillmentStatusSchema = z.object({ orderId: Id, quantitySettled: z.boolean(), fulfillmentComplete: z.boolean(),
   projectId: Id.optional(), project: ProjectFulfillmentStatusSchema.optional(), projectReleaseStatus: ProjectReleaseStatus.optional(),
   pendingOriginReturnDispositionIds: z.array(Id).optional(),
   pendingUncollectedReturnDispositionIds: z.array(Id).optional(),
+  deliveryTerminationStatus: DeliveryTerminationStatus.optional(),
   openIncidentIds: z.array(Id), pendingDeliveryIds: z.array(Id), pendingDispositionIds: z.array(Id), pendingChangeRequestIds: z.array(Id), pendingClaimIds: z.array(Id), pendingEmergencyIds: z.array(Id), balances: z.array(FulfillmentBalanceSchema) }).strict();
 export type FulfillmentStatus = z.infer<typeof FulfillmentStatusSchema>;
 export const DeliveryOptionsSchema = z.object({ orderId: Id, paymentCheck: DeliveryPaymentCheck.optional(), deliveryMethod: ContractDeliveryMethod.optional(), rows: z.array(z.object({ waybillId: Id, waybillRevision: Revision, number: title,

@@ -148,8 +148,8 @@ function recordItems(record: ExceptionRecord, lines?: DeliveryPreparation["lines
       ...value.impact.warnings.map((detail, index) => ({ id: `warning-${index}`, title: "办理影响", detail })));
     if (value.proposal.reversePlan) items.push(...reversePlanProposalViewItems(value.proposal.reversePlan, value.agreement?.impact.reversePlan ?? value.impact.reversePlan));
     const returned = value.agreement?.impact.uncollectedReturn ?? value.impact.uncollectedReturn;
-    if (returned) items.push({ id: "return-closeout", title: "本批已经核实退回；交付义务另行实施",
-      detail: `原实收时间 ${returned.receivedAt}。确认本方案不改已发生运输、货物记录或退款结果。` },
+    if (returned) items.push({ id: "return-closeout", title: value.agreement?.contractExecution?.returnedDelivery ? "本批未履行交付已终止" : "本批已经核实退回；交付义务另行实施",
+      detail: `原实收时间 ${returned.receivedAt}。本批退回与交付终止分别记录，已发生运输和费用依据保留。` },
       ...returned.cargo.map(line => ({ id: `return-closeout-${line.lineId}`, title: value.impact.cargo.find(item => item.lineId === line.lineId)?.title ?? "原合同货物",
         detail: `本批实际退回 ${line.quantity} ${line.unit}` })));
     if (value.agreement) {
@@ -162,7 +162,8 @@ function recordItems(record: ExceptionRecord, lines?: DeliveryPreparation["lines
         ...(agreement.noExternalCommitmentsEvidence ? [{ id: "agreement-external", title: "本合同外部订约核查依据", detail: agreement.noExternalCommitmentsEvidence }] : []),
         { id: "agreement-decision", title: "本方案的原确认", detail: agreement.customerDecision?.evidence ?? "请核对本版本后同意或拒绝；无应答不视为同意。" },
         { id: "agreement-execution", title: "原合同与后续实施", detail: agreement.contractExecution
-          ? `未履行量已形成原合同修订 ${agreement.contractExecution.orderRevision} 的调整；已实收责任和原签约量保留，运输取消/重排、实物、费用与退款仍须分别办理。`
+          ? agreement.contractExecution.returnedDelivery ? `原合同修订 ${agreement.contractExecution.orderRevision} 已终止本批未履行交付；不会改变已实收、已完成运输及费用结果。`
+            : `未履行量已形成原合同修订 ${agreement.contractExecution.orderRevision} 的调整；已实收责任和原签约量保留，运输取消/重排、实物、费用与退款仍须分别办理。`
           : "原合同调整尚未形成；运输取消/重排、费用与退款分别核对，货物量未因方案确认改变。" },
         { id: "agreement-commissions", title: "委托取消办理", detail: agreement.commissionExecutions?.length
           ? `已记录 ${agreement.commissionExecutions.length} 份原委托取消办理；待承接方确认的原结果不表示取消已生效，外部占用及资金仍分别核对。`
@@ -405,8 +406,10 @@ export function createExceptionsClientPort(http: OrdersClientRequest, navigation
   const fulfillment: ClientRoute["load"] = async (request, scope, lifetime) => {
     const id = Id.parse(request.params.id), data = FulfillmentStatusSchema.parse(await read("/my/transport/fulfillment", scope, lifetime, { orderId: id }));
     if (data.orderId !== id) throw new ClientError("unavailable");
-    const contractStatus = (contract: Pick<typeof data, "projectReleaseStatus" | "fulfillmentComplete">) => contract.projectReleaseStatus === "cleared" ? "原合同已解除，运输事项已核清"
+    const contractStatus = (contract: Pick<typeof data, "projectReleaseStatus" | "fulfillmentComplete" | "deliveryTerminationStatus">) => contract.projectReleaseStatus === "cleared" ? "原合同已解除，运输事项已核清"
       : contract.projectReleaseStatus === "pending_transport" ? "原合同已解除，仍有运输事项待处理"
+      : contract.deliveryTerminationStatus === "transport_cleared" ? "本批未履行交付已终止，运输事项已核清"
+      : contract.deliveryTerminationStatus ? "本批未履行交付已终止，其他运输事项待处理"
       : contract.fulfillmentComplete ? "本合同货物履约已核齐" : "本合同仍有未完事项";
     return { title: "本合同货物数量与未决事项", description: `${contractStatus(data)}。项目最终交付、账款、票据分别核收。`,
       items: [...(data.project ? [{ id: "project", title: data.project.fulfillmentComplete ? "项目货物履约已核齐" : "项目货物仍有未完事项", detail: "以下项目首接与最终交付各计算一次，逐合同承运量不相加为项目货量。" },
@@ -419,7 +422,7 @@ export function createExceptionsClientPort(http: OrdersClientRequest, navigation
         ...((data.pendingOriginReturnDispositionIds?.length ?? 0) > 0 ? [{ id: "origin-return-contract", title: "起点货物已退回，合同处置待核",
           detail: "原实收与退回记录已保留；解除、减量、费用及退款仍须按原合同办理。" }] : []),
         { id: "pending", title: "本合同当前待办", detail: `待签收 ${data.pendingDeliveryIds.length} 批，异常 ${data.openIncidentIds.length} 项，待处置 ${data.pendingDispositionIds.length} 项，待定变更 ${data.pendingChangeRequestIds.length} 项。` },
-        ...data.balances.map((line, index) => ({ id: line.lineId, title: `货物 ${index + 1} · ${line.unit}`, detail: `合同 ${line.contracted}；${data.projectId ? "尚未本合同实收" : "尚未首接"} ${line.unreceived}；${line.handedOver !== undefined ? `后继实收 ${line.handedOver}；` : ""}净交付 ${line.delivered}；运单保管 ${line.inCustody}；在库 ${line.atNodes}；退回 ${line.returned}；确认损失 ${line.lost}。` }))], emptyText: "没有可核的货物数量。" };
+        ...data.balances.map((line, index) => ({ id: line.lineId, title: `货物 ${index + 1} · ${line.unit}`, detail: `合同 ${line.contracted}；${data.projectId ? "尚未本合同实收" : "尚未首接"} ${line.unreceived}；${line.handedOver !== undefined ? `后继实收 ${line.handedOver}；` : ""}净交付 ${line.delivered}；运单保管 ${line.inCustody}；在库 ${line.atNodes}；退回 ${line.returned}；确认损失 ${line.lost}。${line.terminatedDelivery === undefined ? "" : `已终止交付 ${line.terminatedDelivery}；有效交付量 ${line.requiredDelivery}。`}` }))], emptyText: "没有可核的货物数量。" };
   };
   const orderForm = (authority: boolean): ClientRoute["load"] => async (request, scope, lifetime) => {
     const value = await order(request.params.id, scope, lifetime), cargo = value.payload.kind === "transport" ? value.payload.cargo.filter(line => value.allocations.some(allocation => allocation.lineId === line.lineId)) : [];

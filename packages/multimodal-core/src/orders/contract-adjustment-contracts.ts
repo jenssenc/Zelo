@@ -17,6 +17,14 @@ export const ConfirmedContractQuantityChange = z.object({ tenantId: User, enterp
   costBasis: TransportEvidence, implementationBasis: TransportEvidence, noExternalCommitmentsEvidence: TransportEvidence.optional(),
   projectRelease: ProjectContractReleaseSource.optional() }).strict();
 export type ConfirmedContractQuantityChange = z.infer<typeof ConfirmedContractQuantityChange>;
+/** 实退只终止原末段未履行交付；本记录不减少原承运量，也不形成重订份额。 */
+export const ReturnedDeliveryReference = z.object({ dispositionId: Id, dispositionRevision: TransportRevision, confirmationOperationId: Id }).strict();
+export const ConfirmedReturnedDeliveryTermination = ConfirmedContractQuantityChange.omit({ kind: true, lines: true, projectRelease: true, noExternalCommitmentsEvidence: true }).extend({
+  kind: z.literal("terminate_returned_delivery"), returnedDelivery: ReturnedDeliveryReference,
+  lines: z.array(ContractAdjustmentLine.pick({ lineId: true, unit: true, quantity: true })).min(1).max(100)
+}).strict();
+export type ConfirmedReturnedDeliveryTermination = z.infer<typeof ConfirmedReturnedDeliveryTermination>;
+export type ConfirmedContractChange = ConfirmedContractQuantityChange | ConfirmedReturnedDeliveryTermination;
 export const ContractQuantityChangeReference = z.object({ requestId: Id, requestRevision: TransportRevision, agreementHash: Hash,
   orderId: Id, orderRevision: TransportRevision }).strict();
 export type ContractQuantityChangeReference = z.infer<typeof ContractQuantityChangeReference>;
@@ -24,8 +32,13 @@ export const OrderContractAdjustment = ConfirmedContractQuantityChange.omit({ or
   previousOrderRevision: TransportRevision, resultOrderRevision: TransportRevision, status: z.literal("effective"),
   appliedBy: User, appliedAt: At, evidence: TransportEvidence, releasedShare: ProjectContractReleaseResult.optional() }).strict();
 export type OrderContractAdjustment = z.infer<typeof OrderContractAdjustment>;
+export const OrderReturnedDeliveryTermination = ConfirmedReturnedDeliveryTermination.omit({ orderRevision: true }).extend({ id: Id, operationId: Id,
+  previousOrderRevision: TransportRevision, resultOrderRevision: TransportRevision, status: z.literal("effective"),
+  appliedBy: User, appliedAt: At, evidence: TransportEvidence }).strict();
+export type OrderReturnedDeliveryTermination = z.infer<typeof OrderReturnedDeliveryTermination>;
 export const ContractAdjustmentResultReference = z.object({ orderId: Id, orderRevision: TransportRevision, adjustmentId: Id,
-  requestId: Id, requestRevision: TransportRevision, agreementHash: Hash, releasedShare: ProjectContractReleaseResult.optional() }).strict();
+  requestId: Id, requestRevision: TransportRevision, agreementHash: Hash, releasedShare: ProjectContractReleaseResult.optional(),
+  returnedDelivery: ReturnedDeliveryReference.optional() }).strict();
 export type ContractAdjustmentResultReference = z.infer<typeof ContractAdjustmentResultReference>;
 export const ProjectReleasedContractReference = ContractAdjustmentResultReference.extend({ operationId: Id }).strict();
 export type ProjectReleasedContractReference = z.infer<typeof ProjectReleasedContractReference>;

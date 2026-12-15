@@ -29,6 +29,7 @@ export function ContractFulfillmentItems({ enterpriseId, status, locked }: { ent
     ["incident", "异常未结", "履约经办", status.openIncidentIds],
     ["disposition", "货物处置", "合同企业 / 货主", status.pendingDispositionIds],
     ["disposition", "首接退回待处置", "合同企业 / 货主", status.pendingOriginReturnDispositionIds ?? []],
+    ["disposition", "末段退回待处置", "合同企业 / 货主", status.pendingUncollectedReturnDispositionIds ?? []],
     ["change_request", "合同变更", "合同业务岗", status.pendingChangeRequestIds],
     ["claim", "理赔未结", "理赔经办", status.pendingClaimIds],
     ["emergency", "应急处置", "履约负责人", status.pendingEmergencyIds]
@@ -39,6 +40,9 @@ export function ContractFulfillmentItems({ enterpriseId, status, locked }: { ent
       { title: "货物行", key: "line", ...columnRole.code(125), render: (_, row) => <ShortCode value={row.lineId} /> },
       { title: "单位", key: "unit", ...columnRole.compact(65), render: (_, row) => transportUnit(row.unit) },
       { title: "合同量", dataIndex: "contracted" }, { title: "本方实收", dataIndex: "received" },
+      ...(status.deliveryTerminationStatus ? [
+        { title: "终止交付量", dataIndex: "terminatedDelivery" }, { title: "终止后应交量", dataIndex: "requiredDelivery" }
+      ] : []),
       { title: status.projectId ? "未承接" : "未首接", dataIndex: "unreceived" },
       ...(status.projectId ? [{ title: "已交下段", dataIndex: "handedOver" }] : []),
       { title: "运单保管", dataIndex: "inCustody" }, { title: "在库", dataIndex: "atNodes" },
@@ -164,7 +168,8 @@ export function ExceptionFacts({ record, lines }: { record: ExceptionRecord; lin
       impact={record.value.agreement?.impact.reversePlan ?? record.value.impact.reversePlan} />}
     {record.kind === "change_request" && record.value.impact.uncollectedReturn && <ListSection title="本批货物已实际退回">
       <RecordFacts items={[{ key: "received", label: "货主核实实收时间", value: at(record.value.impact.uncollectedReturn.receivedAt) },
-        { key: "pending", label: "合同", value: "本批交付义务待另行实施；已发生运输与费用保留" }]} />
+        { key: "pending", label: "合同", value: record.value.agreement?.contractExecution?.returnedDelivery
+          ? "本批交付义务已终止；已发生运输与费用保留" : "本批交付义务待另行实施；已发生运输与费用保留" }]} />
       <Table rowKey="lineId" dataSource={record.value.impact.uncollectedReturn.cargo.map(line => ({ ...line,
         title: record.value.impact.cargo.find(item => item.lineId === line.lineId)?.title ?? "原合同货物" }))} pagination={false} columns={[
         { title: "货物", dataIndex: "title" }, { title: "原实退量", dataIndex: "quantity" }, { title: "单位", dataIndex: "unit" }
@@ -185,7 +190,8 @@ export function ExceptionFacts({ record, lines }: { record: ExceptionRecord; lin
       ...(record.value.agreement.noExternalCommitmentsEvidence ? [{ key: "external", label: "外部订约核查依据", value: record.value.agreement.noExternalCommitmentsEvidence, wide: true }] : []),
       { key: "decision", label: "货主原决定", value: record.value.agreement.customerDecision?.evidence ?? "待货主决定，无应答不视为同意", wide: true },
       { key: "execution", label: "原合同实施", value: record.value.agreement.contractExecution
-        ? `已形成原合同修订 ${record.value.agreement.contractExecution.orderRevision} 的未履行量调整；运输、实物、费用及资金仍分别办理`
+        ? record.value.agreement.contractExecution.returnedDelivery ? `原合同修订 ${record.value.agreement.contractExecution.orderRevision} 已终止本批未履行交付；实际运输、实退和费用依据保留`
+          : `已形成原合同修订 ${record.value.agreement.contractExecution.orderRevision} 的未履行量调整；运输、实物、费用及资金仍分别办理`
         : "本次方案确认不改合同、数量、资源或费用；原合同调整尚未形成", wide: true },
       ...(record.value.agreement.contractExecution?.releasedShare ? [{ key: "released", label: "原项目重订份额", value: "已随本次解除形成；重询价引用该原份额，货物不重新首接，共同计划须逐方确认后继。", wide: true }] : []),
       { key: "commissions", label: "原委托取消办理", value: record.value.agreement.commissionExecutions?.length

@@ -9,7 +9,7 @@ import type { MultimodalSqlTransaction } from "../mysql";
 import { ExceptionRecordSchema, ExceptionsReceiptSchema, type ExceptionRecord, type ExceptionRecordKind, type ExceptionRecordOf, type OperatorExceptionsQuery } from "./contracts";
 import type { ExceptionsRepository, StoredExceptionsReceipt } from "./ports";
 import { OrderDocumentSchema } from "../orders/contracts";
-import { effectiveOrderAllocations } from "../orders/contract-obligations";
+import { effectiveOrderAllocations, remainingDeliveryObligations } from "../orders/contract-obligations";
 import { PlanRecordSchema, PlansReceiptSchema } from "../transport-plans/contracts";
 import { assertChangeCommissionCancellationReceipt, assertChangeCommissionCancellationReference, assertChangeCommissionCancellationVersions } from "./change-commission-results";
 
@@ -118,8 +118,14 @@ export class MysqlExceptionsRepository implements ExceptionsRepository {
       const document = rows[0] ? OrderDocumentSchema.parse(rows[0].body) : undefined;
       if (!document || document.kind !== "order" || document.value.enterpriseId !== receipt.enterpriseId || document.value.customerUserId !== receipt.requesterUserId)
         throw new Error("合同调整缺少同一原事务的订单结果");
-      effectiveOrderAllocations(document.value);
-      const adjustment = document.value.contractAdjustments?.find(item => item.id === result.adjustmentId);
+      const adjustment = result.returnedDelivery ? document.value.returnedDeliveryTerminations?.find(item => item.id === result.adjustmentId)
+        : document.value.contractAdjustments?.find(item => item.id === result.adjustmentId);
+      if (result.returnedDelivery) {
+        remainingDeliveryObligations(document.value);
+        if (result.releasedShare || !adjustment || !("returnedDelivery" in adjustment)
+          || JSON.stringify(adjustment.returnedDelivery) !== JSON.stringify(result.returnedDelivery))
+          throw new Error("合同终止原结果缺少同次实退依据，不能作为重订或普通合同减量保存");
+      } else effectiveOrderAllocations(document.value);
       if (!adjustment || adjustment.operationId !== receipt.operationId || adjustment.appliedBy !== actorId || adjustment.requestId !== result.requestId
         || adjustment.requestRevision !== result.requestRevision || adjustment.agreementHash !== result.agreementHash || adjustment.resultOrderRevision !== result.orderRevision)
         throw new Error("合同调整原结果的来源、操作及版本不符");
@@ -128,7 +134,9 @@ export class MysqlExceptionsRepository implements ExceptionsRepository {
       const saved = await this.get(reference.kind, reference.id);
       if (receipt.action === "apply_change_contract" && (reference.kind !== "change_request" || !saved || !("agreement" in saved)
         || saved.agreement?.executionStatus !== "contract_applied" || saved.agreement.contractExecution?.operationId !== receipt.operationId
-        || saved.agreement.contractExecution?.adjustmentId !== receipt.contractAdjustment?.adjustmentId)) throw new Error("原申请缺少同次合同实施结果");
+        || saved.agreement.contractExecution?.adjustmentId !== receipt.contractAdjustment?.adjustmentId
+        || JSON.stringify(saved.agreement.contractExecution?.returnedDelivery) !== JSON.stringify(receipt.contractAdjustment?.returnedDelivery)))
+        throw new Error("原申请缺少同次合同实施结果");
       if (!saved || saved.revision !== reference.revision || saved.state !== reference.state || saved.orderId !== receipt.orderId
         || saved.enterpriseId !== receipt.enterpriseId || saved.customerUserId !== receipt.requesterUserId) throw new Error("原异常收据没有相符的本次业务结果");
       if (receipt.action === "apply_change_commissions") {

@@ -12,7 +12,7 @@ import type { TransportReference } from "../transport-resources/contracts";
 import { arrivalRoute } from "../waybills/context";
 import { ExceptionsReceiptSchema, type Delivery, type DeliverySignature, type ExceptionPermission, type ExceptionRecord, type ExceptionRecordKind, type ExceptionRecordOf, type ExceptionsReceipt } from "./contracts";
 import type { ExceptionEvent, ExceptionsContext, ExceptionsDependencies, ExceptionsExecution } from "./ports";
-import { assertContractAdjustmentResultIn } from "./change-contract-execution";
+import { assertContractAdjustmentResultIn, assertReturnedDeliveryTerminationReceiptIn } from "./change-contract-execution";
 import { assertChangeCommissionCancellationIn } from "./change-commission-results";
 import { assertReverseReturnReceiptIn } from "./reverse-return-receipts";
 import { assertOriginReturnReceiptIn } from "./origin-return-receipts";
@@ -295,6 +295,7 @@ export class ExceptionsWorkflow {
         || receipt.records[0].id !== result.requestId || receipt.records[0].revision !== result.requestRevision + 1)
         exceptionDenied("原合同调整收据缺少准确申请与结果回链");
       await assertContractAdjustmentResultIn(context, result!, receipt.operationId);
+      await assertReturnedDeliveryTerminationReceiptIn(context, receipt);
     } else if (receipt.contractAdjustment) exceptionDenied("其他办理不能附带未经对应动作实施的合同调整");
     if (receipt.action === "apply_change_commissions") {
       if (!receipt.commissionCancellations?.length || receipt.actorEnterpriseId !== order.enterpriseId || receipt.records.length !== 1

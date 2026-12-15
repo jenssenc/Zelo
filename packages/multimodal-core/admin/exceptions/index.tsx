@@ -115,6 +115,8 @@ function OrderWorkspace() {
   ]}>
     {owner && <ListSection title="原合同数量与未决事项"><QueryState loading={fulfillment.isPending} error={fulfillment.error} onRetry={() => fulfillment.refetch({ throwOnError: true })}>
       {fulfillment.data && <><Alert type="info" title={pendingReturns.length ? "末段货物已实际退回，合同处置待核"
+        : fulfillment.data.deliveryTerminationStatus === "transport_cleared" ? "本批交付终止已生效，运输事项已核清"
+        : fulfillment.data.deliveryTerminationStatus ? "本批交付终止已生效，其他运输事项待核"
         : fulfillment.data.fulfillmentComplete ? "本合同货物履约已核齐，其他结单条件仍须分别核收" : "本合同仍有待运、待签收或未决异常"}
         description={`${fulfillment.data.projectId ? "后继实收属于本合同交接量，最终交付另列。" : ""}待签收 ${fulfillment.data.pendingDeliveryIds.length} 批；未决异常 ${fulfillment.data.openIncidentIds.length} 项；待处置 ${fulfillment.data.pendingDispositionIds.length} 项；起点退回合同待处置 ${fulfillment.data.pendingOriginReturnDispositionIds?.length ?? 0} 项；末段退回合同待处置 ${pendingReturns.length} 项；待定变更 ${fulfillment.data.pendingChangeRequestIds.length} 项。`}
         action={pendingReturns.length === 1 ? <Button onClick={() => navigate("exceptions-detail", { enterpriseId, kind: "disposition", recordId: pendingReturns[0] })}>查看原退回记录</Button>
@@ -158,7 +160,7 @@ export function exceptionsPages(): CoreAdminContribution<ComponentType>["pages"]
     { id: "exceptions-reverse-station-task", path: "/exceptions/enterprises/:enterpriseId/reverse-stays/:stayId/tasks/:process/:recordId", title: "原逆向场站作业", parent: "exceptions", permissions: permit("handovers:read"), component: ReverseStationTaskPage },
     { id: "exceptions-delivery-proxy-verification", path: "/exceptions/enterprises/:enterpriseId/deliveries/:recordId/proxy-verification", title: "核验纸质回单", parent: "exceptions", permissions: permit("exceptions:confirm"), component: DeliveryProxyVerificationPage },
     { id: "exceptions-change-agreement", path: "/exceptions/enterprises/:enterpriseId/change-requests/:recordId/agreement", title: "提出变更方案", parent: "exceptions", permissions: permit("exceptions:confirm"), component: ChangeAgreementPage },
-    { id: "exceptions-change-contract", path: "/exceptions/enterprises/:enterpriseId/change-requests/:recordId/contract", title: "实施未履行减量", parent: "exceptions", permissions: permit("exceptions:confirm"), component: ChangeContractPage },
+    { id: "exceptions-change-contract", path: "/exceptions/enterprises/:enterpriseId/change-requests/:recordId/contract", title: "实施原合同调整", parent: "exceptions", permissions: permit("exceptions:confirm"), component: ChangeContractPage },
     { id: "exceptions-reverse-custody-choices", path: "/exceptions/enterprises/:enterpriseId/commissions/:commissionId/custody", title: "本方保管接续", parent: "exceptions", permissions: permit("exceptions:read"), component: ReverseCustodyChoicesPage },
     { id: "exceptions-reverse-custody", path: "/exceptions/enterprises/:enterpriseId/commissions/:commissionId/custody/:recordId", title: "核对保管接续", parent: "exceptions", permissions: permit("exceptions:read"), component: ReverseCustodyPage },
     { id: "exceptions-change-commissions", path: "/exceptions/enterprises/:enterpriseId/change-requests/:recordId/commissions", title: "取消未执行委托", parent: "exceptions", permissions: permit("exceptions:read"), component: ChangeCommissionsPage }

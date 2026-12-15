@@ -1,5 +1,6 @@
 /** MM09普通入口及同事务读取权威；派生履约须核全合同余量和未决数量事项，签收不自动结算或开票。 */
 import { assertTrunkFailureReleaseIn } from "../orders/trunk-failure-receipts";
+import { remainingDeliveryObligations } from "../orders/contract-obligations";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id } from "../enterprise-contracts";
 import { compare, decimal, exact } from "../billing/decimal";
@@ -208,24 +209,52 @@ export class MultimodalExceptionsService {
         && execution?.operationId === reference.operationId && execution.adjustmentId === reference.adjustmentId
         && execution.orderId === order.id && execution.orderRevision === reference.orderRevision && execution.agreementHash === reference.agreementHash;
     }).map(value => value.id));
-    // 仅排除具有原重订份额和实施收据的变更，剩余承运量以及其他未决事项继续沿原履约核对。
-    const pendingChanges = changes.filter(value => !appliedReleases.has(value.id) && ["submitted", "reviewing", "agreement_offered", "agreement_accepted"].includes(value.state));
+    const completedReturns = new Set<string>(), completedTermChanges = new Set<string>();
+    const deliveryObligations = order.returnedDeliveryTerminations?.length ? remainingDeliveryObligations(order) : [];
+    for (const term of order.returnedDeliveryTerminations ?? []) {
+      const returned = dispositions.find(value => value.id === term.returnedDelivery.dispositionId), change = changes.find(value => value.id === term.requestId),
+        execution = change?.agreement?.contractExecution, observed = await context.store.exceptions.operation(term.operationId),
+        result = observed.status === "recorded" ? observed.receipt.contractAdjustment : undefined;
+      if (!returned || returned.revision !== term.returnedDelivery.dispositionRevision || returned.kind !== "confirmed_return" || returned.state !== "executed"
+        || returned.reverseReturnConfirmation?.operationId !== term.returnedDelivery.confirmationOperationId
+        || change?.state !== "agreement_accepted" || change.agreement?.executionStatus !== "contract_applied" || execution?.operationId !== term.operationId
+        || execution?.adjustmentId !== term.id || execution?.orderRevision !== term.resultOrderRevision
+        || observed.status !== "recorded" || observed.receipt.action !== "apply_change_contract" || observed.receipt.actorId !== term.appliedBy
+        || result?.adjustmentId !== term.id || result.requestId !== term.requestId || result.orderRevision !== term.resultOrderRevision
+        || observed.receipt.operationId !== term.operationId || observed.receipt.orderId !== orderId || result.orderId !== orderId
+        || JSON.stringify(result.returnedDelivery) !== JSON.stringify(term.returnedDelivery))
+        return planConflict("本合同存在未能核对的交付终止记录，请核实原退回、变更及合同实施凭证");
+      await this.workflow.assertReceiptFactsIn(context, observed.receipt);
+      completedReturns.add(returned.id); completedTermChanges.add(change.id);
+    }
+    // 只有原重订或本批可核的交付终止实施结果可以核消对应待办。
+    const pendingChanges = changes.filter(value => !appliedReleases.has(value.id) && !completedTermChanges.has(value.id)
+      && ["submitted", "reviewing", "agreement_offered", "agreement_accepted"].includes(value.state));
     const openIncidentIds = incidents.filter(value => value.state === "open").map(value => value.id), pendingDeliveryIds = deliveries.filter(value => ["offered", "proxy_pending_verify", "proxy_disputed"].includes(value.state)).map(value => value.id),
       pendingDispositionIds = dispositions.filter(value => ["proposed", "accepted"].includes(value.state)).map(value => value.id),
       // 实物已退回不证明合同义务已减免；原合同实施须提供对应处置回链后才能另行核结。
       pendingOriginReturnDispositionIds = dispositions.filter(value => value.kind === "origin_return" && value.state === "executed" && !releasedOrigins.has(value.id)).map(value => value.id),
       uncollectedStarts = new Set(dispositions.filter(value => value.kind === "reverse_uncollected" && value.state === "executed").map(value => value.id)),
       pendingUncollectedReturnDispositionIds = dispositions.filter(value => value.kind === "confirmed_return" && value.state === "executed"
-        && value.reversePickupDispositionId && uncollectedStarts.has(value.reversePickupDispositionId)).map(value => value.id),
+        && value.reversePickupDispositionId && uncollectedStarts.has(value.reversePickupDispositionId) && !completedReturns.has(value.id)).map(value => value.id),
       pendingChangeRequestIds = pendingChanges.filter(value => context.principal.audience !== "client" || value.operatorEnterpriseId === value.enterpriseId).map(value => value.id),
       pendingClaimIds = claims.filter(value => ["submitted", "offered"].includes(value.state) && (context.principal.audience !== "client" || value.direction === "customer_compensation")).map(value => value.id),
-      pendingEmergencyIds = emergencies.filter(value => value.state !== "closed").map(value => value.id), balances = contractFulfillmentBalances(order, facts),
+      pendingEmergencyIds = emergencies.filter(value => value.state !== "closed").map(value => value.id), rawBalances = contractFulfillmentBalances(order, facts),
+      balances = rawBalances.map(balance => {
+        const ledger = deliveryObligations.find(value => value.lineId === balance.lineId && value.unit === balance.unit);
+        if (!ledger || compare(ledger.terminated, exact(0n)) === 0) return balance;
+        if (compare(ledger.terminated, decimal(balance.returned)) > 0 || compare(decimal(balance.delivered), ledger.required) > 0)
+          return planConflict("原交付终止量与实际退回或净交付不符");
+        return { ...balance, terminatedDelivery: quantity(ledger.terminated), requiredDelivery: quantity(ledger.required) };
+      }),
       quantitySettled = balances.length > 0 && balances.every(value => [value.unreceived, value.atNodes, value.inCustody].every(amount => compare(decimal(amount), exact(0n)) === 0));
     const transportClear = quantitySettled && !pendingOriginReturnDispositionIds.length && !pendingUncollectedReturnDispositionIds.length && !openIncidentIds.length && !pendingDeliveryIds.length
       && !pendingDispositionIds.length && !pendingChanges.length && !claims.some(value => ["submitted", "offered"].includes(value.state)) && !pendingEmergencyIds.length;
-    const releaseClear = transportClear && (!releasedContract || appliedReleases.has(releasedContract.requestId))
-      && !facts.holds.some(value => value.state === "frozen") && !facts.reservations.some(value => value.state === "reserved");
-    return FulfillmentStatusSchema.parse({ orderId, quantitySettled, fulfillmentComplete: !facts.projectRelease && order.state === "customer_confirmed" && transportClear,
+    const freeOfCustodyCommitments = !facts.holds.some(value => value.state === "frozen") && !facts.reservations.some(value => value.state === "reserved"),
+      releaseClear = transportClear && (!releasedContract || appliedReleases.has(releasedContract.requestId)) && freeOfCustodyCommitments;
+    return FulfillmentStatusSchema.parse({ orderId, quantitySettled,
+      fulfillmentComplete: !completedReturns.size && !facts.projectRelease && order.state === "customer_confirmed" && transportClear,
+      ...(completedReturns.size ? { deliveryTerminationStatus: transportClear && freeOfCustodyCommitments ? "transport_cleared" : "pending_transport" } : {}),
       ...(facts.projectRelease ? { projectReleaseStatus: releaseClear ? "cleared" : "pending_transport" } : {}),
       ...(facts.project ? { projectId: facts.project.id } : {}), pendingOriginReturnDispositionIds,
       ...(pendingUncollectedReturnDispositionIds.length ? { pendingUncollectedReturnDispositionIds } : {}), openIncidentIds, pendingDeliveryIds, pendingDispositionIds, pendingChangeRequestIds, pendingClaimIds, pendingEmergencyIds, balances });
@@ -257,7 +286,8 @@ export class MultimodalExceptionsService {
       const result = await this.fulfillmentIn(context, current.id);
       contracts.push({ orderId: current.id, enterpriseId: current.enterpriseId, number: current.internalNumber,
         quantitySettled: result.quantitySettled, fulfillmentComplete: result.fulfillmentComplete,
-        ...(result.projectReleaseStatus ? { projectReleaseStatus: result.projectReleaseStatus } : {}) });
+        ...(result.projectReleaseStatus ? { projectReleaseStatus: result.projectReleaseStatus } : {}),
+        ...(result.deliveryTerminationStatus ? { deliveryTerminationStatus: result.deliveryTerminationStatus } : {}) });
     }
     const facts = await this.cargo.facts(context, orders[0]);
     if (facts.project?.id !== project.id) planConflict("项目汇总不得读取旧合同位置账");

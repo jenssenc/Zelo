@@ -1,10 +1,11 @@
 /** 原合同的有效数量从不可变签约量和追加调整重建；实施只参加调用者原事务，并回链同一原操作。 */
 import { randomUUID } from "node:crypto";
-import { DemandSchema, DemandShareSchema, OrderSchema } from "./contracts";
-import { ConfirmedContractQuantityChange, ContractAdjustmentResultReference, ContractQuantityChangeReference, OrderContractAdjustment } from "./contract-adjustment-contracts";
+import { DemandSchema, DemandShareSchema, OrderSchema, type Order } from "./contracts";
+import { ConfirmedContractQuantityChange, ConfirmedReturnedDeliveryTermination, ContractAdjustmentResultReference, ContractQuantityChangeReference,
+  OrderContractAdjustment, OrderReturnedDeliveryTermination } from "./contract-adjustment-contracts";
 import { expectedOrderRevision, orderConflict, orderDenied, type OrdersWorkflow } from "./context";
 import type { OrdersContext } from "./ports";
-import { effectiveOrderAllocations, reduceOrderAllocationLines } from "./contract-obligations";
+import { effectiveOrderAllocations, reduceOrderAllocationLines, remainingDeliveryObligations } from "./contract-obligations";
 import { TransportProjectSchema } from "./project-contracts";
 import { projectPartialReleaseIssue, releasedProjectAllocations } from "./project-contract-release";
 import { validateProjectShareTree } from "./project-rules";
@@ -24,12 +25,15 @@ export class OrdersContractAdjustments {
     if (observed.projectScope) await context.store.orders.lockProject(observed.projectScope.projectId);
     await context.store.orders.lockShare(observed.shareId);
     const order = await this.workflow.get(context, "order", reference.orderId); expectedOrderRevision(order, reference.orderRevision);
-    if ((order.contractAdjustments ?? []).some(value => value.requestId === reference.requestId)) orderConflict("本申请已经形成原合同调整，请核对原操作结果");
-    const source = ConfirmedContractQuantityChange.parse(await this.workflow.dependencies.contractChanges!.readIn(context, reference));
+    if ([...(order.contractAdjustments ?? []), ...(order.returnedDeliveryTerminations ?? [])].some(value => value.requestId === reference.requestId))
+      orderConflict("本申请已经形成原合同调整，请核对原操作结果");
+    const originalSource = await this.workflow.dependencies.contractChanges!.readIn(context, reference),
+      source = originalSource.kind === "terminate_returned_delivery" ? ConfirmedReturnedDeliveryTermination.parse(originalSource) : ConfirmedContractQuantityChange.parse(originalSource);
     if (source.tenantId !== order.tenantId || source.enterpriseId !== order.enterpriseId || source.orderId !== order.id || source.customerUserId !== order.customerUserId
       || source.orderRevision !== order.revision || source.requestId !== reference.requestId || source.requestRevision !== reference.requestRevision
       || source.agreementHash !== reference.agreementHash || source.customerConfirmation.by !== order.customerUserId)
       orderConflict("原双方确认不对应本次准确合同、申请与方案版本");
+    if (source.kind === "terminate_returned_delivery") return this.terminateReturnedDeliveryIn(context, order, source, operationId, evidence);
     const releaseSource = source.projectRelease, project = releaseSource ? await context.store.orders.project(releaseSource.projectId) : undefined,
       share = releaseSource ? await this.workflow.get(context, "share", releaseSource.sourceShareId) : undefined;
     if (Boolean(order.projectScope) !== Boolean(releaseSource)) orderConflict("项目合同解除须同时核原成交份额和共同货物范围");
@@ -69,5 +73,16 @@ export class OrdersContractAdjustments {
       await context.store.orders.save({ kind: "demand", value: DemandSchema.parse({ ...demand, ...this.workflow.stamp(context, demand), state: "partially_accepted" }) }, demand.revision);
     }
     return result;
+  }
+
+  private async terminateReturnedDeliveryIn(context: OrdersContext, order: Order, source: ConfirmedReturnedDeliveryTermination, operationId: string, evidence: string) {
+    const { orderRevision: _sourceRevision, ...basis } = source, stamp = this.workflow.stamp(context, order),
+      term = OrderReturnedDeliveryTermination.parse({ ...basis, id: randomUUID(), operationId, previousOrderRevision: order.revision,
+        resultOrderRevision: stamp.revision, status: "effective", appliedBy: context.access.userId, appliedAt: stamp.updatedAt, evidence }),
+      changed = OrderSchema.parse({ ...order, ...stamp, returnedDeliveryTerminations: [...(order.returnedDeliveryTerminations ?? []), term] });
+    remainingDeliveryObligations(changed);
+    await context.store.orders.save({ kind: "order", value: changed }, order.revision);
+    return ContractAdjustmentResultReference.parse({ orderId: changed.id, orderRevision: changed.revision, adjustmentId: term.id,
+      requestId: term.requestId, requestRevision: term.requestRevision, agreementHash: term.agreementHash, returnedDelivery: term.returnedDelivery });
   }
 }

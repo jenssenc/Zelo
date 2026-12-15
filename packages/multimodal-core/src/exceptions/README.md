@@ -219,6 +219,8 @@
 
 合同责任企业从[原退回详情](../../admin/exceptions/detail.tsx)准备本批交付终止申请。沿[原变更](changes.ts)草稿、提交、受理和[双方方案确认](change-agreements.ts)办理。[来源](uncollected-reverse-source.ts)在同一事务核对原未提货报告、原站实际卸货、原货主实收退回和对应货物行；变更方案只覆盖这一份准确退回版本，不以火车／公路到达或对方交出替代货主实收。货主确认后仍明确待原合同实施。本入口不扣已实收量，不释放重订份额，不取消已履约委托，也不结算费用或退款；现有未实收减量与委托取消入口不消费此方案。
 
+责任企业在[原合同实施页](../../admin/exceptions/change-contract.tsx)实施已确认方案。[同一合同服务](change-contract-execution.ts)追加[本批交付终止](../orders/contract-adjustments.ts)，不减已实收的承运范围，保留原签约、费用与在途记录；订单、申请和原号收据同一事务。原履约读口仅在实施收据、对应合同版本与货主实收收据可核后核消这一笔待办，并分别展示原承运量、终止量和有效交付量。终止不记为货物交付；其他未完批次、冻结、合同、费用和票据继续各自核收。
+
 ## 待核异常材料与正式报告
 
 [incident-drafts.ts](incident-drafts.ts)的`service.incidentDrafts.source/save/preview/submit/withdraw`保存`incident_draft`原版本，不建立另一操作账。`source`只返回当前合同、所选真实本方运单的修订及项目定位；保存须匹配这些修订，编辑不能换合同、运单或责任来源。全部草稿状态仍只供原申请人在原client/enterprise入口读取，分页在计数前按作者与入口过滤。私人草稿不发事件、不冻结数量、不影响他方未完事项。
