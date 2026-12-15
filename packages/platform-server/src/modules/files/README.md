@@ -20,7 +20,7 @@
 | [清理事务与占用收据](file-cleanup-transactions.ts) | 核原文件/会话锁与完整日期快照，提交确认后登记本次调用的派发收据；所属主体、Core 和配置锁由宿主按原顺序供给 |
 | [受保护下载](file-download.ts) | 实际业务 ACL、原绑定复核及成功审计完成后释放短时 GET 引用；调用方可缩短默认五分钟的签名窗口 |
 | [原冻结文件内部读取](original-file-content.ts) | 读取同工作空间、同业务绑定、已完成原上传的精确字节；有界读取、摘要和当前证据复验，不返回对象地址 |
-| [文件仓储](file-storage.repository.ts) | 原租户内元数据查询、原幂等键/会话 ID 读取、同事务建立文件及上传会话；原运行时与 IntegrationsRepository 委托 |
+| [文件仓储](file-storage.repository.ts) | 目录查询只取摘要字段，业务权威再核对原对象及可见范围。上传会话、原键读取及文件创建沿原事务处理 |
 | [公共文件台账](file-ledger.ts) | `FileLedgerApplication` 共用原列表过滤、租户模拟元数据和创建日志回调，业务可读范围由实际权威提供；原 IntegrationsService 委托 |
 | [私有存储端口](file-storage.store.ts) | 原 FileAsset 与 FileUploadSession 字段以及本片实际使用的表操作 |
 | [对象存储提供者](../integrations/object-storage.provider.service.ts) | 原 S3/OSS/COS 签名、受控出站请求与连接探针 |

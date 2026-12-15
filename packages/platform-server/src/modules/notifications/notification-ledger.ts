@@ -8,7 +8,10 @@ import type {
   SendMockNotificationRequest
 } from "@rental-os/platform-contracts/notifications";
 import { requireRequestTenantId } from "../../common/request-identity";
-import type { PlatformJsonValue } from "../platform/platform-auth-data-store";
+import type { PlatformAuthTransaction, PlatformJsonValue } from "../platform/platform-auth-data-store";
+
+const automationTemplate = "automation-in-app-1";
+const notificationLogLimit = 80;
 
 type AdapterLogInput = Omit<AdapterLogSummary, "id" | "createdAt">;
 type NotificationJsonObject = { [key: string]: PlatformJsonValue | undefined };
@@ -101,7 +104,7 @@ export interface NotificationLedgerDataStore {
   };
   notificationSendLog: {
     findMany(query: {
-      where: { tenantId: string };
+      where: { tenantId: string; OR?: Array<{ templateCode: null | { not: string } }> };
       orderBy: { createdAt: "desc" };
       take: number;
     }): PromiseLike<StoredNotificationLog[]>;
@@ -151,6 +154,8 @@ export interface NotificationLedgerDataStore {
 export interface NotificationLedgerRepositoryOptions {
   defaultTemplates(tenantId: string): readonly NotificationTemplateSummary[];
   defaultOperator: string;
+  /** MySQL 采用字节比较，保留编号大小写不同的历史模板。 */
+  mysqlLogReader?: Pick<PlatformAuthTransaction, "$queryRaw">;
 }
 
 const MOCK_NOTIFICATION_MESSAGE = "MVP 阶段未调用真实短信、邮件或 APP 推送。";
@@ -178,7 +183,7 @@ export class NotificationLedgerApplication {
     const rows = this.participants.usePersistentStorage()
       ? await this.participants.storage.listNotificationLogs(tenantId)
       : this.memoryNotificationLogsForTenant(tenantId);
-    return rows.filter(row => row.templateCode !== "automation-in-app-1");
+    return rows.filter(row => row.templateCode !== automationTemplate);
   }
 
   async sendMockNotification(input: SendMockNotificationRequest) {
@@ -316,13 +321,20 @@ export class NotificationLedgerRepository {
 
   async listNotificationLogs(tenantId: string): Promise<NotificationSendLogSummary[]> {
     requireLedgerTenant(tenantId);
-    const rows = await this.database.notificationSendLog.findMany({
-      where: { tenantId },
-      orderBy: { createdAt: "desc" },
-      take: 80
-    });
+    const reader = this.options.mysqlLogReader;
+    const rows = reader ? await reader.$queryRaw<StoredNotificationLog[]>`
+      SELECT id, templateCode, businessType, businessId, targetType, targetName, targetMasked,
+        channels, provider, status, sentAt, createdAt, requestJson, responseJson
+      FROM NotificationSendLog
+      WHERE tenantId = ${tenantId}
+        AND (templateCode IS NULL OR CAST(templateCode AS BINARY) <> CAST(${automationTemplate} AS BINARY))
+      ORDER BY createdAt DESC LIMIT ${notificationLogLimit}`
+      : await this.database.notificationSendLog.findMany({
+        where: { tenantId, OR: [{ templateCode: null }, { templateCode: { not: automationTemplate } }] },
+        orderBy: { createdAt: "desc" }, take: notificationLogLimit
+      });
     // 自动化站内内容只从当前收件人和原对象ACL的专用inbox读取。
-    return rows.filter(row => row.templateCode !== "automation-in-app-1").map(toNotificationLogSummary);
+    return rows.filter(row => row.templateCode !== automationTemplate).map(toNotificationLogSummary);
   }
 
   async recordNotification(

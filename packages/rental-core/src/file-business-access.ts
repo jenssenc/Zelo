@@ -51,12 +51,14 @@ export class RentalFileBusinessAccessService {
     const key = this.authorityKey(tenantId);
     this.requireOperator(this.actor(tenantId), ['system:integration:manage']);
     const visible: FileAssetSummary[] = [];
-    const originals = await this.prisma.fileAsset.findMany({ where: { tenantId, id: { in: files.map(file => file.id) } } });
+    // 专用资料只走各自的业务入口。其余候选仍复读原件，按本次对象范围逐项核对。
+    const candidates = files.filter(file => !['ai_knowledge_document', 'customer', 'customer_profile', 'membership_review'].includes(file.businessType));
+    const originals = candidates.length ? await this.prisma.fileAsset.findMany({
+      where: { tenantId, id: { in: candidates.map(file => file.id) } },
+      select: { id: true, businessType: true, businessId: true, uploadScene: true, status: true, metadata: true }
+    }) : [];
     const byId = new Map(originals.map(file => [file.id, file]));
-    for (const file of files) {
-      // Knowledge and credential metadata do not belong in the generic ledger,
-      // even for operators who can read them through their dedicated business UI.
-      if (['ai_knowledge_document', 'customer', 'customer_profile', 'membership_review'].includes(file.businessType)) continue;
+    for (const file of candidates) {
       const original = byId.get(file.id);
       if (!original || original.businessType !== file.businessType || original.businessId !== (file.businessId ?? null)
         || original.uploadScene !== file.uploadScene || original.status !== file.status) continue;

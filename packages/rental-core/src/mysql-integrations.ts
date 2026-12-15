@@ -28,6 +28,7 @@ const notificationDefaults = { defaultTemplates: defaultNotificationTemplates, d
 
 export type RentalIntegrationDataStore = ConstructorParameters<typeof FileStorageRepository>[0]
   & FileLedgerMetadataStore & NotificationLedgerDataStore
+  & Partial<Pick<Prisma.TransactionClient, "$queryRaw">>
   & Pick<Prisma.TransactionClient, "asyncJob" | "documentPrintJob" | "tBoxDevice">
   & { $transaction<T>(work: (tx: RentalIntegrationTransaction) => Promise<T>,
     options: { isolationLevel: "ReadCommitted" }): Promise<T> };
@@ -48,7 +49,7 @@ export class MysqlRentalIntegrationRepository implements RentalIntegrationStorag
       },
       notificationSendLog: prisma.notificationSendLog,
       externalAdapterLog: prisma.externalAdapterLog
-    }, notificationDefaults);
+    }, { ...notificationDefaults, mysqlLogReader: prisma.$queryRaw ? { $queryRaw: prisma.$queryRaw.bind(prisma) } : undefined });
   }
 
   /** 所选 Rental 请求在原写入事务内持有 Tenant/Core 围栏。原兼容宿主继续使用原存储。
