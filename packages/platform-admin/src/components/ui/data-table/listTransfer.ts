@@ -43,7 +43,12 @@ export function exportRows<T>(config: ListExport<T>, rows: T[]) {
 export function parseCsv(text: string): string[][] {
   if (text.includes("\u0000")) throw new Error("CSV 包含非法控制字符");
   const rows: string[][] = []; let row: string[] = [], cell = "", quoted = false, closed = false;
-  const end = () => { row.push(cell); if (row.some(value => value.trim())) rows.push(row); row = []; cell = ""; closed = false; };
+  const end = () => {
+    row.push(cell);
+    if (row.some(value => value.trim())) rows.push(row);
+    if (rows.length > CSV_LIMITS.rows + 1) throw new Error("每次最多导入 500 条");
+    row = []; cell = ""; closed = false;
+  };
   text = text.replace(/^\ufeff/, "");
   for (let index = 0; index < text.length; index++) {
     const char = text[index];
@@ -52,7 +57,6 @@ export function parseCsv(text: string): string[][] {
     else if (char === ",") { row.push(cell); cell = ""; closed = false; }
     else if (char === "\r" || char === "\n") { if (char === "\r" && text[index + 1] === "\n") index++; end(); }
     else { if (closed) throw new Error("CSV 引号格式错误"); cell += char; }
-    if (rows.length > CSV_LIMITS.rows + 1) throw new Error("每次最多导入 500 条");
   }
   if (quoted) throw new Error("CSV 引号未闭合");
   if (cell || row.length || closed) end();
@@ -61,14 +65,15 @@ export function parseCsv(text: string): string[][] {
 export function importRecords(text: string, fields: ImportField[]): Record<string, string>[] {
   const [head, ...rows] = parseCsv(text);
   if (!head || !rows.length) throw new Error("文件没有数据");
-  if (rows.length > CSV_LIMITS.rows) throw new Error("每次最多导入 500 条");
   const columns = head.map(value => value.trim());
-  if (new Set(columns).size !== columns.length || columns.some(key => !fields.some(field => field.key === key))) throw new Error("表头与模板不一致");
-  if (fields.some(field => field.required && !columns.includes(field.key))) throw new Error("缺少必填列");
+  const header = new Set(columns), known = new Set(fields.map(field => field.key));
+  if (header.size !== columns.length || columns.some(key => !known.has(key))) throw new Error("表头与模板不一致");
+  const required = fields.filter(field => field.required);
+  if (required.some(field => !header.has(field.key))) throw new Error("缺少必填列");
   return rows.map(row => {
     if (row.length !== columns.length) throw new Error("数据列数与表头不一致");
     const record = Object.fromEntries(columns.map((key, index) => [key, row[index].trim()]));
-    if (fields.some(field => field.required && !record[field.key])) throw new Error("必填字段为空");
+    if (required.some(field => !record[field.key])) throw new Error("必填字段为空");
     return record;
   });
 }

@@ -8,7 +8,6 @@ import { Button } from "../Button";
 import { App } from "../App";
 import { Modal } from "../Modal";
 import { Input } from "../Input";
-import { Checkbox } from "../Checkbox";
 import { Segmented } from "../Segmented";
 import { CSV_LIMITS, ListPreflightError, downloadCsv, exportRows, importRecords, type ListExport, type ListImport } from "./listTransfer";
 import styles from "./ListCapabilities.module.css";
@@ -30,6 +29,10 @@ const labels: Record<Outcome["status"], string> = { ready: "待导入", duplicat
 function requestError(error: unknown) {
   const status = (error as { response?: { status?: number } })?.response?.status;
   return { unknown: !(error instanceof ListPreflightError) && (!status || status >= 500 || status === 408), message: error instanceof Error ? error.message : "操作失败" };
+}
+
+function refreshFailed(result: unknown) {
+  return Boolean(result && typeof result === "object" && "isError" in result && result.isError);
 }
 
 export function ListTransferTools<T>({ config, rows, busy, importConfig, loadExportRows }: { config?: ListExport<T>; rows: T[]; busy?: boolean; importConfig?: ListImport<unknown>; loadExportRows?: () => Promise<T[]> }) {
@@ -71,13 +74,23 @@ export function ListViewSwitch({ value, onChange, disabled }: { value: "list" | 
     { value: "cards", label: <span className={styles.viewIcon} title={t("卡片视图")}><Grid2X2 size={16} aria-hidden="true" /><span className={styles.srOnly}>{t("卡片视图")}</span></span> },
   ]} /></div>;
 }
-export function ListCards<T>({ rows, config, getKey, selected, onSelect, busy, canSelect }: { rows: T[]; config: ListCard<T>; getKey: (row: T) => string; selected?: Set<string>; onSelect?: (row: T, checked: boolean) => void; busy?: boolean; canSelect?: (row: T) => boolean }) {
+export function ListCards<T>({ rows, config, getKey, selected, onSelect, busy, canSelect }: {
+  rows: T[]; config: ListCard<T>; getKey: (row: T, index: number) => string; selected?: Set<string>;
+  onSelect?: (row: T, checked: boolean, key: string) => void; busy?: boolean; canSelect?: (row: T) => boolean;
+}) {
   const [activeKey, setActiveKey] = useState<string>();
   // Browsing highlights the first visible record without adding it to a bulk operation.
-  const currentKey = activeKey && rows.some(row => getKey(row) === activeKey) ? activeKey : rows[0] ? getKey(rows[0]) : undefined;
-  return <div className={styles.grid} data-presentation={config.listing ? "product-listing" : undefined} aria-busy={busy || undefined}>{rows.map(row => <RecordCard key={getKey(row)} row={row} rowKey={getKey(row)} config={config}
-    current={config.listing ? getKey(row) === currentKey : undefined} onActivate={config.listing ? () => setActiveKey(getKey(row)) : undefined}
-    selected={selected?.has(getKey(row)) ?? false} disabled={busy || canSelect?.(row) === false} onSelect={onSelect ? checked => onSelect(row, checked) : undefined} />)}</div>;
+  const keys = rows.map((row, index) => getKey(row, index));
+  const currentKey = activeKey && keys.includes(activeKey) ? activeKey : keys[0];
+  return <div className={styles.grid} data-presentation={config.listing ? "product-listing" : undefined} aria-busy={busy || undefined}>
+    {rows.map((row, index) => {
+      const key = keys[index];
+      return <RecordCard key={key} row={row} rowKey={key} config={config}
+        current={config.listing ? key === currentKey : undefined} onActivate={config.listing ? () => setActiveKey(key) : undefined}
+        selected={selected?.has(key) ?? false} disabled={busy || canSelect?.(row) === false}
+        onSelect={onSelect ? checked => onSelect(row, checked, key) : undefined} />;
+    })}
+  </div>;
 }
 
 function ListImportDialog({ config, onClose, onClosed, open }: { config: ListImport<unknown>; onClose: () => void; onClosed: () => void; open: boolean }) {
@@ -88,15 +101,18 @@ function ListImportDialog({ config, onClose, onClosed, open }: { config: ListImp
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false), [finished, setFinished] = useState(false);
   const locked = useRef(false), generation = useRef(0);
+  useLayoutEffect(() => () => { generation.current++; }, [open]);
   const allowed = () => identity === listIdentity() && config.allowed();
   async function load(file?: File) {
-    if (!file || locked.current) return;
+    if (!file || !open || locked.current || !allowed()) return;
     const version = ++generation.current;
     setItems([]); setError(""); setFinished(false);
-    if (file.size > CSV_LIMITS.bytes) { setError(t("文件不能超过 2MB")); return; }
+    if (file.size > CSV_LIMITS.bytes) { setBusy(false); setError(t("文件不能超过 2MB")); return; }
     setBusy(true);
     try {
-      const records = importRecords(await file.text(), config.fields);
+      const text = await file.text();
+      if (version !== generation.current || !allowed()) return;
+      const records = importRecords(text, config.fields);
       const keys = new Set(await config.existingKeys());
       if (version !== generation.current || !allowed()) return;
       setItems(records.map((record, index) => {
@@ -111,28 +127,45 @@ function ListImportDialog({ config, onClose, onClosed, open }: { config: ListImp
     finally { if (version === generation.current) setBusy(false); }
   }
   async function submit() {
-    if (locked.current || busy || finished || !allowed() || items.some(item => item.status === "invalid")) return;
+    if (!open || locked.current || busy || finished || !allowed() || items.some(item => item.status === "invalid")) return;
     locked.current = true; setBusy(true);
-    const next = items.map(item => ({ ...item }));
+    const version = generation.current;
+    const next = items.slice();
     try {
       const keys = new Set(await config.existingKeys());
-      for (const item of next) {
+      for (const [index, item] of next.entries()) {
+        if (version !== generation.current || identity !== listIdentity()) return;
         if (item.status !== "ready") continue;
-        if (!allowed()) { item.status = "stopped"; continue; }
-        if (keys.has(item.name)) { item.status = "duplicate"; continue; }
-        try { const result = await config.create(item.value); item.status = result && typeof result === "object" && "skipped" in result && result.skipped === true ? "duplicate" : "success"; keys.add(item.name); }
+        if (!allowed()) break;
+        if (keys.has(item.name)) { next[index] = { ...item, status: "duplicate" }; continue; }
+        try {
+          const result = await config.create(item.value);
+          const skipped = result && typeof result === "object" && "skipped" in result && result.skipped === true;
+          next[index] = { ...item, status: skipped ? "duplicate" : "success" };
+          keys.add(item.name);
+        }
         catch (issue) {
-          const failure = requestError(issue); item.status = failure.unknown ? "unknown" : "failed"; item.error = failure.message;
-          // No automatic retry after an unknown outcome or changed permissions.
-          for (const pending of next) if (pending.status === "ready") pending.status = "stopped";
+          const failure = requestError(issue);
+          next[index] = { ...item, status: failure.unknown ? "unknown" : "failed", error: failure.message };
           break;
         }
-        setItems(next.map(item => ({ ...item })));
+        if (version !== generation.current || identity !== listIdentity()) return;
+        setItems(next.slice());
       }
-      setItems(next); setFinished(true);
-      if (allowed()) await config.onComplete();
-    } catch (issue) { setError(t(issue instanceof Error ? issue.message : "操作失败")); }
-    finally { locked.current = false; setBusy(false); }
+      if (version !== generation.current || identity !== listIdentity()) return;
+      // Losing access or an unknown write ends this batch permanently.
+      setItems(next.map(item => item.status === "ready" ? { ...item, status: "stopped" } : item));
+      setFinished(true);
+      if (allowed()) {
+        const result = await config.onComplete();
+        if (version === generation.current && identity === listIdentity() && refreshFailed(result)) setError(t("刷新失败，请重试"));
+      }
+    } catch (issue) {
+      if (version === generation.current && identity === listIdentity()) setError(t(issue instanceof Error ? issue.message : "操作失败"));
+    } finally {
+      locked.current = false;
+      if (version === generation.current) setBusy(false);
+    }
   }
   return <Modal presentation="bottom" open={open} afterClose={onClosed} title={t("导入资料")} onCancel={() => { if (!busy) onClose(); }} closable={!busy} maskClosable={!busy} keyboard={!busy} footer={<>
     <Button disabled={busy} onClick={onClose}>{t("关闭")}</Button>
@@ -152,15 +185,25 @@ function ListImportDialog({ config, onClose, onClosed, open }: { config: ListImp
   </Modal>;
 }
 
-export function ListSelectionBar<T>({ rows, clear, config, actions = [], busy, onSelectPage }: { rows: T[]; clear: () => void; config?: ListExport<T>; actions?: ListBatchAction<T>[]; busy?: boolean; onSelectPage?: () => void }) {
+export function ListSelectionBar<T>({ rows, clear, config, actions = [], busy, onSelectPage, onRefresh }: {
+  rows: T[]; clear: () => void; config?: ListExport<T>; actions?: ListBatchAction<T>[]; busy?: boolean;
+  onSelectPage?: () => void; onRefresh?: () => unknown;
+}) {
   const { t } = useLocale();
   const { currentIdentity: listIdentity, selectionCommand } = useBusinessUiScope();
-  const { message } = App.useApp();
   const reduced = usePrefersReducedMotion();
   const [action, setAction] = useState<ListBatchAction<T>>(), [reason, setReason] = useState("");
   const [actionOpen, setActionOpen] = useState(false);
   const [actionRows, setActionRows] = useState<T[]>([]);
   const [running, setRunning] = useState(false), [results, setResults] = useState<Outcome[]>([]);
+  const [refreshError, setRefreshError] = useState(false);
+  const [identity] = useState(listIdentity);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const current = () => mounted.current && identity === listIdentity();
   const locked = useRef(false);
   const barRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -181,22 +224,55 @@ export function ListSelectionBar<T>({ rows, clear, config, actions = [], busy, o
   }, [owner]);
   useEffect(() => { if (rows.length) window.dispatchEvent(new CustomEvent("rental-list-selection-owner", { detail: owner })); }, [rows.length, owner]);
   async function execute() {
-    if (!action || locked.current || !action.allowed() || action.reason && !reason.trim()) return;
-    const identity = listIdentity();
+    if (!action || !actionOpen || busy || results.length || locked.current || !current() || !action.allowed() || action.reason && !reason.trim()) return;
     locked.current = true; setRunning(true);
     const outcomes: Outcome[] = [];
+    let stopped = false;
     try {
       for (const [index, row] of actionRows.entries()) {
-        if (listIdentity() !== identity || !action.allowed()) break;
+        if (!current()) return;
+        if (!stopped && !action.allowed()) stopped = true;
         if (!action.eligible(row)) continue;
         const name = String(config?.fields[0]?.value(row) ?? index + 1);
+        if (stopped) {
+          outcomes.push({ row: index + 1, name, status: "stopped" });
+          continue;
+        }
         try { await action.run(row, reason.trim()); outcomes.push({ row: index + 1, name, status: "success" }); }
-        catch (issue) { const failure = requestError(issue); outcomes.push({ row: index + 1, name, status: failure.unknown ? "unknown" : "failed", error: failure.message }); break; }
+        catch (issue) {
+          const failure = requestError(issue);
+          outcomes.push({ row: index + 1, name, status: failure.unknown ? "unknown" : "failed", error: failure.message });
+          stopped = true;
+        }
       }
-      for (const [index, row] of actionRows.entries()) if (action.eligible(row) && !outcomes.some(item => item.row === index + 1)) outcomes.push({ row: index + 1, name: String(config?.fields[0]?.value(row) ?? index + 1), status: "stopped" });
+      if (!current()) return;
       setResults(outcomes);
-      if (identity === listIdentity() && action.allowed()) await action.onComplete();
-    } finally { locked.current = false; setRunning(false); }
+      // A refresh failure must never replace the outcomes of dispatched rows.
+      if (action.allowed()) await refreshResults(() => action.onComplete());
+    } catch {
+      if (!current()) return;
+      setResults([...outcomes, { row: 0, name: t("批量操作"), status: "failed" }]);
+    } finally {
+      locked.current = false;
+      if (current()) setRunning(false);
+    }
+  }
+  async function refreshResults(read: () => unknown) {
+    try {
+      const result = await read();
+      if (current()) setRefreshError(refreshFailed(result));
+    } catch {
+      if (current()) setRefreshError(true);
+    }
+  }
+  async function retryRefresh() {
+    if (!onRefresh || !current() || locked.current || busy || !action?.allowed()) return;
+    locked.current = true; setRunning(true);
+    try { await refreshResults(onRefresh); }
+    finally {
+      locked.current = false;
+      if (current()) setRunning(false);
+    }
   }
   return <>
     <div ref={barRef} data-list-selection-bar="" className={`${styles.selectionHost} rental-selection-toolbar`}>
@@ -215,14 +291,16 @@ export function ListSelectionBar<T>({ rows, clear, config, actions = [], busy, o
           ...(config ? [{ label: t("导出所选"), icon: <AnimatedIcon name="download" />, disabled: busy || running, onClick: () => exportRows(config, rows) }] : []),
           ...actions.filter(item => item.allowed()).map(item => ({ label: t(item.label), destructive: item.danger,
             disabled: busy || running || !rows.some(item.eligible),
-            onClick: () => { setAction(item); setActionOpen(true); setActionRows([...rows]); setReason(""); setResults([]); } }))
+            onClick: () => { setAction(item); setActionOpen(true); setActionRows([...rows]); setReason(""); setResults([]); setRefreshError(false); } }))
         ]} />
     </div>
     {action && <Modal open={actionOpen} afterClose={() => setAction(undefined)} title={t(action.label)} closable={!running} maskClosable={!running} keyboard={!running} onCancel={() => { if (!running) setActionOpen(false); }} footer={<>
       <Button disabled={running} onClick={() => setActionOpen(false)}>{t("关闭")}</Button>
       {!!results.length && <Button disabled={running} onClick={() => downloadCsv(t("批量操作结果"), [["row", "key", "status", "error"], ...results.map(item => [item.row, item.name, t(labels[item.status]), item.error ?? ""])])}>{t("下载结果")}</Button>}
-      {!results.length && <Button type="primary" danger={action.danger} loading={running} disabled={!action.allowed() || !actionRows.some(action.eligible) || action.reason && !reason.trim()} onClick={() => void execute().catch(() => setResults([{ row: 0, name: "", status: "failed", error: t("刷新失败，请重试") }]))}>{t("确认")}</Button>}
+      {refreshError && onRefresh && <Button loading={running} disabled={busy || !action.allowed()} icon={<AnimatedIcon name="refresh" />} onClick={() => void retryRefresh()}>{t("刷新表格")}</Button>}
+      {!results.length && <Button type="primary" danger={action.danger} loading={running} disabled={busy || !action.allowed() || !actionRows.some(action.eligible) || action.reason && !reason.trim()} onClick={() => void execute()}>{t("确认")}</Button>}
     </>}><div className={styles.importBody}><div>{t("符合条件")} {actionRows.filter(action.eligible).length} / {actionRows.length}</div>
+      {refreshError && <div role="alert" className={styles.error}>{t("刷新失败，请重试")}</div>}
       {action.reason && <Input.TextArea aria-label={t("操作原因")} placeholder={t("操作原因")} value={reason} disabled={running || !!results.length} maxLength={500} onChange={event => setReason(event.target.value)} />}
       {!!results.length && <div role="status">{t("已完成")} {results.filter(item => item.status === "success").length} / {actionRows.filter(action.eligible).length}{results.filter(item => item.status !== "success").map(item => <div key={item.row} role="alert">{item.name || t("第 {index} 条", { index: item.row })} · {t(labels[item.status])}{item.error && ` · ${item.error}`}</div>)}</div>}
     </div></Modal>}
