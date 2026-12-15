@@ -34,6 +34,8 @@ export function useCoreSession() {
       && active.user?.isSaasAdmin === user?.isSaasAdmin;
   };
   const queryKey = useMemo(() => ["platform-core-session", epoch, tenantId, subjectId] as const, [epoch, tenantId, subjectId]);
+  // Only retain the key. Every permission check must see removal, failure or replacement immediately.
+  const queryHash = useMemo(() => client.defaultQueryOptions({ queryKey }).queryHash, [client, queryKey]);
   const subscribeDirectory = useCallback((listener: () => void) => client.getQueryCache().subscribe(event => {
     if (event.type !== "updated" && event.type !== "removed") return;
     const key = event.query.queryKey;
@@ -41,7 +43,7 @@ export function useCoreSession() {
   }), [client, queryKey]);
   const query = useQuery({
     ...coreAccessRefresh,
-    queryKey,
+    queryKey, queryHash,
     queryFn: async ({ signal }) => {
       const active = AbortSignal.any([signal, runtime.currentSessionSignal()]);
       const check = () => {
@@ -57,7 +59,7 @@ export function useCoreSession() {
     enabled
   });
   const currentContext = () => {
-    const cached = client.getQueryState<CoreSessionContext>(queryKey);
+    const cached = client.getQueryCache().get<CoreSessionContext>(queryHash)?.state;
     if (!currentMember() || cached?.status !== "success" || cached.error) return;
     return cached.data;
   };

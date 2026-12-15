@@ -526,8 +526,10 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     onNavigate(path);
   };
   const entries = useMemo(() => cores.data ? coreNavigationEntries(pages, cores.data, locale) : [], [cores.data, pages, locale]);
-  const permittedCoreIds = [...new Set(entries.map(entry => entry.coreId))];
-  const matched = matchRoutes([...pages.values()].map(page => ({ path: page.path, handle: page })), location.pathname)?.at(-1);
+  const permittedCoreIds = useMemo(() => [...new Set(entries.map(entry => entry.coreId))], [entries]);
+  // Draft changes and unread counts do not change the Router's page match.
+  const coreRoutes = useMemo(() => [...pages.values()].map(page => ({ path: page.path, handle: page })), [pages]);
+  const matched = useMemo(() => matchRoutes(coreRoutes, location.pathname)?.at(-1), [coreRoutes, location.pathname]);
   const registered = matched?.route.handle;
   const preferenceKey = JSON.stringify(["platform-core-navigation", session.tenant?.tenantId, session.user?.id]);
   const [preference, setPreference] = useState(() => {
@@ -553,7 +555,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const composerBusiness = agent && preset && !demo && !conversationId && !taskId && !admissionKey
     && capabilitySource.isCurrent(preset) ? businessChoices.find(item => item.id === preset.coreId) : undefined;
   const composerWorkspace = composerBusiness?.workspaces?.options.find(option => option.id === composerBusiness.workspaces?.value);
-  const inboxEntries = entries.filter(entry => pages.get(entry.key)?.definition.workEntry?.kind === "notifications");
+  const inboxEntries = useMemo(() => entries.filter(entry => pages.get(entry.key)?.definition.workEntry?.kind === "notifications"), [entries, pages]);
   const notificationEntry = notifications.center && inboxEntries.find(entry => entry.coreId === notifications.center?.coreId
     && pages.get(entry.key)?.definition.id === notifications.center?.pageId);
   const inboxEntry = notificationEntry || inboxEntries.find(entry => entry.coreId === selectedCoreId) || inboxEntries[0];
@@ -594,10 +596,10 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     const result = [...groups.values()];
     return mapNavigation ? mapNavigation(result) : result;
   }, [publicSections, entries, selectedCoreId, translate, mapNavigation]);
-  const navigation = partitionCoreNavigation(sections, new Map(entries.map(entry => [entry.path, entry.coreId])), selectedCoreId,
+  const navigation = useMemo(() => partitionCoreNavigation(sections, new Map(entries.map(entry => [entry.path, entry.coreId])), selectedCoreId,
     new Set(publicSections.flatMap(section => section.routes.map(route => route.path))),
     new Set(publicSections.filter(section => section.key === "collaboration" || !workbenchIntegrated && section.key === "automation")
-      .flatMap(section => section.routes.map(route => route.path))));
+      .flatMap(section => section.routes.map(route => route.path)))), [sections, entries, selectedCoreId, publicSections, workbenchIntegrated]);
   // Older hosts register the settings URL as a scoped page alias. Keep the
   // original page and its guard, including when another business is selected.
   const settingsAlias = !application?.tenantAiPage && !session.user?.isSaasAdmin
@@ -653,14 +655,16 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const publicRoute = publicSections.flatMap(section => section.routes)
     .filter(route => route.path === publicPathname || publicPathname.startsWith(`${route.path}/`))
     .sort((left, right) => right.path.length - left.path.length)[0];
-  const breadcrumbs = registered && cores.data ? coreBreadcrumbEntries(pages, registered,
-    Object.fromEntries(Object.entries(matched?.params ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string")), cores.data, locale) : [];
+  const breadcrumbs = useMemo(() => registered && cores.data ? coreBreadcrumbEntries(pages, registered,
+    Object.fromEntries(Object.entries(matched?.params ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string")), cores.data, locale) : [],
+    [registered, matched, pages, cores.data, locale]);
   // 菜单沿 Router 已匹配的路径定位，编码后的 Core 和静态页片段也对应同一登记项。
   const currentPathname = matched?.pathname ?? publicPathname;
   const menuRoutes = sections.flatMap(section => section.routes);
   // Core details often have a shared URL prefix; use their registered parent to select the business menu.
-  const ancestor = breadcrumbs.slice().reverse().find(crumb => entries.some(entry => entry.key === crumb.key));
-  const ancestorPath = ancestor && entries.find(entry => entry.key === ancestor.key)?.path;
+  const menuByKey = useMemo(() => new Map(entries.map(entry => [entry.key, entry.path])), [entries]);
+  const ancestor = breadcrumbs.slice().reverse().find(crumb => menuByKey.has(crumb.key));
+  const ancestorPath = ancestor && menuByKey.get(ancestor.key);
   const current = (ancestorPath ? menuRoutes.find(route => route.path === ancestorPath) : undefined)
     ?? menuRoutes.filter(route => currentPathname === route.path || currentPathname.startsWith(`${route.path}/`))
       .sort((a, b) => b.path.length - a.path.length)[0];
