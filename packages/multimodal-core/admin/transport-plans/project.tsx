@@ -2,14 +2,14 @@
 import { ShortCode, columnRole, RowAction, RowActions, shortAt } from "../list-ui";
 import { DirectContractTaskSchema, WaybillsPage, type Waybill } from "../../src/waybills/contracts";
 import { ProjectCloseoutView } from "../../src/settlements/contracts";
-import { settlementPath } from "../settlements/shared";
+import { closeoutDesks, settlementPath } from "../settlements/shared";
 import { executionStatus } from "../waybills/shared";
-import { modeLabels, useMultimodalListState } from "../transport-resources/shared";
+import { AppliedListSearch, modeLabels, useMultimodalListState } from "../transport-resources/shared";
 import { TransportAgentReference, useEnterpriseWorkAccess } from "../directory-shared";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, DataTableText, CoreList, CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { RecordFacts } from "@rental-os/platform-admin/ui";
+import { ListFilterBar, ListFilterItem, RecordFacts } from "@rental-os/platform-admin/ui";
 import { ConfirmProjectPlan, ProjectCargoView, ProjectPlanPreparation, ProjectPlansOverview, ProjectPlansReceiptLookup, ProjectPlansReceiptSchema, ReceiveProjectCargo, SaveProjectPlan } from "../../src/transport-plans/project-contracts";
 import { ProjectBatchFields } from "./project-batches";
 import { RestructureProjectCargo, ReserveProjectCargo } from "../../src/transport-plans/project-contracts";
@@ -65,7 +65,10 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
   enterpriseId: string; overview: ReturnType<typeof ProjectPlansOverview.parse>; locked: boolean;
 }) {
   const { can, navigate } = usePlansNavigation(), { request, queryKey } = useCoreRequest(), session = useCoreSession();
-  const [opened, setOpened] = useState(false), [filter, setFilter] = useState("all");
+  const initial = { opened: false, filter: "all", desk: "all", issue: "all", search: "", page: 1 };
+  const [selection, select] = useMultimodalListState([...queryKey, enterpriseId, overview.projectId, overview.projectRevision], "closeout-contracts", initial);
+  const { opened, filter, desk, issue, search } = selection;
+  const apply = (next: Partial<typeof initial>) => select({ ...selection, page: 1, ...next });
   const own = overview.contracts.filter(item => item.own);
   const tenantId = session.data?.tenantId;
   const readable = !!tenantId && session.isCurrent("multimodal") && can("settlements:read");
@@ -90,21 +93,55 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
   });
   if (!readable || !own.length || !unique) return null;
   const busy = locked || query.isFetching;
-  const rows = opened && query.isSuccess && !query.isPlaceholderData && !busy ? query.data : undefined;
+  const rows = opened && query.isSuccess && !query.isPlaceholderData && !query.error ? query.data : undefined;
   const filters = [["all", "本方全部"], ["unconfirmed", "待结清"], ["reopened", "重新待办"], ["settled", "已结清"]] as const;
-  const selected = (key: string) => rows?.filter(row => key === "all" || row.review.state === key) ?? [];
+  const issues = { all: "全部事项", fulfillment: "履约未齐", documents: "单证未齐", invoices: "票据未齐", changed: "依据已变", missing: "未保存报告", red: "需红冲", balance: "有收付差额" };
+  const needle = search.toLowerCase();
+  // 同一次读取已核完整本方合同集合，筛选后再分页；不以本方清单代替项目全体。
+  const matches = (rows ?? []).filter(({ contract, review, report, changed, latest, lines }) => {
+    if (needle && ![contract.number, contract.orderId, contract.scopeTitle].some(text => text.toLowerCase().includes(needle))) return false;
+    if (desk !== "all" && !review.blockers.some(item => (item.area ?? "scope") === desk)) return false;
+    switch (issue) {
+      case "fulfillment": return report.fulfillmentComplete !== true;
+      case "documents": return report.documentsComplete !== true;
+      case "invoices": return report.invoicesComplete !== true;
+      case "changed": return changed;
+      case "missing": return !latest;
+      case "red": return lines.some(line => line.invoices.redRequired > 0);
+      case "balance": return lines.some(line => [line.outstanding, line.excess].some(total => total !== null && total !== "0.00"));
+      default: return true;
+    }
+  });
+  const selected = (key: string) => matches.filter(row => key === "all" || row.review.state === key);
+  const visible = selected(filter);
   const fact = (value: boolean | null, yes: string, no: string) => value === null ? "待核" : value ? yes : no;
   return <ListSection title={overview.mode === "SINGLE_LEAD" ? "主合同结单" : "本企业分段结单"}>
     <RowActions>
-      {!opened ? <RowAction disabled={locked} onClick={() => setOpened(true)}>核对本方结单（{own.length}）</RowAction> : <>
-        {rows && <Select aria-label="结单状态" value={filter} options={filters.map(([value, label]) => ({ value, label: `${label}（${selected(value).length}）` }))}
-          onChange={value => setFilter(String(value))} />}
+      {!opened ? <RowAction disabled={locked} onClick={() => apply({ opened: true })}>核对本方结单（{own.length}）</RowAction> : <>
         <RowAction disabled={busy} onClick={() => void query.refetch()}>重新核对</RowAction>
-        <RowAction onClick={() => setOpened(false)}>收起核对</RowAction>
+        <RowAction onClick={() => apply({ opened: false })}>收起核对</RowAction>
       </>}
     </RowActions>
-    {opened && <QueryState loading={busy || query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
-    {rows && <Table key={filter} rowKey={row => row.contract.orderId} pagination={{ pageSize: 8 }} dataSource={selected(filter)} columns={[
+    {opened && !locked && <QueryState loading={!rows && query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
+    {rows && <>
+    <RecordFacts items={[
+      { key: "all", label: "本方合同", value: rows.length },
+      { key: "done", label: "履约完成", value: rows.filter(row => row.report.fulfillmentComplete === true).length },
+      { key: "settled", label: "财务已结", value: rows.filter(row => row.review.state === "settled").length },
+      { key: "reopen", label: "重新待办", value: rows.filter(row => row.review.state === "reopened").length }
+    ]} />
+    <ListFilterBar>
+      <AppliedListSearch label="搜索合同" placeholder="合同号或服务范围" value={search} onApply={search => apply({ search })} />
+      <ListFilterItem label="财务状态" active={filter !== "all"}><Select aria-label="财务状态" value={filter}
+        options={filters.map(([value, label]) => ({ value, label: `${label}（${selected(value).length}）` }))} onChange={value => apply({ filter: String(value) })} /></ListFilterItem>
+      <ListFilterItem label="未齐类别" active={issue !== "all"}><Select aria-label="未齐类别" value={issue}
+        options={Object.entries(issues).map(([value, label]) => ({ value, label }))} onChange={value => apply({ issue: String(value) })} /></ListFilterItem>
+      <ListFilterItem label="责任岗" active={desk !== "all"}><Select aria-label="责任岗" value={desk}
+        options={Object.entries({ all: "全部岗位", ...closeoutDesks }).map(([value, label]) => ({ value, label }))} onChange={value => apply({ desk: String(value) })} /></ListFilterItem>
+      <RowAction onClick={() => select({ ...initial, opened: true })}>清除筛选</RowAction>
+    </ListFilterBar>
+    <Table rowKey={row => row.contract.orderId} pagination={{ pageSize: 8, showSizeChanger: false, current: Math.min(selection.page, Math.ceil(visible.length / 8) || 1),
+      onChange: page => apply({ page }) }} dataSource={visible} columns={[
       { title: "销售合同 / 范围", key: "order", ...columnRole.primary(203), render: (_, row) =>
         <DataTableText primary={row.contract.number} secondary={row.contract.scopeTitle} /> },
       { title: "履约 / 单证", key: "performance", ...columnRole.text(143), render: (_, { report }) =>
@@ -114,8 +151,9 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
           secondary={latest ? `报告 V${latest.version}${changed ? " · 依据已变" : ""}${review.lastConfirmed ? ` · 结清 V${review.lastConfirmed.version}` : ""}` : "尚未保存"} /> },
       { title: "结清待办", key: "blockers", ...columnRole.text(205), render: (_, { review, report }) => {
         if (!report || !review) return "待核";
-        const items = review.blockers, first = items.find(item => item.source) ?? items[0];
-        return first ? <DataTableText primary={`${items.length} 项待处理`} secondary={first.reason} />
+        const items = review.blockers.filter(item => desk === "all" || (item.area ?? "scope") === desk);
+        const first = items.find(item => item.source) ?? items[0];
+        return first ? <DataTableText primary={`${closeoutDesks[first.area ?? "scope"]} · ${items.length} 项待处理`} secondary={first.reason} />
           : review.state === "settled" ? "已核清" : "待财务确认";
       } },
       { title: "待收付 / 元", key: "fees", ...columnRole.text(185), render: (_, { report, lines }) => {
@@ -133,9 +171,9 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
           row.pending && `处理中 ${row.pending}`, row.unknown && `待核 ${row.unknown}`].filter(Boolean));
         return items?.length ? items.join(" · ") : fact(report.invoicesComplete, "齐备", "未齐");
       } },
-      { title: "操作", ...columnRole.actions(119), render: (_, { contract }) => <RowAction disabled={locked}
-        onClick={() => navigate("settlement-closeout-business", { enterpriseId, businessKind: "transport", businessId: contract.orderId })}>核对原报告</RowAction> }
-    ]} />}</QueryState>}
+      { title: "操作", ...columnRole.actions(119), render: (_, { contract }) => <RowAction disabled={busy}
+        onClick={() => navigate("settlement-project-closeout", { enterpriseId, projectId: overview.projectId, businessId: contract.orderId })}>核对原报告</RowAction> }
+    ]} /></>}</QueryState>}
   </ListSection>;
 }
 

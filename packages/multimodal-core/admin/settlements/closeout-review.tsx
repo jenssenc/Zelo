@@ -4,7 +4,7 @@ import { BusinessReference, CloseoutSchema, CloseoutViewSchema, FeeSourceReferen
 import { Alert, Button, Table } from "@rental-os/platform-admin/core";
 import { DataTableMoney, FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
 import { columnRole, RowAction, ShortCode } from "../list-ui";
-import { SettlementStatus, useSettlementNavigation } from "./shared";
+import { closeoutDesks, SettlementStatus, useSettlementNavigation } from "./shared";
 import { useFinanceObserver } from "../directory-shared";
 
 import type { CloseoutLineSummary } from "../../src/settlements/contracts";
@@ -25,8 +25,6 @@ export function CloseoutLines({ rows }: { rows?: CloseoutLineSummary[] }) {
   ]} /></FormSection>;
 }
 
-const closeoutDesks = { scope: "合同财务", sales: "销售应收", procurement: "采购应付", additional: "附加费用", cost: "成本核算",
-  claim: "理赔经办", statement: "账单核对", payment: "收付核销", refund: "退款核对", invoice: "票据核验" };
 type CheckRow = { name: string; desk: string; expected: string; actual: string; next: string;
   state: "待核" | "待处理" | "已核" | "不适用" };
 

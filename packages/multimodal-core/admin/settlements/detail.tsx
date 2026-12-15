@@ -4,6 +4,7 @@ import { latestChargePriceReview } from "./charge-source";
 import { ContractFulfillmentItems, exceptionStates } from "../exceptions/shared";
 import { documentTypes, transportUnit, waybillStates } from "../waybills/shared";
 import type { Closeout } from "../../src/settlements/contracts";
+import { ProjectPlansOverview } from "../../src/transport-plans/project-contracts";
 import { FulfillmentStatusSchema } from "../../src/exceptions/contracts";
 import { CloseoutAdditionalFeeReview, CloseoutChecklist, CloseoutContractFeeReview, CloseoutLines, CloseoutSettlementReview } from "./closeout-review";
 import { additionalChargeFromChargeAction } from "./additional-charge-bases";
@@ -254,7 +255,8 @@ function TransportCloseoutWork({ enterpriseId, orderId, disabled }: { enterprise
 }
 
 export function SettlementCloseoutPage() {
-  const { params } = useSettlementNavigation(); return <SettlementCloseout key={JSON.stringify([params.enterpriseId, params.businessKind, params.businessId])} />;
+  const { params } = useSettlementNavigation(), { queryKey } = useCoreRequest();
+  return <SettlementCloseout key={JSON.stringify([queryKey, params])} />;
 }
 function closeoutId(kind: unknown, raw: string) {
   const id = raw.trim();
@@ -364,7 +366,7 @@ function SettlementCloseout() {
   const observer = useFinanceObserver();
   const { params, can, navigate } = useSettlementNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<{ kind: "transport" | "service"; id: string }>();
   const session = useCoreSession(), tenantId = session.data?.tenantId, readable = Boolean(tenantId) && session.isCurrent("multimodal") && can("settlements:read");
-  const locator = BusinessReference.safeParse({ kind: params.businessKind, id: params.businessId });
+  const locator = BusinessReference.safeParse({ kind: params.projectId ? "transport" : params.businessKind, id: params.businessId });
   const initialBusiness = locator.success ? locator.data : undefined;
   const [scope, setScope] = useState<z.infer<typeof BusinessReference> | undefined>(initialBusiness);
   const [comparedId, setComparedId] = useState<string>();
@@ -372,9 +374,16 @@ function SettlementCloseout() {
   const selectionChanged = Boolean(scope && (selectedKind !== scope.kind || selectedId !== scope.id));
   const lifetime = useRef(new AbortController()), [downloadError, setDownloadError] = useState<unknown>(), [downloading, setDownloading] = useState(false);
   useEffect(() => () => lifetime.current.abort(), []);
-  const query = useQuery({ retry: false, meta: { liveRefresh: false }, queryKey: [...queryKey, "settlement-closeout", enterpriseId, scope], enabled: readable && Boolean(scope), queryFn: async ({ signal }) => {
+  const query = useQuery({ retry: false, meta: { liveRefresh: false }, queryKey: [...queryKey, "settlement-closeout", enterpriseId, scope, params.projectId], enabled: readable && Boolean(scope), queryFn: async ({ signal }) => {
     if (!scope || !readable) throw new Error("请先选定当前可读的结单业务");
+    if (params.projectId) {
+      if (scope.kind !== "transport" || scope.id !== params.businessId || !can("plans:read")) throw new Error("请返回原项目选择本企业的合同");
+      const project = ProjectPlansOverview.parse(await request(`/enterprises/${encodeURIComponent(enterpriseId)}/transport-projects/${encodeURIComponent(params.projectId)}/plans`, { signal }));
+      if (project.projectId !== params.projectId || project.contracts.filter(row => row.orderId === scope.id && row.own).length !== 1)
+        throw new Error("这份合同不在当前项目的本企业范围内");
+    }
     const value = CloseoutViewSchema.parse(await request(settlementPath(enterpriseId, "closeout"), { params: scope, signal }));
+    if (!session.isCurrent("multimodal") || !can("settlements:read") || params.projectId && !can("plans:read")) throw new Error("当前业务范围已变化，请重新读取");
     if ([value.current, ...value.history].some(report => report.tenantId !== tenantId || report.enterpriseId !== enterpriseId || report.business.kind !== scope.kind || report.business.id !== scope.id))
       throw new Error("结单报告与原企业或业务范围不一致");
     return value;
@@ -416,7 +425,8 @@ function SettlementCloseout() {
     setScope(undefined);
     setDownloadError(undefined);
   }}><CorePage actions={[
-    { id: "back", kind: "navigate", label: "返回财务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) },
+    { id: "back", kind: "navigate", label: params.projectId && can("plans:read") ? "返回项目结单" : "返回财务", slot: "navigation",
+      to: params.projectId && can("plans:read") ? destination("transport-project-plans", { enterpriseId, projectId: params.projectId }) : destination("settlements-enterprise", { enterpriseId }) },
     ...(value && can("orders:read") ? [{ id: "source-contract", kind: "navigate" as const, label: value.current.business.kind === "service" ? "查看服务合同" : "查看运输合同",
       disabled: downloading || query.isFetching, permissions: permit("orders:read"),
       to: destination("orders-detail", { enterpriseId, kind: "order", recordId: value.current.business.id }) }] : []),
@@ -426,7 +436,7 @@ function SettlementCloseout() {
     { id: "export", kind: "command", label: "导出当前报告", intent: "review", disabled: !value || selectionChanged || query.fetchStatus !== "idle" || downloading, execute: () => download(null) }
   ]}>
     {Boolean(downloadError) && <Alert type="error" title="结单导出未完成" description={enterpriseOperationFailure(downloadError)} />}
-    <FormSection title="结单业务"><Form.Item name="kind" label="业务类型" rules={[{ required: true }]}><Select disabled={downloading} options={options({ transport: "运输合同", service: "独立服务委托" })} /></Form.Item>
+    <FormSection title="结单业务"><Form.Item name="kind" label="业务类型" rules={[{ required: true }]}><Select disabled={downloading || !!params.projectId} options={options({ transport: "运输合同", service: "独立服务委托" })} /></Form.Item>
       <Form.Item name="id" label="原业务编号" dependencies={["kind"]} rules={[
         { required: true, message: "请输入完整合同号或独立服务编号" },
         ({ getFieldValue }) => ({ validator: async (_, input?: string) => {
@@ -434,7 +444,7 @@ function SettlementCloseout() {
           if (input && kind && !BusinessReference.safeParse({ kind, id: closeoutId(kind, input) }).success)
             throw new Error(kind === "transport" ? "请输入完整运输合同号，可包含 MM- 前缀" : "请输入完整独立服务编号");
         } })
-      ]}><Input placeholder="运输合同号（可含 MM-）或独立服务编号" disabled={downloading} /></Form.Item></FormSection>
+      ]}><Input placeholder="运输合同号（可含 MM-）或独立服务编号" disabled={downloading || !!params.projectId} /></Form.Item></FormSection>
     {selectionChanged && <Alert type="info" title="结单业务已修改，请重新读取后再办理" />}
     {scope && conflict &&
       <Alert type="warning" title="当前业务暂不能生成结单报告" description={enterpriseOperationFailure(query.error)} />}

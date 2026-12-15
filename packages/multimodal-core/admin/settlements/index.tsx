@@ -175,6 +175,7 @@ export function settlementPages(): CoreAdminContribution<ComponentType>["pages"]
     { id: "settlement-closeout-charge", path: "/enterprises/:enterpriseId/financial-closeout/:businessKind/:businessId/fee/:recordId", title: "结单关联费用", parent: "settlement-closeout-business", permissions: permit("settlements:read"), component: SettlementDetailPage },
     { id: "settlement-closeout-movement", path: "/enterprises/:enterpriseId/financial-closeout/:businessKind/:businessId/movement/:movementId", title: "结单关联款项", parent: "settlement-closeout-business", permissions: permit("settlements:read"), component: SettlementDetailPage },
     { id: "settlement-closeout-business", path: "/enterprises/:enterpriseId/financial-closeout/:businessKind/:businessId", title: "原业务结单报告", parent: "settlement-closeout", permissions: permit("settlements:read"), component: SettlementCloseoutPage },
+    { id: "settlement-project-closeout", path: "/enterprises/:enterpriseId/financial-closeout/projects/:projectId/contracts/:businessId", title: "项目合同结单", parent: "transport-project-plans", permissions: permit("settlements:read"), component: SettlementCloseoutPage },
     { id: "settlement-closeout-save", path: "/enterprises/:enterpriseId/financial-closeout/handle/:businessKind/:businessId", title: "办理原业务结单", parent: "settlement-closeout", permissions: permit("settlements:close"), component: SettlementCloseoutFormPage }
   ];
 }
