@@ -19,14 +19,14 @@ export function ContainerFeedback({ operation, error }: { operation: ReturnType<
 }
 export function ContainerChoice({ enterpriseId, value, onChange, disabled }: { enterpriseId: string; value?: { id: string; revision: number } | null;
   onChange?: (value: { id: string; revision: number } | null) => void; disabled?: boolean }) {
-  const { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), query = useQuery({ queryKey: [...queryKey, "available-containers", enterpriseId, offset],
+  const { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), query = useQuery({ queryKey: [...queryKey, "available-containers", enterpriseId, offset], meta: { liveRefresh: false },
     queryFn: async ({ signal }) => ContainerAvailabilityPage.parse(await request(`/enterprises/${enterpriseId}/containers/available`, { signal, params: { offset, limit: 20 } })) });
   const choices = (query.error ? [] : query.data?.rows ?? []).map(row => ({ value: `${row.id}:${row.revision}`, label: `${row.registry} ${row.identifier} · ${row.containerType} · ${row.empty ? "空箱" : "在箱货物"}` }));
   const key = value ? `${value.id}:${value.revision}` : undefined;
   if (key && !choices.some(choice => choice.value === key)) choices.push({ value: key, label: "原已选箱版本" });
-  return <><Select aria-label="可用原箱" value={key} options={choices} disabled={disabled || Boolean(query.error)} allowClear onChange={next => {
+  return <><Select aria-label="可用原箱" value={key} options={choices} disabled={disabled || query.isFetching || query.isPlaceholderData || Boolean(query.error)} allowClear onChange={next => {
     if (!next) { onChange?.(null); return; } const [id, revision] = next.split(":"); onChange?.({ id, revision: Number(revision) });
-  }} /><Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页箱</Button>
-    <Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页箱</Button>
+  }} />{(offset > 0 || (query.data?.total ?? 0) > 20) && <><Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页箱</Button>
+    <Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页箱</Button></>}
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState></>;
 }

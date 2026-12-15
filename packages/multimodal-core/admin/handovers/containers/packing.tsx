@@ -10,10 +10,10 @@ import { useEnterpriseWorkAccess } from "../../directory-shared";
 import { ContainerChoice, ContainerFeedback, dateField, destination, noteField, options, permit, quantityField, ReferenceSelect, textField, useContainerNavigation, useContainerOperation } from "./shared";
 type Values = Record<string, unknown>;
 function TaskChoice({ enterpriseId, value, onChange, disabled }: { enterpriseId: string; value?: string; onChange?: (value: string) => void; disabled: boolean }) {
-  const { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), query = useQuery({ queryKey: [...queryKey, "container-task-options", enterpriseId, offset],
+  const { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), query = useQuery({ queryKey: [...queryKey, "container-task-options", enterpriseId, offset], meta: { liveRefresh: false },
     queryFn: async ({ signal }) => WaybillTasksPage.parse(await request(`/enterprises/${enterpriseId}/transport-tasks`, { signal, params: { side: "supplier", offset, limit: 20 } })) });
-  return <><Select value={value} onChange={onChange} disabled={disabled || Boolean(query.error)} options={(query.error ? [] : query.data?.rows ?? []).map(row => ({ value: row.commissionId, label: `${row.orderNumber} · ${row.segment.title}` }))} />
-    <Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页任务</Button><Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页任务</Button>
+  return <><Select value={value} onChange={onChange} disabled={disabled || query.isFetching || query.isPlaceholderData || Boolean(query.error)} options={(query.error ? [] : query.data?.rows ?? []).map(row => ({ value: row.commissionId, label: `${row.orderNumber} · ${row.segment.title}` }))} />
+    {(offset > 0 || (query.data?.total ?? 0) > 20) && <><Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页任务</Button><Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页任务</Button></>}
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState></>;
 }
 export function PackingPage() { const { params } = useContainerNavigation(); return <Packing key={params.enterpriseId} />; }

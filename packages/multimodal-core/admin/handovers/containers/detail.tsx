@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEnterpriseWorkAccess } from "../../directory-shared";
 import { Alert } from "@rental-os/platform-admin/core";
 import { Button, CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { RecordDetailLayout, RecordFacts, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
+import { RecordDetailLayout, RecordFacts, SearchField, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { EnterprisePage } from "@rental-os/multimodal-core/contracts";
 import { ChangeContainerSeal, ContainerAction, ContainerRecordSchema, OfferContainerGrant, UnpackContainer } from "../../../src/handovers/containers/contracts";
 import { WaybillRecordSchema } from "../../../src/waybills/contracts";
@@ -21,10 +21,17 @@ const containerTone = (state: string): DataTableStatusTone => {
 type Values = Record<string, unknown>;
 export function ContainerDetailPage() { const { params } = useContainerNavigation(); return <Detail key={`${params.enterpriseId}:${params.kind}:${params.recordId}`} />; }
 function EnterpriseChoice({ value, onChange, disabled, exclude }: { value?: string; onChange?: (value: string) => void; disabled: boolean; exclude: string }) {
-  const { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0), query = useQuery({ queryKey: [...queryKey, "container-grant-enterprise", offset],
-    queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { signal, params: { offset, limit: 20 } })) });
-  return <><InlineControls><Select value={value} onChange={onChange} disabled={disabled || Boolean(query.error)} options={(query.error ? [] : query.data?.rows ?? []).filter(row => row.id !== exclude && row.state === "active").map(row => ({ value: row.id, label: row.legalName }))} />
-    <Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页企业</Button><Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页企业</Button></InlineControls>
+  const { request, queryKey } = useCoreRequest(), [offset, setOffset] = useState(0);
+  const [input, setInput] = useState(""), [search, setSearch] = useState("");
+  const [selection, setSelection] = useState<{ value: string; label: string }>();
+  const query = useQuery({ queryKey: [...queryKey, "container-grant-enterprise", exclude, search, offset], meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { signal, params: { state: "active", search: search || undefined, offset, limit: 20 } })) });
+  const choices = (query.error || query.isPlaceholderData ? [] : query.data?.rows ?? []).filter(row => row.id !== exclude && row.state === "active").map(row => ({ value: row.id, label: row.legalName }));
+  if (selection && selection.value === value && !choices.some(row => row.value === value)) choices.push(selection);
+  return <><InlineControls>
+    <SearchField label="接收企业" placeholder="企业名称或信用代码" value={input} onValueChange={setInput} onSearch={next => { setSearch(next.trim().slice(0, 160)); setOffset(0); }} />
+    <Select aria-label="选择接收企业" value={value} onChange={next => { setSelection(choices.find(row => row.value === next)); onChange?.(next); }} disabled={disabled || query.isFetching || Boolean(query.error)} options={choices} />
+    {(offset > 0 || (query.data?.total ?? 0) > 20) && <><Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页企业</Button><Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页企业</Button></>}</InlineControls>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState></>;
 }
 function Detail() {
