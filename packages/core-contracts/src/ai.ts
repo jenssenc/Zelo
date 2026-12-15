@@ -256,6 +256,11 @@ export const CoreAiContributionSchema = z.object({
 });
 export type CoreAiContribution = z.infer<typeof CoreAiContributionSchema>;
 
+// Only a declaration validated and frozen here may reuse its static index.
+// Raw templates, tenant restrictions and authorization always use fresh inputs.
+const registeredCapabilities = new WeakMap<CoreAiContribution, ReadonlyMap<string, CoreAiCapability>>();
+const registeredPresets = new WeakMap<CoreAiPreset, ReadonlySet<string>>();
+
 /** 受控服务器装配消费者使用；manifest声明AI文件不等于宿主已启用AI。 */
 export function parseCoreAiContribution(manifest: CoreManifest, value: unknown): CoreAiContribution {
   const contribution = CoreAiContributionSchema.parse(value);
@@ -276,16 +281,20 @@ export function parseCoreAiContribution(manifest: CoreManifest, value: unknown):
     Object.values(value).forEach(freeze); Object.freeze(value);
   };
   freeze(contribution);
+  registeredCapabilities.set(contribution, new Map(contribution.capabilities.map(item => [referenceKey(item), item])));
+  for (const preset of contribution.presets) registeredPresets.set(preset, new Set(preset.capabilities.map(referenceKey)));
   return contribution;
 }
 
 /** 纯上限校验：调用者仍须按原事务验证企业管理员、配置版本、分配对象和审计。
  * 返回的是限制，不能作为已授权执行或已获审批的证据。 */
 export function constrainCoreAiPreset(template: CoreAiPreset, value: unknown) {
-  const preset = CoreAiPresetSchema.parse(template), requested = CoreAiTenantRestrictionsSchema.parse(value);
-  const allowed = new Set(preset.capabilities.map(referenceKey));
-  if (preset.requiredScopePolicies.some(id => preset.optionalScopePolicies.includes(id))
-    || preset.requireApprovalFor.some(ref => !allowed.has(referenceKey(ref))))
+  const registered = registeredPresets.get(template);
+  const preset = registered ? template : CoreAiPresetSchema.parse(template);
+  const requested = CoreAiTenantRestrictionsSchema.parse(value);
+  const allowed = registered ?? new Set(preset.capabilities.map(referenceKey));
+  if (!registered && (preset.requiredScopePolicies.some(id => preset.optionalScopePolicies.includes(id))
+    || preset.requireApprovalFor.some(ref => !allowed.has(referenceKey(ref)))))
     throw new Error("模板的范围或审批约束不一致");
   for (const key of Object.keys(requested) as (keyof CoreAiTenantRestrictions)[])
     if (!preset.configurable.includes(key)) throw new Error("企业不能修改模板未开放的配置");
@@ -293,8 +302,9 @@ export function constrainCoreAiPreset(template: CoreAiPreset, value: unknown) {
     || requested.modelPolicies?.some(id => !preset.modelPolicies.includes(id))
     || requested.scopePolicies?.some(id => !preset.optionalScopePolicies.includes(id)))
     throw new Error("企业配置不能扩大模板允许范围");
-  const capabilities = requested.capabilities ?? preset.capabilities;
-  const modelPolicies = requested.modelPolicies ?? preset.modelPolicies;
+  // The public result is caller-owned even when the declaration is frozen.
+  const capabilities = requested.capabilities ?? preset.capabilities.map(ref => ({ ...ref }));
+  const modelPolicies = requested.modelPolicies ?? [...preset.modelPolicies];
   // 未指定可选范围策略表示不追加；强制策略始终保留，不能被请求中的空数组删除。
   const scopePolicies = [...preset.requiredScopePolicies, ...(requested.scopePolicies ?? [])];
   const limits = { ...preset.resourceLimits };
@@ -304,8 +314,10 @@ export function constrainCoreAiPreset(template: CoreAiPreset, value: unknown) {
   }
   if (requested.requireApprovalFor?.some(ref => !allowed.has(referenceKey(ref))))
     throw new Error("企业配置不能扩大模板允许范围");
-  const approvals = [...preset.requireApprovalFor, ...(requested.requireApprovalFor ?? [])];
-  const requireApprovalFor = [...new Map(approvals.map(ref => [referenceKey(ref), ref])).values()];
+  const approvals = preset.requireApprovalFor.map(ref => ({ ...ref }));
+  const requireApprovalFor = requested.requireApprovalFor?.length
+    ? [...new Map([...approvals, ...requested.requireApprovalFor].map(ref => [referenceKey(ref), ref])).values()]
+    : approvals;
   return { capabilities, modelPolicies, resourceLimits: limits, scopePolicies, requireApprovalFor, executionGranted: false as const };
 }
 
@@ -316,13 +328,12 @@ export function resolveCoreAiPreset(contribution: CoreAiContribution, reference:
     item.id === selected.presetId && item.version === selected.templateVersion) : undefined;
   if (!preset) throw new Error("当前宿主未装配该工作能力的准确版本");
   const limits = constrainCoreAiPreset(preset, restrictions);
-  const selectedKeys = new Set(limits.capabilities.map(referenceKey));
-  const byKey = new Map<string, CoreAiCapability>();
-  for (const item of contribution.capabilities) {
-    const key = referenceKey(item);
-    if (selectedKeys.has(key) && !byKey.has(key)) byKey.set(key, item);
-    if (byKey.size === selectedKeys.size) break;
-  }
+  // A validated subset with equal cardinality has exactly the original keys,
+  // even when the tenant requested a different order.
+  const originalKeys = registeredPresets.get(preset);
+  const selectedKeys = originalKeys?.size === limits.capabilities.length
+    ? originalKeys : new Set(limits.capabilities.map(referenceKey));
+  const byKey = registeredCapabilities.get(contribution) ?? indexSelectedCapabilities(contribution, selectedKeys);
   const capabilities = limits.capabilities.map(ref => {
     const capability = byKey.get(referenceKey(ref));
     if (!capability) throw new Error("模板引用的能力版本未装配");
@@ -331,6 +342,16 @@ export function resolveCoreAiPreset(contribution: CoreAiContribution, reference:
     return capability;
   });
   return { preset, limits, capabilities };
+}
+
+function indexSelectedCapabilities(contribution: CoreAiContribution, selected: ReadonlySet<string>) {
+  const byKey = new Map<string, CoreAiCapability>();
+  for (const item of contribution.capabilities) {
+    const key = referenceKey(item);
+    if (selected.has(key) && !byKey.has(key)) byKey.set(key, item);
+    if (byKey.size === selected.size) break;
+  }
+  return byKey;
 }
 
 /** 原事务消费者的窄接点。Native由原宿主拥有；返回限制不代表业务/审批/模型执行许可。 */
