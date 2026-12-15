@@ -9,6 +9,7 @@ import { HandoverRecordSchema, PickupHandoverPreparation, SavePickupHandover } f
 import { PlanOrderChoice, PlanRecordChoice } from "../transport-plans/shared";
 import { CargoFields, dateField, noteField } from "./fields";
 import { destination, HandoverFeedback, permit, recordPath, useHandoverNavigation, useHandoverOperation } from "./shared";
+import { useEnterpriseWorkAccess } from "../directory-shared";
 import { factItems, refText } from "./facts";
 type Values = Record<string, unknown>;
 export function PickupHandoverEditor({ enterpriseId, id, sourceId }: { enterpriseId: string; id: string; sourceId?: string }) {
@@ -26,7 +27,8 @@ export function PickupHandoverEditor({ enterpriseId, id, sourceId }: { enterpris
     const result = PickupHandoverPreparation.parse(await request("/enterprises/" + enterpriseId + "/pickup-handover-preparation/" + Id.parse(commissionId) + (flowId ? "?flowId=" + Id.parse(flowId) : ""), { signal }));
     if (handoverCommission(result.receiverExecution)?.id !== commissionId) throw new Error("节点准备依据与原委托不符"); return result;
   } });
-  const basis = source.error || source.isFetching ? undefined : source.data,
+  const { allowed } = useEnterpriseWorkAccess(enterpriseId, "dispatch");
+  const basis = !allowed || source.error || source.isFetching ? undefined : source.data,
     disabled = operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt) || !basis || !isNew && (!previous || record.isFetching || previous.state !== "draft");
   const editor = useCoreForm({ form, permissions: permit("handovers:manage"), disabled, onSave: async (values: Values) => {
     if (disabled || !basis) throw new Error("先读取原已接受委托及可交出量");
@@ -40,11 +42,11 @@ export function PickupHandoverEditor({ enterpriseId, id, sourceId }: { enterpris
   useEffect(() => { if (previous && !initialized.current) { form.setFieldsValue({ lines: previous.lines, occurredAt: previous.occurredAt, evidence: previous.evidence }); initialized.current = true; editor.markClean(); } }, [previous, form, editor.markClean]);
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", slot: "navigation", label: "交接与场站", to: destination("handovers-enterprise", { enterpriseId }) }];
   if (operation.unknown) actions.push({ id: "recover", kind: "command", label: "核对原办理", execute: async () => { const receipt = await operation.reconcile(); editor.markClean(); return receipt; } });
-  else if (!operation.receipt) actions.push({ id: "save", kind: "command", label: "保存交出草稿", emphasis: "primary", permissions: permit("handovers:manage"), disabled,
+  else if (allowed && !operation.receipt) actions.push({ id: "save", kind: "command", label: "保存交出草稿", emphasis: "primary", permissions: permit("handovers:manage"), disabled,
     pending: editor.busy, confirmation: "保存本次节点交出草稿？", execute: async () => editor.submit(await form.validateFields()) });
-  return <Form form={form} layout="vertical" onValuesChange={editor.formProps.onValuesChange} disabled={operation.busy || operation.unknown || editor.busy || Boolean(operation.receipt)}>
+  return <Form form={form} layout="vertical" onValuesChange={editor.formProps.onValuesChange} disabled={!allowed || operation.busy || operation.unknown || editor.busy || Boolean(operation.receipt)}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage title="原保管节点交出" summary="保存后由交出方提交，再由原受托方另一办理人确认实际接收。" actions={actions}>
+    <CorePage title="接回节点交出" actions={actions}>
       <HandoverFeedback operation={operation} error={editor.error} />
       {isNew && !sourceId && <FormSection title="原接受委托"><Form.Item name="orderId" label="原运输合同" rules={[{ required: true }]}><PlanOrderChoice enterpriseId={enterpriseId}
         disabled={Boolean(basis) && editor.dirty || operation.unknown || operation.busy} onChange={() => { form.setFieldsValue({ commissionId: undefined, flowId: undefined, lines: [] }); }} /></Form.Item>

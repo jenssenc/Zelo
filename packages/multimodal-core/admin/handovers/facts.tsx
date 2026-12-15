@@ -4,11 +4,11 @@ import { Alert, ListSection, Table } from "@rental-os/platform-admin/core";
 import { RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import type { HandoverRecord } from "../../src/handovers/contracts";
 import type { CargoMeasurement } from "../../src/transport-plans/contracts";
-import { at, conditions, differences, modeLabels, processes, states, unitLabels } from "./shared";
+import { at, conditions, differences, handoverProgress, handoverRole, modeLabels, processes, taskEvents, unitLabels } from "./shared";
 import { ProjectTransferFacts } from "./project-facts";
 import { RecordedWeighingFacts } from "./weighing/facts";
 import { InspectionMaterialFacts, inspectionMaterialColumns } from "../resource-safety/inspection-materials";
-export const factItems = (value: Record<string, unknown>) => Object.entries(value).map(([label, value]) => ({ key: label, label, value: value == null ? "未提供" : String(value), wide: true }));
+export const factItems = (value: Record<string, unknown>) => Object.entries(value).map(([label, value]) => ({ key: label, label, value: value == null ? "—" : String(value), wide: String(value ?? "").length > 48 }));
 export const refText = (ref: { id: string; version: number } | null | undefined) => ref ? `${ref.id} · 版本 ${ref.version}` : "未提供";
 function Measurement({ value }: { value: CargoMeasurement }) {
   return <RecordFacts items={factItems({ "毛重": value.gross, "皮重": value.tare, "净重": value.net, "称重单位": unitLabels[value.weightUnit], "体积（立方米）": value.volumeM3,
@@ -16,9 +16,16 @@ function Measurement({ value }: { value: CargoMeasurement }) {
 }
 export function HandoverFacts({ record, enterpriseId }: { record: HandoverRecord; enterpriseId: string }) {
   const value = record.value;
-  return <RecordDetailStack><ListSection title="当前范围与原版本"><RecordFacts items={factItems({ "原对象": value.id, "版本": value.revision, "状态": states[value.state], "当前办理企业": enterpriseId,
-    "原合同企业": value.enterpriseId, "原办理企业": value.operatorEnterpriseId, "原运输订单": value.orderId, "创建人": value.createdBy, "创建时间": at(value.createdAt), "更新人": value.updatedBy, "更新时间": at(value.updatedAt) })} /></ListSection>
-    {"projectTransfer" in value && value.projectTransfer && <ProjectTransferFacts value={value.projectTransfer} />}
+  return <RecordDetailStack>
+    <ListSection title={record.kind === "station" ? "经营能力" : record.kind === "task" ? "作业进度" : record.kind === "stay" ? "库位占用" : record.kind === "quality" ? "检验结果" : "货物交接"}>
+      <RecordFacts items={factItems({
+        ...("receiverLegalName" in value && { "接收方": value.receiverLegalName, "交出时间": at(value.occurredAt) }),
+        ...(record.kind === "stay" && { "库位": record.value.locationCode, "实际入库": at(record.value.receivedAt) }),
+        ...(record.kind === "task" && { "工序": processes[record.value.process], "计划结束": at(record.value.until) }),
+        "本方角色": handoverRole(record, enterpriseId), "业务进度": handoverProgress(record).join(" · "),
+        ...(value.orderId && { "合同编号": `MM-${value.orderId}` }), "记录编号": value.id,
+      })} />
+    </ListSection>
     {record.kind === "pickup_handover" && <>
       {record.value.correction && <ListSection title="原节点交接更正"><RecordFacts items={factItems({ "申请人": record.value.correction.requestedBy,
         "申请时间": at(record.value.correction.requestedAt), "申请依据": record.value.correction.requestEvidence,
@@ -64,7 +71,7 @@ export function HandoverFacts({ record, enterpriseId }: { record: HandoverRecord
       <ListSection title={record.value.materialDraft ? "原样本与材料字段" : "真实样本"}><Table dataSource={record.value.observations} rowKey="code" pagination={false} columns={[{ title: "项目", dataIndex: "code" }, { title: "单位", dataIndex: "unit" },
         { title: "样本", render: (_, row) => row.values.map(v => v ?? "未取得").join("、") }, { title: "依据", dataIndex: "evidence" }, ...inspectionMaterialColumns(record.value.materialDraft)]} /></ListSection>
       <InspectionMaterialFacts material={record.value.materialDraft} />
-      <ListSection title="Core 检验结论">{record.value.evaluation ? <><p>{({ passed: "通过", failed: "不通过", needs_review: "待复核" })[record.value.evaluation.outcome]}</p>
+      <ListSection title="检验判定">{record.value.evaluation ? <><p>{({ passed: "通过", failed: "不通过", needs_review: "待复核" })[record.value.evaluation.outcome]}</p>
         <Table dataSource={record.value.evaluation.findings} rowKey="code" pagination={false} columns={[{ title: "项目", dataIndex: "code" }, { title: "结论", render: (_, row) => ({ passed: "通过", failed: "不通过", needs_review: "待核" })[row.outcome] }, { title: "原因", render: (_, row) => row.reasons.join("；") }]} /></> : <p>草稿尚未形成检验结论。</p>}</ListSection></>}
     {record.kind === "station" && <><ListSection title="经营档案"><RecordFacts items={factItems({ "场站名称": record.value.title, "公共节点": refText(record.value.node), "联系人": record.value.contact,
       "经营依据": record.value.operatingEvidence, "本次依据": record.value.evidence })} /></ListSection>
@@ -79,9 +86,13 @@ export function HandoverFacts({ record, enterpriseId }: { record: HandoverRecord
       "装车运单": record.value.outboundWaybillId, "返工检验": record.value.qualityId, "排程开始": at(record.value.from), "排程结束": at(record.value.until), "优先级": record.value.priority,
       "实际指派成员": record.value.assignedUserIds.join("、"), "设备原版本": record.value.equipment.map(refText).join("；"), "培训原版本": record.value.training.map(refText).join("；"), "前序任务": record.value.predecessorIds.join("、") || "无", "依据": record.value.evidence })} />
       {record.value.scheduleStatus === "overrun" && <Alert type="warning" title="实绩超出原排程" description={record.value.scheduleIssues.join("；")} />}</ListSection>
-      <ListSection title="Core 处理量"><Table dataSource={record.value.lines} rowKey="positionId" pagination={false} columns={[{ title: "原位置", dataIndex: "positionId" }, { title: "依据版本", dataIndex: "expectedRevision" }, { title: "指派量", dataIndex: "quantity" },
+      <ListSection title={`作业量（${unitLabels[record.value.unit]}）`}><Table dataSource={record.value.lines} rowKey="positionId" pagination={false} columns={[{ title: "原位置", dataIndex: "positionId" }, { title: "依据版本", dataIndex: "expectedRevision" }, { title: "指派量", dataIndex: "quantity" },
         { title: "已记录累计量", render: (_, row) => record.value.completed.find(v => v.positionId === row.positionId)?.quantity ?? "尚无实绩记录" }]} /></ListSection>
       <ListSection title="原安全核验">{record.value.safetyReview ? <RecordFacts items={factItems({ "核验时间": at(record.value.safetyReview.evaluatedAt), "资格版本": record.value.safetyReview.qualifications.map(v => `${v.id} / ${v.revision}`).join("；"), "设备依据": record.value.safetyReview.equipmentEvidence.map(refText).join("；"), "节点状态": ({ eligible: "可用", blocked: "不可用", needs_review: "待核" })[record.value.safetyReview.node.state], "节点核验原因": record.value.safetyReview.node.reasons.join("；") || "无补充原因" })} /> : <p>尚未提交资源排程核验。</p>}</ListSection>
-      <ListSection title="原作业记录"><Table dataSource={record.value.occurrences} rowKey="operationId" pagination={false} columns={[{ title: "动作", dataIndex: "action" }, { title: "发生时间", render: (_, row) => at(row.occurredAt) }, { title: "记录时间", render: (_, row) => at(row.recordedAt) }, { title: "实际成员", dataIndex: "userId" }, { title: "原依据", dataIndex: "evidence" }]} /></ListSection></>}
+      <ListSection title="作业记录"><Table dataSource={record.value.occurrences} rowKey="operationId" pagination={false} columns={[{ title: "动作", key: "action", render: (_, row) => taskEvents[row.action] }, { title: "发生时间", render: (_, row) => at(row.occurredAt) }, { title: "记录时间", render: (_, row) => at(row.recordedAt) }, { title: "实际成员", dataIndex: "userId" }, { title: "原依据", dataIndex: "evidence" }]} /></ListSection></>}
+    {"projectTransfer" in value && value.projectTransfer && <ProjectTransferFacts value={value.projectTransfer} />}
+    <ListSection title="办理记录"><RecordFacts items={factItems({ "版本": value.revision, "当前企业": enterpriseId,
+      ...(value.orderId && { "合同企业": value.enterpriseId }), "经办企业": value.operatorEnterpriseId,
+      "创建人": value.createdBy, "创建时间": at(value.createdAt), "更新人": value.updatedBy, "更新时间": at(value.updatedAt) })} /></ListSection>
   </RecordDetailStack>;
 }

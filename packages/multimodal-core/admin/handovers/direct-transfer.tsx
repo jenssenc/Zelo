@@ -12,6 +12,7 @@ import { useMultimodalOriginalOperation } from "../transport-resources/operation
 import { OccurrenceFields, WaybillFeedback, WaybillRecordChoice } from "../waybills/shared";
 import { blankMeasurement, CargoFields, dateField, MeasurementFields, noteField, quantityField } from "./fields";
 import { at, destination, HandoverFeedback, permit, recordPath, unitLabels, useHandoverNavigation, useHandoverOperation } from "./shared";
+import { useEnterpriseWorkAccess } from "../directory-shared";
 import { ArrivalWeighingOriginalField, OriginWeighingFields, useWeighingAttachmentActivity } from "./weighing/fields";
 
 type Values = Record<string, unknown>;
@@ -26,6 +27,7 @@ export function DirectTransferSourcePage() {
     handoverId={params.handoverId ? Id.parse(params.handoverId) : undefined} />;
 }
 function Source({ enterpriseId, waybillId, handoverId }: { enterpriseId: string; waybillId: string; handoverId?: string }) {
+  const { allowed } = useEnterpriseWorkAccess(enterpriseId, "dispatch");
   const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), [offset, setOffset] = useState(0), limit = 30, initialized = useRef(false);
   const operation = useHandoverOperation(enterpriseId, "handover", handoverId), attachments = useWeighingAttachmentActivity();
   const record = useQuery({ queryKey: [...queryKey, "direct-source-draft", enterpriseId, handoverId], enabled: Boolean(handoverId), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
@@ -38,7 +40,7 @@ function Source({ enterpriseId, waybillId, handoverId }: { enterpriseId: string;
   const basis = choices.error || choices.isFetching ? undefined : choices.data, previous = record.error ? undefined : record.data;
   const targetId = Form.useWatch("targetId", form) as string | undefined;
   const target = basis?.rows.find(row => row.waybillId === targetId && (!previous || row.revision === previous.directTarget?.revision));
-  const locked = operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), disabled = locked || !basis || Boolean(handoverId && (!previous || record.isFetching));
+  const locked = !allowed || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), disabled = locked || !basis || Boolean(handoverId && (!previous || record.isFetching));
   const editor = useCoreForm({ form, permissions: permit("handovers:manage"), disabled: disabled || !target || attachments.busy, onSave: async (values: Values) => {
     if (disabled || !basis || !target || attachments.busy) throw new Error("先核当前上段保管和准确下段草稿版本");
     const command = SaveDirectHandoverSource.parse({ operationId: crypto.randomUUID(), ...(previous ? { id: previous.id } : {}), expectedRevision: previous?.revision ?? 0,
@@ -55,11 +57,11 @@ function Source({ enterpriseId, waybillId, handoverId }: { enterpriseId: string;
   } }, [previous, form, editor.markClean]);
   const dirty = () => editor.formProps.onValuesChange?.({}, form.getFieldsValue()), actions: CoreAdminPageAction<Values>[] = [back(enterpriseId, waybillId)];
   if (operation.unknown) actions.push({ id: "recover", kind: "command", label: "核对原交出草稿", execute: async () => { await operation.reconcile(); editor.markClean(); } });
-  else if (!operation.receipt) actions.push({ id: "save", kind: "command", label: "保存过驳交出草稿", emphasis: "primary", permissions: permit("handovers:manage"),
+  else if (allowed && !operation.receipt) actions.push({ id: "save", kind: "command", label: "保存过驳交出草稿", emphasis: "primary", permissions: permit("handovers:manage"),
     disabled: disabled || !target || attachments.busy, pending: editor.busy, execute: async () => editor.submit(await form.validateFields()) });
   return <Form form={form} layout="vertical" disabled={locked || editor.busy} onValuesChange={editor.formProps.onValuesChange}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown || attachments.dirty} busy={editor.busy || operation.busy || attachments.busy} />
-    <CorePage title="直接过驳交出" summary="选定原下段运单，填写实物交出。保存草稿后，在交接详情提交并冻结货量。" actions={actions}>
+    <CorePage title="直接过驳交出" actions={actions}>
       <HandoverFeedback operation={operation} error={editor.error} />
       {!operation.receipt && <QueryState loading={choices.isPending || Boolean(handoverId && record.isPending)} error={choices.error || record.error}
         onRetry={async () => { if (record.error) await record.refetch({ throwOnError: true }); await choices.refetch({ throwOnError: true }); }}>
@@ -87,6 +89,7 @@ export function DirectTransferLoadPage() {
 }
 const loadPermissions = [...permit("handovers:confirm"), ...permit("waybills:manage"), ...permit("waybills:execute")];
 function Load({ enterpriseId, waybillId }: { enterpriseId: string; waybillId: string }) {
+  const { allowed } = useEnterpriseWorkAccess(enterpriseId, "dispatch");
   const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), attachments = useWeighingAttachmentActivity();
   const operation = useMultimodalOriginalOperation({ module: "direct-transfer-load", receipt: WaybillReceiptSchema.parse, lookup: WaybillReceiptLookup.parse,
     identity: receipt => {
@@ -110,7 +113,7 @@ function Load({ enterpriseId, waybillId }: { enterpriseId: string; waybillId: st
     if (result.tripId !== id) throw new Error("原容量不属于所选趟次"); return result;
   } });
   const source = pending.error || pending.isFetching ? undefined : pending.data, cap = capacity.error || capacity.isFetching ? undefined : capacity.data;
-  const locked = operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), ready = Boolean(bill?.state === "draft" && source?.revision === bill.revision && source.rows.length);
+  const locked = !allowed || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt), ready = Boolean(bill?.state === "draft" && source?.revision === bill.revision && source.rows.length);
   const editor = useCoreForm({ form, permissions: loadPermissions, disabled: locked || !ready || !cap || attachments.busy, onSave: async (values: Values) => {
     if (locked || !ready || !bill || !source || !cap || values.tripId !== cap.tripId || attachments.busy) throw new Error("先核对本下段、原交出和趟次容量");
     const acceptances = values.acceptances as Record<string, Record<string, Omit<HandoverAcceptedLine, "positionId">>>;
@@ -129,7 +132,7 @@ function Load({ enterpriseId, waybillId }: { enterpriseId: string; waybillId: st
   const dirty = () => editor.formProps.onValuesChange?.({}, form.getFieldsValue()), disabled = locked || editor.busy || !ready;
   const actions: CoreAdminPageAction<Values>[] = [back(enterpriseId, waybillId)];
   if (operation.unknown) actions.push({ id: "recover", kind: "command", label: "核对原装载收据", execute: async () => { await operation.reconcile(); editor.markClean(); } });
-  else if (!operation.receipt) actions.push({ id: "confirm", kind: "command", label: "确认交接并实装", emphasis: "primary", permissions: loadPermissions,
+  else if (allowed && !operation.receipt) actions.push({ id: "confirm", kind: "command", label: "确认交接并实装", emphasis: "primary", permissions: loadPermissions,
     disabled: disabled || !cap || attachments.busy, pending: editor.busy, confirmation: "确认本批已经实际转装到所选趟次？上段退出保管，下段进入已装载待发。",
     execute: async () => editor.submit(await form.validateFields()) });
   const trip = operation.receipt?.records.find(row => row.kind === "trip");
@@ -137,7 +140,7 @@ function Load({ enterpriseId, waybillId }: { enterpriseId: string; waybillId: st
     to: destination("waybills-detail", { enterpriseId, kind: "trip", recordId: trip.id }) });
   return <Form form={form} layout="vertical" disabled={locked || editor.busy} onValuesChange={editor.formProps.onValuesChange}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown || attachments.dirty} busy={editor.busy || operation.busy || attachments.busy} />
-    <CorePage title="直接过驳实收与装载" summary="接收方须核对每份原交出、实际计量和承载资源。确认后货物直接进入下段运单保管。" actions={actions}>
+    <CorePage title="直接过驳实收与装载" actions={actions}>
       <WaybillFeedback operation={operation} error={editor.error} />
       {enabled && <QueryState loading={pending.isPending || billQuery.isPending} error={pending.error || billQuery.error}
         onRetry={async () => { await Promise.all([pending.refetch({ throwOnError: true }), billQuery.refetch({ throwOnError: true })]); }}>

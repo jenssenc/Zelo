@@ -17,7 +17,8 @@ import { projectDestinationKey, readProjectSending, verifyProjectSending } from 
 import { ProjectExecutionFacts } from "./project-facts";
 import { ProjectOutboundChoice, ProjectTaskCargoFields } from "./project-task";
 import { CapacityFields, CargoFields, dateField, noteField, numericField, ObservationFields, QualityStandardSelect, quantityField, ReferenceSelect, SourceRevisionChoice, StaffingFields, StationFields, textField } from "./fields";
-import { cargoUnitOptions, destination, HandoverFeedback, kinds, modeLabels, options, permit, processes, recordPath, useHandoverNavigation, useHandoverOperation } from "./shared";
+import { cargoUnitOptions, createLabels, destination, HandoverFeedback, kinds, modeLabels, options, permit, processes, recordPath, useHandoverNavigation, useHandoverOperation } from "./shared";
+import { useEnterpriseWorkAccess } from "../directory-shared";
 import { OriginWeighingFields, useWeighingAttachmentActivity } from "./weighing/fields";
 import { PickupHandoverEditor } from "./pickup-editor";
 type Values = Record<string, unknown>;
@@ -72,7 +73,9 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   } });
   const editing = previous?.value.state === "draft" || kind === "station" && previous?.value.state === "suspended";
   const changedRevision = Boolean(previous && initialized.current && basisRevision !== previous.value.revision);
-  const unavailable = !can(permission) || !isNew && (!previous || record.isFetching || !editing || previous.value.operatorEnterpriseId !== enterpriseId)
+  const work = useEnterpriseWorkAccess(enterpriseId, "dispatch");
+  const canEdit = work.allowed && can(permission) && (work.active || (kind !== "station" && kind !== "stay"));
+  const unavailable = !canEdit || !isNew && (!previous || record.isFetching || !editing || previous.value.operatorEnterpriseId !== enterpriseId)
     || Boolean(params.sourceId) && (origin.isFetching || !origin.data || Boolean(origin.error))
     || changedRevision || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt);
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || attachments.busy, onSave: async (values: Values) => {
@@ -141,7 +144,7 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
     form.setFieldValue(["lines", index, "expectedRevision"], revision);
     editor.formProps.onValuesChange?.({}, form.getFieldsValue());
   };
-  const source = isNew && params.sourceId && origin.data && !origin.error ? params.sourceId : undefined;
+  const source = isNew && Id.safeParse(params.sourceId).success ? params.sourceId : undefined;
   const back = !isNew ? destination("handovers-detail", { enterpriseId, kind, recordId: id })
     : source && kind === "handover" ? destination("waybills-detail", { enterpriseId, kind: "waybill", recordId: source })
     : source ? destination("handovers-detail", { enterpriseId, kind: kind === "stay" ? "station" : kind === "task" ? "stay" : "quality", recordId: source })
@@ -149,7 +152,7 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", slot: "navigation", to: back,
     label: !isNew ? "返回资料详情" : source ? ({ handover: "返回原运单", stay: "返回场站资料", task: "返回存储预留", quality: "返回原检验" } as Record<string, string>)[kind] : "返回交接与场站列表" }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原保存", execute: async () => { const receipt = await operation.reconcile(); editor.markClean(); return receipt; } });
-  else if (!operation.receipt) actions.push({ id: "save", kind: "save", label: "保存草稿", emphasis: "primary", form, onSave: editor.submit, disabled: disabled || attachments.busy, permissions: permit(permission) });
+  else if (canEdit && !operation.receipt) actions.push({ id: "save", kind: "save", label: "保存草稿", emphasis: "primary", form, onSave: editor.submit, disabled: disabled || attachments.busy, permissions: permit(permission) });
   if (!operation.unknown && !operation.receipt && (kind === "handover" && waybillId || kind === "stay" && stationId || kind === "task" && stayId))
     actions.push({ id: "refresh-sources", kind: "command", label: "重新读取办理来源", disabled: editor.busy || operation.busy || attachments.busy,
       execute: async () => {
@@ -163,9 +166,12 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
     } });
   const sourceError = waybill.error || station.error || stay.error;
   return <Form form={form} layout="vertical" disabled={disabled} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || attachments.dirty || operation.unknown} busy={editor.busy || attachments.busy || operation.busy} />
-    <CorePage<Values> title={`${isNew ? "准备" : "修改"}${kinds[kind]}`} actions={actions}>
+    <CorePage<Values> title={isNew ? createLabels[kind] : `修改${kinds[kind]}`} actions={actions}>
       <HandoverFeedback operation={operation} error={editor.error} />
-      <QueryState loading={!isNew && (record.isPending || record.isFetching)} error={record.error} onRetry={() => record.refetch({ throwOnError: true })}>
+      {!canEdit && !operation.unknown && !operation.receipt && <QueryState loading={work.pending} error={work.error} onRetry={work.retry}>
+        <Alert type="warning" title="当前企业或岗位不能保存这份资料" />
+      </QueryState>}
+      <QueryState loading={!isNew && (record.isPending || record.isPlaceholderData)} error={record.error} onRetry={() => record.refetch({ throwOnError: true })}>
       {changedRevision && <Alert type="warning" title="原草稿版本已变化" description="当前输入仍保留。请重新读取草稿，核对后再填写；不会把旧输入自动提交到新版本。" />}
       {params.sourceId && <QueryState loading={origin.isPending || origin.isFetching} error={origin.error} onRetry={() => origin.refetch({ throwOnError: true })}>{!origin.error && origin.data && <Alert type="info" title="草稿来源" description={origin.data.label} />}</QueryState>}
       {sourceError && <QueryState loading={false} error={sourceError} onRetry={async () => { if (waybillId && kind === "handover") await waybill.refetch({ throwOnError: true }); if (stationId && kind === "stay") await station.refetch({ throwOnError: true }); if (stayId && kind === "task") await stay.refetch({ throwOnError: true }); }}>{null}</QueryState>}
@@ -204,7 +210,7 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
           fixed={previous?.kind === "stay" && previous.value.projectTransfer ? { waybillId: previous.value.waybillId, receiverExecution: previous.value.projectTransfer.receiver } : undefined} /></Form.Item>
           : <>{textField(["waybillId"], "将到站的原运单", 36, disabled || !isNew)}{textField(["receiverCommissionId"], "本方下一段接受委托（整单自接可留空）", 36, disabled, false)}</>}
         {dateField(["from"], "预留开始", disabled)}{dateField(["until"], "预计离库", disabled)}{textField(["locationCode"], "存储区域或货位", 160, disabled)}</FormSection><FormSection title="分维度预留"><CapacityFields name={["reservedCapacity"]} disabled={disabled} /></FormSection></>}
-      {kind === "task" && <><FormSection title="原存储与工序"><Form.Item name="stayId" label="原存储任务" rules={[{ required: true }]}><HandoverChoice enterpriseId={enterpriseId} kind="stay" disabled={disabled || !isNew} /></Form.Item>
+      {kind === "task" && <><FormSection title="存储与工序"><Form.Item name="stayId" label="存储预留" rules={[{ required: true }]}><HandoverChoice enterpriseId={enterpriseId} kind="stay" disabled={disabled || !isNew || !!source} onChange={() => form.setFieldsValue({ predecessorIds: [], outboundWaybillId: null, qualityId: null, lines: [] })} /></Form.Item>
         <Form.Item name="process" label="作业工序" rules={[{ required: true }]}><Select disabled={disabled} options={options(processes)} onChange={() => { form.setFieldValue("outboundWaybillId", null); form.setFieldValue("qualityId", null); }} /></Form.Item>
         <Form.Item name="unit" label="原货物单位" rules={[{ required: true }]}><Select disabled={disabled} options={cargoUnitOptions} /></Form.Item>
         {process === "load" && <Form.Item name="outboundWaybillId" label="本企业下一段已分派运单" rules={[{ required: true }]}>{stay.data?.projectTransfer
@@ -213,7 +219,10 @@ function Editor({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
         {dateField(["from"], "排程开始", disabled)}{dateField(["until"], "排程结束", disabled)}<Form.Item name="priority" label="优先级" rules={[{ required: true }]}><Select disabled={disabled} options={[1, 2, 3, 4, 5].map(value => ({ value, label: String(value) }))} /></Form.Item>
       </FormSection>{stay.data?.projectTransfer && !stay.error ? <ProjectTaskCargoFields key={`${stay.data.id}:${stay.data.revision}:${process}`} enterpriseId={enterpriseId} stay={stay.data} process={process} disabled={disabled || stay.isFetching}
         onPosition={adoptPosition} /> : <CargoFields disabled={disabled} />}<StaffingFields enterpriseId={enterpriseId} disabled={disabled} />
-        <FormSection title="前序工序"><Form.List name="predecessorIds">{(fields, { add, remove }) => <>{fields.map(item => <FormSection key={item.key} title={`前序 ${item.name + 1}`}><Form.Item name={item.name} label="同存储的原作业"><HandoverChoice enterpriseId={enterpriseId} kind="task" stationId={stay.data?.stationId} orderId={stay.data?.orderId} disabled={disabled} /></Form.Item><Button disabled={disabled} onClick={() => remove(item.name)}>移除前序</Button></FormSection>)}<Button disabled={disabled || fields.length >= 100} onClick={() => add(null)}>添加前序</Button></>}</Form.List></FormSection></>}
+        <FormSection title="前序工序"><Form.List name="predecessorIds">{(fields, { add, remove }) => <>{fields.map(item => <FormSection key={item.key} title={`前序 ${item.name + 1}`}>
+          <Form.Item name={item.name} label="同一存储预留的作业" rules={[{ required: true }]}><HandoverChoice enterpriseId={enterpriseId} kind="task" stationId={stay.data?.stationId} orderId={stay.data?.orderId}
+            predecessor={{ stayId, currentId: id }} disabled={disabled || stay.isFetching || Boolean(stay.error)} /></Form.Item>
+          <Button disabled={disabled} onClick={() => remove(item.name)}>移除前序</Button></FormSection>)}<Button disabled={disabled || !stay.data || stay.isFetching || Boolean(stay.error) || fields.length >= 100} onClick={() => add(null)}>添加前序</Button></>}</Form.List></FormSection></>}
       <FormSection title="办理依据">{noteField(["evidence"], "真实依据与说明", disabled)}</FormSection>
       </QueryState>
     </CorePage></Form>;
