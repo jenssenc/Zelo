@@ -93,7 +93,8 @@ import { getRequestIdentity } from "@rental-os/platform-server/request-identity"
 import { extensionRequestKey } from "./service-occurrence";
 import { exchangeServiceConfirmationHash } from "./service-catalog";
 import { parseRentalOfflinePaymentMethod } from "./mysql-offline-payment-method";
-import { buildRentalWorkbenchTodos, canIncludeWorkbenchOrderTodos, canIncludeWorkbenchWorkOrders } from "./workbench";
+import { buildRentalWorkbenchTodos, canIncludeWorkbenchOrderTodos, canIncludeWorkbenchWorkOrders,
+  type RentalWorkbenchExtension, type RentalWorkbenchOrder } from "./workbench";
 import { inspectionClosureError, validateInspectionCustomerResponse } from "./inspection-customer-response";
 import { inspectionEvidenceIds, inspectionEvidenceRequiredError } from "./inspection-evidence";
 import { serviceCancellationAmounts, type ServiceCancellationSelection } from "./service-cancellation";
@@ -1231,19 +1232,25 @@ export class RentalCoreController {
   async workbenchTodos(@Req() req: AuthenticatedRequest) {
     const tenantId = req.user.tenantId;
     const workspaceId = this.service.resolveWorkspaceId(tenantId);
-    const orders = canIncludeWorkbenchOrderTodos(req.user)
-      ? await this.service.listOrders(tenantId)
-      : [];
-    // 工作台允许 report:view 进入，但养护工单属于独立的维护数据权限；没有
-    // maintenance:view 时只聚合订单/资金待办，不能借工作台旁路读到工单摘要。
-    const workOrders = canIncludeWorkbenchWorkOrders(req.user)
-      ? await this.service.listWorkOrders(tenantId)
-      : [];
-    const extensionsByOrderId: Record<string, RentalOrderExtension[]> = {};
-    const fundingByOrderId: Record<string, Awaited<ReturnType<RentalFundingService["listEvents"]>>> = {};
-
-    await Promise.all(orders.map(async (order) => {
-      const extensions = await this.service.listOrderExtensions(tenantId, order.id);
+    const binding = requestFingerprint(getRequestIdentity() ?? null);
+    const includeOrders = canIncludeWorkbenchOrderTodos(req.user);
+    const includeWorkOrders = canIncludeWorkbenchWorkOrders(req.user);
+    const assertScope = () => {
+      if (this.service.resolveWorkspaceId(tenantId) !== workspaceId || requestFingerprint(getRequestIdentity() ?? null) !== binding
+        || includeOrders !== canIncludeWorkbenchOrderTodos(req.user) || includeWorkOrders !== canIncludeWorkbenchWorkOrders(req.user)) {
+        throw new ForbiddenException("工作台读取期间身份或范围已变化");
+      }
+    };
+    // 订单和养护工单分别按原权限读取，旧宿主仍可使用完整订单和逐单续租读口。
+    const [orders, workOrders] = await Promise.all([
+      includeOrders ? this.service.listWorkbenchOrders?.(tenantId) ?? this.service.listOrders(tenantId) : [],
+      includeWorkOrders ? this.service.listWorkOrders(tenantId) : []
+    ]);
+    assertScope();
+    const extensionsByOrderId: Record<string, RentalWorkbenchExtension[]> = Object.create(null);
+    const fundingByOrderId: Record<string, Awaited<ReturnType<RentalFundingService["listEvents"]>>> = Object.create(null);
+    const readBalance = async (order: RentalWorkbenchOrder) => {
+      const extensions = order.workbenchExtensions ?? await this.service.listOrderExtensions(tenantId, order.id);
       extensionsByOrderId[order.id] = extensions;
       const mayHaveRefund =
         [RentalCoreOrderStatus.Settling, RentalCoreOrderStatus.Completed].includes(order.status) ||
@@ -1253,11 +1260,18 @@ export class RentalCoreController {
       if (mayHaveRefund) {
         fundingByOrderId[order.id] = await this.funding.listEvents(tenantId, workspaceId, order.id);
       }
-    }));
+    };
+    // 原资金读口可能需要单独锁定企业订单，按批释放连接，避免全空间同时开启事务。
+    for (let start = 0; start < orders.length; start += 8) {
+      await Promise.all(orders.slice(start, start + 8).map(readBalance));
+      assertScope();
+    }
 
-    const notificationLogs = canIncludeWorkbenchOrderTodos(req.user)
+    // 失败通知必须关联可见订单。空集合没有合法目标，无需装载整套业务配置。
+    const notificationLogs = orders.length
       ? this.business.listNotificationLogs(tenantId, (await this.context(tenantId)))
       : [];
+    assertScope();
     const todos = buildRentalWorkbenchTodos(orders, workOrders, fundingByOrderId, extensionsByOrderId, notificationLogs);
     const identity = getRequestIdentity();
     const canConfirmOffline = hasPermissionCode(req.user, "rental-os:order:settle");
@@ -1282,6 +1296,7 @@ export class RentalCoreController {
       todos.items.push(...offlineItems);
       todos.items.sort((a, b) => (a.priority === b.priority ? Date.parse(a.createdAt) - Date.parse(b.createdAt) : a.priority === "high" ? -1 : 1));
       todos.counts.offline_payment_pending = offlineItems.length;
+      assertScope();
     }
     return todos;
   }

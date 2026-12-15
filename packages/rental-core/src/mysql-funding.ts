@@ -55,24 +55,6 @@ export class RentalFundingService<TTransaction extends RentalFundingTransaction 
     return { ...context, corporatePaid };
   }
 
-  private async loadOrderScope(
-    db: TTransaction | RentalFundingStorage<TTransaction>,
-    tenantId: string,
-    workspaceId: string,
-    orderId: string
-  ): Promise<{ workspaceId: string; depositAmount: number; preAuthAmount: number }> {
-    const order = await db.rentalOrder.findFirst({
-      where: { id: orderId, tenantId, workspaceId },
-      select: { workspaceId: true, depositAmount: true, preAuthAmount: true }
-    });
-    if (!order) throw new NotFoundException("订单不存在或不属于当前经营空间");
-    return {
-      workspaceId: order.workspaceId,
-      depositAmount: Number(order.depositAmount),
-      preAuthAmount: Number(order.preAuthAmount)
-    };
-  }
-
   private toEvent(row: Prisma.RentalFundingEventGetPayload<object>): RentalFundingEvent {
     return {
       id: row.id,
@@ -163,8 +145,10 @@ export class RentalFundingService<TTransaction extends RentalFundingTransaction 
 
   async listEvents(tenantId: string, workspaceId: string, orderId: string, tx?: TTransaction, options: { realOnly?: boolean } = {}): Promise<RentalFundingBalance> {
     const db = tx ?? this.prisma;
-    await this.loadOrderScope(db, tenantId, workspaceId, orderId);
-    const order = await db.rentalOrder.findFirstOrThrow({ where: { id: orderId, tenantId, workspaceId } });
+    const order = await db.rentalOrder.findFirst({ where: { id: orderId, tenantId, workspaceId },
+      select: { membershipSnapshot: true, payerSubjectCustomerId: true, contractSubjectCustomerId: true,
+        currency: true, status: true, finalPayableAmount: true, depositAmount: true, preAuthAmount: true } });
+    if (!order) throw new NotFoundException("订单不存在或不属于当前经营空间");
     const corporate = (order.membershipSnapshot as { enterpriseContractAndPayer?: boolean } | null)?.enterpriseContractAndPayer === true;
     if (!tx && corporate) {
       // One order lock stabilizes cash and allocations even for a summary read;
@@ -182,7 +166,8 @@ export class RentalFundingService<TTransaction extends RentalFundingTransaction 
       order.status = current.status as typeof order.status;
     }
     const extensions = await db.rentalOrderExtension.findMany({
-      where: { tenantId, workspaceId, orderId, status: { in: ["pending_payment", "effective"] } }
+      where: { tenantId, workspaceId, orderId, status: { in: ["pending_payment", "effective"] } },
+      select: { status: true, payableAmount: true, settlementMode: true, depositDelta: true, preAuthDelta: true }
     });
     const effective = aggregatePendingExtensionFunding(extensions.filter((row) => row.status === "effective").map((row) => ({
       payableAmount: Number(row.payableAmount),
@@ -422,7 +407,8 @@ export class RentalFundingService<TTransaction extends RentalFundingTransaction 
    * projection while it owns credit; the caller separately reads allocations. */
   async netCashPaid(tenantId: string, workspaceId: string, orderId: string, tx?: TTransaction) {
     const db = tx ?? this.prisma;
-    await this.loadOrderScope(db, tenantId, workspaceId, orderId);
+    const order = await db.rentalOrder.findFirst({ where: { id: orderId, tenantId, workspaceId }, select: { id: true } });
+    if (!order) throw new NotFoundException("订单不存在或不属于当前经营空间");
     const events = (await this.loadBalanceContext(db, tenantId, workspaceId, orderId, true, Boolean(tx))).accountingEvents;
     return roundMoney(-rentalPaymentBalance(0, events).balance);
   }

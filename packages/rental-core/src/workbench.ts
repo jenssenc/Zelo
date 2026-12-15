@@ -12,6 +12,15 @@ import type {
   RentalWorkbenchTodoType
 } from "./contracts";
 
+/** 工作台仅消费这些已获权事实。完整订单读取和旧宿主提供的续租数组仍可直接使用。 */
+export type RentalWorkbenchExtension = Pick<RentalOrderExtension, "status" | "pricingSnapshot">;
+export type RentalWorkbenchOrder = Pick<RentalOrder, "id" | "orderNo" | "status" | "createdAt" | "updatedAt"
+  | "endAt" | "effectiveEndAt" | "pickupOverdueAt" | "noShowNoticeAt" | "feeReviews" | "serviceSnapshots" | "chargeLines"> & {
+  reservations: Pick<RentalOrder["reservations"][number], "status" | "expiresAt">[];
+  allocations: Pick<RentalOrder["allocations"][number], "status">[];
+  workbenchExtensions?: RentalWorkbenchExtension[];
+};
+
 const TODO_TYPES: RentalWorkbenchTodoType[] = [
   "pending_payment",
   "no_show_notice",
@@ -98,10 +107,10 @@ export function filterNotificationLogsByVisibleOrders(
  * 按当前租户/空间过滤的订单、工单和资金余额。
  */
 export function buildRentalWorkbenchTodos(
-  orders: RentalOrder[],
+  orders: RentalWorkbenchOrder[],
   workOrders: RentalWorkOrder[],
   fundingByOrderId: Record<string, RentalFundingBalance | undefined> = {},
-  extensionsByOrderId: Record<string, RentalOrderExtension[] | undefined> = {},
+  extensionsByOrderId: Record<string, RentalWorkbenchExtension[] | undefined> = {},
   notificationLogs: RentalNotificationSendLogV1[] = [],
   at = new Date().toISOString()
 ): RentalWorkbenchTodos {
@@ -195,17 +204,18 @@ export function buildRentalWorkbenchTodos(
       }
     }
 
-    const extensions = extensionsByOrderId[order.id] ?? [];
-    const approvedExtensionRefund = extensions.find((row) => row.status === "effective" && row.pricingSnapshot?.refundReview?.status === "approved");
+    const extensions = Object.hasOwn(extensionsByOrderId, order.id) ? extensionsByOrderId[order.id] : undefined;
+    const approvedExtensionRefund = extensions?.some((row) => row.status === "effective" && row.pricingSnapshot?.refundReview?.status === "approved");
     const approvedServiceRefund = (order.serviceSnapshots ?? []).some((row) => row.refundStatus === "approved_pending_refund");
     const hasRefundCharge = (order.chargeLines ?? []).some((row) => ["early_return_refund", "order_change"].includes(row.type) && Number(row.amount) < 0);
-    const rentalBalance = fundingByOrderId[order.id]?.rental.balance ?? 0;
+    const funding = Object.hasOwn(fundingByOrderId, order.id) ? fundingByOrderId[order.id] : undefined;
+    const rentalBalance = funding?.rental.balance ?? 0;
     if (rentalBalance < -0.005 && (approvedExtensionRefund || approvedServiceRefund || hasRefundCharge || order.status === "settling" || order.status === "completed")) {
       add(items, {
         id: `refund:${order.id}`,
         type: "refund",
-        title: fundingByOrderId[order.id]?.balanceBasis === "simulated" ? "待办理模拟退款" : "待办理实际退款",
-        description: fundingByOrderId[order.id]?.balanceBasis === "simulated"
+        title: funding?.balanceBasis === "simulated" ? "待办理模拟退款" : "待办理实际退款",
+        description: funding?.balanceBasis === "simulated"
           ? "演练退款审核/应收核减已完成，模拟资金尚未收尾，不代表实际退款。"
           : "退款审核/应收核减已完成，但尚缺原资金渠道的实际退款记录；模拟事件不能代替。",
         href: orderHref,
@@ -232,11 +242,14 @@ export function buildRentalWorkbenchTodos(
 
   // NOTICE-01：只有带订单业务对象的失败通知才进入工作台，确保待办有明确处理出口。
   // 模拟成功、已处理历史记录和没有业务对象的手工发送不伪造成业务待办。
-  for (const log of filterNotificationLogsByVisibleOrders(notificationLogs, orders).filter(
-    (row) => ["failed", "delivery_failed", "delivery_uncertain", "simulation_failed"].includes(row.status) && row.businessObjectType === "order" && row.businessObjectId
-  )) {
-    const order = orders.find((row) => row.id === log.businessObjectId);
-    // filterNotificationLogsByVisibleOrders 已保证父订单处于当前会话可见范围。
+  const visibleOrders = new Map<string, RentalWorkbenchOrder>();
+  if (notificationLogs.length) {
+    for (const order of orders) if (!visibleOrders.has(order.id)) visibleOrders.set(order.id, order);
+  }
+  for (const log of notificationLogs) {
+    if (log.businessObjectType !== "order" || !log.businessObjectId ||
+        !["failed", "delivery_failed", "delivery_uncertain", "simulation_failed"].includes(log.status)) continue;
+    const order = visibleOrders.get(log.businessObjectId);
     if (!order) continue;
     add(items, {
       id: `notification_failure:${log.id}`,
@@ -253,6 +266,7 @@ export function buildRentalWorkbenchTodos(
 
   const priorityRank = { high: 0, normal: 1 } as const;
   items.sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority] || Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
-  const counts = Object.fromEntries(TODO_TYPES.map((type) => [type, items.filter((item) => item.type === type).length])) as Record<RentalWorkbenchTodoType, number>;
+  const counts = Object.fromEntries(TODO_TYPES.map((type) => [type, 0])) as Record<RentalWorkbenchTodoType, number>;
+  for (const item of items) counts[item.type]++;
   return { generatedAt: at, counts, items };
 }

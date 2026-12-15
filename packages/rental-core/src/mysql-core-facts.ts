@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma, $Enums } from "@prisma/client";
 import { Decimal, sqltag as sql, join, empty, objectEnumValues, PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
 import type { RentalUniqueAttributeClaim } from "./configuration-basis";
+import type { RentalWorkbenchOrder } from "./workbench";
 import {
   RentalAssetStatus,
   RentalCoreOrderStatus,
@@ -304,6 +305,7 @@ export type RentalPickupOrderCandidate = Pick<RentalOrder,
 /** 原服务消费的事实端口；事务由宿主选择，租户/空间、库侧约束和恢复仍按正式业务核验。 */
 export interface RentalCoreFactStore<TTransaction extends RentalCoreFactTransaction = RentalCoreFactTransaction> {
   listOrders(tenantId: string): Promise<RentalOrder[]>;
+  listWorkbenchOrders?(tenantId: string): Promise<RentalWorkbenchOrder[]>;
   /** 仅有界读取原领取逾期/爽约事实，规则期限与执行继续由Core核定。 */
   listPickupOrderCandidates(tenantId: string, kind: "overdue" | "no_show", take: number, scan: RentalPickupOrderScan): Promise<RentalPickupOrderCandidate[]>;
   /** 读取订单承运里程碑类型；取消、改配等资源释放动作在同一事务内复核它。 */
@@ -1030,6 +1032,38 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
       orderBy: { createdAt: "desc" }
     });
     return rows.map((row) => this.toDomainOrder(row));
+  }
+
+  /** 由可见父订单驱动关联查询。待办只用预占、领取状态及生效续租的退款依据。 */
+  async listWorkbenchOrders(tenantId: string): Promise<RentalWorkbenchOrder[]> {
+    const workspaceId = await this.contacts.resolveWorkspaceId(this.store, tenantId);
+    const rows = await this.store.rentalOrder.findMany({
+      where: { tenantId, workspaceId, ...this.requestOrderVisibilityWhere() },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true, orderNo: true, status: true, createdAt: true, updatedAt: true, endAt: true,
+        effectiveEndAt: true, pickupOverdueAt: true, noShowNoticeAt: true,
+        feeReviews: true, serviceSnapshots: true, chargeLines: true,
+        reservations: { select: { status: true, expiresAt: true } },
+        allocations: { select: { status: true } },
+        extensions: { where: { tenantId, workspaceId, status: "effective" }, select: { status: true, pricingSnapshot: true } }
+      }
+    });
+    return rows.map(row => ({
+      id: row.id, orderNo: row.orderNo, status: lower<RentalCoreOrderStatus>(row.status),
+      createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt), endAt: iso(row.endAt),
+      effectiveEndAt: optionalIso(row.effectiveEndAt), pickupOverdueAt: optionalIso(row.pickupOverdueAt),
+      noShowNoticeAt: optionalIso(row.noShowNoticeAt),
+      feeReviews: (row.feeReviews ?? undefined) as unknown as RentalOrder["feeReviews"],
+      serviceSnapshots: (row.serviceSnapshots ?? undefined) as unknown as RentalOrder["serviceSnapshots"],
+      chargeLines: (row.chargeLines ?? []) as unknown as RentalOrder["chargeLines"],
+      reservations: row.reservations.map(item => ({ status: lower<RentalReservationStatus>(item.status), expiresAt: optionalIso(item.expiresAt) })),
+      allocations: row.allocations.map(item => ({ status: item.status as RentalAllocation["status"] })),
+      workbenchExtensions: row.extensions.map(item => ({
+        status: item.status as RentalOrderExtension["status"],
+        pricingSnapshot: item.pricingSnapshot as unknown as RentalOrderExtension["pricingSnapshot"]
+      }))
+    }));
   }
 
   /** 按原业务时间/ID续读，不用调度位置替代原范围或通知事实。 */

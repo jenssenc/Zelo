@@ -11,6 +11,7 @@ import { sqltag as sql, join } from "@prisma/client/runtime/library";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { getRequestUserId, requireRequestUserId } from "@rental-os/platform-server/request-identity";
+import type { RentalWorkbenchOrder } from "./workbench";
 import { assertInspectionRequiredResults } from "./inspection-result-validation";
 import { optionalUsageReading, usageDelta } from "./usage-reading";
 import { hasWholeEarlyReturnReduction } from "./early-return";
@@ -2596,6 +2597,18 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     // 历史订单的原快照由事实仓储返回；当前品类缓存不是历史读取的前置。
     this.workspaceOf(tenantId);
     return (await this.factStore.listOrders(tenantId)).map((order) => this.publicOrder(order));
+  }
+
+  async listWorkbenchOrders(tenantId: string): Promise<RentalWorkbenchOrder[]> {
+    if (!this.factStore.listWorkbenchOrders) return this.listOrders(tenantId);
+    this.workspaceOf(tenantId);
+    const orders = await this.factStore.listWorkbenchOrders(tenantId);
+    // 原逐单续租读取还要求当前空间完成初始化，批量读取仍须核对一次。
+    if (orders.length) {
+      await this.prepareColdWorkspace(tenantId);
+      this.state(tenantId);
+    }
+    return orders;
   }
 
   /**

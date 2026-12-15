@@ -57,7 +57,8 @@ export interface RentalHttpInspectionFailureEvents {
 }
 
 export interface RentalHttpApplications {
-  core: PublicMethods<RentalCoreService<Prisma.TransactionClient>>;
+  core: Omit<RentalCoreService<Prisma.TransactionClient>, "listWorkbenchOrders">
+    & Partial<Pick<RentalCoreService<Prisma.TransactionClient>, "listWorkbenchOrders">>;
   business: PublicMethods<RentalBusinessService<Prisma.TransactionClient>>;
   allocation: PublicMethods<RentalAllocationService<Prisma.TransactionClient>>;
   orderConfirmation: PublicMethods<RentalOrderConfirmationService<Prisma.TransactionClient>>;
