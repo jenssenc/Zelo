@@ -31,12 +31,14 @@ const publicDataSdkVersions = new Map([
   ['0.2.13', Object.freeze({ ...publicDataSdk, version: '0.2.13', declaration: '0.2.13',
     archive: 'vendor/ai-native-data-public-0.2.13.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.13.tgz' })],
   ['0.2.15', Object.freeze({ ...publicDataSdk, version: '0.2.15', declaration: '0.2.15',
-    archive: 'vendor/ai-native-data-public-0.2.15.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.15.tgz' })]
+    archive: 'vendor/ai-native-data-public-0.2.15.tgz', spec: 'file:../../vendor/ai-native-data-public-0.2.15.tgz' })],
+  ...['0.2.17', '0.2.19', '0.2.21', '0.2.23', '0.2.25'].map(version => [version, Object.freeze({ ...publicDataSdk, version, declaration: version,
+    archive: `vendor/ai-native-data-public-${version}.tgz`, spec: `file:../../vendor/ai-native-data-public-${version}.tgz` })])
 ]);
 /** 由固定源码的 package.public.json 选择准确归档；未知版本不猜测路径或放宽范围。 */
 function publicDataSdkFor(metadata) {
   const selected = publicDataSdkVersions.get(metadata?.version);
-  if (!selected || metadata.name !== selected.packageName) throw Error('公共数据 SDK 仅接受固定源码的 0.2.3、0.2.5、0.2.7、0.2.9、0.2.11、0.2.13 或 0.2.15');
+  if (!selected || metadata.name !== selected.packageName) throw Error('公共数据 SDK 仅接受登记表中逐版核定的固定源码版本');
   return selected;
 }
 function publicDataSdkLock(metadata, bytes) {
@@ -72,20 +74,22 @@ function isRetentionSdkDependency(lock, owner, name, specification, sdk) {
   return true;
 }
 
+// npm 的安装分类随工作区选择改变。包版本、归档来源、完整性及其依赖声明仍须完全相同。
+function dependencyIdentity(entry) {
+  const result = { ...entry };
+  for (const field of ['dev', 'optional', 'devOptional', 'peer']) delete result[field];
+  return result;
+}
+
 /** 两份固定源码锁只合并相同或不冲突的条目，不选择较新版本或重新解析范围。 */
 function mergeSourceLocks(platform, independent) {
   if (platform?.lockfileVersion !== 3 || !platform.packages?.['']) throw Error('底座源码须提供npm v3锁');
   if (!independent) return platform;
   if (independent.lockfileVersion !== 3 || !independent.packages?.['']) throw Error('独立源码须提供npm v3锁');
   const packages = { ...platform.packages };
-  const identity = entry => {
-    const result = { ...entry };
-    for (const field of ['dev', 'optional', 'devOptional', 'peer']) delete result[field];
-    return result;
-  };
   for (const [file, entry] of Object.entries(independent.packages)) {
     if (!file) continue;
-    if (packages[file] && !isDeepStrictEqual(identity(packages[file]), identity(entry)))
+    if (packages[file] && !isDeepStrictEqual(dependencyIdentity(packages[file]), dependencyIdentity(entry)))
       throw Error('双仓依赖锁冲突，须显式更新固定锁：' + file);
     packages[file] = entry;
   }
@@ -104,6 +108,113 @@ function lockedDependency(lock, owner, name) {
     directory = posix.dirname(directory);
     if (directory === '.') directory = '';
   }
+}
+
+const collaborationCores = new Map([['rental', 'packages/rental-core'], ['crm', 'packages/crm-core'],
+  ['multimodal', 'packages/multimodal-core']]);
+// 固定宿主的静态适配叶与选择接点。生产收集和运行闭包共用同一登记，不能由包清单指定代码。
+const collaborationAdapters = Object.freeze([
+  Object.freeze({ id: 'crm', module: 'crm-collaboration-core', selection: 'crm-host-selection' }),
+  Object.freeze({ id: 'multimodal', module: 'multimodal-core', selection: 'multimodal-host-selection' })
+]);
+const rentalActivationProjects = Object.freeze([
+  'packages/platform-client-contracts/tsconfig.json',
+  'packages/shared/tsconfig.json', 'packages/shared/tsconfig.agent-desktop.json',
+  'packages/rental-legacy-ai-data/tsconfig.json', 'packages/ai-native-data/tsconfig.json',
+  'packages/ai-native-server/tsconfig.json', 'packages/rental-ai-adapters/tsconfig.json',
+  'packages/rental-legacy-ai-server/tsconfig.json', 'apps/rental-api/tsconfig.json',
+  'apps/rental-api/tsconfig.ai.json'
+]);
+const ordinaryProjects = Object.freeze(rentalActivationProjects.filter(project => !project.includes('/ai-native-')
+  && !project.includes('/rental-ai-adapters/') && !project.includes('/rental-legacy-ai-server/') && !project.endsWith('/tsconfig.ai.json')));
+const activationHosts = Object.freeze({
+  rental: Object.freeze({ id: 'rental', apiEntry: 'apps/rental-api/dist-ai/ai-activation-main.js', web: 'apps/rental-admin',
+    webMode: 'development', projects: rentalActivationProjects, ordinaryEntry: 'apps/rental-api/dist/main.js', ordinaryProjects }),
+  collaboration: Object.freeze({ id: 'rental-collaboration', apiEntry: 'apps/crm-api/dist-collaboration-ai/rental-collaboration-ai-main.js',
+    web: 'apps/crm-admin', webMode: 'rental-collaboration', projects: Object.freeze([...rentalActivationProjects,
+      'apps/crm-api/tsconfig.rental-collaboration-ai.json']), ordinaryEntry: 'apps/crm-api/dist-collaboration/rental-collaboration-main.js',
+    ordinaryProjects: Object.freeze([...ordinaryProjects, 'apps/crm-api/tsconfig.rental-collaboration.json']) })
+});
+const publicAiWorkspace = 'packages/ai-native-data';
+const activationWebPackages = Object.freeze(['packages/platform-admin', 'packages/rental-legacy-ai-admin', 'packages/ai-native-admin']);
+
+function activationWorkspaceLink(lock, directory, metadata) {
+  const pinned = lock.packages[directory];
+  const location = lockedDependency(lock, '', metadata.name), selected = lock.packages[location];
+  if (!metadata.name?.startsWith('@rental-os/') || !selected?.link || selected.resolved !== directory
+    || pinned?.version !== metadata.version || dependencyFields.some(field =>
+      !isDeepStrictEqual(pinned[field] ?? {}, metadata[field] ?? {})))
+    throw Error('候选工作区与原 npm 锁不一致：' + directory);
+  return location;
+}
+
+/** Web 使用候选内实际包，由原锁限定工作区链接，禁止投影到活动源码。 */
+function selectActivationWebLinks(lock, readMetadata, profile, cores) {
+  return new Map([...activationWebPackages, profile.web].map(directory => {
+    const metadata = readMetadata(directory);
+    const link = activationWorkspaceLink(lock, directory, metadata);
+    if (profile.id === 'rental-collaboration' && directory === profile.web) requireOptionalCorePeers(metadata, cores?.map(({ manifest }) => manifest.id));
+    return [link, directory];
+  }));
+}
+
+function requireOptionalCorePeers(metadata, coreIds) {
+  if (!metadata || typeof metadata !== 'object') throw Error('可选 Core 依赖核对缺少宿主声明或对应 npm 锁项');
+  if (!Array.isArray(coreIds) || !coreIds.length || new Set(coreIds).size !== coreIds.length
+    || coreIds.some(id => !collaborationCores.has(id))) throw Error('可选 Core 依赖核对缺少完整部署选择');
+  for (const adapter of collaborationAdapters) {
+    if (coreIds.includes(adapter.id)) continue;
+    const name = `@rental-os/${adapter.id}-core`;
+    if (!metadata.peerDependencies?.[name] || !metadata.peerDependenciesMeta?.[name]?.optional
+      || Object.hasOwn(metadata.dependencies ?? {}, name) || Object.hasOwn(metadata.optionalDependencies ?? {}, name))
+      throw Error('协作宿主与原 npm 锁尚未将未选 Core 声明为可选 peer：' + metadata.name + ' -> ' + name);
+  }
+}
+
+/** 工作区包从各自候选核定。共用安装中的外部包须与候选发生在同一锁定来源。 */
+function requireActivationDependencyLock(fixed, installed) {
+  const external = lock => Object.fromEntries(Object.entries(lock.packages)
+    .filter(([file, entry]) => /(?:^|\/)node_modules\//u.test(file) && !entry.link)
+    .map(([file, entry]) => [file, dependencyIdentity(entry)]));
+  if (fixed?.lockfileVersion !== 3 || !fixed.packages?.[''] || installed?.lockfileVersion !== 3
+    || !installed.packages?.[''] || !isDeepStrictEqual(external(fixed), external(installed)))
+    throw Error('候选与当前工作区的外部依赖锁不同。');
+}
+
+/** 固定前后台入口由原锁的完整 Core 选择决定。未装配的组合明确拒绝，不能裁掉 Core。 */
+function selectActivationHost(cores) {
+  const ids = cores.map(({ manifest }) => manifest.id);
+  if (!ids.includes('rental') || new Set(ids).size !== ids.length || ids.some(id => !collaborationCores.has(id)))
+    throw Error('公共 AI 缺少能保留全部原 Core 的固定宿主');
+  if (ids.length === 1) return activationHosts.rental;
+  return activationHosts.collaboration;
+}
+
+/** 复用原 npm workspace 链接，公共数据 SDK 开发别名仍指向同一正式包。 */
+function selectActivationWorkspaces(lock, readMetadata, cores, platformDirectories, publicAi = true) {
+  const host = selectActivationHost(cores);
+  if (lock?.lockfileVersion !== 3 || !lock.packages?.['']) throw Error('公共 AI 须使用原 npm v3 锁');
+  const directories = new Set([...platformDirectories, ...cores.map(({ manifest }) => collaborationCores.get(manifest.id)),
+    ...(publicAi ? host.projects : host.ordinaryProjects).map(project => posix.dirname(project))]);
+  const workspaces = new Map();
+  const links = new Map();
+  for (const directory of directories) {
+    const metadata = readMetadata(directory);
+    const location = activationWorkspaceLink(lock, directory, metadata);
+    workspaces.set(directory, metadata);
+    links.set(location, directory);
+  }
+  if (host.id === 'rental-collaboration') requireOptionalCorePeers(workspaces.get('apps/crm-api'), cores.map(({ manifest }) => manifest.id));
+  if (!publicAi) return { host, workspaces, links, aliases: new Map() };
+  const owner = publicDataSdk.owner, name = publicDataSdk.name;
+  const location = lockedDependency(lock, owner, name), alias = lock.packages[location];
+  const version = workspaces.get(publicAiWorkspace).version, metadata = workspaces.get(owner);
+  const specification = 'file:../../packages/ai-native-data';
+  if (!alias?.link || alias.resolved !== publicAiWorkspace || !location.startsWith('node_modules/')
+    || metadata.peerDependencies?.[name] !== version || metadata.devDependencies?.[name] !== specification)
+    throw Error('公共 AI 数据 SDK 别名必须由原根锁映射到同一正式工作区');
+  links.set(location, publicAiWorkspace);
+  return { host, workspaces, links, aliases: new Map([[name, publicAiWorkspace]]) };
 }
 
 function hostDirectory(host = 'rental') {
@@ -261,4 +372,6 @@ function projectWorkspaceLock(lock, workspaces, root, options = {}) {
 }
 
 module.exports = { selectWorkspaces, projectHostLock, projectWorkspaceLock, mergeSourceLocks, lockedDependency, hostDirectory,
-  retentionSdk, retentionSdkLock, isRetentionSdkDependency, publicDataSdk, publicDataSdkFor, publicDataSdkLock, isPublicDataSdkDependency };
+  retentionSdk, retentionSdkLock, isRetentionSdkDependency, publicDataSdk, publicDataSdkFor, publicDataSdkLock, isPublicDataSdkDependency,
+  collaborationCores, collaborationAdapters, selectActivationHost, selectActivationWorkspaces, activationWebPackages, selectActivationWebLinks,
+  requireActivationDependencyLock, requireOptionalCorePeers };

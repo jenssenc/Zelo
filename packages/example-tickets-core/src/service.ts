@@ -39,7 +39,7 @@ export interface TicketAccess {
 export interface TicketExecutionRequest {
   principal: CorePrincipal;
   permission: TicketPermission;
-  purpose: "business" | "original_receipt";
+  purpose: "business" | "original_receipt" | "original_task_read";
   assigneeId?: string;
   /** 同一次业务观察也返回原事实/收据时，原宿主在提交前一并复核read权。 */
   requiresRead?: true;
@@ -79,6 +79,20 @@ export class TicketsService {
   get(principal: CorePrincipal, ticketId: string): Promise<Ticket> {
     TicketIdSchema.parse(ticketId);
     return this.withAccess(principal, "read", async (store, access) => this.visible(await store.find(ticketId), access));
+  }
+
+  /** An original Task may verify read access, and a pending item may require
+   * its original ticket revision. Neither check publishes ordinary ticket data. */
+  assertOriginalTaskRead(principal: CorePrincipal, ticketId?: string, expectedRevision?: number): Promise<void> {
+    if (ticketId !== undefined || expectedRevision !== undefined) TicketIdSchema.parse(ticketId);
+    if (expectedRevision !== undefined) ChangeTicketStateSchema.shape.expectedRevision.parse(expectedRevision);
+    return this.withAccess(principal, "read", async (store, access) => {
+      if (access.canRead !== true) throw new TicketError("denied", "缺少原工单任务读取权限");
+      if (ticketId !== undefined) {
+        const ticket = this.visible(await store.find(ticketId), access);
+        if (expectedRevision !== undefined) this.expected(ticket, expectedRevision);
+      }
+    }, undefined, "original_task_read", undefined, true);
   }
 
   receipt(principal: CorePrincipal, operationId: string): Promise<{ status: "recorded"; receipt: TicketReceipt } | { status: "unavailable" }> {

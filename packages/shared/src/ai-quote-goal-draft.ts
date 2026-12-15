@@ -8,12 +8,17 @@ import { leafClosed as object, leafEnum as choice, leafId as id, leafInt as inte
 export const AI_QUOTE_GOAL_DRAFT_VERSION = 'ai-quote-goal-1' as const;
 export const AI_QUOTE_GOAL_LIMITS = Object.freeze({ goalCharacters: 4096, lines: 50,
   quantity: 10000, usageQuantity: 1000000, choices: 10, fields: 256, modelBytes: 131072 });
+export const AI_QUOTE_DELIVERABLES = ['saved_quote', 'approved_order'] as const;
+export type AiQuoteDeliverableDraft = typeof AI_QUOTE_DELIVERABLES[number];
 
 export interface AiQuoteGoalInputDraft {
   kind: 'quote_goal';
   draftVersion: typeof AI_QUOTE_GOAL_DRAFT_VERSION;
   /** Preserve whitespace and original words. This is human intent, not facts. */
   goalText: string;
+  /** Explicit human deliverable, never inferred from model words or approval.
+   * Omitted legacy inputs keep their original bytes and unspecified criteria. */
+  deliverable?: AiQuoteDeliverableDraft;
 }
 
 export interface AiQuoteGoalOriginalDraft { inputRef: string; revision: number; contentHash: string }
@@ -103,7 +108,8 @@ const field = { ...text(100), pattern: fieldPattern };
 const words = (max = 191): AiLeafSchemaDraft => ({ ...text(max),
   pattern: '^[^\\u0000-\\u001F\\u007F<>]+$' });
 const goalInput = object({ kind: choice('quote_goal'), draftVersion: version,
-  goalText: { ...text(AI_QUOTE_GOAL_LIMITS.goalCharacters), pattern: '\\S' } });
+  goalText: { ...text(AI_QUOTE_GOAL_LIMITS.goalCharacters), pattern: '\\S' }, deliverable: choice(...AI_QUOTE_DELIVERABLES) },
+  ['kind', 'draftVersion', 'goalText']);
 const original = object({ inputRef: uuid, revision: integer(1, 4294967294), contentHash: hash });
 const conditions = object({ customerType: choice('personal', 'corporate'), customerName: words(),
   items: list(object({ productName: words(), quantity: integer(1, AI_QUOTE_GOAL_LIMITS.quantity),
@@ -173,9 +179,10 @@ const integerWithin = (value: unknown, minimum: number, maximum: number): value 
 const fieldName = (value: unknown): value is string => typeof value === 'string' && fieldExpression.test(value);
 
 export function validateAiQuoteGoalInputDraft(value: unknown): value is AiQuoteGoalInputDraft {
-  return closed(value, ['kind', 'draftVersion', 'goalText']) && value.kind === 'quote_goal'
+  return closed(value, ['kind', 'draftVersion', 'goalText', 'deliverable'], ['kind', 'draftVersion', 'goalText']) && value.kind === 'quote_goal'
     && value.draftVersion === AI_QUOTE_GOAL_DRAFT_VERSION && typeof value.goalText === 'string'
-    && value.goalText.trim().length > 0 && value.goalText.length <= AI_QUOTE_GOAL_LIMITS.goalCharacters;
+    && value.goalText.trim().length > 0 && value.goalText.length <= AI_QUOTE_GOAL_LIMITS.goalCharacters
+    && (!Object.hasOwn(value, 'deliverable') || AI_QUOTE_DELIVERABLES.includes(value.deliverable as AiQuoteDeliverableDraft));
 }
 
 function validOriginal(value: unknown): value is AiQuoteGoalOriginalDraft {

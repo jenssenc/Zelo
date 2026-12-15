@@ -19,6 +19,8 @@ export interface AdminRequestOptions {
   timeout?: number;
   /** false 保留原操作的单次提交语义：401 不刷新后重发，结果沿原查询/收据核对。 */
   retryAuthentication?: boolean;
+  /** 原始JSON文档仅用于GET；默认仍读取平台{data,requestId}信封中的data。 */
+  responseFormat?: "data" | "raw-json";
 }
 
 export interface AdminRuntime {
@@ -50,6 +52,6 @@ export function useAdminSession(): AdminSessionSnapshot {
 export { createAdminSessionQueries } from "./session-queries";
 export { isTransientRefreshError } from "./query-errors";
 
-export { createAdminHttpClient } from "./browser-http";
-export type { BrowserSessionPort } from "./browser-http";
+export { createAdminHttpClient, createClientHttpClient } from "./browser-http";
+export type { BrowserSessionPort, BrowserSessionCredentials } from "./browser-http";
 export { createBrowserAdminSession } from "./browser-session";

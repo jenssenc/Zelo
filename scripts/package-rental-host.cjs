@@ -12,7 +12,8 @@ const { isDeepStrictEqual } = require('node:util');
 const { selectedCompilerOptions, samePrismaSchema, prismaSchemaTokens } = require('./build-selected-prisma.cjs');
 const { compileRentalPlatformSource, requireMatchingPublicRuntime, publicDirectories } = require('./rental-platform-build.cjs');
 const { selectWorkspaces, projectHostLock, lockedDependency, hostDirectory,
-  retentionSdk, retentionSdkLock, isRetentionSdkDependency, publicDataSdk, publicDataSdkFor, isPublicDataSdkDependency } = require('./rental-host-lock.cjs');
+  retentionSdk, retentionSdkLock, isRetentionSdkDependency, publicDataSdk, publicDataSdkFor, isPublicDataSdkDependency,
+  collaborationCores, collaborationAdapters } = require('./rental-host-lock.cjs');
 const root = path.resolve(__dirname, '..');
 const targetNodeVersion = '24.13.0';
 const sourceProvenanceFile = 'development.workspace.json';
@@ -100,14 +101,22 @@ function readOrdinary(file, maxBytes = 32 * 1024 * 1024) {
   if (bytes.length > maxBytes) throw Error('输入在读取期间超过大小上限');
   return bytes;
 }
-function readTree(directory, allowed) {
+function readTree(directory, allowed, allowedDirectory) {
   ordinaryDirectories(directory);
-  const files = new Map(); let bytes = 0;
+  const files = new Map(), directories = new Map(); let bytes = 0;
   const visit = (current, prefix = '') => {
+    if (allowedDirectory) {
+      const before = fs.lstatSync(current);
+      if (!before.isDirectory() || before.isSymbolicLink()) throw Error('打包路径须为原普通目录');
+      directories.set(current, before);
+    }
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       const relative = prefix + entry.name, file = path.join(current, entry.name);
       if (entry.isSymbolicLink()) throw Error('打包目录中存在链接：' + relative);
-      if (entry.isDirectory()) visit(file, relative + '/');
+      if (entry.isDirectory()) {
+        if (allowedDirectory && !allowedDirectory(relative)) throw Error('打包目录中存在未声明目录：' + relative);
+        visit(file, relative + '/');
+      }
       else {
         if (!allowed(relative)) throw Error('打包目录中存在未声明材料：' + relative);
         const content = readOrdinary(file); bytes += content.length;
@@ -116,7 +125,63 @@ function readTree(directory, allowed) {
       }
     }
   };
-  visit(directory); return files;
+  visit(directory);
+  for (const [current, before] of directories) {
+    const after = fs.lstatSync(current);
+    if (!after.isDirectory() || after.isSymbolicLink() || before.dev !== after.dev || before.ino !== after.ino
+      || before.birthtimeMs !== after.birthtimeMs || before.mtimeMs !== after.mtimeMs)
+      throw Error('打包目录在读取期间已变化');
+  }
+  return files;
+}
+
+/** 只让原锁内的 Core 选择固定归档；旧 Rental 参数仍是同一个选择。 */
+function selectPreviousCoreArchives(previous, { previousCoreArchives = [], previousRentalPackage } = {}, recorded = new Map()) {
+  const archives = new Map();
+  const add = (coreId, file) => {
+    if (!previous.cores.some(({ manifest }) => manifest.id === coreId))
+      throw Error('原 Core 归档必须对应所选 v1 锁中的 Core');
+    if (archives.has(coreId)) throw Error('同一 Core 的原归档只能指定一次：' + coreId);
+    if (!path.isAbsolute(file) || !/\.tgz$/iu.test(file) || path.resolve(file).split(path.sep).some(part => /^\.env(?:\.|$)/iu.test(part)))
+      throw Error('原 Core 归档须为绝对 TGZ 路径：' + coreId);
+    archives.set(coreId, file);
+  };
+  if (previousRentalPackage !== undefined) add('rental', previousRentalPackage);
+  for (const value of previousCoreArchives) {
+    const separator = value.indexOf('=');
+    if (separator < 1) throw Error('原 Core 归档须使用 Core-ID=绝对 TGZ 路径');
+    add(value.slice(0, separator), value.slice(separator + 1));
+  }
+  // 只有原开发收据已核定的索引可作为默认来源；显式原包仍须通过同一完整 pin 核验。
+  for (const [coreId, file] of recorded) if (!archives.has(coreId)) add(coreId, file);
+  return archives;
+}
+
+/** 验证当前安装的完整原包，用于底座升级材料和 v3 启用候选。 */
+function readFixedCorePackage(directory, pin, archive) {
+  const { CoreManifestSchema } = require('@rental-os/core-contracts');
+  const { corePackageFiles, readCorePackageFiles } = require('@rental-os/core-contracts/package');
+  const { CORE_ARCHIVE_LIMITS, matchesInstalledCoreArchive, readCoreArchive } = require('@rental-os/core-contracts/archive');
+  const coreId = pin.manifest.id, workspace = collaborationCores.get(coreId);
+  if (!workspace) throw Error('协作宿主缺少原 Core 的静态配对：' + coreId);
+  let files, archiveBytes;
+  if (archive !== undefined) {
+    archiveBytes = readOrdinary(archive, CORE_ARCHIVE_LIMITS.totalBytes);
+    ({ files } = readCoreArchive(archiveBytes, pin.sha256));
+  } else {
+    files = readCorePackageFiles(path.join(directory, workspace), CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes);
+    if (!matchesInstalledCoreArchive(files, pin.sha256)) throw Error(`已装 ${coreId} 原包字节与 v1 pin 不同`);
+  }
+  const expected = corePackageFiles(pin.manifest);
+  if (files.size !== expected.length || expected.some(file => !files.has(file))
+    || !isDeepStrictEqual(CoreManifestSchema.parse(JSON.parse(Buffer.from(files.get('core.manifest.json')).toString('utf8'))), pin.manifest))
+    throw Error('原 Core 的完整文件集合和清单须与 v1 锁相同：' + coreId);
+  return { pin, workspace, files, ...(archiveBytes && { archiveBytes }) };
+}
+
+function readFixedCorePackages(directory, previous, options, recorded) {
+  const archives = selectPreviousCoreArchives(previous, options, recorded);
+  return previous.cores.map(pin => readFixedCorePackage(directory, pin, archives.get(pin.manifest.id)));
 }
 
 function publicApi(read = require) {
@@ -124,6 +189,7 @@ function publicApi(read = require) {
     ...read('@rental-os/core-contracts'),
     ...read('@rental-os/core-contracts/archive'),
     ...read('@rental-os/core-contracts/deployment'),
+    ...read('@rental-os/core-contracts/phased-installation'),
     ...read('@rental-os/core-contracts/package'),
     ...read('@rental-os/core-contracts/platform-data-package'),
     ...read('@rental-os/core-contracts/platform-source'),
@@ -178,8 +244,8 @@ function requireMcpStartup(files, entry, ts, fresh = false) {
   if (!called) throw Error('MCP编译入口没有在顶层实际调用同一MCP bootstrap');
 }
 
-function workspaceExport(metadata, specifier, mode = 'require') {
-  const name = metadata.name, key = specifier === name ? '.' : '.' + specifier.slice(name.length);
+function workspaceExport(metadata, specifier, mode = 'require', name = metadata.name) {
+  const key = specifier === name ? '.' : '.' + specifier.slice(name.length);
   let entry = metadata.exports?.[key], replacement;
   if (entry === undefined) {
     const patterns = Object.keys(metadata.exports || {}).filter(value => value.split('*').length === 2)
@@ -229,6 +295,7 @@ function checkRuntimeClosure(inputFiles, workspaces, lock, entry, ts, options = 
   for (const [definition, selected] of [[retentionSdk, sdk], [publicDataSdk, dataSdk]])
     if (selected) for (const [file, bytes] of selected.files) files.set(definition.install + '/' + file, bytes);
   const queue = [entry], seen = new Set(), resolutions = [], clients = new Set(), runtimePeers = new Map();
+  const collaboration = options.collaboration;
   const locate = target => [target, target + '.js', target + '.json', target + '/index.js'].find(file => files.has(file));
   while (queue.length) {
     const file = queue.shift(); if (seen.has(file)) continue;
@@ -267,17 +334,39 @@ function checkRuntimeClosure(inputFiles, workspaces, lock, entry, ts, options = 
       if (specifier.startsWith('.')) {
         const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier));
         if (['apps/platform-api/generated/client', 'apps/rental-api/generated/client'].includes(target)) {
+          if (collaboration) resolution.expected = target + '/index.js';
           clients.add(target); continue;
         }
         if (!target.startsWith(owner + '/')) throw Error('运行代码跨工作区深层导入：' + file);
         const resolved = mode === 'import' ? files.has(target) && target : locate(target);
+        const adapter = collaboration && collaborationAdapters.find(item => specifier === './' + item.module
+          && ['dist-collaboration', 'dist-collaboration-ai'].some(directory => file === `apps/crm-api/${directory}/${item.selection}.js`));
+        const optionalCore = adapter && `@rental-os/${adapter.id}-core`;
+        if (adapter && !packages.has(optionalCore)
+          && Object.hasOwn(metadata.peerDependencies ?? {}, optionalCore) && metadata.peerDependenciesMeta?.[optionalCore]?.optional
+          && !Object.hasOwn(metadata.dependencies ?? {}, optionalCore) && !Object.hasOwn(metadata.optionalDependencies ?? {}, optionalCore)) {
+          if (resolved) throw Error('未选 Core 的候选不能携带其运行适配器：' + adapter.id);
+          resolutions.pop(); continue;
+        }
         if (!resolved) throw Error('运行产物缺少内部依赖：' + file + ' -> ' + specifier);
+        if (collaboration) resolution.expected = resolved;
         queue.push(resolved); continue;
       }
       const name = specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0];
       const declared = { ...metadata.dependencies, ...metadata.optionalDependencies, ...metadata.peerDependencies };
       if (name !== metadata.name && !Object.hasOwn(declared, name)) throw Error('运行代码使用未声明的依赖：' + file + ' -> ' + name);
       if (name.startsWith('@rental-os/')) {
+        if (collaboration) {
+          const dependency = lockedDependency(lock, owner, name), link = lock.packages[dependency];
+          const alias = collaboration.aliases.get(name);
+          const directory = alias ?? packages.get(name)?.directory;
+          if (!directory || collaboration.links.get(dependency) !== directory || !link?.link || link.resolved !== directory)
+            throw Error('协作 AI 运行模块不属于原 npm 工作区链接：' + file + ' -> ' + specifier);
+          const target = directory + '/' + workspaceExport(workspaces.get(directory), specifier, mode, name);
+          if (!files.has(target)) throw Error('协作 AI 缺少实际正式运行出口：' + specifier + ' -> ' + target);
+          resolution.expected = target;
+          queue.push(target); continue;
+        }
         const usePublic = sdk && name === retentionSdk.name && (owner === retentionSdk.install
           || isRetentionSdkDependency(lock, owner, name, declared[name], sdk));
         const useData = dataSdk && isPublicDataSdkDependency(lock, owner, name, declared[name], dataSdk);
@@ -291,6 +380,13 @@ function checkRuntimeClosure(inputFiles, workspaces, lock, entry, ts, options = 
       } else {
         const dependency = lockedDependency(lock, owner, name), locked = lock.packages[dependency];
         if (!locked) throw Error('运行依赖不在原锁闭包：' + name);
+        if (collaboration) {
+          if (locked.link || !locked.version || !/^https:\/\//u.test(locked.resolved || '') || !/^sha(?:256|384|512)-/u.test(locked.integrity || ''))
+            throw Error('协作 AI 外部运行依赖缺少固定版本及完整性：' + name);
+          const source = new URL(locked.resolved);
+          if (source.username || source.password || source.search || source.hash) throw Error('协作 AI 依赖来源不是固定发布地址：' + name);
+          resolution.dependency = dependency;
+        }
         if (!metadata.dependencies?.[name] && metadata.peerDependenciesMeta?.[name]?.optional)
           runtimePeers.set(owner + ':' + name, { owner, name });
       }
@@ -306,6 +402,37 @@ function checkRuntimeClosure(inputFiles, workspaces, lock, entry, ts, options = 
       throw Error('实际运行 Client 集合与所选宿主不一致');
   }
   return { files: seen.size, resolutions, clients: [...clients].sort(), runtimePeers: [...runtimePeers.values()] };
+}
+
+/** 存量协作宿主的开发上下文，使用准备器原 v3 锁、实际编译和原包字节。 */
+function createRentalActivationRuntimeContext({ api, files, prepared, profile, platformBuild, runtime, clients, buildProvenance, publicAi = true }) {
+  const lock = publicAi ? api.CoreCapabilityActivationLockSchema.parse(prepared.lock) : api.CoreDeploymentLockSchema.parse(prepared.lock);
+  const base = publicAi ? lock.base : lock;
+  const preparation = publicAi && api.createCoreInstallationPreparation(prepared);
+  if (publicAi && !isDeepStrictEqual(prepared.preparation, preparation) || !isDeepStrictEqual(base.platform, platformBuild.release))
+    throw Error('实际准备清单、公共编译和完整部署锁不同');
+  const data = base.dataCapabilities;
+  const rental = base.cores.find(({ manifest }) => manifest.id === 'rental');
+  if ((publicAi ? data?.length !== 1 || data[0].id !== 'ai-native' : data?.length) || !rental)
+    throw Error('当前宿主的 Rental 和公共 AI 数据选择不同');
+  const artifacts = [...files].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    .map(([file, bytes]) => ({ file: api.CorePackagePathSchema.parse(file), sha256: hash(bytes) }));
+  const context = { format: 'rental-host-context-1', host: 'rental', aiMode: publicAi ? 'enabled' : 'disabled', mcpMode: 'disabled', imageBuild: 'not-run',
+    sourceMode: 'development', releaseApproved: false, serverUpdateEligible: false,
+    ...(publicAi ? { installation: preparation.installation, ledgerVersion: lock.lockVersion } : {}),
+    deployment: 'pending', profile: profile.id, entry: publicAi ? profile.apiEntry : profile.ordinaryEntry,
+    clients, platformBuild, runtime, buildProvenance,
+    deploymentProvenance: 'rental-host.deployment-provenance.json', deploymentLockSha256: hash(prepared.files.get('core.deployment.lock.json')),
+    originalNpmLockSha256: hash(files.get('package-lock.json')), ...(publicAi ? { aiDataSha256: data[0].sha256 } : {}),
+    coreSha256: rental.sha256, additionalCorePackages: base.cores.filter(pin => pin !== rental)
+      .map(({ manifest, sha256 }) => ({ id: manifest.id, sha256 })),
+    files: artifacts };
+  const bytes = json(context);
+  if (bytes.length > 8 * 1024 * 1024 || files.size + 1 > api.CORE_ARCHIVE_LIMITS.files
+    || [...files.values()].some(item => item.length > api.CORE_ARCHIVE_LIMITS.fileBytes)
+    || [...files.values()].reduce((total, item) => total + item.length, bytes.length) > api.CORE_ARCHIVE_LIMITS.totalBytes)
+    throw Error('协作 AI 宿主运行材料超过原上下文读取上限');
+  return { context, bytes };
 }
 
 function dockerfile(mode, entry, freshAi = false, freshMcp = false) {
@@ -430,6 +557,14 @@ function runtimePackageReadme(source, file, files, aiMode, platformFiles, platfo
 
 /** 消费已用正式组合器逐字节核过的材料，复用其数据库迁移名称与次序。 */
 function describeRentalDeployment(api, lock, deploymentFiles, platform, postCapability = []) {
+  const rawLock = JSON.parse(text(deploymentFiles, 'core.deployment.lock.json'));
+  const completeLock = rawLock.lockVersion === 1 ? api.CoreDeploymentLockSchema.parse(rawLock)
+    : api.CoreInstallationLockSchema.parse(rawLock);
+  const phased = completeLock.lockVersion === 1 ? undefined : completeLock;
+  if (!isDeepStrictEqual(phased?.base ?? completeLock, lock)
+    || !isDeepStrictEqual(phased?.postCapability ?? [], postCapability))
+    throw Error('准备记录必须对应实际完整锁，不能只传 base 或替换后置阶段');
+  const preparation = phased && api.createCoreInstallationPreparation({ lock: phased, files: deploymentFiles });
   const describe = file => {
     const bytes = deploymentFiles.get(file);
     if (!bytes) throw Error('部署记录缺少实际材料：' + file);
@@ -455,7 +590,7 @@ function describeRentalDeployment(api, lock, deploymentFiles, platform, postCapa
     api.corePostCapabilityPrismaMigrationName(coreId, migration.id));
   const migrations = [...byDirectory.keys()].sort().map((directory, order) => ({ order, ...byDirectory.get(directory) }));
   return { format: 'rental-host-deployment-provenance-1', state: 'prepared', deployment: 'pending',
-    ...(postCapability.length ? { installation: 'fresh-ai', postCapability } : {}),
+    ...(preparation ? { installation: preparation.installation, postCapability } : {}),
     lock: describe('core.deployment.lock.json'), schema: describe('schema.prisma'),
     migrationLock: describe('migrations/migration_lock.toml'),
     data: { platform: lock.platform, cores: lock.cores, capabilities: lock.dataCapabilities ?? [] },
@@ -1068,10 +1203,15 @@ async function packageRentalReleaseWorkspace(prepared, { deps }) {
 async function prepareRentalDevelopmentHost(options) { return buildRentalHostCandidate(options); }
 
 /** Build selected fixed sources; only stage one can supply a release preparation. */
-async function buildRentalHostCandidate({ repo, repository, commit, coreRepo, coreCommit, deps, freshAi = false, mcp = false, publicRetention = false }, releasePreparation) {
+async function buildRentalHostCandidate({ repo, repository, commit, coreRepo, coreCommit, deps, freshAi = false, mcp = false,
+  publicRetention = false, standardAi = false }, releasePreparation) {
   const releaseInput = releasePreparation && requireReleasePreparation(releasePreparation);
   if (mcp && !freshAi) throw Error('新装 MCP 必须显式选择 --fresh-ai');
   if (publicRetention && (!freshAi || mcp)) throw Error('--public-retention 只接受 --fresh-ai 的 18 条新装组合');
+  // Never alter an already published portable Core while rebuilding its
+  // release. New declarations are prepared from a fixed development candidate.
+  if (typeof standardAi !== 'boolean' || standardAi && (!freshAi || releaseInput))
+    throw Error('--standard-ai 只接受固定开发源码的 --fresh-ai 新候选，不改写历史发行');
   const { compileFixedPlatformContracts, createRentalDevelopmentWorkspace, projectRentalDevelopmentWorkspace } = require('./prepare-rental-workspace.cjs');
   const { createBuild, verifyContracts } = require('./check-rental-package-build.cjs');
   const { snapshotFromFiles } = require('./rental-build-snapshot.cjs');
@@ -1095,17 +1235,27 @@ async function buildRentalHostCandidate({ repo, repository, commit, coreRepo, co
   if (freshAi) {
     for (const name of ['platform-server', 'core-host', 'platform-core-host', 'ai-native-data']) build.compile(`packages/${name}/tsconfig.json`);
     publicAi = compilePublicAiData(build, workspace, repo);
+    if (standardAi && !['0.2.22:0.2.2', '0.2.24:0.2.3'].includes(`${publicAi.release.version}:${publicAi.release.data.version}`))
+      throw Error('标准能力候选必须选择含会话版本和模板绑定的完整公共AI数据');
     if (releaseInput && publicAi.archive.sha256 !== releaseInput.artifacts.aiDataSha256) throw Error('正式数据包在编译阶段发生变化');
     const data = publicAi.data;
-    const runtime = build.ts.transpileModule(build.sourceRead(absolute('apps/rental-api/src/ai-data-extension.ts')),
+    // 新源码把纯组合从数据库观察中分出；历史固定来源仍使用原扩展入口。
+    const pureSchema = build.sourceRead(absolute('apps/rental-api/src/ai-data-schema.ts'));
+    const schemaEntry = pureSchema === undefined ? 'ai-data-extension' : 'ai-data-schema';
+    const runtime = build.ts.transpileModule(pureSchema ?? build.sourceRead(absolute('apps/rental-api/src/ai-data-extension.ts')),
       { compilerOptions: { target: build.ts.ScriptTarget.ES2022, module: build.ts.ModuleKind.CommonJS } }).outputText;
     // The extension also imports the Rental relation contribution. Emit its
     // actual producer first, then select the full new schema for the real emit.
     build.compile('packages/rental-core/tsconfig.json');
-    const extensionRuntime = absolute('apps/rental-api/dist-ai/ai-data-extension.js');
+    const extensionRuntime = absolute(`apps/rental-api/dist-ai/${schemaEntry}.js`);
+    const previousRuntime = build.outputs.get(extensionRuntime);
     build.outputs.set(extensionRuntime, runtime);
-    const adapter = build.load(extensionRuntime);
-    build.outputs.delete(extensionRuntime);
+    let adapter;
+    try { adapter = build.load(extensionRuntime); }
+    finally {
+      if (previousRuntime === undefined) build.outputs.delete(extensionRuntime);
+      else build.outputs.set(extensionRuntime, previousRuntime);
+    }
     const bytes = file => workspace.files.get(file);
     extension = { source: workspace.rental.source, files: new Map(adapter.RENTAL_AI_EXTENSION_FILES.map(({ file }) =>
       [file, bytes('apps/rental-api/' + file)])) };
@@ -1143,7 +1293,9 @@ async function buildRentalHostCandidate({ repo, repository, commit, coreRepo, co
     expectedSource: releasePreparation.portableCoreSource, api: platformApi }) : undefined;
   const packed = portable?.packed ?? load('rental-api/package').createRentalHostPackage({ files: rentalPackageInputs(build),
     source: workspace.rental.source, sourceDirectory, platformSource: workspace.platform.source, host: release.versions,
-    platformGuide: text(workspace.platform.files, 'packages/core-contracts/README.md') });
+    platformGuide: text(workspace.platform.files, 'packages/core-contracts/README.md'), ...(standardAi ? { standardAi: true } : {}) });
+  if (standardAi && packed.manifest.entries.ai !== load('rental-core/ai').RENTAL_STANDARD_AI_ENTRY)
+    throw Error('固定候选没有实际声明标准AI贡献入口');
   const rebuiltRental = platformApi.readCoreArchive(packed.bytes, packed.sha256).files;
   const rentalFiles = releasePreparation?.rentalFiles ?? rebuiltRental;
   const deploymentInput = {
@@ -1309,21 +1461,26 @@ async function collectFixedInputs(options) {
 }
 
 function writeArchive(output, bytes) {
+  if (!output.endsWith('.tgz')) throw Error('输出须为新的 .tgz 文件');
+  writeExclusiveMaterial(output, bytes, 128 * 1024 * 1024);
+}
+
+function writeExclusiveMaterial(output, bytes, maxBytes, mode = 0o666) {
   const file = path.resolve(output); ordinaryDirectories(path.dirname(file));
-  if (!file.endsWith('.tgz')) throw Error('输出须为新的 .tgz 文件');
+  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > maxBytes) throw Error('待写材料大小无效');
   let descriptor, identity, offset = 0, completed = false;
   try {
-    descriptor = fs.openSync(file, 'wx'); identity = fs.fstatSync(descriptor);
+    descriptor = fs.openSync(file, 'wx', mode); identity = fs.fstatSync(descriptor);
     while (offset < bytes.length) {
       const written = fs.writeSync(descriptor, bytes, offset, bytes.length - offset);
-      if (!written) throw Error('归档写入未前进');
+      if (!written) throw Error('材料写入未前进');
       offset += written;
     }
     fs.closeSync(descriptor); descriptor = undefined;
     ordinaryDirectories(path.dirname(file));
     const current = fs.lstatSync(file);
     if (current.isSymbolicLink() || current.dev !== identity.dev || current.ino !== identity.ino
-      || current.birthtimeMs !== identity.birthtimeMs || hash(readOrdinary(file, 128 * 1024 * 1024)) !== hash(bytes)) throw Error('输出身份或内容变化');
+      || current.birthtimeMs !== identity.birthtimeMs || hash(readOrdinary(file, maxBytes)) !== hash(bytes)) throw Error('输出身份或内容变化');
     completed = true;
   } finally {
     if (descriptor !== undefined) fs.closeSync(descriptor);
@@ -1361,9 +1518,12 @@ function main(args) {
 async function packageDevelopment(args) {
   const options = {}, names = { '--repo': 'repo', '--repository': 'repository', '--commit': 'commit',
     '--core-repo': 'coreRepo', '--core-commit': 'coreCommit', '--deps': 'deps', '--output': 'output' };
-  if (args[0] === '--fresh-ai') { options.freshAi = true; args = args.slice(1); }
-  if (args[0] === '--mcp') { options.mcp = true; args = args.slice(1); }
-  if (args[0] === '--public-retention') { options.publicRetention = true; args = args.slice(1); }
+  const selections = { '--fresh-ai': 'freshAi', '--mcp': 'mcp', '--public-retention': 'publicRetention', '--standard-ai': 'standardAi' };
+  while (Object.hasOwn(selections, args[0])) {
+    const name = selections[args[0]];
+    if (Object.hasOwn(options, name)) throw Error('重复的开发宿主选项');
+    options[name] = true; args = args.slice(1);
+  }
   for (let index = 0; index < args.length; index += 2) {
     const flag = args[index], name = names[flag], value = args[index + 1];
     if (!Object.hasOwn(names, flag) || !value || value.startsWith('--') || Object.hasOwn(options, name))
@@ -1379,6 +1539,7 @@ async function packageDevelopment(args) {
   const result = await prepareRentalDevelopmentHost({ ...options, deps: options.deps ?? path.resolve(options.repo, 'node_modules') });
   writeArchive(options.output, result.bytes);
   return { status: 'packaged', sourceMode: 'development', releaseApproved: false, serverUpdateEligible: false,
+    standardAiDeclared: options.standardAi === true,
     output: options.output, files: result.files.size, bytes: result.bytes.length, sha256: result.sha256, deployment: 'pending' };
 }
 if (require.main === module) {
@@ -1387,4 +1548,6 @@ if (require.main === module) {
     .catch(error => { process.stderr.write((error instanceof Error ? error.message : '独立宿主打包失败') + '\n'); process.exitCode = 1; });
 }
 module.exports = { parseArguments, createRentalHostContext, collectInputs, checkRuntimeClosure,
-  readOrdinary, readTree, createRuntimeVerifier, describeRentalDeployment, requireHostSourceProvenance, writeArchive, prepareRentalDevelopmentHost, prepareRentalReleaseWorkspace, packageRentalReleaseWorkspace, main };
+  readOrdinary, readTree, ordinaryDirectories, selectPreviousCoreArchives, readFixedCorePackage, readFixedCorePackages,
+  workspaceExport, createRuntimeVerifier, createRentalActivationRuntimeContext, describeRentalDeployment,
+  requireHostSourceProvenance, writeArchive, writeExclusiveMaterial, prepareRentalDevelopmentHost, prepareRentalReleaseWorkspace, packageRentalReleaseWorkspace, main };

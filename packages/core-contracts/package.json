@@ -8,6 +8,8 @@
   "types": "dist/index.d.ts",
   "typesVersions": {
     "*": {
+      "ai": ["dist/ai.d.ts"],
+      "ai/http": ["dist/ai-http.d.ts"],
       "external-webhooks": ["dist/external-webhooks.d.ts"],
       "connectors": ["dist/connectors.d.ts"],
       "federation": ["dist/federation.d.ts"],
@@ -29,6 +31,9 @@
       ],
       "deployment": [
         "dist/deployment.d.ts"
+      ],
+      "capability-activation": [
+        "dist/capability-activation.d.ts"
       ],
       "phased-installation": [
         "dist/phased-installation.d.ts"
@@ -75,6 +80,8 @@
     }
   },
   "exports": {
+    "./ai": { "types": "./dist/ai.d.ts", "default": "./dist/ai.js" },
+    "./ai/http": { "types": "./dist/ai-http.d.ts", "default": "./dist/ai-http.js" },
     "./external-webhooks": { "types": "./dist/external-webhooks.d.ts", "default": "./dist/external-webhooks.js" },
     "./connectors": { "types": "./dist/connectors.d.ts", "default": "./dist/connectors.js" },
     "./federation": { "types": "./dist/federation.d.ts", "default": "./dist/federation.js" },
@@ -104,6 +111,10 @@
     "./deployment": {
       "types": "./dist/deployment.d.ts",
       "default": "./dist/deployment.js"
+    },
+    "./capability-activation": {
+      "types": "./dist/capability-activation.d.ts",
+      "default": "./dist/capability-activation.js"
     },
     "./phased-installation": {
       "types": "./dist/phased-installation.d.ts",

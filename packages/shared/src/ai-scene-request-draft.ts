@@ -5,7 +5,8 @@ import type { AiWorkspaceScope } from './ai-native';
 import type { AI_TASK_DRAFT_VERSION } from './ai-task-draft';
 import type { AiTaskInputSubmissionDraft, AiTaskInputReceiptReferenceDraft } from './ai-task-input-draft';
 import { RENTAL_FULFILLMENT_MODES, RENTAL_PRICING_UNIT_CODES as pricingUnits } from './core';
-import type { AiQuoteGoalInputDraft } from './ai-quote-goal-draft';
+import type { AiQuoteDeliverableDraft, AiQuoteGoalInputDraft } from './ai-quote-goal-draft';
+import type { AiGatewayModelSelectionDraft } from '@rental-os/platform-contracts/ai-gateway';
 
 /** Reopen an existing answer by payload or exact receipt key, never both.
  * Reference recovery reads the stored binding; it cannot submit a new answer. */
@@ -17,7 +18,8 @@ export type AiSceneModelQuoteConfirmDraft = AiSceneModelAnswerQueryDraft & {
   selectionRevision: string; inputFingerprint: string; confirmQuote: true;
 };
 
-import { AI_SCENE_REQUEST_DRAFT_VERSION, type AiSceneRequestReadDraft, type AiSceneTaskReceiptDraft, type AiSceneRequestRecoveryDraft } from '@rental-os/platform-contracts/ai-original-result';
+import { AI_SCENE_REQUEST_DRAFT_VERSION, type AiSceneRequestReadDraft, type AiSceneTaskReceiptDraft,
+  type AiSceneRequestRecoveryDraft, type AiTaskAttachmentReferenceDraft } from '@rental-os/platform-contracts/ai-original-result';
 export { AI_SCENE_REQUEST_DRAFT_VERSION, type AiSceneRequestReadDraft, type AiSceneTaskReceiptDraft, type AiSceneRequestRecoveryDraft,
   type AiSceneRecoveryStepDraft } from '@rental-os/platform-contracts/ai-original-result';
 export const AI_SCENE_REQUEST_MAX_BYTES = 32768;
@@ -78,11 +80,20 @@ export function validateAiSceneQuoteCandidateDraft(value: unknown): value is AiS
   }
   return true;
 }
-export type AiSceneRequestBody =
+export type AiSceneRequestBody = (
   | { sceneCode: 'order_explanation'; input: { orderId: string; question: 'status' | 'fees' | 'payments' | 'next_steps' } }
   | { sceneCode: 'opening_diagnosis'; input: { sections: string[] } }
-  | { sceneCode: 'quote_clarification'; input: { candidate: AiSceneQuoteCandidate; kind?: never; draftVersion?: never; goalText?: never }
-      | (AiQuoteGoalInputDraft & { candidate?: never }) };
+  | { sceneCode: 'quote_clarification'; input: { candidate: AiSceneQuoteCandidate; deliverable?: AiQuoteDeliverableDraft;
+      kind?: never; draftVersion?: never; goalText?: never }
+      | (AiQuoteGoalInputDraft & { candidate?: never }) }) & {
+  /** Human choice from the authorized catalogue, frozen with this original
+   * request. It does not change the business input or authorize a call. */
+  modelSelection?: AiGatewayModelSelectionDraft;
+};
+/** Only the original conversation admission can bind completed draft files.
+ * Direct scene create/reissue and ordinary scene reads keep their old shape. */
+export type AiConversationRequestBodyDraft = AiSceneRequestBody & ({ attachments?: never }
+  | { attachments: AiTaskAttachmentReferenceDraft[]; modelSelection: AiGatewayModelSelectionDraft });
 export type AiSceneRequestCreateDraft = AiSceneRequestBody & {
   draftVersion: typeof AI_SCENE_REQUEST_DRAFT_VERSION;
   requestKey: string;

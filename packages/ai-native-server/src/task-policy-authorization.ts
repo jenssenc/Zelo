@@ -13,8 +13,8 @@ import type { AiTaskRepositoryOperation } from './runtime/task-persistence.repos
 
 type Database = Pick<Prisma.TransactionClient, 'aiScope' | 'aiTask' | 'aiTaskActionPolicy'>;
 type Action = AiTaskRepositoryOperation;
-export type PublicTenantTaskContext = Extract<AiExecutionContext, { access: unknown }> & {
-  audience: 'operator'; actor: { kind: 'user'; userId: string }; scope: { kind: 'tenant'; tenantId: string };
+export type PublicTenantTaskContext<Audience extends 'operator' | 'client' = 'operator'> = Extract<AiExecutionContext, { access: unknown }> & {
+  audience: Audience; actor: { kind: 'user'; userId: string }; scope: { kind: 'tenant'; tenantId: string };
 };
 type PermissionSource = (operation: Action) => string | undefined;
 type ResourcePurpose = 'write' | 'read' | 'settle' | 'settle_released_run';
@@ -44,27 +44,29 @@ export async function readPublicTenantNativeResourceScope(factory: object, nativ
 /** Accepts a host-authenticated identity source, never an execution context
  * from a body. When used inside a held transaction, both the identity source
  * and db must be bound to that exact transaction. No policy is seeded here. */
-type ActionAuthorityInput = {
+type ActionAuthorityInput<Audience extends 'operator' | 'client' = 'operator'> = {
   db: Database;
   identities: AiCurrentScopeAuthority;
   entryPermission: PermissionSource;
-  assertTaskAction(context: PublicTenantTaskContext, taskId: string, operation: Action): Promise<void>;
+  audience?: Audience;
+  assertTaskAction(context: PublicTenantTaskContext<Audience>, taskId: string, operation: Action): Promise<void>;
   clock?: () => Date;
 };
-export function createPublicTaskActionAuthority(input: ActionAuthorityInput) {
+export function createPublicTaskActionAuthority<Audience extends 'operator' | 'client' = 'operator'>(input: ActionAuthorityInput<Audience>) {
   return createActionAuthority(input);
 }
 
 /** Internal explicit assembly; not a public package export or a method-shape
  * capability. Only the original public tenant factory selects it after locking
  * the current signed principal on this Native. Root/legacy never select it. */
-export function createPublicTenantNativeTaskActionAuthority(input: ActionAuthorityInput & { db: Prisma.TransactionClient }) {
+export function createPublicTenantNativeTaskActionAuthority<Audience extends 'operator' | 'client' = 'operator'>(input: ActionAuthorityInput<Audience> & { db: Prisma.TransactionClient }) {
   return createActionAuthority(input, new PublicTenantNativeTaskScopes(input.db, input.identities, input.clock ?? (() => new Date())));
 }
 
-function createActionAuthority(input: ActionAuthorityInput, native?: PublicTenantNativeTaskScopes) {
+function createActionAuthority<Audience extends 'operator' | 'client'>(input: ActionAuthorityInput<Audience>, native?: PublicTenantNativeTaskScopes) {
   if (typeof input?.db?.aiTask?.findFirst !== 'function' || typeof input.identities?.resolve !== 'function'
-    || typeof input.entryPermission !== 'function' || typeof input.assertTaskAction !== 'function')
+    || typeof input.entryPermission !== 'function' || typeof input.assertTaskAction !== 'function'
+    || input.audience !== undefined && !['operator', 'client'].includes(input.audience))
     throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
   const { db, identities, entryPermission } = input, clock = input.clock ?? (() => new Date());
   const scopes = new AiScopeRepository(db, identities, clock);
@@ -76,7 +78,7 @@ function createActionAuthority(input: ActionAuthorityInput, native?: PublicTenan
     const permission = native && adjacentIdentity
       ? native.adjacentEntryPermission(adjacentIdentity, taskId, operation) : entryPermission(operation);
     const effective = 'access' in context ? context.access.permissions : undefined;
-    if (!permission || !effective || context.scope.kind !== 'tenant' || context.actor.kind !== 'user' || context.audience !== 'operator'
+    if (!permission || !effective || context.scope.kind !== 'tenant' || context.actor.kind !== 'user' || context.audience !== (input.audience ?? 'operator')
       || !hasEffectivePermission(effective, permission)) throw denied();
     const access = aiTaskAccessFromContext(context, taskId, clock());
     const observed = native ? await native.resolveTaskOwner(taskId, access, adjacentIdentity, operation) : undefined;
@@ -99,7 +101,7 @@ function createActionAuthority(input: ActionAuthorityInput, native?: PublicTenan
         || call.scopeIds.length === 1 && call.scopeIds[0] !== owner.scope.id) throw denied();
       call.scopeIds.push(owner.scope.id);
     }
-    await input.assertTaskAction(structuredClone(context as PublicTenantTaskContext), taskId, operation);
+    await input.assertTaskAction(structuredClone(context as PublicTenantTaskContext<Audience>), taskId, operation);
     const policyObservation = call?.purpose ? await original.resolveWithScope(taskId, operation, context) : undefined;
     if (call?.purpose) {
       if (!call.active || !policyObservation || !policyObservation.scopeId

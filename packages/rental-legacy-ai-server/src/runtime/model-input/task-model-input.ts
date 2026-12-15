@@ -17,6 +17,18 @@ export const TASK_AUDIO_MODEL_TOOL = AI_AUDIO_MODEL_STEP_CODE;
 export const isTaskModelTool = (value: string) => value === TASK_TEXT_MODEL_TOOL || value === TASK_IMAGE_MODEL_TOOL || value === TASK_AUDIO_MODEL_TOOL;
 export type TaskModelKind = 'image' | 'audio';
 export type TaskModelPolicy = GatewayTextIntentPolicy & { kind?: TaskModelKind; nativeToolResults?: boolean };
+export type TaskModelMode = z.infer<typeof taskModelInputBindingSchema>['mode'];
+export const taskModelStreamOwner = (context: AiExecutionContext) => context.scope.kind === 'workspace'
+  && context.actor.kind === 'user' && context.audience === 'operator';
+const plainTextStreamPolicy = (policy: TaskModelPolicy) => !policy.kind && !policy.orderExplainTool && !policy.nativeToolResults
+  && !policy.structuredOutput && !policy.reasoningChannel && !policy.embeddingProbe;
+
+/** A display witness identifies isolated material, even on a text profile. */
+export function allowsTaskModelTextStream(policy: TaskModelPolicy,
+  material: { messages: readonly { content: readonly { kind: string }[] }[]; displayWitness?: unknown }) {
+  return plainTextStreamPolicy(policy) && !material.displayWitness
+    && material.messages.every(message => message.content.every(part => part.kind === 'text'));
+}
 /** Capture server configuration, never flags supplied in model material. Keep
  * the same policy through publication, fingerprinting and terminal evidence. */
 export function taskModelPolicy(value: TaskModelPolicy): TaskModelPolicy {
@@ -34,8 +46,13 @@ export function taskModelPolicy(value: TaskModelPolicy): TaskModelPolicy {
   return Object.freeze({ ...parsed, ...(kind ? { kind } : {}),
     ...(nativeToolResults !== undefined ? { nativeToolResults } : {}) });
 }
-export function taskModelCapabilities(value: TaskModelPolicy): Array<'text' | 'vision' | 'audio' | 'tools' | 'structured_output'> {
+export function taskModelCapabilities(value: TaskModelPolicy, mode: TaskModelMode = 'invoke'):
+  Array<'text' | 'streaming' | 'vision' | 'audio' | 'tools' | 'structured_output'> {
   const policy = taskModelPolicy(value);
+  if (mode === 'stream') {
+    if (!plainTextStreamPolicy(policy)) throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
+    return ['text', 'streaming'];
+  }
   return policy.kind ? ['text', policy.kind === 'image' ? 'vision' : 'audio']
     : policy.orderExplainTool ? ['text', 'tools'] : policy.structuredOutput ? ['text', 'structured_output'] : ['text'];
 }
@@ -69,7 +86,7 @@ const audioMediaReference = audioReference.extend({ mediaType: z.literal('audio/
 export const taskImageMediaSchema = z.array(imageMediaReference).min(1).max(8);
 export const taskAudioMediaSchema = z.array(audioMediaReference).min(1).max(8);
 export const taskModelMediaSchema = z.array(z.union([imageMediaReference, audioMediaReference])).min(1).max(8);
-const storedSchema = taskModelInputBindingSchema.extend({ mode: z.literal('invoke'),
+const storedSchema = taskModelInputBindingSchema.extend({
   structuredSchemaHash: hash.optional(),
   media: taskModelMediaSchema.optional(), displayWitness: taskModelDisplayWitnessSchema.optional() }).strict();
 
@@ -78,6 +95,13 @@ export function parseTaskModelInput(value: unknown, policy: TaskModelPolicy) {
   const parsed = storedSchema.parse(structuredClone(value));
   if (!isGatewayIntent(parsed.intent) || !isGatewayConfig(parsed.configuration)) throw new ModelGatewayError('INVALID_REQUEST');
   const input = { ...parsed, intent: parsed.intent, configuration: parsed.configuration };
+  if (input.mode === 'stream' && (!allowsTaskModelTextStream(policy, {
+    messages: input.intent.messages,
+    displayWitness: input.displayWitness
+  }) || input.intent.requiredFeatures.length !== 2 || input.intent.requiredFeatures[0] !== 'text'
+    || input.intent.requiredFeatures[1] !== 'streaming' || input.intent.optionalFeatures.length)) {
+    throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
+  }
   try {
     inspectTaskModelDisplayInput(input);
     if (input.displayWitness && (policy.kind || policy.orderExplainTool || policy.structuredOutput)) throw new Error();
@@ -140,7 +164,7 @@ export function taskModelFingerprint(input: TaskModelInput, policy: TaskModelPol
       }) }));
     return requestFingerprint({ intent: input.intent, mode: input.mode, media });
   }
-  if (policy.structuredOutput) input = parseTaskModelInput(input, policy);
+  if (policy.structuredOutput || input.mode === 'stream') input = parseTaskModelInput(input, policy);
   if (input.intent.messages.some(message => message.content.some(part => part.kind === 'tool_result_reference'))) {
     return nativeToolResultIntentFingerprint(input.intent, taskModelPolicy(policy));
   }

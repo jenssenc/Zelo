@@ -12,7 +12,8 @@ type ConsumerContext = WorkspaceGatewayContext | TenantGatewayContext;
 const contextSchema = z.union([z.object({ tenantId: id, workspaceId: id, actorId: id }).strict(), tenantGatewayContextSchema]);
 const sceneSchema = z.enum(['chat', 'builder', 'vision', 'knowledge', 'reasoning', 'embedding']);
 const requiredSchema = z.array(capabilityNameSchema).min(1).max(8).refine(values => new Set(values).size === values.length);
-const selectionSchema = z.object({ mode: z.enum(['platform_managed', 'tenant_managed']), revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1) }).strict();
+const selectionSchema = z.object({ mode: z.enum(['platform_managed', 'tenant_managed']), revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
+  profileSelection: z.object({ profileId: id.max(36), configRevision: z.number().int().min(1).max(4294967295) }).strict().optional() }).strict();
 /** 当前主体与路由范围由宿主的原权限来源提供。 */
 export interface GatewayRoutingScopeSource {
   resolveCurrent(): Promise<{ context: AiExecutionContext; scope: AiProfileScope }>;
@@ -21,13 +22,14 @@ export interface GatewayRoutingScopeSource {
   }>;
 }
 export interface GatewayModelSelectionSource<Context extends ConsumerContext = WorkspaceGatewayContext> {
-  selectionForInvocation(context: Context): Promise<{ mode: AiProfileServiceMode; revision: number }>;
+  selectionForInvocation(context: Context): Promise<{ mode: AiProfileServiceMode; revision: number;
+    profileSelection?: { profileId: string; configRevision: number } }>;
 }
 export interface GatewayRoutingResolution {
   context: AiExecutionContext;
   consumerScope: AiProfileScope;
   route: ProviderRouteDecision;
-  selection: { mode: AiProfileServiceMode; revision: number };
+  selection: { mode: AiProfileServiceMode; revision: number; profileSelection?: { profileId: string; configRevision: number } };
   scene: AiRouteScene;
   requiredCapabilities: readonly AiProfileCapability[];
 }
@@ -56,7 +58,7 @@ export class AiGatewayRoutingService<Context extends ConsumerContext = Workspace
 
   private match(expected: ConsumerContext, current: AiExecutionContext, stored: AiProfileScope) {
     if ('scopeKind' in expected) {
-      if (current.audience !== 'operator' || current.actor.kind !== 'user' || current.actor.userId !== expected.actorId
+      if (!['operator', 'client'].includes(current.audience) || current.actor.kind !== 'user' || current.actor.userId !== expected.actorId
         || current.scope.kind !== 'tenant' || current.scope.tenantId !== expected.tenantId
         || stored.kind !== 'TENANT' || stored.tenantId !== expected.tenantId || stored.workspaceId !== undefined)
         throw new ModelGatewayError('FORBIDDEN');
@@ -94,7 +96,8 @@ export class AiGatewayRoutingService<Context extends ConsumerContext = Workspace
     if (requestFingerprint(identity(initial.context)) !== requestFingerprint(identity(scopes.context))
       || requestFingerprint(initial.scope) !== requestFingerprint(scopes.consumerScope)) throw new ModelGatewayError('FORBIDDEN');
     const route = structuredClone(await this.router.resolve({ consumerScope: scopes.consumerScope, configurationScope: scopes.configurationScope,
-      mode: selected.mode, scene: this.scene, requiredCapabilities: required.data }));
+      mode: selected.mode, scene: this.scene, requiredCapabilities: required.data,
+      ...(selected.profileSelection ? { profileSelection: selected.profileSelection } : {}) }));
     const currentSelection = await this.selection(context);
     let current;
     try { current = structuredClone(await this.scopes.resolveRoutingScopes(currentSelection.mode)); }

@@ -4,5 +4,7 @@ export { KnowledgeModule, composeKnowledgeServices, type KnowledgeModulePorts } 
 export { createPersistedKnowledgePorts, composePersistedKnowledge, type PersistentKnowledgeDependencies } from './runtime/knowledge/persisted-knowledge';
 export { bindPrismaKnowledgeRetention, type KnowledgeSourceRetention } from './runtime/knowledge/knowledge-retention-participant';
 export { KnowledgeError, KnowledgeCommitUnknownError } from './runtime/knowledge/knowledge-errors';
+export { createPublicAiKnowledgeSourceReader, type AiKnowledgeNativeSourceAuthority,
+  type AiKnowledgeSourceSnapshot, type AiKnowledgeSourceSubject } from './runtime/knowledge/knowledge-native-sources';
 export type { KnowledgeAuthorizationPort, KnowledgeFilePort, KnowledgeSearchAuthorizationPort,
   KnowledgeContentPort, KnowledgeGrant, MemoryAuthorizationPort } from './runtime/knowledge/knowledge.ports';

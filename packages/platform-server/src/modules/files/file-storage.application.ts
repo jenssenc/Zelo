@@ -31,6 +31,7 @@ export interface FileStorageApplicationParticipants<Transaction extends FileStor
   allowSimulation: boolean;
   isUniqueConflict(error: unknown): boolean;
   excludedUploadScene: string | undefined;
+  downloadTtlMs?: number;
   recordAudit?(input: FileDownloadAudit | CleanupAudit): Promise<unknown>;
 }
 
@@ -312,6 +313,7 @@ export class FileStorageApplication<Owner extends FileStorageOwner, Transaction 
       readAsset: () => this.participants.store.fileAsset.findFirst({ where: { id: fileAssetId, tenantId, status: "active" } }),
       runtimeConfig: () => this.participants.runtimeConfig(tenantId, asset.storageProvider),
       allowSimulation: this.participants.allowSimulation,
+      ttlMs: this.participants.downloadTtlMs,
       signGet: (config, key, mimeType, expiresAt) => this.presign(config, "GET", key, mimeType, expiresAt)
     });
   }

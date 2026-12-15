@@ -62,7 +62,8 @@ const incomplete = (extra: Record<string, AiLeafSchemaDraft>, required: string[]
   object({ ...extra, status: choice('qualification_required'), reason: choice('enterprise_identity_reader_unavailable'),
     clarifications }, [...required, 'status', 'reason', 'clarifications']),
   object({ ...extra, status: choice('unavailable'), reason: choice('category_unavailable', 'enterprise_payer_authority_unavailable', 'direct_corporate_booking_not_supported',
-    'current_product_rates_unavailable', 'category_configuration_unavailable', 'current_customer_addresses_unavailable'),
+    'current_product_rates_unavailable', 'category_configuration_unavailable', 'current_customer_addresses_unavailable',
+    'pricing_group_booking_requires_original_flow', 'duplicate_product_lines_require_original_form'),
     missingFields: fields, clarifications, selectionRevision: hash }, [...required, 'status', 'reason']),
   object({ ...extra, status: choice('ambiguous'), ambiguousFields: fields, missingFields: fields, selectionRevision: hash,
     clarifications, customerCandidates: list(object({ customerId: text(191), name: text(191), phoneMasked,
@@ -175,11 +176,13 @@ export const AI_SCENE_QUOTE_HTTP_SCHEMAS: Record<string, AiLeafSchemaDraft> = {
   ] },
   AiSceneModelQuoteConfirmResponseDraft: { oneOf: [
     object({ receipt: observedAnswer, preparation, quotation: choice('not_attempted') }),
-    object({ ...operation, observation: choice('explicit_clarified_quote_request'), taskOutcome: choice('not_changed_by_quote') })
+    object({ ...operation, observation: choice('explicit_clarified_quote_request'),
+      taskOutcome: choice('not_changed_by_quote', 'saved_quote_completed', 'saved_quote_completion_not_observed') })
   ] },
   AiSceneModelQuoteReceiptResponseDraft: { oneOf: [
     object({ receipt: unobservedAnswer, quotation: choice('unavailable') }),
-    object({ ...operation, observation: choice('original_clarified_quote_operation_only') })
+    object({ ...operation, observation: choice('original_clarified_quote_operation_only'),
+      taskOutcome: choice('saved_quote_completed', 'saved_quote_completion_not_observed') }, [...Object.keys(operation), 'observation'])
   ] }
 };
 
@@ -195,7 +198,8 @@ type Incomplete =
   | { status: 'missing_input'; missingFields: string[]; ambiguousFields?: string[]; selectionRevision?: string; clarifications?: Clarifications }
   | { status: 'qualification_required'; reason: 'enterprise_identity_reader_unavailable'; clarifications: Clarifications }
   | { status: 'unavailable'; reason: 'category_unavailable' | 'enterprise_payer_authority_unavailable' | 'direct_corporate_booking_not_supported' |
-      'current_product_rates_unavailable' | 'category_configuration_unavailable' | 'current_customer_addresses_unavailable';
+      'current_product_rates_unavailable' | 'category_configuration_unavailable' | 'current_customer_addresses_unavailable' |
+      'pricing_group_booking_requires_original_flow' | 'duplicate_product_lines_require_original_form';
       missingFields?: string[]; selectionRevision?: string; clarifications?: Clarifications }
   | { status: 'ambiguous'; ambiguousFields: string[]; missingFields: string[]; selectionRevision: string; clarifications: Clarifications;
       customerCandidates: Array<{ customerId: string; name: string; phoneMasked: string; membershipStatus: typeof CUSTOMER_MEMBERSHIP_STATUSES[number] }> };
@@ -225,10 +229,12 @@ export type AiSceneQuoteInputSourcesDraft = Incomplete | { status: 'prepared_inp
     { field: 'items'; value: FormalLine[] } | { field: 'fulfillmentMode'; value: RentalQuoteRequest['fulfillmentMode'] })> };
 export type AiSceneModelQuoteConfirmResponseDraft = { receipt: ObservedAnswer; preparation: AiSceneQuotePreparationDraft; quotation: 'not_attempted' }
   | { original: AiSceneRequestReceiptDraft; receipt: ObservedAnswer; result: AiCoreQuotePreviewResultDraft; observation: 'explicit_clarified_quote_request';
-      orderApproval: 'not_granted'; inventoryReservation: 'not_attempted'; taskOutcome: 'not_changed_by_quote' };
+      orderApproval: 'not_granted'; inventoryReservation: 'not_attempted';
+      taskOutcome: 'not_changed_by_quote' | 'saved_quote_completed' | 'saved_quote_completion_not_observed' };
 export type AiSceneModelQuoteReceiptResponseDraft = { receipt: UnobservedAnswer; quotation: 'unavailable' }
   | { original: AiSceneRequestReceiptDraft; receipt: ObservedAnswer; result: AiCoreQuotePreviewResultDraft;
-      observation: 'original_clarified_quote_operation_only'; orderApproval: 'not_granted'; inventoryReservation: 'not_attempted' };
+      observation: 'original_clarified_quote_operation_only'; orderApproval: 'not_granted'; inventoryReservation: 'not_attempted';
+      taskOutcome?: 'saved_quote_completed' | 'saved_quote_completion_not_observed' };
 export interface AiOriginalQuoteReviewResponseDraft { original: AiSceneRequestReceiptDraft; facts: AiSceneQuotePreparationDraft;
   sources: AiSceneQuoteInputSourcesDraft; materialHash: string; humanSelection: 'not_attested'; quotePersistence: 'not_attempted';
   orderApproval: 'not_granted'; execution: 'not_attempted' }

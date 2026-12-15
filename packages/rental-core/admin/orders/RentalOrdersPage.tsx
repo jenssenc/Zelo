@@ -1,4 +1,7 @@
 /** Rental 订单列表保留原服务端筛选、分页与导出，并通过正式页面声明接入公共外壳。 */
+import { useSearchParams } from "react-router-dom";
+import { Tabs } from "@rental-os/platform-admin/ui";
+import { ShipmentList } from "./ShipmentList";
 import { rentalOrderCreateLocation } from "./pages";
 import { useRentalOrderContext, rentalOrderSessionIdentity } from "./page-context";
 import { InfoCircleOutlined, PlusOutlined } from "@rental-os/platform-admin/ui";
@@ -27,7 +30,7 @@ const EMPTY_ORDERS: RentalOrder[] = [];
 // Order-specific narrative minimum; shared lists inherit the same natural layout.
 const ORDER_CONTENT_LAYOUT = {
   compactColumns: ["select", "orderNo", "payableAmount", "actions"],
-  minimumWidths: { items: ADMIN_TABLE_COLUMN_WIDTH.summary }
+  minimumWidths: { items: ADMIN_TABLE_COLUMN_WIDTH.identity }
 };
 /** 分配进度分段的显示文案 → 服务端筛选值。判据在服务端 SQL 里，与 `rentalAllocationProgress` 对应。 */
 const assignmentFilterOptions: Array<{ label: string; value: RentalOrderAssignmentFilter | "all" }> = [
@@ -40,6 +43,21 @@ const assignmentFilterOptions: Array<{ label: string; value: RentalOrderAssignme
 ];
 
 export function RentalOrdersPage() {
+  const [params, setParams] = useSearchParams();
+  const { locale, t } = useLocale();
+  const shipping = params.get("view") === "shipments";
+  const view = <Tabs activeKey={shipping ? "shipments" : "orders"} items={[
+    { key: "orders", label: t("租赁订单") },
+    { key: "shipments", label: locale === "en-US" ? "Shipments" : "寄送运单" }
+  ]} onChange={key => {
+    const next = new URLSearchParams(params);
+    if (key === "shipments") next.set("view", key); else next.delete("view");
+    setParams(next);
+  }} />;
+  return shipping ? <ShipmentList view={view} /> : <OrderList view={view} />;
+}
+
+function OrderList({ view }: { view: React.ReactNode }) {
   const context = useRentalOrderContext();
   const { navigation, runtime, session } = context;
   const { currentSessionEpoch } = runtime;
@@ -149,7 +167,7 @@ export function RentalOrdersPage() {
   };
   if (orders.isLoading) return <div className="route-loader"><LoadingState /></div>;
   return <PageEnter className={styles.page}>
-    <CorePage title="租赁订单"
+    <CorePage title="租赁订单" view={view}
       summary={<InsightMetrics items={[{ label: t("订单"), value: readable && orders.data ? total : undefined }, ...(summary ? [{ label: t("履约中"), value: summary.statusBreakdown.filter(row => ["reserved", "pickup_overdue", "ready_for_pickup", "renting", "return_inspection", "settling"].includes(row.status)).reduce((sum, row) => sum + row.count, 0) }, { label: t("待裁定费用"), value: summary.pendingFeeCount }] : [])]} />}
       actions={canCreate ? [{ id: "create", kind: "navigate", label: { default: t("新建订单") }, emphasis: "primary",
         permissions: [{ resource: "order", action: "create" }], icon: <PlusOutlined />, to: rentalOrderCreateLocation() }] : []}>

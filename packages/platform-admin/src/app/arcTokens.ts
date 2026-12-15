@@ -1,4 +1,4 @@
-import { ADMIN_STATUS_COLORS, resolveAdminPrimaryColor } from "./designTokens";
+import { ADMIN_NEUTRAL_COLORS, ADMIN_STATUS_COLORS, resolveAdminPrimaryColor } from "./designTokens";
 
 /** The neutral/semantic values are the UIArc foundation's OKLCH values, converted
  * to sRGB for AntD's color algorithm. The original full palette lives in vendor/foundation.css. */
@@ -57,7 +57,7 @@ function contrastInk(hex: string) {
   const { l, h } = hexToOklch(hex);
   const luminance = relativeLuminance(hex);
   const brightYellow = h >= 62 && h <= 118 && l >= .68;
-  if (luminance >= .40 || l >= .76 || brightYellow) return "#18181B";
+  if (luminance >= .40 || l >= .76 || brightYellow) return ADMIN_NEUTRAL_COLORS.light.foreground;
   return "#FFFFFF";
 }
 
@@ -76,12 +76,10 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
         solid,
         solidHover: oklchToHex(.95, c, h),
         controlOn: solid,
-        foreground: "#18181B",
-        solidForeground: "#18181B",
-        controlGlyph: "#18181B",
-        controlThumbOn: "#18181B",
-        subtleAlpha: ".15",
-        borderMix: "28%",
+        foreground: ADMIN_NEUTRAL_COLORS.light.foreground,
+        solidForeground: ADMIN_NEUTRAL_COLORS.light.foreground,
+        controlGlyph: ADMIN_NEUTRAL_COLORS.light.foreground,
+        controlThumbOn: ADMIN_NEUTRAL_COLORS.light.foreground,
       };
     }
     const accent = oklchToHex(clamp(l, .22, .42), c, h);
@@ -96,8 +94,6 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
       solidForeground: "#FFFFFF",
       controlGlyph: "#FFFFFF",
       controlThumbOn: "#FFFFFF",
-      subtleAlpha: ".08",
-      borderMix: "20%",
     };
   }
 
@@ -123,8 +119,6 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
       solidForeground: solidInk,
       controlGlyph: solidInk,
       controlThumbOn: "#FFFFFF",
-      subtleAlpha: ".18",
-      borderMix: "34%",
     };
   }
 
@@ -149,8 +143,6 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
     solidForeground: ink,
     controlGlyph: controlInk,
     controlThumbOn: "#FFFFFF",
-    subtleAlpha: ".09",
-    borderMix: "26%",
   };
 }
 
@@ -174,34 +166,20 @@ const ACCENT_OVERRIDE_VARS = [
 
 export function getArcPalette(dark: boolean, tenantColor?: string | null) {
   const custom = /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(tenantColor?.trim() ?? "");
-  const neutralBase = {
-    background: oklchToHex(dark ? .19 : 1), surface: oklchToHex(dark ? .215 : 1),
-    raised: oklchToHex(dark ? .24 : 1), muted: oklchToHex(dark ? .26 : .978),
-    foreground: oklchToHex(dark ? .96 : .15), secondary: oklchToHex(dark ? .77 : .46),
-    border: oklchToHex(dark ? .29 : .935),
+  const base = {
+    ...ADMIN_NEUTRAL_COLORS[dark ? "dark" : "light"],
     success: oklchToHex(dark ? .78 : .49, dark ? .18 : .19, 150),
     warning: oklchToHex(dark ? .83 : .58, dark ? .17 : .18, dark ? 80 : 75),
     danger: oklchToHex(dark ? .76 : .54, dark ? .2 : .21, 25),
   };
-  if (!custom) {
-    // 默认态沿用 UIArc foundation.css 原版中性色阶（浅色 oklch(33% 0 0)=#353535，深色 oklch(80% 0 0)=#BEBEBE）。
-    const accent = oklchToHex(dark ? .8 : .33);
-    return {
-      custom: false,
-      primary: accent,
-      link: oklchToHex(dark ? .91 : .24),
-      accent,
-      ...neutralBase,
-    };
-  }
   const resolved = resolveAdminPrimaryColor(tenantColor);
   const scale = deriveAccentScale(resolved, dark);
   return {
-    custom: true,
+    custom,
     primary: scale.solid,
     link: scale.strong,
     accent: scale.accent,
-    ...neutralBase,
+    ...base,
   };
 }
 
@@ -272,8 +250,8 @@ function deriveGradientTokens(solidHex: string, dark: boolean) {
     "--accent-gradient-border": border,
     "--accent-gradient-foreground": foreground,
     "--accent-gradient-hover-foreground": hoverForeground,
-    "--accent-gradient-shadow": `inset 0 1px 0.5px ${topRim}, inset 0 0 0 1px ${innerRim}, 0 1px 2px color-mix(in oklab, ${s0} ${dark ? "28%" : "16%"}, transparent), 0 2px 6px -2px color-mix(in oklab, ${s0} ${dark ? "34%" : "20%"}, transparent)`,
-    "--accent-gradient-hover-shadow": `inset 0 1px 0.5px ${hoverTopRim}, inset 0 0 0 1px ${hoverInnerRim}, 0 2px 4px color-mix(in oklab, ${s0} ${dark ? "34%" : "20%"}, transparent), 0 4px 10px -3px color-mix(in oklab, ${s0} ${dark ? "40%" : "26%"}, transparent)`,
+    "--accent-gradient-shadow": `inset 0 1px 0.5px ${topRim}, inset 0 0 0 1px ${innerRim}, 0 1px 3px rgb(0 0 0 / ${dark ? ".30" : ".12"})`,
+    "--accent-gradient-hover-shadow": `inset 0 1px 0.5px ${hoverTopRim}, inset 0 0 0 1px ${hoverInnerRim}, 0 2px 6px -1px rgb(0 0 0 / ${dark ? ".36" : ".16"})`,
     "--accent-gradient-control": `linear-gradient(90deg, ${s0} 0%, ${s0} 24%, ${s50} 52%, ${s75} 78%, ${s100} 100%)`,
     "--accent-gradient-progress": `linear-gradient(90deg, ${s0} 0%, ${s0} 22%, ${s50} 52%, ${s75} 78%, ${s100} 100%)`,
   };
@@ -286,19 +264,22 @@ export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColo
     root.style.setProperty(`--rental-status-${tone}-ink`, ink);
     root.style.setProperty(`--rental-status-${tone}-surface`, surface);
   }
-  // 每次先清除内联强调色覆盖：未设自定义主题色时完全交还给 UIArc foundation.css 原版中性色。
+  // Keep CSS variables, primary controls, previews and portal surfaces on the same scale.
   ACCENT_OVERRIDE_VARS.forEach(name => root.style.removeProperty(name));
-  delete root.dataset.tenantAccent;
-  if (!custom) {
-    // 仅注入渐变专用变量（关闭渐变开关时零消费，不影响 UIArc 原版纯色；开启后默认中性色也可呈现高级顶光渐变）。
-    const neutralSolid = oklchToHex(dark ? .92 : .24);
-    Object.entries(deriveGradientTokens(neutralSolid, dark)).forEach(([key, value]) => root.style.setProperty(key, value));
-    return;
-  }
+  const palette = getArcPalette(dark, tenantColor);
+  for (const [name, color] of Object.entries({
+    "--background": palette.background, "--surface": palette.surface, "--surface-raised": palette.raised,
+    "--surface-muted": palette.muted, "--foreground": palette.foreground, "--text-secondary": palette.secondary,
+    "--text-muted": palette.subdued, "--border": palette.border,
+    "--border-subtle": palette.subtleBorder, "--border-strong": palette.strongBorder,
+    "--ux-body": palette.body, "--ux-sidebar": palette.sidebar,
+    "--ux-hover": palette.hover, "--ux-selected": palette.selected, "--ux-head": palette.head,
+    "--ux-jade": dark ? "#64DFBE" : "#087762", "--ux-violet": dark ? "#BFAAFF" : "#7049CD",
+    "--ux-violet-soft": dark ? "#302A4C" : "#F1EDFF", "--ux-amber": dark ? "#FFC478" : "#9B5508",
+  })) root.style.setProperty(name, color);
   const resolved = resolveAdminPrimaryColor(tenantColor);
   const scale = deriveAccentScale(resolved, dark);
-  root.dataset.tenantAccent = "";
-  const accentChannels = hexToChannels(scale.accent);
+  root.dataset.tenantAccent = custom ? "account" : "system";
   const values: Record<string, string> = {
     "--accent": scale.accent,
     "--accent-hover": scale.hover,
@@ -307,9 +288,10 @@ export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColo
     "--accent-solid-hover": scale.solidHover,
     "--accent-solid-foreground": scale.solidForeground,
     "--accent-solid-hover-foreground": contrastInk(scale.solidHover),
-    "--accent-subtle": `rgb(${accentChannels.join(" ")} / ${scale.subtleAlpha})`,
-    "--accent-subtle-strong": `color-mix(in oklab, var(--accent) ${dark ? "24%" : "14%"}, var(--surface))`,
-    "--accent-border": `color-mix(in oklab, var(--accent) ${scale.borderMix}, var(--border))`,
+    // UIArc uses these aliases for whole options, rows and menus. Keep only the control itself colored.
+    "--accent-subtle": palette.hover,
+    "--accent-subtle-strong": palette.selected,
+    "--accent-border": palette.strongBorder,
     "--accent-foreground": scale.foreground,
     "--control-on": scale.controlOn,
     "--control-glyph": scale.controlGlyph,

@@ -47,8 +47,14 @@ export function AiConnectionCheck({ identity, configurationRevision, disabled }:
   const journal = state.journal, busy = working === owner || state.busy;
   const uncertain = state.locked || !!journal?.uncertain || state.feedback === 'unknown';
   const visible = result?.owner === owner && current() && state.feedback !== 'denied' ? result.value : null;
+  // A confirmation may outlive the form or its saved revision.
+  const gate = useRef({ owner, disabled, busy, uncertain });
+  gate.current = { owner, disabled, busy, uncertain };
   const perform = async (action: 'test' | 'observe' | 'new') => {
-    if (!current()) throw Error(t('当前没有检测权限，请联系管理员。'));
+    const latest = gate.current;
+    if (!current() || latest.owner !== owner || latest.busy
+      || action !== 'observe' && (latest.disabled || latest.uncertain)) throw Error(t('连接检测暂不可用，请检查已保存的配置或联系平台管理员。'));
+    latest.busy = true;
     setWorking(owner); setFailed(null); setResult(null);
     try {
       const value = await (action === 'observe' ? session.observeConnection(configurationRevision)
@@ -66,7 +72,7 @@ export function AiConnectionCheck({ identity, configurationRevision, disabled }:
       {journal?.started && state.connectionReady && <ConfirmAction tone="neutral" label={t('开始新的检测')}
         prompt={t('上次检测已结束。使用当前已保存的 AI 配置发送新的测试消息？费用由你的供应商收取。')}
         doneLabel={t('检测请求已返回')} disabled={disabled || busy || uncertain} onConfirm={() => perform('new')} />}
-      <span className={styles.help}>{t('测试可能产生供应商费用。')}</span>
+      <span className={styles.help}>{t('测试连接可能计费，查看原结果不会重新发起检测。')}</span>
     </div>
     {disabled && <p className="muted">{t('请先启用并保存供应商配置。')}</p>}
     {state.connectionReady && <p className={styles.help} role="status">{t('上次检测已结束，可以发起新的检测。')}</p>}

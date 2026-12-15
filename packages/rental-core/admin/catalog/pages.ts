@@ -8,6 +8,7 @@ export const RENTAL_CATALOG_LEGACY_PERMISSIONS = {
   catalog: { view: rentalLegacyPermission("catalog", "view"), manage: rentalLegacyPermission("catalog", "manage") },
   asset: { view: rentalLegacyPermission("asset", "view"), manage: rentalLegacyPermission("asset", "manage") },
 } as const;
+// 商品与资产组使用连续整数保留先后顺序；Core 页面合同不接受小数插位。
 export const RENTAL_CATALOG_PAGES = {
   catalog: {
     id: "item-groups",
@@ -34,7 +35,7 @@ export const RENTAL_CATALOG_PAGES = {
     path: "/asset-schedule",
     title: { default: "资产排班", translations: { "en-US": "Asset schedule" } },
     permissions: rentalPagePermissions("asset-schedule"),
-    menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - 5 },
+    menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - 6 },
   },
   assetDetail: {
     id: "asset-detail",
@@ -47,7 +48,7 @@ export const RENTAL_CATALOG_PAGES = {
     id: "asset-acquisitions", path: "/asset-acquisitions",
     title: { default: "取得凭证", translations: { "en-US": "Asset acquisitions" } },
     permissions: rentalPagePermissions("asset-acquisitions"),
-    menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - 1 },
+    menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - 3 },
   },
   acquisitionDetail: {
     id: "asset-acquisition-detail", path: "/asset-acquisitions/:acquisitionId", parent: "asset-acquisitions",
@@ -58,11 +59,11 @@ export const RENTAL_CATALOG_PAGES = {
     id: "asset-transfers", path: "/asset-transfers",
     title: { default: "车辆调拨", translations: { "en-US": "Asset transfers" } },
     permissions: rentalPagePermissions("asset-transfers"),
-    menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - 2 },
+    menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - 4 },
   },
   operatingLots: {
     id: "operating-lots", path: "/operating-lots", title: { default: "经营批次", translations: { "en-US": "Operating lots" } },
-    permissions: rentalPagePermissions("operating-lots"), menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - .5 },
+    permissions: rentalPagePermissions("operating-lots"), menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - 2 },
   },
   operatingLotDetail: {
     id: "operating-lot-detail", path: "/operating-lots/:lotId", parent: "operating-lots",
@@ -70,7 +71,7 @@ export const RENTAL_CATALOG_PAGES = {
   },
   fixedCompositions: {
     id: "fixed-compositions", path: "/fixed-compositions", title: { default: "固定组合", translations: { "en-US": "Fixed compositions" } },
-    permissions: rentalPagePermissions("fixed-compositions"), menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - .25 },
+    permissions: rentalPagePermissions("fixed-compositions"), menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - 1 },
   },
   fixedCompositionDetail: {
     id: "fixed-composition-detail", path: "/fixed-compositions/:compositionId", parent: "fixed-compositions",
@@ -80,7 +81,7 @@ export const RENTAL_CATALOG_PAGES = {
     id: "asset-controls", path: "/asset-controls",
     title: { default: "人工管控中心", translations: { "en-US": "Asset controls" } },
     permissions: rentalPagePermissions("asset-controls"),
-    menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - 3 },
+    menu: { group: RENTAL_WORK_ORDER_PAGES.workOrders.menu.group, order: RENTAL_WORK_ORDER_PAGES.workOrders.menu.order - 5 },
   },
 } satisfies Record<string, CorePageDescriptor>;
 

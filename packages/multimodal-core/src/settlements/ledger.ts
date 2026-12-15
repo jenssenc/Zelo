@@ -1,0 +1,105 @@
+/** 业务账余额只由原正反流水推导；退款反向核销计一次，超收产生负待收余额而不被强制归零。 */
+import { MultimodalError } from "../contracts";
+import { BillingMoney, BillingTotals } from "../billing/contracts";
+import { decimal, exact, add, compare } from "../billing/decimal";
+import { ChargeBalanceSchema, MovementBalanceSchema, SignedSettlementMoney, type Charge, type ChargeAdjustment, type CostAllocation,
+  type MoneyMovement, type Refund, type RevenueRecognition, type SettlementAllocation } from "./contracts";
+
+export const moneyCents = (value: string) => { BillingMoney.parse(value); return BigInt(value.replace(".", "")); };
+export function signedMoney(value: bigint) {
+  const magnitude = value < 0n ? -value : value;
+  return SignedSettlementMoney.parse(`${value < 0n ? "-" : ""}${magnitude / 100n}.${String(magnitude % 100n).padStart(2, "0")}`);
+}
+export const positiveMoney = (value: bigint) => BillingMoney.parse(signedMoney(value));
+export const settlementConflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
+export function requirePositiveAmount(value: string) { if (moneyCents(value) <= 0n) settlementConflict("办理金额须大于零"); }
+export function requireBalancedAmounts(value: { net: string; tax: string; gross: string }) {
+  BillingTotals.parse(value);
+  if (moneyCents(value.net) + moneyCents(value.tax) !== moneyCents(value.gross)) settlementConflict("未税额与税额之和必须等于含税额");
+}
+export function chargeAmounts(charge: Charge, adjustments: ChargeAdjustment[]) {
+  requireBalancedAmounts(charge.amounts);
+  if (charge.state !== "confirmed") return { net: "0.00", tax: "0.00", gross: "0.00" };
+  const sum = (field: "net" | "tax" | "gross") => adjustments.reduce((total, adjustment) => {
+    if (adjustment.chargeId !== charge.id || adjustment.tenantId !== charge.tenantId || adjustment.enterpriseId !== charge.enterpriseId) settlementConflict("费用调整归属不符");
+    requireBalancedAmounts(adjustment.amounts);
+    return total + (adjustment.kind === "credit" ? -1n : 1n) * moneyCents(adjustment.amounts[field]);
+  }, moneyCents(charge.amounts[field]));
+  const result = { net: positiveMoney(sum("net")), tax: positiveMoney(sum("tax")), gross: positiveMoney(sum("gross")) };
+  requireBalancedAmounts(result); return result;
+}
+export function netAllocated(allocations: SettlementAllocation[]) {
+  const ids = new Set<string>();
+  let amount = 0n;
+  for (const value of allocations) {
+    if (ids.has(value.id)) settlementConflict("核销流水重复"); ids.add(value.id);
+    requirePositiveAmount(value.amount); amount += (value.kind === "allocate" ? 1n : -1n) * moneyCents(value.amount);
+  }
+  for (const value of allocations) {
+    if (value.kind === "allocate") allocationRemaining(value, allocations);
+    else if (!allocations.some(original => original.id === value.originalId && original.kind === "allocate")) settlementConflict("反向流水缺少原正向核销");
+  }
+  if (amount < 0n) settlementConflict("反向核销超过原正向金额"); return amount;
+}
+export function allocationRemaining(original: SettlementAllocation, allocations: SettlementAllocation[]) {
+  if (original.kind !== "allocate") settlementConflict("反向流水只能关联原正向核销");
+  const reverse = allocations.filter(value => value.originalId === original.id);
+  for (const value of reverse) if (value.kind === "allocate" || value.chargeId !== original.chargeId || value.movementId !== original.movementId
+    || value.tenantId !== original.tenantId || value.enterpriseId !== original.enterpriseId) settlementConflict("反向流水与原核销归属不符");
+  const amount = moneyCents(original.amount) - reverse.reduce((sum, value) => sum + moneyCents(value.amount), 0n);
+  if (amount < 0n) settlementConflict("原核销已超额冲销"); return amount;
+}
+export const activeRefund = (value: Refund) => value.state === "reserved" || value.state === "unknown";
+export function allocationRefundHeld(id: string, refunds: Refund[], excludingId?: string) {
+  return refunds.filter(value => activeRefund(value) && value.id !== excludingId).flatMap(value => value.allocations)
+    .filter(value => value.allocationId === id).reduce((sum, value) => sum + moneyCents(value.amount), 0n);
+}
+export function revenueNet(revenues: RevenueRecognition[]) {
+  const sum = revenues.reduce((total, value) => total + (value.kind === "recognize" ? 1n : -1n) * moneyCents(value.amountNet), 0n);
+  if (sum < 0n) settlementConflict("收入冲减超过原确认净额"); return sum;
+}
+export function chargeBalance(charge: Charge, adjustments: ChargeAdjustment[], revenues: RevenueRecognition[], allocations: SettlementAllocation[], refunds: Refund[] = []) {
+  const amounts = chargeAmounts(charge, adjustments), net = netAllocated(allocations), recognized = revenueNet(revenues);
+  if (recognized > moneyCents(amounts.net) || revenues.some(value => value.chargeId !== charge.id) || allocations.some(value => value.chargeId !== charge.id)) settlementConflict("费用与收入或核销范围不一致");
+  const refundable = allocations.filter(value => value.kind === "allocate").reduce((sum, value) => sum + allocationRemaining(value, allocations) - allocationRefundHeld(value.id, refunds), 0n);
+  if (refundable < 0n) settlementConflict("退款占用超过原核销余额");
+  return ChargeBalanceSchema.parse({ chargeId: charge.id, amounts, recognizedNet: positiveMoney(recognized), settledGross: positiveMoney(net),
+    outstandingGross: signedMoney(moneyCents(amounts.gross) - net), refundableAllocationGross: positiveMoney(refundable) });
+}
+export function movementBalance(movement: MoneyMovement, allocations: SettlementAllocation[], refunds: Refund[]) {
+  if (allocations.some(value => value.movementId !== movement.id || value.tenantId !== movement.tenantId || value.enterpriseId !== movement.enterpriseId)
+    || refunds.some(value => value.movementId !== movement.id || value.tenantId !== movement.tenantId || value.enterpriseId !== movement.enterpriseId)) settlementConflict("款项、核销或退款范围不符");
+  const confirmed = movement.state === "confirmed" ? moneyCents(movement.amount) : 0n, allocated = netAllocated(allocations);
+  const succeeded = refunds.filter(value => value.state === "succeeded"), held = refunds.filter(activeRefund);
+  const refunded = succeeded.reduce((sum, value) => sum + moneyCents(value.amount), 0n), reserved = held.reduce((sum, value) => sum + moneyCents(value.amount), 0n);
+  const unallocatedHeld = held.reduce((sum, value) => sum + moneyCents(value.unallocatedAmount), 0n);
+  for (const refund of refunds) {
+    const selected = refund.allocations.reduce((sum, line) => sum + moneyCents(line.amount), 0n) + moneyCents(refund.unallocatedAmount);
+    if (selected !== moneyCents(refund.amount)) settlementConflict("退款金额与原核销选择不平");
+    if (refund.state === "succeeded") {
+      const reversed = allocations.filter(value => value.refundId === refund.id);
+      if (reversed.some(value => value.kind !== "refund") || reversed.reduce((sum, value) => sum + moneyCents(value.amount), 0n) !== selected - moneyCents(refund.unallocatedAmount)
+        || reversed.length !== refund.allocations.length || refund.allocations.some(selection => reversed.filter(value => value.originalId === selection.allocationId && value.amount === selection.amount).length !== 1)) settlementConflict("成功退款缺少一次且完整的原核销反向流水");
+    }
+  }
+  if (allocations.some(value => value.kind === "refund" && !succeeded.some(refund => refund.id === value.refundId))) settlementConflict("退款反向核销缺少原成功退款事实");
+  const available = confirmed - refunded - allocated - unallocatedHeld, refundable = confirmed - refunded - reserved;
+  if (available < 0n || refundable < 0n) settlementConflict("款项已超额核销或退款");
+  return MovementBalanceSchema.parse({ movementId: movement.id, confirmedAmount: positiveMoney(confirmed), refundedAmount: positiveMoney(refunded),
+    allocatedAmount: positiveMoney(allocated), availableAmount: positiveMoney(available), reservedRefundAmount: positiveMoney(reserved), refundableAmount: positiveMoney(refundable) });
+}
+export function splitDirectCost(input: Pick<CostAllocation, "amount" | "basis" | "items" | "remainderBusinessId">) {
+  requirePositiveAmount(input.amount);
+  const keys = input.items.map(value => `${value.business.kind}:${value.business.id}`);
+  if (new Set(keys).size !== keys.length || input.items.filter(value => value.business.id === input.remainderBusinessId).length !== 1) settlementConflict("成本分摊对象或尾差归属不符");
+  const weights = input.items.map(value => decimal(value.weight)), total = weights.reduce(add, exact(0n));
+  if (compare(total, exact(0n)) <= 0 || input.basis === "ratio" && compare(total, exact(1n)) !== 0) settlementConflict("分摊依据须为正合计，固定比例合计须为1");
+  const amount = moneyCents(input.amount), shares = weights.map(weight => amount * weight.numerator * total.denominator / (weight.denominator * total.numerator));
+  const tail = amount - shares.reduce((sum, value) => sum + value, 0n), target = input.items.findIndex(value => value.business.id === input.remainderBusinessId);
+  shares[target] += tail;
+  return input.items.map((value, index) => ({ business: value.business, amount: positiveMoney(shares[index]) }));
+}
+export function activeDirectCosts(values: CostAllocation[]) {
+  const replaced = new Set(values.map(value => value.replacesId).filter(Boolean));
+  return values.filter(value => !replaced.has(value.id));
+}

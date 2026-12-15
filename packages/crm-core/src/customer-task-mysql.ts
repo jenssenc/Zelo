@@ -6,7 +6,8 @@ import { CRM_CORE_ID, CrmError, CrmMemberIdSchema } from "./contracts";
 import { MysqlCrmCustomerRepository } from "./customer-mysql";
 import { CrmCustomerTaskSchema, CrmCustomerTaskReceiptSchema, CrmCustomerTaskVersionSchema,
   type CrmCustomerTask, type CrmCustomerTaskVersion, type CrmCustomerTaskQuery } from "./customer-task-contracts";
-import type { CrmCustomerTaskExecution, CrmCustomerTaskRequest, CrmCustomerTaskUnit, CrmOriginalCustomerTask } from "./customer-task-service";
+import { CrmCustomerTaskService, type CrmCustomerTaskExecution, type CrmCustomerTaskRequest,
+  type CrmCustomerTaskUnit, type CrmOriginalCustomerTask } from "./customer-task-service";
 
 type TaskRow = { id: string; assigneeId: string; state: string; revision: number | bigint; dueAt: Date; value: unknown };
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
@@ -100,11 +101,16 @@ class MysqlCrmCustomerTasks implements CrmCustomerTaskUnit {
     await this.audit(value);
   }
 }
-export function createMysqlCrmCustomerTaskExecution<Tx extends PlatformCoreTransaction>(input: {
-  database: CoreHostSqlClient<Tx>; audit: PlatformCoreBusinessAudit<Tx>;
+export interface CrmCustomerTaskMysqlAuthority<Tx extends PlatformCoreTransaction> {
+  audit: PlatformCoreBusinessAudit<Tx>;
   authorize(tx: Tx, request: CrmCustomerTaskRequest): Promise<{ tenantId: string; userId: string; revalidate(): Promise<void> }>;
-}): CrmCustomerTaskExecution {
-  return { run: (request, work) => input.database.$transaction(async tx => {
+}
+/** 与普通HTTP共用同一事务体；加入者不能跳过原CRM授权、本人客户、收据和审计。 */
+async function runCustomerTaskOn<Tx extends PlatformCoreTransaction, T>(input: CrmCustomerTaskMysqlAuthority<Tx>,
+  tx: Tx, request: CrmCustomerTaskRequest, work: (unit: CrmCustomerTaskUnit) => Promise<T>): Promise<T> {
+    if (!tx || "$transaction" in tx || typeof tx.$queryRaw !== "function" || typeof tx.$executeRaw !== "function")
+      throw new CrmError("denied", "客户待办必须加入原Native事务");
+    request = structuredClone(request);
     const lease = await input.authorize(tx, request), mutation = request.action !== "read";
     if (lease.userId !== request.principal.subjectId || lease.tenantId !== request.principal.tenantId)
       throw new CrmError("denied", "待办当前主体不一致");
@@ -119,5 +125,43 @@ export function createMysqlCrmCustomerTaskExecution<Tx extends PlatformCoreTrans
     const result = await work(store);
     await lease.revalidate();
     return result;
-  }, { isolationLevel: "ReadCommitted" }) };
+}
+export function createMysqlCrmCustomerTaskExecution<Tx extends PlatformCoreTransaction>(input: CrmCustomerTaskMysqlAuthority<Tx> & {
+  database: CoreHostSqlClient<Tx>;
+}): CrmCustomerTaskExecution {
+  return { run: (request, work) => input.database.$transaction(tx => runCustomerTaskOn(input, tx, request, work),
+    { isolationLevel: "ReadCommitted" }) };
+}
+
+/** 仅供服务端批准/原收据参加者使用；工厂不创建事务，句柄随回调关闭，不能交给worker保存。 */
+export function createMysqlCrmCustomerTaskParticipant<Tx extends PlatformCoreTransaction>(input: CrmCustomerTaskMysqlAuthority<Tx>) {
+  return Object.freeze({ async join<T>(tx: Tx,
+    work: (tasks: Pick<CrmCustomerTaskService, "create" | "receipt" | "creationReceipt">) => Promise<T>): Promise<T> {
+    if (!tx || "$transaction" in tx || typeof tx.$queryRaw !== "function" || typeof tx.$executeRaw !== "function")
+      throw new CrmError("denied", "客户待办必须加入原Native事务");
+    let active = true;
+    const pending = new Set<Promise<unknown>>();
+    const service = new CrmCustomerTaskService({ run: (request, consume) => {
+      if (!active || !["create", "read"].includes(request.action)) throw new CrmError("denied", "待办参加者生命周期已结束");
+      const operation = runCustomerTaskOn(input, tx, request, async unit => {
+        if (!active) throw new CrmError("denied", "待办参加者生命周期已结束");
+        const result = await consume(unit);
+        if (!active) throw new CrmError("denied", "待办参加者生命周期已结束");
+        return result;
+      });
+      pending.add(operation);
+      void operation.then(() => pending.delete(operation), () => pending.delete(operation));
+      return operation;
+    } });
+    const tasks = Object.freeze({ create: service.create.bind(service), receipt: service.receipt.bind(service),
+      creationReceipt: service.creationReceipt.bind(service) });
+    try { return await work(tasks); } finally {
+      active = false;
+      // 回调遗落的异步调用不能在外层准备提交后继续写入。先排空再让原事务失败。
+      if (pending.size) {
+        await Promise.allSettled([...pending]);
+        throw new CrmError("denied", "待办参加者存在未等待的调用");
+      }
+    }
+  } });
 }

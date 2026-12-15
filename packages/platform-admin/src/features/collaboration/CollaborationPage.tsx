@@ -2,24 +2,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
-import { SaveCollaborationMappingSchema, type CollaborationMapping, type CollaborationReference, type CollaborationRun } from "@rental-os/core-contracts/collaboration";
+import { CollaborationIdSchema, SaveCollaborationMappingSchema, type CollaborationMapping, type CollaborationReference, type CollaborationRun } from "@rental-os/core-contracts/collaboration";
 import { useLocale } from "../../app/locale";
+import { usePlatformApplication } from "../../application-context";
 import { PageHeading, QueryState, resolveAdminBrandName } from "../../shell";
-import { ActionButton, Alert, Button, DataTableStatus, Form, Input, ListSection, RecordFacts, Result, SaveButton, Select, Switch, Table, Tabs } from "../../components/ui";
+import { ActionButton, Alert, Button, ConfirmAction, DataTableStatus, Form, Input, ListSection, RecordFacts, Result, SaveButton, Select, Switch, Table, Tabs } from "../../components/ui";
+import { UnsavedChangesGuard } from "../../core";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { COLLABORATION_PAGE_PATH, canManageCollaboration, useCollaborationApi, type MappingQuery, type MappingSaveResult } from "./client";
+import { AUTOMATION_PAGE_PATH, canManageAutomation } from "../automation/client";
 import styles from "./Collaboration.module.css";
 
 function useText() { const { locale } = useLocale(); return (zh: string, en: string) => locale === "en-US" ? en : zh; }
 function useCommand(failureText?: string) {
   const runtime = useAdminRuntime(), epoch = runtime.currentSessionEpoch(), text = useText();
   const pending = useRef<Promise<unknown> | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<string>();
-  const lifetime = useRef(0), session = runtime.getSession();
+  const lifetime = useRef(0), mounted = useRef(true), session = runtime.getSession();
   const subject = JSON.stringify([session.tenant?.tenantId, session.user?.tenantId, session.user?.id]);
-  useEffect(() => () => { lifetime.current += 1; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; lifetime.current += 1; }; }, []);
   const isCurrent = useCallback(() => {
     const value = runtime.getSession();
-    return runtime.currentSessionEpoch() === epoch && value.sessionVerified && canManageCollaboration(value.user)
+    return mounted.current && runtime.currentSessionEpoch() === epoch && value.sessionVerified && canManageCollaboration(value.user)
       && JSON.stringify([value.tenant?.tenantId, value.user?.tenantId, value.user?.id]) === subject;
   }, [epoch, runtime, subject]);
   const run = <T,>(action: (assertCurrent: () => void) => Promise<T>, accept?: (value: T) => void | Promise<void>) => {
@@ -52,7 +55,7 @@ type MappingFields = { definition: string; sourceId: string; sourceRevision: str
 function readMappingOperation(key: string) {
   try { return localStorage.getItem(key); } catch { return undefined; }
 }
-function MappingPanel() {
+function MappingPanel({ sourceRun }: { sourceRun?: CollaborationRun }) {
   const api = useCollaborationApi(), runtime = useAdminRuntime(), text = useText();
   const command = useCommand(text("请求未完成。", "The request did not finish."));
   const catalog = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "catalog"], queryFn: ({ signal }) => api.catalog(signal) });
@@ -65,6 +68,7 @@ function MappingPanel() {
   const operationKey = `zelo:${operationScope}`;
   const [pendingOperation, setPendingOperation] = useState(() => readMappingOperation(operationKey));
   const [unconfirmedReceipt, setUnconfirmedReceipt] = useState<string>();
+  const [dirty, setDirty] = useState(false);
   const saveBlocked = pendingOperation !== null;
   useEffect(() => {
     const refresh = () => { if (command.isCurrent()) setPendingOperation(readMappingOperation(operationKey)); };
@@ -157,6 +161,7 @@ function MappingPanel() {
           setMessageTone("warning"); setMessage(text("本次关联确定未提交。请读取当前关联或修正对象版本，再主动保存。", "This mapping was not submitted. Read the current mapping or correct object revisions, then save explicitly."));
         } else {
           setEditing(result.mapping);
+          setDirty(false);
           showMapping(result.mapping, text("关联已保存。既有协作继续保留原目标与版本。", "Mapping saved. Existing collaborations retain their original target and version."));
         }
       }
@@ -171,6 +176,7 @@ function MappingPanel() {
     sourceId: row.source.objectId, sourceRevision: row.source.revision, sourceContainer: row.source.container?.id,
     targetId: row.target.objectId, targetRevision: row.target.revision, targetContainer: row.target.container?.id, active: row.active, reason: "" }); };
   return <div className={styles.stack}>
+    <UnsavedChangesGuard dirty={dirty} busy={command.busy} />
     {command.error && <Alert type="error" title={command.error} />}{message && <Alert type={messageTone} title={message} />}
     {pendingOperation === undefined && <Alert type="warning" title={text("无法读取本机的原操作记录，暂不能保存关联。", "The original operation record is unavailable in this browser. Saving is disabled.")} />}
     {pendingOperation != null && <Alert type="warning" title={unconfirmedReceipt === pendingOperation
@@ -182,7 +188,10 @@ function MappingPanel() {
       description={text("安装双方Core并完成成员授权后，这里显示正式协作。", "Install both Cores and grant membership to see their registered collaborations.")} /> : <>
       <Alert type="info" title={text("明确选择双方对象", "Choose both objects explicitly")}
         description={text("姓名、电话或邮箱不会自动建立客户或关系。填写原对象编号和当前版本。", "Names, phone numbers and email addresses never create customers or mappings automatically. Use original IDs and current revisions.")} />
-      <Form form={form} layout="vertical" initialValues={{ active: true }} disabled={command.busy}
+      <Form form={form} layout="vertical" initialValues={{ active: true, ...(sourceRun ? {
+        definition: `${sourceRun.definitionId}@${sourceRun.definitionVersion}`, sourceId: sourceRun.source.objectId,
+        sourceRevision: sourceRun.source.revision, sourceContainer: sourceRun.source.container?.id
+      } : {}) }} disabled={command.busy} onValuesChange={() => setDirty(true)}
         onFinish={values => { if (!saveBlocked) void save(values).catch(() => undefined); }}>
         <div className={styles.fields}><Form.Item name="definition" label={text("协作", "Collaboration")} rules={required}><Select disabled={Boolean(editing) || command.busy}
           options={choices.map(value => ({ label: `${value.title} · v${value.version}`, value: `${value.id}@${value.version}` }))} /></Form.Item>
@@ -197,13 +206,14 @@ function MappingPanel() {
         <div className={styles.actions}><SaveButton form={form} disabled={saveBlocked || command.busy} onSave={save} label={text("保存显式关联", "Save mapping")} />
           <ActionButton variant="secondary" label={text("读取此来源关联", "Read source mappings")} onAction={() => command.run(query, value => {
             acceptPage(value.applied, [], value.result); })} />
-          <Button disabled={saveBlocked || command.busy} onClick={() => { setEditing(undefined); form.resetFields(); setHistory([]); setHistoryPage(undefined); }}>{text("建立另一条关联", "New mapping")}</Button></div>
+          <Button disabled={saveBlocked || command.busy || dirty} onClick={() => { setEditing(undefined); form.resetFields(); setHistory([]); setHistoryPage(undefined); }}>{text("建立另一条关联", "New mapping")}</Button></div>
       </Form>
       <ListSection title={text("显式关联", "Mappings")}><Table<CollaborationMapping> rowKey="id" dataSource={rows} pagination={false} columns={[
+        { title: text("关联编号", "Mapping ID"), dataIndex: "id" },
         { title: text("来源", "Source"), render: (_, row) => `${row.source.objectId} · ${row.source.revision}` },
         { title: text("目标", "Target"), render: (_, row) => `${row.target.objectId} · ${row.target.revision}` },
         { title: text("版本 / 状态", "Revision / state"), render: (_, row) => `${row.revision} · ${row.active ? text("有效", "Active") : text("已停用", "Disabled")}` },
-        { title: text("操作", "Actions"), render: (_, row) => <div className={styles.actions}><Button disabled={saveBlocked || command.busy} onClick={() => edit(row)}>{text("修正", "Edit")}</Button>
+        { title: text("操作", "Actions"), render: (_, row) => <div className={styles.actions}><Button disabled={saveBlocked || command.busy || dirty} onClick={() => edit(row)}>{text("修正", "Edit")}</Button>
           <ActionButton variant="secondary" label={text("历史", "History")} disabled={command.busy} onAction={() => historyMove(row.id, undefined, [])} /></div> }
       ]} />{mappingPage && <div className={styles.actions} aria-label={text("关联翻页", "Mapping pages")}>
         <ActionButton variant="secondary" label={text("关联上一页", "Previous mappings")} disabled={command.busy || !mappingPage.previous.length}
@@ -221,42 +231,111 @@ function MappingPanel() {
     </>}
   </QueryState></div>;
 }
+/** 仅从原协作的受权来源读取候选；用户明确确认后仍由原服务核全局唯一性和未派发状态。 */
+function RunMappings({ run, onSelected }: { run: CollaborationRun; onSelected(): Promise<void> }) {
+  const api = useCollaborationApi(), runtime = useAdminRuntime(), text = useText(), command = useCommand();
+  const [cursors, setCursors] = useState<string[]>([]), cursor = cursors.at(-1);
+  const [uncertain, setUncertain] = useState(false), submitted = useRef(false);
+  const query = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "run-mappings", run.id, run.revision, cursor],
+    queryFn: ({ signal }) => api.mappings({ definitionId: run.definitionId, definitionVersion: run.definitionVersion, source: run.source, cursor }, signal),
+    refetchOnWindowFocus: false });
+  const current = useRef({ run, page: query.data, fetching: query.isFetching });
+  current.current = { run, page: query.data, fetching: query.isFetching };
+  const select = (mapping: CollaborationMapping) => command.run(async assertCurrent => {
+    if (submitted.current || !mapping.active || current.current.run !== run || current.current.page !== query.data || current.current.fetching)
+      throw new Error("mapping_selection_changed");
+    assertCurrent(); submitted.current = true;
+    try { return await api.select(run.id, { revision: run.revision, mappingId: mapping.id, mappingRevision: mapping.revision }); }
+    catch (error) { if (command.isCurrent()) setUncertain(true); throw error; }
+  }, onSelected);
+  return <ListSection title={text("选择此来源的显式关联", "Choose a mapping for this source")}>
+    <p>{text("确认采用前请核对目标。若有多个有效关联，请先修正；确认时会再次核对唯一性。", "Check the target before confirming. Resolve multiple active mappings first; uniqueness is checked again when confirming.")}</p>
+    {command.error && <Alert type="error" title={command.error} />}
+    {uncertain && <Alert type="warning" title={text("确认结果待核，请刷新原协作记录。当前不会再次提交关联。", "The selection is unconfirmed. Refresh the original collaboration; this page will not submit another selection.")} />}
+    <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()}>
+      {query.data?.conflict && <Alert type="warning" title={text("当前页有多个有效关联，请先修正。", "This page contains multiple active mappings. Resolve them first.")} />}
+      <Table<CollaborationMapping> rowKey="id" dataSource={query.data?.rows ?? []} pagination={false} columns={[
+        { title: text("关联编号", "Mapping ID"), dataIndex: "id" },
+        { title: text("目标对象 / 版本", "Target / revision"), render: (_, mapping) => `${mapping.target.objectId} · ${mapping.target.revision}` },
+        { title: text("关联版本", "Mapping revision"), dataIndex: "revision" },
+        { title: text("状态", "State"), render: (_, mapping) => mapping.active ? text("有效", "Active") : text("已停用", "Disabled") },
+        { title: text("操作", "Action"), render: (_, mapping) => uncertain ? text("待核对原记录", "Check the original record") : <ConfirmAction tone="neutral" label={text("采用此关联", "Use this mapping")}
+          disabled={!mapping.active || command.busy || query.isFetching || uncertain || submitted.current || Boolean(query.data?.conflict)}
+          onConfirm={() => select(mapping)} /> }
+      ]} />
+      {query.data && !query.data.rows.length && <p>{text("本页没有可见关联。可查看下一页，或先建立／修正此来源的关联。", "No visible mappings on this page. Check the next page or create or correct a mapping for this source.")}</p>}
+      <div className={styles.actions}><Button disabled={command.busy || query.isFetching || !cursors.length}
+        onClick={() => setCursors(value => value.slice(0, -1))}>{text("上一页", "Previous")}</Button>
+        <Button disabled={command.busy || query.isFetching || !query.data?.nextCursor}
+          onClick={() => { if (query.data?.nextCursor) setCursors(value => [...value, query.data!.nextCursor!]); }}>{text("下一页", "Next")}</Button>
+      </div>
+    </QueryState>
+  </ListSection>;
+}
 function RunDetail({ id }: { id: string }) {
   const api = useCollaborationApi(), runtime = useAdminRuntime(), text = useText(), command = useCommand(), navigate = useNavigate();
+  const { automationPage } = usePlatformApplication();
   const query = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "run", id], queryFn: ({ signal }) => api.detail(id, signal), refetchOnWindowFocus: false });
-  const [mappingId, setMappingId] = useState(""), [mappingRevision, setMappingRevision] = useState("");
   const row = query.data, refresh = async () => { await query.refetch({ throwOnError: true }); };
+  const executionPath = (executionId: string | null) => automationPage && canManageAutomation(runtime.getSession().user)
+    && executionId && /^auto_[a-f0-9-]{36}$/u.test(executionId) ? `${AUTOMATION_PAGE_PATH}/executions/${encodeURIComponent(executionId)}` : null;
   return <div className={styles.stack}><div className={styles.actions}><Button onClick={() => navigate(COLLABORATION_PAGE_PATH)}>{text("返回协作列表", "Back to collaborations")}</Button>
     <ActionButton label={text("刷新原记录", "Refresh original record")} onAction={refresh} /></div>
     {command.error && <Alert type="error" title={command.error} />}
     <QueryState loading={query.isPending} error={query.error} onRetry={refresh}>{row && <><State value={row.state} />
       <RecordFacts items={[{ key: "id", label: text("协作编号", "Collaboration ID"), value: row.run.id, wide: true },
         { key: "source", label: text("来源对象 / 原事件", "Source / original event"), value: `${row.run.source.objectId} · ${row.run.sourceEventId}`, wide: true },
+        { key: "sourceRevision", label: text("来源版本 / 范围", "Source revision / scope"), value: `${row.run.source.revision} · ${row.run.source.container?.id ?? "—"}`, wide: true },
         { key: "target", label: text("冻结目标", "Pinned target"), value: row.run.mapping?.target.objectId ?? text("待显式关联", "Needs a mapping") },
         { key: "mapping", label: text("采用映射版本", "Mapping revision"), value: row.run.mapping ? `${row.run.mapping.id} · ${row.run.mapping.revision}` : "—", wide: true }]} />
       {["partial", "unknown"].includes(row.state) && <Alert type="warning" title={text("已完成步骤保持原结果", "Completed steps keep their original results")}
         description={text("核对结果不明的原动作，或接续未派发步骤。取消和超时不表示业务已回滚。", "Check an unknown original result or continue an undispatched step. Cancellation and timeout do not prove rollback.")} />}
-      {!row.run.mapping && <ListSection title={text("确认当前唯一关联", "Confirm the current unique mapping")}><div className={styles.fields}>
-        <label>{text("映射编号", "Mapping ID")}<Input value={mappingId} onChange={event => setMappingId(event.target.value)} /></label>
-        <label>{text("映射版本", "Mapping revision")}<Input type="number" min={1} value={mappingRevision} onChange={event => setMappingRevision(event.target.value)} /></label></div>
-        <ActionButton label={text("确认关联", "Confirm mapping")} disabled={!mappingId || !mappingRevision || command.busy}
-          onAction={() => command.run(() => api.select(id, { revision: row.run.revision, mappingId, mappingRevision: Number(mappingRevision) }), refresh)} /></ListSection>}
+      {!row.run.mapping && <>
+        <Button onClick={() => navigate(`${COLLABORATION_PAGE_PATH}?view=mappings&run=${encodeURIComponent(row.run.id)}`)}>{text("建立或修正此来源关联", "Create or correct source mappings")}</Button>
+        {row.steps.some(step => step.recovery === "read_original_result")
+          ? <Alert type="warning" title={text("原步骤可能已经派发，请先核对原结果。", "An original step may have been dispatched. Check its original result first.")} />
+          : <RunMappings key={`${row.run.id}:${row.run.revision}`} run={row.run} onSelected={refresh} />}
+      </>}
       <ListSection title={text("原业务步骤", "Original business steps")}><Table rowKey="stepId" dataSource={row.steps} pagination={false} columns={[
         { title: text("步骤", "Step"), dataIndex: "stepId" }, { title: text("状态", "State"), render: (_, step) => <State value={step.state} /> },
         { title: text("原动作键", "Original action key"), render: (_, step) => <span className={styles.reference}>{step.actionKey ?? "—"}</span> },
         { title: text("原结果", "Original result"), render: (_, step) => <span className={styles.reference}>{step.originalResult ? `${step.originalResult.type} · ${step.originalResult.id}` : "—"}</span> },
-        { title: text("处理", "Action"), render: (_, step) => step.executionId && !["success", "failed", "cancelled"].includes(step.state) ? <ActionButton variant="secondary"
-          label={step.recovery === "read_original_result" ? text("核对原结果", "Check original result") : text("接续原步骤", "Continue original step")}
-          onAction={() => command.run(() => api.step(id, step.stepId, step.recovery === "read_original_result" ? "reconcile" : "resume"), refresh)} /> : "—" }
+        { title: text("处理", "Action"), render: (_, step) => {
+          const path = executionPath(step.executionId);
+          // 与原执行页使用相同的恢复入口；当前权限、次数及停派发仍由原服务核定。
+          const action = !step.executionId ? null : step.recovery === "read_original_result"
+            ? ["unknown", "manual", "cancel_requested"].includes(step.state) ? "reconcile" : null
+            : ["manual", "waiting_approval"].includes(step.state)
+              && ["dependency_unavailable", "preparation_changed", "approval_required"].includes(step.reason ?? "") ? "resume" : null;
+          return path || action ? <div className={styles.actions}>
+            {path && <Button type="link" onClick={() => {
+              const currentPath = executionPath(step.executionId);
+              if (command.isCurrent() && currentPath) navigate(currentPath);
+            }}>{text("查看原执行", "View original run")}</Button>}
+            {action === "reconcile" && <ActionButton variant="secondary" disabled={command.busy}
+              label={text("安排原结果核对", "Schedule result check")} onAction={() => command.run(() => api.step(id, step.stepId, action), refresh)} />}
+            {action === "resume" && <ConfirmAction tone="neutral" disabled={command.busy}
+              label={text("接续原步骤", "Continue original step")} onConfirm={() => command.run(() => api.step(id, step.stepId, action), refresh)} />}
+          </div> : "—";
+        } }
       ]} /></ListSection></>}</QueryState>
   </div>;
 }
 function Overview() {
-  const api = useCollaborationApi(), runtime = useAdminRuntime(), text = useText(), navigate = useNavigate();
-  const [cursor, setCursor] = useState<string>(), [view, setView] = useState("runs");
+  const api = useCollaborationApi(), runtime = useAdminRuntime(), text = useText(), navigate = useNavigate(), location = useLocation();
+  const params = new URLSearchParams(location.search), view = params.get("view") === "mappings" ? "mappings" : "runs";
+  const sourceId = params.get("run"), validSource = CollaborationIdSchema.safeParse(sourceId);
+  const [cursor, setCursor] = useState<string>();
+  const source = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "mapping-source-run", sourceId],
+    queryFn: ({ signal }) => api.detail(sourceId!, signal), enabled: view === "mappings" && validSource.success, refetchOnWindowFocus: false });
   const query = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "runs", cursor], queryFn: ({ signal }) => api.runs(cursor, signal), enabled: view === "runs" });
-  return <><Tabs activeKey={view} onChange={setView} items={[{ key: "runs", label: text("协作记录", "Collaborations") }, { key: "mappings", label: text("显式关联", "Mappings") }]} />
-    {view === "mappings" ? <MappingPanel /> : <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()}>
+  return <><Tabs activationMode="manual" activeKey={view} onChange={next => navigate(`${COLLABORATION_PAGE_PATH}?view=${next}`)} items={[{ key: "runs", label: text("协作记录", "Collaborations") }, { key: "mappings", label: text("业务关联", "Business mappings") }]} />
+    {view === "mappings" ? sourceId ? !validSource.success ? <Alert type="error" title={text("协作编号无效，请从协作列表重新进入。", "Invalid collaboration reference. Reopen it from the list.")} />
+      : <QueryState loading={source.isPending} error={source.error} onRetry={() => source.refetch()}>{source.data && <>
+        <Button onClick={() => navigate(`${COLLABORATION_PAGE_PATH}/runs/${encodeURIComponent(source.data.run.id)}`)}>{text("返回来源协作", "Back to source collaboration")}</Button>
+        <p>{text("来源信息已从当前获权协作带入。请明确填写目标，保存后返回协作确认采用。", "Source details come from the authorized collaboration. Choose the target explicitly, then return to confirm the mapping.")}</p>
+        <MappingPanel key={source.data.run.id} sourceRun={source.data.run} /></>}</QueryState>
+      : <MappingPanel /> : <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()}>
       <Table<CollaborationRun> rowKey="id" dataSource={query.data?.rows ?? []} pagination={false} columns={[
         { title: text("来源对象", "Source object"), render: (_, row) => row.source.objectId },
         { title: text("关联目标", "Target"), render: (_, row) => row.mapping?.target.objectId ?? "—" },
@@ -273,6 +352,6 @@ export function CollaborationPage() {
   const identity = JSON.stringify([runtime.currentSessionEpoch(), user?.id, user?.permissions, user?.dataScope]);
   if (!sessionVerified || !canManageCollaboration(user)) return <Result status="403" title={text("需要当前租户协作管理权限", "Current tenant collaboration permission required")} />;
   const match = location.pathname.match(/^\/settings\/collaboration\/runs\/([a-zA-Z0-9_.:-]+)$/u);
-  return <div className={styles.stack} key={identity}><PageHeading brandName={resolveAdminBrandName(tenant, user)} title={text("跨Core协作", "Cross-Core collaboration")} />
+  return <div className={styles.stack} key={identity}><PageHeading brandName={resolveAdminBrandName(tenant, user)} title={text("业务协作", "Business collaboration")} />
     {match ? <RunDetail key={match[1]} id={match[1]} /> : location.pathname === COLLABORATION_PAGE_PATH ? <Overview /> : <Result status="404" title="404" />}</div>;
 }

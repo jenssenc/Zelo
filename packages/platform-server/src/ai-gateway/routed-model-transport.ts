@@ -48,9 +48,23 @@ export class RoutedModelTransport implements UnifiedGatewayTransport {
       this.adapters.set(adapter.provider, adapter);
     }
   }
-  inputBoundHash(request: ModelProtocolRequest, route: ProviderRouteDecision, streaming: boolean) {
+  // Pure local checks shared by pre-admission input binding and actual dispatch.
+  // Never resolve a credential, run a probe or assume route authority here.
+  private adapterFor(request: ModelProtocolRequest, route: ProviderRouteDecision, streaming: boolean, native = false) {
     const adapter = this.adapters.get(route.profile.protocol);
-    if (!adapter?.inputBoundHash) return undefined;
+    if (!adapter) throw new ModelGatewayError('PROVIDER_UNAVAILABLE');
+    if (native && (adapter.supportsNativeToolResults !== true || typeof adapter.generateNativeToolResult !== 'function'
+      || typeof adapter.nativeInputBoundHash !== 'function')) throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
+    if (request.structuredSchemaHash && (!request.features?.includes('structuredOutput')
+      || request.structuredSchemaHash !== adapter.structuredSchemaHash)) throw new ModelGatewayError('CONFIG_INVALID');
+    if ((streaming && (typeof adapter.stream !== 'function' || !adapter.features.includes('streaming')))
+      || (!streaming && request.features?.includes('streaming'))
+      || request.features?.some(feature => !adapter.features.includes(feature))) throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
+    return adapter;
+  }
+  inputBoundHash(request: ModelProtocolRequest, route: ProviderRouteDecision, streaming: boolean) {
+    const adapter = this.adapterFor(request, route, streaming);
+    if (!adapter.inputBoundHash) return undefined;
     try { return adapter.inputBoundHash(structuredClone(request), streaming); }
     catch (error) {
       if (error instanceof ModelGatewayError && error.code === 'CAPABILITY_UNSUPPORTED') return undefined;
@@ -59,10 +73,8 @@ export class RoutedModelTransport implements UnifiedGatewayTransport {
   }
   private cancelled(signal: AbortSignal) { if (signal.aborted) throw new ModelGatewayError('CANCELLED'); }
   nativeInputBoundHash(request: ModelProtocolRequest, route: ProviderRouteDecision, value: ResolvedNativeToolResult) {
-    const adapter = this.adapters.get(route.profile.protocol);
-    if (adapter?.supportsNativeToolResults !== true || typeof adapter.generateNativeToolResult !== 'function'
-      || typeof adapter.nativeInputBoundHash !== 'function') throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
-    return adapter.nativeInputBoundHash(structuredClone(request), structuredClone(value));
+    const adapter = this.adapterFor(request, route, false, true);
+    return adapter.nativeInputBoundHash!(structuredClone(request), structuredClone(value));
   }
   private async prepare(value: GatewayContext, requestValue: ModelProtocolRequest, routeValue: ProviderRouteDecision, signal: AbortSignal, streaming: boolean, native = false) {
     const parsedContext = routedContextSchema.safeParse(value), parsedRequest = modelProtocolRequestSchema.safeParse(requestValue);
@@ -78,17 +90,7 @@ export class RoutedModelTransport implements UnifiedGatewayTransport {
     if (profile.serviceMode === 'platform_managed' ? route.scope.kind !== 'PLATFORM'
       : profile.serviceMode !== 'tenant_managed' || !('tenantId' in context)
         || route.scope.kind !== 'TENANT' || route.scope.tenantId !== context.tenantId) throw new ModelGatewayError('FORBIDDEN');
-    const adapter = this.adapters.get(profile.protocol);
-    if (!adapter) throw new ModelGatewayError('PROVIDER_UNAVAILABLE');
-    if (native && (adapter.supportsNativeToolResults !== true || typeof adapter.generateNativeToolResult !== 'function'
-      || typeof adapter.nativeInputBoundHash !== 'function')) throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
-    const assertSchema = () => {
-      if (request.structuredSchemaHash && (!request.features?.includes('structuredOutput')
-        || request.structuredSchemaHash !== adapter.structuredSchemaHash)) throw new ModelGatewayError('CONFIG_INVALID');
-    };
-    assertSchema();
-    if ((streaming && (typeof adapter.stream !== 'function' || !adapter.features.includes('streaming')))
-      || request.features?.some(feature => !adapter.features.includes(feature))) throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
+    const adapter = this.adapterFor(request, route, streaming, native);
     const resolver = profile.serviceMode === 'platform_managed' ? this.resolvers.platform : this.resolvers.tenant;
     const resolve = async () => {
       this.cancelled(signal);
@@ -100,7 +102,7 @@ export class RoutedModelTransport implements UnifiedGatewayTransport {
     };
     const connection = await resolve(), binding = requestFingerprint(connection);
     const recheck = async () => {
-      assertSchema();
+      this.adapterFor(request, route, streaming, native);
       if (resolver.assertCurrent) {
         this.cancelled(signal);
         await resolver.assertCurrent(structuredClone(context), structuredClone(profile));
@@ -109,7 +111,21 @@ export class RoutedModelTransport implements UnifiedGatewayTransport {
       if (route.probe) await this.probe!.authorizeDispatch(context, request, route, streaming ? 'stream' : 'invoke', signal);
     };
     await recheck();
-    return { request, adapter, connection, recheck, secrets: new ModelResponseSecretGuard(connection.credential) };
+    // The host can observe a copy, never rewrite the already priced input.
+    const authorizeSend = async () => {
+      if ((this.requiresProviderGuard?.() || 'scopeKind' in context) && !this.beforeProvider) throw new ModelGatewayError('FORBIDDEN');
+      await this.beforeProvider?.(structuredClone(context), structuredClone(request), signal);
+    };
+    const checkSend = (expected?: string, beforeDispatch?: GatewayTransportDispatchCheck, toolResult?: ResolvedNativeToolResult) => {
+      this.cancelled(signal);
+      if (expected !== undefined) {
+        const actual = toolResult ? this.nativeInputBoundHash(request, route, toolResult) : this.inputBoundHash(request, route, streaming);
+        if (typeof expected !== 'string' || !/^[a-f0-9]{64}$/u.test(expected) || actual !== expected)
+          throw new ModelGatewayError('CONFIG_INVALID');
+      }
+      beforeDispatch?.();
+    };
+    return { request, adapter, connection, recheck, authorizeSend, checkSend, secrets: new ModelResponseSecretGuard(connection.credential) };
   }
   private safeError(error: unknown): ModelGatewayError {
     if (error instanceof ModelGatewayError) return new ModelGatewayError(error.code);
@@ -124,9 +140,8 @@ export class RoutedModelTransport implements UnifiedGatewayTransport {
       const prepared = await this.prepare(context, request, route, signal, false);
       // Preparing the connection includes awaited Vault/authorization reads.
       // Recheck the held server capacity at the actual adapter boundary.
-      if ((this.requiresProviderGuard?.() || 'scopeKind' in context) && !this.beforeProvider) throw new ModelGatewayError('FORBIDDEN');
-      await this.beforeProvider?.(context, prepared.request, signal);
-      this.cancelled(signal); beforeDispatch?.();
+      await prepared.authorizeSend();
+      prepared.checkSend(expectedInputBoundHash, beforeDispatch);
       // Adapter-owned objects must not change while accounting or authorization awaits.
       const result = structuredClone(await prepared.adapter.generate({ ...structuredClone(prepared.request), signal, recordUsage, expectedInputBoundHash }, prepared.connection.credential, { baseUrl: prepared.connection.baseUrl }));
       if (result.usage) await recordUsage?.(structuredClone(result.usage));
@@ -145,9 +160,8 @@ export class RoutedModelTransport implements UnifiedGatewayTransport {
       const native = parsed.data;
       const prepared = await this.prepare(context, request, route, signal, false, true);
       this.cancelled(signal); this.rejectSecret(native, prepared.secrets);
-      if ((this.requiresProviderGuard?.() || 'scopeKind' in context) && !this.beforeProvider) throw new ModelGatewayError('FORBIDDEN');
-      await this.beforeProvider?.(context, prepared.request, signal);
-      this.cancelled(signal); beforeDispatch?.();
+      await prepared.authorizeSend();
+      prepared.checkSend(expectedInputBoundHash, beforeDispatch, native);
       const result = structuredClone(await prepared.adapter.generateNativeToolResult!({ ...structuredClone(prepared.request),
         signal, recordUsage, expectedInputBoundHash }, prepared.connection.credential, native, { baseUrl: prepared.connection.baseUrl }));
       if (result.usage) await recordUsage?.(structuredClone(result.usage));
@@ -175,10 +189,10 @@ export class RoutedModelTransport implements UnifiedGatewayTransport {
     let sourceCreated = false;
     try {
       const prepared = await this.prepare(context, request, route, signal, true);
-      let pending = '', terminal = false;
-      if ((this.requiresProviderGuard?.() || 'scopeKind' in context) && !this.beforeProvider) throw new ModelGatewayError('FORBIDDEN');
-      await this.beforeProvider?.(context, prepared.request, signal);
-      this.cancelled(signal); beforeDispatch?.();
+      let pending = '', terminal = false, events = 0, textLength = 0;
+      const fragments: string[] = [];
+      await prepared.authorizeSend();
+      prepared.checkSend(expectedInputBoundHash, beforeDispatch);
       const source = retainGatewayCapacityIterator(prepared.adapter.stream!({ ...structuredClone(prepared.request), signal, recordUsage, expectedInputBoundHash },
         prepared.connection.credential, { baseUrl: prepared.connection.baseUrl })[Symbol.asyncIterator](), { release: acknowledgeTermination });
       sourceCreated = true;
@@ -188,9 +202,19 @@ export class RoutedModelTransport implements UnifiedGatewayTransport {
           const next = await source.next();
           if (next.done) { sourceDone = true; break; }
           const event = structuredClone(next.value);
-          if (event.kind === 'result' && !terminal && event.result.usage) await recordUsage?.(structuredClone(event.result.usage));
+          if (event?.kind === 'result' && !terminal && event.result?.usage) await recordUsage?.(structuredClone(event.result.usage));
           this.cancelled(signal);
-          if (terminal) throw new ModelGatewayError('INVALID_RESPONSE');
+          if (terminal || ++events > 4094 || !event) throw new ModelGatewayError('INVALID_RESPONSE');
+          if (event.kind === 'text_delta') {
+            if (typeof event.delta !== 'string' || (textLength += event.delta.length) > 128000)
+              throw new ModelGatewayError('INVALID_RESPONSE');
+            if (event.delta) fragments.push(event.delta);
+          } else if (event.kind !== 'result' || typeof event.result?.text !== 'string' || event.result.text.length > 128000
+            || (textLength > 0 && fragments.join('') !== event.result.text)) {
+            // Some protocols buffer structured output until the end. Once text
+            // has streamed, the terminal must attest to exactly that same text.
+            throw new ModelGatewayError('INVALID_RESPONSE');
+          }
           this.rejectSecret(event, prepared.secrets);
           await prepared.recheck();
           if (event.kind === 'text_delta') {

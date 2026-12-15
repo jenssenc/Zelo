@@ -1094,6 +1094,13 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
     }
     if (query.status) conditions.push(sql`o.\`status\` = ${query.status}`);
     if (query.locationId) conditions.push(sql`(o.\`fulfillmentLocationId\` = ${query.locationId} OR o.\`returnLocationId\` = ${query.locationId})`);
+    // Correlate events with the already scoped order. Multiple milestones never multiply the order count.
+    const shipmentMatch = query.shipment ? sql`SELECT 1 FROM rental_carrier_shipment_events e
+      WHERE e.tenantId=o.tenantId AND e.workspaceId=o.workspaceId AND e.orderId=o.id
+      AND e.type IN (${join(query.shipment === "outbound" ? ["outbound_dispatched", "customer_signed"]
+        : query.shipment === "return" ? ["customer_handoff", "warehouse_received"]
+        : ["outbound_dispatched", "customer_signed", "customer_handoff", "warehouse_received"])})` : undefined;
+    if (shipmentMatch) conditions.push(sql`o.fulfillmentMode = 'carrier_shipping' AND EXISTS (${shipmentMatch})`);
     const keyword = query.keyword?.trim();
     if (keyword) {
       const pattern = `%${keyword.replace(/[\\%_]/g, "\\$&")}%`;
@@ -1101,6 +1108,7 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
         o.\`orderNo\` LIKE ${pattern}
         OR o.\`customerName\` LIKE ${pattern}
         OR o.\`payerSubjectCustomerId\` LIKE ${pattern}
+        ${shipmentMatch ? sql`OR EXISTS (${shipmentMatch} AND e.trackingNumber LIKE ${pattern})` : empty}
         OR JSON_UNQUOTE(JSON_EXTRACT(o.\`membershipSnapshot\`, '$.corporateCustomerName')) LIKE ${pattern}
       )`);
     }

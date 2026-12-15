@@ -1,6 +1,6 @@
 {
   "name": "@rental-os/ai-native-data",
-  "version": "0.2.15",
+  "version": "0.2.25",
   "private": true,
   "license": "MIT",
   "type": "commonjs",

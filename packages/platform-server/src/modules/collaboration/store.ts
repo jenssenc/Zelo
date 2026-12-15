@@ -38,6 +38,29 @@ export class MysqlCollaborationStore<Tx extends AutomationTransaction> {
       WHERE tenantId=${this.tenantId} AND operationId=${operationId}`;
     return rows.length ? { operationId, actorId: rows[0].actorId, fingerprint: rows[0].fingerprint, mapping: this.parse(rows[0].value) } : null;
   }
+  /** 反查只按完整目标定位；没有目标索引的旧表保持有界返回，不猜姓名或电话。 */
+  async byTarget(input: { definitionId: string; definitionVersion: number; target: CoreObjectReference }): Promise<CollaborationMapping[]> {
+    const target = input.target;
+    const rows = await this.transaction.$queryRaw<Array<{ value: unknown }>>`
+      SELECT value FROM collaboration_mappings WHERE tenantId=${this.tenantId} AND definitionId=${input.definitionId}
+        AND definitionVersion=${input.definitionVersion} AND active=TRUE
+        AND BINARY JSON_UNQUOTE(JSON_EXTRACT(value,'$.target.tenantId'))=BINARY ${target.tenantId}
+        AND BINARY JSON_UNQUOTE(JSON_EXTRACT(value,'$.target.coreId'))=BINARY ${target.coreId}
+        AND BINARY JSON_UNQUOTE(JSON_EXTRACT(value,'$.target.objectType'))=BINARY ${target.objectType}
+        AND BINARY JSON_UNQUOTE(JSON_EXTRACT(value,'$.target.objectId'))=BINARY ${target.objectId}
+        AND (BINARY JSON_UNQUOTE(JSON_EXTRACT(value,'$.target.container.type')) <=> BINARY ${target.container?.type ?? null})
+        AND (BINARY JSON_UNQUOTE(JSON_EXTRACT(value,'$.target.container.id')) <=> BINARY ${target.container?.id ?? null})
+      ORDER BY id LIMIT ${COLLABORATION_MAPPING_PAGE_SIZE + 1} FOR UPDATE`;
+    return rows.map(row => this.parse(row.value));
+  }
+  /** 不能按可见页判唯一；同来源的任意第二条有效映射都会拒绝自动采用。 */
+  async uniqueActiveSource(input: { definitionId: string; definitionVersion: number; source: CoreObjectReference }): Promise<CollaborationMapping | null> {
+    const key = collaborationObjectKey(input.source);
+    const rows = await this.transaction.$queryRaw<Array<{ value: unknown }>>`
+      SELECT value FROM collaboration_mappings WHERE tenantId=${this.tenantId} AND definitionId=${input.definitionId}
+        AND definitionVersion=${input.definitionVersion} AND sourceKey=${key} AND active=TRUE ORDER BY id LIMIT 2 FOR UPDATE`;
+    return rows.length === 1 ? this.parse(rows[0].value) : null;
+  }
   async history(id: string, beforeRevision: number): Promise<CollaborationMapping[]> {
     const rows = await this.transaction.$queryRaw<Array<{ value: unknown }>>`
       SELECT value FROM collaboration_mapping_versions WHERE tenantId=${this.tenantId} AND mappingId=${id}

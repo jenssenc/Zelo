@@ -162,6 +162,13 @@ export class PublicWorkCenterSession {
   async write(action: Write, command: Row): Promise<string | undefined> {
     if (this.blocked || this.state.pending) throw Error("AI_ORIGINAL_RESULT_PENDING");
     workCenterValue(action, "input", command);
+    const conversation = this.state.conversation;
+    if (action === "admit" && (!conversation || conversation.conversationId !== command.conversationId
+      || conversation.newTurnAvailability !== "current_version" || !text(conversation.capabilityVersion)
+      || conversation.revision !== command.expectedRevision)) {
+      this.update({ feedback: "conflict" });
+      throw Error("AI_CONVERSATION_VERSION_UNAVAILABLE");
+    }
     const pending: Pending = { write: action, read: readers[action], input: inputForRead(action, command) };
     return this.exclusive(async generation => {
       try { retainSettingsReference(this.storage, this.storageKey, pending); }

@@ -15,8 +15,8 @@ import { getRequestIdentity } from "@rental-os/platform-server/request-identity"
 import type { TenantIntegrationService, TenantIntegrationRuntimeConfig } from "@rental-os/platform-server/tenant-integration";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { fileStorageLocationHash } from "@rental-os/platform-contracts/file-content-binding";
-import type { CompleteFileUploadRequest, CreateFileUploadSessionRequest, FileUploadCleanupSummary,
-  FileDownloadUrlSummary, FileUploadSessionSummary } from "@rental-os/platform-contracts/files";
+import { isConversationDraftFile, type CompleteFileUploadRequest, type CreateFileUploadSessionRequest, type FileUploadCleanupSummary,
+  type FileDownloadUrlSummary, type FileUploadSessionSummary } from "@rental-os/platform-contracts/files";
 import { RentalFileBusinessReferences } from "./file-access";
 import type { RentalFileReferenceStorage } from "./file-access-ports";
 import type { RentalFileBusinessAccessService } from "./file-business-access";
@@ -129,6 +129,7 @@ export class RentalFileStorageApplication<Revision extends FileKnowledgeRevision
     input: CreateFileUploadSessionRequest,
     owner?: FileBusinessOwner<Revision>
   ): Promise<FileUploadSessionSummary> {
+    if (isConversationDraftFile(input)) throw new BadRequestException("会话资料须经原会话草稿入口上传");
     if (input.businessType?.trim() === ACQUISITION_EVIDENCE_BINDING.businessType || input.uploadScene?.trim() === ACQUISITION_EVIDENCE_BINDING.uploadScene)
       throw new BadRequestException("取得凭证附件须经原凭证专用入口");
     if (input.businessType === ASSET_CONTROL_EVIDENCE_BINDING.businessType || input.uploadScene === ASSET_CONTROL_EVIDENCE_BINDING.uploadScene)
@@ -281,6 +282,7 @@ export class RentalFileStorageApplication<Revision extends FileKnowledgeRevision
   async deleteFileAsset(tenantId: string, fileAssetId: string, owner?: FileBusinessOwner<Revision>) {
     owner = structuredClone(owner);
     const asset = await this.prisma.fileAsset.findFirst({ where: { id: fileAssetId, tenantId } });
+    if (isConversationDraftFile(asset)) throw new NotFoundException("文件不存在或不属于当前业务对象");
     if (asset?.businessType === ACQUISITION_EVIDENCE_BINDING.businessType || asset?.uploadScene === ACQUISITION_EVIDENCE_BINDING.uploadScene)
       throw new BadRequestException("取得凭证附件保留原证据，只能通过专用入口读取或完成");
     if (asset?.businessType === ASSET_CONTROL_EVIDENCE_BINDING.businessType) throw new ServiceUnavailableException("管控附件保留原证据，不使用通用删除");
@@ -493,6 +495,7 @@ export class RentalFileStorageApplication<Revision extends FileKnowledgeRevision
     const session = structuredClone(await this.prisma.fileUploadSession.findFirst({ where: { id: sessionId, tenantId } }));
     if (!session) throw new NotFoundException("上传会话不存在");
     const asset = structuredClone(await this.prisma.fileAsset.findFirst({ where: { id: session.fileAssetId, tenantId } }));
+    if (isConversationDraftFile(asset)) throw new NotFoundException("上传会话不存在或不属于当前业务对象");
     if (asset?.businessType === ACQUISITION_EVIDENCE_BINDING.businessType || asset?.uploadScene === ACQUISITION_EVIDENCE_BINDING.uploadScene)
       throw new BadRequestException("取得凭证附件保留原证据，只能通过专用入口读取或完成");
     if (asset?.businessType === ASSET_CONTROL_EVIDENCE_BINDING.businessType) throw new BadRequestException("管控附件须经原管控完成入口");
@@ -607,6 +610,7 @@ export class RentalFileStorageApplication<Revision extends FileKnowledgeRevision
 
   async downloadUrl(tenantId: string, fileAssetId: string, owner?: FileBusinessOwner<Revision>): Promise<FileDownloadUrlSummary> {
     const asset = await this.prisma.fileAsset.findFirst({ where: { id: fileAssetId, tenantId, status: "active" } });
+    if (isConversationDraftFile(asset)) throw new NotFoundException("文件不存在或尚未完成上传");
     if (asset?.businessType === ACQUISITION_EVIDENCE_BINDING.businessType || asset?.uploadScene === ACQUISITION_EVIDENCE_BINDING.uploadScene)
       throw new BadRequestException("取得凭证附件保留原证据，只能通过专用入口读取或完成");
     if (asset?.businessType === ASSET_CONTROL_EVIDENCE_BINDING.businessType) throw new BadRequestException("管控附件须经本条管控读取入口");

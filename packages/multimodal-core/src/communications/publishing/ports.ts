@@ -1,0 +1,83 @@
+/** 原 createMysqlMultimodalExecution 的同事务参加者；宿主提供身份、来源、C05 与作业连接，缺接点不能产生成功结果。 */
+import type { CorePrincipal } from "@rental-os/core-contracts";
+import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
+import type { AiProposalPayloadDraft } from "@rental-os/platform-contracts";
+import type { ExecutionRequest } from "../../service";
+import type { CommunicationAccess, CommunicationStore } from "../ports";
+import type { ReportQuery } from "../../reporting/contracts";
+import type { GeneratedReport, NotificationDraft, NotificationQuery, NotificationRecipient, NotificationSelection, NotificationSource,
+  NotificationSourceSnapshot, PublishingCatalog, PublishingEvent, PublishingPermission, PublishingReceipt, ReportJobBinding, ReportRun, ReportSubscription, ReportSubscriptionCriteria, ReportSubscriptionCatalog, SendNotification, NewsSubscription } from "./contracts";
+export interface PublishingAccess extends CommunicationAccess { publishingPermissions: readonly PublishingPermission[] }
+export type PublishingStore = CommunicationStore & { publishing: PublishingRepository };
+export interface PublishingContext { store: PublishingStore; access: PublishingAccess; principal: CorePrincipal }
+export interface PublishingExecution {
+  run<T>(request: Omit<ExecutionRequest, "permission"> & { permission: PublishingPermission }, work: (store: PublishingStore, access: PublishingAccess) => Promise<T>): Promise<T>;
+}
+export interface StoredPublishingReceipt extends PublishingReceipt { actorId: string; fingerprint: string }
+export interface PublishingOperationPort {
+  operation(operationId: string): Promise<{ status: "absent" | "other" } | { status: "recorded"; receipt: StoredPublishingReceipt }>;
+  /** 中心以 PublishingReceipt 扩原 communications_result 解码和原审计，不能另外插入操作账。 */
+  saveReceipt(receipt: StoredPublishingReceipt): Promise<void>;
+  /** 必须同步参加原 handoff；随后核原接收行，不能仅入队便称站内已记录。 */
+  append(event: PublishingEvent): Promise<void>;
+}
+export interface PublishingApprovalBinding {
+  principal: CorePrincipal; command: SendNotification; previewHash: string; inputHash: string;
+}
+/** 与 createPublicAiApprovalPersistence().attachEffect 的真实返回值同形。必须由原持久批准附着，HTTP/模型不能填写。 */
+export interface PublishingApprovalEffect<Tx> {
+  authorize(binding: PublishingApprovalBinding): Promise<void>;
+  recover(binding: PublishingApprovalBinding): Promise<string | null>;
+  replay(binding: PublishingApprovalBinding, resultRef: string): Promise<void>;
+  prepare(native: Tx, binding: PublishingApprovalBinding): Promise<void>;
+  commit(native: Tx, binding: PublishingApprovalBinding, resultRef: string): Promise<void>;
+}
+export interface PublishingApprovedCall {
+  /** 由原 C05 消费器核 exact task/run/step/action/lease/input，再进入同一 Native 事务。 */
+  context: AiExecutionContext;
+  proposal: AiProposalPayloadDraft<string, string>;
+  command: SendNotification;
+  /** 仅接受下方 mysql 适配生成的函数；业务层不创建任务事务。 */
+  inTransaction<T>(repository: PublishingRepository, binding: PublishingApprovalBinding, work: () => Promise<{ value: T; resultRef: string }>): Promise<T>;
+}
+export interface PublishingRepository extends PublishingOperationPort {
+  notification(id: string): Promise<NotificationDraft | undefined>;
+  notificationVersion(id: string, revision: number): Promise<NotificationDraft | undefined>;
+  notifications(query: NotificationQuery): Promise<NotificationDraft[]>;
+  saveNotification(value: NotificationDraft, expectedRevision: number): Promise<void>;
+  /** 原发布版本及唯一操作账查重；同一来源/模板不能因另存草稿再次投给已接收者。 */
+  notificationDeliveryOperation(source: NotificationSourceSnapshot, templateId: string, recipients: readonly NotificationRecipient[]): Promise<string | undefined>;
+  subscription(id: string): Promise<ReportSubscription | undefined>;
+  subscriptions(userId: string, audience: "operator" | "client"): Promise<ReportSubscription[]>;
+  saveReportSubscription(value: ReportSubscription, expectedRevision: number): Promise<void>;
+  newsSubscription(userId: string, audience: "operator" | "client"): Promise<NewsSubscription | undefined>;
+  saveNewsSubscription(userId: string, audience: "operator" | "client", value: NewsSubscription, expectedRevision: number): Promise<void>;
+  newsSubscribers(categoryId: string): Promise<NotificationRecipient[]>;
+  reportPeriodOperation(subscriptionId: string, from: string, until: string): Promise<string | undefined>;
+  /** 验证原接收行的精确集合；不能拿候选数量当实际投递。 */
+  assertReceived(eventId: string, recipients: readonly NotificationRecipient[]): Promise<void>;
+}
+export interface PublishingSources {
+  newsCategories?(context: PublishingContext): Promise<Array<{ id: string; label: string }>>;
+  catalog?(context: PublishingContext, enterpriseId: string | null): Promise<PublishingCatalog>;
+  /** 当前对象和投影；历史版本保留但撤回/权限失效不能继续给出旧正文。 */
+  source?(context: PublishingContext, enterpriseId: string | null, source: NotificationSource): Promise<NotificationSourceSnapshot>;
+  /** 依据真实对象关系与原身份权威生成候选；传入ID只缩小集合，不能使其获权。 */
+  recipients?(context: PublishingContext, selection: NotificationSelection, source: NotificationSourceSnapshot): Promise<NotificationRecipient[]>;
+  /** 每一接收人按其自己的当前身份取得该原版本的可见字段投影。必须与本次正文相同，否则拆分通知；发布者不能替接收人授权。 */
+  recipient?(context: PublishingContext, recipient: NotificationRecipient, enterpriseId: string | null, source: NotificationSourceSnapshot): Promise<NotificationSourceSnapshot>;
+}
+export interface ReportingSources {
+  catalogIn?(context: PublishingContext): Promise<ReportSubscriptionCatalog>;
+  authorizeSubscriptionIn(context: PublishingContext, criteria: ReportSubscriptionCriteria): Promise<void>;
+  /** 原 MM13 同 Native 生成且核持久对象；不调用会另起事务的 saveReport，不在此重算金额。 */
+  generateIn(context: PublishingContext, input: { operationId: string; subscription: ReportSubscription; query: ReportQuery }): Promise<GeneratedReport>;
+  /** 读取同一已持久报告的当前字段投影；服务只展示与原投递相同的可见字段。撤权或字段收窄须拒绝。 */
+  readIn(context: PublishingContext, report: GeneratedReport): Promise<GeneratedReport>;
+}
+export interface ReportJobs {
+  /** 原自动化 schedule→AsyncJob；绑定当前订阅者、版本、受控模板和稳定原操作。 */
+  confirmIn(context: PublishingContext, subscription: ReportSubscription): Promise<ReportJobBinding>;
+  pauseIn(context: PublishingContext, subscription: ReportSubscription): Promise<void>;
+  authorizeRunIn(context: PublishingContext, subscription: ReportSubscription, run: ReportRun): Promise<void>;
+}

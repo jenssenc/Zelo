@@ -10,19 +10,25 @@ import styles from "./ExternalIntegrations.module.css";
 export function useExternalText() { const { locale } = useLocale(); return (zh: string, en: string) => locale === "en-US" ? en : zh; }
 export function useExternalCommand(management = true) {
   const runtime = useAdminRuntime(), text = useExternalText(), epoch = runtime.currentSessionEpoch();
-  const inFlight = useRef<Promise<unknown> | null>(null), alive = useRef(true);
+  const inFlight = useRef<Promise<unknown> | null>(null), alive = useRef(true), uncertainNow = useRef(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState<string>(), [uncertain, setUncertain] = useState(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const current = () => alive.current && runtime.currentSessionEpoch() === epoch
     && (!management || runtime.getSession().sessionVerified && canManageExternalIntegrations(runtime.getSession().user));
   const run = <T,>(work: () => Promise<T>, accept?: (value: T) => void | Promise<void>): Promise<unknown> => {
+    if (!current() || uncertainNow.current) return Promise.reject(new Error("external_operation_requires_original_read"));
     if (inFlight.current) return inFlight.current;
-    if (!current() || uncertain) return Promise.reject(new Error("external_operation_requires_original_read"));
     setBusy(true); setError(undefined);
-    const promise = Promise.resolve().then(work)
+    const promise = Promise.resolve().then(() => {
+      // 表单校验和按钮Promise会让出执行；真正派发时仍须核原页面和当前会话。
+      if (!current() || uncertainNow.current) throw new DOMException("external_operation_requires_original_read", "AbortError");
+      return work();
+    })
       .catch(caught => { if (current()) {
         const status = caught?.response?.status;
         const unknown = caught?.name !== "ZodError" && ![400, 401, 403, 404, 409, 422, 429].includes(status);
+        // 同步阻止旧回调再提交；不能等待React重渲染才锁住unknown。
+        uncertainNow.current = unknown;
         setUncertain(unknown);
         setError(unknown ? text("操作结果待核。请关闭编辑并刷新原记录，勿重复提交。", "Outcome unconfirmed. Close the editor and refresh the original record before another change.")
           : status === 409 ? text("配置或可用额度已变化，请刷新记录后核对。", "The configuration or available allowance changed. Refresh the record.")

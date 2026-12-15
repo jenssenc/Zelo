@@ -121,13 +121,14 @@ export class PrismaTextCapabilityEvidenceReader implements AiLiveCapabilityEvide
     } else if (admission.status !== 'admitted' || reservation.status !== 'reserved') return null;
     return { accounting, invocation, reservation, admission };
   }
-  async verify(input: RecordCapabilityEvidenceInput): Promise<boolean> {
+  private async verifyAgainst(db: Reader, input: RecordCapabilityEvidenceInput,
+    original: (row: TextProbeReceipt, observation: TextProbeObservation) => Promise<boolean>): Promise<boolean> {
     const proof = capabilityVerificationSchema.safeParse(input.details?.verification);
     if (!proof.success || proof.data.evidence !== 'live'
       || !hasObjectiveProbeMethod(input.capability, input.profile.protocol) || !input.profile.allowedCapabilities.includes(input.capability)
       || proof.data.capability !== input.capability || input.source !== 'connection_test'
       || typeof input.details?.receiptId !== 'string') return false;
-    const row = await this.read(input.details.receiptId), now = this.clock();
+    const row = await this.readFrom(db, input.details.receiptId), now = this.clock();
     if (!row || !row.observation || !matchesProbeProfile(row.descriptor, input.profile)
       || input.capability !== textProbeCapability(row.descriptor.command)
       || proof.data.methodVersion !== textProbeMethod(row.descriptor.command, input.profile.protocol)) return false;
@@ -154,8 +155,17 @@ export class PrismaTextCapabilityEvidenceReader implements AiLiveCapabilityEvide
       || o.delivery.deltaBytes !== Buffer.byteLength(textProbeIntent(row.descriptor.command.operationId,
         row.descriptor.scopeId, 'streaming').expected, 'utf8'))) return false;
     if (input.capability !== 'streaming' && o.delivery) return false;
-    return this.db.$transaction(async tx => !!await this.original(tx, row, o, true), {
+    return original(row, o);
+  }
+  async verify(input: RecordCapabilityEvidenceInput): Promise<boolean> {
+    return this.verifyAgainst(this.db, input, (row, observation) => this.db.$transaction(async tx => !!await this.original(tx, row, observation, true), {
       isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000
-    });
+    }));
+  }
+  /** Same original proof inside the caller's coherent metadata/admission
+   * transaction. No nested transaction, probe, evidence write or fake receipt. */
+  async verifyIn(native: Reader, input: RecordCapabilityEvidenceInput): Promise<boolean> {
+    if (!native || '$transaction' in native || typeof native.$queryRaw !== 'function') return false;
+    return this.verifyAgainst(native, input, async (row, observation) => !!await this.original(native, row, observation, true));
   }
 }

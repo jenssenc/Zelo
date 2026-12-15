@@ -4,9 +4,9 @@ import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { AutomationRuleDefinitionSchema, type AutomationRuleDefinition, type CoreAutomationRegistry } from "@rental-os/core-contracts/automation";
 import { AutomationRuleDisabledSchema } from "@rental-os/core-contracts/automation/http";
-import type { AutomationEventRegistry } from "@rental-os/core-contracts/platform-events";
+import { automationTriggerSourceKey, type AutomationEventRegistry } from "@rental-os/core-contracts/platform-events";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
-import type { AutomationRuleSummary, AutomationRuleDisabled, AutomationExecutionSummary } from "@rental-os/platform-contracts/automation";
+import type { AutomationRuleSummary, AutomationRuleListItem, AutomationRuleDisabled, AutomationExecutionSummary, AutomationPublicationLabel } from "@rental-os/platform-contracts/automation";
 import type { AutomationManagementAuthority } from "./authority";
 import { automationDefinitionHash, validateAutomationDefinition } from "./definition";
 import { previewAutomationSchedule } from "./schedule";
@@ -45,14 +45,36 @@ export class AutomationRulesApplication<Tx extends AutomationTransaction = Autom
       delegateUserId: published?.delegateUserId ?? row.createdBy, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
       definition: AutomationRuleDefinitionSchema.parse(parseAutomationJson(row.draft)) };
   }
+  // Project the exact publication, never the editable draft. A revoked or incompatible
+  // definition must not hide the original stop control or block receipt recovery.
+  private async publication(transaction: Tx, user: SystemUserRow, raw: unknown, hash: string | null): Promise<AutomationPublicationLabel | undefined> {
+    if (!raw || !hash) return;
+    try {
+      const definition = validateAutomationDefinition(parseAutomationJson(raw), this.events, this.actions);
+      if (automationDefinitionHash(definition) !== hash) return;
+      await this.access.assertDefinition(transaction, user, definition);
+      const { name, trigger, action, conditions } = definition;
+      const eventTitle = trigger.kind !== "schedule" ? this.events.resolve(automationTriggerSourceKey(trigger)!, trigger.type, trigger.version)?.title : undefined;
+      const actionTitle = action.kind === "core" ? this.actions.resolve(action.coreId, action.id, action.version)?.title : undefined;
+      const schedule = trigger.kind === "schedule" ? { localTime: trigger.schedule.localTime, weekdays: trigger.schedule.weekdays, timeZone: trigger.schedule.timeZone } : undefined;
+      return { name, trigger: trigger.kind, eventTitle, schedule, conditionCount: conditions.length, action: action.kind, actionTitle };
+    } catch { return undefined; }
+  }
   list(cursor: string | null = null) {
     if (cursor !== null && !/^rule_[a-f0-9-]{36}$/u.test(cursor)) throw new BadRequestException("规则游标无效");
     return this.run(async (transaction, user) => {
-      const rows = await transaction.$queryRaw<StoredAutomationRule[]>`
-        SELECT * FROM automation_rules WHERE tenantId=${user.tenantId} AND id>${cursor ?? ""} ORDER BY id LIMIT 31`;
-      // 列表只列规则运行元数据，定义/字段在单条读取时复权。
-      return { rows: rows.slice(0, 30).map(row => ({ id: row.id, name: row.name, revision: row.revision,
-        enabled: Boolean(row.enabled), publishedVersion: row.publishedVersion, updatedAt: row.updatedAt.toISOString() })),
+      const rows = await transaction.$queryRaw<Array<Pick<StoredAutomationRule, "id" | "name" | "revision" | "enabled" | "publishedVersion" | "updatedAt"> & { definition: unknown; definitionHash: string | null }>>`
+        SELECT r.id, r.name, r.revision, r.enabled, r.publishedVersion, r.updatedAt, v.definition, v.definitionHash
+        FROM automation_rules r LEFT JOIN automation_rule_versions v
+          ON v.tenantId=r.tenantId AND v.ruleId=r.id AND v.version=r.publishedVersion
+        WHERE r.tenantId=${user.tenantId} AND r.id>${cursor ?? ""} ORDER BY r.id LIMIT 31`;
+      const summaries: AutomationRuleListItem[] = [];
+      for (const row of rows.slice(0, 30)) {
+        const publication = await this.publication(transaction, user, row.definition, row.definitionHash);
+        summaries.push({ id: row.id, name: row.name, revision: row.revision, enabled: Boolean(row.enabled),
+          publishedVersion: row.publishedVersion, updatedAt: row.updatedAt.toISOString(), ...(publication && { publication }) });
+      }
+      return { rows: summaries,
         nextCursor: rows.length > 30 ? rows[29].id : null };
     });
   }
@@ -137,7 +159,10 @@ export class AutomationRulesApplication<Tx extends AutomationTransaction = Autom
       await this.access.assertExecution(transaction, user, id);
       const version = await readAutomationVersion(transaction, user.tenantId, row.ruleId, row.ruleVersion);
       const result = parseAutomationJson<{ originalResult?: { type: string; id: string } | null } | null>(row.result);
+      const publication = await this.publication(transaction, user, version.definition, version.definitionHash);
       return { id: row.id, ruleId: row.ruleId, ruleVersion: row.ruleVersion, ruleHash: version.definitionHash, actionKey: row.actionKey,
+        ...(publication && { publication }),
+        delegateUserId: version.delegateUserId,
         eventId: row.eventId, scheduledFor: row.scheduledFor?.toISOString() ?? null, state: row.status, reason: row.reason,
         attempt: row.attempt, maxAttempts: row.maxAttempts, nextAttemptAt: row.scheduledAt?.toISOString() ?? null,
         startedAt: row.startedAt?.toISOString() ?? null, finishedAt: row.finishedAt?.toISOString() ?? null, createdAt: row.createdAt.toISOString(),

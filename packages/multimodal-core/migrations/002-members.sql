@@ -1,0 +1,21 @@
+-- 公共身份使用原不透明标识；追加兼容迁移，不修改已固定的初始迁移。
+ALTER TABLE `multimodal_enterprise_members` DROP FOREIGN KEY `multimodal_member_enterprise`;
+ALTER TABLE `multimodal_operations` DROP FOREIGN KEY `multimodal_operation_enterprise_fk`;
+ALTER TABLE `multimodal_tenant_locks` MODIFY COLUMN `tenant_id` VARCHAR(191) NOT NULL;
+ALTER TABLE `multimodal_enterprises` MODIFY COLUMN `tenant_id` VARCHAR(191) NOT NULL;
+ALTER TABLE `multimodal_enterprises` MODIFY COLUMN `created_by` VARCHAR(191) NOT NULL;
+ALTER TABLE `multimodal_enterprises` MODIFY COLUMN `organization_id` VARCHAR(191) NULL;
+ALTER TABLE `multimodal_enterprises` MODIFY COLUMN `reviewed_by` VARCHAR(191) NULL;
+ALTER TABLE `multimodal_enterprises` MODIFY COLUMN `administrator_id` VARCHAR(191) NULL;
+ALTER TABLE `multimodal_enterprise_members` MODIFY COLUMN `tenant_id` VARCHAR(191) NOT NULL;
+ALTER TABLE `multimodal_enterprise_members` MODIFY COLUMN `user_id` VARCHAR(191) NOT NULL;
+ALTER TABLE `multimodal_enterprise_members` DROP CHECK `multimodal_member_role`;
+ALTER TABLE `multimodal_enterprise_members` ADD CONSTRAINT `multimodal_member_role` CHECK (`role` IN ('administrator','business','dispatch','operations','finance'));
+ALTER TABLE `multimodal_enterprise_members` ADD COLUMN `revision` BIGINT UNSIGNED NOT NULL DEFAULT 1;
+ALTER TABLE `multimodal_enterprise_members` ADD COLUMN `updated_at` DATETIME(3) NULL;
+ALTER TABLE `multimodal_enterprise_members` ADD CONSTRAINT `multimodal_member_revision` CHECK (`revision` BETWEEN 1 AND 9007199254740991);
+ALTER TABLE `multimodal_operations` MODIFY COLUMN `tenant_id` VARCHAR(191) NOT NULL;
+ALTER TABLE `multimodal_operations` MODIFY COLUMN `actor_id` VARCHAR(191) NOT NULL;
+ALTER TABLE `multimodal_operations` ADD COLUMN `member_result` JSON NULL;
+ALTER TABLE `multimodal_enterprise_members` ADD CONSTRAINT `multimodal_member_enterprise` FOREIGN KEY (`tenant_id`, `enterprise_id`) REFERENCES `multimodal_enterprises` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT;
+ALTER TABLE `multimodal_operations` ADD CONSTRAINT `multimodal_operation_enterprise_fk` FOREIGN KEY (`tenant_id`, `enterprise_id`) REFERENCES `multimodal_enterprises` (`tenant_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT;

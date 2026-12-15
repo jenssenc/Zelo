@@ -6,7 +6,7 @@ import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-busin
 import { AiTaskRepositoryError } from '../../task-errors';
 
 export async function holdAiTaskDeploymentAdmission(tx: Prisma.TransactionClient, purpose: 'new_work' | 'task_control') {
-  if (!hasRentalBusinessTenantFence()) return Object.freeze({ requireNewWork() {} });
+  if (!hasRentalBusinessTenantFence()) return Object.freeze({ acceptingNewWork: true, requireNewWork() {} });
   if ('$transaction' in tx) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
   const admission = createMysqlCoreDeploymentAdmission(tx);
   let accepting = false;
@@ -14,7 +14,7 @@ export async function holdAiTaskDeploymentAdmission(tx: Prisma.TransactionClient
     try { await admission.requireAccepting('rental'); accepting = true; }
     catch { throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE'); }
   } else accepting = (await admission.readCurrent('rental')).state === 'accepting';
-  return Object.freeze({ requireNewWork() {
+  return Object.freeze({ acceptingNewWork: accepting, requireNewWork() {
     if (!accepting) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
   } });
 }

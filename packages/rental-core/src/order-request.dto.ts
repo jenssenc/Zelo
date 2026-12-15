@@ -1231,6 +1231,9 @@ export class UpdateRentalServiceOccurrenceDto implements UpdateRentalServiceOccu
  * 每个成员都带装饰器：whitelist 会剥离没装饰器的字段，`validate-dto-coverage.cjs` 会挡。
  */
 export class ListRentalOrdersQueryDto implements RentalOrderListQuery {
+  @IsOptional() @IsIn(["all", "outbound", "return"])
+  shipment?: "all" | "outbound" | "return";
+
   @IsOptional() @IsString() @MaxLength(256)
   sort?: string;
 

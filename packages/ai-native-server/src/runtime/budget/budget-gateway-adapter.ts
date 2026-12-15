@@ -2,7 +2,7 @@ import type { GatewayBudgetReserveRequest } from '@rental-os/platform-server/ai-
 export type { GatewayBudgetReserveRequest } from '@rental-os/platform-server/ai-gateway';
 import type { AiUsageAssociationDraft } from '@rental-os/platform-contracts/ai-usage';
 import { modelRequestSchema, tenantGatewayContextSchema, isPlatformGatewayContext, type GatewayContext, type ModelUsage } from '@rental-os/platform-server/ai-gateway';
-import { BudgetError, type BudgetRecord } from './budget.ports';
+import { BudgetError, type BudgetRecord, type BudgetRevalidate } from './budget.ports';
 import { BudgetService } from './budget.service';
 
 /**
@@ -29,7 +29,7 @@ export interface BudgetGatewayBindingSource {
 }
 
 export interface BudgetGatewayLifecycle {
-  reserve(context: Readonly<BudgetGatewayContext>, request: Readonly<GatewayBudgetReserveRequest>): Promise<string>;
+  reserve(context: Readonly<BudgetGatewayContext>, request: Readonly<GatewayBudgetReserveRequest>, checkClaim?: BudgetRevalidate): Promise<string>;
   dispatch(context: Readonly<BudgetGatewayContext>, reservationId: string, eventKey: string): Promise<BudgetRecord>;
   settle(context: Readonly<BudgetGatewayContext>, reservationId: string, eventKey: string, evidenceRef: string): Promise<BudgetRecord>;
   release(context: Readonly<BudgetGatewayContext>, reservationId: string, eventKey: string): Promise<BudgetRecord>;
@@ -78,7 +78,7 @@ export class BudgetGatewayAdapter implements BudgetGatewayLifecycle {
     if (!budget || !source?.resolveForReserve || !source.resolveForReservation) throw new BudgetError('UNAVAILABLE');
   }
 
-  async reserve(context: Readonly<BudgetGatewayContext>, request: Readonly<GatewayBudgetReserveRequest>) {
+  async reserve(context: Readonly<BudgetGatewayContext>, request: Readonly<GatewayBudgetReserveRequest>, checkClaim?: BudgetRevalidate) {
     context = structuredClone(context);
     request = structuredClone(request);
     assertReserveRequest(request);
@@ -91,8 +91,9 @@ export class BudgetGatewayAdapter implements BudgetGatewayLifecycle {
       sceneCode: binding.sceneCode,
       expiresAt: new Date(binding.expiresAt),
       ...(request.countRequestHash !== undefined ? { countRequestHash: request.countRequestHash } : {})
-    });
-    if (!same(record.association, binding.association) || record.callId !== request.callId || record.sceneCode !== binding.sceneCode) throw new BudgetError('FORBIDDEN');
+    }, checkClaim);
+    // The ledger may have committed. A mismatched receipt cannot prove a refusal.
+    if (!same(record.association, binding.association) || record.callId !== request.callId || record.sceneCode !== binding.sceneCode) throw new BudgetError('PENDING_RECONCILIATION');
     return record.id;
   }
 

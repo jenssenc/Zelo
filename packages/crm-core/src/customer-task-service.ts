@@ -97,6 +97,16 @@ export class CrmCustomerTaskService {
     }, "original_receipt", true);
   }
 
+  /** 核对原创建输入，不要求业务仍启用，也不把未找到收据当成允许重发的证明。 */
+  creationReceipt(principal: CorePrincipal, customerId: string, input: unknown) {
+    const command = CreateCrmCustomerTaskSchema.parse(input);
+    return this.run(principal, customerId, "read", async unit => {
+      const receipt = await this.previous(unit, principal, customerId, command.operationId,
+        this.fingerprint(principal, customerId, "created", command));
+      return receipt ? { status: "recorded" as const, receipt } : { status: "unavailable" as const };
+    }, "original_receipt", true);
+  }
+
   private run<T>(principal: CorePrincipal, customerId: string, action: CrmCustomerTaskRequest["action"],
     work: (unit: CrmCustomerTaskUnit) => Promise<T>, purpose: CrmCustomerTaskRequest["purpose"] = "business", includeArchived = false) {
     if (principal.audience !== "operator") throw new CrmError("denied", "待办只接受租户后台身份");

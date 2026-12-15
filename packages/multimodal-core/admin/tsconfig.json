@@ -1,0 +1,5 @@
+{
+  "extends": "../../../apps/platform-admin/tsconfig.json",
+  "compilerOptions": { "noEmit": true, "incremental": false },
+  "include": ["*.ts", "*.tsx", "../../../packages/platform-admin/src/**/*.d.ts"]
+}

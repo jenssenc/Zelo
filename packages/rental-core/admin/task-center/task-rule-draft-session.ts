@@ -1,12 +1,42 @@
 /** One human rule-draft interaction. Only original ids persist before save;
  * unknown saves can only be observed, never retried or cleared by absence.
- * Scope/hide/unmount drops buffered facts and interrupts late delivery. */
+ * Hide/unmount drops read material. Manual edits stay in the original memory
+ * lifetime and are restored only after the same source is read again. */
 import { aiTaskRuleDraftReference, aiTaskRuleDraftOperationResponse, aiTaskRuleDraftPreparationOperationResponse,
   type AiTaskRuleDraftReference, type AiTaskRuleDraftReviewInput, type AiTaskRuleDraftSaveInput,
   aiTaskRuleDraftPreparationReference, AI_TASK_RULE_DRAFT_FIELDS,
   type AiTaskRuleDraftListResponse, type AiTaskRuleDraftReviewResponse, type AiTaskRuleDraftOperationResponse,
   type AiTaskRuleDraftPreparationResponse, type AiTaskRuleDraftPreparationPreviewInput, type AiTaskRuleDraftPreparationPreviewResponse,
   type AiTaskRuleDraftPrepareInput, type AiTaskRuleDraftPreparationReference, type AiTaskRuleDraftPreparationOperationResponse } from '@rental-os/shared';
+import { conversationReadAccessDenied, conversationReceiptUnavailable } from '../assistant/ai-native/conversation-read-errors';
+
+export interface TaskDraftScope { signal: AbortSignal; owner: string }
+const humanDrafts = new WeakMap<AbortSignal, Map<string, unknown>>();
+const discardHumanDrafts = (event: Event) => {
+  if (event.target instanceof AbortSignal) humanDrafts.delete(event.target);
+};
+
+/** Shared by the original rule/calendar presenters. Values become editable
+ * only after their consumers have re-read the matching source revision. */
+export function taskDraftMemory<T>(scope: TaskDraftScope | undefined, kind: string) {
+  const key = JSON.stringify([scope?.owner, kind]);
+  return {
+    read(): T | undefined {
+      if (!scope || scope.signal.aborted) return undefined;
+      return structuredClone(humanDrafts.get(scope.signal)?.get(key) as T | undefined);
+    },
+    write(value: T): void {
+      if (!scope || scope.signal.aborted) return;
+      let owned = humanDrafts.get(scope.signal);
+      if (!owned) {
+        owned = new Map(); humanDrafts.set(scope.signal, owned);
+        scope.signal.addEventListener('abort', discardHumanDrafts, { once: true });
+      }
+      owned.set(key, structuredClone(value));
+    },
+    clear(): void { if (scope) humanDrafts.get(scope.signal)?.delete(key); },
+  };
+}
 
 export interface TaskRuleDraftApi {
   list(taskId: string, signal: AbortSignal): Promise<AiTaskRuleDraftListResponse>;
@@ -49,10 +79,17 @@ type PreparationView = {
   values: AiTaskRuleDraftPreparationPreviewInput['values'] | null; preview: AiTaskRuleDraftPreparationPreviewResponse | null;
   pending: AiTaskRuleDraftPreparationReference | null; operation: AiTaskRuleDraftPreparationOperationResponse | null;
   invalid: boolean; busy: 'read' | 'preview' | 'prepare' | 'operation' | null; error: unknown;
+  draftChanged: boolean;
 };
 export function createTaskRuleDraftPreparationSession(input: { taskId: string; tenantId: string; workspaceId: string;
   current(): boolean; changed(): void; api: PreparationApi; store: ReturnType<typeof taskRuleDraftPreparationStore>;
-  rejected?: AiTaskRuleDraftReference }) {
+  rejected?: AiTaskRuleDraftReference; draftScope?: TaskDraftScope }) {
+  const draft = taskDraftMemory<{ targetId: string; basis: string; targetOwner: string;
+    edits: Partial<AiTaskRuleDraftPreparationPreviewInput['values']> }>(input.draftScope, 'rule-preparation');
+  const targetOwner = (source: AiTaskRuleDraftPreparationResponse, target: AiTaskRuleDraftPreparationResponse['targets'][number]) =>
+    JSON.stringify([source.taskId, source.runId, source.original, target.id]);
+  const targetBasis = (source: AiTaskRuleDraftPreparationResponse, target: AiTaskRuleDraftPreparationResponse['targets'][number]) =>
+    JSON.stringify([source.taskId, source.runId, source.original, target.id, target.version, target.status, target.sourceHash]);
   const rejected = input.rejected && aiTaskRuleDraftReference.parse(structuredClone(input.rejected));
   const rejectedInput = () => rejected ? { rejected: structuredClone(rejected) } : {};
   let rejectionHash: string | undefined;
@@ -60,8 +97,9 @@ export function createTaskRuleDraftPreparationSession(input: { taskId: string; t
   let active = true, request: AbortController | null = null;
   let pending: AiTaskRuleDraftPreparationReference | null = null, invalid = false;
   try { pending = input.store.read(); if (pending && pending.taskId !== input.taskId) { pending = null; invalid = true; } } catch { invalid = true; }
-  let view: PreparationView = { preparation: null, targetId: null, values: null, preview: null, pending, operation: null, invalid, busy: null, error: null };
-  const check = (signal?: AbortSignal) => { if (!active || !input.current() || signal?.aborted) throw Error('AI_SCOPE_CHANGED'); };
+  let view: PreparationView = { preparation: null, targetId: null, values: null, preview: null, pending, operation: null, invalid,
+    busy: null, error: null, draftChanged: false };
+  const check = (signal?: AbortSignal) => { if (!active || !input.current() || signal?.aborted || input.draftScope?.signal.aborted) throw Error('AI_SCOPE_CHANGED'); };
   const publish = (value: Partial<PreparationView>) => { if (active && input.current()) { view = { ...view, ...value }; input.changed(); } };
   const validateScope = (scope: { tenantId: string; workspaceId: string }) => {
     if (scope.tenantId !== input.tenantId || scope.workspaceId !== input.workspaceId) throw Error('AI_SCOPE_CHANGED');
@@ -80,7 +118,14 @@ export function createTaskRuleDraftPreparationSession(input: { taskId: string; t
     check(); if (request) throw Error('AI_OPERATION_BUSY'); const controller = new AbortController(); request = controller;
     publish({ busy: kind, error: null });
     try { await work(controller.signal); check(controller.signal); }
-    catch (error) { if (request === controller && !controller.signal.aborted) publish({ preview: null, error }); throw error; }
+    catch (error) {
+      if (conversationReadAccessDenied(error, false)) {
+        draft.clear(); view = { ...view, preparation: null, targetId: null, values: null, preview: null, operation: null };
+      } else if (request === controller && !controller.signal.aborted && conversationReceiptUnavailable(error)) {
+        publish({ preparation: null, targetId: null, values: null, draftChanged: true });
+      }
+      if (request === controller && !controller.signal.aborted) publish({ preview: null, error }); throw error;
+    }
     finally { if (request === controller) { request = null; publish({ busy: null }); } }
   };
   const verifyRejected = async (signal: AbortSignal) => {
@@ -112,6 +157,7 @@ export function createTaskRuleDraftPreparationSession(input: { taskId: string; t
   const observe = (value: AiTaskRuleDraftPreparationOperationResponse, reference: AiTaskRuleDraftPreparationReference) => {
     validateScope(value.scope);
     if (value.reference.taskId !== input.taskId || value.reference.operationKey !== reference.operationKey) throw Error('AI_SCOPE_CHANGED');
+    if (value.operation.state === 'ai_proposal_saved') draft.clear();
     publish({ operation: value, preview: null });
   };
   return Object.freeze({ get view() { return view; },
@@ -120,16 +166,32 @@ export function createTaskRuleDraftPreparationSession(input: { taskId: string; t
         await verifyRejected(signal); await retireCompletedPreparation(signal); check(signal);
         const value = await input.api.preparation(input.taskId, signal, rejected); check(signal); validateScope(value.scope);
         if (value.taskId !== input.taskId) throw Error('AI_SCOPE_CHANGED'); restore();
-        if (view.pending || view.invalid) throw Error('AI_RESULT_UNKNOWN'); publish({ preparation: value }); });
+        if (view.pending || view.invalid) throw Error('AI_RESULT_UNKNOWN');
+        const savedDraft = draft.read(), target = value.targets.find(row => row.id === savedDraft?.targetId);
+        const sameBasis = savedDraft && target && savedDraft.basis === targetBasis(value, target);
+        const restored = savedDraft && target && (sameBasis || savedDraft.targetOwner === targetOwner(value, target));
+        if (savedDraft && !restored) draft.clear();
+        publish({ preparation: value, targetId: restored ? target.id : null,
+          values: restored ? { ...target.values, ...savedDraft.edits } : null, draftChanged: !!savedDraft && !sameBasis }); });
     },
     select(targetId: string) { check(); if (view.busy || view.pending || view.invalid) throw Error('AI_OPERATION_BUSY');
       const selected = view.preparation?.targets.find(target => target.id === targetId); if (!selected) throw Error('AI_RESOURCE_UNAVAILABLE');
-      publish({ targetId, values: structuredClone(selected.values), preview: null, error: null });
+      if (view.targetId === targetId && view.values) return;
+      draft.write({ targetId, basis: targetBasis(view.preparation!, selected), targetOwner: targetOwner(view.preparation!, selected), edits: {} });
+      publish({ targetId, values: structuredClone(selected.values), preview: null, error: null, draftChanged: false });
     },
     edit(field: typeof AI_TASK_RULE_DRAFT_FIELDS[number], value: boolean) {
       check(); if (!view.values || view.busy || view.pending || view.invalid || !AI_TASK_RULE_DRAFT_FIELDS.includes(field) || typeof value !== 'boolean') throw Error('AI_INVALID_INPUT');
-      publish({ values: { ...view.values, [field]: value }, preview: null });
+      const source = view.preparation, target = source?.targets.find(row => row.id === view.targetId);
+      if (!source || !target) throw Error('AI_RESOURCE_UNAVAILABLE');
+      const edits = { ...draft.read()?.edits, [field]: value };
+      if (value === target.values[field]) delete edits[field];
+      draft.write({ targetId: target.id, basis: targetBasis(source, target), targetOwner: targetOwner(source, target), edits });
+      publish({ values: { ...view.values, [field]: value }, preview: null, draftChanged: false });
     },
+    discardEdits() { check(); if (view.busy || view.pending || view.invalid) throw Error('AI_OPERATION_BUSY');
+      const target = view.preparation?.targets.find(row => row.id === view.targetId);
+      draft.clear(); publish({ values: target ? structuredClone(target.values) : null, preview: null, draftChanged: false }); },
     async preview() { check(); const target = view.preparation?.targets.find(target => target.id === view.targetId), values = view.values && structuredClone(view.values);
       if (!target || !values || view.pending || view.invalid) throw Error('AI_RESOURCE_UNAVAILABLE');
       return run('preview', async signal => { await verifyRejected(signal);
@@ -137,7 +199,7 @@ export function createTaskRuleDraftPreparationSession(input: { taskId: string; t
         check(signal); validateScope(value.scope);
         if (value.taskId !== input.taskId || value.target.id !== target.id || value.target.version !== target.version
           || AI_TASK_RULE_DRAFT_FIELDS.some(field => value.values[field] !== values[field])) throw Error('AI_REVISION_CONFLICT');
-        publish({ preview: value }); });
+        publish({ preview: value, draftChanged: false }); });
     },
     async prepare(operationKey: string) { check(); const preview = view.preview; restore();
       if (!preview || preview.status !== 'difference_ready' || view.pending || view.invalid) throw Error('AI_RESOURCE_UNAVAILABLE');
@@ -157,6 +219,9 @@ export function createTaskRuleDraftPreparationSession(input: { taskId: string; t
       return run('operation', async signal => { const value = await input.api.preparationOperation(reference, signal); check(signal); observe(value, reference); });
     },
     activate() { active = true; restore(); input.changed(); },
+    withdrawDraft() { draft.clear(); request?.abort(); request = null;
+      view = { ...view, preparation: null, targetId: null, values: null, preview: null, operation: null, busy: null, error: null, draftChanged: false };
+      if (active) input.changed(); },
     clear() { request?.abort(); request = null; view = { ...view, preparation: null, targetId: null, values: null, preview: null, operation: null, busy: null, error: null }; if (active && input.current()) input.changed(); },
     dispose() { active = false; request?.abort(); request = null; view = { ...view, preparation: null, targetId: null, values: null, preview: null, operation: null, busy: null, error: null }; }
   });
@@ -202,19 +267,26 @@ export interface TaskRuleDraftView {
   items: AiTaskRuleDraftListResponse['items']; loaded: boolean; saveEnabled: boolean; review: AiTaskRuleDraftReviewResponse | null;
   operation: AiTaskRuleDraftOperationResponse | null; pending: AiTaskRuleDraftReference | null;
   locatorInvalid: boolean; busy: 'list' | 'review' | 'save' | 'operation' | null; error: unknown;
+  reason: string; draftChanged: boolean;
 }
 const same = (a: AiTaskRuleDraftReference, b: AiTaskRuleDraftReference) => a.taskId === b.taskId && a.runId === b.runId && a.stepId === b.stepId;
-export function createTaskRuleDraftSession(input: { taskId: string; current(): boolean; api: TaskRuleDraftApi; store: TaskRuleDraftStore; changed(): void }) {
+export function createTaskRuleDraftSession(input: { taskId: string; current(): boolean; api: TaskRuleDraftApi; store: TaskRuleDraftStore;
+  changed(): void; draftScope?: TaskDraftScope }) {
+  const draft = taskDraftMemory<{ basis: string; targets: string; reason: string }>(input.draftScope, 'rule-save');
+  const basisOf = (items: TaskRuleDraftView['items']) => JSON.stringify(items.map(item => JSON.stringify(item)).sort());
+  const targetsOf = (items: TaskRuleDraftView['items']) => JSON.stringify(items.map(item =>
+    JSON.stringify([item.reference.taskId, item.reference.runId, item.reference.stepId, item.target.id])).sort());
+  const initialReason = '依原提案保存规则草稿';
   let saved: AiTaskRuleDraftReference | null = null, locatorInvalid = false;
   try { saved = input.store.read(); locatorInvalid = !!saved && saved.taskId !== input.taskId; }
   catch { locatorInvalid = true; }
   let active = true, request: AbortController | null = null;
   let view: TaskRuleDraftView = { items: [], loaded: false, saveEnabled: false, review: null, operation: null,
-    pending: saved?.taskId === input.taskId ? saved : null, locatorInvalid, busy: null, error: null };
+    pending: saved?.taskId === input.taskId ? saved : null, locatorInvalid, busy: null, error: null, reason: initialReason, draftChanged: false };
   const publish = (update: Partial<TaskRuleDraftView>) => { if (!active || !input.current()) return; view = { ...view, ...update }; input.changed(); };
-  const assert = (signal?: AbortSignal) => { if (!active || !input.current() || signal?.aborted) throw Error('AI_SCOPE_CHANGED'); };
+  const assert = (signal?: AbortSignal) => { if (!active || !input.current() || signal?.aborted || input.draftScope?.signal.aborted) throw Error('AI_SCOPE_CHANGED'); };
   const reset = () => { request?.abort(); request = null; view = { ...view, items: [], loaded: false, saveEnabled: false,
-    review: null, operation: null, busy: null, error: null }; };
+    review: null, operation: null, busy: null, error: null, reason: initialReason, draftChanged: false }; };
   const restore = () => {
     if (view.locatorInvalid) return;
     try {
@@ -232,7 +304,13 @@ export function createTaskRuleDraftSession(input: { taskId: string; current(): b
     assert(); if (request || view.busy) throw Error('AI_OPERATION_BUSY'); const owner = new AbortController(); request = owner;
     publish({ busy: kind, error: null });
     try { const result = await action(owner.signal); assert(owner.signal); return result; }
-    catch (error) { if (request === owner && !owner.signal.aborted) publish({ error }); throw error; }
+    catch (error) {
+      if (conversationReadAccessDenied(error, false)) { draft.clear(); reset(); if (active && input.current()) input.changed(); }
+      else if (request === owner && !owner.signal.aborted && conversationReceiptUnavailable(error)) {
+        publish({ review: null, items: [], loaded: false, saveEnabled: false, draftChanged: true });
+      }
+      if (request === owner && !owner.signal.aborted) publish({ error }); throw error;
+    }
     finally { if (request === owner) { request = null; publish({ busy: null }); } }
   };
   const observe = (value: AiTaskRuleDraftOperationResponse, original: AiTaskRuleDraftReference, reviewedHash?: string) => {
@@ -245,17 +323,22 @@ export function createTaskRuleDraftSession(input: { taskId: string; current(): b
         if (!input.store.markRejected) throw Error('AI_OPERATION_LOCATOR_UNAVAILABLE');
         input.store.markRejected(original); publish({ pending: null });
       }
-      publish({ operation: value, saveEnabled: false, review: null }); return;
+      publish({ operation: value, saveEnabled: false, review: null, reason: draft.read()?.reason ?? view.reason, draftChanged: true }); return;
     }
     if (value.operation.state === 'committed' && view.pending && same(view.pending, original)) {
       input.store.clear(original); publish({ pending: null });
     }
-    publish({ operation: value, review: null });
+    if (value.operation.state === 'committed') draft.clear();
+    publish({ operation: value, review: null, ...(value.operation.state === 'committed' ? { reason: initialReason } : {}) });
   };
   return Object.freeze({ get view() { return view; },
-    async list() { assert(); restore(); return run('list', async signal => { const value = await input.api.list(input.taskId, signal);
+    async list() { assert(); restore(); return run('list', async signal => { publish({ review: null, saveEnabled: false });
+      const value = await input.api.list(input.taskId, signal);
       assert(signal); if (value.taskId !== input.taskId || value.items.some(item => item.reference.taskId !== input.taskId)) throw Error('AI_SCOPE_CHANGED');
-      restore(); publish({ items: value.items, loaded: true,
+      restore(); const savedDraft = draft.read(), sameBasis = savedDraft?.basis === basisOf(value.items);
+      const restored = savedDraft && (sameBasis || savedDraft.targets === targetsOf(value.items));
+      if (savedDraft && !restored) draft.clear();
+      publish({ items: value.items, loaded: true, reason: restored ? savedDraft!.reason : initialReason, draftChanged: !!savedDraft && !sameBasis,
         saveEnabled: value.saveEnabled && !view.locatorInvalid && !view.pending && view.operation?.operation.state !== 'rejected_no_commit', review: null }); }); },
     async review(value: AiTaskRuleDraftReference, changeReason: string) {
       const original = reference(value); restore();
@@ -267,7 +350,7 @@ export function createTaskRuleDraftSession(input: { taskId: string; current(): b
         if (operation.operation.state !== 'not_observed') throw Error('AI_RESOURCE_UNAVAILABLE');
         const reviewed = await input.api.review({ ...original, changeReason }, signal);
         assert(signal); restore(); if (!same(reviewed.reference, original) || reviewed.taskId !== input.taskId) throw Error('AI_SCOPE_CHANGED');
-        if (view.pending || view.locatorInvalid) throw Error('AI_RESULT_UNKNOWN'); publish({ review: reviewed, operation: null }); });
+      if (view.pending || view.locatorInvalid) throw Error('AI_RESULT_UNKNOWN'); publish({ review: reviewed, operation: null, draftChanged: false }); });
     },
     async save() {
       assert(); restore(); const reviewed = view.review && structuredClone(view.review);
@@ -297,6 +380,11 @@ export function createTaskRuleDraftSession(input: { taskId: string; current(): b
       });
     },
     clearReview() { publish({ review: null }); },
+    editReason(reason: string) { assert(); if (view.busy || view.pending || !view.loaded) throw Error('AI_OPERATION_BUSY');
+      draft.write({ basis: basisOf(view.items), targets: targetsOf(view.items), reason }); publish({ reason, review: null, draftChanged: false }); },
+    discardReason() { assert(); if (view.busy || view.pending) throw Error('AI_OPERATION_BUSY');
+      draft.clear(); publish({ reason: initialReason, review: null, draftChanged: false }); },
+    withdrawDraft() { draft.clear(); reset(); if (active) input.changed(); },
     activate() { reset(); active = true; restore(); publish({}); },
     clear() { reset(); restore(); publish({}); },
     dispose() { active = false; reset(); }

@@ -4,7 +4,8 @@ import { PaymentRuntimeService as RentalPaymentRuntimeService } from "@rental-os
 import { PrismaService } from "./prisma.service";
 import { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { RentalFundingService } from "./rental-funding.service";
-import { getRequestIdentity, getRequestWorkspaceId } from "@rental-os/platform-server/request-identity";
+import { getRequestWorkspaceId } from "@rental-os/platform-server/request-identity";
+import { getRentalHumanRequestIdentity as getRequestIdentity } from "@rental-os/rental-core/server-fact-context";
 import { requestRentalOrderVisibilityWhere } from "./rental-core-fact.repository";
 import { BUSINESS_FAILURE_OUTBOX, type BusinessFailureOutboxParticipant } from "../business-events/prisma-business-failure-outbox";
 

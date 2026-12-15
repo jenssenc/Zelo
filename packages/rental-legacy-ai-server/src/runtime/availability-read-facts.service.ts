@@ -28,6 +28,11 @@ export function checkedAiAvailabilityResult(request: RentalAvailabilityRequest, 
 
 export type AiAvailabilityReadAuthority = AiBusinessReadAuthority;
 export interface AiAvailabilityReadProjection { contractVersion: typeof AI_CONTRACT_DRAFT_VERSION; requestId: string; audience: 'operator' | 'staff'; scope: Extract<AiExecutionContext['scope'], { kind: 'workspace' }>; observedAt: string; result: RentalAvailabilityResult; }
+/** Same bounded envelope returned by the original reader. Relationship and
+ * stock decisions remain checkedAiAvailabilityResult/Core responsibilities. */
+export const aiAvailabilityReadProjectionSchema = z.object({ contractVersion: z.literal(AI_CONTRACT_DRAFT_VERSION), requestId: id,
+  audience: z.enum(['operator', 'staff']), scope: z.object({ kind: z.literal('workspace'), tenantId: id, workspaceId: id }).strict(),
+  observedAt: z.string().max(40).datetime({ offset: true }), result }).strict() satisfies z.ZodType<AiAvailabilityReadProjection>;
 
 /** Calls Core's bounded persisted read only; never initializes configuration,
  * writes sample stock, reserves inventory or creates an order. */
@@ -43,7 +48,8 @@ export class AiAvailabilityReadFactsService {
     if (context.access.locationScope.mode === 'selected' && !context.access.locationScope.locationIds.includes(parsed.data.locationId)) throw new ModelGatewayError('FORBIDDEN');
     const observed = this.clock(); if (!(observed instanceof Date) || !Number.isFinite(observed.getTime())) throw new ModelGatewayError('CONFIG_INVALID');
     const checked = checkedAiAvailabilityResult(parsed.data, await this.core.readAvailability(context.scope.tenantId, parsed.data));
-    return { contractVersion: AI_CONTRACT_DRAFT_VERSION, requestId: context.requestId, audience: context.audience, scope: context.scope, observedAt: observed.toISOString(), result: checked };
+    return aiAvailabilityReadProjectionSchema.parse({ contractVersion: AI_CONTRACT_DRAFT_VERSION, requestId: context.requestId,
+      audience: context.audience, scope: context.scope, observedAt: observed.toISOString(), result: checked });
     });
   }
 }

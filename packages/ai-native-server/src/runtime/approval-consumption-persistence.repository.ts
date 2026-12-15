@@ -76,7 +76,7 @@ export class ApprovalConsumptionPersistenceRepository implements AiApprovalConsu
     const same = (row: AiApprovalConsumptionRecord) => row.approvalId === input.approvalId && row.proposalId === input.proposalId
       && row.proposalRevision === input.proposalRevision && row.actionFingerprint === input.actionFingerprint
       && row.businessIdempotencyKey === input.businessIdempotencyKey;
-    const read = async (binding: Readonly<Binding>) => this.db.$transaction(async tx => {
+    const readOn = async (tx: Tx, binding: Readonly<Binding>) => {
       const access = await current(binding, 'replay', tx);
       const task = await tx.aiTask.findFirst({ where: { ...access.where, scopeId: input.scopeId }, select: { id: true } });
       if (!task) throw new AiApprovalConsumptionRepositoryError('INVALID_BINDING');
@@ -85,10 +85,12 @@ export class ApprovalConsumptionPersistenceRepository implements AiApprovalConsu
       if (row && (row.status !== 'COMMITTED' || !row.resultRef)) throw new AiApprovalConsumptionRepositoryError('UNKNOWN');
       await current(binding, 'replay', tx);
       return row?.resultRef ?? null;
+    };
+    const read = async (binding: Readonly<Binding>) => this.db.$transaction(tx => readOn(tx, binding),
     // This is a non-writing observation, not consumption or execution admission.
     // Keep both current-binding checks, but avoid shared SELECT locks behind a
     // caller's business writes and allow their bounded original-input readers.
-    }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.RepeatableRead, maxWait: 2500, timeout: 15000 });
+      { isolationLevel: prismaRuntime.TransactionIsolationLevel.RepeatableRead, maxWait: 2500, timeout: 15000 });
     const verify = async (tx: Tx, binding: Readonly<Binding>) => {
       const access = await current(binding, 'execute', tx);
       const taskWhere = { ...access.where, scopeId: input.scopeId, status: 'RUNNING' as const, cancelRequestedAt: null };
@@ -121,17 +123,32 @@ export class ApprovalConsumptionPersistenceRepository implements AiApprovalConsu
         leaseExpiresAt: { gt: latest.now }, actorKind: latest.actorKind, actorId: latest.actorId }, data: { authorizedAt: latest.authorizedAt } });
       if (live.count !== 1) throw new AiApprovalConsumptionRepositoryError('CONFLICT');
     };
-    const underBusinessLock = <T>(native: Tx, work: (tx: Tx) => Promise<T>) => {
+    const underBusinessLock = <T>(native: Tx, work: (tx: Tx) => Promise<T>, observation = false) => {
       // The held lease belongs to Native. Use the protected view only inside it.
       const consume = () => work(bindAiBodyStorageTransaction(this.db, native));
-      return transactions ? transactions.withHeldAiTaskTransaction(native, { kind: 'task', taskId: input.taskId }, consume) : consume();
+      return transactions ? transactions.withHeldAiTaskTransaction(native,
+        { kind: observation ? 'task_control' : 'task', taskId: input.taskId }, consume) : consume();
     };
     return {
       authorize: async (binding: Readonly<Binding>) => { await current(binding, 'execute'); },
+      /** Verify and hold the original Task/Run/approval before the Core takes business locks. */
+      authorizeOn: (native: Tx, binding: Readonly<Binding>) => underBusinessLock(native,
+        tx => verify(tx, structuredClone(binding))),
       recover: (binding: Readonly<Binding>) => read(structuredClone(binding)),
       replay: async (binding: Readonly<Binding>, resultRef: string) => {
         if (await read(structuredClone(binding)) !== resultRef) throw new AiApprovalConsumptionRepositoryError('INVALID_BINDING');
       },
+      /** Same-Native observation for a Core already holding its original receipt.
+       * No lease renewal, approval reservation or business execution is granted. */
+      recoverOn: (native: Tx, binding: Readonly<Binding>) => underBusinessLock(native,
+        tx => readOn(tx, structuredClone(binding)), true),
+      replayOn: (native: Tx, binding: Readonly<Binding>, resultRef: string) => underBusinessLock(native, async tx => {
+        binding = structuredClone(binding);
+        if (!identifier.safeParse(resultRef).success || await readOn(tx, binding) !== resultRef)
+          throw new AiApprovalConsumptionRepositoryError('INVALID_BINDING');
+        await assertCommitted(tx, binding, resultRef);
+        await current(binding, 'replay', tx);
+      }, true),
       prepare: (native: Tx, binding: Readonly<Binding>) => underBusinessLock(native, async tx => {
         await verify(tx, binding);
         const existing = await tx.aiApprovalConsumption.findFirst({ where, select });

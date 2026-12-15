@@ -4,8 +4,14 @@ import { useRentalAssistant } from "../host";
 /** Explicit human review/decision and original approved-host continuation.
  * Displays frozen proposal boundaries and independently read step receipts;
  * registration/state is not a complete plan, rollback or execution grant.
+ * Manual step selection leaves a requested locator, never a pending operation.
+ * GUI return can restore that selection after reading the original steps;
+ * proposal contents and approval confirmations are always read anew.
+ * Expiry updates the visible controls without starting another request.
+ * A recorded decision can locate its exact proposal for a fresh review.
+ * Recovered order receipts retain their GUI entry before steps are reloaded.
  * No arbitrary action/Core callback; persist references only, never contents. */
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { AI_PROPOSAL_DRAFT_VERSION, AI_TASK_DRAFT_VERSION, AI_STEP_STATUSES_DRAFT, AI_APPROVAL_ORDER_REVIEW_DRAFT_VERSION, RENTAL_FULFILLMENT_MODES, RENTAL_PRICING_UNIT_CODES,
   type AiTaskSnapshotDraft, type AiTaskDecisionQueryDraft, type AiTaskHumanReviewDraft,
   type AiTaskHumanDecisionReceiptDraft, type AiTaskReviewQueryDraft, type AiTaskBusinessObservationDraft,
@@ -13,19 +19,44 @@ import { AI_PROPOSAL_DRAFT_VERSION, AI_TASK_DRAFT_VERSION, AI_STEP_STATUSES_DRAF
   type AiApprovalApplicationReviewDraft, type AiQuoteSelectionProofDraft, validateAiQuoteSelectionHttpValue } from "@rental-os/shared";
 
 import { useAiManagementLocale as useLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { ActionButton, Alert, ConfirmAction, Select } from "@rental-os/platform-admin/ui";
+import { ActionButton, Alert, Button, ConfirmAction, Select, Table } from "@rental-os/platform-admin/ui";
 import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
 import { VisibleObservationBoundary } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationBoundary";
 import { formatAmount, formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-native/formatters";
 import { OriginalOrderReceiptLink } from './OriginalOrderReceiptLink';
+import type { OrderTaskReturn } from './RegisteredOrderActions';
+import { OriginalSettingsReceiptLink } from './OriginalSettingsReceiptLink';
+import { conversationPresentationInterrupted, conversationReadAccessDenied, conversationReceiptUnavailable } from './conversation-read-errors';
+import { useOriginalExecutionConfirmation } from './useOriginalExecutionConfirmation';
+import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
+import { taskCenterSnapshotKey, validateTaskCenterSnapshot } from '@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader';
+import { reviewDraftSignal } from './review-draft-lifetime';
+import type { RepreparedQuoteTarget } from './quote-reprepare-session';
+
+type ReviewStepPreference = { step?: { runId: string; stepId: string }; dismissedRequest?: string | null };
+type ReviewMemory = { preferences: Map<string, ReviewStepPreference>; decisions: Map<string, AiTaskDecisionQueryDraft> };
+type ApprovalRead<T> = { scope: object; value: T };
+const reviewMemories = new WeakMap<AbortSignal, ReviewMemory>();
+function retainReviewMemory(signal: AbortSignal) {
+  if (signal.aborted) return;
+  const current = reviewMemories.get(signal);
+  if (current) return current;
+  const memory: ReviewMemory = { preferences: new Map(), decisions: new Map() };
+  reviewMemories.set(signal, memory);
+  signal.addEventListener('abort', () => reviewMemories.delete(signal), { once: true });
+  return memory;
+}
+const decisionLocatorKey = ({ taskId, runId, stepId, proposal }: AiTaskDecisionQueryDraft) => JSON.stringify([
+  taskId, runId, stepId, proposal.proposalId, proposal.proposalRevision, proposal.reviewedPayloadHash, proposal.decision,
+]);
 
 const amountLabels = { rentalAmount: "租金", discountAmount: "折扣", couponAmount: "优惠券", serviceAmount: "服务费",
   fulfillmentAmount: "履约费", depositAmount: "押金", preAuthAmount: "预授权", payableAmount: "应付", receivableAmount: "应收" } as const;
 const id = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,35}$/u.test(value);
 function pendingDecision(key: string, taskId: string, runId?: string): AiTaskDecisionQueryDraft | "invalid" | null {
   try {
-    const saved = sessionStorage.getItem(key); if (!saved) return null;
-    if (saved.length > 1024) return "invalid";
+    const saved = sessionStorage.getItem(key); if (saved === null) return null;
+    if (!saved || saved.length > 1024) return "invalid";
     const value = JSON.parse(saved) as AiTaskDecisionQueryDraft;
     return value?.taskId === taskId && id(value.runId) && (runId === undefined || value.runId === runId) && id(value.stepId) && id(value.proposal?.proposalId)
       && value.proposal.contractVersion === AI_PROPOSAL_DRAFT_VERSION && Number.isInteger(value.proposal.proposalRevision)
@@ -35,8 +66,8 @@ function pendingDecision(key: string, taskId: string, runId?: string): AiTaskDec
 }
 function pendingContinuation(key: string, taskId: string, runId?: string): AiTaskHumanContinueDraft | "invalid" | null {
   try {
-    const saved = sessionStorage.getItem(key); if (!saved) return null;
-    if (saved.length > 1024) return "invalid";
+    const saved = sessionStorage.getItem(key); if (saved === null) return null;
+    if (!saved || saved.length > 1024) return "invalid";
     const value = JSON.parse(saved) as AiTaskHumanContinueDraft;
     return value?.taskId === taskId && id(value.runId) && (runId === undefined || value.runId === runId) && id(value.stepId) && id(value.checkpointRef)
       && Number.isInteger(value.expectedTaskRevision) && value.expectedTaskRevision > 0
@@ -44,6 +75,24 @@ function pendingContinuation(key: string, taskId: string, runId?: string): AiTas
       && Number.isInteger(value.proposal.proposalRevision) && value.proposal.proposalRevision > 0
       && /^[a-f0-9]{64}$/u.test(value.proposal.reviewedPayloadHash) ? value : "invalid";
   } catch { return "invalid"; }
+}
+/** Existing operation locators cannot be replaced by another mounted view. */
+function retainOriginalOperation(key: string, otherKey: string, value: AiTaskDecisionQueryDraft | AiTaskHumanContinueDraft) {
+  if (sessionStorage.getItem(key) !== null || sessionStorage.getItem(otherKey) !== null) throw Error('AI_RESULT_UNKNOWN');
+  const serialized = JSON.stringify(value);
+  if (serialized.length > 1024) throw Error('AI_INVALID_INPUT');
+  sessionStorage.setItem(key, serialized);
+  if (sessionStorage.getItem(key) !== serialized || sessionStorage.getItem(otherKey) !== null) throw Error('AI_RESULT_UNKNOWN');
+}
+function releaseOriginalOperation(key: string, expected: AiTaskDecisionQueryDraft | AiTaskHumanContinueDraft): boolean {
+  try {
+    const serialized = sessionStorage.getItem(key);
+    if (serialized === null) return true;
+    if (!serialized || serialized.length > 1024 || !displaySame(JSON.parse(serialized), expected)
+      || sessionStorage.getItem(key) !== serialized) return false;
+    sessionStorage.removeItem(key);
+    return sessionStorage.getItem(key) === null;
+  } catch { return false; }
 }
 const materialId = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(value);
 const materialText = (value: unknown, max = 191) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
@@ -60,6 +109,11 @@ export function hasProposalExecutionBoundary(value: AiTaskHumanReviewDraft): boo
   } catch { return false; }
 }
 export type TaskHumanStep = AiTaskReviewQueryDraft & Pick<AiTaskSnapshotDraft['steps'][number], 'sequence' | 'revision' | 'status'>;
+export type TaskOrderReceipt = Extract<AiTaskBusinessObservationDraft, { kind: 'order'; status: 'committed' }>;
+export type TaskApprovalStepNavigation = {
+  query: AiTaskReviewQueryDraft; basis: string; stepRevision: number; origin: Element;
+  current(): boolean; focusCurrent(): boolean;
+};
 export const taskHumanStepKey = (step: { runId: string; stepId: string }) => `${step.runId}:${step.stepId}`;
 /** Registered steps are a bounded observation, not the complete unstarted plan. */
 export function taskHumanSteps(snapshot: AiTaskSnapshotDraft, taskId: string): TaskHumanStep[] {
@@ -79,11 +133,11 @@ export const taskHumanStepQuery = (taskId: string, step: { runId: string; stepId
 const stepStatusLabels = { pending: '尚未开始', running: '步骤进行中', succeeded: '步骤已成功，业务仍须原收据',
   failed: '步骤失败', unknown: '原动作结果待核对', cancelled: '步骤已取消，不推断业务回滚' } as const;
 export function originalBusinessObservation(value: AiTaskBusinessObservationDraft, query: AiTaskReviewQueryDraft): boolean {
-  if (value.taskId !== query.taskId || value.runId !== query.runId || value.stepId !== query.stepId
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.taskId !== query.taskId || value.runId !== query.runId || value.stepId !== query.stepId
     || value.execution !== 'read_only_no_start_no_reconnect_side_effect' || value.payment !== 'not_inferred'
     || value.fulfillment !== 'not_inferred' || !['committed', 'unknown', 'not_observed'].includes(value.status)
     || !['order', 'settings'].includes(value.kind) || !formatTimestamp(value.observedAt).available) return false;
-  if (value.status !== 'committed') return true;
+  if (value.status !== 'committed') return value.retryable === false;
   return value.kind === 'order' ? !!value.order && [value.order.id, value.order.status, value.order.quoteId]
     .every(item => typeof item === 'string' && item.length > 0 && item.length <= 191)
     : !!value.receipt && Number.isSafeInteger(value.receipt.resultRevision) && value.receipt.resultRevision > 0
@@ -138,20 +192,34 @@ export function TaskProposalExecutionBoundary({ value }: { value: AiTaskHumanRev
   </section>;
 }
 /** Per-step receipt observations survive choosing a successor, not scope refresh. */
-export function TaskActionResults({ steps, observations, identity, current, onAccessDenied }: { steps: readonly TaskHumanStep[];
+export function TaskActionResults({ steps, observations, identity, current, onAccessDenied, onReceiptUnavailable,
+  focusStep, orderReturn, onOpenPlan }: { steps: readonly TaskHumanStep[];
   observations: Readonly<Record<string, AiTaskBusinessObservationDraft>>;
-  identity?: string; current?: () => boolean; onAccessDenied?: () => void }) {
+  identity?: string; current?: () => boolean; onAccessDenied?: () => void;
+  onReceiptUnavailable?(step: TaskHumanStep, observation: AiTaskBusinessObservationDraft): void;
+  focusStep?: { step: TaskHumanStep; elementRef: Ref<HTMLLIElement> };
+  orderReturn?(step: AiTaskReviewQueryDraft): OrderTaskReturn | undefined;
+  onOpenPlan?(step: TaskHumanStep, origin: Element): void;
+}) {
   const { aiTaskCenterApi } = useRentalAssistant();
 
   const { t } = useLocale();
+  const live = useRef({ steps, observations, current, onReceiptUnavailable });
+  live.current = { steps, observations, current, onReceiptUnavailable };
   if (!steps.length) return null;
   return <section aria-label={t('已登记动作与原结果')} style={{ overflowWrap: 'anywhere' }}>
     <h4>{t('已登记动作与原结果')}</h4>
     <p className="muted">{t('仅列已登记原步骤，不代表完整未执行计划；步骤状态不代替Core业务收据。')}</p>
     <ol>{steps.map(step => {
-      const value = observations[taskHumanStepKey(step)];
+      const key = taskHumanStepKey(step), value = observations[key];
       const observed = value && originalBusinessObservation(value, taskHumanStepQuery(step.taskId, step)) ? value : null;
-      return <li key={taskHumanStepKey(step)}>
+      const receiptCurrent = () => current?.() === true && live.current.current?.() === true
+        && live.current.steps.includes(step) && live.current.observations[key] === observed;
+      const withdraw = (signal: AbortSignal) => {
+        if (observed && !signal.aborted && receiptCurrent()) live.current.onReceiptUnavailable?.(step, observed);
+      };
+      const focused = focusStep?.step === step ? focusStep : undefined;
+      return <li key={key} ref={focused?.elementRef} tabIndex={focused ? -1 : undefined}>
         <p>{t('原运行')}: {safeDisplayText(step.runId, 36)} · {t('动作顺序')}: {step.sequence}
           {' · '}{t('原步骤')}: {safeDisplayText(step.stepId, 36)} · {t('步骤修订')}: {step.revision}</p>
         <p>{t(stepStatusLabels[step.status])}</p>
@@ -161,15 +229,40 @@ export function TaskActionResults({ steps, observations, identity, current, onAc
             ? <>{t('原Core订单已确认提交')}: {safeDisplayText(observed.order.id, 191)}</>
             : <>{t('原设置修改已确认提交')}: {t('结果修订')} {observed.receipt.resultRevision}</>
             : t(observed.status === 'unknown' ? '原业务结果待核对，不能自动重试。' : '尚未观察到原业务收据，不证明未提交。')}</p>
+          {onOpenPlan && <Button size="small" variant="outlined" onClick={event => {
+            if (receiptCurrent()) onOpenPlan(step, event.currentTarget);
+          }}>{t('查看原计划步骤')}</Button>}
           {identity && current && observed.kind === 'order' && observed.status === 'committed' && <>
             <p className="muted">{t('订单收据不代表付款或履约已完成。')}</p>
-            <OriginalOrderReceiptLink key={`${identity}:${observed.observedAt}`} orderId={observed.order.id} identity={identity}
-              current={current} onAccessDenied={onAccessDenied} readOriginal={async signal => {
-                const query = taskHumanStepQuery(step.taskId, step), original = await aiTaskCenterApi.business(query, signal);
-                return originalBusinessObservation(original, query) && original.kind === 'order' && original.status === 'committed'
-                  ? original.order.id : null;
+            <OriginalOrderReceiptLink key={JSON.stringify([identity, step.revision, observed.order.id, observed.order.quoteId, observed.observedAt])}
+              orderId={observed.order.id} taskId={step.taskId} identity={identity} returnTo={orderReturn?.(step)}
+              current={receiptCurrent} onAccessDenied={onAccessDenied} readOriginal={async signal => {
+                try {
+                  const query = taskHumanStepQuery(step.taskId, step), original = await aiTaskCenterApi.business(query, signal);
+                  if (originalBusinessObservation(original, query) && original.kind === 'order' && original.status === 'committed'
+                    && original.order.id === observed.order.id && original.order.quoteId === observed.order.quoteId) return original.order.id;
+                  withdraw(signal);
+                  return null;
+                } catch (error) {
+                  if (conversationReceiptUnavailable(error)) withdraw(signal);
+                  throw error;
+                }
               }} />
           </>}
+          {identity && current && observed.kind === 'settings' && observed.status === 'committed' && <OriginalSettingsReceiptLink
+            key={JSON.stringify([identity, step.revision, observed.receipt])} receipt={observed.receipt}
+            taskId={step.taskId} identity={identity} current={receiptCurrent} onAccessDenied={onAccessDenied}
+            readOriginal={async signal => {
+              try {
+                const query = taskHumanStepQuery(step.taskId, step), original = await aiTaskCenterApi.business(query, signal);
+                if (originalBusinessObservation(original, query) && original.kind === 'settings' && original.status === 'committed'
+                  && displaySame(original.receipt, observed.receipt)) return original.receipt;
+                withdraw(signal); return null;
+              } catch (error) {
+                if (conversationReceiptUnavailable(error)) withdraw(signal);
+                throw error;
+              }
+            }} />}
         </> : <p>{t('尚未读取该动作的原业务收据，不推断未执行或已回滚。')}</p>}
       </li>;
     })}</ol>
@@ -200,7 +293,7 @@ export function TaskOrderMaterialDetails({ order }: { order: AiApprovalOrderMate
       {!!order.services.length && <><h4>{t('增值服务')}</h4><ul>{order.services.map((row, index) => <li key={index}>{safeDisplayText(row.name, 191)} · {safeDisplayText(row.serviceId, 191)}
         {' · '}{t('数量')}: {formatAmount(row.quantity).value} · {formatTimestamp(row.startAt).value} — {formatTimestamp(row.endAt).value}
         {' · '}{t('服务地点')}: {safeDisplayText(row.locationId, 191)}{row.requiredByRule && <> · {t('业务规则要求')}</>}</li>)}</ul></>}
-    
+
   </div>;
 }
 /** The same frozen amounts are used in approval and old/new quotation review. */
@@ -212,6 +305,43 @@ export function TaskOrderQuoteAmounts({ review }: { review: AiApprovalApplicatio
   </div>)}<dt>{t("原报价")}</dt><dd>{safeDisplayText(review.deterministic.target.resourceId, 191)}</dd>
     <dt>{t("原报价版本")}</dt><dd>{safeDisplayText(review.deterministic.target.version, 191)}</dd>
     <dt>{t("报价有效期")}</dt><dd>{formatTimestamp(review.deterministic.quoteExpiresAt).value}</dd></dl>;
+}
+
+/** Compare the two frozen Core quotes without deriving fees or converting currencies. */
+export function TaskOrderQuoteComparison({ before, after }: { before: AiApprovalApplicationReviewDraft; after: AiApprovalApplicationReviewDraft }) {
+  const { locale, t } = useLocale();
+  const text = (zh: string, en: string) => locale === 'en-US' ? en : t(zh);
+  const [filter, setFilter] = useState('all');
+  const row = (key: string, title: string, read: (value: AiApprovalApplicationReviewDraft['deterministic']) => string | null) =>
+    ({ key, title, before: read(before.deterministic), after: read(after.deterministic) });
+  const rows = [
+    row('quote', text('报价编号', 'Quote ID'), value => safeDisplayText(value.target.resourceId, 191)),
+    row('version', text('报价版本', 'Quote version'), value => safeDisplayText(value.target.version, 191)),
+    row('expiry', text('报价有效期', 'Quote expiry'), value => {
+      const date = formatTimestamp(value.quoteExpiresAt);
+      return date.available ? date.value : null;
+    }),
+    ...Object.entries(amountLabels).map(([key, title]) => row(key, t(title), value => {
+      const amount = formatAmount(value.quoteAmounts[key as keyof typeof amountLabels], value.currency);
+      return amount.available && amount.unit ? `${amount.value} ${safeDisplayText(amount.unit, 16)}` : null;
+    })),
+  ];
+  const label = text('报价对比', 'Quote comparison');
+  const show = (value: string | null) => value ?? text('未核实', 'Unverified');
+  return <section aria-label={label} style={{ overflowWrap: 'anywhere' }}>
+    <h4>{label}</h4>
+    <Select aria-label={text('对比范围', 'Comparison scope')} value={filter} onChange={setFilter} options={[
+      { value: 'all', label: text('全部项目', 'All fields') },
+      { value: 'changed', label: text('差异与未核实项', 'Differences and unverified fields') },
+    ]} />
+    <Table rowKey="key" pagination={false} sorting={false} dataSource={filter === 'all' ? rows
+      : rows.filter(item => item.before === null || item.after === null || item.before !== item.after)}
+      locale={{ emptyText: text('报价对比项一致', 'Compared quote fields match') }} columns={[
+        { key: 'field', title: text('项目', 'Field'), render: (_, item) => item.title },
+        { key: 'before', title: text('原报价', 'Original quote'), render: (_, item) => show(item.before) },
+        { key: 'after', title: text('新报价', 'New quote'), render: (_, item) => show(item.after) },
+      ]} />
+  </section>;
 }
 /** Deterministic domain values, deliberately separate from generated model text. */
 export function TaskHumanReviewDetails({ value }: { value: AiTaskHumanReviewDraft }) {
@@ -238,39 +368,178 @@ export function TaskHumanReviewDetails({ value }: { value: AiTaskHumanReviewDraf
 export type TaskOrderReviewReference = AiTaskReviewQueryDraft & {
   original: AiApprovalApplicationReferenceDraft; selection?: AiQuoteSelectionProofDraft;
 };
-export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, runId, onOrderReviewed, requestedProposal }: {
+type TaskApprovalProposalReference = AiTaskReviewQueryDraft & { proposal: AiApprovalApplicationReferenceDraft };
+export type TaskDecisionFocus = Readonly<{ proposalId: string; proposalRevision: number; receiptOnly: boolean }>;
+
+function matchesDecisionFocus(reference: TaskApprovalProposalReference, focus: TaskDecisionFocus | undefined,
+  requested: TaskApprovalProposalReference | undefined) {
+  if (!focus) return true;
+  const { proposal } = reference;
+  return proposal.proposalId === focus.proposalId && proposal.proposalRevision === focus.proposalRevision
+    && (!requested || reference.taskId === requested.taskId && reference.runId === requested.runId && reference.stepId === requested.stepId
+      && proposal.contractVersion === requested.proposal.contractVersion && proposal.proposalId === requested.proposal.proposalId
+      && proposal.proposalRevision === requested.proposal.proposalRevision && proposal.reviewedPayloadHash === requested.proposal.reviewedPayloadHash);
+}
+
+export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, runId, onOrderReviewed, requestedProposal: requestedSource,
+  expectedProposal, orderReturn, reviewOnReturn, readReceiptOnReturn, observationKey = '', receiptOnly = false, newWorkAllowed = true,
+  decisionFocus, stepNavigation, onOpenPlan, onOpenOrderReceipt }: {
   taskId: string; identity: string; current: () => boolean; onAccessDenied: () => void; runId?: string;
   onOrderReviewed?: (value: TaskOrderReviewReference | null) => void;
-  requestedProposal?: AiTaskReviewQueryDraft & { proposal: AiApprovalApplicationReferenceDraft };
+  requestedProposal?: TaskApprovalProposalReference;
+  /** Reprepare binds the original registered Step and the frozen quote. */
+  expectedProposal?: RepreparedQuoteTarget;
+  orderReturn?(step: AiTaskReviewQueryDraft): OrderTaskReturn | undefined;
+  reviewOnReturn?: object;
+  readReceiptOnReturn?: { orderId: string };
+  observationKey?: string;
+  receiptOnly?: boolean;
+  newWorkAllowed?: boolean;
+  /** A verified pending-item locator can recover only this proposal's decision. */
+  decisionFocus?: TaskDecisionFocus;
+  stepNavigation?: TaskApprovalStepNavigation;
+  onOpenPlan?(review: AiTaskHumanReviewDraft, origin: Element): void;
+  onOpenOrderReceipt?(receipt: TaskOrderReceipt, origin: Element): void;
 }) {
-  const { aiTaskCenterApi } = useRentalAssistant();
+  const { aiTaskCenterApi, currentSessionSignal, currentSessionEpoch } = useRentalAssistant();
+  const sessionSignal = currentSessionSignal(), sessionEpoch = currentSessionEpoch();
+  const presentationSignal = useMemo(() => reviewDraftSignal(sessionSignal, identity, taskId), [sessionSignal, identity, taskId]);
+  const preferenceKey = runId ?? '*';
+  const stepPreference = () => !presentationSignal.aborted ? reviewMemories.get(presentationSignal)?.preferences.get(preferenceKey) : undefined;
+  const rememberStep = (value: ReviewStepPreference) => {
+    const preferences = retainReviewMemory(presentationSignal)?.preferences;
+    if (!value.step && !value.dismissedRequest) preferences?.delete(preferenceKey);
+    else preferences?.set(preferenceKey, value);
+  };
 
-  const { t } = useLocale(), labelId = useId();
+  const { t, locale } = useLocale(), labelId = useId();
+  const label = (zh: string, en: string) => locale === 'en-US' ? en : t(zh);
   const storageKey = `ai-task-decision:${identity}:${taskId}${runId ? `:${runId}` : ''}`;
   const [original, setOriginal] = useState(() => pendingDecision(storageKey, taskId, runId));
   const continueKey = `${storageKey}:continue`;
   const [continuation, setContinuation] = useState(() => pendingContinuation(continueKey, taskId, runId));
-  const [steps, setSteps] = useState<TaskHumanStep[]>([]), [selected, setSelected] = useState<string | null>(null);
-  const [stepObservations, setStepObservations] = useState<Record<string, AiTaskBusinessObservationDraft>>({});
-  const [review, setReview] = useState<AiTaskHumanReviewDraft | null>(null);
-  const [receipt, setReceipt] = useState<AiTaskHumanDecisionReceiptDraft | null>(null);
-  const [business, setBusiness] = useState<AiTaskBusinessObservationDraft | null>(null);
+  const [stepList, setStepList] = useState<ApprovalRead<TaskHumanStep[]> | null>(null), [selected, setSelected] = useState<string | null>(null);
+  const [stepResults, setStepResults] = useState<ApprovalRead<Record<string, AiTaskBusinessObservationDraft>> | null>(null);
+  const [reviewView, setReviewView] = useState<ApprovalRead<{ proposal: AiTaskHumanReviewDraft; readOnly: boolean; dispatch: object }> | null>(null);
+  const [, refreshExpiry] = useState(0);
+  const [decisionView, setDecisionView] = useState<ApprovalRead<AiTaskHumanDecisionReceiptDraft> | null>(null);
+  const [decisionSelection, setDecisionSelection] = useState<{ owner: string; key: string } | null>(null);
+  const [businessView, setBusinessView] = useState<ApprovalRead<AiTaskBusinessObservationDraft> | null>(null);
   const [message, setMessage] = useState<string | null>(null), [busy, setBusy] = useState(false);
-  const requestedKey = JSON.stringify(requestedProposal ?? null), requestedOwner = useRef(requestedKey);
-  requestedOwner.current = requestedKey;
-  const active = useRef({ current, onAccessDenied, onOrderReviewed }); active.current = { current, onAccessDenied, onOrderReviewed };
+  const owner = JSON.stringify([taskId, identity, runId, sessionEpoch]);
+  const requestedSourceKey = JSON.stringify([owner, requestedSource ?? null]);
+  const [dismissedRequest, setDismissedRequest] = useState<string | null>(() => stepPreference()?.dismissedRequest ?? null);
+  const requestedProposal = !decisionFocus && !reviewOnReturn && dismissedRequest === requestedSourceKey ? undefined : requestedSource;
+  const focusedReceiptOnly = decisionFocus?.receiptOnly === true;
+  const matchesFocusedDecision = (query: TaskApprovalProposalReference) => matchesDecisionFocus(query, decisionFocus, requestedProposal);
+  const expectedKey = JSON.stringify(expectedProposal ?? null);
+  const requestedKey = JSON.stringify([requestedProposal ?? null, expectedProposal ?? null,
+    decisionFocus ? [decisionFocus.proposalId, decisionFocus.proposalRevision] : null, stepNavigation
+    ? [stepNavigation.query, stepNavigation.basis, stepNavigation.stepRevision] : null]);
+  // Request changes retire work for the previous proposal or plan step. A task
+  // update also retires displayed materials, while an original write can settle.
+  const requestScope = useMemo(() => ({}), [owner, requestedKey]);
+  const returnedOrderId = readReceiptOnReturn?.orderId;
+  const materialScope = useMemo(() => ({}), [requestScope, observationKey, receiptOnly, focusedReceiptOnly, returnedOrderId]);
+  const requestedOwner = useRef<object | null>(requestScope); requestedOwner.current = requestScope;
+  const activeMaterial = useRef(materialScope); activeMaterial.current = materialScope;
+  const steps = stepList?.scope === materialScope ? stepList.value : [];
+  const setSteps = (value: TaskHumanStep[]) => setStepList(value.length ? { scope: materialScope, value } : null);
+  const stepObservations = stepResults?.scope === materialScope ? stepResults.value : {};
+  const shownReview = reviewView?.scope === materialScope ? reviewView.value : null;
+  // Control can leave and return without changing the Task revision. Keep
+  // original reads available, but never revive a pre-takeover confirmation.
+  const dispatch = useMemo(() => ({}), [materialScope, newWorkAllowed]);
+  const currentDispatch = useRef(dispatch); currentDispatch.current = dispatch;
+  const needsFreshReview = !!shownReview && !shownReview.readOnly && shownReview.dispatch !== dispatch;
+  const review = shownReview?.proposal ?? null, readOnlyReview = shownReview?.readOnly ?? false;
+  const liveReview = useRef(review); liveReview.current = review;
+  const setReview = (proposal: AiTaskHumanReviewDraft | null, readOnly = false) =>
+    setReviewView(proposal ? { scope: materialScope, value: { proposal, readOnly, dispatch } } : null);
+  const receipt = decisionView?.scope === materialScope ? decisionView.value : null;
+  const setReceipt = (value: AiTaskHumanDecisionReceiptDraft | null) =>
+    setDecisionView(value ? { scope: materialScope, value } : null);
+  const business = businessView?.scope === materialScope ? businessView.value : null;
+  const liveBusiness = useRef(business); liveBusiness.current = business;
+  const setBusiness = (value: AiTaskBusinessObservationDraft | null) =>
+    setBusinessView(value ? { scope: materialScope, value } : null);
+  const writesAllowed = newWorkAllowed && !receiptOnly && !focusedReceiptOnly;
+  const active = useRef({ owner, current, onAccessDenied, onOrderReviewed, writesAllowed, focusedReceiptOnly, stepNavigation });
+  active.current = { owner, current, onAccessDenied, onOrderReviewed, writesAllowed, focusedReceiptOnly, stepNavigation };
   const reviewedOrder = useRef<TaskOrderReviewReference | null>(null);
   const reportOrderReview = (value: TaskOrderReviewReference | null) => {
     reviewedOrder.current = value;
     active.current.onOrderReviewed?.(value);
   };
   const flight = useRef<AbortController | null>(null);
-  useEffect(() => () => { flight.current?.abort(); }, []);
+  const mounted = useRef(false), materialOwner = useRef(owner);
+  const owns = () => mounted.current && active.current.owner === owner && !sessionSignal.aborted && currentSessionEpoch() === sessionEpoch;
+  const permitted = () => owns() && !presentationSignal.aborted && !document.hidden && active.current.current();
+  const observationOwner = useRef(observationKey); observationOwner.current = observationKey;
+  const operation = useRef<{ material: object; write: boolean } | null>(null), materialBasis = useRef(observationKey);
+  const withdrawMaterial = () => {
+    // Folding withdraws authority without deleting the linked quote editor's
+    // locator or treating an already-dispatched decision as cancelled.
+    if (!operation.current?.write) { flight.current?.abort(); flight.current = null; operation.current = null; setBusy(false); }
+    liveReview.current = null;
+    setReview(null); setReceipt(null); setBusiness(null); setSteps([]); setStepResults(null); setMessage(null);
+  };
+  useLayoutEffect(() => {
+    materialOwner.current = owner;
+    mounted.current = true; setOriginal(pendingDecision(storageKey, taskId, runId)); setContinuation(pendingContinuation(continueKey, taskId, runId));
+    setReview(null); setReceipt(null); setBusiness(null); setSteps([]); setStepResults(null); setSelected(null); setMessage(null); setBusy(false);
+    setDismissedRequest(stepPreference()?.dismissedRequest ?? null);
+    reviewedOrder.current = null; operation.current = null;
+    const revoke = () => {
+      reviewMemories.delete(presentationSignal); setDecisionSelection(null);
+      flight.current?.abort(); flight.current = null; operation.current = null;
+      withdrawMaterial(); reviewedOrder.current = null; setSelected(null); setDismissedRequest(null); setOriginal(null); setContinuation(null);
+    };
+    const withdrawPreference = () => {
+      withdrawMaterial(); reviewedOrder.current = null; setSelected(null); setDismissedRequest(null);
+    };
+    const hide = () => { if (document.hidden) withdrawMaterial(); };
+    sessionSignal.addEventListener('abort', revoke); document.addEventListener('visibilitychange', hide);
+    presentationSignal.addEventListener('abort', withdrawPreference);
+    return () => {
+      mounted.current = false; flight.current?.abort(); flight.current = null;
+      sessionSignal.removeEventListener('abort', revoke); document.removeEventListener('visibilitychange', hide);
+      presentationSignal.removeEventListener('abort', withdrawPreference);
+    };
+  }, [owner, sessionSignal, presentationSignal]);
+  const allowed = permitted();
+  useLayoutEffect(() => { if (!allowed) withdrawMaterial(); }, [owner, allowed]);
+  useLayoutEffect(() => {
+    // A new prepared version retires read material and open confirmations.
+    // Dispatched operations retain their original storage keys and receipts.
+    withdrawMaterial(); reportOrderReview(null); setSelected(null);
+  }, [expectedKey]);
+  const matchesExpectedProposal = (value: AiTaskHumanReviewDraft | null) => {
+    if (!expectedProposal) return true;
+    if (value?.kind !== 'order' || value.taskId !== expectedProposal.taskId || value.runId !== expectedProposal.runId
+      || value.stepId !== expectedProposal.stepId || value.review.deterministic.target.resourceId !== expectedProposal.quoteId) return false;
+    const { proposal: { payload, payloadHash } } = value.review, original = expectedProposal.proposal;
+    return original.contractVersion === payload.contractVersion && original.proposalId === payload.proposalId
+      && original.proposalRevision === payload.revision && original.reviewedPayloadHash === payloadHash;
+  };
+  useLayoutEffect(() => {
+    const reading = operation.current;
+    if (reading && !reading.write && reading.material !== materialScope) {
+      flight.current?.abort(); flight.current = null; operation.current = null; setBusy(false);
+    }
+    setDecisionView(previous => previous?.scope === materialScope ? previous : null);
+    setMessage(null);
+    if (materialBasis.current === observationKey) return;
+    materialBasis.current = observationKey;
+    // Withdraw ready review material, not an in-flight decision or its original
+    // journal. The linked draft editor keeps its own input under an old basis.
+    setReview(null); setBusiness(null); setStepResults(null); setSteps([]);
+  }, [observationKey, materialScope]);
   useEffect(() => {
     if (!requestedProposal || requestedProposal.taskId !== taskId || runId !== undefined && requestedProposal.runId !== runId) return;
     // A model request is only a locator for the original fixed review. Pending
     // user decisions/continuations keep their own journal and are never replaced.
-    if (original || continuation || !active.current.current()) return;
+    if (original || continuation || !permitted()) return;
     flight.current?.abort();
     const source = reviewedOrder.current;
     if (source && (source.runId !== requestedProposal.runId || source.stepId !== requestedProposal.stepId
@@ -279,41 +548,103 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
       || source.original.reviewedPayloadHash !== requestedProposal.proposal.reviewedPayloadHash)) reportOrderReview(null);
     setReview(null); setReceipt(null); setBusiness(null); setSteps([]); setSelected(null);
   }, [requestedKey, taskId, runId]);
-  const run = async (work: (signal: AbortSignal) => Promise<void>, write = false) => {
-    if (flight.current || !active.current.current() || requestedOwner.current !== requestedKey) throw Error("AI_SCOPE_CHANGED");
-    const controller = new AbortController(); flight.current = controller; setBusy(true); setMessage(null);
-    const same = () => active.current.current() && !controller.signal.aborted;
+  const run = async (work: (signal: AbortSignal) => Promise<void>, { write = false, keepReceipt = false, readDecision = false } = {}) => {
+    if (!permitted() || flight.current || requestedOwner.current !== requestScope || activeMaterial.current !== materialScope)
+      throw Error("AI_SCOPE_CHANGED");
+    if (write && !active.current.writesAllowed || active.current.focusedReceiptOnly && !readDecision) throw Error('AI_REVISION_CONFLICT');
+    const controller = new AbortController(), started = { material: materialScope, write };
+    flight.current = controller; operation.current = started; setBusy(true); setMessage(null);
+    const same = () => flight.current === controller && permitted() && !controller.signal.aborted
+      && requestedOwner.current === requestScope && (write || activeMaterial.current === started.material);
+    const sameMaterial = () => requestedOwner.current === requestScope && activeMaterial.current === started.material;
+    const presentationCurrent = () => same() && sameMaterial();
     try { await work(controller.signal); if (!same()) throw Error("AI_SCOPE_CHANGED"); }
     catch (error) {
-      if (same()) {
-        setReview(null); setReceipt(null); setBusiness(null); setStepObservations({});
-        setMessage(write ? t("本次写入应答未确认。保留原引用，只核对原决定或业务收据，不再次提交。") : t("当前不可读取，请核对权限、原版本或人工业务页。"));
-        if ([401, 403].includes((error as { response?: { status?: number } }).response?.status ?? 0)) {
+      if (presentationCurrent()) {
+        const failure = error as { code?: unknown; message?: unknown; response?: { data?: { code?: unknown } } } | null;
+        const changed = [failure?.code, failure?.message, failure?.response?.data?.code].includes('AI_REVISION_CONFLICT');
+        if (!keepReceipt) { setReview(null); setReceipt(null); setBusiness(null); setStepResults(null); }
+        if (!active.current.focusedReceiptOnly || readDecision) setMessage(write ? t("本次写入应答未确认。保留原引用，只核对原决定或业务收据，不再次提交。")
+          : changed ? t('原提案版本已变化，请重新读取或改选原任务步骤后审阅；已登记的原操作引用保留。')
+            : t("当前不可读取，请核对权限、原版本或人工业务页。"));
+      }
+      if (sameMaterial() && conversationReadAccessDenied(error, presentationCurrent())) {
+        if (decisionFocus) {
+          const decisions = reviewMemories.get(presentationSignal)?.decisions;
+          for (const [key, query] of decisions ?? []) if (matchesFocusedDecision(query)) decisions?.delete(key);
+        } else reviewMemories.delete(presentationSignal);
+        if (owns()) {
+          setDismissedRequest(null); setDecisionSelection(null);
+          setReview(null); setReceipt(null); setBusiness(null); setStepResults(null); setSteps([]); setSelected(null);
           reportOrderReview(null); active.current.onAccessDenied();
         }
       }
       throw error;
-    } finally { if (flight.current === controller) { flight.current = null; if (same()) setBusy(false); } }
+    } finally { if (flight.current === controller) { flight.current = null; operation.current = null; if (owns()) setBusy(false); } }
   };
-  const same = (signal: AbortSignal) => active.current.current() && !signal.aborted && requestedOwner.current === requestedKey;
+  const same = (signal: AbortSignal) => flight.current?.signal === signal && permitted() && !signal.aborted && requestedOwner.current === requestScope
+    && (!operation.current || operation.current.write || operation.current.material === activeMaterial.current);
+  const readOriginalStep = async (query: AiTaskReviewQueryDraft, signal: AbortSignal) => {
+    if (query.taskId !== taskId || runId !== undefined && query.runId !== runId) throw Error('AI_REVISION_CONFLICT');
+    const snapshot = validateTaskCenterSnapshot(await aiTaskCenterApi.snapshot(taskId, signal), taskId);
+    if (!same(signal)) throw Error('AI_SCOPE_CHANGED');
+    const step = taskHumanSteps(snapshot, taskId).find(step => step.runId === query.runId && step.stepId === query.stepId);
+    if (!step) throw Error('AI_REVISION_CONFLICT');
+    return { snapshot, step };
+  };
+  const readPreparedStep = async (signal: AbortSignal) => {
+    if (!expectedProposal || expectedProposal.runId !== runId) throw Error('AI_REVISION_CONFLICT');
+    const value = await readOriginalStep(expectedProposal, signal);
+    if (value.snapshot.sceneCode !== 'quote_clarification') throw Error('AI_REVISION_CONFLICT');
+    return value;
+  };
   const readSteps = () => run(async signal => {
-    setReview(null); setReceipt(null); setBusiness(null); setStepObservations({}); setSteps([]);
+    const preference = stepPreference();
+    setReview(null); setReceipt(null); setBusiness(null); setStepResults(null); setSteps([]);
     const snapshot = await aiTaskCenterApi.snapshot(taskId, signal);
     if (!same(signal)) return;
     if (runId !== undefined && !id(runId)) throw Error('AI_INVALID_INPUT');
     const candidates = taskHumanSteps(snapshot, taskId).filter(step => runId === undefined || step.runId === runId);
+    const retained = stepPreference() === preference ? preference : undefined;
+    const restored = retained?.step && candidates.find(step => step.runId === retained.step!.runId && step.stepId === retained.step!.stepId);
+    if (retained?.step && !restored) rememberStep({ dismissedRequest: retained.dismissedRequest });
     setSteps(candidates);
     setSelected(previous => requestedProposal && candidates.some(step => step.runId === requestedProposal.runId && step.stepId === requestedProposal.stepId)
-      ? taskHumanStepKey(requestedProposal) : candidates.some(step => `${step.runId}:${step.stepId}` === previous) ? previous : null);
+      ? taskHumanStepKey(requestedProposal) : candidates.some(step => `${step.runId}:${step.stepId}` === previous)
+        ? previous : restored ? taskHumanStepKey(restored) : null);
     const source = reviewedOrder.current;
     // Refreshing the same original step preserves its editor. Removing that
     // step retracts the old proposal locator before another task can use it.
     if (source && !candidates.some(step => step.runId === source.runId && step.stepId === source.stepId)) reportOrderReview(null);
     if (!candidates.length) setMessage(t("本次没有可观察的原业务步骤。没有记录不代表业务未执行。"));
   });
-  const readReview = () => run(async signal => {
-    setReview(null); setReceipt(null); setBusiness(null);
-    const target = steps.find(step => `${step.runId}:${step.stepId}` === selected);
+  const readReview = (decision?: AiTaskHumanDecisionReceiptDraft, afterReturn = false, navigation?: TaskApprovalStepNavigation) => run(async signal => {
+    if (decision && (decision !== receipt || decision.receipt.kind !== 'recorded' || decision.taskId !== taskId
+      || runId !== undefined && decision.runId !== runId)) throw Error('AI_RESOURCE_UNAVAILABLE');
+    if (decision) setReview(null);
+    const samePreparedStep = expectedProposal && (!decision || (decision.runId === expectedProposal.runId && decision.stepId === expectedProposal.stepId));
+    const prepared = samePreparedStep ? await readPreparedStep(signal) : null;
+    const located = navigation?.query ?? (afterReturn || decisionFocus ? requestedProposal : undefined);
+    const navigationCurrent = () => !!navigation && active.current.stepNavigation === navigation && navigation.current();
+    if (navigation && (!navigationCurrent() || expectedProposal || decision || decisionFocus)) throw Error('AI_SCOPE_CHANGED');
+    if (navigation && (pendingDecision(storageKey, taskId, runId) || pendingContinuation(continueKey, taskId, runId)))
+      throw Error('AI_RESULT_UNKNOWN');
+    const originalTarget = located ?? decision;
+    const restored = originalTarget ? await readOriginalStep(originalTarget, signal) : null;
+    if (decisionFocus && !decision && (!restored || restored.snapshot.status !== 'waiting_confirmation'
+      || (restored.step.status !== 'pending' && restored.step.status !== 'running'))) throw Error('AI_REVISION_CONFLICT');
+    if (navigation && (!navigationCurrent() || !restored || restored.step.revision !== navigation.stepRevision
+      || taskCenterSnapshotKey(restored.snapshot) !== navigation.basis || restored.snapshot.status !== 'waiting_confirmation'
+      || (restored.step.status !== 'pending' && restored.step.status !== 'running'))) throw Error('AI_REVISION_CONFLICT');
+    if (decision && (!restored || restored.snapshot.status !== 'waiting_confirmation' || restored.step.status !== 'running')) {
+      setMessage(label('该原步骤已离开待确认阶段。仍可查看原决定或核对原业务收据。',
+        'This original step has left its confirmation stage. Its decision and business receipt can still be checked.'));
+      return;
+    }
+    const target = decision ?? prepared?.step ?? restored?.step ?? steps.find(step => `${step.runId}:${step.stepId}` === selected)
+      ?? (review && taskHumanStepKey(review) === selected ? review : null);
+    setReview(null);
+    if (!decision) { setReceipt(null); setBusiness(null); }
     if (!target) throw Error("AI_INVALID_INPUT");
     const value = await aiTaskCenterApi.review(taskHumanStepQuery(taskId, target), signal);
     if (!same(signal)) return;
@@ -323,7 +654,17 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
       || !/^[a-f0-9]{64}$/u.test(value.review.proposal.payloadHash)
       || value.review.proposal.payload.actions[0].toolCode !== (value.kind === "order" ? "rental.order.commit" : "tenant.notifications.commit")
       || !formatTimestamp(value.review.proposal.payload.expiresAt).available) throw Error("AI_RESOURCE_UNAVAILABLE");
-    if (requestedProposal) {
+    const { payload, payloadHash } = value.review.proposal;
+    if (!matchesFocusedDecision({ taskId, runId: value.runId, stepId: value.stepId, proposal: {
+      contractVersion: payload.contractVersion, proposalId: payload.proposalId, proposalRevision: payload.revision,
+      reviewedPayloadHash: payloadHash,
+    } })) throw Error('AI_REVISION_CONFLICT');
+    if (decision?.receipt.kind === 'recorded') {
+      const record = decision.receipt.record, proposal = value.review.proposal;
+      if (record.proposalId !== proposal.payload.proposalId || record.proposalRevision !== proposal.payload.revision
+        || record.payloadHash !== proposal.payloadHash) throw Error('AI_REVISION_CONFLICT');
+    }
+    if (!decision && !navigation && requestedProposal) {
       const proposal = value.review.proposal;
       if (requestedProposal.taskId !== taskId || requestedProposal.runId !== value.runId || requestedProposal.stepId !== value.stepId
         || requestedProposal.proposal.contractVersion !== proposal.payload.contractVersion
@@ -331,6 +672,22 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
         || requestedProposal.proposal.proposalRevision !== proposal.payload.revision
         || requestedProposal.proposal.reviewedPayloadHash !== proposal.payloadHash) throw Error('AI_REVISION_CONFLICT');
     }
+    if (!decision && !matchesExpectedProposal(value)) throw Error('AI_REVISION_CONFLICT');
+    if (prepared) {
+      const latest = await readPreparedStep(signal);
+      if (value.taskRevision !== prepared.snapshot.revision || taskCenterSnapshotKey(latest.snapshot) !== taskCenterSnapshotKey(prepared.snapshot))
+        throw Error('AI_REVISION_CONFLICT');
+      if (matchesExpectedProposal(value) && ['cancel_requested', 'cancelled', 'waiting_external'].includes(latest.snapshot.status)) {
+        setMessage(t('原任务当前无法批准或继续。请核对任务状态和原收据。'));
+        return;
+      }
+    }
+    if (restored) {
+      const latest = await readOriginalStep(restored.step, signal);
+      if (value.taskRevision !== restored.snapshot.revision || taskCenterSnapshotKey(latest.snapshot) !== taskCenterSnapshotKey(restored.snapshot))
+        throw Error('AI_REVISION_CONFLICT');
+    }
+    if (navigation && !navigationCurrent()) throw Error('AI_SCOPE_CHANGED');
     if (value.kind === "order") {
       if (!hasOrderReviewMaterial(value) || typeof value.review.deterministic.currency !== "string" || value.review.deterministic.currency.length > 16
         || !formatTimestamp(value.review.deterministic.quoteExpiresAt).available
@@ -348,137 +705,467 @@ export function TaskHumanApproval({ taskId, identity, current, onAccessDenied, r
       const proposal = value.review.proposal;
       if (value.selection && (!validateAiQuoteSelectionHttpValue('AiQuoteSelectionProofRequest', value.selection)
         || value.selection.taskId !== taskId || value.selection.runId !== value.runId)) throw Error('AI_RESOURCE_UNAVAILABLE');
-      reportOrderReview({ taskId, runId: value.runId, stepId: value.stepId,
+      if (!decision && currentDispatch.current === dispatch) reportOrderReview({ taskId, runId: value.runId, stepId: value.stepId,
         ...(value.selection ? { selection: value.selection } : {}), original: {
         contractVersion: proposal.payload.contractVersion, proposalId: proposal.payload.proposalId,
         proposalRevision: proposal.payload.revision, reviewedPayloadHash: proposal.payloadHash
       } });
-    } else reportOrderReview(null);
-    setReview(structuredClone(value));
-  });
-  const observe = (result: AiTaskHumanDecisionReceiptDraft, query: AiTaskDecisionQueryDraft, signal: AbortSignal) => {
-    if (!same(signal)) return;
-    if (result.taskId !== taskId || result.runId !== query.runId || result.stepId !== query.stepId
+    } else if (!decision) reportOrderReview(null);
+    if (!decision) {
+      rememberStep({ step: { runId: target.runId, stepId: target.stepId }, dismissedRequest });
+      setSelected(taskHumanStepKey(target));
+    }
+    setReview(structuredClone(value), !!decision);
+  }, { keepReceipt: !!decision });
+  const verifyDecisionReceipt = (result: AiTaskHumanDecisionReceiptDraft, query: AiTaskDecisionQueryDraft) => {
+    if (!matchesFocusedDecision(query) || result.taskId !== taskId || result.runId !== query.runId || result.stepId !== query.stepId
       || result.businessExecution !== "not_attested") throw Error("AI_RESOURCE_UNAVAILABLE");
     if (result.receipt.kind === "recorded") {
       const record = result.receipt.record;
-      if (record.proposalId !== query.proposal.proposalId || record.proposalRevision !== query.proposal.proposalRevision
-        || record.payloadHash !== query.proposal.reviewedPayloadHash || record.decision !== (query.proposal.decision === "approve" ? "approved" : "rejected"))
+      if (record.contractVersion !== AI_PROPOSAL_DRAFT_VERSION || !materialId(record.approvalId)
+        || record.proposalId !== query.proposal.proposalId || record.proposalRevision !== query.proposal.proposalRevision
+        || record.payloadHash !== query.proposal.reviewedPayloadHash || record.decision !== (query.proposal.decision === "approve" ? "approved" : "rejected")
+        || !formatTimestamp(record.issuedAt).available)
         throw Error("AI_RESOURCE_UNAVAILABLE");
-      sessionStorage.removeItem(storageKey); setOriginal(null); setReview(null);
+    } else if (result.receipt.retryable !== false) throw Error('AI_RESOURCE_UNAVAILABLE');
+  };
+  const observe = (result: AiTaskHumanDecisionReceiptDraft, query: AiTaskDecisionQueryDraft, signal: AbortSignal) => {
+    // A decision can settle after the displayed Task changes. Leave its
+    // original query for a new authorized receipt read in that view.
+    if (!same(signal) || activeMaterial.current !== materialScope) return;
+    verifyDecisionReceipt(result, query);
+    if (result.receipt.kind === "recorded") {
+      const key = decisionLocatorKey(query);
+      retainReviewMemory(presentationSignal)?.decisions.set(key, structuredClone(query));
+      setDecisionSelection({ owner, key });
+      rememberStep({ step: { runId: query.runId, stepId: query.stepId }, dismissedRequest });
+      setSelected(taskHumanStepKey(query));
+      const released = releaseOriginalOperation(storageKey, query);
+      setOriginal(pendingDecision(storageKey, taskId, runId)); setReview(null);
+      if (!released) setMessage(t('本次决定收据已核实，另一份原操作引用仍保留，请继续核对。'));
     }
     setReceipt(result);
   };
-  const decide = (decision: "approve" | "reject") => run(async signal => {
-    if (!review || !hasOrderReviewMaterial(review) || original || continuation) throw Error("AI_RESOURCE_UNAVAILABLE");
+  const readDecisionReceipt = async (remembered?: AiTaskDecisionQueryDraft) => {
+    let recorded = false;
+    await run(async signal => {
+      const pending = pendingDecision(storageKey, taskId, runId);
+      setOriginal(pending);
+      const query = remembered ?? pending;
+      if (!query || query === 'invalid') throw Error('AI_RESOURCE_UNAVAILABLE');
+      if (!matchesFocusedDecision(query)) throw Error('AI_REVISION_CONFLICT');
+      const occupied = decisionFocus ? pending && pending !== 'invalid' && matchesFocusedDecision(pending)
+        : pending || pendingContinuation(continueKey, taskId, runId);
+      if (remembered && (occupied
+        || reviewMemories.get(presentationSignal)?.decisions.get(decisionLocatorKey(remembered)) !== remembered))
+        throw decisionFocus ? conversationPresentationInterrupted() : Error('AI_SCOPE_CHANGED');
+      setReceipt(null);
+      const result = await aiTaskCenterApi.decisionReceipt(structuredClone(query), signal);
+      if (!same(signal)) throw Error('AI_SCOPE_CHANGED');
+      if (remembered) { verifyDecisionReceipt(result, query); setReceipt(result); }
+      else observe(result, query, signal);
+      recorded = result.receipt.kind === 'recorded';
+    }, { keepReceipt: true, readDecision: true });
+    if (!recorded) throw Error('AI_RESULT_UNKNOWN');
+  };
+  const expires = review ? Math.min(Date.parse(review.review.proposal.payload.expiresAt),
+    review.kind === "order" ? Date.parse(review.review.deterministic.quoteExpiresAt) : Infinity) : NaN;
+  useEffect(() => {
+    if (!allowed || !review || !Number.isFinite(expires) || expires <= Date.now()) return;
+    let timer: number;
+    const check = () => {
+      const remaining = expires - Date.now();
+      if (remaining <= 0) { refreshExpiry(value => value + 1); return; }
+      timer = window.setTimeout(check, Math.min(remaining + 1, 2_147_483_647));
+    };
+    check();
+    return () => window.clearTimeout(timer);
+  }, [allowed, review, expires]);
+  const expired = !!review && (!Number.isFinite(expires) || expires <= Date.now() || review.review.proposal.status === 'expired');
+  const reviewCurrent = () => !!review && !readOnlyReview && !needsFreshReview && currentDispatch.current === dispatch
+    && permitted() && active.current.writesAllowed && !flight.current && liveReview.current === review
+    && observationKey === observationOwner.current && requestedOwner.current === requestScope
+    && Number.isFinite(expires) && expires > Date.now();
+  const actionable = !!review && reviewCurrent() && matchesExpectedProposal(review) && hasOrderReviewMaterial(review) && !original && !continuation && !busy;
+  const status = review?.review.proposal.status;
+  const canDecide = actionable && status === 'pending_confirmation';
+  const rejectionContinuation = status === 'cancelled';
+  const canContinue = actionable && (status === 'confirmed' || rejectionContinuation);
+  const decisionPreparation = useMemo(() => ({ ready: canDecide, busy, review, observationKey, owner, requestedKey }),
+    [canDecide, busy, review, observationKey, owner, requestedKey]);
+  const continuationPreparation = useMemo(() => ({ ready: canContinue, busy, review, observationKey, owner, requestedKey }),
+    [canContinue, busy, review, observationKey, owner, requestedKey]);
+  const preparation = useRef({ decision: decisionPreparation, continuation: continuationPreparation });
+  preparation.current = { decision: decisionPreparation, continuation: continuationPreparation };
+  const approval = useOriginalExecutionConfirmation(decisionPreparation, () => preparation.current.decision, reviewCurrent);
+  const rejection = useOriginalExecutionConfirmation(decisionPreparation, () => preparation.current.decision, reviewCurrent);
+  const resume = useOriginalExecutionConfirmation(continuationPreparation, () => preparation.current.continuation, reviewCurrent);
+  const decide = async (decision: "approve" | "reject") => {
+    (decision === 'approve' ? approval : rejection).requireCurrent();
+    if (!review) throw Error('AI_RESOURCE_UNAVAILABLE');
     const payload = review.review.proposal.payload;
     const query: AiTaskDecisionQueryDraft = { taskId, runId: review.runId, stepId: review.stepId, proposal: {
       contractVersion: AI_PROPOSAL_DRAFT_VERSION, proposalId: payload.proposalId, proposalRevision: payload.revision,
       reviewedPayloadHash: review.review.proposal.payloadHash, decision,
       ...(review.kind === 'order' ? { reviewVersion: AI_APPROVAL_ORDER_REVIEW_DRAFT_VERSION } : {})
     } };
-    // Failure to retain the original reference stops before any network write.
-    sessionStorage.setItem(storageKey, JSON.stringify(query)); setOriginal(query);
-    const result = await aiTaskCenterApi.decision(query, signal);
-    observe(result, query, signal);
-    if (result.receipt.kind !== "recorded") throw Error("AI_RESULT_UNKNOWN");
-  }, true);
-  const expires = review ? Math.min(Date.parse(review.review.proposal.payload.expiresAt),
-    review.kind === "order" ? Date.parse(review.review.deterministic.quoteExpiresAt) : Infinity) : NaN;
-  const canDecide = !!review && hasOrderReviewMaterial(review) && review.review.proposal.status === "pending_confirmation" && Number.isFinite(expires) && expires > Date.now() && !original && !continuation && !busy;
-  const rejectionContinuation = review?.review.proposal.status === "cancelled";
-  const canContinue = !!review && hasOrderReviewMaterial(review) && (review.review.proposal.status === "confirmed" || rejectionContinuation) && Number.isFinite(expires) && expires > Date.now() && !original && !continuation && !busy;
-  const continueOriginal = () => run(async signal => {
-    if (!review || !canContinue) throw Error("AI_RESOURCE_UNAVAILABLE");
+    if (!matchesFocusedDecision(query)) throw Error('AI_REVISION_CONFLICT');
+    await run(async signal => {
+      // Failure to retain the original reference stops before any network write.
+      try { retainOriginalOperation(storageKey, continueKey, query); }
+      finally {
+        setOriginal(pendingDecision(storageKey, taskId, runId));
+        setContinuation(pendingContinuation(continueKey, taskId, runId));
+      }
+      const result = await aiTaskCenterApi.decision(query, signal);
+      observe(result, query, signal);
+      if (result.receipt.kind !== "recorded") throw Error("AI_RESULT_UNKNOWN");
+    }, { write: true });
+  };
+  const continueOriginal = async () => {
+    resume.requireCurrent();
+    if (!review) throw Error('AI_RESOURCE_UNAVAILABLE');
     const p = review.review.proposal;
     const command: AiTaskHumanContinueDraft = { taskId, runId: review.runId, stepId: review.stepId,
       checkpointRef: review.checkpointRef, expectedTaskRevision: review.taskRevision, proposal: {
         contractVersion: AI_PROPOSAL_DRAFT_VERSION, proposalId: p.payload.proposalId,
         proposalRevision: p.payload.revision, reviewedPayloadHash: p.payloadHash
       } };
-    sessionStorage.setItem(continueKey, JSON.stringify(command)); setContinuation(command);
-    const result = await aiTaskCenterApi.continue(command, signal);
-    if (!same(signal)) return;
-    if (result.taskId !== taskId || result.runId !== command.runId || result.stepId !== command.stepId
-      || result.businessExecution !== "read_original_receipt" || result.automaticRetry !== false) throw Error("AI_RESULT_UNKNOWN");
-    setReview(null); setReceipt(null);
-    if (result.kind === "not_started") {
-      sessionStorage.removeItem(continueKey); setContinuation(null);
-      setMessage(t("原宿主明确未启动本次继续。重新读取当前提案后再决定，不能推断其他执行者未提交。"));
-    } else if (result.kind === "run_outcome" && ["succeeded", "partially_succeeded", "paused", "cancel_requested", "cancelled", "unavailable", "failed"].includes(result.status)) {
-      setMessage(t(rejectionContinuation
-        ? "原拒绝已交运行器收尾。请核对原任务及业务收据，拒绝不代表已发生业务已回滚。"
-        : "原运行器应答已返回。请读取原业务结果，不能仅凭运行状态认定订单或设置已提交。"));
-    } else throw Error("AI_RESULT_UNKNOWN");
-  }, true);
-  return <section aria-label={t("原提案人工审阅")} aria-busy={busy}>
+    if (!matchesFocusedDecision(command)) throw Error('AI_REVISION_CONFLICT');
+    let readReceipt = false;
+    await run(async signal => {
+      try { retainOriginalOperation(continueKey, storageKey, command); }
+      finally {
+        setOriginal(pendingDecision(storageKey, taskId, runId));
+        setContinuation(pendingContinuation(continueKey, taskId, runId));
+      }
+      const result = await aiTaskCenterApi.continue(command, signal);
+      if (!same(signal)) return;
+      if (result.taskId !== taskId || result.runId !== command.runId || result.stepId !== command.stepId
+        || result.businessExecution !== "read_original_receipt" || result.automaticRetry !== false) throw Error("AI_RESULT_UNKNOWN");
+      if (activeMaterial.current !== materialScope) return;
+      setReview(null); setReceipt(null);
+      if (result.kind === "not_started") {
+        releaseOriginalOperation(continueKey, command);
+        setContinuation(pendingContinuation(continueKey, taskId, runId));
+        if (!active.current.focusedReceiptOnly) setMessage(t("原宿主明确未启动本次继续。重新读取当前提案后再决定，不能推断其他执行者未提交。"));
+      } else if (result.kind === "run_outcome" && ["succeeded", "partially_succeeded", "paused", "cancel_requested", "cancelled", "unavailable", "failed"].includes(result.status)) {
+        readReceipt = result.status === 'succeeded' || result.status === 'partially_succeeded';
+        if (!active.current.focusedReceiptOnly) setMessage(t(rejectionContinuation
+          ? "原拒绝已交运行器收尾。请核对原任务及业务收据，拒绝不代表已发生业务已回滚。"
+          : "原运行器应答已返回。请读取原业务结果，不能仅凭运行状态认定订单或设置已提交。"));
+      } else throw Error("AI_RESULT_UNKNOWN");
+    }, { write: true });
+    // The runner response only selects the original read. A changed view or
+    // revision leaves the existing continue marker for explicit reconciliation.
+    if (readReceipt && !decisionFocus && permitted() && observationOwner.current === observationKey)
+      await readBusiness(false, command).catch(() => undefined);
+  };
+  const receiptBasisCurrent = materialBasis.current === observationKey;
+  const receiptCurrent = () => permitted() && requestedOwner.current === requestScope
+    && observationOwner.current === observationKey && materialBasis.current === observationKey;
+  const withdrawReceipt = (step: Pick<AiTaskReviewQueryDraft, 'runId' | 'stepId'>, observation: AiTaskBusinessObservationDraft) => {
+    if (!receiptCurrent()) return;
+    const key = taskHumanStepKey(step);
+    setStepResults(previous => {
+      if (previous?.scope !== materialScope || previous.value[key] !== observation) return previous;
+      const value = { ...previous.value }; delete value[key];
+      return { scope: materialScope, value };
+    });
+    setBusinessView(previous => previous?.scope === materialScope && previous.value === observation ? null : previous);
+  };
+  const leaveRequestedProposal = () => {
+    if (decisionFocus || !permitted() || flight.current || original || continuation) return;
+    // An explicit user choice leaves this model-supplied locator. It does not
+    // validate a successor proposal or alter a pending original operation.
+    setDismissedRequest(requestedSourceKey); requestedOwner.current = null;
+    rememberStep({ dismissedRequest: requestedSourceKey });
+    liveReview.current = null; reportOrderReview(null);
+    setReview(null); setReceipt(null); setBusiness(null); setStepResults(null); setSteps([]); setSelected(null); setMessage(null);
+  };
+  const selectedTarget = steps.find(step => taskHumanStepKey(step) === selected)
+    ?? (review && taskHumanStepKey(review) === selected ? review : null)
+    ?? (receipt?.receipt.kind === 'recorded' && taskHumanStepKey(receipt) === selected ? receipt : null);
+  const readBusiness = (afterReturn = false, expectedContinue?: AiTaskHumanContinueDraft) => run(async signal => {
+    setBusiness(null);
+    if (afterReturn && (!expectedProposal || !readReceiptOnReturn)) throw Error('AI_SCOPE_CHANGED');
+    const savedContinue = pendingContinuation(continueKey, taskId, runId), savedDecision = pendingDecision(storageKey, taskId, runId);
+    setContinuation(savedContinue); setOriginal(savedDecision);
+    if (expectedContinue && !displaySame(expectedContinue, savedContinue)) throw Error('AI_SCOPE_CHANGED');
+    // Recovery follows the original operation even if a fresh proposal has
+    // replaced the screen. Another Step's receipt cannot settle that operation.
+    const saved = savedContinue && savedContinue !== 'invalid' ? savedContinue
+      : savedDecision && savedDecision !== 'invalid' ? savedDecision : null;
+    const sameTarget = Boolean(saved && expectedProposal && saved.runId === expectedProposal.runId && saved.stepId === expectedProposal.stepId
+      && saved.proposal.proposalId === expectedProposal.proposal.proposalId && saved.proposal.proposalRevision === expectedProposal.proposal.proposalRevision
+      && saved.proposal.reviewedPayloadHash === expectedProposal.proposal.reviewedPayloadHash);
+    const recover = afterReturn && !sameTarget ? null : saved;
+    const prepared = (!recover || sameTarget) && expectedProposal ? await readPreparedStep(signal) : null;
+    if (prepared && !recover && ['pending', 'running'].includes(prepared.step.status)) {
+      setMessage(t('原步骤尚无可核对的执行结果。请查看当前审批或稍后再核对。'));
+      return;
+    }
+    const target = recover ?? prepared?.step ?? selectedTarget;
+    if (!target) throw Error('AI_RESOURCE_UNAVAILABLE');
+    const query = taskHumanStepQuery(taskId, target);
+    const result = await aiTaskCenterApi.business(query, signal);
+    if (!same(signal)) throw Error('AI_SCOPE_CHANGED');
+    if (!originalBusinessObservation(result, query)) throw Error('AI_RESOURCE_UNAVAILABLE');
+    if (prepared) {
+      const latest = await readPreparedStep(signal);
+      if (taskCenterSnapshotKey(latest.snapshot) !== taskCenterSnapshotKey(prepared.snapshot)
+        || result.kind !== 'order' || result.status === 'committed'
+          && (result.order.quoteId !== expectedProposal?.quoteId || afterReturn && result.order.id !== readReceiptOnReturn?.orderId))
+        throw Error('AI_REVISION_CONFLICT');
+    }
+    const observation = structuredClone(result);
+    setBusiness(observation);
+    setStepResults(previous => ({ scope: materialScope,
+      value: { ...(previous?.scope === materialScope ? previous.value : {}), [taskHumanStepKey(query)]: observation } }));
+    if (expectedProposal && recover && !sameTarget) setMessage(t('此收据对应仍待核对的原操作。可单独读取本次新报价的结果。'));
+    if (result.status === 'committed' && recover && recover === savedContinue
+      && savedContinue.taskId === query.taskId && savedContinue.runId === query.runId && savedContinue.stepId === query.stepId) {
+      releaseOriginalOperation(continueKey, savedContinue);
+      setContinuation(pendingContinuation(continueKey, taskId, runId));
+    }
+  });
+  const handledReturn = useRef<object | undefined>(undefined);
+  const returnIntent = readReceiptOnReturn ?? reviewOnReturn;
+  useEffect(() => {
+    if (!allowed || busy || focusedReceiptOnly || decisionFocus && readReceiptOnReturn
+      || !returnIntent || handledReturn.current === returnIntent) return;
+    const canRead = readReceiptOnReturn ? !!expectedProposal : !!requestedProposal && !original && !continuation;
+    if (!canRead) return;
+    const frame = requestAnimationFrame(() => {
+      if (!permitted() || flight.current) return;
+      handledReturn.current = returnIntent;
+      void (readReceiptOnReturn ? readBusiness(true) : readReview(undefined, true)).catch(() => undefined);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [returnIntent, allowed, busy, requestedKey, original, continuation, focusedReceiptOnly]);
+  const handledStepNavigation = useRef<TaskApprovalStepNavigation | undefined>(undefined);
+  const focusedStepNavigation = useRef<TaskApprovalStepNavigation | undefined>(undefined);
+  const reviewRegion = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (decisionFocus || !stepNavigation || handledStepNavigation.current === stepNavigation || !allowed || busy || original || continuation) return;
+    const frame = requestAnimationFrame(() => {
+      if (!permitted() || flight.current || !stepNavigation.current()) return;
+      handledStepNavigation.current = stepNavigation;
+      void readReview(undefined, false, stepNavigation).catch(() => undefined);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [stepNavigation, requestedKey, allowed, busy, original, continuation]);
+  useEffect(() => {
+    if (!stepNavigation || handledStepNavigation.current !== stepNavigation || focusedStepNavigation.current === stepNavigation
+      || !review || taskHumanStepKey(review) !== taskHumanStepKey(stepNavigation.query) || busy) return;
+    const frame = requestAnimationFrame(() => {
+      const region = reviewRegion.current;
+      if (!region?.isConnected || region.closest('[hidden], [inert]') || !permitted() || liveReview.current !== review
+        || !stepNavigation.current() || !stepNavigation.focusCurrent()) return;
+      focusedStepNavigation.current = stepNavigation;
+      const focused = region.ownerDocument.activeElement;
+      if (focused !== stepNavigation.origin && focused !== region.ownerDocument.body) return;
+      region.focus({ preventScroll: true }); region.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [stepNavigation, review, allowed, busy]);
+  const recoveredOrder = business?.kind === 'order' && business.status === 'committed'
+    && (expectedProposal || !steps.some(step => taskHumanStepKey(step) === taskHumanStepKey(business))) ? business : null;
+  const recoveredSettings = business?.kind === 'settings' && business.status === 'committed'
+    && !steps.some(step => taskHumanStepKey(step) === taskHumanStepKey(business)) ? business : null;
+  const rememberedDecisions = [...(reviewMemories.get(presentationSignal)?.decisions.values() ?? [])]
+    .filter(query => query.taskId === taskId && (runId === undefined || query.runId === runId) && matchesFocusedDecision(query));
+  const remembered = (decisionSelection?.owner === owner
+    ? rememberedDecisions.find(query => decisionLocatorKey(query) === decisionSelection.key) : undefined) ?? rememberedDecisions.at(-1);
+  const pendingAtFocus = original && original !== 'invalid' && matchesFocusedDecision(original) ? original : null;
+  const continuationAtFocus = continuation && continuation !== 'invalid' && matchesFocusedDecision(continuation) ? continuation : null;
+  const rememberedAtFocus = remembered && (decisionFocus ? !pendingAtFocus : !original && !continuation) ? remembered : undefined;
+  const decisionRecord = receipt?.receipt.kind === 'recorded' ? receipt.receipt.record : null;
+  if (!allowed || materialOwner.current !== owner) return null;
+  const decisionActions = <>
+    {pendingAtFocus && <ActionButton label={t('核对原决定收据')} disabled={busy} onAction={() => readDecisionReceipt()} />}
+    {rememberedAtFocus && <div className="panel-toolbar">
+      {rememberedDecisions.length > 1 && <Select aria-label={label('选择原决定', 'Select original decision')}
+        value={decisionLocatorKey(rememberedAtFocus)} disabled={busy}
+        options={rememberedDecisions.map(query => ({ value: decisionLocatorKey(query),
+          label: `${label('提案版本', 'Proposal version')} ${query.proposal.proposalRevision} · ${safeDisplayText(query.stepId, 36)}` }))}
+        onChange={key => {
+          if (!permitted() || flight.current || requestedOwner.current !== requestScope
+            || !rememberedDecisions.some(query => decisionLocatorKey(query) === key)) return;
+          setDecisionSelection({ owner, key }); setReceipt(null);
+        }} />}
+      <ActionButton label={label('重读已核对的原决定', 'Reread a verified decision')} disabled={busy}
+        onAction={() => readDecisionReceipt(rememberedAtFocus)} />
+    </div>}
+  </>;
+  const decisionResult = <>
+    {receipt && <p role="status" aria-live="polite">{t(receipt.receipt.kind === "recorded"
+      ? receipt.receipt.record.decision === "approved" ? "原批准已记录，不代表业务已执行。" : "原拒绝已记录，不代表业务已回滚。"
+      : "原决定尚未确认，保留原引用，不自动重试或推断未提交。")}</p>}
+    {decisionRecord && <p className="muted" style={{ overflowWrap: 'anywhere' }}>
+      {label('原决定收据', 'Original decision receipt')} {safeDisplayText(decisionRecord.approvalId, 191)} ·
+      {' '}{label('提案', 'Proposal')} {safeDisplayText(decisionRecord.proposalId, 36)} ·
+      {' '}{label('版本', 'Version')} {decisionRecord.proposalRevision} · {formatTimestamp(decisionRecord.issuedAt).value}
+    </p>}
+  </>;
+  if (focusedReceiptOnly) {
+    if (!pendingAtFocus && !rememberedAtFocus && !receipt) return null;
+    return <section aria-label={label('原决定收据', 'Original decision receipt')} aria-busy={busy}>
+      {decisionActions}{decisionResult}
+      {message && <Alert type="warning" title={message} />}
+    </section>;
+  }
+  return <section aria-label={t(receiptOnly ? '原订单收据' : '原提案人工审阅')} aria-busy={busy}>
+    {!receiptOnly && <>
     <p className="muted">{t("批准与继续执行分开确认。")}</p>
-    {requestedProposal && <p>{t('已定位原提案。读取原业务步骤并审阅后，再明确决定。')}</p>}
+    {expectedProposal && <p>{t('本次准备的提案')}: {safeDisplayText(expectedProposal.proposal.proposalId, 36)}
+      {' · '}{t('提案版本')}: {expectedProposal.proposal.proposalRevision}</p>}
+    {review && readOnlyReview && <p role="status">{label('正在查看原决定对应的提案。请另行读取当前审批材料以作出决定。',
+      'Viewing the proposal associated with the original decision. Read the current review to take action.')}</p>}
+    {review && !readOnlyReview && !matchesExpectedProposal(review) && <Alert type="warning"
+      title={t('当前展示的是原决定对应的提案；本次准备的提案须另行读取审阅，不能沿用此材料批准或继续。')} />}
+
+    {requestedProposal && !expectedProposal && <div className="panel-toolbar">
+      <p>{t('已定位原提案。读取原业务步骤并审阅后，再明确决定。')}</p>
+      {!decisionFocus && <Button disabled={busy || !!original || !!continuation} onClick={leaveRequestedProposal}>{t('改选原任务步骤')}</Button>}
+    </div>}
     <div className="panel-toolbar">
-      <ActionButton label={t("读取原业务步骤")} disabled={busy || !!original || !!continuation} onAction={readSteps} />
+      {!decisionFocus && stepNavigation && stepNavigation.current() && <ActionButton label={t('核对计划所选原审批')} disabled={busy || !!original || !!continuation}
+        onAction={() => readReview(undefined, false, stepNavigation)} />}
+      {decisionFocus && requestedProposal ? <ActionButton label={label('审阅指定原提案', 'Review the specified original proposal')}
+        disabled={busy || !!original || !!continuation} onAction={() => readReview()} />
+        : expectedProposal ? <ActionButton label={t('审阅本次新提案')} disabled={busy || !!original || !!continuation}
+          onAction={() => readReview()} /> : !decisionFocus && <>
+      <ActionButton label={t(!steps.length && stepPreference()?.step ? '读取并恢复原步骤选择' : '读取原业务步骤')}
+        disabled={busy || !!original || !!continuation} onAction={readSteps} />
       {!!steps.length && <><label id={labelId}>{t("原业务步骤")}</label><Select aria-labelledby={labelId} value={selected}
         disabled={busy || !!original || !!continuation} options={steps.map(step => ({ value: `${step.runId}:${step.stepId}`, label: safeDisplayText(step.stepId, 36) }))}
         onChange={(value: unknown) => {
+          if (!permitted() || flight.current) return;
           const next = typeof value === 'string' ? value : null;
+          if (next !== null && !steps.some(step => taskHumanStepKey(step) === next)) return;
+          const step = steps.find(item => taskHumanStepKey(item) === next);
+          rememberStep({ ...(step ? { step: { runId: step.runId, stepId: step.stepId } } : {}),
+            dismissedRequest: requestedProposal && next !== taskHumanStepKey(requestedProposal) ? requestedSourceKey : dismissedRequest });
+          if (requestedProposal && next !== taskHumanStepKey(requestedProposal)) {
+            setDismissedRequest(requestedSourceKey); requestedOwner.current = null;
+          }
           const source = reviewedOrder.current;
           if (source && next !== `${source.runId}:${source.stepId}`) reportOrderReview(null);
+          liveReview.current = null;
           setSelected(next); setReview(null); setReceipt(null); setBusiness(null);
         }} />
-        <ActionButton label={t("审阅当前等待提案")} disabled={!selected || busy || !!original || !!continuation} onAction={readReview} /></>}
-      <ActionButton label={t("读取原业务结果")} disabled={busy || !selected && (!original || original === "invalid") && (!continuation || continuation === "invalid")}
-        onAction={() => run(async signal => {
-          setBusiness(null);
-          const target = steps.find(step => `${step.runId}:${step.stepId}` === selected)
-            ?? (original && original !== "invalid" ? { taskId, runId: original.runId, stepId: original.stepId }
-              : continuation && continuation !== "invalid" ? { taskId, runId: continuation.runId, stepId: continuation.stepId } : null);
-          if (!target) throw Error("AI_RESOURCE_UNAVAILABLE");
-          const query = taskHumanStepQuery(taskId, target);
-          const result = await aiTaskCenterApi.business(query, signal);
-          if (!same(signal)) return;
-          if (!originalBusinessObservation(result, query)) throw Error("AI_RESOURCE_UNAVAILABLE");
-          setBusiness(result);
-          // Preserve each independently authorized original observation while
-          // selecting its successor. Refresh/access failure clears the group;
-          // neither step success nor absence is promoted to a business fact.
-          setStepObservations(previous => ({ ...previous, [taskHumanStepKey(query)]: structuredClone(result) }));
-          if (result.status === "committed") { sessionStorage.removeItem(continueKey); setContinuation(null); }
-        })} />
+        <ActionButton label={t("审阅当前等待提案")} disabled={!selected || busy || !!original || !!continuation} onAction={() => readReview()} /></>}
+      </>}
+      {!decisionFocus && <ActionButton label={t(expectedProposal ? '核对本次原订单收据' : '读取原业务结果')}
+        disabled={busy || !expectedProposal && !selectedTarget && (!original || original === 'invalid') && (!continuation || continuation === 'invalid')}
+        onAction={() => readBusiness()} />}
     </div>
-    <TaskActionResults steps={steps} observations={stepObservations} identity={identity}
-      current={() => active.current.current() && requestedOwner.current === requestedKey} onAccessDenied={onAccessDenied} />
-    {message && <Alert type="warning" title={message} />}
-    {original === "invalid" && <Alert type="warning" title={t("原决定引用不可读取。请通过原业务页核对，不再提交新决定。")}/>}
-    {continuation && <Alert type="warning" title={t(continuation === "invalid" ? "原继续引用不可读取，请通过原业务页核对。"
+    {receiptBasisCurrent && !expectedProposal && !decisionFocus && <TaskActionResults steps={steps} observations={stepObservations} identity={identity}
+      current={receiptCurrent} onReceiptUnavailable={withdrawReceipt} orderReturn={orderReturn} />}
+    {!decisionFocus && original === "invalid" && <Alert type="warning" title={t("原决定引用不可读取。请通过原业务页核对，不再提交新决定。")}/>}
+    {decisionFocus && ((original && !pendingAtFocus) || (continuation && !continuationAtFocus)) && <Alert type="warning" title={label(
+      '请先在原任务记录核对其他待核操作。', 'Check other outstanding operations in the original task record first.')} />}
+    {(decisionFocus ? continuationAtFocus : continuation) && <Alert type="warning" title={t(continuation === "invalid" ? "原继续引用不可读取，请通过原业务页核对。"
       : "原继续尚待业务收据核对。不得再次继续、换任务重做或推断业务未执行。")}/>}
-    {original && original !== "invalid" && <ActionButton label={t("核对原决定收据")} disabled={busy} onAction={() => run(async signal => {
-      setReceipt(null); observe(await aiTaskCenterApi.decisionReceipt(structuredClone(original), signal), original, signal);
-    })} />}
-    {review && <><VisibleObservationBoundary kind="card" ready={hasOrderReviewMaterial(review) && active.current.current() && Number.isFinite(expires) && expires > Date.now()}
+    {decisionActions}
+    {review && <>
+      {needsFreshReview && writesAllowed && !original && !continuation && !expired && review.review.proposal.status !== 'superseded' &&
+        <Alert type="info" title={label('任务控制已变化，请重新审阅后再决定或继续。',
+          'Task control changed. Review the proposal again before deciding or continuing.')}
+          action={<ActionButton disabled={busy} label={label('重新审阅原提案', 'Review the original proposal again')}
+            onAction={() => readReview(undefined, !!requestedProposal)} />} />}
+      {!readOnlyReview && !busy && !original && !continuation && (expired || review.review.proposal.status === 'superseded') && <>
+        <Alert type="warning" title={t(review.review.proposal.status === 'superseded'
+          ? '原提案已有后续版本，请重新读取原步骤并审阅。'
+          : '原提案或报价已到期，请重新读取后审阅。')} />
+        <ActionButton label={decisionFocus ? label('重新读取指定原提案', 'Reread the specified original proposal')
+          : t(review.review.proposal.status === 'superseded' ? '重新读取原业务步骤' : '重新读取当前提案')}
+          disabled={busy} onAction={!decisionFocus && review.review.proposal.status === 'superseded' ? readSteps : () => readReview()} />
+      </>}
+      <div ref={reviewRegion} tabIndex={-1} aria-label={t('原审批材料')}><VisibleObservationBoundary kind="card" ready={!readOnlyReview && hasOrderReviewMaterial(review) && permitted() && !expired
+        && review.review.proposal.status !== 'superseded'}
       reference={{ taskId, runId: review.runId, source: { kind: 'approval_card', stepId: review.stepId,
         proposalId: review.review.proposal.payload.proposalId, proposalRevision: review.review.proposal.payload.revision } }}>
-      <TaskHumanReviewDetails value={review} /></VisibleObservationBoundary><div className="panel-toolbar">
+      <TaskHumanReviewDetails value={review} /></VisibleObservationBoundary></div>
+      {(!readOnlyReview || onOpenPlan) && <div className="panel-toolbar">
+      {onOpenPlan && <Button htmlType="button" onClick={event => {
+        if (permitted() && !flight.current && liveReview.current === review && observationKey === observationOwner.current
+          && requestedOwner.current === requestScope) onOpenPlan(review, event.currentTarget);
+      }}>{t('查看此步骤的原计划')}</Button>}
+      {!readOnlyReview && !needsFreshReview && writesAllowed && <>
       <ConfirmAction key={`approve:${review.review.proposal.payloadHash}`} label={t("批准这份提案")}
         prompt={t("已核对原对象、金额或差异、版本及有效期？仅记录批准，不执行业务。")}
-        doneLabel={t("决定已记录，业务未执行")} disabled={!canDecide} onConfirm={() => decide("approve")} />
+        doneLabel={t("决定已记录，业务未执行")} disabled={!canDecide} onStateChange={approval.onStateChange} onConfirm={() => decide("approve")} />
       <ConfirmAction key={`reject:${review.review.proposal.payloadHash}`} label={t("拒绝这份提案")}
         prompt={t("确认拒绝这份原提案？不会取消已发生的业务操作。")}
-        doneLabel={t("决定已记录")} disabled={!canDecide} onConfirm={() => decide("reject")} />
+        doneLabel={t("决定已记录")} disabled={!canDecide} onStateChange={rejection.onStateChange} onConfirm={() => decide("reject")} />
       <ConfirmAction key={`continue:${review.checkpointRef}:${review.taskRevision}`} label={t(rejectionContinuation ? "交原运行器处理拒绝" : "核对原批准并继续")}
         prompt={t(rejectionContinuation
           ? "确认交原运行器处理这份已记录的拒绝？这不会批准提案或回滚已发生业务，完成后仍须核对原任务和业务收据。"
           : "确认交由原运行器执行这份已批准提案？服务器将再次核对权限、原计划、资源和Core条件，执行后需读取原业务收据。")}
-        doneLabel={t("运行应答已返回，请核对业务收据")} disabled={!canContinue} onConfirm={continueOriginal} />
-    </div></>}
-    {receipt && <p role="status" aria-live="polite">{t(receipt.receipt.kind === "recorded"
-      ? receipt.receipt.record.decision === "approved" ? "原批准已记录，不代表业务已执行。" : "原拒绝已记录，不代表业务已回滚。"
-      : "原决定尚未确认，保留原引用，不自动重试或推断未提交。")}</p>}
-    {business && <div role="status" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
+        doneLabel={t("运行应答已返回，请核对业务收据")} disabled={!canContinue} onStateChange={resume.onStateChange} onConfirm={continueOriginal} />
+      </>}
+    </div>}</>}
+    {decisionResult}
+    {receipt?.receipt.kind === 'recorded' && (!review || !readOnlyReview) && !original && !continuation && <ActionButton
+      label={t('审阅这份决定的原提案')} disabled={busy} onAction={() => readReview(receipt)} />}
+    </>}
+    {receiptOnly && <ActionButton label={t('核对本次原订单收据')} disabled={busy || !expectedProposal || !readReceiptOnReturn}
+      onAction={() => readBusiness(true)} />}
+    {message && <Alert type="warning" title={message} />}
+    {receiptBasisCurrent && business && <div role="status" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
       <p>{t("业务观察时间")}: {formatTimestamp(business.observedAt).value}</p>
       {business.status === "committed" ? business.kind === "order"
         ? <p>{t("原Core订单已确认提交")}: {safeDisplayText(business.order.id, 191)} · {t("当前状态")}: {safeDisplayText(business.order.status, 128)}</p>
         : <p>{t("原设置修改已确认提交")}: {t("结果修订")} {business.receipt.resultRevision} · {formatTimestamp(business.receipt.committedAt).value}</p>
         : <p>{t(business.status === "unknown" ? "原业务结果待核对，不能自动重试。" : "尚未观察到原业务收据，不证明未提交。")}</p>}
       <p>{t("订单创建不等于付款或履约完成；设置历史收据不等于之后没有其他修改。")}</p>
+      {business.kind === 'order' && business.status === 'committed' && onOpenOrderReceipt && <Button htmlType="button" size="small" variant="outlined"
+        onClick={event => { if (receiptCurrent() && !flight.current && liveBusiness.current === business) onOpenOrderReceipt(business, event.currentTarget); }}>
+        {t('在成果中查看原订单收据')}</Button>}
+      {recoveredOrder && <OriginalOrderReceiptLink key={JSON.stringify([owner, recoveredOrder.runId, recoveredOrder.stepId,
+        recoveredOrder.order.id, recoveredOrder.order.quoteId, recoveredOrder.observedAt])}
+        orderId={recoveredOrder.order.id} taskId={taskId} identity={identity} returnTo={orderReturn?.(recoveredOrder)}
+        current={() => receiptCurrent() && !flight.current && liveBusiness.current === recoveredOrder}
+        onAccessDenied={() => {
+          if (!owns()) return;
+          reviewMemories.delete(presentationSignal); setDecisionSelection(null); withdrawMaterial(); reportOrderReview(null);
+          active.current.onAccessDenied();
+        }} readOriginal={async signal => {
+          // Recovery may precede the step-list read. The original operation
+          // receipt supplies the exact query; each GUI entry verifies it again.
+          const query = taskHumanStepQuery(taskId, recoveredOrder);
+          try {
+            const original = await aiTaskCenterApi.business(query, signal);
+            if (originalBusinessObservation(original, query) && original.kind === 'order' && original.status === 'committed'
+              && original.order.id === recoveredOrder.order.id && original.order.quoteId === recoveredOrder.order.quoteId) return original.order.id;
+            if (!signal.aborted) withdrawReceipt(recoveredOrder, recoveredOrder);
+            return null;
+          } catch (error) {
+            if (!signal.aborted && conversationReceiptUnavailable(error)) withdrawReceipt(recoveredOrder, recoveredOrder);
+            throw error;
+          }
+        }} />}
+      {recoveredSettings && <OriginalSettingsReceiptLink key={JSON.stringify([owner, recoveredSettings.runId,
+        recoveredSettings.stepId, recoveredSettings.receipt])} receipt={recoveredSettings.receipt} taskId={taskId} identity={identity}
+        current={() => receiptCurrent() && !flight.current && liveBusiness.current === recoveredSettings}
+        onAccessDenied={() => {
+          if (!owns()) return;
+          reviewMemories.delete(presentationSignal); setDecisionSelection(null); withdrawMaterial(); reportOrderReview(null); active.current.onAccessDenied();
+        }} readOriginal={async signal => {
+          const query = taskHumanStepQuery(taskId, recoveredSettings);
+          try {
+            const original = await aiTaskCenterApi.business(query, signal);
+            if (originalBusinessObservation(original, query) && original.kind === 'settings' && original.status === 'committed'
+              && displaySame(original.receipt, recoveredSettings.receipt)) return original.receipt;
+            if (!signal.aborted) withdrawReceipt(recoveredSettings, recoveredSettings);
+            return null;
+          } catch (error) {
+            if (!signal.aborted && conversationReceiptUnavailable(error)) withdrawReceipt(recoveredSettings, recoveredSettings);
+            throw error;
+          }
+        }} />}
     </div>}
   </section>;
 }

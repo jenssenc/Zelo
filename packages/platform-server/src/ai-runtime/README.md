@@ -33,6 +33,8 @@ import { createPersistentAiTaskRunner, type AiTaskRunnerDependencies }
 
 `unknown`、取消和等待超时均不证明回滚或可以重发。恢复仍使用原 task/run/action、当前权限、fencing、工具版本及原收据；累计资源不能清零。`readInterrupted` 只读原持久化收据，`reconcile` 也不能被替换成第二次执行。
 
+正式计划可携带 `@rental-os/platform-contracts/ai-goal-plan` 的目标绑定及版本图。Runner 校验 DAG、根 Task／当前 Run、执行节点顺序、registrationRef、工具／版本、原操作类型及资源上限与实际计划一致，随后仍只运行原 `steps`。图不会成为另一条执行队列；Core 检查点、原批准和每次新动作的权威由所属持久化参加者复验。目标正文仍由原输入读口管理，预期条件和图节点终态不代替实际目标核验。未扩展计划保持原执行和恢复语义。
+
 人工输入的等待提交失去应答时，`inputs.afterSucceeded` 只能在当前权限下读回原问题摘要、原转换、Task/Run 修订及仍持有的同一 fencing 租约后，返回 `input_wait_commit_observed`。Runner 据此关闭当前仍在运行的原计量段，调用仍返回 `AI_RESULT_UNKNOWN` 并要求核对原收据；不释放租约或重提问题。原证据不可读或已变化时，计量占用保持未知，不生成新的完成事实。相关行为见[输入持久化与恢复用例](../../../../tests/ai-native-task-input-persistence.test.cjs)。
 
 此出口覆盖通用任务推进。现有完整 AI 请求工厂、模型 Gateway、数据与场景适配的装配范围分别见 [AI 服务端](../../../ai-native-server/README.md)；Core 的 AI 贡献仍须受控发布和当前授权，不能通过 Runner 扫描 API 自动补工具。

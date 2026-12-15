@@ -77,7 +77,6 @@ function createMemoryBuild(build) {
   // 正式安装的 deps 可位于工作树 output 下；沿构建器同一锁/版本/真实路径校验读取，
   // 不把它当作缺失的 Git 源码，也不开放其它临时目录或默认生成 Client。
   const readable = file => {
-    if (exists(file)) return true;
     const target = slash(mapped(file));
     if (inside(build.deps, target)) return build.dependencyPath(target);
     return !generated(file)
@@ -92,11 +91,14 @@ function createMemoryBuild(build) {
   api.existsSync = file => exists(file) || readable(file) && fs.existsSync(mapped(file));
   api.realpathSync = file => {
     if (exists(file)) return path.resolve(file);
+    if (!readable(file)) return memory.realpathSync(key(file)).slice(1);
     return fs.realpathSync(mapped(file));
   };
   api.realpathSync.native = api.realpathSync;
   api.readdirSync = (file, options) => {
     const found = new Map();
+    // 内存目录不授予磁盘读权。原包目录只能枚举固定快照及本次产物，
+    // 否则未入快照的活动 WIP 会混入完整包校验。
     if (readable(file) && fs.existsSync(mapped(file))) {
       for (const entry of fs.readdirSync(mapped(file), options)) found.set(typeof entry === 'string' ? entry : entry.name, entry);
     }

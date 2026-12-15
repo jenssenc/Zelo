@@ -9,7 +9,7 @@ import { ADMIN_UI_CORNER_RADIUS_DEFAULT, ADMIN_UI_CORNER_RADIUS_DEFAULTS, ADMIN_
 export const ADMIN_FONT_FAMILY =
   "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif";
 
-export const ADMIN_DEFAULT_PRIMARY_COLOR = "#353535";
+export const ADMIN_DEFAULT_PRIMARY_COLOR = "#2563EB";
 /** Neutral hierarchy follows UIArc in both themes. Status and tenant accent remain separate roles. */
 export const ADMIN_CONTENT_TONES = {
   primary: "var(--foreground)",
@@ -60,6 +60,7 @@ export const ADMIN_LAYOUT_SPACING = {
   contextInlineStart: "var(--space-5)",
   contextInlineEnd: "var(--space-3)",
   pageTop: "0px",
+  tenantPageTop: "16px",
   headerContent: "var(--space-2)",
   tabsContent: "var(--space-2)",
   listToolbar: "var(--space-2)",
@@ -70,7 +71,7 @@ export const ADMIN_LAYOUT_SPACING = {
 export const ADMIN_DASHBOARD_METRICS = { cardMinWidth: 200 } as const;
 export const ADMIN_INSIGHT_METRICS = { gap: 20, panelPadding: 20, donutSize: 176, donutThickness: 18, contributionHeight: 300 } as const;
 export const ADMIN_SETTINGS_METRICS = { navWidth: 192, compactAt: 720 } as const;
-export const ADMIN_PERMISSION_MATRIX_METRICS = { labelWidth: 288, roleWidth: 184, compactLabelWidth: 164, compactRoleWidth: 172 } as const;
+export const ADMIN_PERMISSION_MATRIX_METRICS = { labelWidth: 284, roleWidth: 164, compactLabelWidth: 164, compactRoleWidth: 164 } as const;
 /** Detail pages read left to right: business context, then a compact ledger summary. */
 export const ADMIN_DETAIL_LAYOUT = { summaryWidth: ADMIN_CONTROL_WIDTH.wide, accountLabelWidth: ADMIN_CONTROL_WIDTH.select } as const;
 /** 52px ordinary rows; text stacks use compact lines while interactive targets retain 32px. */
@@ -90,7 +91,7 @@ export const ADMIN_LOGIN_METRICS = { titleSize: 40, titleLineHeight: 44, titleWe
 /** App sidebar geometry for Chinese menus; source primitives retain their original defaults. */
 export const ADMIN_SIDEBAR_METRICS = { expandedWidth: 240, collapsedWidth: 48, mobileWidth: 288, menuHeight: 32, submenuHeight: 32, menuGap: 2, groupLabelHeight: 24, iconSize: 18, triggerSize: 28, avatarSize: 32, submenuMinWidth: 160 } as const;
 /** Match the breadcrumb centre from the sidebar's outer inset, including the panel border. */
-export const ADMIN_SHELL_METRICS = { panelInset: 8, sidebarWidth: 248, sidebarCollapsedWidth: 56, topRowHeight: ADMIN_LAYOUT_SPACING.contextHeight + 2, workspaceHeight: 48, workspaceMarkSize: 22, platformMarkSize: 24, triggerSize: 32, accountHeight: 44, tenantNameSize: 13, tenantNameLineHeight: 18, workspaceNameSize: 12, workspaceNameLineHeight: 14 } as const;
+export const ADMIN_SHELL_METRICS = { panelInset: 8, sidebarWidth: 248, sidebarDefaultExpandedWidth: 256, sidebarMinWidth: 224, sidebarMaxWidth: 384, sidebarCollapsedWidth: 56, workspacePanelDefaultWidth: 360, agentWorkspaceDefaultWidth: 468, workspacePanelMinWidth: 320, workspacePanelMaxWidth: 760, topRowHeight: ADMIN_LAYOUT_SPACING.contextHeight + 2, workspaceHeight: 48, workspaceMarkSize: 22, platformMarkSize: 24, triggerSize: 32, accountHeight: 44, tenantNameSize: 13, tenantNameLineHeight: 18, workspaceNameSize: 12, workspaceNameLineHeight: 14 } as const;
 /** UIArc screen-shell: width and submenu height share the same non-overshooting spring. */
 export const ADMIN_SIDEBAR_REFERENCE_MOTION = {
   layout: { type: "spring", visualDuration: 0.3, bounce: 0 },
@@ -98,10 +99,34 @@ export const ADMIN_SIDEBAR_REFERENCE_MOTION = {
   contentEnter: { duration: 0.2 },
   contentExit: { duration: 0.14 },
 } as const;
+/** One sRGB channel per neutral. Brand and status palettes must never tint the shell or its text. */
+function neutralPalette<Roles extends string>(channels: Record<Roles, number>) {
+  return Object.fromEntries(Object.entries<number>(channels).map(([role, value]) => {
+    if (!Number.isInteger(value) || value < 0 || value > 255) throw new RangeError(`Invalid neutral channel for ${role}`);
+    return [role, "#" + value.toString(16).padStart(2, "0").repeat(3).toUpperCase()];
+  })) as Readonly<Record<Roles, string>>;
+}
+
+export const ADMIN_NEUTRAL_COLORS = {
+  light: neutralPalette({
+    background: 255, surface: 255, raised: 255, muted: 248,
+    sidebar: 247, head: 250, hover: 242, selected: 233,
+    foreground: 23, body: 48, secondary: 82, subdued: 105, disabled: 145,
+    border: 229, subtleBorder: 239, strongBorder: 203,
+  }),
+  dark: neutralPalette({
+    // Original UIArc zero-chroma steps at L = .19, .215, .24 and .26.
+    background: 20, surface: 25, raised: 31, muted: 36,
+    sidebar: 20, head: 36, hover: 40, selected: 52,
+    foreground: 242, body: 214, secondary: 180, subdued: 161, disabled: 121,
+    border: 49, subtleBorder: 43, strongBorder: 74,
+  }),
+} as const;
+
 /** Status ink and surface are paired independently of the tenant brand color. */
 export const ADMIN_STATUS_COLORS = {
-  light: { success: ["#15803D", "#ECFDF3"], warning: ["#B45309", "#FEF6E7"], error: ["#BE123C", "#FFF1F2"], info: ["#1D4ED8", "#EFF6FF"], neutral: ["#4B5563", "#F3F4F6"] },
-  dark: { success: ["#6EE7B7", "#122B22"], warning: ["#FCD34D", "#332512"], error: ["#FDA4AF", "#381922"], info: ["#93C5FD", "#172742"], neutral: ["#CBD5E1", "#272B33"] },
+  light: { success: ["#15803D", "#ECFDF3"], warning: ["#B45309", "#FEF6E7"], error: ["#BE123C", "#FFF1F2"], info: ["#1D4ED8", "#EFF6FF"], neutral: [ADMIN_NEUTRAL_COLORS.light.secondary, ADMIN_NEUTRAL_COLORS.light.hover] },
+  dark: { success: ["#6EE7B7", "#122B22"], warning: ["#FCD34D", "#332512"], error: ["#FDA4AF", "#381922"], info: ["#93C5FD", "#172742"], neutral: [ADMIN_NEUTRAL_COLORS.dark.body, ADMIN_NEUTRAL_COLORS.dark.hover] },
 } as const;
 
 const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/u;
@@ -235,6 +260,7 @@ export function applyAdminTypographyTokens(root: HTMLElement) {
     "--rental-choice-text-selected": ADMIN_CHOICE_STYLE.selectedText,
     "--rental-choice-weight": String(ADMIN_CHOICE_STYLE.weight),
     "--rental-layout-page-top-gap": ADMIN_LAYOUT_SPACING.pageTop,
+    "--rental-tenant-page-top": ADMIN_LAYOUT_SPACING.tenantPageTop,
     "--rental-layout-context-height": px(ADMIN_LAYOUT_SPACING.contextHeight),
     "--rental-layout-context-optical-inset": ADMIN_LAYOUT_SPACING.contextOpticalInset,
     "--rental-layout-context-inline-start": ADMIN_LAYOUT_SPACING.contextInlineStart,

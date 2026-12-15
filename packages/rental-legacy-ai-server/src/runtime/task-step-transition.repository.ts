@@ -13,6 +13,8 @@ import { aiTaskAccessFromContext, AiTaskRepositoryError, type AiTaskRepositoryAu
 import { aiPersistenceScopeColumns } from "./persistence-scope";
 import { evaluateAiStepTransitionDraft } from "./task-transition-draft";
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { assertOriginalGuiStepDispatchIn } from './task-gui-step-guard';
 
 const id = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);
 const revision = z.number().int().min(1).max(4294967294);
@@ -148,6 +150,14 @@ const originalWork = async () => {
         }
         const eventCount = terminalModel ? 2n : 1n;
         if (task.revision !== input.expectedTaskRevision || task.eventCursor < 0n || task.eventCursor > 18446744073709551615n - eventCount) throw conflict();
+        const { scope, actorId, actorKind, audience } = initial.access;
+        if (hasRentalBusinessTenantFence() && initial.grant.next.outcome.status === 'running'
+          && actorKind === 'USER' && audience === 'OPERATOR' && scope.kind === 'WORKSPACE' && scope.tenantId) {
+          // The next Step has not started. The control command takes this
+          // same Task lock before recording its decision; old receipts and
+          // terminal acknowledgements never pass through the dispatch gate.
+          await assertOriginalGuiStepDispatchIn(tx, task, scope.tenantId, actorId);
+        }
         writeAttempted = true;
         const reserved = await tx.aiTask.updateMany({
           where: { ...initial.access.where, scopeId: task.scopeId, revision: task.revision, eventCursor: task.eventCursor, status: task.status, cancelRequestedAt: task.cancelRequestedAt },
@@ -218,7 +228,9 @@ const originalWork = async () => {
 };
 const newWork = initial.grant.next.outcome.status === 'running';
 return newWork || this.delivery ? this.transactions.withAiTaskTransaction(tx,
-  { kind: newWork ? 'task' : 'task_control', taskId: input.taskId }, originalWork) : originalWork();
+  // A start supplies the concrete registered Step, so current tool restrictions
+  // are checked before its CAS. Terminal delivery remains original task control.
+  newWork ? { kind: 'step', stepId: input.stepId } : { kind: 'task_control', taskId: input.taskId }, originalWork) : originalWork();
 }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 10000 });
       if (this.delivery) {
         const context = await this.delivery.resolve(input.taskId, 'read_step_terminal');

@@ -1,6 +1,46 @@
 # 公共平台与 Core 宿主
 
+客户网站采用公共租户账号时，从 `/client-access` 选择 [composePlatformClientCoreHttpAccess](src/platform-client-core-http-access.ts)，配合[显式客户认证与 Guard](../platform-server/src/modules/client-auth/README.md)。它复用原 Core 授权／成员／部署和统一期限，领域客户关系及提交点仍由 Core 核验，不将 `client` 转换成 `operator`。
+
 `@rental-os/platform-core-host` 把标准 Core 授权、绑定和 HTTP 接到真实公共身份、当前角色、有限数据库事务、订阅与审计。它不依赖 `apps/api`、Rental、shared 行业合同或生成的 Prisma 模型。具体 Core 和所需数据观察由宿主显式选择。[正式出口](package.json) · [公共身份服务](../platform-server/README.md) · [Core 合同](../core-contracts/README.md)
+
+## 企业工作能力配置
+
+[公共应用工厂](src/platform-core-application.ts) 装配 [企业配置服务](src/platform-core-ai-configuration.ts)，由 [Controller](src/core-ai-configuration.controller.ts)、原 Guard 和 [正式合同/OpenAPI](../core-contracts/src/ai-http.ts) 接入五个 POST 入口，前缀为 `/api/platform/core-host/ai-configuration/`：`configurations/read`、`templates/read`、`read`、`change`、`operations/read`。需要当前租户管理员，或全数据范围及原 `system:user:manage` 权限；管理能力不授予任何业务工具权限。旧应用不提供此服务时明确返回不可用。零Core或未贡献AI的Core没有可执行模板。
+
+已有配置目录按原租户、配置命名空间和当前版本行，以稳定 ID 游标每页最多100条投影 Core／模板版本、开关及修订；不返回人员、限制正文或操作历史。模板撤下、Core 停用或当前目录读取失败不隐藏原配置。每页重核原管理身份，校验记录归属和完整性；游标不授予权限，也不提供跨页快照保证。
+
+[存储](src/core-ai-configuration.store.ts) 使用原 `SystemParameterSet` 的独立命名空间，原租户/主体锁先于配置锁。当前配置、不可变原操作及 `OperationLog` 在同一事务提交，原键精确定位收据。当前配置缺失但有历史记录时拒绝重新初始化。应答未知只查询原操作；原结果查询仍验证当前管理员与原提交人，不因模板卸载或后续停用而抹掉记录。此能力不新增表、迁移或业务执行账。
+
+保存采用修订比较，核验标准模板上限、精确模板摘要以及原成员/角色的租户归属和启用状态。只关闭原开关时允许保留旧配置，避免模板缺失、Core停用或被分配人员失效阻碍停止新工作。启用或修改配置须重新核验。模板摘要包含Core实现版本和原能力/工具版本元数据；不序列化或执行 schema 对象，旧版本的实际实现仍由部署来源负责保留。
+
+启用时，[配置服务](src/platform-core-ai-configuration.ts)对收紧后的工具集合逐项检查结果读取路径。每一步都要匹配登记版本并能到达只读终点。缺少依赖、同一版本有歧义或间接成环时，不能保存为已启用。成员目录按当前权限再次计算可用集合，单项撤权只移除它和依赖它的动作。停新及按原操作键查回执沿原路径办理。
+
+结果读取还须覆盖上游动作声明的每种业务范围。例如写入仅限容器、原结果仅能从租户范围读取时，该组合不予启用。成员目录不会自动把容器操作提升到租户范围。已保存的旧配置按同一条件过滤受影响的动作，其他可用能力和历史读取各自复权。
+
+`composePlatformCoreAiConfiguration(...).readMemberRestrictions(tx, reference)` 是当前operator原事务内的附加限制读取，不是HTTP授权票据。它按当前配置、明确分配、启用中的原角色、原业务权限、Core使用权与部署/订阅取交集，并保留只读核对路径。原用户投影为管理展示保留停用角色，因此这里另核角色启用状态；管理员身份本身不绕过能力分配。结果含 `executionGranted: false`，不得缓存为执行许可，不能在身份事务内调用模型或外部服务。
+
+成员目录、原会话绑定和逐次工具检查使用同一份成员可用能力集合。每个草稿或正式动作的 `reconcileRead` 须在收紧后的模板内按准确版本找到获权的只读能力。读取项若还依赖其他读取项，须一直核至末端。缺项、版本不符或循环时撤下依赖它的动作，同模板中无关的能力仍可独立使用。历史原结果仍按原对象与历史读权核对。
+
+同一服务的会话接点不增加 HTTP 路由或数据库写入：
+
+- `captureConversationBinding(tx, reference)` 在当前 operator 原事务内核权，返回冻结的主体／Core／模板版本／摘要／创建时配置修订及当前限制。原会话生产者须在同一 Native 事务保存绑定和原创建收据；原键重放先读原收据，不能重新捕获或改变旧绑定。
+- `readConversationRestrictions(tx, persistedBinding)` 只接原会话记录中的绑定，核当前主体和准确模板，重读启用状态、分配、权限、部署／订阅及限制。配置修订前进时采用当前限制，低于创建时修订、摘要变化或空绑定均拒绝新工作；不补造历史绑定。
+- `readConversationToolRestrictions(tx, persistedBinding, tool)` 在上述检查后核实际工具代码和版本，拒绝已被企业或成员权限排除的工具。`minimumApprovalRequired` 只描述模板和企业配置的审批下限；`policy_conditional` 仍由原政策求值，返回值不证明已获批准。
+
+这些接点只适用于原请求的当前 operator。调用方继续核原会话拥有者、AI scope／业务范围、原 Task／Run、对象／用途、批准及资源账；worker须通过原任务主体权威接入，不能伪造 ALS。绑定与限制不可跨事务缓存；受理后的模型／外部调用不能持有这些身份锁。停用后的历史和 unknown 只沿原结果读权核对，不能调用新工作接点重派。尚未由实际 Core 贡献、会话持久层和 Runner 消费时，不能视为业务对话已接通。
+
+本人目录通过 `POST /api/platform/core-host/ai-capabilities/read` 接入原operator Guard，与五个管理员接口分开。只接收Core标识，当前租户／成员来自原会话；SaaS不可读，普通员工不要求企业配置管理权。一个Core最多64个版本模板，当前配置用一次有界SQL读取，角色与Core准入不逐模板重复检查。未装AI贡献的获权Core返回空目录；配置损坏或准入失效明确失败，不构造可用结果。
+
+目录和`readMemberRestrictions`共用原身份锁、启用角色、成员分配、业务权限、准确模板摘要、订阅与部署准入，过滤写工具时同时保留其可读恢复工具。公共应用的可选`permissionProjection`与本人Core会话共用；选中Core必须采用原精确投影，不能用管理身份的宽权限替代空间业务权限。返回前复核同一身份和权限，目录只投影本人模板／修订／必要工具摘要及有效强制审批，不泄露分配名单，也不发执行票据。
+
+模板已声明的 `conversationScene` 同时投影到本人目录，供[共享工作台](../platform-admin/src/features/workbench/AgentWorkbench.tsx)配对原会话消费者；没有映射则不能按模板名称猜执行场景。目录服务不加载 Runtime、模型配置或凭据，也不证明该 Web／API／数据组合已就绪。
+
+自行组合细粒度工厂的宿主也须显式提供 `aiConfiguration` 与同实例的 `aiCapabilities: aiConfiguration.members`。[独立 CRM](../../apps/crm-api/src/assembly.ts) 和 [Rental／双 Core](../../apps/rental-api/src/assembly.ts) 已沿各自原装配接入，保留唯一绑定运行时。Rental 复用[正式权限投影工厂](../rental-core/src/core-session.ts)，按“公共主体 → 经营空间身份 → Core 授权与成员分配”顺序持共享锁；记录仅限当前事务，后续复验仍读取原权限。配置/目录服务不自动选装 AI 数据或执行器。
+
+营运成员的只读会话在锁定角色及角色权限关系后，从 [公共主体围栏](../platform-server/src/modules/platform/platform-principal.authority.ts)按原权限主键分批持共享锁，每批最多 128 项。租户与 Rental 空间投影共用这个读法；写入用的排他锁顺序和返回前的会话、角色复核保持原路径。
+
+实际会话/任务生产者和 Runner 尚须在创建、调用与恢复各边界消费这些限制；后台worker必须沿原任务主体权威，不伪造operator请求上下文。历史结果仍沿原结果权限读取，不用本新工作目录阻断善后。对象、用途、数据投影、审批、模型/资源政策、Gateway预算和原收据继续由原Runtime/Core裁定。此源码装配不意味着现有宿主已重启、企业管理页面已接入或真实业务流程已验收。
 
 本人 Core 目录、范围前后复核和 HTTP 粗准入是只读事务：原主体及租户授权/成员分配使用共享锁，允许并发读取，仍阻止撤权或停用写入与本次读取交错。迁移账、物理状态、部署停新、会话及返回权限继续按当前事务实际检查，不缓存就绪或扩大事务时限。范围读取释放宿主事务后才调用 Core，HTTP 粗准入完成后才进入业务；所属 Core 的对象授权和业务写事务保持原边界。会话 `permissionProjection.project` 也必须只读、沿同一事务共享原身份锁，不能升级为排他锁或写入；Rental 使用原 `lockMemberSessionUser` 的显式共享读取模式。管理、绑定、业务写入继续使用原排他锁入口。
 

@@ -60,11 +60,12 @@ export async function beginConversationTransaction(input: AiOriginalSceneDepende
       await live();
     };
     await verify(lease.user);
-    await holdAiTaskDeploymentAdmission(tx, purpose);
+    const deployment = await holdAiTaskDeploymentAdmission(tx, purpose);
     const columns = aiPersistenceScopeColumns({ kind: 'workspace', tenantId: owner.tenantId, workspaceId: owner.workspaceId });
     const scope = await tx.aiScope.findFirst({ where: { id: owner.scopeId, ...columns } });
     if (!scope || scope.id !== owner.scopeId || Object.entries(columns).some(([key, value]) => scope[key as keyof typeof columns] !== value))
       throw denied();
-    return Object.freeze({ async revalidate() { await verify(await lease.revalidate()); }, close() { active = false; } });
+    return Object.freeze({ acceptingNewWork: deployment.acceptingNewWork,
+      async revalidate() { await verify(await lease.revalidate()); }, close() { active = false; } });
   } catch (error) { active = false; throw error; }
 }

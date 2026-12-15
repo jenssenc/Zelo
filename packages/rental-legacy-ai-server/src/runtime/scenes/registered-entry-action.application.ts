@@ -1,8 +1,9 @@
 /** Fixed original-resource Actions. Navigation only observes original resources;
- * notification preparation explicitly saves an unsent original-domain draft.
+ * notification preparation reads material; explicit save persists an unsent original-domain draft.
  * Current Guard/ALS, material and publication are rechecked before every new
  * effect. No model, business sending or provider refresh is invoked here. */
 import { randomUUID } from 'node:crypto';
+import { HttpException } from '@nestjs/common';
 import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
 import type { ConfigService } from '@nestjs/config';
@@ -36,6 +37,7 @@ import { EntryNotificationDraftService, type EntryNotificationDraftDependencies 
 import { EntryNotificationDraftError } from './entry-notification-draft.contract';
 import { recordEntryActionObservation, recordOriginalNotificationDraftSaved, type EntryActionAuditEvent } from './entry-action.audit';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
+import { captureRentalInternalAuthority } from '@rental-os/rental-core/application-internal-authority';
 
 type Request = { headers: { authorization?: unknown }; ip?: string };
 type Observation = { context: AiExecutionContext; ownerKey: string; resource: AiRegisteredEntryAction['resource'];
@@ -62,11 +64,15 @@ export interface RegisteredEntryActionDependencies {
   /** Optional only for compatibility with navigation-only hosts. Missing
    * original draft ports never produce a save Action or fallback success. */
   notificationDraft?: Pick<EntryNotificationDraftDependencies, 'customers' | 'core' | 'business'>;
+  /** 所选租户宿主以原 Guard/Auth 短事务追加同一观察；独立旧宿主仍使用原审计。 */
+  recordObservation?(context: AiExecutionContext, event: EntryActionAuditEvent): Promise<void>;
   clock?(): Date;
 }
 export type RegisteredEntryActionFactory = ReturnType<typeof composeRegisteredEntryActionRequests>;
 
 export function composeRegisteredEntryActionRequests(d: RegisteredEntryActionDependencies, surface: AiRegisteredEntrySurface) {
+  if (d.recordObservation !== undefined && (surface !== 'tenant_admin' || typeof d.recordObservation !== 'function')) throw unavailable();
+  const recordObservation = d.recordObservation?.bind(d);
   return (request: Request) => {
     const audience = AI_REGISTERED_ENTRY_SURFACE_AUDIENCE[surface];
     if (!audience || typeof request?.headers?.authorization !== 'string'
@@ -531,6 +537,27 @@ export function composeRegisteredEntryActionRequests(d: RegisteredEntryActionDep
       let frozen: unknown;
       try { frozen = structuredClone(value); if (Buffer.byteLength(JSON.stringify(frozen) ?? '', 'utf8') > 131072) throw Error(); }
       catch { throw new AiTaskRepositoryError('AI_INVALID_INPUT'); }
+      // 缺少真实宿主审计时在任何原保存前拒绝，不能回退到脱离 Guard 的直接追加。
+      const selectedAuthority = surface === 'tenant_admin' ? captureRentalInternalAuthority() : undefined;
+      if (recordObservation && !selectedAuthority) throw denied();
+      if (selectedAuthority && !recordObservation) throw unavailable();
+      const record = (context: AiExecutionContext, event: EntryActionAuditEvent) => recordObservation
+        ? recordObservation(context, event) : recordEntryActionObservation(d.db, context, event);
+      const authorityRefusal = (cause: unknown): 'AI_ACCESS_DENIED' | 'AI_SCOPE_CHANGED' | undefined => {
+        const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+        if (code === 'AI_SCOPE_CHANGED') return code;
+        if (code === 'AI_ACCESS_DENIED' || code === 'FORBIDDEN'
+          || cause instanceof HttpException && [401, 403].includes(cause.getStatus())) return 'AI_ACCESS_DENIED';
+        return undefined;
+      };
+      const auditFailure = (cause: unknown) => {
+        // 明确失权必须传到原消费者以撤下材料；审计不可用不能把它改成临时读取失败。
+        // 保存可能已提交，保留原操作键；拒绝不证明回滚，也不允许再次追加或重发。
+        const code = authorityRefusal(cause);
+        if (code === 'AI_SCOPE_CHANGED' && cause instanceof Error) return cause;
+        if (code) return denied();
+        return new EntryNotificationDraftError(name === 'saveNotificationDraft' ? 'AI_RESULT_UNKNOWN' : 'AI_RESOURCE_UNAVAILABLE');
+      };
       const started = now().getTime(), actor = await principal(signal);
       let savedObserved = false;
       let observationAttempted = false;
@@ -597,8 +624,8 @@ export function composeRegisteredEntryActionRequests(d: RegisteredEntryActionDep
         // A lost log acknowledgement cannot authorize another append when the
         // same operation or delivery failure reaches the outer error boundary.
         observationAttempted = true;
-        try { await recordEntryActionObservation(d.db, actor.context, event); }
-        catch { throw new EntryNotificationDraftError(name === 'saveNotificationDraft' ? 'AI_RESULT_UNKNOWN' : 'AI_RESOURCE_UNAVAILABLE'); }
+        try { await record(actor.context, event); }
+        catch (cause) { throw auditFailure(cause); }
         // The audit is another awaited dependency. It cannot keep old authority,
         // resources or an expired Action alive while the response is delivered.
         if ('actions' in result) for (const row of result.actions) await methods.revalidate({ action: row.action }, signal);
@@ -620,15 +647,20 @@ export function composeRegisteredEntryActionRequests(d: RegisteredEntryActionDep
         check(signal);
         return result;
       } catch (error) {
-        const rawCode = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'AI_RESOURCE_UNAVAILABLE';
+        const rawCode = authorityRefusal(error)
+          ?? (error && typeof error === 'object' && 'code' in error ? String(error.code) : 'AI_RESOURCE_UNAVAILABLE');
         const code = savedObserved && !['AI_ACCESS_DENIED', 'AI_SCOPE_CHANGED'].includes(rawCode) ? 'AI_RESULT_UNKNOWN' : rawCode;
         event.state = code === 'AI_RESULT_UNKNOWN' ? 'unknown' : 'refused'; event.refusalCode = code;
         if (code === 'AI_RESULT_UNKNOWN' && notificationKey) event.resultState = 'unknown';
         event.durationMs = Math.max(0, now().getTime() - started);
         if (!observationAttempted) {
           observationAttempted = true;
-          try { await recordEntryActionObservation(d.db, actor.context, event); }
-          catch { throw new EntryNotificationDraftError(name === 'saveNotificationDraft' ? 'AI_RESULT_UNKNOWN' : 'AI_RESOURCE_UNAVAILABLE'); }
+          try { await record(actor.context, event); }
+          catch (cause) {
+            // 原操作已明确拒绝时，失败的审计不能遮蔽它；这里只尝试一次，不补成功。
+            if (rawCode === 'AI_ACCESS_DENIED' || rawCode === 'AI_SCOPE_CHANGED') throw error;
+            throw auditFailure(cause);
+          }
         }
         if (code !== rawCode) throw new EntryNotificationDraftError('AI_RESULT_UNKNOWN');
         throw error;

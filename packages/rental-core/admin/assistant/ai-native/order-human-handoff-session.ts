@@ -11,6 +11,7 @@ export function createOrderHumanHandoffSession(input: { query: AiTaskOrderHandof
     readEvidence?(frame: AiTaskOrderHandoffResponse, signal: AbortSignal): Promise<AiOrderSceneTaskMaterialV2> } }) {
   const query = aiTaskOrderHandoffQuery.parse(structuredClone(input.query)), scope = structuredClone(input.scope);
   let active = true, generation = 0, request: AbortController | null = null;
+  let failedRead: { generation: number; error: unknown } | null = null;
   const empty = (): View => ({ frame: null, evidence: null, busy: null, error: null, evidenceError: false, changedOrder: false });
   let view: View = empty();
   const current = () => active && input.current();
@@ -27,15 +28,30 @@ export function createOrderHumanHandoffSession(input: { query: AiTaskOrderHandof
   };
   const run = async <T>(kind: NonNullable<View['busy']>, action: (signal: AbortSignal, owner: number) => Promise<T>) => {
     assert(); if (view.busy) throw Error('AI_OPERATION_BUSY'); const owner = ++generation, controller = new AbortController(); request = controller;
+    failedRead = null;
     publish({ busy: kind, error: null, evidenceError: false });
     try { return await action(controller.signal, owner); }
-    catch (error) { if (generation === owner) publish({ frame: null, evidence: null, error: kind === 'evidence' ? null : error,
-      evidenceError: kind === 'evidence' }); throw error; }
-    finally { if (request === controller) { request = null; publish({ busy: null }); } }
+    catch (error) {
+      if (generation === owner && current()) {
+        failedRead = { generation: owner, error };
+        publish({ frame: null, evidence: null, error: kind === 'evidence' ? null : error, evidenceError: kind === 'evidence' });
+      }
+      throw error;
+    }
+    finally {
+      if (request === controller) {
+        request = null;
+        // Releasing this request's busy flag is not publication of material.
+        // A hidden pane must not stay locked when its original read finishes.
+        if (active && generation === owner) { view = { ...view, busy: null }; input.changed(); }
+      }
+    }
   };
   const basis = (value: AiTaskOrderHandoffResponse) => JSON.stringify({ taskId: value.taskId, runId: value.runId,
     scope: value.scope, origin: value.origin, order: { id: value.order.id, orderNo: value.order.orderNo, status: value.order.status, version: value.order.version } });
   return Object.freeze({ get view() { return view; }, isCurrent: current,
+    // A late failure from a cleared page cannot retract its successor's facts.
+    isCurrentFailure: (error: unknown) => current() && failedRead?.generation === generation && failedRead.error === error,
     async read() { return run('read', async (signal, owner) => { publish({ frame: null, evidence: null, changedOrder: false });
       const value = await fetch(signal, owner); assert(owner); publish({ frame: value }); }); },
     async evidence() {
@@ -63,8 +79,8 @@ export function createOrderHumanHandoffSession(input: { query: AiTaskOrderHandof
         await navigate(latest); return true;
       });
     },
-    clear() { generation++; request?.abort(); request = null; view = empty(); if (current()) input.changed(); },
-    activate() { active = true; generation++; view = empty(); input.changed(); },
-    dispose() { active = false; generation++; request?.abort(); request = null; view = empty(); }
+    clear() { generation++; request?.abort(); request = null; failedRead = null; view = empty(); if (active) input.changed(); },
+    activate() { active = true; generation++; failedRead = null; view = empty(); input.changed(); },
+    dispose() { active = false; generation++; request?.abort(); request = null; failedRead = null; view = empty(); }
   });
 }

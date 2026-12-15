@@ -1,0 +1,165 @@
+/** 需求、询价、合同版本和唯一份额成交的原事务仓储；业务历史与原操作收据分开，收据只写multimodal_operations。 */
+import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
+import type { MultimodalSqlTransaction } from "../mysql";
+import { OrderDocumentSchema, OrdersReceiptSchema, type OrderDocument, type OrderRecordKind, type OrderRecordOf, type OrdersQuery } from "./contracts";
+import type { OrdersReadScope, OrdersRepository, StoredOrdersReceipt } from "./ports";
+import { OrderProjectsMysql } from "./project-mysql";
+import type { TransportProject } from "./project-contracts";
+import type { ProjectDirectoryQuery } from "./project-directory-contracts";
+
+type Indexed = { id: string; kind: OrderRecordKind; revision: bigint | number; enterpriseId: string | null; requesterUserId: string; body: unknown };
+export interface OrdersOperationRow { actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; ordersResult: unknown }
+const columns = sql`c.id,c.kind,c.revision,c.enterprise_id AS enterpriseId,c.requester_user_id AS requesterUserId,v.body`;
+const duplicate = (error: unknown) => { const known = error as { code?: string; meta?: { code?: string } }; return known.code === "P2002" || known.code === "P2010" && known.meta?.code === "1062"; };
+export function decodeOrdersReceipt(tenantId: string, operationId: string, row: OrdersOperationRow): StoredOrdersReceipt | undefined {
+  if (row.ordersResult === null) return undefined;
+  const receipt = OrdersReceiptSchema.parse(row.ordersResult);
+  if (receipt.tenantId !== tenantId || receipt.operationId !== operationId || receipt.enterpriseId !== row.enterpriseId || !row.actorId || !/^[a-f0-9]{64}$/.test(row.fingerprint)) throw new Error("订单原收据与索引不符");
+  if (row.enterpriseId === null) {
+    if (row.result !== null || !["demand", "share", "template"].includes(receipt.records[0].kind)) throw new Error("公共需求原收据不能冒用企业或缺少需求依据");
+  } else {
+    const enterprise = EnterpriseSchema.parse(row.result);
+    if (enterprise.tenantId !== tenantId || enterprise.id !== row.enterpriseId) throw new Error("订单原收据企业归属不符");
+  }
+  return { ...receipt, actorId: row.actorId, fingerprint: row.fingerprint };
+}
+export class MysqlOrdersRepository implements OrdersRepository {
+  private projects() { return new OrderProjectsMysql(this.tx, this.tenantId, this.writable); }
+  project(id: string) { return this.projects().get(id); }
+  projectVersion(id: string, revision: number) { return this.projects().version(id, revision); }
+  projectForSource(id: string) { return this.projects().forSource(id); }
+  projectPage(enterpriseId: string, query: ProjectDirectoryQuery, at: Date) { return this.projects().page(enterpriseId, query, at); }
+  lockProject(id: string) { return this.projects().lock(id); }
+  saveProject(value: TransportProject, revision: number) { return this.projects().save(value, revision); }
+  projectShares(id: string) { return this.related("share", sql`JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.projectScope.projectId'))=${id}`); }
+  projectOrders(id: string) { return this.related("order", sql`JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.projectScope.projectId'))=${id}`); }
+  constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean,
+    private readonly original: { enterprise(id: string): Promise<Enterprise | undefined>; audit(receipt: StoredOrdersReceipt): Promise<void> }) {}
+  private write(tenantId = this.tenantId) { if (!this.writable || tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不能修改该需求或订单"); }
+  private decode(row: Indexed): OrderDocument {
+    const document = OrderDocumentSchema.parse(row.body), value = document.value;
+    if (document.kind !== row.kind || value.tenantId !== this.tenantId || value.id !== row.id || value.revision !== Number(row.revision)
+      || ("enterpriseId" in value ? value.enterpriseId : null) !== row.enterpriseId
+      || ("requesterUserId" in value ? value.requesterUserId : "customerUserId" in value ? value.customerUserId : row.requesterUserId) !== row.requesterUserId) throw new Error("订单对象与原版本索引不符");
+    return document;
+  }
+  async get<Kind extends OrderRecordKind>(kind: Kind, id: string): Promise<OrderRecordOf<Kind> | undefined> {
+    const rows = await this.tx.$queryRaw<Indexed[]>(sql`SELECT ${columns} FROM multimodal_order_records c JOIN multimodal_order_versions v
+      ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision WHERE c.tenant_id=${this.tenantId} AND c.id=${id} AND c.kind=${kind}`);
+    return rows[0] ? this.decode(rows[0]).value as OrderRecordOf<Kind> : undefined;
+  }
+  async version<Kind extends OrderRecordKind>(kind: Kind, id: string, revision: number): Promise<OrderRecordOf<Kind> | undefined> {
+    const rows = await this.tx.$queryRaw<Indexed[]>(sql`SELECT c.id,c.kind,v.revision,c.enterprise_id AS enterpriseId,c.requester_user_id AS requesterUserId,v.body
+      FROM multimodal_order_records c JOIN multimodal_order_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.kind=c.kind
+      WHERE c.tenant_id=${this.tenantId} AND c.id=${id} AND c.kind=${kind} AND v.revision=${revision}`);
+    return rows[0] ? this.decode(rows[0]).value as OrderRecordOf<Kind> : undefined;
+  }
+  async page(query: OrdersQuery, scope: OrdersReadScope) {
+    const visibility = scope.kind === "customer" ? sql`c.requester_user_id=${scope.userId} AND c.kind<>'inquiry'
+      AND (c.kind<>'quote' OR c.state IN ('approved','accepted','expired','superseded') AND JSON_TYPE(JSON_EXTRACT(v.body,'$.value.releasedAt'))='STRING')
+      AND (c.enterprise_id IS NULL OR EXISTS (SELECT 1 FROM multimodal_customer_members member JOIN multimodal_parties party
+        ON party.tenant_id=member.tenant_id AND party.enterprise_id=member.enterprise_id AND party.id=member.party_id
+        WHERE member.tenant_id=c.tenant_id AND member.enterprise_id=c.enterprise_id AND member.party_id=c.customer_id
+          AND member.user_id=${scope.userId} AND JSON_EXTRACT(member.body,'$.active')=TRUE AND party.kind='customer' AND party.state<>'deleted'))`
+      : scope.kind === "pool" ? sql`c.kind='demand' AND c.state IN ('submitted','assigned','partially_accepted')`
+        : sql`(c.enterprise_id=${scope.enterpriseId} OR c.kind IN ('demand','share') AND EXISTS (SELECT 1 FROM multimodal_order_records invitation
+          WHERE invitation.tenant_id=c.tenant_id AND invitation.kind='inquiry' AND invitation.enterprise_id=${scope.enterpriseId}
+            AND invitation.demand_id=IF(c.kind='demand',c.id,c.demand_id) AND (c.kind='demand' OR invitation.share_id=c.id)))`;
+    const rows = await this.tx.$queryRaw<Array<Indexed & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},c.updated_at AS updatedAt
+      FROM multimodal_order_records c JOIN multimodal_order_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
+      WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind} AND ${visibility}
+        ${query.enterpriseId ? sql`AND c.enterprise_id=${query.enterpriseId}` : empty} ${query.demandId ? sql`AND c.demand_id=${query.demandId}` : empty}
+        ${query.shareId ? sql`AND c.share_id=${query.shareId}` : empty} ${query.orderId ? sql`AND c.order_id=${query.orderId}` : empty}
+        ${query.state ? sql`AND c.state=${query.state}` : empty})
+      SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals LEFT JOIN
+        (SELECT * FROM visible ORDER BY updatedAt DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY page.updatedAt DESC,page.id DESC`);
+    if (!rows.length) throw new Error("订单分页缺少总数观察");
+    return { rows: rows.filter(row => row.id).map(row => this.decode(row)), total: Number(rows[0].total) };
+  }
+  private async related<Kind extends OrderRecordKind>(kind: Kind, filter: Sql): Promise<OrderRecordOf<Kind>[]> {
+    const rows = await this.tx.$queryRaw<Indexed[]>(sql`SELECT ${columns} FROM multimodal_order_records c JOIN multimodal_order_versions v
+      ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision WHERE c.tenant_id=${this.tenantId} AND c.kind=${kind} AND ${filter} ORDER BY c.id`);
+    return rows.map(row => this.decode(row).value as OrderRecordOf<Kind>);
+  }
+  shares(demandId: string) { return this.related("share", sql`c.demand_id=${demandId}`); }
+  inquiries(shareId: string) { return this.related("inquiry", sql`c.share_id=${shareId}`); }
+  deliveries(orderId: string) { return this.related("delivery", sql`c.order_id=${orderId}`); }
+  recurringBatches(templateId: string) { return this.related("demand", sql`c.template_id=${templateId}`); }
+  async latestQuote(inquiryId: string) {
+    const quotes = await this.related("quote", sql`c.quote_inquiry_id=${inquiryId}`);
+    return quotes.sort((left, right) => right.version - left.version)[0];
+  }
+  async orderForShare(enterpriseId: string, shareId: string) { return (await this.related("order", sql`c.enterprise_id=${enterpriseId} AND c.share_id=${shareId}`))[0]; }
+  async acceptedOrder(shareId: string) { return (await this.related("order", sql`c.accepted_share_id=${shareId}`))[0]; }
+  async lockShare(id: string) {
+    this.write();
+    const rows = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM multimodal_order_records
+      WHERE tenant_id=${this.tenantId} AND kind='share' AND id=${id} FOR UPDATE`;
+    if (rows.length !== 1) throw new MultimodalError("not_found", "需求份额不存在");
+  }
+  async save(document: OrderDocument, expectedRevision: number) {
+    OrderDocumentSchema.parse(document); const { kind, value } = document; this.write(value.tenantId);
+    if (value.revision !== expectedRevision + 1) throw new Error("订单修订必须连续");
+    const enterpriseId = "enterpriseId" in value ? value.enterpriseId : null;
+    const demandId = "demandId" in value ? value.demandId : kind === "demand" ? value.id : null;
+    const demand = demandId ? kind === "demand" ? document.value as OrderRecordOf<"demand"> : await this.get("demand", demandId) : undefined;
+    const orderId = "orderId" in value ? value.orderId : kind === "order" ? value.id : null;
+    const order = kind === "delivery" ? await this.get("order", document.value.orderId) : undefined;
+    const requester = "requesterUserId" in value ? value.requesterUserId : "customerUserId" in value ? value.customerUserId : demand?.requesterUserId ?? order?.customerUserId;
+    if (!requester || demandId && !demand || kind === "delivery" && (!order || order.enterpriseId !== enterpriseId)) throw new Error("订单关系缺少真实来源");
+    const shareId = "shareId" in value ? value.shareId : kind === "share" ? value.id : null;
+    const acceptedShare = kind === "order" && document.value.acceptedAt !== null ? document.value.shareId : null;
+    const customerId = "customerId" in value ? value.customerId : kind === "inquiry" ? document.value.customerPartyId : null;
+    const quoteInquiry = kind === "quote" ? document.value.inquiryId : null, quoteVersion = kind === "quote" ? document.value.version : null;
+    const templateId = kind === "demand" ? document.value.recurringTemplateId : null, batch = kind === "demand" ? document.value.recurringBatch : null;
+    try {
+      if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO multimodal_order_records
+        (tenant_id,id,kind,enterprise_id,requester_user_id,customer_id,demand_id,share_id,order_id,state,revision,updated_at,
+          inquiry_key,received_share_id,accepted_share_id,quote_inquiry_id,quote_version,template_id,template_batch)
+        VALUES (${this.tenantId},${value.id},${kind},${enterpriseId},${requester},${customerId},${demandId},${shareId},${orderId},${value.state},${value.revision},${new Date(value.updatedAt)},
+          ${kind === "inquiry" ? shareId : null},${kind === "order" ? shareId : null},${acceptedShare},${quoteInquiry},${quoteVersion},${templateId},${batch})`;
+      else {
+        const changed = await this.tx.$executeRaw`UPDATE multimodal_order_records SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},
+          customer_id=${customerId},accepted_share_id=${acceptedShare} WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${kind}
+          AND enterprise_id <=> ${enterpriseId} AND requester_user_id=${requester} AND revision=${expectedRevision}`;
+        if (changed !== 1) throw new MultimodalError("revision_conflict", "需求、报价或订单版本已变化");
+      }
+    } catch (error) { if (duplicate(error)) throw new MultimodalError("state_conflict", "需求份额、询价、报价版本或周期批次已被其他办理占用"); throw error; }
+    await this.tx.$executeRaw`INSERT INTO multimodal_order_versions (tenant_id,id,revision,kind,body)
+      VALUES (${this.tenantId},${value.id},${value.revision},${kind},${JSON.stringify(document)})`;
+    const targets = [...new Set([demandId, shareId, orderId, templateId, kind === "quote" ? document.value.inquiryId : null,
+      kind === "quote" ? document.value.baseQuoteId : null, kind === "order" ? document.value.quoteId : null, kind === "share" ? document.value.parentShareId : null].filter((id): id is string => Boolean(id) && id !== value.id))];
+    for (const target of targets) {
+      const inserted = await this.tx.$executeRaw`INSERT INTO multimodal_order_references (tenant_id,source_id,source_revision,target_id,target_revision)
+        SELECT tenant_id,${value.id},${value.revision},id,revision FROM multimodal_order_records WHERE tenant_id=${this.tenantId} AND id=${target}`;
+      if (inserted !== 1) throw new Error("订单引用缺少原对象版本");
+    }
+  }
+  async operation(operationId: string) {
+    const rows = await this.tx.$queryRaw<OrdersOperationRow[]>`SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,orders_result AS ordersResult
+      FROM multimodal_operations WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    if (!rows.length) return { status: "absent" } as const;
+    const receipt = decodeOrdersReceipt(this.tenantId, operationId, rows[0]);
+    return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
+  }
+  async saveReceipt(value: StoredOrdersReceipt) {
+    this.write(value.tenantId); const { actorId, fingerprint, ...receipt } = value;
+    const enterprise = value.enterpriseId ? await this.original.enterprise(value.enterpriseId) : null;
+    decodeOrdersReceipt(this.tenantId, value.operationId, { actorId, fingerprint, enterpriseId: value.enterpriseId, result: enterprise, ordersResult: receipt });
+    for (const reference of value.records) {
+      const record = await this.get(reference.kind, reference.id);
+      if (!record || record.tenantId !== value.tenantId || record.revision !== reference.revision || record.state !== reference.state) throw new Error("订单收据缺少同事务原结果");
+    }
+    for (const reference of value.projects ?? []) {
+      const project = await this.project(reference.id);
+      if (!project || project.revision !== reference.revision || project.requesterUserId !== receipt.requesterUserId) throw new Error("订单收据缺少同事务项目结果");
+    }
+    if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作号已用于其他办理");
+    try {
+      await this.tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,orders_result)
+        VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},${enterprise ? JSON.stringify(enterprise) : null},${JSON.stringify(receipt)})`;
+    } catch (error) { if (duplicate(error)) throw new MultimodalError("operation_conflict", "原操作号已用于其他办理"); throw error; }
+    await this.original.audit(value);
+  }
+}

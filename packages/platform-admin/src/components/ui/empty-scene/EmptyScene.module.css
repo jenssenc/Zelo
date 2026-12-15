@@ -6,6 +6,11 @@
 .root:not(.symbol) > section > div:first-child > span { display: block; width: 100%; }
 .root:not(.symbol) > section > div:first-child > span > div { width: 100%; }
 .symbol > section > div:first-child svg { width: var(--space-6); height: var(--space-6); }
+.symbol { --result-ink: var(--rental-status-info-ink); --result-surface: var(--rental-status-info-surface); }
+.symbol[data-result-status="success"] { --result-ink: var(--rental-status-success-ink); --result-surface: var(--rental-status-success-surface); }
+.symbol:is([data-result-status="403"],[data-result-status="warning"]) { --result-ink: var(--rental-status-warning-ink); --result-surface: var(--rental-status-warning-surface); }
+.symbol:is([data-result-status="error"],[data-result-status="500"]) { --result-ink: var(--rental-status-error-ink); --result-surface: var(--rental-status-error-surface); }
+.symbol > section > div:first-child { color: var(--result-ink); background: var(--result-surface); border-color: transparent; }
 .root h3 { margin: 0; font-size: var(--rental-typography-section-title-size); line-height: var(--rental-typography-section-title-line-height); }
 .root > section p { margin: var(--space-2) auto 0; text-align: center; }
 .root[data-has-description="false"] > section p { display: none; }

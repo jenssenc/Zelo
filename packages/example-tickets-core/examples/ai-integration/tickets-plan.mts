@@ -62,7 +62,7 @@ export function createTicketsAiPlans(input: { database: PrismaClient; scene: Tic
       // 到期与发布修订取同次已复权的原来源；原仓储仍在提交前再次验证本proof。
       return { authorityHash: bindingHash, policyVersion: prepared.policyVersion, expiresAt: prepared.expiresAt };
     });
-  const authority: Required<TaskRunPlanAuthority> = { authorize: proof, authorizePreparation: proof };
+  const authority = { authorize: proof, authorizePreparation: proof } satisfies TaskRunPlanAuthority;
 
   async function registered(command: AiStepRegistrationCommand, readOnly: boolean, native?: Tx) {
     return work(command.taskId, readOnly, native, async tx => {

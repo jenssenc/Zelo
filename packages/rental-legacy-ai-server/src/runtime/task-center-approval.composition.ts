@@ -2,7 +2,8 @@
  * proposal, claims a lease, continues a runner or writes Rental Core. */
 import { z } from 'zod';
 import { AI_APPROVAL_ORDER_REVIEW_DRAFT_VERSION, AI_APPROVED_SETTINGS_DRAFT_VERSION,
-  AI_PROPOSAL_DRAFT_VERSION, type AiTaskHumanReviewDraft, type AiTaskHumanDecisionReceiptDraft } from '@rental-os/shared';
+  AI_PROPOSAL_DRAFT_VERSION, AI_TASK_STORED_RECEIPT, isAiTaskStoredReceipt, type AiTaskHumanReviewDraft,
+  type AiTaskHumanDecisionReceiptDraft, type AiTaskStoredDecisionDraft } from '@rental-os/shared';
 import { AiTaskRepositoryError, type AiTaskRepository } from './ai-task.repository';
 import type { AiTaskCredentialSource } from './task-current-action.authority';
 import { PrismaTaskApplication } from './runner/prisma-task-application';
@@ -14,6 +15,7 @@ import type { ApprovedSettingsApplicationDependencies } from './approval-executi
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { resolveTaskCenterBusinessTarget, readTaskCenterOrderSelection } from './task-center-business.reader';
 import { parseQuoteSelectionProof, validateQuoteSelectionResponse } from './task-request/quote-selection.validation';
+import type { TaskCenterOriginalOwnerHistory } from './task-center.composition';
 
 const id = z.string().min(1).max(36).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);
 export const taskCenterReviewSchema = z.object({ taskId: id, runId: id, stepId: id }).strict();
@@ -23,6 +25,8 @@ export const taskCenterDecisionSchema = taskCenterReviewSchema.extend({ proposal
   reviewedPayloadHash: z.string().regex(/^[a-f0-9]{64}$/u), decision: z.enum(['approve', 'reject']),
   reviewVersion: z.literal(AI_APPROVAL_ORDER_REVIEW_DRAFT_VERSION).optional()
 }).strict() }).strict();
+export const taskCenterStoredDecisionQuery = z.object({ view: z.literal(AI_TASK_STORED_RECEIPT.decision), taskId: id, proposalId: id,
+  proposalRevision: z.number().int().min(1).max(AI_TASK_STORED_RECEIPT.revisionMax) }).strict();
 export interface TaskCenterApprovalDependencies {
   order: Omit<ControlledApprovedOrderDependencies, 'credentials'>;
   settings: Omit<ApprovedSettingsApplicationDependencies, 'credentials'>;
@@ -51,18 +55,23 @@ export async function prepareTaskCenterApprovalPolicies(d: TaskCenterApprovalDep
   if (settings) await settings(request, value, intent, signal);
 }
 export function composeTaskCenterApproval(d: TaskCenterApprovalDependencies, credentials: AiTaskCredentialSource,
-  tasks: Pick<AiTaskRepository, 'resolveAccess'>) {
-  if (d.order.db !== d.settings.db) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+  tasks: Pick<AiTaskRepository, 'resolveAccess'>, originalHistory?: TaskCenterOriginalOwnerHistory) {
+  if (d.order.db !== d.settings.db || originalHistory && originalHistory.db !== d.order.db)
+    throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
   const db = d.order.db;
   // Do not construct the other domain's dependencies for an unrelated step.
   const order = () => composeApprovedOrderHumanApproval({ ...d.order, credentials });
   const settings = () => composeApprovedSettingsApplication({ ...d.settings, credentials });
-  const ownedStep = async (query: z.infer<typeof taskCenterReviewSchema>) => {
-    const access = structuredClone(await tasks.resolveAccess(query.taskId, 'read_step_terminal'));
+  const ownedTask = async (taskId: string) => {
+    const access = structuredClone(await tasks.resolveAccess(taskId, 'read_step_terminal'));
     const task = structuredClone(await db.aiTask.findFirst({ where: access.where, select: {
-      id: true, scopeId: true, revision: true, status: true, cancelRequestedAt: true
+      id: true, scopeId: true, revision: true, status: true, cancelRequestedAt: true, sceneCode: true, sceneVersion: true
     } }));
-    if (!task) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+    if (!task || task.id !== taskId) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+    return { access, task };
+  };
+  const ownedStep = async (query: z.infer<typeof taskCenterReviewSchema>) => {
+    const { access, task } = await ownedTask(query.taskId);
     const key = { scopeId: task.scopeId, taskId: query.taskId, runId: query.runId, id: query.stepId };
     const step = structuredClone(await db.aiStep.findFirst({ where: key, select: {
       id: true, scopeId: true, taskId: true, runId: true, actionId: true, toolCode: true,
@@ -180,6 +189,52 @@ export function composeTaskCenterApproval(d: TaskCenterApprovalDependencies, cre
     }
     return { ...query, receipt: approvalApplicationContract('AiApprovalApplicationReceiptDraft', receipt, true), businessExecution: 'not_attested' };
   };
-  return Object.freeze({ review: read, decision: (value: unknown, signal?: AbortSignal) => act(value, true, signal),
+  const storedDecision = async (value: unknown, signal?: AbortSignal): Promise<AiTaskStoredDecisionDraft> => {
+    const query = taskCenterStoredDecisionQuery.parse(value), { taskId, proposalId, proposalRevision } = query;
+    const assertCurrent = () => { if (signal?.aborted) throw new AiTaskRepositoryError('AI_ACCESS_DENIED'); };
+    const lookup = async () => {
+      assertCurrent();
+      const { access, task } = await ownedTask(taskId);
+      assertCurrent();
+      const rows = await db.aiApproval.findMany({ where: { scopeId: task.scopeId, taskId, proposalId, proposalRevision,
+        actorKind: access.actorKind, actorId: access.actorId, audience: access.audience }, take: 2,
+      select: { id: true, payloadHash: true, decision: true, proposalVersion: { select: {
+        actions: { take: 2, select: { step: { select: { id: true, runId: true } } } }
+      } } } });
+      assertCurrent();
+      const row = rows[0];
+      if (rows.length > 1 || row && row.proposalVersion.actions.length !== 1) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+      return { task, binding: access.bindingKey, row: row ?? null };
+    };
+    const before = await lookup(), candidate = before.row;
+    let receipt: AiTaskStoredDecisionDraft['receipt'] = null;
+    if (candidate) {
+      const { step } = candidate.proposalVersion.actions[0];
+      const decision = candidate.decision === 'APPROVED' ? 'approve' : candidate.decision === 'REJECTED' ? 'reject' : null;
+      const exact = taskCenterDecisionSchema.safeParse({ taskId, runId: step.runId, stepId: step.id, proposal: {
+        contractVersion: AI_PROPOSAL_DRAFT_VERSION, proposalId, proposalRevision, reviewedPayloadHash: candidate.payloadHash, decision } });
+      if (!exact.success) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+      // The row only locates evidence. The original domain still rechecks the
+      // exact Step, immutable proposal digest, current object ACL and actor.
+      const original = originalHistory && before.task.sceneCode === originalHistory.scene.code && before.task.sceneVersion === originalHistory.scene.version
+        ? await originalHistory.readDecision({ taskId, runId: exact.data.runId, stepId: exact.data.stepId,
+          proposalId, proposalRevision, payloadHash: candidate.payloadHash }, signal)
+        : await act(exact.data, false).then(result => result.receipt.kind === 'recorded' ? result.receipt.record : null);
+      if (!original || original.approvalId !== candidate.id || original.proposalId !== proposalId
+        || original.proposalRevision !== proposalRevision || original.payloadHash !== candidate.payloadHash
+        || original.decision !== (decision === 'approve' ? 'approved' : 'rejected')) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+      receipt = { runId: exact.data.runId, stepId: exact.data.stepId, approvalId: original.approvalId,
+        decision: original.decision, issuedAt: original.issuedAt };
+    }
+    const after = await lookup();
+    if (before.binding !== after.binding) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+    if (requestFingerprint(before) !== requestFingerprint(after)) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+    await credentials.current();
+    assertCurrent();
+    const result = { ...query, receipt };
+    if (!isAiTaskStoredReceipt(result, query)) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+    return result;
+  };
+  return Object.freeze({ review: read, storedDecision, decision: (value: unknown, signal?: AbortSignal) => act(value, true, signal),
     decisionReceipt: (value: unknown) => act(value, false) });
 }

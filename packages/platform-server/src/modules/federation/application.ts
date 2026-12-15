@@ -24,8 +24,10 @@ interface PrivateFlow extends FederationProtocolFlow {
   /** 只由原Tenant行派生；不接受客户端returnTo。旧企业流程保持/login。 */
   tenantLoginCode?: string;
 }
-export interface FederationStartResult { providerId: string; protocol: FederationProtocol; redirect: string;
+export interface FederationStartResult { providerId: string; protocol: FederationProtocol; redirect: string; loginFlowRef?: string;
   browser: { name: string; value: string; seconds: number; secure: boolean; sameSite: "none" | "lax" } }
+// A public correlation only. Never return the protocol state, browser binding or exchange ticket.
+const loginFlowRef = (id: string) => createHash("sha256").update("federation-login-return:v1:" + id).digest("hex");
 const equalHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const flowId = (state: string) => {
   if (!/^[0-9a-f-]{36}\.[A-Za-z0-9_-]{32}$(?![\s\S])/.test(state)) throw new UnauthorizedException("联邦流程定位无效");
@@ -233,7 +235,8 @@ export class FederationApplication {
       return { version, material };
     });
     const redirect = await this.protocols.start(stored.version, stored.material), secure = this.protocols.origin.startsWith("https:");
-    return { providerId, protocol: stored.version.protocol, redirect, browser: { name: `${secure ? "__Host-" : ""}zf-${id}`,
+    return { providerId, protocol: stored.version.protocol, redirect, ...(loginKind ? { loginFlowRef: loginFlowRef(id) } : {}),
+      browser: { name: `${secure ? "__Host-" : ""}zf-${id}`,
       value: browser, seconds: FEDERATION_POLICY.flowSeconds, secure,
       sameSite: stored.version.protocol === "saml" || stored.version.protocol === "apple" ? "none" as const : "lax" as const } };
   }
@@ -323,13 +326,14 @@ export class FederationApplication {
   async assertTicketEntry(ticket: string, tenantCode?: string) {
     if (!/^[A-Za-z0-9_-]{64}$(?![\s\S])/.test(ticket)) throw new UnauthorizedException("登录票据无效");
     const hash = hashOpaqueToken(ticket);
-    const rows = await this.database.$transaction(async tx => tx.$queryRaw<Array<{ protocol: string; code: string }>>`
-      SELECT p.protocol,t.code FROM federation_flows f JOIN federation_providers p ON p.id=f.providerId AND p.tenantId=f.tenantId
+    const rows = await this.database.$transaction(async tx => tx.$queryRaw<Array<{ id: string; protocol: string; code: string }>>`
+      SELECT f.id,p.protocol,t.code FROM federation_flows f JOIN federation_providers p ON p.id=f.providerId AND p.tenantId=f.tenantId
       JOIN Tenant t ON t.id=f.tenantId WHERE f.ticketHash=${hash}`);
     if (rows.length !== 1) throw new UnauthorizedException("登录票据无效");
     const social = isFederationSocialProvider(rows[0].protocol);
     if (social ? !tenantCode || rows[0].code !== tenantCode : tenantCode !== undefined)
       throw new UnauthorizedException("登录票据不属于当前租户登录入口");
+    return loginFlowRef(rows[0].id);
   }
   async revokeBinding(id: string, revision: number) {
     FederationIdSchema.parse(id);

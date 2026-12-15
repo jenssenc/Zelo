@@ -1,0 +1,13 @@
+.goal { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.steps { display: flex; flex-direction: column; list-style: none; padding: 0; margin: 0; }
+.steps > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); padding-block: var(--space-3); border-bottom: 1px solid var(--border); }
+.steps p { margin: 0; overflow-wrap: anywhere; }
+.criteria { margin: 0; padding-inline-start: var(--space-5); overflow-wrap: anywhere; }
+.section { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.section :is(h2,h3,h4) { margin: 0; font-size: var(--rental-typography-section-title-size); line-height: var(--rental-typography-section-title-line-height); font-weight: var(--rental-typography-section-title-weight); }
+.help { margin: 0; color: var(--text-secondary); font-size: var(--rental-typography-meta-size); line-height: var(--rental-typography-meta-line-height); }
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-5); margin: 0; }
+.facts > div { min-width: 0; }
+.facts dt { color: var(--text-secondary); font-size: var(--rental-typography-meta-size); }
+.facts dd { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+@media (max-width: 767px) { .facts { grid-template-columns: minmax(0, 1fr); } }

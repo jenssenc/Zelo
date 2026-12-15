@@ -79,8 +79,7 @@ export interface ApprovedOrderExecutionInputSource extends ApprovedOrderOriginal
 export interface PersistedApprovedOrderDependencies extends Omit<ApprovedOrderCompositionDependencies, 'db' | 'policy' | 'snapshots'>,
   PersistedApprovedOrderPolicyDependencies {
   inputSource: ApprovedOrderOriginalInputSource;
-  confirmation: Pick<RentalOrderConfirmationService, 'createApprovedOrder' | 'assertOrderMatchesQuote'>
-    & Partial<Pick<RentalOrderConfirmationService, 'fingerprintOrderRequest' | 'readOrderCreation'>>;
+  confirmation: ApprovedOrderCompositionDependencies['confirmation'] & Pick<RentalOrderConfirmationService, 'assertOrderMatchesQuote'>;
 }
 
 export type ApprovedOrderDb = Pick<PrismaClient, '$transaction' | 'aiTask' | 'aiProposal' | 'aiProposalVersion' | 'aiProposalAction' | 'aiApproval' | 'aiApprovalConsumption'>;
@@ -93,8 +92,8 @@ export interface ApprovedOrderCompositionDependencies {
   // Generic low-level compositions may supply their own source. The controlled
   // persisted entry point always injects the formal input/closed-plan proof.
   executionInput?: ApprovedOrderExecutionInputSource;
-  confirmation: Pick<RentalOrderConfirmationService, 'createApprovedOrder'>
-    & Partial<Pick<RentalOrderConfirmationService, 'fingerprintOrderRequest' | 'readOrderCreation'>>;
+  confirmation: Pick<RentalOrderConfirmationService, 'createApprovedOrder' | 'readOrderCreation'>
+    & Partial<Pick<RentalOrderConfirmationService, 'fingerprintOrderRequest'>>;
   merchantDelegations?: ApprovedOrderMerchantDelegationSource;
   core: Pick<RentalCoreService, 'resolveWorkspaceId' | 'readBusinessContext' | 'getProfile' | 'getWorkspaceCategory' | 'getBusinessSettings' | 'listItemGroups' | 'listPricingGroups' | 'listCouponTemplates' | 'listLocations' | 'listOperators' | 'getOrder'>
     & Partial<Pick<RentalCoreService, 'listItemGroupsPage' | 'readQuoteConfiguration' | 'resolvePricingGroupQuoteRequest'>>;

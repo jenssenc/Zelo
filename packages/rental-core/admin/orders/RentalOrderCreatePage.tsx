@@ -20,8 +20,10 @@ import { Input } from "@rental-os/platform-admin/ui";
 import { Button, Select, Tabs } from "@rental-os/platform-admin/ui";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { corePageKey, resolveCorePageLocation } from "@rental-os/core-contracts";
 import { useLocale } from "@rental-os/platform-admin/locale";
-import { CorePage, CorePageActions, UnsavedChangesGuard, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { CorePage, CorePageActions, UnsavedChangesGuard, useCorePageHost, usePreservedAgentTaskNavigationState, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { formSnapshotFingerprint } from "@rental-os/platform-admin/forms";
 import { useOrderEditor } from "./useOrderEditor";
 import { rentalOrderLocation } from "./pages";
@@ -50,6 +52,10 @@ export function RentalOrderCreatePage() {
 
 function RentalOrderCreateContent() {
   const context = useRentalOrderContext();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const host = useCorePageHost();
+  const preserveTaskReturn = usePreservedAgentTaskNavigationState();
   const { message } = App.useApp();
   const { api: rentalCoreApi } = context;
   const queryScope = rentalOrderSessionIdentity(context.session, context.runtime.currentSessionEpoch());
@@ -244,7 +250,16 @@ function RentalOrderCreateContent() {
   if (created) {
     const actions: CoreAdminPageAction<FormValues>[] = [
       { id: "back", kind: "navigate", slot: "navigation", label: { default: t("返回订单") }, icon: <ArrowLeftOutlined />, to: rentalOrderLocation() },
-      { id: "detail", kind: "navigate", slot: "content:result", emphasis: "primary", label: { default: t("查看订单") }, to: rentalOrderLocation(created.id) },
+      { id: "detail", kind: "open", slot: "content:result", emphasis: "primary", label: { default: t("查看订单") }, open: () => {
+        const destination = rentalOrderLocation(created.id);
+        const target = host.pages.get(corePageKey(destination.coreId, destination.pageId));
+        if (!target || !host.canAccess(target.coreId, target.definition.permissions)) {
+          throw new Error(t("当前页面不可用"));
+        }
+        const path = resolveCorePageLocation(host.pages, destination);
+        const preserved = preserveTaskReturn(location.state);
+        navigate(path, preserved ? { state: preserved } : undefined);
+      } },
       { id: "new", kind: "open", slot: "content:result", label: { default: t("继续新建") }, open: startAnotherOrder }
     ];
     return <CorePage title={t("新建租赁订单")} actions={actions}>

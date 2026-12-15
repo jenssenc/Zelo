@@ -7,9 +7,13 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 import { aiTaskAccessFromContext, AiTaskRepositoryError } from '../ai-task.repository';
 import { AiTaskCreationRepository, type AiTaskCreationAuthority } from '../ai-task-creation.repository';
 import { originalIdentityHash, type AiOriginalRequestAuthority, type AiOriginalRequestNativeAuthority, type AiOriginalRequestAccess, type AiOriginalRequestCreationAccess } from './original-request.authority';
-import { freezeOriginalInput, originalBody, originalRequestReferenceSchema, parseOriginalRequest } from './original-request.validation';
+import { freezeOriginalInput, originalBody, originalRequestReferenceSchema, parseOriginalRequest,
+  parseConversationOriginalRequest, parseStoredOriginalRequest, originalRequestPayload, projectSceneRequestBody } from './original-request.validation';
 import { AI_RETENTION_POLICY } from '../privacy/retention-policy';
 import { bindAiBodyStorageTransaction } from '../privacy/prisma-ai-body-storage';
+import { requireOriginalConversationBindingIn, type AiCoreConversationBindings } from '../core-conversation-bindings';
+import { observeOriginalConversationAttachmentsIn, type OriginalConversationAttachmentProof } from '../conversation-draft-files';
+import { AI_TOOL_DRAFT_VERSION } from '@rental-os/shared';
 
 type Row = Prisma.AiTaskOriginalRequestGetPayload<{}>;
 const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
@@ -21,7 +25,7 @@ const keyForTask = (inputRef: string) => `scene-request:${inputRef}`;
  * Expiry is not a new-effect grant. Callers must independently authorize the
  * task/resource now and recheck this binding after dependent reads. */
 export async function readOriginalTaskModelProvenance(db: Pick<PrismaClient, 'aiTaskOriginalRequest'>,
-  task: Prisma.AiTaskGetPayload<{}>) {
+  task: Prisma.AiTaskGetPayload<{}>, options?: { includeModelSelection: true }) {
   if (!task.inputRef || task.ownerKind !== 'USER' || task.scopeKind !== 'WORKSPACE') throw denied();
   const where = { id: task.inputRef, scopeId: task.scopeId, audience: task.audience,
     ownerKind: task.ownerKind, ownerId: task.ownerId };
@@ -30,14 +34,18 @@ export async function readOriginalTaskModelProvenance(db: Pick<PrismaClient, 'ai
     || row.status !== 'STORED' || row.erasedAt || row.sceneCode !== task.sceneCode || row.sceneVersion !== task.sceneVersion
     || row.revision !== task.inputRevision || row.contentHash !== task.inputHash
     || !/^[a-f0-9]{64}$/u.test(row.authorizationBindingHash)) throw denied();
-  const body = originalBody(parseOriginalRequest({ draftVersion: row.contractVersion, requestKey: row.requestKey,
-    sceneCode: row.sceneCode, input: structuredClone(row.payload) }));
+  const body = originalBody(parseStoredOriginalRequest(row));
   const contentHash = requestFingerprint({ version: row.contractVersion, scopeId: row.scopeId, audience: row.audience,
     ownerKind: row.ownerKind, ownerId: row.ownerId, sceneCode: row.sceneCode, sceneVersion: row.sceneVersion,
-    revision: row.revision, previousInputRef: row.previousRequestId, input: body.input });
+    revision: row.revision, previousInputRef: row.previousRequestId, input: originalRequestPayload(body) });
   if (row.contentHash !== contentHash) throw denied();
   return Object.freeze({ inputRef: row.id, contentHash, revision: row.revision,
     authorizationHash: row.authorizationBindingHash,
+    // Keep all existing provenance readers on their original projection. Only
+    // the authorized Gateway explicitly requests this frozen human choice.
+    ...(options?.includeModelSelection === true && body.modelSelection
+      ? { modelSelection: freezeOriginalInput(structuredClone(body.modelSelection)) } : {}),
+    ...(options?.includeModelSelection === true && body.attachments ? { hasAttachments: true as const } : {}),
     bindingHash: requestFingerprint({ ...where, contentHash, revision: row.revision,
       authorizationHash: row.authorizationBindingHash, expiresAt: row.expiresAt.toISOString() }) });
 }
@@ -60,12 +68,18 @@ export interface AiOriginalRequestSaveParticipant {
   }): Promise<{ revalidate(): Promise<void>; close(): void }>;
 }
 
+/** The existing-state flag prevents metadata participants from backfilling a
+ * previously committed input. It supplies no execution or commit authority. */
+export type AiOriginalRequestAssociation = (tx: Prisma.TransactionClient, receipt: AiSceneRequestReceiptDraft,
+  original: 'created' | 'existing') => Promise<void>;
+
 export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority {
   private readonly tasks: AiTaskCreationRepository;
   constructor(private readonly db: Pick<PrismaClient, '$transaction' | 'aiScope' | 'aiTask' | 'aiTaskOriginalRequest'>
     & Partial<Pick<PrismaClient, 'aiDataErasure'>>,
     private readonly authority: AiOriginalRequestAuthority, private readonly clock: () => Date = () => new Date(),
-    private readonly saveParticipant?: AiOriginalRequestSaveParticipant) {
+    private readonly saveParticipant?: AiOriginalRequestSaveParticipant,
+    private readonly coreConversationBindings?: AiCoreConversationBindings) {
     this.tasks = new AiTaskCreationRepository(db, this, clock);
   }
   private async stored<T>(operation: () => Promise<T>): Promise<T> {
@@ -76,11 +90,15 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
     if (identity.actorKind !== 'USER' || identity.scope.kind !== 'WORKSPACE') throw denied();
     return { scopeId: access.scopeId, audience: identity.audience, ownerKind: identity.actorKind, ownerId: identity.actorId };
   }
+  async readScenePolicy(sceneCode: AiSceneCode) {
+    if (!this.authority.readScenePolicy) throw unavailable();
+    return freezeOriginalInput(structuredClone(await this.authority.readScenePolicy(sceneCode)));
+  }
   private sameIdentity(before: AiOriginalRequestAccess, after: AiOriginalRequestAccess) {
     if (before.scopeId !== after.scopeId || originalIdentityHash(before.context) !== originalIdentityHash(after.context)) throw denied();
   }
-  private body(row: Row): AiSceneRequestBody {
-    try { return originalBody(parseOriginalRequest({ draftVersion: row.contractVersion, requestKey: row.requestKey, sceneCode: row.sceneCode, input: row.payload })); }
+  private body(row: Row) {
+    try { return originalBody(parseStoredOriginalRequest(row)); }
     catch { throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE'); }
   }
   private hash(row: Pick<Row, 'scopeId' | 'audience' | 'ownerKind' | 'ownerId' | 'sceneCode' | 'sceneVersion' | 'revision' | 'previousRequestId'> & { payload: unknown }) {
@@ -117,6 +135,23 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
       || row.authorizationBindingHash !== originalIdentityHash(current.context))) throw denied();
     return { row, body, context: current.context, receipt: this.receipt(row) };
   }
+  /** Same original input/owner and Native, only for new work. Historical receipt
+   * reads never enter this gate; disabled capability is not permission to erase receipts. */
+  private async requireConversationInputIn(native: Prisma.TransactionClient, row: Row, current: AiOriginalRequestAccess) {
+    const context = current.context;
+    if (context.actor.kind !== 'user' || context.scope.kind !== 'workspace'
+      || this.coreConversationBindings && context.audience !== 'operator') throw denied();
+    const owner = { scopeId: row.scopeId, ownerId: context.actor.userId,
+      tenantId: context.scope.tenantId, workspaceId: context.scope.workspaceId };
+    await requireOriginalConversationBindingIn(native, { ...owner, originalRequestId: row.id,
+      sceneCode: row.sceneCode, sceneVersion: row.sceneVersion }, this.coreConversationBindings);
+    if (row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload) && Object.hasOwn(row.payload, 'attachments')) {
+      if (!this.coreConversationBindings || context.audience !== 'operator') throw unavailable();
+      const body = this.body(row);
+      if (!body.attachments) throw unavailable();
+      return observeOriginalConversationAttachmentsIn(native, owner, this.receipt(row), body);
+    }
+  }
   private async load(inputRef: string, creation = false, history = false,
     db: Pick<PrismaClient, 'aiTaskOriginalRequest'> = this.db, authority: AiOriginalRequestAuthority = this.authority,
     live?: () => void) {
@@ -146,7 +181,7 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
   async withCurrentInputIn<T>(native: Prisma.TransactionClient,
     value: unknown, consume: (original: { scopeId: string; receipt: AiSceneRequestReceiptDraft;
       request: AiSceneRequestBody; context: import('@rental-os/shared').AiExecutionContext;
-      policyRevision: number; policyHash: string }) => Promise<T>, signal: AbortSignal,
+      policyRevision: number; policyHash: string }, fileProof?: OriginalConversationAttachmentProof) => Promise<T>, signal: AbortSignal,
     nativeAuthority?: AiOriginalRequestNativeAuthority): Promise<T> {
     native = bindAiBodyStorageTransaction(this.db, native);
     let bound: ReturnType<AiOriginalRequestNativeAuthority['bindIn']> | undefined;
@@ -167,19 +202,53 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
     const row = await this.stored(() => native.aiTaskOriginalRequest.findFirst({ where })); live();
     if (!row || row.id !== inputRef) throw unavailable();
     const binding = this.closureBinding(row), current = await this.checked(row, initial, true, false, authority); live();
+    const fileProof = await this.requireConversationInputIn(native, row, { scopeId: row.scopeId, context: current.context }); live();
     const original = freezeOriginalInput(structuredClone({ scopeId: owner.scopeId, receipt: current.receipt,
-      request: current.body, context: current.context, policyRevision: row.policyRevision, policyHash: row.policyHash }));
-    const result = await consume(original); live();
+      request: projectSceneRequestBody(current.body), context: current.context, policyRevision: row.policyRevision, policyHash: row.policyHash }));
+    const result = await consume(original, fileProof); live();
     const after = await this.stored(() => native.aiTaskOriginalRequest.findFirst({ where })); live();
     if (!after || this.closureBinding(after) !== binding) throw conflict();
-    await this.checked(after, initial, true, false, authority); live();
+    const checkedAfter = await this.checked(after, initial, true, false, authority); live();
+    await this.requireConversationInputIn(native, after, { scopeId: after.scopeId, context: checkedAfter.context }); live();
     return result;
+  }
+  /** Original explicit quote port, not a model-selected Step. The same metadata
+   * check can run before calculation and inside Core's final save transaction.
+   * Core retains prices, inventory, its operation key and COMMIT/unknown. */
+  async assertQuotePersistenceIn(native: Prisma.TransactionClient, value: unknown, expectedContentHash: string,
+    revalidateMaterial?: () => Promise<void>) {
+    if (!/^[a-f0-9]{64}$/u.test(expectedContentHash)) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
+    return this.withCurrentInputIn(native, value, async original => {
+      const context = original.context;
+      if (original.receipt.sceneCode !== 'quote_clarification' || original.receipt.contentHash !== expectedContentHash
+        || context.actor.kind !== 'user' || context.scope.kind !== 'workspace') throw denied();
+      const participant = this.coreConversationBindings;
+      if (!participant) {
+        // withCurrentInputIn rejects stored standard bindings without it.
+        await revalidateMaterial?.();
+        return;
+      }
+      if (typeof participant.readOriginalOperationIn !== 'function') throw unavailable();
+      const selection = await participant.readOriginalOperationIn(native, { scopeId: original.scopeId,
+        ownerId: context.actor.userId, tenantId: context.scope.tenantId, workspaceId: context.scope.workspaceId,
+        originalRequestId: original.receipt.inputRef, sceneCode: original.receipt.sceneCode, sceneVersion: original.receipt.sceneVersion },
+      { code: 'rental.quote.preview', version: AI_TOOL_DRAFT_VERSION });
+      // The existing quote confirmation is not a Proposal approval. If the
+      // enterprise adds that requirement, the original quote port stays closed
+      // until a real approval consumer exists; a confirmQuote flag cannot fill it.
+      if (selection.minimumApprovalRequired || selection.capability.effectLevel !== 'draft'
+        || selection.capability.idempotencyPolicy !== 'original-scene-quote'
+        || selection.capability.reconcileRead?.id !== 'rental.quote.receipt'
+        || !selection.capability.preconditions.includes('quote-reviewed-parameters')
+        || !selection.capability.preconditions.includes('quote-current-core-basis')) throw unavailable();
+      await revalidateMaterial?.();
+    }, new AbortController().signal);
   }
   async read(value: unknown) {
     const parsed = originalRequestReferenceSchema.safeParse(value);
     if (!parsed.success) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
     const result = await this.load(parsed.data.inputRef);
-    return freezeOriginalInput({ receipt: result.receipt, request: result.body });
+    return freezeOriginalInput({ receipt: result.receipt, request: projectSceneRequestBody(result.body) });
   }
   /** A server-owned transaction may bind provenance to its task/selection locks.
    * Identity and resource authorities still resolve now, never from this client. */
@@ -268,10 +337,11 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
   /** Original save algorithm shared by the legacy Web owner and Native participant.
    * Native callers explicitly provide every source; no Web/global fallback. */
   private async prepareSave(value: unknown, isReissue: boolean, authority: AiOriginalRequestAuthority,
-    db: Pick<PrismaClient, 'aiTaskOriginalRequest'>, live?: () => void) {
+    db: Pick<PrismaClient, 'aiTaskOriginalRequest'>, live?: () => void, conversation = false) {
     live?.();
-    const command = parseOriginalRequest(value, isReissue), body = originalBody(command);
-    const previousRef = command.previousInputRef ?? null;
+    const command = conversation ? parseConversationOriginalRequest(value) : parseOriginalRequest(value, isReissue);
+    const body = originalBody(command);
+    const previousRef = 'previousInputRef' in command ? command.previousInputRef ?? null : null;
     const initial = await authority.create(body); live?.();
     const owner = this.owned(initial);
     const previous = previousRef ? await this.load(previousRef, false, true, db, authority, live) : null;
@@ -279,9 +349,19 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
     if (previous) {
       this.sameIdentity(initial, { scopeId: previous.row.scopeId, context: previous.context });
       if (previous.row.requestKey === command.requestKey || previous.row.sceneCode !== body.sceneCode || previous.row.revision >= 4294967294) throw conflict();
+      // Reissue creates a different head. Files require a new original binding;
+      // an empty replacement must not quietly discard the prior materials.
+      if (previous.body.attachments) throw unavailable();
+      // Reissue keeps the original human routing intent. Omission cannot turn
+      // an explicit choice into an automatic route on a clarification.
+      if (previous.body.modelSelection && requestFingerprint(previous.body.modelSelection) !== requestFingerprint(body.modelSelection ?? null)) throw conflict();
+      // A condition revision cannot widen or omit an explicit original
+      // deliverable. A different goal requires its own ordinary admission.
+      if (previous.body.sceneCode === 'quote_clarification' && previous.body.input.deliverable !== undefined
+        && (body.sceneCode !== 'quote_clarification' || body.input.deliverable !== previous.body.input.deliverable)) throw conflict();
     }
     const identity = { ...owner, sceneCode: body.sceneCode, sceneVersion: initial.sceneVersion,
-      revision: previous ? previous.row.revision + 1 : 1, previousRequestId: previousRef, payload: body.input };
+      revision: previous ? previous.row.revision + 1 : 1, previousRequestId: previousRef, payload: originalRequestPayload(body) };
     const contentHash = this.hash(identity), where = { ...owner, requestKey: command.requestKey };
     const verify = async (row: Row) => {
       live?.();
@@ -293,14 +373,23 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
   }
 
   private async savePreparedIn(tx: Prisma.TransactionClient, prepared: Awaited<ReturnType<PrismaOriginalRequestRepository['prepareSave']>>,
-    associate?: (tx: Prisma.TransactionClient, receipt: AiSceneRequestReceiptDraft) => Promise<void>, live?: () => void,
+    associate?: AiOriginalRequestAssociation, live?: () => void,
     completed?: (value: boolean) => void) {
     const { command, body, initial, identity, contentHash, where, verify, authority } = prepared;
+    if (body.modelSelection && !this.coreConversationBindings) throw unavailable();
+    if (body.modelSelection && !associate) {
+      if (!prepared.previous || !this.coreConversationBindings) throw unavailable();
+      await this.requireConversationInputIn(tx, prepared.previous.row, initial);
+    }
     live?.();
     const existing = await tx.aiTaskOriginalRequest.findFirst({ where }); live?.();
     if (existing) {
       const receipt = (await verify(existing)).receipt; live?.();
-      await associate?.(tx, receipt); live?.();
+      await associate?.(tx, receipt, 'existing'); live?.();
+      // A callback that stores only an audit marker cannot stand in for the
+      // original turn and current standard-template/model authority.
+      if (body.modelSelection) await this.requireConversationInputIn(tx, existing, initial);
+      live?.();
       completed?.(Boolean(associate));
       return { ...receipt, replayed: true };
     }
@@ -315,7 +404,9 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
       contentHash, authorizationBindingHash: originalIdentityHash(initial.context), policyRevision: initial.policyRevision,
       policyHash: initial.policyHash, expiresAt, createdAt: now, status: 'STORED' } }); live?.();
     const checked = await verify(row); live?.();
-    await associate?.(tx, checked.receipt); live?.();
+    await associate?.(tx, checked.receipt, 'created'); live?.();
+    if (body.modelSelection) await this.requireConversationInputIn(tx, row, initial);
+    live?.();
     completed?.(true);
     return { ...checked.receipt, replayed: false };
   }
@@ -327,7 +418,7 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
    * then adopt after confirmed commit; unknown uses its original key, no replay. */
   async saveIn(native: Prisma.TransactionClient, value: unknown, nativeAuthority: AiOriginalRequestNativeAuthority,
     signal: AbortSignal, isReissue = false,
-    associate?: (tx: Prisma.TransactionClient, receipt: AiSceneRequestReceiptDraft) => Promise<void>) {
+    associate?: AiOriginalRequestAssociation) {
     native = bindAiBodyStorageTransaction(this.db, native);
     if (!native || '$transaction' in native || typeof native.aiTaskOriginalRequest?.findFirst !== 'function'
       || typeof native.aiTaskOriginalRequest?.create !== 'function' || typeof nativeAuthority?.bindIn !== 'function') throw unavailable();
@@ -361,12 +452,23 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
   /** A trusted association participant may atomically attach metadata to the
    * original request. It cannot create a task or dispatch inside this transaction.
    * Association conflicts roll back the request as well; normal callers omit it. */
-  async save(value: unknown, isReissue = false,
-    associate?: (tx: Prisma.TransactionClient, receipt: AiSceneRequestReceiptDraft) => Promise<void>) {
+  save(value: unknown, isReissue = false, associate?: AiOriginalRequestAssociation) {
+    return this.saveOriginal(value, isReissue, associate, false);
+  }
+
+  /** Original conversations are the sole write path for the material list.
+   * The association and the original request share one commit. */
+  saveConversation(value: unknown, associate: AiOriginalRequestAssociation) {
+    return this.saveOriginal(value, false, associate, true);
+  }
+
+  private async saveOriginal(value: unknown, isReissue: boolean, associate: AiOriginalRequestAssociation | undefined,
+    conversation: boolean) {
     const selected = hasRentalBusinessTenantFence();
     const participant = selected ? this.saveParticipant : undefined;
     if (selected && typeof participant?.begin !== 'function') throw unavailable();
-    const prepared = await this.prepareSave(value, isReissue, this.authority, this.db);
+    const prepared = await this.prepareSave(value, isReissue, this.authority, this.db, undefined, conversation);
+    if (prepared.body.attachments && (!selected || !participant || !this.coreConversationBindings || !associate)) throw unavailable();
     const { where, verify } = prepared;
     let completed = false;
     try {
@@ -518,10 +620,15 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
       || row.status !== 'STORED' || row.erasedAt || row.creationClosedAt || row.creationCloseKey
       || row.expiresAt <= this.clock()) throw denied();
     this.exact(row, { context: grant.context, scopeId: owner.scopeId });
+    await this.requireConversationInputIn(tx, row, { context: grant.context, scopeId: owner.scopeId });
   }
   async resolve(sceneCode: string, inputRef: string, tx?: Prisma.TransactionClient) {
     const result = await this.load(inputRef, true, false, tx);
     if (result.row.sceneCode !== sceneCode) throw denied();
+    // A bound file is readable by the internal preparation participant. Until
+    // a scene and the Gateway both consume that material under transfer policy,
+    // an attachment input must not become a task running on business facts alone.
+    if (result.body.attachments) throw unavailable();
     return { context: result.context, creationAllowed: true as const, sceneCode, sceneVersion: result.row.sceneVersion,
       inputRef: result.row.id, inputRevision: result.row.revision, inputHash: result.row.contentHash };
   }

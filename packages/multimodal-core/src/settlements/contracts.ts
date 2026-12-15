@@ -1,0 +1,180 @@
+/** 实际业务账务合同。费用、收入、资金、核销、退款和结单分别保留事实，不生成总账或平台钱包。 */
+import { z } from "zod";
+import { BillingCalculatedLine, BillingDecimal, BillingEvidence, BillingMoney, BillingTotals } from "../billing/contracts";
+import { BenefitPreviewSchema } from "../benefits/contracts";
+import { ContractProjectSnapshot } from "../orders/project-contracts";
+import { AllocationReversalSchema, PaymentAllocationPlanSchema, PaymentFundingSchema, PaymentOrderSchema, SellerPaymentItemSchema } from "./payment-orders/contracts";
+
+export const SettlementId = z.string().uuid();
+const PlatformId = z.string().min(1).max(191), Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+const ExpectedRevision = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1);
+export const SignedSettlementMoney = z.string().regex(/^-?(0|[1-9]\d{0,23})\.\d{2}$/);
+export const SettlementDirection = z.enum(["receivable", "payable"]);
+export const BusinessReference = z.object({ kind: z.enum(["transport", "service"]), id: SettlementId }).strict();
+export type BusinessReference = z.infer<typeof BusinessReference>;
+/** 原合同项目快照的财务窄投影；金额仍以本合同真实销购主体为准。 */
+export const FinancialProjectSnapshot = ContractProjectSnapshot.pick({ projectId: true, mode: true, configurationRevision: true, scopeId: true, scopeRevision: true, sourceShareId: true });
+export type FinancialProjectSnapshot = z.infer<typeof FinancialProjectSnapshot>;
+export const FeeSourceReference = z.object({ kind: z.enum(["order", "service", "commission", "job", "claim"]), id: SettlementId,
+  lineId: z.string().trim().min(1).max(80) }).strict();
+export type FeeSourceReference = z.infer<typeof FeeSourceReference>;
+export const LegalPartySnapshot = z.object({ kind: z.enum(["organization", "individual"]), legalName: z.string().min(1).max(160),
+  registrationCode: z.string().min(1).max(80).nullable(), enterpriseId: SettlementId.nullable(), directoryPartyId: SettlementId.nullable(),
+  revision: Revision }).strict();
+export type LegalPartySnapshot = z.infer<typeof LegalPartySnapshot>;
+const stamp = { id: SettlementId, tenantId: PlatformId, enterpriseId: SettlementId, revision: Revision,
+  createdBy: PlatformId, updatedBy: PlatformId, createdAt: z.string().datetime(), updatedAt: z.string().datetime() };
+export const TradeLinkSchema = z.object({ id: SettlementId, tenantId: PlatformId, seller: LegalPartySnapshot, buyer: LegalPartySnapshot,
+  source: FeeSourceReference, currency: z.literal("CNY"), amounts: BillingTotals, fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  evidence: BillingEvidence, createdAt: z.string().datetime() }).strict();
+export type TradeLink = z.infer<typeof TradeLinkSchema>;
+export const ChargeSchema = z.object({ ...stamp, tradeId: SettlementId, business: BusinessReference, source: FeeSourceReference,
+  project: FinancialProjectSnapshot.nullable().optional(),
+  segmentId: SettlementId.nullable(), waybillId: SettlementId.nullable(), jobId: SettlementId.nullable(), counterpartyId: SettlementId,
+  direction: SettlementDirection, seller: LegalPartySnapshot, buyer: LegalPartySnapshot, currency: z.literal("CNY"),
+  chargeDefinitionId: SettlementId, chargeName: z.string().min(1).max(160), accountCode: z.string().min(1).max(160),
+  billing: BillingCalculatedLine, benefits: BenefitPreviewSchema.nullable(), amounts: BillingTotals, amountAuthority: z.enum(["core_calculation", "verified_external"]), amountEvidence: BillingEvidence,
+  sourceFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  dueAt: z.string().datetime(), occurredAt: z.string().datetime(), state: z.enum(["draft", "confirmed", "void"]),
+  confirmedAt: z.string().datetime().nullable(), confirmedBy: PlatformId.nullable(), evidence: BillingEvidence,
+  deductibleTax: BillingMoney.nullable(), taxEvidence: BillingEvidence.nullable() }).strict();
+export type Charge = z.infer<typeof ChargeSchema>;
+export const PrepareCharge = z.object({ operationId: SettlementId, source: FeeSourceReference, evidence: BillingEvidence }).strict();
+export const RefreshCharge = z.object({ operationId: SettlementId, expectedRevision: Revision, evidence: BillingEvidence }).strict();
+export const DecideCharge = z.object({ operationId: SettlementId, expectedRevision: Revision, decision: z.enum(["confirm", "void"]), evidence: BillingEvidence }).strict();
+export const ChargeAdjustmentSchema = z.object({ ...stamp, chargeId: SettlementId, kind: z.enum(["debit", "credit"]), amounts: BillingTotals,
+  reason: z.string().trim().min(1).max(300), evidence: BillingEvidence, occurredAt: z.string().datetime(), sourceId: SettlementId }).strict();
+export type ChargeAdjustment = z.infer<typeof ChargeAdjustmentSchema>;
+export const AdjustCharge = z.object({ operationId: SettlementId, expectedRevision: Revision, sourceId: SettlementId, evidence: BillingEvidence }).strict();
+export const SetDeductibleTax = z.object({ operationId: SettlementId, expectedRevision: Revision, deductibleTax: BillingMoney,
+  evidence: BillingEvidence }).strict();
+export const RevenueRecognitionSchema = z.object({ ...stamp, chargeId: SettlementId, kind: z.enum(["recognize", "reverse"]),
+  originalId: SettlementId.nullable(), performanceId: SettlementId, amountNet: BillingMoney, recognizedAt: z.string().datetime(), evidence: BillingEvidence }).strict();
+export type RevenueRecognition = z.infer<typeof RevenueRecognitionSchema>;
+export const RecognizeRevenue = z.object({ operationId: SettlementId, chargeId: SettlementId, performanceId: SettlementId,
+  amountNet: BillingMoney, recognizedAt: z.string().datetime(), evidence: BillingEvidence }).strict();
+export const ReverseRevenue = z.object({ operationId: SettlementId, originalId: SettlementId, amountNet: BillingMoney,
+  recognizedAt: z.string().datetime(), evidence: BillingEvidence }).strict();
+
+export const MoneyMovementFields = z.object({ counterpartyId: SettlementId, business: BusinessReference.nullable(), kind: z.enum(["receipt", "payment"]),
+  accountId: SettlementId, currency: z.literal("CNY"), amount: BillingMoney, actualPayer: z.string().trim().min(1).max(160),
+  actualPayee: z.string().trim().min(1).max(160), occurredAt: z.string().datetime(), voucherEvidence: BillingEvidence }).strict();
+export const MoneyMovementSchema = MoneyMovementFields.extend({ ...stamp, state: z.enum(["pending", "unknown", "confirmed", "rejected"]),
+  accountSnapshot: z.object({ id: SettlementId, revision: Revision, accountName: z.string(), bankName: z.string(), accountNumber: z.string() }).strict(),
+  bankReference: z.string().trim().min(1).max(191).nullable(), verificationEvidence: BillingEvidence.nullable(), verifiedBy: PlatformId.nullable(), verifiedAt: z.string().datetime().nullable() }).strict();
+export type MoneyMovement = z.infer<typeof MoneyMovementSchema>;
+export const SaveMoneyMovement = MoneyMovementFields.extend({ operationId: SettlementId, id: SettlementId.optional(), expectedRevision: ExpectedRevision }).strict();
+export const VerifyMoneyMovement = z.object({ operationId: SettlementId, expectedRevision: Revision, decision: z.enum(["confirm", "reject", "unknown"]),
+  bankReference: z.string().trim().min(1).max(191).nullable(), evidence: BillingEvidence }).strict();
+export const SettlementAllocationSchema = z.object({ ...stamp, movementId: SettlementId, chargeId: SettlementId, amount: BillingMoney,
+  kind: z.enum(["allocate", "correction", "refund"]), originalId: SettlementId.nullable(), refundId: SettlementId.nullable(), evidence: BillingEvidence }).strict();
+export type SettlementAllocation = z.infer<typeof SettlementAllocationSchema>;
+export const AllocateMoney = z.object({ operationId: SettlementId, movementId: SettlementId,
+  lines: z.array(z.object({ chargeId: SettlementId, amount: BillingMoney }).strict()).min(1).max(100), evidence: BillingEvidence }).strict();
+export const ReverseAllocation = z.object({ operationId: SettlementId, originalId: SettlementId, amount: BillingMoney, evidence: BillingEvidence }).strict();
+export const RefundSelection = z.object({ allocationId: SettlementId, amount: BillingMoney }).strict();
+export const RefundFields = z.object({ movementId: SettlementId, accountId: SettlementId, allocations: z.array(RefundSelection).max(100), unallocatedAmount: BillingMoney,
+  reason: z.string().trim().min(1).max(300), changeSourceId: SettlementId, evidence: BillingEvidence }).strict();
+export const RefundSchema = RefundFields.extend({ ...stamp, amount: BillingMoney, state: z.enum(["draft", "reserved", "unknown", "succeeded", "failed", "cancelled"]),
+  resultReference: z.string().trim().min(1).max(191).nullable(), resultEvidence: BillingEvidence.nullable(), resultAt: z.string().datetime().nullable(),
+  reservedAt: z.string().datetime().nullable(), resultBy: PlatformId.nullable() }).strict();
+export type Refund = z.infer<typeof RefundSchema>;
+export const SaveRefund = RefundFields.extend({ operationId: SettlementId, id: SettlementId.optional(), expectedRevision: ExpectedRevision }).strict();
+export const SubmitRefund = z.object({ operationId: SettlementId, expectedRevision: Revision, evidence: BillingEvidence }).strict();
+export const RecordRefundResult = z.object({ operationId: SettlementId, expectedRevision: Revision, result: z.enum(["unknown", "succeeded", "failed"]),
+  resultReference: z.string().trim().min(1).max(191).nullable(), resultAt: z.string().datetime().nullable(), evidence: BillingEvidence }).strict();
+export const CancelRefundDraft = z.object({ operationId: SettlementId, expectedRevision: Revision, evidence: BillingEvidence }).strict();
+
+export const StatementFields = z.object({ counterpartyId: SettlementId, direction: SettlementDirection, currency: z.literal("CNY"),
+  lines: z.array(z.object({ chargeId: SettlementId, amount: BillingMoney }).strict()).min(1).max(200),
+  replacesId: SettlementId.nullable(), evidence: BillingEvidence }).strict();
+export const StatementConfirmation = z.object({ method: z.enum(["member", "client_member", "external_evidence"]), userId: PlatformId.nullable(),
+  name: z.string().trim().min(1).max(160), at: z.string().datetime(), evidence: BillingEvidence }).strict();
+export const StatementSchema = StatementFields.extend({ ...stamp, amount: BillingMoney, seller: LegalPartySnapshot, buyer: LegalPartySnapshot,
+  state: z.enum(["draft", "pending", "disputed", "confirmed", "superseded"]), ownerConfirmation: StatementConfirmation.nullable(),
+  counterpartyConfirmation: StatementConfirmation.nullable(), dispute: BillingEvidence.nullable() }).strict();
+export type Statement = z.infer<typeof StatementSchema>;
+export const ReconciliationDraftFields = z.object({ movementId: SettlementId, chargeIds: z.array(SettlementId).min(1).max(50),
+  statementId: SettlementId.nullable(), replacesId: SettlementId.nullable(), evidence: BillingEvidence }).strict();
+export const SaveReconciliationDraft = ReconciliationDraftFields.extend({ operationId: SettlementId }).strict();
+export const ReconciliationCandidate = z.object({ chargeId: SettlementId, chargeRevision: Revision, business: BusinessReference,
+  outstandingAmount: SignedSettlementMoney, proposedAmount: BillingMoney, statementAmount: BillingMoney.nullable(), reason: z.string().min(1).max(500) }).strict();
+export const ReconciliationDraftSchema = ReconciliationDraftFields.extend({ ...stamp, state: z.literal("draft"), currency: z.literal("CNY"),
+  counterpartyId: SettlementId, direction: SettlementDirection, movementRevision: Revision, movementState: MoneyMovementSchema.shape.state,
+  statementRevision: Revision.nullable(), availableAmount: BillingMoney, unmatchedAmount: BillingMoney, candidates: z.array(ReconciliationCandidate).min(1).max(50),
+  sourceFingerprint: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+export type ReconciliationDraft = z.infer<typeof ReconciliationDraftSchema>;
+export const ReconciliationDraftPage = z.object({ rows: z.array(ReconciliationDraftSchema), total: z.number().int().min(0) }).strict();
+export const ReconciliationDraftView = z.object({ draft: ReconciliationDraftSchema, sourceChanged: z.boolean(),
+  currentSourceFingerprint: z.string().regex(/^[0-9a-f]{64}$/), humanAction: z.literal("核对到账及费用依据后到原财务页面办理") }).strict();
+export const SaveStatement = StatementFields.extend({ operationId: SettlementId, id: SettlementId.optional(), expectedRevision: ExpectedRevision }).strict();
+export const SubmitStatement = z.object({ operationId: SettlementId, expectedRevision: Revision, evidence: BillingEvidence }).strict();
+export const ConfirmStatement = z.object({ operationId: SettlementId, expectedRevision: Revision, side: z.enum(["owner", "counterparty_evidence"]),
+  confirmedName: z.string().trim().min(1).max(160), confirmedAt: z.string().datetime(), evidence: BillingEvidence }).strict();
+export const DisputeStatement = z.object({ operationId: SettlementId, expectedRevision: Revision, evidence: BillingEvidence }).strict();
+
+export const CostAllocationFields = z.object({ sourceId: SettlementId, category: z.enum(["labour", "fuel", "toll", "handling", "other"]),
+  replacesId: SettlementId.nullable(),
+  amount: BillingMoney, taxStatus: z.enum(["verified", "estimated"]), basis: z.enum(["weight", "volume", "distance", "ratio"]),
+  items: z.array(z.object({ business: BusinessReference, weight: BillingDecimal }).strict()).min(1).max(100),
+  remainderBusinessId: SettlementId, occurredAt: z.string().datetime(), evidence: BillingEvidence }).strict();
+export const CostAllocationSchema = CostAllocationFields.extend({ ...stamp, state: z.literal("confirmed"),
+  allocations: z.array(z.object({ business: BusinessReference, amount: BillingMoney }).strict()).min(1).max(100) }).strict();
+export type CostAllocation = z.infer<typeof CostAllocationSchema>;
+export const AllocateDirectCost = CostAllocationFields.extend({ operationId: SettlementId, replacesId: SettlementId.nullable().default(null) }).strict();
+export const ChargeBalanceSchema = z.object({ chargeId: SettlementId, amounts: BillingTotals, recognizedNet: BillingMoney,
+  settledGross: BillingMoney, outstandingGross: SignedSettlementMoney, refundableAllocationGross: BillingMoney }).strict();
+export type ChargeBalance = z.infer<typeof ChargeBalanceSchema>;
+export const MovementBalanceSchema = z.object({ movementId: SettlementId, confirmedAmount: BillingMoney, refundedAmount: BillingMoney,
+  allocatedAmount: BillingMoney, availableAmount: BillingMoney, reservedRefundAmount: BillingMoney, refundableAmount: BillingMoney }).strict();
+export type MovementBalance = z.infer<typeof MovementBalanceSchema>;
+export const CloseoutDetails = z.object({ sourceVersion: z.string().min(1).max(191),
+  quantities: z.array(z.object({ cargoId: SettlementId, unit: z.string().min(1).max(80), contracted: BillingDecimal, firstReceived: BillingDecimal.nullable(),
+    delivered: BillingDecimal.nullable(), returned: BillingDecimal.nullable(), lost: BillingDecimal.nullable(), remaining: BillingDecimal.nullable() }).strict()).max(1000),
+  documents: z.array(z.object({ id: SettlementId, kind: z.string().min(1).max(80), state: z.string().min(1).max(80), version: z.string().min(1).max(80) }).strict()).max(1000),
+  exceptions: z.array(z.object({ id: SettlementId, state: z.string().min(1).max(80), summary: z.string().max(2000), financialImpact: BillingMoney.nullable() }).strict()).max(1000),
+  invoiceObligations: z.array(z.object({ chargeId: SettlementId, direction: z.enum(["outgoing", "incoming"]), remainingGross: SignedSettlementMoney.nullable(),
+    state: z.string().min(1).max(80), evidence: BillingEvidence }).strict()).max(1000),
+  attachments: z.array(z.object({ attachmentId: PlatformId, fileName: z.string().min(1).max(255) }).strict()).max(200) }).strict();
+export type CloseoutDetails = z.infer<typeof CloseoutDetails>;
+export const CloseoutSchema = z.object({ ...stamp, business: BusinessReference, version: Revision, financialState: z.enum(["open", "settled"]),
+  fulfillmentComplete: z.boolean().nullable(), documentsComplete: z.boolean().nullable(), invoicesComplete: z.boolean().nullable(),
+  reasons: z.array(z.string()).max(500), balances: z.array(ChargeBalanceSchema), movements: z.array(MovementBalanceSchema),
+  details: CloseoutDetails.nullable(),
+  sourceFingerprint: z.string().regex(/^[0-9a-f]{64}$/), evidence: BillingEvidence }).strict();
+export type Closeout = z.infer<typeof CloseoutSchema>;
+export const CloseoutViewSchema = z.object({ current: CloseoutSchema, history: z.array(CloseoutSchema), originalReportChanged: z.boolean() }).strict();
+export const CreateCloseout = z.object({ operationId: SettlementId, business: BusinessReference, confirmFinancialSettlement: z.boolean(), evidence: BillingEvidence }).strict();
+export const ExportCloseout = BusinessReference.extend({ reportId: SettlementId.nullable() }).strict();
+export const SettlementExportSchema = z.object({ fileName: z.string(), mediaType: z.literal("application/json"), content: z.string() }).strict();
+export const SettlementQuery = z.object({ offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20),
+  counterpartyId: SettlementId.optional(), direction: SettlementDirection.optional(), businessId: SettlementId.optional(), search: z.string().trim().max(160).optional(),
+  from: z.string().datetime().optional(), until: z.string().datetime().optional() }).strict();
+export type SettlementQuery = z.infer<typeof SettlementQuery>;
+export const ChargePage = z.object({ rows: z.array(ChargeSchema), total: z.number().int().min(0) }).strict();
+export const MovementPage = z.object({ rows: z.array(MoneyMovementSchema), total: z.number().int().min(0) }).strict();
+export const RefundPage = z.object({ rows: z.array(RefundSchema), total: z.number().int().min(0) }).strict();
+export const StatementPage = z.object({ rows: z.array(StatementSchema), total: z.number().int().min(0) }).strict();
+export const CostAllocationPage = z.object({ rows: z.array(CostAllocationSchema), total: z.number().int().min(0) }).strict();
+export const ChargeDetailSchema = z.object({ charge: ChargeSchema, adjustments: z.array(ChargeAdjustmentSchema), revenues: z.array(RevenueRecognitionSchema),
+  allocations: z.array(SettlementAllocationSchema), balance: ChargeBalanceSchema }).strict();
+export const MovementDetailSchema = z.object({ movement: MoneyMovementSchema, allocations: z.array(SettlementAllocationSchema), refunds: z.array(RefundSchema), balance: MovementBalanceSchema, funding: PaymentFundingSchema }).strict();
+export const SettlementResultSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("charge"), value: ChargeSchema, adjustment: ChargeAdjustmentSchema.nullable(), evidence: BillingEvidence }).strict(),
+  z.object({ kind: z.literal("revenue"), value: RevenueRecognitionSchema }).strict(),
+  z.object({ kind: z.literal("movement"), value: MoneyMovementSchema, evidence: BillingEvidence }).strict(),
+  z.object({ kind: z.literal("allocation"), values: z.array(SettlementAllocationSchema).min(1).max(100) }).strict(),
+  z.object({ kind: z.literal("refund"), value: RefundSchema, reversals: z.array(SettlementAllocationSchema).max(100) }).strict(),
+  z.object({ kind: z.literal("statement"), value: StatementSchema, evidence: BillingEvidence }).strict(),
+  z.object({ kind: z.literal("cost"), value: CostAllocationSchema }).strict(),
+  z.object({ kind: z.literal("closeout"), value: CloseoutSchema }).strict(),
+  z.object({ kind: z.literal("reconciliation"), value: ReconciliationDraftSchema }).strict(),
+  z.object({ kind: z.literal("payment_order"), value: PaymentOrderSchema }).strict(),
+  z.object({ kind: z.literal("payment_item"), value: SellerPaymentItemSchema }).strict(),
+  z.object({ kind: z.literal("payment_allocation"), value: PaymentAllocationPlanSchema }).strict(),
+  z.object({ kind: z.literal("allocation_reversal"), value: AllocationReversalSchema }).strict()
+]);
+export type SettlementResult = z.infer<typeof SettlementResultSchema>;
+export const SETTLEMENT_PERMISSIONS = ["settlements:read", "settlements:prepare", "settlements:confirm", "settlements:money", "settlements:allocate", "settlements:refund",
+  "settlements:reconcile", "settlements:revenue", "settlements:cost", "settlements:close", "settlements:self"] as const;
+export type SettlementPermission = typeof SETTLEMENT_PERMISSIONS[number];

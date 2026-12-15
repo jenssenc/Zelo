@@ -15,7 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import type { AdminLoginBranding, LoginRequest, PlatformLoginResponse } from "@rental-os/platform-contracts";
 import type { FederationDiscovery } from "@rental-os/platform-contracts/federation";
-import { ADMIN_BRAND_NAME, ADMIN_DEFAULT_LOGO, applyAdminFavicon, defaultAdminBrandLogo } from "../../app/branding";
+import { ADMIN_BRAND_NAME, ADMIN_DEFAULT_LOGO, applyAdminFavicon } from "../../app/branding";
 import { useLocale } from "../../app/locale";
 import { createThemeConfig, useAppearance } from "../../app/theme";
 import { applyArcThemeTokens, getArcPalette } from "../../app/arcTokens";
@@ -118,7 +118,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   const tenantLockedButUnresolved = isTenantLocked && Boolean(loadTenantBrand) && publicBootstrap.isFetched && !tenantBrand;
   const loginBrandName = tenantBrand?.merchant.name?.trim() || brandName;
   const loginBrandLogo = tenantBrand?.merchant.logoUrl?.trim() || brandLogo;
-  const displayedLoginBrandLogo = loginBrandLogo === ADMIN_DEFAULT_LOGO ? defaultAdminBrandLogo(mode === "dark") : loginBrandLogo;
+  const platformBrand = loginBrandLogo === ADMIN_DEFAULT_LOGO;
   const loginBranding = tenantBrand?.adminLogin;
   const showBrandTitle = loginBranding?.showTitle !== false;
   const showBrandDescription = loginBranding?.showDescription !== false;
@@ -132,13 +132,13 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   // 路由先变化、登录页后退出；主按钮锁定本入口配色，不能被后台账号主题的祖先规则染色。
   const loginButtonBackground = accentGradient
     ? "var(--accent-gradient-surface)"
-    : loginPalette.custom ? loginPalette.primary : "var(--foreground)";
+    : loginPalette.primary;
   const loginButtonStyle = {
     background: loginButtonBackground,
     borderColor: accentGradient ? "var(--accent-gradient-border)" : loginButtonBackground,
     color: accentGradient
       ? "var(--accent-gradient-foreground)"
-      : loginPalette.custom ? "var(--accent-foreground)" : "var(--background)",
+      : "var(--accent-solid-foreground)",
     boxShadow: accentGradient ? "var(--accent-gradient-shadow)" : undefined,
     backgroundOrigin: accentGradient ? "border-box" : undefined,
     // 回车直接触发表单时也保持等待态颜色；禁用和原按钮状态仍由原组件处理。
@@ -230,7 +230,12 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
               highlights={loginBranding?.highlights} showHighlights={loginBranding?.showHighlights !== false} />
             <div className="login-card-form">
               {/* One brand mark remains visible above the form at every width. */}
-              <div className={`login-brand login-brand--compact${loginBrandLogo === ADMIN_DEFAULT_LOGO ? " login-brand--platform" : " login-brand--tenant"}`}><img src={displayedLoginBrandLogo} alt={loginBrandName} /></div>
+              <div className={`login-brand login-brand--compact${platformBrand ? " login-brand--platform" : " login-brand--tenant"}`}>
+                {platformBrand ? <>
+                  <span className="zelo-brand-tile"><img src="/brand/zelo-icon-white.svg" alt="" /></span>
+                  <img src={mode === "dark" ? "/brand/zelo-wordmark-white.svg" : "/brand/zelo-wordmark-black.svg"} alt={ADMIN_BRAND_NAME} />
+                </> : <img src={loginBrandLogo} alt={loginBrandName} />}
+              </div>
               <div className="login-form-content">
               <div className="login-panel-heading">
                 <Typography.Title level={2}>{locale === "en-US" ? `Sign in to ${loginBrandName}` : `登录 ${loginBrandName}`}</Typography.Title>

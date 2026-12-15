@@ -18,7 +18,8 @@
 | [原上传回执](file-upload-receipt.ts) | 原会话及同一暂存键续签，保持原有效期，终态、过期和未知冻结只返回原回执 |
 | [文件删除与按租户清理](file-cleanup.ts) | 同一排队、占用和原键恢复处理单文件删除及原未完成过期、已完成暂存清理，专用保留场景由宿主提供 |
 | [清理事务与占用收据](file-cleanup-transactions.ts) | 核原文件/会话锁与完整日期快照，提交确认后登记本次调用的派发收据；所属主体、Core 和配置锁由宿主按原顺序供给 |
-| [受保护下载](file-download.ts) | 实际业务 ACL、原绑定复核及成功审计完成后释放短时 GET 引用 |
+| [受保护下载](file-download.ts) | 实际业务 ACL、原绑定复核及成功审计完成后释放短时 GET 引用；调用方可缩短默认五分钟的签名窗口 |
+| [原冻结文件内部读取](original-file-content.ts) | 读取同工作空间、同业务绑定、已完成原上传的精确字节；有界读取、摘要和当前证据复验，不返回对象地址 |
 | [文件仓储](file-storage.repository.ts) | 原租户内元数据查询、原幂等键/会话 ID 读取、同事务建立文件及上传会话；原运行时与 IntegrationsRepository 委托 |
 | [公共文件台账](file-ledger.ts) | `FileLedgerApplication` 共用原列表过滤、租户模拟元数据和创建日志回调，业务可读范围由实际权威提供；原 IntegrationsService 委托 |
 | [私有存储端口](file-storage.store.ts) | 原 FileAsset 与 FileUploadSession 字段以及本片实际使用的表操作 |
@@ -61,6 +62,10 @@ await files.downloadUrl(tenantId, fileAssetId, owner);
 公共字节读取保持原八秒流超时、取消、响应类型、精确声明长度、累计字节上限及最终长度核对。取消时释放 reader 和 timer。签名、网络请求和旧测试注入点沿原提供者实现。`completeOriginalFileUpload`按原会话与文件的持久状态选择完成回读或冻结恢复，调用`freezeFileUploadContent`计算实际字节SHA-256。进入冻结内核的字节先核对原声明大小和20MB上限，包括业务参加者提供的受控字节，再在原事务记录唯一冻结目标。占用前将原文件／会话快照中的 Date 按 JSON 语义保留，有效期或日期修订变化时返回冲突。`beforeWrite`接收已确认提交的原占用快照，公共应用在同一短事务复验当前业务ACL、配置修订及文件／会话版本后发送一次PUT，恢复仅核对原目标。原知识授权及其受控字节来源在占用前复验。最终激活前仍核完整日期快照，再统一委托`activateOriginalFileUpload`，调用方供给原事务、完整版本CAS及领域复验。Rental的冻结结果沿原结果事务收口，模拟激活沿原Tenant新写入锁。专用检查、企业凭证和隐私擦除各自保持原授权及unknown收据。
 
 `s3ObjectReadRequest(config, storageKey, at)` 使用服务端实际配置生成同一 S3 GET 和请求头签名。[Rental 检查对象读取](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/src/inspection-object-reader.ts)沿原文件/会话、订单空间、MIME、精确长度及冻结摘要读取，返回流前和流末复验同一持久事实与配置。[知识正文读取](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/knowledge-object-reader.ts)消费同一签名函数，知识 ACL、正文绑定和受控运输继续由原消费者维护。原[检查对象入口](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/inspection-object-reader.ts)再导出同一实现，检查媒体、员工文件与既有 AI 消费者沿原调用链使用。
+
+正式 `/files` 出口的 `readWorkspaceFrozenFileContent` 用于服务端材料读取。所属业务从已核权的原业务对象取得文件定位，提供活跃文件、已完成上传会话、当前配置及绑定版本；端口不接受用户传入的对象地址。只有 MIME、字节数、冻结摘要和读后证据都一致时才向调用方交付正文。原[知识资料读取](../../../../rental-legacy-ai-server/src/runtime/integrations/knowledge-object-reader.ts)已复用这个入口，仍在真实 GET 前复核原知识 ACL，返回前保留原读取审计和当前状态复验。暂存上传仅用于原完成流程，不符合正式读取门槛。业务读取或下载资格并不授予给模型外发的权限。
+
+需要文本时使用同一出口的 [readWorkspaceFrozenFileText](original-file-text.ts)，继续提供原绑定、当前权威、受控运输及用途对应的 `maxBytes`。它在打开对象前核定 `text/plain` 或 `text/markdown`，仅接受省略 charset 或明确 UTF-8；响应也须满足相同类型和编码限制。UTF-8 解码失败、空白材料或二进制控制字符分别拒绝，返回原冻结摘要、实际字节数、类型和未渲染文本；不返回存储地址，不把 Markdown 当 HTML。`OriginalFileTextError.reason` 区分不支持的类型、无效 UTF-8 和无效文本；权限、取消、冻结证据及运输失败保持原读口的失败语义。[原会话附件](../../../../rental-legacy-ai-server/src/runtime/conversation-attachment-text.ts)已消费这个公共入口，并在整组选中附件上继续执行 32 KiB 总量限制与原受理引用复验。文本读取成功不代表模型已读取，模型外发仍须另核当前政策。
 
 `persistUploadFacts(tx, tenantId, facts, metadata)` 仅接调用方已经使用的原事务，先创建 `pending_upload` 文件，再以同一文件 ID 创建原上传会话。metadata 由原编排过滤客户端保留字段并补入可信操作者、空间、配置和专用证据，仓储保持原内容。`findUploadSession(tenantId, reference)` 只读取当前租户下指定原会话 ID 或原幂等键。
 

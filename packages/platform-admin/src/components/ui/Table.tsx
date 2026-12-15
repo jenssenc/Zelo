@@ -35,13 +35,17 @@ export type BusinessTableProps<T extends object> = TableProps<T> & {
   caption?: string;
   sortValue?: (row: T, column: number) => unknown;
   sorting?: boolean;
+  /** Compact fixed-column views still use the shared refresh, heading and actions. */
+  fixedColumns?: boolean;
+  /** Optional first view. Hidden fields stay available from column settings. */
+  initiallyHidden?: readonly string[];
   /** Search/filters share one responsive row with the standard table tools. */
   toolbar?: ReactNode;
   toolbarNote?: ReactNode;
   emptyScene?: EmptySceneKind;
   exportConfig?: ListExport<T>;
   importConfig?: ListImport<unknown>;
-  cardView?: ListCard<T> & { defaultView?: "list" | "cards" };
+  cardView?: ListCard<T> & { defaultView?: "list" | "cards"; preferCardsOnPhone?: boolean };
   batchActions?: ListBatchAction<T>[];
   selectionEnabled?: boolean;
 };
@@ -115,7 +119,7 @@ export function Table<T extends object>(props: BusinessTableProps<T>) {
   const incompatible = incompatibleSelection || props.components || props.summary || props.children ||
     props.columns?.some(column => "children" in column || column.filters || column.filterDropdown) ||
     props.dataSource?.some(row => Array.isArray((row as Record<string, unknown>).children));
-  const { refreshing: _refreshing, selectionEnabled, ...fallbackProps } = props;
+  const { refreshing: _refreshing, initiallyHidden: _initial, selectionEnabled, ...fallbackProps } = props;
   if (selectionEnabled === false) fallbackProps.rowSelection = undefined;
   return incompatible ? <>{toolbarHeading && <div className={styles.sectionHeader}><ListSectionTitle {...toolbarHeading} />{toolbarHeading.extra && <div className={styles.sectionActions}>{toolbarHeading.extra}</div>}</div>}<ListHeadingContext.Provider value={null}>
     {(resolved.toolbar || props.toolbarNote) && <div className={styles.toolbar}>{resolved.toolbar && <div className={styles.toolbarFilters}><ListFilterBar>{resolved.toolbar}</ListFilterBar></div>}{props.toolbarNote && <span className={styles.toolbarNote}>{props.toolbarNote}</span>}</div>}
@@ -131,7 +135,8 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
   const [savedView, setSavedView] = useState<{key:string; value:"list"|"cards"}>(() => {
     let value: string | null = null;
     try { value = sessionStorage.getItem(viewKey); } catch { /* Restricted storage keeps the component usable. */ }
-    return {key:viewKey,value:value==="cards"||value==="list"?value:props.cardView?.defaultView??"list"};
+    const phoneCards = props.cardView?.preferCardsOnPhone && window.matchMedia("(max-width: 639px)").matches;
+    return { key: viewKey, value: value === "cards" || value === "list" ? value : phoneCards ? "cards" : props.cardView?.defaultView ?? "list" };
   });
   const view = savedView.key === viewKey ? savedView.value : props.cardView?.defaultView ?? "list";
   const setView = (value:"list"|"cards") => {
@@ -143,7 +148,7 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
   const [page, setPage] = useState(config.defaultCurrent ?? 1);
   const [size, setSize] = useState(config.defaultPageSize ?? config.pageSize ?? 20);
   const [sorting, setSorting] = useState<SortingState>([]);
-  const [visibility, setVisibility] = useState<VisibilityState>({});
+  const [visibility, setVisibility] = useState<VisibilityState>(() => Object.fromEntries((props.initiallyHidden ?? []).filter(key => key !== "actions" && key !== "select").map(key => [key, false])));
   const [expanded, setExpanded] = useState<ExpandedState>(() => Object.fromEntries((props.expandable?.defaultExpandedRowKeys ?? []).map(key => [String(key), true])));
   const source = useMemo(() => [...(props.dataSource ?? [])], [props.dataSource]);
   const sourceColumns = (props.columns ?? []) as ColumnType<T>[];
@@ -198,7 +203,7 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
     return {
       id, accessorFn: row => props.sortValue ? props.sortValue(row, index) : readTableValue(row, column.dataIndex),
       size: typeof column.width === "number" ? column.width : column.width ? parseFloat(String(column.width)) || ADMIN_TABLE_METRICS.columnWidth : action ? ADMIN_TABLE_METRICS.actionsWidth : ADMIN_TABLE_METRICS.columnWidth,
-      minSize: column.minWidth ?? ADMIN_TABLE_METRICS.columnMinWidth, enableSorting: canSort, enableHiding: index !== 0 && !action,
+      minSize: column.minWidth ?? ADMIN_TABLE_METRICS.columnMinWidth, enableSorting: canSort, enableHiding: !props.fixedColumns && index !== 0 && !action,
       sortUndefined: "last", sortingFn: compare ? (a, b) => compare(a.original, b.original, "ascend") : "auto",
       header: BusinessHeader, cell: BusinessCell,
       meta: { cellAlign: "middle", contentSizing: { compact, minWidth: column.minWidth ?? (compact ? ADMIN_TABLE_METRICS.columnMinWidth : ADMIN_TABLE_METRICS.contentMinWidth) }, motion: !action && column.dataIndex != null ? { value: row => {
@@ -234,7 +239,7 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
     manualPagination: remote || !paged, manualSorting: remote,
     enableRowSelection: row => selectable && !loading && !selectionConfig?.getCheckboxProps?.(row.original)?.disabled, enableMultiSort: true, autoResetPageIndex: false, autoResetExpanded: false,
     getRowCanExpand: row => Boolean(props.expandable?.expandedRowRender && (props.expandable.rowExpandable?.(row.original) ?? true)),
-    state: { sorting, columnVisibility: visibility, expanded: expansion, rowSelection: selectedState, pagination: { pageIndex: current - 1, pageSize },
+    state: { sorting, columnVisibility: props.fixedColumns ? {} : visibility, expanded: expansion, rowSelection: selectedState, pagination: { pageIndex: current - 1, pageSize },
       columnPinning: { left: [...(selectable ? ["select"] : []), ...sourceColumns.flatMap((c, i) => c.fixed === "left" || c.fixed === true ? [columns.find(col => columnSources.get(col.id!) === c)?.id ?? `column_${i}`] : [])],
         right: sourceColumns.flatMap(c => c.fixed === "right" ? [columns.find(col => columnSources.get(col.id!) === c)!.id!] : []) } },
     onColumnVisibilityChange: setVisibility,
@@ -275,7 +280,7 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
     <DataTableToolbar table={table} label={id => labels[id] ?? id} onRefresh={props.onRefresh ?? undefined} busy={loading} controls={props.toolbar} heading={props.toolbarHeading}
       sortDisabled={!table.getAllLeafColumns().some(column => column.getCanSort())}
       sortHint={remote && !props.onChange ? t("排序沿用服务端默认顺序") : undefined} note={props.toolbarNote}
-      hideColumns={Boolean(props.cardView && view === "cards")} extra={<>
+      hideSort={props.sorting === false} fixedColumns={props.fixedColumns} hideColumns={Boolean(props.cardView && view === "cards")} extra={<>
         <ListTransferTools config={exportConfig} rows={remote ? pageRows : table.getPrePaginationRowModel().rows.map(row => row.original)} busy={loading} importConfig={props.importConfig} />
       </>} trailingExtra={props.cardView && <ListViewSwitch value={view} onChange={setView} />} />
     <ContentTransition value={view}>{props.cardView && view === "cards" && source.length > 0 ? <><ListCards key={identity} rows={pageRows} config={props.cardView} busy={loading} canSelect={row => !selectionConfig?.getCheckboxProps?.(row)?.disabled} getKey={row => String(getKey(row, source.indexOf(row)))} selected={new Set(Object.keys(selectedState).filter(key => selectedState[key]))}

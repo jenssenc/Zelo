@@ -28,11 +28,37 @@ type Applications = ReturnType<typeof composePersistedApprovedOrder> & {
   approvals: ReturnType<typeof composeApprovedOrderHumanApproval>;
 };
 const id = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);
-const inputSchema = z.object({ taskId: id.max(36), runId: id.max(36), stepId: id.max(36), actionId: id, inputRef: id.max(36),
+export const approvedOrderExecutorInputSchema = z.object({ taskId: id.max(36), runId: id.max(36), stepId: id.max(36), actionId: id, inputRef: id.max(36),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/u), lease: z.object({ taskId: id.max(36), runId: id.max(36), holderId: id,
     revision: z.number().int().min(1).max(4294967294), fencingToken: z.string().regex(/^[1-9][0-9]{0,19}$/u),
     expiresAt: z.string().datetime({ offset: true }), purpose: z.literal('recovery_only').optional() }).strict(),
   clarifications: z.array(z.unknown()).optional() }).strict();
+const inputSchema = approvedOrderExecutorInputSchema;
+const waitingMaterialSchema = z.object({ version: z.literal('approved-order-wait-1'),
+  binding: approvedOrderExecutorInputSchema.omit({ lease: true, clarifications: true }).extend({ scopeId: id }).strict(),
+  presentedLease: approvedOrderExecutorInputSchema.shape.lease.omit({ purpose: true }).strict(),
+  effectState: z.enum(['unresolved', 'preparation_unknown', 'awaiting_decision', 'rejected', 'cancelled_before_business_submission', 'committed']),
+  proposal: z.object({ contractVersion: z.literal(AI_PROPOSAL_DRAFT_VERSION), proposalId: id.max(36),
+    proposalRevision: z.number().int().min(1).max(4294967294), reviewedPayloadHash: z.string().regex(/^[a-f0-9]{64}$/u) }).strict().optional(),
+  decisionRef: id.optional(), decision: z.enum(['approved', 'rejected']).optional(),
+}).strict();
+/** The original executor's emitted material, not a new business result. Its
+ * committed ref is reconciled independently through the original order reader. */
+export const approvedOrderWaitingOutputSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('succeeded'), payload: waitingMaterialSchema.extend({ effectState: z.literal('committed'),
+    businessResultRef: id, replayed: z.boolean() }).strict() }).strict(),
+  z.object({ kind: z.literal('unknown'), payload: waitingMaterialSchema.extend({ proposalId: id.max(36).optional() }).strict() }).strict(),
+  z.object({ kind: z.literal('failed'), errorCode: z.enum(['AI_CANCELLED', 'AI_APPROVAL_REJECTED']), payload: waitingMaterialSchema }).strict(),
+  z.object({ kind: z.literal('paused'), pause: z.literal('confirmation'), payload: waitingMaterialSchema }).strict(),
+]).superRefine((result, context) => {
+  const material = result.payload;
+  if ((material.decisionRef === undefined) !== (material.decision === undefined)
+    || material.binding.taskId !== material.presentedLease.taskId || material.binding.runId !== material.presentedLease.runId
+    || result.kind === 'succeeded' && (!material.proposal || material.decision !== 'approved')
+    || result.kind === 'paused' && material.effectState !== 'awaiting_decision') {
+    context.addIssue({ code: 'custom', message: 'AI_RESULT_UNKNOWN' });
+  }
+});
 const unknown = (payload: Prisma.InputJsonValue): TerminalResult => ({ kind: 'unknown', payload });
 
 export function composeApprovedOrderWaiting(d: ControlledApprovedOrderDependencies, app: Applications) {
@@ -300,7 +326,18 @@ export function composeApprovedOrderWaiting(d: ControlledApprovedOrderDependenci
       return unknown(material(waiting, 'unresolved'));
     }
   };
-  return Object.freeze({ readWaiting, execute, reconcile, readInterrupted: reconcile,
+  const checked = (operation: typeof execute) => async (...args: Parameters<typeof execute>) => {
+    const result = await operation(...args);
+    if (!approvedOrderWaitingOutputSchema.safeParse(result).success) throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE');
+    return result;
+  };
+  const checkedExecute = checked(execute);
+  const checkedReconcile = async (...args: Parameters<typeof reconcile>) => {
+    const result = await reconcile(...args);
+    if (!approvedOrderWaitingOutputSchema.safeParse(result).success) throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE');
+    return result;
+  };
+  return Object.freeze({ readWaiting, execute: checkedExecute, reconcile: checkedReconcile, readInterrupted: checkedReconcile,
     resolve: async (toolCode: string, toolVersion: string) => toolCode === 'rental.order.commit' && toolVersion === AI_TOOL_DRAFT_VERSION
-      ? Object.freeze({ operation: 'idempotent' as const, execute }) : null });
+      ? Object.freeze({ operation: 'idempotent' as const, execute: checkedExecute }) : null });
 }

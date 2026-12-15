@@ -41,15 +41,21 @@ export class GatewayCallPricing implements BudgetQuotePort, GatewayActualUsagePr
   }
   async quote(value: Readonly<BudgetReserveCommand>, grantValue: Readonly<BudgetGrant>) {
     const command = structuredClone(value), grant = structuredClone(grantValue), before = await this.current();
-    if (!grant.entitled || identity(grant.context) !== identity(before.context)
+    const started = this.clock();
+    if (grant.entitled !== true || identity(grant.context) !== identity(before.context)
+      || !(grant.expiresAt instanceof Date && grant.expiresAt > started)
+      || !(command.expiresAt instanceof Date && command.expiresAt > started)
       || command.association.priceVersion !== this.priceVersion || command.callId !== command.association.requestId) throw new BudgetError('FORBIDDEN');
     const row = await this.db.aiGatewayInvocation.findUnique({ where: { scopeId_callId: {
       scopeId: before.scope.id, callId: command.callId } } });
-    if (!row || row.scopeId !== before.scope.id || row.actorId !== before.gateway.actorId || row.sceneCode !== command.sceneCode) throw new BudgetError('FORBIDDEN');
+    if (!row || row.callId !== command.callId || row.priceVersion !== this.priceVersion
+      || row.scopeId !== before.scope.id || row.actorId !== before.gateway.actorId || row.sceneCode !== command.sceneCode) throw new BudgetError('FORBIDDEN');
     const binding = structuredClone(await this.bindings.resolveForReserve(before.gateway, {
       callId: row.callId, model: command.association.config.model, maxOutputTokens: row.maxOutputTokens, intentHash: row.intentHash,
     }));
-    if (requestFingerprint(binding.association) !== requestFingerprint(command.association)) throw new BudgetError('FORBIDDEN');
+    if (requestFingerprint(binding.association) !== requestFingerprint(command.association)
+      || binding.actorId !== row.actorId || binding.sceneCode !== row.sceneCode
+      || !(binding.expiresAt instanceof Date && binding.expiresAt > this.clock())) throw new BudgetError('FORBIDDEN');
     const policies = [];
     const tenant = { kind: 'tenant' as const, tenantId: before.gateway.tenantId };
     for (const scope of [{ kind: 'platform' as const }, tenant, ...(before.context.scope.kind === 'workspace' ? [before.context.scope] : [])]) {
@@ -69,8 +75,8 @@ export class GatewayCallPricing implements BudgetQuotePort, GatewayActualUsagePr
     // Grant expiry gates this admission, but must not change the persisted
     // request quantity/hash/expiry on a same-key replay a few seconds later.
     const expiresAt = new Date(Math.min(command.expiresAt.getTime(), binding.expiresAt.getTime()));
-    if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= this.clock()
-      || !(grant.expiresAt instanceof Date) || grant.expiresAt <= this.clock()) throw new BudgetError('FORBIDDEN');
+    const completed = this.clock();
+    if (!(expiresAt > completed && grant.expiresAt > completed)) throw new BudgetError('FORBIDDEN');
     return { association: binding.association, callId: row.callId, sceneCode: row.sceneCode,
       model: command.association.config.model, actorId: binding.actorId, quantity: { unit: 'calls' as const, value: 1 },
       policies, consumerScope: policies[policies.length - 1], expiresAt,

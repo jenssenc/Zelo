@@ -1500,6 +1500,10 @@ model AiConversation {
   scopeId           String @db.VarChar(36)
   ownerId           String @db.VarChar(191)
   capabilityCode    String @db.VarChar(64)
+  /// Fixed when the conversation is created. NULL identifies historical unbound heads; never infer it from current registration.
+  capabilityVersion String? @db.VarChar(64)
+  /// Server-captured standard capability binding. NULL legacy heads are never backfilled from current configuration.
+  coreAiBinding     Json?
   revision          Int @db.UnsignedInt
   status            String @db.VarChar(16)
   /// Remains occupied until original task/effect evidence permits a new turn.
@@ -1680,6 +1684,7 @@ model AiTask {
   actionPolicies      AiTaskActionPolicy[]
   automationInputs    AiAutomationInput[]
   automationReviewOperations AiAutomationReviewOperation[]
+  readRelations       AiTaskReadRelation[]
 
   @@unique([scopeId, id], map: "ai_tasks_scope_id")
   @@unique([scopeId, id, ownerKind], map: "ai_tasks_scope_actor_kind")
@@ -1689,6 +1694,30 @@ model AiTask {
   @@index([scopeId, status, updatedAt], map: "ai_tasks_status")
   @@map("ai_tasks")
 
+}
+
+/// Current, trusted task reading relationships. They never grant execution,
+/// approval or result-body access; the original producer reauthorizes each read.
+model AiTaskReadRelation {
+  scopeId             String   @map("scope_id") @db.VarChar(36)
+  taskId              String   @map("task_id") @db.VarChar(36)
+  subjectId           String   @map("subject_id") @db.VarChar(191)
+  audience            String   @db.VarChar(16)
+  relation            String   @db.VarChar(16)
+  state               String   @db.VarChar(16)
+  revision            Int      @db.UnsignedInt
+  projections         Json
+  requiredPermissions Json     @map("required_permissions")
+  expiresAt           DateTime @map("expires_at") @db.DateTime(3)
+  producerId          String   @map("producer_id") @db.VarChar(80)
+  sourceKey           String   @map("source_key") @db.VarChar(191)
+  sourceRevision      String   @map("source_revision") @db.VarChar(191)
+  updatedAt           DateTime @map("updated_at") @db.DateTime(3)
+  task                AiTask   @relation(fields: [scopeId, taskId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_task_read_relations_task_fkey")
+
+  @@id([scopeId, taskId, subjectId, audience, relation])
+  @@index([scopeId, subjectId, audience, state, expiresAt, taskId], map: "ai_task_read_relations_subject_idx")
+  @@map("ai_task_read_relations")
 }
 
 model AiRun {

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import type { PlatformAuthService, PlatformPrincipalAuthority } from '@rental-os/platform-server';
+import type { PlatformClientAuthService, PlatformClientPrincipalAuthority } from '@rental-os/platform-server/client-auth';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { AI_CONTRACT_DRAFT_VERSION, type AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
 import type { SystemUserRow } from '@rental-os/platform-contracts';
@@ -39,19 +40,40 @@ const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const unavailable = () => new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
 const subjectKey = ({ requestId: _request, authorizedAt: _at, ...value }: AiExecutionContext) => requestFingerprint(value);
 
-export function createPublicTenantTaskAuthority(input: {
+type AccountAuthorityInput<Audience extends 'operator' | 'client'> = {
   db: TenantIdentity;
-  auth: Pick<PlatformAuthService, 'resolveAccessContext'>;
-  principals: Pick<PlatformPrincipalAuthority<Tx>, 'lock'>;
+  auth: Pick<Audience extends 'client' ? PlatformClientAuthService : PlatformAuthService, 'resolveAccessContext'>;
+  principals: Pick<Audience extends 'client' ? PlatformClientPrincipalAuthority<Tx> : PlatformPrincipalAuthority<Tx>, 'lock'>;
   entryPermission: Permission;
   creationPermission: string;
   assertDataAvailable(database: Pick<Tx, '$queryRaw'>): Promise<void>;
   /** Allow only the exact scene, publication and original object for this action. */
-  assertTaskAction(database: TenantIdentity, identity: TenantContext, taskId: string, operation: Action, transaction?: Tx): Promise<void>;
+  assertTaskAction(database: TenantIdentity, identity: TenantContext<Audience>, taskId: string, operation: Action, transaction?: Tx): Promise<void>;
   /** Check the exact source, entitlement and current policy in the owning Native. */
-  assertReference(transaction: Tx, identity: TenantContext, reference: AiTaskTransactionReference): Promise<void>;
+  assertReference(transaction: Tx, identity: TenantContext<Audience>, reference: AiTaskTransactionReference): Promise<void>;
   clock?: () => Date;
+};
+type ClientPermissions = (database: TenantIdentity, subject: { tenantId: string; userId: string }, transaction?: Tx) => Promise<readonly string[]>;
+export type PublicClientTaskContext = TenantContext<'client'>;
+export type PublicAccountTaskAuthority = Awaited<ReturnType<ReturnType<typeof createPublicTenantTaskAuthority | typeof createPublicClientTaskAuthority>['bind']>>;
+
+/** Existing operator callers retain their exact audience and role projection. */
+export function createPublicTenantTaskAuthority(input: AccountAuthorityInput<'operator'>) {
+  return createAccountTaskAuthority(input, 'operator');
+}
+
+/** Public User/client sessions are not domain Customers or operators. The Core
+ * reads current customer membership/entitlements on the supplied database, and
+ * returns only explicitly registered client permissions, never role wildcards. */
+export function createPublicClientTaskAuthority(input: AccountAuthorityInput<'client'> & {
+  clientPermissions: ClientPermissions;
 }) {
+  if (typeof input?.clientPermissions !== 'function') throw unavailable();
+  return createAccountTaskAuthority(input, 'client', input.clientPermissions);
+}
+
+function createAccountTaskAuthority<Audience extends 'operator' | 'client'>(input: AccountAuthorityInput<Audience>,
+  audience: Audience, clientPermissions?: ClientPermissions) {
   if (typeof input?.db?.$queryRaw !== 'function' || typeof input.auth?.resolveAccessContext !== 'function'
     || typeof input.principals?.lock !== 'function' || typeof input.entryPermission !== 'function'
     || typeof input.assertReference !== 'function' || typeof input.assertTaskAction !== 'function'
@@ -66,32 +88,45 @@ export function createPublicTenantTaskAuthority(input: {
     const active = () => {
       binding.assertCurrent();
       if (signal?.aborted || !tenantId || !userId || !accessSession || identity.isSaasAdmin !== false
-        || identity.audience !== 'operator' || identity.staffApi || identity.workspaceId !== undefined
+        || identity.audience !== audience || identity.staffApi || identity.workspaceId !== undefined
         || accessSession.expiresAt <= clock().getTime() / 1000) throw denied();
     };
-    const project = (user: SystemUserRow): TenantContext => {
-      active();
+    const validUser = (user: SystemUserRow) => {
       if (user.tenantId !== tenantId || user.id !== userId || !user.isActive || user.isSaasAdmin || user.mustChangePassword) throw denied();
+    };
+    const project = async (user: SystemUserRow, reader: TenantIdentity = db, transaction?: Tx): Promise<TenantContext<Audience>> => {
+      active();
+      validUser(user);
       // Public Task scope has no business location grants. Business scopes
       // remain separate participants and must not inherit this projection.
-      const context = { contractVersion: AI_CONTRACT_DRAFT_VERSION, audience: 'operator', requestId, authorizedAt: clock().toISOString(),
+      const permissions = audience === 'client' ? await clientPermissions!(reader, { tenantId: user.tenantId, userId: user.id }, transaction) : user.permissions;
+      active();
+      if (!Array.isArray(permissions)) throw denied();
+      const context = { contractVersion: AI_CONTRACT_DRAFT_VERSION, audience, requestId, authorizedAt: clock().toISOString(),
         actor: { kind: 'user', userId }, scope: { kind: 'tenant', tenantId }, access: {
-          permissions: [...user.permissions].sort(), dataScope: user.dataScope, locationScope: { mode: 'selected', locationIds: [] },
-          ...(user.organizationId ? { organizationId: user.organizationId } : {})
+          permissions: [...permissions].sort(), dataScope: audience === 'client' ? 'own' : user.dataScope,
+          locationScope: { mode: 'selected', locationIds: [] },
+          ...(audience === 'operator' && user.organizationId ? { organizationId: user.organizationId } : {})
         } };
       if (!isAiStepExecutionContext(context) || context.scope.kind !== 'tenant') throw denied();
-      return context as TenantContext;
+      return context as TenantContext<Audience>;
     };
-    const resolveRoot = async () => {
+    const authenticated = async () => {
       active();
       const current = await auth.resolveAccessContext(header.data), session = current?.accessSession;
       if (!current || !session || session.sessionId !== accessSession!.sessionId || session.expiresAt !== accessSession!.expiresAt
         || session.workspaceId !== accessSession!.workspaceId) throw denied();
-      return project(current.tenantUser);
+      validUser(current.tenantUser);
+      return current.tenantUser;
+    };
+    const resolveRoot = async () => {
+      const projected = await project(await authenticated());
+      if (audience === 'client') await authenticated();
+      return projected;
     };
     try {
       const initial = await resolveRoot(), currentKey = subjectKey(initial);
-      const current = (value: TenantContext) => {
+      const current = (value: TenantContext<Audience>) => {
         active();
         if (subjectKey(value) !== currentKey) throw denied();
         return value;
@@ -104,8 +139,8 @@ export function createPublicTenantTaskAuthority(input: {
         return current(await resolveRoot());
       } };
       const actionsFor = (reader: TenantIdentity, trusted: typeof identities, transaction?: Tx) => {
-        const options = { db: reader, identities: trusted, entryPermission, clock,
-          assertTaskAction: (context: TenantContext, taskId: string, operation: Action) =>
+        const options = { db: reader, identities: trusted, entryPermission, clock, audience,
+          assertTaskAction: (context: TenantContext<Audience>, taskId: string, operation: Action) =>
             input.assertTaskAction(reader, context, taskId, operation, transaction) };
         return transaction ? createPublicTenantNativeTaskActionAuthority({ ...options, db: transaction })
           : createPublicTaskActionAuthority(options);
@@ -114,8 +149,14 @@ export function createPublicTenantTaskAuthority(input: {
       const lockPrincipal = async (tx: Tx) => {
         active();
         if (!tx || '$transaction' in tx) throw denied();
-        const lease = await principals.lock(tx, { tenantId: tenantId!, subjectId: userId!, audience: 'operator' }, tenantId!);
-        return { async resolve() { return current(project(await lease.revalidate())); } };
+        const lease = await principals.lock(tx, { tenantId: tenantId!, subjectId: userId!, audience }, tenantId!);
+        return { async resolve() {
+          const projected = await project(await lease.revalidate(), tx, tx);
+          // Client capability reads may await Core facts. Recheck the account
+          // after that boundary; the complete action still repeats both gates.
+          if (audience === 'client') await lease.revalidate();
+          return current(projected);
+        } };
       };
       const grants = new WeakMap<Tx, ReturnType<typeof actionsFor>>();
       const resourceScopes: AiTaskExecutionScopeSource = { async resolve(taskId, lease, purpose, tx) {
@@ -215,7 +256,7 @@ export function createPublicTenantTaskAuthority(input: {
           actionOn: (tx, taskId) => { active(); return actionOn(tx, taskId, 'transition_task'); } });
         return Object.freeze({ actions: effectActions, execution, authority });
       };
-      return Object.freeze({ identities, actions, transaction, principalOn, actionOn, readActionOn, assertCurrent: active,
+      return Object.freeze({ audience, identities, actions, transaction, principalOn, actionOn, readActionOn, assertCurrent: active,
         measuredEffects, resourceScopes: Object.freeze(resourceScopes), close: binding.close });
     } catch (error) { binding.close(); throw error; }
   } });

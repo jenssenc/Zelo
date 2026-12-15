@@ -7,7 +7,6 @@ import type { Prisma } from '@prisma/client';
 import type { AiTenantCallRecord } from '@rental-os/shared';
 import { isGatewayConfig } from '../gateway-contract-validation';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import { countTokensSupport } from '../input-counting/count-tokens.protocol';
 import { countTokensDispatchClaimSchema, countTokensDispatchOperationId, countTokensOperationId,
   countTokensCallId, countTokensSceneCode, countTokensReceiptSchema, countTokensReceiptDocumentHash,
   type CountTokensReceipt } from '../input-counting/input-count-tokens.receipt';
@@ -121,7 +120,10 @@ export class CountCallHistoryReader {
           || receipt.admission.sceneCode !== countTokensSceneCode(parent.sceneCode)
           || known && (receipt.protocol !== configuration.protocol || receipt.model !== configuration.model)) return unavailable();
       }
-      const responseKnown = !!(known && countTokensSupport(configuration.protocol).supported && reservation && receipt
+      // Historical decoding relies on the immutable receipt. It must not
+      // enable a newly configured counting route while projecting history.
+      const responseKnown = !!(known && receipt
+        && ['anthropic_messages', 'openai_responses'].includes(receipt.protocol) && reservation
         && ['observed', 'failed'].includes(receipt.state) && reservation.status !== 'released'
         && ['dispatched', 'completed', 'unknown'].includes(reservation.dispatchState));
       const settled = responseKnown && this.settled(reservation!, receipt!);

@@ -5,7 +5,7 @@ import type { Prisma } from "@prisma/client";
 import { isCoreVersionSupported, type CoreManifest, type CoreObjectReference } from "@rental-os/core-contracts";
 import { CORE_EVENT_FORMAT, CoreEventEnvelopeSchema, registerCoreEvents, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import type { AutomationActor, AutomationObservationPurpose } from "@rental-os/core-contracts/automation";
-import type { CollaborationObjectParticipant, CollaborationReference } from "@rental-os/core-contracts/collaboration";
+import { CollaborationReferenceSchema, type CollaborationObjectParticipant, type CollaborationReference } from "@rental-os/core-contracts/collaboration";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { ServicePrincipal } from "@rental-os/core-contracts/service-identities";
@@ -34,11 +34,17 @@ const iso = (value: unknown): string | null => {
   const date = new Date(value); return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 };
 const allowed = (user: SystemUserRow, permission: string) => user.permissions.includes("*") || user.permissions.includes(permission);
+/** 只发布原订单时间事实，费用/资格/续租价格仍由原业务服务决定。 */
+export const RENTAL_MEMBER_ORDER_PROJECTION_V1 = Object.freeze({ coreId: RENTAL_CORE_ID,
+  implementationVersion: RENTAL_CORE_VERSION, objectType: "order", containerType: RENTAL_WORKSPACE_CONTAINER_TYPE,
+  fields: Object.freeze(["status", "completedAt", "startAt", "actualRentalStartAt", "endAt", "effectiveEndAt", "carrierRentalDueAt"]) });
 export interface RentalCompletionSource {
   reference: CoreObjectReference; eventId: string; receipt: { type: string; id: string }; occurredAt: string; factsHash: string;
 }
 export function createRentalServiceCompletion(input: {
   manifest: CoreManifest; identities: AutomationIdentityReader<Tx>; access: PlatformCoreAccess<Tx>;
+  /** 普通成员只读沿原租户会话权威；不使用下方协作管理专用principals。缺失时不可用。 */
+  tenantPrincipals?: Pick<PlatformPrincipalAuthority<Tx>, "lock">;
   /** 同一Rental Auth仓储的正式可信空间投影；委托来自原Automation规则，不构造会话。 */
   workspacePrincipals: { resolveTrustedWorkspacePrincipal(binding: { tenantId: string; userId: string; workspaceId: string }, transaction: Tx):
     Promise<{ user: SystemUserRow; tenantUser: SystemUserRow; workspaceId: string; hasWorkspaces: boolean; workspaceValid: boolean } | undefined> };
@@ -121,7 +127,7 @@ export function createRentalServiceCompletion(input: {
   }
   const withOrder = async <T>(tx: Tx, tenantId: string, user: SystemUserRow, reference: CollaborationReference,
     purpose: AutomationObservationPurpose, intent: "link" | "read" | "execute", fields: readonly string[],
-    work: (current: { reference: CollaborationReference; fields: Record<string, string | null> }) => Promise<T>) => {
+    work: (current: { reference: CollaborationReference; fields: Record<string, string | null> }) => Promise<T>, memberRead = false) => {
     const workspaceId = reference.container!.id;
     if (intent === "link" && !allowed(user, "rental-os:order:operate")) throw new ForbiddenException("显式关联需要原订单操作权限");
     const configured = user.locationScope ?? { mode: "selected" as const, locationIds: [] };
@@ -132,12 +138,17 @@ export function createRentalServiceCompletion(input: {
       WHERE tenantId=${tenantId} AND workspaceId=${workspaceId} AND id=${reference.objectId} FOR UPDATE`;
     if (locked.length !== 1) throw new ForbiddenException("原订单不存在或不可读");
     const row = await tx.rentalOrder.findFirst({ where: { tenantId, workspaceId, id: reference.objectId, ...visibility },
-      select: { id: true, status: true, completedAt: true, updatedAt: true } });
+      select: { id: true, status: true, completedAt: true, updatedAt: true, startAt: true, actualRentalStartAt: true,
+        endAt: true, effectiveEndAt: true, carrierRentalDueAt: true } });
     if (!row) throw new ForbiddenException("原订单不在当前对象或门店范围");
-    const revision = iso(row.completedAt ?? row.updatedAt)!;
+    // 完成事件保留原completedAt身份；成员当前读必须观察后续订单修订，不能用完成时间掩盖变化。
+    const revision = iso(memberRead ? row.updatedAt : row.completedAt ?? row.updatedAt);
+    if (!revision) throw new ForbiddenException("订单版本依据不可用");
     if (purpose === "business" && intent !== "read" && revision !== reference.revision)
       throw new ForbiddenException("原订单依据已变化，请重新确认引用");
-    const values = { status: row.status.toLowerCase(), completedAt: iso(row.completedAt) };
+    const values = { status: row.status.toLowerCase(), completedAt: iso(row.completedAt), startAt: iso(row.startAt),
+      actualRentalStartAt: iso(row.actualRentalStartAt), endAt: iso(row.endAt), effectiveEndAt: iso(row.effectiveEndAt),
+      carrierRentalDueAt: iso(row.carrierRentalDueAt) };
     return work({ reference: { ...reference, revision }, fields: Object.fromEntries(fields.map(field => [field, values[field as keyof typeof values]])) });
   };
   const object: CollaborationObjectParticipant<Tx> = { ...definition,
@@ -148,6 +159,27 @@ export function createRentalServiceCompletion(input: {
         || request.fields.some(field => !definition.fields.includes(field))) throw new ForbiddenException("Rental对象投影不符合原范围");
       return withWorkspace(tx, request.actor, workspaceId, request.purpose, user =>
         withOrder(tx, request.actor.tenantId, user, reference, request.purpose, request.intent, request.fields, work));
+    }
+  };
+  const memberObject: CollaborationObjectParticipant<Tx> = { ...RENTAL_MEMBER_ORDER_PROJECTION_V1,
+    async withObject(tx, request, work) {
+      request = structuredClone(request);
+      const reference = CollaborationReferenceSchema.parse(request.reference), workspaceId = reference.container?.id;
+      if (!input.tenantPrincipals || request.actor.audience !== "operator" || request.intent !== "read" || request.purpose !== "business"
+        || reference.coreId !== RENTAL_CORE_ID || reference.objectType !== "order" || reference.tenantId !== request.actor.tenantId
+        || reference.container?.type !== RENTAL_WORKSPACE_CONTAINER_TYPE || !workspaceId
+        || new Set(request.fields).size !== request.fields.length
+        || request.fields.some(field => !RENTAL_MEMBER_ORDER_PROJECTION_V1.fields.includes(field)))
+        throw new ForbiddenException("Rental成员对象读取未装配或超出原范围");
+      const principal = { tenantId: request.actor.tenantId, subjectId: request.actor.userId, audience: "operator" as const };
+      const lease = await input.tenantPrincipals.lock(tx, principal, principal.tenantId);
+      const result = await withWorkspaceMember(tx, request.actor, lease.user, workspaceId, "business", user => {
+        if (user.id !== principal.subjectId || user.tenantId !== principal.tenantId || !user.isActive
+          || user.mustChangePassword || user.isSaasAdmin) throw new ForbiddenException("当前订单空间主体不一致");
+        return withOrder(tx, principal.tenantId, user, reference, "business", "read", request.fields, work, true);
+      });
+      await core(tx, request.actor, await lease.revalidate(), "business");
+      return result;
     }
   };
   async function completion(tx: Tx, tenantId: string, value: CoreEventEnvelope) {
@@ -219,7 +251,7 @@ export function createRentalServiceCompletion(input: {
         ...rentalCorePermissionCodes({ tenantUser, workspaceUser, workspaceId, audience: "operator" })])] };
     });
   } });
-  return { manifest: input.manifest, events, authority, definition, object, services,
+  return { manifest: input.manifest, events, authority, definition, object, memberObject, services,
     trigger: { coreId: RENTAL_CORE_ID, type: "order.settled", version: 1 }, committed, confirm, principals,
     assertAccess: (tx: Tx, actor: AutomationActor, purpose: AutomationObservationPurpose) =>
       withAutomationDelegate(tx, input.identities, actor, user => core(tx, actor, user, purpose)),

@@ -1,4 +1,5 @@
 import type { CellContext, ColumnDef, HeaderContext, RowData } from "@tanstack/react-table";
+import { CoreAgentReference } from "@rental-os/platform-admin/core";
 import type { RentalOrder } from "@rental-os/rental-core";
 import { formatRentalMoney, rentalAllocationProgress } from "@rental-os/rental-core";
 import dayjs from "dayjs";
@@ -146,6 +147,8 @@ export function rentalOrderColumns({ t, locale, now, permissions, pickupLabel, r
   const columns: ColumnDef<RentalOrder, unknown>[] = [
     { id: "orderNo", accessorKey: "orderNo", meta: { cellAlign: "middle" }, header: header("orderNo"), size: columnWidth.identifier, enableHiding: false, cell: ({ row }) => <div className={styles.cellStack}>
       <DataTableLeading><Button type="link" className={styles.orderLink} data-copilot-reference="" onClick={() => openOrder(row.original.id)}>{row.original.orderNo}</Button></DataTableLeading>
+      <CoreAgentReference compact kind="record" id={row.original.id} revision={row.original.updatedAt} label={row.original.orderNo} skills={["orders"]}
+        facts={[{ label: t("状态"), value: t(orderStatusLabels[row.original.status] ?? row.original.status) }]} />
     </div> },
     { id: "customerName", accessorFn: order => order.membershipSnapshot?.personalCustomerName ?? order.customerName, meta: { cellAlign: order => !order.membershipSnapshot || order.membershipSnapshot.corporateCustomerName ? "top" : "middle", motion: { value: order => JSON.stringify([order.membershipSnapshot?.personalCustomerName ?? order.customerName, order.membershipSnapshot?.corporateCustomerName, order.membershipSnapshot?.enterpriseContractAndPayer, order.customerType, order.membershipSnapshot?.personalCustomerId || order.customerId]) } }, header: header("customerName"), size: columnWidth.identity, cell: ({ row }) => <CustomerSummary order={row.original} t={t} CustomerPreview={CustomerPreview} /> },
     { id: "items", accessorFn: order => order.lines.map(line => line.itemGroupName).join("、"), meta: { cellAlign: order => order.lines.length ? "top" : "middle", motion: { value: order => JSON.stringify(order.lines.map(line => [line.id, line.itemGroupName, line.quantity])) } }, header: header("items"), size: columnWidth.summary, enableSorting: false, cell: ({ row }) => <OrderItemsSummary lines={row.original.lines} expanded={row.getIsExpanded()} onToggle={() => row.toggleExpanded()} t={t} /> },

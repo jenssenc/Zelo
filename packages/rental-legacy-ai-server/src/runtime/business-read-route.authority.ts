@@ -86,8 +86,11 @@ export class AiBusinessReadRouteAuthority implements AiBusinessReadAuthority {
       if (!('access' in context)) throw new ModelGatewayError('FORBIDDEN');
       const locations = [parsed.data.fulfillmentLocationId, parsed.data.returnLocationId,
         ...(parsed.data.services?.map(row => row.serviceLocationId) ?? [])].filter((id): id is string => Boolean(id));
-      if (context.access.locationScope?.mode === 'selected'
-        && locations.some(id => !context.access.locationScope!.locationIds.includes(id))) throw new ModelGatewayError('FORBIDDEN');
+      const locationScope = context.access.locationScope;
+      if (locationScope?.mode === 'selected') {
+        const allowedLocations: readonly string[] = locationScope.locationIds;
+        if (locations.some(id => !allowedLocations.includes(id))) throw new ModelGatewayError('FORBIDDEN');
+      }
       return consume(context);
     });
   }
@@ -100,8 +103,11 @@ export class AiBusinessReadRouteAuthority implements AiBusinessReadAuthority {
     return this.withRoute('extension_preview', { ...command, orderId }, async (context, request) => {
       if (!request || !('access' in context)) throw new ModelGatewayError('FORBIDDEN');
       const locations = command.services?.map(row => row.serviceLocationId).filter((id): id is string => Boolean(id)) ?? [];
-      if (context.access.locationScope?.mode === 'selected'
-        && locations.some(id => !context.access.locationScope!.locationIds.includes(id))) throw new ModelGatewayError('FORBIDDEN');
+      const locationScope = context.access.locationScope;
+      if (locationScope?.mode === 'selected') {
+        const allowedLocations: readonly string[] = locationScope.locationIds;
+        if (locations.some(id => !allowedLocations.includes(id))) throw new ModelGatewayError('FORBIDDEN');
+      }
       return consume(context, request);
     });
   }

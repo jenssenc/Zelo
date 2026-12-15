@@ -27,6 +27,7 @@ import { AiTaskRunnerError } from '@rental-os/platform-server/ai-runtime';
 import { AiTaskRepositoryError } from './ai-task.repository';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
+import { captureRentalInternalAuthority } from '@rental-os/rental-core/application-internal-authority';
 import { createRuleOriginalRequests, createRuleOriginalReadRequests } from './task-rule-original-source.composition';
 import { ruleSourceEntryMarker, ruleSourceEntryOperationId } from './task-rule-source-entry.composition';
 
@@ -172,7 +173,8 @@ export function composeTaskRuleDraftPreparation(d: Dependencies) {
       ? aiTaskRuleDraftPreparationPreviewInput : action === 'prepare' ? aiTaskRuleDraftPrepareInput : aiTaskRuleDraftPreparationReference;
     const parsed = schema.safeParse(structuredClone(value)); if (!parsed.success) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
     const command = freezeOriginalInput(parsed.data), body = { headers: { authorization: request.headers.authorization } };
-    return waitForTaskApplicationDependency(() => runWithRequestIdentity({}, async () => {
+    const selectedAuthority = captureRentalInternalAuthority();
+    const work = async () => {
       const root = await bind(body, command.taskId, signal, 'rejected' in command ? command.rejected : undefined);
       if (action === 'preparationOperation') return observe(body, root, aiTaskRuleDraftPreparationReference.parse(command));
       if (action === 'preparation') {
@@ -229,7 +231,13 @@ export function composeTaskRuleDraftPreparation(d: Dependencies) {
         await root.workflow.start({ original, section: checked.section }, signal, checked.material.materialHash);
         return await observe(body, root, reference);
       } catch { throw new AiTaskRunnerError('AI_RESULT_UNKNOWN'); }
-    }), action === 'prepare', signal);
+    };
+    // 所选宿主保留原 Guard store，Auth 和原来源继续复权；空隔离仅属于独立旧宿主。
+    return waitForTaskApplicationDependency(async () => {
+      const result = await (selectedAuthority ? work() : runWithRequestIdentity({}, work));
+      if (selectedAuthority && !captureRentalInternalAuthority()) throw denied();
+      return result;
+    }, action === 'prepare', signal);
   };
   return Object.freeze({ preparation: (request: Request, value: unknown, signal?: AbortSignal) => call(request, value, 'preparation', signal),
     previewPreparation: (request: Request, value: unknown, signal?: AbortSignal) => call(request, value, 'previewPreparation', signal),

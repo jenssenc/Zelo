@@ -17,6 +17,8 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 import { composeMemberProfileChangeFlow } from './scenes/member-profile-change-flow';
 import { composeRequestBoundProfileWorkflow, type AiSceneHttpRequest } from './scenes/request-bound-scenes.application';
 import type { ApprovedProfileApplicationDependencies } from './approval-execution/approved-profile-task.authority';
+import type { AiTaskCredentialSource } from './task-current-action.authority';
+import { composeTaskCenterProfileHistory } from './task-center-profile.reader';
 import { AiTaskRepositoryError } from './ai-task.repository';
 import { AiTaskRunnerError } from '@rental-os/platform-server/ai-runtime';
 import { waitForTaskApplicationDependency, type AiTaskApplicationHost } from './runner/prisma-task-application';
@@ -262,7 +264,9 @@ export function composeMemberNameRequests(d: MemberNameDependencies, configurati
       } catch { throw new AiTaskRunnerError('AI_RESULT_UNKNOWN'); }
     }, ['prepare', 'execute', 'prepareReconfirmation', 'startReview'].includes(action), signal).finally(() => { active = false; });
   };
-  return Object.freeze({ availability: (r: AiSceneHttpRequest, v: unknown, s?: AbortSignal) => call(r, v, 'availability', s),
+  return Object.freeze({
+    taskHistory: (credentials: AiTaskCredentialSource) => composeTaskCenterProfileHistory({ ...d, credentials }),
+    availability: (r: AiSceneHttpRequest, v: unknown, s?: AbortSignal) => call(r, v, 'availability', s),
     discover: (r: AiSceneHttpRequest, v: unknown, s?: AbortSignal) => call(r, v, 'discover', s),
     inspect: (r: AiSceneHttpRequest, v: unknown, s?: AbortSignal) => call(r, v, 'inspect', s),
     prepare: (r: AiSceneHttpRequest, v: unknown, s?: AbortSignal) => call(r, v, 'prepare', s),

@@ -148,7 +148,7 @@ export class TicketsAiAuthority {
       if (basis.state === "prepared" && hash(basis.ticket) !== hash(binding.original.fact)) throw changed();
       const entitlementRevision = await this.entitlement(tx, who.principal.tenantId), policy = await this.policy(tx, who.scopeId);
       if (row.policyHash !== policy.hash || row.policyRevision !== policy.revision) throw changed();
-      this.active(); return { who, ...source, policy, entitlementRevision };
+      this.active(); return { who, ...source, policy, entitlementRevision, basisState: basis.state };
     });
   }
 

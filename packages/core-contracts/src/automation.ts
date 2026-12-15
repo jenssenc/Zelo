@@ -93,6 +93,15 @@ export const AutomationRuleDefinitionSchema = z.object({
 }).strict();
 export type AutomationRuleDefinition = z.infer<typeof AutomationRuleDefinitionSchema>;
 
+/** 受信宿主提供的有界配置建议。只填草稿，不代表保存、发布、业务批准或执行授权。 */
+export const AutomationRuleSuggestionSchema = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9.-]{0,99}$(?![\s\S])/),
+  version: z.number().int().min(1).max(65535),
+  description: z.string().trim().min(1).max(500),
+  definition: AutomationRuleDefinitionSchema
+}).strict();
+export type AutomationRuleSuggestion = z.infer<typeof AutomationRuleSuggestionSchema>;
+
 export interface AutomationActor { readonly tenantId: string; readonly userId: string; readonly audience: "operator" }
 /** 新动作按当前业务准入；已持久派发仅按当前原结果读权观察，不因此恢复业务执行许可。 */
 export type AutomationObservationPurpose = "business" | "original_receipt";

@@ -5,7 +5,7 @@ import { AiTaskRepositoryError, aiTaskAccessFromContext, type AiTaskRepository }
 import { composeAiOriginalScenes, type AiOriginalSceneDependencies } from './original-scenes.composition';
 import { composePersistedTaskModelInput } from '../model-input/persisted-task-model-input.composition';
 import { TASK_TEXT_MODEL_TOOL, taskModelMaterialSchema, parseTaskModelInput, taskModelFingerprint, taskModelPolicy } from '../model-input/task-model-input';
-import { composeOriginalSceneKnowledge, continueOriginalSceneMaterial, readOriginalSceneEnvelope, type AiOriginalSceneKnowledgeOptions,
+import { composeOriginalSceneKnowledge, continueOriginalSceneMaterial, readOriginalSceneEnvelope, readOriginalSceneMaterialEnvelope, type AiOriginalSceneKnowledgeOptions,
   type AiOriginalSceneKnowledge } from './original-scene-knowledge';
 import { readTaskModelRunOrigin, taskInputReceiptReferenceSchema, PrismaTaskInputRepository } from '../task-input/prisma-task-input.repository';
 import { isGatewayResult } from '../gateway-contract-validation';
@@ -20,7 +20,7 @@ import { originalRequestReferenceSchema, freezeOriginalInput } from '../task-req
 import { AI_SCENE_REQUEST_DRAFT_VERSION } from '@rental-os/shared';
 import { gatewayTextIntentBindingSchema } from '../gateway-intent';
 import { AiOriginalSceneResultService, quoteFactsFingerprint } from './original-scene-result.service';
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { composeAuthorizedPersistentTaskInputRunner,
   type AuthorizedPersistentTaskInputComposition } from '../runner/authorized-persistent-task-input.composition';
 import { waitForTaskApplicationDependency, snapshotAiTaskInputSavedReceipt, type AiTaskApplicationHost,
@@ -39,6 +39,12 @@ import { ORIGINAL_QUOTE_GOAL_PARAMETER_CODE, originalQuoteCandidateFromAnswers,
 import { aiQuoteCandidateInputSchema } from '../tools/quote-candidate-preparation.service';
 import { assertTaskCenterRecoveryFence, snapshotTaskCenterRecoveryFence,
   type TaskCenterRecoveryFence } from '../task-center-recovery-target.reader';
+import { completeSavedQuoteIn, readSavedQuoteCompletion } from './saved-quote-completion';
+import { bindAiBodyStorageTransaction } from '../privacy/prisma-ai-body-storage';
+import { withAiTaskTransaction } from '../task-transaction-authority';
+import { freezeConversationAttachmentMaterial, type OriginalConversationAttachmentMaterial } from '../conversation-attachment-material';
+import type { TenantIntegrationService } from '@rental-os/platform-server/tenant-integration';
+import type { TaskModelMaterialUse } from '../model-input/task-model-gateway-input.source';
 
 type ModelDependencies = Parameters<typeof composePersistedTaskModelInput>[0];
 export type AiOriginalSceneModelDependencies = AiOriginalSceneDependencies & ModelDependencies & {
@@ -49,6 +55,14 @@ export type AiOriginalSceneModelDependencies = AiOriginalSceneDependencies & Mod
   /** Independent trusted display publication. A human-answer successor cannot
    * carry the old witness; ordinary histories remain ordinary model results. */
   displayPublication?: AiOriginalSceneDisplayPublication;
+  /** Actual storage reader plus independent, current organization transfer
+   * authority. The latter must resolve the exact versioned model destination;
+   * file access, model selection and a successful upload do not implement it. */
+  attachmentMaterial?: {
+    integrations: Pick<TenantIntegrationService, 'runtimeConfig'>;
+    assertTransfer(value: TaskModelMaterialUse & { originalInputRef: string; taskId: string; runId: string;
+      files: ReadonlyArray<Pick<OriginalConversationAttachmentMaterial['files'][number], 'reference' | 'mediaType' | 'textHash'>> }): Promise<void>;
+  };
 };
 export type AiOriginalSceneRunDependencies = Pick<AuthorizedPersistentTaskInputComposition,
   'clock' | 'monotonic'> & {
@@ -86,7 +100,27 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
   const knowledge = dependencies.knowledge ? composeOriginalSceneKnowledge(dependencies.knowledge, dependencies, clock) : undefined;
   const dispatchChecks = new AsyncLocalStorage<() => Promise<void>>();
   const routing = dependencies.runtime.ports.routing;
-  const model = composePersistedTaskModelInput({ ...dependencies, runtime: { ...dependencies.runtime,
+  const model: ReturnType<typeof composePersistedTaskModelInput> = composePersistedTaskModelInput({ ...dependencies,
+    revalidateMaterial: async (key, material, use) => {
+      await dependencies.revalidateMaterial?.(key, material, use);
+      const envelope = readOriginalSceneMaterialEnvelope(material);
+      const access = await model.tasks.resolveAccess(key.taskId, 'read_metadata');
+      const task = await dependencies.db.aiTask.findFirst({ where: access.where });
+      if (!task?.inputRef) throw unavailable();
+      const ref = { draftVersion: AI_SCENE_REQUEST_DRAFT_VERSION, inputRef: task.inputRef };
+      const before = await current(ref, key.taskId, key.runId);
+      const expected = before.original.request.attachments;
+      if (!expected) { if (envelope.attachments) throw denied(); return; }
+      const consumer = dependencies.attachmentMaterial;
+      if (before.original.request.sceneCode !== 'opening_diagnosis' || !consumer
+        || typeof consumer.assertTransfer !== 'function' || !envelope.attachments
+        || originalIdentityHash(before.original.context) !== originalIdentityHash(use.context)) throw unavailable();
+      const checked = await scenes.revalidateConversationAttachmentMaterial(ref, envelope.attachments);
+      await consumer.assertTransfer({ ...structuredClone(use), ...key, originalInputRef: ref.inputRef,
+        files: checked.files.map(({ reference, mediaType, textHash }) => ({ reference, mediaType, textHash })) });
+      await scenes.revalidateConversationAttachmentMaterial(ref, checked);
+      same(before, await current(ref, key.taskId, key.runId));
+    }, runtime: { ...dependencies.runtime,
     ports: { ...dependencies.runtime.ports, routing: {
       resolve: routing.resolve.bind(routing),
       assertCurrent: async (...args) => {
@@ -123,7 +157,7 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
       const continuation = before.provenance.continuation;
       if (continuation) {
         const previous = parseTaskModelInput(continuation.input, modelPolicy), result = continuation.result;
-        const { conversationHistory: _history, ...refreshed } = readOriginalSceneEnvelope(parsedInput);
+        const { conversationHistory: _history, attachments: _attachments, ...refreshed } = readOriginalSceneEnvelope(parsedInput);
         if (taskModelFingerprint(previous, modelPolicy) !== continuation.inputHash || !isGatewayResult(result)
           || result.status !== 'completed' || result.usage.kind !== 'reported' || result.requestId !== previous.intent.requestId
           || requestFingerprint(withoutTaskModelDisplayMessages(parsedInput.intent.messages)) !== requestFingerprint(continueOriginalSceneMaterial(previous,
@@ -148,6 +182,7 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
           await knowledge.revalidate(envelope.knowledge, ref.inputRef);
         }
         if (envelope.conversationHistory) await history.revalidate(envelope.conversationHistory, ref, before.original.context);
+        if (envelope.attachments) await scenes.revalidateConversationAttachmentMaterial(ref, envelope.attachments, signal);
       };
       await revalidate();
       // The Gateway repeats its current-route check immediately before transport.
@@ -174,6 +209,20 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
         runId: command.lease.runId, registrationRef });
       const existingEnvelope = publishedInput.state === 'published'
         ? readOriginalSceneEnvelope(parseTaskModelInput(publishedInput.payload, modelPolicy)) : undefined;
+      const expectedFiles = before.original.request.attachments;
+      let attachments: OriginalConversationAttachmentMaterial | undefined;
+      if (expectedFiles) {
+        const consumer = dependencies.attachmentMaterial;
+        if (before.original.request.sceneCode !== 'opening_diagnosis' || !consumer
+          || typeof consumer.assertTransfer !== 'function') throw unavailable();
+        // A repeated preparation or human successor keeps the already frozen
+        // bytes. It never replaces a missing snapshot with a fresh download.
+        if (priorEnvelope || existingEnvelope) attachments = (priorEnvelope ?? existingEnvelope)!.attachments;
+        else attachments = freezeConversationAttachmentMaterial(await scenes.readConversationAttachmentText(command.original, consumer.integrations));
+        if (!attachments) throw unavailable();
+        await scenes.revalidateConversationAttachmentMaterial(command.original, attachments);
+      } else if (priorEnvelope?.attachments || existingEnvelope?.attachments) throw denied();
+      if (existingEnvelope && requestFingerprint(existingEnvelope.attachments ?? null) !== requestFingerprint(attachments ?? null)) throw denied();
       // Only an unprepared original turn collects history. A persisted legacy
       // input or a human successor retains its original package, including absence.
       const conversationHistory = priorEnvelope ? priorEnvelope.conversationHistory
@@ -195,6 +244,7 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
       await revalidateHistory();
       const content = JSON.stringify({ original: packet.original, materialHash: packet.materialHash,
         trust: packet.trust, facts: packet.material, ...(supplemental ? { knowledge: supplemental } : {}),
+        ...(attachments ? { attachments } : {}),
         ...(conversationHistory ? { conversationHistory } : {}) });
       if (Buffer.byteLength(content, 'utf8') > 131072) throw unavailable();
       const parts: Array<{ kind: 'text'; text: string }> = [];
@@ -218,6 +268,7 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
         task.id, command.lease.runId, packet.materialHash, material, before.provenance.history, conversationHistory);
       if (supplemental) await knowledge!.revalidate(supplemental, command.original.inputRef);
       await revalidateHistory();
+      if (attachments) await scenes.revalidateConversationAttachmentMaterial(command.original, attachments);
       const published = await model.publish({ taskId: task.id, registrationRef,
         expectedTaskRevision: command.expectedTaskRevision, lease: command.lease, material });
       if (supplemental) await knowledge!.revalidate(supplemental, command.original.inputRef);
@@ -390,7 +441,7 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
         if (basis.provenance.history.at(-1)?.answers.some(answer => answer.fieldId === 'clarification_text'
           && typeof answer.value === 'string' && answer.value.trim())) throw unavailable();
         const access = await model.tasks.resolveAccess(before.task.taskId, 'read_metadata');
-        const fence = await dependencies.db.$transaction(async tx => {
+        const readFence = async (tx: Prisma.TransactionClient) => {
           const task = await tx.aiTask.findFirst({ where: access.where });
           const key = { scopeId: task?.scopeId, taskId: before.task.taskId, runId: receipt.runId };
           const run = task && await tx.aiRun.findFirst({ where: { scopeId: task.scopeId, taskId: task.id, id: receipt.runId } });
@@ -405,10 +456,25 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
             || await tx.aiStep.findFirst({ where: key })) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
           return requestFingerprint({ taskId: task.id, revision: task.revision, eventCursor: task.eventCursor.toString(),
             runId: run.id, runRevision: run.revision, fencingToken: run.fencingToken.toFixed(0), inputReceiptId: run.inputReceiptId });
-        });
+        };
+        const fence = await dependencies.db.$transaction(readFence);
         if ((await model.tasks.resolveAccess(before.task.taskId, 'read_metadata')).bindingKey !== access.bindingKey) throw denied();
         same(basis, await current(before.reference, before.task.taskId, receipt.runId));
-        return { basis, fence };
+        return { basis, fence, async revalidateIn(native: Prisma.TransactionClient) {
+          native = bindAiBodyStorageTransaction(dependencies.db, native);
+          // The final Core transaction locks this exact answered Task/Run.
+          // A later model plan/question cannot win between the proof and quote
+          // save; this is no lease, Task mutation or new execution allowance.
+          const task = await native.aiTask.findFirst({ where: access.where, select: { id: true, scopeId: true } });
+          if (!task || task.id !== before.task.taskId) throw denied();
+          await native.$queryRaw`SELECT id FROM ai_tasks WHERE scopeId=${task.scopeId} AND id=${task.id} FOR UPDATE`;
+          await native.$queryRaw`SELECT id FROM ai_runs WHERE scopeId=${task.scopeId} AND taskId=${task.id} AND id=${receipt.runId} FOR UPDATE`;
+          if (await readFence(native) !== fence) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+          const provenance = await readTaskModelRunOrigin(native, access, { scopeId: task.scopeId, taskId: task.id,
+            runId: receipt.runId, originRunId: before.task.runId, registrationRef: `scene-model:${before.reference.inputRef}`, includeHistory: true });
+          if (requestFingerprint(provenance) !== requestFingerprint(basis.provenance)) throw denied();
+          if (await readFence(native) !== fence) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+        } };
       };
       return Object.freeze({ async start(value: unknown, signal?: AbortSignal) {
         const original = structuredClone(value);
@@ -517,7 +583,7 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
         const { before, receipt } = await answer(query);
         if (receipt.state !== 'observed') throw unavailable();
         if (before.original.request.sceneCode !== 'quote_clarification') throw new AiTaskRepositoryError('AI_INVALID_INPUT');
-        const { basis, fence } = await currentQuoteAnswer(before, receipt);
+        const { basis, fence, revalidateIn } = await currentQuoteAnswer(before, receipt);
         const candidate = originalQuoteCandidateFromAnswers(before.original.request, basis.provenance.history);
         const { preparation } = await scenes.tools.quote.businessPreparation.reviewAnsweredParameters(candidate, basis.original.context);
         if (preparation.status !== 'ready') return freezeOriginalInput({ receipt, preparation, quotation: 'not_attempted' as const });
@@ -529,6 +595,8 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
         same(basis, closing.basis);
         if (fence !== closing.fence) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
         await verify(before);
+        const quoteFence = await scenes.prepareQuotePersistence(before.reference, before.original.receipt.contentHash);
+        const quoteOnly = before.original.request.input.deliverable === 'saved_quote';
         const result = await scenes.tools.quote.preview.previewOriginal(preparation.request, {
           reference: `scene-answer:${before.reference.inputRef}:${receipt.receiptId}`,
           expectedIdentityHash: originalIdentityHash(before.original.context)
@@ -536,14 +604,37 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
           const dispatch = await currentQuoteAnswer(before, receipt);
           same(basis, dispatch.basis);
           if (fence !== dispatch.fence) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
-        });
-        const completed = await currentQuoteAnswer(before, receipt);
-        same(basis, completed.basis);
-        if (fence !== completed.fence) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+        }, async (native, quote) => {
+          const tx = bindAiBodyStorageTransaction(dependencies.db, native);
+          const validate = () => quoteFence(tx, () => revalidateIn(tx));
+          // The surrounding participant already owns Auth/Tenant/Workspace.
+          // Both records commit or roll back in this original Core transaction.
+          if (quoteOnly) await completeSavedQuoteIn(tx, model.tasks, before.original.receipt, receipt, quote, validate);
+          else await validate();
+        }, quoteOnly ? (native, save) => withAiTaskTransaction(bindAiBodyStorageTransaction(dependencies.db, native),
+          { kind: 'task', taskId: receipt.taskId }, save) : undefined);
+        if (quoteOnly) {
+          const after = await current(before.reference, before.task.taskId, receipt.runId, 'history');
+          // A committed quote-only completion advances the Task revision. Keep
+          // exact owner/input/lineage checks; its terminal witness is read below.
+          if (originalIdentityHash(basis.original.context) !== originalIdentityHash(after.original.context)
+            || basis.original.receipt.contentHash !== after.original.receipt.contentHash
+            || basis.task.taskId !== after.task.taskId || basis.task.runId !== after.task.runId
+            || requestFingerprint(basis.provenance) !== requestFingerprint(after.provenance)) throw denied();
+        }
+        else {
+          const completed = await currentQuoteAnswer(before, receipt);
+          same(basis, completed.basis);
+          if (fence !== completed.fence) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+        }
+        const completed = quoteOnly && result.quotePersistence === 'saved' && result.quote
+          ? await readSavedQuoteCompletion(dependencies.db, model.tasks, { original: before.original.receipt, answer: receipt, quoteId: result.quote.id }) : false;
         await verify(before);
         return freezeOriginalInput({ original: before.original.receipt, receipt, result,
           observation: 'explicit_clarified_quote_request' as const, inventoryReservation: 'not_attempted' as const,
-          orderApproval: 'not_granted' as const, taskOutcome: 'not_changed_by_quote' as const });
+          orderApproval: 'not_granted' as const, taskOutcome: quoteOnly
+            ? completed ? 'saved_quote_completed' as const : 'saved_quote_completion_not_observed' as const
+            : 'not_changed_by_quote' as const });
       }, async readClarifiedQuoteReceipt(value: unknown) {
         const { before, receipt } = await answer(value, 'history');
         if (before.original.request.sceneCode !== 'quote_clarification') throw new AiTaskRepositoryError('AI_INVALID_INPUT');
@@ -552,10 +643,14 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
         // latest quote search, provider call, or second create on absence.
         const result = await scenes.tools.quote.recoverOriginal(`scene-answer:${before.reference.inputRef}:${receipt.receiptId}`,
           originalIdentityHash(before.original.context));
+        const quoteOnly = before.original.request.input.deliverable === 'saved_quote';
+        const completed = quoteOnly && result.quotePersistence === 'saved' && result.quote
+          ? await readSavedQuoteCompletion(dependencies.db, model.tasks, { original: before.original.receipt, answer: receipt, quoteId: result.quote.id }) : false;
         await verify(before);
         return freezeOriginalInput({ original: before.original.receipt, receipt, result,
           observation: 'original_clarified_quote_operation_only' as const, orderApproval: 'not_granted' as const,
-          inventoryReservation: 'not_attempted' as const });
+          inventoryReservation: 'not_attempted' as const, ...(quoteOnly ? { taskOutcome: completed
+            ? 'saved_quote_completed' as const : 'saved_quote_completion_not_observed' as const } : {}) });
       }, async continueAnswer(value: unknown, signal?: AbortSignal) {
         const { before, receipt } = await answer(value);
         if (receipt.state !== 'observed') return freezeOriginalInput({ receipt, continuation: 'unavailable' as const });
@@ -813,7 +908,13 @@ export function composeOriginalSceneClarificationSource(input: {
         return { kind: 'required' as const, inputRef: command.inputRef, inputHash: command.inputHash,
           expiresAt: wait?.expiresAt ?? basis.original.receipt.expiresAt, contract };
       }
-      if (!['missing_input', 'ambiguous'].includes(facts.status)) return { kind: 'not_required' as const };
+      if (!['missing_input', 'ambiguous'].includes(facts.status)) {
+        // Explicit business delivery cannot finish at the model-only boundary.
+        // A host missing the original parameter question must remain unavailable;
+        // it cannot turn complete-looking candidates into a saved quote or order.
+        if (basis.original.request.input.deliverable !== undefined) throw unavailable();
+        return { kind: 'not_required' as const };
+      }
       if (!(facts.missingFields?.length || facts.ambiguousFields?.length)) throw unavailable();
       // A completed model turn is not a completed goal while Core still needs
       // parameters. Use the existing explicit stop/handoff, never false success.

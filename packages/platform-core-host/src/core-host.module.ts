@@ -5,6 +5,9 @@ import { CoreManifestSchema, type CoreManifest, type CoreSessionContext, type Co
   type CoreHttpRegistry, type CoreHttpPolicy } from "@rental-os/core-contracts";
 import { CORE_MANAGEMENT_APPLICATION, CoreManagementController } from "./core-management.controller";
 import type { CoreManagementHttpApplication } from "./core-management.controller";
+import { CORE_AI_CONFIGURATION_APPLICATION, CoreAiConfigurationController,
+  type CoreAiConfigurationApplication, CORE_AI_MEMBER_CAPABILITIES_READER, CoreAiMemberCapabilitiesController,
+  type CoreAiMemberCapabilitiesReader } from "./core-ai-configuration.controller";
 import { CORE_SESSION_READER, CoreSessionController } from "./core-session.controller";
 import { CORE_SCOPE_READER, CoreScopeController } from "./core-scope.controller";
 import { registerPlatformCorePermissions, type CorePermissionRegistrationParticipant,
@@ -12,6 +15,8 @@ import { registerPlatformCorePermissions, type CorePermissionRegistrationPartici
 
 export const CORE_HOST_APPLICATION = Symbol("platform.core-host.application");
 export interface CoreHostHttpApplication {
+  aiConfiguration?: CoreAiConfigurationApplication;
+  aiCapabilities?: CoreAiMemberCapabilitiesReader;
   management: CoreManagementHttpApplication;
   session(): Promise<CoreSessionContext>;
   scope(value: unknown): Promise<CoreScopeObservation>;
@@ -76,9 +81,13 @@ export class CoreHostModule {
     permissions?: Pick<FactoryProvider<CoreHostPermissionStartup>, "inject" | "useFactory">;
   }): DynamicModule {
     return { module: CoreHostModule, imports: options.imports ?? [],
-      controllers: [CoreManagementController, CoreSessionController, CoreScopeController],
+      controllers: [CoreManagementController, CoreSessionController, CoreScopeController, CoreAiConfigurationController, CoreAiMemberCapabilitiesController],
       providers: [
         { provide: CORE_HOST_APPLICATION, inject: options.inject ?? [], useFactory: options.useFactory },
+        { provide: CORE_AI_CONFIGURATION_APPLICATION, inject: [CORE_HOST_APPLICATION],
+          useFactory: (application: CoreHostHttpApplication) => application.aiConfiguration ?? null },
+        { provide: CORE_AI_MEMBER_CAPABILITIES_READER, inject: [CORE_HOST_APPLICATION],
+          useFactory: (application: CoreHostHttpApplication) => application.aiCapabilities ?? null },
         { provide: CoreHostPermissionStartup, inject: options.permissions?.inject ?? [],
           useFactory: options.permissions?.useFactory ?? (() => new CoreHostPermissionStartup()) },
         { provide: CORE_MANAGEMENT_APPLICATION, inject: [CORE_HOST_APPLICATION], useFactory: (application: CoreHostHttpApplication) => application.management },

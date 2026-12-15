@@ -1,5 +1,7 @@
 /** 无Core公共管理HTTP，路径权限由同源政策登记，主体和提交点在应用服务重新核验。 */
-import { Body, Controller, Delete, Get, Param, Post, Put, Query } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, Param, Post, Put, Query, Req } from "@nestjs/common";
+import { AI_PROVIDER_DIRECTORY } from '@rental-os/platform-contracts/ai-provider-discovery';
+import { TenantProviderDirectory, type DirectoryRequest } from './provider-directory';
 import { requireRequestTenantId } from "../../common/request-identity";
 import { PlatformManagementService } from "./platform-management.service";
 import { CreatePlatformTenantDto, PlatformTenantStatusDto, PlatformUserStatusDto, SavePlatformRoleDto,
@@ -10,6 +12,18 @@ import { CreatePlatformTenantDto, PlatformTenantStatusDto, PlatformUserStatusDto
 @Controller("platform")
 export class PlatformManagementController {
   constructor(private readonly service: PlatformManagementService) {}
+  private readonly directory = new TenantProviderDirectory();
+
+  @Get('model-directory/access') @Header('Cache-Control', 'no-store')
+  async modelDirectoryAccess() {
+    await this.service.authorizeModelDirectory();
+    return { mode: AI_PROVIDER_DIRECTORY.mode };
+  }
+
+  @Post('model-directory/models') @Header('Cache-Control', 'no-store')
+  modelDirectory(@Req() request: DirectoryRequest, @Body() body: unknown) {
+    return this.directory.read(request, body, () => this.service.authorizeModelDirectory());
+  }
 
   @Get("organizations") organizations(@Query("tenantId") tenantId?: string) { return this.service.listOrganizations(tenantId); }
   @Post("organizations") createOrganization(@Body() body: SaveOrganizationDto) { return this.service.saveOrganization(body); }

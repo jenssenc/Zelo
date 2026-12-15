@@ -1,4 +1,5 @@
 /** 原公共组织与安全字段。数据投影、保存准入及原 MVP 工具边界由公共管理服务执行。 */
+import { AI_PROVIDER_DIRECTORY, AI_PROVIDER_DIRECTORY_REQUEST_SCHEMA, AI_PROVIDER_DISCOVERY_RESULT_SCHEMA } from '@rental-os/platform-contracts/ai-provider-discovery';
 const string = { type: "string" };
 const boolean = { type: "boolean" };
 const requiredText = { type: "string", minLength: 1 };
@@ -20,6 +21,10 @@ const securityProperties = {
 export const PLATFORM_SETTINGS_OPENAPI_QUERY_SCHEMAS = { tenantId: string } as const;
 
 export const PLATFORM_SETTINGS_SCHEMAS = {
+  'PlatformSettings.ModelDirectoryAccess': { type: 'object', additionalProperties: false, required: ['mode'],
+    properties: { mode: { type: 'string', enum: [AI_PROVIDER_DIRECTORY.mode] } } },
+  'PlatformSettings.ModelDirectoryRequest': AI_PROVIDER_DIRECTORY_REQUEST_SCHEMA,
+  'PlatformSettings.ModelDirectoryResult': AI_PROVIDER_DISCOVERY_RESULT_SCHEMA,
   "PlatformSettings.Organization": { type: "object", required: ["id", "tenantId", "type", "code", "name", "status"], properties: organizationProperties },
   "PlatformSettings.Organizations": { type: "array", items: { $ref: "#/components/schemas/PlatformSettings.Organization" } },
   "PlatformSettings.SaveOrganization": { type: "object", required: ["tenantId", "type", "code", "name", "status"], properties: {

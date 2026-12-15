@@ -5,7 +5,7 @@ import type { CoreRouteComponent } from "@rental-os/platform-admin/core";
 import type { PlatformSaasPage } from "@rental-os/platform-admin/application";
 import { AnimatedIcon, AppstoreOutlined, ControlOutlined } from "@rental-os/platform-admin/ui";
 import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
-import { createRentalAssistant } from "./assistant";
+import { createRentalAssistant, type RentalAssistantOptions } from "./assistant";
 import { createRentalAssistantNavigation, type RentalAssistantNavigationOptions } from "./assistant-navigation";
 import { createRentalBrowserAdminHost, type RentalBrowserAdminHostOptions } from "./browser-host";
 import { MemberNameFlow } from "./task-center/MemberNameFlow";
@@ -13,10 +13,12 @@ import { useCalendarDraftLocale } from "./task-center/CalendarDraftPreparation";
 import { useRuleSourceLocale } from "./assistant/ai-native/RuleSourceEntry";
 import { CategoryGovernancePage, CategoryCapabilityCatalogPage } from "./governance/CategoryGovernancePage";
 
-export function createRentalAssistantBrowserHost(options: RentalBrowserAdminHostOptions & RentalAssistantNavigationOptions & {
+export function createRentalAssistantBrowserHost(options: RentalBrowserAdminHostOptions & RentalAssistantNavigationOptions
+  & Pick<RentalAssistantOptions, 'discoverHostFeatures'> & {
   pages: ReadonlyMap<string, CoreRegisteredPage<CoreRouteComponent>>;
 }) {
   const assistant = createRentalAssistant({ session: options.session,
+    discoverHostFeatures: options.discoverHostFeatures,
     useNavigation: createRentalAssistantNavigation(options.pages, options.session, { publicNavigation: options.publicNavigation }) });
   function BoundMemberNameFlow(props: ComponentProps<typeof MemberNameFlow>) {
     return <assistant.Provider><MemberNameFlow {...props} /></assistant.Provider>;

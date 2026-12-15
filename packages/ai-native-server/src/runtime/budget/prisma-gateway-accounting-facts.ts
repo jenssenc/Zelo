@@ -29,7 +29,7 @@ export interface GatewayActualUsagePricing {
   quantity(record: Readonly<BudgetRecord>, usage: Readonly<ModelUsage>): Promise<AiUsageQuantityDraft>;
 }
 export interface GatewayAccountingFacts {
-  assertClaim(call: GatewayAccountingCall): Promise<void>;
+  assertClaim(call: GatewayAccountingCall, tx?: Prisma.TransactionClient): Promise<void>;
   link(call: GatewayAccountingCall, reservationId: string): Promise<void>;
   dispatch(call: GatewayAccountingCall, reservationId: string): Promise<void>;
   cancelIfUnsent(call: GatewayAccountingCall, reservationId: string): Promise<boolean>;
@@ -78,11 +78,18 @@ export class PrismaGatewayAccountingFacts implements GatewayAccountingFacts, Per
       || row.workspaceId !== expected.workspaceId
       || b.scope.kind === 'TENANT' && (row.id !== b.id || row.actorId !== b.actorId || row.callId !== b.callId
         || row.requestHash !== b.requestHash || row.profileId !== b.profileId || row.dispatchId !== b.dispatchId || row.platformDedupKey !== null)
-      || (active && (row.status !== 'admitted' || row.revokedAt || row.completedAt || row.expiresAt <= this.clock()))) throw new BudgetError('PENDING_RECONCILIATION');
+      || (active && (row.status !== 'admitted' || row.revokedAt || row.completedAt
+        || !(row.expiresAt > this.clock()) || !(call.expiresAt > this.clock())))) throw new BudgetError('PENDING_RECONCILIATION');
     return row;
   }
-  async assertClaim(value: GatewayAccountingCall) {
+  async assertClaim(value: GatewayAccountingCall, tx?: Prisma.TransactionClient) {
     const call = checkedAccountingCall(value);
+    // Task and policy locks are already held by the ledger. Check the same
+    // admission in that transaction without opening another root connection.
+    if (tx) {
+      await this.admission(tx, call, true);
+      return;
+    }
     const binding = await this.bindings.resolveForReserve(call.context, call.request);
     if (binding.association.config.configId !== call.binding.profileId) throw new BudgetError('FORBIDDEN');
     await this.admission(this.db, call, true);
@@ -140,7 +147,11 @@ export class PrismaGatewayAccountingFacts implements GatewayAccountingFacts, Per
         ...attribution(call.binding.scope), taskId: invocation.taskId, invocationId: invocation.id, reservationId,
         admissionId: call.binding.id, dispatchToken: call.binding.dispatchId, requestHash: call.binding.requestHash, state: 'reserved' } });
       const rows = await this.rows(tx, reservationId); this.matchCall(rows, call);
-      if (rows.receipt.state !== 'reserved') throw new BudgetError('PENDING_RECONCILIATION');
+      // Same-key ledger replay can return an older reservation. A still-reserved
+      // link alone is not proof that the ledger remains available for dispatch.
+      if (rows.receipt.state !== 'reserved' || rows.reservation.status !== 'reserved'
+        || rows.reservation.dispatchState !== 'not_dispatched' || !(rows.reservation.expiresAt > this.clock()))
+        throw new BudgetError('PENDING_RECONCILIATION');
     }), { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
   }
   async dispatch(value: GatewayAccountingCall, reservationId: string) {
@@ -170,9 +181,14 @@ export class PrismaGatewayAccountingFacts implements GatewayAccountingFacts, Per
       const task = await tx.aiTask.findFirst({ where: { id: rows.invocation.taskId, scopeId: rows.invocation.scopeId, ownerId: call.context.actorId, ownerKind: effectiveOwnerKind, status: 'RUNNING', cancelRequestedAt: null, archivedAt: null } });
       const run = await tx.aiRun.findFirst({ where: { id: rows.invocation.runId, taskId: rows.invocation.taskId, scopeId: rows.invocation.scopeId,
         status: 'RUNNING', actorId: call.context.actorId, actorKind: effectiveOwnerKind, leaseOwnerId: rows.invocation.leaseOwnerId, fencingToken: rows.invocation.fencingToken, leaseExpiresAt: { gt: this.clock() } } });
-      if (!task || !run || rows.invocation.expiresAt <= this.clock()) throw new BudgetError('FORBIDDEN');
-      await this.admission(tx, call, true);
-      if (rows.reservation.status !== 'reserved' || rows.reservation.dispatchState !== 'dispatched') throw new BudgetError('PENDING_RECONCILIATION');
+      if (!task || !run) throw new BudgetError('FORBIDDEN');
+      const admission = await this.admission(tx, call, true);
+      // The ledger dispatch has already committed. Expiry while waiting for
+      // the receipt transaction is not evidence of a successful release.
+      const now = this.clock();
+      if (rows.reservation.status !== 'reserved' || rows.reservation.dispatchState !== 'dispatched'
+        || ![call.expiresAt, admission.expiresAt, rows.invocation.expiresAt, rows.reservation.expiresAt, run.leaseExpiresAt]
+          .every(deadline => deadline instanceof Date && deadline > now)) throw new BudgetError('PENDING_RECONCILIATION');
       const changed = await tx.aiGatewayAccountingReceipt.updateMany({ where: { id: rows.receipt.id, state: 'reserved', dispatchToken: call.binding.dispatchId }, data: { state: 'dispatched' } });
       if (changed.count !== 1) throw new BudgetError('PENDING_RECONCILIATION');
     }), { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });

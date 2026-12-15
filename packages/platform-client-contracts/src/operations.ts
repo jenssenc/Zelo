@@ -2,7 +2,7 @@
  * 客户端一次派发与原结果入口。原键由 Core 准备，派发前由宿主持久保留定位。
  * unknown/取消/失应答仅读原收据；此层不确认业务提交、不生成替代键、不重试写入。
  */
-import { ClientError, type ClientOperationReference, type ClientOperationResult, type ClientOperationStore,
+import { ClientError, type ClientAction, type ClientOperationReference, type ClientOperationResult, type ClientOperationStore,
   type ClientPageRequest, type ClientScope } from "./contracts";
 import { clientScopeKey, type ClientRuntime } from "./runtime";
 
@@ -22,6 +22,13 @@ function valid(reference: ClientOperationReference) {
 function capture(reference: ClientOperationReference): ClientOperationReference {
   return Object.freeze({ operationKey: reference.operationKey, coreId: reference.coreId, routeId: reference.routeId,
     actionId: reference.actionId, targetId: reference.targetId });
+}
+
+/** 调用方已按本人、Core 和路由筛选。默认维持原动作粒度，仅声明互斥的页面按对象隔离。 */
+export function clientActionPending(action: ClientAction, request: ClientPageRequest, retained: readonly ClientOperationReference[]) {
+  if (action.pendingScope !== "route-target") return retained.some(ref => ref.actionId === action.id);
+  const target = request.params.id;
+  return !target || retained.some(ref => ref.targetId === target);
 }
 
 export function createClientOperations(runtime: ClientRuntime, store: ClientOperationStore) {
@@ -67,20 +74,22 @@ export function createClientOperations(runtime: ClientRuntime, store: ClientOper
         const state = runtime.getSnapshot();
         return state.status === "authenticated" && runtime.getRevision() === epoch && clientScopeKey(state.scope) === clientScopeKey(owner);
       };
-      const slot = JSON.stringify([clientOperationOwnerKey(owner), routeId, actionId]);
+      const scoped = action.pendingScope === "route-target";
+      const slot = JSON.stringify([clientOperationOwnerKey(owner), routeId, scoped ? null : actionId]);
       if (busy.has(slot)) throw new ClientError("operation_pending");
       busy.add(slot);
       let reference: ClientOperationReference | undefined;
       try {
         const prepared = await runtime.withAccess(routeId, "action", "prepare-operation", async (current, life) => {
           const retained = await store.read(current); life.assertCurrent();
-          if (retained.some(value => value.coreId === contribution.coreId && value.routeId === routeId && value.actionId === actionId))
+          if (clientActionPending(action, page, retained.filter(value => value.coreId === contribution.coreId && value.routeId === routeId)))
             throw new ClientError("operation_pending");
           return action.prepare(page, input, current, life);
         }, actionId, { request: page });
         if (!valid(prepared.reference) || prepared.reference.coreId !== contribution.coreId
           || prepared.reference.routeId !== routeId || prepared.reference.actionId !== actionId) throw new ClientError("unavailable");
         const candidate = capture(prepared.reference);
+        if (scoped && candidate.targetId !== page.params.id) throw new ClientError("unavailable");
         if (!current()) throw new ClientError("stale");
         const result = await runtime.withAccess(routeId, "action", "execute-operation", async (_current, life) => {
           await store.save(owner, candidate); // 持久化等待也在原寿命内，离开页面后不能迟到派发。

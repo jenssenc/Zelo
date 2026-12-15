@@ -1,0 +1,240 @@
+/** 原租户锁内的MySQL实际账务仓储；正反流水只追加，修改只作CAS状态推进，原操作账由中心统一提交。 */
+import { empty, join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import type { z } from "zod";
+import { MultimodalError } from "../contracts";
+import type { MultimodalSqlTransaction } from "../mysql";
+import { ChargeAdjustmentSchema, ChargeSchema, CloseoutSchema, CostAllocationSchema, MoneyMovementSchema, ReconciliationDraftSchema, RefundSchema,
+  RevenueRecognitionSchema, SettlementAllocationSchema, StatementSchema, TradeLinkSchema,
+  type BusinessReference, type Charge, type ChargeAdjustment, type Closeout, type CostAllocation, type FeeSourceReference,
+  type MoneyMovement, type ReconciliationDraft, type Refund, type RevenueRecognition, type SettlementAllocation, type SettlementQuery, type Statement, type TradeLink } from "./contracts";
+import type { SettlementRepository } from "./ports";
+import { requireBalancedAmounts, requirePositiveAmount } from "./ledger";
+import { MysqlPaymentOrderRepository } from "./payment-orders/mysql";
+const tables = { charge: sql`multimodal_charges`, adjustment: sql`multimodal_charge_adjustments`, revenue: sql`multimodal_revenue_recognitions`,
+  movement: sql`multimodal_money_movements`, allocation: sql`multimodal_settlement_allocations`, refund: sql`multimodal_refunds`,
+  statement: sql`multimodal_statements`, cost: sql`multimodal_cost_allocations`, closeout: sql`multimodal_closeouts`, reconciliation: sql`multimodal_reconciliation_drafts` };
+type Kind = keyof typeof tables;
+type Value = Charge | ChargeAdjustment | RevenueRecognition | MoneyMovement | SettlementAllocation | Refund | Statement | CostAllocation | Closeout | ReconciliationDraft;
+type Row = { id: string; revision: bigint | number; body: unknown };
+type Column = [Sql, string | number | Date | null];
+export class MysqlSettlementRepository implements SettlementRepository {
+  readonly paymentOrders: MysqlPaymentOrderRepository;
+  constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean) {
+    this.paymentOrders = new MysqlPaymentOrderRepository(tx, tenantId, writable);
+  }
+  reconciliationDrafts(enterpriseId: string, query: SettlementQuery) {
+    return this.page("reconciliation", ReconciliationDraftSchema, enterpriseId, query, sql`${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty}
+      ${query.direction ? sql`AND direction=${query.direction}` : empty} ${query.businessId ? sql`AND id IN (SELECT draft_id FROM multimodal_reconciliation_candidates
+        WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND business_id=${query.businessId})` : empty}`);
+  }
+  reconciliationDraft(enterpriseId: string, id: string) { return this.find("reconciliation", ReconciliationDraftSchema, enterpriseId, sql`id=${id}`); }
+  async appendReconciliationDraft(value: ReconciliationDraft) {
+    ReconciliationDraftSchema.parse(value);
+    await this.save("reconciliation", value, 0, [[sql`movement_id`, value.movementId], [sql`statement_id`, value.statementId], [sql`counterparty_id`, value.counterpartyId],
+      [sql`direction`, value.direction], [sql`replaces_id`, value.replacesId]]);
+    for (const candidate of value.candidates) await this.tx.$executeRaw`INSERT INTO multimodal_reconciliation_candidates (tenant_id,enterprise_id,draft_id,charge_id,business_kind,business_id)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${candidate.chargeId},${candidate.business.kind},${candidate.business.id})`;
+  }
+  private decode<Result extends Value>(schema: z.ZodType<Result>, row: Row, enterpriseId: string) {
+    const value = schema.parse(row.body);
+    if (value.id !== row.id || value.revision !== Number(row.revision) || value.tenantId !== this.tenantId || value.enterpriseId !== enterpriseId) throw new Error("账务索引与正文范围或修订不符");
+    return value;
+  }
+  private async list<Result extends Value>(kind: Kind, schema: z.ZodType<Result>, enterpriseId: string, predicate: Sql, suffix: Sql = sql`ORDER BY created_at,id`) {
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM ${tables[kind]} WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND (${predicate}) ${suffix}`);
+    return rows.map(row => this.decode(schema, row, enterpriseId));
+  }
+  private async find<Result extends Value>(kind: Kind, schema: z.ZodType<Result>, enterpriseId: string, predicate: Sql) {
+    return (await this.list(kind, schema, enterpriseId, predicate, sql`LIMIT 1`))[0];
+  }
+  private async page<Result extends Value>(kind: Kind, schema: z.ZodType<Result>, enterpriseId: string, query: SettlementQuery, filter: Sql) {
+    const rows = await this.tx.$queryRaw<Array<Row & { total: bigint | number }>>(sql`WITH visible AS (
+      SELECT * FROM ${tables[kind]} WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} ${filter}
+      ${query.from ? sql`AND created_at>=${new Date(query.from)}` : empty} ${query.until ? sql`AND created_at<${new Date(query.until)}` : empty}
+      ${query.search ? sql`AND LOCATE(${query.search},id)>0` : empty})
+      SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals
+      LEFT JOIN (SELECT * FROM visible ORDER BY created_at DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE
+      ORDER BY page.created_at DESC,page.id DESC`);
+    if (!rows.length) throw new Error("账务分页缺少同范围总数");
+    return { total: Number(rows[0].total), rows: rows.filter(row => row.id).map(row => this.decode(schema, row, enterpriseId)) };
+  }
+  private writableRecord(value: { tenantId: string }) { if (!this.writable || value.tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不可写该账务范围"); }
+  private async save(kind: Kind, value: Value, expectedRevision: number, columns: Column[]) {
+    this.writableRecord(value);
+    if (value.revision !== expectedRevision + 1) throw new MultimodalError("revision_conflict", "账务修订不连续");
+    const fields: Column[] = [...columns, [sql`revision`, value.revision], [sql`updated_at`, new Date(value.updatedAt)], [sql`body`, JSON.stringify(value)]];
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO ${tables[kind]} (tenant_id,enterprise_id,id,created_at,${join(fields.map(([column]) => column))})
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${new Date(value.createdAt)},${join(fields.map(([, field]) => field))})`);
+    else {
+      const changed = await this.tx.$executeRaw(sql`UPDATE ${tables[kind]} SET ${join(fields.map(([column, field]) => sql`${column}=${field}`))}
+        WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND id=${value.id} AND revision=${expectedRevision}`);
+      if (changed !== 1) throw new MultimodalError("revision_conflict", "账务记录已变化");
+    }
+  }
+  private unchanged(previous: Value, value: Value, mutable: string[]) {
+    const excluded = new Set(["revision", "updatedAt", "updatedBy", ...mutable]);
+    const content = (record: Value) => JSON.stringify(Object.fromEntries(Object.entries(record).filter(([key]) => !excluded.has(key))));
+    if (content(previous) !== content(value)) throw new MultimodalError("state_conflict", "原账金额、归属和历史依据不可覆盖");
+  }
+  private async previous<Result extends Value>(kind: Kind, schema: z.ZodType<Result>, value: Result, expectedRevision: number) {
+    const prior = await this.find(kind, schema, value.enterpriseId, sql`id=${value.id}`);
+    if (!prior || prior.revision !== expectedRevision) throw new MultimodalError("revision_conflict", "原账修订已变化"); return prior;
+  }
+  charges(enterpriseId: string, query: SettlementQuery) {
+    return this.page("charge", ChargeSchema, enterpriseId, query, sql`${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty}
+      ${query.direction ? sql`AND direction=${query.direction}` : empty} ${query.businessId ? sql`AND business_id=${query.businessId}` : empty}`);
+  }
+  charge(enterpriseId: string, id: string) { return this.find("charge", ChargeSchema, enterpriseId, sql`id=${id}`); }
+  chargeBySource(enterpriseId: string, source: FeeSourceReference) { return this.find("charge", ChargeSchema, enterpriseId, sql`source_kind=${source.kind} AND source_id=${source.id} AND source_line=${source.lineId}`); }
+  async saveCharge(value: Charge, expectedRevision: number) {
+    ChargeSchema.parse(value); requireBalancedAmounts(value.amounts);
+    if (!expectedRevision && value.state !== "draft") throw new MultimodalError("state_conflict", "新费用须先保存待确认依据");
+    if (expectedRevision) {
+      const previous = await this.previous("charge", ChargeSchema, value, expectedRevision);
+      if (previous.state === "confirmed") {
+        if (value.state !== "confirmed") throw new MultimodalError("state_conflict", "已确认费用不能退回草稿");
+        this.unchanged(previous, value, ["deductibleTax", "taxEvidence"]);
+      } else if (value.state === "draft") {
+        const identity = (record: Charge) => JSON.stringify([record.id, record.tenantId, record.enterpriseId, record.source, record.createdAt, record.createdBy]);
+        if (identity(previous) !== identity(value) || value.confirmedAt !== null || value.confirmedBy !== null || value.deductibleTax !== null || value.taxEvidence !== null)
+          throw new MultimodalError("state_conflict", "刷新草稿不能更换原来源或携带财务确认");
+      } else {
+        if (previous.state !== "draft") throw new MultimodalError("state_conflict", "作废记录须先重新核实为草稿");
+        this.unchanged(previous, value, ["state", "confirmedAt", "confirmedBy"]);
+      }
+    }
+    await this.save("charge", value, expectedRevision, [[sql`trade_id`, value.tradeId], [sql`confirmed_trade_id`, value.state === "confirmed" ? value.tradeId : null], [sql`business_kind`, value.business.kind], [sql`business_id`, value.business.id],
+      [sql`source_kind`, value.source.kind], [sql`source_id`, value.source.id], [sql`source_line`, value.source.lineId], [sql`counterparty_id`, value.counterpartyId],
+      [sql`direction`, value.direction], [sql`state`, value.state], [sql`due_at`, new Date(value.dueAt)], [sql`occurred_at`, new Date(value.occurredAt)]]);
+  }
+  async trade(id: string) {
+    const rows = await this.tx.$queryRaw<Array<{ id: string; body: unknown }>>`SELECT id,body FROM multimodal_trade_links WHERE tenant_id=${this.tenantId} AND id=${id}`;
+    if (!rows[0]) return;
+    const value = TradeLinkSchema.parse(rows[0].body); if (value.id !== rows[0].id || value.tenantId !== this.tenantId) throw new Error("双方交易范围不符"); return value;
+  }
+  async saveTrade(value: TradeLink) {
+    TradeLinkSchema.parse(value); this.writableRecord(value); requireBalancedAmounts(value.amounts);
+    await this.tx.$executeRaw`INSERT INTO multimodal_trade_links (tenant_id,id,fingerprint,created_at,body)
+      VALUES (${this.tenantId},${value.id},${value.fingerprint},${new Date(value.createdAt)},${JSON.stringify(value)})`;
+  }
+  adjustments(enterpriseId: string, chargeId: string) { return this.list("adjustment", ChargeAdjustmentSchema, enterpriseId, sql`charge_id=${chargeId}`); }
+  adjustmentBySource(enterpriseId: string, chargeId: string, sourceId: string) { return this.find("adjustment", ChargeAdjustmentSchema, enterpriseId, sql`charge_id=${chargeId} AND source_id=${sourceId}`); }
+  appendAdjustment(value: ChargeAdjustment) {
+    ChargeAdjustmentSchema.parse(value); requireBalancedAmounts(value.amounts);
+    return this.save("adjustment", value, 0, [[sql`charge_id`, value.chargeId], [sql`source_id`, value.sourceId], [sql`kind`, value.kind]]);
+  }
+  revenues(enterpriseId: string, chargeId: string) { return this.list("revenue", RevenueRecognitionSchema, enterpriseId, sql`charge_id=${chargeId}`); }
+  revenue(enterpriseId: string, id: string) { return this.find("revenue", RevenueRecognitionSchema, enterpriseId, sql`id=${id}`); }
+  appendRevenue(value: RevenueRecognition) {
+    RevenueRecognitionSchema.parse(value); requirePositiveAmount(value.amountNet);
+    return this.save("revenue", value, 0, [[sql`charge_id`, value.chargeId], [sql`performance_id`, value.performanceId], [sql`original_id`, value.originalId], [sql`kind`, value.kind], [sql`recognized_at`, new Date(value.recognizedAt)]]);
+  }
+  movements(enterpriseId: string, query: SettlementQuery) {
+    return this.page("movement", MoneyMovementSchema, enterpriseId, query, sql`${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty}
+      ${query.direction ? sql`AND kind=${query.direction === "receivable" ? "receipt" : "payment"}` : empty} ${query.businessId ? sql`AND business_id=${query.businessId}` : empty}`);
+  }
+  movement(enterpriseId: string, id: string) { return this.find("movement", MoneyMovementSchema, enterpriseId, sql`id=${id}`); }
+  movementByBankReference(enterpriseId: string, accountId: string, kind: MoneyMovement["kind"], bankReference: string) {
+    return this.find("movement", MoneyMovementSchema, enterpriseId, sql`account_id=${accountId} AND kind=${kind} AND bank_reference=${bankReference}`);
+  }
+  async saveMovement(value: MoneyMovement, expectedRevision: number) {
+    MoneyMovementSchema.parse(value); requirePositiveAmount(value.amount);
+    if (!expectedRevision && value.state !== "pending") throw new MultimodalError("state_conflict", "新资金凭证须先待核实");
+    if (expectedRevision) {
+      const previous = await this.previous("movement", MoneyMovementSchema, value, expectedRevision);
+      if (!["pending", "unknown"].includes(previous.state)) throw new MultimodalError("state_conflict", "已核资金结果不可覆盖");
+      if (previous.state === "unknown" || value.state !== "pending") this.unchanged(previous, value, ["state", "bankReference", "verificationEvidence", "verifiedAt", "verifiedBy"]);
+    }
+    await this.save("movement", value, expectedRevision, [[sql`counterparty_id`, value.counterpartyId], [sql`business_kind`, value.business?.kind ?? null],
+      [sql`business_id`, value.business?.id ?? null], [sql`account_id`, value.accountId], [sql`kind`, value.kind], [sql`state`, value.state], [sql`amount`, value.amount],
+      [sql`bank_reference`, value.bankReference], [sql`occurred_at`, new Date(value.occurredAt)]]);
+  }
+  allocations(enterpriseId: string, filter: { movementId?: string; chargeId?: string }) {
+    if (!filter.movementId && !filter.chargeId) throw new MultimodalError("denied", "核销查询须指定原款项或费用范围");
+    return this.list("allocation", SettlementAllocationSchema, enterpriseId, sql`1=1 ${filter.movementId ? sql`AND movement_id=${filter.movementId}` : empty} ${filter.chargeId ? sql`AND charge_id=${filter.chargeId}` : empty}`);
+  }
+  allocation(enterpriseId: string, id: string) { return this.find("allocation", SettlementAllocationSchema, enterpriseId, sql`id=${id}`); }
+  appendAllocation(value: SettlementAllocation) {
+    SettlementAllocationSchema.parse(value); requirePositiveAmount(value.amount);
+    if ((value.kind === "allocate") !== (value.originalId === null) || (value.kind === "refund") !== (value.refundId !== null)) throw new MultimodalError("state_conflict", "正反核销引用不符");
+    return this.save("allocation", value, 0, [[sql`movement_id`, value.movementId], [sql`charge_id`, value.chargeId], [sql`original_id`, value.originalId],
+      [sql`refund_id`, value.refundId], [sql`kind`, value.kind], [sql`amount`, value.amount]]);
+  }
+  refunds(enterpriseId: string, query: SettlementQuery) {
+    return this.page("refund", RefundSchema, enterpriseId, query, sql`${query.counterpartyId || query.direction || query.businessId ? sql`AND movement_id IN
+      (SELECT id FROM multimodal_money_movements WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId}
+      ${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty} ${query.direction ? sql`AND kind=${query.direction === "receivable" ? "receipt" : "payment"}` : empty}
+      ${query.businessId ? sql`AND business_id=${query.businessId}` : empty})` : empty}`);
+  }
+  movementRefunds(enterpriseId: string, movementId: string) { return this.list("refund", RefundSchema, enterpriseId, sql`movement_id=${movementId}`); }
+  refundsBySource(enterpriseId: string, sourceId: string) { return this.list("refund", RefundSchema, enterpriseId, sql`source_id=${sourceId}`); }
+  refund(enterpriseId: string, id: string) { return this.find("refund", RefundSchema, enterpriseId, sql`id=${id}`); }
+  refundByResult(enterpriseId: string, accountId: string, resultReference: string) { return this.find("refund", RefundSchema, enterpriseId, sql`account_id=${accountId} AND result_reference=${resultReference}`); }
+  async saveRefund(value: Refund, expectedRevision: number) {
+    RefundSchema.parse(value); requirePositiveAmount(value.amount);
+    if (!expectedRevision && value.state !== "draft") throw new MultimodalError("state_conflict", "新退款先保存申请草稿");
+    if (expectedRevision) {
+      const previous = await this.previous("refund", RefundSchema, value, expectedRevision);
+      if (["succeeded", "failed", "cancelled"].includes(previous.state)) throw new MultimodalError("state_conflict", "退款已终结，原结果不可覆盖");
+      if (previous.state !== "draft" || value.state !== "draft") this.unchanged(previous, value, ["state", "reservedAt", "resultReference", "resultEvidence", "resultAt", "resultBy", "evidence"]);
+    }
+    await this.save("refund", value, expectedRevision, [[sql`movement_id`, value.movementId], [sql`account_id`, value.accountId], [sql`source_id`, value.changeSourceId],
+      [sql`state`, value.state], [sql`amount`, value.amount], [sql`result_reference`, value.resultReference]]);
+  }
+  statements(enterpriseId: string, query: SettlementQuery) {
+    return this.page("statement", StatementSchema, enterpriseId, query, sql`${query.counterpartyId ? sql`AND counterparty_id=${query.counterpartyId}` : empty}
+      ${query.direction ? sql`AND direction=${query.direction}` : empty} ${query.businessId ? sql`AND id IN (SELECT statement_id FROM multimodal_statement_items si
+        INNER JOIN multimodal_charges c ON c.tenant_id=si.tenant_id AND c.enterprise_id=si.enterprise_id AND c.id=si.charge_id
+        WHERE si.tenant_id=${this.tenantId} AND si.enterprise_id=${enterpriseId} AND c.business_id=${query.businessId})` : empty}`);
+  }
+  statement(enterpriseId: string, id: string) { return this.find("statement", StatementSchema, enterpriseId, sql`id=${id}`); }
+  statementsForCharge(enterpriseId: string, chargeId: string) {
+    return this.list("statement", StatementSchema, enterpriseId, sql`id IN (SELECT statement_id FROM multimodal_statement_items WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND charge_id=${chargeId})`);
+  }
+  async saveStatement(value: Statement, expectedRevision: number) {
+    StatementSchema.parse(value); requirePositiveAmount(value.amount);
+    let updateItems = !expectedRevision;
+    if (expectedRevision) {
+      const previous = await this.previous("statement", StatementSchema, value, expectedRevision); updateItems = previous.state === "draft";
+      if (previous.state !== "draft") {
+        const mutable = previous.state === "confirmed" || previous.state === "disputed" ? ["state"] : ["state", "ownerConfirmation", "counterpartyConfirmation", "dispute"];
+        if (previous.state === "superseded" || ["confirmed", "disputed"].includes(previous.state) && value.state !== "superseded") throw new MultimodalError("state_conflict", "已确认或异议账单须建立替代记录");
+        this.unchanged(previous, value, mutable);
+      }
+    }
+    await this.save("statement", value, expectedRevision, [[sql`counterparty_id`, value.counterpartyId], [sql`direction`, value.direction], [sql`state`, value.state], [sql`replaces_id`, value.replacesId], [sql`amount`, value.amount]]);
+    if (updateItems) {
+      if (expectedRevision) await this.tx.$executeRaw`DELETE FROM multimodal_statement_items WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND statement_id=${value.id}`;
+      for (const line of value.lines) await this.tx.$executeRaw`INSERT INTO multimodal_statement_items (tenant_id,enterprise_id,statement_id,charge_id,amount)
+        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${line.chargeId},${line.amount})`;
+    }
+  }
+  costs(enterpriseId: string, query: SettlementQuery) {
+    return this.page("cost", CostAllocationSchema, enterpriseId, query, sql`${query.businessId ? sql`AND id IN (SELECT cost_id FROM multimodal_cost_items
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND business_id=${query.businessId})` : empty}`);
+  }
+  costBySource(enterpriseId: string, sourceId: string) { return this.find("cost", CostAllocationSchema, enterpriseId, sql`source_id=${sourceId}`); }
+  cost(enterpriseId: string, id: string) { return this.find("cost", CostAllocationSchema, enterpriseId, sql`id=${id}`); }
+  costReplacement(enterpriseId: string, id: string) { return this.find("cost", CostAllocationSchema, enterpriseId, sql`replaces_id=${id}`); }
+  async appendCost(value: CostAllocation) {
+    CostAllocationSchema.parse(value);
+    await this.save("cost", value, 0, [[sql`source_id`, value.sourceId], [sql`replaces_id`, value.replacesId], [sql`category`, value.category], [sql`amount`, value.amount], [sql`occurred_at`, new Date(value.occurredAt)]]);
+    for (const line of value.allocations) await this.tx.$executeRaw`INSERT INTO multimodal_cost_items (tenant_id,enterprise_id,cost_id,business_kind,business_id,amount)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${line.business.kind},${line.business.id},${line.amount})`;
+  }
+  businessCharges(enterpriseId: string, business: BusinessReference) { return this.list("charge", ChargeSchema, enterpriseId, sql`business_kind=${business.kind} AND business_id=${business.id}`); }
+  businessMovements(enterpriseId: string, business: BusinessReference) {
+    return this.list("movement", MoneyMovementSchema, enterpriseId, sql`(business_kind=${business.kind} AND business_id=${business.id}) OR id IN
+      (SELECT a.movement_id FROM multimodal_settlement_allocations a INNER JOIN multimodal_charges c ON c.tenant_id=a.tenant_id AND c.enterprise_id=a.enterprise_id AND c.id=a.charge_id
+      WHERE a.tenant_id=${this.tenantId} AND a.enterprise_id=${enterpriseId} AND c.business_kind=${business.kind} AND c.business_id=${business.id})`);
+  }
+  closeouts(enterpriseId: string, business: BusinessReference) { return this.list("closeout", CloseoutSchema, enterpriseId, sql`business_kind=${business.kind} AND business_id=${business.id}`, sql`ORDER BY version DESC`); }
+  businessCosts(enterpriseId: string, business: BusinessReference) {
+    return this.list("cost", CostAllocationSchema, enterpriseId, sql`id IN (SELECT cost_id FROM multimodal_cost_items WHERE tenant_id=${this.tenantId}
+      AND enterprise_id=${enterpriseId} AND business_kind=${business.kind} AND business_id=${business.id}) AND NOT EXISTS
+      (SELECT 1 FROM multimodal_cost_allocations later WHERE later.tenant_id=${this.tenantId} AND later.enterprise_id=${enterpriseId} AND later.replaces_id=multimodal_cost_allocations.id)`);
+  }
+  appendCloseout(value: Closeout) {
+    CloseoutSchema.parse(value); return this.save("closeout", value, 0, [[sql`business_kind`, value.business.kind], [sql`business_id`, value.business.id], [sql`version`, value.version], [sql`financial_state`, value.financialState]]);
+  }
+}

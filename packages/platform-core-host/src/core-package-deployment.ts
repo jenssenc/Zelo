@@ -8,6 +8,7 @@ import { CORE_CONTRACT_VERSION, CoreDeploymentLockSchema, CorePackagePathSchema,
   type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { CORE_ARCHIVE_LIMITS, readCoreArchive } from "@rental-os/core-contracts/archive";
 import { CorePhasedMigrationLockSchema } from "@rental-os/core-contracts/deployment";
+import { CoreCapabilityActivationLockSchema } from "@rental-os/core-contracts/capability-activation";
 import { requirePlatformDataCapabilityFiles } from "@rental-os/core-contracts/platform-data-package";
 import { readPackageArtifacts } from "@rental-os/core-contracts/package";
 import { PLATFORM_SOURCE_WORKSPACES } from "@rental-os/core-contracts/platform-source";
@@ -60,7 +61,7 @@ export interface PlatformRuntimeEvidenceInput {
 }
 
 export function readPlatformRuntimeEvidence(input: PlatformRuntimeEvidenceInput): boolean {
-  return readRuntimeEvidence(input, false);
+  return readRuntimeEvidence({ ...input, lock: CoreDeploymentLockSchema.parse(input.lock) }, false);
 }
 
 export type PhasedPlatformRuntimeEvidenceInput = Omit<PlatformRuntimeEvidenceInput, "lock"> & {
@@ -77,9 +78,22 @@ export function readPhasedPlatformRuntimeEvidence(input: PhasedPlatformRuntimeEv
   return readRuntimeEvidence({ ...input, lock }, true);
 }
 
-function readRuntimeEvidence(input: PlatformRuntimeEvidenceInput | PhasedPlatformRuntimeEvidenceInput, phased: boolean): boolean {
+export type ActivatedPlatformRuntimeEvidenceInput = Omit<PlatformRuntimeEvidenceInput, "lock"> & {
+  lock: ReturnType<typeof CoreCapabilityActivationLockSchema.parse>;
+};
+
+/** 存量启用保留完整 v3 原账身份；必须有专属同源上下文，不能借用 v1/v2 收据。 */
+export function readActivatedPlatformRuntimeEvidence(input: ActivatedPlatformRuntimeEvidenceInput): boolean {
+  const lock = CoreCapabilityActivationLockSchema.parse(input.lock);
+  if (lock.base.platform.versions.contract !== CORE_CONTRACT_VERSION || lock.base.platform.versions.node !== process.versions.node)
+    throw new Error("存量启用锁的合同或 Node 与当前实际运行版本不一致");
+  return readRuntimeEvidence({ ...input, lock }, true);
+}
+
+function readRuntimeEvidence(input: PlatformRuntimeEvidenceInput | PhasedPlatformRuntimeEvidenceInput | ActivatedPlatformRuntimeEvidenceInput,
+  phased: boolean): boolean {
   const { platformFiles: files, lock, runtimeDirectories, runtimeEntries, receiptFile, deploymentLockFile } = input;
-  const platform = lock.lockVersion === 2 ? lock.base.platform : lock.platform;
+  const platform = lock.lockVersion === 1 ? lock.platform : lock.base.platform;
   if (!isAbsolute(input.directory)) throw new Error("宿主运行证据须使用实际绝对部署目录");
   CorePackagePathSchema.parse(receiptFile); CorePackagePathSchema.parse(deploymentLockFile);
   const format = receiptFile === "platform-host.context.json" ? "platform-host-context-1"
@@ -103,8 +117,10 @@ function readRuntimeEvidence(input: PlatformRuntimeEvidenceInput | PhasedPlatfor
   }
   if (contextBytes.length > 8 * 1024 * 1024) throw new Error("宿主上下文读取越限");
   const context = record(JSON.parse(contextBytes.toString("utf8")));
-  if (phased && (receiptFile !== "rental-host.context.json" || context.ledgerVersion !== 2 || context.installation !== "fresh-ai"))
-    throw new Error("完整 v2 证据须来自原分阶段新装上下文");
+  if (phased && (context.ledgerVersion !== lock.lockVersion
+    || lock.lockVersion === 2 && receiptFile !== "rental-host.context.json"
+    || context.installation !== (lock.lockVersion === 3 ? "activate-capability" : "fresh-ai")))
+    throw new Error("完整安装证据须来自对应版本的原宿主上下文");
   const build = record(context.platformBuild), compiler = record(build.compiler), client = record(build.client);
   const sourceLockBytes = files.get("package-lock.json"), schema = files.get("apps/platform-api/prisma/schema.prisma");
   if (!sourceLockBytes || !schema) throw new Error("固定底座缺少原锁或公共 schema");
@@ -185,7 +201,7 @@ function readRuntimeEvidence(input: PlatformRuntimeEvidenceInput | PhasedPlatfor
   }
   const deploymentSha = contextFiles.get(deploymentLockFile);
   if (!deploymentSha || deploymentSha !== context.deploymentLockSha256) throw new Error("原上下文缺少部署锁摘要");
-  // v2 是整份新装上下文，后置 SQL/来源/所选 schema 不能只随 base 的摘要被裁掉。
+  // 完整安装上下文中的后置 SQL/来源/所选 schema 及 v3 历史身份不能随 base 被裁掉。
   // 仍消费原打包器的文件表，禁止把私有配置或依赖目录带入证据读取。
   if (phased || capabilities) for (const file of contextFiles.keys()) {
     // 根 docs 是维护者私有资料；标准 Core 清单可含包内公开 docs，仍须核原上下文摘要。
@@ -199,7 +215,9 @@ function readRuntimeEvidence(input: PlatformRuntimeEvidenceInput | PhasedPlatfor
     { file: receiptFile, sha256: digest(contextBytes) }
   ], CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes);
   const actualLock = JSON.parse(Buffer.from(verified.files.get(deploymentLockFile)!).toString("utf8"));
-  if (!isDeepStrictEqual(phased ? CorePhasedMigrationLockSchema.parse(actualLock) : CoreDeploymentLockSchema.parse(actualLock), lock))
+  const lockSchema = lock.lockVersion === 3 ? CoreCapabilityActivationLockSchema
+    : lock.lockVersion === 2 ? CorePhasedMigrationLockSchema : CoreDeploymentLockSchema;
+  if (!isDeepStrictEqual(lockSchema.parse(actualLock), lock))
     throw new Error("实际上下文部署锁与当前宿主不一致");
   if (capabilities && lock.lockVersion === 1) {
     const selectedSchema = verified.files.get(`${dirname(deploymentLockFile).split("\\").join("/")}/schema.prisma`);

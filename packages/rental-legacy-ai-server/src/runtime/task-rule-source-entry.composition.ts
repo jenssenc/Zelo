@@ -20,6 +20,7 @@ import { AiTaskRepositoryError } from './ai-task.repository';
 import { AiTaskRunnerError } from '@rental-os/platform-server/ai-runtime';
 import { waitForTaskApplicationDependency } from './runner/prisma-task-application';
 import { runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
+import { captureRentalInternalAuthority } from '@rental-os/rental-core/application-internal-authority';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
@@ -78,7 +79,8 @@ export function composeTaskRuleSourceEntry(d: TaskRuleDraftDependencies) {
   const call = async (request: Request, value: unknown, action: 'source' | 'entry' | 'entryOperation', signal?: AbortSignal) => {
     const schema = action === 'source' ? aiTaskRuleSourceInput : action === 'entry' ? aiTaskRuleSourceEntryInput : aiTaskRuleSourceEntryReference;
     const parsed = schema.safeParse(structuredClone(value)); if (!parsed.success) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
-    return waitForTaskApplicationDependency(() => runWithRequestIdentity({}, async () => {
+    const selectedAuthority = captureRentalInternalAuthority();
+    const work = async () => {
       const root = await bind(request, signal), command = parsed.data;
       if (action === 'entryOperation') return observe(root, aiTaskRuleSourceEntryReference.parse(command));
       if (action === 'entry') { const entry = aiTaskRuleSourceEntryInput.parse(command), reference = { operationKey: entry.operationKey };
@@ -104,7 +106,13 @@ export function composeTaskRuleSourceEntry(d: TaskRuleDraftDependencies) {
         await root.verify(); await requests.createTask({ draftVersion: AI_SCENE_REQUEST_DRAFT_VERSION, inputRef: receipt.inputRef });
         return await observe(root, reference);
       } catch { throw new AiTaskRunnerError('AI_RESULT_UNKNOWN'); }
-    }), action === 'entry', signal);
+    };
+    // 不复制身份；当前 Auth、原资源和提交参加者仍处于 owning Guard 的同一 ALS。
+    return waitForTaskApplicationDependency(async () => {
+      const result = await (selectedAuthority ? work() : runWithRequestIdentity({}, work));
+      if (selectedAuthority && !captureRentalInternalAuthority()) throw denied();
+      return result;
+    }, action === 'entry', signal);
   };
   return Object.freeze({ source: (request: Request, value: unknown, signal?: AbortSignal) => call(request, value, 'source', signal),
     entry: (request: Request, value: unknown, signal?: AbortSignal) => call(request, value, 'entry', signal),

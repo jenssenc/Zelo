@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import type { Prisma, PrismaClient, AiStepStatus } from '@prisma/client';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
 import { z } from 'zod';
 import type { AiGatewayConfigReferenceDraft } from '@rental-os/platform-contracts/ai-gateway';
 import { isGatewayConfig } from '@rental-os/platform-server/ai-gateway';
@@ -17,6 +18,8 @@ import type { GatewayDispatchEvidenceSource } from '../budget/gateway-dispatch-e
 import { readModelNonDispatchEvidence } from '../model-input/prisma-model-nondispatch.evidence';
 import { isTaskModelCountCharge, taskStepChargesValid } from './task-model-count-charge';
 import { TaskRunPlanRepository, type TaskRunPlanAuthority, type AiTaskControlResourceOrigin } from './task-run-plan.repository';
+import { assertOriginalGuiStepDispatchIn } from '../task-gui-step-guard';
+import { AiTaskRepositoryError } from '../task-persistence.repository';
 
 export type TaskRunEvidenceDatabase = Pick<PrismaClient, '$transaction' | 'aiTask' | 'aiRun' | 'aiStep' | 'aiTaskRunPlan' | 'aiTaskInputRequest' | 'aiTaskInputReceipt' | 'aiTaskResultArtifact' | 'aiTaskExecutionCharge' | 'aiGatewayInvocation' | 'aiGatewayAccountingReceipt' | 'aiInvocationAdmission' | 'aiBudgetReservation'>;
 type Tx = Prisma.TransactionClient;
@@ -48,6 +51,24 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
     transactions: Pick<AiTaskTransactionBoundary<Tx>, 'withAiTaskTransaction'>, nativeScope = false) {
     super(db, scopes, planAuthority, wall, controlResourceOrigin, transactions, nativeScope);
     if (typeof db?.aiTaskResultArtifact?.create !== 'function') throw unavailable();
+  }
+
+  /** The caller holds the original Task lock. Only a new invocation is gated;
+   * observation and settlement of an existing marker keep their original path. */
+  protected async assertNewInvocationIn(tx: Tx, taskId: string, scopeId: string) {
+    if (!hasRentalBusinessTenantFence()) return;
+    const task = await tx.aiTask.findFirst({ where: { id: taskId, scopeId }, select: {
+      id: true, scopeId: true, scopeKind: true, ownerKind: true, ownerId: true, audience: true,
+      scope: { select: { kind: true, tenantId: true, workspaceId: true } },
+    } });
+    if (!task) throw denied();
+    if (task.scopeKind !== 'WORKSPACE' || task.ownerKind !== 'USER' || task.audience !== 'OPERATOR') return;
+    if (task.scope.kind !== 'WORKSPACE' || !task.scope.tenantId || !task.scope.workspaceId) throw denied();
+    try { await assertOriginalGuiStepDispatchIn(tx, task, task.scope.tenantId, task.ownerId); }
+    catch (error) {
+      if (error instanceof AiTaskRepositoryError && error.code === 'AI_ACCESS_DENIED') throw denied();
+      throw error;
+    }
   }
 
   /** Internal registered-tool boundary. Callback data is saved, not its claimed
@@ -99,6 +120,7 @@ export class TaskRunEvidenceRepository<Database extends TaskRunEvidenceDatabase 
       if (lockedCharges.length !== charges.length || !taskStepChargesValid(lockedCharges) || lockedCharges.some(c => !readyCharge(c)
         || c.leaseOwnerId !== lease.holderId || c.fencingToken.toFixed(0) !== lease.fencingToken
         || !charges.some(before => before.chargeId === c.chargeId && before.resource === c.resource && before.requestFingerprint === c.requestFingerprint))) throw denied();
+      await this.assertNewInvocationIn(tx, lease.taskId, currentAccess.scopeId);
       await tx.aiTaskResultArtifact.create({ data: { scopeId: access.scopeId, taskId: lease.taskId, runId: lease.runId, stepId, id: ref,
         actionId: step.actionId, stepFingerprint: step.requestFingerprint, leaseOwnerId: lease.holderId, fencingToken: new prismaRuntime.Decimal(lease.fencingToken),
         outcome: 'RUNNING', payload: {}, contentHash: requestFingerprint({}), outputBytes: 0n, activeMs: 0n, completeMeasurement: false } });

@@ -6,8 +6,9 @@ import { AiAdminHostProvider, createAiAdminHost } from "./host";
 import { PlatformModelSettingsPage } from "./platform-model-settings/PlatformModelSettingsPage";
 import { PlatformModelSettingsView } from "./platform-model-settings/PlatformModelSettingsView";
 
-export function createPublicPlatformModelSettingsPage(runtime: AdminRuntime, options: { finance?: boolean } = {}) {
-  const Page = options.finance === true ? PlatformModelSettingsPage : PlatformModelSettingsView;
+export function createPublicPlatformModelSettingsPage(runtime: AdminRuntime, options: { finance?: boolean; preparationOnly?: boolean } = {}) {
+  const Page = options.preparationOnly === true ? () => <PlatformModelSettingsView preparationOnly />
+    : options.finance === true ? PlatformModelSettingsPage : PlatformModelSettingsView;
   const host = createAiAdminHost({
     runtime,
     getSession: () => {

@@ -23,7 +23,7 @@ selected贡献的`modules(platform,diagnostics,automation)`第三参数提供同
 
 ## Core接入
 
-1. 用固定manifest调用registerCoreEvents、registerCoreAutomationActions，核同ID、实现版本与权限。字段最多32个有限标量，payload最多8000字符，未知字段拒绝。目录声明不授数据或动作权限。
+1. 用固定manifest调用registerCoreEvents、registerCoreAutomationActions，核同ID、实现版本与权限。同Core各子域聚合为一份事件贡献，最多256个类型／版本定义；单次注册最多100个Core、完整事件目录最多10,000项，超限或重复拒绝整次装配。字段最多32个有限标量，payload最多8000字符，未知字段拒绝。目录声明不授数据或动作权限；事件定义容量不改变动作、投递或Webhook订阅批次。
 2. sources为Core登记confirm(transaction,event,receiptReference)，在**传入的原业务事务**核正式事实、对象版本和允许字段。业务变更后同事务调用runtime.handoff.append；交接失败须向原事务传播，不可捕获后仍提交业务。
 3. 原收据已提交时，用静态AutomationReceiptSource调用scanOriginalReceipts。来源稳定排序/可重复读、有真实收据，每批50条；事件与下一游标同事务提交。未知版本/失败保留原游标，不跳收据。
 4. cores.assertDefinition核当前Core开通/成员和字段权限；eventFields在原动作事务核对象ACL并返回可读字段；assertExecution在详情/通知读时核源对象与目标结果ACL。后两者接收正式`AutomationObservationPurpose`：`business`供新动作/未派发实例，`original_receipt`仅用于已持久派发实例的原结果观察。Core停用阻止新动作，仍保留的原结果读权不借道业务准入；当前委托人、对象/字段ACL、数据可读版本与末次复权仍须全部成立。管理权限和事件订阅不代替这些权威。

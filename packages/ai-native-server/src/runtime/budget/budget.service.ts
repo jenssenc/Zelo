@@ -7,7 +7,7 @@ import { BudgetError, isOriginalBudgetLifecycleAction, type BudgetAction, type B
 import { assertPositiveQuantity, quantityAtoms } from './budget-quantity';
 import { validateBudgetSettings } from './budget-settings';
 import { modelRequestSchema } from '@rental-os/platform-server/ai-gateway';
-import type { BudgetSettingsOperation } from './budget.ports';
+import type { BudgetRevalidate, BudgetSettingsOperation } from './budget.ports';
 import { assertBudgetPolicyBinding } from './budget-policy-binding';
 
 function fingerprint(value: unknown): string {
@@ -16,6 +16,7 @@ function fingerprint(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
 }
 const same = (a: unknown, b: unknown) => fingerprint(a) === fingerprint(b);
+const unexpired = (value: unknown, now: Date): value is Date => value instanceof Date && value > now;
 const identifier = (value: unknown, max = 191): value is string => typeof value === 'string' && value.length <= max && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(value);
 
 /** Action-specific budget authority. A public Native recheck uses its owning
@@ -44,7 +45,7 @@ export class BudgetService {
     const now = this.now(), context = grant?.context;
     if (!grant || !isAiStepExecutionContext(context) || typeof grant.entitled !== 'boolean'
       || !isOriginalBudgetLifecycleAction(action) && !grant.entitled || !identifier(grant.authorizationKey)
-      || !(grant.expiresAt instanceof Date) || grant.expiresAt <= now || Date.parse(context.authorizedAt) > now.getTime()
+      || !unexpired(grant.expiresAt, now) || Date.parse(context.authorizedAt) > now.getTime()
       || (context.actor.kind === 'automation' && Date.parse(context.actor.expiresAt) <= now.getTime())
       || (resource.association && !same(context.scope, resource.association.scope))) throw new BudgetError('FORBIDDEN');
     const { authorizedAt: _, requestId: __, ...identity } = context;
@@ -92,22 +93,32 @@ export class BudgetService {
       await revalidateConfiguration?.();
     }, operation);
   }
-  async reserve(value: BudgetReserveCommand) {
+  async reserve(value: BudgetReserveCommand, checkClaim?: BudgetRevalidate) {
     const command = structuredClone(value);
     this.validateAssociation(command.association);
     if (!identifier(command.callId, 128) || !identifier(command.sceneCode, 128)
-      || command.countRequestHash !== undefined && !/^[a-f0-9]{64}$/u.test(command.countRequestHash)
-      || !(command.expiresAt instanceof Date) || command.expiresAt <= this.now()) throw new BudgetError('INVALID');
+      || command.countRequestHash !== undefined && (typeof command.countRequestHash !== 'string' || !/^[a-f0-9]{64}$/u.test(command.countRequestHash))
+      || !unexpired(command.expiresAt, this.now())) throw new BudgetError('INVALID');
     const session = await this.session('reserve', { association: command.association });
-    const quote = structuredClone(await this.quotes.quote(command, session.grant));
+    // Compare against the original command, not objects exposed to a pricing adapter.
+    const quote = structuredClone(await this.quotes.quote(structuredClone(command), structuredClone(session.grant)));
     if (!same(quote.association, command.association) || quote.callId !== command.callId || quote.sceneCode !== command.sceneCode
-      || !modelRequestSchema.shape.model.safeParse(quote.model).success || !identifier(quote.actorId) || quote.actorId !== this.actorId(session.grant.context) || !/^[a-f0-9]{64}$/.test(quote.evidenceHash) || !(quote.expiresAt instanceof Date) || quote.expiresAt <= this.now()
+      || !modelRequestSchema.shape.model.safeParse(quote.model).success || quote.model !== command.association.config.model
+      || !identifier(quote.actorId) || quote.actorId !== this.actorId(session.grant.context) || !/^[a-f0-9]{64}$/.test(quote.evidenceHash)
+      || !unexpired(quote.expiresAt, this.now()) || quote.expiresAt > command.expiresAt
       || !Array.isArray(quote.policies) || quote.policies.length < 1 || quote.policies.length > 3
       || !quote.consumerScope || !identifier(quote.consumerScope.scopeId, 36) || !['PLATFORM', 'TENANT', 'WORKSPACE'].includes(quote.consumerScope.scopeKind)) throw new BudgetError('INVALID');
     assertPositiveQuantity(quote.quantity);
     assertBudgetPolicyBinding(quote, command.sceneCode);
-    await session.revalidate();
-    return this.repository.reserve(quote, command, session.identityHash, session.revalidate);
+    // A slow proof lookup or policy lock can outlive the gateway claim.
+    // Its deadline must not become part of the durable quote fingerprint.
+    const revalidate: BudgetRevalidate = async tx => {
+      await session.revalidate(tx);
+      await checkClaim?.(tx);
+    };
+    await revalidate();
+    if (!unexpired(quote.expiresAt, this.now())) throw new BudgetError('UNAVAILABLE');
+    return this.repository.reserve(quote, command, session.identityHash, revalidate);
   }
   private async load(action: BudgetAction, id: string, association: AiUsageAssociationDraft) {
     this.validateAssociation(association);
@@ -141,7 +152,7 @@ export class BudgetService {
   }
   async dispatch(id: string, association: AiUsageAssociationDraft, eventKey: string) {
     const { record, session } = await this.load('dispatch', id, association);
-    if (record.status !== 'reserved' || record.expiresAt <= this.now()) throw new BudgetError('UNAVAILABLE');
+    if (record.status !== 'reserved' || !unexpired(record.expiresAt, this.now())) throw new BudgetError('UNAVAILABLE');
     if (record.dispatched) throw new BudgetError('PENDING_RECONCILIATION');
     return this.repository.mutate(record, { action: 'dispatch', eventKey }, session.revalidate);
   }

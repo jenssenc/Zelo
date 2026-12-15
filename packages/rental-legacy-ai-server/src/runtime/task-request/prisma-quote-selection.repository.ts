@@ -75,6 +75,8 @@ export class PrismaQuoteSelectionRepository {
     const task = await this.d.originals.readTaskReceipt(inputRef, tx);
     if (task.state !== 'observed' || (taskId && task.taskId !== taskId)) throw unavailable();
     if (active) {
+      if ('request' in original && original.request.sceneCode === 'quote_clarification'
+        && original.request.input.deliverable === 'saved_quote') throw denied();
       await this.d.originals.resolve(original.receipt.sceneCode, inputRef, tx);
       if (!['queued', 'running', 'waiting_input', 'waiting_confirmation'].includes(task.status)) throw denied();
     }

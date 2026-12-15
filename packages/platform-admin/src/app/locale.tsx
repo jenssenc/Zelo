@@ -23,6 +23,14 @@ const EMPTY_MESSAGES: AdminMessages = {};
  * 到中文，保证新增页面在补齐翻译前仍然可用。
  */
 const ENGLISH: Readonly<Record<string, string>> = {
+  "系统设置": "System settings", "AI 服务": "AI service", "平台 AI 配置": "Platform AI settings",
+  "供应商与模型": "Providers and models", "岗位助手与技能": "Roles and skills", "AI 与助手": "AI and assistants",
+  "个人中心": "Personal center",
+  "业务协作": "Business collaboration",
+  "登录设置": "Sign-in settings",
+  "服务管理": "Services",
+  "订阅管理": "Subscriptions",
+  "业务工作台": "Business workbench",
   "请选择至少一个经营空间": "Select at least one workspace",
   "邀请正在处理中": "Invitations are being processed",
   "原邀请已结束，请查看邀请记录": "The original invitation has ended. Check invitation records.",

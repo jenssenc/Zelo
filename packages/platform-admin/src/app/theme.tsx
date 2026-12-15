@@ -298,9 +298,20 @@ export function createThemeConfig(mode: AppearanceMode, tenantThemeColor?: strin
       colorBgLayout: palette.background,
       colorBgContainer: palette.surface,
       colorBgElevated: palette.raised,
+      colorBgContainerDisabled: palette.muted,
+      colorTextHeading: palette.foreground,
       colorText: palette.foreground,
       colorTextSecondary: palette.secondary,
+      colorTextTertiary: palette.subdued,
+      colorTextQuaternary: palette.disabled,
+      colorTextPlaceholder: palette.subdued,
+      colorTextDisabled: palette.disabled,
       colorBorder: palette.border,
+      colorBorderSecondary: palette.subtleBorder,
+      colorSplit: palette.border,
+      controlItemBgHover: palette.hover,
+      controlItemBgActive: palette.selected,
+      controlItemBgActiveHover: palette.selected,
       borderRadius: button,
       borderRadiusXS: radiusXs,
       borderRadiusSM: radiusSm,
@@ -321,7 +332,7 @@ export function createThemeConfig(mode: AppearanceMode, tenantThemeColor?: strin
           // 侧栏底色由 UIArc --background 经 --app-sider-bg 统一给出（常驻侧栏与窄屏抽屉共用一处），
           // 这里保留 transparent 只是兜住变量落地前的那一帧。顶栏已取消，headerBg/headerHeight 不再使用。
           siderBg: "transparent",
-          triggerBg: "var(--rental-color-primary-bg)",
+          triggerBg: palette.muted,
           triggerColor: "var(--rental-color-text)"
         } : { siderBg: "transparent" })
       },
@@ -354,14 +365,16 @@ export function createThemeConfig(mode: AppearanceMode, tenantThemeColor?: strin
         cellPaddingBlock: ADMIN_TABLE_METRICS.cellPaddingBlock,
         cellPaddingInline: 8,
         cellFontSize: ADMIN_LIST_TYPOGRAPHY.primary.size,
-        headerColor: palette.secondary,
-        headerBg: palette.surface,
+        headerColor: palette.body,
+        headerBg: palette.head,
+        rowSelectedBg: palette.selected,
+        rowSelectedHoverBg: palette.selected,
         // antd 用 headerBorderRadius 同时决定表头首尾圆角与整表外圆角(tableRadius)。
         // 容器组取 999 极致档时 borderRadiusLG≈999 会把表头背景挤成帐篷形；表格是数据密集面，
         // 表头圆角收敛到 ≤24：正常档取 radiusSm(按钮派生的小圆角)，只压掉极致档的畸形。
         headerBorderRadius: Math.min(radiusSm, 24),
         // 表格悬停是交互反馈，不应永远显示系统默认蓝灰色。
-        rowHoverBg: palette.muted
+        rowHoverBg: palette.hover
       },
       Tabs: { horizontalItemGutter: 24 },
       Progress: {

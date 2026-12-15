@@ -12,8 +12,8 @@ export interface ShellContextGroup {
   options: ShellContextOption[]; value: string; label: string;
   onChange: (id: string) => void | Promise<void>;
 }
-export function NativeContextSwitcher({ title, fullTitle = title, subtitle, brand, brandUnframed, compact = true, options, value, label, onChange, onError, secondary }: {
-  title: string; fullTitle?: string; subtitle: string; brand: ReactNode; brandUnframed?: boolean; compact?: boolean;
+export function NativeContextSwitcher({ title, fullTitle = title, subtitle, brand, platformLogo, brandUnframed, compact = true, options, value, label, onChange, onError, secondary }: {
+  title: string; fullTitle?: string; subtitle: string; brand: ReactNode; platformLogo?: boolean; brandUnframed?: boolean; compact?: boolean;
   options: ShellContextOption[]; value: string; label: string;
   onChange: (id: string) => void | Promise<void>; onError?: () => void;
   /** 当前 Core 的空间组；宿主提供原受权切换，不把空间当作另一个 Core。 */
@@ -26,10 +26,10 @@ export function NativeContextSwitcher({ title, fullTitle = title, subtitle, bran
   // 侧栏展开与移动端在触发器正下方弹出，与向下箭头方向一致；收起图标栏态向右侧展开。
   const popupSide = !isMobile && state === "collapsed" ? "right" : "bottom";
   const popupOffset = popupSide === "right" ? 8 : 6;
-  const identity = <><div data-sidebar="brand-mark" data-brand-unframed={brandUnframed || undefined}
-    className={`flex aspect-square size-8 items-center justify-center${brandUnframed ? "" : " rounded-lg bg-sidebar-primary text-sidebar-primary-foreground"}`}>{brand}</div>
+  const identity = <><div data-sidebar="brand-mark" data-platform-logo={platformLogo || undefined} data-brand-unframed={brandUnframed || undefined}
+    className={`flex aspect-square size-8 items-center justify-center${platformLogo ? " zelo-brand-tile" : brandUnframed ? "" : " rounded-lg bg-sidebar-primary text-sidebar-primary-foreground"}`}>{platformLogo ? <img src="/brand/zelo-icon-white.svg" alt="" /> : brand}</div>
     {compact ? <span className="rental-workspace-identity">
-      <span className="rental-workspace-tenant-name" title={fullTitle}>{title}</span>
+      <span className="rental-workspace-tenant-name" title={fullTitle}>{platformLogo && title === "Zelo" ? <img className="tenant-wordmark" src="/brand/zelo-wordmark-black.svg" alt={title} /> : title}</span>
       <span className="rental-workspace-name" title={subtitle}>{subtitle}</span>
     </span> : <div className="grid flex-1 text-left text-sm leading-tight"><span className="truncate font-medium" title={fullTitle}>{title}</span><span className="truncate text-xs">{subtitle}</span></div>}</>;
   const change = async (group: ShellContextGroup, id: string) => {

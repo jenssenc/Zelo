@@ -235,3 +235,9 @@ node scripts/check-selected-prisma-types.cjs --deps /absolute/path/to/existing/n
 构建后使用 `node dist/metadata.js manifest <仓库HTTPS地址> <固定提交>` 或 `openapi` 生成元数据；使用 `package <仓库HTTPS地址> <固定提交> <底座来源JSON> <新包.tgz> --source-repo <CRM Git根目录> --platform-repo <底座Git根目录>` 生成标准归档。两个仓库使用绝对路径，准备后的CRM源码须与固定Git原字节一致；公共接入手册只从指定底座提交读取，不要求独立CRM仓库持有底座历史。命令不覆盖已有归档。迁移摘要随原字节核验，归档只收清单声明文件，不包含根 `docs/`、测试依赖、环境或用户数据。
 
 真实数据库迁移、独立宿主启动、浏览器操作、标准包安装/升级/恢复与多 Core 并存验收仍须取得各自证据；静态包检查或离线通过不表示这些步骤已完成。
+
+同出口的 [createCrmMemberCustomerReader](src/customer-collaboration.ts) 专供普通成员只读协作，复用原客户授权、当前本人/显式共享范围与姓名字段权限，归档客户不可用于新分析。[createCrmRenewalMappingReader](src/renewal-reads.ts) 直接消费该参加者、原 `rental.service-followup@1` 定义及 Rental 的 `memberObject`/正式字段投影，在调用者的原事务读取显式映射订单；`revalidateOn` 重读整个客户与映射快照，新增/删除关系或原字段变化均拒绝沿用旧依据。缺关系保持空来源，覆盖不足保持 `partial`；不会遍历全客户、猜测关联或创建待办。
+
+宿主装配需显式提供当前原 `principals/access/audit`、同源映射定义及 Rental 成员参加者。这组读口不使用 `system:integration:manage`，不装配自动化管理权，不保存会话token。普通请求读口已具备独立服务消费者；后台单次委托、AI工具/来源持久化及宿主HTTP仍须另外接入，不能把类型通过当成真实续租全链验收。
+
+续租协作可从 `/collaboration` 使用 [createCrmRenewalTaskParticipant](src/renewal-task.ts) 加入原 Native；不另开连接、不生成批准。原 `creationReceipt` 按创建输入的原指纹回读，只需当前原结果资格，Core 停用后不重新进入创建路径。回调结束后待办句柄失效，遗落的异步调用导致原事务失败。选装 AI 宿主仍须在同一事务中连接[原批准消费](../ai-native-server/src/approval-persistence.ts)与该参加者。普通 HTTP 继续使用原自开事务执行器。

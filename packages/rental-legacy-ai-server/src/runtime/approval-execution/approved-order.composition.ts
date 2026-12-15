@@ -9,7 +9,7 @@ import type { AiApprovedOrderAuthority } from './approved-order.ports';
 import type { ApprovedOrderCompositionDependencies } from './approved-order-composition.ports';
 import type { ApprovedOrderBinding, ApprovedOrderTransaction } from '../rental-adapters/approved-order-transaction.ports';
 import { RentalMerchantDelegatedOrderPort } from '../rental-adapters/rental-merchant-delegated-order.authority';
-import { readApprovedOrderMerchantDelegation } from './approved-order-merchant-delegation';
+import { isOriginalOrderAccessDenied, observeOriginalApprovedOrderReceipt } from './approved-order-original-receipt';
 import { approvedOrderCommandSchema, deniedOrder, orderContextHash, PrismaApprovedOrderSource } from './prisma-approved-order.source';
 
 import { AiApprovedOrderResultUnknownError } from './approved-order.errors';
@@ -36,7 +36,8 @@ export function composeAiApprovedOrder(dependencies: ApprovedOrderCompositionDep
   if (!dependencies || !dependencies.db || typeof dependencies.db.$transaction !== 'function'
     || typeof dependencies.guard?.canActivate !== 'function' || typeof dependencies.credentials?.current !== 'function'
     || typeof dependencies.policy?.resolve !== 'function' || typeof dependencies.snapshots?.read !== 'function'
-    || typeof dependencies.confirmation?.createApprovedOrder !== 'function' || typeof dependencies.quoteFacts?.findQuote !== 'function'
+    || typeof dependencies.confirmation?.createApprovedOrder !== 'function' || typeof dependencies.confirmation.readOrderCreation !== 'function'
+    || typeof dependencies.quoteFacts?.findQuote !== 'function'
     || typeof dependencies.toolVersion !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u.test(dependencies.toolVersion)
     || (dependencies.executionInput && typeof dependencies.executionInput.readAuthorized !== 'function')
     || (dependencies.merchantDelegations && ['readMerchantDelegatedSubmission', 'prepareMerchantDelegatedSubmission', 'merchantDelegationParticipant']
@@ -64,16 +65,17 @@ export function composeAiApprovedOrder(dependencies: ApprovedOrderCompositionDep
     quoteFacts: { findQuote: dependencies.quoteFacts.findQuote.bind(dependencies.quoteFacts) } };
   const create = dependencies.confirmation.createApprovedOrder.bind(dependencies.confirmation);
   const fingerprintOrderRequest = dependencies.confirmation.fingerprintOrderRequest?.bind(dependencies.confirmation);
-  const readOrderCreation = dependencies.confirmation.readOrderCreation?.bind(dependencies.confirmation);
+  const readOrderCreation = dependencies.confirmation.readOrderCreation.bind(dependencies.confirmation);
+  const confirmation = { createApprovedOrder: create, readOrderCreation, fingerprintOrderRequest };
   const source = new PrismaApprovedOrderSource(d);
   const repository = new PrismaAiApprovalConsumptionRepository(d.db, d.clock);
   const route = new AiApprovedOrderRouteAuthority(d.guard, d.credentials, d.clock);
-  const withRead = async <T>(id: string, context: AiExecutionContext, read: () => Promise<T>) => {
+  const withRead = async <T>(id: string, context: AiExecutionContext, read: (current: AiExecutionContext) => Promise<T>) => {
     const result = await new AiOrderRouteContextAuthority(d.guard, d.credentials, id, d.clock).withOrderRead(async current => {
       if (orderContextHash(current) !== orderContextHash(context)) throw deniedOrder();
-      try { return { ok: true as const, value: await read() }; }
+      try { return { ok: true as const, value: await read(current) }; }
       catch (error) {
-        if (error instanceof AiTaskRepositoryError || error instanceof AiScopeResolutionError) throw error;
+        if (error instanceof AiTaskRepositoryError || error instanceof AiScopeResolutionError || isOriginalOrderAccessDenied(error)) throw error;
         // Let the Guard recheck access before reporting an uncertain committed fact.
         return { ok: false as const };
       }
@@ -133,51 +135,40 @@ export function composeAiApprovedOrder(dependencies: ApprovedOrderCompositionDep
         }
       };
       const participant = repository.createOrderTransaction(original.input, authority);
-      const merchantOrders = (joint: boolean) => {
+      const merchantOrders = () => {
         const merchant = d.merchantDelegations;
-        if (!merchant || !fingerprintOrderRequest || !readOrderCreation) throw unavailable();
+        if (!merchant || !fingerprintOrderRequest) throw unavailable();
         return new RentalMerchantDelegatedOrderPort({ fingerprintOrderRequest, readOrderCreation, createApprovedOrder: create }, {
           readMerchantDelegatedSubmission: merchant.readMerchantDelegatedSubmission.bind(merchant),
           prepareMerchantDelegatedSubmission: merchant.prepareMerchantDelegatedSubmission.bind(merchant),
-          merchantDelegationParticipant: (actorAuth, reference) => {
-            const originalParticipant = merchant.merchantDelegationParticipant(actorAuth, reference);
-            return joint ? jointOrderApproval(originalParticipant, participant) : originalParticipant;
-          }
+          merchantDelegationParticipant: (actorAuth, reference) =>
+            jointOrderApproval(merchant.merchantDelegationParticipant(actorAuth, reference), participant)
         });
       };
-      const resultFact = async (orderId: string) => withRead(orderId, original.input.context, async () => {
+      const resultFact = async (orderId: string) => withRead(orderId, original.input.context, async context => {
         const current = await source.read(command, 'replay');
         same(current);
         if (current.committedId !== orderId) throw deniedOrder();
         enclosedReceiptId = orderId;
         try { await participant.replay(original.binding, orderId); }
         finally { enclosedReceiptId = null; }
-        const order = await d.core.getOrder(original.binding.tenantId, orderId);
-        if (!order) throw new AiApprovedOrderResultUnknownError();
-        if (order.id !== orderId || order.tenantId !== original.binding.tenantId
-          || d.core.resolveWorkspaceId(original.binding.tenantId) !== original.binding.workspaceId) throw deniedOrder();
+        const observed = await observeOriginalApprovedOrderReceipt({ confirmation, merchantDelegations: d.merchantDelegations, review: route }, context, current);
+        const order = observed ? await d.core.getOrder(original.binding.tenantId, orderId) : null;
+        if (order && (order.id !== orderId || order.tenantId !== original.binding.tenantId
+          || d.core.resolveWorkspaceId(original.binding.tenantId) !== original.binding.workspaceId)) throw deniedOrder();
         // A readable same-space order is not necessarily this approved action's
         // result. Bind the immutable creation quote, not mutable amounts, dates
         // or lines; later fulfillment/changes and expired idempotency receipts
         // must remain readable without recreating the original action.
-        if (order.quoteId !== original.binding.request.quoteId) throw new AiApprovedOrderResultUnknownError();
-        if (original.merchantDelegation) {
-          const delegation = original.merchantDelegation, orders = merchantOrders(false);
-          await route.withOrderReview(current.input.context, original.binding.request, async (_context, actorAuth) => {
-            const readDelegation = () => readApprovedOrderMerchantDelegation(d.merchantDelegations, actorAuth,
-              delegation.reference, original.binding.request, delegation.quoteHash, 'read');
-            if (requestFingerprint(await readDelegation()) !== requestFingerprint(delegation)) throw deniedOrder();
-            const receipt = await orders.readOriginal(actorAuth, delegation.reference);
-            if (receipt.state !== 'observed' || receipt.orderId !== orderId) throw new AiApprovedOrderResultUnknownError();
-            if (requestFingerprint(await readDelegation()) !== requestFingerprint(delegation)) throw deniedOrder();
-          });
-        }
         const latest = await source.read(command, 'replay');
         same(latest);
         if (latest.committedId !== orderId) throw deniedOrder();
+        if (!order || order.quoteId !== original.binding.request.quoteId) throw new AiApprovedOrderResultUnknownError();
         return order;
       });
       if (original.committedId) return { order: await resultFact(original.committedId), replayed: true };
+      const merchant = original.merchantDelegation
+        ? { port: merchantOrders(), reference: original.merchantDelegation.reference } : undefined;
       const result = await route.withOrderWrite(original.input, original.binding, async (context, body, userName, actorAuth) => {
         if (context.scope.kind !== 'workspace' || d.core.resolveWorkspaceId(context.scope.tenantId) !== context.scope.workspaceId) throw deniedOrder();
         const tenantId = context.scope.tenantId;
@@ -185,10 +176,10 @@ export function composeAiApprovedOrder(dependencies: ApprovedOrderCompositionDep
         await authority.resolve(original.input, original.binding, 'execute');
         effectPossible = true;
         try {
-          if (original.merchantDelegation) {
+          if (merchant) {
             // Core seals this exact server-owned joint participant. Both approval
             // consumptions and the D-key order receipt use Core's supplied tx.
-            return await merchantOrders(true).execute(actorAuth, original.merchantDelegation.reference, userName, business);
+            return await merchant.port.execute(actorAuth, merchant.reference, userName, business);
           }
           return await create(tenantId, body, userName, business, original.input.businessIdempotencyKey, participant);
         }

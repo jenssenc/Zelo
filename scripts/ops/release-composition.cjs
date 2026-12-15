@@ -29,7 +29,12 @@ const FRESH_AI_RELEASES = new Map([
   ["0.2.8", { extensionMaximum: "0.2.9", platformDataMaximum: "0.1.12" }],
   ["0.2.10", { extensionMaximum: "0.2.11", platformDataMaximum: "0.1.13" }],
   ["0.2.12", { extensionMaximum: "0.2.13", platformDataMaximum: "0.1.14" }],
-  ["0.2.14", { extensionMaximum: "0.2.15", platformDataMaximum: "0.1.15" }]
+  ["0.2.14", { extensionMaximum: "0.2.15", platformDataMaximum: "0.1.15" }],
+  ["0.2.16", { extensionMaximum: "0.2.17", platformDataMaximum: "0.1.15" }],
+  ["0.2.18", { extensionMaximum: "0.2.19", platformDataMaximum: "0.1.16" }],
+  ["0.2.20", { extensionMaximum: "0.2.21", platformDataMaximum: "0.1.17" }],
+  ["0.2.22", { extensionMaximum: "0.2.23", platformDataMaximum: "0.1.17", sdkVersion: "0.2.23" }],
+  ["0.2.24", { extensionMaximum: "0.2.25", platformDataMaximum: "0.1.17", sdkVersion: "0.2.25" }]
 ]);
 // 与 Rental 的 rentalAiExtensionPrerequisites 逐版对应；旧锁范围不变，未知数据版不推断兼容。
 const FRESH_RENTAL_DATA_RANGES = new Map([
@@ -41,8 +46,20 @@ const FRESH_RENTAL_DATA_RANGES = new Map([
 ]);
 const AI_RELEASES = new Map([
   ["0.1.1", { dataVersion: "0.1.0", schema: "prisma/schema.prisma", entries: ["data", "prisma-schema", "preparation", "data-package", "mysql-data"] }],
-  ...[...FRESH_AI_RELEASES.keys()].map(version => [version, { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }])
+  ...[...FRESH_AI_RELEASES.keys()].map(version => [version, { dataVersion: version === "0.2.24" ? "0.2.3" : version === "0.2.22" ? "0.2.2"
+    : ["0.2.16", "0.2.18", "0.2.20"].includes(version) ? "0.2.1" : "0.2.0",
+    schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }])
 ]);
+// This verifier runs without the workspace SDK, against the fixed release artifact.
+// Each data version retains the exact ordered prefix of the public SQL identities.
+const FRESH_AI_MIGRATIONS = [
+  ["20261126000000-public-initial", "20261126000000-initial", "2309b03cab4c9bfd8c70d59c221990a8c0ff93e547e75b09f6d087b0aac3b111"],
+  ["20261205000000-client-accounts", "20261205000000-client-accounts", "c351dca9d57224329e30d69b4b0d2cccb146962981c7c8fcd45ce1f43200679a"],
+  ["20261207000000-conversation-version", "20261207000000-conversation-version", "eef7431951fa3bb1fd221d017e6d93b8c7af40f8599d2957684a6081f58a3cf2"],
+  ["20261207010000-core-conversation-binding", "20261207010000-core-conversation-binding", "453a120c115fd806b86622689b20eef576407ee663b788e23ca378112aba8cdd"],
+  ["20261208000000-task-read-relations", "20261208000000-task-read-relations", "f55eb73084ea145584e9a73ab05f7f3474171afa19fe5b361a72ff2f5199be5e"],
+].map(([id, file, sha256]) => ({ id: `ai-native.${id}`, file: `prisma-public/${file}.sql`, sha256 }));
+const FRESH_AI_MIGRATION_COUNT = new Map([["0.2.0", 1], ["0.2.1", 2], ["0.2.2", 4], ["0.2.3", 5]]);
 const MCP_MIGRATIONS = [
   ["mcp.0001-oauth", "mysql-oauth-schema.sql"],
   ["mcp.0002-read-budget", "mysql-read-budget-schema.sql"],
@@ -152,13 +169,19 @@ function verifyAiData(capability, context, files, digests) {
   const material = verifyCapabilityFiles(capability, files, digests, variant.schema, "AI",
     context.ledgerVersion === 2 ? "public-ai-data/" : CAPABILITY_ROOTS["ai-native"]);
   verifyCapabilityExports(material, variant.entries, "default", "AI");
-  if (FRESH_AI_RELEASES.has(capability.version)) {
-    const [initial] = capability.data.migrations;
-    requireEvidence(material.declared.size === 12 && material.declared.has("prisma-public/provenance.json")
-      && capability.data.migrations.length === 1 && initial.id === "ai-native.20261126000000-public-initial"
-      && initial.file === "prisma-public/20261126000000-initial.sql"
+  const fresh = FRESH_AI_RELEASES.get(capability.version);
+  if (fresh) {
+    const count = FRESH_AI_MIGRATION_COUNT.get(variant.dataVersion);
+    const previousSingleMigrationFormat = variant.dataVersion === "0.2.0";
+    const observed = capability.data.migrations;
+    const sql = FRESH_AI_MIGRATIONS.slice(0, count);
+    requireEvidence(count !== undefined && material.declared.size === 5 + 2 * variant.entries.length + count
+      && material.declared.has("prisma-public/provenance.json")
+      && observed.length === count && sql.every((item, index) => observed[index]?.id === item.id && observed[index].file === item.file
+        // The original single-migration evidence pins its digest in the deployment lock.
+        && (previousSingleMigrationFormat || observed[index].sha256 === item.sha256))
       && isDeepStrictEqual(capability.prerequisites, { platform: { minInclusive: "0.1.8",
-        maxExclusive: FRESH_AI_RELEASES.get(capability.version).platformDataMaximum }, cores: [] }),
+        maxExclusive: fresh.platformDataMaximum }, cores: [] }),
       "公共 AI 数据包的新装迁移、来源材料或前置不一致");
   } else {
     requireEvidence(capability.data.migrations.every(item => /^prisma\/migrations\/[^/]+\/migration\.sql$/u.test(item.file)),
@@ -454,8 +477,11 @@ function verifyPreparedRental(files, expectedContextSha256, { requireFixedBuild 
         ...(freshAi ? { aiDataSha256: context.aiDataSha256 } : {}) }), "正式两阶段原归档摘要不一致");
   }
   if (freshAi) {
-    requireEvidence(FRESH_AI_RELEASES.has(capabilities[0].version)
+    const fresh = FRESH_AI_RELEASES.get(capabilities[0].version);
+    requireEvidence(fresh
       && isDeepStrictEqual(capabilities[0].source, platform), "公共保留的数据发行须与底座同源");
+    requireEvidence(!fresh.sdkVersion || context.publicAiDataSdk?.version === fresh.sdkVersion,
+      "公共 AI 数据发行与固定 SDK 版本不一致");
     verifyPublicSdk(files, source, context, "publicRetention", false);
     verifyPublicSdk(files, source, context, "publicAiDataSdk", true);
     const initialization = "apps/rental-api/dist-ai/ai-fresh-initialize.js";
@@ -515,7 +541,8 @@ function comparePreparedRental(previous, candidate) {
   const migrationLockChanged = before.migrationLockSha256 !== after.migrationLockSha256;
   const dataChanged = !isDeepStrictEqual(before.data, after.data);
   const aiVersions = [before.data["ai-native"]?.version, after.data["ai-native"]?.version];
-  const requiresAiDataBridge = aiVersions.includes("0.1.0") && aiVersions.includes("0.2.0");
+  const requiresAiDataBridge = aiVersions.includes("0.1.0")
+    && aiVersions.some(version => ["0.2.0", "0.2.1", "0.2.2"].includes(version));
   const { ai: beforeAi, mcp: beforeMcp, coreIds: beforeCores } = previous.identity.selection;
   const { ai, mcp, coreIds } = candidate.identity.selection;
   const selectionChanged = beforeAi !== ai || beforeMcp !== mcp || !isDeepStrictEqual(beforeCores, coreIds);

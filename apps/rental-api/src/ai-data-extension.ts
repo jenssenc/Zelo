@@ -1,7 +1,6 @@
 /** Rental-owned AI tables and relationship extensions for one host Client.
  * Fixed public AI and Rental inputs are mandatory. SQL execution ordering stays
  * with the deployment host; this module does not manufacture migration receipts. */
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { sqltag as sql } from "@prisma/client/runtime/library";
 import { CoreDataObservationSchema, CorePhysicalDataObservationSchema, CoreSourceSchema, checkCoreCombination, checkPlatformDataCapabilities,
@@ -12,39 +11,31 @@ import { CorePhasedMigrationLockSchema, corePostCapabilityPrismaMigrationName, p
 import { CoreAccessError } from "@rental-os/core-host";
 import type { CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
-import { composeCorePrismaSchema, type CorePrismaContribution } from "@rental-os/core-contracts/prisma";
 import { mysqlForeignKeyExtension, mysqlMigrationStatements, mysqlStructureFromMigrations,
   type MysqlForeignKeyExtension } from "@rental-os/platform-core-host/mysql-structure";
 import { readMysqlPhysicalData } from "@rental-os/platform-core-host/mysql-physical";
-import { RENTAL_PRISMA_PUBLIC_RELATIONS } from "@rental-os/rental-core/prisma-schema";
-import { composePublicAiPrismaSchema, PUBLIC_AI_DATA_VERSION, type PublicAiDataContribution } from "@rental-os/public-ai-data/public-data";
+import type { PublicAiDataContribution } from "@rental-os/public-ai-data/public-data";
 import { readPublicAiDataPackage } from "@rental-os/public-ai-data/public-data-package";
 import { createPublicAiMysqlDataPlan } from "@rental-os/public-ai-data/public-mysql-data";
 
-export const RENTAL_AI_EXTENSION_FILES = [
-  {
-    "file": "prisma/ai-extension/schema.prisma",
-    "sha256": "8f22ea1360c7a58752505b511d83936b225465d20836690d38f35e8020b1fcb3"
-  },
-  {
-    "file": "prisma/ai-extension/20261127000000-initial.sql",
-    "sha256": "11954e36e6553b70d8613d5b4f00f44f7a2bb3abbf16b758919a331e87e4d86b"
-  },
-  {
-    "file": "prisma/ai-extension/20261127000000-provenance.json",
-    "sha256": "618895a8c8bc99d7c03ca3dd86f4fc0fd609eab2d143b0dd03450070e149e24e"
-  }
-] as const;
-export const RENTAL_AI_EXTENSION_MIGRATION = { id: "rental.20261127000000-ai-extension", ...RENTAL_AI_EXTENSION_FILES[1] } as const;
+import { RENTAL_AI_EXTENSION_FILES, RENTAL_AI_EXTENSION_MIGRATION, assertRentalAiDataExtension, readRentalAiDataExtension,
+  type RentalAiDataExtension } from "./ai-data-schema";
+// 保持原正式出口与全部调用者；纯组合器供首次构建复用，不扩大数据库权限。
+export { RENTAL_AI_EXTENSION_FILES, RENTAL_AI_EXTENSION_MIGRATION, readRentalAiDataExtension,
+  createRentalAiPrismaContribution, composeRentalPublicAiPrismaSchema, type RentalAiDataExtension } from "./ai-data-schema";
+
 export const RENTAL_AI_EXTENSION_PREREQUISITES = {
-  publicAi: { minInclusive: PUBLIC_AI_DATA_VERSION, maxExclusive: "0.2.1" },
+  publicAi: { minInclusive: "0.2.0", maxExclusive: "0.2.1" },
   rental: { minInclusive: "0.1.0", maxExclusive: "0.1.2",
     initial: { id: "rental.20261119030000-initial", sha256: "59e69aadf4db0138561ec9233955941da32a2f27f576583bd7915b9f1a7d05ae" } }
 } as const;
 /** Keep old lock requirements intact; the additive operations data has its own
  * bounded compatibility entry. Full migration hashes and physical plans remain mandatory. */
 export function rentalAiExtensionPrerequisites(release: CorePlatformDataCapabilityRelease, rentalDataVersion = "0.1.1") {
-  if (release.id !== "ai-native" || release.data.version !== PUBLIC_AI_DATA_VERSION)
+  const expectedData = release.version === "0.2.24" ? "0.2.3" : release.version === "0.2.22" ? "0.2.2"
+    : ["0.2.16", "0.2.18", "0.2.20"].includes(release.version) ? "0.2.1" : "0.2.0";
+  if (release.id !== "ai-native" || release.data.version !== expectedData
+    || release.version === "0.2.24" && release.prerequisites.platform.maxExclusive !== "0.1.17")
     throw new Error("Rental AI 扩展缺少已核的公共数据版本");
   const prerequisites = release.version === "0.2.0" ? RENTAL_AI_EXTENSION_PREREQUISITES
     : release.version === "0.2.2" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
@@ -60,7 +51,17 @@ export function rentalAiExtensionPrerequisites(release: CorePlatformDataCapabili
     : release.version === "0.2.12" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
       publicAi: { minInclusive: "0.2.12", maxExclusive: "0.2.13" } } as const
     : release.version === "0.2.14" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.14", maxExclusive: "0.2.15" } } as const : undefined;
+      publicAi: { minInclusive: "0.2.14", maxExclusive: "0.2.15" } } as const
+    : release.version === "0.2.16" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
+      publicAi: { minInclusive: "0.2.16", maxExclusive: "0.2.17" } } as const
+    : release.version === "0.2.18" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
+      publicAi: { minInclusive: "0.2.18", maxExclusive: "0.2.19" } } as const
+    : release.version === "0.2.20" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
+      publicAi: { minInclusive: "0.2.20", maxExclusive: "0.2.21" } } as const
+    : release.version === "0.2.22" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
+      publicAi: { minInclusive: "0.2.22", maxExclusive: "0.2.23" } } as const
+    : release.version === "0.2.24" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
+      publicAi: { minInclusive: "0.2.24", maxExclusive: "0.2.25" } } as const : undefined;
   if (!prerequisites) throw new Error("Rental AI 扩展不支持该公共数据发行");
   if (isCoreVersionSupported(rentalDataVersion, RENTAL_AI_EXTENSION_PREREQUISITES.rental)) return prerequisites;
   if (rentalDataVersion === "0.1.4") return { ...prerequisites,
@@ -90,136 +91,6 @@ export function rentalAiExtensionPrerequisites(release: CorePlatformDataCapabili
   throw new Error("Rental AI 扩展不支持该 Rental 数据版本");
 }
 
-const rentalRelations = {
-  "BusinessWorkspace": [
-    "aiInspectionDrafts                AiInspectionDraft[]",
-    "aiBusinessFailureEvents           AiBusinessFailureOutbox[]",
-    "aiAutomationSubjects              AiAutomationSubject[]",
-    "aiKnowledgePolicyAuthorities      AiKnowledgePolicyManagementAuthority[]",
-    "aiClientSceneMaterials            AiClientSceneMaterial[]",
-    "aiClientTaskPolicies              AiClientTaskPolicy[]",
-    "aiInspectionEvidenceBindings      AiInspectionEvidenceBinding[]",
-    "aiScopes                          AiScope[]"
-  ],
-  "RentalCoreStateSnapshot": [
-    "aiFailureConfigurationEvents AiBusinessFailureOutbox[] @relation(\"AiFailureConfigurationSnapshot\")"
-  ],
-  "TenantRentalProfile": [
-    "aiFailureConfigurationEvents AiBusinessFailureOutbox[] @relation(\"AiFailureConfigurationProfile\")"
-  ],
-  "RentalFulfillmentLocation": [
-    "aiFailureLocationEvents AiBusinessFailureOutbox[] @relation(\"AiFailureLocation\")"
-  ],
-  "RentalOrder": [
-    "aiFailureFulfillmentEvents AiBusinessFailureOutbox[] @relation(\"AiFailureFulfillment\")"
-  ],
-  "RentalPaymentRefund": [
-    "aiFailureEvents  AiBusinessFailureOutbox[] @relation(\"AiFailureRefund\")"
-  ],
-  "RentalInspectionRecord": [
-    "failureEvents     AiBusinessFailureOutbox[] @relation(\"AiFailureInspection\")"
-  ],
-  "RentalTenantBusinessSettings": [
-    "aiFailureConfigurationEvents AiBusinessFailureOutbox[] @relation(\"AiFailureConfigurationSettings\")"
-  ],
-  "RentalNotificationLog": [
-    "aiFailureEvents      AiBusinessFailureOutbox[]  @relation(\"AiFailureNotification\")"
-  ]
-} as const;
-const publicRelations = {
-  "AiClientSceneMaterial": [
-    "workspace       BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: \"ai_client_materials_workspace_fk\")",
-    "bookingDrafts   AiClientBookingDraft[]"
-  ],
-  "AiClientTaskPolicy": [
-    "workspace    BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: \"ai_client_task_policy_workspace_fk\")"
-  ],
-  "AiAutomationSubject": [
-    "workspace             BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: \"ai_automation_subject_workspace_fk\")"
-  ],
-  "AiAutomationInput": [
-    "event                 AiBusinessFailureOutbox @relation(fields: [tenantId, workspaceId, eventId], references: [tenantId, workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: \"ai_automation_input_event_fk\")"
-  ],
-  "AiKnowledgePolicyManagementAuthority": [
-    "workspace           BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: \"ai_kp_authority_workspace_fk\")"
-  ],
-  "AiTaskOriginalRequest": [
-    "quoteSelections          AiTaskQuoteSelection[]"
-  ],
-  "AiScope": [
-    "workspace   BusinessWorkspace? @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)"
-  ],
-  "AiRun": [
-    "quoteSelections    AiTaskQuoteSelection[]",
-    "reprepareTargets   AiApprovalReprepare[]"
-  ],
-  "AiStep": [
-    "reprepareTargets    AiApprovalReprepare[]"
-  ],
-  "AiProposalVersion": [
-    "originalReprepares AiApprovalReprepare[] @relation(\"AiReprepareOriginal\")",
-    "replacementReprepares AiApprovalReprepare[] @relation(\"AiReprepareReplacement\")"
-  ],
-  "AiProposalAction": [
-    "snapshots          AiApprovedOrderSnapshot[]",
-    "reprepares         AiApprovalReprepare[]"
-  ],
-  "FileAsset": [
-    "aiInspectionBindings AiInspectionEvidenceBinding[]"
-  ]
-} as const;
-const hash = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-
-export interface RentalAiDataExtension {
-  readonly owner: "rental";
-  readonly schema: string;
-  readonly sql: string;
-}
-
-export function readRentalAiDataExtension(files: ReadonlyMap<string, Uint8Array>): RentalAiDataExtension {
-  const content = new Map<string, string>();
-  for (const asset of RENTAL_AI_EXTENSION_FILES) {
-    const bytes = files.get(asset.file);
-    if (!(bytes instanceof Uint8Array) || bytes.byteLength > 32 * 1024 * 1024 || hash(bytes) !== asset.sha256)
-      throw new Error("Rental AI 固定扩展材料缺失或变化");
-    content.set(asset.file, new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  }
-  for (const file of files.keys()) if (file.startsWith("prisma/ai-extension/") && !content.has(file))
-    throw new Error("Rental AI 扩展包含未登记材料");
-  return Object.freeze({ owner: "rental", schema: content.get(RENTAL_AI_EXTENSION_FILES[0].file)!,
-    sql: content.get(RENTAL_AI_EXTENSION_FILES[1].file)! });
-}
-
-function assertRentalAiDataExtension(extension: RentalAiDataExtension): void {
-  if (extension.owner !== "rental" || hash(extension.schema) !== RENTAL_AI_EXTENSION_FILES[0].sha256
-    || hash(extension.sql) !== RENTAL_AI_EXTENSION_MIGRATION.sha256)
-    throw new Error("Rental AI 扩展材料已变化");
-}
-
-/** The generic composer requires relation targets in this same contribution.
- * Bundle Rental's own models with its AI extension before adding back-references. */
-export function createRentalAiPrismaContribution(rentalSchema: string, extension: RentalAiDataExtension): CorePrismaContribution {
-  assertRentalAiDataExtension(extension);
-  if (hash(rentalSchema) !== "08dd7ecebeb5cc1f4a389ee13e062501e89cd7e5ef86bb821e9d58eaf050f7b1")
-    throw new Error("Rental AI 组合的原 Rental schema 已变化");
-  let schema = rentalSchema;
-  for (const [name, fields] of Object.entries(rentalRelations)) {
-    const block = [...schema.matchAll(/^model (\w+) \{[\s\S]*?^\}/gm)].find(match => match[1] === name);
-    if (!block) throw new Error("Rental AI 关系缺少原业务模型");
-    const existing = new Set(block[0].split(/\r?\n/).flatMap(line => /^\s*(\w+)\s+\w/.exec(line)?.[1] ?? []));
-    if (fields.some(field => existing.has(field.split(/\s/)[0]))) throw new Error("Rental AI 关系已存在");
-    schema = schema.replace(block[0], block[0].slice(0, -1) + fields.map(field => "  " + field).join("\n") + "\n}");
-  }
-  const relations: Record<string, readonly string[]> = { ...RENTAL_PRISMA_PUBLIC_RELATIONS };
-  for (const [name, fields] of Object.entries(publicRelations)) relations[name] = [...(relations[name] ?? []), ...fields];
-  return { id: "rental", schema: schema + "\n" + extension.schema, publicRelations: relations };
-}
-
-export function composeRentalPublicAiPrismaSchema(base: string, ai: PublicAiDataContribution,
-  rentalSchema: string, extension: RentalAiDataExtension): string {
-  return composeCorePrismaSchema(composePublicAiPrismaSchema(base, ai), [createRentalAiPrismaContribution(rentalSchema, extension)]);
-}
-
 /** Observe the public tables with their selected keys and the Rental-owned
  * tables separately. Registration of the extension's receipt needs the host's
  * ordered deployment contract; physical evidence alone cannot mark it applied. */
@@ -227,6 +98,8 @@ export function createRentalAiMysqlPlans(ai: PublicAiDataContribution, extension
   release?: CorePlatformDataCapabilityRelease, rentalDataVersion = "0.1.1") {
   if (!release && !isCoreVersionSupported(rentalDataVersion, RENTAL_AI_EXTENSION_PREREQUISITES.rental))
     throw new Error("Rental 新数据版本的 AI 物理计划缺少固定公共发行");
+  if (release ? !isDeepStrictEqual(release.data, ai.data) : ai.data.version !== "0.2.0")
+    throw new Error("Rental AI 物理计划与所选公共发行不一致");
   assertRentalAiDataExtension(extension);
   const created = new Set<string>(), own: string[] = [], keys: MysqlForeignKeyExtension[] = [];
   for (const sql of mysqlMigrationStatements(extension.sql)) {
@@ -237,14 +110,27 @@ export function createRentalAiMysqlPlans(ai: PublicAiDataContribution, extension
     else own.push(sql);
   }
   const expected = mysqlStructureFromMigrations([own.join(";\n") + ";"]);
+  const publicAi = createPublicAiMysqlDataPlan(ai, keys), dataVersion = publicAi.data.version;
   return {
-    publicAi: createPublicAiMysqlDataPlan(ai, keys),
+    publicAi,
     extension: {
       installation: "fresh-public" as const, owner: extension.owner, migration: { ...RENTAL_AI_EXTENSION_MIGRATION },
       prerequisites: structuredClone(release ? rentalAiExtensionPrerequisites(release, rentalDataVersion) : RENTAL_AI_EXTENSION_PREREQUISITES), sql: extension.sql,
-      readPhysical: (database: Pick<CoreHostSqlTransaction, "$queryRaw">) => readMysqlPhysicalData(database, expected, PUBLIC_AI_DATA_VERSION)
+      readPhysical: (database: Pick<CoreHostSqlTransaction, "$queryRaw">) => readMysqlPhysicalData(database, expected, dataVersion)
     }
   };
+}
+
+/** v3 准备与启动使用同一份原 SQL 计划和后置迁移声明；这里只构造预期，不连接数据库。 */
+export function createRentalAiActivationPlan(ai: PublicAiDataContribution, release: CorePlatformDataCapabilityRelease,
+  extension: RentalAiDataExtension, source: CorePlatformDataCapabilityRelease["source"], rentalDataVersion: string) {
+  const mysql = createRentalAiMysqlPlans(ai, extension, release, rentalDataVersion);
+  const prerequisite = mysql.extension.prerequisites;
+  const { initial, ...rentalVersion } = prerequisite.rental, [publicMigration] = ai.data.migrations;
+  if (!publicMigration) throw new Error("存量启用缺少公共 AI 原迁移前置");
+  return { mysql, postCapability: { coreId: mysql.extension.owner, migration: { ...mysql.extension.migration, source },
+    prerequisites: { core: { version: rentalVersion, migration: initial }, capability: { id: release.id,
+      version: prerequisite.publicAi, migration: { id: publicMigration.id, sha256: publicMigration.sha256 } } } } };
 }
 
 type OriginalMigrationReceipt = { migrationName: string; checksum: string; finishedAt: Date | null; rolledBackAt: Date | null;
@@ -325,7 +211,7 @@ export function createFreshRentalAiDataObservation(input: {
   if (checksums.size !== expected.length) throw new Error("Rental AI 新装原迁移名称冲突");
 
   const physical: ObservationPlan[] = [...basePlans.map(plan => ({ version: plan.data.version, read: plan.readPhysical.bind(plan) })),
-    { version: PUBLIC_AI_DATA_VERSION, read: ai.extension.readPhysical }];
+    { version: contribution.data.version, read: ai.extension.readPhysical }];
   const unavailable = () => new CoreAccessError("core_unavailable", "Rental AI 新装的原迁移账或物理结构尚未核定");
   const inspect = async (database: Pick<CoreHostSqlTransaction, "$queryRaw">): Promise<FreshRentalAiDataInspection> => {
     const owners = ["platform", "rental", ...capabilityPlans.map(item => item.capabilityId), "rental-ai-extension"];

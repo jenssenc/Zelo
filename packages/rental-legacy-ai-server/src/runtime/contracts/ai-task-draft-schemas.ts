@@ -3,6 +3,11 @@ import { AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT, AI_STEP_STATUSES_DRAFT, 
 import type { SchemaObject } from "@rental-os/rental-core/http-openapi";
 import { AI_TASK_OBSERVATION_DRAFT_SCHEMAS } from '@rental-os/shared';
 import { aiLeafToOpenApi30 } from '@rental-os/rental-core/http-openapi';
+import { AI_GATEWAY_MODEL_OBSERVATION_SCHEMA } from '@rental-os/platform-contracts/ai-gateway';
+import { AI_TASK_WORKSPACE_REFERENCE_SCHEMA } from '@rental-os/shared';
+import { AI_TASK_PLAN_OBSERVATION_SCHEMAS } from '@rental-os/platform-contracts/ai-task-plan';
+import { AI_GOAL_VERIFICATION_SCHEMAS } from '@rental-os/platform-contracts/ai-goal-verification';
+import { AI_TASK_READ_RELATIONS } from '@rental-os/platform-contracts';
 
 const ref = (name: string): SchemaObject => ({ $ref: `#/components/schemas/${name}` });
 const choice = (...values: string[]): SchemaObject => ({ type: "string", enum: values });
@@ -19,6 +24,12 @@ const positiveCursor: SchemaObject = { type: "string", minLength: 1, maxLength: 
 /** Shared task shapes, including the owner-only read transport. Execution and
  * state transitions still require their existing application/DB authority. */
 export const AI_TASK_DRAFT_COMPONENT_SCHEMAS: Record<string, SchemaObject> = {
+  AiTaskModelObservationQueryDraft: { ...closed({ taskId: id(), resultId: id(), includeModel: { type: 'boolean', enum: [true] } }),
+    required: ['taskId', 'resultId'] },
+  AiTaskWorkspaceReadDraft: { ...closed({ taskId: id(), relation: choice(...AI_TASK_READ_RELATIONS) }), required: ['taskId'] },
+  AiTaskWorkspaceReferenceDraft: aiLeafToOpenApi30(AI_TASK_WORKSPACE_REFERENCE_SCHEMA, 'AiTaskWorkspaceReferenceDraft'),
+  ...Object.fromEntries(Object.entries(AI_TASK_PLAN_OBSERVATION_SCHEMAS).map(([name, schema]) => [name, aiLeafToOpenApi30(schema, name)])),
+  ...Object.fromEntries(Object.entries(AI_GOAL_VERIFICATION_SCHEMAS).map(([name, schema]) => [name, aiLeafToOpenApi30(schema, name)])),
   ...Object.fromEntries(Object.entries(AI_TASK_OBSERVATION_DRAFT_SCHEMAS).map(([name, schema]) => [name, aiLeafToOpenApi30(schema, name)])),
   AiTaskClarificationQueryDraft: closed({ taskId: { ...id(), maxLength: 36 } }),
   AiTaskClarificationAnswerDraft: closed({ submission: ref('AiTaskInputSubmissionDraft') }),
@@ -97,7 +108,8 @@ export const AI_TASK_DRAFT_COMPONENT_SCHEMAS: Record<string, SchemaObject> = {
   AiTaskModelObservationDraft: { ...closed({ contractVersion: version, taskId: id(), runId: id(), resultId: id(),
     sceneCode: choice('order_explanation', 'opening_diagnosis', 'quote_clarification'), status: choice('available', 'stale', 'unknown', 'failed'),
     text: { ...closed({ value: { type: 'string', maxLength: 131072 }, trust: choice('unverified_model_text_not_execution_evidence') }), nullable: true },
-    sources: list(ref('AiTaskModelSourceReferenceDraft'), 9),
+    sources: list(ref('AiTaskModelSourceReferenceDraft'), 9), model: aiLeafToOpenApi30(AI_GATEWAY_MODEL_OBSERVATION_SCHEMA, 'AiGatewayModelObservationDraft'),
     observedAt: time, businessExecution: choice('not_inferred_from_model_result'), execution: choice('read_only_no_start_no_reconnect_side_effect') }),
-    description: 'Available text only after original task, current business facts and referenced knowledge ACL/consent revalidation. Stale, unknown and failed observations return null text. No generic raw artifact or execution grant.' },
+    required: ['contractVersion', 'taskId', 'runId', 'resultId', 'sceneCode', 'status', 'text', 'sources', 'observedAt', 'businessExecution', 'execution'],
+    description: 'Available text only after original task, current business facts and referenced knowledge ACL/consent revalidation. Optional model metadata comes from the same original Gateway result, never current configuration; platform model/provider remain private. No generic raw artifact or execution grant.' },
 };

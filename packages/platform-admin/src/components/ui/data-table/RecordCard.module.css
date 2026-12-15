@@ -57,7 +57,7 @@
 .item[data-kind="membership"] > .card > div:has(> h3) { position: absolute; inset: 0; padding: 0; pointer-events: none; }
 .item[data-kind="membership"] .card h3 { display: none; }
 .item[data-kind="membership"] > .card > div:has(> h3) > div:last-child { position: absolute; right: calc((100% - min(100% - 24px, 290px)) / 2 + 18px); bottom: 24px; margin: 0; z-index: 4; pointer-events: auto; }
-.memberDetails { --surface: #242427; --foreground: #eeeeef; --border: #ffffff30; --text-secondary: #d0d0d3; --surface-muted: #35353a; }
+.memberDetails { --surface: #242424; --foreground: #eeeeee; --border: #ffffff30; --text-secondary: #d0d0d0; --surface-muted: #353535; }
 .item[data-kind="membership"] .mobileHit { display: none; }
 .sheetMedia:has([data-member-holo]) { overflow: visible; }
 .card [data-member-holo] [role="button"]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }

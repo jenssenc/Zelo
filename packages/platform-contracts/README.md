@@ -1,5 +1,7 @@
 # 公共 SaaS 契约
 
+`/ai-collaboration` 定义协作提案和服务端确认的计划。节点仅描述职责、版本与依赖。模型提交的提案不包含执行权、派发键或业务对象读权。
+
 `/events`、`/automation`提供受权事件元数据、规则及执行状态投影，事实信封和规则输入复用Core正式窄出口。[装配/权限/恢复说明](../platform-server/src/modules/automation/README.md)；状态不会授予业务写入权。
 
 运维及原任务消费者从 `/diagnostics` 复用[分层状态、脱敏关联、当前权限投影及同源验证](src/diagnostics.ts)。详细读权威、采样边界和对象接入见[诊断说明](../platform-server/src/diagnostics/README.md)；本合同不赋予历史读取或执行权限。
@@ -40,11 +42,37 @@ import { TenantStatus, type PlatformSessionContextResponse } from "@rental-os/pl
 
 同一入口提供原 Step 事件、结果错误及 `createAiStepDraftSchemas`。公共宿主按自己的已发布工具和版本核验；原 Rental OpenAPI 沿原工具枚举生成同一组件，shared 的状态类型保留该枚举。来源引用仍受本端对象与字段授权。[原 Step schema](src/ai-step-draft-schemas.ts) · [持久化消费](../ai-native-server/src/task-steps.ts)
 
+`@rental-os/platform-contracts/ai-task-plan` 提供[原保存计划观察](src/ai-task-plan-observation.ts)及同源封闭 schema。它分别表示原运行计划、已登记步骤和原人类目标，保留保存时的哈希与资源上限，不从当前政策重建历史。最多32次原运行、累计1000个计划步骤；超限只给明确状态，不能把局部窗口当完整计划。未登记、内容已清理和未发布保持不同含义。新版计划可包含下述目标绑定与版本图；该观察不授予工具、批准、租约、财务额度或目标完成状态。
+
+同一出口的 `AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER` 提供 `kind: original-task-plan`、`view: workflow` 和原观察的严格 `schema.parse`。载荷仍是 `AiTaskPlanObservationDraft`，没有第二套计划 DTO。生产者传入准确任务 ID，校验同一任务／运行／步骤关系和1 MiB上限后返回独立副本；Core可复用这一声明。schema本身只验证结构，实际读口与呈现消费者继续核当前身份、Core／容器、原来源和Task水位，不能把任意模型对象解释成原保存计划。
+
+可选 `goalSpec` 投影根运行已保存的目标绑定，与当前运行的计划发布状态分开。`aiTaskOriginalGoalSpec`／`aiTaskOriginalGoalPlan` 从原观察取得该绑定；后继计划尚未发布时仍保留原目标，但不合成执行节点或复制已清理的正文。旧响应缺少该投影时沿已有根计划读取，不补造历史。
+
+`@rental-os/platform-contracts/ai-goal-plan` 提供[GoalSpec 与 PlanGraph](src/ai-goal-plan.ts)的封闭合同、DAG 顺序及原 Run 绑定校验。GoalSpec 指向根 Task 的准确原输入及其修订／摘要，保留冻结范围、原资源来源、上限、自动执行边界和预期完成条件。目标正文仍由原输入 ACL 和保留规则管理，计划不再保存一份提示词副本；没有读取原正文时不能从图节点或模板回填目标。PlanGraph 将节点、依赖、能力／工具版本、检查点及批准要求关联到原 Run／registrationRef，不增加派发队列或执行账。
+
+`isAiPlanGraphSuccessor` 只校验版本结构及原节点保留：已完成、未知和没有可信状态的节点不能换键重跑，替换范围只限待执行节点。它不读取数据库、不授予局部重规划权限，也不验证交付成果。实际发布与每次新动作须由宿主重新核原输入、Core 能力、审批、累计资源和收据；预期完成条件与已取得的核验证据分开。
+
+`@rental-os/platform-contracts/ai-goal-verification` 提供[已声明交付条件的核验观察](src/ai-goal-verification.ts)。响应包含准确原计划与Task水位、逐条件状态及原结果／Core收据定位，最多32个条件；与原计划一起限制在1088KiB内。证据必须对应当前图中该能力的最新有效节点和准确原登记步骤，不得用旧成功节点覆盖新运行的等待或未知结果。只有全部已声明条件均取得原证据才表示条件满足；它不改变Task、不认证模型文字为业务事实，不推断未声明的付款、履约或账结清。来源读取、当前权限及收据真实性由所属服务端原读口复验，schema或证据摘要本身不授予执行权。
+
+原输入操作证据使用 `original_input_core_receipt`，绑定目标的原输入修订／摘要及所属 Core 原操作／收据；存在人工回答时还绑定原问题、回答和后继运行。它适用于原正式操作没有执行 Step 的情况，不创建占位 Step。核验由所属 Core 的原读取器完成，不能用任意可见对象、客户端收据字段或旧条件替代。
+
 业务 Core 的事实引用使用 `resourceType: "core:<coreId>:<resourceKind>"`，例如 `core:example-tickets:ticket`；两个标识各为 1–64 位小写字母、数字和单连字符，且以字母开头。`resourceId` 保留原业务对象 ID，`scope` 与 `basis` 保留真实范围及原结果依据。原六类引用兼容不变；公共 Step 和知识入口共同校验新增格式。格式通过不证明 Core 已安装、对象可读或业务已提交，宿主必须按静态登记的 Core 读取原收据并核当前权限，不把类型名转换成 URL 或任意工具调用。
 
 AI上下文与C03 Gateway从 `@rental-os/platform-contracts/ai-gateway` 导入。调用、结果、事件和Gateway端口以已注册工具请求为泛型，默认不接工具；`createAiGatewayDraftSchemas()`只允许空工具数组，传入Core明确的严格schema后才接受对应工具结构。上下文、配置引用、用量与unknown使用原版本，结构校验不替代当前权限、批准或业务裁定。原shared继续以原订单解释契约特化，并生成完全相同的旧schema。[正式接点](src/ai-gateway.ts) · [工具槽与版本](src/ai-gateway-draft.ts) · [上下文schema](src/ai-context-schemas.ts) · [有限schema读取](src/ai-leaf-schema-validation.ts)
 
 模型配置、原操作收据和用量从 `@rental-os/platform-contracts/ai-usage` 导入，模型目录发现从 `@rental-os/platform-contracts/ai-provider-discovery` 导入。原 C07 版本、严格 schema、金额精度、凭据变更和目录仅元数据语义保持，shared 原出口再导出同一声明及 schema 对象。实际保存由宿主当前授权、原配置/Profile 事务和原键收据裁定。[配置与用量](src/ai-usage.ts) · [目录发现](src/ai-provider-discovery.ts) · [公共配置工厂](../ai-native-server/src/model-configuration.ts)
+
+员工聊天的模型候选及选择从同一 `/ai-gateway` 导入 [模型选择合同](src/ai-model-selection.ts)。目录按当前能力、配置与原能力证据投影，不是管理员提供方目录，也不是调用许可。组织策略不包含平台 profile、供应商或底层模型；具体选择只允许获准的租户 BYOK profile 及其准确修订。选择包含当前策略摘要与配置修订，原请求冻结，派发前由原 Gateway 复核。浏览器可用的选择键仅用于定位和比较，不含密钥、端点或授权；候选为空、读取失败或原选择失效都不能隐式恢复演示模型或改用其他付费提供方。
+
+可用目录的 `choicePolicy` 说明当前选择范围。平台托管返回 `platform_routed`，仅允许组织策略的企业能力返回 `organization_only`，两者都只列出一个自动策略。允许成员指定时返回 `member_choice`。旧目录若省略该字段，客户端不能按候选数量推断锁定。默认选择和当前选择分开呈现，实际使用的模型以原调用记录为准。
+
+原结果的调用信息使用同一 `/ai-gateway` 的[原调用投影](src/ai-model-observation.ts)，保留原 Invocation／call／Run／Step、配置修订、原选择方式、结果状态和费用来源。平台托管仍不暴露底层模型或供应商，企业 BYOK 仅投影原获权模型。选择控件不是实际调用证明；配置快照与缺记录也不证明消耗为零，金额继续读取原财务账。
+
+旧结果查询不默认增加字段。新版读取用[原结果查询](src/ai-original-result.ts)的 `AiConversationTaskResultReadDraft.includeModel: true` 明确请求调用投影；它只影响读取字段，不进入原admission定位、输入摘要、模型选择或计费。原三字段轮次引用及旧响应保持；宿主须配对同版SDK、Controller与OpenAPI。
+
+[助手宿主能力读取](src/ai-assistant-host.ts)报告当前经营空间的 API 已装配哪些原文件和任务控制入口。请求不选择主体或资源。新版页面可请求 `task-control-read` 投影，单独发现已有的原任务控制状态和原操作回执读口；空请求仍返回原字段。只读接入不显示或发出新的控制命令。该响应只供界面呈现，不能作为附件读取、下载、模型外发或任务控制的授权依据。
+
+[任务摘要](src/ai-task-metadata.ts)从根出口复用，状态集合、任务编号／场景搜索、创建时间和最多20个最近定位只收紧当前原任务读取范围。游标绑定全部筛选，不授予共享或跨租户访问；最近任务的名称、状态和正文须重新核权读取。没有参与关系生产者时不能通过管理员角色扩大原 owner 范围。
 
 阅读时从正式类型到 [公共服务](../platform-server/README.md)，再到 [公共宿主](../../apps/platform-api/README.md)。`PlatformTenantSummary.enabledBusinessLines` 是兼容字段，公共身份返回空集合；实际 Core 使用权从当前部署、租户授权及成员分配读取。租户、角色或公共文档存在不会赋予业务工具权限。
 

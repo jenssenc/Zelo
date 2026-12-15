@@ -1,4 +1,4 @@
-/** 完整 v2 安装事实在原 SaaS 会话锁内一致读取。包/Client 前后复核；
+/** 完整 v2/v3 安装事实共用原 SaaS 会话锁，v2 观察在本文件组装。包/Client 前后复核；
  * 仅观察原准备、迁移、物理及初始化，不调用初始化器或 v1 候选执行器。 */
 import { ForbiddenException } from "@nestjs/common";
 import { isDeepStrictEqual } from "node:util";
@@ -19,6 +19,27 @@ type Observed = Extract<CorePhasedInstallationObservation, { status: "observed" 
 type Issue = Observed["issues"][number];
 const unchecked = () => ({ state: "not_checked" as const, receipt: "not_checked" as const });
 const safe = async <T>(read: () => Promise<T> | T): Promise<T | null> => { try { return await read(); } catch { return null; } };
+/** 两种安装模式共用当前 SaaS 主体围栏；观察器不能在权限变化后交付旧材料。 */
+export function createRentalInstallationStatus(input: {
+  database: RentalDatabaseClient;
+  authentication: RentalApplication["authSource"];
+  observe(transaction: RentalDatabaseTransaction): Promise<CorePhasedInstallationObservation>;
+}): RentalInstallationStatus {
+  const principals = new PlatformPrincipalAuthority<RentalDatabaseTransaction>(input.authentication);
+  const permitted = (user: Awaited<ReturnType<RentalApplication["authSource"]["findUserById"]>>) =>
+    user?.isSaasAdmin === true && hasEffectivePermission(user.permissions, "system:tenant:manage");
+  return { async read() {
+    const actor = principals.current();
+    return input.database.$transaction(async transaction => {
+      const lease = await principals.lock(transaction, actor, actor.tenantId, undefined, false);
+      if (!permitted(lease.user)) throw new ForbiddenException("缺少当前 SaaS 安装观察权限");
+      const result = await input.observe(transaction);
+      if (!permitted(await lease.revalidate())) throw new ForbiddenException("安装观察期间 SaaS 权限变化");
+      return CorePhasedInstallationObservationSchema.parse(result);
+    }, { isolationLevel: "RepeatableRead", timeout: 30_000 });
+  } };
+}
+
 export function createFreshRentalInstallationStatus(input: {
   database: RentalDatabaseClient;
   authentication: RentalApplication["authSource"];
@@ -27,18 +48,11 @@ export function createFreshRentalInstallationStatus(input: {
   /** 由同一静态宿主绑定公共完整 v2 运行证据读取器；不能消费请求中的发行或目录。 */
   readPlatform(): Promise<CoreDeploymentLock["platform"] | null>;
 }): RentalInstallationStatus {
-  const principals = new PlatformPrincipalAuthority<RentalDatabaseTransaction>(input.authentication);
-  const permitted = (user: Awaited<ReturnType<RentalApplication["authSource"]["findUserById"]>>) =>
-    user?.isSaasAdmin === true && hasEffectivePermission(user.permissions, "system:tenant:manage");
   const materials = async () => ({ installed: input.fresh.readInstalled(),
     platform: await safe(input.readPlatform), preparation: await safe(() => readFreshRentalPreparation(input.fresh.lock)),
     extension: await safe(() => readFreshRentalExtensionObservation(input.fresh.lock)),
     client: await safe(() => readFreshRentalClientObservation(input.fresh.schema)) });
-  return { async read() {
-    const actor = principals.current();
-    return input.database.$transaction(async transaction => {
-      const lease = await principals.lock(transaction, actor, actor.tenantId, undefined, false);
-      if (!permitted(lease.user)) throw new ForbiddenException("缺少当前 SaaS 安装观察权限");
+  return createRentalInstallationStatus({ ...input, observe: async transaction => {
       const before = await materials(), lock = input.fresh.lock;
       const result: Observed = { format: PHASED_INSTALLATION_HTTP.format, status: "observed", observedAt: new Date().toISOString(), lock,
         preparation: before.preparation ? { status: "prepared", deployment: "pending" } : null,
@@ -68,11 +82,9 @@ export function createFreshRentalInstallationStatus(input: {
         } else add("initialization", "initialization_unchecked");
       } else add("initialization", "initialization_unchecked");
       const after = await materials();
-      if (!permitted(await lease.revalidate())) throw new ForbiddenException("安装观察期间 SaaS 权限变化");
       if (!isDeepStrictEqual(before, after) || result.issues.some(item => item.code === "deployment_changed"))
         return CorePhasedInstallationObservationSchema.parse({ format: PHASED_INSTALLATION_HTTP.format, status: "unavailable",
           observedAt: new Date().toISOString(), issues: [{ scope: "materials", code: "deployment_changed" }] });
       return CorePhasedInstallationObservationSchema.parse(result);
-    }, { isolationLevel: "RepeatableRead", timeout: 30_000 });
-  } };
+  } });
 }

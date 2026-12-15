@@ -25,8 +25,11 @@ export class PersistentGatewayBudget implements UnifiedGatewayBudget {
     const call = checkedAccountingCall(value);
     return this.run(async () => {
       await this.facts.assertClaim(structuredClone(call));
-      const id = await this.lifecycle.reserve(structuredClone(call.context), structuredClone(call.request));
-      await this.facts.link(structuredClone(call), id);
+      const id = await this.lifecycle.reserve(structuredClone(call.context), structuredClone(call.request),
+        tx => this.facts.assertClaim(structuredClone(call), tx));
+      // The reservation already exists, even when the receipt link loses its acknowledgement.
+      try { await this.facts.link(structuredClone(call), id); }
+      catch { throw new BudgetError('PENDING_RECONCILIATION'); }
       return { id };
     });
   }
@@ -55,9 +58,12 @@ export class PersistentGatewayBudget implements UnifiedGatewayBudget {
     const call = checkedAccountingCall(value);
     await this.run(async () => {
       if (await this.facts.cancelIfUnsent(structuredClone(call), reservationId)) {
-        await this.lifecycle.release(structuredClone(call.context), reservationId, this.event(call, 'release'));
+        const released = await this.lifecycle.release(structuredClone(call.context), reservationId, this.event(call, 'release'));
+        if (released.id !== reservationId || released.status !== 'released' || released.dispatched !== false)
+          throw new BudgetError('PENDING_RECONCILIATION');
       } else {
         await this.lifecycle.markUnknown(structuredClone(call.context), reservationId, this.event(call, `unknown:${reason}`), reason);
+        if (reason === 'DISPATCH_NOT_STARTED') throw new BudgetError('PENDING_RECONCILIATION');
       }
     });
   }

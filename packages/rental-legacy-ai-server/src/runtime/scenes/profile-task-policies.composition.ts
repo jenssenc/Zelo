@@ -4,6 +4,7 @@
  * model or renewal; the first admission is atomic and reads only observe. */
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
+import { withAiTaskTransaction } from '../task-transaction-authority';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { AI_TASK_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION } from '@rental-os/shared';
@@ -189,7 +190,7 @@ export function composeProfileTaskActionPolicies(d: ApprovedProfileApplicationDe
       if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= at) throw profileConflict();
       let entered = false;
       try {
-        await d.db.$transaction(async tx => {
+        await d.db.$transaction(tx => withAiTaskTransaction(tx, { kind: 'task', taskId: before.taskId }, async () => {
           // Match the Core customer -> Task lock order. Each put keeps its own
           // current member authority/CAS/receipt checks, composed on
           // the SAME transaction. A lost COMMIT does not leave a usable partial
@@ -209,7 +210,7 @@ export function composeProfileTaskActionPolicies(d: ApprovedProfileApplicationDe
             await found.put(operation, expiresAt);
           }
           await found.verify();
-        }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
+        }), { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
         const found = await target(d, original), items = await found.read(); await found.verify();
         if (items.some(item => item.mutation.state !== 'recorded' || item.mutation.policy.expiresAt !== expiresAt.toISOString()))
           throw new AiTaskRunnerError('AI_RESULT_UNKNOWN');

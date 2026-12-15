@@ -14,7 +14,7 @@ export interface DataTableRowAction {
   disabled?: boolean;
 }
 export function DataTableRowActions({ primary, actions, details, detailLabel, detailAccessibleLabel = detailLabel, detailsDisabled, menuLabel, menuIcons = false }: {
-  primary?: DataTableRowAction;
+  primary?: DataTableRowAction & { presentation?: "link" };
   actions: DataTableRowAction[];
   details: () => void;
   detailLabel: string;
@@ -25,8 +25,8 @@ export function DataTableRowActions({ primary, actions, details, detailLabel, de
 }) {
   const menuActions = actions.filter(action => action.id !== primary?.id);
   return <span className={styles.rowActions}>
-    {primary ? <Button size="small" type="text" className={styles.rowPrimary} disabled={primary.disabled} danger={primary.danger} onClick={primary.onSelect} title={primary.label}>
-      <primary.icon size={14} aria-hidden="true" />{primary.label}
+    {primary ? <Button size="small" type={primary.presentation ?? "text"} className={styles.rowPrimary} disabled={primary.disabled} danger={primary.danger} onClick={primary.onSelect} title={primary.label}>
+      {!primary.presentation && <primary.icon size={14} aria-hidden="true" />}{primary.label}
     </Button> : <Button size="small" type="text" className={styles.rowPrimary} disabled={detailsDisabled} onClick={details} title={detailAccessibleLabel} aria-label={detailAccessibleLabel}>
       <FileText size={14} aria-hidden="true" />{detailLabel}
     </Button>}

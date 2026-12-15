@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CoreScopeReference, CoreScopeObservation } from "@rental-os/core-contracts";
 import { useAdminSession, useAdminRuntime } from "../runtime";
 import { useCoreManagementApi } from "./management-client";
-import { useCoreSession } from "./useCoreSession";
+import { coreAccessRefresh, useCoreSession } from "./useCoreSession";
 
 export function useCoreScope(coreId: string, container?: CoreScopeReference["container"]) {
   const runtime = useAdminRuntime(), client = useQueryClient(), coreManagementApi = useCoreManagementApi();
@@ -15,9 +15,17 @@ export function useCoreScope(coreId: string, container?: CoreScopeReference["con
   const queryKey = ["platform-core-scope", epoch, tenant?.tenantId, user?.id, coreId, container?.type, container?.id,
     JSON.stringify(admission)];
   const query = useQuery({
+    ...coreAccessRefresh,
     queryKey,
     queryFn: async ({ signal }) => {
-      const observed = await coreManagementApi.scope({ coreId, ...(container ? { container } : {}) }, signal);
+      const active = AbortSignal.any([signal, runtime.currentSessionSignal()]);
+      const check = () => {
+        if (active.aborted || runtime.currentSessionEpoch() !== epoch || !session.canAccess(coreId, []))
+          throw new DOMException("原业务范围已变化", "AbortError");
+      };
+      check();
+      const observed = await coreManagementApi.scope({ coreId, ...(container ? { container } : {}) }, active);
+      check();
       if (observed.status === "bound" && (observed.binding.tenantId !== tenant?.tenantId || observed.binding.coreId !== coreId
         || observed.binding.container?.type !== container?.type || observed.binding.container?.id !== container?.id))
         throw new Error("Core范围响应与当前页面不一致");
