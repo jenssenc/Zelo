@@ -162,11 +162,11 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     if (request.principal.audience !== "operator" || request.scope.coreId !== CRM_CORE_ID || request.scope.container
       || request.scope.tenantId !== request.principal.tenantId)
       throw new CrmError("denied", "CRM 范围不符合当前租户主体");
-    const lease = await principals.lock(transaction, request.principal, request.scope.tenantId);
+    const lease = await principals.lockRead(transaction, { ...request.principal, audience: request.principal.audience });
     const authorize = async () => {
       const user = await lease.revalidate();
       if (user.isSaasAdmin) throw new CrmError("denied", "SaaS 管理身份不读取租户 CRM 业务配置");
-      await access.requireMember(transaction, user, CRM_CORE_ID);
+      await access.requireMemberRead(transaction, user, CRM_CORE_ID);
       await access.requireBusinessAdmission(transaction, CRM_CORE_ID);
       const binding = await access.binding(transaction, request.scope);
       if (binding && !isCoreVersionSupported(binding.dataVersion, CRM_DATA_READABLE))
@@ -212,7 +212,11 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     authorize: (tx, request) => customerAuthority.authorize(tx, {
       principal: request.principal, action: request.action, purpose: request.purpose, mutation: request.action !== "read"
     }, "activity", request.scope.objectType === "opportunity" ? ["crm:opportunity:read"] : []) }));
-  const customers = new CrmCustomerService(createMysqlCrmCustomerExecution(input.database, customerAuthority));
+  const customers = new CrmCustomerService(createMysqlCrmCustomerExecution(input.database, {
+    audit: customerAuthority.audit,
+    authorize: (tx, request) => customerAuthority.authorize(tx, request, "customer", [],
+      request.action === "read" && request.purpose === "business" ? "customer_browse" : undefined)
+  }));
   const customerTasks = new CrmCustomerTaskService(createMysqlCrmCustomerTaskExecution({ database: input.database, audit: input.audit,
     authorize: (tx, request) => customerAuthority.authorize(tx, {
       principal: request.principal, action: request.action === "process" ? "update" : request.action,
@@ -260,7 +264,8 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     authorize: async (tx, principal, kind) => {
       // 原任务读取只需要0.1.17；持久提醒仍要求0.1.18，不能借待办入口放宽。
       const lease = await customerAuthority.authorize(tx, { principal, action: "read", purpose: "business", mutation: false,
-        ...(kind === "pending" ? { pendingTaskInbox: true } : { taskReminderInbox: true }) });
+        ...(kind === "pending" ? { pendingTaskInbox: true } : { taskReminderInbox: true }) }, "customer", [],
+        kind === "pending" ? "pending_inbox" : undefined);
       return { ...lease, opportunity: lease.historyCategories?.includes("opportunity") === true };
     }
   });

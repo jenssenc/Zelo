@@ -33,12 +33,23 @@ export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(i
 }) {
   return {
     async authorize(transaction: Tx, request: CrmCustomerExecutionRequest,
-      resource: "customer" | "contact" | "contact-point" | "attachment" | "access" | "opportunity" | "activity" | "task" = "customer", additionalPermissions: readonly string[] = []):
+      resource: "customer" | "contact" | "contact-point" | "attachment" | "access" | "opportunity" | "activity" | "task" = "customer",
+      additionalPermissions: readonly string[] = [], transactionKind?: "customer_browse" | "pending_inbox"):
     Promise<CrmCustomerAccess & { revalidate(): Promise<void> }> {
       if (!["read", "create", "update"].includes(request.action) || request.mutation !== (request.action !== "read")
         || !["business", "original_receipt"].includes(request.purpose) || request.purpose === "original_receipt" && request.action !== "read")
         throw new CrmError("denied", "CRM 客户操作不符合已登记动作");
-      const lease = await input.principals.lock(transaction, request.principal, request.principal.tenantId);
+      // Some reads are nested in a handoff or a reminder write. Only the host
+      // that owns the whole transaction can choose the shared read path.
+      const shared = transactionKind === "customer_browse" || transactionKind === "pending_inbox";
+      if (shared && (request.principal.audience !== "operator" || request.action !== "read" || request.purpose !== "business" || resource !== "customer"
+        || request.customerHandoff || request.taskReminderInbox || request.customerHistory || request.activityAttachment
+        || request.opportunityLifecycle || request.opportunityTaskPlan || request.taskProcess
+        || (transactionKind === "pending_inbox") !== Boolean(request.pendingTaskInbox)))
+        throw new CrmError("denied", "当前操作与只读客户事务不一致");
+      const lease = shared && request.principal.audience === "operator"
+        ? await input.principals.lockRead(transaction, { ...request.principal, audience: request.principal.audience })
+        : await input.principals.lock(transaction, request.principal, request.principal.tenantId);
       if (request.customerHandoff && (resource !== "customer" || request.action === "create"))
         throw new CrmError("denied", "客户交接必须使用原交接授权入口");
       if (request.customerHistory && (resource !== "customer" || request.action !== "read" || request.purpose !== "business"))
@@ -93,7 +104,8 @@ export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(i
           || !canManageGrants(user) || !hasPermissions(user))
           throw new CrmError("denied", "当前账号缺少客户操作权限或可用的本人数据范围");
         if (request.purpose === "business") {
-          await input.access.requireMember(transaction, user, CRM_CORE_ID);
+          if (shared) await input.access.requireMemberRead(transaction, user, CRM_CORE_ID);
+          else await input.access.requireMember(transaction, user, CRM_CORE_ID);
           await input.access.requireBusinessAdmission(transaction, CRM_CORE_ID);
           // 已有客户/商机的活动和待办是存量跟进，HTTP 同样登记为普通业务。
           if (request.action === "create" && resource !== "activity" && resource !== "task" && lifecycle !== "task-create")
