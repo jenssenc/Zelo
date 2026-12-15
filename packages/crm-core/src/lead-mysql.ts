@@ -7,6 +7,7 @@ import { hasEffectivePermission } from "@rental-os/platform-server/permission-ma
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CRM_CORE_ID, CrmError, CrmMemberIdSchema } from "./contracts";
 import { MysqlCrmRepository } from "./mysql";
+import { pageTotal } from "./mysql-page";
 import { CrmLeadPoolEntrySchema, CrmLeadReceiptSchema, CrmLeadSchema, CrmLeadVersionSchema,
   type CrmLead, type CrmLeadQuery, type CrmLeadPoolQuery } from "./lead-contracts";
 import { lockCrmServiceMember } from "./collaboration-services";
@@ -92,9 +93,9 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
           ${query.state ? sql`AND state=${query.state}` : empty} ${query.sourceId ? sql`AND source_id=${query.sourceId}` : empty}
           ${query.search ? sql`AND LOCATE(${query.search},name)>0` : empty}`;
         const rows = await tx.$queryRaw<Row[]>(sql`SELECT ${columns} ${criteria} ORDER BY id LIMIT ${query.limit} OFFSET ${query.offset}`);
-        const [count] = await tx.$queryRaw<Array<{ total: number | bigint }>>(sql`SELECT COUNT(*) AS total ${criteria}`);
-        if (!count || !Number.isSafeInteger(Number(count.total))) throw new CrmError("state_conflict", "线索计数读取不完整");
-        return { rows: rows.map(row => decode(row, tenantId)), total: Number(count.total) };
+        const total = await pageTotal(query, rows.length, () => tx.$queryRaw(sql`SELECT COUNT(*) AS count ${criteria}`),
+          "线索计数读取不完整");
+        return { rows: rows.map(row => decode(row, tenantId)), total };
       },
       async pool(query: CrmLeadPoolQuery) {
         if (!access.readPool) throw new CrmError("denied", "公海摘要读取未获授权");
@@ -103,9 +104,9 @@ export function createMysqlCrmLeadExecution<Tx extends PlatformCoreTransaction>(
         const rows = await tx.$queryRaw<Array<{ id: string; name: string; kind: string; sourceId: string; summary: string; revision: number | bigint; createdAt: Date }>>(
           sql`SELECT id,name,kind,source_id AS sourceId,LEFT(demand,240) AS summary,revision,created_at AS createdAt
             ${criteria} ORDER BY id LIMIT ${query.limit} OFFSET ${query.offset}`);
-        const [count] = await tx.$queryRaw<Array<{ total: number | bigint }>>(sql`SELECT COUNT(*) AS total ${criteria}`);
-        if (!count || !Number.isSafeInteger(Number(count.total))) throw new CrmError("state_conflict", "公海计数读取不完整");
-        return { rows: rows.map(row => CrmLeadPoolEntrySchema.parse({ ...row, revision: Number(row.revision), createdAt: row.createdAt.toISOString() })), total: Number(count.total) };
+        const total = await pageTotal(query, rows.length, () => tx.$queryRaw(sql`SELECT COUNT(*) AS count ${criteria}`),
+          "公海计数读取不完整");
+        return { rows: rows.map(row => CrmLeadPoolEntrySchema.parse({ ...row, revision: Number(row.revision), createdAt: row.createdAt.toISOString() })), total };
       },
       async read(id) {
         const manage = ["assign", "return-pool", "restore"].includes(request.action);

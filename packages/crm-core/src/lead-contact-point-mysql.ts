@@ -2,6 +2,7 @@
 import { empty, sqltag as sql } from "@prisma/client/runtime/library";
 import type { PlatformCoreBusinessAudit, PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import { CRM_CORE_ID, CrmError, CrmMemberIdSchema } from "./contracts";
+import { pageTotal } from "./mysql-page";
 import type { CrmLead } from "./lead-contracts";
 import type { CrmLeadAccess, CrmLeadExecution } from "./lead-ports";
 import { CrmContactPreferenceSchema } from "./contact-point-contracts";
@@ -31,9 +32,9 @@ export function createMysqlCrmLeadContactPointUnit<Tx extends PlatformCoreTransa
       const filter = sql`FROM crm_lead_contact_points WHERE tenant_id=${tenantId} AND lead_id=${leadId}
         ${query.includeRetired ? empty : sql`AND active=TRUE`}`;
       const rows = await tx.$queryRaw<Row[]>(sql`SELECT ${columns} ${filter} ORDER BY id LIMIT ${query.limit} OFFSET ${query.offset}`);
-      const [count] = await tx.$queryRaw<Array<{ total: number | bigint }>>(sql`SELECT COUNT(*) AS total ${filter}`);
-      if (!count || !Number.isSafeInteger(Number(count.total))) throw new CrmError("state_conflict", "线索联系方式计数不完整");
-      return { rows: rows.map(row => decode(row).point), total: Number(count.total) };
+      const total = await pageTotal(query, rows.length, () => tx.$queryRaw(sql`SELECT COUNT(*) AS count ${filter}`),
+        "线索联系方式计数不完整");
+      return { rows: rows.map(row => decode(row).point), total };
     },
     async read(id) {
       const [row] = await tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM crm_lead_contact_points

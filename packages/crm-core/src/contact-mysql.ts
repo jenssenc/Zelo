@@ -3,6 +3,7 @@ import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-
 import { CrmError, CrmIdSchema, CrmMemberIdSchema } from "./contracts";
 import { CrmPartySchema, type CrmParty } from "./customer-contracts";
 import { MysqlCrmCustomerRepository } from "./customer-mysql";
+import { pageTotal } from "./mysql-page";
 import type { CrmCustomerAccess, CrmCustomerExecutionRequest } from "./customer-ports";
 import { CrmContactReceiptSchema, CrmContactSchema, type CrmContact, type CrmContactQuery } from "./contact-contracts";
 import type { CrmContactExecution, CrmContactRecord, CrmContactRepository, CrmStoredContactReceipt } from "./contact-service";
@@ -36,12 +37,12 @@ export class MysqlCrmContactRepository<Tx extends CoreHostSqlTransaction> implem
       AND (${active} IS NULL OR active=${active})
       AND (${search}='' OR LOCATE(${search},JSON_UNQUOTE(JSON_EXTRACT(value,'$.displayName')))>0)
       ORDER BY id LIMIT ${query.limit} OFFSET ${query.offset}`;
-    const counts = await this.tx.$queryRaw<Array<{ count: number | bigint }>>`SELECT COUNT(*) AS count
+    const total = await pageTotal(query, rows.length, () => this.tx.$queryRaw`SELECT COUNT(*) AS count
       FROM crm_contact_relations WHERE tenant_id=${this.tenantId} AND customer_id=${customerId}
       AND (${active} IS NULL OR active=${active})
-      AND (${search}='' OR LOCATE(${search},JSON_UNQUOTE(JSON_EXTRACT(value,'$.displayName')))>0)`;
-    if (counts.length !== 1) throw new CrmError("state_conflict", "联系人列表观察不完整");
-    return { rows: rows.map(row => this.relation(customerId, row)), total: Number(counts[0].count) };
+      AND (${search}='' OR LOCATE(${search},JSON_UNQUOTE(JSON_EXTRACT(value,'$.displayName')))>0)`,
+    "联系人列表观察不完整");
+    return { rows: rows.map(row => this.relation(customerId, row)), total };
   }
 
   async hasActiveContact(customerId: string, personId: string) {

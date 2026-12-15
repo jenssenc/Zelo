@@ -2,6 +2,7 @@
 import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import { CrmError, CrmMemberIdSchema } from "./contracts";
 import { MysqlCrmContactRepository } from "./contact-mysql";
+import { pageTotal } from "./mysql-page";
 import { CrmContactPointReceiptSchema, CrmContactPointSchema, type CrmContactPoint, type CrmContactPointQuery,
   type CrmContactPreference } from "./contact-point-contracts";
 import { normalizeCrmContactPoint, sameContactPointRelation, type CrmContactPointExecution, type CrmContactPointRelation,
@@ -30,12 +31,11 @@ class MysqlCrmContactPointStore<Tx extends CoreHostSqlTransaction> implements Cr
       SELECT id,contact_id AS contactId,normalized,revision,active,value FROM crm_contact_points
       WHERE tenant_id=${this.tenantId} AND customer_id=${relation.customerId} AND relation_key=${key}
         AND (${query.includeRetired} OR active=TRUE) ORDER BY id LIMIT ${query.limit} OFFSET ${query.offset}`;
-    const count = await this.tx.$queryRaw<Array<{ total: bigint | number }>>`
-      SELECT COUNT(*) AS total FROM crm_contact_points
+    const total = await pageTotal(query, rows.length, () => this.tx.$queryRaw`
+      SELECT COUNT(*) AS count FROM crm_contact_points
       WHERE tenant_id=${this.tenantId} AND customer_id=${relation.customerId} AND relation_key=${key}
-        AND (${query.includeRetired} OR active=TRUE)`;
-    if (count.length !== 1) throw new CrmError("state_conflict", "联系点列表观察不完整");
-    return { rows: rows.map(row => this.decode(relation, row).point), total: Number(count[0].total) };
+        AND (${query.includeRetired} OR active=TRUE)`, "联系点列表观察不完整");
+    return { rows: rows.map(row => this.decode(relation, row).point), total };
   }
 
   async point(relation: CrmContactPointRelation, pointId: string) {

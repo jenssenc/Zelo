@@ -3,6 +3,7 @@ import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-
 import { sqltag as sql } from "@prisma/client/runtime/library";
 import { z } from "zod";
 import { CrmError, CrmIdSchema, CrmSourceSchema } from "./contracts";
+import { pageTotal } from "./mysql-page";
 import { CrmCustomerSchema, CrmPartySchema, CrmCustomerReceiptSchema,
   type CrmCustomer, type CrmParty, type CrmCustomerQuery } from "./customer-contracts";
 import type { CrmCustomerAccess, CrmCustomerExecution, CrmCustomerExecutionRequest,
@@ -38,8 +39,9 @@ export class MysqlCrmCustomerRepository<Tx extends CoreHostSqlTransaction> imple
         AND (${search}='' OR LOCATE(${search},name)>0)`;
     const rows = await this.tx.$queryRaw<Array<{ value: unknown; ownerId: string }>>(sql`SELECT value,owner_id AS ownerId
       ${criteria} ORDER BY id LIMIT ${query.limit} OFFSET ${query.offset}`);
-    const counts = await this.tx.$queryRaw<Array<{ count: bigint | number }>>(sql`SELECT COUNT(*) AS count ${criteria}`);
-    return { rows: rows.map(row => this.customerValue(row.value, profileRead ? row.ownerId : ownerId)), total: Number(counts[0].count) };
+    const total = await pageTotal(query, rows.length, () => this.tx.$queryRaw(sql`SELECT COUNT(*) AS count ${criteria}`),
+      "客户列表观察不完整");
+    return { rows: rows.map(row => this.customerValue(row.value, profileRead ? row.ownerId : ownerId)), total };
   }
   async visibleCustomer(id: string, userId: string, profileRead: CrmCustomerProfileRead) {
     const rows = await this.tx.$queryRaw<Array<{ value: unknown; ownerId: string }>>(sql`SELECT value,owner_id AS ownerId FROM crm_customers c
