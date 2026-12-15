@@ -61,15 +61,44 @@ export const PLATFORM_HTTP_OPERATIONS = [
   ...COMMERCE_HTTP_OPERATIONS,
 ] as const;
 
+type HttpPolicy = (typeof PLATFORM_HTTP_OPERATIONS)[number];
+type MethodRoutes = {
+  literal: Map<string, HttpPolicy>;
+  templates: Map<number, { segments: string[]; policy: HttpPolicy }[]>;
+};
+
+function matchTemplate(routes: MethodRoutes, path: string) {
+  const parts = path.split("/");
+  return routes.templates.get(parts.length)?.find(({ segments }) => segments.every((part, index) =>
+    part.startsWith(":") ? Boolean(parts[index]) : part === parts[index]))?.policy;
+}
+
+// Only index declarations. An earlier parameter route still wins over a later literal.
+const routesByMethod = new Map<string, MethodRoutes>();
+for (const policy of PLATFORM_HTTP_OPERATIONS) {
+  let routes = routesByMethod.get(policy.method);
+  if (!routes) {
+    routes = { literal: new Map(), templates: new Map() };
+    routesByMethod.set(policy.method, routes);
+  }
+  const segments = policy.path.split("/");
+  if (segments.some(part => part.startsWith(":"))) {
+    const group = routes.templates.get(segments.length) ?? [];
+    group.push({ segments, policy });
+    routes.templates.set(segments.length, group);
+  } else if (!routes.literal.has(policy.path)) {
+    routes.literal.set(policy.path, matchTemplate(routes, policy.path) ?? policy);
+  }
+}
+
 export function platformHttpPolicy(method: string, path: string) {
-  const verb = method.toUpperCase() === "HEAD" ? "GET" : method.toUpperCase();
-  const segments = path.split("/");
-  return PLATFORM_HTTP_OPERATIONS.find(item => item.method === verb && item.path.split("/").length === segments.length
-    && item.path.split("/").every((segment, index) => segment.startsWith(":") ? Boolean(segments[index]) : segment === segments[index]));
+  const verb = method.toUpperCase();
+  const routes = routesByMethod.get(verb === "HEAD" ? "GET" : verb);
+  return routes && (routes.literal.get(path) ?? matchTemplate(routes, path));
 }
 
 /** 权限列表沿原 Guard 的任一匹配语义；公开与本人入口分别由 access 判定。 */
-export function platformHttpPermissions(policy: (typeof PLATFORM_HTTP_OPERATIONS)[number] | undefined): readonly string[] {
+export function platformHttpPermissions(policy: HttpPolicy | undefined): readonly string[] {
   if (!policy || !("permission" in policy)) return [];
   return typeof policy.permission === "string" ? [policy.permission] : policy.permission;
 }
