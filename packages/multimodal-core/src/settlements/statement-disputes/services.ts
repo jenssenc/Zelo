@@ -111,6 +111,8 @@ export function createStatementDisputeServices(options: StatementDisputeModuleCo
     const pending = facts.filter(fact => fact.resolutionPending), sourceVersion = requestFingerprint({ original: source.sourceVersion,
       disputes: [...facts].sort((a, b) => a.chargeId.localeCompare(b.chargeId)) });
     return { ...source, sourceVersion, financialSourceComplete: source.financialSourceComplete && pending.length === 0,
+      pendingReview: [...source.pendingReview ?? [], ...pending.map(fact => ({ area: "statement" as const,
+        reason: "逐行对账异议尚未关联实际处理结果", source: { kind: "charges" as const, id: fact.chargeId } }))],
       reasons: [...new Set([...source.reasons, ...pending.map(fact => `费用${fact.chargeId}逐行对账尚未关联原账实际处理结果`)])],
       ...(source.details ? { details: { ...source.details, sourceVersion } } : {}) };
   };

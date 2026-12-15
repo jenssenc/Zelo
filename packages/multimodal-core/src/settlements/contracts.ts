@@ -205,6 +205,7 @@ export const CloseoutSchema = z.object({ ...stamp, business: BusinessReference, 
   sourceFingerprint: z.string().regex(/^[0-9a-f]{64}$/), evidence: BillingEvidence }).strict();
 export type Closeout = z.infer<typeof CloseoutSchema>;
 export const CloseoutFinancialBlocker = z.object({ reason: z.string(),
+  area: z.enum(["scope", "sales", "procurement", "additional", "cost", "claim", "statement", "payment", "refund", "invoice"]).optional(),
   source: z.object({ kind: z.enum(["charges", "movements"]), id: SettlementId }).strict().nullable() }).strict();
 export type CloseoutFinancialBlocker = z.infer<typeof CloseoutFinancialBlocker>;
 export const CloseoutFinancialReview = z.object({ state: z.enum(["unconfirmed", "settled", "reopened"]),

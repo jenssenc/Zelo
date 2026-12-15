@@ -151,6 +151,7 @@ export function createCloseoutRefundParticipant<Native extends object>(options: 
     const refunds = await readIn(context, business), sourceVersion = refunds.hasRecords
       ? requestFingerprint({ original: source.sourceVersion, refunds: refunds.sourceFingerprint }) : source.sourceVersion;
     return { ...source, sourceVersion, financialSourceComplete: source.financialSourceComplete && refunds.complete && !refunds.pending,
+      pendingReview: [...source.pendingReview ?? [], ...refunds.reasons.map(reason => ({ area: "refund" as const, reason, source: null }))],
       reasons: [...new Set([...source.reasons, ...refunds.reasons])], ...(source.details ? { details: { ...source.details, sourceVersion } } : {}) };
   } };
 }

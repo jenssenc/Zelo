@@ -105,6 +105,8 @@ export interface SettlementSupplierRefundBasis extends SettlementRefundFact {
   supplierId: string; business: BusinessReference; accountId: string; allocationId: string; confirmedAt: string;
 }
 export interface SettlementCloseoutFact {
+  /** 实际来源返回的待办；从原账重新形成，不作为历史报告的第二套结论。 */
+  pendingReview?: import("./contracts").CloseoutFinancialBlocker[];
   tenantId: string; enterpriseId: string; business: BusinessReference; fulfillmentComplete: boolean | null;
   documentsComplete: boolean | null; invoicesComplete: boolean | null; financialSourceComplete: boolean;
   reasons: string[]; sourceVersion: string;

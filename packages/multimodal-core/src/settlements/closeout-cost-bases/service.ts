@@ -81,6 +81,7 @@ export function createCloseoutCostBasisParticipant(options: CloseoutCostBasisOpt
     const costs = await readIn(context, business), sourceVersion = costs.hasRecords
       ? requestFingerprint({ original: source.sourceVersion, costBases: costs.sourceFingerprint }) : source.sourceVersion;
     return { ...source, sourceVersion, financialSourceComplete: source.financialSourceComplete && costs.complete && !costs.pending,
+      pendingReview: [...source.pendingReview ?? [], ...costs.reasons.map(reason => ({ area: "cost" as const, reason, source: null }))],
       reasons: [...new Set([...source.reasons, ...costs.reasons])], ...(source.details ? { details: { ...source.details, sourceVersion } } : {}) };
   } };
 }

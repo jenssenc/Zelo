@@ -16,7 +16,7 @@ import { refundApprovalDraftSource } from "./refund-approval-selection";
 import { closeoutEvidenceSelection, type AttachmentActivity } from "../attachments";
 import { CloseoutFormAttachments } from "./attachments";
 import { ClaimMovementSelector } from "./claim-movement";
-import { CloseoutReview, CloseoutSettlementReview } from "./closeout-review";
+import { closeoutFeeLocator, closeoutFeeSelection, CloseoutReview, CloseoutSettlementReview, sameCloseoutFeeSource } from "./closeout-review";
 import { latestChargePriceReview, OrderFeeSourceFields, RefreshOrderFeeReview, RetainChargeTotalFields } from "./charge-source";
 import { CommissionFeeSourceFields } from "./commission-source";
 import { ConfirmedChargeSelect } from "./charge-select";
@@ -64,9 +64,17 @@ export function SettlementCloseoutFormPage() {
     return <Alert type="warning" title="未找到对应的结单业务，请从原报告重新进入" />;
   return <SettlementForm key={JSON.stringify([queryKey, params])} scopedCloseout />;
 }
-function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }) {
+export function SettlementCloseoutChargeFormPage() {
+  const { params, can } = useSettlementNavigation(), { queryKey } = useCoreRequest();
+  if (useFinanceObserver()) return <FinanceObserverNotice pageId="settlements-enterprise" />;
+  if (!can("settlements:prepare") || !can("settlements:read") || !closeoutFeeLocator(params))
+    return <Alert type="warning" title="无法准备这笔费用，请回原结单核对权限和收费行" />;
+  return <SettlementForm key={JSON.stringify([queryKey, params])} fromCloseoutFee />;
+}
+function SettlementForm({ scopedCloseout = false, fromCloseoutFee = false }: { scopedCloseout?: boolean; fromCloseoutFee?: boolean }) {
   const { params, can } = useSettlementNavigation(), { enterpriseId } = params, fromStatement = params.action === "replace-statement",
-    recordId = scopedCloseout || fromStatement ? "new" : params.recordId, kind = (scopedCloseout ? "create-closeout" : fromStatement ? "save-statement" : params.action) as SettlementFormKind;
+    recordId = scopedCloseout || fromStatement || fromCloseoutFee ? "new" : params.recordId,
+    kind = (scopedCloseout ? "create-closeout" : fromStatement ? "save-statement" : fromCloseoutFee ? "prepare-charge" : params.action) as SettlementFormKind;
   const closeoutLocator = BusinessReference.safeParse({ kind: params.businessKind, id: params.businessId });
   const reconciliationId = kind === "allocate-money" ? params.reconciliationId : undefined;
   const fromRefundApproval = kind === "save-refund" && Boolean(params.refundApprovalId);
@@ -93,6 +101,20 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
   const currentAttachmentScope = JSON.stringify(businessValue), changedAttachmentScope = Boolean(attachmentScope && attachmentScope !== currentAttachmentScope);
   const [reviewedCloseout, setReviewedCloseout] = useState<{ scope: string; fingerprint: string }>();
   const sourceReadable = Boolean(tenantId) && session.isCurrent("multimodal") && can("settlements:read");
+  const feeLocator = fromCloseoutFee ? closeoutFeeLocator(params) : undefined;
+  const feeDomain = feeLocator?.source.kind === "commission" ? "plans:read" : "orders:read";
+  const closeoutFeeReadable = Boolean(feeLocator && sourceReadable && can(feeDomain));
+  const readCloseoutFee = async (signal?: AbortSignal) => {
+    if (!feeLocator || !tenantId || !sourceReadable || !can(feeDomain)) throw new Error("请先读取本企业原结单及对应合同");
+    const value = await request(settlementPath(enterpriseId, "closeout"), { params: feeLocator.business, signal });
+    signal?.throwIfAborted();
+    if (!session.isCurrent("multimodal") || !can("settlements:read") || !can(feeDomain)) throw new Error("原结单或合同的当前读取权限已变化");
+    return closeoutFeeSelection(value, feeLocator, tenantId, enterpriseId);
+  };
+  const closeoutFeeQuery = useQuery({ queryKey: [...queryKey, "prepare-closeout-fee", enterpriseId, feeLocator], enabled: closeoutFeeReadable,
+    refetchOnMount: "always", meta: { liveRefresh: false }, queryFn: ({ signal }) => readCloseoutFee(signal) });
+  const closeoutFee = closeoutFeeReadable && closeoutFeeQuery.isSuccess && !closeoutFeeQuery.isPlaceholderData
+    && closeoutFeeQuery.fetchStatus === "idle" ? closeoutFeeQuery.data : undefined;
   const closeoutQuery = useQuery({ queryKey: [...queryKey, "settlement-closeout-review", enterpriseId, businessValue],
     enabled: kind === "create-closeout" && attachmentBusiness.success && sourceReadable, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
@@ -173,6 +195,7 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
   const retention = kind === "retain-charge-total" ? latestChargePriceReview(query.data?.chargeQuantityChanges) : undefined;
   const viewedRetention = kind === "retain-charge-total" ? latestChargePriceReview(baseline?.value?.chargeQuantityChanges) : undefined;
   const unavailable = !definition || loadsRecord && (!query.data || query.isFetching || Boolean(query.error))
+    || fromCloseoutFee && !closeoutFee?.canPrepare
     || kind === "retain-charge-total" && (!sourceReadable || !retention || !query.isSuccess || query.isPlaceholderData || query.fetchStatus !== "idle")
     || (fromStatement || fromRefundApproval || reconciliationId) && (!replacementReadable || !query.isSuccess || query.isPlaceholderData || query.fetchStatus !== "idle")
     || fromStatement && query.data?.sourceStatement?.tenantId !== tenantId
@@ -193,6 +216,13 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
         throw new Error("当前原费用或核准权限已变化，请重新核对");
       if (kind === "create-closeout" && changedAttachmentScope) throw new Error("原结单业务已变化，请按当前业务重新选入附件");
       const fields = normalizeAmounts({ ...form.getFieldsValue(true), ...values }) as Values;
+      if (fromCloseoutFee) {
+        if (!closeoutFee?.canPrepare || !sameCloseoutFeeSource(FeeSourceReference.parse(fields.source), closeoutFee.row.source))
+          throw new Error("本次费用须沿已核对的原结单收费行准备");
+        const fresh = await readCloseoutFee();
+        if (!fresh.canPrepare || !can("settlements:prepare")) throw new Error("原结单已变化或已有入账记录，请回原报告重新核对");
+        fields.source = fresh.row.source;
+      }
       if (kind === "post-charge-adjustment" && fields.quantityChange && !query.data?.chargeQuantityChanges?.some(row =>
         !row.postedAdjustmentId && !row.retainedOperationId && JSON.stringify(row.reference) === JSON.stringify(fields.quantityChange)))
         throw new Error("原合同减量与本笔费用的核对依据已变化，请重新选择");
@@ -256,11 +286,11 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
       : kind === "save-statement" ? { currency: "CNY", replacesId: null, lines: [] } : kind === "allocate-money" ? { movementId: recordId === "new" ? undefined : recordId, lines: [] }
       : kind === "recognize-revenue" ? { chargeId: recordId === "new" ? undefined : recordId } : kind === "reverse-revenue" || kind === "reverse-allocation" ? { originalId: recordId === "new" ? undefined : recordId }
       : kind === "verify-movement" ? { bankReference: null } : kind === "refund-result" ? { resultReference: null, resultAt: null } : kind === "allocate-cost" ? { items: [] }
-      : kind === "prepare-charge" ? { source: { kind: "order" } }
+      : kind === "prepare-charge" ? { source: closeoutFee?.row.source ?? { kind: "order" } }
       : kind === "create-closeout" && closeoutLocator.success ? { business: closeoutLocator.data } : {});
     form.setFieldsValue(initial); setBaseline({ value: query.data }); editor.markClean();
     if (kind === "save-movement" && initial.claim) setMovementPurpose("claim");
-  }, [unavailable, query.data, baseline]);
+  }, [unavailable, query.data, baseline, closeoutFee]);
   const baseLocked = !baseline || unavailable || changed || editor.busy || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || !can(definition?.permission ?? "settlements:read");
   const locked = baseLocked || attachmentActivity.busy;
   const movementKind = Form.useWatch("kind", form), direction = Form.useWatch("direction", form), result = Form.useWatch("result", form);
@@ -291,10 +321,16 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
   const returnToRow = recordId !== "new" && definition && ["refresh-charge", "decide-charge", "retain-charge-total", "adjust-charge", "post-charge-adjustment", "recognize-revenue", "deductible-tax", "save-movement", "verify-movement",
     "allocate-money", "save-refund", "submit-refund", "cancel-refund", "refund-result", "save-statement", "submit-statement",
     "confirm-statement", "dispute-statement", "save-reconciliation"].includes(kind) && !reconciliationId && !fromRefundApproval;
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: scopedCloseout ? "返回原结单" : returnToRow ? "返回原账务记录" : "返回财务", slot: "navigation",
-    to: scopedCloseout ? destination("settlement-closeout-business", { enterpriseId, businessKind: params.businessKind, businessId: params.businessId })
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: scopedCloseout || fromCloseoutFee ? "返回原结单" : returnToRow ? "返回原账务记录" : "返回财务", slot: "navigation",
+    to: scopedCloseout || fromCloseoutFee ? destination("settlement-closeout-business", { enterpriseId, businessKind: params.businessKind, businessId: params.businessId })
       : returnToRow ? destination("settlement-detail", { enterpriseId, kind: definition.tab, recordId })
       : destination("settlements-enterprise", { enterpriseId }) }];
+  const preparedCloseoutCharge = fromCloseoutFee && receipt?.settlement.kind === "charge" && receipt.settlement.value.tenantId === tenantId
+    && receipt.settlement.value.enterpriseId === enterpriseId && feeLocator && sameCloseoutFeeSource(receipt.settlement.value.source, feeLocator.source)
+    ? receipt.settlement.value.id : undefined;
+  const originalCloseoutChargeId = preparedCloseoutCharge ?? closeoutFee?.row.charge?.id;
+  if (sourceReadable && originalCloseoutChargeId && feeLocator) actions.push({ id: "closeout-original-charge", kind: "navigate", label: "查看原费用并继续办理", permissions: permit("settlements:read"),
+    to: destination("settlement-closeout-charge", { enterpriseId, businessKind: feeLocator.business.kind, businessId: feeLocator.business.id, recordId: originalCloseoutChargeId }) });
   if (reconciliationId) actions.push({ id: "source-reconciliation", kind: "navigate", label: "返回原对账建议", slot: "navigation",
     to: destination("settlement-detail", { enterpriseId, kind: "reconciliations", recordId: reconciliationId }) });
   if (fromRefundApproval) actions.push({ id: "source-refund-approval", kind: "navigate", label: "返回原退款核准", slot: "navigation",
@@ -320,7 +356,14 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
     if (target) actions.push({ id: "saved", kind: "navigate", label: "查看原结果并继续办理", to: destination("settlement-detail", { enterpriseId, ...target }) });
   }
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown || attachmentActivity.dirty} busy={editor.busy || operation.busy || attachmentActivity.busy} />
-    <CorePage<Values> title={fromStatement ? "编制关联替代账单" : definition?.title} actions={actions}>
+    <CorePage<Values> title={fromCloseoutFee ? "准备原结单费用" : fromStatement ? "编制关联替代账单" : definition?.title} actions={actions}>
+      {fromCloseoutFee && !closeoutFeeReadable && <Alert type="warning" title="当前无法读取原收费行" description="请从当前已核对的结单重新选择该行。" />}
+      {fromCloseoutFee && closeoutFeeReadable && <QueryState loading={closeoutFeeQuery.isPending || closeoutFeeQuery.isFetching} error={closeoutFeeQuery.error}
+        onRetry={() => closeoutFeeQuery.refetch({ throwOnError: true })}>
+        {closeoutFee && !receipt && <Alert type={closeoutFee.canPrepare ? "info" : "warning"} title={closeoutFee.row.name}
+          description={closeoutFee.row.charge ? "这条收费行已有原费用，请进入原记录办理。"
+            : closeoutFee.changed ? "原结单依据已变化，请返回原报告核对当前收费行。" : closeoutFee.row.note} />}
+      </QueryState>}
       {fromStatement && !replacementReadable && <Alert type="warning" title="当前没有读取原账单的权限" />}
       {reconciliationId && !replacementReadable && <Alert type="warning" title="当前没有读取原对账建议的权限" />}
       {reconciliationId && !unavailable && !receipt && <Alert type="info" title="已带入原对账建议" description="核对逐笔金额和当前资金后，补充本次办理依据再提交。" />}
@@ -340,14 +383,14 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
         {kind === "save-reconciliation" && <>{text("movementId", "原收付款凭证编号")}{text("statementId", "原对账单编号（可选）", false)}{text("replacesId", "关联上一版建议（可选）", false)}
           <Alert type="info" title="只保存核对候选，不占用资金、不核销" description="建议核原合同、款项可分配余额及费用未清额，扣除原待付和分配占用；保存后可查看来源是否变化，实际办理仍走原财务核销入口。" /></>}
         {kind === "prepare-charge" && <><Form.Item name={["source", "kind"]} label="实际交易来源" rules={[{ required: true }]}>
-          <Select disabled={locked} options={options({ order: "主订单", service: "服务委托", commission: "分段委托", job: "作业", claim: "已确认索赔" })}
+          <Select disabled={locked || fromCloseoutFee} options={options({ order: "主订单", service: "服务委托", commission: "分段委托", job: "作业", claim: "已确认索赔" })}
             onChange={() => { form.setFieldsValue({ source: { id: undefined, lineId: undefined } }); form.setFieldValue("revisedFixedTotal", undefined); setSelectedFeeSource(undefined);
               editor.formProps.onValuesChange?.({ source: form.getFieldValue("source") }, form.getFieldsValue(true)); }} /></Form.Item>
-          {selectsContract && contractSourceKind ? <OrderFeeSourceFields enterpriseId={enterpriseId} kind={contractSourceKind} disabled={locked} onReady={setSelectedFeeSource}
+          {selectsContract && contractSourceKind ? <OrderFeeSourceFields enterpriseId={enterpriseId} kind={contractSourceKind} fixedSource={fromCloseoutFee} disabled={locked} onReady={setSelectedFeeSource}
             onChange={() => editor.formProps.onValuesChange?.({ source: form.getFieldValue("source") }, form.getFieldsValue(true))} />
-            : selectsCommission ? <CommissionFeeSourceFields enterpriseId={enterpriseId} disabled={locked} onReady={setSelectedFeeSource}
+            : selectsCommission ? <CommissionFeeSourceFields enterpriseId={enterpriseId} fixedSource={fromCloseoutFee} disabled={locked} onReady={setSelectedFeeSource}
               onChange={() => editor.formProps.onValuesChange?.({ source: form.getFieldValue("source") }, form.getFieldsValue(true))} />
-              : <>{text(["source", "id"], "原来源编号")}{text(["source", "lineId"], "原费用行编号")}</>}</>}
+              : !fromCloseoutFee && <>{text(["source", "id"], "原来源编号")}{text(["source", "lineId"], "原费用行编号")}</>}</>}
         {refreshOrderCharge && <RefreshOrderFeeReview charge={refreshOrderCharge} disabled={locked} onReady={setOrderRefreshReady} />}
         {kind === "decide-charge" && <>
           {zeroDecision && <Alert type="info" title="双方核价结果为零元" description="核定后记录本收费行无应收。已经收到的预付款仍需另行办理。" />}
@@ -475,7 +518,7 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
           : attachmentBusiness.success ? <QueryState loading={closeoutQuery.isPending || closeoutQuery.isFetching} error={closeoutQuery.error}
           onRetry={() => closeoutQuery.refetch({ throwOnError: true })}>
           {closeoutValue && <><CloseoutSettlementReview review={closeoutFinancialReview} enterpriseId={enterpriseId} disabled={editor.busy || operation.busy || operation.unknown} />
-            <CloseoutReview value={closeoutValue} /></>}
+            <CloseoutReview value={closeoutValue} disabled={editor.busy || operation.busy || operation.unknown} /></>}
         </QueryState> : <Alert type="info" title="填写原业务后读取当前结单依据" />}
         {closeoutChanged && <Alert type="warning" title="结单依据已有变化" description="本页说明与附件仍保留，请核对当前报告后再确认保存。" />}
         {closeoutValue && <Button disabled={locked} onClick={async () => {

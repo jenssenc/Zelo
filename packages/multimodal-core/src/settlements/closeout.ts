@@ -6,7 +6,7 @@ import { ProjectCloseoutScope, ProjectCloseoutRow, ProjectCloseoutView, Settleme
 import { AllocateDirectCost, BusinessReference, CloseoutAdditionalFee, CloseoutContractFees, CloseoutDetails, closeoutReferenceRows, CloseoutSchema, CloseoutViewSchema, CostAllocationSchema, CreateCloseout, ExportCloseout, SettlementExportSchema, SettlementQuery,
   type Closeout, type CloseoutFinancialBlocker, type CostAllocation } from "./contracts";
 import type { SettlementContext, SettlementContextRunner } from "./context";
-import { activeRefund, chargeBalance, moneyCents, movementBalance, settlementConflict, splitDirectCost } from "./ledger";
+import { activeRefund, chargeBalance, isNoReceivableCharge, moneyCents, movementBalance, settlementConflict, splitDirectCost } from "./ledger";
 import { paymentCloseoutFacts } from "./payment-orders/closeout";
 import { readCloseoutCostsIn } from "./closeout-costs";
 import { assertClaimMovementAuthority } from "./claim-finance/authority";
@@ -114,8 +114,9 @@ export class SettlementCloseoutService {
   private async current(context: SettlementContext, business: BusinessReference) {
     const repository = context.store.settlements, enterpriseId = context.enterprise.id, reasons: string[] = [];
     const financialBlockers = new Map<string, CloseoutFinancialBlocker>();
-    const block = (reason: string, source: CloseoutFinancialBlocker["source"] = null) =>
-      financialBlockers.set(JSON.stringify([reason, source]), { reason, source });
+    const block = (reason: string, source: CloseoutFinancialBlocker["source"] = null,
+      area: CloseoutFinancialBlocker["area"] = source?.kind === "movements" ? "payment" : "scope") =>
+      financialBlockers.set(JSON.stringify([area, reason, source]), { reason, source, area });
     const original = this.runner.sources.closeout ? await this.runner.sources.closeout(context.store, context.access, enterpriseId, business) : undefined;
     if (!original || original.tenantId !== context.access.tenantId || original.enterpriseId !== enterpriseId || original.business.kind !== business.kind || original.business.id !== business.id) settlementConflict("尚未取得原订单或独立服务的结单范围与完整性依据");
     const source = this.runner.sources.invoiceCloseout ? await this.runner.sources.invoiceCloseout(context.store, context.access, enterpriseId, business, original!) : original!;
@@ -133,11 +134,21 @@ export class SettlementCloseoutService {
       || contractFees.business.kind !== business.kind || contractFees.business.id !== business.id)) settlementConflict("合同收费行与原结单业务不一致");
     if (!details) reasons.push("原数量、单证、异常、票据义务及附件明细尚未接入，结单资料不完整");
     if (details && details.sourceVersion !== source!.sourceVersion) settlementConflict("结单明细与原来源版本不一致");
-    if (!original!.financialSourceComplete) block("原业务实际应收应付及迟来费用尚未确认齐备");
+    if (!original!.financialSourceComplete) block("原合同全部费用、变更及迟来费用的适用范围尚待核实");
+    for (const pending of original!.pendingReview ?? []) block(pending.reason, pending.source, pending.area);
+    if (contractFees) {
+      if (!contractFees.salesRead) block("未能核实原客户接受的报价版本", null, "sales");
+      if (contractFees.procurementRead === "unavailable") block("尚未取得本合同的全部委托、接受及取消记录", null, "procurement");
+      for (const fee of contractFees.rows) {
+        if (["confirmed", "reference_only", "no_receivable", "draft"].includes(fee.state)) continue;
+        block(`${fee.name}：${fee.note}`, fee.charge ? { kind: "charges", id: fee.charge.id } : null,
+          fee.direction === "payable" ? "procurement" : "sales");
+      }
+    }
     if (!source!.financialSourceComplete) {
       const invoiceReasons = source.reasons.filter(reason => !original!.reasons.includes(reason));
-      for (const reason of invoiceReasons) block(reason);
-      if (original!.financialSourceComplete && !invoiceReasons.length) block("票据结清依据尚待核实");
+      for (const reason of invoiceReasons) block(reason, null, "invoice");
+      if (original!.financialSourceComplete && !invoiceReasons.length) block("票据结清依据尚待核实", null, "invoice");
     }
     if (source!.fulfillmentComplete !== true) reasons.push(source!.fulfillmentComplete === null ? "履约状态待核" : "履约尚未完成");
     const pendingDocuments = details?.documents.filter(row => row.kind === "delivery"
@@ -151,9 +162,9 @@ export class SettlementCloseoutService {
     const invoicesComplete = unpaidInvoice ? false : details?.invoiceObligations.some(row => row.state !== "balanced") ? null : source!.invoicesComplete;
     if (invoicesComplete !== true) reasons.push(invoicesComplete === null ? "全部票据义务范围待核" : "尚有待开、待收或应红冲的票据");
     for (const item of details?.invoiceObligations ?? []) if (item.state === "red_required")
-      block(item.direction === "outgoing" ? "原销项已超出有效金额，须核对红冲" : "供应商来票超出有效金额，须核对红冲", { kind: "charges", id: item.chargeId });
+      block(item.direction === "outgoing" ? "原销项已超出有效金额，须核对红冲" : "供应商来票超出有效金额，须核对红冲", { kind: "charges", id: item.chargeId }, "invoice");
     for (const fee of additionalFees ?? []) if (fee.charge?.state !== "confirmed")
-      block(`附加费 ${fee.name} 已核准，原费用尚未确认入账`, fee.charge ? { kind: "charges", id: fee.charge.id } : null);
+      block(`附加费 ${fee.name} 已核准，原费用尚未确认入账`, fee.charge ? { kind: "charges", id: fee.charge.id } : null, "additional");
     const charges = await repository.businessCharges(enterpriseId, business), movements = await repository.businessMovements(enterpriseId, business), costs = await readCloseoutCostsIn(context, this.runner, business);
     if (new Set(charges.map(charge => charge.id)).size !== charges.length || new Set(movements.map(movement => movement.id)).size !== movements.length)
       settlementConflict("结单的原费用或收付款记录存在重复");
@@ -172,12 +183,15 @@ export class SettlementCloseoutService {
         activeRefund(value) && value.allocations.some(line => allocationIds.has(line.allocationId)));
       // 仅受在途退款影响的当前报告增加该依据；无占额时保持原指纹，历史保存版不重算。
       if (refundReservations.length) financialFacts.push({ chargeId: charge.id, refundReservations });
-      if (charge.state === "draft") block(`费用${charge.id}尚未确认`, target);
+      if (charge.state === "draft") block(`费用${charge.id}尚未确认`, target, charge.source.kind === "claim" ? "claim" : charge.direction === "payable" ? "procurement" : "sales");
+      if (charge.noReceivable && (!isNoReceivableCharge(charge) || adjustments.length || revenues.length || allocations.length || statements.length
+        || !contractFees?.rows.some(row => row.state === "no_receivable" && row.charge?.id === charge.id && row.charge.revision === charge.revision)))
+        block(`费用${charge.id}的无应收核定缺少当前合同及原操作复核，或仍有账务记录待处理`, target);
       if (charge.state === "confirmed") {
-        if (balance.outstandingGross !== "0.00") block(`费用${charge.id}待收付或应退余额${balance.outstandingGross}`, target);
+        if (balance.outstandingGross !== "0.00") block(`费用${charge.id}待收付或应退余额${balance.outstandingGross}`, target, "payment");
         const valid = statements.filter(value => value.state === "confirmed").flatMap(value => value.lines).filter(value => value.chargeId === charge.id)
           .reduce((sum, value) => sum + moneyCents(value.amount), 0n);
-        if (valid !== moneyCents(balance.amounts.gross) || statements.some(value => value.state === "pending" || value.state === "disputed")) block(`费用${charge.id}双边对账尚未一致`, target);
+        if (valid !== moneyCents(balance.amounts.gross) || statements.some(value => value.state === "pending" || value.state === "disputed")) block(`费用${charge.id}双边对账尚未一致`, target, "statement");
         if (charge.direction === "payable" && charge.deductibleTax === null) reasons.push(`费用${charge.id}成本税务依据待齐`);
       }
     }
@@ -217,7 +231,7 @@ export class SettlementCloseoutService {
       const relevantIds = new Set(relevantAllocations.map(value => value.id));
       const relevantRefunds = refunds.filter(refund => sourceBound && moneyCents(refund.unallocatedAmount) > 0n
         || refund.allocations.some(line => relevantIds.has(line.allocationId)));
-      if (relevantRefunds.some(value => activeRefund(value) || value.state === "draft")) block(`收付款${movement.id}存在本合同未处理退款`, target);
+      if (relevantRefunds.some(value => activeRefund(value) || value.state === "draft")) block(`收付款${movement.id}存在本合同未处理退款`, target, "refund");
       if (!sourceBound || disposition) financialFacts.push({ movement, allocations: relevantAllocations, refunds: relevantRefunds, undisposed, disposition });
       else {
         // 没有跨合同用途的原款项保持原指纹与历史核对口径。
@@ -226,10 +240,10 @@ export class SettlementCloseoutService {
       }
     }
     const payment = await paymentCloseoutFacts(context, business, charges, movements);
-    for (const reason of payment.financialBlockers) block(reason);
+    for (const reason of payment.financialBlockers) block(reason, null, "payment");
     if (payment.facts.length) financialFacts.push(payment.facts);
     // 同一附加费核准和入账版本已进入原 sourceVersion；增加可读明细不应重新打开未变化的旧报告。
-    const { additionalFees: _additionalFees, ...fingerprintSource } = source;
+    const { additionalFees: _additionalFees, pendingReview: _pendingReview, ...fingerprintSource } = source;
     if (fingerprintSource.details) fingerprintSource.details = { ...fingerprintSource.details, ...closeoutReferenceRows(fingerprintSource.details) };
     const fingerprint = createHash("sha256").update(JSON.stringify({ source: fingerprintSource, financialFacts })).digest("hex");
 

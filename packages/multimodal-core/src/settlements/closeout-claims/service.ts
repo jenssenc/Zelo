@@ -104,6 +104,7 @@ export function createCloseoutClaimParticipant<Native extends object>(options: C
     const claims = await readIn(context, business), sourceVersion = claims.hasRecords
       ? requestFingerprint({ original: source.sourceVersion, claims: claims.sourceFingerprint }) : source.sourceVersion;
     return { ...source, sourceVersion, financialSourceComplete: source.financialSourceComplete && claims.complete && !claims.pending,
+      pendingReview: [...source.pendingReview ?? [], ...claims.reasons.map(reason => ({ area: "claim" as const, reason, source: null }))],
       reasons: [...new Set([...source.reasons, ...claims.reasons])], ...(source.details ? { details: { ...source.details, sourceVersion } } : {}) };
   } };
 }
