@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { DeliveryOptionsSchema, GrantReceiptAuthority, OfferDelivery, ReportIncident } from "../../src/exceptions/contracts";
+import { DeliveryOptionsSchema, DispositionPreparationSchema, FulfillmentStatusSchema, GrantReceiptAuthority, OfferDelivery, ReportIncident } from "../../src/exceptions/contracts";
 import { SaveTransportChange, TRANSPORT_CHANGE_LABELS } from "../../src/exceptions/change-contracts";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
 import { WaybillsPage } from "../../src/waybills/contracts";
@@ -21,16 +21,33 @@ export function DeliveryFromWaybillPage() {
   const { params } = useExceptionsNavigation();
   return <Create key={`${params.enterpriseId}:${params.orderId}:${params.side}:${params.waybillId}`} mode="offer" />;
 }
+export function UncollectedReturnChangePage() {
+  const { params } = useExceptionsNavigation();
+  return <Create key={`${params.enterpriseId}:${params.orderId}:${params.recordId}`} mode="terminate-returned-delivery" />;
+}
 function Create({ mode: requestedMode }: { mode?: string } = {}) {
   const { params, can, navigate } = useExceptionsNavigation(), { enterpriseId, orderId, side } = params, mode = requestedMode ?? params.mode,
     sourceWaybillId = requestedMode === "offer" ? params.waybillId : undefined, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
   const allowed = useExceptionAccess(enterpriseId, can);
+  const returnCloseout = requestedMode === "terminate-returned-delivery", sourceReturnId = returnCloseout ? params.recordId : undefined;
   const [waybillOffset, setWaybillOffset] = useState(0), [selectedWaybill, setSelectedWaybill] = useState<{ value: string; label: string }>();
   const permission = mode === "authority" ? "exceptions:confirm" : "exceptions:manage", operation = useExceptionOperation(orderId, enterpriseId, true), waybillId = Form.useWatch("waybillId", form) as string | undefined;
-  const order = useQuery({ queryKey: [...queryKey, "exception-order", enterpriseId, orderId], enabled: mode === "authority" || mode === "change", meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+  const order = useQuery({ queryKey: [...queryKey, "exception-order", enterpriseId, orderId], enabled: mode === "authority" || mode === "change" || returnCloseout, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const record = OrderDocumentSchema.parse(await request(`/enterprises/${enterpriseId}/orders/order/${orderId}`, { signal }));
     if (record.kind !== "order" || record.value.id !== orderId || record.value.enterpriseId !== enterpriseId || record.value.payload.kind !== "transport") throw new Error("原运输合同不符"); return record.value;
   } });
+  const returnSource = useQuery({ queryKey: [...queryKey, "exception-return-closeout", enterpriseId, orderId, sourceReturnId],
+    enabled: Boolean(sourceReturnId) && side === "owner" && allowed("exceptions:manage"), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      const [details, status] = await Promise.all([
+        request(`/enterprises/${enterpriseId}/transport-dispositions/${sourceReturnId}/preparation`, { signal }).then(DispositionPreparationSchema.parse),
+        request(`/enterprises/${enterpriseId}/transport-fulfillment`, { signal, params: { orderId } }).then(FulfillmentStatusSchema.parse)
+      ]), { disposition } = details;
+      if (status.orderId !== orderId || !status.pendingUncollectedReturnDispositionIds?.includes(disposition.id)
+        || disposition.id !== sourceReturnId || disposition.orderId !== orderId || disposition.enterpriseId !== enterpriseId
+        || disposition.kind !== "confirmed_return" || disposition.state !== "executed" || !disposition.reverseReturnConfirmation)
+        throw new Error("本合同没有这笔待处置的末段实际退回");
+      return details;
+    } });
   const offers = useQuery({ queryKey: [...queryKey, "exception-offers", enterpriseId, orderId, sourceWaybillId], enabled: mode === "offer", meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const result = DeliveryOptionsSchema.parse(await request(`/enterprises/${enterpriseId}/transport-delivery-options`, {
       signal, params: sourceWaybillId ? { orderId, waybillId: sourceWaybillId } : { orderId }
@@ -44,15 +61,24 @@ function Create({ mode: requestedMode }: { mode?: string } = {}) {
     WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`, { signal, params: { kind: "waybill", orderId, offset: waybillOffset, limit: 20 } })) });
   const waybillChoices = waybills.data?.rows.flatMap(record => record.kind === "waybill" ? [{ value: record.value.id, label: record.value.number }] : []) ?? [];
   if (selectedWaybill && !waybillChoices.some(value => value.value === selectedWaybill.value)) waybillChoices.push(selectedWaybill);
-  const offer = offers.data?.rows.find(value => value.waybillId === waybillId), source = mode === "authority" || mode === "change" ? order : mode === "offer" ? offers : null;
+  const offer = offers.data?.rows.find(value => value.waybillId === waybillId), source = mode === "authority" || mode === "change" || returnCloseout ? order : mode === "offer" ? offers : null;
   const changeKind = Form.useWatch("changeKind", form) as string | undefined;
   const customerPickup = order.data?.acceptedQuote?.terms.deliveryMethod === "customer_pickup";
   const paymentCheck = mode === "offer" ? offers.data?.paymentCheck : undefined;
-  const unavailable = !allowed(permission) || !["authority", "offer", "report", "change"].includes(mode) || Boolean(source && (!source.data || source.error || source.isFetching))
+  const unavailable = !allowed(permission) || !returnCloseout && !["authority", "offer", "report", "change"].includes(mode) || Boolean(source && (!source.data || source.error || source.isFetching))
+    || returnCloseout && (!returnSource.data || !!returnSource.error || returnSource.isFetching || side !== "owner")
     || Boolean(paymentCheck && paymentCheck !== "cleared")
     || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt);
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable, onSave: async values => {
     if (unavailable) throw new Error("原资料当前不可办理"); const operationId = crypto.randomUUID(), prefix = `/enterprises/${enterpriseId}`;
+    if (returnCloseout) {
+      if (!order.data || !returnSource.data) throw new Error("原合同和实际退回未取得");
+      const { disposition, lines } = returnSource.data;
+      return operation.execute(`${prefix}/transport-change-requests`, SaveTransportChange.parse({ operationId, expectedRevision: 0, orderId, expectedOrderRevision: order.data.revision,
+        proposal: { kind: "terminate_returned_delivery", lineIds: [...new Set(lines.map(line => line.lineId))], waybillId: null, targetNode: null,
+          proposedCarrierEnterpriseId: null, requestedArrivalAt: null, requestedCargo: [], uncollectedReturn: { dispositionId: disposition.id, revision: disposition.revision },
+          description: values.description, evidence: values.evidence } }));
+    }
     if (mode === "change") {
       if (!order.data) throw new Error("原合同未取得");
       return operation.execute(`${prefix}/transport-change-requests`, SaveTransportChange.parse({ operationId, expectedRevision: 0, orderId, expectedOrderRevision: order.data.revision,
@@ -79,20 +105,27 @@ function Create({ mode: requestedMode }: { mode?: string } = {}) {
     return operation.execute(`${prefix}/transport-incidents`, ReportIncident.parse({ operationId, orderId, waybillId: waybillId ?? null,
       category: values.category, occurredAt: values.occurredAt, description: values.description, evidence: values.evidence }));
   } });
-  const disabled = unavailable || editor.busy, title = mode === "authority" ? "登记客户收货授权" : mode === "offer" ? "提出本批交付" : mode === "change" ? "保存本合同变更申请草稿" : "报告运输异常";
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: sourceWaybillId ? "原到达运单" : "签收与异常", slot: "navigation", to: sourceWaybillId
-    ? destination("waybills-detail", { enterpriseId, kind: "waybill", recordId: sourceWaybillId }) : destination("exceptions-order", { enterpriseId, orderId, side }) }];
+  const disabled = unavailable || editor.busy, title = returnCloseout ? "准备终止本批未履行交付" : mode === "authority" ? "登记客户收货授权" : mode === "offer" ? "提出本批交付" : mode === "change" ? "保存本合同变更申请草稿" : "报告运输异常";
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: sourceReturnId ? "原退回记录" : sourceWaybillId ? "原到达运单" : "签收与异常", slot: "navigation", to: sourceReturnId
+    ? destination("exceptions-detail", { enterpriseId, kind: "disposition", recordId: sourceReturnId }) : sourceWaybillId
+      ? destination("waybills-detail", { enterpriseId, kind: "waybill", recordId: sourceWaybillId }) : destination("exceptions-order", { enterpriseId, orderId, side }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "result", kind: "command", label: "查看已记录结果", execute: async () => {
     const record = operation.receipt!.records[0]; navigate("exceptions-detail", { enterpriseId, kind: record.kind, recordId: record.id });
   } });
-  else if (allowed(permission)) actions.push({ id: "save", kind: "command", label: title, permissions: permit(permission), disabled, pending: editor.busy, emphasis: "primary",
+  else if (allowed(permission)) actions.push({ id: "save", kind: "command", label: returnCloseout ? "保存变更草稿" : title, permissions: permit(permission), disabled, pending: editor.busy, emphasis: "primary",
     confirmation: "请核对当前合同、实际数量与原件。提交后保留本次原办理记录。", execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   return <Form form={form} layout="vertical" initialValues={sourceWaybillId ? { waybillId: sourceWaybillId } : undefined} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <CorePage<Values> title={title} actions={actions}><ExceptionsFeedback operation={operation} error={editor.error} />
       {source && <QueryState loading={source.isPending} error={source.error} onRetry={() => source.refetch({ throwOnError: true })}>{null}</QueryState>}
       {mode === "offer" && offers.data?.deliveryMethod === "door_delivery" && <Alert type="info" title="本合同约定送达门点"
         description="途中到站请先在原运单办理交接，并按计划完成末端配送；只有原合同约定地点的实际到达批次可办理交付。" />}
+      {returnCloseout && <QueryState loading={returnSource.isPending} error={returnSource.error} onRetry={() => returnSource.refetch({ throwOnError: true })}>
+        {returnSource.data && <ListSection title="原货主已核实收回的货物">
+          <Alert type="info" title="本次仅准备终止尚未完成的交付" description={returnSource.data.lines.map(line => `${line.title} ${line.quantity} ${line.unit}`).join("；")} />
+          {noteField(["description"], "终止原因与拟安排", disabled)}{noteField(["evidence"], "申请依据", disabled)}
+        </ListSection>}
+      </QueryState>}
       {paymentCheck && <Alert type={paymentCheck === "cleared" ? "info" : "warning"}
         title={paymentCheck === "cleared" ? "交付前付款条件已核齐" : paymentCheck === "pending_payment" ? "原已核收款未达到交付前付款条件" : "缺少可信的原收款结果"}
         description={paymentCheck === "cleared" ? "继续按本批货物和原收货授权办理。" : "请由本合同责任企业财务核对原收款，核清后刷新本页。"} />}

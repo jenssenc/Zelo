@@ -48,3 +48,25 @@ export function actualLines(preparation: DeliveryPreparation, input: unknown): z
         externalReference: value.externalReference, evidence: value.measurementEvidence }) : null });
   });
 }
+
+export function UncollectedUnloadFields({ lines, disabled }: { lines: AssembleUnloadLines; disabled: boolean }) {
+  return <>{lines.map(line => <FormSection key={line.positionId} title={"原站卸货计量 · " + line.title + " · " + line.quantity + " " + line.unit}>
+    {quantityField(["uncollectedUnload", line.positionId, "gross"], "实测毛重", disabled)}{quantityField(["uncollectedUnload", line.positionId, "tare"], "实测皮重", disabled)}
+    {quantityField(["uncollectedUnload", line.positionId, "net"], "实测净重", disabled)}{quantityField(["uncollectedUnload", line.positionId, "volumeM3"], "实测体积（立方米）", disabled)}
+    <Form.Item name={["uncollectedUnload", line.positionId, "weightUnit"]} label="计量重量单位" rules={[{ required: true }]}><Select disabled={disabled}
+      options={[{ value: "kg", label: "千克" }, { value: "tonne", label: "吨" }]} /></Form.Item>
+    {dateField(["uncollectedUnload", line.positionId, "measuredAt"], "实际卸货计量时间", disabled)}
+    {textField(["uncollectedUnload", line.positionId, "source"], "实际计量来源", 160, disabled)}
+    {textField(["uncollectedUnload", line.positionId, "externalReference"], "原计量凭证号", 160, disabled)}
+    {noteField(["uncollectedUnload", line.positionId, "evidence"], "原计量凭证依据", disabled)}
+  </FormSection>)}</>;
+}
+type AssembleUnloadLines = ReadonlyArray<{ positionId: string; title: string; quantity: string; unit: string }>;
+export function uncollectedUnloadMeasurements(lines: AssembleUnloadLines, input: unknown) {
+  const values = (input ?? {}) as Record<string, Record<string, unknown>>;
+  return lines.map(line => {
+    const value = values[line.positionId] ?? {};
+    return { positionId: line.positionId, measurement: CargoMeasurement.parse({ ...value, gross: value.gross ?? null, tare: value.tare ?? null,
+      net: value.net ?? null, volumeM3: value.volumeM3 ?? null }) };
+  });
+}

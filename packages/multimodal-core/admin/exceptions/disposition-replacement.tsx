@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, CorePage, Form, ListSection, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest,
   type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DispositionOptionsSchema, DispositionPreparationSchema, ExceptionRecordSchema, ExceptionsReceiptLookup, ExceptionsReceiptSchema,
-  ProposeDisposition, type Disposition } from "../../src/exceptions/contracts";
+  isReversePickupKind, ProposeDisposition, type Disposition } from "../../src/exceptions/contracts";
 import { useMultimodalOriginalOperation } from "../transport-resources/operation";
 import { ReverseArrangementFields } from "./reverse-arrangement";
 import { destination, ExceptionFacts, ExceptionsFeedback, noteField, permit, useExceptionsNavigation } from "./shared";
@@ -14,7 +14,7 @@ export function supportsDispositionReplacement(value: Disposition) {
   return value.state === "accepted" && value.customerDecision?.decision === "accept" && Boolean(value.customerDecision.operationId)
     && !value.movementId && !value.occurredAt && !value.targetPositionIds.length && !value.executionEvidence && !value.counterpartyReceipt
     && !value.withdrawal && !value.supersededBy && value.kind !== "confirmed_return"
-    && (value.kind !== "reverse_delivery" || Boolean(value.reverseArrangement));
+    && (!isReversePickupKind(value.kind) || Boolean(value.reverseArrangement));
 }
 function useReplacementOperation(enterpriseId: string, id: string) {
   const original = useRef<ReturnType<typeof ProposeDisposition.parse> | undefined>(undefined);
@@ -62,7 +62,7 @@ function ReplacementEditor() {
     return operation.execute(`${prefix}/transport-dispositions`, ProposeDisposition.parse({ operationId: crypto.randomUUID(),
       incidentId: source.incident.id, expectedIncidentRevision: source.incident.revision, supersedes: { id: previous.id, revision: previous.revision },
       kind: previous.kind, lines, reason: values.reason, evidence: values.evidence, node: previous.node, reversePlanId: previous.reversePlanId,
-      reverseWaybillId: previous.reverseWaybillId, ...(previous.kind === "reverse_delivery" ? {
+      reverseWaybillId: previous.reverseWaybillId, ...(isReversePickupKind(previous.kind) ? {
         reverseArrangement: { ...(values.reverseArrangement as Record<string, unknown>), carrierEnterpriseId: enterpriseId }
       } : {}) }));
   } });
@@ -92,7 +92,7 @@ function ReplacementEditor() {
       <Alert type="info" title="新方案须由原客户重新确认" description="保留原已确认方案、同批数量和原确认依据；接回安排、时间窗口、接收人与费用依据可重新协商。" />
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{source && previous && <>
         <ExceptionFacts record={{ kind: "disposition", value: previous }} lines={source.preparation.lines} />
-        {previous.kind === "reverse_delivery" && <ReverseArrangementFields form={form} positions={source.ledger.positions} fixedLines={previous.lines} disabled={blocked || editor.busy} />}
+        {isReversePickupKind(previous.kind) && <ReverseArrangementFields form={form} positions={source.ledger.positions} fixedLines={previous.lines} disabled={blocked || editor.busy} retained={previous.kind === "reverse_uncollected"} />}
         <ListSection title="本次重新协商依据">{noteField(["reason"], "重新协商理由", blocked || editor.busy)}{noteField(["evidence"], "本次方案依据", blocked || editor.busy)}</ListSection>
       </>}</QueryState>
     </CorePage>

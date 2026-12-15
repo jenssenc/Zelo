@@ -4,7 +4,7 @@ import { compare, decimal } from "../billing/decimal";
 import { ReversePlanAvailabilitySchema, ReversePlanSourceSchema, ReverseTransportPlanSchema, type ReversePlanSource, type ReverseTransportPlan } from "../transport-plans/contracts";
 import type { ApprovedReversePlanChangeSource, PlansContext, PlansDependencies } from "../transport-plans/ports";
 import { planConflict, positionAvailability, quantity } from "../transport-plans/rules";
-import { DeliverySchema, DispositionSchema } from "./contracts";
+import { DeliverySchema, DispositionSchema, ExecuteDisposition, isReversePickupKind } from "./contracts";
 import type { ExceptionsWorkflow } from "./context";
 import type { ExceptionCargoTransactions } from "./ledger";
 import type { ExceptionsContext } from "./ports";
@@ -15,6 +15,7 @@ import type { TransportChangeRequests } from "./changes";
 import { confirmedTransportChangeBasisIn, confirmedTransportChangeIn } from "./change-confirmation";
 import { TransportChangeAgreementSchema, TransportChangeRequestSchema } from "./change-contracts";
 import { confirmedReversePlanIn } from "../transport-plans/reverse-plan-basis";
+import { sameUncollectedReport, uncollectedCustodian, uncollectedReportIn } from "./uncollected-reverse-source";
 
 import { reverseCustodyDecisionsIn } from "./reverse-custody-facts";
 const custodyReferences = (decisions: Awaited<ReturnType<typeof reverseCustodyDecisionsIn>>) => decisions.filter(value => value.decision === "accept")
@@ -127,8 +128,12 @@ export class ReverseTransportPlanSources {
   }
   private async factsIn(context: ExceptionsContext, pickupId: string): Promise<ReversePlanSource> {
     const pickup = await this.workflow.get(context, "disposition", pickupId), order = await this.workflow.order(context, pickup.orderId);
-    const arrangement = this.arrangements.executionArrangementIn(context, pickup), decision = pickup.customerDecision;
-    if (pickup.kind !== "reverse_delivery" || pickup.state !== "executed" || !pickup.movementId || !pickup.occurredAt
+    const arrangement = this.arrangements.executionArrangementIn(context, pickup), decision = pickup.customerDecision, uncollected = pickup.kind === "reverse_uncollected";
+    const retainedCustodian = uncollected ? uncollectedCustodian(pickup) : null;
+    if (uncollected && !retainedCustodian) return planConflict("原卸货来源缺少一致的保管企业及原运单");
+    const custodian = retainedCustodian?.custodianEnterpriseId ?? order.enterpriseId, delegated = custodian !== order.enterpriseId;
+    const action = delegated ? "execute_uncollected_unload" : "execute_disposition";
+    if (!isReversePickupKind(pickup.kind) || pickup.state !== "executed" || !pickup.movementId || !pickup.occurredAt
       || !decision?.operationId || decision.decision !== "accept" || decision.userId !== order.customerUserId
       || !pickup.counterpartyReceipt || pickup.counterpartyReceipt.signedBy !== arrangement.pickupSignerName
       || Date.parse(pickup.counterpartyReceipt.signedAt) !== Date.parse(pickup.occurredAt)
@@ -154,9 +159,10 @@ export class ReverseTransportPlanSources {
     await this.workflow.assertReceiptFactsIn(context, approval.receipt);
     const facts = await this.cargo.facts(context, order), movement = facts.movements.find(value => value.id === pickup.movementId);
     if (!movement || movement.tenantId !== order.tenantId || ("projectId" in movement
-      ? movement.projectId !== order.projectScope?.projectId || movement.contractId !== order.id || movement.actorEnterpriseId !== order.enterpriseId
-      : !!order.projectScope || movement.orderId !== order.id || movement.enterpriseId !== order.enterpriseId)
-      || movement.movementType !== "reverse_delivery" || movement.source.kind !== "exception" || movement.source.id !== pickup.id
+      ? movement.projectId !== order.projectScope?.projectId || movement.contractId !== order.id || movement.actorEnterpriseId !== custodian
+      : !!order.projectScope || movement.orderId !== order.id || movement.enterpriseId !== order.enterpriseId
+        || delegated && movement.reverseActorEnterpriseId !== custodian)
+      || movement.movementType !== (uncollected ? "unload" : "reverse_delivery") || movement.source.kind !== "exception" || movement.source.id !== pickup.id
       || movement.source.revision !== pickup.revision || Date.parse(movement.occurredAt) !== Date.parse(pickup.occurredAt)
       || movement.from.length !== pickup.lines.length || movement.to.length !== pickup.lines.length
       || new Set(movement.from.map(line => line.positionId)).size !== movement.from.length
@@ -165,9 +171,9 @@ export class ReverseTransportPlanSources {
       planConflict("逆向计划缺少同次原接回移动及完整分配");
     if (!movement) throw new Error("原接回移动未收窄");
     const original = await context.store.exceptions.operation(movement.operationId);
-    if (original.status !== "recorded" || original.receipt.operationId !== movement.operationId || original.receipt.action !== "execute_disposition"
+    if (original.status !== "recorded" || original.receipt.operationId !== movement.operationId || original.receipt.action !== action
       || original.receipt.tenantId !== pickup.tenantId || original.receipt.enterpriseId !== pickup.enterpriseId || original.receipt.orderId !== pickup.orderId
-      || original.receipt.actorEnterpriseId !== pickup.enterpriseId || original.receipt.actorId !== pickup.updatedBy || original.receipt.records.length !== 1
+      || original.receipt.actorEnterpriseId !== custodian || original.receipt.actorId !== pickup.updatedBy || original.receipt.records.length !== 1
       || original.receipt.records[0].kind !== "disposition" || original.receipt.records[0].id !== pickup.id
       || original.receipt.records[0].revision !== pickup.revision || original.receipt.records[0].state !== "executed")
       planConflict("逆向计划缺少同次实际接回唯一收据");
@@ -176,14 +182,25 @@ export class ReverseTransportPlanSources {
     const positionVersion = (id: string, revision: number) => order.projectScope
       ? context.store.transportPlans.projects.version("position", id, revision) : context.store.transportPlans.version("position", id, revision);
     const origins: ReversePlanSource["origins"] = [];
+    const report = uncollected ? await uncollectedReportIn(context, this.workflow, order, pickup.incidentId) : undefined;
+    if (uncollected) {
+      const measures = pickup.uncollectedUnloadMeasurements;
+      if (!measures || measures.length !== pickup.lines.length || new Set(measures.map(row => row.positionId)).size !== measures.length
+        || pickup.lines.some(line => !measures.some(row => row.positionId === line.positionId))) return planConflict("逆向来源缺少本次卸货逐行计量");
+      const command = ExecuteDisposition.parse({ operationId: movement.operationId, expectedRevision: accepted!.revision,
+        occurredAt: pickup.occurredAt, evidence: pickup.executionEvidence, counterpartyReceipt: pickup.counterpartyReceipt, uncollectedUnloadMeasurements: measures });
+      if (original.receipt.fingerprint !== createHash("sha256").update(JSON.stringify([order.tenantId, pickup.updatedBy, "operator", custodian,
+        "exceptions:confirm", action, pickup.id, command])).digest("hex")) return planConflict("原卸货收据与实际提交的逐行计量不一致");
+    }
     for (let index = 0; index < movement.from.length; index++) {
       const from = movement.from[index], to = movement.to[index], source = arrangement.source.lines.find(line => line.positionId === from.positionId);
       const before = source ? await positionVersion(source.positionId, source.positionRevision) : undefined,
         target = await positionVersion(to.positionId, 1);
       if (!source || !before || !target || !this.cargo.belongs(order, before) || !this.cargo.belongs(order, target)
-        || before.location.kind !== "delivered" || before.location.evidenceId !== source.deliveryId
+        || (uncollected ? before.location.kind !== "waybill" || before.location.phase !== "arrived" || before.location.waybillId !== source.uncollectedOrigin?.waybillId
+          : before.location.kind !== "delivered" || before.location.evidenceId !== source.deliveryId)
         || target.location.kind !== "node" || !sameNode(target.location.node, arrangement.source.pickupNode)
-        || reversePositionCustody(target).enterpriseId !== arrangement.carrier.enterpriseId
+        || reversePositionCustody(target).enterpriseId !== custodian
         || source.batchId !== from.batchId || source.lineId !== from.lineId || source.unit !== from.unit
         || before.batchId !== from.batchId || before.lineId !== from.lineId || before.unit !== from.unit
         || compare(decimal(source.quantity), decimal(from.quantity)) !== 0 || target.batchId !== to.batchId || target.lineId !== to.lineId
@@ -193,6 +210,31 @@ export class ReverseTransportPlanSources {
         || Date.parse(target.createdAt) > Date.parse(pickup.updatedAt) || Date.parse(target.createdAt) < Date.parse(accepted!.updatedAt))
         planConflict("逆向计划的原签收分配与接回后原位置不相符");
       if (!source || !target) throw new Error("接回原位置未收窄");
+      if (uncollected) {
+        const origin = source.uncollectedOrigin;
+        if (!origin || !report || !sameUncollectedReport(origin, report) || source.positionId !== origin.heldPositionId
+          || target.uncollectedReturnId !== pickup.id || !before || before.revision !== origin.heldPositionRevision
+          || ("projectId" in before || before.reverseCustody) && reversePositionCustody(before).enterpriseId !== custodian
+          || Date.parse(pickup.occurredAt) < Date.parse(report.initial.occurredAt))
+          return planConflict("原未交付卸货与原待签、实到保管位置不符");
+        const holdHistory = (revision: number) => order.projectScope ? context.store.transportPlans.projects.version("hold", origin.holdId, revision)
+          : context.store.transportPlans.version("hold", origin.holdId, revision);
+        const [held, released] = await Promise.all([holdHistory(origin.holdRevision), holdHistory(origin.holdRevision + 1)]);
+        if (!held || !released || !this.cargo.belongs(order, before) || held.state !== "frozen" || released.state !== "released"
+          || held.sourceId !== report.initial.id || released.sourceId !== held.sourceId || held.positionId !== before.id || released.positionId !== before.id
+          || held.lineId !== from.lineId || held.unit !== from.unit || compare(decimal(held.quantity), decimal(from.quantity)) !== 0
+          || !released.releasedAt || Date.parse(released.releasedAt) < Date.parse(accepted!.updatedAt)
+          || Date.parse(released.releasedAt) > Date.parse(pickup.updatedAt) || released.updatedBy !== pickup.updatedBy
+          || released.releaseEvidence !== pickup.executionEvidence
+          || !report.initial.affected.some(row => row.positionId === from.positionId && row.holdId === held.id && row.lineId === from.lineId
+            && row.unit === from.unit && compare(decimal(row.quantity), decimal(from.quantity)) === 0))
+          return planConflict("原未交付卸货须对应同次解开的准确冻结和原异常逐行记录");
+        origins.push({ positionId: target.id, positionRevision: target.revision, batchId: target.batchId, lineId: target.lineId, unit: target.unit,
+          quantity: to.quantity, uncollectedOrigin: origin });
+        continue;
+      }
+      if (!source.deliveryId || !source.deliveryRevision || !source.deliveryOperationId || !source.deliveryMovementId || !source.deliveredAt)
+        return planConflict("已交付接回缺少原签收定位");
       const delivery = await context.store.exceptions.version("delivery", source.deliveryId, source.deliveryRevision), receipt = await context.store.exceptions.operation(source.deliveryOperationId),
         delivered = facts.movements.find(value => value.id === source.deliveryMovementId);
       if (!delivery || DeliverySchema.parse(delivery).state !== "confirmed" || delivery.orderId !== order.id || !delivery.signature
@@ -232,7 +274,7 @@ export class ReverseTransportPlanSources {
       const position = facts.positions.find(value => value.id === line.positionId);
       if (!position || !this.cargo.belongs(order, position) || position.location.kind !== "node" || !sameNode(position.location.node, source.pickupNode)
         || position.batchId !== line.batchId || position.lineId !== line.lineId || position.unit !== line.unit
-        || reversePositionCustody(position).enterpriseId !== source.carrier.enterpriseId)
+        || reversePositionCustody(position).enterpriseId !== (line.uncollectedOrigin?.custodianEnterpriseId ?? source.carrier.enterpriseId))
         planConflict("原实际接回货物已移动或保管来源已变化，不能再次组织同一批货物");
       if (!position) throw new Error("原接回可用位置未收窄");
       const free = positionAvailability(position, facts.reservations, facts.holds).free;

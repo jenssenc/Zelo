@@ -2,6 +2,7 @@
 import { MultimodalError } from "../contracts";
 import { add, compare, decimal, exact } from "../billing/decimal";
 import type { Demand, DemandShare, Order } from "./contracts";
+import { activeOrderAllocations } from "./contract-obligations";
 import { ContractProjectSnapshot, LegacyProjectView, type ProjectSegment, type ProjectServiceFields, type TransportProject } from "./project-contracts";
 import { assertReleasedProjectShare } from "./project-contract-release";
 import { assertTrunkReleasedShare } from "./trunk-failure-share";
@@ -97,9 +98,11 @@ export function validateProjectShareTree(project: TransportProject, input: reado
         if (!children.length || value.orderId || value.acceptedQuoteId) conflict("拆分后的原份额不能另行成交");
         sameCargo(value.allocations, children.map(child => child.allocations)); pending.push(...children);
       } else if (value.state === "accepted" && children.length) {
-        if (!value.orderId || !value.acceptedQuoteId || children.length !== 1 || !(children[0].releasedContract || children[0].releasedTrunkCondition))
-          conflict("已成交父份额仅能延续本合同已核解除的唯一重订份额");
-        sameCargo(value.allocations, children.map(child => child.allocations)); pending.push(...children);
+        const order = orders.find(candidate => candidate.id === value.orderId);
+        if (!order || !value.acceptedQuoteId || children.some(child => !child.releasedContract && !child.releasedTrunkCondition)
+          || children.length > 1 && children.some(child => child.releasedTrunkCondition))
+          conflict("已成交父份额仅能延续本合同逐次有据的重订份额");
+        sameCargo(value.allocations, [activeOrderAllocations(order!), ...children.map(child => child.allocations)]); pending.push(...children);
       } else if (children.length || (value.state === "accepted") !== Boolean(value.orderId && value.acceptedQuoteId)) conflict("原项目叶份额与成交关系不一致");
     }
   }

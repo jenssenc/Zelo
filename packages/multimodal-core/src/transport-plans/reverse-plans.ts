@@ -35,8 +35,12 @@ export class ReverseTransportPlans {
     this.path(source); return source;
   }
   private path(source: ReversePlanSource) {
-    if (new Set(source.origins.map(line => line.positionId)).size !== source.origins.length
-      || new Set(source.origins.map(line => line.deliveredPositionId)).size !== source.origins.length)
+    const prior = source.origins.map(line => line.uncollectedOrigin?.heldPositionId ?? line.deliveredPositionId);
+    if (new Set(source.origins.map(line => line.positionId)).size !== source.origins.length || prior.some(id => !id)
+      || new Set(prior).size !== source.origins.length || source.origins.some(line => line.uncollectedOrigin
+        ? [line.deliveredPositionId, line.deliveredPositionRevision, line.deliveryId, line.deliveryRevision, line.deliveryMovementId, line.deliveryOperationId].some(v => v !== undefined)
+        : !line.deliveredPositionRevision || !line.deliveryId || !line.deliveryRevision || !line.deliveryMovementId || !line.deliveryOperationId)
+      || source.origins.some(line => Boolean(line.uncollectedOrigin) !== Boolean(source.origins[0].uncollectedOrigin)))
       planConflict("逆向来源位置不能重复分配");
     const cargo = [...new Set(source.origins.map(line => line.lineId))].map(lineId => {
       const lines = source.origins.filter(line => line.lineId === lineId);

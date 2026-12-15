@@ -13,16 +13,16 @@ import { at, modeLabels, options } from "../transport-resources/shared";
 import { dateField, noteField, ReferenceSelect, textField } from "../transport-resources/fields";
 
 type Values = Record<string, unknown>;
-export function ReverseArrangementFields({ form, positions, disabled, fixedLines }: {
+export function ReverseArrangementFields({ form, positions, disabled, fixedLines, retained = false }: {
   form: ReturnType<typeof Form.useForm<Values>>[0]; positions: z.infer<typeof DispositionOptionsSchema>["positions"]; disabled: boolean;
-  fixedLines?: Array<{ positionId: string; quantity: string }>;
+  fixedLines?: Array<{ positionId: string; quantity: string }>; retained?: boolean;
 }) {
   const segments = (Form.useWatch(["reverseArrangement", "segments"], form) ?? []) as PlanSegment[],
     flows = (Form.useWatch(["reverseArrangement", "flows"], form) ?? []) as PlanFlow[],
     watched = (Form.useWatch("lines", form) ?? []) as Array<{ positionId?: string; quantity?: string }>, selected = fixedLines ?? watched;
   const seen = new Set<string>(), amounts = selected.flatMap(line => {
     const position = positions.find(position => position.id === line.positionId), amount = TransportQuantity.safeParse(line.quantity);
-    if (!position || seen.has(position.id) || position.location.kind !== "delivered" || !amount.success
+    if (!position || seen.has(position.id) || (retained ? position.location.kind !== "waybill" || position.location.phase !== "arrived" : position.location.kind !== "delivered") || !amount.success
       || compare(decimal(amount.data), exact(0n)) <= 0 || compare(decimal(amount.data), decimal(position.quantity)) > 0) return [];
     seen.add(position.id); return [{ lineId: position.lineId, unit: position.unit, quantity: amount.data, title: position.title }];
   });
@@ -56,7 +56,7 @@ export function ReverseArrangementFields({ form, positions, disabled, fixedLines
       <Form.Item hidden name={[field.name, "id"]}><Input /></Form.Item>{textField([field.name, "title"], "批次名称", 160, disabled)}
       <Form.Item name={[field.name, "segmentId"]} label="运输段" rules={[{ required: true }]}><Select disabled={disabled}
         options={segments.map((segment, index) => ({ value: segment.id, label: segment.title || `运输段 ${index + 1}` }))} /></Form.Item>
-      <Form.Item name={[field.name, "cargo"]} label="本批接回货物" rules={[{ required: true }]}><CargoLinesEditor source={cargo} disabled={disabled} /></Form.Item>
+      <Form.Item name={[field.name, "cargo"]} label={retained ? "本批原站退运货物" : "本批接回货物"} rules={[{ required: true }]}><CargoLinesEditor source={cargo} disabled={disabled} /></Form.Item>
       <Form.List name={[field.name, "sources"]}>{(sources, controls) => <>{sources.map(source => <FormSection key={source.key} title={`前序逆向来源 ${source.name + 1}`}>
         <Form.Item name={[source.name, "flowId"]} label="前序批次" rules={[{ required: true }]}><Select disabled={disabled}
           options={flows.filter(flow => flow.id !== flows[field.name]?.id).map((flow, index) => ({ value: flow.id, label: flow.title || `批次 ${index + 1}` }))} /></Form.Item>
@@ -74,7 +74,7 @@ export function ReverseArrangementFacts({ arrangement }: { arrangement: ReverseT
   };
   return <ListSection title="原逆向运输安排"><RecordFacts items={[
     { key: "carrier", label: "逆向承运企业", value: arrangement.carrier.legalName },
-    { key: "pickup", label: "接回地点", value: node(arrangement.source.pickupNode), wide: true },
+    { key: "pickup", label: arrangement.source.lines[0]?.uncollectedOrigin ? "原站卸货地点" : "接回地点", value: node(arrangement.source.pickupNode), wide: true },
     { key: "pickupSigner", label: "交货人", value: arrangement.pickupSignerName }, { key: "pickupAuthority", label: "交货授权", value: arrangement.pickupAuthorityEvidence, wide: true },
     { key: "receiver", label: "最终接收人", value: arrangement.receiver.name }, { key: "destination", label: "最终接收地", value: node(arrangement.receiver.node), wide: true },
     { key: "receiverAuthority", label: "接收授权", value: arrangement.receiver.authorityEvidence, wide: true },
@@ -88,6 +88,6 @@ export function ReverseArrangementFacts({ arrangement }: { arrangement: ReverseT
   ]} /><Table rowKey="id" dataSource={arrangement.flows} pagination={false} columns={[
     { title: "逆向批次", dataIndex: "title" }, { title: "运输段", key: "segment", render: (_, flow) => arrangement.segments.find(segment => segment.id === flow.segmentId)?.title },
     { title: "本批数量", key: "quantity", render: (_, flow) => flow.cargo.map(line => `${line.quantity} ${line.unit}`).join("、") },
-    { title: "前序来源", key: "source", render: (_, flow) => flow.sources.length ? flow.sources.map(source => arrangement.flows.find(flow => flow.id === source.flowId)?.title ?? "原来源缺失").join("、") : "原签收接回量" }
+    { title: "前序来源", key: "source", render: (_, flow) => flow.sources.length ? flow.sources.map(source => arrangement.flows.find(flow => flow.id === source.flowId)?.title ?? "原来源缺失").join("、") : arrangement.source.lines[0]?.uncollectedOrigin ? "未交付原站卸货量" : "原签收接回量" }
   ]} /></ListSection>;
 }

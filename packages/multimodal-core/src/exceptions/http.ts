@@ -4,7 +4,9 @@ import { ConfirmOriginReturn } from "./origin-return-contracts";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { ConfirmDelivery, DecideDisposition, DeliveryOptionsSchema, DeliveryPreparationSchema, DeliveryProxyObservation, DeliveryProxyVerificationPreview, DispositionOptionsSchema, DispositionPreparationSchema, ExceptionAction, ExceptionRecordKind, ExceptionRecordSchema, ExceptionsPage,
   ExceptionsQuery, ExceptionsReceiptLookup, ExceptionsReceiptSchema, ExecuteDisposition, FulfillmentStatusSchema, GrantReceiptAuthority, IssueDeliveryRelease,
-  OfferDelivery, OperatorExceptionsQuery, ProposeDisposition, RecordDeliveryProxy, ReportIncident, VerifyDeliveryPickup, VerifyDeliveryProxy, type ExceptionPermission, type ExceptionsReceipt } from "./contracts";
+  OfferDelivery, OperatorExceptionsQuery, ProposeDisposition, RecordDeliveryProxy, ReportIncident, ReportOperatorIncident, VerifyDeliveryPickup, VerifyDeliveryProxy, type ExceptionPermission, type ExceptionsReceipt } from "./contracts";
+import { NonCollectionSupervisionPreparation, RequestNonCollectionSupervision, TakeNonCollectionSupervision } from "./contracts";
+import { UncollectedCustodyWork } from "./contracts";
 import type { MultimodalExceptionsService } from "./service";
 import { TRANSPORT_CHANGES_HTTP, createTransportChangesHandlers, type TransportChangesHttp } from "./change-http";
 import { TRANSPORT_INSURANCE_HTTP, createTransportInsuranceHandlers, type TransportInsuranceHttp } from "./insurance-http";
@@ -40,11 +42,16 @@ interface ExceptionsHttp extends TransportChangesHttp, TransportInsuranceHttp, T
   exceptionsVerifyDeliveryProxy: Write<typeof VerifyDeliveryProxy> & { params: typeof owned };
   exceptionsDeliveryProxyObserve: Endpoint<typeof DeliveryProxyObservation> & { params: typeof owned; body: typeof VerifyDeliveryProxy };
   exceptionsCancelDelivery: Write<typeof ExceptionAction> & { params: typeof owned };
-  exceptionsReport: Write<typeof ReportIncident> & { params: typeof enterprise };
+  exceptionsReport: Write<typeof ReportOperatorIncident> & { params: typeof enterprise };
+  exceptionsNonCollectionSupervision: Endpoint<typeof NonCollectionSupervisionPreparation> & { params: typeof owned };
+  exceptionsRequestNonCollectionSupervision: Write<typeof RequestNonCollectionSupervision> & { params: typeof owned };
+  exceptionsTakeNonCollectionSupervision: Write<typeof TakeNonCollectionSupervision> & { params: typeof owned };
   exceptionsPropose: Write<typeof ProposeDisposition> & { params: typeof enterprise };
   exceptionsProposeObserve: Endpoint<typeof ExceptionsReceiptLookup> & { params: typeof enterprise; body: typeof ProposeDisposition };
   exceptionsDispositionWithdraw: Write<typeof ExceptionAction> & { params: typeof owned };
   exceptionsExecute: Write<typeof ExecuteDisposition> & { params: typeof owned };
+  exceptionsUncollectedWork: Endpoint<typeof UncollectedCustodyWork> & { params: typeof owned };
+  exceptionsUncollectedUnload: Write<typeof ExecuteDisposition> & { params: typeof owned };
   exceptionsResolve: Write<typeof ExceptionAction> & { params: typeof owned };
   exceptionsReceipt: Endpoint<typeof ExceptionsReceiptLookup> & { params: typeof ownedOperation };
   customerExceptionsPage: Client & Endpoint<typeof ExceptionsPage> & { query: typeof ExceptionsQuery };
@@ -95,11 +102,16 @@ export const MULTIMODAL_EXCEPTIONS_HTTP: ExceptionsHttp = {
   exceptionsVerifyDeliveryProxy: { ...confirm, path: "enterprises/:enterpriseId/transport-deliveries/:id/proxy-verification/decide", params: owned, body: VerifyDeliveryProxy, summary: "上游异体核验纸签或退回补证，禁止同企业自审" },
   exceptionsDeliveryProxyObserve: { ...read, method: "POST", purpose: "original_receipt", path: "enterprises/:enterpriseId/transport-deliveries/:id/proxy-verification/observe", params: owned, body: VerifyDeliveryProxy, response: DeliveryProxyObservation, summary: "按原命令及历史收据只读核对纸签核验结果" },
   exceptionsCancelDelivery: { ...manage, path: "enterprises/:enterpriseId/transport-deliveries/:id/cancel", params: owned, body: ExceptionAction, summary: "撤回尚未签收原批次" },
-  exceptionsReport: { ...manage, path: "enterprises/:enterpriseId/transport-incidents", params: enterprise, body: ReportIncident, summary: "报告本方原运输异常" },
+  exceptionsReport: { ...manage, path: "enterprises/:enterpriseId/transport-incidents", params: enterprise, body: ReportOperatorIncident, summary: "报告本方运输异常或登记本批未提货" },
+  exceptionsNonCollectionSupervision: { ...read, path: "enterprises/:enterpriseId/transport-incidents/:id/supervision", params: owned, response: NonCollectionSupervisionPreparation, summary: "读取当前未提货主管待办的办理依据" },
+  exceptionsRequestNonCollectionSupervision: { ...manage, path: "enterprises/:enterpriseId/transport-incidents/:id/supervision/request", params: owned, body: RequestNonCollectionSupervision, summary: "原合同责任企业登记待主管接续" },
+  exceptionsTakeNonCollectionSupervision: { ...confirm, path: "enterprises/:enterpriseId/transport-incidents/:id/supervision/take", params: owned, body: TakeNonCollectionSupervision, summary: "当前企业管理员接手或登记跟进" },
   exceptionsPropose: { ...confirm, path: "enterprises/:enterpriseId/transport-dispositions", params: enterprise, body: ProposeDisposition, summary: "提出原数量处置待客户确认" },
   exceptionsProposeObserve: { ...read, method: "POST", purpose: "original_receipt", path: "enterprises/:enterpriseId/transport-dispositions/observe", params: enterprise, body: ProposeDisposition, response: ExceptionsReceiptLookup, summary: "按完整原提案及唯一收据只读核对处置结果" },
   exceptionsDispositionWithdraw: { ...confirm, path: "enterprises/:enterpriseId/transport-dispositions/:id/withdraw", params: owned, body: ExceptionAction, summary: "留据撤回尚未由客户决定的原处置提案，不移动货物" },
   exceptionsExecute: { ...confirm, path: "enterprises/:enterpriseId/transport-dispositions/:id/execute", params: owned, body: ExecuteDisposition, summary: "按已确认方案登记原数量处置" },
+  exceptionsUncollectedWork: { ...read, path: "enterprises/:enterpriseId/transport-deliveries/:id/uncollected-work", params: owned, response: UncollectedCustodyWork, summary: "读取本运单受托方未提货退运待办" },
+  exceptionsUncollectedUnload: { ...confirm, path: "enterprises/:enterpriseId/transport-dispositions/:id/uncollected-unload", params: owned, body: ExecuteDisposition, summary: "原保管受托方实际卸货，保管不变" },
   exceptionsResolve: { ...confirm, path: "enterprises/:enterpriseId/transport-incidents/:id/resolve", params: owned, body: ExceptionAction, summary: "核原冻结与处置后办结异常" },
   exceptionsReceipt: { ...read, purpose: "original_receipt", path: "enterprises/:enterpriseId/transport-exceptions/operations/:operationId/receipt", params: ownedOperation, response: ExceptionsReceiptLookup, summary: "读取本人企业原签收异常操作结果" },
   customerExceptionsPage: { ...clientRead, path: "my/transport/exceptions", query: ExceptionsQuery, response: ExceptionsPage, summary: "读取本人原合同签收与异常" },
@@ -156,7 +168,14 @@ export function createExceptionsHttpHandlers(service: MultimodalExceptionsServic
     exceptionsVerifyDeliveryProxy: action(service.deliveries.proxies.decide.bind(service.deliveries.proxies)),
     exceptionsDeliveryProxyObserve: (principal, params, body) => { const value = owned.parse(params); return service.deliveries.proxies.observe(principal, value.enterpriseId, value.id, body); },
     exceptionsCancelDelivery: action(service.deliveries.cancel.bind(service.deliveries)), exceptionsReport: create(service.incidents.report.bind(service.incidents)),
+    exceptionsNonCollectionSupervision: (principal, params) => {
+      const value = owned.parse(params); return service.incidents.supervision.preparation(principal, value.enterpriseId, value.id);
+    },
+    exceptionsRequestNonCollectionSupervision: action(service.incidents.supervision.request.bind(service.incidents.supervision)),
+    exceptionsTakeNonCollectionSupervision: action(service.incidents.supervision.takeOver.bind(service.incidents.supervision)),
     exceptionsPropose: create(service.incidents.propose.bind(service.incidents)), exceptionsExecute: action(service.incidents.execute.bind(service.incidents)), exceptionsResolve: action(service.incidents.resolve.bind(service.incidents)),
+    exceptionsUncollectedWork: (principal, params) => { const value = owned.parse(params); return service.incidents.uncollectedWork(principal, value.enterpriseId, value.id); },
+    exceptionsUncollectedUnload: action(service.incidents.executeUncollectedUnload.bind(service.incidents)),
     exceptionsProposeObserve: (principal, params, body) => service.incidents.observeProposal(principal, enterprise.parse(params).enterpriseId, body),
     exceptionsDispositionWithdraw: action(service.incidents.withdraw.bind(service.incidents)),
     exceptionsReceipt: (principal, params) => { const value = ownedOperation.parse(params); return service.readReceipt(principal, value.enterpriseId, value.operationId); },

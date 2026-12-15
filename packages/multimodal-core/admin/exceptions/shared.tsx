@@ -1,7 +1,7 @@
 /** 签收与异常沿公共页面、原HTTP及唯一操作恢复；合同方与实际办理企业分别核对。 */
 import { Alert, ListSection, Table } from "@rental-os/platform-admin/core";
 import { RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
-import { ExceptionsReceiptLookup, ExceptionsReceiptSchema, type ExceptionRecord, type DeliveryPreparation } from "../../src/exceptions/contracts";
+import { DELIVERY_NON_COLLECTION_LABELS, ExceptionsReceiptLookup, ExceptionsReceiptSchema, type ExceptionRecord, type DeliveryPreparation } from "../../src/exceptions/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
 import { at, useTransportNavigation } from "../transport-resources/shared";
 import { columnRole, RowAction, ShortCode } from "../list-ui";
@@ -10,7 +10,7 @@ import type { FulfillmentStatus } from "../../src/exceptions/contracts";
 import { useEnterpriseWorkAccess } from "../directory-shared";
 import { reversePlanProposalViewItems } from "../../src/exceptions/reverse-plan-proposal-view";
 import type { ReversePlanChangeImpact, ReversePlanChangeProposal } from "../../src/exceptions/reverse-plan-change-contracts";
-import { TRANSPORT_CHANGE_LABELS } from "../../src/exceptions/change-contracts";
+import { transportChangeLabel } from "../../src/exceptions/change-contracts";
 import { EMERGENCY_MEASURES, EMERGENCY_SCENARIOS } from "../../src/exceptions/emergency-contracts";
 import { ReverseArrangementFacts } from "./reverse-arrangement";
 export { at, destination, options, permit, unitLabels, useTransportNavigation as useExceptionsNavigation } from "../transport-resources/shared";
@@ -61,10 +61,13 @@ export const exceptionStates: Record<string, string> = { active: "有效", revok
   agreement_offered: "变更方案待货主确认", agreement_accepted: "方案已确认，待原合同实施",
   open: "待处理", resolved: "已办结", proposed: "待客户确认", accepted: "客户已同意，待实际处置", rejected: "已拒绝", executed: "已实际处置", superseded: "已由客户确认新方案接续", draft: "草稿", submitted: "已提交待处理", reviewing: "正在核定", withdrawn: "已撤回", documented: "保单原件已核验" };
 export const incidentKinds = { refusal: "拒收", shortage: "短少", damage: "破损", delay: "延误", loss: "损失待核", return: "退回", other: "其他" };
-export const dispositionKinds = { release: "解除原异常冻结", confirmed_loss: "确认灭失", reverse_delivery: "已交付货物实际重收", confirmed_return: "逆向运输实际退回", origin_return: "起点未发货物交还货主" };
+export const dispositionKinds = { release: "解除原异常冻结", confirmed_loss: "确认灭失", reverse_delivery: "已交付货物实际重收", confirmed_return: "逆向运输实际退回", origin_return: "起点未发货物交还货主", reverse_uncollected: "未交付货物原站卸货退运" };
 export function exceptionState(record: ExceptionRecord) {
   if (record.kind === "delivery" && record.value.state === "offered" && record.value.release === null) return "待签发放货指令";
   return record.kind === "claim" && record.value.state === "confirmed" ? "方案已双方确认" : record.kind === "claim" && record.value.state === "offered" ? "金额方案待对方确认"
+    : record.kind === "incident" && record.value.state === "open" && record.value.supervision
+      ? record.value.supervision.handler ? "主管跟进中" : "待主管接续"
+    : record.kind === "delivery" && record.value.state === "cancelled" && record.value.nonCollectionIncidentId ? "未提货，原待签已结束"
     : record.kind === "emergency" ? ({ pending_confirmation: "待客户后补确认", confirmed: "客户已确认，待核结", disputed: "客户有争议，待核实", closed: "保全已核结" }[record.value.state])
     : record.kind === "emergency_plan" ? ({ draft: "预案草稿", active: "预案已启用", retired: "预案已停用" }[record.value.state])
     : record.kind === "policy" && record.value.state === "cancelled" ? "已登记撤保生效" : exceptionStates[record.value.state];
@@ -144,7 +147,7 @@ export function ExceptionFacts({ record, lines }: { record: ExceptionRecord; lin
       { title: "原货物行", dataIndex: "lineId" }, { title: "数量", dataIndex: "quantity" }, { title: "单位", dataIndex: "unit" }
     ]} /></ListSection>}
     {record.kind === "change_request" && <ListSection title="原变更申请与影响"><RecordFacts items={[
-      { key: "kind", label: "申请类型", value: TRANSPORT_CHANGE_LABELS[record.value.proposal.kind] },
+      { key: "kind", label: "申请类型", value: transportChangeLabel(record.value.proposal.kind) },
       { key: "description", label: "申请内容", value: record.value.proposal.description, wide: true },
       { key: "evidence", label: "来源依据", value: record.value.proposal.evidence, wide: true },
       { key: "impact", label: "影响观察时间", value: at(record.value.impact.evaluatedAt) },
@@ -159,6 +162,14 @@ export function ExceptionFacts({ record, lines }: { record: ExceptionRecord; lin
     ]} />{record.value.impact.warnings.map((message, index) => <Alert key={index} type="info" title={message} />)}</ListSection>}
     {record.kind === "change_request" && record.value.proposal.reversePlan && <ReversePlanProposalFacts proposal={record.value.proposal.reversePlan}
       impact={record.value.agreement?.impact.reversePlan ?? record.value.impact.reversePlan} />}
+    {record.kind === "change_request" && record.value.impact.uncollectedReturn && <ListSection title="本批货物已实际退回">
+      <RecordFacts items={[{ key: "received", label: "货主核实实收时间", value: at(record.value.impact.uncollectedReturn.receivedAt) },
+        { key: "pending", label: "合同", value: "本批交付义务待另行实施；已发生运输与费用保留" }]} />
+      <Table rowKey="lineId" dataSource={record.value.impact.uncollectedReturn.cargo.map(line => ({ ...line,
+        title: record.value.impact.cargo.find(item => item.lineId === line.lineId)?.title ?? "原合同货物" }))} pagination={false} columns={[
+        { title: "货物", dataIndex: "title" }, { title: "原实退量", dataIndex: "quantity" }, { title: "单位", dataIndex: "unit" }
+      ]} />
+    </ListSection>}
     {record.kind === "authority" && <ListSection title="收货授权"><RecordFacts items={[
       { key: "signer", label: "收货人", value: record.value.signerName }, { key: "period", label: "有效期", value: `${at(record.value.validFrom)} → ${at(record.value.validUntil)}` },
       { key: "basis", label: "依据", value: record.value.basis === "contract_receiver" ? "合同约定收货人" : "客户代签授权" },
@@ -209,7 +220,23 @@ export function ExceptionFacts({ record, lines }: { record: ExceptionRecord; lin
         render: (_: unknown, line: { positionId: string }) => (record.value.actual.length ? record.value.actual : record.value.proxy?.lines ?? []).find(actual => actual.positionId === line.positionId)?.[key] ?? "未确认" }))
     ]} /></ListSection></>}
     {record.kind === "incident" && <ListSection title="异常与调查"><RecordFacts items={[
-      { key: "category", label: "异常", value: incidentKinds[record.value.category] }, { key: "at", label: "实际发生", value: at(record.value.occurredAt) },
+      { key: "category", label: "异常", value: record.value.nonCollection ? DELIVERY_NON_COLLECTION_LABELS.reason[record.value.nonCollection.reason] : incidentKinds[record.value.category] },
+      { key: "at", label: "实际发生", value: at(record.value.occurredAt) },
+      ...(record.value.nonCollection ? [
+        { key: "held-batch", label: "原待签批次", value: `${record.value.deliveryId} · 修订 ${record.value.nonCollection.offerRevision}` },
+        { key: "arrival-wait", label: "实际到达与等待", value: `到达 ${at(record.value.nonCollection.arrivedAt)}，开始等待 ${at(record.value.nonCollection.waitingSince)}` },
+        { key: "contact", label: "联系结果", value: DELIVERY_NON_COLLECTION_LABELS.contactOutcome[record.value.nonCollection.contactOutcome] },
+        { key: "condition", label: "现场货况", value: DELIVERY_NON_COLLECTION_LABELS.cargoCondition[record.value.nonCollection.cargoCondition] }
+      ] : []),
+      ...(record.value.supervision ? [
+        { key: "supervision-source", label: "转办时待答复的原方案", value: record.value.supervision.request.proposalId + " · 修订 " + record.value.supervision.request.proposalRevision },
+        { key: "supervision-owner", label: "主管经办", value: record.value.supervision.handler?.userId ?? "待本企业获权管理员接手" },
+        { key: "supervision-next", label: "约定跟进时间", value: at(record.value.supervision.handler?.nextFollowUpAt ?? record.value.supervision.request.nextFollowUpAt) },
+        { key: "supervision-next-action", label: "下一步", value: record.value.state === "resolved" ? "已按原异常办理" : record.value.supervision.handler
+          ? "核对货主答复后，按原方案办理实际处置" : "由本企业获权管理员接手，原保管继续", wide: true },
+        { key: "supervision-recent", label: "最近跟进凭据", value: at((record.value.supervision.handler ?? record.value.supervision.request).recordedAt)
+          + " · " + (record.value.supervision.handler ?? record.value.supervision.request).evidence, wide: true }
+      ] : []),
       { key: "description", label: "情况", value: record.value.description, wide: true }, { key: "evidence", label: "证据", value: record.value.evidence, wide: true },
       { key: "liability", label: "责任认定", value: "待依原调查认定" }, { key: "resolution", label: "办结依据", value: record.value.resolutionEvidence ?? "尚未办结", wide: true }
     ]} /></ListSection>}

@@ -34,7 +34,7 @@ export function restructureProjectCargo(cargo: ProjectPlansCargo, principal: Cor
         || position.sourceFlowId !== null && !forwardFlows.has(position.sourceFlowId)
         || position.receivingFlowId && !forwardFlows.has(position.receivingFlowId)
         || ledger.reservations.some(value => value.positionId === position.id && value.reverseExecution)
-        || movements.some(value => ["reverse_delivery", "return"].includes(value.movementType) && value.to.some(line => line.positionId === position.id)))
+        || position.uncollectedReturnId || movements.some(value => ["reverse_delivery", "return"].includes(value.movementType) && value.to.some(line => line.positionId === position.id)))
         planConflict("只整理原正向项目批次；逆向接回及其分配必须保留原批次关系");
     }
     // 来源流和指定后继是交接事实的一部分；混合它们会抹去下一段的原配额及受托范围。

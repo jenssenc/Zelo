@@ -107,7 +107,19 @@ export class TransportChangeAgreements {
       if (agreement!.previewHash !== command.expectedPreviewHash) planConflict("本次决定不对应原企业提出的准确方案");
       if (command.decision === "accept") {
         this.specifiedTerms(request);
-        const current = await this.requests.previewIn(context, order, request.proposal);
+        let checkedOrder = order;
+        if (request.proposal.kind === "terminate_returned_delivery") {
+          // 同一原退回可以提出不同草案，但不能并发确认两份终止同一交付的方案。
+          if (order.projectScope) await context.store.orders.lockProject(order.projectScope.projectId);
+          await context.store.orders.lockShare(order.shareId);
+          checkedOrder = await this.workflow.order(context, order.id);
+          await this.workflow.customer(context, checkedOrder, true);
+          if ((await context.store.exceptions.records(order.id, "change_request")).some(other => other.id !== request.id
+            && other.state === "agreement_accepted" && other.proposal.kind === "terminate_returned_delivery"
+            && other.proposal.uncollectedReturn?.dispositionId === request.proposal.uncollectedReturn?.dispositionId))
+            planConflict("本批已有货主确认的原交付终止方案，请核对原申请");
+        }
+        const current = await this.requests.previewIn(context, checkedOrder, request.proposal);
         if (current.basisHash !== agreement!.impact.basisHash) planConflict("原合同、货物或运输安排已变化，请由责任企业重核并重新提出方案");
         this.obligations(request, current, agreement!.obligations.map(({ lineId, remainingContracted }) => ({ lineId, remainingContracted })));
       }

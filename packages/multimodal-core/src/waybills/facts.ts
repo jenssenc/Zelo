@@ -6,8 +6,10 @@ import type { ResourceSafetyAccess } from "../resource-safety/ports";
 import { planConflict } from "../transport-plans/rules";
 import type { WaybillPermission } from "./contracts";
 import type { WaybillsStore } from "./ports";
+import type { ProjectMovement } from "../transport-plans/project-contracts";
 import type { ProjectPlansDependencies } from "../transport-plans/project-ports";
 import { projectPickupCommissionCustodyIn, reverseCommissionCustodyIn, type CommissionCustodyRepository } from "./commission-custody-facts";
+import { assertClosedOriginProjectWaybillIn } from "./unloaded-cargo";
 
 export function createWaybillExecutionFacts(resolve: (context: PlansContext) => (Pick<WaybillsStore, "waybills"> & { handovers?: CommissionCustodyRepository }) | undefined): NonNullable<PlansDependencies["executionFacts"]> {
   return {
@@ -59,8 +61,26 @@ export function createProjectWaybillExecutionFacts(resolve: (context: PlansConte
     if (!repository) return { ...basis, status: "not_connected", executedSegmentIds: [] };
     const bills = await repository.waybills({ projectId: plan.projectId });
     if (bills.some(value => value.tenantId !== plan.tenantId || (value.projectExecution?.projectId ?? value.reverseExecution?.projectId) !== plan.projectId)) planConflict("项目运单观察范围不符");
-    return { ...basis, status: "known", executedSegmentIds: [...new Set(bills.filter(value => !value.reverseExecution && value.occurrences.length > 0
-      && plan.segments.some(segment => segment.id === value.segmentId)).map(value => value.segmentId))] };
+    const executed = new Set<string>();
+    let movements: ProjectMovement[] | undefined;
+    for (const bill of bills) {
+      if (bill.reverseExecution || !bill.occurrences.length || executed.has(bill.segmentId) || !plan.segments.some(segment => segment.id === bill.segmentId)) continue;
+      if (bill.state === "cancelled" && bill.segmentId === plan.segments[0]?.id && bill.occurrences.every(value => value.action === "load" || value.action === "unload")) {
+        const order = await context.store.orders.get("order", bill.orderId);
+        if (order) {
+          movements ??= await context.store.transportPlans.projects.records(plan.projectId, "movement");
+          try {
+            await assertClosedOriginProjectWaybillIn({ store: { waybills: repository, transportPlans: context.store.transportPlans } }, order, bill, movements);
+            continue;
+          } catch (error) {
+            if (!(error instanceof MultimodalError) || error.code !== "state_conflict") throw error;
+            // 缺原收据或资源未清时仍保留原锁定，不以取消状态推定没有执行。
+          }
+        }
+      }
+      executed.add(bill.segmentId);
+    }
+    return { ...basis, status: "known", executedSegmentIds: [...executed] };
   } };
 }
 export function createWaybillSafetyImpacts(store: WaybillsStore) {

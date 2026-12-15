@@ -28,17 +28,18 @@ export class ExceptionCargoScope {
       : "orderId" in position && position.orderId === order.id && position.enterpriseId === order.enterpriseId);
   }
   async facts(context: ExceptionsContext, order: Order) {
-    const project = await this.workflow.project(context, order);
-    if (project) {
+    const authority = await this.workflow.projectAuthority(context, order);
+    if (authority) {
+      const { project, release: projectRelease, releasedContracts } = authority;
       const repository = context.store.transportPlans.projects, positions = await repository.records(project.id, "position"),
         holds = await repository.records(project.id, "hold"), reservations = await repository.records(project.id, "reservation"), movements = await repository.records(project.id, "movement");
       const balances = projectCargoBalances(project, positions, movements, reservations, holds);
-      return { project, balances, allPositions: positions, positions: positions.filter(value => value.contractId === order.id), holds: holds.filter(value => value.contractId === order.id),
+      return { project, projectRelease, releasedContracts, balances, allPositions: positions, positions: positions.filter(value => value.contractId === order.id), holds: holds.filter(value => value.contractId === order.id),
         reservations: reservations.filter(value => value.contractId === order.id), movements };
     }
     const repository = context.store.transportPlans, positions = await repository.records(order.id, "position"), holds = await repository.records(order.id, "hold"),
       reservations = await repository.records(order.id, "reservation"), movements = await repository.records(order.id, "movement");
-    return { project: null, allPositions: positions, positions, holds, reservations, movements, balances: cargoBalances(order, positions, movements, reservations, holds) };
+    return { project: null, projectRelease: null, releasedContracts: [], allPositions: positions, positions, holds, reservations, movements, balances: cargoBalances(order, positions, movements, reservations, holds) };
   }
   protected async lock(context: ExceptionsContext, order: Order, ids: readonly string[]) {
     if (order.projectScope) {

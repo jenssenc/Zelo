@@ -111,6 +111,18 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 首次接受锁原项目后锁原份额；客户确认模式后才可首次成交，模式在第一份合同成立时锁定。未成交重配撤销旧竞争报价并释放原权益。没有`projectScope`的历史已成交运输合同由`legacyProject`只读映射SINGLE_LEAD，不写库或重成交；旧操作回放继续使用原收据。项目`state`当前只投影合同成立阶段，不能用`contracted`声称全程履约完成。
 
+本人项目读口按[原项目和份额树](projects.ts)补读已解除合同的重订结果。两类解除分别核原收据和当时版本；原合同及后继成交继续核同一项目、准确服务范围、成交报价和当前客户成员。重订份额若又拆分，按当前子份额分别显示待成交、已形成后继合同或已撤回；再次解除另保留自身的历史。缺原依据时只提示待核，原项目仍可读。[客户项目页](project-client.ts)沿已注册的订单与报价入口查看详情，读口不办理新成交、不改变项目货量，也不判断签约、付款或发运条件。
+
+[project-contract-release.ts](project-contract-release.ts)保留已成交父份额、签约量、报价和主体。每次实施只把当次实际减少的逐行差额开放为同项目、同服务范围的重订子份额；原合同剩余义务与历次释放合计等于原成交量。原项目货量及已实收量不变。子份额沿原分派、受理、报价和本人接受链重新成交，精确回链本次合同实施历史。后继共同计划保留原合同的有效余量和不变批次，加入新成交范围；仅全部义务归零时排除旧合同。单主承运不因部分减量生成第二份主合同，成团条款仍走原专用入口。
+
+固定组合的原服务验证走货主申请、企业受理并提出方案、货主确认、原实施、原报价接受以及共同计划确认。原100吨合同留下60吨，只有40吨成为新的重订份额；旧100吨计划不能再办理，后继计划按60／40确认，项目货物余额和位置不变。原收据失败时合同、申请、项目、份额与事件一并回滚；同原号只读既有结果。该事例在同一企业的两份合同上验证，未覆盖其他企业分别确认或前段已实收后的组合。
+
+已在项目起点实收的首段合同仍可只减未接量。逐笔核验原首接收据、计量、批次及当前和历史位置；实收仍由原合同企业原地保管，重订合同不能领用该货。已有装运、外部资源、未决占用或上下段交接时，先按各自原动作处置。
+
+原服务验证：签约100吨、已在起点实收40吨，减量后原合同保留60吨（40吨已实收、20吨未接），重订份额40吨。无原首接收据拒绝实施；重订合同不能领原位置，原合同可按新计划继续预留。
+
+本企业公路首段已装未发时，沿原运单办理真实卸回及取消，取消已无任务的原趟次并释放占用；共享趟次有其他合同任务时保留其资源。减量时核原装卸收据、原位货量和运力结果。已解除的装卸历史不再锁旧计划，发到事实、未决占用及缺收据的记录仍阻止覆盖。外部订舱、在箱、直接过驳和实际交接走各自原处置。
+
 中心已合入`MULTIMODAL_ORDERS_HTTP`新增五路由及对应`OrdersHttpHandlers`：`customerProject/customerProjectRoutes/customerProjectPrepare/customerProjectConfigure/customerProjectCoordinator`。原`OrdersReceiptSchema.projects?`只增加准确项目版本引用；客户模式动作仍以来源share为第一对象，沿唯一`orders_result`和原public CHECK，不把项目当假企业。`MysqlOrdersRepository`已委托[project-mysql.ts](project-mysql.ts)，构造签名不变；项目结构必须随该组代码进入正式链后才能运行。
 
 普通客户[project-client.ts](project-client.ts)通过真实公共参考线路准备节点/段，逐段确认时间、模式、合同与协调授权。[官网运输贡献](../../../../apps/multimodal-web/src/transport/index.ts)已声明四个项目route，宿主`access.ts`已登记四个读取权威及动作：`transport-project`→`project`、`transport-project-routes`→`projectRoutes`、`transport-project-confirm`→`projectConfirm`（`configure-single-lead/configure-multi-direct`）、`transport-project-coordinator`→`projectCoordinator`（`authorize-project-coordinator/revoke-project-coordinator`）；原`readReceipt`共用。真实宿主与客户身份仍待实际环境核收。

@@ -20,8 +20,9 @@ export class TransportChangeCommissionExecution {
   constructor(readonly requests: TransportChangeRequests) {}
   private get workflow() { return this.requests.workflow; }
   private async preparationIn(context: ExceptionsContext, enterpriseId: string, id: string, write = false) {
-    const confirmation = await confirmedTransportChangeIn(this.requests, context, enterpriseId, id, write), { request, order, agreement } = confirmation,
-      current = await confirmedTransportChangeBasisIn(this.requests, context, confirmation), plans = this.workflow.dependencies.transportPlans?.workflow,
+    const confirmation = await confirmedTransportChangeIn(this.requests, context, enterpriseId, id, write), { request, order, agreement } = confirmation;
+    if (request.proposal.kind === "terminate_returned_delivery") return planConflict("本批原交付终止不取消已经履约的委托；其他未执行委托须单独核定");
+    const current = await confirmedTransportChangeBasisIn(this.requests, context, confirmation), plans = this.workflow.dependencies.transportPlans?.workflow,
       choices: TransportChangeCommissionChoice[] = [], reasons = ["取消继续走原计划服务、当前办理权限和真实执行/预留观察。",
         "已接受外委只发起双方取消，受托方仍须原入口确认；外部订舱、货物、退款和红冲不由本动作完成。"];
     if (!plans || !agreement.impact.commissions || !agreement.customerDecision?.operationId) {

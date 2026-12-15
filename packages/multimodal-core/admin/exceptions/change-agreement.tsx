@@ -76,7 +76,8 @@ function AgreementEditor() {
       } },
     { id: "offer", kind: "command", intent: "confirm", emphasis: "primary", label: "向货主提出本方案", permissions: permit("exceptions:confirm"),
       disabled: blocked || editor.busy || !preview, pending: editor.busy,
-      confirmation: "向原货主提出所示范围、拟剩余合同量、费用依据及后续安排？本次仅保存方案待确认，合同、货物、资源和退款均另行办理。",
+      confirmation: source?.current.uncollectedReturn ? "向原货主提出终止本批尚未完成的交付？已发生运输及费用保留，本次仅提出待确认方案。"
+        : "向原货主提出所示范围、拟剩余合同量、费用依据及后续安排？本次仅保存方案待确认，合同、货物、资源和退款均另行办理。",
       execute: async () => { const value = await editor.submit(await form.validateFields()); editor.markClean(); return value; } });
   const disabled = blocked || editor.busy;
   return <Form form={form} name="transport-change-agreement" layout="vertical" onValuesChange={(changed, values) => { editor.formProps.onValuesChange?.(changed, values); setPreview(undefined); setPreviewError(undefined); }}>
@@ -100,7 +101,7 @@ function AgreementEditor() {
             {noteField(["costBasis"], "原费用条款、实际证据及待核项", disabled)}{noteField(["implementationBasis"], "后续计划、货物去向及责任安排", disabled)}
             {quantityChange && source.current.projectId && <>
               {noteField(["noExternalCommitmentsEvidence"], "本合同无已订外部资源的核查依据", disabled, false)}
-              <Alert type="info" title="整份未开始合同解除后才可重订" description="已核明没有外部订约时填写上述依据，并交货主确认；仍有订舱、用箱或其他占用时，先分别核原取消及释放结果。" />
+              <Alert type="info" title="只释放双方确认减少的未履行量" description="多直接合同只释放未接量。已装未发的本企业公路首段，先实际卸回、取消原运单并核预留和运力释放，再提交减量。已发运、已交接或有未决占用时，先核实际处置。" />
             </>}
             {noteField(["evidence"], "本企业提出方案的真实依据", disabled)}
           </ListSection>

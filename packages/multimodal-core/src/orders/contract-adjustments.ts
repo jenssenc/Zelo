@@ -6,6 +6,7 @@ import { expectedOrderRevision, orderConflict, orderDenied, type OrdersWorkflow 
 import type { OrdersContext } from "./ports";
 import { effectiveOrderAllocations, reduceOrderAllocationLines } from "./contract-obligations";
 import { TransportProjectSchema } from "./project-contracts";
+import { projectPartialReleaseIssue, releasedProjectAllocations } from "./project-contract-release";
 import { validateProjectShareTree } from "./project-rules";
 
 export class OrdersContractAdjustments {
@@ -42,7 +43,9 @@ export class OrdersContractAdjustments {
       resultOrderRevision: true, status: true, appliedBy: true, appliedAt: true, evidence: true }).strip().parse(source),
       id: randomUUID(), operationId, previousOrderRevision: order.revision, resultOrderRevision: order.revision + 1, status: "effective",
       appliedBy: context.access.userId, appliedAt: this.workflow.clock().toISOString(), evidence, ...(releasedShare ? { releasedShare } : {}) });
-    reduceOrderAllocationLines(effectiveOrderAllocations(order), adjustment.lines);
+    const remaining = reduceOrderAllocationLines(effectiveOrderAllocations(order), adjustment.lines);
+    const issue = releaseSource && projectPartialReleaseIssue(order, remaining);
+    if (issue) orderConflict(issue);
     if (Date.parse(adjustment.customerConfirmation.at) > Date.parse(adjustment.appliedAt)
       || Date.parse(adjustment.enterpriseConfirmation.at) > Date.parse(adjustment.customerConfirmation.at)) orderConflict("原双方确认与合同实施时间不符");
     const value = OrderSchema.parse({ ...order, ...this.workflow.stamp(context, order), gateProjection: null,
@@ -53,9 +56,8 @@ export class OrdersContractAdjustments {
     await context.store.orders.save({ kind: "order", value }, order.revision);
     if (releasedShare) {
       const shares = await context.store.orders.projectShares(project!.id), orders = await context.store.orders.projectOrders(project!.id);
-      if (shares.some(child => child.parentShareId === share!.id)) orderConflict("原成交份额已有后继，不能重复释放");
       const child = DemandShareSchema.parse({ ...this.workflow.stamp(context), id: releasedShare.shareId, demandId: order.demandId,
-        parentShareId: share!.id, projectScope: share!.projectScope, allocations: share!.allocations, state: "open", acceptedQuoteId: null, orderId: null,
+        parentShareId: share!.id, projectScope: share!.projectScope, allocations: releasedProjectAllocations(adjustment.lines), state: "open", acceptedQuoteId: null, orderId: null,
         confirmedBy: context.access.userId, confirmationEvidence: evidence, releasedContract: { ...result, operationId } }),
         nextProject = TransportProjectSchema.parse({ ...project!, ...this.workflow.stamp(context, project), state: "partially_contracted", evidence });
       // 原成交父节点、合同和项目货物保持；只追加有据的重订子份额，外层原收据失败会一起回滚。

@@ -73,7 +73,7 @@ export class PickupHandoverCorrections {
     await scope.cargo.lockIn(context, scope.source, [...value.lines, ...original.to].map(line => line.positionId));
     const facts = await scope.cargo.factsIn(context, scope.source), movement = facts.movements.find(row => row.id === original.id);
     if (!movement || !same(movement, original) || facts.movements.some(row => row.reversedMovementId === original.id)) planConflict("节点原实收移动已变化或已更正");
-    await scope.cargo.lineageIn(context, scope.source, facts);
+    await scope.cargo.lineageIn(context, "retainedPickupId" in scope.source ? scope.receiver : scope.source, facts);
     const changes: ReverseCargoRecord[] = [];
     for (const line of movement.to) {
       const position = facts.positions.find(row => row.id === line.positionId), custody = position && reversePositionCustody(position);

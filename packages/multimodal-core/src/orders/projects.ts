@@ -4,7 +4,9 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id } from "../enterprise-contracts";
 import type { TransportReference } from "../transport-resources/contracts";
 import { DemandSchema, DemandShareSchema, type DemandShare, type Order, type OrderDocument, type Quote } from "./contracts";
-import { AuthorizeProjectCoordinator, ConfigureTransportProject, ProjectLookup, ProjectPreparation, ProjectPreparationQuery, ProjectRouteChoices, ProjectRouteQuery, TransportProjectSchema, type TransportProject } from "./project-contracts";
+import { MultimodalError } from "../contracts";
+import { AuthorizeProjectCoordinator, ConfigureTransportProject, ProjectLookup, ProjectPreparation, ProjectPreparationQuery, ProjectRebookings, ProjectRouteChoices, ProjectRouteQuery, TransportProjectSchema, type TransportProject } from "./project-contracts";
+import { activeOrderAllocations } from "./contract-obligations";
 import type { OrdersContext } from "./ports";
 import { expectedOrderRevision, orderConflict, orderDenied, type OrdersWorkflow } from "./context";
 import { assertTrunkFailureReleaseIn } from "./trunk-failure-receipts";
@@ -192,13 +194,19 @@ export class OrdersProjects {
   }
   private async assertShareTreeIn(context: OrdersContext, project: TransportProject, share: DemandShare) {
     const shares = await context.store.orders.projectShares(project.id);
+    await this.verifyShareTreeIn(context, project, shares);
+    if (!shares.some(value => value.id === share.id && value.revision === share.revision)) orderConflict("原项目份额不是当前持久版本");
+    return shares;
+  }
+  private async verifyShareTreeIn(context: OrdersContext, project: TransportProject, shares: readonly DemandShare[]) {
     const released = shares.filter(value => value.releasedContract);
     if (released.length && !this.workflow.dependencies.contractChanges?.assertReleaseIn) orderConflict("原解除收据参加者未接，不能使用重订份额");
     for (const child of released) await this.workflow.dependencies.contractChanges!.assertReleaseIn!(context, child.releasedContract!);
     const conditional = shares.filter(value => value.releasedTrunkCondition);
     for (const child of conditional) await assertTrunkFailureReleaseIn(context, child.releasedTrunkCondition!, undefined, this.workflow.dependencies.trunkFailures);
-    validateProjectShareTree(project, shares, released.length || conditional.length ? await context.store.orders.projectOrders(project.id) : []);
-    if (!shares.some(value => value.id === share.id && value.revision === share.revision)) orderConflict("原项目份额不是当前持久版本");
+    const orders = released.length || conditional.length ? await context.store.orders.projectOrders(project.id) : [];
+    validateProjectShareTree(project, shares, orders);
+    return orders;
   }
   async lockForAcceptanceIn(context: OrdersContext, quote: Quote, share: DemandShare, order: Order) {
     if (order.kind !== "transport") return undefined;
@@ -219,9 +227,20 @@ export class OrdersProjects {
       contractIds: [...new Set([...previous.contractIds, order.id])], evidence });
     await context.store.orders.saveProject(value, previous.revision); return value;
   }
-  lookup(principal: CorePrincipal, sourceShareId: string) {
+  lookup(principal: CorePrincipal, sourceShareId: string): Promise<ProjectLookup> {
     return this.workflow.execution.run({ principal, permission: "orders:self", purpose: "business" },
-      (store, access) => this.lookupIn(this.workflow.context(principal, { store, access }), sourceShareId));
+      async (store, access) => {
+        const context = this.workflow.context(principal, { store, access }), lookup = await this.lookupIn(context, sourceShareId);
+        if (lookup.status !== "configured" || !lookup.project.modeLockedAt) return lookup;
+        try {
+          const rebookings = await this.rebookingsIn(context, lookup.project);
+          return rebookings ? { ...lookup, rebookings } : lookup;
+        } catch (error) {
+          // 补充视图无可靠来源时不展示合同链接；原项目与独立合同仍可按原入口读取。
+          if (!(error instanceof MultimodalError)) throw error;
+          return { ...lookup, rebookings: { status: "unavailable" } };
+        }
+      });
   }
   /** 原本人项目读取可参加已有 Task 事务；来源份额和客户归属沿普通入口。 */
   async lookupIn(context: OrdersContext, sourceShareId: string) {
@@ -238,16 +257,71 @@ export class OrdersProjects {
     const order = await context.store.orders.acceptedOrder(share.id);
     return ProjectLookup.parse(order?.kind === "transport" ? { status: "legacy", project: legacyProject(order) } : { status: "unconfigured" });
   }
+  /** 只读取原解除造成的重订份额；拆分沿现行叶份额读，已成交后再次解除另有自己的记录。 */
+  private async rebookingsIn(context: OrdersContext, project: TransportProject) {
+    const shares = (await context.store.orders.projectShares(project.id)).filter(value => value.projectScope?.configurationRevision === project.configurationRevision);
+    const released = shares.filter(value => value.releasedContract || value.releasedTrunkCondition);
+    if (!released.length) return;
+    const orders = await this.verifyShareTreeIn(context, project, shares), byOrder = new Map(orders.map(value => [value.id, value]));
+    const byShare = new Map(shares.map(value => [value.id, value])), children = new Map<string, DemandShare[]>();
+    for (const share of shares) if (share.parentShareId) {
+      const siblings = children.get(share.parentShareId) ?? [];
+      siblings.push(share); children.set(share.parentShareId, siblings);
+    }
+    const readableTrade = async (share: DemandShare | undefined) => {
+      const order = share?.orderId ? byOrder.get(share.orderId) : undefined, quote = order?.acceptedQuote;
+      if (!share || share.state !== "accepted" || !order || !quote || order.kind !== "transport" || order.state === "received"
+        || order.tenantId !== project.tenantId || order.demandId !== project.demandId || order.shareId !== share.id || !project.contractIds.includes(order.id)
+        || order.customerUserId !== project.requesterUserId || !order.acceptedAt || quote.id !== order.quoteId || quote.id !== share.acceptedQuoteId
+        || quote.version !== order.quoteVersion || quote.state !== "accepted" || !quote.releasedAt || quote.acceptedAt !== order.acceptedAt
+        || quote.tenantId !== order.tenantId || quote.enterpriseId !== order.enterpriseId || quote.customerId !== order.customerId
+        || quote.customerUserId !== order.customerUserId || quote.demandId !== order.demandId || quote.shareId !== share.id
+        || JSON.stringify(order.projectScope) !== JSON.stringify(projectSnapshot(project, share))
+        || JSON.stringify(quote.projectScope) !== JSON.stringify(order.projectScope)) return orderConflict("原重订成交合同与报价、份额或项目版本不一致");
+      await this.workflow.customerParty(context, order.enterpriseId, order.customerId, order.customerUserId);
+      return { order, quoteId: quote.id };
+    };
+    const rows = [];
+    for (const share of released) {
+      const source = share.releasedContract ?? share.releasedTrunkCondition!;
+      const { order, quoteId } = await readableTrade(share.parentShareId ? byShare.get(share.parentShareId) : undefined);
+      const at = share.releasedContract ? order.contractAdjustments?.find(value => value.id === share.releasedContract?.adjustmentId)?.appliedAt : order.trunkFailureRelease?.appliedAt;
+      if (order.id !== source.orderId || !at || !share.projectScope) return orderConflict("重订份额缺少原合同解除时间及范围");
+      const pending = [share], currentShares = [];
+      while (pending.length) {
+        const value = pending.pop()!;
+        if (value.state === "split") { pending.push(...children.get(value.id)!); continue; }
+        if (value.state !== "accepted" && (value.orderId || value.acceptedQuoteId)) return orderConflict("未成交的重订份额夹带成交引用");
+        const trade = value.state === "accepted" ? await readableTrade(value) : null;
+        currentShares.push({ id: value.id, revision: value.revision, state: value.state, cargo: value.allocations,
+          trade: trade ? { orderId: trade.order.id, quoteId: trade.quoteId } : null });
+      }
+      rows.push({ shareId: share.id, scopeId: share.projectScope.scopeId, currentShares,
+        release: { orderId: order.id, quoteId, orderRevision: source.orderRevision, at, kind: share.releasedContract ? "contract_adjustment" : "trunk_failure" } });
+    }
+    return ProjectRebookings.parse({ status: "available", rows });
+  }
   async contractScopeIn(context: OrdersContext, order: Order) {
     if (order.tenantId !== context.access.tenantId) orderDenied("原合同不属于当前租户");
-    if (!order.projectScope) return { mode: "SINGLE_LEAD" as const, source: "legacy_contract" as const, project: legacyProject(order), scope: null };
+    if (!order.projectScope) return { mode: "SINGLE_LEAD" as const, source: "legacy_contract" as const, project: legacyProject(order), scope: null, release: null, releasedContracts: [] };
     const project = await context.store.orders.project(order.projectScope.projectId);
     if (!project || project.tenantId !== order.tenantId || project.requesterUserId !== order.customerUserId || !project.contractIds.includes(order.id)
       || project.mode !== order.projectScope.mode || project.configurationRevision !== order.projectScope.configurationRevision) orderConflict("合同的原项目及范围关联不完整");
     const share = await this.workflow.get(context, "share", order.shareId);
-    await this.assertShareTreeIn(context, project!, share);
+    const shares = await this.assertShareTreeIn(context, project!, share);
     if (share.orderId !== order.id || share.state !== "accepted" || JSON.stringify(projectSnapshot(project!, share)) !== JSON.stringify(order.projectScope)
       || JSON.stringify(order.acceptedQuote?.projectScope) !== JSON.stringify(order.projectScope)) orderConflict("合同的当前货物份额和已接受范围不一致");
-    return { mode: project!.mode, source: "customer_confirmed" as const, project: project!, scope: order.projectScope };
+    const successors = shares.filter(value => value.parentShareId === share.id && value.projectScope?.configurationRevision === project!.configurationRevision);
+    const releasedContracts = successors.flatMap(value => value.releasedContract ? [value.releasedContract] : []);
+    if ((order.contractAdjustments ?? []).some(adjustment => adjustment.releasedShare
+      && !releasedContracts.some(reference => reference.adjustmentId === adjustment.id && reference.operationId === adjustment.operationId)))
+      orderConflict("原合同调整缺少对应的重订份额，不能据此继续运输或结清");
+    // 部分减量仍是一份有效承运合同；仅全部有效量归零时沿最后一次核实的原结果解除。
+    const complete = !activeOrderAllocations(order).length;
+    const finalAdjustment = complete ? [...releasedContracts].sort((a, b) => b.orderRevision - a.orderRevision)[0] : undefined;
+    const trunk = complete ? successors.find(value => value.releasedTrunkCondition)?.releasedTrunkCondition : undefined;
+    const release = finalAdjustment ? { kind: "contract_adjustment" as const, reference: finalAdjustment }
+      : trunk ? { kind: "trunk_failure" as const, reference: trunk } : null;
+    return { mode: project!.mode, source: "customer_confirmed" as const, project: project!, scope: order.projectScope, release, releasedContracts };
   }
 }

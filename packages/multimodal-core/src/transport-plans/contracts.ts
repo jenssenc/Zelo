@@ -30,6 +30,11 @@ export const TransportPlanSchema = z.object({ ...stamp, state: z.enum(["draft", 
   confirmedBy: PlatformId.nullable(), confirmedAt: At.nullable(), confirmationEvidence: TransportEvidence.nullable() }).strict();
 export type TransportPlan = z.infer<typeof TransportPlanSchema>;
 /** 逆向组织只引用原实际接回及其唯一收据；原签收和项目首接不重建。 */
+export const ReverseUncollectedOrigin = z.object({ incidentId: Id, reportOperationId: Id, closedDeliveryId: Id, closedDeliveryRevision: TransportRevision,
+  custodianEnterpriseId: Id.optional(),
+  waybillId: Id, waybillRevision: TransportRevision, arrivedAt: At, heldPositionId: Id, heldPositionRevision: TransportRevision,
+  holdId: Id, holdRevision: TransportRevision }).strict();
+export type ReverseUncollectedOrigin = z.infer<typeof ReverseUncollectedOrigin>;
 export const ReversePlanSourceSchema = z.object({ tenantId: PlatformId, enterpriseId: Id, orderId: Id, projectId: Id.nullable(),
   pickupId: Id, pickupRevision: TransportRevision, pickupOperationId: Id, pickupMovementId: Id, incidentId: Id, occurredAt: At,
   customerDecision: z.object({ operationId: Id, revision: TransportRevision, userId: PlatformId, decidedAt: At }).strict(),
@@ -40,8 +45,8 @@ export const ReversePlanSourceSchema = z.object({ tenantId: PlatformId, enterpri
   nodes: z.array(z.object({ reference: TransportReference, title, address: TransportEvidence }).strict()).min(2).max(200),
   segments: z.array(PlanSegment).min(1).max(100), flows: z.array(PlanFlow).min(1).max(500),
   origins: z.array(CargoLine.extend({ positionId: Id, positionRevision: TransportRevision, batchId: Id,
-    deliveredPositionId: Id, deliveredPositionRevision: TransportRevision, deliveryId: Id, deliveryRevision: TransportRevision,
-    deliveryMovementId: Id, deliveryOperationId: Id }).strict()).min(1).max(100),
+    deliveredPositionId: Id.optional(), deliveredPositionRevision: TransportRevision.optional(), deliveryId: Id.optional(), deliveryRevision: TransportRevision.optional(),
+    deliveryMovementId: Id.optional(), deliveryOperationId: Id.optional(), uncollectedOrigin: ReverseUncollectedOrigin.optional() }).strict()).min(1).max(100),
   sourceHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 export type ReversePlanSource = z.infer<typeof ReversePlanSourceSchema>;
 export const ReversePlanAvailabilitySchema = z.object({ orderRevision: TransportRevision, projectRevision: TransportRevision.nullable(),
@@ -69,7 +74,7 @@ export const CargoLocation = z.discriminatedUnion("kind", [
 ]);
 export type CargoLocation = z.infer<typeof CargoLocation>;
 export const CargoPositionSchema = z.object({ ...stamp, state: z.literal("recorded"), batchId: Id, lineId: Id, unit: CargoQuantityUnit,
-  quantity: TransportQuantity, location: CargoLocation, reverseCustody: ContractReverseCustody.optional() }).strict();
+  quantity: TransportQuantity, location: CargoLocation, reverseCustody: ContractReverseCustody.optional(), uncollectedReturnId: Id.optional() }).strict();
 export type CargoPosition = z.infer<typeof CargoPositionSchema>;
 export const CargoMeasurement = z.object({ gross: TransportQuantity.nullable(), tare: TransportQuantity.nullable(), net: TransportQuantity.nullable(),
   weightUnit: z.enum(["kg", "tonne"]), volumeM3: TransportQuantity.nullable(), measuredAt: At, source: title,

@@ -42,6 +42,8 @@ export class ProjectCargoExecutionTransactions {
       planConflict("实际保管或预留不属于本执行企业和原合同，须先完成真实双边交接");
     if ("executorEnterpriseId" in value && (value.planId !== scope.plan.id || value.segmentId !== scope.segment.id || value.flowId !== scope.flow.id
       || value.commissionId !== (scope.commission?.id ?? null))) planConflict("原预留与准确执行依据不符");
+    if ("custodianEnterpriseId" in value && value.uncollectedReturnId)
+      planConflict("原未提货退运货物只供同次逆向执行领用");
     if ("custodianEnterpriseId" in value && value.location.kind === "node" && value.receivingCommissionId && value.receivingCommissionId !== scope.commission?.id)
       planConflict("节点实收指定原接受委托，不能转给其他委托领用");
     if ("custodianEnterpriseId" in value && value.location.kind === "waybill" && value.sourceFlowId !== scope.flow.id)

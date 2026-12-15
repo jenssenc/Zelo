@@ -5,6 +5,7 @@ import { Id } from "../enterprise-contracts";
 import { planConflict, positionAvailability, quantity } from "../transport-plans/rules";
 import type { ExceptionsWorkflow } from "./context";
 import type { ReverseTransportArrangements } from "./reverse-arrangements";
+import { isReversePickupKind } from "./contracts";
 import { ReverseReturnPreparation, ReverseReturnPreparationQuery, type ReverseReturnWaybill } from "./reverse-return-contracts";
 
 export class ReverseTransportReturns {
@@ -16,8 +17,9 @@ export class ReverseTransportReturns {
         order = await this.workflow.order(context, pickup.orderId), incident = await this.workflow.get(context, "incident", pickup.incidentId);
       await this.workflow.owner(context, order, enterpriseId, "exceptions:read");
       await this.workflow.assertReadIn(context, { kind: "disposition", value: pickup }, enterpriseId);
-      if (pickup.kind !== "reverse_delivery" || pickup.state !== "executed" || !pickup.reverseArrangement || !pickup.occurredAt
-        || !pickup.movementId || incident.state !== "open" || incident.category !== "return" || !incident.resolutionIds.includes(pickup.id))
+      if (!isReversePickupKind(pickup.kind) || pickup.state !== "executed" || !pickup.reverseArrangement || !pickup.occurredAt
+        || !pickup.movementId || incident.state !== "open" || (pickup.kind === "reverse_uncollected" ? !incident.nonCollection : incident.category !== "return")
+        || !incident.resolutionIds.includes(pickup.id))
         planConflict("须选择未办结退回异常中已实际完成的原接回，申请和草稿不能准备最终退回");
       const { plan, receiver } = await this.arrangements.returnPlanFactsIn(context, pickup), finalFlows = new Set(plan.flows
         .filter(flow => !plan.flows.some(next => next.sources.some(source => source.flowId === flow.id))).map(flow => flow.id)),

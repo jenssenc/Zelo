@@ -76,6 +76,7 @@ export const DeliverySchema = z.object({ ...stamp, state: z.enum(["offered", "pr
   customerPickup: z.literal(true).optional(), pickupCheck: DeliveryPickupCheck.optional(),
   movementId: Id.nullable(), deliveredPositionIds: z.array(Id).max(100), incidentIds: z.array(Id).max(300),
   resultWaybillRevision: Revision.optional(),
+  nonCollectionIncidentId: Id.optional(),
   cancelledAt: At.nullable(), cancelEvidence: Evidence.nullable() }).strict();
 export type Delivery = z.infer<typeof DeliverySchema>;
 export const OfferDelivery = z.object({ operationId: Id, waybillId: Id, expectedWaybillRevision: Revision,
@@ -102,13 +103,33 @@ export const DeliveryConfirmationPreview = z.object({ delivery: DeliverySchema, 
 export type DeliveryConfirmationPreview = z.infer<typeof DeliveryConfirmationPreview>;
 export const IncidentKind = z.enum(["refusal", "shortage", "damage", "delay", "loss", "return", "other"]);
 export const IncidentAffected = z.object({ positionId: Id, lineId: Id, unit: CargoLine.shape.unit, quantity: Quantity, holdId: Id.nullable() }).strict();
+const nonCollectionFacts = { reason: z.enum(["recipient_absent", "uncollected"]), waitingSince: At,
+  contactOutcome: z.enum(["reached", "unreachable"]), cargoCondition: z.enum(["intact", "damaged", "unknown"]) };
+export const DELIVERY_NON_COLLECTION_LABELS = {
+  reason: { recipient_absent: "收货人未到场", uncollected: "无人提货" },
+  contactOutcome: { reached: "已取得联系", unreachable: "联系未果" },
+  cargoCondition: { intact: "外观完好", damaged: "发现破损", unknown: "货况待核" }
+} as const;
+export const DeliveryNonCollection = z.object({ ...nonCollectionFacts, offerRevision: Revision, waybillRevision: Revision,
+  arrivedAt: At, node: TransportReference, reportOperationId: Id.optional() }).strict();
+const NonCollectionSupervisionStep = z.object({ operationId: Id, recordedAt: At, userId: PlatformId,
+  nextFollowUpAt: At.nullable(), evidence: Evidence }).strict();
+const NonCollectionSupervisionRecord = z.object({
+  request: NonCollectionSupervisionStep.extend({ proposalId: Id, proposalRevision: Revision }).strict(),
+  handler: NonCollectionSupervisionStep.nullable()
+}).strict();
+export const TakeNonCollectionSupervision = ExceptionAction.extend({ nextFollowUpAt: At.nullable() }).strict();
+export const RequestNonCollectionSupervision = TakeNonCollectionSupervision.extend({ proposalId: Id, expectedProposalRevision: Revision }).strict();
 export const IncidentSchema = z.object({ ...stamp, state: z.enum(["open", "resolved"]), category: IncidentKind,
   deliveryId: Id.nullable(), waybillId: Id.nullable(), occurredAt: At, description: Evidence, evidence: Evidence,
+  nonCollection: DeliveryNonCollection.optional(), supervision: NonCollectionSupervisionRecord.optional(),
   affected: z.array(IncidentAffected).max(100), resolutionIds: z.array(Id).max(1000),
   resolvedAt: At.nullable(), resolutionEvidence: Evidence.nullable(), liability: z.literal("undetermined") }).strict();
 export type Incident = z.infer<typeof IncidentSchema>;
 export const ReportIncident = z.object({ operationId: Id, orderId: Id, waybillId: Id.nullable(), category: IncidentKind,
   occurredAt: At, description: Evidence, evidence: Evidence }).strict();
+export const ReportOperatorIncident = ReportIncident.extend({ nonCollection: z.object({ ...nonCollectionFacts,
+  deliveryId: Id, expectedDeliveryRevision: Revision }).strict().optional() }).strict();
 export const IncidentDraftSource = z.object({ orderId: Id, orderRevision: Revision, waybillId: Id.nullable(), waybillRevision: Revision.nullable(),
   operatorEnterpriseId: Id, projectId: Id.nullable() }).strict();
 export const IncidentDraftSchema = z.object({ ...stamp, state: z.enum(["draft", "submitted", "withdrawn"]), requesterEnterpriseId: Id.nullable(),
@@ -120,7 +141,9 @@ export const SaveIncidentDraft = ReportIncident.extend({ id: Id.optional(), expe
 export const IncidentDraftPreview = z.object({ draft: IncidentDraftSchema, current: IncidentDraftSource, previewHash: z.string().regex(/^[a-f0-9]{64}$/),
   businessEffect: z.literal("report_only"), liability: z.literal("undetermined") }).strict();
 export const SubmitIncidentDraft = ExceptionAction.extend({ previewHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
-export const DispositionKind = z.enum(["release", "confirmed_loss", "reverse_delivery", "confirmed_return", "origin_return"]);
+export const DispositionKind = z.enum(["release", "confirmed_loss", "reverse_delivery", "confirmed_return", "origin_return", "reverse_uncollected"]);
+export const isReversePickupKind = (kind: unknown): kind is "reverse_delivery" | "reverse_uncollected" => kind === "reverse_delivery" || kind === "reverse_uncollected";
+const UncollectedUnloadMeasurements = z.array(z.object({ positionId: Id, measurement: CargoMeasurement }).strict()).min(1).max(100);
 export const DispositionLine = z.object({ positionId: Id, expectedRevision: Revision, quantity: Quantity, holdId: Id.nullable() }).strict();
 export const DispositionReference = z.object({ id: Id, revision: Revision }).strict();
 export const DispositionSchema = z.object({ ...stamp, state: z.enum(["proposed", "accepted", "rejected", "executed", "withdrawn", "superseded"]), incidentId: Id,
@@ -128,8 +151,10 @@ export const DispositionSchema = z.object({ ...stamp, state: z.enum(["proposed",
   node: TransportReference.nullable(), reversePlanId: Id.nullable(), reverseWaybillId: Id.nullable(),
   reverseArrangement: ReverseTransportArrangementSchema.optional(), reversePickupDispositionId: Id.optional(),
   originReturnConfirmation: OriginReturnConfirmation.optional(),
+  uncollectedUnloadMeasurements: UncollectedUnloadMeasurements.optional(),
   reverseReturnHandover: ReverseReturnHandover.optional(), reverseReturnConfirmation: ReverseReturnConfirmation.optional(),
   resultWaybill: z.object({ id: Id, revision: Revision, state: z.enum(["arrived", "completed"]) }).strict().optional(),
+  uncollectedForwardWaybill: z.object({ id: Id, revision: Revision }).strict().optional(),
   customerDecision: z.object({ decision: z.enum(["accept", "reject"]), userId: PlatformId, decidedAt: At, evidence: Evidence, operationId: Id.optional() }).strict().nullable(),
   occurredAt: At.nullable(), movementId: Id.nullable(), targetPositionIds: z.array(Id).max(100),
   executionEvidence: Evidence.nullable(), counterpartyReceipt: z.object({ signedBy: title, signedAt: At, identityEvidence: Evidence, evidence: Evidence }).strict().nullable(),
@@ -137,12 +162,20 @@ export const DispositionSchema = z.object({ ...stamp, state: z.enum(["proposed",
   supersedes: DispositionReference.nullable().optional(),
   supersededBy: DispositionReference.extend({ operationId: Id, by: PlatformId, at: At, evidence: Evidence }).strict().nullable().optional() }).strict();
 export type Disposition = z.infer<typeof DispositionSchema>;
+export const NonCollectionSupervisionPreparation = z.object({ incidentId: Id, incidentRevision: Revision, enterpriseId: Id,
+  canRequest: z.boolean(), canTakeOver: z.boolean(),
+  proposals: z.array(z.object({ id: Id, revision: Revision, kind: DispositionKind, createdAt: At }).strict()).max(1000) }).strict();
 export const ProposeDisposition = z.object({ operationId: Id, incidentId: Id, expectedIncidentRevision: Revision, kind: DispositionKind,
   lines: z.array(DispositionLine).min(1).max(100), reason: Evidence, evidence: Evidence, node: TransportReference.nullable(),
   reversePlanId: Id.nullable(), reverseWaybillId: Id.nullable(), reverseArrangement: ReverseTransportArrangementInput.optional(),
   reversePickupDispositionId: Id.optional(), supersedes: DispositionReference.optional() }).strict();
 export const DecideDisposition = ExceptionAction.extend({ decision: z.enum(["accept", "reject"]) }).strict();
-export const ExecuteDisposition = ExceptionAction.extend({ occurredAt: At, counterpartyReceipt: DispositionSchema.shape.counterpartyReceipt }).strict();
+export const ExecuteDisposition = ExceptionAction.extend({ occurredAt: At, counterpartyReceipt: DispositionSchema.shape.counterpartyReceipt,
+  uncollectedUnloadMeasurements: UncollectedUnloadMeasurements.optional() }).strict();
+export const UncollectedCustodyWork = z.object({ enterpriseId: Id, deliveryId: Id, waybillId: Id,
+  unloads: z.array(z.object({ id: Id, revision: Revision, signer: title, lines: z.array(z.object({ positionId: Id, title,
+    unit: CargoLine.shape.unit, quantity: Quantity }).strict()).min(1).max(100) }).strict()).max(1000),
+  handoffs: z.array(z.object({ commissionId: Id, supplierEnterpriseId: Id, custodyDispositionId: Id }).strict()).max(1000) }).strict();
 export const ExceptionRecordKind = z.enum(["authority", "delivery", "incident", "incident_draft", "disposition", "change_request", "policy", "claim", "emergency_plan", "emergency"]);
 export type ExceptionRecordKind = z.infer<typeof ExceptionRecordKind>;
 export const ExceptionRecordSchema = z.discriminatedUnion("kind", [
@@ -169,7 +202,7 @@ export type OperatorExceptionsQuery = z.infer<typeof OperatorExceptionsQuery>;
 export const ExceptionsPage = z.object({ rows: z.array(ExceptionRecordSchema), total: z.number().int().min(0) }).strict();
 export const ExceptionsReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id, actorEnterpriseId: Id.nullable(),
   orderId: Id, requesterUserId: PlatformId, incidentId: Id.optional(), action: z.enum(["grant_authority", "revoke_authority", "offer_delivery", "issue_delivery_release", "verify_delivery_pickup", "confirm_delivery", "cancel_delivery", "record_delivery_proxy", "verify_delivery_proxy",
-    "report_incident", "save_incident_draft", "submit_incident_draft", "withdraw_incident_draft", "propose_disposition", "withdraw_disposition", "decide_disposition", "execute_disposition", "confirm_origin_return", "handover_reverse_return", "confirm_reverse_return", "resolve_incident", "save_change_request", "submit_change_request", "withdraw_change_request", "respond_change_request", "offer_change_agreement", "decide_change_agreement", "apply_change_contract", "apply_change_commissions", "respond_reverse_custody",
+    "report_incident", "request_non_collection_supervision", "take_non_collection_supervision", "save_incident_draft", "submit_incident_draft", "withdraw_incident_draft", "propose_disposition", "withdraw_disposition", "decide_disposition", "execute_disposition", "execute_uncollected_unload", "confirm_origin_return", "handover_reverse_return", "confirm_reverse_return", "resolve_incident", "save_change_request", "submit_change_request", "withdraw_change_request", "respond_change_request", "offer_change_agreement", "decide_change_agreement", "apply_change_contract", "apply_change_commissions", "respond_reverse_custody",
     "save_policy", "verify_policy", "cancel_policy", "withdraw_policy", "submit_claim", "offer_claim", "decide_claim", "withdraw_claim", "reject_claim",
     "save_emergency_plan", "activate_emergency_plan", "retire_emergency_plan", "record_emergency", "decide_emergency", "close_emergency"]),
   contractAdjustment: ContractAdjustmentResultReference.optional(),
@@ -182,13 +215,15 @@ export const EXCEPTION_PERMISSIONS = ["exceptions:read", "exceptions:manage", "e
 export type ExceptionPermission = typeof EXCEPTION_PERMISSIONS[number];
 export const FulfillmentBalanceSchema = z.object({ lineId: Id, unit: CargoLine.shape.unit, contracted: Quantity, received: Quantity, unreceived: Quantity,
   delivered: Quantity, returned: Quantity, lost: Quantity, atNodes: Quantity, inCustody: Quantity, handedOver: Quantity.optional() }).strict();
+const ProjectReleaseStatus = z.enum(["cleared", "pending_transport"]);
 export const ProjectFulfillmentStatusSchema = z.object({ projectId: Id, quantitySettled: z.boolean(), fulfillmentComplete: z.boolean(),
   balances: z.array(FulfillmentBalanceSchema), contracts: z.array(z.object({ orderId: Id, enterpriseId: Id, number: title,
-    quantitySettled: z.boolean(), fulfillmentComplete: z.boolean() }).strict()) }).strict();
+    quantitySettled: z.boolean(), fulfillmentComplete: z.boolean(), projectReleaseStatus: ProjectReleaseStatus.optional() }).strict()) }).strict();
 export type ProjectFulfillmentStatus = z.infer<typeof ProjectFulfillmentStatusSchema>;
 export const FulfillmentStatusSchema = z.object({ orderId: Id, quantitySettled: z.boolean(), fulfillmentComplete: z.boolean(),
-  projectId: Id.optional(), project: ProjectFulfillmentStatusSchema.optional(),
+  projectId: Id.optional(), project: ProjectFulfillmentStatusSchema.optional(), projectReleaseStatus: ProjectReleaseStatus.optional(),
   pendingOriginReturnDispositionIds: z.array(Id).optional(),
+  pendingUncollectedReturnDispositionIds: z.array(Id).optional(),
   openIncidentIds: z.array(Id), pendingDeliveryIds: z.array(Id), pendingDispositionIds: z.array(Id), pendingChangeRequestIds: z.array(Id), pendingClaimIds: z.array(Id), pendingEmergencyIds: z.array(Id), balances: z.array(FulfillmentBalanceSchema) }).strict();
 export type FulfillmentStatus = z.infer<typeof FulfillmentStatusSchema>;
 export const DeliveryOptionsSchema = z.object({ orderId: Id, paymentCheck: DeliveryPaymentCheck.optional(), deliveryMethod: ContractDeliveryMethod.optional(), rows: z.array(z.object({ waybillId: Id, waybillRevision: Revision, number: title,

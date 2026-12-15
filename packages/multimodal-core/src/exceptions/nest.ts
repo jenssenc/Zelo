@@ -351,6 +351,19 @@ export class ExceptionsController {
   exceptionsReport(@Param() params: unknown, @Body() body: unknown) {
     return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsReport(who, params, body));
   }
+  @Get(HTTP.exceptionsNonCollectionSupervision.path) @Header("Cache-Control", "no-store")
+  exceptionsNonCollectionSupervision(@Param() params: unknown) {
+    return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsNonCollectionSupervision(who, params));
+  }
+  @Post(HTTP.exceptionsRequestNonCollectionSupervision.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  exceptionsRequestNonCollectionSupervision(@Param() params: unknown, @Body() body: unknown) {
+    return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsRequestNonCollectionSupervision(who, params, body));
+  }
+  @Post(HTTP.exceptionsTakeNonCollectionSupervision.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  exceptionsTakeNonCollectionSupervision(@Param() params: unknown, @Body() body: unknown) {
+    return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsTakeNonCollectionSupervision(who, params, body));
+  }
+
   @Post(HTTP.exceptionsPropose.path) @HttpCode(200) @Header("Cache-Control", "no-store")
   exceptionsPropose(@Param() params: unknown, @Body() body: unknown) {
     return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsPropose(who, params, body));
@@ -367,6 +380,15 @@ export class ExceptionsController {
   exceptionsExecute(@Param() params: unknown, @Body() body: unknown) {
     return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsExecute(who, params, body));
   }
+  @Get(HTTP.exceptionsUncollectedWork.path) @Header("Cache-Control", "no-store")
+  exceptionsUncollectedWork(@Param() params: unknown) {
+    return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsUncollectedWork(who, params));
+  }
+  @Post(HTTP.exceptionsUncollectedUnload.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  exceptionsUncollectedUnload(@Param() params: unknown, @Body() body: unknown) {
+    return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsUncollectedUnload(who, params, body));
+  }
+
   @Post(HTTP.exceptionsResolve.path) @HttpCode(200) @Header("Cache-Control", "no-store")
   exceptionsResolve(@Param() params: unknown, @Body() body: unknown) {
     return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsResolve(who, params, body));

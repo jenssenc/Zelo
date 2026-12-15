@@ -19,6 +19,8 @@ import { assertOriginReturnReceiptIn } from "./origin-return-receipts";
 import { assertDispositionDecisionReceiptIn } from "./disposition-supersession";
 
 import { assertReverseCustodyReceiptIn } from "./reverse-custody-facts";
+import { assertNonCollectionSupervisionReceiptIn } from "./non-collection-supervision";
+import { uncollectedCustodian, uncollectedReportIn } from "./uncollected-reverse-source";
 
 export function exceptionDenied(message: string): never { throw new MultimodalError("denied", message); }
 export class ExceptionsWorkflow {
@@ -54,12 +56,15 @@ export class ExceptionsWorkflow {
     await this.project(context, value); return value;
   }
   async project(context: ExceptionsContext, order: Order): Promise<TransportProject | null> {
+    return (await this.projectAuthority(context, order))?.project ?? null;
+  }
+  async projectAuthority(context: ExceptionsContext, order: Order) {
     this.context(context.principal, context);
     if (!order.projectScope) return null;
     if (!this.dependencies.orders) planConflict("原项目合同范围参加者尚未接通");
     const authority = await this.dependencies.orders!.projects.contractScopeIn(context, order);
-    if (authority.source !== "customer_confirmed") planConflict("项目合同缺少原已接受范围");
-    return authority.project;
+    if (authority.source !== "customer_confirmed") return planConflict("项目合同缺少原已接受范围");
+    return authority;
   }
   async customer(context: ExceptionsContext, order: Order, write = false) {
     this.require(context, "orders:self");
@@ -226,6 +231,11 @@ export class ExceptionsWorkflow {
       if (!receipt.actorEnterpriseId || context.access.supervisionRead) exceptionDenied("原保管答复只供当前获权办理企业核对");
       await this.enterprise(context, receipt.actorEnterpriseId, "exceptions:read"); return;
     }
+    if (receipt.action === "execute_uncollected_unload") {
+      if (!receipt.actorEnterpriseId || context.access.supervisionRead) return exceptionDenied("仅实际受托保管方可读本次卸货收据");
+      await this.enterprise(context, receipt.actorEnterpriseId, "exceptions:read");
+      return;
+    }
     if (receipt.action === "handover_reverse_return") {
       if (!receipt.actorEnterpriseId) exceptionDenied("原交出缺少实际保管企业");
       await this.enterprise(context, receipt.actorEnterpriseId!, "exceptions:read");
@@ -249,6 +259,19 @@ export class ExceptionsWorkflow {
     await assertOriginReturnReceiptIn(context, receipt);
     await assertReverseReturnReceiptIn(context, receipt);
     await assertReverseCustodyReceiptIn(context, receipt);
+    await assertNonCollectionSupervisionReceiptIn(context, receipt);
+    if (receipt.action === "report_incident" && receipt.records.length > 1) {
+      const [report, close] = receipt.records, repo = context.store.exceptions;
+      if (receipt.records.length !== 2 || report.kind !== "incident" || report.revision !== 1 || close.kind !== "delivery")
+        exceptionDenied("原未提货收据须同时关联首次报告与结束的待签批次");
+      const incident = await repo.version("incident", report.id, report.revision), delivery = await repo.version("delivery", close.id, close.revision);
+      if (!incident?.nonCollection || incident.state !== "open" || incident.deliveryId !== close.id || !delivery || delivery.state !== "cancelled"
+        || delivery.nonCollectionIncidentId !== report.id || delivery.revision !== incident.nonCollection.offerRevision + 1
+        || (incident.nonCollection.reportOperationId && incident.nonCollection.reportOperationId !== receipt.operationId)
+        || delivery.waybillId !== incident.waybillId || delivery.operatorEnterpriseId !== incident.operatorEnterpriseId
+        || ![order.enterpriseId, delivery.operatorEnterpriseId].some(id => id === receipt.actorEnterpriseId))
+        exceptionDenied("原未提货报告与准确结束批次的历史不符");
+    }
     if (receipt.action === "issue_delivery_release") {
       const reference = receipt.records[0];
       if (receipt.records.length !== 1 || reference.kind !== "delivery") return planConflict("原放货指令须只关联本次签发批次");
@@ -297,6 +320,27 @@ export class ExceptionsWorkflow {
           || JSON.stringify(bill.projectExecution) !== JSON.stringify(saved.projectExecution) || !["arrived", "completed"].includes(bill.state)
           || bill.updatedBy !== saved.updatedBy || Date.parse(bill.updatedAt) !== Date.parse(saved.updatedAt))
           exceptionDenied("原签收收据缺少同次准确运单结果历史");
+      }
+      if (receipt.action === "execute_uncollected_unload") {
+        if (receipt.records.length !== 1 || reference.kind !== "disposition" || !("reverseArrangement" in saved)
+          || saved.kind !== "reverse_uncollected" || saved.state !== "executed" || !saved.movementId)
+          return exceptionDenied("原受托卸货收据须关联本次已执行的唯一处置版本");
+        const origin = uncollectedCustodian(saved), report = await uncollectedReportIn(context, this, order, saved.incidentId);
+        if (!origin || receipt.actorEnterpriseId === order.enterpriseId || receipt.actorEnterpriseId !== origin.custodianEnterpriseId
+          || report.custodianEnterpriseId !== origin.custodianEnterpriseId || report.waybill.id !== origin.waybillId)
+          return exceptionDenied("原受托卸货不属于该企业实际保管范围");
+      }
+      if ("uncollectedForwardWaybill" in saved && saved.uncollectedForwardWaybill) {
+        const ref = saved.uncollectedForwardWaybill, origin = saved.reverseArrangement?.source.lines[0]?.uncollectedOrigin;
+        if (reference.kind !== "disposition" || !["execute_disposition", "execute_uncollected_unload"].includes(receipt.action)
+          || receipt.actorEnterpriseId !== (origin?.custodianEnterpriseId ?? order.enterpriseId) || saved.kind !== "reverse_uncollected" || saved.state !== "executed" || !origin || ref.id !== origin.waybillId || ref.revision <= origin.waybillRevision)
+          exceptionDenied("原到站卸完运单不属于本次实际退运卸货");
+        const bill = await context.store.waybills.version("waybill", ref.id, ref.revision),
+          before = await context.store.waybills.version("waybill", ref.id, ref.revision - 1);
+        if (!bill || !before || bill.reverseExecution || before.reverseExecution || bill.state !== "completed" || before.state !== "arrived"
+          || bill.orderId !== order.id || before.orderId !== order.id || bill.operatorEnterpriseId !== receipt.actorEnterpriseId
+          || bill.arrivedAt !== origin!.arrivedAt || before.arrivedAt !== bill.arrivedAt || bill.updatedBy !== saved.updatedBy || bill.updatedAt !== saved.updatedAt)
+          exceptionDenied("原退运卸货收据缺少同次正向运单的准确结束历史");
       }
       if ("resultWaybill" in saved && saved.resultWaybill) {
         if (reference.kind !== "disposition" || !["execute_disposition", "confirm_reverse_return"].includes(receipt.action) || saved.kind !== "confirmed_return" || saved.state !== "executed"

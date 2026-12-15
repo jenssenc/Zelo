@@ -50,9 +50,14 @@ export class PickupHandovers {
       const context = this.workflow.context(principal, { store, access }); await this.workflow.enterprise(context, enterpriseId, "handovers:read");
       const commission = await store.transportPlans.get("commission", commissionId);
       if (commission?.projectScope && !commission.reverseExecution) return this.project.preparationIn(context, enterpriseId, commissionId, flowId);
-      if (!commission || commission.tenantId !== access.tenantId || commission.state !== "accepted"
-        || (commission.reverseCustodyHandover?.enterpriseId ?? commission.enterpriseId) !== enterpriseId) handoverDenied("只能由原实际保管企业沿已接受运输委托准备交出");
-      const scope = await pickupHandoverScopeIn(this.workflow, context, reverseCommissionExecutionReference(commission)), facts = await pickupSourcePositionsIn(context, scope);
+      if (!commission || commission.tenantId !== access.tenantId || commission.state !== "accepted" || !commission.reverseExecution)
+        handoverDenied("只能由原实际保管企业沿已接受运输委托准备交出");
+      const plan = await store.transportPlans.get("reverse_plan", commission.planId), retained = plan?.source.origins[0]?.uncollectedOrigin?.custodianEnterpriseId;
+      if ((commission.reverseCustodyHandover?.enterpriseId ?? retained ?? commission.enterpriseId) !== enterpriseId)
+        handoverDenied("仅原实际保管方可读取待交货物");
+      const scope = await pickupHandoverScopeIn(this.workflow, context, reverseCommissionExecutionReference(commission));
+      if (scope.source.executorEnterpriseId !== enterpriseId) handoverDenied("原实际保管方已变化");
+      const facts = await pickupSourcePositionsIn(context, scope);
       if (scope.receiver.plan.state !== "confirmed") planConflict("原计划已不支持新增节点交接");
       const available = await pickupHandoverAvailabilityIn(context, scope);
       return PickupHandoverPreparation.parse({ orderId: scope.source.order.id, node: scope.node, receiverEnterpriseId: scope.receiver.executorEnterpriseId,
@@ -71,7 +76,7 @@ export class PickupHandovers {
       const previous = command.id ? await workflow.get(context, "pickup_handover", command.id) : undefined; expectPlanRevision(previous, command.expectedRevision);
       if (previous && (previous.state !== "draft" || previous.operatorEnterpriseId !== enterpriseId
         || JSON.stringify(previous.receiverExecution) !== JSON.stringify(command.receiverExecution))) planConflict("只能编辑同份接受依据的原节点交接草稿");
-      this.time(command.occurredAt, new Date(Math.max(Date.parse(scope.source.plan.source.occurredAt),
+      this.time(command.occurredAt, new Date(Math.max(Date.parse(scope.receiver.plan.source.occurredAt),
         Date.parse(scope.receiver.confirmedPlan.confirmedAt!), Date.parse(scope.receiver.commission!.respondedAt!))).toISOString());
       const value = PickupHandoverSchema.parse({ ...workflow.stamp(context, previous), enterpriseId: scope.source.order.enterpriseId, operatorEnterpriseId: enterpriseId, orderId: scope.source.order.id,
         state: "draft", receiverEnterpriseId: scope.receiver.executorEnterpriseId, receiverLegalName: scope.receiverLegalName, receiverExecution: scope.receiver.reference,

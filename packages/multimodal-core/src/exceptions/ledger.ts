@@ -7,6 +7,8 @@ import { planConflict, positive, positionAvailability, quantity, validateMeasure
 import type { Delivery, DeliveryActualLine, Disposition, Incident } from "./contracts";
 import type { ConfirmReverseReturn } from "./reverse-return-contracts";
 import type { ConfirmOriginReturn } from "./origin-return-contracts";
+import { assertUncollectedUnpackedIn } from "./uncollected-reverse-source";
+import { uncollectedCustodian } from "./uncollected-reverse-source";
 import type { ExceptionsContext } from "./ports";
 import { ExceptionCargoScope, type ExceptionCargoRecord, type ExceptionMovement, type ExceptionPosition } from "./cargo-scope";
 
@@ -56,6 +58,28 @@ export class ExceptionCargoTransactions extends ExceptionCargoScope {
       changes.push({ kind: "position", value: this.touch(context, order, position!) });
     }
     await this.save(context, order, changes);
+  }
+  async retainUncollectedIn(context: ExceptionsContext, order: Order, delivery: Delivery, incidentId: string, evidence: string): Promise<Incident["affected"]> {
+    const ids = delivery.lines.map(line => line.positionId), holdIds = new Set(delivery.holdIds);
+    if (new Set(ids).size !== ids.length || holdIds.size !== delivery.holdIds.length || holdIds.size !== ids.length)
+      planConflict("原待签货物与冻结须逐行一一对应");
+    await this.lock(context, order, ids);
+    const facts = await this.facts(context, order), changes: ExceptionCargoRecord[] = [], affected: Incident["affected"] = [];
+    for (const line of delivery.lines) {
+      const position = facts.positions.find(value => value.id === line.positionId),
+        hold = facts.holds.find(value => holdIds.has(value.id) && value.positionId === line.positionId);
+      if (!position || !this.belongs(order, position) || !hold || hold.sourceId !== delivery.id || hold.state !== "frozen"
+        || hold.lineId !== position.lineId || hold.unit !== position.unit || compare(decimal(hold.quantity), decimal(line.quantity)) !== 0
+        || position.location.kind !== "waybill" || position.location.waybillId !== delivery.waybillId || position.location.phase !== "arrived"
+        || ("projectId" in position && (position.projectId !== delivery.projectId || position.sourceFlowId !== delivery.projectExecution?.flowId
+          || position.custodianEnterpriseId !== delivery.operatorEnterpriseId || !("projectId" in hold) || hold.responsibleEnterpriseId !== position.custodianEnterpriseId)))
+        return planConflict("原待签量、冻结或实际保管位置已变化");
+      const retained = this.freeze(context, order, position, line.quantity, incidentId, "末段未提货，保留原实际保管，待确认下一处置");
+      changes.push({ kind: "hold", value: this.release(context, order, hold, evidence) }, { kind: "hold", value: retained },
+        { kind: "position", value: this.touch(context, order, position) });
+      affected.push({ positionId: position.id, lineId: position.lineId, unit: position.unit, quantity: line.quantity, holdId: retained.id });
+    }
+    await this.save(context, order, changes); return affected;
   }
   /** 读取同一原数量事实供签收核对；不锁量、不保存，不用模型或页面数量取代现有守恒断言。 */
   async confirmationLinesIn(context: ExceptionsContext, order: Order, delivery: Delivery, actuals: DeliveryActualLine[], signedAt: string) {
@@ -127,13 +151,30 @@ export class ExceptionCargoTransactions extends ExceptionCargoScope {
     }
     return this.dispositionIn(context, order, incident, disposition, command.operationId, command.occurredAt, command.evidence);
   }
-  async dispositionIn(context: ExceptionsContext, order: Order, incident: Incident, disposition: Disposition, operationId: string, occurredAt: string, evidence: string) {
+  async dispositionIn(context: ExceptionsContext, order: Order, incident: Incident, disposition: Disposition, operationId: string, occurredAt: string, evidence: string,
+    measurements?: Disposition["uncollectedUnloadMeasurements"]) {
+    const unloading = disposition.kind === "reverse_uncollected", unloadingCustodian = unloading ? uncollectedCustodian(disposition)?.custodianEnterpriseId : undefined;
+    if (unloading && (!unloadingCustodian || !measurements || measurements.length !== disposition.lines.length || new Set(measurements.map(row => row.positionId)).size !== measurements.length))
+      return planConflict("现场卸货须逐行提供本批真实计量");
     await this.lock(context, order, disposition.lines.map(value => value.positionId)); const facts = await this.facts(context, order), changes: ExceptionCargoRecord[] = [], from: CargoMovement["from"] = [], to: CargoMovement["to"] = [];
     for (const line of disposition.lines) {
       const position = facts.positions.find(value => value.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
       if (!position) planConflict("原处置数量位置不存在"); this.occurrence(position, facts.movements, occurredAt);
       const hold = line.holdId ? facts.holds.find(value => value.id === line.holdId) : null;
       if (line.holdId && (!hold || hold.state !== "frozen" || hold.sourceId !== incident.id || hold.positionId !== position.id || compare(decimal(hold.quantity), decimal(line.quantity)) !== 0)) planConflict("仅可处置本异常完整原冻结，不得借此释放其他质量或签收冻结");
+      if (unloading) {
+        const origin = disposition.reverseArrangement?.source.lines.find(source => source.positionId === position.id)?.uncollectedOrigin,
+          actual = measurements?.find(value => value.positionId === position.id);
+        if (!origin || !hold || hold.id !== origin.holdId || hold.revision !== origin.holdRevision || !actual
+          || origin.heldPositionRevision !== position.revision || position.location.kind !== "waybill" || position.location.phase !== "arrived"
+          || position.location.waybillId !== origin.waybillId || origin.incidentId !== incident.id || !disposition.node)
+          return planConflict("退运卸货须沿原到站保管位置、未提货冻结和准确现场计量");
+        const bill = await context.store.waybills.get("waybill", origin.waybillId);
+        if (!bill) return planConflict("本批原到站运单缺失");
+        await assertUncollectedUnpackedIn(context, order, bill, new Set([position.id]), facts.movements);
+        this.measured(position, { positionId: position.id, delivered: line.quantity, refused: "0", shortage: "0", damagedDelivered: "0",
+          measurement: actual.measurement, evidence }, occurredAt);
+      }
       const free = positionAvailability(position, facts.reservations, facts.holds).free;
       if (compare(positive(line.quantity, position.unit), hold ? add(free, decimal(hold.quantity)) : free) > 0) planConflict("处置量超过原位置可用量");
       if (hold) changes.push({ kind: "hold", value: this.release(context, order, hold, evidence) });
@@ -145,20 +186,32 @@ export class ExceptionCargoTransactions extends ExceptionCargoScope {
         : !["node", "waybill"].includes(position.location.kind)) planConflict("原位置状态不能执行本次逆向或损失处置");
       if (position.location.kind === "waybill" && position.location.phase !== "arrived" && disposition.kind !== "confirmed_loss") planConflict("退回须先有实际到达，不可将途中数量提前确认为退回");
       if (disposition.kind === "reverse_delivery" && !disposition.node) planConflict("已交付退回须登记真实重收节点");
-      const target = this.position(context, order, position, line.quantity, disposition.kind === "reverse_delivery" ? { kind: "node", node: disposition.node! }
+      const target = this.position(context, order, position, line.quantity, disposition.kind === "reverse_delivery" || unloading ? { kind: "node", node: disposition.node! }
         : { kind: disposition.kind === "confirmed_loss" ? "lost" : "returned", evidenceId: disposition.id });
       // 平台合同企业登记自己从收货人处实际重收；不得把此前承运企业继续写成重收后的保管方。
       if (disposition.kind === "reverse_delivery") {
         if ("projectId" in target) target.custodianEnterpriseId = order.enterpriseId;
         else target.reverseCustody = { enterpriseId: order.enterpriseId, sourceFlowId: null, receivingFlowId: null, receivingCommissionId: null };
       }
+      if (unloading) {
+        target.uncollectedReturnId = disposition.id;
+        if ("projectId" in target) {
+          target.custodianEnterpriseId = unloadingCustodian!;
+          target.sourceFlowId = null;
+          delete target.receivingFlowId; delete target.receivingCommissionId;
+        } else target.reverseCustody = { enterpriseId: unloadingCustodian!, sourceFlowId: null, receivingFlowId: null, receivingCommissionId: null };
+      }
       changes.push({ kind: "position", value: target }, { kind: "position", value: { ...this.touch(context, order, position), quantity: quantity(subtract(decimal(position.quantity), decimal(line.quantity))) } });
       from.push(this.line(position, line.quantity)); to.push(this.line(target));
     }
     let movementId: string | null = null;
     if (from.length) {
-      const movement = this.movement(context, order, { operationId, movementType: disposition.kind === "reverse_delivery" ? "reverse_delivery" : disposition.kind === "confirmed_loss" ? "loss" : "return",
+      const movement = this.movement(context, order, { operationId, movementType: unloading ? "unload" : disposition.kind === "reverse_delivery" ? "reverse_delivery" : disposition.kind === "confirmed_loss" ? "loss" : "return",
         source: { kind: "exception", id: disposition.id, revision: disposition.revision + 1 }, reversedMovementId: null, from, to, occurredAt, evidence, measurement: null });
+      if (unloadingCustodian && unloadingCustodian !== order.enterpriseId) {
+        if ("projectId" in movement) movement.actorEnterpriseId = unloadingCustodian;
+        else movement.reverseActorEnterpriseId = unloadingCustodian;
+      }
       movementId = movement.id; changes.push({ kind: "movement", value: movement });
     }
     await this.save(context, order, changes); return { movementId, targetPositionIds: to.map(value => value.positionId) };

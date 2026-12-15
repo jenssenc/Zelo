@@ -20,10 +20,12 @@ export class ReverseReturnExecution {
       || value.tenantId !== order.tenantId || value.enterpriseId !== order.enterpriseId || value.customerUserId !== order.customerUserId
       || value.projectId !== order.projectScope?.projectId || !value.reversePickupDispositionId || !value.reverseWaybillId
       || value.reverseReturnConfirmation || value.movementId || value.occurredAt || value.targetPositionIds.length
-      || incident.orderId !== order.id || incident.state !== "open" || incident.category !== "return" || !incident.resolutionIds.includes(value.id))
+      || incident.orderId !== order.id || incident.state !== "open" || !incident.resolutionIds.includes(value.id))
       return planConflict("须沿未办结异常及原货主已接受、尚未实际退回的准确方案");
     await assertReverseReturnDecisionIn(context, value);
     const basis = await this.arrangements.assertReturnProposalFactsIn(context, value);
+    if (basis.pickup.kind === "reverse_uncollected" ? !incident.nonCollection : incident.category !== "return")
+      return planConflict("最终退回须与原未提货卸货或已交付退回异常类型一致");
     return { ...basis, incident };
   }
   private async preparationIn(context: ExceptionsContext, id: string) {

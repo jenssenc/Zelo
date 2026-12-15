@@ -1,7 +1,7 @@
 /** 责任企业沿已确认方案实施未履行减量；保存完整原命令，未知结果只能核原号，回车不执行业务。 */
 import { useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, CorePage, Form, ListSection, QueryState, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest,
+import { Alert, Button, CorePage, Form, ListSection, QueryState, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest,
   type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, RecordFacts } from "@rental-os/platform-admin/ui";
 import { ExceptionsReceiptLookup, ExceptionsReceiptSchema } from "../../src/exceptions/contracts";
@@ -71,6 +71,15 @@ function ContractAdjustmentEditor() {
           ...(released ? [{ key: "released", label: "未执行份额重订", value: "原项目已形成重订份额；货主沿原份额重询价，新成交后逐方确认共同计划后继，货物不重新首接。", wide: true }] : [])]} /></ListSection>}
       {!operation.unknown && !operation.receipt && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
         {source && agreement && <><ExceptionFacts record={{ kind: "change_request", value: source.request }} />
+
+          {source.current.waybills.length > 0 && can("waybills:read") && <ListSection title="本次影响涉及的原运单">
+            <Alert type="info" title="沿原运单分别核对实际处置" description="已装未发须先真实卸回，再取消原运单并核对预留和运力释放；实际发到继续沿异常处置。返回后重读当前合同影响，运输处置不替代双方确认或合同减量。" />
+            <Table rowKey="id" dataSource={source.current.waybills} pagination={false} columns={[
+              { title: "原运单", dataIndex: "number" }, { title: "修订", dataIndex: "revision" }, { title: "状态", dataIndex: "state" },
+              { title: "操作", key: "actions", render: (_, row) => <Button disabled={query.isFetching || operation.busy || operation.unknown || editor.busy || editor.dirty}
+                onClick={() => navigate("waybills-detail", { enterpriseId, kind: "waybill", recordId: row.id })}>核对原运单处置</Button> }
+            ]} />
+          </ListSection>}
           <ListSection title="本次合同调整"><Alert type={source.availability === "available" ? "info" : "warning"}
             title={source.availability === "available" ? "仅实施已确认的未履行量" : source.availability === "already_applied" ? "本方案已有原调整结果" : "当前实施条件尚未齐备"}
             description={source.reasons.join(" ")} />

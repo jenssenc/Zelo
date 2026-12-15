@@ -7,12 +7,13 @@ import { reversePlanAncestryIn, reversePlanReceiver } from "../transport-plans/r
 import type { Order } from "../orders/contracts";
 import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict, positive, quantity, sumQuantity, validateCargoPath } from "../transport-plans/rules";
-import { DeliverySchema, type Disposition } from "./contracts";
+import { DeliverySchema, isReversePickupKind, type Disposition } from "./contracts";
 import type { ExceptionsWorkflow } from "./context";
 import type { ExceptionCargoTransactions } from "./ledger";
 import type { ExceptionsContext, ExceptionsDependencies } from "./ports";
 import { ReverseTransportArrangementInput, ReverseTransportArrangementSchema,
   type ReverseTransportArrangement } from "./reverse-arrangement-contracts";
+import { uncollectedCustodian, uncollectedReverseLinesIn } from "./uncollected-reverse-source";
 
 const sameNode = (left: { id: string; version: number }, right: { id: string; version: number }) => left.id === right.id && left.version === right.version;
 const Basis = ReverseTransportArrangementSchema.omit({ basisHash: true });
@@ -22,13 +23,21 @@ export class ReverseTransportArrangements {
   constructor(readonly workflow: ExceptionsWorkflow, readonly cargo: ExceptionCargoTransactions) {}
   private historical(disposition: Disposition) {
     const arrangement = ReverseTransportArrangementSchema.parse(disposition.reverseArrangement), { basisHash, ...saved } = arrangement;
-    if (disposition.kind !== "reverse_delivery" || !disposition.node || disposition.reversePlanId || disposition.reverseWaybillId
+    if (!isReversePickupKind(disposition.kind) || !disposition.node || disposition.reversePlanId || disposition.reverseWaybillId
       || arrangement.source.orderId !== disposition.orderId || arrangement.source.projectId !== (disposition.projectId ?? null)
       || (arrangement.source.projectId === null) !== (arrangement.source.projectRevision === null)
       || arrangement.carrier.enterpriseId !== disposition.enterpriseId || arrangement.preparedBy !== disposition.createdBy
       || Date.parse(arrangement.preparedAt) !== Date.parse(disposition.createdAt) || !sameNode(arrangement.source.pickupNode, disposition.node)
       || hash(saved) !== basisHash || arrangement.source.lines.length !== disposition.lines.length
       || new Set(arrangement.source.lines.map(line => line.positionId)).size !== arrangement.source.lines.length
+      || arrangement.source.lines.some(line => {
+        const delivered = [line.deliveryId, line.deliveryRevision, line.deliveryMovementId, line.deliveryOperationId, line.deliveredAt];
+        return disposition.kind === "reverse_uncollected" ? !line.uncollectedOrigin || delivered.some(value => value !== undefined)
+          || line.uncollectedOrigin.incidentId !== disposition.incidentId || line.uncollectedOrigin.heldPositionId !== line.positionId
+          || line.uncollectedOrigin.heldPositionRevision !== line.positionRevision
+          || !disposition.lines.some(item => item.positionId === line.positionId && item.holdId === line.uncollectedOrigin!.holdId)
+          : !!line.uncollectedOrigin || delivered.some(value => value === undefined);
+      })
       || disposition.lines.some(line => !arrangement.source.lines.some(source => source.positionId === line.positionId
         && source.positionRevision === line.expectedRevision && compare(decimal(source.quantity), decimal(line.quantity)) === 0)))
       planConflict("原逆向安排缺少相符的处置、签收分配及不可变来源");
@@ -45,13 +54,13 @@ export class ReverseTransportArrangements {
     return this.historical(disposition);
   }
   async prepareIn(context: ExceptionsContext, order: Order, lines: Disposition["lines"], node: NonNullable<Disposition["node"]>, input: unknown,
-    preparedAt = this.workflow.clock().toISOString()) {
+    preparedAt = this.workflow.clock().toISOString(), uncollectedIncidentId?: string) {
     const command = ReverseTransportArrangementInput.parse(input);
-    const value = await this.readIn(context, order, lines, node, command, context.access.userId, preparedAt);
+    const value = await this.readIn(context, order, lines, node, command, context.access.userId, preparedAt, uncollectedIncidentId);
     return ReverseTransportArrangementSchema.parse({ ...value, basisHash: hash(value) });
   }
   private async readIn(context: ExceptionsContext, order: Order, lines: Disposition["lines"], node: NonNullable<Disposition["node"]>,
-    command: ReverseTransportArrangementInput, preparedBy: string, preparedAt: string): Promise<Omit<ReverseTransportArrangement, "basisHash">> {
+    command: ReverseTransportArrangementInput, preparedBy: string, preparedAt: string, uncollectedIncidentId?: string): Promise<Omit<ReverseTransportArrangement, "basisHash">> {
     this.workflow.context(context.principal, context);
     if (!lines.length || new Set(lines.map(line => line.positionId)).size !== lines.length) planConflict("逆向安排须沿互不重复的原签收分配");
     // 当前只承诺本合同企业自营接回；其他企业须有正式逆向委托，不能拿正向委托当作退运接受。
@@ -60,8 +69,10 @@ export class ReverseTransportArrangements {
     if (!carrier || carrier.tenantId !== order.tenantId || carrier.state !== "active") planConflict("逆向承运企业当前不可经营");
     if (!plans) planConflict("原运输资格参加者尚未接通，不能确认逆向安排");
     await plans!.qualifications(context, carrier!.id, [...new Set(command.segments.map(segment => segment.mode))]);
-    const facts = await this.cargo.facts(context, order), sources: ReverseTransportArrangement["source"]["lines"] = [];
-    for (const line of [...lines].sort((left, right) => left.positionId < right.positionId ? -1 : left.positionId > right.positionId ? 1 : 0)) {
+    const facts = await this.cargo.facts(context, order), sorted = [...lines].sort((left, right) => left.positionId < right.positionId ? -1 : left.positionId > right.positionId ? 1 : 0),
+      sources: ReverseTransportArrangement["source"]["lines"] = uncollectedIncidentId
+        ? await uncollectedReverseLinesIn(context, this.workflow, this.cargo, order, uncollectedIncidentId, sorted, node, preparedAt) : [];
+    for (const line of uncollectedIncidentId ? [] : sorted) {
       const position = facts.positions.find(value => value.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
       if (!position || position.location.kind !== "delivered" || compare(positive(line.quantity, position.unit), decimal(position.quantity)) > 0)
         planConflict("逆向来源须是本合同仍存在的已交付数量");
@@ -138,7 +149,7 @@ export class ReverseTransportArrangements {
   async assertCurrentIn(context: ExceptionsContext, disposition: Disposition) {
     const arrangement = this.historical(disposition), order = await this.workflow.order(context, disposition.orderId);
     const { carrier, source: _source, nodes: _nodes, basisHash: _hash, preparedBy, preparedAt, ...fields } = arrangement;
-    const current = await this.readIn(context, order, disposition.lines, disposition.node!, { ...fields, carrierEnterpriseId: carrier.enterpriseId }, preparedBy, preparedAt);
+    const current = await this.readIn(context, order, disposition.lines, disposition.node!, { ...fields, carrierEnterpriseId: carrier.enterpriseId }, preparedBy, preparedAt, disposition.kind === "reverse_uncollected" ? disposition.incidentId : undefined);
     if (hash(current) !== arrangement.basisHash) {
       // 原版本的签收分配、合同、项目、节点或承运主体变化后必须重新提出并由客户确认。
       planConflict("原逆向安排的签收、合同或承运来源已变化，请重新核对方案");
@@ -152,7 +163,8 @@ export class ReverseTransportArrangements {
       planConflict("实际逆向接回须沿客户已确认方案及本次获授权交货人的原签署");
     for (const flow of arrangement.flows.filter(flow => !flow.sources.length)) {
       const segment = arrangement.segments.find(segment => segment.id === flow.segmentId)!;
-      if (Date.parse(occurredAt) < Date.parse(segment.departureFrom) || Date.parse(occurredAt) > Date.parse(segment.departureUntil))
+      if (disposition.kind === "reverse_uncollected" ? Date.parse(occurredAt) > Date.parse(segment.departureFrom)
+        : Date.parse(occurredAt) < Date.parse(segment.departureFrom) || Date.parse(occurredAt) > Date.parse(segment.departureUntil))
         planConflict("实际接回时间不在双方确认的逆向起运窗口内");
     }
   }
@@ -177,7 +189,7 @@ export class ReverseTransportArrangements {
   async returnBasisFactsIn(context: ExceptionsContext, pickupId: string, waybillId: string) {
     this.workflow.context(context.principal, context);
     const pickup = await this.workflow.get(context, "disposition", pickupId);
-    if (pickup.kind !== "reverse_delivery" || pickup.state !== "executed" || pickup.customerDecision?.decision !== "accept"
+    if (!isReversePickupKind(pickup.kind) || pickup.state !== "executed" || pickup.customerDecision?.decision !== "accept"
       || !pickup.movementId || !pickup.occurredAt) planConflict("最终退回须关联客户已确认且实际完成的原接回");
     const arrangement = this.historical(pickup);
     const scope = await this.workflow.waybill(context, waybillId), current = await this.returnPlanFactsIn(context, pickup), receiver = current.receiver;
@@ -205,12 +217,13 @@ export class ReverseTransportArrangements {
     }
     const order = await this.workflow.order(context, pickup.orderId), facts = await this.cargo.facts(context, order), related = new Set(pickup.targetPositionIds);
     const origin = facts.movements.find(movement => movement.id === pickup.movementId);
-    if (!origin || origin.movementType !== "reverse_delivery" || origin.source.kind !== "exception" || origin.source.id !== pickup.id
+    if (!origin || origin.movementType !== (pickup.kind === "reverse_uncollected" ? "unload" : "reverse_delivery") || origin.source.kind !== "exception" || origin.source.id !== pickup.id
       || origin.source.revision !== pickup.revision || !origin.to.length || origin.to.some(line => !related.has(line.positionId)))
       planConflict("原逆向接回缺少同次真实货物移动");
     const original = await context.store.exceptions.operation(origin!.operationId);
-    if (original.status !== "recorded" || original.receipt.action !== "execute_disposition" || original.receipt.tenantId !== pickup.tenantId
-      || original.receipt.orderId !== pickup.orderId || original.receipt.actorEnterpriseId !== pickup.enterpriseId
+    const custodian = uncollectedCustodian(pickup)?.custodianEnterpriseId ?? pickup.enterpriseId;
+    if (original.status !== "recorded" || original.receipt.action !== (custodian === pickup.enterpriseId ? "execute_disposition" : "execute_uncollected_unload") || original.receipt.tenantId !== pickup.tenantId
+      || original.receipt.orderId !== pickup.orderId || original.receipt.actorEnterpriseId !== custodian
       || original.receipt.records.length !== 1 || original.receipt.records[0].kind !== "disposition" || original.receipt.records[0].id !== pickup.id
       || original.receipt.records[0].revision !== pickup.revision || original.receipt.records[0].state !== "executed")
       planConflict("原逆向接回缺少同次唯一处置收据，不能凭申请或草稿移动量");

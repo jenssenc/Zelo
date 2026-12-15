@@ -10,11 +10,11 @@ import type { OrdersClientRequest } from "../orders/client";
 import { CustomerOrderDocument, CustomerOrdersPage } from "../orders/projections";
 import { effectiveOrderAllocations } from "../orders/contract-obligations";
 import { PROJECT_CLIENT_ROUTES } from "../orders/project-client";
-import { ConfirmDelivery, DecideDisposition, DeliveryPreparationSchema, DeliveryProxyVerificationPreview, DispositionPreparationSchema, ExceptionAction, ExceptionRecordKind, ExceptionRecordSchema, ExceptionsPage,
+import { ConfirmDelivery, DecideDisposition, DELIVERY_NON_COLLECTION_LABELS, DeliveryPreparationSchema, DeliveryProxyVerificationPreview, DispositionPreparationSchema, ExceptionAction, ExceptionRecordKind, ExceptionRecordSchema, ExceptionsPage,
   ExceptionsReceiptLookup, ExceptionsReceiptSchema, FulfillmentStatusSchema, GrantReceiptAuthority, IncidentDraftPreview, IncidentDraftSource,
   PICKUP_CREDENTIAL_LABELS, PickupIdentification, ReportIncident, SaveIncidentDraft, SubmitIncidentDraft, VerifyDeliveryProxy, type ExceptionRecord, type DeliveryPreparation } from "./contracts";
 import { clientOriginReturnLines, clientActualLines, ExceptionClientBasis, exceptionClientBasis, exceptionClientTime, selectedAuthorityLines } from "./client-input";
-import { DecideTransportChangeAgreement, SaveTransportChange, SubmitTransportChange, TransportChangeCommissionsStatus, TRANSPORT_CHANGE_LABELS } from "./change-contracts";
+import { DecideTransportChangeAgreement, SaveTransportChange, SubmitTransportChange, TransportChangeCommissionsStatus, TRANSPORT_CHANGE_LABELS, transportChangeLabel } from "./change-contracts";
 import { reversePlanProposalViewItems } from "./reverse-plan-proposal-view";
 import { InsuranceCoverageSchema, InsuranceOptionsSchema, SaveInsurancePolicy } from "./insurance-contracts";
 import { ClaimFinanceStatusSchema, ClaimPreparationSchema, DecideTransportClaim, SubmitTransportClaim } from "./claim-contracts";
@@ -52,7 +52,7 @@ const routes = EXCEPTIONS_CLIENT_ROUTES, kinds = { authority: "收货授权", de
     agreement_offered: "变更方案待您确认", agreement_accepted: "方案已确认，待原合同实施",
     proposed: "待您确认", accepted: "已同意，待企业实际处置", rejected: "已拒绝", executed: "已实际处置", superseded: "已由您确认的新方案接续", draft: "草稿", submitted: "已提交待处理", reviewing: "企业正在核定", withdrawn: "已撤回", documented: "原保单已核验" },
   categories = { refusal: "拒收", shortage: "短少", damage: "破损", delay: "延误", loss: "损失待核", return: "退回", other: "其他" },
-  dispositions = { release: "解除原异常冻结", confirmed_loss: "确认灭失", reverse_delivery: "已交付货物实际重收", confirmed_return: "逆向运输实际退回", origin_return: "起点未发货物交还货主" };
+  dispositions = { release: "解除原异常冻结", confirmed_loss: "确认灭失", reverse_delivery: "已交付货物实际重收", confirmed_return: "逆向运输实际退回", origin_return: "起点未发货物交还货主", reverse_uncollected: "未交付货物原站卸货退运" };
 const actions = {
   "save-transport-incident-draft": { route: routes.incidentDraft, action: "save_incident_draft", orderTarget: true },
   "edit-transport-incident-draft": { route: routes.incidentEdit, action: "save_incident_draft", orderTarget: false },
@@ -141,12 +141,17 @@ function recordItems(record: ExceptionRecord, lines?: DeliveryPreparation["lines
   }
   if (record.kind === "change_request") {
     const value = record.value;
-    items.push({ id: "request", title: TRANSPORT_CHANGE_LABELS[value.proposal.kind], detail: value.proposal.description },
+    items.push({ id: "request", title: transportChangeLabel(value.proposal.kind), detail: value.proposal.description },
       { id: "response", title: "责任企业处理", detail: value.response?.evidence ?? "尚未受理；申请不表示变更已执行" },
       ...value.impact.cargo.map(line => ({ id: `cargo-${line.lineId}`, title: line.title, detail: `合同 ${line.contracted}；尚未实收 ${line.unreceived}；净交付 ${line.delivered}；在库 ${line.atNodes}；运单保管 ${line.inCustody}（${line.unit}）。` })),
       { id: "costs", title: "费用与外部占用", detail: "原改约和取消费用待核；外部占用尚未解除，不表示退款已发生。" },
       ...value.impact.warnings.map((detail, index) => ({ id: `warning-${index}`, title: "办理影响", detail })));
     if (value.proposal.reversePlan) items.push(...reversePlanProposalViewItems(value.proposal.reversePlan, value.agreement?.impact.reversePlan ?? value.impact.reversePlan));
+    const returned = value.agreement?.impact.uncollectedReturn ?? value.impact.uncollectedReturn;
+    if (returned) items.push({ id: "return-closeout", title: "本批已经核实退回；交付义务另行实施",
+      detail: `原实收时间 ${returned.receivedAt}。确认本方案不改已发生运输、货物记录或退款结果。` },
+      ...returned.cargo.map(line => ({ id: `return-closeout-${line.lineId}`, title: value.impact.cargo.find(item => item.lineId === line.lineId)?.title ?? "原合同货物",
+        detail: `本批实际退回 ${line.quantity} ${line.unit}` })));
     if (value.agreement) {
       const agreement = value.agreement;
       items.push({ id: "agreement-basis", title: "企业提出的本版本方案", detail: `${agreement.offeredAt}；${agreement.evidence}` },
@@ -173,6 +178,8 @@ function recordItems(record: ExceptionRecord, lines?: DeliveryPreparation["lines
   if (record.kind === "delivery") {
     items.push({ id: "offered", title: "本批交付", detail: `${record.value.occurredAt} · ${record.value.evidence}` });
     if (record.value.customerPickup && record.value.pickupCheck) items.push({ id: "pickup-checked", title: "已现场核对提货人车", detail: `${record.value.pickupCheck.checkedAt} · ${record.value.pickupCheck.vehiclePlate}。实际收货另行确认。` });
+    if (record.value.nonCollectionIncidentId) items.push({ id: "non-collection", title: "本批未提货", detail: "本次待签已结束；后续安排请查看原异常。",
+      destination: { routeId: routes.record, params: { id: record.value.nonCollectionIncidentId, kind: "incident" } } });
     record.value.lines.forEach((line, index) => {
       const actual = (record.value.actual.length ? record.value.actual : record.value.proxy?.lines ?? []).find(value => value.positionId === line.positionId);
       const source = lines?.find(value => value.positionId === line.positionId);
@@ -188,8 +195,13 @@ function recordItems(record: ExceptionRecord, lines?: DeliveryPreparation["lines
     }
     if (record.value.signature) items.push({ id: "signature", title: `签收人：${record.value.signature.signerName}`, detail: `${record.value.signature.signedAt} · ${record.value.signature.signatureEvidence}` });
   }
-  if (record.kind === "incident") items.push({ id: "category", title: categories[record.value.category], detail: `${record.value.occurredAt} · ${record.value.description}` },
-    { id: "evidence", title: "原证据", detail: record.value.evidence }, { id: "resolution", title: "处理结果", detail: record.value.resolutionEvidence ?? "尚未办结；责任待原调查认定" });
+  if (record.kind === "incident") {
+    const facts = record.value.nonCollection, labels = DELIVERY_NON_COLLECTION_LABELS;
+    items.push({ id: "category", title: facts ? labels.reason[facts.reason] : categories[record.value.category], detail: `${record.value.occurredAt} · ${record.value.description}` },
+      { id: "evidence", title: "原证据", detail: record.value.evidence }, { id: "resolution", title: "处理结果", detail: record.value.resolutionEvidence ?? "尚未办结；责任待原调查认定" });
+    if (facts) items.push({ id: "non-collection-facts", title: "本批到达、等待与联系",
+      detail: `到达 ${facts.arrivedAt}，开始等待 ${facts.waitingSince}；${labels.contactOutcome[facts.contactOutcome]}，${labels.cargoCondition[facts.cargoCondition]}。登记时货物仍由原承运方保管。` });
+  }
   if (record.kind === "incident_draft") items.push({ id: "category", title: categories[record.value.category], detail: `${record.value.occurredAt} · ${record.value.description}` },
     { id: "evidence", title: "待核原材料", detail: record.value.evidence },
     { id: "source", title: "保存时原来源", detail: `合同修订 ${record.value.source.orderRevision}；${record.value.source.waybillRevision === null ? "未关联运单" : `原运单修订 ${record.value.source.waybillRevision}`}` },
@@ -393,12 +405,17 @@ export function createExceptionsClientPort(http: OrdersClientRequest, navigation
   const fulfillment: ClientRoute["load"] = async (request, scope, lifetime) => {
     const id = Id.parse(request.params.id), data = FulfillmentStatusSchema.parse(await read("/my/transport/fulfillment", scope, lifetime, { orderId: id }));
     if (data.orderId !== id) throw new ClientError("unavailable");
-    return { title: "本合同货物数量与未决事项", description: data.fulfillmentComplete ? "本合同货物履约已核齐；项目最终交付、账款、票据分别核收。" : "本合同仍有待运、待签收或未决事项。",
+    const contractStatus = (contract: Pick<typeof data, "projectReleaseStatus" | "fulfillmentComplete">) => contract.projectReleaseStatus === "cleared" ? "原合同已解除，运输事项已核清"
+      : contract.projectReleaseStatus === "pending_transport" ? "原合同已解除，仍有运输事项待处理"
+      : contract.fulfillmentComplete ? "本合同货物履约已核齐" : "本合同仍有未完事项";
+    return { title: "本合同货物数量与未决事项", description: `${contractStatus(data)}。项目最终交付、账款、票据分别核收。`,
       items: [...(data.project ? [{ id: "project", title: data.project.fulfillmentComplete ? "项目货物履约已核齐" : "项目货物仍有未完事项", detail: "以下项目首接与最终交付各计算一次，逐合同承运量不相加为项目货量。" },
         ...data.project.balances.map((line, index) => ({ id: `project-${line.lineId}`, title: `项目货物 ${index + 1} · ${line.unit}`,
           detail: `项目 ${line.contracted}；首接 ${line.received}；未接 ${line.unreceived}；净交付 ${line.delivered}；运单保管 ${line.inCustody}；在库 ${line.atNodes}；退回 ${line.returned}；确认损失 ${line.lost}。` })),
-        ...data.project.contracts.map(contract => ({ id: `contract-${contract.orderId}`, title: contract.number, detail: contract.fulfillmentComplete ? "本合同货物履约已核齐" : "本合同仍有未完事项",
+        ...data.project.contracts.map(contract => ({ id: `contract-${contract.orderId}`, title: contract.number, detail: contractStatus(contract),
           destination: { routeId: routes.fulfillment, params: { id: contract.orderId } } }))] : []),
+        ...((data.pendingUncollectedReturnDispositionIds?.length ?? 0) > 0 ? [{ id: "uncollected-return-contract", title: "末段未交付货物已退回，合同处置待核",
+          detail: "实际退回已记录；原合同的履约与费用仍待按原手续处理。" }] : []),
         ...((data.pendingOriginReturnDispositionIds?.length ?? 0) > 0 ? [{ id: "origin-return-contract", title: "起点货物已退回，合同处置待核",
           detail: "原实收与退回记录已保留；解除、减量、费用及退款仍须按原合同办理。" }] : []),
         { id: "pending", title: "本合同当前待办", detail: `待签收 ${data.pendingDeliveryIds.length} 批，异常 ${data.openIncidentIds.length} 项，待处置 ${data.pendingDispositionIds.length} 项，待定变更 ${data.pendingChangeRequestIds.length} 项。` },

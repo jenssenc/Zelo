@@ -58,7 +58,14 @@ export const LegacyProjectView = z.object({ id: Id, tenantId: PlatformId, number
   source: z.literal("legacy_contract"), orderId: Id, orderRevision: TransportRevision, sourceShareId: Id,
   enterpriseId: Id, requesterUserId: PlatformId, cargo: z.array(ProjectCargo),
   origin: TransportReference.nullable(), destination: TransportReference.nullable(), createdAt: At }).strict();
-export const ProjectLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("configured"), project: TransportProjectSchema }).strict(),
+const ProjectRebookingTrade = z.object({ orderId: Id, quoteId: Id }).strict();
+const ProjectRebooking = z.object({ shareId: Id, scopeId: Id,
+  release: ProjectRebookingTrade.extend({ orderRevision: TransportRevision, at: At, kind: z.enum(["contract_adjustment", "trunk_failure"]) }).strict(),
+  currentShares: z.array(z.object({ id: Id, revision: TransportRevision, state: z.enum(["open", "accepted", "withdrawn"]),
+    cargo: z.array(ProjectCargo).min(1).max(100), trade: ProjectRebookingTrade.nullable() }).strict()).min(1) }).strict();
+export const ProjectRebookings = z.discriminatedUnion("status", [z.object({ status: z.literal("available"), rows: z.array(ProjectRebooking).min(1).max(1000) }).strict(),
+  z.object({ status: z.literal("unavailable") }).strict()]);
+export const ProjectLookup = z.discriminatedUnion("status", [z.object({ status: z.literal("configured"), project: TransportProjectSchema, rebookings: ProjectRebookings.optional() }).strict(),
   z.object({ status: z.literal("legacy"), project: LegacyProjectView }).strict(), z.object({ status: z.literal("unconfigured") }).strict()]);
 export type ProjectLookup = z.infer<typeof ProjectLookup>;
 export const ProjectRouteQuery = z.object({ offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20), search: z.string().trim().max(160).optional() }).strict();

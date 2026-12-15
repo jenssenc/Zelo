@@ -39,9 +39,10 @@ export class TransportChangeContractExecution {
           || order.projectScope && !this.workflow.dependencies.orders.contractAdjustments.projectReleaseConnected ? "not_connected" : basisAccepted ? "available" : "source_changed",
         reasons: ["本动作只形成未履行量的原合同调整，已实收量和履行责任保留。",
           "原签约快照、成交父份额和账票不覆盖；计划后继、外部取消、卸回或逆向、费用/退款/红冲仍分别办理。",
+          ...(request.proposal.kind === "terminate_returned_delivery" ? ["末段原交付终止方案不适用未实收减量；合同实施尚未办理。"] : []),
           ...(agreement.contractExecution ? ["本方案已有原合同调整，核对原号及结果，不再生成第二次调整。"] : []),
           ...(!supported ? ["本入口仅实施已确认的减量；改线、增量、主体/时限或实物退回仍须各自正式实施。"] : []),
-          ...(order.projectScope ? ["整份未开始合同解除时同次追加原项目重订份额；原货物不重新首接，重订后须逐方确认共同计划后继。"] : []),
+          ...(order.projectScope ? ["多直接合同只重订双方已确认减少的未接量。已实收的货物保留原合同保管；本企业公路首段已装未发的货物须实际卸回原位置，取消原运单，核货物预留和所属运力已释放。已发运、已交接或仍有未决占用须另行处置。重订后须逐方确认共同计划后继。"] : []),
           ...(projectReason ? [projectReason] : []),
           ...(changedReason ? [changedReason] : [])],
         businessEffect: "reduce_unreceived_contract_obligation" });
@@ -77,6 +78,7 @@ export class TransportChangeContractExecution {
     const command = ApplyTransportChangeContract.parse(input);
     return this.workflow.change(principal, enterpriseId, "exceptions:confirm", "apply_change_contract", id, command, async context => {
       const { request, order, agreement } = await this.scope(context, enterpriseId, id, true); expectPlanRevision(request, command.expectedRevision);
+      if (request.proposal.kind === "terminate_returned_delivery") return planConflict("末段交付终止不得沿未实收减量实施或释放重订量");
       if (agreement.previewHash !== command.expectedAgreementHash || agreement.contractExecution) planConflict("须沿本次已确认而尚未实施的准确方案");
       if (!this.workflow.dependencies.orders?.contractAdjustments) planConflict("原合同调整参加者尚未接通");
       const result = await this.workflow.dependencies.orders!.contractAdjustments.applyIn(context, enterpriseId, { requestId: id, requestRevision: request.revision,

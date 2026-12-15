@@ -12,7 +12,7 @@ import { ExceptionsPage, FulfillmentStatusSchema, type ExceptionRecord, type Exc
 import { WaybillsPage, type WaybillRecord } from "../../src/waybills/contracts";
 import { PlanOrderChoice } from "../transport-plans/shared";
 import { at, ContractFulfillmentItems, destination, exceptionKinds, exceptionState, permit, useExceptionsNavigation } from "./shared";
-import { DeliveryFromWaybillPage, ExceptionCreatePage } from "./create";
+import { DeliveryFromWaybillPage, ExceptionCreatePage, UncollectedReturnChangePage } from "./create";
 import { ExceptionDetailPage } from "./detail";
 import { InsuranceCoveragePanel } from "./insurance";
 import { IncidentDraftEditorPage } from "./incident-drafts";
@@ -23,6 +23,7 @@ import { ChangeCommissionsPage } from "./change-commissions";
 import { DispositionReplacementPage } from "./disposition-replacement";
 import { ReverseReturnHandoverPage, ReverseReturnHandoverDetailPage } from "./reverse-return-handover";
 import { ReverseReturnPage } from "./reverse-return";
+import { UncollectedCustodyPage, UncollectedUnloadPage } from "./uncollected-custody";
 import { ReverseReceivingPage, ReverseReceivingWaybillPage, ReverseTransferEditorPage } from "./reverse-receiving";
 import { ReverseStationTaskPage } from "./reverse-station-task";
 
@@ -102,6 +103,7 @@ function OrderWorkspace() {
     if (result.orderId !== orderId) throw new Error("履约情况不属于当前合同");
     return result;
   } });
+  const pendingReturns = !fulfillment.error && !fulfillment.isPlaceholderData && !fulfillment.isFetching && fulfillment.data?.orderId === orderId ? fulfillment.data?.pendingUncollectedReturnDispositionIds ?? [] : [];
   return <CorePage title="签收与异常工作台" actions={[
     { id: "back", kind: "navigate", label: "企业工作台", slot: "navigation", to: destination("exceptions-enterprise", { enterpriseId }) },
     ...(owner && can("orders:read") ? [{ id: "order", kind: "navigate" as const, label: "关联合同", to: destination("orders-detail", { enterpriseId, kind: "order", recordId: orderId }) }] : []),
@@ -112,8 +114,11 @@ function OrderWorkspace() {
     ...(owner && work.allowed ? [{ id: "authority", kind: "navigate" as const, label: "登记客户收货授权", permissions: permit("exceptions:confirm"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode: "authority" }) }] : [])
   ]}>
     {owner && <ListSection title="原合同数量与未决事项"><QueryState loading={fulfillment.isPending} error={fulfillment.error} onRetry={() => fulfillment.refetch({ throwOnError: true })}>
-      {fulfillment.data && <><Alert type="info" title={fulfillment.data.fulfillmentComplete ? "本合同货物履约已核齐，其他结单条件仍须分别核收" : "本合同仍有待运、待签收或未决异常"}
-        description={`${fulfillment.data.projectId ? "后继实收属于本合同交接量，最终交付另列。" : ""}待签收 ${fulfillment.data.pendingDeliveryIds.length} 批；未决异常 ${fulfillment.data.openIncidentIds.length} 项；待处置 ${fulfillment.data.pendingDispositionIds.length} 项；起点退回合同待处置 ${fulfillment.data.pendingOriginReturnDispositionIds?.length ?? 0} 项；待定变更 ${fulfillment.data.pendingChangeRequestIds.length} 项。`} />
+      {fulfillment.data && <><Alert type="info" title={pendingReturns.length ? "末段货物已实际退回，合同处置待核"
+        : fulfillment.data.fulfillmentComplete ? "本合同货物履约已核齐，其他结单条件仍须分别核收" : "本合同仍有待运、待签收或未决异常"}
+        description={`${fulfillment.data.projectId ? "后继实收属于本合同交接量，最终交付另列。" : ""}待签收 ${fulfillment.data.pendingDeliveryIds.length} 批；未决异常 ${fulfillment.data.openIncidentIds.length} 项；待处置 ${fulfillment.data.pendingDispositionIds.length} 项；起点退回合同待处置 ${fulfillment.data.pendingOriginReturnDispositionIds?.length ?? 0} 项；末段退回合同待处置 ${pendingReturns.length} 项；待定变更 ${fulfillment.data.pendingChangeRequestIds.length} 项。`}
+        action={pendingReturns.length === 1 ? <Button onClick={() => navigate("exceptions-detail", { enterpriseId, kind: "disposition", recordId: pendingReturns[0] })}>查看原退回记录</Button>
+          : pendingReturns.length > 1 ? <Button onClick={() => setPage({ kind: "disposition", offset: 0, limit })}>查看数量处置</Button> : undefined} />
         <ContractFulfillmentItems enterpriseId={enterpriseId} status={fulfillment.data} locked={fulfillment.isFetching || !!fulfillment.error} /></>}
     </QueryState></ListSection>}
     {owner && kind === "policy" && <InsuranceCoveragePanel enterpriseId={enterpriseId} orderId={orderId} />}
@@ -134,11 +139,15 @@ export function exceptionsPages(): CoreAdminContribution<ComponentType>["pages"]
     { id: "exceptions-order", path: "/exceptions/enterprises/:enterpriseId/orders/:orderId/:side", title: "签收与异常工作台", parent: "exceptions", permissions: permit("exceptions:read"), component: OrderExceptions },
     { id: "exceptions-delivery-from-waybill", path: "/exceptions/enterprises/:enterpriseId/orders/:orderId/:side/waybills/:waybillId/delivery", title: "沿原运单准备交付", parent: "exceptions", permissions: permit("exceptions:read"), component: DeliveryFromWaybillPage },
     { id: "exceptions-create", path: "/exceptions/enterprises/:enterpriseId/orders/:orderId/:side/create/:mode", title: "准备签收或异常", parent: "exceptions", permissions: permit("exceptions:read"), component: ExceptionCreatePage },
+    { id: "exceptions-uncollected-return-closeout", path: "/exceptions/enterprises/:enterpriseId/orders/:orderId/:side/returned-deliveries/:recordId/closeout",
+      title: "准备终止本批未履行交付", parent: "exceptions", permissions: [...permit("exceptions:manage"), ...permit("orders:read")], component: UncollectedReturnChangePage },
     { id: "exceptions-incident-draft-edit", path: "/exceptions/enterprises/:enterpriseId/orders/:orderId/:side/drafts/:recordId/edit", title: "编辑异常草稿", parent: "exceptions", permissions: permit("exceptions:manage"), component: IncidentDraftEditorPage },
     { id: "exceptions-detail", path: "/exceptions/enterprises/:enterpriseId/records/:kind/:recordId", title: "签收与异常办理", parent: "exceptions", permissions: permit("exceptions:read"), component: ExceptionDetailPage },
     { id: "exceptions-disposition-replacement", path: "/exceptions/enterprises/:enterpriseId/dispositions/:recordId/replacement", title: "重新协商同批处置", parent: "exceptions", permissions: permit("exceptions:confirm"), component: DispositionReplacementPage },
     { id: "exceptions-reverse-return-handover-detail", path: "/exceptions/enterprises/:enterpriseId/reverse-return-waybills/:waybillId/records/:recordId", title: "核对实际交出", parent: "exceptions", permissions: permit("exceptions:read"), component: ReverseReturnHandoverDetailPage },
     { id: "exceptions-reverse-return-handover", path: "/exceptions/enterprises/:enterpriseId/reverse-return-waybills/:waybillId", title: "最终退回交出", parent: "exceptions", permissions: permit("exceptions:read"), component: ReverseReturnHandoverPage },
+    { id: "exceptions-uncollected-custody", path: "/exceptions/enterprises/:enterpriseId/uncollected-custody/:deliveryId", title: "本方未提货退运待办", parent: "exceptions", permissions: permit("exceptions:read"), component: UncollectedCustodyPage },
+    { id: "exceptions-uncollected-unload", path: "/exceptions/enterprises/:enterpriseId/uncollected-custody/:deliveryId/records/:recordId", title: "原受托方登记卸货", parent: "exceptions", permissions: permit("exceptions:confirm"), component: UncollectedUnloadPage },
     { id: "exceptions-reverse-return", path: "/exceptions/enterprises/:enterpriseId/reverse-returns/:pickupId", title: "准备最终退回", parent: "exceptions", permissions: permit("exceptions:confirm"), component: ReverseReturnPage },
     { id: "exceptions-reverse-commission-receiving", path: "/exceptions/enterprises/:enterpriseId/reverse-plans/:planId/flows/:flowId/commissions/:receiverCommissionId/receiving", title: "逆向受托中转接收", parent: "exceptions", permissions: permit("handovers:read"), component: ReverseReceivingPage },
     { id: "exceptions-reverse-commission-receiving-waybill", path: "/exceptions/enterprises/:enterpriseId/reverse-plans/:planId/flows/:flowId/commissions/:receiverCommissionId/waybills/:waybillId", title: "逆向受托存储与交接", parent: "exceptions", permissions: permit("handovers:read"), component: ReverseReceivingWaybillPage },

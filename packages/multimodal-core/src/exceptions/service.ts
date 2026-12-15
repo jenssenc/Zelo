@@ -28,6 +28,13 @@ import { ReverseReturnExecution } from "./reverse-return-execution";
 const operatorReadQuery = OperatorExceptionsQuery.refine(query => !query.waybillId || query.kind === "delivery",
   { path: ["waybillId"], message: "原运单筛选仅用于签收查询" });
 
+/** 主管的内部接续信息不随客户或其他企业的原异常详情外发。 */
+function projectExceptionRecord(record: ExceptionRecord, enterpriseId: string | null, supervisionRead?: boolean): ExceptionRecord {
+  if (record.kind !== "incident" || !record.value.supervision || enterpriseId === record.value.enterpriseId && !supervisionRead) return record;
+  const { supervision: _internal, ...value } = record.value;
+  return { kind: "incident", value };
+}
+
 export class MultimodalExceptionsService {
   readonly workflow: ExceptionsWorkflow; readonly cargo: ExceptionCargoTransactions; readonly deliveries: DeliveryTransactions; readonly incidents: IncidentTransactions;
   readonly changes: TransportChangeRequests;
@@ -80,14 +87,14 @@ export class MultimodalExceptionsService {
           || record.value.operatorEnterpriseId !== source.waybill.operatorEnterpriseId)) exceptionDenied("签收分页包含本运单以外的原记录");
         await this.assertReadIn(context, record, enterpriseId ?? undefined);
       }
-      return page;
+      return { ...page, rows: page.rows.map(record => projectExceptionRecord(record, enterpriseId, access.supervisionRead)) };
     });
   }
   get(principal: CorePrincipal, enterpriseId: string | null, kindInput: unknown, id: string): Promise<ExceptionRecord> {
     const kind = ExceptionRecordKind.parse(kindInput), permission = enterpriseId ? "exceptions:read" : "orders:self";
     return this.workflow.execution.run({ principal, permission, purpose: "business" }, async (store, access) => {
       const context = this.workflow.context(principal, { store, access }), value = await this.workflow.get(context, kind, id), record = { kind, value } as ExceptionRecord;
-      await this.assertReadIn(context, record, enterpriseId ?? undefined); return record;
+      await this.assertReadIn(context, record, enterpriseId ?? undefined); return projectExceptionRecord(record, enterpriseId, access.supervisionRead);
     });
   }
   deliveryOptions(principal: CorePrincipal, enterpriseId: string, orderId: string, waybillId?: string) {
@@ -193,19 +200,35 @@ export class MultimodalExceptionsService {
     if (release?.transport.physicalDisposition === "origin_returned_before_departure")
       await assertTrunkFailureReleaseIn(context, release.releasedShare, undefined, this.workflow.dependencies.orders?.workflow.dependencies.trunkFailures);
     const releasedOrigins = new Set(release?.transport.originReturns?.map(value => value.dispositionId) ?? []);
+    const releasedContract = facts.projectRelease?.kind === "contract_adjustment" ? facts.projectRelease.reference : null;
+    const byRequest = new Map(facts.releasedContracts.map(reference => [reference.requestId, reference]));
+    const appliedReleases = new Set(changes.filter(value => {
+      const reference = byRequest.get(value.id), execution = value.agreement?.contractExecution;
+      return reference && value.state === "agreement_accepted" && value.agreement?.executionStatus === "contract_applied"
+        && execution?.operationId === reference.operationId && execution.adjustmentId === reference.adjustmentId
+        && execution.orderId === order.id && execution.orderRevision === reference.orderRevision && execution.agreementHash === reference.agreementHash;
+    }).map(value => value.id));
+    // 仅排除具有原重订份额和实施收据的变更，剩余承运量以及其他未决事项继续沿原履约核对。
+    const pendingChanges = changes.filter(value => !appliedReleases.has(value.id) && ["submitted", "reviewing", "agreement_offered", "agreement_accepted"].includes(value.state));
     const openIncidentIds = incidents.filter(value => value.state === "open").map(value => value.id), pendingDeliveryIds = deliveries.filter(value => ["offered", "proxy_pending_verify", "proxy_disputed"].includes(value.state)).map(value => value.id),
       pendingDispositionIds = dispositions.filter(value => ["proposed", "accepted"].includes(value.state)).map(value => value.id),
       // 实物已退回不证明合同义务已减免；原合同实施须提供对应处置回链后才能另行核结。
       pendingOriginReturnDispositionIds = dispositions.filter(value => value.kind === "origin_return" && value.state === "executed" && !releasedOrigins.has(value.id)).map(value => value.id),
-      pendingChangeRequestIds = changes.filter(value => ["submitted", "reviewing", "agreement_offered", "agreement_accepted"].includes(value.state)
-        && (context.principal.audience !== "client" || value.operatorEnterpriseId === value.enterpriseId)).map(value => value.id),
+      uncollectedStarts = new Set(dispositions.filter(value => value.kind === "reverse_uncollected" && value.state === "executed").map(value => value.id)),
+      pendingUncollectedReturnDispositionIds = dispositions.filter(value => value.kind === "confirmed_return" && value.state === "executed"
+        && value.reversePickupDispositionId && uncollectedStarts.has(value.reversePickupDispositionId)).map(value => value.id),
+      pendingChangeRequestIds = pendingChanges.filter(value => context.principal.audience !== "client" || value.operatorEnterpriseId === value.enterpriseId).map(value => value.id),
       pendingClaimIds = claims.filter(value => ["submitted", "offered"].includes(value.state) && (context.principal.audience !== "client" || value.direction === "customer_compensation")).map(value => value.id),
       pendingEmergencyIds = emergencies.filter(value => value.state !== "closed").map(value => value.id), balances = contractFulfillmentBalances(order, facts),
       quantitySettled = balances.length > 0 && balances.every(value => [value.unreceived, value.atNodes, value.inCustody].every(amount => compare(decimal(amount), exact(0n)) === 0));
-    return FulfillmentStatusSchema.parse({ orderId, quantitySettled, fulfillmentComplete: quantitySettled && order.state === "customer_confirmed"
-      && !pendingOriginReturnDispositionIds.length && !openIncidentIds.length && !pendingDeliveryIds.length && !pendingDispositionIds.length && !changes.some(value => ["submitted", "reviewing", "agreement_offered", "agreement_accepted"].includes(value.state))
-      && !claims.some(value => ["submitted", "offered"].includes(value.state)) && !pendingEmergencyIds.length,
-      ...(facts.project ? { projectId: facts.project.id } : {}), pendingOriginReturnDispositionIds, openIncidentIds, pendingDeliveryIds, pendingDispositionIds, pendingChangeRequestIds, pendingClaimIds, pendingEmergencyIds, balances });
+    const transportClear = quantitySettled && !pendingOriginReturnDispositionIds.length && !pendingUncollectedReturnDispositionIds.length && !openIncidentIds.length && !pendingDeliveryIds.length
+      && !pendingDispositionIds.length && !pendingChanges.length && !claims.some(value => ["submitted", "offered"].includes(value.state)) && !pendingEmergencyIds.length;
+    const releaseClear = transportClear && (!releasedContract || appliedReleases.has(releasedContract.requestId))
+      && !facts.holds.some(value => value.state === "frozen") && !facts.reservations.some(value => value.state === "reserved");
+    return FulfillmentStatusSchema.parse({ orderId, quantitySettled, fulfillmentComplete: !facts.projectRelease && order.state === "customer_confirmed" && transportClear,
+      ...(facts.projectRelease ? { projectReleaseStatus: releaseClear ? "cleared" : "pending_transport" } : {}),
+      ...(facts.project ? { projectId: facts.project.id } : {}), pendingOriginReturnDispositionIds,
+      ...(pendingUncollectedReturnDispositionIds.length ? { pendingUncollectedReturnDispositionIds } : {}), openIncidentIds, pendingDeliveryIds, pendingDispositionIds, pendingChangeRequestIds, pendingClaimIds, pendingEmergencyIds, balances });
   }
   fulfillment(principal: CorePrincipal, enterpriseId: string | null, orderId: string) {
     const permission = enterpriseId ? "exceptions:read" : "orders:self";
@@ -233,13 +256,15 @@ export class MultimodalExceptionsService {
       if (current.projectScope?.projectId !== project.id || current.customerUserId !== project.requesterUserId) planConflict("项目合同与货主关系不符");
       const result = await this.fulfillmentIn(context, current.id);
       contracts.push({ orderId: current.id, enterpriseId: current.enterpriseId, number: current.internalNumber,
-        quantitySettled: result.quantitySettled, fulfillmentComplete: result.fulfillmentComplete });
+        quantitySettled: result.quantitySettled, fulfillmentComplete: result.fulfillmentComplete,
+        ...(result.projectReleaseStatus ? { projectReleaseStatus: result.projectReleaseStatus } : {}) });
     }
     const facts = await this.cargo.facts(context, orders[0]);
     if (facts.project?.id !== project.id) planConflict("项目汇总不得读取旧合同位置账");
     const quantitySettled = facts.balances.length > 0 && facts.balances.every(value => value.quantitySettled);
     return ProjectFulfillmentStatusSchema.parse({ projectId, quantitySettled,
-      fulfillmentComplete: quantitySettled && project.state === "contracted" && contracts.every(value => value.fulfillmentComplete), contracts,
+      fulfillmentComplete: quantitySettled && project.state === "contracted" && contracts.some(value => value.fulfillmentComplete)
+        && contracts.every(value => value.fulfillmentComplete || value.projectReleaseStatus === "cleared"), contracts,
       balances: facts.balances.map(({ lineId, unit, contracted, received, unreceived, delivered, returned, lost, atNodes, inCustody }) =>
         ({ lineId, unit, contracted, received, unreceived, delivered, returned, lost, atNodes, inCustody })) });
   }

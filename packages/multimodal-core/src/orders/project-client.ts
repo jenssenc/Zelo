@@ -49,6 +49,24 @@ export function createOrdersProjectClient({ read, prepare }: ProjectClientDepend
           detail: localTime(service.fromAt) + " 至 " + localTime(service.untilAt) + "（北京时间） · " + relation + reference });
       }
       for (const orderId of value.contractIds) items.push({ id: orderId, title: "查看合同与生效条件", destination: { routeId: "transport-order", params: { id: orderId } } });
+      if (lookup.rebookings?.status === "unavailable") items.push({ id: "rebookings-unavailable", title: "重订份额待核对", detail: "暂不能确认原解除依据或后继合同，请按原合同核对。" });
+      for (const entry of lookup.rebookings?.status === "available" ? lookup.rebookings.rows : []) {
+        const title = value.scopes.find(service => service.id === entry.scopeId)?.title;
+        if (!title) throw new ClientError("unavailable");
+        items.push({ id: `rebooking-${entry.shareId}`, title: `${title}：查看原解除合同`,
+          detail: `${entry.release.at}；${entry.release.kind === "trunk_failure" ? "按原成团条件解除" : "双方确认减量后释放"}；原合同结果版本 ${entry.release.orderRevision}。`,
+          destination: { routeId: "transport-order", params: { id: entry.release.orderId } } },
+        { id: `original-quote-${entry.shareId}`, title: "查看原成交报价", destination: { routeId: "transport-quote", params: { id: entry.release.quoteId } } });
+        for (const share of entry.currentShares) {
+          items.push({ id: `rebooking-share-${entry.shareId}-${share.id}`, title: `${title}：重订份额`,
+            detail: `${share.cargo.map(line => `${line.quantity} ${line.unit}`).join("；")}${share.state === "open" ? "；等待原分派与企业报价，可进入原需求查看正式报价，接受前核对本份额。" : ""}`,
+            status: { open: "待重新成交", accepted: "已形成后继合同", withdrawn: "已撤回" }[share.state],
+            ...(share.trade ? { destination: { routeId: "transport-order", params: { id: share.trade.orderId } } }
+              : share.state === "open" ? { destination: { routeId: "transport-demand", params: { id: value.demandId } } } : {}) });
+          if (share.trade) items.push({ id: `rebooking-quote-${entry.shareId}-${share.id}`, title: "查看后继成交报价",
+            destination: { routeId: "transport-quote", params: { id: share.trade.quoteId } } });
+        }
+      }
       if (value.mode === "MULTI_DIRECT") {
         const status = value.coordinator && projectCoordinationStatus(value.coordinator, new Date());
         items.push({ id: "coordination", title: "当前协调授权", detail: value.coordinator

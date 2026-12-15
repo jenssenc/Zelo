@@ -36,17 +36,22 @@ export type ReverseCargoRecord = { kind: "position"; value: ReversePosition } | 
 type Identity = { id: string; revision: number; createdBy: string; createdAt: string };
 type MovementFacts = Pick<CargoMovement, "operationId" | "movementType" | "from" | "to" | "source" | "occurredAt" | "evidence" | "measurement" | "reversedMovementId">;
 
+type ReverseCargoAccount = Pick<ReverseExecutionScope, "order" | "project" | "executorEnterpriseId">;
+/** 原站卸货实际保管只允许节点交出；没有逆向委托方的预留、装运或计划权限。 */
+export type RetainedOriginCustody = ReverseCargoAccount & { retainedPickupId: string; rootPositionIds: ReadonlySet<string> };
+type PositionCustody = ReverseExecutionScope | RetainedOriginCustody;
+
 export class ReverseCargoLedger {
   constructor(readonly plans: ReverseTransportPlans) {}
   scopeIn(context: PlansContext, enterpriseId: string, reference: ReverseExecutionReference, stage: ProjectExecutionStage, waybillId?: string) {
     return reverseExecutionScopeIn(this.plans, context, enterpriseId, reference, stage, waybillId);
   }
   readIn(context: PlansContext, enterpriseId: string, reference: ReverseExecutionReference) { return this.scopeIn(context, enterpriseId, reference, "read"); }
-  stampIn(context: PlansContext, scope: ReverseExecutionScope, previous?: Identity) {
+  stampIn(context: PlansContext, scope: ReverseCargoAccount, previous?: Identity) {
     const { enterpriseId: _enterprise, orderId: _order, ...stamp } = this.plans.workflow.stamp(context, scope.order.enterpriseId, scope.order.id, previous);
     return stamp;
   }
-  belongs(scope: ReverseExecutionScope, value: ReversePosition | ReverseReservation | ReverseHold | ReverseMovement) {
+  belongs(scope: ReverseCargoAccount, value: ReversePosition | ReverseReservation | ReverseHold | ReverseMovement) {
     return value.tenantId === scope.order.tenantId && (scope.project
       ? "projectId" in value && value.projectId === scope.project.id && value.contractId === scope.order.id
       : "orderId" in value && value.orderId === scope.order.id && value.enterpriseId === scope.order.enterpriseId);
@@ -60,8 +65,15 @@ export class ReverseCargoLedger {
       && binding.originalCommission.id === custody.receivingCommissionId && binding.lineId === value.lineId && binding.unit === value.unit
       && binding.node.id === value.location.node.id && binding.node.version === value.location.node.version;
   }
-  owns(scope: ReverseExecutionScope, value: ReversePosition | ReverseReservation) {
+  owns(scope: PositionCustody, value: ReversePosition | ReverseReservation) {
     if (!this.belongs(scope, value)) planConflict("逆向货物不属于本次原合同及唯一数量账");
+    if ("retainedPickupId" in scope) {
+      if (!("location" in value) || value.location.kind !== "node" || value.uncollectedReturnId !== scope.retainedPickupId
+        || !scope.rootPositionIds.has(value.id) || reversePositionCustody(value).enterpriseId !== scope.executorEnterpriseId
+        || reversePositionCustody(value).receivingCommissionId !== null)
+        return planConflict("原站交出只可使用原实际保管方的同次卸货位置");
+      return;
+    }
     if ("location" in value) {
       if (!this.custodyMatches(scope, value))
         planConflict("逆向实际保管或原受托接收不属于本次执行企业及原接受依据");
@@ -71,7 +83,7 @@ export class ReverseCargoLedger {
         || value.reverseAllocation.commissionId !== (scope.commission?.id ?? null)))
       planConflict("逆向预留与准确原执行企业、计划、批次或确认依据不符");
   }
-  async factsIn(context: PlansContext, scope: ReverseExecutionScope) {
+  async factsIn(context: PlansContext, scope: ReverseCargoAccount) {
     const repository = context.store.transportPlans;
     if (scope.project) {
       const store = repository.projects, id = scope.project.id, [positions, reservations, holds, movements] = await Promise.all([
@@ -84,11 +96,11 @@ export class ReverseCargoLedger {
       repository.records(scope.order.id, "hold"), repository.records(scope.order.id, "movement")]);
     return { positions, reservations, holds, movements, balances: cargoBalances(scope.order, positions, movements, reservations, holds) };
   }
-  async lockIn(context: PlansContext, scope: ReverseExecutionScope, ids: readonly string[]) {
+  async lockIn(context: PlansContext, scope: ReverseCargoAccount, ids: readonly string[]) {
     if (scope.project) { await context.store.orders.lockProject(scope.project.id); await context.store.transportPlans.projects.lockPositions(ids); }
     else await context.store.transportPlans.lockPositions(ids);
   }
-  async saveIn(context: PlansContext, scope: ReverseExecutionScope, changes: ReverseCargoRecord[]) {
+  async saveIn(context: PlansContext, scope: ReverseCargoAccount, changes: ReverseCargoRecord[]) {
     for (const change of changes) {
       if (!this.belongs(scope, change.value)) planConflict("逆向动作不能写入其他合同或另一货物账");
       if (change.kind === "position") {
@@ -111,24 +123,25 @@ export class ReverseCargoLedger {
     }
     await this.factsIn(context, scope);
   }
-  touchIn<T extends ReversePosition | ReverseReservation | ReverseHold>(context: PlansContext, scope: ReverseExecutionScope, value: T): T {
+  touchIn<T extends ReversePosition | ReverseReservation | ReverseHold>(context: PlansContext, scope: ReverseCargoAccount, value: T): T {
     return { ...value, ...this.stampIn(context, scope, value) };
   }
   positionIn(context: PlansContext, scope: ReverseExecutionScope, source: ReversePosition, quantity: string, location: CargoPosition["location"],
     flowId = reversePositionCustody(source).sourceFlowId, receivingFlowId?: string): ReversePosition {
-    const value = { ...this.stampIn(context, scope), state: "recorded" as const, batchId: source.batchId, lineId: source.lineId, unit: source.unit, quantity, location };
+    const value = { ...this.stampIn(context, scope), state: "recorded" as const, batchId: source.batchId, lineId: source.lineId, unit: source.unit, quantity, location,
+      ...(source.uncollectedReturnId ? { uncollectedReturnId: source.uncollectedReturnId } : {}) };
     return scope.project ? { ...value, projectId: scope.project.id, contractId: scope.order.id, custodianEnterpriseId: scope.executorEnterpriseId,
       sourceFlowId: flowId, ...(receivingFlowId ? { receivingFlowId } : {}), ...(scope.commission ? { receivingCommissionId: scope.commission.id } : {}) }
       : { ...value, enterpriseId: scope.order.enterpriseId, orderId: scope.order.id,
         reverseCustody: { enterpriseId: scope.executorEnterpriseId, sourceFlowId: flowId, receivingFlowId: receivingFlowId ?? null,
           receivingCommissionId: scope.commission?.id ?? null } };
   }
-  movementIn(context: PlansContext, scope: ReverseExecutionScope, facts: MovementFacts): ReverseMovement {
+  movementIn(context: PlansContext, scope: ReverseCargoAccount, facts: MovementFacts): ReverseMovement {
     const value = { ...this.stampIn(context, scope), state: "recorded" as const, ...facts };
     return scope.project ? { ...value, projectId: scope.project.id, contractId: scope.order.id, actorEnterpriseId: scope.executorEnterpriseId }
       : { ...value, enterpriseId: scope.order.enterpriseId, orderId: scope.order.id, reverseActorEnterpriseId: scope.executorEnterpriseId };
   }
-  holdIn(context: PlansContext, scope: ReverseExecutionScope, position: ReversePosition, amount: string, sourceId: string, reason: string): ReverseHold {
+  holdIn(context: PlansContext, scope: PositionCustody, position: ReversePosition, amount: string, sourceId: string, reason: string): ReverseHold {
     positive(amount, position.unit); this.owns(scope, position);
     const value = { ...this.stampIn(context, scope), state: "frozen" as const, positionId: position.id, lineId: position.lineId, unit: position.unit,
       quantity: amount, sourceId, reason, releasedAt: null, releaseEvidence: null };
@@ -256,7 +269,12 @@ export class ReverseCargoLedger {
                       enterpriseId: pending.enterpriseId, commission: binding.originalCommission, node: pickup.node }]])) });
               }
             } else {
-              if (pickup.operatorEnterpriseId !== scope.order.enterpriseId || receivers.size > 1
+              const retainedRoots = plan.source.origins.filter(row => row.uncollectedOrigin?.custodianEnterpriseId),
+                actualSender = retainedRoots[0]?.uncollectedOrigin?.custodianEnterpriseId ?? scope.order.enterpriseId;
+              if (pickup.operatorEnterpriseId !== actualSender || receivers.size > 1
+                || (retainedRoots.length > 0 && (retainedRoots.length !== plan.source.origins.length
+                  || (reversed ? movement.to : movement.from).some(line => !retainedRoots.some(root => root.positionId === line.positionId
+                    && root.uncollectedOrigin?.custodianEnterpriseId === actualSender))))
                 || [...sources].some(flowId => flowId !== null) || (reversed ? receiverFlowId !== reference.flowId : receiverFlowId !== null)
                 || !plan.flows.some(flow => flow.id === reference.flowId && !flow.sources.length) || plan.continuation?.roots.some(root => root.flowId === reference.flowId)
                 || pickup.node.id !== plan.source.pickupNode.id || pickup.node.version !== plan.source.pickupNode.version)

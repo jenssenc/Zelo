@@ -65,7 +65,7 @@ export class ProjectPlansCargo {
       const repository = context.store.transportPlans.projects; await repository.lockPositions([command.positionId]);
       const plan = await workflow.get(context, "plan", command.planId), ledger = await this.ledgerIn(context, project.id), position = ledger.positions.find(value => value.id === command.positionId);
       expectPlanRevision(position, command.expectedRevision); const segment = plan.segments.find(value => value.id === command.segmentId);
-      if (plan.projectId !== project.id || plan.state !== "confirmed" || !segment || !position || position.contractId !== order.id || position.custodianEnterpriseId !== enterpriseId
+      if (plan.projectId !== project.id || plan.state !== "confirmed" || !segment || !position || position.uncollectedReturnId || position.contractId !== order.id || position.custodianEnterpriseId !== enterpriseId
         || position.location.kind !== "node" || position.location.node.id !== segment.from.id || position.location.node.version !== segment.from.version) planConflict("预留只能领用本合同当前已实收的节点货物，不能代上段移交");
       validateProjectPlan(plan, project, orders);
       const line = contractSegmentCargo(plan, order.id, segment.id).find(value => value.lineId === position.lineId && value.unit === position.unit),

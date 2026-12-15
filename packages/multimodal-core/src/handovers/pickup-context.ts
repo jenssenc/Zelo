@@ -3,6 +3,7 @@ import { add, compare, decimal, exact, subtract } from "../billing/decimal";
 import { planConflict, positionAvailability, quantity } from "../transport-plans/rules";
 import { reversePositionCustody } from "../transport-plans/contract-reverse-custody";
 import { reverseCommissionExecutionReference, type ReverseExecutionScope } from "../transport-plans/reverse-execution-scope";
+import type { RetainedOriginCustody } from "../transport-plans/reverse-cargo";
 import { isReverseHandoverExecution, type HandoverExecutionReference } from "./execution-contracts";
 import type { ProjectExecutionStage } from "../transport-plans/project-execution-scope";
 import type { HandoversWorkflow } from "./context";
@@ -36,7 +37,15 @@ export async function pickupHandoverScopeIn(workflow: HandoversWorkflow, context
     || source.segment.from.id !== source.plan.source.pickupNode.id || source.segment.from.version !== source.plan.source.pickupNode.version
     || !party || party.tenantId !== source.order.tenantId)
     planConflict("本入口只交出原接回节点尚未进入运输段的首段货物；后继中转保管沿原交接接续");
-  return { cargo, source, receiver, node: source.segment.from, pending, sourceScopes, receiverLegalName: party.legalName };
+  const roots = source.plan.source.origins, custodian = roots[0]?.uncollectedOrigin?.custodianEnterpriseId;
+  let authority: ReverseExecutionScope | RetainedOriginCustody = source;
+  if (custodian) {
+    if (roots.some(root => root.uncollectedOrigin?.custodianEnterpriseId !== custodian))
+      return planConflict("原站退运只接受同一实际保管企业的原卸货位置");
+    authority = { order: source.order, project: source.project, executorEnterpriseId: custodian,
+      retainedPickupId: source.plan.source.pickupId, rootPositionIds: new Set(roots.map(root => root.positionId)) };
+  }
+  return { cargo, source: authority, receiver, node: source.segment.from, pending, sourceScopes, receiverLegalName: party.legalName };
 }
 export type PickupHandoverScope = Awaited<ReturnType<typeof pickupHandoverScopeIn>>;
 export async function assertPickupHandoverReadIn(workflow: HandoversWorkflow, context: HandoversContext, value: PickupHandover, stage: ProjectExecutionStage = "read") {
@@ -63,7 +72,8 @@ export async function pickupSourcePositionsIn(context: HandoversContext, scope: 
       scope.cargo.owns(pickupSourceScope(scope, position.id), position); return true;
     }
     return original.receiverFlowId === null && original.sources.size === 1 && original.sources.has(null)
-      && custody.enterpriseId === scope.source.order.enterpriseId && !custody.receivingCommissionId;
+      && custody.enterpriseId === scope.source.executorEnterpriseId && !custody.receivingCommissionId
+      && (!("retainedPickupId" in scope.source) || (scope.source.rootPositionIds.has(position.id) && position.uncollectedReturnId === scope.source.retainedPickupId));
   }) };
 }
 /** 准备投影和提交门槛共用同份累计事实；草稿不占量，待交占交出量，实收占实际量。 */

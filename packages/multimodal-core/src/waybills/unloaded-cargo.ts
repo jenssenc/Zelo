@@ -111,3 +111,38 @@ export async function assertUnloadedProjectCargoIn(context: Context, order: Orde
   }
   return result;
 }
+
+/** 直接公路首段的原卸回已闭合：历史仍可读，只有已解除的安排不再占用后继计划。 */
+export async function assertClosedOriginProjectWaybillIn(context: Context, order: Order, bill: Waybill, movements: readonly ProjectMovement[]) {
+  const repository = context.store.waybills, scope = order.projectScope;
+  if (scope?.mode !== "MULTI_DIRECT" || scope.service.category !== "transport_segment" || scope.service.segmentId !== bill.segmentId
+    || bill.tenantId !== order.tenantId || bill.orderId !== order.id || bill.enterpriseId !== order.enterpriseId || bill.operatorEnterpriseId !== order.enterpriseId
+    || bill.projectExecution?.basis.kind !== "direct_contract" || bill.projectExecution.projectId !== scope.projectId || bill.projectExecution.orderId !== order.id
+    || bill.mode !== "road" || bill.directLoad || bill.railwayBookingId || "boxCapacityTargets" in bill && bill.boxCapacityTargets || bill.cargo.some(value => value.unit === "container" || value.containerIds.length || value.containerType)
+    || bill.state !== "cancelled" || !bill.occurrences.length || bill.tripId || bill.loadedAt || bill.departedAt || bill.arrivedAt)
+    return planConflict("原运单并非已结束的本合同起点卸回；须核原方式、货物实绩及办理结果");
+  const related = movements.filter(value => value.source.kind === "waybill" && value.source.id === bill.id && ["load", "unload"].includes(value.movementType)),
+    closed = await assertUnloadedProjectCargoIn(context, order, related);
+  if (!closed.length || closed.some(value => value.waybillId !== bill.id) || JSON.stringify(await repository.version("waybill", bill.id, bill.revision)) !== JSON.stringify(bill))
+    return planConflict("原卸回运单缺少真实装卸或已取消的准确版本");
+  // 卸回可把容量退回原订舱，运单不再列出该占用也不代表外部已释放。
+  for (const movement of related.filter(value => value.movementType === "unload")) {
+    const operation = await repository.operation(movement.operationId);
+    if (operation.status !== "recorded" || operation.receipt.records.some(value => value.kind === "booking"))
+      return planConflict("本次卸回仍须核原订舱或外部资源的取消结果");
+  }
+  if ((await repository.capacities({ waybillId: bill.id })).some(value => value.tenantId !== order.tenantId || value.enterpriseId !== order.enterpriseId || value.state !== "released"))
+    return planConflict("原运单容量尚未实际释放");
+  for (const tripId of new Set(closed.map(value => value.tripId))) {
+    const [trip, members, capacities] = await Promise.all([repository.get("trip", tripId), repository.waybills({ tripId }), repository.capacities({ tripId })]);
+    if (!trip || trip.tenantId !== order.tenantId || trip.enterpriseId !== order.enterpriseId || trip.assignment.mode !== "road"
+      || members.some(value => value.tenantId !== order.tenantId || value.tripId !== tripId || value.operatorEnterpriseId !== order.enterpriseId)
+      || capacities.some(value => value.tenantId !== order.tenantId || value.tripId !== tripId || value.enterpriseId !== order.enterpriseId))
+      return planConflict("原趟次、同行运单或容量来源不符");
+    const active = members.filter(value => !["draft", "cancelled", "deleted"].includes(value.state));
+    if (trip.state === "cancelled" ? trip.occurrences.length || active.length || capacities.some(value => value.state !== "released")
+      : !["scheduled", "departed", "arrived", "completed"].includes(trip.state) || !active.length || active.some(value => value.orderId === order.id))
+      return planConflict("原空趟资源尚未释放，或共享趟次仍有本合同未处理的任务");
+  }
+  return related;
+}

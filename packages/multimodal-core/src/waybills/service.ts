@@ -187,7 +187,7 @@ export class MultimodalWaybillsService {
         projectCargoBalances(scope.project.project, positions, movements, reservations, holds);
         return WaybillCargoOptions.parse({ waybillId: bill.id, revision: bill.revision, rows: positions.flatMap(value => {
           const line = bill.cargo.find(line => line.lineId === value.lineId && line.unit === value.unit), flow = scope.project!.flow;
-          if (!line || value.contractId !== order.id || value.custodianEnterpriseId !== enterpriseId || value.location.kind !== "node"
+          if (!line || value.uncollectedReturnId || value.contractId !== order.id || value.custodianEnterpriseId !== enterpriseId || value.location.kind !== "node"
             || value.location.node.id !== segment.from.id || value.location.node.version !== segment.from.version || value.receivingFlowId && value.receivingFlowId !== flow.id
             || value.receivingCommissionId && value.receivingCommissionId !== scope.commission?.id
             || (flow.sources.length ? !flow.sources.some(source => source.flowId === value.sourceFlowId) : value.sourceFlowId !== null)) return [];
@@ -200,7 +200,7 @@ export class MultimodalWaybillsService {
       cargoBalances(order, positions, movements, reservations, holds);
       return WaybillCargoOptions.parse({ waybillId: bill.id, revision: bill.revision, rows: positions.flatMap(value => {
         const line = bill.cargo.find(line => line.lineId === value.lineId && line.unit === value.unit);
-        if (!line || value.location.kind !== "node" || value.location.node.id !== segment.from.id || value.location.node.version !== segment.from.version) return [];
+        if (!line || value.uncollectedReturnId || value.reverseCustody || value.location.kind !== "node" || value.location.node.id !== segment.from.id || value.location.node.version !== segment.from.version) return [];
         const free = positionAvailability(value, reservations, holds).free;
         return compare(free, exact(0n)) > 0 ? [{ positionId: value.id, revision: value.revision, batchId: value.batchId, lineId: value.lineId,
           title: line.title, unit: line.unit, available: quantity(free), node: value.location.node }] : [];
