@@ -11,45 +11,61 @@ const isoTime = (value: string) => {
 export function parseAutomationSchedule(input: unknown): AutomationSchedule {
   const schedule = AutomationScheduleSchema.parse(input);
   // Intl使用运行时固定的IANA资料；不把缺少时区数据时的本地时区当作回退。
-  const formatter = new Intl.DateTimeFormat("en-CA", { timeZone: schedule.timeZone });
-  if (formatter.resolvedOptions().timeZone !== schedule.timeZone && schedule.timeZone !== "UTC")
-    schedule.timeZone = formatter.resolvedOptions().timeZone;
+  if (schedule.timeZone !== "UTC")
+    schedule.timeZone = new Intl.DateTimeFormat("en-CA", { timeZone: schedule.timeZone }).resolvedOptions().timeZone;
   if (new Set(schedule.weekdays).size !== schedule.weekdays.length) throw new Error("automation_schedule_weekday_duplicate");
-  if (schedule.endsAt !== null && isoTime(schedule.endsAt) <= isoTime(schedule.startsAt)) throw new Error("automation_schedule_end_invalid");
-  isoTime(schedule.startsAt);
+  const starts = isoTime(schedule.startsAt);
+  if (schedule.endsAt !== null && isoTime(schedule.endsAt) <= starts) throw new Error("automation_schedule_end_invalid");
   return schedule;
 }
 
-function localParts(formatter: Intl.DateTimeFormat, time: number) {
-  const parts = Object.fromEntries(formatter.formatToParts(new Date(time)).map(part => [part.type, part.value]));
-  return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day),
-    hour: Number(parts.hour), minute: Number(parts.minute), second: Number(parts.second) };
+function localCandidates(timeZone: string) {
+  if (timeZone === "UTC") return (desired: number) => [desired];
+  const formatter = new Intl.DateTimeFormat("en-US-u-nu-latn", {
+    timeZone, hour: "2-digit", hourCycle: "h23", timeZoneName: "longOffset"
+  });
+  // 相邻日期的探测窗口重叠。只在同一次有界计算内复用同一时刻的偏移。
+  const offsets = new Map<number, number>();
+  const offsetAt = (time: number) => {
+    const known = offsets.get(time);
+    if (known !== undefined) return known;
+    // Historical IANA offsets can include seconds. Read the zone part only,
+    // without round-tripping a local calendar date through the host time zone.
+    const zone = formatter.formatToParts(time).find(part => part.type === "timeZoneName")?.value;
+    const match = zone?.match(/^GMT(?:([+-])(\d{2}):(\d{2})(?::(\d{2}))?)?$/u);
+    if (!match) throw new Error("automation_schedule_offset_unavailable");
+    const [, sign, hours = "0", minutes = "0", seconds = "0"] = match;
+    const offset = (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)) * (sign === "-" ? -1000 : 1000);
+    offsets.set(time, offset);
+    return offset;
+  };
+  return (desired: number) => {
+    const nearby = new Set<number>();
+    for (let probe = desired - 1.5 * DAY; probe <= desired + 1.5 * DAY; probe += DAY / 4) nearby.add(offsetAt(probe));
+    // 候选时刻必须能还原为原本地时刻，涵盖半小时 DST 和跨日变更。
+    return [...nearby].map(offset => desired - offset).filter(at => at + offsetAt(at) === desired).sort((a, b) => a - b);
+  };
 }
 
 /** 最多覆盖366个自然日、100个返回项；DST缺失跳过，重复时刻只选择已保存的一侧。 */
 export function previewAutomationSchedule(input: unknown, after: string, through: string, limit = 20): AutomationSchedulePreview {
-  const schedule = parseAutomationSchedule(input), from = isoTime(after), until = isoTime(through);
+  return preview(parseAutomationSchedule(input), isoTime(after), isoTime(through), limit);
+}
+
+function preview(schedule: AutomationSchedule, from: number, until: number, limit: number): AutomationSchedulePreview {
   if (until <= from || until - from > 366 * DAY || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
     throw new Error("automation_schedule_preview_range_invalid");
-  const formatter = new Intl.DateTimeFormat("en-CA-u-ca-gregory-nu-latn", { timeZone: schedule.timeZone,
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  const candidatesAt = localCandidates(schedule.timeZone);
   const [hour, minute] = schedule.localTime.split(":").map(Number);
   const starts = isoTime(schedule.startsAt), ends = schedule.endsAt === null ? Infinity : isoTime(schedule.endsAt);
   const all: AutomationScheduleOccurrence[] = [], skippedMissingDates: string[] = [];
-  for (let day = Math.floor(from / DAY) * DAY - DAY; day <= until + DAY; day += DAY) {
+  const firstDay = Math.floor(Math.max(from, starts) / DAY) * DAY - DAY;
+  const lastDay = Math.min(until, ends) + DAY;
+  for (let day = firstDay; day <= lastDay; day += DAY) {
     const date = new Date(day);
     if (!schedule.weekdays.includes(date.getUTCDay())) continue;
-    const desired = day + hour * 3_600_000 + minute * MINUTE, offsets = new Set<number>();
-    // 两侧偏移均从同一实际tzdb读取，涵盖30分钟DST及跨日切换；不硬编码一小时夏令时。
-    for (let probe = desired - 36 * 3_600_000; probe <= desired + 36 * 3_600_000; probe += 6 * 3_600_000) {
-      const p = localParts(formatter, probe);
-      offsets.add(Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - probe);
-    }
-    const candidates = [...offsets].map(offset => desired - offset).filter(time => {
-      const p = localParts(formatter, time);
-      return p.year === date.getUTCFullYear() && p.month === date.getUTCMonth() + 1 && p.day === date.getUTCDate()
-        && p.hour === hour && p.minute === minute && p.second === 0;
-    }).sort((a, b) => a - b);
+    const desired = day + hour * 3_600_000 + minute * MINUTE;
+    const candidates = candidatesAt(desired);
     const localDate = date.toISOString().slice(0, 10);
     if (!candidates.length) {
       if (desired > from && desired <= until && desired >= starts && desired < ends) skippedMissingDates.push(localDate);
@@ -59,6 +75,9 @@ export function previewAutomationSchedule(input: unknown, after: string, through
     if (at <= from || at > until || at < starts || at >= ends) continue;
     all.push({ at: new Date(at).toISOString(), localDate, localTime: schedule.localTime, timeZone: schedule.timeZone,
       offsetMinutes: (desired - at) / MINUTE, selection: candidates.length === 1 ? "only" : schedule.repeatedTime });
+    // UTC has neither missing local dates nor repeated times. Other zones
+    // still need the entire window to report skipped dates past the limit.
+    if (schedule.timeZone === "UTC" && all.length > limit) break;
   }
   all.sort((a, b) => a.at.localeCompare(b.at));
   return { occurrences: all.slice(0, limit), skippedMissingDates, truncated: all.length > limit,
@@ -74,7 +93,7 @@ export function dueAutomationSchedule(input: unknown, cursor: string, now: strin
       catchUpLimit: schedule.catchUpLimit, catchUpHours: schedule.catchUpHours, overlap: schedule.overlap } };
   const window = schedule.catchUp === "skip" ? MINUTE : schedule.catchUpHours * 3_600_000;
   const from = Math.max(previous, end - window);
-  const result = previewAutomationSchedule(schedule, new Date(from).toISOString(), now, 100);
+  const result = preview(schedule, from, end, 100);
   const maximum = schedule.catchUp === "bounded" ? schedule.catchUpLimit : 1;
   const occurrences = result.occurrences.slice(-maximum);
   return { ...result, occurrences, truncated: result.truncated || occurrences.length < result.occurrences.length || from > previous };
