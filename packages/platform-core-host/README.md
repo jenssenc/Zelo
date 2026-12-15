@@ -6,6 +6,8 @@
 
 [成员使用目录](src/platform-core-session.ts)在原事务锁定当前成员、租户授权与分配后，只取已登记且已分配的部署准入。单个 Core 沿原查询，多个 Core 按模块名每批最多 128 个取共享锁。缺行、重复或内容损坏的 Core 返回 `unknown`，整批查询失败时该批均为 `unknown`。返回前再次核当前成员和精确权限，目录中的部署状态只对本次观察有效。[MySQL 读取](../core-host/src/mysql-deployment-admission.ts)
 
+[物理读取器](src/mysql-physical.ts)提供 `createMysqlMigrationPhysicalReader(version, readVerifiedSql, normalize?)`。每次调用由数据所有者读取和核验迁移文件，只有 SQL 原文和顺序逐项一致时才复用上一次解析的预期结构。实际数据库的表、列、索引、检查和外键每次都在原读口重新核对。
+
 ## 企业工作能力配置
 
 [公共应用工厂](src/platform-core-application.ts) 装配 [企业配置服务](src/platform-core-ai-configuration.ts)，由 [Controller](src/core-ai-configuration.controller.ts)、原 Guard 和 [正式合同/OpenAPI](../core-contracts/src/ai-http.ts) 接入五个 POST 入口，前缀为 `/api/platform/core-host/ai-configuration/`：`configurations/read`、`templates/read`、`read`、`change`、`operations/read`。需要当前租户管理员，或全数据范围及原 `system:user:manage` 权限；管理能力不授予任何业务工具权限。旧应用不提供此服务时明确返回不可用。零Core或未贡献AI的Core没有可执行模板。

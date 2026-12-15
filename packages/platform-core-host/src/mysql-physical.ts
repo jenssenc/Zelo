@@ -5,7 +5,22 @@ import { createHash } from "node:crypto";
 import { join, sqltag as sql } from "@prisma/client/runtime/library";
 import type { CorePhysicalDataObservation } from "@rental-os/core-contracts";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
-import { mysqlCheckShape, mysqlColumnDefault, mysqlColumnType, mysqlDefaultExpression, type MysqlTableShape } from "./mysql-structure";
+import { mysqlCheckShape, mysqlColumnDefault, mysqlColumnType, mysqlDefaultExpression, mysqlStructureFromMigrations,
+  type MysqlTableShape } from "./mysql-structure";
+
+/** 每次先由原包校验文件摘要。只复用同序同文的 DDL 解析结果，实际结构仍从本次事务读取。 */
+export function createMysqlMigrationPhysicalReader(version: string, readVerifiedSql: () => readonly string[],
+  normalize?: (text: string) => string) {
+  let parsed: { texts: string[]; tables: MysqlTableShape[] } | undefined;
+  return (database: Pick<CoreHostSqlTransaction, "$queryRaw">) => {
+    const texts = readVerifiedSql();
+    if (!parsed || parsed.texts.length !== texts.length || parsed.texts.some((text, index) => text !== texts[index])) {
+      const tables = mysqlStructureFromMigrations(normalize ? texts.map(normalize) : texts);
+      parsed = { texts: [...texts], tables };
+    }
+    return readMysqlPhysicalData(database, parsed.tables, version);
+  };
+}
 
 /** 仅索引本次实际读取的行，保持数据库返回顺序、重复行及原摘要输入。 */
 function byTable<Row extends { tableName: string }>(rows: readonly Row[]): Map<string, Row[]> {
