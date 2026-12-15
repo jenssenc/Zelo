@@ -155,28 +155,31 @@ export function createMysqlCrmTaskReminderInbox<Tx extends CoreHostSqlTransactio
       const { after, limit } = CrmPendingTaskQuerySchema.parse(body);
       return run(principal, async (tx, lease) => {
         type Row = Omit<CrmPendingTask, "title" | "dueAt"> & { dueAt: Date; revision: number | bigint; value: unknown };
-        // 两类来源在筛选当前归属后一起分页。共享客户资料不授予待办，商机仍核原保留关系投影。
-        const found = await tx.$queryRaw<Row[]>(sql`
-          SELECT * FROM (
-            SELECT 'customer' AS kind,c.id AS customerId,t.customer_id AS parentId,t.id AS taskId,t.due_at AS dueAt,t.revision,t.value
-            FROM crm_customer_tasks t JOIN crm_customers c ON c.tenant_id=t.tenant_id AND c.id=t.customer_id
-            WHERE t.tenant_id=${lease.tenantId} AND t.assignee_id=${lease.userId} AND t.state='pending'
-              AND c.owner_id=${lease.userId} AND c.archived=FALSE
-            UNION ALL
+        // 两个来源都先核归属，再按全局游标取前 N+1 条。全局前 N+1 必然在这两个前缀内。
+        const cursor = after ? sql`WHERE (dueAt>${new Date(after.dueAt)} OR (dueAt=${new Date(after.dueAt)} AND
+          (kind>${after.kind} OR (kind=${after.kind} AND (parentId>${after.parentId} OR
+            (parentId=${after.parentId} AND taskId>${after.taskId}))))))` : empty;
+        const order = sql`ORDER BY dueAt,kind,parentId,taskId LIMIT ${limit + 1}`;
+        const customers = sql`SELECT * FROM (
+          SELECT 'customer' AS kind,c.id AS customerId,t.customer_id AS parentId,t.id AS taskId,t.due_at AS dueAt,t.revision,t.value
+          FROM crm_customer_tasks t JOIN crm_customers c ON c.tenant_id=t.tenant_id AND c.id=t.customer_id
+          WHERE t.tenant_id=${lease.tenantId} AND t.assignee_id=${lease.userId} AND t.state='pending'
+            AND c.owner_id=${lease.userId} AND c.archived=FALSE
+        ) customer_tasks ${cursor} ${order}`;
+        const statement = lease.opportunity ? sql`SELECT * FROM (
+          (${customers}) UNION ALL (SELECT * FROM (
             SELECT 'opportunity' AS kind,c.id AS customerId,t.opportunity_id AS parentId,t.id AS taskId,
               CAST(LEFT(TRIM(TRAILING 'Z' FROM REPLACE(JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.dueAt')),'T',' ')),23) AS DATETIME(3)) AS dueAt,
               t.revision,t.value
             FROM crm_opportunity_tasks t JOIN crm_opportunities o ON o.tenant_id=t.tenant_id AND o.id=t.opportunity_id
             JOIN crm_customers c ON c.tenant_id=o.tenant_id AND c.id=o.customer_id
-            WHERE ${lease.opportunity} AND t.tenant_id=${lease.tenantId} AND t.state='pending'
+            WHERE t.tenant_id=${lease.tenantId} AND t.state='pending'
               AND JSON_UNQUOTE(JSON_EXTRACT(t.value,'$.assigneeId'))=${lease.userId}
               AND o.owner_id=${lease.userId} AND c.archived=FALSE
               AND ${crmOpportunityCustomerPredicate(lease.userId, lease.opportunityProjections === true)}
-          ) pending
-          ${after ? sql`WHERE (dueAt>${new Date(after.dueAt)} OR (dueAt=${new Date(after.dueAt)} AND
-            (kind>${after.kind} OR (kind=${after.kind} AND (parentId>${after.parentId} OR
-              (parentId=${after.parentId} AND taskId>${after.taskId}))))))` : empty}
-          ORDER BY dueAt,kind,parentId,taskId LIMIT ${limit + 1}`);
+          ) opportunity_tasks ${cursor} ${order})
+        ) pending ${order}` : customers;
+        const found = await tx.$queryRaw<Row[]>(statement);
         const checked = found.map(row => {
           const raw = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
           const task = row.kind === "customer" ? CrmCustomerTaskSchema.parse(raw) : CrmOpportunityTaskSchema.parse(raw);
