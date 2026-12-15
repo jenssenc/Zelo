@@ -4,7 +4,7 @@ import { Alert, ListSection, Table } from "@rental-os/platform-admin/core";
 import { RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import type { HandoverRecord } from "../../src/handovers/contracts";
 import type { CargoMeasurement } from "../../src/transport-plans/contracts";
-import { at, conditions, differences, handoverProgress, handoverRole, modeLabels, processes, taskEvents, unitLabels } from "./shared";
+import { at, conditions, differences, handoverProgress, handoverRole, handoverStatus, modeLabels, processes, taskEvents, unitLabels } from "./shared";
 import { ProjectTransferFacts } from "./project-facts";
 import { RecordedWeighingFacts } from "./weighing/facts";
 import { InspectionMaterialFacts, inspectionMaterialColumns } from "../resource-safety/inspection-materials";
@@ -22,7 +22,8 @@ export function HandoverFacts({ record, enterpriseId }: { record: HandoverRecord
         ...("receiverLegalName" in value && { "接收方": value.receiverLegalName, "交出时间": at(value.occurredAt) }),
         ...(record.kind === "stay" && { "库位": record.value.locationCode, "实际入库": at(record.value.receivedAt) }),
         ...(record.kind === "task" && { "工序": processes[record.value.process], "计划结束": at(record.value.until) }),
-        "本方角色": handoverRole(record, enterpriseId), "业务进度": handoverProgress(record).join(" · "),
+        "状态": handoverStatus(record, enterpriseId), "本方角色": handoverRole(record, enterpriseId),
+        [record.kind === "station" ? "仓储与作业" : "业务进度"]: handoverProgress(record).join(" · "),
         ...(value.orderId && { "合同编号": `MM-${value.orderId}` }), "记录编号": value.id,
       })} />
     </ListSection>

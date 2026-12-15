@@ -1,6 +1,8 @@
 /** 箱货详情和合法动作使用公共确认与当前原版本；已装货箱不因授权时段结束自动释放。 */
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useEnterpriseWorkAccess } from "../../directory-shared";
+import { Alert } from "@rental-os/platform-admin/core";
 import { Button, CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, RecordFacts, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { EnterprisePage } from "@rental-os/multimodal-core/contracts";
@@ -30,14 +32,25 @@ function Detail() {
   const query = useQuery({ queryKey: [...queryKey, "container-detail", enterpriseId, kind, recordId], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
     const result = ContainerRecordSchema.parse(await request(`/enterprises/${enterpriseId}/containers/records/${kind}/${recordId}`, { signal }));
     if (result.kind !== kind || result.value.id !== recordId) throw new Error("原箱货对象不符"); return result;
-  } }), record = query.data, available: Record<string, string> = {};
-  if (can("handovers:manage") && record) {
+  } }), record = query.error || query.isPlaceholderData ? undefined : query.data, available: Record<string, string> = {};
+  const { allowed, active } = useEnterpriseWorkAccess(enterpriseId, "dispatch");
+  const [actionRevision, setActionRevision] = useState<number>();
+  const changed = !!(action && record && actionRevision !== record.value.revision);
+  const writable = allowed && can("handovers:manage");
+  if (writable && record) {
     if (record.kind === "container" && record.value.enterpriseId === enterpriseId) {
-      if (record.value.state === "draft") available.activate = "启用原箱";
-      if (record.value.state === "active") Object.assign(available, { retire: "退役原箱", grant: "提出使用授权", seal: "登记真实换封" });
+      if (active && record.value.state === "draft" && record.value.source.confirmation === "confirmed" && record.value.source.confirmedAt) available.activate = "启用箱档案";
+      if (record.value.state === "active") {
+        if (active) available.grant = "发出用箱授权";
+        available.seal = "登记封志变更";
+        available.retire = "退役集装箱";
+      }
     }
     if (record.kind === "grant") {
-      if (record.value.receiverEnterpriseId === enterpriseId && record.value.state === "offered") Object.assign(available, { accept: "接受原授权", reject: "拒绝原授权" });
+      if (record.value.receiverEnterpriseId === enterpriseId && record.value.state === "offered") {
+        if (active) available.accept = "接受授权";
+        available.reject = "拒绝授权";
+      }
       if (record.value.enterpriseId === enterpriseId && ["offered", "accepted"].includes(record.value.state)) available.revoke = "撤回原授权";
     }
     if (record.kind === "binding" && record.value.operatorEnterpriseId === enterpriseId && record.value.state === "packed") available.unpack = "确认实际拆箱";
@@ -48,7 +61,7 @@ function Detail() {
     && record.value.tenantId === session.data?.tenantId && record.value.enterpriseId === enterpriseId && record.value.operatorEnterpriseId === enterpriseId
     && record.value.target.kind === "trip"
     && operation.ready && !operation.busy && !operation.unknown && !operation.receipt;
-  const canCorrect = () => canReadTrip() && can("handovers:manage") && record?.kind === "tracking" && record.value.state === "recorded";
+  const canCorrect = () => writable && canReadTrip() && record?.kind === "tracking" && record.value.state === "recorded";
   const correctionLive = useRef({ active: true, scopeKey, request, record, canCorrect, canReadTrip });
   correctionLive.current = { ...correctionLive.current, scopeKey, request, record, canCorrect, canReadTrip };
   useEffect(() => { correctionLive.current.active = true; return () => { correctionLive.current.active = false; }; }, []);
@@ -65,9 +78,9 @@ function Detail() {
     } });
   const railwayTarget = canReadTrip() && correctionTrip.isSuccess && correctionTrip.fetchStatus === "idle" && !correctionTrip.isPlaceholderData ? correctionTrip.data : undefined;
   const railwayCorrectionAvailable = !!railwayTarget && canCorrect();
-  const blocked = !record || Boolean(query.error) || query.isFetching || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt);
+  const blocked = !writable || changed || !record || query.isFetching || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt);
   const editor = useCoreForm({ form, permissions: permit("handovers:manage"), disabled: blocked, onSave: async () => {
-    if (!record || !action || !available[action]) throw new Error("当前无此办理动作");
+    if (blocked || !record || !action || !available[action] || actionRevision !== record.value.revision) throw new Error("企业岗位或记录已变化，请重新核对");
     const values = form.getFieldsValue(true), operationId = crypto.randomUUID(), base = { operationId, expectedRevision: record.value.revision, evidence: values.evidence };
     if (record.kind === "container") {
       if (action === "grant") return operation.execute(`/enterprises/${enterpriseId}/container-grants`, OfferContainerGrant.parse({ ...values, operationId, containerId: recordId, expectedContainerRevision: record.value.revision }));
@@ -78,7 +91,9 @@ function Detail() {
     return operation.execute(`/enterprises/${enterpriseId}/container-bindings/${recordId}/unpack`, UnpackContainer.parse({ ...values, ...base, seal: values.seal || null }));
   } });
   const disabled = blocked || editor.busy, actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "箱货工作台", slot: "navigation", to: destination("containers-enterprise", { enterpriseId }) }];
-  if (record?.kind === "container" && record.value.enterpriseId === enterpriseId && record.value.state !== "retired") actions.push({ id: "edit", kind: "navigate", label: "修改箱档案", permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId, mode: "container" }) });
+  if (writable && active && !operation.unknown && !operation.receipt && record?.kind === "container" && record.value.enterpriseId === enterpriseId && record.value.state !== "retired") actions.push({ id: "edit", kind: "navigate", label: "修改箱档案", disabled: disabled || editor.dirty, permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId, mode: "container" }) });
+  if (action && !operation.unknown && !operation.receipt) actions.push({ id: "clear", kind: "command", label: "取消本次操作", disabled: editor.busy || operation.busy,
+    confirmation: editor.dirty ? "放弃本次未保存的输入？" : undefined, execute: async () => { setAction(undefined); setActionRevision(undefined); form.resetFields(); editor.markClean(); } });
   if (railwayTarget && record?.kind === "tracking") {
     for (const target of ["trip", ...(record.value.correctionOfId ? ["previous"] : [])] as Array<"trip" | "previous">) actions.push({
       id: `tracking-origin-${target}`, kind: "command", label: target === "trip" ? "原铁路趟次" : "更正前原事件", slot: "navigation",
@@ -106,31 +121,54 @@ function Detail() {
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本", execute: async () => { await query.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else if (action && available[action]) actions.push({ id: "act", kind: "command", label: available[action], disabled, pending: editor.busy, permissions: permit("handovers:manage"), emphasis: "primary",
     confirmation: `确认${available[action]}？请按真实对象、数量及发生时间核对原依据。`, execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
+  const title = record ? (record.kind === "container" || record.kind === "binding" ? `${kinds[record.kind]} · ${record.value.identifier}` : kinds[record.kind]) : "箱货详情";
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title="箱货办理" status={record && "state" in record.value ? <StatusPill tone={containerTone(record.value.state)}>{states[record.value.state] ?? record.value.state}</StatusPill> : undefined} onBack={() => navigate("containers-enterprise", { enterpriseId })}
-      header={<CorePage<Values> title="箱货办理" actions={actions}>{null}</CorePage>}>
+    <RecordDetailLayout title={title} onBack={() => navigate("containers-enterprise", { enterpriseId })}
+      header={<CorePage<Values> title={title} actions={actions}>{null}</CorePage>}>
       <ContainerFeedback operation={operation} error={editor.error} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{record && <>
-        <RecordFacts items={[{ key: "kind", label: "对象", value: kinds[record.kind] }, { key: "version", label: "原修订", value: record.value.revision }, { key: "updated", label: "登记时间", value: at(record.value.updatedAt) }]} />
+        <RecordFacts items={[
+          { key: "state", label: "状态", value: "state" in record.value ? <StatusPill tone={containerTone(record.value.state)}>{states[record.value.state]}</StatusPill> : "已登记" },
+          { key: "updated", label: "更新时间", value: at(record.value.updatedAt) },
+          { key: "record", label: "记录编号", value: record.value.id }, { key: "version", label: "版本", value: record.value.revision },
+        ]} />
         {record.kind === "container" && <RecordFacts items={[{ key: "number", label: "箱号", value: `${record.value.registry} ${record.value.identifier}` }, { key: "type", label: "箱型", value: record.value.containerType },
-          { key: "capacity", label: "容量", value: `${record.value.maximumWeightTonnes}吨 / ${record.value.maximumVolumeM3}立方米 / ${record.value.teu}TEU` }, { key: "window", label: "可用期", value: `${at(record.value.availableFrom)} → ${at(record.value.availableUntil)}`, wide: true },
-          { key: "source", label: "来源", value: `${record.value.source.provider} · ${at(record.value.source.observedAt)} · 外部未接入`, wide: true }, { key: "evidence", label: "使用依据", value: record.value.controlEvidence, wide: true }]} />}
+          { key: "owner", label: "箱主", value: record.value.ownerLegalName }, { key: "control", label: "管理方式", value: record.value.controlBasis === "owned" ? "自有" : "合同使用" },
+          { key: "capacity", label: "额定载重 / 容积", value: `${record.value.maximumWeightTonnes} 吨 / ${record.value.maximumVolumeM3} 立方米` }, { key: "teu", label: "标准箱位", value: `${record.value.teu} TEU` },
+          { key: "from", label: "可用起始", value: at(record.value.availableFrom) }, { key: "until", label: "可用截止", value: at(record.value.availableUntil) },
+          { key: "source", label: "来源", value: `${record.value.source.provider} · ${at(record.value.source.observedAt)}` }, { key: "evidence", label: "使用依据", value: record.value.controlEvidence, wide: true }]} />}
         {record.kind === "binding" && <><RecordFacts items={[{ key: "box", label: "原箱", value: `${record.value.identifier} · ${record.value.containerType}` }, { key: "packed", label: "实际装箱", value: at(record.value.packedAt) }, { key: "unpacked", label: "实际拆箱", value: at(record.value.unpackedAt) },
-          { key: "seal", label: "装／拆所见封志", value: `${record.value.sealAtPacking ?? "无"} / ${record.value.sealAtUnpacking ?? "未拆"}` }]} />
+          { key: "contract", label: "合同编号", value: `MM-${record.value.orderId}` },
+          { key: "seal", label: "装箱 / 拆箱封志", value: `${record.value.sealAtPacking ?? "无"} / ${record.value.unpackedAt ? record.value.sealAtUnpacking ?? "无" : "未拆箱"}` },
+          { key: "packing", label: "装箱凭据", value: record.value.packingEvidence, wide: true }, { key: "unpacking", label: "拆箱凭据", value: record.value.unpackingEvidence, wide: true }]} />
           <ListSection title="装箱货物"><Table rowKey="positionId" pagination={false} dataSource={record.value.cargo} columns={[
             { title: "原货物", dataIndex: "lineId", ...columnRole.primary(180), render: value => <ShortCode value={value} /> },
             { title: "数量", key: "quantity", ...columnRole.code(124), render: (_, row) => <TabularText>{`${row.quantity} ${row.unit}`}</TabularText> },
             { title: "净重（吨）", dataIndex: "weightTonnes", ...columnRole.compact(104), render: value => <TabularText>{value ?? "—"}</TabularText> },
             { title: "体积（立方米）", dataIndex: "volumeM3", ...columnRole.compact(112), render: value => <TabularText>{value ?? "—"}</TabularText> }
           ]} /></ListSection></>}
-        {record.kind === "grant" && <RecordFacts items={[{ key: "window", label: "授权时段", value: `${at(record.value.from)} → ${at(record.value.until)}`, wide: true }, { key: "decision", label: "回应时间", value: at(record.value.decidedAt) }, { key: "evidence", label: "原依据", value: record.value.evidence, wide: true }]} />}
-        {record.kind === "seal" && <RecordFacts items={[{ key: "seal", label: "原／新封志", value: `${record.value.previousSeal ?? "无"} → ${record.value.seal ?? "无"}` }, { key: "time", label: "实际时间", value: at(record.value.occurredAt) }, { key: "reason", label: "原因", value: record.value.reason, wide: true }]} />}
-        {record.kind === "tracking" && <RecordFacts items={[{ key: "source", label: "原来源", value: `${record.value.provider} · ${record.value.originalEventId}` }, { key: "occurred", label: "实际采集", value: at(record.value.occurredAt) },
+        {record.kind === "grant" && <RecordFacts items={[
+          { key: "direction", label: "本方角色", value: record.value.enterpriseId === enterpriseId ? "授权方" : "接收方" }, { key: "box", label: "箱档案编号", value: record.value.containerId },
+          { key: "issuer", label: "授权企业编号", value: record.value.enterpriseId }, { key: "receiver", label: "接收企业编号", value: record.value.receiverEnterpriseId },
+          { key: "from", label: "授权开始", value: at(record.value.from) }, { key: "until", label: "授权截止", value: at(record.value.until) },
+          { key: "issued", label: "发出时间", value: at(record.value.offeredAt) }, { key: "decision", label: "回应时间", value: at(record.value.decidedAt) },
+          { key: "evidence", label: "授权依据", value: record.value.evidence, wide: true }, { key: "decisionEvidence", label: "回应依据", value: record.value.decisionEvidence, wide: true }]} />}
+        {record.kind === "seal" && <RecordFacts items={[
+          { key: "box", label: "箱档案编号", value: record.value.containerId }, { key: "related", label: "关联装箱", value: `${record.value.bindingIds.length} 笔` },
+          { key: "seal", label: "原封志 / 新封志", value: `${record.value.previousSeal ?? "无"} / ${record.value.seal ?? "已拆封"}` }, { key: "time", label: "发生时间", value: at(record.value.occurredAt) },
+          { key: "reason", label: "变更原因", value: record.value.reason, wide: true }, { key: "evidence", label: "凭据", value: record.value.evidence, wide: true }]} />}
+        {record.kind === "tracking" && <RecordFacts items={[
+          { key: "target", label: ({ container: "箱档案编号", trip: "趟次编号", resource: "资源编号" })[record.value.target.kind], value: record.value.target.id },
+          { key: "method", label: "采集方式", value: record.value.sourceMethod === "manual" ? "人工登记" : "单证导入" },
+          { key: "grade", label: "轨迹质量", value: ({ reported: "已上报", verified: "已核实", suspect: "存疑", invalid: "无效" })[record.value.quality] },
+          { key: "node", label: "节点编号", value: record.value.node?.id },
+          { key: "source", label: "来源 / 事件号", value: `${record.value.provider} · ${record.value.originalEventId}` }, { key: "occurred", label: "实际采集", value: at(record.value.occurredAt) },
           { key: "received", label: "实际接收", value: at(record.value.receivedAt) }, { key: "point", label: "原坐标", value: record.value.coordinates ? `${record.value.coordinates.latitude}, ${record.value.coordinates.longitude} · ${record.value.coordinates.system}` : "无坐标" },
           { key: "quality", label: "质量依据", value: record.value.qualityEvidence, wide: true }, { key: "evidence", label: "原凭据", value: record.value.evidence, wide: true }]} />}
       </>}</QueryState>
       {canReadTrip() && <QueryState loading={correctionTrip.isPending || correctionTrip.isFetching} error={correctionTrip.error}
         onRetry={() => correctionTrip.refetch({ throwOnError: true })}>{null}</QueryState>}
-      {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理"><Select aria-label="箱货动作" placeholder="请选择箱货办理动作" value={action} disabled={disabled || editor.dirty} options={options(available)} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} />
+      {changed && !operation.unknown && !operation.receipt && <Alert type="warning" title="记录已更新，请核对后重新选择操作" />}
+      {!operation.unknown && !operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理"><Select aria-label="箱货动作" placeholder="请选择箱货办理动作" value={action} disabled={disabled || editor.dirty} options={options(available)} onChange={next => { setAction(next); setActionRevision(record?.value.revision); form.resetFields(); editor.markClean(); }} />
         {action === "grant" && <><Form.Item name="receiverEnterpriseId" label="接收授权企业" rules={[{ required: true }]}><EnterpriseChoice disabled={disabled} exclude={enterpriseId} /></Form.Item>{dateField(["from"], "授权开始", disabled)}{dateField(["until"], "授权结束", disabled)}</>}
         {action === "seal" && <>{textField(["previousSeal"], "原封志（无则留空）", 160, disabled, false)}{textField(["seal"], "新封志（拆除则留空）", 160, disabled, false)}{dateField(["occurredAt"], "实际换封时间", disabled)}{noteField(["reason"], "换封原因", disabled)}</>}
         {action === "unpack" && <>{dateField(["unpackedAt"], "实际拆箱时间", disabled)}<Form.Item name="node" label="实际拆箱节点" rules={[{ required: true }]}><ReferenceSelect kind="node" label="拆箱节点" disabled={disabled} /></Form.Item>{textField(["seal"], "拆箱所见封志（无则留空）", 160, disabled, false)}</>}

@@ -9,7 +9,7 @@ import { Id } from "../../src/enterprise-contracts";
 import { availableCommands, commandPayload, CommandFields } from "./actions";
 import { blankMeasurement } from "./fields";
 import { HandoverFacts } from "./facts";
-import { destination, HandoverFeedback, handoverStatus, permit, recordPath, recordTitle, useHandoverNavigation, useHandoverOperation } from "./shared";
+import { destination, HandoverFeedback, permit, recordPath, recordTitle, useHandoverNavigation, useHandoverOperation } from "./shared";
 import { useEnterpriseWorkAccess } from "../directory-shared";
 import { projectQualityAction } from "./project-quality";
 import { useWeighingAttachmentActivity } from "./weighing/fields";
@@ -93,7 +93,7 @@ function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   if (allowed && !disabled && record?.kind === "quality" && record.value.state === "recorded" && record.value.evaluation?.outcome !== "passed" && record.value.holdId && record.value.operatorEnterpriseId === enterpriseId) actions.push({ id: "recheck", kind: "navigate", label: "安排复检", permissions: permit("handovers:inspect"), to: destination("handovers-prepare", { enterpriseId, kind: "quality", sourceId: id }) });
   // 写命令只经页头公共确认执行；表单回车不旁路确认直接写入。
   return <Form form={form} layout="vertical" disabled={disabled || editor.busy} onValuesChange={editor.formProps.onValuesChange}><UnsavedChangesGuard dirty={editor.dirty || attachments.dirty || operation.unknown} busy={editor.busy || attachments.busy || operation.busy} />
-    <RecordDetailLayout title={record ? recordTitle(record) : "交接与场站资料"} status={record ? handoverStatus(record, enterpriseId) : undefined} onBack={() => navigate("handovers-enterprise", { enterpriseId })}
+    <RecordDetailLayout title={record ? recordTitle(record) : "交接与场站资料"} onBack={() => navigate("handovers-enterprise", { enterpriseId })}
       header={<CorePage<Values> title={record ? recordTitle(record) : "交接与场站资料"} actions={actions}>{null}</CorePage>}>
       <HandoverFeedback operation={operation} error={editor.error} />
       {changedRevision && <Alert type="warning" title="原办理版本已变化" description="本次输入未提交。请清除本次输入并核对当前资料后重新选择动作。" />}

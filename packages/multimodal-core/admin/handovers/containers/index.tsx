@@ -10,6 +10,7 @@ import { DatePicker, ListFilterItem, Select, CardBadge, CardFacts, CardSection, 
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { ContainerQuery, ContainerPage, type ContainerRecord, type ContainerRecordKind } from "../../../src/handovers/containers/contracts";
 import { destination, kinds, permit, states, useContainerNavigation } from "./shared";
+import { useEnterpriseWorkAccess } from "../../directory-shared";
 import { ContainerEditorPage } from "./editor";
 import { ContainerDetailPage } from "./detail";
 import { PackingPage } from "./packing";
@@ -63,7 +64,9 @@ function Enterprise({ direct }: { direct?: string } = {}) {
   const { offset, limit, containerId, orderId, search = "" } = filters;
   const hint = {container:"箱号、箱主、箱型或登记体系",grant:"接收企业编号或授权编号",binding:"箱号、箱型或封志号",
     seal:"原封志或新封志",tracking:"提供方或原事件号"}[kind];
-  const apply = (field: "containerId" | "orderId", value: string) => {
+  const { allowed, active } = useEnterpriseWorkAccess(enterpriseId, "dispatch");
+  const apply = (field: "containerId" | "orderId", raw: string) => {
+    const value = field === "orderId" ? raw.trim().replace(/^MM-/i, "") : raw.trim();
     if (value && !ContainerQuery.shape[field].safeParse(value).success) {
       setError(field);
       return;
@@ -153,26 +156,26 @@ function Enterprise({ direct }: { direct?: string } = {}) {
       </CardSection>
     ),
     actions: (row, afterClose) => (
-      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("containers-detail", { enterpriseId, kind: row.kind, recordId: row.value.id }))}>查看办理</NativeButton>
+      <NativeButton variant="secondary" size="sm" disabled={query.isFetching || Boolean(query.error)} onClick={() => afterClose(() => navigate("containers-detail", { enterpriseId, kind: row.kind, recordId: row.value.id }))}>详情</NativeButton>
     ),
   };
 
-  return <CorePage title="箱货与轨迹" actions={[
+  return <CorePage title={kinds[kind]} actions={[
     ...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("containers") }]),
-    { id: "create", kind: "navigate", label: "登记原箱", permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId: "new", mode: "container" }) },
-    { id: "pack", kind: "navigate", label: "办理装箱", permissions: permit("handovers:manage"), to: destination("containers-pack", { enterpriseId }) },
-    { id: "tracking", kind: "navigate", label: "登记来源轨迹", permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId: "new", mode: "tracking" }) }
+    ...(allowed && active && kind === "container" ? [{ id: "create", kind: "navigate" as const, label: "登记箱档案", emphasis: "primary" as const, permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId: "new", mode: "container" }) }] : []),
+    ...(allowed && active && kind === "binding" ? [{ id: "pack", kind: "navigate" as const, label: "办理装箱", emphasis: "primary" as const, permissions: permit("handovers:manage"), to: destination("containers-pack", { enterpriseId }) }] : []),
+    ...(allowed && kind === "tracking" ? [{ id: "tracking", kind: "navigate" as const, label: "登记来源轨迹", emphasis: "primary" as const, permissions: permit("handovers:manage"), to: destination("containers-edit", { enterpriseId, recordId: "new", mode: "tracking" }) }] : [])
   ]} view={<Tabs activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as ContainerRecordKind); setError(undefined); }} />}>
-    {error && <Alert type="warning" title={error === "targetId" ? "请输入完整的定位对象编号" : error === "containerId" ? "请输入完整的箱档案编号" : "请输入完整的订单编号"} />}
+    {error && <Alert type="warning" title={error === "targetId" ? "请输入完整的定位对象编号" : error === "containerId" ? "请输入完整的箱档案编号" : "请输入完整的合同编号"} />}
     <MultimodalList<ContainerRecord> key={kind} caption={kinds[kind]} cardView={containerCardView} controls={<>
       <AppliedListSearch key={"keyword-"+kind+reset} label={hint} placeholder={hint} maxLength={100} value={search}
         onApply={value => { setError(undefined); setFilters({ ...filters, search:value, offset:0 }); }} />
-      {stateChoices.length > 0 && <ListFilterItem label="记录状态" active={!!state}>
+      {stateChoices.length > 0 && <ListFilterItem label="记录状态" width="select" priority active={!!state}>
         <Select aria-label="记录状态" allowClear value={state || undefined} placeholder="全部状态"
           options={stateChoices.map(value => ({ value, label: states[value] }))}
           onChange={value => setFilters({ ...filters, state: value || "", offset: 0 })} />
       </ListFilterItem>}
-      {kind === "tracking" && <ListFilterItem label="定位对象" active={!!targetKind}>
+      {kind === "tracking" && <ListFilterItem label="定位对象" width="select" active={!!targetKind}>
         <Select aria-label="定位对象" allowClear value={targetKind || undefined} placeholder="全部对象"
           options={[{ value:"container", label:"集装箱" },{ value:"resource", label:"运输资源" },{ value:"trip", label:"趟次" }]}
           onChange={value => { setError(undefined); setFilters({ ...filters, targetKind: value || "", targetId: "", offset: 0 }); }} />
@@ -183,19 +186,19 @@ function Enterprise({ direct }: { direct?: string } = {}) {
           if (value && !ContainerQuery.shape.containerId.safeParse(value).success) return setError("targetId");
           setError(undefined); setFilters({ ...filters, targetId: value, offset: 0 });
         }} />}
-      {kind === "tracking" && <ListFilterItem label="轨迹质量" active={!!quality}>
+      {kind === "tracking" && <ListFilterItem label="轨迹质量" width="select" active={!!quality}>
         <Select aria-label="轨迹质量" allowClear value={quality || undefined} placeholder="全部质量"
           options={[{value:"reported",label:"已上报"},{value:"verified",label:"已核实"},{value:"suspect",label:"存疑"},{value:"invalid",label:"无效"}]}
           onChange={value => setFilters({ ...filters, quality: value || "", offset: 0 })} />
       </ListFilterItem>}
-      {kind === "tracking" && <ListFilterItem label="发生日期" active={!!occurredFrom}>
+      {kind === "tracking" && <ListFilterItem label="发生日期" width="dateRange" active={!!occurredFrom}>
         <DatePicker.RangePicker placeholder={["发生开始日期","发生截止日期"]}
           value={occurredFrom && occurredUntil ? [dayjs(occurredFrom),dayjs(occurredUntil).subtract(1,"day")] : null}
           onChange={dates => setFilters({ ...filters, offset: 0, occurredFrom: dates?.[0]?.startOf("day").toISOString() ?? "",
             occurredUntil: dates?.[1]?.startOf("day").add(1,"day").toISOString() ?? "" })} />
       </ListFilterItem>}
       {kind !== "tracking" && <AppliedListSearch key={kind+reset} label="箱档案编号" placeholder="完整箱档案编号" value={containerId} onEdit={() => { if (error === "containerId") setError(undefined); }} onApply={value => apply("containerId", value)} />}
-      {kind === "binding" && <AppliedListSearch key={"order-"+reset} label="关联订单编号" placeholder="完整订单编号" value={orderId} onEdit={() => { if (error === "orderId") setError(undefined); }} onApply={value => apply("orderId", value)} />}
+      {kind === "binding" && <AppliedListSearch key={"order-"+reset} label="合同编号" placeholder="完整合同编号" value={orderId} onEdit={() => { if (error === "orderId") setError(undefined); }} onApply={value => apply("orderId", value)} />}
       {/* 一次写入完整条件，避免逐个清除时后一个回调带回前一个旧值。 */}
       {!!(error || search || containerId || orderId || state || targetKind || targetId || quality || occurredFrom || occurredUntil) &&
         <Button type="text" data-list-filter-reset onClick={() => {
@@ -240,7 +243,7 @@ function Enterprise({ direct }: { direct?: string } = {}) {
         } },
       { title: "状态", key: "state", ...columnRole.status(104), render: (_, row) => "state" in row.value ? <StatusPill tone={containerStateTone(row.value.state)}>{states[row.value.state] ?? row.value.state}</StatusPill> : <StatusPill tone="info">已登记</StatusPill> },
       { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, row) => <TabularText>{shortAt(row.value.updatedAt)}</TabularText> },
-      { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("containers-detail", { enterpriseId, kind: row.kind, recordId: row.value.id })}>查看办理</RowAction></RowActions> },
+      { title: "操作", ...columnRole.actions(82), render: (_, row) => <RowActions><RowAction disabled={query.isFetching || Boolean(query.error)} onClick={() => navigate("containers-detail", { enterpriseId, kind: row.kind, recordId: row.value.id })}>详情</RowAction></RowActions> },
     ]} /></CorePage>;
 }
 export function containersPages(): CoreAdminContribution<ComponentType>["pages"] {

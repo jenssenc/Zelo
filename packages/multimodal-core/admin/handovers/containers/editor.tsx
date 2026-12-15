@@ -1,5 +1,7 @@
 /** 原箱来源和轨迹登记表单；保留输入、公共未保存保护及原操作核对，不猜测实际时间或外部确认。 */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useEnterpriseWorkAccess } from "../../directory-shared";
+import { Alert as RevisionAlert } from "@rental-os/platform-admin/core";
 import { useQuery } from "@tanstack/react-query";
 import { CorePage, Form, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
@@ -50,8 +52,11 @@ function Editor() {
   const { params, can } = useContainerNavigation(), { enterpriseId, recordId, mode } = params, { request, queryKey } = useCoreRequest(), session = useCoreSession(), [form] = Form.useForm<Values>(), initialized = useRef(false), correctionInitialized = useRef<string | undefined>(undefined),
     editing = mode === "container" && recordId !== "new", correcting = mode === "railway_tracking_correction",
     operation = useContainerOperation(editing || correcting ? recordId : undefined, enterpriseId);
+  const work = useEnterpriseWorkAccess(enterpriseId, "dispatch");
+  const writable = work.allowed && can("handovers:manage") && (mode !== "container" || work.active);
+  const [openedRevision, setOpenedRevision] = useState<number>();
   const scopeKey = JSON.stringify([queryKey, session.data?.tenantId, session.data?.subjectId, enterpriseId, recordId]);
-  const canCorrect = () => correcting && recordId !== "new" && !!session.data && session.isCurrent("multimodal")
+  const canCorrect = () => writable && correcting && recordId !== "new" && !!session.data && session.isCurrent("multimodal")
     && can("handovers:read") && can("handovers:manage") && can("waybills:read");
   const live = useRef({ active: true, scopeKey, request, canCorrect }); live.current = { ...live.current, scopeKey, request, canCorrect };
   useEffect(() => { live.current.active = true; return () => { live.current.active = false; }; }, []);
@@ -63,12 +68,18 @@ function Editor() {
     } });
   const correctionSource = currentCorrection() && correction.isSuccess && correction.fetchStatus === "idle" && !correction.isPlaceholderData ? correction.data : undefined;
   const correctionVersion = correctionSource ? JSON.stringify([scopeKey, correctionSource.point.revision, correctionSource.trip.revision]) : undefined;
-  const original = useQuery({ queryKey: [...queryKey, "container-edit", enterpriseId, recordId], enabled: editing, meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
-    ContainerRecordSchema.parse(await request(`/enterprises/${enterpriseId}/containers/records/container/${recordId}`, { signal })) });
+  const original = useQuery({ queryKey: [...queryKey, "container-edit", enterpriseId, recordId], enabled: editing, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+    const row = ContainerRecordSchema.parse(await request(`/enterprises/${enterpriseId}/containers/records/container/${recordId}`, { signal }));
+    if (row.kind !== "container" || row.value.id !== recordId || row.value.enterpriseId !== enterpriseId || row.value.state === "retired") throw new Error("当前箱档不属于本企业或已退役");
+    return row;
+  } });
   const tripId = Form.useWatch("tripId", form) as string | undefined, trip = useQuery({ queryKey: [...queryKey, "container-tracking-trip", enterpriseId, tripId], enabled: Boolean(tripId) && !correcting, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => WaybillRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-execution/trip/${tripId}`, { signal })) });
-  const unavailable = editing && (!original.data || Boolean(original.error) || original.isFetching) || correcting && !correctionSource, blocked = unavailable || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt);
+  const changed = editing && openedRevision !== undefined && original.data && openedRevision !== original.data.value.revision;
+  const unavailable = editing && (!original.data || Boolean(original.error) || original.isFetching || original.isPlaceholderData) || correcting && !correctionSource;
+  const blocked = !writable || unavailable || editing && (openedRevision === undefined || !!changed) || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt);
   const editor = useCoreForm({ form, permissions: permit("handovers:manage"), disabled: blocked, onSave: async () => {
+    if (blocked) throw new Error("当前岗位或资料版本已变化，请重新核对");
     const values = form.getFieldsValue(true), operationId = crypto.randomUUID();
     if (correcting) {
       if (!correctionSource || !currentCorrection() || correctionInitialized.current !== correctionVersion) throw new Error("请先读取原铁路轨迹及其当前趟次，保留旧输入核对版本变化");
@@ -79,7 +90,7 @@ function Editor() {
     }
     if (mode === "container") {
       const source = values.source as Record<string, unknown>;
-      return operation.execute(`/enterprises/${enterpriseId}/containers`, SaveContainer.parse({ ...values, operationId, expectedRevision: original.data?.value.revision ?? 0,
+      return operation.execute(`/enterprises/${enterpriseId}/containers`, SaveContainer.parse({ ...values, operationId, expectedRevision: openedRevision ?? 0,
         ...(editing ? { id: recordId } : {}), source: { ...source, externalReference: source.externalReference || null, confirmedAt: source.confirmedAt || null } }));
     }
     const selected = values.selectedTarget as { id: string; revision?: number; version?: number } | undefined, kind = values.targetKind;
@@ -100,24 +111,35 @@ function Editor() {
     if (initialized.current || unavailable) return;
     if (mode === "container") {
       const schema = SaveContainer.omit({ operationId: true, id: true, expectedRevision: true }), value = original.data?.kind === "container" ? original.data.value : undefined;
+      setOpenedRevision(value?.revision);
       form.setFieldsValue(value ? schema.parse(Object.fromEntries(Object.keys(schema.shape).map(key => [key, value[key as keyof typeof value]]))) : {
         controlBasis: "owned", source: { origin: "self_owned", method: "manual", confirmation: "unconfirmed", externalReference: null, confirmedAt: null } });
     } else form.setFieldsValue({ targetKind: "container", kind: "position", sourceMethod: "manual", quality: "reported" });
     initialized.current = true; editor.markClean();
   }, [unavailable, original.data, correctionSource, scopeKey, correcting]);
-  const disabled = blocked || editor.busy || !can("handovers:manage"), actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: correcting ? "原轨迹" : "箱货工作台", slot: "navigation", to: correcting ? destination("containers-detail", { enterpriseId, kind: "tracking", recordId }) : destination("containers-enterprise", { enterpriseId }) }];
+  const disabled = blocked || editor.busy, actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: editing ? "返回箱档案" : correcting ? "返回原轨迹" : "返回箱货列表", slot: "navigation", to: editing || correcting ? destination("containers-detail", { enterpriseId, kind: editing ? "container" : "tracking", recordId }) : destination("containers-enterprise", { enterpriseId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看原结果", to: destination("containers-detail", { enterpriseId, kind: operation.receipt.records[0].kind, recordId: operation.receipt.records[0].id }) });
-  else actions.push({ id: "save", kind: "command", label: mode === "container" ? "保存箱档案" : correcting ? "保存铁路轨迹更正" : "登记原轨迹", permissions: permit("handovers:manage"), disabled, pending: editor.busy, emphasis: "primary",
+  else if (writable) actions.push({ id: "save", kind: "command", label: mode === "container" ? "保存箱档案" : correcting ? "保存铁路轨迹更正" : "登记原轨迹", permissions: permit("handovers:manage"), disabled, pending: editor.busy, emphasis: "primary",
     confirmation: mode === "container" ? "确认按原箱身份和真实来源保存？保存后需核实启用。" : correcting ? "确认引用原事件保存更正？原记录保留，更正不代替发车、到站或货物交接。" : "确认按真实采集时间登记来源事件？定位不代替货物交接。", execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
-  if (correcting && !operation.receipt && !operation.unknown) actions.push({ id: "reload-source", kind: "command", label: "重读原轨迹",
+  if (editing && writable && !operation.receipt && !operation.unknown) actions.push({ id: "reload-box", kind: "command", label: "重读箱档案",
+    disabled: editor.busy || operation.busy || original.isFetching, confirmation: editor.dirty ? "放弃本次未保存的输入并重新读取箱档案？" : undefined,
+    execute: async () => {
+      const result = await original.refetch({ throwOnError: true });
+      if (!result.data) throw new Error("未能重新读取箱档案");
+      const schema = SaveContainer.omit({ operationId: true, id: true, expectedRevision: true }), value = result.data.value;
+      form.resetFields(); form.setFieldsValue(schema.parse(Object.fromEntries(Object.keys(schema.shape).map(key => [key, value[key as keyof typeof value]]))));
+      setOpenedRevision(value.revision); editor.markClean();
+    } });
+  if (correcting && writable && !operation.receipt && !operation.unknown) actions.push({ id: "reload-source", kind: "command", label: "重读原轨迹",
     disabled: editor.dirty || editor.busy || operation.busy || correction.isFetching || !canCorrect(), execute: async () => {
       if (editor.dirty || editor.busy || operation.busy || !currentCorrection()) throw new Error("请先保留当前输入并核对身份，不能覆盖未保存更正");
       const result = await correction.refetch({ throwOnError: true });
       if (!currentCorrection()) throw new Error("原轨迹读取期间身份或权限已变化"); return result;
     } });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <CorePage<Values> title={mode === "container" ? "登记箱档案" : correcting ? "更正铁路原轨迹" : "登记来源轨迹"} actions={actions}>
+    <CorePage<Values> title={editing ? "修改箱档案" : mode === "container" ? "登记箱档案" : correcting ? "更正铁路原轨迹" : "登记来源轨迹"} actions={actions}>
+      {changed && !operation.unknown && !operation.receipt && <RevisionAlert type="warning" title="箱档案已更新" description="已保留本次输入。请核对后重读箱档案。" />}
       <ContainerFeedback operation={operation} error={editor.error} /><QueryState loading={editing && original.isPending} error={original.error} onRetry={() => original.refetch({ throwOnError: true })}>{null}</QueryState>
       {correcting && <QueryState loading={correction.isPending || correction.isFetching} error={correction.error} onRetry={async () => {
         if (editor.dirty || !currentCorrection()) throw new Error("请保留未保存更正并核对当前权限，不能覆盖原输入");

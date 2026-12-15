@@ -132,7 +132,7 @@ function EnterpriseHandovers({ enterpriseId, direct }: { enterpriseId: string; d
       <NativeButton variant="secondary" size="sm" disabled={query.isFetching || Boolean(query.error)} onClick={() => afterClose(() => navigate("handovers-detail", { enterpriseId, kind: record.kind, recordId: record.value.id }))}>详情</NativeButton>
     ),
   };
-  return <CorePage title="交接与场站"
+  return <CorePage title={kinds[kind]}
     view={<Tabs activeKey={kind} items={Object.entries(kinds).map(([key, label]) => ({ key, label }))} onChange={next => { setKind(next as HandoverRecordKind); setDraft(undefined); }} />}
     actions={[
       ...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("handovers") }]),
@@ -142,10 +142,10 @@ function EnterpriseHandovers({ enterpriseId, direct }: { enterpriseId: string; d
     <MultimodalList<HandoverRecord> key={kind} query={query} queryKey={key} rowKey={record => `${record.kind}:${record.value.id}`} caption={kinds[kind]} cardView={stationCardView}
       pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }}
       controls={<>
+        <ListFilterItem label="状态" width="select" priority active={!!state}><Select aria-label="状态筛选" value={state} allowClear placeholder="全部状态" options={kindStates[kind].map(value => ({ value, label: states[value] }))} onChange={next => { setState(next); setOffset(0); }} /></ListFilterItem>
         {fields.map(name => <ListFilterItem key={name} kind={name === "orderId" ? "search" : "filter"} label={labels[name]} width="field" active={!!filters[name]}>
           <SearchField label={labels[name]} value={input[name]} placeholder={`完整${labels[name]}`} onValueChange={value => setDraft({ key: identity, input: { ...input, [name]: value } })} onSearch={applyFilters} />
         </ListFilterItem>)}
-        <ListFilterItem label="状态" active={!!state}><Select aria-label="状态筛选" value={state} allowClear placeholder="全部状态" options={kindStates[kind].map(value => ({ value, label: states[value] }))} onChange={next => { setState(next); setOffset(0); }} /></ListFilterItem>
         {fields.some(name => input[name] !== filters[name]) && <Button onClick={applyFilters}>查询</Button>}
         {(state || fields.some(name => filters[name] || input[name])) && <Button data-list-filter-reset="" onClick={() => { setDraft(undefined); setFilters(emptyFilters); setState(undefined); setOffset(0); }}>清除筛选</Button>}
       </>} columns={[

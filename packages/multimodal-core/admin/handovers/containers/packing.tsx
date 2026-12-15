@@ -6,6 +6,7 @@ import { FormSection } from "@rental-os/platform-admin/ui";
 import { PackContainer, PackingOptions } from "../../../src/handovers/containers/contracts";
 import { WaybillTaskSchema, WaybillTasksPage } from "../../../src/waybills/contracts";
 import { PlanOrderChoice } from "../../transport-plans/shared";
+import { useEnterpriseWorkAccess } from "../../directory-shared";
 import { ContainerChoice, ContainerFeedback, dateField, destination, noteField, options, permit, quantityField, ReferenceSelect, textField, useContainerNavigation, useContainerOperation } from "./shared";
 type Values = Record<string, unknown>;
 function TaskChoice({ enterpriseId, value, onChange, disabled }: { enterpriseId: string; value?: string; onChange?: (value: string) => void; disabled: boolean }) {
@@ -25,9 +26,11 @@ function Packing() {
   const orderId = side === "owner" ? selectedOrder : task.data?.orderId, node = side === "owner" ? selectedNode : task.data?.segment.from;
   const cargo = useQuery({ queryKey: [...queryKey, "container-pack-cargo", enterpriseId, orderId, node?.id, node?.version, side, taskId], enabled: Boolean(orderId && node) && (side === "owner" || Boolean(task.data && !task.error && !task.isFetching)), meta: { liveRefresh: false },
     queryFn: async ({ signal }) => PackingOptions.parse(await request(`/enterprises/${enterpriseId}/container-cargo-options`, { signal, params: { orderId, nodeId: node!.id, nodeVersion: node!.version, ...(side === "supplier" ? { commissionId: taskId } : {}) } })) });
-  const unavailable = !cargo.data || Boolean(cargo.error) || cargo.isFetching || side === "supplier" && (!task.data || Boolean(task.error) || task.isFetching), blocked = unavailable || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt);
+  const { allowed, active } = useEnterpriseWorkAccess(enterpriseId, "dispatch");
+  const writable = allowed && active && can("handovers:manage");
+  const unavailable = !writable || !cargo.data || Boolean(cargo.error) || cargo.isFetching || cargo.isPlaceholderData || side === "supplier" && (!task.data || Boolean(task.error) || task.isFetching || task.isPlaceholderData), blocked = unavailable || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt);
   const editor = useCoreForm({ form, permissions: permit("handovers:manage"), disabled: blocked, onSave: async () => {
-    if (unavailable || !node || !orderId || cargo.data?.orderId !== orderId) throw new Error("请重新读取当前原位置后装箱");
+    if (blocked || !node || !orderId || cargo.data?.orderId !== orderId) throw new Error("请重新核对办理岗位与货物位置");
     const values = form.getFieldsValue(true), selected = values.container as { id: string; revision: number }, lines = values.cargo as Array<{ positionId: string; measurement: Record<string, unknown> }>;
     return operation.execute(`/enterprises/${enterpriseId}/container-bindings`, PackContainer.parse({ operationId: crypto.randomUUID(), containerId: selected.id, expectedContainerRevision: selected.revision,
       orderId, commissionId: side === "supplier" ? taskId : null, node, packedAt: values.packedAt, seal: values.seal || null, evidence: values.evidence,
@@ -36,11 +39,11 @@ function Packing() {
           weightTonnes: line.measurement.net, volumeM3: line.measurement.volumeM3, measurement: { ...line.measurement, weightUnit: "tonne", gross: line.measurement.gross || null, tare: line.measurement.tare || null } };
       }) }));
   } });
-  const disabled = editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt) || !operation.ready || !can("handovers:manage"), actions: CoreAdminPageAction<Values>[] = [
+  const disabled = editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt) || !operation.ready || !writable, actions: CoreAdminPageAction<Values>[] = [
     { id: "back", kind: "navigate", label: "箱货工作台", slot: "navigation", to: destination("containers-enterprise", { enterpriseId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原装箱", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (operation.receipt) actions.push({ id: "result", kind: "navigate", label: "查看装箱结果", to: destination("containers-detail", { enterpriseId, kind: "binding", recordId: operation.receipt.records[0].id }) });
-  else actions.push({ id: "pack", kind: "command", label: "登记实际装箱", disabled: blocked || disabled, pending: editor.busy, permissions: permit("handovers:manage"), emphasis: "primary", confirmation: "确认按原整份货物位置、实际计量和装箱时间登记？部分装箱须先办理原货物拆分。",
+  else if (writable) actions.push({ id: "pack", kind: "command", label: "登记实际装箱", disabled: blocked || disabled, pending: editor.busy, permissions: permit("handovers:manage"), emphasis: "primary", confirmation: "确认按原整份货物位置、实际计量和装箱时间登记？部分装箱须先办理原货物拆分。",
     execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   const clearCargo = () => form.setFieldValue("cargo", []);
   return <Form form={form} layout="vertical" initialValues={{ side: "owner", cargo: [] }} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
