@@ -102,15 +102,17 @@ export class MultimodalExceptionsService {
         && (enterpriseId === order.enterpriseId || value.operatorEnterpriseId === enterpriseId)
         && (waybillId ? value.id === waybillId : value.state === "arrived" && Boolean(value.arrivedAt)));
       if (!waybills.length && (waybillId || enterpriseId !== order.enterpriseId)) exceptionDenied("本企业没有该合同可交付运单");
-      const facts = await this.cargo.facts(context, order), rows = [];
+      const pickupNode = this.workflow.customerPickupNode(order), facts = await this.cargo.facts(context, order), rows = [];
       for (const candidate of waybills) {
         if (!waybillId) {
           // 整单选择只收集正向最终段，逆向实到仍沿原退回处置办理。
           if (candidate.reverseExecution) continue;
           const scope = await this.workflow.waybill(context, candidate.id);
           if (arrivalRoute(scope, scope.waybill) !== "destination") continue;
+          if (await this.workflow.doorDeliveryIssueIn(context, scope.order, scope.segment.to, scope.project?.project.segments.at(-1)?.to)) continue;
         }
         const { waybill } = await this.workflow.finalWaybill(context, candidate.id);
+        if (pickupNode && (pickupNode.id !== waybill.receiver.node?.id || pickupNode.version !== waybill.receiver.node?.version)) continue;
         rows.push({ waybillId: waybill.id, waybillRevision: waybill.revision, number: waybill.number, arrivedAt: waybill.arrivedAt!, node: waybill.receiver.node,
           positions: facts.positions.filter(value => value.location.kind === "waybill" && value.location.waybillId === waybill.id && value.location.phase === "arrived")
             .map(value => ({ positionId: value.id, revision: value.revision, batchId: value.batchId, lineId: value.lineId,
@@ -118,7 +120,9 @@ export class MultimodalExceptionsService {
               unit: value.unit, available: quantity(positionAvailability(value, facts.reservations, facts.holds).free) }))
             .filter(value => compare(decimal(value.available), exact(0n)) > 0) });
       }
-      return DeliveryOptionsSchema.parse({ orderId, rows: rows.filter(value => value.positions.length) });
+      const paymentCheck = await this.workflow.deliveryPaymentIn(context, order);
+      const deliveryMethod = order.acceptedQuote?.terms.deliveryMethod;
+      return DeliveryOptionsSchema.parse({ orderId, ...(paymentCheck ? { paymentCheck } : {}), ...(deliveryMethod ? { deliveryMethod } : {}), rows: rows.filter(value => value.positions.length) });
     });
   }
   deliveryPreparation(principal: CorePrincipal, enterpriseId: string | null, id: string) {
@@ -139,8 +143,15 @@ export class MultimodalExceptionsService {
         authorities = candidates.filter(value => value.tenantId === access.tenantId
         && value.enterpriseId === order.enterpriseId && value.customerUserId === order.customerUserId && value.state === "active"
         && Date.parse(value.validFrom) <= now.getTime() && Date.parse(value.validUntil) >= now.getTime()
+        && Boolean(value.pickup) === Boolean(delivery.customerPickup)
         && lines.every(line => value.lineIds.includes(line.lineId)) && (enterpriseId !== null || value.signerUserId === access.userId));
-      return DeliveryPreparationSchema.parse({ delivery, lines, authorities, evaluatedAt: now.toISOString() });
+      const paymentCheck = delivery.state === "offered" ? await this.workflow.deliveryPaymentIn(context, order) : undefined;
+      if ((delivery.state === "offered" || delivery.pickupCheck) && delivery.release) {
+        const { authorityId, authorityRevision, issuedAt } = delivery.release;
+        await this.workflow.requireDeliveryReleaseIn(context, order, delivery, { authorityId, authorityRevision, signedAt: issuedAt });
+      }
+      if (delivery.pickupCheck) await this.workflow.requireDeliveryPickupIn(context, order, delivery, delivery.pickupCheck.checkedAt);
+      return DeliveryPreparationSchema.parse({ delivery, lines, authorities, evaluatedAt: now.toISOString(), ...(paymentCheck ? { paymentCheck } : {}) });
     });
   }
   /** 客户决定和企业实际处置都显示原位置的货名及单位，不让数量脱离原货物口径。 */

@@ -15,6 +15,10 @@ export async function commitDeliveryConfirmationIn(workflow: ExceptionsWorkflow,
   const { waybill } = await workflow.finalWaybill(context, previous.waybillId);
   if (waybill.orderId !== order.id || waybill.operatorEnterpriseId !== previous.operatorEnterpriseId)
     planConflict("原签收与实际运单的合同或保管企业不符");
+  await workflow.requireDeliveryReleaseIn(context, order, previous, signature);
+  await workflow.requireDeliveryPickupIn(context, order, previous, signature.signedAt);
+  // 签收核本次提交时的原收款事实；已发生纸签仍能留待核原件，不在代录时结转货物。
+  await workflow.requireDeliveryPaymentIn(context, order);
   const result = await cargo.confirmIn(context, order, previous, actual, operationId, signature.signedAt, evidence);
   const facts = await cargo.facts(context, order), stamp = workflow.stamp(context, order, previous.operatorEnterpriseId, previous);
   // 逐批签收后只按原运单剩余实物结束运输；拒收、短少及其他待签批次仍保留原保管责任。

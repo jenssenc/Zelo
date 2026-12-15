@@ -65,8 +65,14 @@ export const AssignInquiry = z.object({ operationId: Id, expectedRevision: Trans
 export const ReceiveInquiry = z.object({ operationId: Id, expectedRevision: TransportRevision, customerId: Id, evidence: TransportEvidence }).strict();
 
 export const PaymentMilestone = z.object({ code: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/), title,
-  gate: z.enum(["contract", "dispatch", "due"]), amount: BillingMoney, dueAt: At.nullable(), terms: TransportEvidence }).strict();
+  gate: z.enum(["contract", "dispatch", "due"]), amount: BillingMoney, dueAt: At.nullable(), terms: TransportEvidence,
+  preDeliveryRequired: z.boolean().optional() }).strict();
+export const DeliveryPaymentCheck = z.enum(["cleared", "pending_payment", "needs_reconciliation"]);
+export type DeliveryPaymentCheck = z.infer<typeof DeliveryPaymentCheck>;
+export const ContractDeliveryMethod = z.enum(["station_delivery", "customer_pickup", "door_delivery"]);
+export const CONTRACT_DELIVERY_LABELS = { station_delivery: "站点交付", customer_pickup: "客户自提", door_delivery: "门到门送达" } as const;
 export const ContractTerms = z.object({ paymentMode: z.enum(["prepaid", "deposit_balance", "monthly"]), paymentMilestones: z.array(PaymentMilestone).min(1).max(20),
+  deliveryMethod: ContractDeliveryMethod.optional(),
   invoiceAgreement: TransportEvidence, lossAndCompensation: TransportEvidence, insuranceArrangement: TransportEvidence,
   customerSignatureRequired: z.boolean(), enterpriseSignatureRequired: z.boolean(), completionCondition: TransportEvidence,
   trunkFormation: TrunkFormationCondition.optional(), measurementTolerances: z.array(ContractMeasurementTolerance).max(100).optional() }).strict();

@@ -4,7 +4,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import { qualificationValidity } from "../directory";
 import { compare, decimal } from "../billing/decimal";
-import { evaluateContractGates } from "../orders/rules";
+import { doorDeliveryEndpointIssue, evaluateContractGates } from "../orders/rules";
 import { PlansReceiptSchema, ReversePlanSourceSchema, type Commission, type PlanPermission, type PlanRecord, type PlanRecordKind, type PlanRecordOf, type PlansReceipt, type TransportPlan } from "./contracts";
 import type { PlansContext, PlansDependencies, PlansEvent, PlansExecution } from "./ports";
 import { planConflict } from "./rules";
@@ -142,12 +142,16 @@ export class PlansWorkflow {
     }
     for (const flow of plan.flows) {
       const segment = plan.segments.find(value => value.id === flow.segmentId)!;
-      const endpoints = [!flow.sources.length ? { reference: segment.from, address: order.payload.kind === "transport" ? order.payload.origin : null } : null,
-        !plan.flows.some(candidate => candidate.sources.some(source => source.flowId === flow.id)) ? { reference: segment.to, address: order.payload.kind === "transport" ? order.payload.destination : null } : null];
+      const endpoints = [!flow.sources.length ? { side: "origin", reference: segment.from, address: order.payload.kind === "transport" ? order.payload.origin : null } : null,
+        !plan.flows.some(candidate => candidate.sources.some(source => source.flowId === flow.id)) ? { side: "destination", reference: segment.to, address: order.payload.kind === "transport" ? order.payload.destination : null } : null];
       for (const endpoint of endpoints) {
         if (!endpoint) continue;
         const { reference, address } = endpoint;
         const node = await context.store.transportResources.version(reference);
+        if (endpoint.side === "destination") {
+          const issue = doorDeliveryEndpointIssue(order, reference, node);
+          if (issue) planConflict(issue);
+        }
         if (!address || (address.node ? address.node.id !== reference.id : node?.data.kind !== "node" || node.data.address.trim() !== address.address.trim())) planConflict("计划起讫节点不符合原合同地点，须先核原客户变更确认");
       }
     }

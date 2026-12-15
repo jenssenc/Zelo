@@ -59,7 +59,7 @@ export class ProjectPlansVersions {
       const plan = ProjectPlanSchema.parse({ ...workflow.stamp(context, project.id, previous), state: "draft", version: previous?.version ?? (current?.version ?? 0) + 1,
         configurationRevision: project.configurationRevision, basePlanId: command.basePlanId, segments: command.segments, flows: command.flows, bindings: command.bindings,
         approvals: [], evidence: command.evidence, confirmedAt: null });
-      validateProjectPlan(plan, project, orders); await workflow.nodes(context, plan); if (current) await this.preserve(context, current, plan);
+      validateProjectPlan(plan, project, orders); await workflow.nodes(context, plan, orders); if (current) await this.preserve(context, current, plan);
       await repository.save({ kind: "plan", value: plan }, command.expectedRevision);
       return workflow.result(context, enterpriseId, command.operationId, "save_project_plan", [{ kind: "plan", value: plan }]);
     });
@@ -71,7 +71,7 @@ export class ProjectPlansVersions {
     const previous = await workflow.get(context, "plan", id); expectPlanRevision(previous, command.expectedRevision);
     if (previous.state !== "draft" || new Set(command.orderIds).size !== command.orderIds.length) planConflict("只能确认当前计划草稿且合同不能重复");
     const { project, orders, coordinates } = await workflow.authority(context, enterpriseId, previous.projectId), repository = context.store.transportPlans.projects;
-    validateProjectPlan(previous, project, orders); await workflow.nodes(context, previous);
+    validateProjectPlan(previous, project, orders); await workflow.nodes(context, previous, orders);
     for (const orderId of command.orderIds) {
       const binding = previous.bindings.find(value => value.orderId === orderId), order = orders.find(value => value.id === orderId);
       if (!binding || !order || order.enterpriseId !== enterpriseId) planConflict("只能确认本企业合同实际承接的计划范围");
@@ -156,7 +156,7 @@ export class ProjectPlansVersions {
       const previous = await workflow.get(context, "plan", id); expectPlanRevision(previous, command.expectedRevision);
       if (previous.state !== "draft" || new Set(command.orderIds).size !== command.orderIds.length) planConflict("只能确认当前计划草稿且合同不能重复");
       const { project, orders } = await workflow.authority(context, enterpriseId, previous.projectId), repository = context.store.transportPlans.projects;
-      validateProjectPlan(previous, project, orders); await workflow.nodes(context, previous);
+      validateProjectPlan(previous, project, orders); await workflow.nodes(context, previous, orders);
       const approvals = [...previous.approvals];
       for (const orderId of command.orderIds) {
         const binding = previous.bindings.find(value => value.orderId === orderId), order = orders.find(value => value.id === orderId);

@@ -1,7 +1,7 @@
 /** 收货授权、真实批次交付与异常报告共用办理页；只提交原DTO，未知结果沿原号核对。 */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, CorePage, Form, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, Form, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DeliveryOptionsSchema, GrantReceiptAuthority, OfferDelivery, ReportIncident } from "../../src/exceptions/contracts";
 import { SaveTransportChange, TRANSPORT_CHANGE_LABELS } from "../../src/exceptions/change-contracts";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
@@ -46,7 +46,10 @@ function Create({ mode: requestedMode }: { mode?: string } = {}) {
   if (selectedWaybill && !waybillChoices.some(value => value.value === selectedWaybill.value)) waybillChoices.push(selectedWaybill);
   const offer = offers.data?.rows.find(value => value.waybillId === waybillId), source = mode === "authority" || mode === "change" ? order : mode === "offer" ? offers : null;
   const changeKind = Form.useWatch("changeKind", form) as string | undefined;
+  const customerPickup = order.data?.acceptedQuote?.terms.deliveryMethod === "customer_pickup";
+  const paymentCheck = mode === "offer" ? offers.data?.paymentCheck : undefined;
   const unavailable = !allowed(permission) || !["authority", "offer", "report", "change"].includes(mode) || Boolean(source && (!source.data || source.error || source.isFetching))
+    || Boolean(paymentCheck && paymentCheck !== "cleared")
     || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt);
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable, onSave: async values => {
     if (unavailable) throw new Error("原资料当前不可办理"); const operationId = crypto.randomUUID(), prefix = `/enterprises/${enterpriseId}`;
@@ -62,7 +65,8 @@ function Create({ mode: requestedMode }: { mode?: string } = {}) {
       return operation.execute(`${prefix}/receipt-authorities`, GrantReceiptAuthority.parse({ operationId, orderId, expectedOrderRevision: order.data.revision,
         signerName: values.signerName, signerUserId: values.signerMode === "customer" ? order.data.customerUserId : null, basis: values.basis,
         lineIds: values.lineIds, validFrom: values.validFrom, validUntil: values.validUntil, customerSignedBy: values.customerSignedBy,
-        customerSignedAt: values.customerSignedAt, authorityEvidence: values.authorityEvidence, identityEvidence: values.identityEvidence }));
+        customerSignedAt: values.customerSignedAt, authorityEvidence: values.authorityEvidence, identityEvidence: values.identityEvidence,
+        ...(customerPickup ? { pickup: values.pickup } : {}) }));
     }
     if (mode === "offer") {
       if (!offer || offers.error || offers.isFetching || sourceWaybillId && waybillId !== sourceWaybillId) throw new Error("请选择当前实际到达的原交付运单");
@@ -87,7 +91,12 @@ function Create({ mode: requestedMode }: { mode?: string } = {}) {
   return <Form form={form} layout="vertical" initialValues={sourceWaybillId ? { waybillId: sourceWaybillId } : undefined} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <CorePage<Values> title={title} actions={actions}><ExceptionsFeedback operation={operation} error={editor.error} />
       {source && <QueryState loading={source.isPending} error={source.error} onRetry={() => source.refetch({ throwOnError: true })}>{null}</QueryState>}
-      {mode === "authority" && <AuthorityFields disabled={disabled} cargo={order.data?.payload.kind === "transport" ? order.data.payload.cargo.filter(line => order.data!.allocations.some(value => value.lineId === line.lineId)) : []} />}
+      {mode === "offer" && offers.data?.deliveryMethod === "door_delivery" && <Alert type="info" title="本合同约定送达门点"
+        description="途中到站请先在原运单办理交接，并按计划完成末端配送；只有原合同约定地点的实际到达批次可办理交付。" />}
+      {paymentCheck && <Alert type={paymentCheck === "cleared" ? "info" : "warning"}
+        title={paymentCheck === "cleared" ? "交付前付款条件已核齐" : paymentCheck === "pending_payment" ? "原已核收款未达到交付前付款条件" : "缺少可信的原收款结果"}
+        description={paymentCheck === "cleared" ? "继续按本批货物和原收货授权办理。" : "请由本合同责任企业财务核对原收款，核清后刷新本页。"} />}
+      {mode === "authority" && <AuthorityFields disabled={disabled} customerPickup={customerPickup} cargo={order.data?.payload.kind === "transport" ? order.data.payload.cargo.filter(line => order.data!.allocations.some(value => value.lineId === line.lineId)) : []} />}
       {mode === "change" && <ListSection title="拟变更安排，保存后另核对影响再提交">
         <Form.Item name="changeKind" label="申请类型" rules={[{ required: true }]}><Select disabled={disabled} options={options(TRANSPORT_CHANGE_LABELS)} /></Form.Item>
         <Form.Item name="lineIds" label="本次货物" rules={[{ required: true }]}><Select mode="multiple" disabled={disabled} options={order.data?.payload.kind === "transport" ? order.data.payload.cargo.filter(line => order.data!.allocations.some(value => value.lineId === line.lineId)).map(line => ({ value: line.lineId, label: `${line.title}（${line.unit}）` })) : []} /></Form.Item>

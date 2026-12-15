@@ -9,8 +9,9 @@ import type { TransportProject } from "../orders/project-contracts";
 import { acceptedProjectCoordinator } from "../orders/project-coordination-rules";
 import { assertProjectCoordinationReceiptIn } from "../orders/project-coordination-receipts";
 import type { OrdersContext } from "../orders/ports";
-import { evaluateContractGates } from "../orders/rules";
+import { doorDeliveryEndpointIssue, evaluateContractGates } from "../orders/rules";
 import { compare, decimal, exact, multiply } from "../billing/decimal";
+import type { TransportRecord } from "../transport-resources/contracts";
 import { expectPlanRevision, planDenied, type PlansWorkflow } from "./context";
 import { ProjectPlansReceiptSchema, type ProjectPlan, type ProjectPlanRecord, type ProjectPlanRecordKind, type ProjectPlansReceipt } from "./project-contracts";
 import type { PlansContext } from "./ports";
@@ -111,14 +112,15 @@ export class ProjectPlansWorkflow {
     await this.dependencies().events.appendIn(context, { tenantId: receipt.tenantId, projectId: receipt.projectId, enterpriseId: receipt.enterpriseId,
       operationId: receipt.operationId, type: "project_plan_confirmed", record: receipt.records[0], occurredAt: value.updatedAt, evidence });
   }
-  async nodes(context: PlansContext, plan: ProjectPlan) {
+  async nodes(context: PlansContext, plan: ProjectPlan, orders?: readonly Order[]) {
     const project = await this.project(context, plan.projectId), demand = await context.store.orders.get("demand", project.demandId);
     if (!demand || demand.tenantId !== project.tenantId || demand.requesterUserId !== project.requesterUserId || demand.payload.kind !== "transport") planConflict("项目原需求及货物来源缺失");
-    const payload = demand.payload;
+    const payload = demand.payload, nodeVersions = new Map<string, TransportRecord>();
     for (const segment of plan.segments) for (const reference of [segment.from, segment.to]) {
       const node = await context.store.transportResources.version(reference), current = await context.store.transportResources.get(reference.id);
       if (!node || node.tenantId !== context.access.tenantId || node.enterpriseId !== null || node.data.kind !== "node" || !node.data.modes.includes(segment.mode)
         || node.state !== "published" || current?.tenantId !== context.access.tenantId || current?.publishedVersion !== reference.version) planConflict("项目计划须引用支持运输方式的当前公共节点版本");
+      nodeVersions.set(`${reference.id}:${reference.version}`, node);
       const limits = node.data.limits;
       for (const allocation of plan.flows.filter(value => value.segmentId === segment.id).flatMap(value => value.cargo)) {
         const cargo = payload.cargo.find(value => value.lineId === allocation.lineId);
@@ -132,6 +134,16 @@ export class ProjectPlansWorkflow {
       const address = reference.id === project.segments[0].from.id ? payload.origin : reference.id === project.segments.at(-1)!.to.id ? payload.destination : null;
       if (address && (address.node ? address.node.id !== reference.id || address.node.version !== reference.version : address.address.trim() !== node.data.address.trim()))
         planConflict("项目起讫节点不符合原客户地址快照，须先核原需求或正式变更");
+    }
+    const projectEnd = project.segments.at(-1)?.to;
+    for (const binding of plan.bindings) {
+      const order = orders ? orders.find(value => value.id === binding.orderId) : await context.store.orders.get("order", binding.orderId);
+      if (!order || order.tenantId !== project.tenantId || order.projectScope?.projectId !== project.id)
+        planConflict("计划门点校验缺少同项目原合同");
+      if (order.acceptedQuote?.terms.deliveryMethod !== "door_delivery") continue;
+      const endpoint = order.projectScope.service.to;
+      const issue = doorDeliveryEndpointIssue(order, endpoint, nodeVersions.get(`${endpoint.id}:${endpoint.version}`), projectEnd);
+      if (issue) planConflict(issue);
     }
   }
 }

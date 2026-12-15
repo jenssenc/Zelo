@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ReverseReturnHandover, ReverseReturnConfirmation } from "./reverse-return-contracts";
 import { OriginReturnConfirmation } from "./origin-return-contracts";
 import { ContractAdjustmentResultReference } from "../orders/contract-adjustment-contracts";
+import { ContractDeliveryMethod, DeliveryPaymentCheck } from "../orders/contracts";
 import { TransportChangeCommissionCancellation } from "./change-commission-contracts";
 import { TransportChangeRequestSchema, type TransportChangeRequest } from "./change-contracts";
 import { InsurancePolicySchema, type InsurancePolicy } from "./insurance-contracts";
@@ -20,8 +21,13 @@ const At = z.string().datetime(), title = z.string().trim().min(1).max(160);
 const stamp = { id: Id, tenantId: PlatformId, enterpriseId: Id, operatorEnterpriseId: Id, orderId: Id, customerUserId: PlatformId, projectId: Id.optional(),
   revision: Revision, createdBy: PlatformId, createdAt: At, updatedBy: PlatformId, updatedAt: At };
 export const ExceptionAction = z.object({ operationId: Id, expectedRevision: Revision, evidence: Evidence }).strict();
+export const PickupIdentification = z.object({ credentialType: z.enum(["identity_card", "driver_license", "passport"]),
+  credentialSuffix: z.string().trim().regex(/^[A-Za-z0-9]{4}$/),
+  vehiclePlate: z.string().trim().regex(/^[A-Za-z0-9\u3400-\u4DBF\u4E00-\u9FFF][A-Za-z0-9\u3400-\u4DBF\u4E00-\u9FFF-]{3,15}$/) }).strict();
+export const PICKUP_CREDENTIAL_LABELS = { identity_card: "身份证", driver_license: "驾驶证", passport: "护照" } as const;
 export const ReceiptAuthoritySchema = z.object({ ...stamp, state: z.enum(["active", "revoked"]), signerName: title,
   signerUserId: PlatformId.nullable(), lineIds: z.array(Id).min(1).max(100), validFrom: At, validUntil: At,
+  pickup: PickupIdentification.optional(),
   basis: z.enum(["contract_receiver", "customer_delegation"]), authorityEvidence: Evidence,
   method: z.enum(["customer_platform", "external_customer_document"]), customerSignedBy: title,
   customerSignedAt: At, identityEvidence: Evidence, revokedAt: At.nullable(), revokeEvidence: Evidence.nullable(),
@@ -29,7 +35,8 @@ export const ReceiptAuthoritySchema = z.object({ ...stamp, state: z.enum(["activ
 export type ReceiptAuthority = z.infer<typeof ReceiptAuthoritySchema>;
 export const GrantReceiptAuthority = z.object({ operationId: Id, orderId: Id, expectedOrderRevision: Revision, signerName: title,
   signerUserId: PlatformId.nullable(), lineIds: z.array(Id).min(1).max(100), validFrom: At, validUntil: At,
-  basis: ReceiptAuthoritySchema.shape.basis, authorityEvidence: Evidence, customerSignedBy: title, customerSignedAt: At, identityEvidence: Evidence }).strict();
+  basis: ReceiptAuthoritySchema.shape.basis, authorityEvidence: Evidence, customerSignedBy: title, customerSignedAt: At, identityEvidence: Evidence,
+  pickup: PickupIdentification.optional() }).strict();
 export const DeliveryOfferedLine = z.object({ positionId: Id, expectedRevision: Revision, quantity: Quantity }).strict();
 export const DeliveryActualLine = z.object({ positionId: Id, delivered: Quantity, refused: Quantity, shortage: Quantity,
   damagedDelivered: Quantity, measurement: CargoMeasurement.nullable(), evidence: Evidence }).strict();
@@ -37,6 +44,14 @@ export type DeliveryActualLine = z.infer<typeof DeliveryActualLine>;
 export const DeliverySignature = z.object({ authorityId: Id, authorityRevision: Revision, signerName: title,
   signerUserId: PlatformId.nullable(), method: z.enum(["customer_platform", "external_receipt"]), signedAt: At,
   signatureEvidence: Evidence, identityEvidence: Evidence }).strict();
+export type DeliverySignature = z.infer<typeof DeliverySignature>;
+/** 本批的放货授权由合同责任企业签发；签发本身不是交付或外部单证。 */
+export const DeliveryRelease = z.object({ operationId: Id, deliveryRevision: Revision, authorityId: Id, authorityRevision: Revision,
+  issuedBy: PlatformId, issuedAt: At, evidence: Evidence }).strict();
+export const IssueDeliveryRelease = ExceptionAction.extend({ authorityId: Id, expectedAuthorityRevision: Revision }).strict();
+export const VerifyDeliveryPickup = ExceptionAction.extend({ signerName: title, pickup: PickupIdentification }).strict();
+export const DeliveryPickupCheck = z.object({ operationId: Id, deliveryRevision: Revision, releaseOperationId: Id,
+  vehiclePlate: PickupIdentification.shape.vehiclePlate, checkedBy: PlatformId, checkedAt: At, evidence: Evidence }).strict();
 /** 原文件摘要的必要历史投影；类型沿AttachmentProof，合同加载不装配商户等领域的文件权威。 */
 export const DeliveryReceiptFileProof = z.object({ fileId: z.string().trim().min(1).max(191) satisfies z.ZodType<FileAssetSummary["id"]>,
   fileName: z.string().min(1).max(255), mimeType: z.string().min(1), sizeBytes: z.number().int().positive(),
@@ -57,6 +72,8 @@ export const DeliverySchema = z.object({ ...stamp, state: z.enum(["offered", "pr
   planId: Id, planRevision: Revision, node: TransportReference, occurredAt: At, evidence: Evidence,
   lines: z.array(DeliveryOfferedLine).min(1).max(100), holdIds: z.array(Id).max(100),
   actual: z.array(DeliveryActualLine).max(100), signature: DeliverySignature.nullable(), proxy: DeliveryProxySchema.nullable().optional(),
+  release: DeliveryRelease.nullable().optional(),
+  customerPickup: z.literal(true).optional(), pickupCheck: DeliveryPickupCheck.optional(),
   movementId: Id.nullable(), deliveredPositionIds: z.array(Id).max(100), incidentIds: z.array(Id).max(300),
   resultWaybillRevision: Revision.optional(),
   cancelledAt: At.nullable(), cancelEvidence: Evidence.nullable() }).strict();
@@ -151,7 +168,7 @@ export const OperatorExceptionsQuery = ExceptionsQuery.extend({ waybillId: Id.op
 export type OperatorExceptionsQuery = z.infer<typeof OperatorExceptionsQuery>;
 export const ExceptionsPage = z.object({ rows: z.array(ExceptionRecordSchema), total: z.number().int().min(0) }).strict();
 export const ExceptionsReceiptSchema = z.object({ operationId: Id, tenantId: PlatformId, enterpriseId: Id, actorEnterpriseId: Id.nullable(),
-  orderId: Id, requesterUserId: PlatformId, incidentId: Id.optional(), action: z.enum(["grant_authority", "revoke_authority", "offer_delivery", "confirm_delivery", "cancel_delivery", "record_delivery_proxy", "verify_delivery_proxy",
+  orderId: Id, requesterUserId: PlatformId, incidentId: Id.optional(), action: z.enum(["grant_authority", "revoke_authority", "offer_delivery", "issue_delivery_release", "verify_delivery_pickup", "confirm_delivery", "cancel_delivery", "record_delivery_proxy", "verify_delivery_proxy",
     "report_incident", "save_incident_draft", "submit_incident_draft", "withdraw_incident_draft", "propose_disposition", "withdraw_disposition", "decide_disposition", "execute_disposition", "confirm_origin_return", "handover_reverse_return", "confirm_reverse_return", "resolve_incident", "save_change_request", "submit_change_request", "withdraw_change_request", "respond_change_request", "offer_change_agreement", "decide_change_agreement", "apply_change_contract", "apply_change_commissions", "respond_reverse_custody",
     "save_policy", "verify_policy", "cancel_policy", "withdraw_policy", "submit_claim", "offer_claim", "decide_claim", "withdraw_claim", "reject_claim",
     "save_emergency_plan", "activate_emergency_plan", "retire_emergency_plan", "record_emergency", "decide_emergency", "close_emergency"]),
@@ -174,11 +191,11 @@ export const FulfillmentStatusSchema = z.object({ orderId: Id, quantitySettled: 
   pendingOriginReturnDispositionIds: z.array(Id).optional(),
   openIncidentIds: z.array(Id), pendingDeliveryIds: z.array(Id), pendingDispositionIds: z.array(Id), pendingChangeRequestIds: z.array(Id), pendingClaimIds: z.array(Id), pendingEmergencyIds: z.array(Id), balances: z.array(FulfillmentBalanceSchema) }).strict();
 export type FulfillmentStatus = z.infer<typeof FulfillmentStatusSchema>;
-export const DeliveryOptionsSchema = z.object({ orderId: Id, rows: z.array(z.object({ waybillId: Id, waybillRevision: Revision, number: title,
+export const DeliveryOptionsSchema = z.object({ orderId: Id, paymentCheck: DeliveryPaymentCheck.optional(), deliveryMethod: ContractDeliveryMethod.optional(), rows: z.array(z.object({ waybillId: Id, waybillRevision: Revision, number: title,
   arrivedAt: At, node: TransportReference, positions: z.array(z.object({ positionId: Id, revision: Revision, batchId: Id, lineId: Id,
     title, unit: CargoLine.shape.unit, available: Quantity }).strict()) }).strict()) }).strict();
 /** 签收表单只读原货物位置与当前有效授权；不把选择项或页面时间当作正式签收权。 */
-export const DeliveryPreparationSchema = z.object({ delivery: DeliverySchema, evaluatedAt: At,
+export const DeliveryPreparationSchema = z.object({ delivery: DeliverySchema, evaluatedAt: At, paymentCheck: DeliveryPaymentCheck.optional(),
   lines: z.array(z.object({ positionId: Id, lineId: Id, title, unit: CargoLine.shape.unit, quantity: Quantity }).strict()).min(1).max(100),
   authorities: z.array(ReceiptAuthoritySchema) }).strict();
 export type DeliveryPreparation = z.infer<typeof DeliveryPreparationSchema>;

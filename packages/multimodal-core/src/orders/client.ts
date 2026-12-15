@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { ClientError, type ClientAction, type ClientItem, type ClientLifetime, type ClientOperationReference, type ClientOperationResult, type ClientPageData,
   type ClientPageRequest, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
-import { AcceptQuote, ConfirmServiceDelivery, DemandCargo, DemandShareSchema, OrdersReceiptLookup, OrdersReceiptSchema, RegisterSignature, RequestedService, SaveDemand, SubmitDemand, WithdrawDemand } from "./contracts";
+import { AcceptQuote, ConfirmServiceDelivery, CONTRACT_DELIVERY_LABELS, DemandCargo, DemandShareSchema, OrdersReceiptLookup, OrdersReceiptSchema, RegisterSignature, RequestedService, SaveDemand, SubmitDemand, WithdrawDemand } from "./contracts";
 import { CustomerOrderDocument, CustomerOrdersPage } from "./projections";
 import { effectiveOrderAllocations } from "./contract-obligations";
 import { customerBenefitReturnDestination } from "../benefits/customer-returns/client";
@@ -182,7 +182,7 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
       const paymentNames = { prepaid: "先款后运", deposit_balance: "预付加尾款", monthly: "月结" } as const;
       const gateNames = { contract: "合同生效前", dispatch: "发运前", due: "约定付款" } as const;
       const payment = (mode: typeof previous.paymentMode, milestones: typeof previous.paymentMilestones) =>
-        `${paymentNames[mode]}：${milestones.map(value => `${value.title} ${value.amount} 元（${gateNames[value.gate]}${value.dueAt ? `，${value.dueAt}` : ""}）：${value.terms}`).join("；")}`;
+        `${paymentNames[mode]}：${milestones.map(value => `${value.title} ${value.amount} 元（${value.preDeliveryRequired ? "交付前须核到账" : gateNames[value.gate]}${value.dueAt ? `，${value.dueAt}` : ""}）：${value.terms}`).join("；")}`;
       change("payment", "付款条件变化", payment(previous.paymentMode, previous.paymentMilestones), payment(current.terms.paymentMode, current.terms.paymentMilestones));
       const prices = { fixed_total: "固定包干", measured: "按实计量", reference_estimate: "参考估价" } as const;
       const fee = (line: typeof previous.lines[number]) => `${line.title} · 原含税 ${line.original.gross} 元，优惠 ${line.discount} 元，报价 ${amounts(line.payable)} · ${line.quantity} ${line.unit} · ${line.pricingKind ? prices[line.pricingKind] : "当时未记录价型"}${line.dueAt ? ` · ${line.pricingKind === "reference_estimate" ? "正式报价期限" : "结算期限"} ${line.dueAt}` : ""}`;
@@ -203,6 +203,7 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
         { id: "validity", title: "报价有效期", detail: quote.validUntil }, { id: "invoice", title: "开票约定", detail: quote.terms.invoiceAgreement },
         { id: "compensation", title: "损耗与赔偿", detail: quote.terms.lossAndCompensation }, { id: "insurance", title: "保险安排", detail: quote.terms.insuranceArrangement },
         { id: "account", title: "合同收款账户", detail: `${quote.collectionAccount.accountName} · ${quote.collectionAccount.bankName} · ${quote.collectionAccount.accountNumber}` });
+      if (quote.terms.deliveryMethod) items.push({ id: "delivery-method", title: "约定交付方式", detail: CONTRACT_DELIVERY_LABELS[quote.terms.deliveryMethod] });
       for (const line of quote.lines) {
         const price = line.basis.pricing.kind === "fixed" ? `固定 ${line.basis.pricing.amount} 元` : line.basis.pricing.kind === "unit" ? `单价 ${line.basis.pricing.unitPrice} 元`
           : `${line.basis.pricing.mode === "graduated" ? "累进分段" : "整量阶梯"}：${line.basis.pricing.tiers.map(value => `至${value.upTo ?? "以上"}，单价${value.unitPrice}`).join("；")}`;
@@ -213,7 +214,8 @@ export function createOrdersClientPort(http: OrdersClientRequest, options: Order
           : `；${terms.kind === "measured" ? "按首接实测净重结算" : terms.quantityReduction === "review_price" ? "固定包干，减量另议总价" : "固定包干，按约定保留原总价"}，到期 ${terms.dueAt}；${terms.evidence}`;
         items.push({ id: `fee-${line.lineId}`, title: line.title, detail: `${line.basis.priceBasis === "inclusive" ? "含税口径" : "未税口径"}；${price}；${provisional ? "本次测算量" : "计费量"} ${line.quantity} ${line.unit}；原含税 ${line.original.gross}，优惠 ${line.discount}，${provisional ? "测算金额" : "应付"} ${line.payable.gross} 元${agreement}` });
       }
-      for (const milestone of quote.terms.paymentMilestones) items.push({ id: `payment-${milestone.code}`, title: milestone.title, detail: `${milestone.amount} 元；${milestone.terms}` });
+      for (const milestone of quote.terms.paymentMilestones) items.push({ id: `payment-${milestone.code}`, title: milestone.title,
+        detail: `${milestone.amount} 元；${milestone.preDeliveryRequired ? "本项须在交付前核到账；" : ""}${milestone.terms}` });
       if (quote.terms.measurementTolerances?.length) for (const tolerance of quote.terms.measurementTolerances) items.push({ id: `measurement-tolerance-${tolerance.lineId}`,
         title: `${tolerance.cargoTitle}的复磅约定`, detail: `净重差容差 ${tolerance.maximumDifference}‰，以原发货物净重为基数；${tolerance.evidence}` });
       else if (record.kind === "order" && record.value.kind === "transport") items.push({ id: "measurement-tolerance-unavailable", title: "复磅容差", detail: "原报价未约定结构化容差，需按原合同另行核对。" });

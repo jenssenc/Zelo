@@ -122,6 +122,9 @@ export function exceptionsClientRoutes(port: MultimodalExceptionsClientPort): Cl
     route("transport-receipt-authority", text("确认收货授权", "Confirm receipt authority"), port.authority, false, [
       action("transport-receipt-authority", "grant-receipt-authority", text("确认本项收货授权", "Confirm this receipt authority"), [
         field("signerName", "收货人姓名", "Recipient name", true, false, 160),
+        field("pickupCredentialType", "自提才填：证件类型（身份证／驾驶证／护照）", "Pickup only: identity_card / driver_license / passport", false, false, 24),
+        field("pickupCredentialSuffix", "自提才填：证件末四位", "Pickup only: last four characters of the ID", false, false, 4),
+        field("pickupVehiclePlate", "自提才填：提货车辆号牌", "Pickup only: collection vehicle plate", false, false, 16),
         field("signerMode", "后续签收入口（本人／线下）", "Signing channel: 本人 (my account) / 线下 (external evidence)"),
         field("basis", "授权依据（合同收货人／客户代签）", "Basis: contract_receiver / customer_delegation"),
         field("lineNumbers", "获权货物序号（按上方货物编号，用逗号分隔）", "Cargo numbers shown above, separated by commas"),

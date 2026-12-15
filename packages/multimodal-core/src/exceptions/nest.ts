@@ -315,6 +315,14 @@ export class ExceptionsController {
   exceptionsOfferDelivery(@Param() params: unknown, @Body() body: unknown) {
     return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsOfferDelivery(who, params, body));
   }
+  @Post(HTTP.exceptionsIssueDeliveryRelease.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  exceptionsIssueDeliveryRelease(@Param() params: unknown, @Body() body: unknown) {
+    return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsIssueDeliveryRelease(who, params, body));
+  }
+  @Post(HTTP.exceptionsVerifyDeliveryPickup.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  exceptionsVerifyDeliveryPickup(@Param() params: unknown, @Body() body: unknown) {
+    return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsVerifyDeliveryPickup(who, params, body));
+  }
   @Post(HTTP.exceptionsConfirmDelivery.path) @HttpCode(200) @Header("Cache-Control", "no-store")
   exceptionsConfirmDelivery(@Param() params: unknown, @Body() body: unknown) {
     return invokeMultimodalHttp(this.principal, who => this.handlers.exceptionsConfirmDelivery(who, params, body));

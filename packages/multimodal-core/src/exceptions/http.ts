@@ -3,8 +3,8 @@ import { z } from "zod";
 import { ConfirmOriginReturn } from "./origin-return-contracts";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { ConfirmDelivery, DecideDisposition, DeliveryOptionsSchema, DeliveryPreparationSchema, DeliveryProxyObservation, DeliveryProxyVerificationPreview, DispositionOptionsSchema, DispositionPreparationSchema, ExceptionAction, ExceptionRecordKind, ExceptionRecordSchema, ExceptionsPage,
-  ExceptionsQuery, ExceptionsReceiptLookup, ExceptionsReceiptSchema, ExecuteDisposition, FulfillmentStatusSchema, GrantReceiptAuthority,
-  OfferDelivery, OperatorExceptionsQuery, ProposeDisposition, RecordDeliveryProxy, ReportIncident, VerifyDeliveryProxy, type ExceptionPermission, type ExceptionsReceipt } from "./contracts";
+  ExceptionsQuery, ExceptionsReceiptLookup, ExceptionsReceiptSchema, ExecuteDisposition, FulfillmentStatusSchema, GrantReceiptAuthority, IssueDeliveryRelease,
+  OfferDelivery, OperatorExceptionsQuery, ProposeDisposition, RecordDeliveryProxy, ReportIncident, VerifyDeliveryPickup, VerifyDeliveryProxy, type ExceptionPermission, type ExceptionsReceipt } from "./contracts";
 import type { MultimodalExceptionsService } from "./service";
 import { TRANSPORT_CHANGES_HTTP, createTransportChangesHandlers, type TransportChangesHttp } from "./change-http";
 import { TRANSPORT_INSURANCE_HTTP, createTransportInsuranceHandlers, type TransportInsuranceHttp } from "./insurance-http";
@@ -32,6 +32,8 @@ interface ExceptionsHttp extends TransportChangesHttp, TransportInsuranceHttp, T
   exceptionsAuthorityGrant: Write<typeof GrantReceiptAuthority> & { params: typeof enterprise };
   exceptionsAuthorityRevoke: Write<typeof ExceptionAction> & { params: typeof owned };
   exceptionsOfferDelivery: Write<typeof OfferDelivery> & { params: typeof enterprise };
+  exceptionsIssueDeliveryRelease: Write<typeof IssueDeliveryRelease> & { params: typeof owned };
+  exceptionsVerifyDeliveryPickup: Write<typeof VerifyDeliveryPickup> & { params: typeof owned };
   exceptionsConfirmDelivery: Write<typeof ConfirmDelivery> & { params: typeof owned };
   exceptionsRecordDeliveryProxy: Write<typeof RecordDeliveryProxy> & { params: typeof owned };
   exceptionsDeliveryProxyPreview: Endpoint<typeof DeliveryProxyVerificationPreview> & { params: typeof owned };
@@ -84,7 +86,9 @@ export const MULTIMODAL_EXCEPTIONS_HTTP: ExceptionsHttp = {
   exceptionsFulfillment: { ...read, path: "enterprises/:enterpriseId/transport-fulfillment", params: enterprise, query: order, response: FulfillmentStatusSchema, summary: "核原合同余量与未决异常" },
   exceptionsAuthorityGrant: { ...confirm, path: "enterprises/:enterpriseId/receipt-authorities", params: enterprise, body: GrantReceiptAuthority, summary: "登记原客户书面收货授权" },
   exceptionsAuthorityRevoke: { ...confirm, path: "enterprises/:enterpriseId/receipt-authorities/:id/revoke", params: owned, body: ExceptionAction, summary: "留据撤销原收货授权" },
-  exceptionsOfferDelivery: { ...manage, path: "enterprises/:enterpriseId/transport-deliveries", params: enterprise, body: OfferDelivery, summary: "提交本批待签收并冻结原保管量" },
+  exceptionsOfferDelivery: { ...manage, path: "enterprises/:enterpriseId/transport-deliveries", params: enterprise, body: OfferDelivery, summary: "登记本批待放货并冻结原保管量" },
+  exceptionsIssueDeliveryRelease: { ...confirm, path: "enterprises/:enterpriseId/transport-deliveries/:id/release", params: owned, body: IssueDeliveryRelease, summary: "责任企业沿本批原收货授权签发放货指令" },
+  exceptionsVerifyDeliveryPickup: { ...manage, path: "enterprises/:enterpriseId/transport-deliveries/:id/pickup-check", params: owned, body: VerifyDeliveryPickup, summary: "实际保管企业核对原自提批次的现场提货人和车辆" },
   exceptionsConfirmDelivery: { ...confirm, path: "enterprises/:enterpriseId/transport-deliveries/:id/confirm-external", params: owned, body: ConfirmDelivery, summary: "原外部回单入口仅代录待核，不直接计入交付" },
   exceptionsRecordDeliveryProxy: { ...manage, path: "enterprises/:enterpriseId/transport-deliveries/:id/proxy", params: owned, body: RecordDeliveryProxy, summary: "代录真实纸签及逐行量，等待货主或上游异体核验" },
   exceptionsDeliveryProxyPreview: { ...read, path: "enterprises/:enterpriseId/transport-deliveries/:id/proxy-verification", params: owned, response: DeliveryProxyVerificationPreview, summary: "原上游委托方核对纸签及当前授权数量来源" },
@@ -145,6 +149,8 @@ export function createExceptionsHttpHandlers(service: MultimodalExceptionsServic
     exceptionsFulfillment: (principal, params, input) => service.fulfillment(principal, enterprise.parse(params).enterpriseId, order.parse(input).orderId),
     exceptionsAuthorityGrant: create(service.deliveries.grantAuthority.bind(service.deliveries)), exceptionsAuthorityRevoke: action(service.deliveries.revokeAuthority.bind(service.deliveries)),
     exceptionsOfferDelivery: create(service.deliveries.offer.bind(service.deliveries)), exceptionsConfirmDelivery: action(service.deliveries.confirm.bind(service.deliveries)),
+    exceptionsIssueDeliveryRelease: action(service.deliveries.issueRelease.bind(service.deliveries)),
+    exceptionsVerifyDeliveryPickup: action(service.deliveries.verifyPickup.bind(service.deliveries)),
     exceptionsRecordDeliveryProxy: action(service.deliveries.proxies.record.bind(service.deliveries.proxies)),
     exceptionsDeliveryProxyPreview: (principal, params) => { const value = owned.parse(params); return service.deliveries.proxies.preview(principal, value.enterpriseId, value.id); },
     exceptionsVerifyDeliveryProxy: action(service.deliveries.proxies.decide.bind(service.deliveries.proxies)),

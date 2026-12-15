@@ -12,7 +12,7 @@ import { effectiveOrderAllocations } from "../orders/contract-obligations";
 import { PROJECT_CLIENT_ROUTES } from "../orders/project-client";
 import { ConfirmDelivery, DecideDisposition, DeliveryPreparationSchema, DeliveryProxyVerificationPreview, DispositionPreparationSchema, ExceptionAction, ExceptionRecordKind, ExceptionRecordSchema, ExceptionsPage,
   ExceptionsReceiptLookup, ExceptionsReceiptSchema, FulfillmentStatusSchema, GrantReceiptAuthority, IncidentDraftPreview, IncidentDraftSource,
-  ReportIncident, SaveIncidentDraft, SubmitIncidentDraft, VerifyDeliveryProxy, type ExceptionRecord, type DeliveryPreparation } from "./contracts";
+  PICKUP_CREDENTIAL_LABELS, PickupIdentification, ReportIncident, SaveIncidentDraft, SubmitIncidentDraft, VerifyDeliveryProxy, type ExceptionRecord, type DeliveryPreparation } from "./contracts";
 import { clientOriginReturnLines, clientActualLines, ExceptionClientBasis, exceptionClientBasis, exceptionClientTime, selectedAuthorityLines } from "./client-input";
 import { DecideTransportChangeAgreement, SaveTransportChange, SubmitTransportChange, TransportChangeCommissionsStatus, TRANSPORT_CHANGE_LABELS } from "./change-contracts";
 import { reversePlanProposalViewItems } from "./reverse-plan-proposal-view";
@@ -169,8 +169,10 @@ function recordItems(record: ExceptionRecord, lines?: DeliveryPreparation["lines
   }
   if (record.kind === "authority") items.push({ id: "authority", title: `收货人：${record.value.signerName}`, detail: `${record.value.validFrom} → ${record.value.validUntil}` },
     { id: "basis", title: "授权依据", detail: record.value.authorityEvidence }, { id: "signed", title: "客户签署", detail: `${record.value.customerSignedBy} · ${record.value.customerSignedAt}` });
+  if (record.kind === "authority" && record.value.pickup) items.push({ id: "pickup-vehicle", title: "指定提货车辆", detail: record.value.pickup.vehiclePlate });
   if (record.kind === "delivery") {
     items.push({ id: "offered", title: "本批交付", detail: `${record.value.occurredAt} · ${record.value.evidence}` });
+    if (record.value.customerPickup && record.value.pickupCheck) items.push({ id: "pickup-checked", title: "已现场核对提货人车", detail: `${record.value.pickupCheck.checkedAt} · ${record.value.pickupCheck.vehiclePlate}。实际收货另行确认。` });
     record.value.lines.forEach((line, index) => {
       const actual = (record.value.actual.length ? record.value.actual : record.value.proxy?.lines ?? []).find(value => value.positionId === line.positionId);
       const source = lines?.find(value => value.positionId === line.positionId);
@@ -370,9 +372,16 @@ export function createExceptionsClientPort(http: OrdersClientRequest, navigation
     if (value.kind === "disposition" && value.value.state === "proposed") items.push({ id: "decide", title: "核对并决定本项处置", destination: { routeId: routes.decide, params: { id: value.value.id } } });
     if (value.kind === "delivery" && value.value.state === "offered") {
       const preparation = delivery!;
-      for (const authority of preparation.authorities) items.push({ id: `sign-${authority.id}`, title: `以 ${authority.signerName} 的原授权签收本批`,
+      const release = value.value.release, authorities = release ? preparation.authorities.filter(value => value.id === release.authorityId && value.revision === release.authorityRevision) : preparation.authorities;
+      const paymentBlocked = preparation.paymentCheck && preparation.paymentCheck !== "cleared";
+      const pickupPending = value.value.customerPickup && !value.value.pickupCheck;
+      if (release === null) items.push({ id: "delivery-release-pending", title: "本批待签发放货指令", detail: "货物仍由原方保管，请联系本合同责任企业。" });
+      else if (release) items.push({ id: "delivery-release", title: "本批正式放货指令已签发", detail: `${release.issuedAt} · 指令号 ${release.operationId}` });
+      if (pickupPending) items.push({ id: "pickup-pending", title: "自提待现场核对人车", detail: "请凭本批指定授权到约定交付地点。人车核对后，实际收货才能确认签收。" });
+      if (paymentBlocked) items.push({ id: "delivery-payment-pending", title: "本批待核交付前付款条件", detail: "请联系本合同责任企业核对原收款。" });
+      else if (!pickupPending && release !== null) for (const authority of authorities) items.push({ id: `sign-${authority.id}`, title: `以 ${authority.signerName} 的原授权签收本批`,
         detail: `授权有效至 ${authority.validUntil}`, destination: { routeId: routes.confirm, params: { id: value.value.id, authorityId: authority.id } } });
-      if (!preparation.authorities.length) items.push({ id: "no-authority", title: "当前没有覆盖本批的本人收货授权", detail: "请先核对原合同收货约定；他人签收须由企业登记真实外部原件。" });
+      if (!authorities.length) items.push({ id: "no-authority", title: "当前没有覆盖本批的本人收货授权", detail: "请先核对原合同收货约定；他人签收须由企业登记真实外部原件。" });
     }
     if (value.kind === "delivery" && ["proxy_pending_verify", "proxy_disputed"].includes(value.value.state) && value.value.proxy) {
       if (value.value.proxy.recordedBy !== scope.principal.subjectId) items.push({ id: "verify-proxy", title: "核对纸签并确认或提出争议", destination: { routeId: routes.proxyVerify, params: { id: value.value.id } } });
@@ -397,12 +406,13 @@ export function createExceptionsClientPort(http: OrdersClientRequest, navigation
   };
   const orderForm = (authority: boolean): ClientRoute["load"] => async (request, scope, lifetime) => {
     const value = await order(request.params.id, scope, lifetime), cargo = value.payload.kind === "transport" ? value.payload.cargo.filter(line => value.allocations.some(allocation => allocation.lineId === line.lineId)) : [];
-    const effective = effectiveOrderAllocations(value);
+    const effective = effectiveOrderAllocations(value), customerPickup = authority && value.acceptedQuote?.terms.deliveryMethod === "customer_pickup";
     const items: ClientItem[] = [{ id: "contract", title: value.internalNumber, detail: value.acceptedQuote?.seller.legalName ?? "原销售方快照未提供" }, ...cargo.map((line, index) => ({ id: line.lineId,
       title: `货物 ${index + 1}：${line.title}`, detail: `原签约 ${value.allocations.find(allocation => allocation.lineId === line.lineId)!.quantity}；当前有效义务 ${effective.find(allocation => allocation.lineId === line.lineId)!.quantity} ${line.unit}` }))];
     if (value.payload.kind === "transport") items.push({ id: "receiver", title: "合同约定收货人", detail: value.payload.destination.contactName });
+    if (customerPickup) items.push({ id: "pickup", title: "本合同约定客户自提", detail: "请填写指定提货人姓名、证件类型、证件末四位及提货车辆号牌。不要填写完整证件号码。" });
     return { title: authority ? "确认收货授权" : "报告运输异常", items, emptyText: "没有运输货物。",
-      actionBasis: JSON.stringify(ExceptionClientBasis.parse({ id: value.id, orderId: value.id, revision: value.revision, state: value.state, kind: "order", customerUserId: value.customerUserId, lineIds: cargo.map(line => line.lineId) })) };
+      actionBasis: JSON.stringify(ExceptionClientBasis.parse({ id: value.id, orderId: value.id, revision: value.revision, state: value.state, kind: "order", customerUserId: value.customerUserId, lineIds: cargo.map(line => line.lineId), ...(customerPickup ? { customerPickup: true } : {}) })) };
   };
   const recordForm = (kind: "authority" | "disposition" | "change_request" | "policy" | "claim" | "emergency", state?: string): ClientRoute["load"] => async (request, scope, lifetime) => {
     const value = await get(request, scope, lifetime, kind); if (state && value.value.state !== state) throw new ClientError("unavailable");
@@ -414,6 +424,9 @@ export function createExceptionsClientPort(http: OrdersClientRequest, navigation
     const id = Id.parse(request.params.id), authorityId = Id.parse(request.params.authorityId), data = DeliveryPreparationSchema.parse(await read(`/my/transport/deliveries/${id}/preparation`, scope, lifetime));
     verifyRecord({ kind: "delivery", value: data.delivery }, scope); const authority = data.authorities.find(value => value.id === authorityId);
     if (data.delivery.id !== id || data.delivery.state !== "offered" || !authority || authority.signerUserId !== scope.principal.subjectId) throw new ClientError("unavailable");
+    if (data.delivery.release === null || (data.delivery.release && (data.delivery.release.authorityId !== authority.id || data.delivery.release.authorityRevision !== authority.revision))) throw new ClientError("unavailable");
+    if (data.delivery.customerPickup && !data.delivery.pickupCheck) throw new ClientError("unavailable");
+    if (data.paymentCheck && data.paymentCheck !== "cleared") throw new ClientError("unavailable");
     return { title: "逐行确认本批实际签收", description: "填写本批每一行的真实实收、拒收和差异；实收＋拒收＋短少须等于本批量。",
       items: [{ id: "signer", title: `本人签收：${authority.signerName}`, detail: authority.authorityEvidence }, ...data.lines.map((line, index) => ({ id: line.positionId,
         title: `货物 ${index + 1}：${line.title}`, detail: `本批 ${line.quantity} ${line.unit}` }))], emptyText: "没有本批货物。",
@@ -650,10 +663,14 @@ export function createExceptionsClientPort(http: OrdersClientRequest, navigation
     prepareAuthority: prepare("grant-receipt-authority", (request, fields, operationId) => {
       const basis = exceptionClientBasis(request, "order"), self = fields.signerMode === "本人", external = fields.signerMode === "线下";
       if (!self && !external || !basis.lineIds || !basis.customerUserId) throw new Error("请选择本人或线下收货入口，并核对原合同货物");
+      const type = fields.pickupCredentialType?.trim(), suffix = fields.pickupCredentialSuffix?.trim(), plate = fields.pickupVehiclePlate?.trim();
+      if (basis.customerPickup ? !type || !suffix || !plate : type || suffix || plate)
+        throw new Error(basis.customerPickup ? "客户自提须填写证件类型、末四位及提货车辆" : "仅客户自提需要填写提货人车资料");
+      const pickup = basis.customerPickup ? PickupIdentification.parse({ credentialType: Object.entries(PICKUP_CREDENTIAL_LABELS).find(([key, label]) => key === type || label === type)?.[0], credentialSuffix: suffix, vehiclePlate: plate }) : undefined;
       return { path: "/my/transport/receipt-authorities", body: GrantReceiptAuthority.parse({ operationId, orderId: basis.id, expectedOrderRevision: basis.revision,
         signerName: fields.signerName, signerUserId: self ? basis.customerUserId : null, lineIds: selectedAuthorityLines(fields.lineNumbers, basis.lineIds),
         validFrom: exceptionClientTime(fields.validFrom), validUntil: exceptionClientTime(fields.validUntil), basis: fields.basis === "合同收货人" ? "contract_receiver" : fields.basis === "客户代签" ? "customer_delegation" : fields.basis,
-        authorityEvidence: fields.authorityEvidence, customerSignedBy: fields.customerSignedBy, customerSignedAt: exceptionClientTime(fields.customerSignedAt), identityEvidence: fields.identityEvidence }) };
+        authorityEvidence: fields.authorityEvidence, customerSignedBy: fields.customerSignedBy, customerSignedAt: exceptionClientTime(fields.customerSignedAt), identityEvidence: fields.identityEvidence, ...(pickup ? { pickup } : {}) }) };
     }),
     prepareRevoke: prepare("revoke-receipt-authority", (request, fields, operationId) => { const basis = exceptionClientBasis(request, "authority", "active");
       return { path: `/my/transport/receipt-authorities/${basis.id}/revoke`, body: ExceptionAction.parse({ operationId, expectedRevision: basis.revision, evidence: fields.evidence }) }; }),

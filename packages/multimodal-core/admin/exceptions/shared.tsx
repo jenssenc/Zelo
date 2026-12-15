@@ -63,6 +63,7 @@ export const exceptionStates: Record<string, string> = { active: "有效", revok
 export const incidentKinds = { refusal: "拒收", shortage: "短少", damage: "破损", delay: "延误", loss: "损失待核", return: "退回", other: "其他" };
 export const dispositionKinds = { release: "解除原异常冻结", confirmed_loss: "确认灭失", reverse_delivery: "已交付货物实际重收", confirmed_return: "逆向运输实际退回", origin_return: "起点未发货物交还货主" };
 export function exceptionState(record: ExceptionRecord) {
+  if (record.kind === "delivery" && record.value.state === "offered" && record.value.release === null) return "待签发放货指令";
   return record.kind === "claim" && record.value.state === "confirmed" ? "方案已双方确认" : record.kind === "claim" && record.value.state === "offered" ? "金额方案待对方确认"
     : record.kind === "emergency" ? ({ pending_confirmation: "待客户后补确认", confirmed: "客户已确认，待核结", disputed: "客户有争议，待核实", closed: "保全已核结" }[record.value.state])
     : record.kind === "emergency_plan" ? ({ draft: "预案草稿", active: "预案已启用", retired: "预案已停用" }[record.value.state])
@@ -162,6 +163,7 @@ export function ExceptionFacts({ record, lines }: { record: ExceptionRecord; lin
       { key: "signer", label: "收货人", value: record.value.signerName }, { key: "period", label: "有效期", value: `${at(record.value.validFrom)} → ${at(record.value.validUntil)}` },
       { key: "basis", label: "依据", value: record.value.basis === "contract_receiver" ? "合同约定收货人" : "客户代签授权" },
       { key: "method", label: "来源", value: record.value.method === "customer_platform" ? "原客户平台确认" : "客户书面原件代录" },
+      ...(record.value.pickup ? [{ key: "pickup-vehicle", label: "指定提货车辆", value: record.value.pickup.vehiclePlate }] : []),
       { key: "authority", label: "授权原件", value: record.value.authorityEvidence, wide: true }, { key: "sign", label: "客户签署", value: `${record.value.customerSignedBy} · ${at(record.value.customerSignedAt)}` },
       { key: "revoke", label: "撤销依据", value: record.value.revokeEvidence ?? "未撤销", wide: true }
     ]} /></ListSection>}
@@ -183,7 +185,11 @@ export function ExceptionFacts({ record, lines }: { record: ExceptionRecord; lin
       { title: "已实收", dataIndex: "alreadyReceived" }, { title: "拟变更后约定", dataIndex: "remainingContracted" }
     ]} />}</ListSection>}
     {record.kind === "delivery" && <><ListSection title="原交付批次"><RecordFacts items={[
-      { key: "at", label: "实际交付", value: at(record.value.occurredAt) }, { key: "evidence", label: "交付依据", value: record.value.evidence, wide: true },
+      { key: "at", label: "本批准备时间", value: at(record.value.occurredAt) }, { key: "evidence", label: "交付准备依据", value: record.value.evidence, wide: true },
+      { key: "release", label: "放货指令", value: record.value.release ? `${at(record.value.release.issuedAt)} · ${record.value.release.operationId}`
+        : record.value.release === null ? "待合同责任企业签发" : "原历史无独立放货记录", wide: true },
+      ...(record.value.customerPickup ? [{ key: "pickup", label: "自提现场核验", value: record.value.pickupCheck
+        ? `${at(record.value.pickupCheck.checkedAt)} · ${record.value.pickupCheck.vehiclePlate} · 原办理 ${record.value.pickupCheck.operationId}` : "未核对到场提货人及车辆", wide: true }] : []),
       { key: "sign", label: "签收人", value: record.value.signature?.signerName ?? "待获权收货人确认" },
       { key: "signed", label: "签收时间", value: record.value.signature ? at(record.value.signature.signedAt) : "未签收" },
       { key: "method", label: "签收来源", value: record.value.signature?.method === "customer_platform" ? "原本人平台签收" : record.value.signature ? "真实外部签署代录" : "尚无签署" },

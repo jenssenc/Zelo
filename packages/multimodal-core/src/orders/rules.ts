@@ -2,15 +2,40 @@
 import { MultimodalError } from "../contracts";
 import { add, compare, decimal, divide, exact, fromMoney, totalAmounts } from "../billing/decimal";
 import { BenefitReservationSchema } from "../benefits/contracts";
-import { DemandPayload, SplitDemandShare, QuoteSchema, type ContractGateProjection, type Demand, type DemandAllocation, type DemandShare, type InquiryTarget, type Order, type Quote, type ServiceDelivery } from "./contracts";
+import { DemandPayload, SplitDemandShare, QuoteSchema, type ContractGateProjection, type DeliveryPaymentCheck, type Demand, type DemandAllocation, type DemandShare, type InquiryTarget, type Order, type Quote, type ServiceDelivery } from "./contracts";
 import type { BenefitQuoteFacts } from "../benefits/ports";
 import type { BillingTotals } from "../billing/contracts";
 import type { OriginalTrunkFormationFacts } from "./trunk-formation-contracts";
+import type { TransportRecord, TransportReference } from "../transport-resources/contracts";
 import { validateContractMeasurementTolerances } from "./measurement-tolerances";
 
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 const at = (value: string) => Date.parse(value);
 const sourceLines = (payload: DemandPayload) => payload.kind === "transport" ? payload.cargo : payload.services;
+const sameEndpoint = (left: TransportReference, right: TransportReference) => left.id === right.id && left.version === right.version;
+
+/** 门点来自已接受合同和原公共节点历史；有项目时，本合同终点与全项目终点分别核对。 */
+export function doorDeliveryEndpointIssue(order: Order, endpoint: TransportReference, version: TransportRecord | undefined, projectEnd?: TransportReference) {
+  const quote = order.acceptedQuote;
+  if (quote?.terms.deliveryMethod !== "door_delivery") return;
+  if (order.kind !== "transport" || order.payload.kind !== "transport" || quote.state !== "accepted"
+    || quote.id !== order.quoteId || quote.version !== order.quoteVersion || quote.tenantId !== order.tenantId
+    || quote.enterpriseId !== order.enterpriseId || quote.customerId !== order.customerId || quote.customerUserId !== order.customerUserId)
+    return "缺少本合同准确的原成交送达依据";
+  const scope = order.projectScope;
+  if (scope && (!projectEnd || !sameEndpoint(scope.service.to, endpoint))) return "本段终点与原合同承接的送达范围不符";
+  if (!version || version.id !== endpoint.id || version.revision !== endpoint.version || version.tenantId !== order.tenantId
+    || version.enterpriseId !== null || version.kind !== "node" || version.data.kind !== "node" || version.state !== "published")
+    return "缺少合同送达地点对应的原公共节点版本";
+  if (["rail_station", "port", "airport", "transfer"].includes(version.data.nodeType))
+    return "中转站点不是门到门交付地点；请沿原计划办妥交接并完成末端配送";
+  if (!scope || projectEnd && sameEndpoint(projectEnd, endpoint)) {
+    const destination = order.payload.destination;
+    if (destination.node ? !sameEndpoint(destination.node, endpoint)
+      : destination.region.trim() !== version.data.region.trim() || destination.address.trim() !== version.data.address.trim())
+      return "最终送达地点与原合同的区域和地址不符，须补齐末端配送或沿原合同变更办理";
+  }
+}
 export function validateDemandPayload(input: unknown): DemandPayload {
   const payload = DemandPayload.parse(input), lines = sourceLines(payload);
   if (new Set(lines.map(line => line.lineId)).size !== lines.length) conflict("需求货物或服务行编号不能重复");
@@ -83,6 +108,9 @@ export function validateQuoteForReview(input: unknown, demand: Demand, share: De
   if (quote.projectScope && (!quote.promisedArrivalAt || at(quote.promisedArrivalAt) < at(quote.projectScope.service.fromAt)
     || at(quote.promisedArrivalAt) > at(quote.projectScope.service.untilAt))) conflict("本合同承诺须在原服务范围内，不能代其他段承诺全程交付");
   if (demand.payload.kind === "service" && quote.promisedArrivalAt !== null) conflict("独立服务不能伪造运输到达时间");
+  if (quote.terms.deliveryMethod && demand.payload.kind !== "transport") conflict("独立服务不能约定运输交付方式");
+  if (quote.terms.deliveryMethod === "customer_pickup" && demand.payload.kind === "transport"
+    && !(quote.projectScope?.service.to ?? demand.payload.destination.node)) conflict("客户自提须明确原合同交付节点");
   if (quote.seller.tenantId !== quote.tenantId || quote.seller.id !== quote.enterpriseId || quote.seller.state !== "active"
     || quote.customer.tenantId !== quote.tenantId || quote.customer.enterpriseId !== quote.enterpriseId || quote.customer.id !== quote.customerId || quote.customer.kind !== "customer" || quote.customer.state !== "active") conflict("签约主体与客户原快照不符");
   if (quote.collectionAccount.tenantId !== quote.tenantId || quote.collectionAccount.enterpriseId !== quote.enterpriseId || quote.collectionAccount.partyId !== null
@@ -123,6 +151,7 @@ export function validateQuoteForReview(input: unknown, demand: Demand, share: De
   if (quote.terms.paymentMode === "prepaid" && milestones.some(value => value.gate === "due" && compare(fromMoney(value.amount), exact(0n)) > 0)) conflict("先款后运合同的全部费用须在生效或发运前支付");
   if (quote.terms.paymentMode === "deposit_balance" && (!milestones.some(value => value.gate !== "due" && compare(fromMoney(value.amount), exact(0n)) > 0)
     || !milestones.some(value => value.gate === "due" && compare(fromMoney(value.amount), exact(0n)) > 0))) conflict("预付加尾款须分别明确正额预付与尾款节点");
+  deliveryPaymentMilestones(quote.terms, demand.payload.kind);
   return quote;
 }
 export function assertQuoteAcceptable(quote: Quote, share: DemandShare, now: Date) {
@@ -141,6 +170,31 @@ export function toBenefitQuoteFacts(quote: Quote): BenefitQuoteFacts {
 export interface OriginalPaymentGateFacts {
   tenantId: string; enterpriseId: string; orderId: string; currency: "CNY";
   status: "known" | "unknown"; confirmedNetReceived: string | null; evidence: string[];
+}
+function deliveryPaymentMilestones(terms: Quote["terms"], kind: Order["kind"]) {
+  const required = terms.paymentMilestones.filter(value => value.preDeliveryRequired === true);
+  if (required.length && (kind !== "transport" || terms.paymentMode !== "deposit_balance"
+    || required.some(value => value.gate !== "due" || compare(fromMoney(value.amount), exact(0n)) <= 0)))
+    conflict("交付前付款仅适用于运输合同的正额尾款节点，不适用于月结或已经约定的起运前款项");
+  return required;
+}
+export function hasDeliveryPaymentCondition(order: Order) {
+  return Boolean(order.acceptedQuote?.terms.paymentMilestones.some(value => value.preDeliveryRequired === true));
+}
+/** 只核原报价明订的交付前付款条件；普通到期尾款不加入门槛。原实收净额由财务观察提供。 */
+export function evaluateDeliveryPayment(order: Order, payment: OriginalPaymentGateFacts | null): DeliveryPaymentCheck | undefined {
+  if (!hasDeliveryPaymentCondition(order)) return undefined;
+  const quote = order.acceptedQuote!;
+  if (order.state !== "customer_confirmed" || !order.acceptedAt || quote.state !== "accepted" || quote.id !== order.quoteId || quote.version !== order.quoteVersion
+    || quote.tenantId !== order.tenantId || quote.enterpriseId !== order.enterpriseId || quote.customerId !== order.customerId || quote.customerUserId !== order.customerUserId)
+    conflict("交付前付款条件缺少原已接受合同版本");
+  const required = deliveryPaymentMilestones(quote.terms, order.kind);
+  const threshold = [...quote.terms.paymentMilestones.filter(value => value.gate !== "due"), ...required]
+    .reduce((sum, value) => add(sum, fromMoney(value.amount)), exact(0n));
+  if (payment && (payment.tenantId !== order.tenantId || payment.enterpriseId !== order.enterpriseId || payment.orderId !== order.id || payment.currency !== order.currency))
+    conflict("交付前的原收款事实不属于本合同及币种");
+  if (payment?.status !== "known" || payment.confirmedNetReceived === null || !payment.evidence.length) return "needs_reconciliation";
+  return compare(fromMoney(payment.confirmedNetReceived), threshold) < 0 ? "pending_payment" : "cleared";
 }
 export function evaluateContractGates(order: Order, payment: OriginalPaymentGateFacts | null, now: Date, formation: OriginalTrunkFormationFacts | null = null): ContractGateProjection {
   const evaluatedAt = now.toISOString(), dispatch = order.kind === "service" ? "not_applicable" as const : "contract_unavailable" as const;

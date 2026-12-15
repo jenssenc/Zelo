@@ -6,7 +6,7 @@ import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChange
 import { FormSection, Switch } from "@rental-os/platform-admin/ui";
 import { BillingCalculationSchema, CalculateBilling, type BillingCalculation } from "../../src/billing/contracts";
 import { ContractLinePricing } from "../../src/billing/contract-line-pricing";
-import { OrderDocumentSchema, QuoteCollectionChoices, SaveQuote } from "../../src/orders/contracts";
+import { CONTRACT_DELIVERY_LABELS, OrderDocumentSchema, QuoteCollectionChoices, SaveQuote } from "../../src/orders/contracts";
 import { TrunkFormationChoices, TrunkFormationCondition } from "../../src/orders/trunk-formation-contracts";
 import { ReferenceSelect } from "../transport-resources/fields";
 import { readInquiry, InquiryFacts, demandUnit, dateField, destination, noteField, options, OrderChoice, OrderOperationFeedback, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
@@ -164,6 +164,9 @@ function QuoteEditor() {
         <Button disabled={disabled || fields.length === 1} onClick={() => remove(field.name)}>移除费用行</Button>
       </FormSection>)}<Button disabled={disabled || fields.length >= 100} onClick={() => add({ lineId: crypto.randomUUID(), title: "", demandLineIds: [], routeReferences: [], billingInput: { ruleId: undefined, measurements: measurements() } })}>增加费用行</Button></>}</Form.List></FormSection>
       <FormSection title="合同条款"><Form.Item name={["terms", "paymentMode"]} label="付款方式" rules={[{ required: true }]}><Select disabled={disabled} options={options({ prepaid: "先款后运", deposit_balance: "预付加尾款", monthly: "月结" })} /></Form.Item>
+        {inquiry.data?.payload.kind === "transport" && <Form.Item name={["terms", "deliveryMethod"]} label="约定交付方式">
+          <Select allowClear disabled={disabled} options={options(CONTRACT_DELIVERY_LABELS)} />
+        </Form.Item>}
         {Boolean(inquiry.data?.share.projectScope) && <><Form.Item name="hasTrunkFormation" label="等待关联干线成团后生效" valuePropName="checked">
           <Switch disabled={disabled || formations.isFetching || Boolean(formations.error) || !formations.data?.choices.length} /></Form.Item>
           <QueryState loading={formations.isPending} error={formations.error} onRetry={() => formations.refetch({ throwOnError: true })}>{null}</QueryState>
@@ -176,6 +179,7 @@ function QuoteEditor() {
         <Form.List name={["terms", "paymentMilestones"]}>{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`付款节点 ${field.name + 1}`}>
           {textField([field.name, "code"], "节点编号", 64, disabled)}{textField([field.name, "title"], "节点名称", 160, disabled)}
           <Form.Item name={[field.name, "gate"]} label="约定门槛" rules={[{ required: true }]}><Select disabled={disabled} options={options({ contract: "合同生效前", dispatch: "发运前", due: "到期应付" })} /></Form.Item>
+          <Form.Item name={[field.name, "preDeliveryRequired"]} label="交付前须核到账" valuePropName="checked" extra="仅用于预付加尾款的运输合同中约定的正额尾款。"><Switch disabled={disabled} /></Form.Item>
           <Form.Item name={[field.name, "amount"]} label="金额（元）" rules={[{ required: true }, { pattern: /^(0|[1-9]\d*)\.\d{2}$/, message: "填写两位小数金额" }]}><Input inputMode="decimal" disabled={disabled} /></Form.Item>
           {dateField([field.name, "dueAt"], "到期时间", disabled, false)}{noteField([field.name, "terms"], "付款条件", disabled)}<Button disabled={disabled || fields.length === 1} onClick={() => remove(field.name)}>移除此节点</Button>
         </FormSection>)}<Button disabled={disabled || fields.length >= 20} onClick={() => add({ code: "", title: "", gate: "due", amount: "", dueAt: null, terms: "" })}>添加付款节点</Button></>}</Form.List>

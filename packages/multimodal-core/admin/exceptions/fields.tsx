@@ -3,12 +3,20 @@ import type { z } from "zod";
 import { Form, Select } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
 import { CargoMeasurement } from "../../src/transport-plans/contracts";
-import { DeliveryActualLine, type DeliveryPreparation } from "../../src/exceptions/contracts";
-import { dateField, noteField, quantityField, textField, unitLabels } from "./shared";
+import { DeliveryActualLine, PICKUP_CREDENTIAL_LABELS, type DeliveryPreparation } from "../../src/exceptions/contracts";
+import { dateField, noteField, options, quantityField, textField, unitLabels } from "./shared";
 
-export function AuthorityFields({ disabled, cargo }: { disabled: boolean; cargo: readonly { lineId: string; title: string; unit: string }[] }) {
+export function PickupIdentificationFields({ disabled }: { disabled: boolean }) {
+  return <><Form.Item name={["pickup", "credentialType"]} label="提货证件类型" rules={[{ required: true }]}>
+    <Select disabled={disabled} options={options(PICKUP_CREDENTIAL_LABELS)} />
+  </Form.Item>{textField(["pickup", "credentialSuffix"], "提货证件尾号（仅末四位）", 4, disabled)}
+    {textField(["pickup", "vehiclePlate"], "提货车辆号牌", 16, disabled)}</>;
+}
+
+export function AuthorityFields({ disabled, cargo, customerPickup }: { disabled: boolean; cargo: readonly { lineId: string; title: string; unit: string }[]; customerPickup: boolean }) {
   return <FormSection title="客户收货授权原件">
-    {textField(["signerName"], "收货人姓名", 160, disabled)}
+    {textField(["signerName"], customerPickup ? "指定提货人姓名" : "收货人姓名", 160, disabled)}
+    {customerPickup && <PickupIdentificationFields disabled={disabled} />}
     <Form.Item name="basis" label="收货依据" rules={[{ required: true }]}><Select disabled={disabled} options={[{ value: "contract_receiver", label: "原合同约定收货人" }, { value: "customer_delegation", label: "客户另行授权代签" }]} /></Form.Item>
     <Form.Item name="signerMode" label="后续签收入口" rules={[{ required: true }]}><Select disabled={disabled} options={[{ value: "external", label: "线下收货原件代录" }, { value: "customer", label: "原货主本人平台签收" }]} /></Form.Item>
     <Form.Item name="lineIds" label="获权货物" rules={[{ required: true }]}><Select mode="multiple" disabled={disabled} options={cargo.map(line => ({ value: line.lineId, label: `${line.title} · ${line.unit}` }))} /></Form.Item>

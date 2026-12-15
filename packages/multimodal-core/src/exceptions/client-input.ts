@@ -8,6 +8,7 @@ import { InsuranceOptionsSchema } from "./insurance-contracts";
 import { ClaimPreparationSchema } from "./claim-contracts";
 export const ExceptionClientBasis = z.object({ id: Id, orderId: Id, revision: z.number().int().min(1), kind: z.union([ExceptionRecordKind, z.literal("order")]), state: z.string().min(1),
   customerUserId: PlatformId.optional(), lineIds: z.array(Id).optional(), authorityId: Id.optional(), authorityRevision: z.number().int().min(1).optional(),
+  customerPickup: z.literal(true).optional(),
   lines: DeliveryPreparationSchema.shape.lines.optional(), impactHash: z.string().regex(/^[a-f0-9]{64}$/).optional(), insurance: InsuranceOptionsSchema.optional(), insuranceScope: z.enum(["contract", "project"]).optional(),
   claimPreparation: ClaimPreparationSchema.optional(), incidentDraft: IncidentDraftSchema.optional(), incidentSource: IncidentDraftSource.optional(),
   incidentPreviewHash: z.string().regex(/^[a-f0-9]{64}$/).optional(), proxyPreviewHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),

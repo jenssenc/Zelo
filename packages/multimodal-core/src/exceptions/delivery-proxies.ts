@@ -65,6 +65,8 @@ export class DeliveryProxyTransactions {
       planConflict("该批已有最终签收或数量结果，不能改为代录待核");
     const signedAt = Date.parse(command.signedAt);
     if (signedAt < Date.parse(previous.occurredAt) || signedAt > this.workflow.clock().getTime()) planConflict("纸签实际时间不能早于本批交付或在未来");
+    // 自提必须先有现场核验，否则代录会把尚未核验的批次移出待办理状态。
+    await this.workflow.requireDeliveryPickupIn(context, order, previous, command.signedAt);
     await this.cargo.confirmationLinesIn(context, order, previous, command.lines, command.signedAt);
     const proxy = DeliveryProxySchema.parse({ recordedOperationId: command.operationId, recordedBy: context.access.userId, recordedEnterpriseId: enterpriseId,
       recordedAt: this.workflow.clock().toISOString(), signedBy: command.signedBy, signedAt: command.signedAt, node: previous.node,

@@ -4,8 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection, RecordDetailLayout } from "@rental-os/platform-admin/ui";
 import { DeliveryPreparationSchema, DispositionOptionsSchema, DispositionPreparationSchema, ExceptionAction, ExceptionRecordSchema, ExecuteDisposition, ProposeDisposition, RecordDeliveryProxy } from "../../src/exceptions/contracts";
-import { ActualLineFields, actualLines } from "./fields";
-import { DeliveryReceiptFileProof } from "../../src/exceptions/contracts";
+import { ActualLineFields, actualLines, PickupIdentificationFields } from "./fields";
+import { DeliveryReceiptFileProof, IssueDeliveryRelease, VerifyDeliveryPickup } from "../../src/exceptions/contracts";
 import type { AttachmentActivity } from "../attachments";
 import { DeliveryReceiptFileField } from "./delivery-receipt-file";
 import { RespondTransportChange, SubmitTransportChange } from "../../src/exceptions/change-contracts";
@@ -86,7 +86,10 @@ function Detail() {
   }
   if (record?.kind === "delivery" && record.value.state === "offered") {
     if (can("exceptions:manage")) available.cancel = "撤回待签收批次";
-    if (can("exceptions:manage")) available.proxyRecord = "代录纸质回单待核";
+    if (owner && can("exceptions:confirm") && record.value.release === null) available.issueRelease = "签发本批放货指令";
+    if (can("exceptions:manage") && record.value.operatorEnterpriseId === enterpriseId && record.value.customerPickup && record.value.release && !record.value.pickupCheck)
+      available.verifyPickup = "现场核对提货人车";
+    if (can("exceptions:manage") && (!record.value.customerPickup || record.value.pickupCheck)) available.proxyRecord = "代录纸质回单待核";
   }
   if (record?.kind === "delivery" && record.value.state === "proxy_disputed" && record.value.proxy?.recordedEnterpriseId === enterpriseId && can("exceptions:manage")) available.proxyRecord = "原录入人补证重新提交代录";
   if (owner && can("exceptions:confirm")) {
@@ -95,8 +98,10 @@ function Detail() {
     if (record?.kind === "disposition" && record.value.state === "proposed") available.dispositionWithdraw = "撤回未确认处置提案";
     if (record?.kind === "disposition" && record.value.state === "accepted" && !["origin_return", "confirmed_return"].includes(record.value.kind)) available.execute = "登记实际处置";
   }
-  const permission = ["cancel", "proxyRecord", "changeSubmit", "changeWithdraw", "changeRefresh", "policyEdit", "policyWithdraw", "claimSubmit", "claimRecovery", "claimWithdraw", "emergencyRecord", "emergencyPlanEdit"].includes(action ?? "") ? "exceptions:manage" : "exceptions:confirm", source = action === "proxyRecord" ? preparation : action === "propose" ? ledger : action === "execute" ? disposition : null;
+  const permission = ["cancel", "proxyRecord", "verifyPickup", "changeSubmit", "changeWithdraw", "changeRefresh", "policyEdit", "policyWithdraw", "claimSubmit", "claimRecovery", "claimWithdraw", "emergencyRecord", "emergencyPlanEdit"].includes(action ?? "") ? "exceptions:manage" : "exceptions:confirm", source = action === "proxyRecord" || action === "issueRelease" || action === "verifyPickup" ? preparation : action === "propose" ? ledger : action === "execute" ? disposition : null;
+  const releasePayment = action === "issueRelease" || action === "verifyPickup" ? preparation.data?.paymentCheck : undefined;
   const unavailable = !value || Boolean(query.error) || query.isFetching || query.isPlaceholderData || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt)
+    || Boolean(releasePayment && releasePayment !== "cleared")
     || Boolean(action && !can(permission))
     || Boolean(source && (!source.data || source.error || source.isFetching));
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || !action || attachmentActivity.busy, onSave: async values => {
@@ -132,6 +137,14 @@ function Detail() {
     }
     if (action === "revoke") return operation.execute(`${prefix}/receipt-authorities/${recordId}/revoke`, ExceptionAction.parse(base));
     if (action === "cancel") return operation.execute(`${prefix}/transport-deliveries/${recordId}/cancel`, ExceptionAction.parse(base));
+    if (action === "issueRelease") {
+      const authority = preparation.data?.authorities.find(value => value.id === values.releaseAuthorityId);
+      if (!authority) throw new Error("须选择本合同当前有效的收货授权");
+      return operation.execute(`${prefix}/transport-deliveries/${recordId}/release`, IssueDeliveryRelease.parse({ ...base,
+        authorityId: authority.id, expectedAuthorityRevision: authority.revision }));
+    }
+    if (action === "verifyPickup") return operation.execute(`${prefix}/transport-deliveries/${recordId}/pickup-check`,
+      VerifyDeliveryPickup.parse({ ...base, signerName: values.signerName, pickup: values.pickup }));
     if (action === "resolve") return operation.execute(`${prefix}/transport-incidents/${recordId}/resolve`, ExceptionAction.parse(base));
     if (action === "dispositionWithdraw" && record.kind === "disposition") return operation.execute(`${prefix}/transport-dispositions/${recordId}/withdraw`, ExceptionAction.parse(base));
     if (action === "proxyRecord") {
@@ -249,6 +262,19 @@ function Detail() {
           {textField(["signedBy"], "原对方签署人", 160, disabled)}{dateField(["signedAt"], "实际签署时间", disabled)}{noteField(["identityEvidence"], "原对方签署身份依据", disabled)}</>}
         {action === "policyVerify" && <>{dateField(["issuerConfirmedAt"], "保险人实际确认时间", disabled)}{textField(["documentReference"], "原核验凭证号", 160, disabled)}</>}
         {action === "policyCancel" && <>{dateField(["effectiveAt"], "保险人撤保实际生效时间", disabled)}{textField(["documentReference"], "原撤保凭证号", 160, disabled)}</>}
+        {action === "issueRelease" && <>
+          {releasePayment && releasePayment !== "cleared" && <Alert type="warning" title="原交付前付款条件待核" description="请先由本合同责任企业财务核对原收款，再刷新本批。" />}
+          <Form.Item name="releaseAuthorityId" label="本批指定收货授权" rules={[{ required: true }]}>
+            <Select disabled={disabled} options={preparation.data?.authorities.map(value => ({ value: value.id, label: `${value.signerName} · 有效至 ${value.validUntil}` }))} />
+          </Form.Item>
+          {preparation.data?.authorities.length === 0 && <Alert type="warning" title="缺少覆盖本批的收货授权" description="请先补原合同收货授权，再签发放货指令。" />}
+          <p>签发仅授权本批放货；须实际交接后再由指定收货人确认。</p>
+        </>}
+        {action === "verifyPickup" && <>
+          {releasePayment && releasePayment !== "cleared" && <Alert type="warning" title="暂不能办理自提核验" description="请先由合同责任企业核清本批交付前付款条件。" />}
+          <p>填写现场所见的提货人和车辆。人车核对通过后，仍须实际交接并办理签收。</p>
+          {textField(["signerName"], "到场提货人姓名", 160, disabled)}<PickupIdentificationFields disabled={disabled} />
+        </>}
         {action === "proxyRecord" && preparation.data && <>
           <Alert type="info" title="纸签代录仅为待核，暂不计入净交付" description="货主或真实上游异体核验通过后才登记实收；同一企业和同一录入人不能自审。" />
           {textField(["signedBy"], "纸签实际收货人", 160, disabled)}{noteField(["authorityEvidence"], "原签署人的收货授权依据", disabled)}{noteField(["reason"], "采用纸签代录的实际事由", disabled)}

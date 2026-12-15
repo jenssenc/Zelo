@@ -5,10 +5,12 @@ import { Id } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
 import type { Order } from "../orders/contracts";
 import type { TransportProject } from "../orders/project-contracts";
+import { doorDeliveryEndpointIssue, evaluateDeliveryPayment, hasDeliveryPaymentCondition } from "../orders/rules";
 import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict } from "../transport-plans/rules";
+import type { TransportReference } from "../transport-resources/contracts";
 import { arrivalRoute } from "../waybills/context";
-import { ExceptionsReceiptSchema, type ExceptionPermission, type ExceptionRecord, type ExceptionRecordKind, type ExceptionRecordOf, type ExceptionsReceipt } from "./contracts";
+import { ExceptionsReceiptSchema, type Delivery, type DeliverySignature, type ExceptionPermission, type ExceptionRecord, type ExceptionRecordKind, type ExceptionRecordOf, type ExceptionsReceipt } from "./contracts";
 import type { ExceptionEvent, ExceptionsContext, ExceptionsDependencies, ExceptionsExecution } from "./ports";
 import { assertContractAdjustmentResultIn } from "./change-contract-execution";
 import { assertChangeCommissionCancellationIn } from "./change-commission-results";
@@ -69,6 +71,83 @@ export class ExceptionsWorkflow {
     await this.enterprise(context, enterpriseId, permission, write);
     if (enterpriseId !== order.enterpriseId) exceptionDenied("须由本合同责任企业办理，受托方不能代客户或整单企业处置");
   }
+  async deliveryPaymentIn(context: ExceptionsContext, order: Order) {
+    this.context(context.principal, context);
+    if (!hasDeliveryPaymentCondition(order)) return undefined;
+    const observer = this.dependencies.orders?.workflow.dependencies.payments;
+    return evaluateDeliveryPayment(order, observer ? await observer.observeIn(context, order) : null);
+  }
+  async requireDeliveryPaymentIn(context: ExceptionsContext, order: Order) {
+    const status = await this.deliveryPaymentIn(context, order);
+    if (status === "pending_payment") planConflict("本合同原已核收款未达到约定的交付前付款条件，请合同责任企业财务核对");
+    if (status === "needs_reconciliation") planConflict("本合同交付前付款缺少可信原收款结果，请合同责任企业财务核对");
+  }
+  private async assertIssuedReleaseIn(context: ExceptionsContext, order: Order, delivery: Delivery) {
+    const release = delivery.release;
+    if (!release || release.deliveryRevision > delivery.revision) return planConflict("本批缺少准确的原放货指令");
+    const original = await context.store.exceptions.operation(release.operationId);
+    if (original.status !== "recorded") return planConflict("原放货指令缺少同号收据，须先核对原结果");
+    const { receipt } = original, reference = receipt.records[0];
+    if (receipt.action !== "issue_delivery_release" || receipt.operationId !== release.operationId || receipt.actorId !== release.issuedBy
+      || receipt.tenantId !== order.tenantId || receipt.orderId !== order.id || receipt.requesterUserId !== order.customerUserId
+      || receipt.enterpriseId !== order.enterpriseId || receipt.actorEnterpriseId !== order.enterpriseId || receipt.records.length !== 1
+      || reference.kind !== "delivery" || reference.id !== delivery.id || reference.revision !== release.deliveryRevision || reference.state !== "offered")
+      return planConflict("原放货指令收据与本合同、本批次或签发人不符");
+    const version = await context.store.exceptions.version("delivery", delivery.id, release.deliveryRevision);
+    if (!version || version.state !== "offered" || version.orderId !== order.id || version.tenantId !== order.tenantId
+      || version.enterpriseId !== order.enterpriseId || version.customerUserId !== order.customerUserId || version.projectId !== delivery.projectId
+      || version.operatorEnterpriseId !== delivery.operatorEnterpriseId || version.waybillId !== delivery.waybillId || version.planId !== delivery.planId
+      || version.node.id !== delivery.node.id || version.node.version !== delivery.node.version || version.updatedBy !== release.issuedBy || version.updatedAt !== release.issuedAt
+      || JSON.stringify(version.lines) !== JSON.stringify(delivery.lines) || JSON.stringify(version.holdIds) !== JSON.stringify(delivery.holdIds)
+      || JSON.stringify(version.release) !== JSON.stringify(release))
+      return planConflict("原放货指令缺少相符的不可变批次修订");
+    return release;
+  }
+  async requireDeliveryReleaseIn(context: ExceptionsContext, order: Order, delivery: Delivery,
+    signature: Pick<DeliverySignature, "authorityId" | "authorityRevision" | "signedAt">) {
+    // 缺字段只用于已存历史待签；新批次显式保存 null，签发前不能形成正式签收。
+    if (delivery.release === undefined) return;
+    if (delivery.release === null) return planConflict("本批尚未由合同责任企业签发放货指令");
+    const release = await this.assertIssuedReleaseIn(context, order, delivery);
+    if (signature.authorityId !== release.authorityId || signature.authorityRevision !== release.authorityRevision
+      || Date.parse(signature.signedAt) < Date.parse(release.issuedAt))
+      return planConflict("签收须使用原放货指定的收货授权，实际签收时间不得早于签发");
+  }
+  customerPickupNode(order: Order) {
+    const quote = order.acceptedQuote;
+    if (quote?.terms.deliveryMethod !== "customer_pickup") return undefined;
+    const node = order.projectScope?.service.to ?? (order.payload.kind === "transport" ? order.payload.destination.node : null);
+    if (!node || order.kind !== "transport" || quote.state !== "accepted" || quote.id !== order.quoteId || quote.version !== order.quoteVersion
+      || quote.tenantId !== order.tenantId || quote.enterpriseId !== order.enterpriseId || quote.customerId !== order.customerId
+      || quote.customerUserId !== order.customerUserId) return planConflict("自提须沿本合同原成交报价及准确交付节点");
+    return node;
+  }
+  private async assertPickupCheckIn(context: ExceptionsContext, order: Order, delivery: Delivery) {
+    const check = delivery.pickupCheck, release = delivery.release, node = this.customerPickupNode(order);
+    if (!node || !delivery.customerPickup || !check || !release || check.releaseOperationId !== release.operationId
+      || node.id !== delivery.node.id || node.version !== delivery.node.version || check.deliveryRevision > delivery.revision
+      || check.deliveryRevision !== release.deliveryRevision + 1 || Date.parse(check.checkedAt) < Date.parse(release.issuedAt))
+      return planConflict("本批缺少与原自提放货对应的现场人车核验");
+    const original = await context.store.exceptions.operation(check.operationId);
+    if (original.status !== "recorded") return planConflict("现场人车核验缺少同号收据，须先核对原结果");
+    const { receipt } = original, ref = receipt.records[0];
+    if (receipt.action !== "verify_delivery_pickup" || receipt.operationId !== check.operationId || receipt.actorId !== check.checkedBy
+      || receipt.actorEnterpriseId !== delivery.operatorEnterpriseId || receipt.tenantId !== order.tenantId || receipt.orderId !== order.id
+      || receipt.enterpriseId !== order.enterpriseId || receipt.requesterUserId !== order.customerUserId || receipt.records.length !== 1
+      || ref.kind !== "delivery" || ref.id !== delivery.id || ref.revision !== check.deliveryRevision || ref.state !== "offered")
+      return planConflict("现场人车核验与原批次、保管方或收据不符");
+    const saved = await context.store.exceptions.version("delivery", delivery.id, check.deliveryRevision);
+    if (!saved?.customerPickup || saved.state !== "offered" || saved.tenantId !== order.tenantId || saved.orderId !== order.id
+      || saved.enterpriseId !== order.enterpriseId || saved.operatorEnterpriseId !== delivery.operatorEnterpriseId || saved.waybillId !== delivery.waybillId
+      || saved.release?.operationId !== release.operationId || saved.updatedBy !== check.checkedBy || saved.updatedAt !== check.checkedAt
+      || JSON.stringify(saved.pickupCheck) !== JSON.stringify(check)) return planConflict("现场人车核验缺少准确不可变批次修订");
+    return check;
+  }
+  async requireDeliveryPickupIn(context: ExceptionsContext, order: Order, delivery: Delivery, signedAt: string) {
+    if (!delivery.customerPickup && !delivery.pickupCheck && !this.customerPickupNode(order)) return;
+    const check = await this.assertPickupCheckIn(context, order, delivery);
+    if (Date.parse(signedAt) < Date.parse(check.checkedAt)) planConflict("实际自提签收不得早于现场人车核验");
+  }
   async get<K extends ExceptionRecordKind>(context: ExceptionsContext, kind: K, id: string): Promise<ExceptionRecordOf<K>> {
     const value = await context.store.exceptions.get(kind, Id.parse(id));
     if (!value || value.tenantId !== context.access.tenantId) throw new MultimodalError("not_found", "原签收或异常对象不存在"); return value;
@@ -82,12 +161,19 @@ export class ExceptionsWorkflow {
       || scope.commission && (!scope.commission.respondedAt || !scope.commission.issuedAt)) exceptionDenied("原运单缺少真实直接合同或已接受委托依据");
     return { ...scope, waybill };
   }
+  async doorDeliveryIssueIn(context: ExceptionsContext, order: Order, endpoint: TransportReference | null, projectEnd?: TransportReference) {
+    if (order.acceptedQuote?.terms.deliveryMethod !== "door_delivery") return;
+    if (!endpoint) return "实际到达缺少原合同送达节点";
+    return doorDeliveryEndpointIssue(order, endpoint, await context.store.transportResources.version(endpoint), projectEnd);
+  }
   async finalWaybill(context: ExceptionsContext, id: string) {
-    const scope = await this.waybill(context, id), { waybill } = scope;
+    const scope = await this.waybill(context, id), { order, waybill, segment } = scope;
     const route = arrivalRoute(scope, waybill);
     if (route === "reverse") planConflict("逆向运单须沿原退回处置核收，不能再次提出正向最终交付");
     if (route === "transfer") planConflict("本批仍有后续运输段，请先办理中转交接");
     if (route !== "destination") planConflict("请核对实际到达、原计划批次及合同最终交付节点");
+    const issue = await this.doorDeliveryIssueIn(context, order, segment.to, scope.project?.project.segments.at(-1)?.to);
+    if (issue) planConflict(issue);
     return scope;
   }
   async assertReadIn(context: ExceptionsContext, record: ExceptionRecord, enterpriseId?: string) {
@@ -163,6 +249,23 @@ export class ExceptionsWorkflow {
     await assertOriginReturnReceiptIn(context, receipt);
     await assertReverseReturnReceiptIn(context, receipt);
     await assertReverseCustodyReceiptIn(context, receipt);
+    if (receipt.action === "issue_delivery_release") {
+      const reference = receipt.records[0];
+      if (receipt.records.length !== 1 || reference.kind !== "delivery") return planConflict("原放货指令须只关联本次签发批次");
+      const delivery = await context.store.exceptions.version("delivery", reference.id, reference.revision);
+      if (!delivery || delivery.release?.operationId !== receipt.operationId || delivery.release.deliveryRevision !== reference.revision)
+        return planConflict("原放货指令缺少同号批次修订");
+      await this.assertIssuedReleaseIn(context, order, delivery);
+    }
+    if (receipt.action === "verify_delivery_pickup") {
+      const reference = receipt.records[0];
+      if (receipt.records.length !== 1 || reference.kind !== "delivery") return planConflict("现场人车收据须只关联本次原批次");
+      const delivery = await context.store.exceptions.version("delivery", reference.id, reference.revision);
+      if (!delivery || delivery.pickupCheck?.operationId !== receipt.operationId || delivery.pickupCheck.deliveryRevision !== reference.revision)
+        return planConflict("现场人车收据缺少同号批次修订");
+      await this.assertIssuedReleaseIn(context, order, delivery);
+      await this.assertPickupCheckIn(context, order, delivery);
+    }
     if (receipt.action === "apply_change_contract") {
       const result = receipt.contractAdjustment;
       if (!result || result.orderId !== order.id || receipt.records.length !== 1 || receipt.records[0].kind !== "change_request"
