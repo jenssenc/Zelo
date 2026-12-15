@@ -204,6 +204,11 @@ export const CoreAiContributionSchema = z.object({
   checkUnique(contribution.checkpoints.map(item => item.id), "checkpoints");
   checkUnique(contribution.presets.map(referenceKey), "presets");
   checkUnique(contribution.artifactRenderers.map(item => item.kind), "artifactRenderers");
+  const checkpointBindings = new Map<string, Set<string>>();
+  for (const checkpoint of contribution.checkpoints) {
+    if (!checkpointBindings.has(checkpoint.id))
+      checkpointBindings.set(checkpoint.id, new Set(checkpoint.capabilities.map(referenceKey)));
+  }
   const referenced = (ref: CoreAiCapabilityReference, path: (string | number)[]) => {
     const capability = identities.get(referenceKey(ref));
     if (!capability) issue(path, "必须引用本次贡献中已登记的准确能力版本");
@@ -212,9 +217,9 @@ export const CoreAiContributionSchema = z.object({
   contribution.capabilities.forEach((capability, index) => {
     if (!capability.id.startsWith(`${contribution.coreId}.`) || !/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*){2,}$(?![\s\S])/.test(capability.id))
       issue(["capabilities", index, "id"], "能力须使用所属Core的领域/动作命名空间");
+    const key = referenceKey(capability);
     capability.preconditions.forEach((id, at) => {
-      const checkpoint = contribution.checkpoints.find(item => item.id === id);
-      if (!checkpoint || !checkpoint.capabilities.some(ref => referenceKey(ref) === referenceKey(capability)))
+      if (!checkpointBindings.get(id)?.has(key))
         issue(["capabilities", index, "preconditions", at], "前置检查点必须登记并绑定本能力版本");
     });
     if (capability.reconcileRead) {
@@ -230,12 +235,13 @@ export const CoreAiContributionSchema = z.object({
   contribution.presets.forEach((preset, index) => {
     preset.capabilities.forEach((ref, at) => referenced(ref, ["presets", index, "capabilities", at]));
     const allowed = new Set(preset.capabilities.map(referenceKey));
+    const approvals = new Set(preset.requireApprovalFor.map(referenceKey));
     for (const ref of preset.capabilities) {
-      const capability = identities.get(referenceKey(ref));
+      const key = referenceKey(ref);
+      const capability = identities.get(key);
       if (capability?.reconcileRead && !allowed.has(referenceKey(capability.reconcileRead)))
         issue(["presets", index, "capabilities"], "模板必须包含写入能力的原结果读取能力");
-      if (capability?.approvalPolicy === "mandatory_proposal"
-        && !preset.requireApprovalFor.some(required => referenceKey(required) === referenceKey(ref)))
+      if (capability?.approvalPolicy === "mandatory_proposal" && !approvals.has(key))
         issue(["presets", index, "requireApprovalFor"], "模板必须保留能力的强制审批要求");
     }
     preset.requireApprovalFor.forEach((ref, at) => {
@@ -277,29 +283,29 @@ export function parseCoreAiContribution(manifest: CoreManifest, value: unknown):
  * 返回的是限制，不能作为已授权执行或已获审批的证据。 */
 export function constrainCoreAiPreset(template: CoreAiPreset, value: unknown) {
   const preset = CoreAiPresetSchema.parse(template), requested = CoreAiTenantRestrictionsSchema.parse(value);
+  const allowed = new Set(preset.capabilities.map(referenceKey));
   if (preset.requiredScopePolicies.some(id => preset.optionalScopePolicies.includes(id))
-    || preset.requireApprovalFor.some(ref => !preset.capabilities.some(allowed => referenceKey(allowed) === referenceKey(ref))))
+    || preset.requireApprovalFor.some(ref => !allowed.has(referenceKey(ref))))
     throw new Error("模板的范围或审批约束不一致");
   for (const key of Object.keys(requested) as (keyof CoreAiTenantRestrictions)[])
     if (!preset.configurable.includes(key)) throw new Error("企业不能修改模板未开放的配置");
-  const subset = <T>(selected: T[] | undefined, allowed: T[], key: (value: T) => string) => {
-    if (selected && selected.some(value => !allowed.some(item => key(item) === key(value))))
-      throw new Error("企业配置不能扩大模板允许范围");
-    return selected ?? allowed;
-  };
-  const capabilities = subset(requested.capabilities, preset.capabilities, referenceKey);
-  const modelPolicies = subset(requested.modelPolicies, preset.modelPolicies, value => value);
-  const additionalScopes = subset(requested.scopePolicies, preset.optionalScopePolicies, value => value);
+  if (requested.capabilities?.some(ref => !allowed.has(referenceKey(ref)))
+    || requested.modelPolicies?.some(id => !preset.modelPolicies.includes(id))
+    || requested.scopePolicies?.some(id => !preset.optionalScopePolicies.includes(id)))
+    throw new Error("企业配置不能扩大模板允许范围");
+  const capabilities = requested.capabilities ?? preset.capabilities;
+  const modelPolicies = requested.modelPolicies ?? preset.modelPolicies;
   // 未指定可选范围策略表示不追加；强制策略始终保留，不能被请求中的空数组删除。
-  const scopePolicies = [...preset.requiredScopePolicies, ...(requested.scopePolicies ? additionalScopes : [])];
+  const scopePolicies = [...preset.requiredScopePolicies, ...(requested.scopePolicies ?? [])];
   const limits = { ...preset.resourceLimits };
   for (const [key, value] of Object.entries(requested.resourceLimits ?? {})) {
     if (!Object.hasOwn(limits, key) || value > limits[key]) throw new Error("企业资源上限不能新增项目或高于模板");
     limits[key] = value;
   }
-  const approvals = subset(requested.requireApprovalFor, preset.capabilities, referenceKey);
-  const requireApprovalFor = [...new Map([...preset.requireApprovalFor,
-    ...(requested.requireApprovalFor ? approvals : [])].map(ref => [referenceKey(ref), ref])).values()];
+  if (requested.requireApprovalFor?.some(ref => !allowed.has(referenceKey(ref))))
+    throw new Error("企业配置不能扩大模板允许范围");
+  const approvals = [...preset.requireApprovalFor, ...(requested.requireApprovalFor ?? [])];
+  const requireApprovalFor = [...new Map(approvals.map(ref => [referenceKey(ref), ref])).values()];
   return { capabilities, modelPolicies, resourceLimits: limits, scopePolicies, requireApprovalFor, executionGranted: false as const };
 }
 
@@ -310,10 +316,17 @@ export function resolveCoreAiPreset(contribution: CoreAiContribution, reference:
     item.id === selected.presetId && item.version === selected.templateVersion) : undefined;
   if (!preset) throw new Error("当前宿主未装配该工作能力的准确版本");
   const limits = constrainCoreAiPreset(preset, restrictions);
+  const selectedKeys = new Set(limits.capabilities.map(referenceKey));
+  const byKey = new Map<string, CoreAiCapability>();
+  for (const item of contribution.capabilities) {
+    const key = referenceKey(item);
+    if (selectedKeys.has(key) && !byKey.has(key)) byKey.set(key, item);
+    if (byKey.size === selectedKeys.size) break;
+  }
   const capabilities = limits.capabilities.map(ref => {
-    const capability = contribution.capabilities.find(item => referenceKey(item) === referenceKey(ref));
+    const capability = byKey.get(referenceKey(ref));
     if (!capability) throw new Error("模板引用的能力版本未装配");
-    if (capability.reconcileRead && !limits.capabilities.some(item => referenceKey(item) === referenceKey(capability.reconcileRead!)))
+    if (capability.reconcileRead && !selectedKeys.has(referenceKey(capability.reconcileRead)))
       throw new Error("保留写入能力时不能移除其原结果核对能力");
     return capability;
   });

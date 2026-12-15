@@ -29,10 +29,11 @@ const recorded = (configuration: CoreAiTenantConfiguration | undefined): CoreAiC
 /** The member catalogue carries no per-action scope overrides. Each declared
  * scope must therefore reach its reader without borrowing a wider scope. */
 function recoverableInDeclaredScopes(capabilities: CoreAiContribution["capabilities"]) {
+  const readers = new Map(capabilities.map(item => [JSON.stringify([item.id, item.version]), item]));
   const compatible = capabilities.filter(item => {
     const ref = item.reconcileRead;
     if (!ref) return true;
-    const reader = capabilities.find(candidate => candidate.id === ref.id && candidate.version === ref.version);
+    const reader = readers.get(JSON.stringify([ref.id, ref.version]));
     return reader && item.scopeKinds.every(kind => reader.scopeKinds.includes(kind));
   });
   // Removing one incompatible reader also retires all of its dependents.
@@ -41,7 +42,10 @@ function recoverableInDeclaredScopes(capabilities: CoreAiContribution["capabilit
 
 /** 同版模板的声明固定摘要；schema与执行函数仍由准确能力/工具版本的原登记负责。 */
 export function coreAiTemplateDigest(contribution: CoreAiContribution, reference: CoreAiPresetReference): string {
-  const { preset, capabilities } = resolveCoreAiPreset(contribution, reference, {});
+  return templateDigest(contribution, resolveCoreAiPreset(contribution, reference, {}));
+}
+
+function templateDigest(contribution: CoreAiContribution, { preset, capabilities }: ReturnType<typeof resolveCoreAiPreset>) {
   return requestFingerprint({ contractVersion: contribution.contractVersion, coreId: contribution.coreId,
     implementationVersion: contribution.implementationVersion, preset,
     capabilities: capabilities.map(({ inputSchema: _input, outputSchema: _output, ...metadata }) => metadata) });
@@ -67,8 +71,10 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
   const definition = (reference: CoreAiPresetReference) => {
     const contribution = contributions.get(reference.coreId);
     if (!contribution) throw unavailable();
-    try { return { contribution, ...resolveCoreAiPreset(contribution, reference, {}), digest: coreAiTemplateDigest(contribution, reference) }; }
-    catch { throw unavailable(); }
+    try {
+      const resolved = resolveCoreAiPreset(contribution, reference, {});
+      return { contribution, ...resolved, digest: templateDigest(contribution, resolved) };
+    } catch { throw unavailable(); }
   };
   const manage = <T>(writing: boolean, work: (transaction: Tx, actor: CorePrincipal) => Promise<T>) => {
     const actor = principals.current();
@@ -97,9 +103,12 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
     const roles = assignees.roles.length ? await transaction.$queryRaw<Array<{ id: string }>>(sql`
       SELECT id FROM \`Role\` WHERE tenantId=${tenantId} AND id IN (${join(assignees.roles)})
         AND isActive=1 ORDER BY id LOCK IN SHARE MODE`) : [];
-    if (!Array.isArray(users) || !Array.isArray(roles) || users.length !== assignees.users.length
-      || roles.length !== assignees.roles.length || assignees.users.some(id => !users.some(row => row.id === id))
-      || assignees.roles.some(id => !roles.some(row => row.id === id))) throw denied();
+    const matches = (rows: { id: string }[], expected: string[]) => {
+      if (!Array.isArray(rows) || rows.length !== expected.length) return false;
+      const ids = new Set(rows.map(row => row.id));
+      return expected.every(id => ids.has(id));
+    };
+    if (!matches(users, assignees.users) || !matches(roles, assignees.roles)) throw denied();
   };
 
   // 员工发现与逐调用限制共用一条身份/权限路径；一个Core目录只读两次原权限和一次启用角色。
@@ -125,9 +134,10 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
     if (!Array.isArray(roles) || roles.some(role => !lease.user.roleIds.includes(role.id))) throw denied();
     const permitted = (user: SystemUserRow, code: string, projected: ReadonlySet<string> | undefined) =>
       projection?.coreId === coreId ? projected?.has(code) === true : hasEffectivePermission(user.permissions, code);
+    const enabledRoles = new Set(roles.map(role => role.id));
     const assigned = (configuration: CoreAiTenantConfiguration, user: SystemUserRow) => !user.isSaasAdmin
       && (configuration.assignees.users.includes(user.id) || configuration.assignees.roles.some(id =>
-        user.roleIds.includes(id) && roles.some(role => role.id === id)));
+        user.roleIds.includes(id) && enabledRoles.has(id)));
     return { actor, lease, initialPermissions, readProjection, permitted, assigned };
   };
   type MemberContext = Awaited<ReturnType<typeof memberContext>>;
@@ -209,9 +219,9 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
         if (!contribution) throw unavailable();
         return contribution.presets.map(template => {
           const reference = { coreId: selectedId, presetId: template.id, templateVersion: template.version };
-          const { capabilities } = resolveCoreAiPreset(contribution, reference, {});
-          return { coreId: selectedId, template, templateDigest: coreAiTemplateDigest(contribution, reference),
-            capabilities: capabilities.map(({ id, version, effectLevel, approvalPolicy, reconcileRead }) => ({
+          const resolved = resolveCoreAiPreset(contribution, reference, {});
+          return { coreId: selectedId, template, templateDigest: templateDigest(contribution, resolved),
+            capabilities: resolved.capabilities.map(({ id, version, effectLevel, approvalPolicy, reconcileRead }) => ({
               id, version, effectLevel, approvalPolicy, ...(reconcileRead ? { reconcileRead } : {}),
             })) };
         });
