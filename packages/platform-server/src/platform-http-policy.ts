@@ -1,4 +1,5 @@
 /** 公共HTTP方法、鉴权及接口资料的同源声明；业务Core另按其注册目录和当前授权接入。 */
+import { indexHttpOperations } from "./common/http-operation-index";
 import { SUBSCRIPTION_HTTP_OPERATIONS } from "./modules/subscription/subscription-http-policy";
 import { INTEGRATION_HTTP_OPERATIONS } from "./modules/integrations/integration-http-policy";
 import { OFFICIAL_CALENDAR_HTTP_OPERATIONS } from "./modules/official-calendars/official-calendar-http-policy";
@@ -62,39 +63,11 @@ export const PLATFORM_HTTP_OPERATIONS = [
 ] as const;
 
 type HttpPolicy = (typeof PLATFORM_HTTP_OPERATIONS)[number];
-type MethodRoutes = {
-  literal: Map<string, HttpPolicy>;
-  templates: Map<number, { segments: string[]; policy: HttpPolicy }[]>;
-};
-
-function matchTemplate(routes: MethodRoutes, path: string) {
-  const parts = path.split("/");
-  return routes.templates.get(parts.length)?.find(({ segments }) => segments.every((part, index) =>
-    part.startsWith(":") ? Boolean(parts[index]) : part === parts[index]))?.policy;
-}
-
-// Only index declarations. An earlier parameter route still wins over a later literal.
-const routesByMethod = new Map<string, MethodRoutes>();
-for (const policy of PLATFORM_HTTP_OPERATIONS) {
-  let routes = routesByMethod.get(policy.method);
-  if (!routes) {
-    routes = { literal: new Map(), templates: new Map() };
-    routesByMethod.set(policy.method, routes);
-  }
-  const segments = policy.path.split("/");
-  if (segments.some(part => part.startsWith(":"))) {
-    const group = routes.templates.get(segments.length) ?? [];
-    group.push({ segments, policy });
-    routes.templates.set(segments.length, group);
-  } else if (!routes.literal.has(policy.path)) {
-    routes.literal.set(policy.path, matchTemplate(routes, policy.path) ?? policy);
-  }
-}
+const lookup = indexHttpOperations(PLATFORM_HTTP_OPERATIONS);
 
 export function platformHttpPolicy(method: string, path: string) {
   const verb = method.toUpperCase();
-  const routes = routesByMethod.get(verb === "HEAD" ? "GET" : verb);
-  return routes && (routes.literal.get(path) ?? matchTemplate(routes, path));
+  return lookup(verb === "HEAD" ? "GET" : verb, path);
 }
 
 /** 权限列表沿原 Guard 的任一匹配语义；公开与本人入口分别由 access 判定。 */

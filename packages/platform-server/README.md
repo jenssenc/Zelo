@@ -10,7 +10,7 @@
 
 | 阅读步骤 | 源码与职责 |
 | --- | --- |
-| HTTP 与准入 | [模块](src/platform-server.module.ts)、[公共政策](src/platform-http-policy.ts)、[Guard](src/platform-auth.guard.ts)；未知方法/路径拒绝，行业 HTTP 由受控宿主显式供给 |
+| HTTP 与准入 | [模块](src/platform-server.module.ts)、[公共政策](src/platform-http-policy.ts)、[Guard](src/platform-auth.guard.ts)。公共、自动化和协作入口按声明顺序使用[路由索引](src/common/http-operation-index.ts)，只预编译声明。未知方法和路径拒绝，行业 HTTP 由受控宿主显式供给 |
 | 权限匹配 | [同源匹配](src/permission-match.ts) 从 `/permission-match` 提供原权限码及通配规则；调用方先取得当前可信权限集合，匹配函数不创建授权 |
 | 可选任务 Runner | [接入说明](src/ai-runtime/README.md)、[原推进算法](src/ai-runtime/ai-task-runner.service.ts)从 `/ai-runtime` 提供；业务、授权、原租约、累计资源和Gateway经宿主端口供给，不加载Rental或开放无Core Agent |
 | Prisma SQL运行值 | [官方运行库适配](src/prisma-runtime.ts)从 `/prisma-runtime` 提供 schema 无关的 SQL、Decimal、空值单例、错误类及隔离级别；生成 Client 及其输入类型由所选宿主和业务适配持有。宿主用 `mapPrismaNullInputs` 将三个官方空值映射为该 Client 的同义单例，普通 JSON 值保持原义 |

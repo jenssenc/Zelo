@@ -7,6 +7,7 @@ import { PLATFORM_AUTOMATION_PATH, PLATFORM_AUTOMATION_PERMISSION } from "@renta
 import { AutomationEventEnvelopeSchema } from "@rental-os/core-contracts/platform-events";
 import { AutomationRuleSuggestionSchema } from "@rental-os/core-contracts/automation";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
+import { indexHttpOperations } from "../../common/http-operation-index";
 import { getRequestIdentity } from "../../common/request-identity";
 import { hasEffectivePermission } from "../../permission-match";
 import type { PlatformAutomationRuntime } from "./runtime";
@@ -113,10 +114,7 @@ export const AUTOMATION_HTTP_OPERATIONS: readonly Operation[] = [
   { method: "POST", path: "/advance", id: "advance", request: "Advance", summary: "推进本租户一轮有界计划与执行" },
   { method: "POST", path: "/retention/prune", id: "prune", request: "Empty", summary: "有限清理90天前已终结记录" }
 ];
-function policy(method: string, path: string) {
-  return AUTOMATION_HTTP_OPERATIONS.find(operation => operation.method === method
-    && new RegExp(`^${PLATFORM_AUTOMATION_PATH}${operation.path.replace(":id", "[^/]+")}$`, "u").test(path));
-}
+const policy = indexHttpOperations(AUTOMATION_HTTP_OPERATIONS, PLATFORM_AUTOMATION_PATH);
 export function withPlatformAutomationHttpAccess(previous: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess {
   return { registered: (method, path, audience) => Boolean(policy(method, path)) || previous.registered(method, path, audience),
     async authorize(method, path) {
