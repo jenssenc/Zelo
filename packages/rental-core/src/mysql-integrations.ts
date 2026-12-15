@@ -1,6 +1,6 @@
 /** Rental 打印与 TBox 的私有 MySQL 适配。公共台账复用原数据库，设备更新和绑定先按 tenantId/id 核定归属。 */
 import { FileStorageRepository, createSimulationFileAsset, type FileLedgerMetadataStore } from "@rental-os/platform-server/files";
-import { JobLedgerRepository, type JobLedgerDataStore } from "@rental-os/platform-server/jobs";
+import { dueJobCandidateQuery, JobLedgerRepository, type JobLedgerDataStore } from "@rental-os/platform-server/jobs";
 import { NotificationLedgerRepository, type NotificationLedgerDataStore } from "@rental-os/platform-server/notifications";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { createHash } from "node:crypto";
@@ -27,8 +27,8 @@ type RentalIntegrationTransaction = FileLedgerMetadataStore & RentalBusinessTena
 const notificationDefaults = { defaultTemplates: defaultNotificationTemplates, defaultOperator: "营运端" };
 
 export type RentalIntegrationDataStore = ConstructorParameters<typeof FileStorageRepository>[0]
-  & FileLedgerMetadataStore & JobLedgerDataStore & NotificationLedgerDataStore
-  & Pick<Prisma.TransactionClient, "documentPrintJob" | "tBoxDevice">
+  & FileLedgerMetadataStore & NotificationLedgerDataStore
+  & Pick<Prisma.TransactionClient, "asyncJob" | "documentPrintJob" | "tBoxDevice">
   & { $transaction<T>(work: (tx: RentalIntegrationTransaction) => Promise<T>,
     options: { isolationLevel: "ReadCommitted" }): Promise<T> };
 
@@ -112,6 +112,11 @@ export class MysqlRentalIntegrationRepository implements RentalIntegrationStorag
 
   async listJobs(tenantId = requireRequestTenantId()): Promise<AsyncJobSummary[]> {
     return this.jobs.listJobs(tenantId);
+  }
+
+  async listDueJobIds(tenantId: string, at: Date) {
+    const rows = await this.prisma.asyncJob.findMany(dueJobCandidateQuery(tenantId, at));
+    return rows.map(row => row.id);
   }
 
   async getJob(
