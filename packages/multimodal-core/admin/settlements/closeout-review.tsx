@@ -44,7 +44,7 @@ function reportChecks(report: Closeout, review?: FinancialReview): CheckRow[] {
     const sales = side === "sales", notApplicable = !sales && service && fees?.procurementRead === "not_applicable";
     const known = sales ? fees?.salesRead : fees?.procurementRead === "read";
     const lines = fees?.rows.filter(row => row.direction === (sales ? "receivable" : "payable")) ?? [];
-    const unsettled = lines.filter(row => !["confirmed", "no_receivable", "reference_only"].includes(row.state)).length;
+    const unsettled = lines.filter(row => !["confirmed", "no_receivable", "reference_only", "commission_cancelled"].includes(row.state)).length;
     rows.push({ name: sales ? "原成交行" : "委托收费行", desk: closeoutDesks[side], expected: sales ? "客户已接受的报价" : "本合同逐项委托及接受版本",
       actual: notApplicable ? "独立服务无运输段委托" : !known ? "未取得完整原件" : `已列 ${lines.length} 行，${unsettled} 行未处理`,
       state: notApplicable ? "不适用" : unsettled ? "待处理" : !known || !lines.length ? "待核" : "已核",
@@ -111,7 +111,7 @@ export function CloseoutSettlementReview({ review, enterpriseId, business, disab
 }
 
 const contractFeeStates = { not_posted: "未入账", draft: "费用待确认", confirmed: "费用已确认", void: "原费用已作废",
-  no_receivable: "已核定无应收", reference_only: "仅供参考", review: "原依据待核" };
+  no_receivable: "已核定无应收", reference_only: "仅供参考", commission_cancelled: "委托已取消", review: "原依据待核" };
 export function closeoutFeeLocator(params: Record<string, string>) {
   const business = BusinessReference.safeParse({ kind: params.businessKind, id: params.businessId });
   const source = FeeSourceReference.safeParse({ kind: params.sourceKind, id: params.sourceId, lineId: params.sourceLineId });

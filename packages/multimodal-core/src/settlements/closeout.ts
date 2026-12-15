@@ -140,7 +140,7 @@ export class SettlementCloseoutService {
       if (!contractFees.salesRead) block("未能核实原客户接受的报价版本", null, "sales");
       if (contractFees.procurementRead === "unavailable") block("尚未取得本合同的全部委托、接受及取消记录", null, "procurement");
       for (const fee of contractFees.rows) {
-        if (["confirmed", "reference_only", "no_receivable", "draft"].includes(fee.state)) continue;
+        if (["confirmed", "reference_only", "no_receivable", "commission_cancelled", "draft"].includes(fee.state)) continue;
         block(`${fee.name}：${fee.note}`, fee.charge ? { kind: "charges", id: fee.charge.id } : null,
           fee.direction === "payable" ? "procurement" : "sales");
       }

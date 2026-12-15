@@ -1,4 +1,4 @@
-/** 用原接受版本和本方账簿逐行核对费用。只补已知合同范围，不证明所有采购、变更或迟来费用齐备。 */
+/** 按本方合同、历次委托和实际交易逐行复核；不代替收付核销、红冲或外部成本核准。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../contracts";
 import { contractFeeReductions } from "../billing/contract-line-pricing";
@@ -8,11 +8,12 @@ import { financialProjectSnapshot } from "../finance-payment-sources";
 import { projectSnapshot } from "../orders/project-rules";
 import type { financeContext } from "../finance-sources";
 import { OrderSchema, QuoteSchema, type Order } from "../orders/contracts";
-import { CommissionSchema } from "../transport-plans/contracts";
+import { CommissionSchema, type Commission } from "../transport-plans/contracts";
 import type { MultimodalTransportPlansService } from "../transport-plans/service";
 import { ChargeSchema, type CloseoutAdditionalFee, CloseoutContractFees, type BusinessReference, type Charge, type FeeSourceReference } from "./contracts";
 import type { SettlementContextRunner } from "./context";
-import { settlementConflict } from "./ledger";
+import { chargeAmounts, settlementConflict } from "./ledger";
+import { confirmedCancellationIn } from "./additional-charge-bases/original";
 import type { SettlementAccess, SettlementSources, SettlementStore } from "./ports";
 
 type ContractFee = CloseoutContractFees["rows"][number];
@@ -30,6 +31,56 @@ const sourceKey = (source: FeeSourceReference) => JSON.stringify([source.kind, s
 const currentCharge = (charge: Charge | undefined) => charge ? { id: charge.id, revision: charge.revision, state: charge.state } : null;
 const stateOf = (charge: Charge | undefined) => charge?.state ?? "not_posted";
 const same = (left: unknown, right: unknown) => requestFingerprint(left ?? null) === requestFingerprint(right ?? null);
+
+/** 撤回尚未成立的邀约和双方解除已成立委托是两件事。只认原版本链，不按现态猜是否曾接受。 */
+async function cancelledCommissionIn(bound: ReturnType<typeof financeContext>, plans: MultimodalTransportPlansService, current: Commission) {
+  const repository = bound.store.transportPlans;
+  const previous = current.revision > 1 ? await repository.version("commission", current.id, current.revision - 1) : undefined;
+  if (!previous || previous.id !== current.id || previous.revision !== current.revision - 1 || previous.tenantId !== current.tenantId
+    || previous.enterpriseId !== current.enterpriseId || previous.orderId !== current.orderId || previous.version !== current.version
+    || previous.arrangement !== current.arrangement || previous.issuedAt !== current.issuedAt || !same(previous.supplier, current.supplier)
+    || !same(previous.pricingLines, current.pricingLines) || !same(previous.procurementParties, current.procurementParties)
+    || !same(previous.settlementTerms, current.settlementTerms) || !same(previous.cargo, current.cargo)
+    || previous.planId !== current.planId || previous.segmentId !== current.segmentId || Date.parse(previous.updatedAt) > Date.parse(current.updatedAt))
+    return settlementConflict("原委托撤回前的范围和版本待核");
+  if ((previous.state === "draft" && !current.issuedAt || previous.state === "pending" && current.issuedAt)
+    && !previous.respondedAt && !current.respondedAt && !current.responseEvidence)
+    return { kind: "withdrawn" as const, previous };
+  if (["rejected", "change_requested"].includes(previous.state) && previous.respondedBy && previous.respondedAt && previous.responseEvidence) {
+    const invitation = await repository.version("commission", current.id, previous.revision - 1);
+    if (invitation?.state === "pending" && invitation.id === current.id && invitation.revision === previous.revision - 1
+      && invitation.orderId === current.orderId && invitation.tenantId === current.tenantId && invitation.enterpriseId === current.enterpriseId
+      && invitation.issuedAt === current.issuedAt && invitation.version === current.version && same(invitation.supplier, current.supplier))
+      return { kind: "withdrawn" as const, previous };
+  }
+  if (previous.state !== "cancel_pending") return settlementConflict("委托缺少取消申请与原对应答复");
+  const accepted = await originalProcurementAcceptanceIn(bound, current);
+  if (accepted.state !== "accepted") return settlementConflict("取消申请缺少已接受委托");
+  const cancellation = await confirmedCancellationIn(bound, current, accepted);
+  const execution = await plans.workflow.dependencies.executionFacts?.commissionIn(bound, current);
+  if (!execution || execution.status !== "known" || execution.tenantId !== current.tenantId || execution.commissionId !== current.id
+    || execution.hasExecution || execution.hasReservations) return settlementConflict("已取消委托仍有执行、保管或预留待核");
+  return { kind: "cancelled" as const, accepted, cancellation };
+}
+
+async function cancelledChargeCleared(store: SettlementStore, charge: Charge | undefined, cancelledAt: string) {
+  if (!charge) return true;
+  if (charge.state === "void") return !charge.confirmedAt && !charge.confirmedBy && !await store.settlements.trade(charge.tradeId)
+    && !(await store.settlements.adjustments(charge.enterpriseId, charge.id)).length
+    && !(await store.settlements.allocations(charge.enterpriseId, { chargeId: charge.id })).length
+    && !(await store.settlements.statementsForCharge(charge.enterpriseId, charge.id)).length;
+  if (charge.state !== "confirmed") return false;
+  const changes = await store.settlements.adjustments(charge.enterpriseId, charge.id);
+  const totals = chargeAmounts(charge, changes);
+  // 原债权只能被真实调账冲减，已付款、未退、抵扣和红冲仍由各自原账单独拦截。
+  return totals.gross === "0.00" && totals.net === "0.00" && totals.tax === "0.00" && changes.some(change => {
+    const proof = change.recordedBasis;
+    return change.kind === "credit" && proof?.tradeId === charge.tradeId && proof.direction === "payable"
+      && proof.business.id === charge.business.id && proof.business.kind === charge.business.kind && proof.counterpartyId === charge.counterpartyId
+      && proof.basis.kind === "counterparty_confirmation" && proof.chargeRevision < charge.revision
+      && Date.parse(proof.basis.confirmedAt) >= Date.parse(cancelledAt) && Date.parse(change.occurredAt) >= Date.parse(cancelledAt);
+  });
+}
 
 /** 项目只用于核验本份额归属。相邻段可以承运相同货物，不能汇入另一份合同的收费行。 */
 export async function assertCloseoutShareIn(orders: ReturnType<typeof financeContext>["store"]["orders"], order: Order) {
@@ -186,6 +237,7 @@ export function createCloseoutContractFeesSource(options: Options) {
     }
     if (!salesRead) reasons.push("原销售接受报价或不可变版本待核，未推定应收齐备");
 
+    const procurementIssues = new Set<string>();
     let procurementRead: CloseoutContractFees["procurementRead"] = business.kind === "service" ? "not_applicable" : "unavailable";
     if (business.kind === "transport" && (bound.access.operationsRead || bound.access.planPermissions?.includes("plans:read"))) {
       const plans = options.plans();
@@ -193,7 +245,7 @@ export function createCloseoutContractFeesSource(options: Options) {
       try {
         if (!bound.access.operationsRead) await plans.workflow.enterprise(bound, enterpriseId, "plans:read");
         const commissions = await procurementCommissionsIn(bound, enterpriseId, "owner", order.id);
-        const acceptedFacts: Array<{ contract: ContractFee["contract"]; current: ReturnType<typeof CommissionSchema.parse>; accepted: ReturnType<typeof CommissionSchema.parse> }> = [];
+        const acceptedFacts: Array<{ contract: ContractFee["contract"]; current: Commission; accepted: Commission; cancelledAt?: string }> = [];
         let missingHistory = false;
         for (const rawCommission of commissions) {
           const current = CommissionSchema.parse(rawCommission);
@@ -205,17 +257,33 @@ export function createCloseoutContractFeesSource(options: Options) {
               || reverse.planId !== current.planId : project ? !ref || ref.projectId !== project.projectId || ref.scopeId !== project.scopeId
               || ref.scopeRevision !== project.scopeRevision || ref.configurationRevision !== project.configurationRevision : !!ref))
             return settlementConflict("采购委托不属于原合同承运范围");
-          if (!["accepted", "cancel_pending", "cancelled"].includes(current.state)) {
-            if (current.state === "pending" || current.state === "change_requested") {
-              pending++;
-              facts.push(["open-commission",current.id,current.revision,current.state]);
+          if (current.state === "draft" && !current.issuedAt) continue;
+          const persisted = await bound.store.transportPlans.version("commission", current.id, current.revision);
+          if (!persisted || !same(persisted, current)) { missingHistory = true; continue; }
+          if (current.issuedAt) await assertProcurementCommissionIn(bound, plans, enterpriseId, current, "owner");
+          else if (current.state !== "cancelled") { missingHistory = true; continue; }
+          let accepted: Commission, cancelledAt: string | undefined;
+          try {
+            if (current.state === "cancelled") {
+              const result = await cancelledCommissionIn(bound, plans, current);
+              if (result.kind === "withdrawn") {
+                facts.push(["withdrawn", current.id, current.revision, requestFingerprint(result.previous), requestFingerprint(current)]);
+                continue;
+              }
+              facts.push(["cancelled", current.id, result.cancellation]);
+              accepted = result.accepted;
+              cancelledAt = result.cancellation.effectiveAt;
+            } else if (current.state === "accepted" || current.state === "cancel_pending") {
+              accepted = await originalProcurementAcceptanceIn(bound, current);
+            } else {
+              facts.push(["invitation", current.id, current.revision, current.state, requestFingerprint(current)]);
+              if (current.state === "pending" || current.state === "change_requested") {
+                pending++;
+                procurementIssues.add(current.state === "pending" ? "已发采购委托仍待对方应答" : "采购委托待改约或撤回");
+              } else if (current.state !== "rejected" || !current.respondedBy || !current.respondedAt || !current.responseEvidence) missingHistory = true;
+              continue;
             }
-            continue;
           }
-          if (!current.issuedAt || !current.supplier) { missingHistory = true; continue; }
-          await assertProcurementCommissionIn(bound, plans, enterpriseId, current, "owner");
-          let accepted;
-          try { accepted = await originalProcurementAcceptanceIn(bound, current); }
           catch (error) {
             if (!(error instanceof MultimodalError) || error.code !== "state_conflict") throw error;
             missingHistory = true; continue;
@@ -224,17 +292,18 @@ export function createCloseoutContractFeesSource(options: Options) {
           if (accepted.state !== "accepted" || !accepted.respondedAt || !accepted.respondedBy || !accepted.responseEvidence
             || !["platform", "external_evidence"].includes(accepted.responseMethod ?? "")
             || !saved || requestFingerprint(saved) !== requestFingerprint(accepted)) {
-            if (current.state === "cancelled" && accepted.state === "cancelled") continue;
             missingHistory = true; continue;
           }
-          acceptedFacts.push({ current, accepted, contract: { kind: "commission", id: accepted.id, version: accepted.version, revision: accepted.revision } });
+          acceptedFacts.push({ current, accepted, ...(cancelledAt ? { cancelledAt } : {}),
+            contract: { kind: "commission", id: accepted.id, version: accepted.version, revision: accepted.revision } });
         }
         procurementRead = missingHistory ? "unavailable" : "read";
-        if (missingHistory) reasons.push("部分已发出的采购委托缺少原接受版本或凭据，未按空账处理");
-        for (const { contract, current, accepted } of acceptedFacts) {
+        if (missingHistory) procurementIssues.add("采购委托的原签发、应答、撤回或取消执行依据未核齐");
+        for (const { contract, current, accepted, cancelledAt } of acceptedFacts) {
           facts.push([contract, current.state, current.revision, requestFingerprint(accepted)]);
           const supplier = accepted.procurementParties?.supplier, buyer = accepted.procurementParties?.buyer;
-          if (!accepted.pricingLines.length || current.state !== "accepted") pending++;
+          if (!accepted.pricingLines.length || current.state === "cancel_pending") pending++;
+          if (!accepted.pricingLines.length) procurementIssues.add("原接受委托缺少采购收费行");
           for (const line of accepted.pricingLines) {
             const source = { kind: "commission" as const, id: accepted.id, lineId: line.lineId }, charge = ownCharges.get(sourceKey(source));
             if (charge && supplier && buyer && (charge.direction !== "payable" || charge.counterpartyId !== supplier.directoryPartyId
@@ -253,10 +322,13 @@ export function createCloseoutContractFeesSource(options: Options) {
                 || !same(fee.seller,charge.seller) || !same(fee.buyer,charge.buyer))
                 return settlementConflict("采购原账与本合同接受委托的交易、主体、价税或期限不一致");
             }
-            const state = current.state !== "accepted" || !valid ? "review" : stateOf(charge);
+            const cancelled = cancelledAt && valid && await cancelledChargeCleared(store, charge, cancelledAt);
+            const state = cancelled ? "commission_cancelled" : current.state !== "accepted" || !valid ? "review" : stateOf(charge);
             append({ source, direction: "payable", name: charge?.chargeName ?? `采购收费行 ${line.lineId}`, contract, state, charge: currentCharge(charge),
-              note: current.state !== "accepted" ? "原委托涉及取消，按原取消及已入账影响核对" : !valid ? "原采购双方、价税或逐行结算期限待核" : chargeNote(charge) },
-              current.state === "accepted" && state !== "confirmed");
+              note: cancelled ? charge?.state === "confirmed" ? "双方已取消，原运费已按双方确认冲减；核销、退款和红冲另核" : "双方已取消且无原运费债务；另行核准的实际附加费单列"
+                : !valid ? "原采购双方、价税或逐行结算期限待核" : current.state === "cancel_pending" ? "等待受托方确认取消，原采购责任保留"
+                : cancelledAt ? "双方已取消，原运费草稿或已入账差额尚待处理" : chargeNote(charge) },
+              state !== "confirmed" && state !== "commission_cancelled");
           }
         }
       } catch (error) {
@@ -265,9 +337,11 @@ export function createCloseoutContractFeesSource(options: Options) {
         for (const row of rows.splice(salesRows)) seen.delete(sourceKey(row.source));
         facts.length = salesFacts;
         pending = salesPending;
+        procurementIssues.clear();
         procurementRead = "unavailable";
       }
     }
+    reasons.push(...procurementIssues);
     if (procurementRead === "unavailable") reasons.push("当前未取得本合同完整获权的原采购委托范围，未推定应付齐备");
     if (order.state !== "customer_confirmed") {
       pending++;
@@ -295,7 +369,7 @@ export function createCloseoutContractFeesSource(options: Options) {
     await finish(store, access, enterpriseId, original);
     rows.sort((a, b) => sourceKey(a.source).localeCompare(sourceKey(b.source)));
     const contractFees = CloseoutContractFees.parse({ tenantId: access.tenantId, enterpriseId, business, orderRevision: order.revision, salesRead, procurementRead, rows });
-    return { contractFees, reasons, covered: salesRead && procurementRead !== "unavailable" && !pending,
+    return { contractFees, reasons, procurementIssues, covered: salesRead && procurementRead !== "unavailable" && !pending,
       sourceVersion: requestFingerprint([contractFees, facts.map(fact => requestFingerprint(fact)).sort()]) };
   };
   const wrapCloseoutSource = (original: NonNullable<SettlementSources["closeout"]>): NonNullable<SettlementSources["closeout"]> => async (store, access, enterpriseId, business) => {
@@ -305,6 +379,7 @@ export function createCloseoutContractFeesSource(options: Options) {
     if (!value) return { ...base, financialSourceComplete: false, reasons: [...base.reasons, "未取得当前原合同费用核对"] };
     const sourceVersion = requestFingerprint([base.sourceVersion, value.sourceVersion]);
     return { ...base, sourceVersion, contractFees: value.contractFees, financialSourceComplete: base.financialSourceComplete && value.covered,
+      pendingReview: [...base.pendingReview ?? [], ...[...value.procurementIssues].map(reason => ({ area: "procurement" as const, reason, source: null }))],
       reasons: [...base.reasons, ...value.reasons], ...(base.details ? { details: { ...base.details, sourceVersion } } : {}) };
   };
   return { wrapCloseoutSource, assertReadIn };

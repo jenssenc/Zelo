@@ -328,7 +328,7 @@ function reportEntries(report: Closeout) {
     put("履约", row.cargoId, row.title ?? "合同数量", `约定 ${qty(row.contracted)}，交付 ${qty(row.delivered)}，剩余 ${qty(row.remaining)}`);
   }
   for (const row of report.contractFees?.rows ?? []) {
-    const label = { not_posted: "未入账", draft: "待确认", confirmed: "已确认", void: "已作废", review: "待核", reference_only: "参考价", no_receivable: "核定无应收" }[row.state];
+    const label = { not_posted: "未入账", draft: "待确认", confirmed: "已确认", void: "已作废", review: "待核", reference_only: "参考价", no_receivable: "核定无应收", commission_cancelled: "委托已取消" }[row.state];
     put(row.direction === "payable" ? "采购" : "销售", row.source.id, row.name,
       `依据第 ${row.contract.version} 版，${label}${row.charge ? `，费用修订 ${row.charge.revision}` : ""}`,
       [row.source.kind, row.source.id, row.source.lineId].join("/"));

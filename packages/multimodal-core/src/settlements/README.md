@@ -18,6 +18,8 @@
 
 装配时在同一财务事务成对接入 `createCloseoutContractFeesSource` 的 `wrapCloseoutSource` 和 `assertReadIn`，后者供 `closeoutContractFeesRead` 复核历史采购阅读权。收费行全部对应仅证明已知合同范围，不确认全部变更、迟来费用、预付款、票据与履约单证已处理。
 
+撤回未成立的委托须核原签发和撤回前状态。已接受后取消则回读[首次接受](../finance-procurement-sources.ts)、[双方取消](additional-charge-bases/original.ts)及[执行与预留](../waybills/facts.ts)。取消待答复仍保留采购责任。双方确认取消后，原运费尚未成立、草稿已作废且无账务影响，或已按双方确认全额冲减时，收费行显示“委托已取消”。原稿未处理、受托方拒绝取消、已入账仍有差额不能据此免除债务。取消前实际已发生且另行核准的费用、退款、红冲各核各的原件。
+
 普通[费用准备表单](../../admin/settlements/form.tsx)在“分段委托”来源下提供[采购委托费用选择](../../admin/settlements/commission-source.tsx)：沿本企业 `transport-plans` 原分页／详情，只选已接受外委的原采购计算行。供应商、版本和原净税价在选择时展示；选入只写原委托与行引用，生效、双方历史、实际到期条款和入账仍由原费用服务重核。缺 `plans:read` 时保留原编号办理路径，不借选择器授予采购或供应商读取权限。
 
 原[业务权威端口](ports.ts)接受可选 `relation: { counterpartyId, direction }`，与[票据端口](../invoices/ports.ts)共用。原[收据与账单复权](receipt-authority/index.ts)、[款项保存](money.ts)、[银行导入](movement-import/service.ts)及[票据逐费用读取](../invoices/read-authority.ts)传入原对象保存的往来方和应收／应付；客户预收、退款关闭与分配原收款明确保留客户应收关系。未传关系的成本／整合同读取保持原销售语义。参数只定位候选，返回的租户、企业、合同、往来方与方向仍逐一核对；中心须在同 Native 由原订单／委托生产准确权威，不能按企业成员或供应商编号推定全量授权。

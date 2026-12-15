@@ -10,7 +10,7 @@ import { assertAdditionalContract } from "./integrity";
 import type { AdditionalChargeContract, AdditionalChargeOrigin, AdditionalCommissionCancellation } from "./contracts";
 import type { AdditionalChargeContext, AdditionalChargeDependencies } from "./ports";
 
-async function confirmedCancellationIn(original: ReturnType<AdditionalChargeDependencies["contextIn"]>, current: Commission,
+export async function confirmedCancellationIn(original: ReturnType<AdditionalChargeDependencies["contextIn"]>, current: Commission,
   accepted: Commission): Promise<AdditionalCommissionCancellation> {
   const repository = original.store.transportPlans;
   const recorded = await repository.version("commission", current.id, current.revision);

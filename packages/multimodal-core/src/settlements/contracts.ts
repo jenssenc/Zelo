@@ -188,7 +188,7 @@ export function closeoutReferenceRows(value: Pick<CloseoutDetails, "quantities" 
 }
 export const CloseoutContractFee = z.object({ source: FeeSourceReference, direction: SettlementDirection, name: z.string().min(1).max(160),
   contract: z.object({ kind: z.enum(["quote", "commission"]), id: SettlementId, version: Revision, revision: Revision }).strict(),
-  state: z.enum(["not_posted", "draft", "confirmed", "void", "no_receivable", "reference_only", "review"]),
+  state: z.enum(["not_posted", "draft", "confirmed", "void", "no_receivable", "reference_only", "commission_cancelled", "review"]),
   charge: z.object({ id: SettlementId, revision: Revision, state: ChargeSchema.shape.state }).strict().nullable(), note: z.string().min(1).max(300)
 }).strict();
 export const CloseoutContractFees = z.object({ tenantId: PlatformId, enterpriseId: SettlementId, business: BusinessReference, orderRevision: Revision,
