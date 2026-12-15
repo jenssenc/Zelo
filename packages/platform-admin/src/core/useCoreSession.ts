@@ -61,7 +61,16 @@ export function useCoreSession() {
     if (!currentMember() || cached?.status !== "success" || cached.error) return;
     return cached.data;
   };
-  const contextSnapshot = JSON.stringify(query.data);
+  const contextSnapshot = useMemo(() => JSON.stringify(query.data), [query.data]);
+  // React Query shares unchanged entries. Only compare their contents when
+  // the live entry differs from the one used to render this page.
+  const originalById = useMemo(() => new Map(query.data?.cores.map(entry => [entry.core.id, entry])), [query.data]);
+  const matchesCore = (current: CoreSessionContext, coreId: string) => {
+    const original = originalById.get(coreId);
+    if (current === query.data) return true;
+    const granted = current.cores.find(entry => entry.core.id === coreId);
+    return original === granted || JSON.stringify(original) === JSON.stringify(granted);
+  };
   return {
     ...query,
     data: currentMember() && !query.error ? query.data : undefined,
@@ -70,27 +79,20 @@ export function useCoreSession() {
     /** 目录管理核原投影，指定Core时只绑定当前管理资格及该Core的授权修订。 */
     isCurrent(coreId?: string): boolean {
       const current = currentContext();
-      const same = coreId === undefined ? contextSnapshot === JSON.stringify(current)
-        : JSON.stringify(query.data?.cores.find(entry => entry.core.id === coreId))
-          === JSON.stringify(current?.cores.find(entry => entry.core.id === coreId));
-      return Boolean(query.data && current && !query.error
-        && query.data.canManageMembers === current.canManageMembers && same);
+      if (!query.data || !current || query.error || query.data.canManageMembers !== current.canManageMembers) return false;
+      return coreId === undefined ? contextSnapshot === JSON.stringify(current) : matchesCore(current, coreId);
     },
     canAccess(coreId: string, permissions: readonly { resource: string; action: string }[]): boolean {
       const current = currentContext();
-      const original = query.data?.cores.find(entry => entry.core.id === coreId);
-      const granted = current?.cores.find(entry => entry.core.id === coreId);
       // 只绑定本Core的授权/分配修订，其他Core变化不释放当前页的草稿和原操作。
-      return Boolean(current && original && granted && !query.error
-        && JSON.stringify(original) === JSON.stringify(granted) && canUseCorePage(current, coreId, permissions));
+      return Boolean(current && !query.error && originalById.has(coreId)
+        && matchesCore(current, coreId) && canUseCorePage(current, coreId, permissions));
     },
     /** 仅供受控注册表明确登记的原记录读页；与普通页面/执行准入保持独立。 */
     canReadPage(page: CoreRegisteredPage<unknown>): boolean {
       const current = currentContext();
-      const original = query.data?.cores.find(entry => entry.core.id === page.coreId);
-      const granted = current?.cores.find(entry => entry.core.id === page.coreId);
-      return Boolean(current && original && granted && !query.error
-        && JSON.stringify(original) === JSON.stringify(granted) && canReadCorePage(current, page));
+      return Boolean(current && !query.error && originalById.has(page.coreId)
+        && matchesCore(current, page.coreId) && canReadCorePage(current, page));
     }
   };
 }
