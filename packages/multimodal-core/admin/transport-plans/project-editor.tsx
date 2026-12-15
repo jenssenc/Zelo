@@ -4,12 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useEnterpriseWorkAccess } from "../directory-shared";
 import { z } from "zod";
 import { useAdminRuntime } from "@rental-os/platform-admin/runtime";
-import { TransportQuantity } from "../../src/transport-resources/contracts";
+import { mergeFlow, splitFlow, type SplitMethod } from "../../src/transport-plans/project-allocation";
+import { ProjectDistribution } from "./project-distribution";
 import { planUnit } from "./shared";
 import { useCoreSession, useCorePageHost, Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection, Segmented } from "@rental-os/platform-admin/ui";
 import type { PlanFlow, PlanSegment } from "../../src/transport-plans/contracts";
-import { compare, decimal, exact, fixed } from "../../src/billing/decimal";
+import { compare, decimal, exact } from "../../src/billing/decimal";
 import { ProjectPlanPreparation, ProjectPlanSchema, ProjectPlansOverview, ProjectPlansReceiptLookup, ProjectPlansReceiptSchema, SaveProjectPlan } from "../../src/transport-plans/project-contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
 import { CargoLinesEditor, dateField, destination, noteField, permit, textField, usePlansNavigation } from "./shared";
@@ -103,147 +104,6 @@ function usePlanProposal(enterpriseId: string, projectId: string) {
   }
   return { run, busy, pending, saved, note };
 }
-type SplitMethod = "count" | "capacity" | "amounts";
-const splitScale = 1_000_000n;
-function splitAmount(value: string, discrete: boolean) {
-  if (!TransportQuantity.safeParse(value).success) return 0n;
-  const amount = BigInt(fixed(decimal(value), 6, "down").replace(".", ""));
-  return discrete && amount % splitScale !== 0n ? 0n : amount;
-}
-const splitLabel = (amount: bigint) => fixed(exact(amount, splitScale), 6, "down").replace(/\.?0+$/, "");
-
-function planAmounts(quantity: string, discrete: boolean, method: SplitMethod, input: string) {
-  const total = splitAmount(quantity, discrete);
-  if (!total || !input.trim()) return;
-  if (method === "amounts") {
-    const values = input.trim().split(/[,，、;；\s+]+/);
-    if (values.length < 2 || values.length > 100) return;
-    const amounts = values.map(value => splitAmount(value, discrete));
-    return amounts.every(value => value > 0n) && amounts.reduce((sum, n) => sum + n, 0n) === total ? amounts : undefined;
-  }
-  if (method === "capacity") {
-    const limit = splitAmount(input.trim(), discrete);
-    if (!limit || limit >= total) return;
-    const size = (total + limit - 1n) / limit;
-    if (size > 100n) return;
-    return Array.from({ length: Number(size) }, (_, i) => BigInt(i + 1) === size ? total - BigInt(i) * limit : limit);
-  }
-  if (!/^\d{1,3}$/.test(input)) return;
-  const count = BigInt(input);
-  if (count < 2n || count > 100n) return;
-  // 按原计量精度分摊尾差，件、箱、车不可拆出小数。
-  const digits = (quantity.split(".")[1] ?? "").replace(/0+$/, "").length;
-  let step = 10n ** BigInt(6 - digits);
-  while (!discrete && step > 1n && total / step < count) step /= 10n;
-  const units = total / step;
-  if (units < count) return;
-  return Array.from({ length: Number(count) }, (_, i) => (units / count + (BigInt(i) < units % count ? 1n : 0n)) * step);
-}
-
-// 各边按原单行顺序求交集，不新建首接，也不改变任一相邻批次的数量或合同。
-function batchPortions(parts: bigint[], edges: bigint[]) {
-  let before = 0n;
-  return parts.map(part => {
-    let cursor = 0n;
-    const result = edges.map(edge => {
-      const start = cursor > before ? cursor : before;
-      cursor += edge;
-      const end = cursor < before + part ? cursor : before + part;
-      return end > start ? end - start : 0n;
-    });
-    before += part;
-    return result;
-  });
-}
-
-function splitFlow(flows: PlanFlow[], index: number, method: SplitMethod, input: string, assignments: Record<string, string>) {
-  const flow = flows[index], line = flow?.cargo?.[0], owner = assignments[flow?.id];
-  if (!flow?.id || !line?.lineId || !line.unit || !owner || !flow.segmentId || !flow.title?.trim() || flow.cargo.length !== 1 || !Array.isArray(flow.sources)) return;
-  const discrete = ["piece", "container", "vehicle"].includes(line.unit), amounts = planAmounts(line.quantity, discrete, method, input);
-  if (!amounts || flows.length + amounts.length - 1 > 500) return;
-  const edgeAmount = (source: PlanFlow["sources"][number]) => source?.cargo?.length === 1 && source.cargo[0]?.lineId === line.lineId && source.cargo[0].unit === line.unit
-    ? splitAmount(source.cargo[0].quantity, discrete) : 0n;
-  const next = flows.filter(other => other?.sources?.some(source => source?.flowId === flow.id));
-  if (flow.sources.length > 100 || new Set(flow.sources.map(source => source?.flowId)).size !== flow.sources.length
-    || flow.sources.some(src => !src?.flowId || !flows.some(parent => parent?.id === src.flowId && parent !== flow && assignments[parent.id]))
-    || next.some(other => other === flow || !assignments[other.id] || other.sources.filter(src => src?.flowId === flow.id).length !== 1)) return;
-  const incoming = flow.sources.map(edgeAmount), outgoing = next.map(other => edgeAmount(other.sources.find(src => src?.flowId === flow.id)!));
-  const total = splitAmount(line.quantity, discrete);
-  if ([incoming, outgoing].some(edge => edge.length && (edge.some(q => !q) || edge.reduce((sum, q) => sum + q, 0n) !== total))) return;
-  const inputs = batchPortions(amounts, incoming), outputs = batchPortions(amounts, outgoing);
-  if (next.some((row, i) => row.sources.length - 1 + outputs.filter(portions => portions[i] > 0n).length > 100)) return;
-  const parts = amounts.map(splitLabel);
-  return { parts, apply() {
-    const bindings = { ...assignments };
-    const rows = parts.map((quantity, n) => {
-      const id = n ? crypto.randomUUID() : flow.id;
-      bindings[id] = owner;
-      return { ...flow, id, title: flow.title.slice(0, 151) + " · " + (n + 1), cargo: [{ ...line, quantity }],
-        sources: flow.sources.flatMap((source, i) => inputs[n][i] ? [{ ...source, cargo: [{ ...line, quantity: splitLabel(inputs[n][i]) }] }] : []) };
-    });
-    const updated = flows.flatMap(other => {
-      if (other === flow) return rows;
-      const index = next.indexOf(other);
-      if (index < 0) return [other];
-      return [{ ...other, sources: other.sources.flatMap(source => source.flowId !== flow.id ? [source] :
-        rows.flatMap((row, n) => outputs[n][index] ? [{ flowId: row.id, cargo: [{ ...line, quantity: splitLabel(outputs[n][index]) }] }] : [])) }];
-    });
-    return { flows: updated, flowContracts: bindings };
-  } };
-}
-
-// 合并的是同一承接范围的计划行。上段原批次和下段合同仍各自独立。
-function mergeFlow(flows: PlanFlow[], ids: string[], assignments: Record<string, string>) {
-  const selected = new Set(ids), rows = flows.filter(row => selected.has(row?.id));
-  const first = rows[0], item = first?.cargo?.[0], owner = assignments[first?.id];
-  if (selected.size < 2 || rows.length !== selected.size || !item?.lineId || !item.unit || !owner || !first.segmentId
-    || flows.some(flow => !flow?.id || !Array.isArray(flow.sources) || flow.sources.some(link => !link?.flowId))) return;
-  const discrete = ["piece", "container", "vehicle"].includes(item.unit);
-  const amount = (lines: PlanFlow["cargo"]) => lines?.length === 1 && lines[0]?.lineId === item.lineId && lines[0].unit === item.unit
-    ? splitAmount(lines[0].quantity, discrete) : 0n;
-  const output = new Map<string, bigint>(), inputs = new Map<string, bigint>();
-  let total = 0n;
-  for (const row of rows) {
-    const q = amount(row.cargo);
-    if (!row.id || !q || !row.title?.trim() || row.segmentId !== first.segmentId || assignments[row.id] !== owner || !Array.isArray(row.sources)
-      || !!row.sources.length !== !!first.sources.length || new Set(row.sources.map(link => link?.flowId)).size !== row.sources.length) return;
-    let sum = 0n;
-    for (const link of row.sources) {
-      const share = amount(link?.cargo);
-      if (!share || selected.has(link.flowId) || !assignments[link.flowId] || !flows.some(parent => parent?.id === link.flowId)) return;
-      inputs.set(link.flowId, (inputs.get(link.flowId) ?? 0n) + share);
-      sum += share;
-    }
-    if (row.sources.length && sum !== q) return;
-    total += q;
-  }
-  const quantity = splitLabel(total);
-  if (inputs.size > 100 || !TransportQuantity.safeParse(quantity).success) return;
-  const cargo = (value: bigint) => [{ ...item, quantity: splitLabel(value) }];
-  const merged = { ...first, title: first.title.slice(0, 146) + " · 合批", cargo: cargo(total),
-    sources: [...inputs].map(([flowId, value]) => ({ flowId, cargo: cargo(value) })) };
-  const updated: PlanFlow[] = [];
-  for (const flow of flows) {
-    if (flow === first) updated.push(merged);
-    if (selected.has(flow.id)) continue;
-    const linked = flow.sources?.filter(link => selected.has(link?.flowId));
-    if (!linked?.length) { updated.push(flow); continue; }
-    if (!assignments[flow.id] || new Set(linked.map(link => link.flowId)).size !== linked.length) return;
-    let sum = 0n;
-    for (const link of linked) {
-      const value = amount(link.cargo);
-      if (!value) return;
-      output.set(link.flowId, (output.get(link.flowId) ?? 0n) + value);
-      sum += value;
-    }
-    updated.push({ ...flow, sources: flow.sources.flatMap(link => link === linked[0]
-      ? [{ flowId: first.id, cargo: cargo(sum) }] : selected.has(link.flowId) ? [] : [link]) });
-  }
-  if (output.size && rows.some(row => output.get(row.id) !== amount(row.cargo))) return;
-  return { quantity, unit: item.unit, flows: updated,
-    flowContracts: Object.fromEntries(updated.map(row => [row.id, assignments[row.id]])) };
-}
-
 export function ProjectPlanEditorPage() {
   const { params, can } = usePlansNavigation();
   const access = useEnterpriseWorkAccess(params.enterpriseId, "dispatch");
@@ -320,7 +180,7 @@ function ProjectPlanEditor() {
   const [allocationIssue, setAllocationIssue] = useState<string>();
   function replaceBatches(next: { flows: PlanFlow[]; flowContracts: Record<string, string> }) {
     const original = form.getFieldsValue(true);
-    if (JSON.stringify(original.flows) !== JSON.stringify(flows) || JSON.stringify(original.flowContracts ?? {}) !== JSON.stringify(assignments)) {
+    if (JSON.stringify(original.segments) !== JSON.stringify(segments) || JSON.stringify(original.flows) !== JSON.stringify(flows) || JSON.stringify(original.flowContracts ?? {}) !== JSON.stringify(assignments)) {
       setAllocationIssue("货量或承接合同已变化，请按当前计划重新选择批次。");
       setSourceFlow(undefined); setParts(""); setMergeIds([]); return;
     }
@@ -361,7 +221,11 @@ function ProjectPlanEditor() {
       {proposal.pending && !proposal.note && !proposal.busy && <Alert type="warning" title="有未核对的运输任务，请先查看原结果" />}
       {operation.receipt && <Alert type="success" title="共同计划草稿已保存" />}{operation.unknown && <Alert type="warning" title="原结果待核，不能重发" />}
       {Boolean(operation.failure || editor.error) && <Alert type="error" title="保存未完成" description={transportOperationFailure(operation.failure || editor.error)} />}
-      {data && (data.original?.basePlanId ?? null) === null && (editing || !data.original) && !taskLocked && !operation.receipt && !operation.unknown && <FormSection title={data.overview.mode === "SINGLE_LEAD" ? "主承运合同分批" : "直签合同分批"}>
+      {data && (data.original?.basePlanId ?? null) === null && (editing || !data.original) && !taskLocked && !operation.receipt && !operation.unknown && <>
+        <ProjectDistribution key={`${data.overview.projectRevision}:${data.original?.revision ?? 0}`} enterpriseId={enterpriseId}
+          original={data.original ?? data.preparation!} segments={segments} flows={flows} flowContracts={assignments} contracts={activeContracts}
+          disabled={disabled} canReadTrips={can("waybills:read")} apply={replaceBatches} />
+        <FormSection title={data.overview.mode === "SINGLE_LEAD" ? "主承运合同分批" : "直签合同分批"}>
         <Select aria-label="选择待拆流向" placeholder="选择运输段和货物" disabled={disabled} value={sourceFlow}
           options={flows.filter(flow => flow?.id).map(flow => ({ value: flow.id, label: [
             data.overview.contracts.find(c => c.orderId === assignments[flow.id])?.number, byId.get(flow.segmentId)?.title, flow.title,
@@ -390,7 +254,7 @@ function ProjectPlanEditor() {
             if (merge && !disabled && !parts) replaceBatches(merge);
           }}>应用合批</Button>
         </>}
-      </FormSection>}
+      </FormSection></>}
       <FormSection title="原项目运输段" description="修改批次或承接合同后，各方需重新确认。"><Form.List name="segments">{fields => <>{fields.map(field => <FormSection key={field.key} title={segments[field.name]?.title ?? "原项目段"}>
         {dateField([field.name, "departureFrom"], "最早出发", disabled)}{dateField([field.name, "departureUntil"], "最晚出发", disabled)}{dateField([field.name, "arrivalUntil"], "到达截止", disabled)}
         {noteField([field.name, "handlingEvidence"], "原交接条件与作业安排", disabled)}

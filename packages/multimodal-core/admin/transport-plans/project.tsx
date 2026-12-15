@@ -265,6 +265,28 @@ function ProjectDispatch({ enterpriseId, overview, manage, canOffer, locked }: {
     </QueryState>}
   </ListSection>;
 }
+type PlanOverview = ReturnType<typeof ProjectPlansOverview.parse>;
+function contractPlanFacts(data: PlanOverview, contract: PlanOverview["contracts"][number]) {
+  if (!contract.own) return [];
+  const facts = [{ label: "模式", value: data.mode === "SINGLE_LEAD" ? "单主承运" : "分段直签" },
+    { label: "当前范围", value: data.visibility === "coordination" ? "共同协调" : "本方合同" },
+    { label: "合同货物", value: `${contract.cargo.length} 行` }];
+  for (const state of ["confirmed", "draft"] as const) {
+    const plan = data.plans.find(p => p.state === state), binding = plan?.bindings.find(b => b.orderId === contract.orderId);
+    if (!plan || !binding) continue;
+    const label = state === "draft" ? "待定方案" : "已确认版本";
+    if (plan.contractBasisCurrent === false || binding.orderRevision !== contract.orderRevision || binding.scopeRevision !== contract.scopeRevision
+      || binding.scopeId !== contract.scopeId || binding.quoteId !== contract.quoteId || binding.quoteVersion !== contract.quoteVersion) {
+      facts.push({ label, value: `第 ${plan.version} 版 · 合同依据待核` }); continue;
+    }
+    const flows = plan.flows.filter(flow => binding.flowIds.includes(flow.id));
+    const approved = plan.approvals.some(a => a.orderId === contract.orderId && a.orderRevision === contract.orderRevision);
+    facts.push({ label, value: `第 ${plan.version} 版 · ${new Set(flows.map(flow => flow.segmentId)).size} 段 · ${flows.length} 批` });
+    if (state === "draft") facts.push({ label: "本方确认", value: approved ? "已确认本合同" : "待本方确认" });
+  }
+  return facts;
+}
+
 export function ProjectPlansPage({ projectId: supplied }: { projectId?: string }) {
   const { params } = usePlansNavigation(), projectId = supplied ?? params.projectId;
   return <ProjectWorkspace key={`${params.enterpriseId}:${projectId}`} enterpriseId={params.enterpriseId} projectId={projectId} />;
@@ -384,10 +406,9 @@ function ProjectWorkspace({ enterpriseId, projectId }: { enterpriseId: string; p
           { title: "合同", dataIndex: "number" }, { title: "承接范围", dataIndex: "scopeTitle" },
           { title: "当前有效合同量", key: "cargo", render: (_, value) => value.cargo.map(line => `${line.title} ${line.quantity} ${unitName(line.unit)}`).join("；") },
           { title: "合同与进度", key: "source", render: (_, value) => value.own && can("orders:read") ? <>
-            {canDispatch && !query.isPlaceholderData && <TransportAgentReference compact kind="record" id={value.orderId}
-              revision={value.orderRevision} label={"运输合同 · " + value.number} skills={["freight-plan"]}
-              facts={[{ label: "模式", value: data.mode === "SINGLE_LEAD" ? "单主承运" : "多直接合同" },
-                { label: "当前范围", value: data.visibility === "coordination" ? "共同协调" : "本方合同" }]} />}
+            {canDispatch && !query.isPlaceholderData && !operation.unknown && !operation.busy && !editor.dirty && <TransportAgentReference compact
+              kind="record" id={value.orderId} revision={value.orderRevision} label={"运输合同 · " + value.number} skills={["freight-plan"]}
+              facts={contractPlanFacts(data, value)} />}
             <Button disabled={editor.dirty || operation.busy || operation.unknown} onClick={() => navigate("orders-detail", { enterpriseId, kind: "order", recordId: value.orderId })}>查看合同运单</Button></> : "—" },
           { title: "办理主体", key: "own", render: (_, value) => value.own ? "本企业" : "由原企业确认" }
         ]} /></ListSection>
