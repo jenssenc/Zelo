@@ -6,7 +6,7 @@ import { requireCorePackagePin } from "@rental-os/core-contracts/install";
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues, type CoreDeploymentAvailability } from "@rental-os/core-host";
 import { createMysqlCoreDeploymentObservationFactory } from "@rental-os/core-host/mysql-deployment";
-import { composePlatformCoreApplication } from "@rental-os/platform-core-host";
+import { composePlatformCoreApplication, createMysqlPhysicalBatch } from "@rental-os/platform-core-host";
 import { composePlatformClientCoreHttpAccess } from "@rental-os/platform-core-host/client-access";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
@@ -25,7 +25,7 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   const dependencies = createPublicCoreDependencies<PublicDatabaseTransaction>(database), platform = createPublicPlatformDataPlan();
   if (!isDeepStrictEqual(platform.data, lock.platform.data)) throw new Error("固定锁与公共数据基线不符");
   const http = createMultimodalHttpContribution();
-  const observe = createMysqlCoreDeploymentObservationFactory({ platform,
+  const observe = createMysqlCoreDeploymentObservationFactory({ platform, createPhysicalBatch: createMysqlPhysicalBatch,
     cores: [{ coreId: manifest.id, data: manifest.data, migrationNames: manifest.data.migrations.map(m => corePrismaMigrationName(manifest.id, m.id)),
       readPhysical: readMultimodalPhysicalData }] });
   const catalogueForTransaction = createCoreTransactionCatalogues((tx: PublicDatabaseTransaction) => bindCatalogue({ observations: observe(tx) }));

@@ -20,6 +20,8 @@ interface MysqlDeploymentPlans {
   platform: CoreMysqlDataPlan;
   cores: readonly (CoreMysqlDataPlan & { coreId: string })[];
   dataCapabilities?: readonly (CoreMysqlDataPlan & { capabilityId: string })[];
+  /** 显式选择同一次观察的结构合读。只供物理读取方法使用，迁移账继续走原事务。 */
+  createPhysicalBatch?: (database: Reader) => Reader;
 }
 
 export function createMysqlCoreDeploymentObservation(input: MysqlDeploymentPlans & { database: Reader }): CoreDeploymentObservationSource {
@@ -63,6 +65,7 @@ export function createMysqlCoreDeploymentObservationFactory(input: MysqlDeployme
   // 公共旧账没有统一前缀，剩余无法归属的记录不能当作无关账而略过。
   const receiptOwner = (name: string) => owners.get(name) ?? namespaceOwner(name) ?? "platform";
   const includeCapabilities = input.dataCapabilities !== undefined;
+  const createPhysicalBatch = input.createPhysicalBatch;
   const read = async (database: Reader, module: ReturnType<typeof plan> & { owner: string },
     receipts: readonly Receipt[]): Promise<CoreDataObservation["platform"] | undefined> => {
     let observed: CorePhysicalDataObservation | undefined;
@@ -127,12 +130,16 @@ export function createMysqlCoreDeploymentObservationFactory(input: MysqlDeployme
       if (group) group.push(receipt);
       else byOwner.set(owner, [receipt]);
     }
-    const platformState = await read(database, platform, byOwner.get(platform.owner) ?? []);
-    if (!platformState) throw new CoreAccessError("core_unavailable", "平台实际物理数据状态尚未核定");
-    const coreStates = await Promise.all(selected.map(async core => {
-      const state = await read(database, core, byOwner.get(core.owner) ?? []);
+    // 每次观察独立合读。原宿主仍先验证平台，再调用各自的 Core 读取器。
+    const physical = createPhysicalBatch ? createPhysicalBatch(database) : database;
+    const platformRead = read(physical, platform, byOwner.get(platform.owner) ?? []);
+    const readCores = () => Promise.all(selected.map(async core => {
+      const state = await read(physical, core, byOwner.get(core.owner) ?? []);
       return state ? { ...state, coreId: core.coreId } : undefined;
     }));
+    const [platformState, batchCores] = createPhysicalBatch ? await Promise.all([platformRead, readCores()]) : [await platformRead];
+    if (!platformState) throw new CoreAccessError("core_unavailable", "平台实际物理数据状态尚未核定");
+    const coreStates = batchCores ?? await readCores();
     const capabilityStates = await Promise.all(capabilities.map(async capability => {
       const state = await read(database, capability, byOwner.get(capability.owner) ?? []);
       return state ? { ...state, capabilityId: capability.capabilityId } : undefined;

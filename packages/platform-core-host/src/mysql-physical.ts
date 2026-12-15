@@ -33,10 +33,8 @@ function byTable<Row extends { tableName: string }>(rows: readonly Row[]): Map<s
   return result;
 }
 
-export async function readMysqlPhysicalData(database: Pick<CoreHostSqlTransaction, "$queryRaw">,
-  expected: readonly MysqlTableShape[], version: string): Promise<CorePhysicalDataObservation | undefined> {
-  const tableNames = expected.map(table => table.name);
-  if (!tableNames.length) throw new Error("物理平台检查必须有实际数据表");
+type Reader = Pick<CoreHostSqlTransaction, "$queryRaw">;
+async function readStructure(database: Reader, tableNames: readonly string[]) {
   const [tables, columns, indexes, checks, foreignKeys] = await Promise.all([
     database.$queryRaw<Array<{ tableName: string; engine: string; collation: string }>>(sql`
       SELECT TABLE_NAME AS tableName, ENGINE AS engine, TABLE_COLLATION AS collation FROM information_schema.TABLES
@@ -65,6 +63,58 @@ export async function readMysqlPhysicalData(database: Pick<CoreHostSqlTransactio
       WHERE k.CONSTRAINT_SCHEMA=DATABASE() AND k.TABLE_NAME IN (${join(tableNames)}) AND k.REFERENCED_TABLE_NAME IS NOT NULL
       ORDER BY k.TABLE_NAME,k.CONSTRAINT_NAME,k.ORDINAL_POSITION`)
   ]);
+  return { tables, columns, indexes, checks, foreignKeys };
+}
+
+type Structure = Awaited<ReturnType<typeof readStructure>>;
+const batchRead = Symbol("mysqlPhysicalBatch");
+type PhysicalReader = Reader & { [batchRead]?: (names: string[]) => Promise<Structure> };
+
+/** 每个观察独立收集同时发起的物理读取。直接 SQL 和未选择合读的旧读取器沿原事务。 */
+export function createMysqlPhysicalBatch(database: Reader): Reader {
+  let pending: { names: string[]; result: Promise<Structure | undefined> } | undefined;
+  const collect = async (names: string[], firstSize: number) => {
+    pending = undefined;
+    if (names.length === firstSize) return readStructure(database, names);
+    // 同名或大小写相近的表仍分别观察，避免丢失单个所有者应看到的额外记录。
+    if (names.length > 512 || names.some(name => !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name))
+      || new Set(names.map(name => name.toLowerCase())).size !== names.length) return;
+    try {
+      const rows = await readStructure(database, names);
+      const selected = new Set(names);
+      if (Object.values(rows).some(set => set.some(row => !selected.has(row.tableName)))) return;
+      return rows;
+    } catch {
+      // 合读失败时由原独立读口确定每个模块的状态，一个可选 Core 的故障不能使其他模块失效。
+      return;
+    }
+  };
+  const reader: PhysicalReader = {
+    $queryRaw: database.$queryRaw.bind(database),
+    async [batchRead](names) {
+      if (!pending) {
+        const group = [...names];
+        pending = { names: group, result: Promise.resolve().then(() => collect(group, names.length)) };
+      } else pending.names.push(...names);
+      const batch = pending;
+      const rows = await batch.result;
+      if (!rows) return readStructure(database, names);
+      if (batch.names.length === names.length) return rows;
+      const selected = new Set(names);
+      const belongs = (row: { tableName: string }) => selected.has(row.tableName);
+      return { tables: rows.tables.filter(belongs), columns: rows.columns.filter(belongs),
+        indexes: rows.indexes.filter(belongs), checks: rows.checks.filter(belongs), foreignKeys: rows.foreignKeys.filter(belongs) };
+    }
+  };
+  return reader;
+}
+
+export async function readMysqlPhysicalData(database: Reader,
+  expected: readonly MysqlTableShape[], version: string): Promise<CorePhysicalDataObservation | undefined> {
+  const tableNames = expected.map(table => table.name);
+  if (!tableNames.length) throw new Error("物理平台检查必须有实际数据表");
+  const collect = (database as PhysicalReader)[batchRead];
+  const { tables, columns, indexes, checks, foreignKeys } = await (collect ? collect(tableNames) : readStructure(database, tableNames));
   if (tables.length !== expected.length) return;
   const tablesByName = byTable(tables), columnsByTable = byTable(columns), indexesByTable = byTable(indexes),
     checksByTable = byTable(checks), foreignKeysByTable = byTable(foreignKeys);

@@ -8,7 +8,7 @@ import {
   composePlatformCoreAdmission, composePlatformCoreBindings, composePlatformCoreManagement,
   composePlatformCoreManagementReads, createPlatformCoreCatalogueReader, composePlatformCoreSessionReader,
   composePlatformCoreScopeReader, composePlatformCoreHttpAccess, composePlatformCorePackageAssembly, composePlatformCoreAiConfiguration,
-  createPlatformCorePackageAudit, type CoreHostHttpApplication, type PlatformCorePrincipalObservation
+  createPlatformCorePackageAudit, createMysqlPhysicalBatch, type CoreHostHttpApplication, type PlatformCorePrincipalObservation
 } from "@rental-os/platform-core-host";
 import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-os/platform-api/database";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
@@ -39,7 +39,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const { manifest } = requireCrmDeploymentPackage(pin, lock.platform.versions);
   const http = createCrmHttpContribution();
   let bindings: ReturnType<typeof composePlatformCoreBindings<PublicDatabaseTransaction>>;
-  const observation = createMysqlCoreDeploymentObservationFactory({ platform: platformPlan,
+  const observation = createMysqlCoreDeploymentObservationFactory({ platform: platformPlan, createPhysicalBatch: createMysqlPhysicalBatch,
     cores: [{ coreId: manifest.id, data: manifest.data,
       migrationNames: manifest.data.migrations.map(migration => corePrismaMigrationName(manifest.id, migration.id)),
       readPhysical: readCrmPhysicalData }] });

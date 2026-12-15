@@ -12,7 +12,7 @@ import { createMysqlCoreDeploymentObservationFactory, type CoreMysqlDataPlan } f
 import { createMysqlCoreDeploymentAdmission } from "@rental-os/core-host/mysql-deployment-admission";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
-import { composePlatformCorePackageAssembly, createPlatformCorePackageAudit,
+import { composePlatformCorePackageAssembly, createPlatformCorePackageAudit, createMysqlPhysicalBatch,
   composePlatformCoreBindings, composePlatformCoreAdmission, composePlatformCoreManagement,
   createPlatformCoreCatalogueReader, composePlatformCoreRemovalReader, composePlatformCoreManagementReads,
   composePlatformCoreScopeReader, composePlatformCoreHttpAccess, composePlatformCoreAiConfiguration, type CoreHostHttpApplication,
@@ -169,6 +169,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
     if (readPhasedData) return { read: () => readPhasedData(reader) };
     // 旧库桥接在普通请求中只选择自己的观察。新装计划首次用到时才校验并固定。
     bindObservation ??= createMysqlCoreDeploymentObservationFactory({ platform: platformPlan, cores: coreDataPlans,
+      createPhysicalBatch: createMysqlPhysicalBatch,
       ...(input.aiMode === "enabled" ? { dataCapabilities: [{ ...input.ai.dataPlan, capabilityId: "ai-native" }] } : {}) });
     return bindObservation(reader);
   };
