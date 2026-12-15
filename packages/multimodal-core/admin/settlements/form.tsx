@@ -3,8 +3,9 @@ import { useFinanceObserver, FinanceObserverNotice } from "../directory-shared";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
-import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, Form, Input, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DatePicker, FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
+import { isZeroFixedTotal, RevisedFixedTotal } from "../../src/billing/contract-line-pricing";
 import { BusinessReference, ChargeDetailSchema, CloseoutDetails, CloseoutViewSchema, MoneyMovementFields, MovementDetailSchema, ReconciliationDraftFields, ReconciliationDraftView, RefundFields, RefundSchema, StatementFields, StatementSchema } from "../../src/settlements/contracts";
 import { SettlementReceiptSchema } from "../../src/settlements/receipt-contracts";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
@@ -16,7 +17,7 @@ import { closeoutEvidenceSelection, type AttachmentActivity } from "../attachmen
 import { CloseoutFormAttachments } from "./attachments";
 import { ClaimMovementSelector } from "./claim-movement";
 import { CloseoutReview, CloseoutSettlementReview } from "./closeout-review";
-import { OrderFeeSourceFields } from "./charge-source";
+import { latestChargePriceReview, OrderFeeSourceFields, RefreshOrderFeeReview, RetainChargeTotalFields } from "./charge-source";
 import { CommissionFeeSourceFields } from "./commission-source";
 import { ConfirmedChargeSelect } from "./charge-select";
 import { RevenuePerformancePicker } from "./revenue-performance";
@@ -24,15 +25,30 @@ import { RevenueStageApprovalPicker } from "./revenue-stage-picker";
 import { ChargeOriginPicker } from "./charge-origin-picker";
 import { StatementPaymentPicker } from "./statement-payment";
 import { SettlementMovementFundingPanel, type MovementFundingTarget } from "./movement-funding";
-import { FeeSourceReference, SettlementId, type Charge, type MoneyMovement } from "../../src/settlements/contracts";
+import { FeeSourceReference, SettlementId, type Charge, type ChargeQuantityChangeOption, type ChargeQuantityChangeReference, type MoneyMovement } from "../../src/settlements/contracts";
 import { SettlementChargeBasis } from "./charge-basis";
 type Values = Record<string, unknown>;
 function normalizeAmounts(value: unknown, key = ""): unknown {
-  if (["amount", "amountNet", "deductibleTax", "unallocatedAmount"].includes(key) && typeof value === "string" && /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/.test(value))
+  if (["amount", "amountNet", "deductibleTax", "unallocatedAmount", "net", "tax", "gross"].includes(key) && typeof value === "string" && /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/.test(value))
     return `${value.split(".")[0]}.${(value.split(".")[1] ?? "").padEnd(2, "0")}`;
   if (Array.isArray(value)) return value.map(item => normalizeAmounts(item));
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([name, child]) => [name, normalizeAmounts(child, name)]));
   return value;
+}
+function ChargeQuantityChangeSelect({ values, value, onChange, disabled }: { values: ChargeQuantityChangeOption[];
+  value?: ChargeQuantityChangeReference; onChange?(value: ChargeQuantityChangeReference | undefined): void; disabled: boolean }) {
+  const selected = values.find(row => row.reference.adjustmentId === value?.adjustmentId);
+  return <>
+    <Select aria-label="选择本费用对应的原合同减量" allowClear value={selected?.reference.adjustmentId} disabled={disabled}
+      options={values.map(row => ({ value: row.reference.adjustmentId,
+        label: `${row.appliedAt.replace("T", " ")} · 原合同第 ${row.reference.orderRevision} 版${row.postedAdjustmentId ? " · 已入账" : row.retainedOperationId ? " · 已核价" : ""}`,
+        disabled: Boolean(row.postedAdjustmentId || row.retainedOperationId) }))}
+      onChange={id => onChange?.(values.find(row => row.reference.adjustmentId === id && !row.postedAdjustmentId && !row.retainedOperationId)?.reference)} />
+    {selected && <Table rowKey="lineId" dataSource={selected.lines} pagination={false} columns={[
+      { title: "原货物行", dataIndex: "lineId" }, { title: "原有效量", dataIndex: "previousQuantity" }, { title: "减量后", dataIndex: "quantity" },
+      { title: "已实收", dataIndex: "receivedQuantity" }, { title: "单位", dataIndex: "unit" }
+    ]} />}
+  </>;
 }
 export function SettlementFormPage() {
   return useFinanceObserver() ? <FinanceObserverNotice pageId="settlements-enterprise" /> : <EnterpriseSettlementFormPage />;
@@ -58,11 +74,12 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
   const queryClient = useQueryClient();
   const session = useCoreSession(), tenantId = session.data?.tenantId;
   const replacementReadable = Boolean(tenantId) && session.isCurrent("multimodal") && can("settlements:read");
-  const [baseline, setBaseline] = useState<{ value: { revision: number; values?: Values; sourceStatementRevision?: number; refundApproval?: ReturnType<typeof refundApprovalDraftSource>["approval"]; reconciliation?: { movement: MoneyMovement; fingerprint: string } } | undefined }>();
+  const [baseline, setBaseline] = useState<{ value: { revision: number; values?: Values; chargeAmounts?: Charge["amounts"]; chargeQuantityChanges?: ChargeQuantityChangeOption[]; sourceStatementRevision?: number; refundApproval?: ReturnType<typeof refundApprovalDraftSource>["approval"]; reconciliation?: { movement: MoneyMovement; fingerprint: string } } | undefined }>();
   const [attachmentActivity, setAttachmentActivity] = useState<AttachmentActivity>({ dirty: false, busy: false }), [attachmentScope, setAttachmentScope] = useState<string>();
   const claimChargeId = kind === "save-movement" && recordId === "new" && SettlementId.safeParse(params.claimChargeId).success ? params.claimChargeId : undefined;
   const [movementPurpose, setMovementPurpose] = useState<"trade" | "claim">(claimChargeId ? "claim" : "trade");
   const [statementPartyKind, setStatementPartyKind] = useState<"customer" | "carrier">();
+  const [orderRefreshReady, setOrderRefreshReady] = useState(false);
   const [selectedFeeSource, setSelectedFeeSource] = useState<FeeSourceReference>();
   const sourceDraft = FeeSourceReference.partial().safeParse(Form.useWatch("source", form)), partyDraft = SettlementId.safeParse(Form.useWatch("counterpartyId", form));
   const feeSource = sourceDraft.success ? sourceDraft.data : undefined, counterpartyId = partyDraft.success ? partyDraft.data : undefined;
@@ -104,7 +121,7 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
     if (!session.isCurrent("multimodal") || !can("settlements:read")) throw new Error("原对账建议的读取权限已变化");
     return reconciliationAllocationSource(value, movement, id, tenantId);
   };
-  const query = useQuery<{ revision: number; values?: Values; reconciliation?: { movement: MoneyMovement; fingerprint: string }; sourceStatementRevision?: number; refundApproval?: ReturnType<typeof refundApprovalDraftSource>["approval"]; sourceStatement?: ReturnType<typeof statementReplacementSource>["source"]; chargeBasis?: Charge; movementFunding?: Omit<MovementFundingTarget, "disabled">; chargeScope?: { counterpartyId: string; direction: "receivable" | "payable"; business?: Charge["business"] | null } }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId, fromStatement ? params.recordId : null, reconciliationId ?? null, fromRefundApproval ? [params.movementId, params.refundApprovalId] : null],
+  const query = useQuery<{ revision: number; values?: Values; chargeAmounts?: Charge["amounts"]; chargeQuantityChanges?: ChargeQuantityChangeOption[]; reconciliation?: { movement: MoneyMovement; fingerprint: string }; sourceStatementRevision?: number; refundApproval?: ReturnType<typeof refundApprovalDraftSource>["approval"]; sourceStatement?: ReturnType<typeof statementReplacementSource>["source"]; chargeBasis?: Charge; movementFunding?: Omit<MovementFundingTarget, "disabled">; chargeScope?: { counterpartyId: string; direction: "receivable" | "payable"; business?: Charge["business"] | null } }>({ queryKey: [...queryKey, "settlement-form", enterpriseId, kind, recordId, fromStatement ? params.recordId : null, reconciliationId ?? null, fromRefundApproval ? [params.movementId, params.refundApprovalId] : null],
     enabled: loadsRecord && (!(fromStatement || fromRefundApproval || reconciliationId) || replacementReadable), refetchOnMount: reconciliationId || fromRefundApproval ? "always" : undefined, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
       if ((fromStatement || fromRefundApproval || reconciliationId) && (!tenantId || !replacementReadable || !session.isCurrent("multimodal"))) throw new Error("请先取得当前原账的读取权限");
@@ -128,7 +145,17 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
       const original = <T extends { id: string; enterpriseId: string }>(value: T): T => {
         if (value.enterpriseId !== enterpriseId || value.id !== recordId) throw new Error("财务资料与原企业记录不一致"); return value;
       };
-      if (definition.tab === "charges") { const value = original(ChargeDetailSchema.parse(result).charge); return { revision: value.revision, chargeBasis: value }; }
+      if (definition.tab === "charges") {
+        const detail = ChargeDetailSchema.parse(result), value = original(detail.charge);
+        if (kind === "post-charge-adjustment" && (!tenantId || !session.isCurrent("multimodal") || !can("settlements:read")
+          || value.tenantId !== tenantId || value.state !== "confirmed" || value.source.kind === "claim"))
+          throw new Error("请从当前获权的原已确认费用办理差额入账");
+        if (kind === "retain-charge-total" && (!sourceReadable || value.tenantId !== tenantId || value.state !== "confirmed"
+          || value.contractPricing?.kind !== "fixed_total" || !latestChargePriceReview(detail.quantityChanges)))
+          throw new Error("请从当前已确认费用进入，核对本行最新尚未核价的原减量");
+        return { revision: value.revision, chargeBasis: value, chargeAmounts: detail.balance.amounts,
+          chargeQuantityChanges: detail.quantityChanges };
+      }
       if (definition.tab === "movements") {
         const detail = MovementDetailSchema.parse(result), value = original(detail.movement);
         if (kind === "allocate-money" && value.state !== "confirmed") throw new Error("原款项尚未确认，请先核实银行结果再核销");
@@ -143,20 +170,40 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
         values: { ...ReconciliationDraftFields.strip().parse(value), replacesId: value.id } }; }
       const value = original(StatementSchema.parse(result)); return { revision: value.revision, values: kind === "save-statement" ? StatementFields.strip().parse(value) : undefined };
     } });
+  const retention = kind === "retain-charge-total" ? latestChargePriceReview(query.data?.chargeQuantityChanges) : undefined;
+  const viewedRetention = kind === "retain-charge-total" ? latestChargePriceReview(baseline?.value?.chargeQuantityChanges) : undefined;
   const unavailable = !definition || loadsRecord && (!query.data || query.isFetching || Boolean(query.error))
+    || kind === "retain-charge-total" && (!sourceReadable || !retention || !query.isSuccess || query.isPlaceholderData || query.fetchStatus !== "idle")
     || (fromStatement || fromRefundApproval || reconciliationId) && (!replacementReadable || !query.isSuccess || query.isPlaceholderData || query.fetchStatus !== "idle")
     || fromStatement && query.data?.sourceStatement?.tenantId !== tenantId
     || fromRefundApproval && query.data?.refundApproval?.tenantId !== tenantId
     || Boolean(reconciliationId && query.data?.reconciliation?.movement.tenantId !== tenantId);
   const changed = Boolean(baseline?.value && query.data && (baseline.value.revision !== query.data.revision
+    || kind === "retain-charge-total" && JSON.stringify(viewedRetention?.reference) !== JSON.stringify(retention?.reference)
     || fromStatement && baseline.value.sourceStatementRevision !== query.data.sourceStatementRevision
     || reconciliationId && baseline.value.reconciliation?.fingerprint !== query.data.reconciliation?.fingerprint));
-  const editor = useCoreForm({ form, permissions: permit(definition?.permission ?? "settlements:read"), disabled: !baseline || unavailable || changed || !closeoutReady || !feeSourceReady || attachmentActivity.busy || !operation.ready || operation.unknown || operation.busy || Boolean(operation.receipt),
+  const refreshOrderCharge = kind === "refresh-charge" && query.data?.chargeBasis?.source.kind === "order" ? query.data.chargeBasis : undefined;
+  const refreshScopeReady = !refreshOrderCharge || orderRefreshReady;
+  const editor = useCoreForm({ form, permissions: permit(definition?.permission ?? "settlements:read"), disabled: !baseline || unavailable || changed || !closeoutReady || !feeSourceReady || !refreshScopeReady || attachmentActivity.busy || !operation.ready || operation.unknown || operation.busy || Boolean(operation.receipt),
     onSave: async values => {
       if (!baseline || unavailable || changed || !closeoutReady || attachmentActivity.busy) throw new Error("请先完成当前原账和文件核对");
-      if (!feeSourceReady) throw new Error("请先读取并选入原合同费用行");
+      if (!feeSourceReady || !refreshScopeReady) throw new Error("请先读取并核对原合同费用行");
+      if (kind === "post-charge-adjustment" && (!tenantId || !session.isCurrent("multimodal") || !can("settlements:read")
+        || !can("settlements:confirm") || query.data?.chargeBasis?.tenantId !== tenantId))
+        throw new Error("当前原费用或核准权限已变化，请重新核对");
       if (kind === "create-closeout" && changedAttachmentScope) throw new Error("原结单业务已变化，请按当前业务重新选入附件");
       const fields = normalizeAmounts({ ...form.getFieldsValue(true), ...values }) as Values;
+      if (kind === "post-charge-adjustment" && fields.quantityChange && !query.data?.chargeQuantityChanges?.some(row =>
+        !row.postedAdjustmentId && !row.retainedOperationId && JSON.stringify(row.reference) === JSON.stringify(fields.quantityChange)))
+        throw new Error("原合同减量与本笔费用的核对依据已变化，请重新选择");
+      if (kind === "retain-charge-total") {
+        const approval = RevisedFixedTotal.parse(fields.revisedFixedTotal);
+        if (!sourceReadable || !can("settlements:confirm") || !retention || query.data?.chargeBasis?.tenantId !== tenantId
+          || JSON.stringify(retention.reference) !== JSON.stringify(approval.quantityChange)
+          || JSON.stringify(query.data?.chargeAmounts) !== JSON.stringify(approval.amounts))
+          throw new Error("请按当前原减量及费用金额重新核对双方确认凭据");
+        fields.decision = "retain_fixed_total";
+      }
       if (kind === "allocate-money" && recordId !== "new" && (fields.movementId !== recordId || query.data?.movementFunding?.movementId !== recordId))
         throw new Error("本次核销须沿当前已读原款项办理，请从对应款项详情重新进入");
       if (reconciliationId) {
@@ -197,7 +244,7 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
       if (kind === "verify-movement") fields.bankReference ||= null;
       if (kind === "refund-result") { fields.resultReference ||= null; fields.resultAt ??= null; }
       const revisable = ["save-movement", "save-refund", "save-statement"].includes(kind);
-      const hasExpected = revisable || ["refresh-charge", "decide-charge", "adjust-charge", "deductible-tax", "verify-movement", "submit-refund", "cancel-refund", "refund-result", "submit-statement", "confirm-statement", "dispute-statement"].includes(kind);
+      const hasExpected = revisable || kind === "retain-charge-total" || ["refresh-charge", "decide-charge", "adjust-charge", "post-charge-adjustment", "deductible-tax", "verify-movement", "submit-refund", "cancel-refund", "refund-result", "submit-statement", "confirm-statement", "dispute-statement"].includes(kind);
       const parsed = definition.schema.parse({ ...fields, operationId: crypto.randomUUID(), ...(hasExpected ? { expectedRevision: baseline.value?.revision ?? 0 } : {}),
         ...(revisable && recordId !== "new" ? { id: recordId } : {}) });
       const { operationId: _operationId, ...body } = parsed;
@@ -217,12 +264,15 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
   const baseLocked = !baseline || unavailable || changed || editor.busy || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || !can(definition?.permission ?? "settlements:read");
   const locked = baseLocked || attachmentActivity.busy;
   const movementKind = Form.useWatch("kind", form), direction = Form.useWatch("direction", form), result = Form.useWatch("result", form);
+  const adjustmentBasis = Form.useWatch(["basis", "kind"], form);
+  const adjustmentDirection = Form.useWatch("kind", form);
+  const quantityChangesReady = !unavailable && !changed && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle";
   const revenueChargeId = Form.useWatch("chargeId", form);
   const text = (name: string | (string | number)[], label: string, required = true, extra?: string) => <Form.Item name={name} label={label} rules={[{ required }]} extra={extra}><Input disabled={locked} /></Form.Item>;
   const amount = (name: string | (string | number)[], label: string) => <Form.Item name={name} label={label} rules={[{ required: true }, { pattern: /^(0|[1-9]\d{0,23})(\.\d{1,2})?$/, message: "填写非负金额，最多两位小数" }]}>
     <Input disabled={locked} inputMode="decimal" /></Form.Item>;
   const select = (name: string | (string | number)[], label: string, values: Record<string, string>, required = true, fixed = false) => <Form.Item name={name} label={label} rules={[{ required }]}><Select disabled={locked || fixed} allowClear={!required} options={options(values)} /></Form.Item>;
-  const date = (name: string, label: string, required = true) => <Form.Item name={name} label={label} rules={[{ required }]}
+  const date = (name: string | (string | number)[], label: string, required = true, preserve = true) => <Form.Item name={name} label={label} rules={[{ required }]} preserve={preserve}
     getValueProps={value => ({ value: value ? dayjs(value as string) : null })} getValueFromEvent={(value: Dayjs | null) => value?.toISOString() ?? null}><DatePicker showTime disabled={locked} /></Form.Item>;
   const business = (base: (string | number)[] = [], optional = false) => <>{select([...base, "business", "kind"], "业务类型", { transport: "运输主订单", service: "独立服务委托" }, !optional)}{text([...base, "business", "id"], "业务单号", !optional)}</>;
   const evidence = <Form.Item name={kind === "save-movement" ? "voucherEvidence" : "evidence"} label="真实依据与处理说明" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea maxLength={2000} disabled={locked} /></Form.Item>;
@@ -235,7 +285,10 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
       : text([item.name, field], "原正向核销编号")}{amount([item.name, "amount"], "本次金额（元）")}
       <Button disabled={locked} onClick={() => controls.remove(item.name)}>移除此行</Button></FormSection>)}<Button disabled={locked || fields.length >= 100} onClick={() => controls.add()}>增加一行</Button></FormSection>}</Form.List>;
   const receipt = operation.receipt ? SettlementReceiptSchema.parse(operation.receipt) : undefined;
-  const returnToRow = recordId !== "new" && definition && ["refresh-charge", "decide-charge", "adjust-charge", "recognize-revenue", "deductible-tax", "save-movement", "verify-movement",
+  const chargePricing = query.data?.chargeBasis?.contractPricing;
+  const zeroDecision = kind === "decide-charge" && query.data?.chargeBasis?.amounts.gross === "0.00"
+    && chargePricing?.kind === "fixed_total" && isZeroFixedTotal(chargePricing.revisedTotal);
+  const returnToRow = recordId !== "new" && definition && ["refresh-charge", "decide-charge", "retain-charge-total", "adjust-charge", "post-charge-adjustment", "recognize-revenue", "deductible-tax", "save-movement", "verify-movement",
     "allocate-money", "save-refund", "submit-refund", "cancel-refund", "refund-result", "save-statement", "submit-statement",
     "confirm-statement", "dispute-statement", "save-reconciliation"].includes(kind) && !reconciliationId && !fromRefundApproval;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: scopedCloseout ? "返回原结单" : returnToRow ? "返回原账务记录" : "返回财务", slot: "navigation",
@@ -247,7 +300,7 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
   if (fromRefundApproval) actions.push({ id: "source-refund-approval", kind: "navigate", label: "返回原退款核准", slot: "navigation",
     to: destination("settlement-refund-change-approvals", { enterpriseId, movementId: params.movementId }) });
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review", execute: async () => { const value = await operation.reconcile(); editor.markClean(); return value; } });
-  else if (!receipt) actions.push({ id: "submit", kind: "save", label: definition?.title ?? "办理", form, onSave: editor.submit, emphasis: "primary", disabled: locked || !closeoutReady || kind === "create-closeout" && confirmingCloseout && !closeoutCanConfirm || !feeSourceReady, permissions: permit(definition?.permission ?? "settlements:read") });
+  else if (!receipt) actions.push({ id: "submit", kind: "save", label: definition?.title ?? "办理", form, onSave: editor.submit, emphasis: "primary", disabled: locked || !closeoutReady || kind === "create-closeout" && confirmingCloseout && !closeoutCanConfirm || !feeSourceReady || !refreshScopeReady, permissions: permit(definition?.permission ?? "settlements:read") });
   if (kind === "allocate-money" && recordId !== "new" && !operation.unknown && !receipt) actions.push({ id: "refresh-funding", kind: "command", label: "刷新原款项及占额", slot: "tools", intent: "refresh",
     disabled: query.isFetching || editor.busy || operation.busy, execute: async () => {
       const current = await query.refetch({ throwOnError: true });
@@ -277,7 +330,7 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
       {changed && !receipt && <Alert type="warning" title="原账记录已有新修订" description={`本页输入仍绑定修订${fromStatement ? baseline!.value!.sourceStatementRevision : baseline!.value!.revision}；当前为修订${fromStatement ? query.data!.sourceStatementRevision : query.data!.revision}，请查看当前原记录后重新办理。`} />}
       {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`保留原操作号 ${operation.operationId}，不要重新提交。`} />}
       {Boolean(operation.failure || editor.error) && <Alert type="error" title="尚未确认本次办理成功" description={enterpriseOperationFailure(operation.failure || editor.error)} />}
-      {["decide-charge", "refresh-charge", "adjust-charge", "deductible-tax"].includes(kind) && query.data?.chargeBasis
+      {["decide-charge", "refresh-charge", "adjust-charge", "retain-charge-total", "post-charge-adjustment", "deductible-tax"].includes(kind) && query.data?.chargeBasis
         && !unavailable && !changed && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle" && <FormSection title="原费用及计费依据">
           <SettlementChargeBasis charge={query.data.chargeBasis} />
         </FormSection>}
@@ -288,15 +341,43 @@ function SettlementForm({ scopedCloseout = false }: { scopedCloseout?: boolean }
           <Alert type="info" title="只保存核对候选，不占用资金、不核销" description="建议核原合同、款项可分配余额及费用未清额，扣除原待付和分配占用；保存后可查看来源是否变化，实际办理仍走原财务核销入口。" /></>}
         {kind === "prepare-charge" && <><Form.Item name={["source", "kind"]} label="实际交易来源" rules={[{ required: true }]}>
           <Select disabled={locked} options={options({ order: "主订单", service: "服务委托", commission: "分段委托", job: "作业", claim: "已确认索赔" })}
-            onChange={() => { form.setFieldsValue({ source: { id: undefined, lineId: undefined } }); setSelectedFeeSource(undefined);
+            onChange={() => { form.setFieldsValue({ source: { id: undefined, lineId: undefined } }); form.setFieldValue("revisedFixedTotal", undefined); setSelectedFeeSource(undefined);
               editor.formProps.onValuesChange?.({ source: form.getFieldValue("source") }, form.getFieldsValue(true)); }} /></Form.Item>
           {selectsContract && contractSourceKind ? <OrderFeeSourceFields enterpriseId={enterpriseId} kind={contractSourceKind} disabled={locked} onReady={setSelectedFeeSource}
             onChange={() => editor.formProps.onValuesChange?.({ source: form.getFieldValue("source") }, form.getFieldsValue(true))} />
             : selectsCommission ? <CommissionFeeSourceFields enterpriseId={enterpriseId} disabled={locked} onReady={setSelectedFeeSource}
               onChange={() => editor.formProps.onValuesChange?.({ source: form.getFieldValue("source") }, form.getFieldsValue(true))} />
               : <>{text(["source", "id"], "原来源编号")}{text(["source", "lineId"], "原费用行编号")}</>}</>}
-        {kind === "decide-charge" && select("decision", "处理方式", { confirm: "确认实际应收应付", void: "作废尚未确认费用" })}
+        {refreshOrderCharge && <RefreshOrderFeeReview charge={refreshOrderCharge} disabled={locked} onReady={setOrderRefreshReady} />}
+        {kind === "decide-charge" && <>
+          {zeroDecision && <Alert type="info" title="双方核价结果为零元" description="核定后记录本收费行无应收。已经收到的预付款仍需另行办理。" />}
+          {select("decision", "处理方式", zeroDecision
+            ? { confirm_no_receivable: "核定无应收", void: "作废尚未确认费用" }
+            : { confirm: "确认实际应收应付", void: "作废尚未确认费用" })}
+        </>}
+        {kind === "retain-charge-total" && sourceReadable && viewedRetention && baseline?.value?.chargeAmounts
+          && <RetainChargeTotalFields change={viewedRetention} amounts={baseline.value.chargeAmounts} disabled={locked} />}
         {kind === "adjust-charge" && text("sourceId", "已确认费用变更编号", true, "变更金额从原已确认记录读取，保留原费用不覆盖。")}
+        {kind === "post-charge-adjustment" && <>
+          {query.data?.chargeAmounts && !unavailable && <Alert type="info" title={`当前原费用含税 ${query.data.chargeAmounts.gross} 元`}
+            description={`未税 ${query.data.chargeAmounts.net} 元，税额 ${query.data.chargeAmounts.tax} 元。填写已核实的本次差额。`} />}
+          {select("kind", "调整方向", { debit: "补收或补付", credit: "冲减" })}
+          {select(["basis", "kind"], "核实依据", { contract_term: "已签原合同的适用条款", counterparty_confirmation: "双方已确认的变更" })}
+          {text(["basis", "reference"], "原依据编号及费用行号")}
+          {adjustmentBasis === "counterparty_confirmation" && <>
+            <Form.Item name={["basis", "confirmedBy"]} label="对方确认人" preserve={false} rules={[{ required: true }]}><Input disabled={locked} maxLength={160} /></Form.Item>
+            {date(["basis", "confirmedAt"], "对方实际确认时间", true, false)}
+            {adjustmentDirection === "credit" && Boolean(baseline?.value?.chargeQuantityChanges?.length || query.data?.chargeQuantityChanges?.length) && <>
+              <Form.Item name="quantityChange" label="关联已生效的原合同减量（可选）" preserve={false}>
+                <ChargeQuantityChangeSelect values={quantityChangesReady ? query.data?.chargeQuantityChanges ?? [] : []} disabled={locked || !quantityChangesReady} />
+              </Form.Item>
+              <Alert type="info" title="减量只用于核对原业务范围" description="请按双方确认的价税差额及原凭据入账；数量变化不自动计算冲减或退款。" />
+            </>}
+          </>}
+          {date("occurredAt", "本次差额发生时间")}
+          {amount(["amounts", "net"], "差额未税金额（元）")}{amount(["amounts", "tax"], "差额税额（元）")}{amount(["amounts", "gross"], "差额含税金额（元）")}
+          {text("reason", "调整原因")}
+        </>}
         {kind === "deductible-tax" && amount("deductibleTax", "已核实可抵扣税额（元）")}
         {kind === "recognize-revenue" && <>
           <Form.Item name="chargeId" label="原已确认销售费用" rules={[{ required: true }]}>

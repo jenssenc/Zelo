@@ -1,4 +1,5 @@
 /** 普通财务选择只投影已获权的原对象；不计算余额或授权，也不把报价当实际入账。 */
+import { contractFeeReductions, fixedTotalQuantityChange } from "../../src/billing/contract-line-pricing";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
 import { ChargeDetailSchema, ChargePage, type BusinessReference, type FeeSourceReference } from "../../src/settlements/contracts";
 
@@ -22,8 +23,10 @@ export function orderFeeSelection(input: unknown, scope: FinanceSelectionScope &
     const calculated = calculation.lines.find(item => item.lineId === line.lineId);
     const amounts = order.benefitReservation ? order.benefitReservation.snapshot.lines.find(item => item.lineId === line.lineId)?.discounted
       : calculated?.status === "ready" ? calculated.amounts : undefined;
+    const latest = order.kind === "transport" && line.contractPricing?.kind === "fixed_total" && line.contractPricing.quantityReduction === "review_price"
+      ? contractFeeReductions(order.contractAdjustments ?? [], line.demandLineIds).at(-1) : undefined;
     return calculated?.status === "ready" && amounts ? [{ source: { kind: scope.kind, id: order.id, lineId: line.lineId } satisfies FeeSourceReference,
-      title: line.title, amounts }] : [];
+      title: line.title, amounts, fixedTotalReview: latest ? { quantityChange: fixedTotalQuantityChange(latest), appliedAt: latest.appliedAt } : undefined }] : [];
   });
   return { order, lines };
 }

@@ -1,7 +1,7 @@
 /** 已登记财务表单与命令映射；用户不能提供任意路径、动作或HTTP方法。 */
 import type { z } from "zod";
-import { AdjustCharge, AllocateDirectCost, AllocateMoney, CancelRefundDraft, ConfirmStatement, CreateCloseout, DecideCharge, DisputeStatement,
-  PrepareCharge, RecognizeRevenue, RecordRefundResult, RefreshCharge, ReverseAllocation, ReverseRevenue, SaveMoneyMovement, SaveRefund, SaveStatement,
+import { AdjustCharge, AllocateDirectCost, AllocateMoney, CancelRefundDraft, ConfirmRetainedFixedTotal, ConfirmStatement, CreateCloseout, DecideCharge, DisputeStatement,
+  PostChargeAdjustment, PrepareCharge, RecognizeRevenue, RecordRefundResult, RefreshCharge, ReverseAllocation, ReverseRevenue, SaveMoneyMovement, SaveRefund, SaveStatement,
   SetDeductibleTax, SubmitRefund, SubmitStatement, VerifyMoneyMovement, SaveReconciliationDraft, ReconciliationDraftView, type MoneyMovement, type SettlementPermission } from "../../src/settlements/contracts";
 import type { SettlementTab } from "./shared";
 export const settlementForms = {
@@ -9,6 +9,8 @@ export const settlementForms = {
   "prepare-charge": { title: "准备实际费用", permission: "settlements:prepare", schema: PrepareCharge, path: "charges", tab: "charges" },
   "refresh-charge": { title: "刷新草稿依据", permission: "settlements:prepare", schema: RefreshCharge, path: "charges/:recordId/refresh", tab: "charges" },
   "decide-charge": { title: "确认实际费用", permission: "settlements:confirm", schema: DecideCharge, path: "charges/:recordId/decision", tab: "charges" },
+  "retain-charge-total": { title: "核定减量后维持总价", permission: "settlements:confirm", schema: ConfirmRetainedFixedTotal, path: "charges/:recordId/decision", tab: "charges" },
+  "post-charge-adjustment": { title: "确认费用差额入账", permission: "settlements:confirm", schema: PostChargeAdjustment, path: "charges/:recordId/adjustments", tab: "charges" },
   "adjust-charge": { title: "追加费用调整", permission: "settlements:confirm", schema: AdjustCharge, path: "charges/:recordId/adjustments", tab: "charges" },
   "deductible-tax": { title: "确认采购成本税务", permission: "settlements:confirm", schema: SetDeductibleTax, path: "charges/:recordId/deductible-tax", tab: "charges" },
   "recognize-revenue": { title: "确认履约收入", permission: "settlements:revenue", schema: RecognizeRevenue, path: "revenue", tab: "charges" },

@@ -1,5 +1,6 @@
 /** 原账详情及财务结单读取；退款、收入、款项和票据状态分别显示，不合并为单个已完成标记。 */
 import { columnRole, RowAction, RowActions, ShortCode } from "../list-ui";
+import { latestChargePriceReview } from "./charge-source";
 import { ContractFulfillmentItems, exceptionStates } from "../exceptions/shared";
 import { documentTypes, transportUnit, waybillStates } from "../waybills/shared";
 import type { Closeout } from "../../src/settlements/contracts";
@@ -77,7 +78,10 @@ function SettlementDetail() {
         id: "movement-from-claim", kind: "navigate", label: value.data.charge.direction === "payable" ? "登记本笔客户赔付" : "登记本笔供应商追偿收款",
         permissions: permit("settlements:money"), disabled: blocked,
         to: destination("settlement-claim-receipt", { enterpriseId, action: "save-movement", recordId: "new", claimChargeId: value.data.charge.id }) });
-      action("adjust-charge");
+      action(value.data.charge.source.kind === "claim" ? "adjust-charge" : "post-charge-adjustment");
+      if (value.data.charge.contractPricing?.kind === "fixed_total" && latestChargePriceReview(value.data.quantityChanges)
+        && can("settlements:read") && session.isCurrent("multimodal") && value.data.charge.tenantId === session.data?.tenantId
+        && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") action("retain-charge-total");
       const basis = invoiceBasisAction(enterpriseId, value.data.charge);
       if (basis) actions.push({ ...basis, disabled: blocked, slot: "tools" });
       const incoming = invoicePayableRegistrationAction(enterpriseId, value.data.charge);
