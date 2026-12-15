@@ -10,7 +10,8 @@ const common = { purpose: "business", startsNewBusiness: false } as const;
 const read = { ...common, method: "GET", permission: "waybills:read" } as const, write = { ...common, method: "POST", response: WaybillReceiptSchema } as const;
 export const MULTIMODAL_WAYBILLS_HTTP = {
   waybillsPage: { ...read, path: "enterprises/:enterpriseId/transport-execution", params: enterprise, query: WaybillsQuery, response: WaybillsPage, summary: "查询本企业运单、趟次、占用和原单" },
-  waybillsGet: { ...read, path: "enterprises/:enterpriseId/transport-execution/:kind/:id", params: owned.extend({ kind: WaybillRecordKind }), response: WaybillRecordSchema, summary: "读取当前受权运输执行对象" },
+  waybillsGet: { ...read, path: "enterprises/:enterpriseId/transport-execution/:kind/:id", params: owned.extend({ kind: WaybillRecordKind }),
+    query: z.object({ summary: z.literal("arrival").optional() }).strict(), response: WaybillRecordSchema, summary: "读取当前受权运输执行对象，可核对运单到达后的办理方向" },
   waybillsTasks: { ...read, path: "enterprises/:enterpriseId/transport-tasks", params: enterprise, query: WaybillTasksQuery, response: WaybillTasksPage, summary: "查询本企业已接受的可执行任务" },
   waybillsTask: { ...read, path: "enterprises/:enterpriseId/transport-tasks/:id", params: owned, response: WaybillTaskSchema, summary: "按原委托读取必要承运范围" },
   waybillsDirectTask: { ...read, path: "enterprises/:enterpriseId/transport-contract-tasks/:id", params: owned, query: DirectContractTaskQuery, response: DirectContractTaskSchema, summary: "读取本企业真实项目合同的直接执行范围" },
@@ -40,7 +41,10 @@ export function createWaybillsHttpHandlers(service: MultimodalWaybillsService) {
   const scope = owned.parse.bind(owned);
   return {
     waybillsPage: (principal: CorePrincipal, params: unknown, query: unknown) => service.page(principal, enterprise.parse(params).enterpriseId, paging(query)),
-    waybillsGet: (principal: CorePrincipal, params: unknown) => { const value = MULTIMODAL_WAYBILLS_HTTP.waybillsGet.params.parse(params); return service.get(principal, value.enterpriseId, value.kind, value.id); },
+    waybillsGet: (principal: CorePrincipal, params: unknown, query: unknown = {}) => {
+      const endpoint = MULTIMODAL_WAYBILLS_HTTP.waybillsGet, value = endpoint.params.parse(params);
+      return service.get(principal, value.enterpriseId, value.kind, value.id, endpoint.query.parse(query).summary === "arrival");
+    },
     waybillsTasks: (principal: CorePrincipal, params: unknown, query: unknown) => service.tasks(principal, enterprise.parse(params).enterpriseId, paging(query)),
     waybillsTask: (principal: CorePrincipal, params: unknown) => { const value = scope(params); return service.task(principal, value.enterpriseId, value.id); },
     waybillsDirectTask: (principal: CorePrincipal, params: unknown, query: unknown) => { const value = scope(params); return service.directTask(principal, value.enterpriseId, value.id, query); },

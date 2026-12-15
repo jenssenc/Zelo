@@ -20,11 +20,12 @@ import { IncidentDraftDetailPage } from "./incident-drafts";
 import { ReverseArrangementFields } from "./reverse-arrangement";
 import { supportsDispositionReplacement } from "./disposition-replacement";
 import { dateField, destination, dispositionKinds, ExceptionFacts, ExceptionsFeedback, exceptionState, noteField, options, permit, quantityField, ReferenceSelect,
-  textField, useExceptionOperation, useExceptionsNavigation } from "./shared";
+  textField, useExceptionAccess, useExceptionOperation, useExceptionsNavigation } from "./shared";
 type Values = Record<string, unknown>;
 export function ExceptionDetailPage() { const { params } = useExceptionsNavigation(); return params.kind === "incident_draft" ? <IncidentDraftDetailPage /> : <Detail key={`${params.enterpriseId}:${params.kind}:${params.recordId}`} />; }
 function Detail() {
-  const { params, can, navigate } = useExceptionsNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest(), session = useCoreSession(), [form] = Form.useForm<Values>();
+  const { params, can: permitted, navigate } = useExceptionsNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest(), session = useCoreSession(), [form] = Form.useForm<Values>();
+  const can = useExceptionAccess(enterpriseId, permitted);
   const [attachmentActivity, setAttachmentActivity] = useState<AttachmentActivity>({ dirty: false, busy: false });
   const [action, setAction] = useState<string>(), operation = useExceptionOperation(recordId, enterpriseId), dispositionKind = Form.useWatch("dispositionKind", form) as string | undefined;
   const query = useQuery({ queryKey: [...queryKey, "exception-detail", enterpriseId, kind, recordId], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
@@ -95,7 +96,8 @@ function Detail() {
     if (record?.kind === "disposition" && record.value.state === "accepted" && !["origin_return", "confirmed_return"].includes(record.value.kind)) available.execute = "登记实际处置";
   }
   const permission = ["cancel", "proxyRecord", "changeSubmit", "changeWithdraw", "changeRefresh", "policyEdit", "policyWithdraw", "claimSubmit", "claimRecovery", "claimWithdraw", "emergencyRecord", "emergencyPlanEdit"].includes(action ?? "") ? "exceptions:manage" : "exceptions:confirm", source = action === "proxyRecord" ? preparation : action === "propose" ? ledger : action === "execute" ? disposition : null;
-  const unavailable = !value || Boolean(query.error) || query.isFetching || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt)
+  const unavailable = !value || Boolean(query.error) || query.isFetching || query.isPlaceholderData || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt)
+    || Boolean(action && !can(permission))
     || Boolean(source && (!source.data || source.error || source.isFetching));
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || !action || attachmentActivity.busy, onSave: async values => {
     if (unavailable || attachmentActivity.busy || !record || !value || !action || !available[action]) throw new Error("当前原对象不可办理");

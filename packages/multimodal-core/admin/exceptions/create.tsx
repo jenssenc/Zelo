@@ -11,7 +11,7 @@ import { InsuranceEditor } from "./insurance";
 import { EmergencyEditor } from "./emergency";
 import { SupplierChangeEditor } from "./supplier-change";
 import { IncidentDraftEditorPage } from "./incident-drafts";
-import { dateField, destination, ExceptionsFeedback, incidentKinds, noteField, options, permit, quantityField, useExceptionOperation, useExceptionsNavigation } from "./shared";
+import { dateField, destination, ExceptionsFeedback, incidentKinds, noteField, options, permit, quantityField, useExceptionAccess, useExceptionOperation, useExceptionsNavigation } from "./shared";
 type Values = Record<string, unknown>;
 export function ExceptionCreatePage() { const { params } = useExceptionsNavigation(); return params.mode === "incident-draft" ? <IncidentDraftEditorPage /> : params.mode === "insurance"
   ? <InsuranceEditor key={`${params.enterpriseId}:${params.orderId}`} /> : params.mode === "emergency-plan"
@@ -24,6 +24,7 @@ export function DeliveryFromWaybillPage() {
 function Create({ mode: requestedMode }: { mode?: string } = {}) {
   const { params, can, navigate } = useExceptionsNavigation(), { enterpriseId, orderId, side } = params, mode = requestedMode ?? params.mode,
     sourceWaybillId = requestedMode === "offer" ? params.waybillId : undefined, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
+  const allowed = useExceptionAccess(enterpriseId, can);
   const [waybillOffset, setWaybillOffset] = useState(0), [selectedWaybill, setSelectedWaybill] = useState<{ value: string; label: string }>();
   const permission = mode === "authority" ? "exceptions:confirm" : "exceptions:manage", operation = useExceptionOperation(orderId, enterpriseId, true), waybillId = Form.useWatch("waybillId", form) as string | undefined;
   const order = useQuery({ queryKey: [...queryKey, "exception-order", enterpriseId, orderId], enabled: mode === "authority" || mode === "change", meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
@@ -45,7 +46,7 @@ function Create({ mode: requestedMode }: { mode?: string } = {}) {
   if (selectedWaybill && !waybillChoices.some(value => value.value === selectedWaybill.value)) waybillChoices.push(selectedWaybill);
   const offer = offers.data?.rows.find(value => value.waybillId === waybillId), source = mode === "authority" || mode === "change" ? order : mode === "offer" ? offers : null;
   const changeKind = Form.useWatch("changeKind", form) as string | undefined;
-  const unavailable = !["authority", "offer", "report", "change"].includes(mode) || Boolean(source && (!source.data || source.error || source.isFetching))
+  const unavailable = !allowed(permission) || !["authority", "offer", "report", "change"].includes(mode) || Boolean(source && (!source.data || source.error || source.isFetching))
     || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt);
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable, onSave: async values => {
     if (unavailable) throw new Error("原资料当前不可办理"); const operationId = crypto.randomUUID(), prefix = `/enterprises/${enterpriseId}`;
@@ -81,7 +82,7 @@ function Create({ mode: requestedMode }: { mode?: string } = {}) {
   else if (operation.receipt) actions.push({ id: "result", kind: "command", label: "查看已记录结果", execute: async () => {
     const record = operation.receipt!.records[0]; navigate("exceptions-detail", { enterpriseId, kind: record.kind, recordId: record.id });
   } });
-  else actions.push({ id: "save", kind: "command", label: title, permissions: permit(permission), disabled, pending: editor.busy, emphasis: "primary",
+  else if (allowed(permission)) actions.push({ id: "save", kind: "command", label: title, permissions: permit(permission), disabled, pending: editor.busy, emphasis: "primary",
     confirmation: "请核对当前合同、实际数量与原件。提交后保留本次原办理记录。", execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   return <Form form={form} layout="vertical" initialValues={sourceWaybillId ? { waybillId: sourceWaybillId } : undefined} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <CorePage<Values> title={title} actions={actions}><ExceptionsFeedback operation={operation} error={editor.error} />

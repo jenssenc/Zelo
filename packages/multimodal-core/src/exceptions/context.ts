@@ -7,6 +7,7 @@ import type { Order } from "../orders/contracts";
 import type { TransportProject } from "../orders/project-contracts";
 import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict } from "../transport-plans/rules";
+import { arrivalRoute } from "../waybills/context";
 import { ExceptionsReceiptSchema, type ExceptionPermission, type ExceptionRecord, type ExceptionRecordKind, type ExceptionRecordOf, type ExceptionsReceipt } from "./contracts";
 import type { ExceptionEvent, ExceptionsContext, ExceptionsDependencies, ExceptionsExecution } from "./ports";
 import { assertContractAdjustmentResultIn } from "./change-contract-execution";
@@ -32,7 +33,8 @@ export class ExceptionsWorkflow {
   }
   async enterprise(context: ExceptionsContext, id: string, permission: ExceptionPermission, write = false) {
     this.require(context, permission);
-    if (write && context.access.supervisionRead) exceptionDenied("监管身份不能代企业办理签收与异常处置");
+    if (write && (context.access.supervisionRead || context.access.operationsRead || context.access.globalRead))
+      exceptionDenied("平台及监管身份不能代企业办理签收与异常处置");
     const value = await context.store.find(Id.parse(id));
     if (!value || value.tenantId !== context.access.tenantId) throw new MultimodalError("not_found", "原企业不存在或不可见");
     if (!write && context.access.supervisionRead && context.access.dataScope === "all") return value;
@@ -81,15 +83,11 @@ export class ExceptionsWorkflow {
     return { ...scope, waybill };
   }
   async finalWaybill(context: ExceptionsContext, id: string) {
-    const scope = await this.waybill(context, id), { order, waybill, plan } = scope;
-    if (scope.reverse || waybill.reverseExecution) planConflict("逆向运单须沿原退回处置核收，不能再次提出正向最终交付");
-    const flow = plan.flows.find(value => value.id === waybill.flowId && value.segmentId === waybill.segmentId), segment = plan.segments.find(value => value.id === waybill.segmentId);
-    if (waybill.state !== "arrived" || !waybill.arrivedAt || !flow || !segment || plan.flows.some(value => value.sources.some(source => source.flowId === flow.id))
-      || !["confirmed", "superseded"].includes(plan.state) || waybill.receiver.node?.id !== segment.to.id || waybill.receiver.node?.version !== segment.to.version)
-      planConflict("仅原计划最终批次的已到达运单可提出最终交付，中间段不得冒充签收");
-    if (order.payload.kind !== "transport") planConflict("独立服务没有货物签收");
-    const destination = scope.project ? scope.project.project.segments.at(-1)?.to : order.payload.destination.node;
-    if (destination && (destination.id !== segment.to.id || destination.version !== segment.to.version)) planConflict("最终交付节点与合同约定不符，先办理原合同变更");
+    const scope = await this.waybill(context, id), { waybill } = scope;
+    const route = arrivalRoute(scope, waybill);
+    if (route === "reverse") planConflict("逆向运单须沿原退回处置核收，不能再次提出正向最终交付");
+    if (route === "transfer") planConflict("本批仍有后续运输段，请先办理中转交接");
+    if (route !== "destination") planConflict("请核对实际到达、原计划批次及合同最终交付节点");
     return scope;
   }
   async assertReadIn(context: ExceptionsContext, record: ExceptionRecord, enterpriseId?: string) {

@@ -3,7 +3,11 @@ import { Alert, ListSection, Table } from "@rental-os/platform-admin/core";
 import { RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import { ExceptionsReceiptLookup, ExceptionsReceiptSchema, type ExceptionRecord, type DeliveryPreparation } from "../../src/exceptions/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
-import { at } from "../transport-resources/shared";
+import { at, useTransportNavigation } from "../transport-resources/shared";
+import { columnRole, RowAction, ShortCode } from "../list-ui";
+import { transportUnit } from "../waybills/shared";
+import type { FulfillmentStatus } from "../../src/exceptions/contracts";
+import { useEnterpriseWorkAccess } from "../directory-shared";
 import { reversePlanProposalViewItems } from "../../src/exceptions/reverse-plan-proposal-view";
 import type { ReversePlanChangeImpact, ReversePlanChangeProposal } from "../../src/exceptions/reverse-plan-change-contracts";
 import { TRANSPORT_CHANGE_LABELS } from "../../src/exceptions/change-contracts";
@@ -11,6 +15,44 @@ import { EMERGENCY_MEASURES, EMERGENCY_SCENARIOS } from "../../src/exceptions/em
 import { ReverseArrangementFacts } from "./reverse-arrangement";
 export { at, destination, options, permit, unitLabels, useTransportNavigation as useExceptionsNavigation } from "../transport-resources/shared";
 export { dateField, noteField, quantityField, textField, ReferenceSelect } from "../transport-resources/fields";
+/** 既有履约的录入由企业经办处理，确认只供管理员和业务岗。查看与原收据恢复独立。 */
+export function useExceptionAccess(enterpriseId: string, permitted: (key: string) => boolean) {
+  const work = useEnterpriseWorkAccess(enterpriseId, "orders");
+  return (key: string) => permitted(key) && (key === "exceptions:confirm" ? work.allowed : key === "exceptions:manage" ? work.canPlan : true);
+}
+
+/** 只消费本合同已授权的未决原件；项目承接与客户交付不用一个合计。 */
+export function ContractFulfillmentItems({ enterpriseId, status, locked }: { enterpriseId: string; status: FulfillmentStatus; locked: boolean }) {
+  const { navigate, can } = useTransportNavigation();
+  const groups = [
+    ["delivery", "待签收", "收货人 / 单证岗", status.pendingDeliveryIds],
+    ["incident", "异常未结", "履约经办", status.openIncidentIds],
+    ["disposition", "货物处置", "合同企业 / 货主", status.pendingDispositionIds],
+    ["disposition", "首接退回待处置", "合同企业 / 货主", status.pendingOriginReturnDispositionIds ?? []],
+    ["change_request", "合同变更", "合同业务岗", status.pendingChangeRequestIds],
+    ["claim", "理赔未结", "理赔经办", status.pendingClaimIds],
+    ["emergency", "应急处置", "履约负责人", status.pendingEmergencyIds]
+  ] as const;
+  const pending = groups.flatMap(([kind, label, role, ids]) => ids.map(recordId => ({ kind, label, role, recordId })));
+  return <>
+    <Table rowKey="lineId" dataSource={status.balances} pagination={false} columns={[
+      { title: "货物行", key: "line", ...columnRole.code(125), render: (_, row) => <ShortCode value={row.lineId} /> },
+      { title: "单位", key: "unit", ...columnRole.compact(65), render: (_, row) => transportUnit(row.unit) },
+      { title: "合同量", dataIndex: "contracted" }, { title: "本方实收", dataIndex: "received" },
+      { title: status.projectId ? "未承接" : "未首接", dataIndex: "unreceived" },
+      ...(status.projectId ? [{ title: "已交下段", dataIndex: "handedOver" }] : []),
+      { title: "运单保管", dataIndex: "inCustody" }, { title: "在库", dataIndex: "atNodes" },
+      { title: "净交付", dataIndex: "delivered" }, { title: "已退回", dataIndex: "returned" }, { title: "确认损失", dataIndex: "lost" }
+    ]} />
+    {!!pending.length && <Table rowKey={row => row.label + row.recordId} dataSource={pending} pagination={{ pageSize: 8 }} columns={[
+      { title: "影响履约的事项", dataIndex: "label", ...columnRole.primary(180) },
+      { title: "原记录", key: "ref", ...columnRole.code(148), render: (_, row) => <ShortCode value={row.recordId} /> },
+      { title: "涉及岗位", dataIndex: "role", ...columnRole.text(190) },
+      { title: "操作", key: "open", ...columnRole.actions(100), render: (_, row) => can("exceptions:read") &&
+        <RowAction disabled={locked} onClick={() => navigate("exceptions-detail", { enterpriseId, kind: row.kind, recordId: row.recordId })}>查看原件</RowAction> }
+    ]} />}
+  </>;
+}
 export const exceptionReceiptPath = (enterpriseId: string, operationId: string) =>
   `/enterprises/${encodeURIComponent(enterpriseId)}/transport-exceptions/operations/${encodeURIComponent(operationId)}/receipt`;
 export const exceptionKinds = { authority: "收货授权", delivery: "分批签收", incident: "异常事项", incident_draft: "本人异常草稿", disposition: "数量处置", change_request: "变更申请", policy: "保单原件", claim: "赔付与追偿", emergency_plan: "应急预案", emergency: "紧急保全" };

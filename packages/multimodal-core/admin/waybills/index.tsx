@@ -1,5 +1,5 @@
 /** 运单与调度模块页贡献；企业选择、任务、趟次和运单共用公共宿主，不创建业务外壳。 */
-import { assignedResource, useDispatchAccess } from "./shared";
+import { assignedResource, executionStatus, useDispatchAccess } from "./shared";
 import type { ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileText, Package, Truck } from "lucide-react";
@@ -133,6 +133,7 @@ function EnterpriseWaybills({ direct }: { direct?: string } = {}) {
     const item = summaries.get(bill.id);
     return item?.revision === bill.revision && item.segmentId === bill.segmentId ? item : undefined;
   };
+  const status = (row: WaybillRecord) => executionStatus(row.value.state, row.kind === "waybill" ? summary(row.value)?.arrivalRoute : undefined);
   const contract = (bill: Waybill) => {
     const kind = summary(bill)?.contractMode;
     return kind === "SINGLE_LEAD" ? "主合同" : kind === "MULTI_DIRECT" ? "本段合同" : "关联合同";
@@ -152,7 +153,7 @@ function EnterpriseWaybills({ direct }: { direct?: string } = {}) {
       : row.value.unit === "exclusive" ? "独占容量" : `${row.value.quantity} ${transportUnit(row.value.unit)}`,
     subtitle: row => row.kind === "waybill" ? `${modeLabels[row.value.mode]}运单` : row.kind === "trip" ? `${modeLabels[row.value.assignment.mode]}趟次` : waybillKinds[row.kind],
     status: row => <>
-      <StatusPill tone={waybillStateTone(row.value.state)}>{waybillStates[row.value.state] ?? row.value.state}</StatusPill>
+          <StatusPill tone={waybillStateTone(row.value.state)}>{status(row)}</StatusPill>
       {row.kind === "waybill" || row.kind === "document" ? <CardBadge>{modeLabels[row.value.mode]}</CardBadge> : row.kind === "trip" ? <CardBadge>{modeLabels[row.value.assignment.mode]}</CardBadge> : null}
     </>,
     body: row => row.kind === "waybill" ? (
@@ -207,7 +208,7 @@ function EnterpriseWaybills({ direct }: { direct?: string } = {}) {
             { label: "企业可供", value: row.value.offer?.capacities.map(x => x.quantity + " " + transportUnit(x.unit)).join("、") ?? "暂无提议" },
             { label: "承运回执", value: bookingResult(row.value) },
           ] : []),
-          { label: "状态", value: waybillStates[row.value.state] ?? row.value.state },
+        { label: "状态", value: status(row) },
           { label: "更新时间", value: shortAt(row.value.updatedAt) },
         ]} />
       </CardSection>
@@ -319,7 +320,7 @@ function EnterpriseWaybills({ direct }: { direct?: string } = {}) {
             return row.value.requestedSchedule ? <DataTableText primary={shortAt(row.value.requestedSchedule.departureAt)} secondary={shortAt(row.value.requestedSchedule.arrivalAt)} /> : "未指定班次";
           } },
         { title: "状态", key: "state", ...columnRole.status(112), render: (_, record) => <StatusPill tone={waybillStateTone(record.value.state)}>
-          {waybillStates[record.value.state] ?? record.value.state}</StatusPill> },
+        {status(record)}</StatusPill> },
         { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },
         { title: "操作", ...columnRole.actions(96), render: (_, record) => <RowActions><RowAction onClick={() => openDetail(record)}>{allowed ? "查看办理" : "查看详情"}</RowAction></RowActions> },
       ]} />}

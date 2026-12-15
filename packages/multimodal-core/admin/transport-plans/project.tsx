@@ -3,7 +3,7 @@ import { ShortCode, columnRole, RowAction, RowActions, shortAt } from "../list-u
 import { DirectContractTaskSchema, WaybillsPage, type Waybill } from "../../src/waybills/contracts";
 import { CloseoutViewSchema } from "../../src/settlements/contracts";
 import { settlementPath } from "../settlements/shared";
-import { waybillStates } from "../waybills/shared";
+import { executionStatus } from "../waybills/shared";
 import { modeLabels, useMultimodalListState } from "../transport-resources/shared";
 import { TransportAgentReference, useEnterpriseWorkAccess } from "../directory-shared";
 import { useState } from "react";
@@ -124,8 +124,8 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
   </ListSection>;
 }
 
-function ProjectDispatch({ enterpriseId, overview, manage, locked }: {
-  enterpriseId: string; overview: ReturnType<typeof ProjectPlansOverview.parse>; manage: boolean; locked: boolean;
+function ProjectDispatch({ enterpriseId, overview, manage, canOffer, locked }: {
+  enterpriseId: string; overview: ReturnType<typeof ProjectPlansOverview.parse>; manage: boolean; canOffer: boolean; locked: boolean;
 }) {
   const { can, navigate } = usePlansNavigation(), { request, queryKey } = useCoreRequest();
   const own = overview.contracts.filter(contract => contract.own);
@@ -139,11 +139,13 @@ function ProjectDispatch({ enterpriseId, overview, manage, locked }: {
   const bills = useQuery({ queryKey: [...queryKey, "dispatch-waybills", enterpriseId, orderId, overview.projectId, plan?.id, plan?.revision, offset],
     enabled: Boolean(binding && orderId && plan), retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
       const page = WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`,
-        { signal, params: { kind: "waybill", orderId, offset, limit: 100 } }));
+        { signal, params: { kind: "waybill", summary: "dispatch", orderId, offset, limit: 100 } }));
+      const summaries = new Map(page.dispatch?.map(row => [row.waybillId, row]));
       const rows = page.rows.map(row => {
         if (row.kind !== "waybill" || row.value.enterpriseId !== enterpriseId || row.value.orderId !== orderId)
           throw new Error("运单与本企业合同不符");
-        return row.value;
+        const bill = row.value, item = summaries.get(bill.id);
+        return { ...bill, arrivalRoute: item?.revision === bill.revision && item.segmentId === bill.segmentId ? item.arrivalRoute : undefined };
       });
       if (rows.length !== Math.min(100, Math.max(0, page.total - offset)) || new Set(rows.map(row => row.id)).size !== rows.length)
         throw new Error("运单页不完整，请重新核对");
@@ -197,6 +199,7 @@ function ProjectDispatch({ enterpriseId, overview, manage, locked }: {
       {own.length > 1 && <Select aria-label="调度合同" value={orderId} options={own.map(item => ({ value: item.orderId, label: item.number + " · " + item.scopeTitle }))}
         disabled={locked} onChange={id => setView({ orderId: id, offset: 0 })} />}
       {can("orders:read") && <RowAction disabled={locked} onClick={() => navigate("orders-detail", { enterpriseId, kind: "order", recordId: orderId })}>合同全部运单</RowAction>}
+      {can("exceptions:read") && <RowAction disabled={locked} onClick={() => navigate("exceptions-order", { enterpriseId, orderId, side: "owner" })}>签收与异常</RowAction>}
       {can("settlements:read") && <RowAction disabled={locked} onClick={() => navigate("settlement-closeout-business", { enterpriseId, businessKind: "transport", businessId: orderId })}>本合同结单核对</RowAction>}
       {binding && <RowAction disabled={blocked} onClick={() => void bills.refetch()}>刷新运单</RowAction>}
     </RowActions>
@@ -227,7 +230,11 @@ function ProjectDispatch({ enterpriseId, overview, manage, locked }: {
           { title: "本批运单 / 装运状态", key: "bills", ...columnRole.text(225), render: (_, row) => row.matches.length
             ? row.matches.map(bill => <RowActions key={bill.id}>
               <RowAction disabled={blocked} onClick={() => navigate("waybills-detail", { enterpriseId, kind: "waybill", recordId: bill.id })}>{bill.number}</RowAction>
-              <span>{waybillStates[bill.state] ?? bill.state}</span>
+              <span>{executionStatus(bill.state, bill.arrivalRoute)}</span>
+              {manage && bill.operatorEnterpriseId === enterpriseId && bill.arrivalRoute === "transfer" && can("handovers:read") && can("handovers:manage") &&
+                <RowAction disabled={blocked} onClick={() => navigate("handovers-prepare", { enterpriseId, kind: "handover", sourceId: bill.id })}>中转交接</RowAction>}
+              {canOffer && bill.arrivalRoute === "destination" && can("exceptions:read") && can("exceptions:manage") &&
+                <RowAction disabled={blocked} onClick={() => navigate("exceptions-delivery-from-waybill", { enterpriseId, orderId, side: "owner", waybillId: bill.id })}>核对交付</RowAction>}
               {bill.tripId && bill.operatorEnterpriseId === enterpriseId && <RowAction disabled={blocked}
                 onClick={() => navigate("waybills-linked-trip", { enterpriseId, sourceWaybillId: bill.id, recordId: bill.tripId! })}>查看趟次</RowAction>}
             </RowActions>) : complete ? "未见关联运单" : "本页无关联运单" },
@@ -373,7 +380,7 @@ function ProjectWorkspace({ enterpriseId, projectId }: { enterpriseId: string; p
           <ProjectCloseout key={JSON.stringify([enterpriseId, projectId, data.projectRevision])} enterpriseId={enterpriseId}
             overview={data} locked={editor.dirty || editor.busy || operation.busy || operation.unknown} />}
         <ProjectCommissions enterpriseId={enterpriseId} projectId={projectId} contracts={own} manage={canManage && Boolean(confirmed)} />
-        {can("waybills:read") && own.length > 0 && !query.isPlaceholderData && !query.error && <ProjectDispatch enterpriseId={enterpriseId} overview={data} manage={canDispatch}
+      {can("waybills:read") && own.length > 0 && !query.isPlaceholderData && !query.error && <ProjectDispatch enterpriseId={enterpriseId} overview={data} manage={canDispatch} canOffer={workplace.canPlan}
           locked={query.isFetching || editor.dirty || editor.busy || operation.busy || operation.unknown} />}
         {latest && !latest.contractBasisCurrent && <Alert type="warning" title="原合同量或版本已调整，须确认后继共同计划" description="原计划及执行记录保留；当前不按旧合同依据新增首接或分派。" />}
         <ListSection title="共同计划"><Table rowKey="id" dataSource={data.plans} pagination={false} columns={[

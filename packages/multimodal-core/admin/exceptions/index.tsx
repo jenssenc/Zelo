@@ -2,13 +2,16 @@
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { EnterprisePickerList } from "../transport-resources/shared";
-import { Alert, Button, CoreList, CorePage, DataTableText, ListSection, QueryState, Table, useCoreRequest } from "@rental-os/platform-admin/core";
-import { Tabs } from "@rental-os/platform-admin/ui";
+import { AppliedListSearch, EnterpriseEntry, EnterprisePickerList, modeLabels, options, useMultimodalListState } from "../transport-resources/shared";
+import { useEnterpriseWorkAccess } from "../directory-shared";
+import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode } from "../list-ui";
+import { executionStatus, transportUnit, waybillStates } from "../waybills/shared";
+import { Alert, Button, CoreList, CorePage, DataTableText, ListSection, QueryState, useCoreRequest } from "@rental-os/platform-admin/core";
+import { ListFilterItem, Select, Tabs } from "@rental-os/platform-admin/ui";
 import { ExceptionsPage, FulfillmentStatusSchema, type ExceptionRecord, type ExceptionRecordKind } from "../../src/exceptions/contracts";
 import { WaybillsPage, type WaybillRecord } from "../../src/waybills/contracts";
 import { PlanOrderChoice } from "../transport-plans/shared";
-import { at, destination, exceptionKinds, exceptionState, permit, useExceptionsNavigation } from "./shared";
+import { at, ContractFulfillmentItems, destination, exceptionKinds, exceptionState, permit, useExceptionsNavigation } from "./shared";
 import { DeliveryFromWaybillPage, ExceptionCreatePage } from "./create";
 import { ExceptionDetailPage } from "./detail";
 import { InsuranceCoveragePanel } from "./insurance";
@@ -27,55 +30,96 @@ import { ReverseCustodyChoicesPage, ReverseCustodyPage } from "./reverse-custody
 
 function ExceptionsHome() {
   const { can, navigate } = useExceptionsNavigation();
-  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("exceptions-enterprise", { enterpriseId: row.id })}>查看签收与异常</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
+  return <EnterpriseEntry pageId="exceptions-enterprise" render={id => <EnterpriseExceptions direct={id} />}>
+    <CorePage>{can("enterprise:read") ? <EnterprisePickerList actions={row => <Button type="text" size="small" onClick={() => navigate("exceptions-enterprise", { enterpriseId: row.id })}>查看签收与异常</Button>} /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>
+  </EnterpriseEntry>;
 }
-function EnterpriseExceptions() {
-  const { params, navigate, can } = useExceptionsNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [orderId, setOrderId] = useState<string>();
-  const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), key = [...queryKey, "exception-waybills", enterpriseId, offset, limit];
-  const query = useQuery({ queryKey: key, enabled: can("waybills:read"), queryFn: async ({ signal }) => WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`, { signal, params: { kind: "waybill", offset, limit } })) });
-  return <CorePage title="企业签收与异常" actions={[{ id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("exceptions") }]}>
+function EnterpriseExceptions({ direct }: { direct?: string }) {
+  const { params, navigate, can } = useExceptionsNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest(), [orderId, setOrderId] = useState<string>();
+  const work = useEnterpriseWorkAccess(enterpriseId, "dispatch");
+  const [filters, setFilters] = useMultimodalListState([...queryKey, enterpriseId], "exception-waybills",
+    { offset: 0, limit: 20, state: undefined as string | undefined, search: "" });
+  const { offset, limit, search, state } = filters, key = [...queryKey, "exception-waybills", enterpriseId, filters];
+  const query = useQuery({ queryKey: key, enabled: can("waybills:read"), meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
+    WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`, { signal,
+      params: { kind: "waybill", summary: "dispatch", offset, limit, search: search || undefined, state } })) });
+  const summaries = new Map(query.data?.dispatch?.map(item => [item.waybillId, item]));
+  const summary = (record: WaybillRecord) => {
+    if (record.kind !== "waybill") return;
+    const item = summaries.get(record.value.id);
+    return item?.revision === record.value.revision && item.segmentId === record.value.segmentId ? item : undefined;
+  };
+  const locked = query.isFetching || query.isPlaceholderData || !!query.error;
+  return <CorePage title="企业签收与异常" actions={direct ? [] : [{ id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("exceptions") }]}>
     {can("orders:read") && <ListSection title="本方销售合同"><PlanOrderChoice enterpriseId={enterpriseId} value={orderId} onChange={setOrderId} />
       <Button disabled={!orderId} onClick={() => orderId && navigate("exceptions-order", { enterpriseId, orderId, side: "owner" })}>打开签收与异常</Button></ListSection>}
-    {can("waybills:read") && <ListSection title="本方执行运单"><CoreList<WaybillRecord> query={query} queryKey={key} rowKey={record => record.value.id}
-      pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
-        { title: "运单", key: "number", render: (_, record) => record.kind === "waybill" ? <DataTableText primary={record.value.number} secondary={record.value.orderNumber} /> : "" },
-        { title: "操作", key: "actions", render: (_, record) => record.kind === "waybill" && <Button onClick={() => navigate("exceptions-order", { enterpriseId, orderId: record.value.orderId,
-          side: record.value.enterpriseId === enterpriseId ? "owner" : "supplier" })}>办理签收与异常</Button> }
-      ]} /></ListSection>}
+    {can("waybills:read") && <MultimodalList<WaybillRecord> caption="运单交付" query={query} queryKey={key} rowKey={record => record.value.id}
+      controls={<><ListFilterItem kind="search" active={!!search}><AppliedListSearch key={enterpriseId} value={search} label="查询交付运单" placeholder="运单号、合同号或承运原单号"
+        onApply={next => setFilters({ ...filters, search: next, offset: 0 })} /></ListFilterItem>
+        <ListFilterItem label="运单状态" width="select" active={!!state}><Select value={state} placeholder="全部状态" allowClear aria-label="运单状态"
+          options={options(Object.fromEntries(["draft", "planned", "loaded", "departed", "arrived", "handover", "completed", "cancelled"].map(key => [key, waybillStates[key]])))}
+          onChange={state => setFilters({ ...filters, state, offset: 0 })} /></ListFilterItem>
+        {(search || state) && <Button data-list-filter-reset="" onClick={() => setFilters({ search: "", state: undefined, offset: 0, limit })}>清除</Button>}</>}
+      pagination={{ offset, limit, onChange: (offset, limit) => setFilters({ ...filters, offset, limit }) }} columns={[
+        { title: "运单 / 合同", key: "number", ...columnRole.primary(194), render: (_, row) => row.kind === "waybill" &&
+          <DataTableText primary={row.value.number} secondary={<ShortCode value={row.value.orderNumber} />} /> },
+        { title: "运输段 / 方式", key: "segment", ...columnRole.text(170), render: (_, row) => row.kind === "waybill" &&
+          <DataTableText primary={summary(row)?.segmentTitle ?? <ShortCode value={row.value.segmentId} />} secondary={modeLabels[row.value.mode]} /> },
+        { title: "货物 / 拟运量", key: "cargo", ...columnRole.text(190), render: (_, row) => row.kind === "waybill" && row.value.cargo.map(item =>
+          `${item.title} ${item.quantity} ${transportUnit(item.unit)}`).join("、") },
+        { title: "执行企业 / 本方身份", key: "operator", ...columnRole.text(178), render: (_, row) => row.kind === "waybill" &&
+          <DataTableText primary={summary(row)?.operatorName ?? <ShortCode value={row.value.operatorEnterpriseId} />}
+            secondary={row.value.enterpriseId !== enterpriseId ? "受托执行" : row.value.operatorEnterpriseId === enterpriseId ? "本方自营" : "委托承运"} /> },
+        { title: "进度 / 实际到达", key: "progress", ...columnRole.dateTime(155), render: (_, row) => row.kind === "waybill" &&
+          <DataTableText primary={executionStatus(row.value.state, summary(row)?.arrivalRoute)} secondary={shortAt(row.value.arrivedAt, "—")} /> },
+        { title: "操作", key: "actions", ...columnRole.actions(208), render: (_, row) => {
+          if (row.kind !== "waybill") return null;
+          const bill = row.value, side = bill.enterpriseId === enterpriseId ? "owner" : "supplier", route = summary(row)?.arrivalRoute;
+          return <RowActions>
+            {route === "destination" && work.canPlan && can("exceptions:manage") && <RowAction disabled={locked}
+              onClick={() => navigate("exceptions-delivery-from-waybill", { enterpriseId, orderId: bill.orderId, side, waybillId: bill.id })}>核对交付</RowAction>}
+            {route === "transfer" && work.allowed && bill.operatorEnterpriseId === enterpriseId && can("handovers:manage") && can("handovers:read") && <RowAction disabled={locked}
+              onClick={() => navigate("handovers-prepare", { enterpriseId, kind: "handover", sourceId: bill.id })}>中转交接</RowAction>}
+            <RowAction disabled={locked} onClick={() => navigate("waybills-detail", { enterpriseId, kind: "waybill", recordId: bill.id })}>原运单</RowAction>
+            {!["draft", "cancelled", "deleted"].includes(bill.state) && <RowAction disabled={locked}
+              onClick={() => navigate("exceptions-order", { enterpriseId, orderId: bill.orderId, side })}>签收与异常</RowAction>}
+          </RowActions>;
+        } }
+      ]} />}
     {!can("orders:read") && !can("waybills:read") && <Alert type="info" title="当前需要原合同或本方运单读取权限" />}
   </CorePage>;
 }
 function OrderExceptions() { const { params } = useExceptionsNavigation(); return <OrderWorkspace key={`${params.enterpriseId}:${params.orderId}:${params.side}`} />; }
 function OrderWorkspace() {
-  const { params, navigate } = useExceptionsNavigation(), { enterpriseId, orderId, side } = params, owner = side === "owner", { request, queryKey } = useCoreRequest();
-  const [kind, setKind] = useState<ExceptionRecordKind>("delivery"), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
-  const key = [...queryKey, "exception-records", enterpriseId, orderId, kind, offset, limit], query = useQuery({ queryKey: key, queryFn: async ({ signal }) =>
+  const { params, navigate, can } = useExceptionsNavigation(), { enterpriseId, orderId, side } = params, owner = side === "owner", { request, queryKey } = useCoreRequest();
+  const work = useEnterpriseWorkAccess(enterpriseId, "orders");
+  const [{ kind, offset, limit }, setPage] = useMultimodalListState([...queryKey, enterpriseId, orderId, side], "exception-records",
+    { kind: "delivery" as ExceptionRecordKind, offset: 0, limit: 20 });
+  const key = [...queryKey, "exception-records", enterpriseId, orderId, side, kind, offset, limit], query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
     ExceptionsPage.parse(await request(`/enterprises/${enterpriseId}/transport-exceptions`, { signal, params: { orderId, kind, offset, limit } })) });
-  const fulfillment = useQuery({ queryKey: [...queryKey, "exception-fulfillment", enterpriseId, orderId], enabled: owner, queryFn: async ({ signal }) =>
-    FulfillmentStatusSchema.parse(await request(`/enterprises/${enterpriseId}/transport-fulfillment`, { signal, params: { orderId } })) });
+  const fulfillment = useQuery({ queryKey: [...queryKey, "exception-fulfillment", enterpriseId, orderId], enabled: owner, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+    const result = FulfillmentStatusSchema.parse(await request(`/enterprises/${enterpriseId}/transport-fulfillment`, { signal, params: { orderId } }));
+    if (result.orderId !== orderId) throw new Error("履约情况不属于当前合同");
+    return result;
+  } });
   return <CorePage title="签收与异常工作台" actions={[
     { id: "back", kind: "navigate", label: "企业工作台", slot: "navigation", to: destination("exceptions-enterprise", { enterpriseId }) },
-    { id: "offer", kind: "navigate", label: "提出本批交付", permissions: permit("exceptions:manage"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode: "offer" }) },
-    { id: "report", kind: "navigate", label: "报告异常", permissions: permit("exceptions:manage"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode: "report" }) },
-    { id: "draft", kind: "navigate", label: "准备异常材料", permissions: permit("exceptions:manage"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode: "incident-draft" }) },
-    { id: "emergency-plan", kind: "navigate", label: "准备应急预案", permissions: permit("exceptions:manage"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode: "emergency-plan" }) },
-    ...(!owner ? [{ id: "supplier-change", kind: "navigate" as const, label: "准备本方变更申请", permissions: permit("exceptions:manage"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode: "change" }) }] : []),
-    ...(owner ? [{ id: "authority", kind: "navigate" as const, label: "登记客户收货授权", permissions: permit("exceptions:confirm"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode: "authority" }) },
-      { id: "change", kind: "navigate" as const, label: "准备变更申请", permissions: permit("exceptions:manage"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode: "change" }) },
-      { id: "policy", kind: "navigate" as const, label: "登记本合同保单", permissions: permit("exceptions:manage"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode: "insurance" }) }] : [])
+    ...(owner && can("orders:read") ? [{ id: "order", kind: "navigate" as const, label: "关联合同", to: destination("orders-detail", { enterpriseId, kind: "order", recordId: orderId }) }] : []),
+    ...(owner && can("settlements:read") ? [{ id: "closeout", kind: "navigate" as const, label: "合同结单核对", to: destination("settlement-closeout-business", { enterpriseId, businessKind: "transport", businessId: orderId }) }] : []),
+    ...(work.canPlan ? [["offer", "提出本批交付"], ["report", "报告异常"], ["incident-draft", "准备异常材料"], ["emergency-plan", "准备应急预案"],
+      ["change", owner ? "准备变更申请" : "准备本方变更申请"], ...(owner ? [["insurance", "登记本合同保单"]] : [])].map(([mode, label]) => ({
+        id: mode, kind: "navigate" as const, label, permissions: permit("exceptions:manage"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode }) })) : []),
+    ...(owner && work.allowed ? [{ id: "authority", kind: "navigate" as const, label: "登记客户收货授权", permissions: permit("exceptions:confirm"), to: destination("exceptions-create", { enterpriseId, orderId, side, mode: "authority" }) }] : [])
   ]}>
     {owner && <ListSection title="原合同数量与未决事项"><QueryState loading={fulfillment.isPending} error={fulfillment.error} onRetry={() => fulfillment.refetch({ throwOnError: true })}>
       {fulfillment.data && <><Alert type="info" title={fulfillment.data.fulfillmentComplete ? "本合同货物履约已核齐，其他结单条件仍须分别核收" : "本合同仍有待运、待签收或未决异常"}
         description={`${fulfillment.data.projectId ? "后继实收属于本合同交接量，最终交付另列。" : ""}待签收 ${fulfillment.data.pendingDeliveryIds.length} 批；未决异常 ${fulfillment.data.openIncidentIds.length} 项；待处置 ${fulfillment.data.pendingDispositionIds.length} 项；起点退回合同待处置 ${fulfillment.data.pendingOriginReturnDispositionIds?.length ?? 0} 项；待定变更 ${fulfillment.data.pendingChangeRequestIds.length} 项。`} />
-        <Table rowKey="lineId" dataSource={fulfillment.data.balances} pagination={false} columns={[{ title: "货物行", dataIndex: "lineId" }, { title: "单位", dataIndex: "unit" },
-          { title: "合同量", dataIndex: "contracted" }, { title: fulfillment.data.projectId ? "尚未本方实收" : "尚未首接", dataIndex: "unreceived" },
-          ...(fulfillment.data.projectId ? [{ title: "后继已实收", dataIndex: "handedOver" }] : []), { title: "净交付", dataIndex: "delivered" },
-          { title: "运单保管", dataIndex: "inCustody" }, { title: "在库", dataIndex: "atNodes" }, { title: "退回", dataIndex: "returned" }, { title: "确认损失", dataIndex: "lost" }]} /></>}
+        <ContractFulfillmentItems enterpriseId={enterpriseId} status={fulfillment.data} locked={fulfillment.isFetching || !!fulfillment.error} /></>}
     </QueryState></ListSection>}
     {owner && kind === "policy" && <InsuranceCoveragePanel enterpriseId={enterpriseId} orderId={orderId} />}
-    <ListSection title="签收与异常记录"><Tabs activeKey={kind} onChange={value => { setKind(value as ExceptionRecordKind); setOffset(0); }}
+    <ListSection title="签收与异常记录"><Tabs activeKey={kind} onChange={value => setPage({ kind: value as ExceptionRecordKind, offset: 0, limit })}
       items={Object.entries(exceptionKinds).filter(([key]) => owner || ["delivery", "incident", "emergency", "emergency_plan", "change_request"].includes(key)).map(([key, label]) => ({ key, label }))} />
-      <CoreList<ExceptionRecord> query={query} queryKey={key} rowKey={record => record.value.id} pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
+      <CoreList<ExceptionRecord> query={query} queryKey={key} rowKey={record => record.value.id} pagination={{ offset, limit, onChange: (offset, limit) => setPage({ kind, offset, limit }) }} columns={[
         { title: "业务", key: "kind", render: (_, record) => <DataTableText primary={record.kind === "authority" ? record.value.signerName : exceptionKinds[record.kind]} secondary={`修订 ${record.value.revision}`} /> },
         { title: "状态", key: "state", render: (_, record) => exceptionState(record) }, { title: "更新时间", key: "time", render: (_, record) => at(record.value.updatedAt) },
         { title: "操作", key: "actions", render: (_, record) => <Button onClick={() => navigate("exceptions-detail", { enterpriseId, kind: record.kind, recordId: record.value.id })}>查看办理</Button> }

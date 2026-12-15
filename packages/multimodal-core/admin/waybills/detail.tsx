@@ -1,5 +1,5 @@
 /** 分派、装卸及发到沿原对象版本和公共确认；未知结果仅核原收据，实际发生时间不从页面猜测。 */
-import { useDispatchAccess } from "./shared";
+import { executionStatus, useDispatchAccess } from "./shared";
 import { TransportAgentReference } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -209,10 +209,11 @@ function WaybillDetail() {
   const capacityBasis = useRef<string | undefined>(undefined), operation = useWaybillOperation(recordId, enterpriseId);
   const session = useCoreSession(), client = useQueryClient(), detailKey = [...queryKey, "waybill-detail", enterpriseId, kind, recordId];
   const query = useQuery({ queryKey: detailKey, refetchOnMount: kind === "waybill" || kind === "trip" ? "always" : true, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
-    const record = WaybillRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-execution/${kind}/${recordId}`, { signal }));
+    const record = WaybillRecordSchema.parse(await request(`/enterprises/${enterpriseId}/transport-execution/${kind}/${recordId}`,
+      { signal, ...(kind === "waybill" ? { params: { summary: "arrival" } } : {}) }));
     if (record.kind !== kind || record.value.id !== recordId) throw new Error("原运输对象不符"); return record;
   } });
-  const { allowed, active } = useDispatchAccess(enterpriseId);
+  const { allowed, active, canPlan } = useDispatchAccess(enterpriseId);
   const record = query.data, value = record?.value, operator = value && ("operatorEnterpriseId" in value ? value.operatorEnterpriseId : value.enterpriseId) === enterpriseId;
   const currentSource = query.isSuccess && query.fetchStatus === "idle" && !query.isPlaceholderData
     && value?.tenantId === session.data?.tenantId && session.isCurrent("multimodal") && can("waybills:read");
@@ -372,18 +373,19 @@ function WaybillDetail() {
       { id: "plan", kind: "navigate", label: "运输计划与货物", permissions: permit("plans:read"), to: record.value.projectExecution
         ? destination("transport-waybill-project", { enterpriseId, sourceWaybillId: record.value.id, projectId: record.value.projectExecution.projectId })
         : destination("transport-waybill-order", { enterpriseId, sourceWaybillId: record.value.id, orderId: record.value.orderId }) });
-    if (allowed && operator && record.value.state === "arrived" && record.value.arrivedAt) actions.push({ id: "handover", kind: "navigate", label: "准备本运单交接",
+    const transfer = currentSource && record.value.state === "arrived" && record.arrivalRoute === "transfer";
+    if (allowed && operator && transfer) actions.push({ id: "handover", kind: "navigate", label: "准备中转交接",
       disabled: sourceNavigationDisabled, permissions: [...permit("handovers:read"), ...permit("handovers:manage")],
       to: destination("handovers-prepare", { enterpriseId, kind: "handover", sourceId: record.value.id }) });
-    if (allowed && operator && record.value.projectExecution && record.value.state === "arrived" && record.value.arrivedAt)
+    if (allowed && operator && record.value.projectExecution && transfer)
       actions.push({ id: "direct-source", kind: "navigate", label: "准备直接过驳", disabled: sourceNavigationDisabled,
         permissions: [...permit("handovers:read"), ...permit("handovers:manage")], to: destination("direct-transfer-source", { enterpriseId, recordId }) });
     if (allowed && operator && record.value.projectExecution && record.value.state === "draft" && record.value.railwayService !== "bulk_request")
       actions.push({ id: "direct-load", kind: "navigate", label: "核对待收过驳", disabled: sourceNavigationDisabled,
         permissions: [...permit("handovers:read"), ...permit("handovers:confirm"), ...permit("waybills:manage"), ...permit("waybills:execute")],
         to: destination("direct-transfer-load", { enterpriseId, recordId }) });
-    if (allowed && !record.value.reverseExecution && record.value.state === "arrived") actions.push({ id: "delivery", kind: "navigate", label: "核对本批交付",
-      disabled: unavailable || editor.busy || editor.dirty, permissions: permit("exceptions:read"),
+    if (currentSource && canPlan && !record.value.reverseExecution && record.value.state === "arrived" && record.arrivalRoute === "destination") actions.push({ id: "delivery", kind: "navigate", label: "核对本批交付",
+      disabled: sourceNavigationDisabled, permissions: [...permit("exceptions:read"), ...permit("exceptions:manage")],
       to: destination("exceptions-delivery-from-waybill", { enterpriseId, orderId: record.value.orderId,
         side: record.value.enterpriseId === enterpriseId ? "owner" : "supplier", waybillId: record.value.id }) });
     if (!["draft", "cancelled", "deleted"].includes(record.value.state)) actions.push({ id: "exceptions", kind: "navigate", label: "签收与异常记录",
@@ -461,7 +463,7 @@ function WaybillDetail() {
     disabled: finishBlocked || disabled || action === "assign" && !nextCapacityBasis, pending: editor.busy, emphasis: "primary",
     confirmation: `确认${available[action]}？请核对实际对象、数量、时间及原凭证。到达不代替交接，已装载占用不会因计划到期自动释放。`, execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title={title} status={value ? waybillStates[value.state] : undefined} onBack={() => navigate(back.pageId, back.params)}
+    <RecordDetailLayout title={title} status={value ? executionStatus(value.state, record?.kind === "waybill" ? record.arrivalRoute : undefined) : undefined} onBack={() => navigate(back.pageId, back.params)}
       header={<CorePage<Values> title={title} actions={actions}>{null}</CorePage>}>
       <WaybillFeedback operation={operation} error={editor.error} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
         {allowed && active && operator && !query.error && !query.isFetching && !query.isPlaceholderData &&
@@ -469,6 +471,8 @@ function WaybillDetail() {
           <TransportAgentReference kind="record" id={record.value.id} revision={record.value.revision}
             label={"运单 · " + record.value.number} skills={["freight-plan"]}
             facts={[{ label: "状态", value: waybillStates[record.value.state] }]} />}
+        {currentSource && record?.kind === "waybill" && record.value.state === "arrived" && (!record.arrivalRoute || record.arrivalRoute === "review")
+          && <Alert type="warning" title="到达去向待核" description="请核对实际到达、执行计划和合同约定的交付地点。" />}
         {record && <WaybillFacts record={record} />}</QueryState>
       {revisionChanged && <Alert type="warning" title="原办理版本已变化" description="本次输入尚未提交。请核对当前资料，清除本次输入后重新选择办理动作。" />}
       {operator && record?.kind === "trip" && (tripResult ? <ListSection title={tripResult.state === "departed" ? "本次发运更新的运单" : "本次到达更新的运单"}>

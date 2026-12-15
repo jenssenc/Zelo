@@ -6,7 +6,7 @@ import { cargoBalances, planConflict, positionAvailability, quantity, sumQuantit
 import { DispatchSummary, WaybillCargoOptions, WaybillDocumentsProjection, WaybillRecordSchema, WaybillTaskSchema, WaybillTasksPage, WaybillTasksQuery, DirectContractTaskQuery, DirectContractTaskSchema, ReverseWaybillTaskQuery, ReverseWaybillTaskSchema,
   TripCapacityOptions, WaybillsQuery, type WaybillRecord, type WaybillRecordKind } from "./contracts";
 import { assignmentResources, overlaps, tripTargets } from "./rules";
-import { WaybillsWorkflow, waybillDenied } from "./context";
+import { arrivalRoute, WaybillsWorkflow, waybillDenied } from "./context";
 import { WaybillResources } from "./resources";
 import { WaybillLifecycle } from "./lifecycle";
 import { WaybillTrips } from "./trips";
@@ -66,15 +66,18 @@ export class MultimodalWaybillsService {
           ? supplier?.linkedEnterpriseId === bill.operatorEnterpriseId ? supplier.legalName : undefined
           : seller?.id === bill.operatorEnterpriseId && seller.tenantId === bill.tenantId ? seller.legalName : undefined;
         dispatch.push(DispatchSummary.parse({ waybillId: bill.id, revision: bill.revision, segmentId: segment.id,
-          segmentTitle: segment.title, contractMode: order.projectScope?.mode, operatorName }));
+          segmentTitle: segment.title, contractMode: order.projectScope?.mode, operatorName, arrivalRoute: arrivalRoute(basis, bill) }));
       }
       return query.summary ? { ...page, dispatch } : page;
     });
   }
-  get(principal: CorePrincipal, enterpriseId: string, kind: WaybillRecordKind, id: string) {
+  get(principal: CorePrincipal, enterpriseId: string, kind: WaybillRecordKind, id: string, arrival = false) {
+    if (arrival && kind !== "waybill") planConflict("仅运单可查询到达后的办理方向");
     return this.read(principal, enterpriseId, async context => {
       const record = WaybillRecordSchema.parse({ kind, value: await this.workflow.get(context, kind, id) });
-      await this.assertReadIn(context, enterpriseId, record); return record;
+      const basis = await this.readBasis(context, enterpriseId, record);
+      if (arrival && basis && record.kind === "waybill") record.arrivalRoute = arrivalRoute(basis, record.value);
+      return record;
     });
   }
   async taskIn(context: WaybillsContext, enterpriseId: string, commissionId: string) {

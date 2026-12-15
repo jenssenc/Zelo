@@ -5,6 +5,7 @@ import { Id } from "../enterprise-contracts";
 import { compare, decimal, exact } from "../billing/decimal";
 import { planConflict, positionAvailability, quantity } from "../transport-plans/rules";
 import type { Waybill } from "../waybills/contracts";
+import { arrivalRoute } from "../waybills/context";
 import { DeliveryOptionsSchema, DeliveryPreparationSchema, DispositionOptionsSchema, DispositionPreparationSchema, ExceptionRecordKind, ExceptionsQuery, ExceptionsReceiptLookup, FulfillmentStatusSchema,
   OperatorExceptionsQuery, ProjectFulfillmentStatusSchema, type ExceptionRecord, type FulfillmentStatus, type ProjectFulfillmentStatus } from "./contracts";
 import type { ExceptionsContext, ExceptionsDependencies, ExceptionsExecution } from "./ports";
@@ -106,8 +107,8 @@ export class MultimodalExceptionsService {
         if (!waybillId) {
           // 整单选择只收集正向最终段，逆向实到仍沿原退回处置办理。
           if (candidate.reverseExecution) continue;
-          const { plan } = await this.workflow.waybill(context, candidate.id);
-          if (plan.flows.some(flow => flow.sources.some(source => source.flowId === candidate.flowId))) continue;
+          const scope = await this.workflow.waybill(context, candidate.id);
+          if (arrivalRoute(scope, scope.waybill) !== "destination") continue;
         }
         const { waybill } = await this.workflow.finalWaybill(context, candidate.id);
         rows.push({ waybillId: waybill.id, waybillRevision: waybill.revision, number: waybill.number, arrivedAt: waybill.arrivedAt!, node: waybill.receiver.node,

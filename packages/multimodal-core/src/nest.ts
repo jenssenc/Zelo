@@ -553,7 +553,7 @@ export class MultimodalController {
   @Get(HTTP.waybillsPage.path) @Header("Cache-Control", "no-store")
   waybillsPage(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsPage(who, params, query)); }
   @Get(HTTP.waybillsGet.path) @Header("Cache-Control", "no-store")
-  waybillsGet(@Param() params: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsGet(who, params)); }
+  waybillsGet(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsGet(who, params, query)); }
   @Get(HTTP.waybillsTasks.path) @Header("Cache-Control", "no-store")
   waybillsTasks(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsTasks(who, params, query)); }
   @Get(HTTP.waybillsTask.path) @Header("Cache-Control", "no-store")

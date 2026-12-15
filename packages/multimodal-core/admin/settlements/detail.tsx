@@ -1,5 +1,7 @@
 /** 原账详情及财务结单读取；退款、收入、款项和票据状态分别显示，不合并为单个已完成标记。 */
-import { columnRole, RowAction, ShortCode } from "../list-ui";
+import { columnRole, RowAction, RowActions, ShortCode } from "../list-ui";
+import { ContractFulfillmentItems } from "../exceptions/shared";
+import { FulfillmentStatusSchema } from "../../src/exceptions/contracts";
 import { CloseoutContractFeeReview } from "./closeout-review";
 import { useFinanceObserver } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
@@ -211,6 +213,28 @@ function SettlementDetail() {
     </QueryState>
   </RecordDetailLayout>;
 }
+/** 当前履约回查独立核权，不能改写已保存报告或据此确认财务结清。 */
+function TransportCloseoutWork({ enterpriseId, orderId, disabled }: { enterpriseId: string; orderId: string; disabled: boolean }) {
+  const { navigate } = useSettlementNavigation(), { request, queryKey } = useCoreRequest();
+  const [expanded, setExpanded] = useState(false);
+  const status = useQuery({ queryKey: [...queryKey, "exception-fulfillment", enterpriseId, orderId], enabled: expanded && !disabled,
+    retry: false, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      const source = FulfillmentStatusSchema.parse(await request(`/enterprises/${enterpriseId}/transport-fulfillment`, { signal, params: { orderId } }));
+      if (source.orderId !== orderId) throw new Error("履约明细与当前结单合同不符");
+      return source;
+    } });
+  const current = status.data?.orderId === orderId && !status.isPlaceholderData && status.isSuccess ? status.data : undefined;
+  return <ListSection title="运输履约">
+    <RowActions>
+      <RowAction disabled={disabled} onClick={() => setExpanded(!expanded)}>{expanded ? "收起履约明细" : "查看当前货量和未决事项"}</RowAction>
+      <RowAction disabled={disabled} onClick={() => navigate("exceptions-order", { enterpriseId, orderId, side: "owner" })}>签收与异常</RowAction>
+    </RowActions>
+    {expanded && <QueryState loading={status.isPending} error={status.error} onRetry={() => status.refetch({ throwOnError: true })}>
+      {current && <ContractFulfillmentItems enterpriseId={enterpriseId} status={current} locked={disabled || status.isFetching} />}
+    </QueryState>}
+  </ListSection>;
+}
+
 export function SettlementCloseoutPage() {
   const { params } = useSettlementNavigation(); return <SettlementCloseout key={JSON.stringify([params.enterpriseId, params.businessKind, params.businessId])} />;
 }
@@ -276,7 +300,7 @@ function SettlementCloseout() {
     { id: "export", kind: "command", label: "导出当前报告", intent: "review", disabled: !value || query.isFetching || downloading, execute: () => download(null) }
   ]}>
     {Boolean(downloadError) && <Alert type="error" title="结单导出未完成" description={enterpriseOperationFailure(downloadError)} />}
-    <FormSection title="结单业务"><Form.Item name="kind" label="业务类型" rules={[{ required: true }]}><Select options={options({ transport: "运输主订单", service: "独立服务委托" })} /></Form.Item>
+    <FormSection title="结单业务"><Form.Item name="kind" label="业务类型" rules={[{ required: true }]}><Select options={options({ transport: "运输合同", service: "独立服务委托" })} /></Form.Item>
       <Form.Item name="id" label="原业务编号" dependencies={["kind"]} rules={[
         { required: true, message: "请输入完整合同号或独立服务编号" },
         ({ getFieldValue }) => ({ validator: async (_, input?: string) => {
@@ -296,6 +320,8 @@ function SettlementCloseout() {
       ]} />{value.originalReportChanged && <Alert type="warning" title="原报告后出现账务或依据变化，财务已重开待处理" />}
         {value.current.reasons.map((reason, index) => <Alert key={`${index}:${reason}`} type="info" title={reason} />)}</ListSection>
       {value.current.contractFees && <CloseoutContractFeeReview value={value.current.contractFees} disabled={query.isFetching || downloading} />}
+      {value.current.business.kind === "transport" && can("exceptions:read") && <TransportCloseoutWork key={value.current.business.id}
+        enterpriseId={enterpriseId} orderId={value.current.business.id} disabled={query.isFetching || downloading} />}
       <ListSection title="实际费用余额"><Table rowKey="chargeId" pagination={false} dataSource={value.current.balances} columns={[
         { title: "费用编号", dataIndex: "chargeId", ...columnRole.primary(168), render: feeLink }, { title: "确认净额", key: "net", ...columnRole.money(126), render: (_, row) => money(row.amounts.net) }, { title: "含税额", key: "gross", ...columnRole.money(126), render: (_, row) => money(row.amounts.gross) },
         { title: "净收付", key: "settled", ...columnRole.money(126), render: (_, row) => money(row.settledGross) }, { title: "待收付／应退", key: "balance", ...columnRole.money(126), render: (_, row) => money(row.outstandingGross) }

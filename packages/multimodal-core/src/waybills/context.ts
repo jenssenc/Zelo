@@ -26,6 +26,23 @@ export type WaybillExecutionScope = { order: Order; commission: Commission; segm
   | { order: Order; commission: Commission | null; segment: PlanSegment; plan: ReverseExecutionScope["plan"]; project: null; reverse: ReverseExecutionScope };
 export type WaybillBasis = Pick<Waybill, "tenantId" | "enterpriseId" | "operatorEnterpriseId" | "orderId" | "planId" | "segmentId" | "flowId"
   | "mode" | "commissionId" | "commissionVersion" | "reverseExecution"> & { id?: string; projectExecution?: ProjectExecutionReference };
+/** 直签某一段的合同终点可能只是中转站。以整票原计划的货物流向和终点版本裁定。 */
+export function arrivalRoute(scope: WaybillExecutionScope, bill: Waybill) {
+  if (bill.state !== "arrived") return undefined;
+  if (!bill.arrivedAt) return "review";
+  if (scope.reverse || bill.reverseExecution) return "reverse";
+  const { order, plan, project } = scope;
+  const segment = plan.segments.find(item => item.id === bill.segmentId);
+  if (!segment || order.payload.kind !== "transport" || order.id !== bill.orderId || order.tenantId !== bill.tenantId
+    || plan.id !== bill.planId || !["confirmed", "superseded"].includes(plan.state)
+    || !plan.flows.some(flow => flow.id === bill.flowId && flow.segmentId === segment.id)
+    || bill.receiver.node?.id !== segment.to.id || bill.receiver.node.version !== segment.to.version) return "review";
+  if (plan.flows.some(flow => flow.sources.some(source => source.flowId === bill.flowId))) return "transfer";
+  const destination = project ? project.project.segments.at(-1)?.to : order.payload.destination.node;
+  if (project && !destination || destination && (destination.id !== segment.to.id || destination.version !== segment.to.version)) return "review";
+  return "destination";
+}
+
 export class WaybillsWorkflow {
   constructor(readonly execution: WaybillsExecution, readonly dependencies: WaybillsDependencies, readonly clock: () => Date) {}
   context(principal: CorePrincipal, scope: Omit<WaybillsContext, "principal">): WaybillsContext {

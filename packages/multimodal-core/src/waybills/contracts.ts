@@ -83,8 +83,10 @@ export const RegisterCarrierDocument = CarrierDocumentSchema.omit({ id: true, te
   updatedBy: true, updatedAt: true, state: true, externalConnection: true }).extend({ operationId: Id }).strict();
 export const WaybillRecordKind = z.enum(["trip", "waybill", "capacity", "document", "booking"]);
 export type WaybillRecordKind = z.infer<typeof WaybillRecordKind>;
+/** 当前到达运单的去向提示，不属于持久化运单，不表示已经转移保管或签收。 */
+export const ArrivalRoute = z.enum(["transfer", "destination", "reverse", "review"]);
 export const WaybillRecordSchema = z.discriminatedUnion("kind", [z.object({ kind: z.literal("trip"), value: TripSchema }).strict(),
-  z.object({ kind: z.literal("waybill"), value: WaybillSchema }).strict(), z.object({ kind: z.literal("capacity"), value: CapacityReservationSchema }).strict(),
+  z.object({ kind: z.literal("waybill"), value: WaybillSchema, arrivalRoute: ArrivalRoute.optional() }).strict(), z.object({ kind: z.literal("capacity"), value: CapacityReservationSchema }).strict(),
   z.object({ kind: z.literal("document"), value: CarrierDocumentSchema }).strict(), z.object({ kind: z.literal("booking"), value: BookingSchema }).strict()]);
 export type WaybillRecord = z.infer<typeof WaybillRecordSchema>;
 export interface WaybillRecordMap { trip: Trip; waybill: Waybill; capacity: CapacityReservation; document: CarrierDocument; booking: Booking }
@@ -97,7 +99,7 @@ export const WaybillsQuery = z.object({ kind: WaybillRecordKind, orderId: Id.opt
 export type WaybillsQuery = z.infer<typeof WaybillsQuery>;
 /** 仅供调度列表，不能作为办理依据或回填原运单。 */
 export const DispatchSummary = z.object({ waybillId: Id, revision: TransportRevision, segmentId: Id, segmentTitle: PlanSegment.shape.title,
-  contractMode: ProjectMode.optional(), operatorName: title.optional() }).strict();
+  contractMode: ProjectMode.optional(), operatorName: title.optional(), arrivalRoute: ArrivalRoute.optional() }).strict();
 export const WaybillsPage = z.object({ rows: z.array(WaybillRecordSchema), total: z.number().int().min(0),
   dispatch: z.array(DispatchSummary).max(100).optional() }).strict();
 export const WaybillTaskSchema = z.object({ tenantId: PlatformId, enterpriseId: Id, ownerEnterpriseId: Id, orderId: Id, orderNumber: title,

@@ -11,6 +11,10 @@ export { at, destination, modeLabels, options, permit, unitLabels, useTransportN
 export { dateField, noteField, quantityField, numericField, textField, ReferenceSelect } from "../transport-resources/fields";
 import { useEnterpriseWorkAccess } from "../directory-shared";
 export const useDispatchAccess = (enterpriseId: string) => useEnterpriseWorkAccess(enterpriseId, "dispatch");
+export function executionStatus(state: string, route?: Extract<WaybillRecord, { kind: "waybill" }>["arrivalRoute"]) {
+  if (state === "arrived" && route) return ({ transfer: "到达中转点", destination: "到达交付地", reverse: "逆向到达", review: "到达待核" })[route];
+  return waybillStates[state] ?? state;
+}
 
 export function assignedResource(value: import("../../src/waybills/contracts").WaybillAssignment) {
   switch (value.mode) {
