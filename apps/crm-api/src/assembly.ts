@@ -8,7 +8,7 @@ import {
   composePlatformCoreAdmission, composePlatformCoreBindings, composePlatformCoreManagement,
   composePlatformCoreManagementReads, createPlatformCoreCatalogueReader, composePlatformCoreSessionReader,
   composePlatformCoreScopeReader, composePlatformCoreHttpAccess, composePlatformCorePackageAssembly, composePlatformCoreAiConfiguration,
-  createPlatformCorePackageAudit, type CoreHostHttpApplication
+  createPlatformCorePackageAudit, type CoreHostHttpApplication, type PlatformCorePrincipalObservation
 } from "@rental-os/platform-core-host";
 import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-os/platform-api/database";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
@@ -30,6 +30,9 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   packageOptions: CrmCorePackageOptions = {}, integrations?: () => TenantIntegrationService, reminderWorkerConfigured = false) {
   const lock = CoreDeploymentLockSchema.parse(input), pin = selectCrmDeployment(lock);
   const dependencies = createPublicCoreDependencies<PublicDatabaseTransaction>(database);
+  const principalObservation: PlatformCorePrincipalObservation<PublicDatabaseTransaction> = {
+    read: (tx, request) => dependencies.users.readCurrentIdentityInMysqlTransaction(tx, request)
+  };
   const platformPlan = createPublicPlatformDataPlan();
   if (!isDeepStrictEqual(lock.platform.data, platformPlan.data))
     throw new Error("CRM 部署锁的公共数据基线与当前宿主不一致");
@@ -44,7 +47,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
     bindCatalogue({ observations: observation(transaction) }));
   const deploymentForTransaction = (transaction: PublicDatabaseTransaction): CoreDeploymentAvailability =>
     transactionCatalogues(transaction).availability;
-  const crm = composeCrmPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction,
+  const crm = composeCrmPlatformHost<PublicDatabaseTransaction>({ ...dependencies, principalObservation, deploymentForTransaction,
     reminderWorkerConfigured,
     attachmentAssets: tx => tx.fileAsset,
     deployment: {
@@ -59,7 +62,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const bindCatalogue = createCoreDeployedCatalogueFactory({ lock, registrations: [{ manifest, server: crm.server }], http: [http] });
   const catalogue = bindCatalogue({ observations: observation(database) });
   const shared = { ...dependencies, deployment: catalogue.availability, deploymentForTransaction };
-  const selected = { ...dependencies, catalogue, deploymentForTransaction };
+  const selected = { ...dependencies, principalObservation, catalogue, deploymentForTransaction };
   bindings = composePlatformCoreBindings({ ...shared, registrations: catalogue.registrations });
   const aiConfiguration = composePlatformCoreAiConfiguration(selected);
   // 细粒度正式工厂避免再构造第二个绑定运行时；其句柄不能跨实例解析。
@@ -70,7 +73,7 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
       bindings, registered: createPlatformCoreCatalogueReader(selected), reads: composePlatformCoreManagementReads(shared)
     },
     session: composePlatformCoreSessionReader(selected),
-    scope: composePlatformCoreScopeReader({ ...shared, catalogue }), http: catalogue.http,
+    scope: composePlatformCoreScopeReader(selected), http: catalogue.http,
     authorizeHttp: composePlatformCoreHttpAccess(selected)
   };
   const attachments = integrations && createCrmAttachmentRuntime<PublicDatabaseTransaction>({

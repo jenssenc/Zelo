@@ -1,5 +1,7 @@
 # 公共平台与 Core 宿主
 
+MySQL 宿主可显式向成员目录、范围读取和管理端 HTTP 准入传入 [principalObservation](src/ports.ts)。每次主体复验仍在同一事务使用[原身份仓储](../platform-server/src/modules/platform/platform-identity.repository.ts)重新读取当前会话及完整账号关系，继续核定有效期、原角色与权限。CRM 独立宿主及 Rental 组合宿主也将该读取器传给原范围及已登记的 CRM 只读浏览。经营空间成员资格仍由业务原投影读取。旧宿主省略时沿原 ORM 入口，已选择的读取器失败时终止本次读取。
+
 客户网站采用公共租户账号时，从 `/client-access` 选择 [composePlatformClientCoreHttpAccess](src/platform-client-core-http-access.ts)，配合[显式客户认证与 Guard](../platform-server/src/modules/client-auth/README.md)。它复用原 Core 授权／成员／部署和统一期限，领域客户关系及提交点仍由 Core 核验，不将 `client` 转换成 `operator`。
 
 `@rental-os/platform-core-host` 把标准 Core 授权、绑定和 HTTP 接到真实公共身份、当前角色、有限数据库事务、订阅与审计。它不依赖 `apps/api`、Rental、shared 行业合同或生成的 Prisma 模型。具体 Core 和所需数据观察由宿主显式选择。[正式出口](package.json) · [公共身份服务](../platform-server/README.md) · [Core 合同](../core-contracts/README.md)

@@ -17,7 +17,7 @@ import { composePlatformCorePackageAssembly, createPlatformCorePackageAudit,
   createPlatformCoreCatalogueReader, composePlatformCoreRemovalReader, composePlatformCoreManagementReads,
   composePlatformCoreScopeReader, composePlatformCoreHttpAccess, composePlatformCoreAiConfiguration, type CoreHostHttpApplication,
   createPlatformCorePackageAssemblyHttpAccess, createPlatformCoreHttpAccess, CoreHostPermissionStartup,
-  type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
+  type PlatformCorePrincipalObservation, type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
 import { readPublicSubscriptionTerm } from "@rental-os/platform-server/subscription-reader";
 import { readBoundedMedia } from "@rental-os/platform-server/media";
 import type { RegisteredCoreHttpAccess } from "@rental-os/platform-server";
@@ -194,7 +194,11 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
       database, term: dependencies.term, configuration: foundation.coreConfiguration, deploymentForTransaction, admissionForTransaction
     })
   });
-  const platformHost = composeRentalPlatformHost<RentalDatabaseTransaction>({ database,
+  // 联邦会话和本地会话沿同一原认证实例复验，空间成员投影仍由 Rental 单独读取。
+  const principalObservation: PlatformCorePrincipalObservation<RentalDatabaseTransaction> = {
+    read: (tx, request) => rental.authSource.readCurrentIdentityInMysqlTransaction(tx, request)
+  };
+  const platformHost = composeRentalPlatformHost<RentalDatabaseTransaction>({ database, principalObservation,
     users: rental.authSource, configuration: rental.foundation.coreConfiguration, term: dependencies.term,
     deploymentForTransaction,
     deployment: {
@@ -202,7 +206,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
       requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)
     }
   });
-  const bound = additional.map(item => ({ item, value: item.bind({ database, users: rental.authSource,
+  const bound = additional.map(item => ({ item, value: item.bind({ database, users: rental.authSource, principalObservation,
     resolveTransaction: (handle, scope) => {
       if (!bindings) throw new Error("Core绑定运行时尚未完成同宿主装配");
       return bindings.resolveTransaction(handle, scope);
@@ -230,7 +234,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
     readAdmission: coreId => database.$transaction(async transaction =>
       (await admissionForTransaction(transaction).readCurrent(coreId)).state, { isolationLevel: "ReadCommitted" }),
     ...(input.aiMode === "enabled" ? { aiDependencies: input.ai.removalDependencies } : {}) });
-  const selected = { ...dependencies, users: rental.authSource, catalogue, deploymentForTransaction };
+  const selected = { ...dependencies, users: rental.authSource, principalObservation, catalogue, deploymentForTransaction };
   const current = { ...selected, deployment: catalogue.availability };
   // 沿公共正式工厂保留唯一绑定实例，额外Core只能解析它实际发出的原事务句柄。
   bindings = composePlatformCoreBindings({ ...current, registrations: catalogue.registrations,
@@ -241,7 +245,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
     admission: composePlatformCoreAdmission(current), management: composePlatformCoreManagement(current), bindings,
     registered: createPlatformCoreCatalogueReader(selected), reads: composePlatformCoreManagementReads(current),
     removal: composePlatformCoreRemovalReader({ ...selected, platform: input.extendRemoval ? input.extendRemoval(originalRemoval) : originalRemoval })
-  }, session: composeRentalCoreSessionReader({ database, authSource: rental.authSource, catalogue }),
+  }, session: composeRentalCoreSessionReader({ database, authSource: rental.authSource, catalogue, principalObservation }),
   scope: composePlatformCoreScopeReader(current), http: catalogue.http, authorizeHttp: composePlatformCoreHttpAccess(selected) };
   const packages = composePlatformCorePackageAssembly({ database, users: rental.authSource, catalogue,
     audit: createPlatformCorePackageAudit<RentalDatabaseTransaction>(),

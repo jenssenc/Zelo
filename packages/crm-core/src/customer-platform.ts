@@ -30,6 +30,7 @@ const opportunityOperations: Record<NonNullable<CrmCustomerExecutionRequest["opp
 
 export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(input: {
   principals: PlatformPrincipalAuthority<Tx>; access: PlatformCoreAccess<Tx>; audit: PlatformCoreBusinessAudit<Tx>;
+  readPrincipals?: PlatformPrincipalAuthority<Tx>;
 }) {
   return {
     async authorize(transaction: Tx, request: CrmCustomerExecutionRequest,
@@ -48,7 +49,7 @@ export function createCrmCustomerAuthority<Tx extends PlatformCoreTransaction>(i
         || (transactionKind === "pending_inbox") !== Boolean(request.pendingTaskInbox)))
         throw new CrmError("denied", "当前操作与只读客户事务不一致");
       const lease = shared && request.principal.audience === "operator"
-        ? await input.principals.lockRead(transaction, { ...request.principal, audience: request.principal.audience })
+        ? await (input.readPrincipals ?? input.principals).lockRead(transaction, { ...request.principal, audience: request.principal.audience })
         : await input.principals.lock(transaction, request.principal, request.principal.tenantId);
       if (request.customerHandoff && (resource !== "customer" || request.action === "create"))
         throw new CrmError("denied", "客户交接必须使用原交接授权入口");

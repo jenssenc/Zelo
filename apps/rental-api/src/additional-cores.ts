@@ -26,6 +26,7 @@ import type { RentalDatabaseClient, RentalDatabaseTransaction } from "./database
 
 export interface RentalHostCoreContext {
   readonly database: RentalDatabaseClient;
+  readonly principalObservation?: PlatformCoreApplicationInput<RentalDatabaseTransaction>["principalObservation"];
   readonly users: RentalAuthenticationSource & Pick<RentalApplication["authSource"], "findUserByIdInMysqlTransaction">;
   readonly audit: PlatformCoreBusinessAudit<RentalDatabaseTransaction>;
   readonly term: PlatformCoreTermPolicy<RentalDatabaseTransaction>;

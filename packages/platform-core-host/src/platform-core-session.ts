@@ -1,6 +1,6 @@
 /** 原会话下读取本人Core使用权及当前租户管理候选；角色和授权仍来自原锁定事实。 */
 import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
-import type { PlatformCoreTransaction, PlatformCoreUsers } from "./ports";
+import type { PlatformCorePrincipalObservation, PlatformCoreTransaction, PlatformCoreUsers } from "./ports";
 import { CoreSessionContextSchema, CoreSessionSummarySchema, MemberCoreAssignmentSchema, TenantCoreGrantSchema,
   corePermissionCode, type CoreSessionContext } from "@rental-os/core-contracts";
 import type { CoreDeployedCatalogue } from "@rental-os/core-host";
@@ -20,10 +20,11 @@ export interface PlatformCoreSessionPermissionProjection<Tx extends PlatformCore
 export function composePlatformCoreSessionReader<Tx extends PlatformCoreTransaction>(input: {
   database: CoreHostSqlClient<Tx>;
   users: PlatformCoreUsers<Tx>;
+  principalObservation?: PlatformCorePrincipalObservation<Tx>;
   catalogue: CoreDeployedCatalogue;
   permissionProjection?: PlatformCoreSessionPermissionProjection<Tx>;
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.principalObservation);
   const projection = input.permissionProjection;
   if (projection && (!input.catalogue.registrations.has(projection.coreId) || typeof projection.project !== "function"))
     throw new Error("Core 会话权限投影必须属于已登记的 Core 并提供真实读取器");

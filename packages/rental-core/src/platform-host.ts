@@ -7,7 +7,7 @@ import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { PlatformCoreAccess, type PlatformCoreTermPolicy, type PlatformCoreTransaction,
-  type PlatformCoreUsers } from "@rental-os/platform-core-host";
+  type PlatformCorePrincipalObservation, type PlatformCoreUsers } from "@rental-os/platform-core-host";
 import type { TenantRentalProfile, TenantRentalBusinessSettings } from "./contracts";
 import { createRentalServer, isRentalCoreScope, RENTAL_CORE_ID } from "./server";
 import { readRentalRemoval } from "./mysql-removal";
@@ -29,13 +29,14 @@ export interface RentalPlatformConfiguration<Tx extends PlatformCoreTransaction>
 export function composeRentalPlatformHost<Tx extends PlatformCoreTransaction>(input: {
   database: CoreHostSqlClient<Tx>;
   users: RentalPlatformUsers<Tx>;
+  principalObservation?: PlatformCorePrincipalObservation<Tx>;
   configuration: RentalPlatformConfiguration<Tx>;
   term: PlatformCoreTermPolicy<Tx>;
   deployment: CoreDeploymentAvailability;
   /** SQL 宿主用调用方原事务观察部署，避免持主体锁时再等待根连接。 */
   deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.principalObservation);
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
 
   const requireScope = async (transaction: Tx, user: SystemUserRow, scope: CoreScopeReference) => {

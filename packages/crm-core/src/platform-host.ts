@@ -5,7 +5,7 @@ import { isCoreVersionSupported, type CoreBinding, type CorePrincipal, type Core
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
 import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
 import { PlatformCoreAccess, type PlatformCoreBusinessAudit, type PlatformCoreTransaction,
-  type PlatformCoreUsers, type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
+  type PlatformCoreUsers, type PlatformCorePrincipalObservation, type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import { CRM_CORE_ID, CRM_DATA_READABLE, CrmError, type CrmConfiguration } from "./contracts";
@@ -80,6 +80,7 @@ function sameBinding(left: CoreBinding | undefined, right: CoreBinding | undefin
 export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input: {
   database: CoreHostSqlClient<Tx> & Pick<Tx, "$queryRaw">;
   users: PlatformCoreUsers<Tx> & AutomationIdentityReader<Tx>;
+  principalObservation?: PlatformCorePrincipalObservation<Tx>;
   audit: PlatformCoreBusinessAudit<Tx>;
   term: PlatformCoreTermPolicy<Tx>;
   deployment: CoreDeploymentAvailability;
@@ -92,6 +93,8 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
   reminderWorkerConfigured?: boolean;
 }): CrmPlatformHost<Tx> {
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const readPrincipals = input.principalObservation
+    ? new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.principalObservation) : principals;
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
   const reminderGeneration = createMysqlCrmTaskReminderGeneration({ database: input.database,
     authorize: async (tx, member, kind) => {
@@ -162,7 +165,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     if (request.principal.audience !== "operator" || request.scope.coreId !== CRM_CORE_ID || request.scope.container
       || request.scope.tenantId !== request.principal.tenantId)
       throw new CrmError("denied", "CRM 范围不符合当前租户主体");
-    const lease = await principals.lockRead(transaction, { ...request.principal, audience: request.principal.audience });
+    const lease = await readPrincipals.lockRead(transaction, { ...request.principal, audience: request.principal.audience });
     const authorize = async () => {
       const user = await lease.revalidate();
       if (user.isSaasAdmin) throw new CrmError("denied", "SaaS 管理身份不读取租户 CRM 业务配置");
@@ -195,7 +198,7 @@ export function composeCrmPlatformHost<Tx extends PlatformCoreTransaction>(input
     await scope.revalidate();
     return configuration;
   }, { isolationLevel: "ReadCommitted" });
-  const customerAuthority = createCrmCustomerAuthority({ principals, access, audit: input.audit });
+  const customerAuthority = createCrmCustomerAuthority({ principals, readPrincipals, access, audit: input.audit });
   const leadAuthority = createCrmLeadAuthority({ principals, access });
   const leadExecution = createMysqlCrmLeadExecution({ database: input.database, users: input.users,
     access, audit: input.audit, authorize: leadAuthority.authorize,

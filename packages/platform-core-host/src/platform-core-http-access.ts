@@ -1,6 +1,6 @@
 /** 原Guard接入已登记Core HTTP的粗准入；对象/容器、提交点和本人原收据仍由所属Core复核。 */
 import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
-import type { PlatformCoreTransaction, PlatformCoreUsers, PlatformCoreTermPolicy } from "./ports";
+import type { PlatformCorePrincipalObservation, PlatformCoreTransaction, PlatformCoreUsers, PlatformCoreTermPolicy } from "./ports";
 import type { CoreDeployedCatalogue, CoreDeploymentAvailability } from "@rental-os/core-host";
 import { CoreAccessError } from "@rental-os/core-host";
 import type { CoreHttpPolicy } from "@rental-os/core-contracts";
@@ -11,11 +11,12 @@ import { PlatformCoreAccess } from "./platform-core-access";
 export function composePlatformCoreHttpAccess<Tx extends PlatformCoreTransaction>(input: {
   database: CoreHostSqlClient<Tx>;
   users: PlatformCoreUsers<Tx>;
+  principalObservation?: PlatformCorePrincipalObservation<Tx>;
   term: PlatformCoreTermPolicy<Tx>;
   catalogue: CoreDeployedCatalogue;
   deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.principalObservation);
   const access = new PlatformCoreAccess<Tx>(input.term, input.catalogue.availability, input.deploymentForTransaction);
   return async (method: string, url: string): Promise<CoreHttpPolicy> => {
     const actor = principals.current();

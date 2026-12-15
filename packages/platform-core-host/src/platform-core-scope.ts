@@ -1,6 +1,6 @@
 /** 原会话和Core使用权包围真实范围/就绪读取；Core自持事务，宿主不在外层持锁调用它。 */
 import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
-import type { PlatformCoreTransaction, PlatformCoreUsers, PlatformCoreTermPolicy } from "./ports";
+import type { PlatformCorePrincipalObservation, PlatformCoreTransaction, PlatformCoreUsers, PlatformCoreTermPolicy } from "./ports";
 import { CORE_SCOPE_HTTP, CoreScopeResolutionSchema, CoreReadinessSchema, isCoreVersionSupported, matchesCoreScope,
   type CoreScopeObservation, type CoreScopeReference } from "@rental-os/core-contracts";
 import { CoreAccessError, coreBindingScopeKey, type CoreDeployedCatalogue, type CoreDeploymentAvailability } from "@rental-os/core-host";
@@ -10,11 +10,12 @@ import { PlatformCoreAccess } from "./platform-core-access";
 export function composePlatformCoreScopeReader<Tx extends PlatformCoreTransaction>(input: {
   database: CoreHostSqlClient<Tx>;
   users: PlatformCoreUsers<Tx>;
+  principalObservation?: PlatformCorePrincipalObservation<Tx>;
   term: PlatformCoreTermPolicy<Tx>;
   catalogue: CoreDeployedCatalogue;
   deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.principalObservation);
   const access = new PlatformCoreAccess<Tx>(input.term, input.catalogue.availability, input.deploymentForTransaction);
   return async (value: unknown): Promise<CoreScopeObservation> => {
     const parsed = CORE_SCOPE_HTTP.request.parse(value), actor = principals.current();

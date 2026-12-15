@@ -44,5 +44,6 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   }, cores: multimodal.communications.cores, outbound: [multimodal.communications.outbound], eventRetention: [multimodal.communications.retention] });
   return { multimodal, automation,
     clientHttp: composePlatformClientCoreHttpAccess<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }),
-    application: composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction }) };
+    application: composePlatformCoreApplication<PublicDatabaseTransaction>({ ...dependencies, catalogue, deploymentForTransaction,
+      principalObservation: { read: (tx, request) => dependencies.users.readCurrentIdentityInMysqlTransaction(tx, request) } }) };
 }
