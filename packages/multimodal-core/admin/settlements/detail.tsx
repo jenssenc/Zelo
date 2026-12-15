@@ -1,6 +1,8 @@
 /** 原账详情及财务结单读取；退款、收入、款项和票据状态分别显示，不合并为单个已完成标记。 */
 import { columnRole, RowAction, RowActions, ShortCode } from "../list-ui";
-import { ContractFulfillmentItems } from "../exceptions/shared";
+import { ContractFulfillmentItems, exceptionStates } from "../exceptions/shared";
+import { documentTypes, transportUnit, waybillStates } from "../waybills/shared";
+import type { Closeout } from "../../src/settlements/contracts";
 import { FulfillmentStatusSchema } from "../../src/exceptions/contracts";
 import { CloseoutAdditionalFeeReview, CloseoutContractFeeReview, CloseoutLines, CloseoutSettlementReview } from "./closeout-review";
 import { additionalChargeFromChargeAction } from "./additional-charge-bases";
@@ -251,6 +253,54 @@ const obligationStatus = new Map([
   ["difference_pending", "票据差异待核"], ["request_pending", "申请处理中"], ["dispute_pending", "争议待处理"],
   ["basis_partial", "部分已核准"], ["outstanding", "尚未齐备"], ["balanced", "已核平"]
 ]);
+const reportDocumentNames = new Map<string, string>(Object.entries({ ...documentTypes, waybill: "运单", delivery: "签收回单",
+  transport_document_draft: "运输单证草稿", service_delivery: "服务回执" }));
+const serviceEvidenceStates = new Map([["submitted", "待验收"], ["accepted", "已验收"], ["disputed", "验收有异议"]]);
+
+function CloseoutEvidence({ report, disabled }: { report: Closeout; disabled: boolean }) {
+  const { navigate, can } = useSettlementNavigation(), { enterpriseId, details } = report;
+  if (!details) return null;
+  const service = report.business.kind === "service", rows = details.quantities;
+  const open = (kind: string, recordId: string) => {
+    const link = (page: string, permission: string, recordKind: string) => can(permission)
+      ? <RowAction disabled={disabled} onClick={() => navigate(page, { enterpriseId, kind: recordKind, recordId })}>查看原件</RowAction> : "—";
+    if (kind === "service_delivery") return link("orders-detail", "orders:read", "delivery");
+    if (kind === "delivery" || kind === "incident") return link("exceptions-detail", "exceptions:read", kind);
+    if (kind === "transport_document_draft") return link("transport-plans-detail", "plans:read", "document");
+    if (kind === "waybill") return link("waybills-detail", "waybills:read", "waybill");
+    return Object.prototype.hasOwnProperty.call(documentTypes, kind) ? link("waybills-detail", "waybills:read", "document") : "—";
+  };
+  const amount = (value?: string | null) => value ?? "待核";
+  const transfers = rows.some(row => row.handedOver !== undefined), terms = rows.some(row => row.terminatedDelivery !== undefined);
+  return <>
+    <ListSection title={service ? "服务验收" : "合同货量"}><Table rowKey="cargoId" dataSource={rows} pagination={{ pageSize: 10 }} columns={[
+      { title: service ? "服务项" : "货物", key: "cargo", ...columnRole.primary(163), render: (_, row) => row.title ?? <ShortCode value={row.cargoId} /> },
+      { title: "单位", key: "unit", ...columnRole.compact(64), render: (_, row) => service ? row.unit : transportUnit(row.unit) },
+      { title: "合同量", dataIndex: "contracted" },
+      ...(!service ? [{ title: "起点首接", dataIndex: "firstReceived", render: amount }] : []),
+      ...(transfers ? [{ title: "本段实收", dataIndex: "received", render: amount }, { title: "已交下段", dataIndex: "handedOver", render: amount }] : []),
+      ...(terms ? [{ title: "终止交付", dataIndex: "terminatedDelivery" }, { title: "终止后应交", dataIndex: "requiredDelivery" }] : []),
+      { title: service ? "客户已验收" : "净交付", dataIndex: "delivered", render: amount },
+      ...(!service ? [{ title: "退回", dataIndex: "returned", render: amount }, { title: "损失", dataIndex: "lost", render: amount }] : []),
+      { title: service ? "待验收" : "待履行", dataIndex: "remaining", render: amount }
+    ]} /></ListSection>
+    <ListSection title={service ? "验收回执" : "单证与回单"}><Table rowKey={row => `${row.kind}:${row.id}`} dataSource={details.documents} pagination={{ pageSize: 10 }} columns={[
+      { title: "单号 / 关联运单", key: "number", ...columnRole.primary(190), render: (_, doc) => doc.number ?? <ShortCode value={doc.id} /> },
+      { title: "类型", key: "kind", render: (_, doc) => reportDocumentNames.get(doc.kind) ?? "其他单证" },
+      { title: "状态", key: "state", ...columnRole.status(142), render: (_, doc) => (doc.kind === "delivery" ? exceptionStates[doc.state]
+        : doc.kind === "service_delivery" ? serviceEvidenceStates.get(doc.state) : doc.kind === "transport_document_draft" ? "草稿" : waybillStates[doc.state]) ?? "待核" },
+      { title: "版本", dataIndex: "version", ...columnRole.compact(70) },
+      { title: "操作", key: "open", render: (_, doc) => open(doc.kind, doc.id) }
+    ]} /></ListSection>
+    {!!details.exceptions.length && <ListSection title="异常事项"><Table rowKey="id" dataSource={details.exceptions} pagination={{ pageSize: 10 }} columns={[
+      { title: "异常说明", dataIndex: "summary", ...columnRole.primary(248) },
+      { title: "状态", key: "state", render: (_, row) => exceptionStates[row.state] ?? "待核" },
+      { title: "财务影响", dataIndex: "financialImpact", render: value => value === null ? "待核" : money(value) },
+      { title: "操作", key: "open", render: (_, row) => open("incident", row.id) }
+    ]} /></ListSection>}
+  </>;
+}
+
 function SettlementCloseout() {
   const observer = useFinanceObserver();
   const { params, can, navigate } = useSettlementNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<{ kind: "transport" | "service"; id: string }>();
@@ -295,7 +345,7 @@ function SettlementCloseout() {
     setDownloadError(undefined);
   }}><CorePage actions={[
     { id: "back", kind: "navigate", label: "返回财务", slot: "navigation", to: destination("settlements-enterprise", { enterpriseId }) },
-    ...(value?.current.business.kind === "transport" && can("orders:read") ? [{ id: "source-contract", kind: "navigate" as const, label: "查看原合同",
+    ...(value && can("orders:read") ? [{ id: "source-contract", kind: "navigate" as const, label: value.current.business.kind === "service" ? "查看服务合同" : "查看运输合同",
       disabled: downloading || query.isFetching, permissions: permit("orders:read"),
       to: destination("orders-detail", { enterpriseId, kind: "order", recordId: value.current.business.id }) }] : []),
     { id: "query", kind: "save", presentation: { control: "button" }, pending: editor.busy, disabled: downloading || query.isFetching, label: "读取当前结单", form, onSave: editor.submit, emphasis: "primary", permissions: permit("settlements:read") },
@@ -333,13 +383,7 @@ function SettlementCloseout() {
         { title: "净收付", key: "settled", ...columnRole.money(126), render: (_, row) => money(row.settledGross) }, { title: "待收付／应退", key: "balance", ...columnRole.money(126), render: (_, row) => money(row.outstandingGross) }
       ]} /></ListSection>
       {value.current.details && <>
-        <ListSection title="原货物数量"><Table rowKey="cargoId" dataSource={value.current.details.quantities} pagination={{ pageSize: 10 }} columns={[
-          { title: "货物", dataIndex: "cargoId" }, { title: "单位", dataIndex: "unit" }, { title: "合同量", dataIndex: "contracted" }, { title: "首接", dataIndex: "firstReceived", render: value => value ?? "待核" },
-          { title: "最终交付", dataIndex: "delivered", render: value => value ?? "待核" }, { title: "退回", dataIndex: "returned", render: value => value ?? "待核" },
-          { title: "损失", dataIndex: "lost", render: value => value ?? "待核" }, { title: "剩余", dataIndex: "remaining", render: value => value ?? "待核" }
-        ]} /></ListSection>
-        <ListSection title="单证与异常"><Table rowKey="id" dataSource={value.current.details.documents} pagination={{ pageSize: 10 }} columns={[{ title: "原单证", dataIndex: "id" }, { title: "类型", dataIndex: "kind" }, { title: "状态", dataIndex: "state" }, { title: "版本", dataIndex: "version" }]} />
-          <Table rowKey="id" dataSource={value.current.details.exceptions} pagination={{ pageSize: 10 }} columns={[{ title: "原异常", dataIndex: "id" }, { title: "状态", dataIndex: "state" }, { title: "说明", dataIndex: "summary" }, { title: "财务影响", dataIndex: "financialImpact", render: value => value === null ? "待核" : money(value) }]} /></ListSection>
+        <CloseoutEvidence report={value.current} disabled={query.isFetching || downloading} />
         <ListSection title="开票与收票核对"><Table rowKey={row => `${row.direction}:${row.chargeId}`} dataSource={value.current.details.invoiceObligations} pagination={{ pageSize: 10 }} columns={[
           { title: "原费用", dataIndex: "chargeId", ...columnRole.primary(168), render: feeLink }, { title: "方向", dataIndex: "direction", render: value => value === "outgoing" ? "对客销项" : "供应商来票" },
           { title: "剩余含税额", dataIndex: "remainingGross", render: value => value === null ? "待核" : money(value) }, { title: "状态", dataIndex: "state", ...columnRole.status(126), render: value => obligationStatus.get(value) ?? "待核" }, { title: "原依据", dataIndex: "evidence" }

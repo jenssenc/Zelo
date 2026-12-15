@@ -31,7 +31,8 @@ export async function serviceDetailsIn<Native extends object>(context: CloseoutD
       .filter(value => value.lineId === line.lineId && value.unit === line.unit), value => value.quantity);
     const remaining = subtract(decimal(line.quantity), accepted);
     if (fulfillment.fulfillmentComplete !== null && compare(remaining, exact(0n)) < 0) settlementConflict("原客户验收累计超过服务合同范围");
-    return { cargoId: line.lineId, unit: line.unit, contracted: line.quantity, firstReceived: null, delivered: quantity(accepted),
+    const title = order.payload.kind === "service" ? order.payload.services.find(item => item.lineId === line.lineId)?.title : undefined;
+    return { cargoId: line.lineId, ...(title ? { title } : {}), unit: line.unit, contracted: line.quantity, firstReceived: null, delivered: quantity(accepted),
       returned: null, lost: null, remaining: fulfillment.fulfillmentComplete === null ? null : quantity(remaining) };
   }).sort((a, b) => a.cargoId < b.cargoId ? -1 : a.cargoId > b.cargoId ? 1 : 0);
   return { quantities, documents: deliveries.map(value => ({ id: value.id, kind: "service_delivery", state: value.state, version: String(value.revision) })),

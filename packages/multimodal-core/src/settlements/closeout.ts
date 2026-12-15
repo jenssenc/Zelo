@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
-import { AllocateDirectCost, BusinessReference, CloseoutAdditionalFee, CloseoutContractFees, CloseoutDetails, CloseoutSchema, CloseoutViewSchema, CostAllocationSchema, CreateCloseout, ExportCloseout, SettlementExportSchema, SettlementQuery,
+import { AllocateDirectCost, BusinessReference, CloseoutAdditionalFee, CloseoutContractFees, CloseoutDetails, closeoutReferenceRows, CloseoutSchema, CloseoutViewSchema, CostAllocationSchema, CreateCloseout, ExportCloseout, SettlementExportSchema, SettlementQuery,
   type Closeout, type CloseoutFinancialBlocker, type CostAllocation } from "./contracts";
 import type { SettlementContext, SettlementContextRunner } from "./context";
 import { activeRefund, chargeBalance, moneyCents, movementBalance, settlementConflict, splitDirectCost } from "./ledger";
@@ -139,9 +139,15 @@ export class SettlementCloseoutService {
       if (original!.financialSourceComplete && !invoiceReasons.length) block("票据结清依据尚待核实");
     }
     if (source!.fulfillmentComplete !== true) reasons.push(source!.fulfillmentComplete === null ? "履约状态待核" : "履约尚未完成");
-    if (source!.documentsComplete !== true) reasons.push("履约单证待齐");
-    const unpaidInvoice = details?.invoiceObligations.some(row => ["outstanding", "red_required"].includes(row.state));
-    const invoicesComplete = unpaidInvoice ? false : source!.invoicesComplete;
+    const pendingDocuments = details?.documents.filter(row => row.kind === "delivery"
+      ? ["offered", "proxy_pending_verify", "proxy_disputed"].includes(row.state)
+      : row.kind === "service_delivery" && ["submitted", "disputed"].includes(row.state)) ?? [];
+    const documentsComplete = pendingDocuments.length ? false : source!.documentsComplete;
+    if (documentsComplete !== true) reasons.push(pendingDocuments.length ? `有 ${pendingDocuments.length} 份回单待签收、验收或补证`
+      : documentsComplete === null ? "必需单证范围待核" : "履约单证待齐");
+    // 明确未完成的票据不能被外层的汇总覆盖；票额依据不全时也不能由空余额反推完成。
+    const unpaidInvoice = details?.invoiceObligations.some(row => ["outstanding", "red_required", "request_pending", "dispute_pending", "difference_pending"].includes(row.state));
+    const invoicesComplete = unpaidInvoice ? false : details?.invoiceObligations.some(row => row.state !== "balanced") ? null : source!.invoicesComplete;
     if (invoicesComplete !== true) reasons.push(invoicesComplete === null ? "全部票据义务范围待核" : "尚有待开、待收或应红冲的票据");
     for (const item of details?.invoiceObligations ?? []) if (item.state === "red_required")
       block(item.direction === "outgoing" ? "原销项已超出有效金额，须核对红冲" : "供应商来票超出有效金额，须核对红冲", { kind: "charges", id: item.chargeId });
@@ -223,10 +229,11 @@ export class SettlementCloseoutService {
     if (payment.facts.length) financialFacts.push(payment.facts);
     // 同一附加费核准和入账版本已进入原 sourceVersion；增加可读明细不应重新打开未变化的旧报告。
     const { additionalFees: _additionalFees, ...fingerprintSource } = source;
+    if (fingerprintSource.details) fingerprintSource.details = { ...fingerprintSource.details, ...closeoutReferenceRows(fingerprintSource.details) };
     const fingerprint = createHash("sha256").update(JSON.stringify({ source: fingerprintSource, financialFacts })).digest("hex");
 
     const blockers = [...financialBlockers.values()];
-    return { business, fulfillmentComplete: source!.fulfillmentComplete, documentsComplete: source!.documentsComplete, invoicesComplete,
+    return { business, fulfillmentComplete: source!.fulfillmentComplete, documentsComplete, invoicesComplete,
       lineSummary: lineSummary(charges, balances, details),
       details, ...(contractFees ? { contractFees } : {}), ...(additionalFees ? { additionalFees } : {}),
       reasons: [...new Set([...reasons, ...blockers.map(item => item.reason)])], balances, movements: movementBalances, sourceFingerprint: fingerprint, financialBlockers: blockers };

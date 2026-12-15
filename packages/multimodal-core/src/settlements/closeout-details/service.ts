@@ -3,7 +3,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { MultimodalError } from "../../contracts";
 import { readInvoiceChargeIn } from "../../invoices/read-authority";
 import { OrderSchema } from "../../orders/contracts";
-import { BusinessReference, CloseoutDetails } from "../contracts";
+import { BusinessReference, CloseoutDetails, closeoutReferenceRows } from "../contracts";
 import { settlementConflict } from "../ledger";
 import type { CloseoutDetailsOptions, CloseoutDetailsParticipant } from "./ports";
 import { transportDetailsIn } from "./transport";
@@ -48,7 +48,8 @@ export function createCloseoutDetailsParticipant<Native extends object>(options:
       throw new MultimodalError("revision_conflict", "结单原数量、单证、异常或票据来源已变化，请重新读取");
     sameContext(); await runner.authorize(await runner.context(store, access, enterprise.id), "settlements:read");
     if (!observed) return undefined;
-    const sourceVersion = requestFingerprint({ kind: "original-closeout-details-v1", ...observed });
+    const sourceVersion = requestFingerprint({ kind: "original-closeout-details-v1", ...observed,
+      transport: { ...observed.transport, ...closeoutReferenceRows(observed.transport) } });
     return { details: CloseoutDetails.parse({ sourceVersion, quantities: observed.transport.quantities, documents: observed.transport.documents,
       exceptions: observed.transport.exceptions, invoiceObligations: observed.invoices.invoiceObligations, attachments: [] }),
       reasons: [...observed.transport.reasons, ...observed.invoices.reasons, "票据明细仅覆盖本合同已入账费用及原核准开票依据，全部应收应付和迟来费用仍须原完整来源确认"] };

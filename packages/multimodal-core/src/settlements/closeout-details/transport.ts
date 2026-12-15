@@ -49,7 +49,11 @@ export async function transportDetailsIn<Native extends object>(context: Closeou
       matching = (line: { lineId: string; unit: string }) => line.lineId === value.lineId && line.unit === value.unit;
     const firstReceived = cargo ? quantity(subtract(sumQuantity(received.filter(matching), line => line.quantity),
       sumQuantity(reversed.filter(matching), line => line.quantity))) : value.received;
+    const title = order.payload.kind === "transport" ? order.payload.cargo.find(line => line.lineId === value.lineId)?.title : undefined;
     return { cargoId: value.lineId, unit: value.unit, contracted: value.contracted, firstReceived,
+      ...(title ? { title } : {}), received: value.received,
+      ...(value.handedOver !== undefined ? { handedOver: value.handedOver } : {}),
+      ...(value.terminatedDelivery !== undefined ? { terminatedDelivery: value.terminatedDelivery, requiredDelivery: value.requiredDelivery } : {}),
       delivered: value.delivered, returned: value.returned, lost: value.lost,
       remaining: quantity(add(add(decimal(value.unreceived), decimal(value.atNodes)), decimal(value.inCustody))) };
   });
@@ -66,7 +70,7 @@ export async function transportDetailsIn<Native extends object>(context: Closeou
   for (const value of waybills) {
     belongs(value); await options.waybills().assertReadIn(context, enterpriseId, { kind: "waybill", value });
     exactVersion(value, await store.waybills.version("waybill", value.id, value.revision));
-    documents.push({ id: value.id, kind: "waybill", state: value.state, version: String(value.revision) });
+    documents.push({ id: value.id, kind: "waybill", number: value.number, state: value.state, version: String(value.revision) });
     for (const document of byId(CarrierDocumentSchema.array().parse(await store.waybills.documents({ waybillId: value.id })))) {
       if (!document.allocations.some(line => line.waybillId === value.id)) settlementConflict("原承运单证未关联本次运单");
       // 原整单方读权不含受托方内部单证；这里只收本企业原单证，其他仍沿原受托端办理。
@@ -80,13 +84,15 @@ export async function transportDetailsIn<Native extends object>(context: Closeou
   for (const value of carriers) {
     await options.waybills().assertReadIn(context, enterpriseId, { kind: "document", value });
     exactVersion(value, await store.waybills.version("document", value.id, value.revision));
-    documents.push({ id: value.id, kind: value.documentType, state: value.state, version: String(value.revision) });
+    documents.push({ id: value.id, kind: value.documentType, number: value.number, state: value.state, version: String(value.revision) });
   }
   const deliveries = byId(DeliverySchema.array().parse(await store.exceptions.records(order.id, "delivery")));
   for (const value of deliveries) {
     belongs(value); await exceptions.assertReadIn(context, { kind: "delivery", value }, enterpriseId);
     exactVersion(value, await store.exceptions.version("delivery", value.id, value.revision));
-    documents.push({ id: value.id, kind: "delivery", state: value.state, version: String(value.revision) });
+    const waybill = waybills.find(bill => bill.id === value.waybillId);
+    documents.push({ id: value.id, kind: "delivery", state: value.state, version: String(value.revision),
+      ...(waybill ? { number: waybill.number } : {}) });
   }
   const incidents = byId(IncidentSchema.array().parse(await store.exceptions.records(order.id, "incident")));
   for (const value of incidents) {

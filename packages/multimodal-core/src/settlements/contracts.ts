@@ -153,13 +153,25 @@ export const MovementBalanceSchema = z.object({ movementId: SettlementId, confir
 export type MovementBalance = z.infer<typeof MovementBalanceSchema>;
 export const CloseoutDetails = z.object({ sourceVersion: z.string().min(1).max(191),
   quantities: z.array(z.object({ cargoId: SettlementId, unit: z.string().min(1).max(80), contracted: BillingDecimal, firstReceived: BillingDecimal.nullable(),
+    title: z.string().min(1).optional(), received: BillingDecimal.optional(), handedOver: BillingDecimal.optional(),
+    terminatedDelivery: BillingDecimal.optional(), requiredDelivery: BillingDecimal.optional(),
     delivered: BillingDecimal.nullable(), returned: BillingDecimal.nullable(), lost: BillingDecimal.nullable(), remaining: BillingDecimal.nullable() }).strict()).max(1000),
-  documents: z.array(z.object({ id: SettlementId, kind: z.string().min(1).max(80), state: z.string().min(1).max(80), version: z.string().min(1).max(80) }).strict()).max(1000),
+  documents: z.array(z.object({ id: SettlementId, kind: z.string().min(1).max(80), state: z.string().min(1).max(80), version: z.string().min(1).max(80),
+    number: z.string().min(1).optional() }).strict()).max(1000),
   exceptions: z.array(z.object({ id: SettlementId, state: z.string().min(1).max(80), summary: z.string().max(2000), financialImpact: BillingMoney.nullable() }).strict()).max(1000),
   invoiceObligations: z.array(z.object({ chargeId: SettlementId, direction: z.enum(["outgoing", "incoming"]), remainingGross: SignedSettlementMoney.nullable(),
     state: z.string().min(1).max(80), evidence: BillingEvidence }).strict()).max(1000),
   attachments: z.array(z.object({ attachmentId: PlatformId, fileName: z.string().min(1).max(255) }).strict()).max(200) }).strict();
 export type CloseoutDetails = z.infer<typeof CloseoutDetails>;
+
+/** 原合同、履约货账和单证版本已参与来源摘要；增加它们的展示列不应重开已结报告。 */
+export function closeoutReferenceRows(value: Pick<CloseoutDetails, "quantities" | "documents">) {
+  return {
+    quantities: value.quantities.map(({ title: _title, received: _received, handedOver: _handover,
+      terminatedDelivery: _terminated, requiredDelivery: _required, ...original }) => original),
+    documents: value.documents.map(({ number: _number, ...original }) => original)
+  };
+}
 export const CloseoutContractFee = z.object({ source: FeeSourceReference, direction: SettlementDirection, name: z.string().min(1).max(160),
   contract: z.object({ kind: z.enum(["quote", "commission"]), id: SettlementId, version: Revision, revision: Revision }).strict(),
   state: z.enum(["not_posted", "draft", "confirmed", "void", "no_receivable", "reference_only", "review"]),
