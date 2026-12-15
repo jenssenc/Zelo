@@ -206,6 +206,16 @@ export const CloseoutLineSummary = z.object({
     pending: z.number().int().nonnegative(), redRequired: z.number().int().nonnegative(), unknown: z.number().int().nonnegative() }).strict()
 }).strict();
 export type CloseoutLineSummary = z.infer<typeof CloseoutLineSummary>;
+/** 本企业在项目中的合同核对结果。仅已保存报告才有编号和版本，不合并不同主体的余额。 */
+export const ProjectCloseoutScope = z.object({ tenantId: PlatformId, enterpriseId: SettlementId, projectId: SettlementId,
+  projectRevision: Revision, mode: z.enum(["SINGLE_LEAD", "MULTI_DIRECT"]),
+  contracts: z.array(z.object({ orderId: SettlementId, orderRevision: Revision }).strict()).nonempty() }).strict();
+export const ProjectCloseoutRow = ProjectCloseoutScope.shape.contracts.element.extend({
+  report: CloseoutSchema.pick({ fulfillmentComplete: true, documentsComplete: true, invoicesComplete: true, financialState: true }),
+  latest: CloseoutSchema.pick({ id: true, version: true }).nullable(), originalReportChanged: z.boolean(),
+  financialReview: CloseoutFinancialReview, lineSummary: z.array(CloseoutLineSummary).max(4)
+}).strict();
+export const ProjectCloseoutView = ProjectCloseoutScope.extend({ contracts: z.array(ProjectCloseoutRow).nonempty() }).strict();
 export const CloseoutViewSchema = z.object({ current: CloseoutSchema, history: z.array(CloseoutSchema), originalReportChanged: z.boolean(),
   lineSummary: z.array(CloseoutLineSummary).max(4).optional(),
   financialReview: CloseoutFinancialReview.optional() }).strict();

@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
+import { ProjectCloseoutScope, ProjectCloseoutRow, ProjectCloseoutView, SettlementId } from "./contracts";
 import { AllocateDirectCost, BusinessReference, CloseoutAdditionalFee, CloseoutContractFees, CloseoutDetails, closeoutReferenceRows, CloseoutSchema, CloseoutViewSchema, CostAllocationSchema, CreateCloseout, ExportCloseout, SettlementExportSchema, SettlementQuery,
   type Closeout, type CloseoutFinancialBlocker, type CostAllocation } from "./contracts";
 import type { SettlementContext, SettlementContextRunner } from "./context";
@@ -241,6 +242,41 @@ export class SettlementCloseoutService {
   get(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const business = BusinessReference.parse(input);
     return this.runner.read(principal, enterpriseId, async context => {
+      const view = await this.viewIn(context, business);
+      await this.finish(context);
+      return view;
+    });
+  }
+  /** 逐合同沿原报告重算，不复制财务状态；项目协调授权不能代替本企业结单读权。 */
+  project(principal: CorePrincipal, enterpriseId: string, input: unknown) {
+    const projectId = SettlementId.parse(input);
+    return this.runner.read(principal, enterpriseId, async context => {
+      const scopeIn = this.runner.sources.projectCloseoutScopeIn;
+      if (!scopeIn) return settlementConflict("尚未接入项目合同来源");
+      const scope = ProjectCloseoutScope.parse(await scopeIn(context, projectId));
+      if (scope.tenantId !== context.access.tenantId || scope.enterpriseId !== enterpriseId || scope.projectId !== projectId
+        || new Set(scope.contracts.map(item => item.orderId)).size !== scope.contracts.length)
+        throw new MultimodalError("denied", "项目结单范围与本企业合同不符");
+      const contracts = [];
+      for (const item of scope.contracts) {
+        const view = await this.viewIn(context, { kind: "transport", id: item.orderId }, true);
+        const { fulfillmentComplete, documentsComplete, invoicesComplete, financialState, contractFees } = view.current;
+        const latest = view.history[0];
+        if (contractFees && contractFees.orderRevision !== item.orderRevision)
+          throw new MultimodalError("revision_conflict", "项目合同修订已变化，请重新核对");
+        contracts.push(ProjectCloseoutRow.parse({ ...item, report: { fulfillmentComplete, documentsComplete, invoicesComplete, financialState },
+          latest: latest ? { id: latest.id, version: latest.version } : null, originalReportChanged: view.originalReportChanged,
+          financialReview: view.financialReview, lineSummary: view.lineSummary }));
+      }
+      await context.access.revalidate?.();
+      await this.finish(context);
+      const current = ProjectCloseoutScope.parse(await scopeIn(context, projectId));
+      if (JSON.stringify(scope) !== JSON.stringify(current)) throw new MultimodalError("revision_conflict", "项目合同范围已变化，请重新核对");
+      return ProjectCloseoutView.parse({ ...scope, contracts });
+    });
+  }
+  private async viewIn(context: SettlementContext, business: BusinessReference, summaryOnly = false) {
+      const enterpriseId = context.enterprise.id;
       const current = await this.current(context, business), history = await context.store.settlements.closeouts(enterpriseId, business), latest = history[0];
       const originalReportChanged = Boolean(latest && latest.sourceFingerprint !== current.sourceFingerprint);
       // 保存阶段报告不能撤销正式结清，也不能替代发生变化后的重新确认。
@@ -252,13 +288,16 @@ export class SettlementCloseoutService {
         version: latest?.version ?? 1, financialState,
         evidence: reopened ? "原财务结清依据已变化，须重新核对；原报告仍保留" : originalReportChanged ? "原报告依据已变化，须核对当前业务账"
           : "按当前原业务账读取，保存报告须另行确认" });
-      for (const value of [report, ...history]) await this.runner.assertCloseout(context, value);
-      await this.finish(context);
-      return CloseoutViewSchema.parse({ current: report, history, originalReportChanged, lineSummary: summary, financialReview: {
+      const visible = summaryOnly ? history.filter(value => value === latest || value === confirmed) : history;
+      for (const value of [report, ...visible]) {
+        if (value.tenantId !== context.access.tenantId || value.enterpriseId !== enterpriseId || value.business.id !== business.id || value.business.kind !== business.kind)
+          throw new MultimodalError("denied", "结单历史与本企业原合同不一致");
+        await this.runner.assertCloseout(context, value);
+      }
+      return CloseoutViewSchema.parse({ current: report, history: visible, originalReportChanged, lineSummary: summary, financialReview: {
         state: reopened ? "reopened" : confirmed ? "settled" : "unconfirmed",
         lastConfirmed: confirmed ? { reportId: confirmed.id, version: confirmed.version } : null, blockers: current.financialBlockers
       } });
-    });
   }
   create(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = CreateCloseout.parse(input);

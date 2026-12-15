@@ -1,13 +1,13 @@
 /** 普通项目工作台共用CorePage/Form及原操作恢复；逐合同确认，首接只能选择共同计划原源头。 */
 import { ShortCode, columnRole, RowAction, RowActions, shortAt } from "../list-ui";
 import { DirectContractTaskSchema, WaybillsPage, type Waybill } from "../../src/waybills/contracts";
-import { CloseoutViewSchema } from "../../src/settlements/contracts";
+import { ProjectCloseoutView } from "../../src/settlements/contracts";
 import { settlementPath } from "../settlements/shared";
 import { executionStatus } from "../waybills/shared";
 import { modeLabels, useMultimodalListState } from "../transport-resources/shared";
 import { TransportAgentReference, useEnterpriseWorkAccess } from "../directory-shared";
 import { useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, DataTableText, CoreList, CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordFacts } from "@rental-os/platform-admin/ui";
 import { ConfirmProjectPlan, ProjectCargoView, ProjectPlanPreparation, ProjectPlansOverview, ProjectPlansReceiptLookup, ProjectPlansReceiptSchema, ReceiveProjectCargo, SaveProjectPlan } from "../../src/transport-plans/project-contracts";
@@ -65,60 +65,53 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
   enterpriseId: string; overview: ReturnType<typeof ProjectPlansOverview.parse>; locked: boolean;
 }) {
   const { can, navigate } = usePlansNavigation(), { request, queryKey } = useCoreRequest(), session = useCoreSession();
-  const [offset, setOffset] = useState<number>();
+  const [opened, setOpened] = useState(false), [filter, setFilter] = useState("all");
   const own = overview.contracts.filter(item => item.own);
   const tenantId = session.data?.tenantId;
   const readable = !!tenantId && session.isCurrent("multimodal") && can("settlements:read");
-  const size = 3, page = offset === undefined || !readable ? [] : own.slice(offset, offset + size);
-  const queries = useQueries({ queries: page.map(item => ({
-    queryKey: [...queryKey, "project-closeout", enterpriseId, overview.projectId, overview.projectRevision, item.orderId, item.orderRevision],
+  const unique = new Set(own.map(item => item.orderId)).size === own.length;
+  const query = useQuery({
+    queryKey: [...queryKey, "project-closeout", enterpriseId, overview.projectId, overview.projectRevision, own.map(item => [item.orderId, item.orderRevision])],
+    enabled: opened && readable && unique && own.length > 0 && !locked,
     meta: { liveRefresh: false }, gcTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
-    queryFn: async ({ signal }: { signal: AbortSignal }) => {
-      const result = CloseoutViewSchema.parse(await request(settlementPath(enterpriseId, "closeout"), {
-        signal, params: { kind: "transport", id: item.orderId },
-      }));
-      const valid = (entry: typeof result.current) => entry.tenantId === tenantId && entry.enterpriseId === enterpriseId
-        && entry.business.kind === "transport" && entry.business.id === item.orderId;
-      if (!valid(result.current) || !result.history.every(valid)) throw new Error("结单报告与当前企业或合同不一致");
-      return { current: result.current, changed: result.originalReportChanged, saved: result.history.length, review: result.financialReview, lines: result.lineSummary };
+    queryFn: async ({ signal }) => {
+      const result = ProjectCloseoutView.parse(await request(settlementPath(enterpriseId, `project-closeout/${overview.projectId}`), { signal }));
+      const byOrder = new Map(result.contracts.map(row => [row.orderId, row]));
+      if (result.tenantId !== tenantId || result.enterpriseId !== enterpriseId || result.projectId !== overview.projectId
+        || result.projectRevision !== overview.projectRevision || result.mode !== overview.mode || byOrder.size !== result.contracts.length
+        || byOrder.size !== own.length || own.some(item => byOrder.get(item.orderId)?.orderRevision !== item.orderRevision))
+        throw new Error("项目或合同已更新，请重新读取运输项目");
+      return own.map(contract => {
+        const row = byOrder.get(contract.orderId)!;
+        return { contract, report: row.report, changed: row.originalReportChanged, latest: row.latest,
+          review: row.financialReview, lines: row.lineSummary };
+      });
     },
-  })) });
-  if (!readable || !own.length || new Set(own.map(item => item.orderId)).size !== own.length) return null;
-  const busy = locked || queries.some(query => query.isFetching);
-  const rows = page.map((contract, index) => {
-    const query = queries[index];
-    const data = query.isSuccess && !query.isFetching && !query.isPlaceholderData && query.data.current.business.id === contract.orderId
-      ? query.data : undefined;
-    return { contract, report: data?.current, changed: data?.changed, saved: data?.saved, review: data?.review, lines: data?.lines,
-      status: query.isError ? "读取失败" : "读取中" };
   });
-  const settled = rows.filter(row => row.report?.financialState === "settled").length;
-  const reopened = rows.filter(row => row.review?.state === "reopened").length;
-  const missing = rows.filter(row => !row.report).length;
-  const open = rows.length - settled - reopened - missing;
+  if (!readable || !own.length || !unique) return null;
+  const busy = locked || query.isFetching;
+  const rows = opened && query.isSuccess && !query.isPlaceholderData && !busy ? query.data : undefined;
+  const filters = [["all", "本方全部"], ["unconfirmed", "待结清"], ["reopened", "重新待办"], ["settled", "已结清"]] as const;
+  const selected = (key: string) => rows?.filter(row => key === "all" || row.review.state === key) ?? [];
   const fact = (value: boolean | null, yes: string, no: string) => value === null ? "待核" : value ? yes : no;
   return <ListSection title={overview.mode === "SINGLE_LEAD" ? "主合同结单" : "本企业分段结单"}>
     <RowActions>
-      {offset === undefined ? <RowAction disabled={locked} onClick={() => setOffset(0)}>核对本方结单（{own.length}）</RowAction> : <>
-        <RowAction disabled={busy} onClick={() => { for (const query of queries) void query.refetch(); }}>重新核对本页</RowAction>
-        {own.length > size && <><span>{offset + 1}–{offset + page.length} / {own.length}</span>
-          <RowAction disabled={busy || !offset} onClick={() => setOffset(offset - size)}>上一页合同</RowAction>
-          <RowAction disabled={busy || offset + size >= own.length} onClick={() => setOffset(offset + size)}>下一页合同</RowAction></>}
-        <RowAction onClick={() => setOffset(undefined)}>收起核对</RowAction>
+      {!opened ? <RowAction disabled={locked} onClick={() => setOpened(true)}>核对本方结单（{own.length}）</RowAction> : <>
+        {rows && <Select aria-label="结单状态" value={filter} options={filters.map(([value, label]) => ({ value, label: `${label}（${selected(value).length}）` }))}
+          onChange={value => setFilter(String(value))} />}
+        <RowAction disabled={busy} onClick={() => void query.refetch()}>重新核对</RowAction>
+        <RowAction onClick={() => setOpened(false)}>收起核对</RowAction>
       </>}
     </RowActions>
-    {offset !== undefined && <RowActions>
-      <span>{own.length > size ? "本页" : "本方"}财务：已结清 {settled} · 待结清 {open} · 重新待办 {reopened} · 待读取 {missing}</span>
-      {overview.contracts.length > own.length && <span>其他企业合同 {overview.contracts.length - own.length} 份</span>}
-    </RowActions>}
-    {offset !== undefined && <Table rowKey={row => row.contract.orderId} pagination={false} dataSource={rows} columns={[
+    {opened && <QueryState loading={busy || query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
+    {rows && <Table key={filter} rowKey={row => row.contract.orderId} pagination={{ pageSize: 8 }} dataSource={selected(filter)} columns={[
       { title: "销售合同 / 范围", key: "order", ...columnRole.primary(203), render: (_, row) =>
         <DataTableText primary={row.contract.number} secondary={row.contract.scopeTitle} /> },
-      { title: "履约 / 单证", key: "performance", ...columnRole.text(143), render: (_, { report, status }) => report
-        ? <DataTableText primary={fact(report.fulfillmentComplete, "履约完成", "履约未完")} secondary={"单证" + fact(report.documentsComplete, "齐备", "未齐")} /> : status },
-      { title: "财务 / 原报告", key: "finance", ...columnRole.text(155), render: (_, { report, saved, changed, review }) => report
-        ? <DataTableText primary={review?.state === "reopened" ? "重新待办" : report.financialState === "settled" ? "已结清" : "未结清"}
-            secondary={review?.lastConfirmed ? `上次结清 V${review.lastConfirmed.version}` : changed ? "原依据已变化" : saved ? `已存 ${saved} 版` : "尚未存档"} /> : "—" },
+      { title: "履约 / 单证", key: "performance", ...columnRole.text(143), render: (_, { report }) =>
+        <DataTableText primary={fact(report.fulfillmentComplete, "履约完成", "履约未完")} secondary={"单证" + fact(report.documentsComplete, "齐备", "未齐")} /> },
+      { title: "财务 / 原报告", key: "finance", ...columnRole.text(178), render: (_, { report, latest, changed, review }) =>
+        <DataTableText primary={review.state === "reopened" ? "重新待办" : report.financialState === "settled" ? "已结清" : "待结清"}
+          secondary={latest ? `报告 V${latest.version}${changed ? " · 依据已变" : ""}${review.lastConfirmed ? ` · 结清 V${review.lastConfirmed.version}` : ""}` : "尚未保存"} /> },
       { title: "结清待办", key: "blockers", ...columnRole.text(205), render: (_, { review, report }) => {
         if (!report || !review) return "待核";
         const items = review.blockers, first = items.find(item => item.source) ?? items[0];
@@ -131,9 +124,7 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
           const title = { sales: "待收", procurement: "待付", recovery: "待追偿", compensation: "待赔付" }[line.kind];
           return `${title} ${line.outstanding ?? "待核"}${line.excess && line.excess !== "0.00" ? `（超额 ${line.excess}）` : ""}`;
         }).join("；");
-        const pending = report.balances.filter(row => !/^-?0(?:\.0+)?$/.test(row.outstandingGross));
-        if (!pending.length) return report.balances.length ? "已列费用无余额" : "未见费用行";
-        return <DataTableText primary={pending.length + " 笔"} secondary={pending.length > 3 ? "查看逐笔余额" : pending.map(row => row.outstandingGross).join("、")} />;
+        return "未列费用";
       } },
       { title: "票据", key: "invoices", ...columnRole.text(150), render: (_, { report, lines }) => {
         if (!report) return "—";
@@ -144,7 +135,7 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
       } },
       { title: "操作", ...columnRole.actions(119), render: (_, { contract }) => <RowAction disabled={locked}
         onClick={() => navigate("settlement-closeout-business", { enterpriseId, businessKind: "transport", businessId: contract.orderId })}>核对原报告</RowAction> }
-    ]} />}
+    ]} />}</QueryState>}
   </ListSection>;
 }
 
@@ -468,7 +459,7 @@ function ProjectWorkspace({ enterpriseId, projectId }: { enterpriseId: string; p
         ]} /></ListSection>
         {can("settlements:read") && !query.isPlaceholderData && !query.error && !query.isFetching &&
           <ProjectCloseout key={JSON.stringify([enterpriseId, projectId, data.projectRevision])} enterpriseId={enterpriseId}
-            overview={data} locked={editor.dirty || editor.busy || operation.busy || operation.unknown} />}
+            overview={data} locked={query.isFetching || editor.dirty || editor.busy || operation.busy || operation.unknown} />}
         <ProjectCommissions enterpriseId={enterpriseId} projectId={projectId} contracts={own} manage={canManage && Boolean(confirmed)} />
       {can("waybills:read") && own.length > 0 && !query.isPlaceholderData && !query.error && <ProjectDispatch enterpriseId={enterpriseId} overview={data} manage={canDispatch} canOffer={workplace.canPlan}
           locked={query.isFetching || editor.dirty || editor.busy || operation.busy || operation.unknown} />}

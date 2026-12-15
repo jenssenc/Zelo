@@ -165,6 +165,10 @@ export interface SettlementSources {
   directCost(store: SettlementStore, access: SettlementAccess, enterpriseId: string, sourceId: string): Promise<{ tenantId: string; enterpriseId: string; sourceId: string;
     replacesSourceId?: string | null; amount: string; items: CostAllocation["items"]; remainderBusinessId: string; basis: CostAllocation["basis"]; category: CostAllocation["category"]; occurredAt: string; taxStatus: CostAllocation["taxStatus"]; evidence: string } | undefined>;
   /** 原报告、导出及收据按当前各域读权放行，不重算历史数量或票额。 */
+  projectCloseoutScopeIn?(context: SettlementContext, projectId: string): Promise<{
+    tenantId: string; enterpriseId: string; projectId: string; projectRevision: number; mode: "SINGLE_LEAD" | "MULTI_DIRECT";
+    contracts: Array<{ orderId: string; orderRevision: number }>;
+  }>;
   closeoutContractFeesRead?(context: SettlementContext, value: NonNullable<Closeout["contractFees"]>): Promise<void>;
   closeoutAdditionalFeesRead?(context: SettlementContext, business: BusinessReference, rows: NonNullable<Closeout["additionalFees"]>): Promise<void>;
   closeoutDetailsRead?(context: SettlementContext, business: BusinessReference, details: CloseoutDetails): Promise<void>;

@@ -597,6 +597,22 @@ export class MultimodalService {
       orders: () => this.orders, plans: () => this.transportPlans, waybills: () => this.waybills, exceptions: () => this.exceptions,
     });
     financeSources.settlements.closeoutDetailsRead = closeoutDetails.assertReadIn;
+    financeSources.settlements.projectCloseoutScopeIn = async (context, projectId) => {
+      const joined = financeContext(context.store, context.access), enterpriseId = context.enterprise.id;
+      const workflow = this.transportPlans.projects.workflow;
+      await workflow.original.enterprise(joined, enterpriseId, "plans:read");
+      const { project, orders } = await workflow.authority(joined, enterpriseId, projectId, false, true);
+      // 协调授权只提供运输衔接信息，不能转为其他卖方的账务读取权。
+      const contracts = [];
+      for (const order of orders) {
+        if (order.enterpriseId !== enterpriseId) continue;
+        await this.orders.assertReadIn(joined, { kind: "order", value: order }, "enterprise", enterpriseId);
+        contracts.push({ orderId: order.id, orderRevision: order.revision });
+      }
+      if (!contracts.length) throw new MultimodalError("denied", "本企业在此项目没有可核对的销售合同");
+      return { tenantId: project.tenantId, enterpriseId, projectId: project.id, projectRevision: project.revision,
+        mode: project.mode, contracts: contracts.sort((a, b) => a.orderId.localeCompare(b.orderId)) };
+    };
     const contractFees = createCloseoutContractFeesSource({
       runner: settlementAuthority, readOrder: financeSources.readOrder, contextIn: financeContext,
       nativeIn: (store, access) => multimodalNative(financeContext(store, access).store),

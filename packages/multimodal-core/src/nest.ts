@@ -678,6 +678,8 @@ export class MultimodalController {
   allocateSettlementCost(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "allocateSettlementCost", who, params, body, undefined)); }
   @Get(HTTP.settlementCloseout.path) @Header("Cache-Control", "no-store")
   settlementCloseout(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementCloseout", who, params, undefined, query)); }
+  @Get(HTTP.settlementProjectCloseout.path) @Header("Cache-Control", "no-store")
+  settlementProjectCloseout(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementProjectCloseout", who, params, undefined, undefined)); }
   @Post(HTTP.exportSettlementCloseout.path) @HttpCode(200)
   exportSettlementCloseout(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "exportSettlementCloseout", who, params, body, undefined)); }
   @Post(HTTP.saveSettlementCloseout.path) @HttpCode(200)
