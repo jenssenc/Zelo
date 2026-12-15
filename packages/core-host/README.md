@@ -30,6 +30,8 @@ Core有HTTP入口时，组合向 `createCoreDeployedCatalogue`额外传 `http: [
 
 从 `@rental-os/core-host/mysql-deployment`导入 `createMysqlCoreDeploymentObservation({ database, platform, cores, dataCapabilities })`，将返回值直接作为部署目录的 `observations`。每个模块提供自己的正式 `data`合同、与迁移ID逐项对应的原Prisma `migrationNames`，以及读取实际表/列/约束的 `readPhysical`。平台与Core均由原数据所有者提供真实检查；不能用清单版本、文件存在或刚执行过迁移代替检查结果。没有选装平台数据能力时省略 `dataCapabilities`，保持原组合。[只读适配](src/mysql-deployment.ts)
 
+多事务宿主可从同一出口使用 `createMysqlCoreDeploymentObservationFactory({ platform, cores, dataCapabilities })` 固定迁移归属和物理读取方法，再以 `observe(transaction)` 绑定本次数据来源。替换数据计划时重新创建工厂。每次读取都重新取得迁移账、物理结构及执行状态。
+
 部署准入调用 `observations.read(coreId)`，物理检查限于平台、目标Core及显式登记能力；升级预检调用 `read()`检查全组合。读取器每次读取完整 `_prisma_migrations`，保留原完成收据的checksum和执行顺序，不加载logs正文。旧迁移名称按宿主的显式映射归属，正式名称按 `core.<coreId>.` 或 `platform-capability.<capabilityId>.` 精确区分。跨模块重名或冒用别的模块命名空间时拒绝登记。
 
 本版未声明的所属迁移使该模块观察不可用，包括已完成、失败、结果未知或已标记回退的未来迁移。新增表和纯数据回填可能不改变旧表结构；Prisma回退账标记也不证明DDL或数据已恢复，不能据此允许旧实例继续运行。无法归属的公共时间戳或旧混合库记录使公共平台观察不可用；未选择Core或能力的正式命名空间不影响无依赖的其他Core。兼容回退须先核定完整原账、实际结构及历史读取条件，不能只换回旧程序。

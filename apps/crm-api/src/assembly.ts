@@ -2,9 +2,8 @@
  * 绑定 HTTP 与初始化解析器使用同一运行时，构造完成前不处理请求或查询数据库。 */
 import { CoreDeploymentLockSchema, type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
-import { createCoreDeployedCatalogue, createCoreTransactionCatalogues, type CoreDeploymentAvailability } from "@rental-os/core-host";
-import { createMysqlCoreDeploymentObservation } from "@rental-os/core-host/mysql-deployment";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues, type CoreDeploymentAvailability } from "@rental-os/core-host";
+import { createMysqlCoreDeploymentObservationFactory } from "@rental-os/core-host/mysql-deployment";
 import {
   composePlatformCoreAdmission, composePlatformCoreBindings, composePlatformCoreManagement,
   composePlatformCoreManagementReads, createPlatformCoreCatalogueReader, composePlatformCoreSessionReader,
@@ -36,16 +35,13 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
     throw new Error("CRM 部署锁的公共数据基线与当前宿主不一致");
   const { manifest } = requireCrmDeploymentPackage(pin, lock.platform.versions);
   const http = createCrmHttpContribution();
-  let catalogue: ReturnType<typeof createCoreDeployedCatalogue>;
   let bindings: ReturnType<typeof composePlatformCoreBindings<PublicDatabaseTransaction>>;
-  const observation = (source: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
-    createMysqlCoreDeploymentObservation({ database: source, platform: platformPlan,
-      cores: [{ coreId: manifest.id, data: manifest.data,
-        migrationNames: manifest.data.migrations.map(migration => corePrismaMigrationName(manifest.id, migration.id)),
-        readPhysical: readCrmPhysicalData }] });
+  const observation = createMysqlCoreDeploymentObservationFactory({ platform: platformPlan,
+    cores: [{ coreId: manifest.id, data: manifest.data,
+      migrationNames: manifest.data.migrations.map(migration => corePrismaMigrationName(manifest.id, migration.id)),
+      readPhysical: readCrmPhysicalData }] });
   const transactionCatalogues = createCoreTransactionCatalogues((transaction: PublicDatabaseTransaction) =>
-    createCoreDeployedCatalogue({ lock, registrations: [...catalogue.registrations.values()],
-      http: [http], observations: observation(transaction) }));
+    bindCatalogue({ observations: observation(transaction) }));
   const deploymentForTransaction = (transaction: PublicDatabaseTransaction): CoreDeploymentAvailability =>
     transactionCatalogues(transaction).availability;
   const crm = composeCrmPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction,
@@ -60,8 +56,8 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
       return bindings.resolveTransaction(handle, scope);
     }
   });
-  catalogue = createCoreDeployedCatalogue({ lock, registrations: [{ manifest, server: crm.server }],
-    http: [http], observations: observation(database) });
+  const bindCatalogue = createCoreDeployedCatalogueFactory({ lock, registrations: [{ manifest, server: crm.server }], http: [http] });
+  const catalogue = bindCatalogue({ observations: observation(database) });
   const shared = { ...dependencies, deployment: catalogue.availability, deploymentForTransaction };
   const selected = { ...dependencies, catalogue, deploymentForTransaction };
   bindings = composePlatformCoreBindings({ ...shared, registrations: catalogue.registrations });

@@ -16,13 +16,18 @@ export interface CoreMysqlDataPlan {
 }
 type Receipt = { migrationName: string; checksum: string; finishedAt: Date | null; rolledBackAt: Date | null; hasFailure: number | bigint | boolean };
 
-/** 每次读取当前原账，按模块隔离缺失观察；平台缺物理证据拒绝全部新准入。 */
-export function createMysqlCoreDeploymentObservation(input: {
-  database: Reader;
+interface MysqlDeploymentPlans {
   platform: CoreMysqlDataPlan;
   cores: readonly (CoreMysqlDataPlan & { coreId: string })[];
   dataCapabilities?: readonly (CoreMysqlDataPlan & { capabilityId: string })[];
-}): CoreDeploymentObservationSource {
+}
+
+export function createMysqlCoreDeploymentObservation(input: MysqlDeploymentPlans & { database: Reader }): CoreDeploymentObservationSource {
+  return createMysqlCoreDeploymentObservationFactory(input)(input.database);
+}
+
+/** 同一部署只解析一次固定迁移归属。各次 read 都从调用方事务重读原账和实际物理状态。 */
+export function createMysqlCoreDeploymentObservationFactory(input: MysqlDeploymentPlans): (source: Reader) => CoreDeploymentObservationSource {
   const plan = (value: CoreMysqlDataPlan) => {
     const data = CoreDataContractSchema.parse(value.data), names = [...value.migrationNames];
     if (names.length !== data.migrations.length || new Set(names).size !== names.length
@@ -57,8 +62,9 @@ export function createMysqlCoreDeploymentObservation(input: {
   // 旧名称保持显式映射；正式命名空间也能识别本版未声明的未来迁移。
   // 公共旧账没有统一前缀，剩余无法归属的记录不能当作无关账而略过。
   const receiptOwner = (name: string) => owners.get(name) ?? namespaceOwner(name) ?? "platform";
-  const database: Reader = { $queryRaw: input.database.$queryRaw.bind(input.database) };
-  const read = async (module: ReturnType<typeof plan> & { owner: string }, receipts: readonly Receipt[]): Promise<CoreDataObservation["platform"] | undefined> => {
+  const includeCapabilities = input.dataCapabilities !== undefined;
+  const read = async (database: Reader, module: ReturnType<typeof plan> & { owner: string },
+    receipts: readonly Receipt[]): Promise<CoreDataObservation["platform"] | undefined> => {
     let observed: CorePhysicalDataObservation | undefined;
     try { observed = await module.physical(database); }
     catch {
@@ -74,7 +80,6 @@ export function createMysqlCoreDeploymentObservation(input: {
     const seen = new Set<string>();
     let execution: CoreMigrationExecution = { state: "ready" };
     for (const receipt of receipts) {
-      if (receiptOwner(receipt.migrationName) !== module.owner) continue;
       const id = module.ids.get(receipt.migrationName);
       // 标记回退不等于撤销DDL/数据回填；旧实现仍须认识该所属迁移才能评估原链。
       if (!id) return;
@@ -100,7 +105,7 @@ export function createMysqlCoreDeploymentObservation(input: {
     }
     return { version: physical.version, appliedMigrations, execution };
   };
-  return { async read(coreId) {
+  const observe = async (database: Reader, coreId?: string) => {
     const target = coreId === undefined ? undefined : CoreIdSchema.parse(coreId);
     const selected = target === undefined ? cores : cores.filter(core => core.coreId === target);
     if (coreId !== undefined && !selected.length) throw new CoreAccessError("core_unavailable", "目标Core没有登记实际数据观察");
@@ -110,20 +115,33 @@ export function createMysqlCoreDeploymentObservation(input: {
       SELECT migration_name AS migrationName, checksum, finished_at AS finishedAt, rolled_back_at AS rolledBackAt,
         (logs IS NOT NULL AND logs <> '') AS hasFailure FROM _prisma_migrations
       ORDER BY started_at, id`);
-    if (!Array.isArray(receipts) || receipts.some(receipt => !receipt || typeof receipt.migrationName !== "string"
-      || !receipt.migrationName || receipt.migrationName.length > 255 || /[\u0000-\u001f\u007f]/u.test(receipt.migrationName)))
+    if (!Array.isArray(receipts))
       throw new CoreAccessError("core_unavailable", "原Prisma迁移账的模块归属不可核定");
-    const platformState = await read(platform, receipts);
+    const byOwner = new Map<string, Receipt[]>();
+    for (const receipt of receipts) {
+      if (!receipt || typeof receipt.migrationName !== "string" || !receipt.migrationName
+        || receipt.migrationName.length > 255 || /[\u0000-\u001f\u007f]/u.test(receipt.migrationName))
+        throw new CoreAccessError("core_unavailable", "原Prisma迁移账的模块归属不可核定");
+      const owner = receiptOwner(receipt.migrationName);
+      const group = byOwner.get(owner);
+      if (group) group.push(receipt);
+      else byOwner.set(owner, [receipt]);
+    }
+    const platformState = await read(database, platform, byOwner.get(platform.owner) ?? []);
     if (!platformState) throw new CoreAccessError("core_unavailable", "平台实际物理数据状态尚未核定");
     const coreStates = await Promise.all(selected.map(async core => {
-      const state = await read(core, receipts);
+      const state = await read(database, core, byOwner.get(core.owner) ?? []);
       return state ? { ...state, coreId: core.coreId } : undefined;
     }));
     const capabilityStates = await Promise.all(capabilities.map(async capability => {
-      const state = await read(capability, receipts);
+      const state = await read(database, capability, byOwner.get(capability.owner) ?? []);
       return state ? { ...state, capabilityId: capability.capabilityId } : undefined;
     }));
     return CoreDataObservationSchema.parse({ platform: platformState, cores: coreStates.filter(state => state !== undefined),
-      ...(input.dataCapabilities ? { dataCapabilities: capabilityStates.filter(state => state !== undefined) } : {}) });
-  } };
+      ...(includeCapabilities ? { dataCapabilities: capabilityStates.filter(state => state !== undefined) } : {}) });
+  };
+  return source => {
+    const database: Reader = { $queryRaw: source.$queryRaw.bind(source) };
+    return { read: coreId => observe(database, coreId) };
+  };
 }

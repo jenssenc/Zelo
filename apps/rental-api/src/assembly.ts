@@ -8,7 +8,7 @@ import * as shared from "@rental-os/shared";
 import { CoreDeploymentLockSchema, compareCoreReleaseVersions, type CoreDataObservation, type CoreDeploymentLock, type CorePlatformDataCapabilityRelease, type CoreRemovalAssessment } from "@rental-os/core-contracts";
 import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues, type CoreDeployedCatalogue } from "@rental-os/core-host";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
-import { createMysqlCoreDeploymentObservation, type CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
+import { createMysqlCoreDeploymentObservationFactory, type CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
 import { createMysqlCoreDeploymentAdmission } from "@rental-os/core-host/mysql-deployment-admission";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
@@ -164,13 +164,14 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   const readPhasedData = phasedData && ((reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => reader === database
     ? database.$transaction(transaction => phasedData(transaction), { isolationLevel: "RepeatableRead", timeout: 30_000 })
     : phasedData(reader));
-  const observation = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => readPhasedData
-    ? { read: () => readPhasedData(reader) }
-    : createMysqlCoreDeploymentObservation({
-      database: reader, platform: platformPlan,
-      cores: coreDataPlans,
-      ...(input.aiMode === "enabled" ? { dataCapabilities: [{ ...input.ai.dataPlan, capabilityId: "ai-native" }] } : {})
-    });
+  let bindObservation: ReturnType<typeof createMysqlCoreDeploymentObservationFactory> | undefined;
+  const observation = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => {
+    if (readPhasedData) return { read: () => readPhasedData(reader) };
+    // 旧库桥接在普通请求中只选择自己的观察。新装计划首次用到时才校验并固定。
+    bindObservation ??= createMysqlCoreDeploymentObservationFactory({ platform: platformPlan, cores: coreDataPlans,
+      ...(input.aiMode === "enabled" ? { dataCapabilities: [{ ...input.ai.dataPlan, capabilityId: "ai-native" }] } : {}) });
+    return bindObservation(reader);
+  };
   const source = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => legacy
     ? { historical: legacy.observation(reader, { platform: platformPlan, rental: rentalPackage.dataPlan,
       capabilities: input.aiMode === "enabled" ? [{ id: "ai-native", plan: input.ai.dataPlan }] : [] }) }

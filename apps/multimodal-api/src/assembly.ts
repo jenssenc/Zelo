@@ -4,8 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import { CoreDeploymentLockSchema, coreDeploymentHostVersions, type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { requireCorePackagePin } from "@rental-os/core-contracts/install";
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
-import { createCoreDeployedCatalogue, createCoreTransactionCatalogues } from "@rental-os/core-host";
-import { createMysqlCoreDeploymentObservation } from "@rental-os/core-host/mysql-deployment";
+import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues, type CoreDeploymentAvailability } from "@rental-os/core-host";
+import { createMysqlCoreDeploymentObservationFactory } from "@rental-os/core-host/mysql-deployment";
 import { composePlatformCoreApplication } from "@rental-os/platform-core-host";
 import { composePlatformClientCoreHttpAccess } from "@rental-os/platform-core-host/client-access";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
@@ -25,20 +25,19 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   const dependencies = createPublicCoreDependencies<PublicDatabaseTransaction>(database), platform = createPublicPlatformDataPlan();
   if (!isDeepStrictEqual(platform.data, lock.platform.data)) throw new Error("固定锁与公共数据基线不符");
   const http = createMultimodalHttpContribution();
-  const observe = (source: Pick<PublicDatabaseTransaction, "$queryRaw">) => createMysqlCoreDeploymentObservation({ database: source, platform,
+  const observe = createMysqlCoreDeploymentObservationFactory({ platform,
     cores: [{ coreId: manifest.id, data: manifest.data, migrationNames: manifest.data.migrations.map(m => corePrismaMigrationName(manifest.id, m.id)),
       readPhysical: readMultimodalPhysicalData }] });
-  let catalogue: ReturnType<typeof createCoreDeployedCatalogue>;
-  const catalogueForTransaction = createCoreTransactionCatalogues((tx: PublicDatabaseTransaction) => createCoreDeployedCatalogue({ lock,
-    registrations: [...catalogue.registrations.values()], http: [http], observations: observe(tx) }));
-  const deploymentForTransaction = (tx: PublicDatabaseTransaction) => catalogueForTransaction(tx).availability;
+  const catalogueForTransaction = createCoreTransactionCatalogues((tx: PublicDatabaseTransaction) => bindCatalogue({ observations: observe(tx) }));
+  const deploymentForTransaction = (tx: PublicDatabaseTransaction): CoreDeploymentAvailability => catalogueForTransaction(tx).availability;
   let automation: PlatformAutomationRuntime<PublicDatabaseTransaction> | undefined;
   const multimodal = composeMultimodalPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction,
     communications: { manifest, handoff: () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; } }, deployment: {
     requireRegistered: coreId => catalogue.availability.requireRegistered(coreId),
     requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)
   } });
-  catalogue = createCoreDeployedCatalogue({ lock, registrations: [{ manifest, server: multimodal.server }], http: [http], observations: observe(database) });
+  const bindCatalogue = createCoreDeployedCatalogueFactory({ lock, registrations: [{ manifest, server: multimodal.server }], http: [http] });
+  const catalogue = bindCatalogue({ observations: observe(database) });
   if (!multimodal.communications) throw new Error("客服与消息原事件参加者未装配");
   automation = createPlatformAutomation({ database, principals: multimodal.principals, identities: {
     findUserById: (id, tx) => dependencies.users.findUserById(id, tx), findUserByIdInMysqlTransaction: (id, tx) => dependencies.users.findUserById(id, tx)
