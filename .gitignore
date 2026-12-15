@@ -56,6 +56,8 @@ backups/
 
 # OPS-01B/01C 产物：发布清单与演练报告，随环境而变，不入库
 artifacts/
+# The admin artifact renderers are source files, not deployment artifacts.
+!/packages/platform-admin/src/core/artifacts/
 
 # OS/editor noise
 .DS_Store
