@@ -11,7 +11,7 @@ export function useCoreScope(coreId: string, container?: CoreScopeReference["con
   return useMemberCoreScope(session, coreId, container);
 }
 
-/** 同一个工作来源从容器选择到结果导航共用一次目录订阅。 */
+/** 原路由或工作来源从容器选择到结果导航共用上层的目录订阅。 */
 export function useMemberCoreScope(session: ReturnType<typeof useCoreSession>, coreId: string, container?: CoreScopeReference["container"]) {
   const runtime = useAdminRuntime(), client = useQueryClient(), coreManagementApi = useCoreManagementApi();
   const { tenant, user, sessionVerified } = useAdminSession();

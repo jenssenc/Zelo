@@ -33,7 +33,7 @@ import { SubscriptionExpiryFloatingCard, hasSubscriptionPermission } from "./fea
 import { canManagePublicResource } from "./application-access";
 import { PLATFORM_AI_SETTINGS_PATH, publicAdminMenuPath, TENANT_AI_SETTINGS_PATH } from "./application-navigation";
 import { PlatformVersion } from "./PlatformVersion";
-import { partitionCoreNavigation, readCoreNavigationPreference } from "./core/shell-navigation";
+import { matchNavigationPath, partitionCoreNavigation, readCoreNavigationPreference } from "./core/shell-navigation";
 import { type MandateNote, type RolePreferences, AgentResultWorkspace, AgentWorkspaceControls, AgentWorkspaceNavigationTarget, type AgentWorkspaceAttention } from "./features/workbench/AgentResultWorkspace";
 import { agentCapabilityKey, agentCapabilityPath, assistantProfiles, assistantPath, manualPageKey, validateAssistantDefinitions, type AssistantDefinition } from "./features/workbench/agent-capabilities";
 import { BusinessAgentPanel, BusinessAgentProvider, useBusinessAgent } from "./core/BusinessAgent";
@@ -541,7 +541,8 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     : permittedCoreIds.includes(preference.coreId ?? "") ? preference.coreId : permittedCoreIds[0];
   const selectedCore = cores.data?.cores.find(entry => entry.core.id === selectedCoreId)?.core;
   const selectedWorkspace = selectedCoreId ? coreWorkspaces?.[selectedCoreId] : undefined;
-  const corePicker = !session.user?.isSaasAdmin && (coreWorkspaces !== undefined || new Set([...pages.values()].map(page => page.coreId)).size > 1);
+  const multipleCores = useMemo(() => new Set([...pages.values()].map(page => page.coreId)).size > 1, [pages]);
+  const corePicker = !session.user?.isSaasAdmin && (coreWorkspaces !== undefined || multipleCores);
   const sidebarPicker = corePicker && !layout?.navigation;
   const businessChoices: BusinessChoice[] = sidebarPicker ? permittedCoreIds.flatMap(id => {
     const core = cores.data?.cores.find(item => item.core.id === id)?.core;
@@ -569,11 +570,10 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     { path: inboxPath, label: t("消息中心"), icon: <Bell size={18} strokeWidth={1.65} />,
       ...(unread > 0 ? { badge: unread > 99 ? "99+" : String(unread), badgeLabel: locale === "en-US" ? `${unread} unread` : `${unread} 条未读` } : {}) },
   ] }];
+  const selectedEntries = useMemo(() => entries.filter(entry => entry.coreId === selectedCoreId), [entries, selectedCoreId]);
   useEffect(() => {
     if (!registered || !selectedCoreId) return;
-    const menu = entries.filter(entry => entry.coreId === selectedCoreId &&
-      (location.pathname === entry.path || location.pathname.startsWith(entry.path + "/")))
-      .sort((a, b) => b.path.length - a.path.length)[0];
+    const menu = matchNavigationPath(selectedEntries, location.pathname);
     setPreference(previous => {
       const paths = { ...previous.paths, ...(menu ? { [selectedCoreId]: menu.path } : {}) };
       if (previous.coreId === selectedCoreId && (!menu || previous.paths[selectedCoreId] === menu.path)) return previous;
@@ -581,11 +581,11 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       try { window.sessionStorage.setItem(preferenceKey, JSON.stringify(next)); } catch { /* 偏好不可写不影响原授权导航。 */ }
       return next;
     });
-  }, [entries, registered, selectedCoreId, location.pathname, preferenceKey]);
+  }, [selectedEntries, registered, selectedCoreId, location.pathname, preferenceKey]);
   const sections = useMemo(() => {
     const groups = new Map<string, ShellNavigationSection>(publicSections.map(section => [section.key,
       { ...section, routes: [...section.routes] }]));
-    for (const entry of entries.filter(entry => entry.coreId === selectedCoreId)) {
+    for (const entry of selectedEntries) {
       const label = entry.group ?? entry.coreName;
       const shared = publicSections.find(section => translate(section.label) === label || section.label === label);
       const key = shared?.key ?? JSON.stringify([entry.coreId, entry.group]);
@@ -595,7 +595,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     }
     const result = [...groups.values()];
     return mapNavigation ? mapNavigation(result) : result;
-  }, [publicSections, entries, selectedCoreId, translate, mapNavigation]);
+  }, [publicSections, selectedEntries, translate, mapNavigation]);
   const navigation = useMemo(() => partitionCoreNavigation(sections, new Map(entries.map(entry => [entry.path, entry.coreId])), selectedCoreId,
     new Set(publicSections.flatMap(section => section.routes.map(route => route.path))),
     new Set(publicSections.filter(section => section.key === "collaboration" || !workbenchIntegrated && section.key === "automation")
@@ -652,22 +652,20 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
           ? { ...route, displayLabel: t("自动化规则") } : route), { path: runListPath, label: runListLabel }] }
       : section);
   const publicPathname = publicAdminMenuPath(location.pathname);
-  const publicRoute = publicSections.flatMap(section => section.routes)
-    .filter(route => route.path === publicPathname || publicPathname.startsWith(`${route.path}/`))
-    .sort((left, right) => right.path.length - left.path.length)[0];
+  const publicRoute = useMemo(() => matchNavigationPath(publicSections.flatMap(section => section.routes), publicPathname),
+    [publicSections, publicPathname]);
   const breadcrumbs = useMemo(() => registered && cores.data ? coreBreadcrumbEntries(pages, registered,
     Object.fromEntries(Object.entries(matched?.params ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string")), cores.data, locale) : [],
     [registered, matched, pages, cores.data, locale]);
   // 菜单沿 Router 已匹配的路径定位，编码后的 Core 和静态页片段也对应同一登记项。
   const currentPathname = matched?.pathname ?? publicPathname;
-  const menuRoutes = sections.flatMap(section => section.routes);
+  const menuRoutes = useMemo(() => sections.flatMap(section => section.routes), [sections]);
   // Core details often have a shared URL prefix; use their registered parent to select the business menu.
   const menuByKey = useMemo(() => new Map(entries.map(entry => [entry.key, entry.path])), [entries]);
   const ancestor = breadcrumbs.slice().reverse().find(crumb => menuByKey.has(crumb.key));
   const ancestorPath = ancestor && menuByKey.get(ancestor.key);
-  const current = (ancestorPath ? menuRoutes.find(route => route.path === ancestorPath) : undefined)
-    ?? menuRoutes.filter(route => currentPathname === route.path || currentPathname.startsWith(`${route.path}/`))
-      .sort((a, b) => b.path.length - a.path.length)[0];
+  const current = useMemo(() => (ancestorPath ? menuRoutes.find(route => route.path === ancestorPath) : undefined)
+    ?? matchNavigationPath(menuRoutes, currentPathname), [ancestorPath, menuRoutes, currentPathname]);
   const currentSection = (scopedSettings && scopedSettings === current?.path ? modelSection : undefined)
     ?? publicSections.find(section => section.routes.some(route => route.path === current?.path))
     ?? sections.find(section => section.routes.some(route => route.path === current?.path));
@@ -1061,8 +1059,8 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       // Matching a category shows its original groups without expanding every submenu.
       const keyword = query.trim().toLocaleLowerCase();
       const search = (label: string) => t(label).toLocaleLowerCase().includes(keyword) ? "" : query;
-      const matches = (sections: ShellNavigationSection[], label: string) =>
-        filterNavigationSections(sections, search(label), translate).length > 0;
+      const matches = (sections: ShellNavigationSection[], label: string) => keyword
+        ? filterNavigationSections(sections, search(label), translate).length > 0 : sections.some(section => section.routes.length);
       const general = matches(primarySections, "常用"), assistant = matches(agentSections, "Agent");
       const showSwitcher = businessChoices.length > 0 && (!search("业务空间").trim() || businessChoices.some(item =>
         item.name.toLocaleLowerCase().includes(keyword) || item.workspaces?.options.some(option => option.name.toLocaleLowerCase().includes(keyword))));

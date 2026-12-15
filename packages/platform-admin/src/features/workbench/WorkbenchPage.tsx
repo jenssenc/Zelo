@@ -5,7 +5,7 @@ import { coreNavigationEntries, corePageKey, type CorePageLocation } from "@rent
 import { usePlatformApplication } from "../../application-context";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { useCoreSession } from "../../core/useCoreSession";
-import { readCoreNavigationPreference } from "../../core/shell-navigation";
+import { matchNavigationPath, readCoreNavigationPreference } from "../../core/shell-navigation";
 import { coreWorkLocation } from "../../core/work-sources";
 import { useLocale } from "../../app/locale";
 import { PageHeading } from "../../components/PageHeading";
@@ -21,8 +21,7 @@ export function WorkNavigationTracker() {
   const { pages } = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale();
   const { pathname } = useLocation(), preferences = useWorkPreferences();
   const available = useMemo(() => pages && cores.data ? coreNavigationEntries(pages, cores.data, locale) : [], [pages, cores.data, locale]);
-  const matched = useMemo(() => available.filter(entry => pathname === entry.path || pathname.startsWith(entry.path + "/"))
-    .sort((a, b) => b.path.length - a.path.length)[0], [available, pathname]);
+  const matched = useMemo(() => matchNavigationPath(available, pathname), [available, pathname]);
   useEffect(() => {
     if (!matched || preferences.recent[0] === matched.key || !cores.isCurrent(matched.coreId)) return;
     try { preferences.update(value => ({ ...value, recent: [matched.key, ...value.recent.filter(key => key !== matched.key)].slice(0, 8) })); }

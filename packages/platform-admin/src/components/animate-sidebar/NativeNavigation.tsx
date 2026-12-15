@@ -28,10 +28,21 @@ export function filterSidebarWorkspaces(group: ShellContextGroup | undefined, qu
 /** One matcher for route rendering and a composed sidebar's shared empty state. */
 export function filterNavigationSections(sections: ShellNavigationSection[], query: string, translate: (label: string) => string) {
   const keyword = query.trim().toLocaleLowerCase();
-  const matches = (label: string, displayLabel = label) =>
-    [label, displayLabel, translate(label), translate(displayLabel)].some(value => value.toLocaleLowerCase().includes(keyword));
-  return sections.map(section => ({ ...section, routes: section.routes.filter(route => !keyword ||
-    matches(section.label, section.displayLabel) || matches(route.label, route.displayLabel)) })).filter(section => section.routes.length);
+  if (!keyword) return sections.filter(section => section.routes.length);
+  const hits = (value: string) => value.toLocaleLowerCase().includes(keyword);
+  const matches = ({ label, displayLabel = label }: { label: string; displayLabel?: string }) =>
+    hits(label) || (displayLabel !== label && hits(displayLabel)) || hits(translate(label))
+    || (displayLabel !== label && hits(translate(displayLabel)));
+  const visible: ShellNavigationSection[] = [];
+  for (const section of sections) {
+    if (!section.routes.length) continue;
+    if (matches(section)) visible.push(section);
+    else {
+      const routes = section.routes.filter(matches);
+      if (routes.length) visible.push({ ...section, routes });
+    }
+  }
+  return visible;
 }
 
 /** Shared navigation: original collapsible groups and native icon-rail popups. */
@@ -75,8 +86,8 @@ export function NativeNavigation({ sections, selectedKey, query, onNavigate, fla
         title={sectionControl.label} onClick={sectionControl.onClick}><Plus aria-hidden="true" /></button>}
     </> : <>{t(label)}{groupIcon && <span aria-hidden="true">{groupIcon}</span>}</>}
   </SidebarGroupLabel>;
-  const isExpanded = (section: ShellNavigationSection) => Boolean(keyword || (openGroups[section.key] ?? section.routes.some(route => selectedKey === route.path)));
   const selectedSection = visible.find(section => section.routes.some(route => route.path === selectedKey));
+  const isExpanded = (section: ShellNavigationSection) => Boolean(keyword || (openGroups[section.key] ?? section === selectedSection));
   // Only the permitted current route owns the shared surface; hover/focus cannot steal it.
   const selectedValue = !flat && selectedSection && selectedSection.key !== "overview" && (collapsed || !isExpanded(selectedSection))
     ? `group:${selectedSection.key}` : selectedSection ? selectedKey : null;
@@ -96,7 +107,7 @@ export function NativeNavigation({ sections, selectedKey, query, onNavigate, fla
       {!hidden && workspaceGroup && workspaces.length > 0 && <WorkspaceRows group={workspaceGroup} options={workspaces} onError={onWorkspaceError} />}
       {!hidden && groups.length > 0 && <SidebarMenu>
       {groups.map(section => {
-        const active = section.routes.some(route => selectedKey === route.path);
+        const active = section === selectedSection;
         const expanded = isExpanded(section);
         const label = t(section.displayLabel ?? section.label);
         const panelId = `${submenuId}-${section.key}`;

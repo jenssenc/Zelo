@@ -14,7 +14,7 @@ import { CorePageHostProvider } from "./CorePage";
 import { BusinessAgentPage } from "./BusinessAgent";
 import { OriginalTaskAttentionRoute } from "./OriginalTaskAttentionRoute";
 import { useCoreSession } from "./useCoreSession";
-import { useCoreScope } from "./useCoreScope";
+import { useMemberCoreScope } from "./useCoreScope";
 import { OriginalTaskReadVisitContext } from "./useOriginalTaskReadRecorder";
 import { WorkspaceHeaderActiveContext } from "../components/workspace/WorkspaceHeaderContext";
 
@@ -197,7 +197,7 @@ function RegisteredCoreRoute({ page, pages, options }: { page: CoreRegisteredPag
         canRedirect={() => canReadOriginal(original)} />
       : !attention && permitted && session.data
       ? <ScopedCoreRoute key={JSON.stringify([epoch, page.key, containerSnapshot, admission])}
-        page={page} pages={pages} options={options} container={container} context={session.data} canAccess={session.canAccess}
+        page={page} pages={pages} options={options} container={container} session={session}
         pageCurrent={pageCurrent} canReadOriginal={canReadOriginal} original={readPermitted ? original : undefined} />
       : <><PageHeading title={corePageText(page.definition.title, locale)} brandName={options.brandName} />
         <Result status={admission?.state === "stopped" || admission?.state === "unknown" ? "warning" : "403"}
@@ -241,16 +241,17 @@ function OriginalReadCoreRoute({ page, pages, options, session, containerSnapsho
   }}>{attention ? <OriginalTaskAttentionRoute search={location.search} routeCurrent={mayRead} /> : <Page routeParams={params} />}</CorePageHostProvider>;
 }
 
-function ScopedCoreRoute({ page, pages, options, container, context, canAccess, pageCurrent, canReadOriginal, original }: {
+function ScopedCoreRoute({ page, pages, options, container, session, pageCurrent, canReadOriginal, original }: {
   page: CoreRegisteredPage<CoreRouteComponent>; pages: Pages; options: CoreRouteOptions;
   container: CoreScopeReference["container"];
-  context: NonNullable<ReturnType<typeof useCoreSession>["data"]>; canAccess: ReturnType<typeof useCoreSession>["canAccess"];
+  session: ReturnType<typeof useCoreSession>;
   pageCurrent: () => boolean;
   canReadOriginal: (target: CoreRegisteredPage<CoreRouteComponent>) => boolean;
   original?: CoreRegisteredPage<CoreRouteComponent>;
 }) {
   const { currentSessionEpoch } = useAdminRuntime();
-  const scope = useCoreScope(page.coreId, container);
+  const scope = useMemberCoreScope(session, page.coreId, container);
+  const context = session.data!;
   const navigate = useNavigate(), matched = useParams(), location = useLocation(), { locale } = useLocale();
   const preserveTaskState = usePreservedAgentTaskNavigationState();
   const params = Object.fromEntries([...page.path.matchAll(/:([a-z][a-zA-Z0-9]*)/g)]
@@ -265,7 +266,7 @@ function ScopedCoreRoute({ page, pages, options, container, context, canAccess, 
   const Page = page.definition.component;
   const configuration = page.definition.purpose === "configuration";
   const permitted = (coreId: string, permissions: CoreRegisteredPage<unknown>["definition"]["permissions"]) => {
-    try { return pageCurrent() && canAccess(coreId, permissions)
+    try { return pageCurrent() && session.canAccess(coreId, permissions)
       && (coreId !== page.coreId || scope.isCurrent() && (scope.ready || configuration)); } catch { return false; }
   };
   const originalOnScopeError = original && isTransientRefreshError(scope.error) && canReadOriginal(original) ? original : undefined;
