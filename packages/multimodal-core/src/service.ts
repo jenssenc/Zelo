@@ -139,6 +139,7 @@ import type { ReportingRepository } from "./reporting/ports";
 
 import { createMultimodalFinanceSources, financeContext } from "./finance-sources";
 import { createCloseoutContractFeesSource } from "./settlements/closeout-obligations";
+import { reviewCloseoutReductionIn } from "./settlements/closeout-reduction-review";
 import { createCloseoutDetailsParticipant } from "./settlements/closeout-details";
 import { createMultimodalCloseoutSource } from "./finance-closeout-sources";
 import { createMultimodalReportingSources } from "./finance-reporting-sources";
@@ -564,7 +565,9 @@ export class MultimodalService {
       }, exceptions: () => this.exceptions, accountingIn: subdomains.claimAccountingIn
     });
     const originalFee = financeSources.settlements.fee;
-    financeSources.settlements.fee = async (store, access, enterpriseId, source) => {
+    financeSources.settlements.fee = async (store, access, enterpriseId, source, revisedFixedTotal) => {
+      if (revisedFixedTotal && (source.kind !== "order" || source.lineId.startsWith("additional-")))
+        throw new MultimodalError("state_conflict", "减量核价只适用于原运输销售合同收费行");
       if (source.kind === "claim") return claimParticipants.fee(store, access, enterpriseId, source);
       if (source.lineId.startsWith("additional-")) {
         const origin = subdomains.additionalChargeParticipants.feeIn;
@@ -579,7 +582,7 @@ export class MultimodalService {
         }
       }
       if (!originalFee) throw new MultimodalError("state_conflict", "原运输费用来源尚未装配");
-      return originalFee(store, access, enterpriseId, source);
+      return originalFee(store, access, enterpriseId, source, revisedFixedTotal);
     };
     financeSources.settlements.claimBasis = claimParticipants.claimBasis;
     this.customerBenefitReturns = subdomains.customerBenefitReturns;
@@ -614,6 +617,7 @@ export class MultimodalService {
         mode: project.mode, contracts: contracts.sort((a, b) => a.orderId.localeCompare(b.orderId)) };
     };
     const contractFees = createCloseoutContractFeesSource({
+      reviewReductionIn: reviewCloseoutReductionIn,
       runner: settlementAuthority, readOrder: financeSources.readOrder, contextIn: financeContext,
       nativeIn: (store, access) => multimodalNative(financeContext(store, access).store),
       plans: () => this.transportPlans,

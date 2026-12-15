@@ -19,6 +19,7 @@ export type SettlementHttpRouteId = "settlementCharges" | "settlementCharge" | "
 export type SettlementHttpRoute = { purpose: "business"; startsNewBusiness: false; method: "GET" | "POST"; path: string;
   permission: SettlementPermission; summary: string; params: z.AnyZodObject; response: z.ZodTypeAny } & ({ body: z.ZodTypeAny } | { query: z.AnyZodObject } | Record<never, never>);
 export function chargeAdjustmentOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> | undefined {
+  if (schema === DecideCharge) return { oneOf: DecideCharge.options.map(option => coreOpenApiSchema(option)) };
   // 两个闭合分支分别要求原来源或本次凭据，保留老请求无需新辨识字段的合同。
   if (schema === ChargeAdjustmentCommand) return { oneOf: ChargeAdjustmentCommand.options.map(option => coreOpenApiSchema(option)) };
 }
@@ -30,7 +31,7 @@ export const MULTIMODAL_SETTLEMENT_HTTP: Readonly<Record<SettlementHttpRouteId, 
   settlementCharge: { ...business, method: "GET", path: "enterprises/:enterpriseId/settlements/charges/:recordId", permission: "settlements:read", summary: "读取费用原金额调整收入及核销", params: record, response: ChargeDetailSchema },
   prepareSettlementCharge: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/charges", permission: "settlements:prepare", summary: "由原业务实际计费依据准备费用", params: scope, body: PrepareCharge, response: SettlementReceiptSchema },
   refreshSettlementCharge: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/charges/:recordId/refresh", permission: "settlements:prepare", summary: "按原来源刷新未确认费用并保留原操作快照", params: record, body: RefreshCharge, response: SettlementReceiptSchema },
-  decideSettlementCharge: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/charges/:recordId/decision", permission: "settlements:confirm", summary: "财务确认实际费用或作废未确认草稿", params: record, body: DecideCharge, response: SettlementReceiptSchema },
+  decideSettlementCharge: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/charges/:recordId/decision", permission: "settlements:confirm", summary: "财务确认实际费用、核定无应收或减量后维持总价或作废草稿", params: record, body: DecideCharge, response: SettlementReceiptSchema },
   adjustSettlementCharge: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/charges/:recordId/adjustments", permission: "settlements:confirm", summary: "按已确认来源或核实的业务凭据追加费用调整", params: record, body: ChargeAdjustmentCommand, response: SettlementReceiptSchema },
   settlementDeductibleTax: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/charges/:recordId/deductible-tax", permission: "settlements:confirm", summary: "核实采购成本可抵扣税额及依据", params: record, body: SetDeductibleTax, response: SettlementReceiptSchema },
   recognizeSettlementRevenue: { ...business, method: "POST", path: "enterprises/:enterpriseId/settlements/revenue", permission: "settlements:revenue", summary: "按实际履约节点确认收入净额", params: scope, body: RecognizeRevenue, response: SettlementReceiptSchema },

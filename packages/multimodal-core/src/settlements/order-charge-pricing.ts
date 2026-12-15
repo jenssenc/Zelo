@@ -1,7 +1,7 @@
 /** 新费用仅消费原成交条款及同事务首接。已保存费用和原收据不走此路径。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { calculateBillingLine } from "../billing/calculation";
-import { ContractChargePricing, ContractLinePricing } from "../billing/contract-line-pricing";
+import { ContractChargePricing, ContractLinePricing, RevisedFixedTotal, contractFeeReductions, isZeroFixedTotal } from "../billing/contract-line-pricing";
 import { BillingDecimal } from "../billing/contracts";
 import { add, compare, decimal, divide, exact, fixed, type Exact } from "../billing/decimal";
 import { effectiveOrderAllocations } from "../orders/contract-obligations";
@@ -10,11 +10,14 @@ import type { CargoMovement } from "../transport-plans/contracts";
 import type { PlansContext } from "../transport-plans/ports";
 import type { ProjectMovement } from "../transport-plans/project-contracts";
 import { readMeasuredBenefitAllocationIn } from "../benefits/measured-allocation";
-import { settlementConflict } from "./ledger";
+import type { ExceptionsRepository } from "../exceptions/ports";
+import { validateInvoiceAmounts } from "../invoices/ledger";
+import { assertAppliedChargeQuantityChangeIn } from "./charge-quantity-changes";
+import { moneyCents, settlementConflict } from "./ledger";
 import type { SettlementFeeFact } from "./ports";
 
 type Movement = CargoMovement | ProjectMovement;
-type OriginalContext = Pick<PlansContext, "store" | "principal">;
+type OriginalContext = Pick<PlansContext, "store" | "principal"> & { access?: PlansContext["access"] };
 const zero = exact(0n);
 
 function tonnes(quantity: string, unit: string): Exact {
@@ -70,9 +73,9 @@ async function readFirstReceiptsIn(context: OriginalContext, order: Order, cargo
   return { projectId, received, rows: rows.sort((a, b) => a.movementId < b.movementId ? -1 : a.movementId > b.movementId ? 1 : 0) };
 }
 
-/** 调用方已按当前权限读原生效订单；价格性质和结算期限只取原成交行，不接 HTTP 输入。 */
+/** 调用方已按当前权限读原生效订单；价格性质和期限取原成交行，新总价须重新核原减量和双方凭据。 */
 export async function applyAcceptedOrderChargePricingIn(context: OriginalContext, order: Order,
-  original: Omit<SettlementFeeFact, "dueAt">): Promise<SettlementFeeFact & { contractPricing: ContractChargePricing }> {
+  original: Omit<SettlementFeeFact, "dueAt">, revisedFixedTotal?: RevisedFixedTotal): Promise<SettlementFeeFact & { contractPricing: ContractChargePricing }> {
   const quote = order.acceptedQuote;
   const { principal } = context, { billing, source } = original;
   if (principal.audience !== "operator" || principal.tenantId !== order.tenantId || order.tenantId !== original.tenantId
@@ -107,12 +110,32 @@ export async function applyAcceptedOrderChargePricingIn(context: OriginalContext
   const effectiveLines = effectiveOrderAllocations(order).filter(line => cargoIds.has(line.lineId));
   const basis = { quoteId: quote.id, quoteVersion: quote.version, quoteRevision: quote.revision, lineId: source.lineId,
     termsEvidence: terms.evidence, originalAmounts: original.amounts };
-  const relatedAdjustments = (order.contractAdjustments ?? []).filter(value => value.lines.some(line => cargoIds.has(line.lineId)
-    && compare(decimal(line.quantity), decimal(line.previousQuantity)) !== 0));
+  const relatedAdjustments = contractFeeReductions(order.contractAdjustments ?? [], cargoIds);
   if (terms.kind === "fixed_total") {
-    if (relatedAdjustments.length && terms.quantityReduction === "review_price") return settlementConflict("原包干范围已经减量，须先核实原双方约定的总价处理");
+    const latest = relatedAdjustments.at(-1);
+    if (latest && terms.quantityReduction === "review_price") {
+      if (!revisedFixedTotal) return settlementConflict("原包干范围已经减量，须先登记双方确认的实际总价及原凭据");
+      const approval = RevisedFixedTotal.parse(revisedFixedTotal), { access, store } = context;
+      if (order.kind !== "transport" || !access || access.tenantId !== principal.tenantId || access.userId !== principal.subjectId
+        || !("exceptions" in store)) return settlementConflict("包干核价须沿本企业原运输事务读取减量实施收据");
+      await assertAppliedChargeQuantityChangeIn({ access, store: store as typeof store & { exceptions: Pick<ExceptionsRepository, "operation"> } },
+        order, latest, approval.quantityChange);
+      if (Date.parse(approval.confirmedAt) < Date.parse(order.acceptedAt)) return settlementConflict("新总价的双方确认早于原合同接受");
+      const discount = original.benefits?.lines.find(line => line.lineId === source.lineId);
+      if (original.benefits && (!discount || requestFingerprint(discount.discounted) !== requestFingerprint(original.amounts)))
+        return settlementConflict("原成交优惠行不完整，须核对双方确认的最终折后总价");
+      const priceBasis = discount && moneyCents(discount.discountGross) > 0n ? "inclusive" : billing.snapshot.rule.priceBasis;
+      // 双方核准的三项零额只用于财务核定无应收，不进入正金额开票校验。
+      if (!isZeroFixedTotal(approval)) validateInvoiceAmounts(approval.amounts, { category: billing.snapshot.tax.taxCategory, treatment: billing.snapshot.tax.treatment,
+        rate: billing.snapshot.tax.rate, rounding: billing.snapshot.tax.rounding }, false, priceBasis);
+      const occurredAt = Date.parse(approval.confirmedAt) >= Date.parse(latest.appliedAt) ? approval.confirmedAt : latest.appliedAt;
+      return { ...original, amounts: approval.amounts, amountAuthority: "verified_external", amountEvidence: approval.evidence, occurredAt,
+        dueAt: terms.dueAt, contractPricing: ContractChargePricing.parse({ ...basis, kind: terms.kind, revisedTotal: approval }) };
+    }
+    if (revisedFixedTotal) return settlementConflict("该原收费行未发生须重议总价的对应减量");
     return { ...original, dueAt: terms.dueAt, contractPricing: ContractChargePricing.parse({ ...basis, kind: terms.kind }) };
   }
+  if (revisedFixedTotal) return settlementConflict("按实计量须沿原实际数量和原条款，不能改用包干核价");
   if (order.kind !== "transport" || billing.unit !== "tonne") return settlementConflict("本行不能使用合同首接净重计费，请核对原计量节点及单位");
   const sumTonnes = (values: typeof originalLines) => values.reduce((sum, line) => add(sum, tonnes(line.quantity, line.unit)), zero);
   const declared = sumTonnes(originalLines), effective = sumTonnes(effectiveLines);

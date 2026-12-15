@@ -1,6 +1,7 @@
 /** 业务账余额只由原正反流水推导；退款反向核销计一次，超收产生负待收余额而不被强制归零。 */
 import { MultimodalError } from "../contracts";
 import { BillingMoney, BillingTotals } from "../billing/contracts";
+import { isZeroFixedTotal } from "../billing/contract-line-pricing";
 import { decimal, exact, add, compare } from "../billing/decimal";
 import { isZeroCostReplacement } from "./cost-reversals/zero";
 import { ChargeBalanceSchema, CostAllocationSchema, MovementBalanceSchema, SignedSettlementMoney, type Charge, type ChargeAdjustment, type CostAllocation,
@@ -17,6 +18,17 @@ export function requirePositiveAmount(value: string) { if (moneyCents(value) <= 
 export function requireBalancedAmounts(value: { net: string; tax: string; gross: string }) {
   BillingTotals.parse(value);
   if (moneyCents(value.net) + moneyCents(value.tax) !== moneyCents(value.gross)) settlementConflict("未税额与税额之和必须等于含税额");
+}
+/** 不形成债权的双边核价只保存在原非入账费用及其不可变操作结果中。 */
+export function isNoReceivableCharge(charge: Charge) {
+  const pricing = charge.contractPricing, approval = pricing?.kind === "fixed_total" ? pricing.revisedTotal : undefined;
+  return Boolean(charge.noReceivable && charge.state === "void" && charge.revision > 1 && charge.confirmedAt === null && charge.confirmedBy === null
+    && charge.deductibleTax === null && charge.taxEvidence === null && !charge.claim && charge.direction === "receivable"
+    && charge.source.kind === "order" && charge.business.kind === "transport" && charge.source.id === charge.business.id
+    && charge.amountAuthority === "verified_external" && pricing?.lineId === charge.source.lineId
+    && approval && isZeroFixedTotal(approval) && approval.quantityChange.orderId === charge.business.id && charge.amountEvidence === approval.evidence
+    && Date.parse(approval.confirmedAt) <= Date.parse(charge.occurredAt) && Date.parse(charge.occurredAt) <= Date.parse(charge.updatedAt)
+    && charge.amounts.net === "0.00" && charge.amounts.tax === "0.00" && charge.amounts.gross === "0.00");
 }
 export function chargeAmounts(charge: Charge, adjustments: ChargeAdjustment[]) {
   requireBalancedAmounts(charge.amounts);

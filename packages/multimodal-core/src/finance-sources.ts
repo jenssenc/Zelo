@@ -55,7 +55,7 @@ export function createMultimodalFinanceSources(services: () => Pick<MultimodalSe
   const settlements: Partial<SettlementSources> & Pick<SettlementSources, "business" | "customerBusiness"> = {
     customerBusiness, business, readScope,
     paymentOrders: createMultimodalPaymentSources(readOrder, () => services().settlements.payments),
-    async fee(store, access, enterpriseId, source) {
+    async fee(store, access, enterpriseId, source, revisedFixedTotal) {
       if (source.kind === "commission") return procurementFeeIn(financeContext(store, access), services().transportPlans, enterpriseId, source);
       if (source.kind !== "order" && source.kind !== "service") return undefined;
       const business = { kind: source.kind === "order" ? "transport" : "service", id: source.id } as const;
@@ -78,7 +78,8 @@ export function createMultimodalFinanceSources(services: () => Pick<MultimodalSe
         segmentId: null, waybillId: null, jobId: null, billing: line, benefits, amounts, amountAuthority: "core_calculation",
         amountEvidence: order.acceptanceEvidence, occurredAt: order.acceptedAt, evidence: order.acceptanceEvidence,
         contractEffective: gate.contract === "effective", project: financialProjectSnapshot(order) };
-      if (quotedLine.contractPricing) return applyAcceptedOrderChargePricingIn(context, order, fact);
+      if (quotedLine.contractPricing) return applyAcceptedOrderChargePricingIn(context, order, fact, revisedFixedTotal);
+      if (revisedFixedTotal) throw new MultimodalError("state_conflict", "原成交行未约定减量重新核价");
       // 旧成交仍沿原唯一付款期限，不能补写未约定的价格性质或猜测分期归属。
       const milestones = quote.terms.paymentMilestones.filter(value => compare(decimal(value.amount), decimal("0")) > 0);
       const dates = [...new Set(milestones.map(value => value.dueAt))];

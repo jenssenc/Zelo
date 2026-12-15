@@ -2,13 +2,15 @@
 import { empty, join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import type { z } from "zod";
 import { MultimodalError } from "../contracts";
+import { isNewFixedTotalApproval } from "../billing/contract-line-pricing";
 import type { MultimodalSqlTransaction } from "../mysql";
 import { ChargeAdjustmentSchema, ChargeSchema, CloseoutSchema, CostAllocationSchema, MoneyMovementSchema, ReconciliationDraftSchema, RefundSchema,
   RevenueRecognitionSchema, SettlementAllocationSchema, StatementSchema, TradeLinkSchema,
   type BusinessReference, type Charge, type ChargeAdjustment, type Closeout, type CostAllocation, type FeeSourceReference,
   type MoneyMovement, type ReconciliationDraft, type Refund, type RevenueRecognition, type SettlementAllocation, type SettlementQuery, type Statement, type TradeLink } from "./contracts";
 import type { SettlementRepository } from "./ports";
-import { requireBalancedAmounts, requirePositiveAmount } from "./ledger";
+import { isNoReceivableCharge, requireBalancedAmounts, requirePositiveAmount, settlementConflict } from "./ledger";
+import { validRetainedFixedTotals } from "./charge-quantity-changes";
 import { MysqlPaymentOrderRepository } from "./payment-orders/mysql";
 import type { SettlementReadScope } from "./list-scope/contracts";
 import { settlementListPredicate, type SettlementListKind } from "./list-scope/mysql";
@@ -91,19 +93,33 @@ export class MysqlSettlementRepository implements SettlementRepository {
   chargeBySource(enterpriseId: string, source: FeeSourceReference) { return this.find("charge", ChargeSchema, enterpriseId, sql`source_kind=${source.kind} AND source_id=${source.id} AND source_line=${source.lineId}`); }
   async saveCharge(value: Charge, expectedRevision: number) {
     ChargeSchema.parse(value); requireBalancedAmounts(value.amounts);
+    if (value.noReceivable && !isNoReceivableCharge(value)) return settlementConflict("无应收核定只可保存准确的原非入账零额费用");
+    if (!validRetainedFixedTotals(value)) return settlementConflict("维持总价须保留本费用连续的原核价记录");
     if (!expectedRevision && value.state !== "draft") throw new MultimodalError("state_conflict", "新费用须先保存待确认依据");
     if (expectedRevision) {
       const previous = await this.previous("charge", ChargeSchema, value, expectedRevision);
       if (previous.state === "confirmed") {
         if (value.state !== "confirmed") throw new MultimodalError("state_conflict", "已确认费用不能退回草稿");
-        this.unchanged(previous, value, ["deductibleTax", "taxEvidence"]);
+        const history = previous.retainedFixedTotals ?? [], next = value.retainedFixedTotals ?? [];
+        if (next.length === history.length + 1) {
+          if (next.at(-1)?.chargeRevision !== value.revision || JSON.stringify(history) !== JSON.stringify(next.slice(0, -1)))
+            return settlementConflict("维持总价须追加本次核定，不得覆盖原核价");
+          this.unchanged(previous, value, ["retainedFixedTotals"]);
+        } else this.unchanged(previous, value, ["deductibleTax", "taxEvidence"]);
       } else if (value.state === "draft") {
         const identity = (record: Charge) => JSON.stringify([record.id, record.tenantId, record.enterpriseId, record.source, record.createdAt, record.createdBy]);
         if (identity(previous) !== identity(value) || value.confirmedAt !== null || value.confirmedBy !== null || value.deductibleTax !== null || value.taxEvidence !== null)
           throw new MultimodalError("state_conflict", "刷新草稿不能更换原来源或携带财务确认");
+        if (previous.noReceivable) {
+          const before = previous.contractPricing?.kind === "fixed_total" ? previous.contractPricing.revisedTotal : undefined;
+          const after = value.contractPricing?.kind === "fixed_total" ? value.contractPricing.revisedTotal : undefined;
+          if (!isNoReceivableCharge(previous) || !before || !after || !isNewFixedTotalApproval(before, after))
+            return settlementConflict("旧无应收核定不能按原依据覆盖");
+        }
       } else {
         if (previous.state !== "draft") throw new MultimodalError("state_conflict", "作废记录须先重新核实为草稿");
-        this.unchanged(previous, value, ["state", "confirmedAt", "confirmedBy"]);
+        if (previous.noReceivable || value.retainedFixedTotals) return settlementConflict("待确认费用不能携带既有无应收或维持总价核定");
+        this.unchanged(previous, value, ["state", "confirmedAt", "confirmedBy", ...(value.noReceivable ? ["noReceivable"] : [])]);
       }
     }
     await this.save("charge", value, expectedRevision, [[sql`trade_id`, value.tradeId], [sql`confirmed_trade_id`, value.state === "confirmed" ? value.tradeId : null], [sql`business_kind`, value.business.kind], [sql`business_id`, value.business.id],

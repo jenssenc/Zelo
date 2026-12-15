@@ -151,7 +151,8 @@ export interface SettlementSources {
   business(store: SettlementStore, access: SettlementAccess, enterpriseId: string, business: BusinessReference,
     relation?: SettlementBusinessRelation): Promise<{ tenantId: string; enterpriseId: string;
     business: BusinessReference; counterpartyId: string; direction: Charge["direction"] } | undefined>;
-  fee(store: SettlementStore, access: SettlementAccess, enterpriseId: string, source: FeeSourceReference): Promise<SettlementFeeFact | undefined>;
+  fee(store: SettlementStore, access: SettlementAccess, enterpriseId: string, source: FeeSourceReference,
+    revisedFixedTotal?: import("../billing/contract-line-pricing").RevisedFixedTotal): Promise<SettlementFeeFact | undefined>;
   /** 同Native原理赔及合同当前复权；读取不重算历史金额，确认新费用另比准确版本。 */
   claimBasis?(store: SettlementStore, access: SettlementAccess, enterpriseId: string, claimId: string, revision?: number): Promise<import("../exceptions/claim-contracts").ClaimFeeBasis | undefined>;
   adjustment(store: SettlementStore, access: SettlementAccess, enterpriseId: string, chargeId: string, sourceId: string): Promise<SettlementAdjustmentFact | undefined>;
