@@ -27,7 +27,69 @@ export function CloseoutLines({ rows }: { rows?: CloseoutLineSummary[] }) {
 
 const closeoutDesks = { scope: "合同财务", sales: "销售应收", procurement: "采购应付", additional: "附加费用", cost: "成本核算",
   claim: "理赔经办", statement: "账单核对", payment: "收付核销", refund: "退款核对", invoice: "票据核验" };
-export function CloseoutSettlementReview({ review, enterpriseId, disabled }: { review?: FinancialReview; enterpriseId: string; disabled?: boolean }) {
+type CheckRow = { name: string; desk: string; expected: string; actual: string; next: string;
+  state: "待核" | "待处理" | "已核" | "不适用" };
+
+/** 仅说明本合同实际读到的证据；表内计数不能授予结清或项目归档。 */
+function reportChecks(report: Closeout, review?: FinancialReview): CheckRow[] {
+  const fees = report.contractFees, details = report.details, service = report.business.kind === "service";
+  const state = (done: boolean | null): CheckRow["state"] => done === null ? "待核" : done ? "已核" : "待处理";
+  const rows: CheckRow[] = [
+    { name: service ? "服务验收" : "实物交付", desk: service ? "服务经办" : "运输调度", expected: service ? "各服务行客户验收" : "各货物行的交付或合法处置",
+      actual: details ? `${details.quantities.length} 行，${details.quantities.filter(row => row.remaining !== null && /[1-9]/.test(row.remaining)).length} 行有剩余，${details.quantities.filter(row => row.remaining === null).length} 行待核` : "未取得数量明细",
+      state: state(report.fulfillmentComplete), next: service ? "核对服务回执和客户异议" : "核对交接、净交付与逆向去向" },
+    { name: "单证", desk: "单证经办", expected: service ? "合同应备材料与服务回执" : "应备单证、回单及适用还箱依据",
+      actual: details ? `已列 ${details.documents.length} 份，${details.documents.filter(row => (row.kind === "delivery" || row.kind === "service_delivery") && ["offered", "proxy_pending_verify", "proxy_disputed", "submitted", "disputed"].includes(row.state)).length} 份回单待确认或有异议` : "未取得单证明细",
+      state: state(report.documentsComplete), next: "核实应备范围并补齐原件" }
+  ];
+  for (const side of ["sales", "procurement"] as const) {
+    const sales = side === "sales", notApplicable = !sales && service && fees?.procurementRead === "not_applicable";
+    const known = sales ? fees?.salesRead : fees?.procurementRead === "read";
+    const lines = fees?.rows.filter(row => row.direction === (sales ? "receivable" : "payable")) ?? [];
+    const unsettled = lines.filter(row => !["confirmed", "no_receivable", "reference_only"].includes(row.state)).length;
+    rows.push({ name: sales ? "原成交行" : "委托收费行", desk: closeoutDesks[side], expected: sales ? "客户已接受的报价" : "本合同逐项委托及接受版本",
+      actual: notApplicable ? "独立服务无运输段委托" : !known ? "未取得完整原件" : `已列 ${lines.length} 行，${unsettled} 行未处理`,
+      state: notApplicable ? "不适用" : unsettled ? "待处理" : !known || !lines.length ? "待核" : "已核",
+      next: sales ? "逐行准备、核价或确认费用" : "核对委托接受、撤销和应付" });
+  }
+  const additional = report.additionalFees, open = additional?.filter(fee => fee.charge?.state !== "confirmed").length;
+  rows.push({ name: "附加与迟来费用", desk: closeoutDesks.additional, expected: "本方核准版本与实际入账",
+    actual: additional ? `核准 ${additional.length} 行，${open} 行未确认` : "未列核准行", state: open ? "待处理" : additional ? "已核" : "待核",
+    next: "核对发生期间、承担方与核准记录" });
+  const obligations = details?.invoiceObligations ?? [];
+  for (const direction of ["outgoing", "incoming"] as const) {
+    const outgoing = direction === "outgoing", lines = obligations.filter(row => row.direction === direction);
+    const pending = lines.filter(row => row.state !== "balanced"), red = pending.filter(row => row.state === "red_required").length;
+    const knownGap = pending.some(row => ["red_required", "outstanding", "request_pending", "dispute_pending", "difference_pending"].includes(row.state));
+    rows.push({ name: outgoing ? "销项开票" : "供应商来票", desk: closeoutDesks.invoice, expected: outgoing ? "销售方原票、红冲与交付" : "供应商原票及匹配结果",
+      actual: lines.length ? `${lines.length} 行，${pending.length} 行未齐，${red} 行待红冲` : "未列票据义务",
+      state: knownGap ? "待处理" : pending.length || !lines.length || report.invoicesComplete !== true ? "待核" : "已核",
+      next: red ? "优先核对超额原票与红冲" : outgoing ? "核对未开金额和交付结果" : "核对未收票及匹配差异" });
+  }
+  const blockers = review?.blockers ?? [];
+  rows.push({ name: "财务结清", desk: closeoutDesks.scope, expected: "本方债权债务、差异及余款处置",
+    state: !review ? "待核" : review.state === "settled" ? "已核" : "待处理",
+    actual: !review ? "未取得财务核对结果" : review.state === "settled" ? (review.lastConfirmed ? `已按第 ${review.lastConfirmed.version} 版结清` : "已结清") : blockers.length ? `${blockers.length} 项待处理` : "待正式确认",
+    next: blockers.length ? "按下方待办核对原账" : "核对报告后由本企业财务确认" });
+  return rows;
+}
+const checkFilters = (values: string[]) => [...new Set(values)].map(value => ({ text: value, value }));
+export function CloseoutChecklist({ report, review }: { report: Closeout; review?: FinancialReview }) {
+  const rows = reportChecks(report, review);
+  const notes = report.reasons.filter(reason => !review?.blockers.some(item => item.reason === reason));
+  return <FormSection title="合同核对清单">
+    <Table key={`${report.business.kind}/${report.business.id}`} rowKey="name" pagination={false} dataSource={rows} columns={[
+      { title: "核对项", dataIndex: "name", ...columnRole.primary(146) },
+      { title: "状态", dataIndex: "state", ...columnRole.status(), filters: checkFilters(rows.map(row => row.state)), onFilter: (key, row) => row.state === key },
+      { title: "责任岗", dataIndex: "desk", ...columnRole.compact(126), filters: checkFilters(rows.map(row => row.desk)), onFilter: (key, row) => row.desk === key },
+      { title: "应核依据", dataIndex: "expected", ...columnRole.text(175) },
+      { title: "原账与缺口", dataIndex: "actual", ...columnRole.text(222) },
+      { title: "下一步", key: "next", ...columnRole.text(190), render: (_, row) => row.state === "已核" || row.state === "不适用" ? "—" : row.next }
+    ]} />
+    {notes.length > 0 && <Alert type="info" title="原件与核算范围" description={<ul>{notes.map((note, i) => <li key={i}>{note}</li>)}</ul>} />}
+  </FormSection>;
+}
+export function CloseoutSettlementReview({ review, enterpriseId, business, disabled }: { review?: FinancialReview; enterpriseId: string; business?: Closeout["business"]; disabled?: boolean }) {
   const { can, navigate } = useSettlementNavigation();
   if (!review) return <Alert type="info" title="当前未取得财务结清核对结果" />;
   return <FormSection title="财务结清核对">
@@ -35,11 +97,15 @@ export function CloseoutSettlementReview({ review, enterpriseId, disabled }: { r
       description={review.lastConfirmed ? `上次正式结清为报告第 ${review.lastConfirmed.version} 版，仍可在原报告中查阅。` : undefined} />}
     {review.state === "settled" && review.lastConfirmed && <Alert type="success" title={`财务已按报告第 ${review.lastConfirmed.version} 版结清`} />}
     {review.blockers.length > 0 && <Table rowKey={row => JSON.stringify([row.area, row.reason, row.source])} pagination={{ pageSize: 10 }} dataSource={review.blockers} columns={[
-      { title: "办理分工", key: "desk", width: 125, render: (_, row) => closeoutDesks[row.area ?? "scope"] },
+      { title: "办理分工", key: "desk", width: 125, render: (_, row) => closeoutDesks[row.area ?? "scope"],
+        filters: checkFilters(review.blockers.map(row => closeoutDesks[row.area ?? "scope"])), onFilter: (key, row) => closeoutDesks[row.area ?? "scope"] === key },
       { title: "结清前须处理", dataIndex: "reason" },
       { title: "原记录", key: "source", render: (_, row) => row.source ? <Button disabled={disabled || !can("settlements:read")} onClick={() => {
         if (!row.source || !can("settlements:read")) return;
-        navigate("settlement-detail", { enterpriseId, kind: row.source.kind, recordId: row.source.id });
+        if (!business) return navigate("settlement-detail", { enterpriseId, kind: row.source.kind, recordId: row.source.id });
+        const scope = { enterpriseId, businessKind: business.kind, businessId: business.id };
+        if (row.source.kind === "movements") navigate("settlement-closeout-movement", { ...scope, movementId: row.source.id });
+        else navigate("settlement-closeout-charge", { ...scope, recordId: row.source.id });
       }}>{row.source.kind === "charges" ? "查看原费用" : "查看原款项"}</Button> : "—" }
     ]} />}
     {!review.blockers.length && review.state !== "settled" && <Alert type="info" title="当前账务可提交正式结清确认" />}

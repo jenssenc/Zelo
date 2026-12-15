@@ -517,7 +517,7 @@ function SettlementForm({ scopedCloseout = false, fromCloseoutFee = false }: { s
         {!can("settlements:read") ? <Alert type="warning" title="当前没有读取结单依据的权限" description="已填写资料仍保留；恢复当前读取权限后重新核对报告。" />
           : attachmentBusiness.success ? <QueryState loading={closeoutQuery.isPending || closeoutQuery.isFetching} error={closeoutQuery.error}
           onRetry={() => closeoutQuery.refetch({ throwOnError: true })}>
-          {closeoutValue && <><CloseoutSettlementReview review={closeoutFinancialReview} enterpriseId={enterpriseId} disabled={editor.busy || operation.busy || operation.unknown} />
+          {closeoutValue && <><CloseoutSettlementReview review={closeoutFinancialReview} enterpriseId={enterpriseId} business={closeoutValue.business} disabled={editor.busy || operation.busy || operation.unknown} />
             <CloseoutReview value={closeoutValue} disabled={editor.busy || operation.busy || operation.unknown} /></>}
         </QueryState> : <Alert type="info" title="填写原业务后读取当前结单依据" />}
         {closeoutChanged && <Alert type="warning" title="结单依据已有变化" description="本页说明与附件仍保留，请核对当前报告后再确认保存。" />}

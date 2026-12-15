@@ -1,6 +1,7 @@
 /** 用原接受版本和本方账簿逐行核对费用。只补已知合同范围，不证明所有采购、变更或迟来费用齐备。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../contracts";
+import { contractFeeReductions } from "../billing/contract-line-pricing";
 import { procurementCommissionsIn } from "../finance-procurement-scope";
 import { assertProcurementCommissionIn, originalProcurementAcceptanceIn, procurementFeeIn } from "../finance-procurement-sources";
 import { financialProjectSnapshot } from "../finance-payment-sources";
@@ -154,10 +155,16 @@ export function createCloseoutContractFeesSource(options: Options) {
           const missingBasis = !legacyCharge && (!established || !pricing || pricing.kind === "reference_estimate"
             || charge && (!basis || basis.quoteId !== contract.id || basis.quoteVersion !== contract.version || basis.quoteRevision !== contract.revision
               || basis.lineId !== source.lineId || basis.kind !== pricing.kind));
-          const changesPending = !charge && Boolean(order.contractAdjustments?.length), cancelled = order.state === "cancelled";
+          // 减量只影响关联货物。待准备的运输费用仍沿原计费服务核实首接量或双方新总价。
+          const changes = order.contractAdjustments ?? [];
+          const related = contractFeeReductions(changes, line.demandLineIds);
+          const changesPending = !charge && (business.kind !== "transport" && changes.length > 0 || changes.some(change =>
+            change.kind === "cancel" || change.orderId !== order.id || change.enterpriseId !== enterpriseId || change.tenantId !== order.tenantId
+            || change.resultOrderRevision > order.revision || change.lines.some(item => line.demandLineIds.includes(item.lineId)) && !related.includes(change)));
+          const cancelled = order.state === "cancelled";
           const zeroDecision = charge && "noReceivable" in charge && !!charge.noReceivable;
           const expectedReview = business.kind === "transport" && pricing?.kind === "fixed_total" && pricing.quantityReduction === "review_price";
-          const reduction = charge && (zeroDecision || expectedReview && order.contractAdjustments?.length)
+          const reduction = charge && (zeroDecision || expectedReview && related.length)
             ? await options.reviewReductionIn?.(bound,order,line.demandLineIds,charge,expectedReview) ?? "review" : "unchanged";
           const noReceivable = !missingBasis && order.state === "customer_confirmed" && zeroDecision && reduction === "no_receivable";
           const priceReviewPending = reduction === "review";
@@ -168,7 +175,10 @@ export function createCloseoutContractFeesSource(options: Options) {
             : priceReviewPending ? "原合同约定减量后重议包干价；须核最新减量的价税差额或双方维持总价的原记录"
             : referenceOnly ? "原报价仅供参考，不列应收" : cancelled ? "原合同已取消，按原变更与已入账影响核对"
             : order.state !== "customer_confirmed" ? "须先核实原客户合同已生效的范围"
-              : missingBasis ? "原计价性质或与费用对应的接受依据待核" : changesPending ? "合同已变更，须核实本行剩余义务" : chargeNote(charge);
+              : missingBasis ? "原计价性质或与费用对应的接受依据待核" : changesPending ? "合同已变更，须核实本行剩余义务"
+              : !charge && related.length && expectedReview ? "按本行最新减量填写双方确认的包干价税和凭据"
+              : !charge && related.length && pricing?.kind === "measured" ? "按本行生效减量后的合同范围核实首接净重"
+              : !charge && related.length && pricing?.kind === "fixed_total" ? "本行减量后按原合同维持包干总价" : chargeNote(charge);
           append({ source, direction: "receivable", name: line.title, contract, state, charge: currentCharge(charge), note },
             (!cancelled || Boolean(zeroDecision || priceReviewPending)) && state !== "confirmed" && state !== "reference_only" && state !== "no_receivable");
         }

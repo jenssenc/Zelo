@@ -11,7 +11,7 @@ import { paymentCloseoutFacts } from "./payment-orders/closeout";
 import { readCloseoutCostsIn } from "./closeout-costs";
 import { assertClaimMovementAuthority } from "./claim-finance/authority";
 import { assertCostReadIn, readCostHistoryIn } from "./cost-reversals/history";
-import { signedMoney } from "./ledger";
+import { netAllocated, signedMoney } from "./ledger";
 import type { Charge, CloseoutLineSummary } from "./contracts";
 import { readSettlementScopeIn } from "./list-scope/service";
 // 一行超收/超付不能抵销另一行欠款。只从当前获权凭据提取票据状态。
@@ -168,7 +168,7 @@ export class SettlementCloseoutService {
     const charges = await repository.businessCharges(enterpriseId, business), movements = await repository.businessMovements(enterpriseId, business), costs = await readCloseoutCostsIn(context, this.runner, business);
     if (new Set(charges.map(charge => charge.id)).size !== charges.length || new Set(movements.map(movement => movement.id)).size !== movements.length)
       settlementConflict("结单的原费用或收付款记录存在重复");
-    const balances = [], movementBalances = [], financialFacts: unknown[] = [costs.values];
+    const balances = [], movementBalances = [], movementUses = [], financialFacts: unknown[] = [costs.values];
     if (costs.estimated) reasons.push("自营成本仍含税务暂估，利润尚非最终值");
     for (const charge of charges) {
       if (charge.tenantId !== context.access.tenantId || charge.enterpriseId !== enterpriseId
@@ -227,7 +227,14 @@ export class SettlementCloseoutService {
         block(`收付款${movement.id}的跨合同核销缺少原结转依据`, target);
       // 整笔银行余额仍供核对。只有本合同原收付或已核实的用途可以给本合同留下余款。
       const undisposed = purpose?.undisposedAmount ?? (sourceBound ? balance.availableAmount : "0.00");
-      if (undisposed !== "0.00") block(`收付款${movement.id}仍有预收预付未处置余额${undisposed}`, target);
+      // 合付只能归集本合同的正反核销；其他合同或无指定用途的余额不转入本合同。
+      const allocated = netAllocated(relevantAllocations);
+      if (allocated > moneyCents(balance.allocatedAmount)) settlementConflict("本合同净核销超过原凭证已核销金额");
+      movementUses.push({ movementId: movement.id, state: movement.state, sourceBound,
+        kind: movement.claim ? movement.kind === "receipt" ? "recovery" : "compensation" : movement.kind,
+        allocated: movement.state === "confirmed" ? signedMoney(allocated) : null,
+        undisposed: movement.state === "confirmed" && sourceBound ? undisposed : null });
+      if (undisposed !== "0.00") block(`${movement.claim ? "理赔款" : "收付款"}${movement.id}仍有未处置余额${undisposed}`, target, movement.claim ? "claim" : "payment");
       const relevantIds = new Set(relevantAllocations.map(value => value.id));
       const relevantRefunds = refunds.filter(refund => sourceBound && moneyCents(refund.unallocatedAmount) > 0n
         || refund.allocations.some(line => relevantIds.has(line.allocationId)));
@@ -249,7 +256,7 @@ export class SettlementCloseoutService {
 
     const blockers = [...financialBlockers.values()];
     return { business, fulfillmentComplete: source!.fulfillmentComplete, documentsComplete, invoicesComplete,
-      lineSummary: lineSummary(charges, balances, details),
+      lineSummary: lineSummary(charges, balances, details), movementUses,
       details, ...(contractFees ? { contractFees } : {}), ...(additionalFees ? { additionalFees } : {}),
       reasons: [...new Set([...reasons, ...blockers.map(item => item.reason)])], balances, movements: movementBalances, sourceFingerprint: fingerprint, financialBlockers: blockers };
   }
@@ -297,7 +304,7 @@ export class SettlementCloseoutService {
       const confirmed = history.find(value => value.financialState === "settled");
       const financialState = confirmed?.sourceFingerprint === current.sourceFingerprint && !current.financialBlockers.length ? "settled" : "open";
       const reopened = Boolean(confirmed && financialState === "open");
-      const { financialBlockers: _blockers, lineSummary: summary, ...facts } = current;
+      const { financialBlockers: _blockers, lineSummary: summary, movementUses, ...facts } = current;
       const report = CloseoutSchema.parse({ ...this.runner.stamp(context), ...facts, id: latest?.id ?? business.id, revision: latest?.revision ?? 1,
         version: latest?.version ?? 1, financialState,
         evidence: reopened ? "原财务结清依据已变化，须重新核对；原报告仍保留" : originalReportChanged ? "原报告依据已变化，须核对当前业务账"
@@ -308,7 +315,7 @@ export class SettlementCloseoutService {
           throw new MultimodalError("denied", "结单历史与本企业原合同不一致");
         await this.runner.assertCloseout(context, value);
       }
-      return CloseoutViewSchema.parse({ current: report, history: visible, originalReportChanged, lineSummary: summary, financialReview: {
+      return CloseoutViewSchema.parse({ current: report, history: visible, originalReportChanged, lineSummary: summary, movementUses, financialReview: {
         state: reopened ? "reopened" : confirmed ? "settled" : "unconfirmed",
         lastConfirmed: confirmed ? { reportId: confirmed.id, version: confirmed.version } : null, blockers: current.financialBlockers
       } });
@@ -323,7 +330,7 @@ export class SettlementCloseoutService {
         throw new MultimodalError("revision_conflict", "结单原账或履约票据依据已变化，请保留输入并重新核对当前报告");
       if (parsed.confirmFinancialSettlement && current.financialBlockers.length) settlementConflict([...new Set(current.financialBlockers.map(item => item.reason))].join("；"));
       if ((latest?.version ?? 0) >= Number.MAX_SAFE_INTEGER) settlementConflict("结单版本序号已达上限");
-      const { financialBlockers: _blockers, lineSummary: _summary, ...facts } = current;
+      const { financialBlockers: _blockers, lineSummary: _summary, movementUses: _movementUses, ...facts } = current;
       // 人工证据只补入本次报告；不补造缺失的原明细，也不改变原业务事实指纹或历史版本。
       if (parsed.attachments?.length) {
         if (!facts.details) settlementConflict("原结单明细尚未接入，不能单凭附件生成结单资料");

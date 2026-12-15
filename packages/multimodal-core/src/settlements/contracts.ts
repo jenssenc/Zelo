@@ -231,7 +231,12 @@ export const ProjectCloseoutRow = ProjectCloseoutScope.shape.contracts.element.e
   financialReview: CloseoutFinancialReview, lineSummary: z.array(CloseoutLineSummary).max(4)
 }).strict();
 export const ProjectCloseoutView = ProjectCloseoutScope.extend({ contracts: z.array(ProjectCloseoutRow).nonempty() }).strict();
+/** 本合同在原款项中的实际核销；整笔原凭证、结转及历史报告仍独立保存。 */
+export const CloseoutMovementUse = z.object({ movementId: SettlementId, state: MoneyMovementSchema.shape.state,
+  kind: z.enum(["receipt", "payment", "recovery", "compensation"]),
+  allocated: BillingMoney.nullable(), undisposed: BillingMoney.nullable(), sourceBound: z.boolean() }).strict();
 export const CloseoutViewSchema = z.object({ current: CloseoutSchema, history: z.array(CloseoutSchema), originalReportChanged: z.boolean(),
+  movementUses: z.array(CloseoutMovementUse).optional(),
   lineSummary: z.array(CloseoutLineSummary).max(4).optional(),
   financialReview: CloseoutFinancialReview.optional() }).strict();
 export const CreateCloseout = z.object({ operationId: SettlementId, business: BusinessReference, confirmFinancialSettlement: z.boolean(), evidence: BillingEvidence,
