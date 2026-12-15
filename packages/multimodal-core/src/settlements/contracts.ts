@@ -184,7 +184,18 @@ export type CloseoutFinancialBlocker = z.infer<typeof CloseoutFinancialBlocker>;
 export const CloseoutFinancialReview = z.object({ state: z.enum(["unconfirmed", "settled", "reopened"]),
   lastConfirmed: z.object({ reportId: SettlementId, version: Revision }).strict().nullable(), blockers: z.array(CloseoutFinancialBlocker) }).strict();
 export type CloseoutFinancialReview = z.infer<typeof CloseoutFinancialReview>;
+/** 仅本报告可核费用的分向小计，独立于正式结清和历史报告快照。 */
+export const CloseoutLineSummary = z.object({
+  kind: z.enum(["sales", "procurement", "recovery", "compensation"]),
+  confirmed: z.number().int().nonnegative(), draft: z.number().int().nonnegative(),
+  gross: SignedSettlementMoney.nullable(), settled: SignedSettlementMoney.nullable(),
+  outstanding: SignedSettlementMoney.nullable(), excess: SignedSettlementMoney.nullable(),
+  invoices: z.object({ balanced: z.number().int().nonnegative(), outstanding: z.number().int().nonnegative(),
+    pending: z.number().int().nonnegative(), redRequired: z.number().int().nonnegative(), unknown: z.number().int().nonnegative() }).strict()
+}).strict();
+export type CloseoutLineSummary = z.infer<typeof CloseoutLineSummary>;
 export const CloseoutViewSchema = z.object({ current: CloseoutSchema, history: z.array(CloseoutSchema), originalReportChanged: z.boolean(),
+  lineSummary: z.array(CloseoutLineSummary).max(4).optional(),
   financialReview: CloseoutFinancialReview.optional() }).strict();
 export const CreateCloseout = z.object({ operationId: SettlementId, business: BusinessReference, confirmFinancialSettlement: z.boolean(), evidence: BillingEvidence,
   sourceFingerprint: CloseoutSchema.shape.sourceFingerprint.optional(),

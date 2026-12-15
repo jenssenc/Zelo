@@ -2,7 +2,7 @@
 import { columnRole, RowAction, RowActions, ShortCode } from "../list-ui";
 import { ContractFulfillmentItems } from "../exceptions/shared";
 import { FulfillmentStatusSchema } from "../../src/exceptions/contracts";
-import { CloseoutAdditionalFeeReview, CloseoutContractFeeReview, CloseoutSettlementReview } from "./closeout-review";
+import { CloseoutAdditionalFeeReview, CloseoutContractFeeReview, CloseoutLines, CloseoutSettlementReview } from "./closeout-review";
 import { additionalChargeFromChargeAction } from "./additional-charge-bases";
 import { useFinanceObserver } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
@@ -322,6 +322,7 @@ function SettlementCloseout() {
         { key: "invoice", label: "发票", value: value.current.invoicesComplete === null ? "待核" : value.current.invoicesComplete ? "已齐备" : "尚有后续义务" }
       ]} />{value.originalReportChanged && value.financialReview?.state !== "reopened" && <Alert type="info" title="原报告之后出现账务或依据变化" />}
         {value.current.reasons.filter(reason => !value.financialReview?.blockers.some(item => item.reason === reason)).map((reason, index) => <Alert key={`${index}:${reason}`} type="info" title={reason} />)}</ListSection>
+      <CloseoutLines rows={value.lineSummary} />
       <CloseoutSettlementReview review={value.financialReview} enterpriseId={enterpriseId} disabled={query.isFetching || downloading} />
       {value.current.contractFees && <CloseoutContractFeeReview value={value.current.contractFees} disabled={query.isFetching || downloading} />}
       {value.current.additionalFees && <CloseoutAdditionalFeeReview rows={value.current.additionalFees} enterpriseId={enterpriseId} disabled={query.isFetching || downloading} />}

@@ -80,7 +80,7 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
       const valid = (entry: typeof result.current) => entry.tenantId === tenantId && entry.enterpriseId === enterpriseId
         && entry.business.kind === "transport" && entry.business.id === item.orderId;
       if (!valid(result.current) || !result.history.every(valid)) throw new Error("结单报告与当前企业或合同不一致");
-      return { current: result.current, changed: result.originalReportChanged, saved: result.history.length, review: result.financialReview };
+      return { current: result.current, changed: result.originalReportChanged, saved: result.history.length, review: result.financialReview, lines: result.lineSummary };
     },
   })) });
   if (!readable || !own.length || new Set(own.map(item => item.orderId)).size !== own.length) return null;
@@ -89,7 +89,7 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
     const query = queries[index];
     const data = query.isSuccess && !query.isFetching && !query.isPlaceholderData && query.data.current.business.id === contract.orderId
       ? query.data : undefined;
-    return { contract, report: data?.current, changed: data?.changed, saved: data?.saved, review: data?.review,
+    return { contract, report: data?.current, changed: data?.changed, saved: data?.saved, review: data?.review, lines: data?.lines,
       status: query.isError ? "读取失败" : "读取中" };
   });
   const settled = rows.filter(row => row.report?.financialState === "settled").length;
@@ -125,14 +125,23 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
         return first ? <DataTableText primary={`${items.length} 项待处理`} secondary={first.reason} />
           : review.state === "settled" ? "已核清" : "待财务确认";
       } },
-      { title: "未结费用 / 元", key: "fees", ...columnRole.text(164), render: (_, { report }) => {
+      { title: "待收付 / 元", key: "fees", ...columnRole.text(185), render: (_, { report, lines }) => {
         if (!report) return "—";
+        if (lines?.length) return lines.map(line => {
+          const title = { sales: "待收", procurement: "待付", recovery: "待追偿", compensation: "待赔付" }[line.kind];
+          return `${title} ${line.outstanding ?? "待核"}${line.excess && line.excess !== "0.00" ? `（超额 ${line.excess}）` : ""}`;
+        }).join("；");
         const pending = report.balances.filter(row => !/^-?0(?:\.0+)?$/.test(row.outstandingGross));
         if (!pending.length) return report.balances.length ? "已列费用无余额" : "未见费用行";
         return <DataTableText primary={pending.length + " 笔"} secondary={pending.length > 3 ? "查看逐笔余额" : pending.map(row => row.outstandingGross).join("、")} />;
       } },
-      { title: "票据", key: "invoices", ...columnRole.status(109), render: (_, { report }) =>
-        report ? fact(report.invoicesComplete, "齐备", "未齐") : "—" },
+      { title: "票据", key: "invoices", ...columnRole.text(150), render: (_, { report, lines }) => {
+        if (!report) return "—";
+        const items = lines?.flatMap(({ invoices: row, kind }) => [row.redRequired && `待红冲 ${row.redRequired}`,
+          row.outstanding && `${kind === "sales" || kind === "recovery" ? "待开" : "待收"} ${row.outstanding}`,
+          row.pending && `处理中 ${row.pending}`, row.unknown && `待核 ${row.unknown}`].filter(Boolean));
+        return items?.length ? items.join(" · ") : fact(report.invoicesComplete, "齐备", "未齐");
+      } },
       { title: "操作", ...columnRole.actions(119), render: (_, { contract }) => <RowAction disabled={locked}
         onClick={() => navigate("settlement-closeout-business", { enterpriseId, businessKind: "transport", businessId: contract.orderId })}>核对原报告</RowAction> }
     ]} />}

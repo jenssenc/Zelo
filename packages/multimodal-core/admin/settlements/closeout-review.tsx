@@ -5,6 +5,24 @@ import { DataTableMoney, FormSection, RecordFacts } from "@rental-os/platform-ad
 import { columnRole, RowAction, ShortCode } from "../list-ui";
 import { SettlementStatus, useSettlementNavigation } from "./shared";
 
+import type { CloseoutLineSummary } from "../../src/settlements/contracts";
+
+const sideNames = { sales: "销售应收", procurement: "采购应付", compensation: "赔付", recovery: "追偿" };
+export function CloseoutLines({ rows }: { rows?: CloseoutLineSummary[] }) {
+  if (!rows?.length) return null;
+  const money = (value: string | null) => value === null ? "待确认" : <DataTableMoney formatted={`CNY ${value}`} />;
+  return <FormSection title="已列费用分向核对"><Table rowKey="kind" dataSource={rows} pagination={false} columns={[
+    { title: "账务方向", key: "kind", render: (_, r) => sideNames[r.kind] },
+    { title: "确认 / 草稿", key: "count", render: (_, r) => `${r.confirmed} / ${r.draft}` },
+    { title: "确认含税额", dataIndex: "gross", render: money }, { title: "已核销", dataIndex: "settled", render: money },
+    { title: "待收付", dataIndex: "outstanding", render: money }, { title: "超收付", dataIndex: "excess", render: money },
+    { title: "票据义务（笔）", key: "invoices", render: (_, { invoices: v, kind }) => [
+      v.redRequired && `须红冲 ${v.redRequired}`, v.outstanding && `${kind === "sales" || kind === "recovery" ? "待开" : "待收"} ${v.outstanding}`,
+      v.pending && `处理中 ${v.pending}`, v.unknown && `待核 ${v.unknown}`, v.balanced && `已核平 ${v.balanced}`
+    ].filter(Boolean).join(" · ") || "待费用确认" }
+  ]} /></FormSection>;
+}
+
 export function CloseoutSettlementReview({ review, enterpriseId, disabled }: { review?: FinancialReview; enterpriseId: string; disabled?: boolean }) {
   const { can, navigate } = useSettlementNavigation();
   if (!review) return <Alert type="info" title="当前未取得财务结清核对结果" />;
