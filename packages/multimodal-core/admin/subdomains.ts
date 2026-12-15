@@ -2,6 +2,7 @@
 import { enterpriseWorkspacePages } from "./enterprise-workspace";
 import { planEtaPages } from "./optimization/eta-pages";
 import { procurementReceivablePages } from "./settlements/procurement-receivables";
+import { additionalChargePages } from "./settlements/additional-charge-bases";
 import type { ComponentType } from "react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import type { CoreAdminPageAction } from "@rental-os/platform-admin/core";
@@ -32,6 +33,7 @@ export const MULTIMODAL_SUBDOMAIN_ADMIN = [
   { id: "quote-negotiation", createPages: quoteNegotiationPages, enterpriseActions: (enterpriseId: string) => [quoteNegotiationEnterpriseAction(enterpriseId)] },
   { id: "finance-refund-change-approvals", createPages: refundChangeApprovalPages },
   { id: "finance-procurement-receivables", createPages: procurementReceivablePages },
+  { id: "finance-additional-charge-bases", createPages: additionalChargePages },
   { id: "finance-direct-cost-basis", createPages: directCostBasisPages, enterpriseActions: (enterpriseId: string) => [newDirectCostBasisAction(enterpriseId)] },
   { id: "finance-refund-followups", createPages: refundFollowupPages },
   { id: "finance-cost-reversals", createPages: costReversalPages }, { id: "project-quality", createPages: projectQualityPages }, { id: "finance-invoice-request-splits", createPages: invoiceRequestSplitPages }, { id: "waybills-handovers-exceptions", createPages: exceptionsPages }, { id: "carrier-logistics", createPages: carrierLogisticsPages },

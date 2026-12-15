@@ -1,5 +1,5 @@
 import { planEtaAuditProjection } from "./optimization/eta-ports";
-import { isPlanEtaOperationReceipt, isRefundChangeApprovalOperationReceipt, isProcurementReceivableOperationReceipt, isDirectCostBasisOperationReceipt, isRefundFollowupOperationReceipt, isRevenueStageApprovalOperationReceipt } from "./service";
+import { isPlanEtaOperationReceipt, isRefundChangeApprovalOperationReceipt, isProcurementReceivableOperationReceipt, isAdditionalChargeOperationReceipt, isDirectCostBasisOperationReceipt, isRefundFollowupOperationReceipt, isRevenueStageApprovalOperationReceipt } from "./service";
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
 import { serviceAudit, type ServiceIdentityHttpApplication } from "@rental-os/platform-server/service-identities";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -283,6 +283,11 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       if (isProcurementReceivableOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, {
         coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
         fingerprint: receipt.fingerprint, targetType: "multimodal-procurement-receivable", targetId: receipt.value.id,
+        revision: receipt.value.version, state: "confirmed"
+      });
+      if (isAdditionalChargeOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, {
+        coreId: MULTIMODAL_CORE_ID, tenantId: receipt.tenantId, userId: receipt.actorId, operationId: receipt.operationId,
+        fingerprint: receipt.fingerprint, targetType: "multimodal-additional-charge", targetId: receipt.value.id,
         revision: receipt.value.version, state: "confirmed"
       });
       if (isRefundChangeApprovalOperationReceipt(receipt)) return input.audit.recordCoreBusinessReceipt(tx, {

@@ -6,7 +6,7 @@ import { EnterpriseSchema, Id, PlatformId, type Enterprise } from "./enterprise-
 import { MultimodalError } from "./contracts";
 import type { AutomationTransaction } from "@rental-os/platform-server/automation";
 
-export const MultimodalOperationStorage = z.enum(["legacy", "sms_delivery", "knowledge_binding", "statement_dispute", "exceptions", "claim_accounting", "transport_event_draft", "carrier_connection_scope", "invoice_request_split", "direct_cost_basis", "refund_followup", "procurement_receivable", "refund_change_approval", "quote_negotiation", "revenue_stage_approval", "plan_eta"]);
+export const MultimodalOperationStorage = z.enum(["legacy", "sms_delivery", "knowledge_binding", "statement_dispute", "exceptions", "claim_accounting", "transport_event_draft", "carrier_connection_scope", "invoice_request_split", "direct_cost_basis", "refund_followup", "procurement_receivable", "additional_charge_basis", "refund_change_approval", "quote_negotiation", "revenue_stage_approval", "plan_eta"]);
 export type MultimodalOperationStorage = z.infer<typeof MultimodalOperationStorage>;
 const Fingerprint = z.string().regex(/^[a-f0-9]{64}$/u);
 const IndexSchema = z.object({ operationTenantId: PlatformId, operationId: Id, actorId: PlatformId,

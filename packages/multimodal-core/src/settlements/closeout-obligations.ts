@@ -9,7 +9,7 @@ import type { financeContext } from "../finance-sources";
 import { OrderSchema, QuoteSchema, type Order } from "../orders/contracts";
 import { CommissionSchema } from "../transport-plans/contracts";
 import type { MultimodalTransportPlansService } from "../transport-plans/service";
-import { ChargeSchema, CloseoutContractFees, type BusinessReference, type Charge, type FeeSourceReference } from "./contracts";
+import { ChargeSchema, type CloseoutAdditionalFee, CloseoutContractFees, type BusinessReference, type Charge, type FeeSourceReference } from "./contracts";
 import type { SettlementContextRunner } from "./context";
 import { settlementConflict } from "./ledger";
 import type { SettlementAccess, SettlementSources, SettlementStore } from "./ports";
@@ -95,7 +95,7 @@ export function createCloseoutContractFeesSource(options: Options) {
     }
     await finish(store, access, enterprise.id, original);
   };
-  const readIn = async ({ store, access, enterpriseId, business }: Scope) => {
+  const readIn = async ({ store, access, enterpriseId, business }: Scope, additional: readonly CloseoutAdditionalFee[]) => {
     const original = binding(store, access), { bound } = original;
     await options.runner.authorize(await options.runner.context(store, access, enterpriseId), "settlements:read");
     const raw = await options.readOrder(store, access, enterpriseId, business);
@@ -263,6 +263,14 @@ export function createCloseoutContractFeesSource(options: Options) {
       pending++;
       reasons.push("原合同尚未成交或已经取消，须另核合同变更及已发生费用");
     }
+    // 同一合同的附加费只认已复权的核准版及原账；普通费用不得凭行号前缀绕过未匹配检查。
+    for (const fee of additional) {
+      const key = sourceKey(fee.source), charge = ownCharges.get(key);
+      if (seen.has(key) || fee.source.lineId !== `additional-${fee.basisId}` || (fee.charge ? !charge
+        || charge.id !== fee.charge.id || charge.state !== fee.charge.state || charge.revision !== fee.charge.revision
+        || charge.direction !== fee.direction : !!charge)) return settlementConflict("附加费核准依据与本合同实际费用不一致");
+      seen.add(key);
+    }
     if ([...ownCharges.entries()].some(([key,charge])=>charge.state!=="void"
       && (["order","service"].includes(charge.source.kind) || charge.source.kind==="commission" && procurementRead==="read")
       && !seen.has(key))) {
@@ -283,7 +291,7 @@ export function createCloseoutContractFeesSource(options: Options) {
   const wrapCloseoutSource = (original: NonNullable<SettlementSources["closeout"]>): NonNullable<SettlementSources["closeout"]> => async (store, access, enterpriseId, business) => {
     const base = await original(store, access, enterpriseId, business);
     if (!base) return;
-    const value = await readIn({ store, access, enterpriseId, business });
+    const value = await readIn({ store, access, enterpriseId, business }, base.additionalFees ?? []);
     if (!value) return { ...base, financialSourceComplete: false, reasons: [...base.reasons, "未取得当前原合同费用核对"] };
     const sourceVersion = requestFingerprint([base.sourceVersion, value.sourceVersion]);
     return { ...base, sourceVersion, contractFees: value.contractFees, financialSourceComplete: base.financialSourceComplete && value.covered,

@@ -72,6 +72,10 @@ export interface SettlementFeeFact {
   segmentId: string | null; waybillId: string | null; jobId: string | null; billing: BillingCalculatedLine; benefits: BenefitPreview | null;
   amounts: BillingTotals; amountAuthority: "core_calculation" | "verified_external"; amountEvidence: string;
   occurredAt: string; dueAt: string; evidence: string; contractEffective: boolean;
+  /** 已取消委托只按另行核准的单笔历史费用入账，不恢复原委托生效或后续执行。 */
+  cancelledCommissionFee?: { basisId: string; approvalId: string;
+    cancellation: import("./additional-charge-bases/contracts").AdditionalCommissionCancellation };
+
   /** 仅由原成交合同与计量参加者供给；历史及其他费用没有此依据时不补写。 */
   contractPricing?: import("../billing/contract-line-pricing").ContractChargePricing;
   /** 原Order.projectScope的窄快照；缺失不得用当前项目配置补写历史费用。 */
@@ -105,6 +109,7 @@ export interface SettlementCloseoutFact {
   documentsComplete: boolean | null; invoicesComplete: boolean | null; financialSourceComplete: boolean;
   reasons: string[]; sourceVersion: string;
   contractFees?: import("./contracts").CloseoutContractFees;
+  additionalFees?: Closeout["additionalFees"];
   details?: CloseoutDetails;
 }
 /** 同一原银行款项的用途投影；消费者保留银行余额，只按已执行结转限制本合同可用资金。 */
@@ -161,6 +166,7 @@ export interface SettlementSources {
     replacesSourceId?: string | null; amount: string; items: CostAllocation["items"]; remainderBusinessId: string; basis: CostAllocation["basis"]; category: CostAllocation["category"]; occurredAt: string; taxStatus: CostAllocation["taxStatus"]; evidence: string } | undefined>;
   /** 原报告、导出及收据按当前各域读权放行，不重算历史数量或票额。 */
   closeoutContractFeesRead?(context: SettlementContext, value: NonNullable<Closeout["contractFees"]>): Promise<void>;
+  closeoutAdditionalFeesRead?(context: SettlementContext, business: BusinessReference, rows: NonNullable<Closeout["additionalFees"]>): Promise<void>;
   closeoutDetailsRead?(context: SettlementContext, business: BusinessReference, details: CloseoutDetails): Promise<void>;
   closeout(store: SettlementStore, access: SettlementAccess, enterpriseId: string, business: BusinessReference): Promise<SettlementCloseoutFact | undefined>;
 }

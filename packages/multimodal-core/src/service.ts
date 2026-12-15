@@ -1,6 +1,8 @@
 /** 主体申请、审核与分步开通。复用宿主事务及当前身份；业务、原收据、平台审计一起提交。 */
 import { StoredProcurementReceivableReceipt as ProcurementReceivableStoredSchema, type StoredProcurementReceivableReceipt } from "./settlements/procurement-receivables/contracts";
 import type { ProcurementReceivableRepository } from "./settlements/procurement-receivables/ports";
+import type { AdditionalChargeRepository } from "./settlements/additional-charge-bases/ports";
+import { StoredAdditionalChargeReceipt } from "./settlements/additional-charge-bases/contracts";
 import { createProcurementAcceptanceReader } from "./finance-procurement-receivable-source";
 import { createHash, randomUUID } from "node:crypto";
 import { createWorkspaceServices } from "./enterprise-workspace/service";
@@ -218,9 +220,12 @@ export interface ExecutionRequest { principal: CorePrincipal; permission: Permis
 export interface EnterpriseExecution {
   run<T>(request: ExecutionRequest, work: (repository: EnterpriseRepository, access: EnterpriseAccess) => Promise<T>): Promise<T>;
 }
-export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt | StoredRefundFollowupReceipt | StoredProcurementReceivableReceipt | StoredRefundChangeApprovalReceipt | StoredRevenueStageApprovalReceipt | StoredQuoteNegotiationReceipt | StoredPlanEtaReceipt;
+export type StoredOperationReceipt = StoredCarrierReceipt | StoredPaymentIntegrationReceipt | StoredMerchantVerificationReceipt | StoredReceipt | StoredTransportReceipt | StoredSafetyReceipt | StoredCommunicationReceipt | StoredOrdersReceipt | StoredPlansReceipt | StoredProjectPlansReceipt | StoredWaybillReceipt | StoredHandoversReceipt | StoredContainerReceipt | StoredProfileReceipt | StoredPortalReceipt | StoredPublishingReceipt | StoredSupportReplyDraftReceipt | StoredOperationsCaseDraftReceipt | StoredRefundApplicationReceipt | StoredPrepaidReceipt | StoredSmsReceipt | StoredBindingReceipt | StoredStatementDisputeReceipt | StoredExceptionsReceipt | StoredClaimAccountingReceipt | StoredTransportEventDraftReceipt | CarrierConnectionScopeReceipt | StoredInvoiceRequestSplitReceipt | StoredDirectCostBasisReceipt | StoredRefundFollowupReceipt | StoredProcurementReceivableReceipt | StoredAdditionalChargeReceipt | StoredRefundChangeApprovalReceipt | StoredRevenueStageApprovalReceipt | StoredQuoteNegotiationReceipt | StoredPlanEtaReceipt;
 export function isPlanEtaOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredPlanEtaReceipt {
   return "etaId" in receipt && receipt.action === "save_plan_eta";
+}
+export function isAdditionalChargeOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredAdditionalChargeReceipt {
+  return StoredAdditionalChargeReceipt.safeParse(receipt).success;
 }
 export function isProcurementReceivableOperationReceipt(receipt: StoredOperationReceipt): receipt is StoredProcurementReceivableReceipt {
   return ProcurementReceivableStoredSchema.safeParse(receipt).success;
@@ -303,6 +308,7 @@ export interface MultimodalRepository extends EnterpriseRepository {
   claimAccounting: ClaimAccountingRepository;
   directCostBasis: DirectCostBasisRepository;
   procurementReceivables: ProcurementReceivableRepository;
+  additionalChargeBases: AdditionalChargeRepository;
   refundFollowups: RefundFollowupRepository;
   refundChangeApprovals: RefundChangeApprovalRepository;
   revenueStageApprovals: RevenueStageApprovalRepository;
@@ -396,6 +402,7 @@ export class MultimodalService {
   readonly claimAccounting: MultimodalSubdomainServices["claimAccounting"];
   readonly directCostBasis: MultimodalSubdomainServices["directCostBasis"];
   readonly procurementReceivable: MultimodalSubdomainServices["procurementReceivable"];
+  readonly additionalChargeBases: MultimodalSubdomainServices["additionalChargeBases"];
   readonly refundFollowups: MultimodalSubdomainServices["refundFollowups"];
   readonly refundChangeApprovals: MultimodalSubdomainServices["refundChangeApprovals"];
   readonly settlementRevenuePerformance: RevenuePerformanceServices["settlementRevenuePerformance"];
@@ -522,7 +529,7 @@ export class MultimodalService {
     const subdomains: MultimodalSubdomainServices = createMultimodalSubdomainServices({ execution, carrierHost, prepaidHost, clock, visible, sources: benefitSources, orders: () => this.orders,
       settlementRunner: settlementAuthority, settlementSources: financeSources.settlements, settlementMoney: () => this.settlements.money,
       invoiceRunner: invoiceAuthority, invoiceSources: financeSources.invoices, billing: this.billing,
-      procurementAcceptanceIn,
+      procurementAcceptanceIn, plans: () => this.transportPlans,
       invoiceSplitQuotaSources: { disputeExposureIn: (context, chargeId, excludingRequestId, excludingBookId) =>
         subdomains.statementDisputeParticipants.invoiceExposureIn(context, chargeId, excludingRequestId, excludingBookId) },
       invoiceSplitAfterIn: (context, receipt) => {
@@ -536,6 +543,7 @@ export class MultimodalService {
     this.claimAccounting = subdomains.claimAccounting;
     this.directCostBasis = subdomains.directCostBasis;
     this.procurementReceivable = subdomains.procurementReceivable;
+    this.additionalChargeBases = subdomains.additionalChargeBases;
     this.refundFollowups = subdomains.refundFollowups;
     this.refundChangeApprovals = subdomains.refundChangeApprovals;
     financeSources.settlements.refundBases = subdomains.refundChangeApprovals.refundBases;
@@ -558,6 +566,11 @@ export class MultimodalService {
     const originalFee = financeSources.settlements.fee;
     financeSources.settlements.fee = async (store, access, enterpriseId, source) => {
       if (source.kind === "claim") return claimParticipants.fee(store, access, enterpriseId, source);
+      if (source.lineId.startsWith("additional-")) {
+        const origin = subdomains.additionalChargeParticipants.feeIn;
+        if (!origin) throw new MultimodalError("state_conflict", "附加费核准来源尚未装配");
+        return origin(store, access, enterpriseId, source);
+      }
       if (source.kind === "commission") {
         const context = financeContext(store, access), commission = await context.store.transportPlans.get("commission", source.id);
         if (commission?.tenantId === access.tenantId && commission.enterpriseId !== enterpriseId && commission.supplierEnterpriseId === enterpriseId) {
@@ -593,8 +606,13 @@ export class MultimodalService {
     const originalCloseout = createMultimodalCloseoutSource({ runner: settlementAuthority, readOrder: financeSources.readOrder,
       orders: () => this.orders, exceptions: () => this.exceptions, costBasis: this.directCostBasis,
       claimFinance: claimParticipants.claimFinance, failedRefundIn: subdomains.refundFollowupResolutionIn });
-    financeSources.settlements.closeout = subdomains.statementDisputeParticipants.wrapCloseoutSource(
-      contractFees.wrapCloseoutSource(closeoutDetails.wrapCloseoutSource(originalCloseout)));
+    const closeoutWithDetails = closeoutDetails.wrapCloseoutSource(originalCloseout);
+    financeSources.settlements.closeoutAdditionalFeesRead = subdomains.additionalChargeParticipants.closeoutReadIn;
+    const withAdditionalCharges = contractFees.wrapCloseoutSource(async (store, access, enterpriseId, business) => {
+      const report = await closeoutWithDetails(store, access, enterpriseId, business);
+      return report && subdomains.additionalChargeParticipants.closeoutIn(store, access, enterpriseId, business, report);
+    });
+    financeSources.settlements.closeout = subdomains.statementDisputeParticipants.wrapCloseoutSource(withAdditionalCharges);
     financeSources.settlements.changedIn = subdomains.invoiceRedCorrectionParticipants.settlementChangedIn;
     financeSources.settlements.invoiceCloseout = subdomains.invoiceRedCorrectionParticipants.invoiceCloseout;
     this.settlements = new MultimodalSettlementService(execution, async (store, id, access) => this.visible(store, await store.find(id), access), financeSources.settlements, clock);
@@ -823,6 +841,7 @@ export class MultimodalService {
         return { status: "recorded", receipt } as const;
       }
       if (isProcurementReceivableOperationReceipt(previous)) return { status: "recorded", receipt: await this.procurementReceivable.receiptIn(principal, store, access, previous) } as const;
+      if (isAdditionalChargeOperationReceipt(previous)) return { status: "recorded", receipt: await this.additionalChargeBases.receiptIn(principal, store, access, previous) } as const;
       if (isRefundChangeApprovalOperationReceipt(previous)) return { status: "recorded", receipt: await this.refundChangeApprovals.receiptIn(principal, store, access, previous) } as const;
       if (isRevenueStageApprovalOperationReceipt(previous)) return { status: "recorded", receipt: await this.revenueStageApprovals.receiptIn(principal, store, access, previous) } as const;
       if (isRefundFollowupOperationReceipt(previous)) return { status: "recorded", receipt: await this.refundFollowups.receiptIn(principal, store, access, previous) } as const;

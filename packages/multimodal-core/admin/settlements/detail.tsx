@@ -2,7 +2,8 @@
 import { columnRole, RowAction, RowActions, ShortCode } from "../list-ui";
 import { ContractFulfillmentItems } from "../exceptions/shared";
 import { FulfillmentStatusSchema } from "../../src/exceptions/contracts";
-import { CloseoutContractFeeReview, CloseoutSettlementReview } from "./closeout-review";
+import { CloseoutAdditionalFeeReview, CloseoutContractFeeReview, CloseoutSettlementReview } from "./closeout-review";
+import { additionalChargeFromChargeAction } from "./additional-charge-bases";
 import { useFinanceObserver } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -60,6 +61,8 @@ function SettlementDetail() {
   const action = (id: SettlementFormKind, target = recordId) => actions.push({ id, kind: "navigate", label: settlementForms[id].title, permissions: permit(settlementForms[id].permission), disabled: blocked, to: actionDestination(enterpriseId, id, target) });
   const go = (id: SettlementFormKind, target: string) => navigate("settlement-form", { enterpriseId, action: id, recordId: target });
   if (value?.kind === "charges") {
+    const additional = additionalChargeFromChargeAction(enterpriseId, value.data.charge);
+    if (additional) actions.push({ ...additional, disabled: blocked, slot: "tools" });
     if (value.data.charge.enterpriseId === enterpriseId && value.data.charge.id === recordId && value.data.charge.direction === "receivable") actions.push({
       ...prepaidCarryoverListAction(value.data.charge.enterpriseId, value.data.charge.counterpartyId, value.data.charge.business), disabled: blocked, slot: "tools" });
     if (value.data.charge.state === "draft") action("decide-charge");
@@ -321,6 +324,7 @@ function SettlementCloseout() {
         {value.current.reasons.filter(reason => !value.financialReview?.blockers.some(item => item.reason === reason)).map((reason, index) => <Alert key={`${index}:${reason}`} type="info" title={reason} />)}</ListSection>
       <CloseoutSettlementReview review={value.financialReview} enterpriseId={enterpriseId} disabled={query.isFetching || downloading} />
       {value.current.contractFees && <CloseoutContractFeeReview value={value.current.contractFees} disabled={query.isFetching || downloading} />}
+      {value.current.additionalFees && <CloseoutAdditionalFeeReview rows={value.current.additionalFees} enterpriseId={enterpriseId} disabled={query.isFetching || downloading} />}
       {value.current.business.kind === "transport" && can("exceptions:read") && <TransportCloseoutWork key={value.current.business.id}
         enterpriseId={enterpriseId} orderId={value.current.business.id} disabled={query.isFetching || downloading} />}
       <ListSection title="实际费用余额"><Table rowKey="chargeId" pagination={false} dataSource={value.current.balances} columns={[

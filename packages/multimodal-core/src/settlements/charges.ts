@@ -58,8 +58,14 @@ export class SettlementChargeService {
   private async source(context: SettlementContext, source: FeeSourceReference) {
     if (!this.runner.sources.fee) settlementConflict("尚未接入原订单、服务或索赔的实际费用依据");
     const fact = await this.runner.sources.fee!(context.store, context.access, context.enterprise.id, source);
+    const cancelled = fact?.cancelledCommissionFee;
+    const continuingLiability = fact && cancelled && source.kind === "commission" && source.lineId === `additional-${cancelled.basisId}`
+      && Id.safeParse(cancelled.basisId).success && Id.safeParse(cancelled.approvalId).success && fact.amountAuthority === "verified_external" && fact.business.kind === "transport"
+      && !fact.contractEffective && !fact.contractPricing && !fact.claim && fact.benefits === null
+      && Date.parse(fact.occurredAt) <= Date.parse(cancelled.cancellation.effectiveAt);
+
     if (!fact || fact.tenantId !== context.access.tenantId || fact.enterpriseId !== context.enterprise.id || fact.source.kind !== source.kind || fact.source.id !== source.id || fact.source.lineId !== source.lineId
-      || !fact.contractEffective) settlementConflict("未取得当前企业真实生效交易及实际计费依据");
+      || (cancelled ? !continuingLiability : !fact.contractEffective)) settlementConflict("未取得当前企业真实生效交易及实际计费依据");
     const parsed = fact!; BillingTotals.parse(parsed.amounts); requireBalancedAmounts(parsed.amounts); requirePositiveAmount(parsed.amounts.gross);
     const billing = BillingCalculatedLine.parse(parsed.billing);
     const benefits = parsed.benefits === null ? null : BenefitPreviewSchema.parse(parsed.benefits);
@@ -111,6 +117,7 @@ export class SettlementChargeService {
     return createHash("sha256").update(JSON.stringify({ source: value.source, tradeId: value.tradeId, business: value.business, direction: value.direction,
       counterpartyId: value.counterpartyId, seller: value.seller, buyer: value.buyer, billing: value.billing, benefits: value.benefits, amounts: value.amounts,
       amountAuthority: value.amountAuthority, amountEvidence: value.amountEvidence, occurredAt: value.occurredAt, dueAt: value.dueAt,
+      ...(value.cancelledCommissionFee ? { cancelledCommissionFee: value.cancelledCommissionFee } : {}),
       ...(value.contractPricing ? { contractPricing: value.contractPricing } : {}),
       ...(value.claim ? { claim: value.claim } : {}),
       segmentId: value.segmentId, waybillId: value.waybillId, jobId: value.jobId, ...(value.project ? { project: value.project } : {}) })).digest("hex");

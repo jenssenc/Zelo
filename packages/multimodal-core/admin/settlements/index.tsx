@@ -20,6 +20,7 @@ import { prepaidCarryoverListAction, prepaidSurplusAction } from "./prepaid-bala
 import { MovementImportPanel } from "./movement-import";
 import { ChargeImportPanel } from "./charge-import";
 import { at, destination, directionLabels, options, permit, settlementPath, SettlementStatus, settlementTabs, useSettlementNavigation, type SettlementTab } from "./shared";
+import { additionalChargeListAction } from "./additional-charge-bases";
 type Row = Charge | MoneyMovement | Refund | Statement | CostAllocation | ReconciliationDraft;
 import { EnterpriseBusinessEntry } from "../enterprise-workspace";
 function measurementSummary(row: Charge) {
@@ -60,6 +61,7 @@ function SettlementsWorkspace({ direct, focus }: { direct?: string; focus?: "cha
     { id: "payments", kind: "navigate", label: "付款与受益分配", slot: "tools", to: destination("settlement-payments", { enterpriseId }) },
     { id: "new", kind: "navigate", label: tab === "charges" ? "准备实际费用" : tab === "movements" ? "登记收付凭证" : tab === "refunds" ? "准备退款申请" : tab === "statements" ? "编制对账单" : tab === "reconciliations" ? "保存对账建议" : "分摊自营成本", emphasis: "primary", permissions: permit(permission), to: actionDestination(enterpriseId, action) },
     { id: "closeout", kind: "navigate", label: "结单报告", slot: "tools", to: destination("settlement-closeout", { enterpriseId }) }];
+  if (tab === "charges") actions.push({ ...additionalChargeListAction(enterpriseId), slot: "tools", disabled: query.isFetching });
   if (tab === "costs" && query.isSuccess && !query.isPlaceholderData && !query.isFetching && query.fetchStatus === "idle" && !query.error) {
     for (const row of query.data.rows) {
       const original = costReversalAction(enterpriseId, row as CostAllocation);

@@ -1,5 +1,5 @@
 /** 保存前呈现Core原结单事实；不从银行余额推可退额，不在浏览器判财务结清或重算金额。 */
-import type { Closeout, CloseoutContractFees, CloseoutFinancialReview as FinancialReview } from "../../src/settlements/contracts";
+import type { Closeout, CloseoutAdditionalFee, CloseoutContractFees, CloseoutFinancialReview as FinancialReview } from "../../src/settlements/contracts";
 import { Alert, Button, Table } from "@rental-os/platform-admin/core";
 import { DataTableMoney, FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
 import { columnRole, RowAction, ShortCode } from "../list-ui";
@@ -43,6 +43,21 @@ export function CloseoutContractFeeReview({ value, disabled }: { value: Closeout
   </FormSection>;
 }
 
+export function CloseoutAdditionalFeeReview({ rows, enterpriseId, disabled }: { rows: readonly CloseoutAdditionalFee[]; enterpriseId: string; disabled?: boolean }) {
+  const { can, navigate } = useSettlementNavigation();
+  return <FormSection title="已核准附加与迟来费用"><Table rowKey="basisId" pagination={{ pageSize: 10 }} dataSource={[...rows]} columns={[
+    { title: "原费用事项", dataIndex: "name" },
+    { title: "方向", dataIndex: "direction", render: value => value === "receivable" ? "销售应收" : "采购应付" },
+    { title: "核准含税额", key: "gross", render: (_, row) => <DataTableMoney formatted={`CNY ${row.amounts.gross}`} /> },
+    { title: "本方入账", key: "state", render: (_, row) => row.charge ? contractFeeStates[row.charge.state] : "尚未准备费用" },
+    { title: "原记录", key: "open", render: (_, row) => <Button disabled={disabled || !can("settlements:read")} onClick={() => {
+      if (!can("settlements:read")) return;
+      if (row.charge) navigate("settlement-detail", { enterpriseId, kind: "charges", recordId: row.charge.id });
+      else navigate("settlement-additional-charge-history", { enterpriseId, basisId: row.basisId });
+    }}>{row.charge ? "查看原费用" : "查看核准并办理"}</Button> }
+  ]} /></FormSection>;
+}
+
 export function CloseoutReview({ value }: { value: Closeout }) {
   return <FormSection title="本次报告依据"><RecordFacts items={[
     { key: "business", label: "原业务", value: value.business.id },
@@ -53,6 +68,7 @@ export function CloseoutReview({ value }: { value: Closeout }) {
   ]} />
     {value.reasons.length > 0 && <Alert type="info" title="当前尚待核对或处理的事项" description={<ul>{value.reasons.map((reason, index) => <li key={`${index}:${reason}`}>{reason}</li>)}</ul>} />}
     {value.contractFees && <CloseoutContractFeeReview value={value.contractFees} disabled />}
+    {value.additionalFees && <CloseoutAdditionalFeeReview rows={value.additionalFees} enterpriseId={value.enterpriseId} disabled={disabled} />}
     <Table rowKey="chargeId" pagination={{ pageSize: 10 }} dataSource={value.balances} columns={[
       { title: "原费用", dataIndex: "chargeId" },
       { title: "含税额", key: "gross", render: (_, row) => <DataTableMoney formatted={`CNY ${row.amounts.gross}`} /> },

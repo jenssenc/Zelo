@@ -168,10 +168,14 @@ export const CloseoutContractFee = z.object({ source: FeeSourceReference, direct
 export const CloseoutContractFees = z.object({ tenantId: PlatformId, enterpriseId: SettlementId, business: BusinessReference, orderRevision: Revision,
   salesRead: z.boolean(), procurementRead: z.enum(["read", "unavailable", "not_applicable"]), rows: z.array(CloseoutContractFee) }).strict();
 export type CloseoutContractFees = z.infer<typeof CloseoutContractFees>;
+export const CloseoutAdditionalFee = z.object({ basisId: SettlementId, approvalId: SettlementId, version: Revision, source: FeeSourceReference,
+  direction: SettlementDirection, name: z.string().min(1).max(300), amounts: BillingTotals, approvedAt: z.string().datetime(),
+  charge: CloseoutContractFee.shape.charge }).strict();
+export type CloseoutAdditionalFee = z.infer<typeof CloseoutAdditionalFee>;
 export const CloseoutSchema = z.object({ ...stamp, business: BusinessReference, version: Revision, financialState: z.enum(["open", "settled"]),
   fulfillmentComplete: z.boolean().nullable(), documentsComplete: z.boolean().nullable(), invoicesComplete: z.boolean().nullable(),
   reasons: z.array(z.string()).max(500), balances: z.array(ChargeBalanceSchema), movements: z.array(MovementBalanceSchema),
-  details: CloseoutDetails.nullable(), contractFees: CloseoutContractFees.optional(),
+  details: CloseoutDetails.nullable(), contractFees: CloseoutContractFees.optional(), additionalFees: z.array(CloseoutAdditionalFee).nonempty().optional(),
   sourceFingerprint: z.string().regex(/^[0-9a-f]{64}$/), evidence: BillingEvidence }).strict();
 export type Closeout = z.infer<typeof CloseoutSchema>;
 export const CloseoutFinancialBlocker = z.object({ reason: z.string(),

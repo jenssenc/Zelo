@@ -24,7 +24,7 @@ export class SettlementContextRunner {
       assertOperationsEnterprises(access, [enterprise.id]); return;
     }
     if (!access.settlementPermissions?.includes(permission) || !access.settlementPermissions.includes("settlements:read")) throw new MultimodalError("denied", "缺少当前实际账务权限");
-    if (write && access.supervisionRead) throw new MultimodalError("denied", "政府监管身份不能代企业确认实际账务");
+    if (write && (access.globalRead || access.supervisionRead)) throw new MultimodalError("denied", "平台查看及政府监管身份不能代企业确认实际账务");
     if (!write && access.supervisionRead) return;
     const member = (await store.members(enterprise.id)).find(value => value.active && value.userId === access.userId);
     if (!member || !["administrator", "finance"].includes(member.role)) throw new MultimodalError("denied", "只有本企业当前财务岗位可办理实际账务");
@@ -78,6 +78,10 @@ export class SettlementContextRunner {
     if (fees?.rows.some(row => row.contract.kind === "commission" || row.source.kind === "commission" || row.direction === "payable")) {
       if (!this.sources.closeoutContractFeesRead) throw new MultimodalError("denied", "缺少原结单采购收费行的当前读权来源");
       await this.sources.closeoutContractFeesRead(context, fees);
+    }
+    if (value.additionalFees) {
+      if (!this.sources.closeoutAdditionalFeesRead) throw new MultimodalError("denied", "缺少原结单附加费核准依据的当前读权来源");
+      await this.sources.closeoutAdditionalFeesRead(context, value.business, value.additionalFees);
     }
     if (value.details) {
       if (!this.sources.closeoutDetailsRead) throw new MultimodalError("denied", "结单明细缺少当前读取权限来源");
