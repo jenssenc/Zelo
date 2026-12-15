@@ -1,9 +1,27 @@
 /** 保存前呈现Core原结单事实；不从银行余额推可退额，不在浏览器判财务结清或重算金额。 */
-import type { Closeout, CloseoutContractFees } from "../../src/settlements/contracts";
-import { Alert, Table } from "@rental-os/platform-admin/core";
+import type { Closeout, CloseoutContractFees, CloseoutFinancialReview as FinancialReview } from "../../src/settlements/contracts";
+import { Alert, Button, Table } from "@rental-os/platform-admin/core";
 import { DataTableMoney, FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
 import { columnRole, RowAction, ShortCode } from "../list-ui";
 import { SettlementStatus, useSettlementNavigation } from "./shared";
+
+export function CloseoutSettlementReview({ review, enterpriseId, disabled }: { review?: FinancialReview; enterpriseId: string; disabled?: boolean }) {
+  const { can, navigate } = useSettlementNavigation();
+  if (!review) return <Alert type="info" title="当前未取得财务结清核对结果" />;
+  return <FormSection title="财务结清核对">
+    {review.state === "reopened" && <Alert type="warning" title="原财务结清需要重新处理"
+      description={review.lastConfirmed ? `上次正式结清为报告第 ${review.lastConfirmed.version} 版，仍可在原报告中查阅。` : undefined} />}
+    {review.state === "settled" && review.lastConfirmed && <Alert type="success" title={`财务已按报告第 ${review.lastConfirmed.version} 版结清`} />}
+    {review.blockers.length > 0 && <Table rowKey={row => JSON.stringify([row.reason, row.source])} pagination={{ pageSize: 10 }} dataSource={review.blockers} columns={[
+      { title: "结清前须处理", dataIndex: "reason" },
+      { title: "原记录", key: "source", render: (_, row) => row.source ? <Button disabled={disabled || !can("settlements:read")} onClick={() => {
+        if (!row.source || !can("settlements:read")) return;
+        navigate("settlement-detail", { enterpriseId, kind: row.source.kind, recordId: row.source.id });
+      }}>{row.source.kind === "charges" ? "查看原费用" : "查看原款项"}</Button> : "—" }
+    ]} />}
+    {!review.blockers.length && review.state !== "settled" && <Alert type="info" title="当前账务可提交正式结清确认" />}
+  </FormSection>;
+}
 
 const contractFeeStates = { not_posted: "未入账", draft: "费用待确认", confirmed: "费用已确认", void: "原费用已作废",
   no_receivable: "已核定无应收", reference_only: "仅供参考", review: "原依据待核" };

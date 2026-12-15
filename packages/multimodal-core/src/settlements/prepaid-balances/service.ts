@@ -354,12 +354,19 @@ class PrepaidBalanceService<Native extends object> {
     if (movement.kind !== "receipt") return null;
     await this.consumer(context, joined, "closeout", movementId, movement.counterpartyId, business);
     const funds = await prepaidFundsIn(context, joined, movementId), original = samePrepaidBusiness(movement.business, business);
-    const granted = funds.records.some(record => record.uses.some(use => samePrepaidBusiness(use.business, business)));
-    if (!original && !granted) return null;
+    const dispositions = funds.records.flatMap(record => {
+      const uses = record.uses.filter(use => samePrepaidBusiness(use.business, business));
+      if (!original && !uses.length) return [];
+      return [{ id: record.id, plan: record.plan, customerConfirmation: record.customerConfirmation,
+        sellerConfirmation: record.sellerConfirmation, carriedAt: record.carriedAt, correctionIds: record.correctionIds, uses }];
+    });
+    if (!original && !dispositions.length) return null;
     await this.consumer(context, joined, "closeout", movementId, movement.counterpartyId, business);
     return { movementId, business, bankAvailableAmount: funds.bankBalance.availableAmount,
       undisposedAmount: original ? funds.freeAmount : "0.00", purposeHeldAmount: positiveMoney(funds.held),
-      sourceFingerprint: requestFingerprint({ business, movement: funds.movement, records: funds.records, balances: funds.balances, bank: funds.bankBalance, funding: funds.funding }) };
+      sourceFingerprint: requestFingerprint({ business, movement: funds.movement, records: funds.records, balances: funds.balances, bank: funds.bankBalance, funding: funds.funding }),
+      ...(dispositions.length ? { contractDispositionFingerprint: requestFingerprint({ business, movementId, dispositions }),
+        carryoverAllocationIds: (original ? funds.records : dispositions).flatMap(record => record.uses.map(use => use.allocationId)) } : {}) };
   }
   private client(principal: CorePrincipal, enterpriseId: string, customerId: string) {
     SettlementId.parse(enterpriseId); SettlementId.parse(customerId); if (principal.audience !== "client") return prepaidDenied();

@@ -174,7 +174,14 @@ export const CloseoutSchema = z.object({ ...stamp, business: BusinessReference, 
   details: CloseoutDetails.nullable(), contractFees: CloseoutContractFees.optional(),
   sourceFingerprint: z.string().regex(/^[0-9a-f]{64}$/), evidence: BillingEvidence }).strict();
 export type Closeout = z.infer<typeof CloseoutSchema>;
-export const CloseoutViewSchema = z.object({ current: CloseoutSchema, history: z.array(CloseoutSchema), originalReportChanged: z.boolean() }).strict();
+export const CloseoutFinancialBlocker = z.object({ reason: z.string(),
+  source: z.object({ kind: z.enum(["charges", "movements"]), id: SettlementId }).strict().nullable() }).strict();
+export type CloseoutFinancialBlocker = z.infer<typeof CloseoutFinancialBlocker>;
+export const CloseoutFinancialReview = z.object({ state: z.enum(["unconfirmed", "settled", "reopened"]),
+  lastConfirmed: z.object({ reportId: SettlementId, version: Revision }).strict().nullable(), blockers: z.array(CloseoutFinancialBlocker) }).strict();
+export type CloseoutFinancialReview = z.infer<typeof CloseoutFinancialReview>;
+export const CloseoutViewSchema = z.object({ current: CloseoutSchema, history: z.array(CloseoutSchema), originalReportChanged: z.boolean(),
+  financialReview: CloseoutFinancialReview.optional() }).strict();
 export const CreateCloseout = z.object({ operationId: SettlementId, business: BusinessReference, confirmFinancialSettlement: z.boolean(), evidence: BillingEvidence,
   sourceFingerprint: CloseoutSchema.shape.sourceFingerprint.optional(),
   attachments: CloseoutDetails.shape.attachments.optional() }).strict();

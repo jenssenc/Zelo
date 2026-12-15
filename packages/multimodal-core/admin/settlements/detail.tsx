@@ -2,7 +2,7 @@
 import { columnRole, RowAction, RowActions, ShortCode } from "../list-ui";
 import { ContractFulfillmentItems } from "../exceptions/shared";
 import { FulfillmentStatusSchema } from "../../src/exceptions/contracts";
-import { CloseoutContractFeeReview } from "./closeout-review";
+import { CloseoutContractFeeReview, CloseoutSettlementReview } from "./closeout-review";
 import { useFinanceObserver } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -296,7 +296,7 @@ function SettlementCloseout() {
       disabled: downloading || query.isFetching, permissions: permit("orders:read"),
       to: destination("orders-detail", { enterpriseId, kind: "order", recordId: value.current.business.id }) }] : []),
     { id: "query", kind: "save", presentation: { control: "button" }, pending: editor.busy, disabled: downloading || query.isFetching, label: "读取当前结单", form, onSave: editor.submit, emphasis: "primary", permissions: permit("settlements:read") },
-    ...(observer || !value || query.isFetching || downloading ? [] : [{ id: "save", kind: "navigate" as const, label: "保存报告或确认结清", permissions: permit("settlements:close"), to: actionDestination(enterpriseId, "create-closeout") }]),
+    ...(observer || !value || query.isFetching || downloading ? [] : [{ id: "save", kind: "navigate" as const, label: "保存报告或确认结清", permissions: permit("settlements:close"), to: destination("settlement-closeout-save", { enterpriseId, businessKind: value.current.business.kind, businessId: value.current.business.id }) }]),
     { id: "export", kind: "command", label: "导出当前报告", intent: "review", disabled: !value || query.isFetching || downloading, execute: () => download(null) }
   ]}>
     {Boolean(downloadError) && <Alert type="error" title="结单导出未完成" description={enterpriseOperationFailure(downloadError)} />}
@@ -317,8 +317,9 @@ function SettlementCloseout() {
         { key: "fulfillment", label: "履约", value: value.current.fulfillmentComplete === null ? "待核" : value.current.fulfillmentComplete ? "已完成" : "尚未完成" },
         { key: "documents", label: "单证", value: value.current.documentsComplete === null ? "待核" : value.current.documentsComplete ? "已齐备" : "尚待齐备" },
         { key: "invoice", label: "发票", value: value.current.invoicesComplete === null ? "待核" : value.current.invoicesComplete ? "已齐备" : "尚有后续义务" }
-      ]} />{value.originalReportChanged && <Alert type="warning" title="原报告后出现账务或依据变化，财务已重开待处理" />}
-        {value.current.reasons.map((reason, index) => <Alert key={`${index}:${reason}`} type="info" title={reason} />)}</ListSection>
+      ]} />{value.originalReportChanged && value.financialReview?.state !== "reopened" && <Alert type="info" title="原报告之后出现账务或依据变化" />}
+        {value.current.reasons.filter(reason => !value.financialReview?.blockers.some(item => item.reason === reason)).map((reason, index) => <Alert key={`${index}:${reason}`} type="info" title={reason} />)}</ListSection>
+      <CloseoutSettlementReview review={value.financialReview} enterpriseId={enterpriseId} disabled={query.isFetching || downloading} />
       {value.current.contractFees && <CloseoutContractFeeReview value={value.current.contractFees} disabled={query.isFetching || downloading} />}
       {value.current.business.kind === "transport" && can("exceptions:read") && <TransportCloseoutWork key={value.current.business.id}
         enterpriseId={enterpriseId} orderId={value.current.business.id} disabled={query.isFetching || downloading} />}

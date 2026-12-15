@@ -119,6 +119,10 @@ export interface SettlementPrepaidSources {
   closeoutMovement(context: SettlementContext, movementId: string, business: BusinessReference): Promise<{
     movementId: string; business: BusinessReference; bankAvailableAmount: string; undisposedAmount: string;
     purposeHeldAmount: string; sourceFingerprint: string;
+    /** 原双签结转或本合同使用的依据，不随其他合同使用同一笔银行款而变化。 */
+    contractDispositionFingerprint?: string;
+    /** 结转用途实际关联的正向核销；仅供原结单核对跨合同分配。 */
+    carryoverAllocationIds?: readonly string[];
   } | null>;
 }
 /** 准确原往来关系只用于选择同合同下的债权债务；调用方仍须复核返回事实，不能由此授予业务权限。 */

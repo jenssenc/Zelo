@@ -80,7 +80,7 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
       const valid = (entry: typeof result.current) => entry.tenantId === tenantId && entry.enterpriseId === enterpriseId
         && entry.business.kind === "transport" && entry.business.id === item.orderId;
       if (!valid(result.current) || !result.history.every(valid)) throw new Error("结单报告与当前企业或合同不一致");
-      return { current: result.current, changed: result.originalReportChanged, saved: result.history.length };
+      return { current: result.current, changed: result.originalReportChanged, saved: result.history.length, review: result.financialReview };
     },
   })) });
   if (!readable || !own.length || new Set(own.map(item => item.orderId)).size !== own.length) return null;
@@ -89,9 +89,13 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
     const query = queries[index];
     const data = query.isSuccess && !query.isFetching && !query.isPlaceholderData && query.data.current.business.id === contract.orderId
       ? query.data : undefined;
-    return { contract, report: data?.current, changed: data?.changed, saved: data?.saved,
+    return { contract, report: data?.current, changed: data?.changed, saved: data?.saved, review: data?.review,
       status: query.isError ? "读取失败" : "读取中" };
   });
+  const settled = rows.filter(row => row.report?.financialState === "settled").length;
+  const reopened = rows.filter(row => row.review?.state === "reopened").length;
+  const missing = rows.filter(row => !row.report).length;
+  const open = rows.length - settled - reopened - missing;
   const fact = (value: boolean | null, yes: string, no: string) => value === null ? "待核" : value ? yes : no;
   return <ListSection title={overview.mode === "SINGLE_LEAD" ? "主合同结单" : "本企业分段结单"}>
     <RowActions>
@@ -103,13 +107,24 @@ function ProjectCloseout({ enterpriseId, overview, locked }: {
         <RowAction onClick={() => setOffset(undefined)}>收起核对</RowAction>
       </>}
     </RowActions>
+    {offset !== undefined && <RowActions>
+      <span>{own.length > size ? "本页" : "本方"}财务：已结清 {settled} · 待结清 {open} · 重新待办 {reopened} · 待读取 {missing}</span>
+      {overview.contracts.length > own.length && <span>其他企业合同 {overview.contracts.length - own.length} 份</span>}
+    </RowActions>}
     {offset !== undefined && <Table rowKey={row => row.contract.orderId} pagination={false} dataSource={rows} columns={[
       { title: "销售合同 / 范围", key: "order", ...columnRole.primary(203), render: (_, row) =>
         <DataTableText primary={row.contract.number} secondary={row.contract.scopeTitle} /> },
       { title: "履约 / 单证", key: "performance", ...columnRole.text(143), render: (_, { report, status }) => report
         ? <DataTableText primary={fact(report.fulfillmentComplete, "履约完成", "履约未完")} secondary={"单证" + fact(report.documentsComplete, "齐备", "未齐")} /> : status },
-      { title: "财务 / 原报告", key: "finance", ...columnRole.text(155), render: (_, { report, saved, changed }) => report
-        ? <DataTableText primary={report.financialState === "settled" ? "已结清" : "未结清"} secondary={changed ? "原依据已变化" : saved ? "已存 " + saved + " 版" : "尚未存档"} /> : "—" },
+      { title: "财务 / 原报告", key: "finance", ...columnRole.text(155), render: (_, { report, saved, changed, review }) => report
+        ? <DataTableText primary={review?.state === "reopened" ? "重新待办" : report.financialState === "settled" ? "已结清" : "未结清"}
+            secondary={review?.lastConfirmed ? `上次结清 V${review.lastConfirmed.version}` : changed ? "原依据已变化" : saved ? `已存 ${saved} 版` : "尚未存档"} /> : "—" },
+      { title: "结清待办", key: "blockers", ...columnRole.text(205), render: (_, { review, report }) => {
+        if (!report || !review) return "待核";
+        const items = review.blockers, first = items.find(item => item.source) ?? items[0];
+        return first ? <DataTableText primary={`${items.length} 项待处理`} secondary={first.reason} />
+          : review.state === "settled" ? "已核清" : "待财务确认";
+      } },
       { title: "未结费用 / 元", key: "fees", ...columnRole.text(164), render: (_, { report }) => {
         if (!report) return "—";
         const pending = report.balances.filter(row => !/^-?0(?:\.0+)?$/.test(row.outstandingGross));
