@@ -642,35 +642,32 @@ export class RentalAllocationService<TTransaction extends RentalAllocationTransa
     order.updatedAt = at;
     // 旧配货把资产写为 Reserved；首次转入时段分配后解除这份即时标记，
     // 但不得改动真实在租资产或其他旧订单仍持有的即时占用。
-    const assets = await this.facts.listAssets(tenantId, tx);
+    const retained = new Set(order.allocations.filter(row => row.status === "allocated").map(row => row.assetId));
+    const removed = before.flatMap(row => row.status === "allocated" && row.assetId && !retained.has(row.assetId) ? [row.assetId] : []);
+    const assets = await this.facts.listAssets(tenantId, tx, removed);
+    const reserved = new Set(assets.filter(asset => asset.status === RentalAssetStatus.Reserved).map(asset => asset.id));
+    const candidates = removed.filter(assetId => reserved.has(assetId));
     const changes: Array<{ assetId: string; status: RentalAssetStatus }> = [];
-    for (const a of before.filter(
-      (a) => a.status === "allocated" && a.assetId,
-    )) {
-      if (
-        order.allocations.some(
-          (x) => x.assetId === a.assetId && x.status === "allocated",
-        ) ||
-        assets.find((x) => x.id === a.assetId)?.status !==
-          RentalAssetStatus.Reserved
-      )
-        continue;
-      const occupied = await tx.rentalAllocation.count({
-        where: {
-          assetId: a.assetId,
-          orderId: { not: orderId },
-          status: { in: ["allocated", "picked_up"] },
-          order: {
-            tenantId,
-            workspaceId: await resolveScopeWorkspaceId(tx, tenantId),
-          },
-        },
+    for (let offset = 0; offset < candidates.length; offset += 128) {
+      const batch = candidates.slice(offset, offset + 128);
+      const otherOrders = {
+        orderId: { not: orderId },
+        status: { in: ["allocated", "picked_up"] },
+        order: { tenantId, workspaceId: await resolveScopeWorkspaceId(tx, tenantId) },
+      };
+      const occupied = await tx.rentalAllocation.findMany({
+        where: { ...otherOrders, assetId: { in: batch } },
+        select: { assetId: true },
       });
-      if (!occupied)
-        changes.push({
-          assetId: a.assetId!,
-          status: RentalAssetStatus.Available,
-        });
+      const held = new Set(occupied.map(row => row.assetId));
+      // 历史编号在 MySQL 排序规则下可能相等，无法精确对应时沿原等值查询逐件核对。
+      const expected = new Set(batch);
+      const ambiguous = occupied.some(row => !row.assetId || !expected.has(row.assetId));
+      for (const assetId of batch) {
+        if (held.has(assetId)) continue;
+        if (ambiguous && await tx.rentalAllocation.count({ where: { ...otherOrders, assetId } })) continue;
+        changes.push({ assetId, status: RentalAssetStatus.Available });
+      }
     }
     await this.facts.saveOrderAggregate(order, changes, tx);
     return order;

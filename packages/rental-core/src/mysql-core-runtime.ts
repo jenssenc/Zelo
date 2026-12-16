@@ -2275,7 +2275,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     if (!["cleaning", "restock", "calibration", "repair"].includes(input.type)) throw new BadRequestException("养护工单类型无效");
     if (input.assetId) {
       if (!tx || !input.operationId?.trim() || !input.reason?.trim()) throw new BadRequestException("独立养护须提供原操作号、原因并在原幂等事务中创建");
-      const asset = (await this.factStore.listAssets(tenantId, tx)).find(row => row.id === input.assetId);
+      const asset = (await this.factStore.listAssets(tenantId, tx, [input.assetId])).find(row => row.id === input.assetId);
       if (!asset) throw new NotFoundException("资产不存在或不在当前账号的经营空间与数据范围内");
       const timestamp = now();
       // 独立来源的创建者记录可信账号 id，供原 own 数据范围与创建审计使用。
@@ -3689,14 +3689,15 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     if (pickedUp.length && pickedUp.every((allocation) => (requestedByAllocationId.get(allocation.id) ?? 0) >= allocation.quantity)) {
       throw new ConflictException("最后一批必须通过整单归还或归还检查完成，以计算逾期和异常费用");
     }
-    const assets = await this.factStore.listAssets(tenantId, tx);
+    const selected = new Map(pickedUp.filter(row => requestedByAllocationId.has(row.id)).map(row => [row.id, row]));
+    const legacyAssetIds = [...selected.values()].flatMap(row => !row.itemGroupId && row.assetId ? [row.assetId] : []);
+    const assets = await this.factStore.listAssets(tenantId, tx, legacyAssetIds);
     const assetById = new Map(assets.map((asset) => [asset.id, asset]));
     const returnedIds = new Map<string, string>();
     for (const item of items) {
       if (!Number.isInteger(item.quantity) || item.quantity <= 0) throw new BadRequestException("归还数量必须是正整数");
-      const allocation = order.allocations.find((row) => row.id === item.allocationId);
-      const exchangeHolding = allocation?.status === "locked" && Boolean(allocation.metadata?.exchangeId);
-      if (!allocation || (allocation.status !== "picked_up" && !exchangeHolding)) throw new ConflictException("所选分配项已归还或不可归还");
+      const allocation = selected.get(item.allocationId);
+      if (!allocation) throw new ConflictException("所选分配项已归还或不可归还");
       if (item.quantity > allocation.quantity) throw new BadRequestException("归还数量不能超过未归还数量");
       const actualItemGroupId = allocation.itemGroupId ?? (allocation.assetId ? assetById.get(allocation.assetId)?.itemGroupId : undefined);
       if (!actualItemGroupId) throw new ConflictException("历史套装分配缺少组成商品标识，请使用整单归还");
@@ -4582,14 +4583,15 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       const quantity = requestedByLine.get(line.id);
       if (quantity !== undefined) line.cancelledQuantity = (line.cancelledQuantity ?? 0) + quantity;
     }
-    const assets = await this.factStore.listAssets(tenantId, tx);
-    const otherAllocatedAssetIds = await this.factStore.allocatedAssetIds(tenantId, tx, order.id);
+    const released = new Set(order.allocations.filter(row => row.status === "released").map(row => row.id));
     const releasableAssetIds = new Set(
       allocationBefore
         .filter((row) => row.assetId && ["pre_assigned", "locked", "allocated"].includes(row.status))
-        .filter((row) => order.allocations.find((after) => after.id === row.id)?.status === "released")
+        .filter((row) => released.has(row.id))
         .map((row) => row.assetId as string)
     );
+    const assets = await this.factStore.listAssets(tenantId, tx, [...releasableAssetIds]);
+    const otherAllocatedAssetIds = await this.factStore.allocatedAssetIds(tenantId, tx, order.id, [...releasableAssetIds]);
     const assetChanges: AssetStatusChange[] = assets
       .filter((asset) => releasableAssetIds.has(asset.id) && asset.status === RentalAssetStatus.Reserved && !otherAllocatedAssetIds.has(asset.id))
       .map((asset) => ({ assetId: asset.id, status: RentalAssetStatus.Available, reason: `订单 ${order.orderNo} 部分取消释放资源`, operator }));
@@ -6712,11 +6714,14 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
 
   async validateAllocationEquipment(tenantId: string, order: RentalOrder, allocations: RentalAllocation[], tx: TTransaction, operator?: string) {
     await this.assertOrderFulfillmentAdmission(tenantId, order, tx);
-    const assets = await this.factStore.listAssets(tenantId, tx);
+    const assetIds = allocations.flatMap(row => row.assetId ? [row.assetId] : []);
+    const assets = await this.factStore.listAssets(tenantId, tx, assetIds);
+    const byId = new Map(assets.map(asset => [asset.id, asset]));
+    const lineGroups = new Map(order.lines.map(line => [line.id, line.itemGroupId]));
     const groups = this.capabilityEquipmentGroups(tenantId);
     const picked = allocations.filter((a) => a.assetId).map((a) => {
-      const asset = assets.find((s) => s.id === a.assetId);
-      const itemGroupId = a.itemGroupId ?? order.lines.find(line => line.id === a.orderLineId)?.itemGroupId;
+      const asset = byId.get(a.assetId!);
+      const itemGroupId = a.itemGroupId ?? lineGroups.get(a.orderLineId);
       if (!asset || !itemGroupId || asset.itemGroupId !== itemGroupId) throw new ConflictException("实际交付资产缺失或商品归属已变化，不能略过安全检查");
       return asset;
     });
@@ -6806,7 +6811,8 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     const state = this.state(tenantId);
     const active = order.allocations.filter((a) => ["locked", "allocated"].includes(a.status));
     if (tx) for (const r of [...order.reservations].sort((a, b) => `${a.itemGroupId}:${a.locationId}`.localeCompare(`${b.itemGroupId}:${b.locationId}`))) await this.factStore.lockAssetsForAllocation(tenantId, r.itemGroupId, r.locationId, tx);
-    const assets = await this.factStore.listAssets(tenantId, tx);
+    const assets = await this.factStore.listAssets(tenantId, tx, active.flatMap(row => row.assetId ? [row.assetId] : []));
+    const assetsById = new Map(assets.map(asset => [asset.id, asset]));
     const stock = await this.factStore.listStockBalances(tenantId, tx);
     const reservations = await this.factStore.activeReservations(tenantId, tx);
     const rentalStartAt = order.actualRentalStartAt ?? order.startAt;
@@ -6824,7 +6830,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     }
     for (const a of active) {
       if (!a.assetId) continue;
-      const asset = assets.find((s) => s.id === a.assetId);
+      const asset = assetsById.get(a.assetId);
       if (!asset || ![RentalAssetStatus.Available, RentalAssetStatus.Reserved].includes(asset.status) || asset.locationId !== order.fulfillmentLocationId) throw new ConflictException("锁定资产尚未回库、正在维护或不在领取地点，请先改配或处理整备");
       if (reservations.some(row => row.source === "asset_control" && row.assetIds?.includes(asset.id)
         && Date.parse(row.startAt) < Date.parse(period.endAt) && Date.parse(row.endAt) > Date.parse(period.startAt)))

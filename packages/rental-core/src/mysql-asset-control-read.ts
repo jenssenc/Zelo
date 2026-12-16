@@ -29,13 +29,14 @@ export function decodeAssetControl(row: AssetControlRow): RentalAssetControl {
 export async function readAssetControls(client: Pick<RentalCoreFactTransaction, "$queryRaw">, tenantId: string, workspaceId: string,
   assetIds?: readonly string[], activeOnly = false): Promise<RentalAssetControl[]> {
   if (assetIds && !assetIds.length) return [];
+  const requested = assetIds && new Set(assetIds);
   const rows = await client.$queryRaw<AssetControlRow[]>(sql`SELECT * FROM rental_asset_controls
     WHERE tenantId = ${tenantId} AND workspaceId = ${workspaceId}
-      ${assetIds ? sql`AND assetId IN (${join([...assetIds])})` : empty}
+      ${requested ? sql`AND assetId IN (${join([...requested])})` : empty}
       ${activeOnly ? sql`AND status = 'active'` : empty}
     ORDER BY id LIMIT 10001`);
   if (rows.length > 10000) throw new ServiceUnavailableException("人工管控事实超出读取上限，请缩小资产范围");
-  if (rows.some(row => row.tenantId !== tenantId || row.workspaceId !== workspaceId || assetIds && !assetIds.includes(row.assetId)))
+  if (rows.some(row => row.tenantId !== tenantId || row.workspaceId !== workspaceId || requested && !requested.has(row.assetId)))
     throw new ConflictException("人工管控不属于本次库存范围");
   return rows.map(decodeAssetControl);
 }
@@ -49,8 +50,9 @@ export async function readAssetControlReservations(client: Pick<RentalCoreFactTr
     id: { in: [...new Set([...controls, ...transfers].map(row => row.assetId))] }, status: { notIn: ["MAINTENANCE", "DISABLED"] } },
     select: { id: true, itemGroupId: true, locationId: true } });
   // 保留原占用来源分类供旧准入排除后重算完整限制；调拨详情由独立原事实读口解释。
+  const byId = new Map(assets.map(asset => [asset.id, asset]));
   return assetControlOccupancies(controls, assetTransferPeriods(transfers)).flatMap(period => {
-    const asset = assets.find(row => row.id === period.assetId);
+    const asset = byId.get(period.assetId);
     return asset ? [{ assetIds: [asset.id], itemGroupId: asset.itemGroupId, locationId: asset.locationId,
       quantity: 1, startAt: period.startAt, endAt: period.endAt, source: "asset_control" as const }] : [];
   });
@@ -65,8 +67,9 @@ export async function readWorkOrderControlSources(client: Pick<RentalCoreFactTra
     const rows = await client.$queryRaw<AssetControlRow[]>(sql`SELECT * FROM rental_asset_controls
       WHERE tenantId = ${tenantId} AND workspaceId = ${workspaceId} AND workOrderId IN (${join(batch.map(row => row.id))}) LIMIT 201`);
     if (rows.length > batch.length) throw new ConflictException("养护工单的管控来源不唯一");
+    const byId = new Map(batch.map(work => [work.id, work]));
     for (const row of rows) {
-      const work = batch.find(work => work.id === row.workOrderId);
+      const work = row.workOrderId && byId.get(row.workOrderId);
       if (!work || work.assetId !== row.assetId || row.tenantId !== tenantId || row.workspaceId !== workspaceId || result.has(work.id))
         throw new ConflictException("养护工单的管控来源不一致");
       const control = decodeAssetControl(row);

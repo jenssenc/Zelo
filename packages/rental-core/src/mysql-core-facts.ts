@@ -409,8 +409,9 @@ export interface RentalCoreFactStore<TTransaction extends RentalCoreFactTransact
    * 必须支持 tx：配货在事务内挑资产，若这里走独立连接的 autocommit 读，
    * 就看不到并发事务已提交但本连接快照之外的分配。
    */
-  allocatedAssetIds(tenantId: string, tx?: TTransaction, excludeOrderId?: string): Promise<Set<string>>;
-  listAssets(tenantId: string, tx?: TTransaction): Promise<RentalAsset[]>;
+  allocatedAssetIds(tenantId: string, tx?: TTransaction, excludeOrderId?: string, assetIds?: readonly string[]): Promise<Set<string>>;
+  /** 传入编号只缩小可见范围。使用方仍按原编号取值，以兼容返回完整列表的适配。 */
+  listAssets(tenantId: string, tx?: TTransaction, assetIds?: readonly string[]): Promise<RentalAsset[]>;
   listAssetStatusHistory(tenantId: string, assetId: string, tx?: TTransaction): Promise<RentalAssetStatusHistory[]>;
   upsertAsset(asset: RentalAsset, uniqueAttributes?: RentalUniqueAttributeClaim[], statusChange?: AssetStatusHistoryMetadata, expectedBinding?: CategoryWriteBinding): Promise<void>;
   listStockBalances(tenantId: string, tx?: TTransaction): Promise<RentalStockBalance[]>;
@@ -1920,8 +1921,9 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
     ]);
     if ([reservations, currentAssets, stocks].some(rows => rows.length > AVAILABILITY_FACT_LIMIT))
       throw new ServiceUnavailableException('库存事实超出只读上限，不能按部分事实计算可用量');
+    const requestedGroups = new Set(query.itemGroupIds);
     const inScope = (row: { tenantId: string; workspaceId: string; locationId: string; itemGroupId: string }) => row.tenantId === tenantId && row.workspaceId === workspaceId
-      && row.locationId === query.locationId && query.itemGroupIds.includes(row.itemGroupId);
+      && row.locationId === query.locationId && requestedGroups.has(row.itemGroupId);
     if (!currentAssets.every(inScope) || !stocks.every(inScope) || !reservations.every(row => inScope(row)
       && row.order.tenantId === tenantId && row.order.workspaceId === workspaceId)) throw new ConflictException('库存事实来源变化');
     let assets = currentAssets;
@@ -1982,14 +1984,15 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
     `);
   }
 
-  async allocatedAssetIds(tenantId: string, tx?: TTransaction, excludeOrderId?: string): Promise<Set<string>> {
+  async allocatedAssetIds(tenantId: string, tx?: TTransaction, excludeOrderId?: string, assetIds?: readonly string[]): Promise<Set<string>> {
     const client = tx ?? this.store;
     // 分配表没有 workspaceId（它是订单子表），通过父订单的空间条件过滤。
     const workspaceId = await this.contacts.resolveWorkspaceId(client, tenantId);
+    if (assetIds?.length === 0) return new Set<string>();
     const rows = await client.rentalAllocation.findMany({
       where: {
         status: { in: IN_USE_ALLOCATION_STATES },
-        assetId: { not: null },
+        assetId: assetIds ? { in: [...assetIds] } : { not: null },
         order: { tenantId, workspaceId, ...(excludeOrderId ? { id: { not: excludeOrderId } } : {}) }
       },
       select: { assetId: true }
@@ -2044,21 +2047,28 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
       ...(ownScope ? { id: { in: ownAssetIds?.length ? ownAssetIds : ["__no_owned_asset__"] } } : {}) };
   }
 
-  async listAssets(tenantId: string, tx?: TTransaction): Promise<RentalAsset[]> {
+  async listAssets(tenantId: string, tx?: TTransaction, assetIds?: readonly string[]): Promise<RentalAsset[]> {
     // 签收会同时迁移地点并结束在途；资产与限制须来自同一快照，避免拼出旧地点的空闲车辆。
-    if (!tx) return this.store.$transaction(client => this.listAssets(tenantId, client), { isolationLevel: "RepeatableRead" });
-    const client = tx ?? this.store;
-    const workspaceId = await this.contacts.resolveWorkspaceId(client, tenantId);
-    const rows = await client.rentalAsset.findMany({
-      where: { tenantId, workspaceId, ...await this.assetVisibilityWhere(client, tenantId, workspaceId) },
+    if (!tx) return this.store.$transaction(client => this.listAssets(tenantId, client, assetIds), { isolationLevel: "RepeatableRead" });
+    const workspaceId = await this.contacts.resolveWorkspaceId(tx, tenantId);
+    if (assetIds?.length === 0) return [];
+    const requested = assetIds && new Set(assetIds);
+    const scope = await this.assetVisibilityWhere(tx, tenantId, workspaceId, assetIds?.length === 1 ? assetIds[0] : undefined);
+    const candidates = await tx.rentalAsset.findMany({
+      where: { tenantId, workspaceId, AND: requested ? [scope, { id: { in: [...requested] } }] : [scope] },
       include: { itemGroup: { select: { code: true, name: true } }, location: { select: { name: true } } },
       orderBy: { createdAt: "desc" }
     });
-    const transfers = await readAssetTransfers(client, tenantId, workspaceId, rows.map(row => row.id), true);
+    const rows = requested ? candidates.filter(row => requested.has(row.id)) : candidates;
+    const transfers = await readAssetTransfers(tx, tenantId, workspaceId, rows.map(row => row.id), true);
+    const inTransit = new Map<string, NonNullable<RentalAsset['transfer']>>();
+    for (const transfer of transfers) {
+      if (!inTransit.has(transfer.assetId)) inTransit.set(transfer.assetId, {
+        status: "in_transit", dispatchedAt: transfer.dispatchedAt, plannedArrivalAt: transfer.plannedArrivalAt
+      });
+    }
     return rows.map((row) => ({
-      ...(() => { const transfer = transfers.find(value => value.assetId === row.id); return transfer ? {
-        transfer: { status: "in_transit" as const, dispatchedAt: transfer.dispatchedAt, plannedArrivalAt: transfer.plannedArrivalAt }
-      } : {}; })(),
+      ...(inTransit.has(row.id) ? { transfer: inTransit.get(row.id) } : {}),
       id: row.id,
       tenantId: row.tenantId,
       itemGroupId: row.itemGroupId,
@@ -2076,11 +2086,11 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
   }
 
   async listAssetStatusHistory(tenantId: string, assetId: string, tx?: TTransaction): Promise<RentalAssetStatusHistory[]> {
-    const client = tx ?? this.store;
-    const workspaceId = await this.contacts.resolveWorkspaceId(client, tenantId);
-    const asset = (await this.listAssets(tenantId, tx)).find((row) => row.id === assetId);
+    if (!tx) return this.store.$transaction(client => this.listAssetStatusHistory(tenantId, assetId, client), { isolationLevel: "RepeatableRead" });
+    const workspaceId = await this.contacts.resolveWorkspaceId(tx, tenantId);
+    const asset = (await this.listAssets(tenantId, tx, [assetId])).find((row) => row.id === assetId);
     if (!asset) throw new NotFoundException("资产不存在或不属于当前经营空间");
-    const rows = await client.rentalAssetStatusHistory.findMany({
+    const rows = await tx.rentalAssetStatusHistory.findMany({
       where: { tenantId, workspaceId, assetId },
       orderBy: { createdAt: "desc" },
       take: 200

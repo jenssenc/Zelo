@@ -22,12 +22,13 @@ export function decodeAssetTransfer(row: AssetTransferRow): RentalAssetTransfer 
 export async function readAssetTransfers(client: Pick<RentalCoreFactTransaction, "$queryRaw">, tenantId: string, workspaceId: string,
   assetIds?: readonly string[], activeOnly = false): Promise<RentalAssetTransfer[]> {
   if (assetIds && !assetIds.length) return [];
+  const requested = assetIds && new Set(assetIds);
   const rows = await client.$queryRaw<AssetTransferRow[]>(sql`SELECT * FROM rental_asset_transfers
     WHERE tenantId=${tenantId} AND workspaceId=${workspaceId}
-    ${assetIds ? sql`AND assetId IN (${join([...assetIds])})` : empty}
+    ${requested ? sql`AND assetId IN (${join([...requested])})` : empty}
     ${activeOnly ? sql`AND status='in_transit'` : empty} ORDER BY id LIMIT 10001`);
   if (rows.length > 10000) throw new ServiceUnavailableException("调拨事实超过读取上限，请缩小资产范围");
-  if (rows.some(row => row.tenantId !== tenantId || row.workspaceId !== workspaceId || assetIds && !assetIds.includes(row.assetId)))
+  if (rows.some(row => row.tenantId !== tenantId || row.workspaceId !== workspaceId || requested && !requested.has(row.assetId)))
     throw new ConflictException("调拨事实不属于本次范围");
   return rows.map(decodeAssetTransfer);
 }
