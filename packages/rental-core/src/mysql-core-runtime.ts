@@ -154,6 +154,7 @@ import { assertExchangeMembershipPricing } from "./exchange-membership";
 import { assertExchangeCouponPricing } from "./exchange-coupon";
 import { assertExchangeDiscountPricing } from "./exchange-discount";
 import { bufferedRentalPeriod, peakReservedQuantity } from "./occupancy";
+import { inventoryAvailability } from "./inventory-availability";
 import { extensionPaymentRequired } from "./extension-lifecycle";
 import { assertCurrentExtensionReductionBasis, assertOriginalTotalExtensionLedger } from "./repricing-context";
 import { effectiveExtensionRule, effectiveNoShowRule, effectiveUnpaidHoldRule, inclusiveTaxAmount } from "./rule-defaults";
@@ -2361,8 +2362,17 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       this.factStore.listStockBalances(tenantId),
       this.factStore.activeReservations(tenantId)
     ]);
+    const byLocation = new Map<string, Map<string, number>>();
+    for (const row of reservations) {
+      let quantities = byLocation.get(row.locationId);
+      if (!quantities) {
+        quantities = new Map();
+        byLocation.set(row.locationId, quantities);
+      }
+      quantities.set(row.itemGroupId, (quantities.get(row.itemGroupId) ?? 0) + row.quantity);
+    }
     return stocks.map((row) => {
-      const reservedQuantity = this.reservedQuantity(reservations, row.itemGroupId, row.locationId);
+      const reservedQuantity = byLocation.get(row.locationId)?.get(row.itemGroupId) ?? 0;
       return { ...row, reservedQuantity, availableQuantity: Math.max(0, row.onHandQuantity - row.maintenanceQuantity - reservedQuantity) };
     });
   }
@@ -2583,17 +2593,26 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       }
     }
     const snapshot = await this.loadInventorySnapshot(tenantId, tx);
-    for (const allocation of order.allocations.filter((row) => ACTIVE_ASSIGNMENTS.includes(row.status) && row.assetId)) {
-      const asset = snapshot.assets.find((row) => row.id === allocation.assetId);
+    const assigned = new Set<string>();
+    const assetsById = new Map(snapshot.assets.map(asset => [asset.id, asset]));
+    for (const allocation of order.allocations) {
+      if (!allocation.assetId || !ACTIVE_ASSIGNMENTS.includes(allocation.status)) continue;
+      assigned.add(allocation.assetId);
+      const asset = assetsById.get(allocation.assetId);
       if (asset) this.assertAssetDocumentsCoverPeriod(state, asset, newEndAt);
     }
     snapshot.reservations = snapshot.reservations.filter((row) => row.orderId !== order.id);
-    const assigned = new Set(order.allocations.filter((row) => ACTIVE_ASSIGNMENTS.includes(row.status)).map((row) => row.assetId).filter(Boolean));
     if (snapshot.reservations.some((row) => row.quantity > 0 && overlaps(row.startAt, row.endAt, period.startAt, period.endAt) && row.assetIds?.some((assetId) => assigned.has(assetId)))) {
       throw new ConflictException("本单已分配的资产与后续订单（含准备/周转缓冲）时间冲突，不能续租");
     }
+    const locations = new Map<string, ReturnType<typeof inventoryAvailability>>();
     for (const demand of ordered) {
-      const available = this.availableQuantity(state, snapshot, this.group(state, demand.itemGroupId), demand.locationId, period.startAt, period.endAt, new Set());
+      let inventory = locations.get(demand.locationId);
+      if (!inventory) {
+        inventory = inventoryAvailability(state.itemGroups, snapshot, { ...period, locationId: demand.locationId });
+        locations.set(demand.locationId, inventory);
+      }
+      const available = inventory.availableQuantity(demand.itemGroupId);
       if (available < demand.quantity) throw new ConflictException("续租与后续租赁（含准备/周转缓冲）库存冲突，请调整归还时间");
     }
   }
@@ -3583,7 +3602,9 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     const snapshot = await this.loadInventorySnapshot(tenantId, tx);
     // 占用区间到**当前**归还时间为止：续租过的订单要按延长后的时间查可用量，
     // 否则会换进一台在续租那段时间已经被下一张订单占住的资产。
-    const available = this.availableQuantity(state, snapshot, targetGroup, reservation.locationId, order.startAt, order.effectiveEndAt ?? order.endAt, new Set());
+    const available = inventoryAvailability(state.itemGroups, snapshot, {
+      locationId: reservation.locationId, startAt: order.startAt, endAt: order.effectiveEndAt ?? order.endAt
+    }).availableQuantity(targetGroup.id);
     if (available < targetQuantity) throw new ConflictException(`${targetGroup.name} 可替代库存不足`);
     reservation.itemGroupId = targetGroup.id;
     reservation.quantity = targetQuantity;
@@ -4888,7 +4909,9 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
       }
       if (order.allocations.some((row) => row.assetId === asset.id && ACTIVE_ASSIGNMENTS.includes(row.status))) throw new ConflictException("换货目标资产已被当前订单占用");
     } else {
-      const available = this.availableQuantity(state, inventory, replacement, locationId, periodStart, periodEnd, new Set());
+      const available = inventoryAvailability(state.itemGroups, inventory, {
+        locationId, startAt: periodStart, endAt: periodEnd
+      }).availableQuantity(replacement.id);
       if (available < allocation.quantity) throw new ConflictException(`${replacement.name} 当前可用库存不足`);
     }
 
@@ -6169,6 +6192,9 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
   private async resolvePricingGroupQuoteInput(tenantId: string, input: RentalQuoteRequest, readOnly: boolean): Promise<RentalQuoteRequest> {
     const state = await this.factContext(tenantId, readOnly);
     const snapshot = await this.loadInventorySnapshot(tenantId);
+    const inventory = inventoryAvailability(state.itemGroups, snapshot, {
+      locationId: input.fulfillmentLocationId, startAt: input.startAt, endAt: input.endAt
+    });
     type ResolvedLine = RentalQuoteRequest["lines"][number] & { itemGroupId: string };
     const resolved: Array<ResolvedLine | undefined> = new Array(input.lines.length);
     const choices: Array<{
@@ -6199,8 +6225,8 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
         .map((memberId) => this.group(state, memberId))
         .filter((member) => member.status === "enabled")
         .sort((left, right) => {
-          const leftAvailable = this.availableQuantity(state, snapshot, left, input.fulfillmentLocationId, input.startAt, input.endAt, new Set());
-          const rightAvailable = this.availableQuantity(state, snapshot, right, input.fulfillmentLocationId, input.startAt, input.endAt, new Set());
+          const leftAvailable = inventory.availableQuantity(left.id);
+          const rightAvailable = inventory.availableQuantity(right.id);
           return rightAvailable - leftAvailable || left.code.localeCompare(right.code);
         });
       if (!candidates.length) throw new ConflictException(`${pricingGroup.name} 没有启用的承接产品型号`);
@@ -6225,12 +6251,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
           pricingGroupName: choice.pricingGroup.name
         };
         const demand = resolved.filter((row): row is ResolvedLine => Boolean(row));
-        const available = this.computeAvailability(state, snapshot, {
-          locationId: input.fulfillmentLocationId,
-          startAt: input.startAt,
-          endAt: input.endAt,
-          lines: demand.map((row) => ({ itemGroupId: row.itemGroupId, quantity: row.quantity }))
-        }).available;
+        const available = inventory.check(demand).available;
         if (available && assign(position + 1)) return true;
         resolved[choice.index] = undefined;
       }
@@ -6912,63 +6933,8 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     return { reservations, assets, stocks };
   }
 
-  private reservedQuantity(reservations: ActiveReservationRow[], itemGroupId: string, locationId: string, startAt?: string, endAt?: string) {
-    const rows = reservations.filter((row) => row.itemGroupId === itemGroupId && row.locationId === locationId);
-    return startAt && endAt ? peakReservedQuantity(rows, startAt, endAt) : rows.reduce((sum, row) => sum + row.quantity, 0);
-  }
-
   private computeAvailability(state: { itemGroups: RentalQuoteInventoryBasis['groups'] }, snapshot: RentalAvailabilitySnapshot, input: RentalAvailabilityRequest): RentalAvailabilityResult {
-    const lines = input.lines.map((line) => {
-      if (!Number.isInteger(line.quantity) || line.quantity <= 0) throw new BadRequestException("租赁数量必须是正整数");
-      const group = this.group(state, line.itemGroupId);
-      const availableQuantity = this.availableQuantity(state, snapshot, group, input.locationId, input.startAt, input.endAt, new Set());
-      return {
-        itemGroupId: group.id, itemGroupCode: group.code, itemGroupName: group.name, inventoryMode: group.inventoryMode,
-        requestedQuantity: line.quantity, availableQuantity, available: availableQuantity >= line.quantity,
-        reasons: availableQuantity >= line.quantity ? [] : [`可用 ${availableQuantity}，需求 ${line.quantity}`]
-      };
-    });
-    const demand = new Map<string, number>();
-    for (const line of input.lines) {
-      const group = this.group(state, line.itemGroupId);
-      const targets = group.inventoryMode === RentalInventoryMode.Bundle
-        ? group.bundleComponents.filter((component) => !component.optional).map((component) => ({ itemGroupId: component.itemGroupId, quantity: component.quantity * line.quantity }))
-        : [{ itemGroupId: group.id, quantity: line.quantity }];
-      for (const target of targets) demand.set(target.itemGroupId, (demand.get(target.itemGroupId) ?? 0) + target.quantity);
-    }
-    for (const [itemGroupId, requested] of demand) {
-      const dependency = this.group(state, itemGroupId);
-      const available = this.availableQuantity(state, snapshot, dependency, input.locationId, input.startAt, input.endAt, new Set());
-      if (available < requested) {
-        for (const line of lines) {
-          const source = this.group(state, line.itemGroupId);
-          if (source.id === itemGroupId || source.bundleComponents.some((component) => component.itemGroupId === itemGroupId && !component.optional)) {
-            line.available = false;
-            line.reasons.push(`${dependency.name} 合并需求 ${requested}，可用 ${available}`);
-          }
-        }
-      }
-    }
-    return { available: lines.every((line) => line.available), locationId: input.locationId, startAt: input.startAt, endAt: input.endAt, lines };
-  }
-
-  private availableQuantity(state: { itemGroups: RentalQuoteInventoryBasis['groups'] }, snapshot: RentalAvailabilitySnapshot, group: RentalQuoteInventoryBasis['groups'][number], locationId: string, startAt: string, endAt: string, visited: Set<string>): number {
-    if (visited.has(group.id)) throw new BadRequestException("检测到套装组成循环");
-    if (group.status !== "enabled") return 0;
-    if (group.inventoryMode === RentalInventoryMode.Serialized) {
-      const total = snapshot.assets.filter((row) => row.itemGroupId === group.id && row.locationId === locationId && ![RentalAssetStatus.Maintenance, RentalAssetStatus.Disabled].includes(row.status)).length;
-      return Math.max(0, total - this.reservedQuantity(snapshot.reservations, group.id, locationId, startAt, endAt));
-    }
-    if (group.inventoryMode === RentalInventoryMode.Quantity || group.inventoryMode === RentalInventoryMode.Consumable) {
-      const stock = snapshot.stocks.find((row) => row.itemGroupId === group.id && row.locationId === locationId);
-      const reserved = group.inventoryMode === RentalInventoryMode.Consumable
-        ? this.reservedQuantity(snapshot.reservations, group.id, locationId)
-        : this.reservedQuantity(snapshot.reservations, group.id, locationId, startAt, endAt);
-      return Math.max(0, (stock?.onHandQuantity ?? 0) - (stock?.maintenanceQuantity ?? 0) - reserved);
-    }
-    const next = new Set(visited); next.add(group.id);
-    const capacities = group.bundleComponents.filter((row) => !row.optional).map((component) => Math.floor(this.availableQuantity(state, snapshot, this.group(state, component.itemGroupId), locationId, startAt, endAt, next) / component.quantity));
-    return capacities.length ? Math.min(...capacities) : 0;
+    return inventoryAvailability(state.itemGroups, snapshot, input).check(input.lines);
   }
   private resolveComponents(state: TenantRentalState, rows: SaveRentalItemGroupRequest["bundleComponents"], selfId?: string): RentalBundleComponent[] {
     return (rows ?? []).map((row) => {
