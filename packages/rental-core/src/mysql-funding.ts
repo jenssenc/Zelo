@@ -17,6 +17,7 @@ import { hasOriginalRentalCurrency, roundMoney } from "./money";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { z } from "zod";
 import { pendingExtensionCountsAsDue } from "./extension-lifecycle";
+import type { RentalWorkbenchFunding } from "./workbench";
 import { assertCurrentOfflinePaymentMethod, parseRentalOfflinePaymentMethod } from "./mysql-offline-payment-method";
 
 type FundingOrder = { depositAmount: number; preAuthAmount: number; payable: number; status: string;
@@ -207,6 +208,47 @@ export class RentalFundingService<TTransaction extends RentalFundingTransaction 
       },
       events
     };
+  }
+
+  /** 仅供待办读取租金余额。企业核销、旧线下确认及需要判定演练模式的订单仍用原资金读口。 */
+  async readWorkbenchBalances(tenantId: string, workspaceId: string, orderIds: readonly string[]) {
+    const balances = new Map<string, RentalWorkbenchFunding>();
+    if (!orderIds.length) return balances;
+    const ids = new Set(orderIds);
+    if (ids.size !== orderIds.length || ids.size > 128) throw new ConflictException("工作台资金读取批次不符合范围");
+    const rows = await this.prisma.$transaction(tx => tx.rentalOrder.findMany({
+      where: { tenantId, workspaceId, id: { in: [...ids] }, ...this.contacts.requestRentalOrderVisibilityWhere() },
+      select: {
+        id: true, finalPayableAmount: true, membershipSnapshot: true,
+        fundingEvents: { where: { tenantId, workspaceId }, orderBy: { at: "asc" },
+          select: { provider: true, instrument: true, action: true, amount: true } }
+      }
+    }), { isolationLevel: "RepeatableRead" });
+    if (rows.length !== ids.size || rows.some(row => !ids.delete(row.id)))
+      throw new NotFoundException("工作台订单不存在或不属于当前可见范围");
+
+    const individual: string[] = [];
+    for (const order of rows) {
+      const corporate = (order.membershipSnapshot as { enterpriseContractAndPayer?: boolean } | null)?.enterpriseContractAndPayer === true;
+      const events = order.fundingEvents;
+      if (corporate || events.some(event => event.provider === "mock") || (!events.length && process.env.NODE_ENV !== "production")) {
+        individual.push(order.id);
+        continue;
+      }
+      const accounting = events.filter(event => isRealFundingEvent({ provider: event.provider as RentalFundingEvent["provider"] }))
+        .map(event => ({ instrument: event.instrument as RentalFundingInstrument, action: event.action as RentalFundingAction,
+          amount: Number(event.amount) }));
+      const rental = rentalPaymentBalance(Number(order.finalPayableAmount), accounting);
+      balances.set(order.id, { balanceBasis: "real", rental: { balance: roundMoney(rental.balance) } });
+    }
+    // 企业订单需要另开原锁单事务，必须先释放上面的只读快照。
+    for (let start = 0; start < individual.length; start += 8) {
+      await Promise.all(individual.slice(start, start + 8).map(async id => {
+        const { balanceBasis, rental } = await this.listEvents(tenantId, workspaceId, id);
+        balances.set(id, { balanceBasis, rental: { balance: rental.balance } });
+      }));
+    }
+    return balances;
   }
 
   /** Minimal observation of the original funds ledger, never listEvents followed

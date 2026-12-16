@@ -14,12 +14,24 @@ import type {
 
 /** 工作台仅消费这些已获权事实。完整订单读取和旧宿主提供的续租数组仍可直接使用。 */
 export type RentalWorkbenchExtension = Pick<RentalOrderExtension, "status" | "pricingSnapshot">;
+export type RentalWorkbenchWorkOrder = Pick<RentalWorkOrder, "id" | "status" | "reason" | "createdAt">;
+export type RentalWorkbenchFunding = Pick<RentalFundingBalance, "balanceBasis"> & {
+  rental: Pick<RentalFundingBalance["rental"], "balance">;
+};
 export type RentalWorkbenchOrder = Pick<RentalOrder, "id" | "orderNo" | "status" | "createdAt" | "updatedAt"
   | "endAt" | "effectiveEndAt" | "pickupOverdueAt" | "noShowNoticeAt" | "feeReviews" | "serviceSnapshots" | "chargeLines"> & {
   reservations: Pick<RentalOrder["reservations"][number], "status" | "expiresAt">[];
   allocations: Pick<RentalOrder["allocations"][number], "status">[];
   workbenchExtensions?: RentalWorkbenchExtension[];
 };
+
+/** 只选择需要核对原资金余额的订单，负差额本身不证明存在待退资金。 */
+export function needsWorkbenchBalance(order: RentalWorkbenchOrder, extensions?: readonly RentalWorkbenchExtension[]) {
+  return order.status === "settling" || order.status === "completed"
+    || Boolean(order.chargeLines?.some(row => (row.type === "early_return_refund" || row.type === "order_change") && Number(row.amount) < 0))
+    || Boolean(order.serviceSnapshots?.some(row => row.refundStatus === "approved_pending_refund"))
+    || Boolean(extensions?.some(row => row.status === "effective" && row.pricingSnapshot?.refundReview?.status === "approved"));
+}
 
 const TODO_TYPES: RentalWorkbenchTodoType[] = [
   "pending_payment",
@@ -108,8 +120,8 @@ export function filterNotificationLogsByVisibleOrders(
  */
 export function buildRentalWorkbenchTodos(
   orders: RentalWorkbenchOrder[],
-  workOrders: RentalWorkOrder[],
-  fundingByOrderId: Record<string, RentalFundingBalance | undefined> = {},
+  workOrders: RentalWorkbenchWorkOrder[],
+  fundingByOrderId: Record<string, RentalWorkbenchFunding | undefined> = {},
   extensionsByOrderId: Record<string, RentalWorkbenchExtension[] | undefined> = {},
   notificationLogs: RentalNotificationSendLogV1[] = [],
   at = new Date().toISOString()
@@ -205,23 +217,19 @@ export function buildRentalWorkbenchTodos(
     }
 
     const extensions = Object.hasOwn(extensionsByOrderId, order.id) ? extensionsByOrderId[order.id] : undefined;
-    const approvedExtensionRefund = extensions?.some((row) => row.status === "effective" && row.pricingSnapshot?.refundReview?.status === "approved");
-    const approvedServiceRefund = (order.serviceSnapshots ?? []).some((row) => row.refundStatus === "approved_pending_refund");
-    const hasRefundCharge = (order.chargeLines ?? []).some((row) => ["early_return_refund", "order_change"].includes(row.type) && Number(row.amount) < 0);
     const funding = Object.hasOwn(fundingByOrderId, order.id) ? fundingByOrderId[order.id] : undefined;
-    const rentalBalance = funding?.rental.balance ?? 0;
-    if (rentalBalance < -0.005 && (approvedExtensionRefund || approvedServiceRefund || hasRefundCharge || order.status === "settling" || order.status === "completed")) {
+    if (funding && funding.rental.balance < -0.005 && needsWorkbenchBalance(order, extensions)) {
       add(items, {
         id: `refund:${order.id}`,
         type: "refund",
-        title: funding?.balanceBasis === "simulated" ? "待办理模拟退款" : "待办理实际退款",
-        description: funding?.balanceBasis === "simulated"
+        title: funding.balanceBasis === "simulated" ? "待办理模拟退款" : "待办理实际退款",
+        description: funding.balanceBasis === "simulated"
           ? "演练退款审核/应收核减已完成，模拟资金尚未收尾，不代表实际退款。"
           : "退款审核/应收核减已完成，但尚缺原资金渠道的实际退款记录；模拟事件不能代替。",
         href: orderHref,
         orderId: order.id,
         orderNo: order.orderNo,
-        amount: Math.abs(rentalBalance),
+        amount: Math.abs(funding.rental.balance),
         createdAt: order.updatedAt ?? order.createdAt
       });
     }

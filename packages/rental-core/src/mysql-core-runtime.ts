@@ -1891,12 +1891,17 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     return this.factStore.listStockDispositions(tenantId, orderId);
   }
 
-  async listWorkOrders(tenantId: string, status?: RentalWorkOrderStatus) {
+  async listWorkOrders(tenantId: string, status?: RentalWorkOrderStatus, workOrderId?: string) {
     this.workspaceOf(tenantId);
     if (status && !["pending", "in_progress", "pending_review", "completed", "rejected", "cancelled"].includes(status)) {
       throw new BadRequestException("养护工单状态无效");
     }
-    return this.factStore.listWorkOrders(tenantId, status);
+    return this.factStore.listWorkOrders(tenantId, status, undefined, workOrderId);
+  }
+
+  async listWorkbenchWorkOrders(tenantId: string) {
+    this.workspaceOf(tenantId);
+    return this.factStore.listWorkbenchWorkOrders?.(tenantId) ?? this.factStore.listWorkOrders(tenantId);
   }
 
   async listWorkOrderAssignees(tenantId: string, locationId?: string): Promise<RentalWorkOrderAssignee[]> {
@@ -2251,7 +2256,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
 
   async listWorkOrderHistory(tenantId: string, workOrderId: string): Promise<RentalWorkOrderHistoryEntry[]> {
     this.workspaceOf(tenantId);
-    const row = (await this.factStore.listWorkOrders(tenantId)).find((item) => item.id === workOrderId);
+    const row = (await this.factStore.listWorkOrders(tenantId, undefined, undefined, workOrderId)).find(item => item.id === workOrderId);
     if (!row) throw new NotFoundException("养护工单不存在或不属于当前经营空间");
     return this.factStore.listWorkOrderHistory(tenantId, workOrderId);
   }
@@ -2319,7 +2324,7 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
   async assignWorkOrder(tenantId: string, workOrderId: string, input: AssignRentalWorkOrderRequest) {
     input = structuredClone(input);
     this.workspaceOf(tenantId);
-    const current = await this.factStore.listWorkOrders(tenantId);
+    const current = await this.factStore.listWorkOrders(tenantId, undefined, undefined, workOrderId);
     const row = current.find((item) => item.id === workOrderId);
     if (!row) throw new NotFoundException("养护工单不存在或不属于当前经营空间");
     if (!["pending", "in_progress"].includes(row.status)) throw new ConflictException("当前工单状态不能派工");

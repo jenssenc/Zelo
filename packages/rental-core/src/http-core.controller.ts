@@ -93,8 +93,8 @@ import { getRequestIdentity } from "@rental-os/platform-server/request-identity"
 import { extensionRequestKey } from "./service-occurrence";
 import { exchangeServiceConfirmationHash } from "./service-catalog";
 import { parseRentalOfflinePaymentMethod } from "./mysql-offline-payment-method";
-import { buildRentalWorkbenchTodos, canIncludeWorkbenchOrderTodos, canIncludeWorkbenchWorkOrders,
-  type RentalWorkbenchExtension, type RentalWorkbenchOrder } from "./workbench";
+import { buildRentalWorkbenchTodos, canIncludeWorkbenchOrderTodos, canIncludeWorkbenchWorkOrders, needsWorkbenchBalance,
+  type RentalWorkbenchExtension, type RentalWorkbenchFunding, type RentalWorkbenchOrder } from "./workbench";
 import { inspectionClosureError, validateInspectionCustomerResponse } from "./inspection-customer-response";
 import { inspectionEvidenceIds, inspectionEvidenceRequiredError } from "./inspection-evidence";
 import { serviceCancellationAmounts, type ServiceCancellationSelection } from "./service-cancellation";
@@ -128,7 +128,6 @@ import { AssetControlCommandDto, CreateAssetControlDto, EmergencyAssetControlDto
 interface AuthenticatedRequest { user: SystemUserRow; headers?: Record<string, unknown>; }
 type RentalCoreService = RentalHttpApplications["core"];
 type RentalBusinessService = RentalHttpApplications["business"];
-type RentalFundingService = RentalHttpApplications["funding"];
 interface UploadedImageFile { originalname: string; mimetype: string; size: number; buffer: Buffer; }
 interface BinaryResponse { setHeader(name: string, value: string): void; send(body: Buffer): void; redirect(status: number, url: string): void; }
 
@@ -1170,13 +1169,13 @@ export class RentalCoreController {
     if (!identity?.workspaceId || identity.tenantId !== req.user.tenantId || identity.userId !== req.user.id)
       throw new ForbiddenException("独立养护收据缺少当前经营空间与操作账号");
     // 当前原工单读口核地点与 own 范围；原键、本地引用和旧响应均不能授予读取权。
-    const visible = await this.service.listWorkOrders(req.user.tenantId);
     const receipt = await this.idempotent.readReceipt({
       tenantId: req.user.tenantId, action: "work_order.create_manual", key, orderId: null,
       replay: async response => {
         const original = response as import("./contracts").RentalWorkOrder | undefined;
         if (!original?.id || original.tenantId !== req.user.tenantId || original.workspaceId !== identity.workspaceId
           || original.createdBy !== identity.userId || original.assetId !== assetId || original.dispositionId || original.orderId) return undefined;
+        const visible = await this.service.listWorkOrders(req.user.tenantId, undefined, original.id);
         const current = visible.find(row => row.id === original.id);
         if (!current || current.assetId !== assetId || current.createdBy !== identity.userId
           || current.tenantId !== req.user.tenantId || current.workspaceId !== identity.workspaceId
@@ -1201,7 +1200,7 @@ export class RentalCoreController {
         replay: async response => {
           const original = response as import("./contracts").RentalWorkOrder | undefined;
           if (!original?.id || original.tenantId !== req.user.tenantId || original.workspaceId !== workspaceId) return undefined;
-          const visible = (await this.service.listWorkOrders(req.user.tenantId)).find(row => row.id === original.id);
+          const visible = (await this.service.listWorkOrders(req.user.tenantId, undefined, original.id)).find(row => row.id === original.id);
           return visible && visible.assetId === original.assetId ? original : undefined;
         }
       }));
@@ -1244,26 +1243,36 @@ export class RentalCoreController {
     // 订单和养护工单分别按原权限读取，旧宿主仍可使用完整订单和逐单续租读口。
     const [orders, workOrders] = await Promise.all([
       includeOrders ? this.service.listWorkbenchOrders?.(tenantId) ?? this.service.listOrders(tenantId) : [],
-      includeWorkOrders ? this.service.listWorkOrders(tenantId) : []
+      includeWorkOrders ? this.service.listWorkbenchWorkOrders?.(tenantId) ?? this.service.listWorkOrders(tenantId) : []
     ]);
     assertScope();
     const extensionsByOrderId: Record<string, RentalWorkbenchExtension[]> = Object.create(null);
-    const fundingByOrderId: Record<string, Awaited<ReturnType<RentalFundingService["listEvents"]>>> = Object.create(null);
-    const readBalance = async (order: RentalWorkbenchOrder) => {
-      const extensions = order.workbenchExtensions ?? await this.service.listOrderExtensions(tenantId, order.id);
-      extensionsByOrderId[order.id] = extensions;
-      const mayHaveRefund =
-        [RentalCoreOrderStatus.Settling, RentalCoreOrderStatus.Completed].includes(order.status) ||
-        (order.chargeLines ?? []).some((line) => line.type === "early_return_refund" && Number(line.amount) < 0) ||
-        (order.serviceSnapshots ?? []).some((row) => row.refundStatus === "approved_pending_refund") ||
-        extensions.some((row) => row.status === "effective" && row.pricingSnapshot?.refundReview?.status === "approved");
-      if (mayHaveRefund) {
-        fundingByOrderId[order.id] = await this.funding.listEvents(tenantId, workspaceId, order.id);
-      }
-    };
-    // 原资金读口可能需要单独锁定企业订单，按批释放连接，避免全空间同时开启事务。
-    for (let start = 0; start < orders.length; start += 8) {
-      await Promise.all(orders.slice(start, start + 8).map(readBalance));
+    const fundingByOrderId: Record<string, RentalWorkbenchFunding> = Object.create(null);
+    const missing: RentalWorkbenchOrder[] = [];
+    for (const order of orders as RentalWorkbenchOrder[]) {
+      if (order.workbenchExtensions) extensionsByOrderId[order.id] = order.workbenchExtensions;
+      else missing.push(order);
+    }
+    for (let start = 0; start < missing.length; start += 8) {
+      await Promise.all(missing.slice(start, start + 8).map(async order => {
+        extensionsByOrderId[order.id] = await this.service.listOrderExtensions(tenantId, order.id);
+      }));
+      assertScope();
+    }
+    const candidates = orders.filter(order => needsWorkbenchBalance(order, extensionsByOrderId[order.id])).map(order => order.id);
+    const batchSize = this.funding.readWorkbenchBalances ? 128 : 8;
+    for (let start = 0; start < candidates.length; start += batchSize) {
+      const ids = candidates.slice(start, start + batchSize);
+      if (this.funding.readWorkbenchBalances) {
+        const balances = await this.funding.readWorkbenchBalances(tenantId, workspaceId, ids);
+        for (const id of ids) {
+          const balance = balances.get(id);
+          if (!balance) throw new ConflictException("工作台资金观察不完整");
+          fundingByOrderId[id] = balance;
+        }
+      } else await Promise.all(ids.map(async id => {
+        fundingByOrderId[id] = await this.funding.listEvents(tenantId, workspaceId, id);
+      }));
       assertScope();
     }
 

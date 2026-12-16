@@ -21,6 +21,7 @@ import type { RentalExchangeInspectionMediaService } from "./mysql-exchange-insp
 import type { RentalWorkspaceCapabilitiesHttpApplication, RentalStaffPaymentsHttpApplication } from "./http-service-ports";
 
 type PublicMethods<T> = Pick<T, keyof T>;
+type OptionalMethods<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
 export type RentalHttpDatabase = Pick<PrismaClient, "fileAsset" | "rentalCarrierShipmentEvent" | "$transaction"
   | "rentalOfflinePaymentRegistration" | "operationLog" | "rentalInspectionRecord" | "businessWorkspace">;
 
@@ -57,8 +58,7 @@ export interface RentalHttpInspectionFailureEvents {
 }
 
 export interface RentalHttpApplications {
-  core: Omit<RentalCoreService<Prisma.TransactionClient>, "listWorkbenchOrders">
-    & Partial<Pick<RentalCoreService<Prisma.TransactionClient>, "listWorkbenchOrders">>;
+  core: OptionalMethods<RentalCoreService<Prisma.TransactionClient>, "listWorkbenchOrders" | "listWorkbenchWorkOrders">;
   business: PublicMethods<RentalBusinessService<Prisma.TransactionClient>>;
   allocation: PublicMethods<RentalAllocationService<Prisma.TransactionClient>>;
   orderConfirmation: PublicMethods<RentalOrderConfirmationService<Prisma.TransactionClient>>;
@@ -66,7 +66,7 @@ export interface RentalHttpApplications {
   reports: Pick<RentalWorkspaceReportRepository, "getOperationReport">;
   database: RentalHttpDatabase;
   serviceCapacities: PublicMethods<RentalServiceCapacityService<Prisma.TransactionClient>>;
-  funding: PublicMethods<RentalFundingService<Prisma.TransactionClient>>;
+  funding: OptionalMethods<RentalFundingService<Prisma.TransactionClient>, "readWorkbenchBalances">;
   documents: Pick<RentalDocumentService, "render" | "listSnapshots" | "readSnapshot">;
   operationLogs: Pick<PlatformOperationLogService, "record">;
   corporateSettlement?: RentalHttpCorporateSettlement;

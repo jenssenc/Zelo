@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma, $Enums } from "@prisma/client";
 import { Decimal, sqltag as sql, join, empty, objectEnumValues, PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
 import type { RentalUniqueAttributeClaim } from "./configuration-basis";
-import type { RentalWorkbenchOrder } from "./workbench";
+import type { RentalWorkbenchOrder, RentalWorkbenchWorkOrder } from "./workbench";
 import {
   RentalAssetStatus,
   RentalCoreOrderStatus,
@@ -428,7 +428,8 @@ export interface RentalCoreFactStore<TTransaction extends RentalCoreFactTransact
   upsertStockDisposition(disposition: RentalStockDisposition, tx?: TTransaction): Promise<RentalStockDisposition>;
   restoreStockDisposition(tenantId: string, dispositionId: string, operator: string, tx?: TTransaction): Promise<RentalStockDisposition>;
   writeOffStockDisposition(tenantId: string, dispositionId: string, reason: string, operator: string, tx?: TTransaction): Promise<RentalStockDisposition>;
-  listWorkOrders(tenantId: string, status?: RentalWorkOrderStatus, tx?: TTransaction): Promise<RentalWorkOrder[]>;
+  listWorkOrders(tenantId: string, status?: RentalWorkOrderStatus, tx?: TTransaction, workOrderId?: string): Promise<RentalWorkOrder[]>;
+  listWorkbenchWorkOrders?(tenantId: string): Promise<RentalWorkbenchWorkOrder[]>;
   listWorkOrderAssignees(tenantId: string, locationId?: string, tx?: TTransaction): Promise<RentalWorkOrderAssignee[]>;
   listWorkOrderHistory(tenantId: string, workOrderId: string, tx?: TTransaction): Promise<RentalWorkOrderHistoryEntry[]>;
   upsertWorkOrder(workOrder: RentalWorkOrder, tx?: TTransaction): Promise<RentalWorkOrder>;
@@ -2961,18 +2962,40 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
     return toStockDisposition({ ...row, status: "restored", restoredQuantity: row.quantity, restoredAt, restoredBy: operator, updatedAt: restoredAt });
   }
 
-  async listWorkOrders(tenantId: string, status?: RentalWorkOrderStatus, tx?: TTransaction): Promise<RentalWorkOrder[]> {
-    const client = tx ?? this.store;
+  private async readVisibleWorkOrders<T extends Pick<RentalWorkOrder, "id" | "assetId">>(
+    tenantId: string, client: TTransaction | RentalCoreFactStorage<TTransaction>,
+    read: (where: Prisma.RentalWorkOrderWhereInput) => Promise<T[]>
+  ) {
     const identity = structuredClone(this.contacts.getRequestIdentity()), locations = structuredClone(this.contacts.getRequestLocationIds());
     const workspaceId = await this.contacts.resolveWorkspaceId(client, tenantId);
-    const rows = await client.rentalWorkOrder.findMany({
-      where: { tenantId, workspaceId, ...(status ? { status } : {}), ...this.workOrderVisibilityWhere() },
-      orderBy: { createdAt: "desc" }
-    });
-    const result = rows.map(toWorkOrder), sources = await readWorkOrderControlSources(client, tenantId, workspaceId, result);
+    const result = await read({ tenantId, workspaceId, ...this.workOrderVisibilityWhere() });
+    const sources = await readWorkOrderControlSources(client, tenantId, workspaceId, result);
     if (!isDeepStrictEqual(identity, this.contacts.getRequestIdentity()) || !isDeepStrictEqual(locations, this.contacts.getRequestLocationIds())
       || await this.contacts.resolveWorkspaceId(client, tenantId) !== workspaceId) throw new ForbiddenException("工单读取身份或范围已变化");
     return result.map(work => sources.has(work.id) ? { ...work, assetControl: sources.get(work.id) } : work);
+  }
+
+  async listWorkOrders(tenantId: string, status?: RentalWorkOrderStatus, tx?: TTransaction, workOrderId?: string): Promise<RentalWorkOrder[]> {
+    const client = tx ?? this.store;
+    return this.readVisibleWorkOrders(tenantId, client, async where => {
+      const rows = await client.rentalWorkOrder.findMany({
+        where: { ...where, ...(status ? { status } : {}), ...(workOrderId !== undefined ? { id: workOrderId } : {}) },
+        orderBy: { createdAt: "desc" }
+      });
+      return rows.map(toWorkOrder);
+    });
+  }
+
+  async listWorkbenchWorkOrders(tenantId: string): Promise<RentalWorkbenchWorkOrder[]> {
+    return this.readVisibleWorkOrders(tenantId, this.store, async where => {
+      const rows = await this.store.rentalWorkOrder.findMany({
+        where: { ...where, status: { in: ["pending", "pending_review"] } },
+        select: { id: true, status: true, reason: true, assetId: true, createdAt: true },
+        orderBy: { createdAt: "desc" }
+      });
+      return rows.map(row => ({ id: row.id, assetId: row.assetId ?? undefined, status: row.status as RentalWorkOrderStatus,
+        reason: row.reason, createdAt: iso(row.createdAt) }));
+    });
   }
 
   private workOrderVisibilityWhere(): Prisma.RentalWorkOrderWhereInput {
