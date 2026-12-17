@@ -53,7 +53,8 @@ const modules = ["contracts", "contract-values", "ports", "service", "server", "
   "customer-task-contracts", "customer-task-service", "customer-task-mysql", "customer-task-http",
   "task-reminder-schedule", "task-reminder-mysql", "task-reminder-contracts", "task-reminder-http",
   "customer-history-contracts", "customer-history-service", "customer-history-mysql", "customer-history-http",
-  "lead-conversion-contracts", "lead-conversion-service", "lead-conversion-mysql", "lead-conversion-http", "data-plan", "collaboration", "collaboration-services"];
+  "lead-conversion-contracts", "lead-conversion-service", "lead-conversion-mysql", "lead-conversion-http", "data-plan", "collaboration", "collaboration-services",
+  "customer-collaboration", "renewal-reads", "renewal-task"];
 export function createCrmManifest(source: CoreManifest["source"]): CoreManifest {
   return CoreManifestSchema.parse({
     manifestVersion: 1, id: CRM_CORE_ID, name: "销售 CRM", description: "独立销售 CRM Core：客户、企业联系人与原服务跟进",

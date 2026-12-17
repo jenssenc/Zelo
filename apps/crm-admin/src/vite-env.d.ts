@@ -3,6 +3,7 @@ declare module "virtual:crm-core-manifest" {
   import type { CoreManifest } from "@rental-os/core-contracts";
   const manifest: CoreManifest | null;
   export const collaboration: boolean;
+  export const aiRuntime: boolean;
   export const coreOrder: readonly string[];
   export const crm: { manifest: CoreManifest;
     contribution: import("@rental-os/core-contracts").CoreAdminContribution<import("react").ComponentType>;

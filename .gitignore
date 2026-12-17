@@ -56,8 +56,13 @@ backups/
 
 # OPS-01B/01C 产物：发布清单与演练报告，随环境而变，不入库
 artifacts/
-# The admin artifact renderers are source files, not deployment artifacts.
+# 后台成果视图是公共组件源码，只有这四份文件随固定版本交付。
 !/packages/platform-admin/src/core/artifacts/
+/packages/platform-admin/src/core/artifacts/*
+!/packages/platform-admin/src/core/artifacts/index.ts
+!/packages/platform-admin/src/core/artifacts/artifact-view-schemas.ts
+!/packages/platform-admin/src/core/artifacts/AgentStructuredArtifactViews.tsx
+!/packages/platform-admin/src/core/artifacts/AgentStructuredArtifactViews.module.css
 
 # OS/editor noise
 .DS_Store

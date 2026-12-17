@@ -71,8 +71,12 @@ function applicationPublicSections(options: ApplicationOptions, user: AuthUser, 
     // retain separate permissions and their original page guards.
     const routes = sections.flatMap(group => group.routes.filter(route => route.path === AGENT_CAPABILITIES_PATH));
     for (const group of sections) group.routes = group.routes.filter(route => route.path !== AGENT_CAPABILITIES_PATH);
-    if (routes.length) sections.push({ key: "agent-administration", label: "AI 与助手", icon: <AnimatedIcon name="ai" />,
-      routes: routes.map(route => ({ ...route, label: "岗位助手与技能", displayLabel: "岗位助手与技能" })) });
+    if (routes.length) {
+      const skills = routes.map(route => ({ ...route, label: "岗位助手与技能", displayLabel: "岗位助手与技能" }));
+      const group = sections.find(section => section.key === "agent-administration");
+      if (group) group.routes.unshift(...skills);
+      else sections.push({ key: "agent-administration", label: "AI 与助手", icon: <AnimatedIcon name="ai" />, routes: skills });
+    }
   }
   if (options.clientAuthorizationPage && canManagePublicResource(user, "tenant", "system:params:manage")) {
     let group = sections.find(section => section.key === "account-access");

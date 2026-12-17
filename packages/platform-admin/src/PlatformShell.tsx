@@ -612,11 +612,20 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       if (agentTaskContainerKeyForCore(scope, container) !== null) return settingsPage.path;
     } catch { return; }
   })();
-  const settingsPath = session.user?.isSaasAdmin ? PLATFORM_AI_SETTINGS_PATH : TENANT_AI_SETTINGS_PATH;
-  const modelSection: ShellNavigationSection | undefined = scopedSettings
-    ? { key: "model-settings", label: "系统设置", routes: [{ path: scopedSettings, label: "供应商与模型", icon: <AnimatedIcon name="ai" /> }] }
-    : publicSections.find(section => section.key === "model-settings" && section.routes.some(route => route.path === settingsPath));
+  const modelSection = session.user?.isSaasAdmin ? publicSections.find(section => section.key === "model-settings"
+    && section.routes.some(route => route.path === PLATFORM_AI_SETTINGS_PATH)) : undefined;
   const otherPublicSections = navigation.public.filter(section => section.key !== "model-settings");
+  // A scoped settings alias belongs next to the tenant's skills, even with no skill-management grant.
+  const scopedGroup: ShellNavigationSection | undefined = scopedSettings ? { key: "agent-administration", label: "AI 与助手", icon: <AnimatedIcon name="ai" />,
+    routes: [{ path: scopedSettings, label: "供应商与模型", icon: <AnimatedIcon name="ai" /> }] } : undefined;
+  if (scopedGroup) {
+    const index = otherPublicSections.findIndex(section => section.key === scopedGroup.key);
+    if (index < 0) otherPublicSections.push(scopedGroup);
+    else {
+      const group = otherPublicSections[index];
+      otherPublicSections[index] = { ...group, routes: [...group.routes, ...scopedGroup.routes] };
+    }
+  }
   // 行业适配可以重排业务组，公共功能的名称与图标仍由公共贡献维护。
   const publicGroups = new Map(publicSections.map(section => [section.key, section]));
   const publicPresentation = (section: ShellNavigationSection) => {
@@ -628,7 +637,8 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const remainingGroups = (sections: ShellNavigationSection[], prefix: string) =>
     sections.map(section => ({ ...section, key: `${prefix}:${section.key}`,
       icon: section.icon ?? (section.key === "overview" ? <AnimatedIcon name="dashboard" /> : undefined),
-      routes: section.routes.filter(route => route.path !== settingsPage?.path && route.path !== "/settings/appearance" && route.path !== inboxEntry?.path
+      routes: section.routes.filter(route => (prefix === "public" || route.path !== settingsPage?.path)
+        && route.path !== "/settings/appearance" && route.path !== inboxEntry?.path
         && route.path !== workbenchPath && route.path !== automation?.path
         && !(agentAvailable && (route.path === "/" || workbenchIntegrated && route.path === "/work"))) }))
       .filter(section => section.routes.length);
@@ -664,14 +674,16 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const current = (ancestorPath ? menuRoutes.find(route => route.path === ancestorPath) : undefined)
     ?? menuRoutes.filter(route => currentPathname === route.path || currentPathname.startsWith(`${route.path}/`))
       .sort((a, b) => b.path.length - a.path.length)[0];
-  const currentSection = (scopedSettings && scopedSettings === current?.path ? modelSection : undefined)
+  const onScopedSettings = !!scopedSettings && scopedSettings === current?.path;
+  const currentSection = (onScopedSettings ? scopedGroup : undefined)
     ?? publicSections.find(section => section.routes.some(route => route.path === current?.path))
     ?? sections.find(section => section.routes.some(route => route.path === current?.path));
   const automationRoot = publicRoute?.path === AUTOMATION_PAGE_PATH && location.pathname === AUTOMATION_PAGE_PATH;
   const runDetail = publicRoute?.path === AUTOMATION_PAGE_PATH && location.pathname.startsWith(`${AUTOMATION_PAGE_PATH}/executions/`);
   const runList = automationRoot && search.get("view") === "executions";
   const sectionLabel = automationRoot && workbenchIntegrated ? t("平台管理") : currentSection && t(currentSection.displayLabel ?? currentSection.label);
-  const sectionIcon = currentSection?.key === "account-access" || currentSection?.key === "automation" ? currentSection.icon : null;
+  const sectionIcon = currentSection?.key === "account-access" || currentSection?.key === "automation"
+    || currentSection?.key === "agent-administration" ? currentSection.icon : null;
   const sectionCrumb = sectionLabel && (!publicRoute || sectionLabel !== t(publicRoute.displayLabel ?? publicRoute.label))
     ? [{ key: "section", title: <span className="breadcrumb-section">{sectionIcon}{sectionLabel}</span> }] : [];
   const personalPages: Record<string, string> = {
@@ -707,7 +719,8 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     { key: "automation", title: <button type="button" className="breadcrumb-link breadcrumb-section" onClick={() => navigate(AUTOMATION_PAGE_PATH)}>{sectionIcon}{t("自动化")}</button> },
     { key: "runs", title: <button type="button" className="breadcrumb-link" onClick={() => navigate(runListPath)}>{runListLabel}</button> },
     { key: "current", title: <WorkspaceBreadcrumbCurrent>{english ? "Run details" : "执行详情"}</WorkspaceBreadcrumbCurrent> },
-  ] : breadcrumbs.length ? [
+  ] : onScopedSettings ? [...sectionCrumb, { key: "current", title: <WorkspaceBreadcrumbCurrent>{t("供应商与模型")}</WorkspaceBreadcrumbCurrent> }]
+    : breadcrumbs.length ? [
     ...(businessCrumb?.name && businessCrumb.name !== sectionLabel && businessCrumb.name !== breadcrumbs[0].label
       ? [{ key: "active-business", title: <span className="breadcrumb-section">{businessCrumb.icon}{businessCrumb.name}</span> }] : []),
     ...sectionCrumb, ...breadcrumbs.map((crumb, index) => ({ key: crumb.key, title: crumb.path
@@ -824,7 +837,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   };
   const notifyWorkspaceFailure = () => toast({ type: "error", title: t("切换空间失败") });
   const documentTitle = agent ? agentSubLabel ?? t("首页")
-    : personalPage ?? (inboxFallback ? t("消息中心") : registered ? corePageText(registered.definition.title, locale)
+    : personalPage ?? (inboxFallback ? t("消息中心") : onScopedSettings ? t("供应商与模型") : registered ? corePageText(registered.definition.title, locale)
       : t(publicRoute?.displayLabel ?? publicRoute?.label ?? (saas ? "平台管理面" : "工作台")));
   // Only the matched business route supplies a Core suffix. The remembered Core
   // does not make a platform page or the shared Agent belong to that Core.
