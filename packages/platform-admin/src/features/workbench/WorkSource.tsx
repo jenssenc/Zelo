@@ -1,6 +1,6 @@
 /** 每个来源独立读取原目录/范围，失效立即隐藏；不把跨Core选择当成联合授权。 */
 import { ChevronRight, ClipboardList, FileCheck2, RefreshCw } from "lucide-react";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { corePageKey, corePageText, type CoreManifest, type CoreScopeReference } from "@rental-os/core-contracts";
@@ -79,14 +79,15 @@ function BoundSource({ source, query, presentation = "table", containerKey, read
 }) {
   const { pages, brandName } = usePlatformApplication();
   const runtime = useAdminRuntime(), { locale } = useLocale(), navigate = useNavigate();
-  const container: CoreScopeReference["container"] = containerKey ? JSON.parse(containerKey) : undefined;
+  const container = useMemo<CoreScopeReference["container"]>(() => containerKey ? JSON.parse(containerKey) : undefined, [containerKey]);
   const scope = useMemberCoreScope(catalogue, source.coreId, container);
   const page = pages?.get(corePageKey(source.coreId, source.pageId));
   const granted = catalogue.data?.cores.find(entry => entry.core.id === source.coreId);
   const business = useAgentWorkspaceControls().businessNames?.[source.coreId] ?? granted?.core.name;
   const title = `${business ?? source.coreId} · ${corePageText(source.label, locale)}`;
+  const epoch = runtime.currentSessionEpoch();
+  const lifetimeKey = useMemo(() => JSON.stringify([epoch, containerKey, granted, scope.data]), [epoch, containerKey, granted, scope.data]);
   if (!page || !pages || !catalogue.canAccess(source.coreId, page.definition.permissions)) return null;
-  const lifetimeKey = JSON.stringify([runtime.currentSessionEpoch(), containerKey, granted, scope.data]);
   const content = <>
     <QueryState loading={scope.isPending} error={scope.error} onRetry={scope.refetch} transitionKey={lifetimeKey}>
       {scope.ready && scope.data?.status === "bound"
@@ -155,7 +156,7 @@ function WorkResults({ source, query, presentation, sourceTitle, expectedContain
             <span className="home-job-icon" aria-hidden="true">{index === 0 ? <FileCheck2 /> : <ClipboardList />}</span>
             <div><strong>{item.title}</strong>{item.description && <p>{item.description}</p>}
               {featured && rows.length < 3 && <small>{sourceTitle}</small>}</div>
-            <Button size="small" type={index === 0 && featured ? "primary" : "default"} disabled={busy || !href(item.to)}
+            <Button size="small" type={index === 0 && featured ? "primary" : "default"} disabled={busy}
               onClick={() => { const target = href(item.to); if (target) host.navigate(target); }}>{text("处理", "Open")}</Button>
           </li>)}</ul> : <p className="agent-source-empty">{text("当前范围没有待处理事项", "No pending work in this scope")}</p>}
         </QueryState>
@@ -167,7 +168,7 @@ function WorkResults({ source, query, presentation, sourceTitle, expectedContain
     <><Table rowKey="id" dataSource={rows} loading={result.isPending} refreshing={result.isFetching} onRefresh={result.refetch} pagination={false} sorting={false}
       locale={{ emptyText: text(source.kind === "tasks" ? "当前范围没有待处理事项" : "没有匹配结果", source.kind === "tasks" ? "No pending work in this scope" : "No matching results") }}
       columns={[{ title: text("事项", "Item"), key: "title", render: (_, item) => <DataTableText primary={item.title} secondary={item.description} /> },
-        { title: text("操作", "Action"), key: "actions", render: (_, item) => <Button disabled={busy || !href(item.to)}
+        { title: text("操作", "Action"), key: "actions", render: (_, item) => <Button disabled={busy}
           onClick={() => { const target = href(item.to); if (target) host.navigate(target); }}>{text("打开", "Open")}</Button> }]} />
     <div className="workbench-pager" aria-label={text("来源分页", "Source pagination")}>
       <Button disabled={busy || !!result.error || offset === 0} onClick={() => setPosition(value => ({ ...value, page: Math.max(0, value.page - 1) }))}>{text("上一页", "Previous")}</Button>

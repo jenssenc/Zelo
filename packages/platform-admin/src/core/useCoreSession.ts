@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { canReadCorePage, canUseCorePage, type CoreRegisteredPage, type CoreSessionContext } from "@rental-os/core-contracts";
 import { isTransientRefreshError, useAdminSession, useAdminRuntime } from "../runtime";
 import { useCoreManagementApi } from "./management-client";
+import { projectQuery } from "../runtime/project-query";
 
 // Match the shared 30 s freshness window. Anchor observers to the last read
 // so a sidebar, a page and its drawers do not run staggered refresh loops.
@@ -73,8 +74,7 @@ export function useCoreSession() {
     const granted = current.cores.find(entry => entry.core.id === coreId);
     return original === granted || JSON.stringify(original) === JSON.stringify(granted);
   };
-  return {
-    ...query,
+  return projectQuery(query, {
     data: currentMember() && !query.error ? query.data : undefined,
     /** Observe this member's cached grant before the route commits a render. */
     subscribeDirectory,
@@ -96,5 +96,5 @@ export function useCoreSession() {
       return Boolean(current && !query.error && originalById.has(page.coreId)
         && matchesCore(current, page.coreId) && canReadCorePage(current, page));
     }
-  };
+  });
 }

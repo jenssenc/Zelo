@@ -22,7 +22,7 @@ import { agentTaskSourcesForView, agentWorkbenchScopeCoreIds } from './agent-tas
 import { agentTaskContainerKeyForCore, visibleAgentTaskSources } from './agent-task-sources';
 import { AssistantWorkScope, useAgentWorkspaceControls, type RolePreferences } from "./AgentResultWorkspace";
 import { AgentDemoConversation } from "./AgentDemo";
-import { useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { ChevronRight, LayoutDashboard, Pin, Search } from "lucide-react";
 import { assistantPath, manualPageKey, type AssistantProfile, type AgentCapabilityPreset, agentCapabilityKey, agentCapabilityLabel, agentCapabilityPath } from "./agent-capabilities";
 import { useAgentCapabilityDirectory } from "./useAgentCapabilities";
@@ -44,12 +44,14 @@ function useManualPages(roleId?: string) {
     catch { return null; }
   };
   useSyncExternalStore(runtime.subscribe, () => JSON.stringify(links.map(({ link }) => container(link))));
+  const destinations = useMemo(() => new Map(pages && cores.data && links.length
+    ? coreNavigationEntries(pages, cores.data, locale).map(entry => [entry.key, entry.path] as const) : []),
+    [pages, cores.data, locale, links.length]);
   if (!pages || !cores.data) return [];
-  const entries = coreNavigationEntries(pages, cores.data, locale);
   return links.flatMap(({ role, link }) => {
     const { coreId, pageId } = link, key = corePageKey(coreId, pageId);
     const page = pages.get(key), scope = container(link), id = manualPageKey(role, link);
-    if (!page || scope === null || !entries.some(entry => entry.key === key && entry.path === page.path)) return [];
+    if (!page || scope === null || destinations.get(key) !== page.path) return [];
     const current = () => epoch === runtime.currentSessionEpoch() && pages.get(key) === page && container(link) === scope
       && role.skills.some(skill => skill.coreId === coreId && directory.isCurrent(skill))
       && cores.canAccess(coreId, page.definition.permissions);
@@ -459,10 +461,12 @@ function BusinessRecordLinks({ role, manual }: {
   const cores = useCoreSession(), directory = useAgentCapabilityDirectory(), runtime = useAdminRuntime();
   const navigate = useNavigate(), { locale } = useLocale(), en = locale === "en-US";
   const epoch = runtime.currentSessionEpoch();
-  const entries = pages && cores.data ? coreNavigationEntries(pages, cores.data, locale)
+  const available = useMemo(() => pages && cores.data ? coreNavigationEntries(pages, cores.data, locale) : [],
+    [pages, cores.data, locale]);
+  const entries = available
     .filter(entry => !entry.path.includes(":") && !manual?.some(link => link.key === entry.key))
     .filter(entry => role.skills.some(skill => skill.coreId === entry.coreId && directory.isCurrent(skill)
-      && skill.requiredPages.some(id => corePageKey(skill.coreId, id) === entry.key))) : [];
+      && skill.requiredPages.some(id => corePageKey(skill.coreId, id) === entry.key)));
   const scopeKey = (coreId: string, pageId: string) => {
     const scope = cores.data?.cores.find(entry => entry.core.id === coreId)?.core.scope;
     try { return agentTaskContainerKeyForCore(scope, getCoreContainer?.(coreId, pageId)); }
@@ -916,7 +920,7 @@ export function AgentWorkbench({ view = "home", conversationId, admissionKey, ta
   const capabilitySource = useAgentCapabilityDirectory();
   const capabilities = capabilitySource.data;
   const capability = capabilities.find(item => agentCapabilityKey(item) === capabilityId);
-  const available = cores.data ? coreNavigationEntries(pages, cores.data, locale) : [];
+  const available = useMemo(() => cores.data ? coreNavigationEntries(pages, cores.data, locale) : [], [pages, cores.data, locale]);
   const ids = agentWorkbenchScopeCoreIds(available.map(entry => entry.coreId), options.agentTaskSources ?? [], pages, cores, view);
   const chosen = selected;
   const scopeUnavailable = chosen !== "*" && !ids.includes(chosen);

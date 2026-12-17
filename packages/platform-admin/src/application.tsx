@@ -1,5 +1,5 @@
 /** 公共 Web 组合工厂，默认空Core。宿主注入登记页面，身份/权限来自原API。 */
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { isAiTaskMetadataPage, type AuthUser, type PlatformLoginResponse } from "@rental-os/platform-contracts";
 import { AI_PUBLIC_WORK_CENTER_PERMISSION } from "@rental-os/platform-contracts/ai-work-center";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
@@ -113,8 +113,9 @@ function useApplicationNavigationSections(): PlatformShellProps["publicSections"
   const { locale, t } = useLocale();
   const cores = useCoreSession();
   const presentation = options.useNavigationPresentation?.();
-  const entries = state.sessionVerified && state.user && cores.data
-    ? coreNavigationEntries(options.pages ?? new Map(), cores.data, locale) : [];
+  const directory = state.sessionVerified && state.user ? cores.data : undefined;
+  const entries = useMemo(() => options.pages && directory
+    ? coreNavigationEntries(options.pages, directory, locale) : [], [options.pages, directory, locale]);
   const publicSections = state.sessionVerified && state.user
     ? applicationPublicSections(options, state.user, !state.user.isSaasAdmin && !entries.length) : [];
   const groups = new Map<string, PlatformShellProps["publicSections"][number]>(publicSections
@@ -171,6 +172,8 @@ function ProtectedLayout() {
   const { locale } = useLocale(), en = locale === "en-US";
   const cores = useCoreSession();
   const previousOwner = useRef<LoginReturnOwner | undefined>(undefined);
+  const hasBusinessMenu = useMemo(() => Boolean(pages && cores.data && coreNavigationEntries(pages, cores.data, locale).length),
+    [pages, cores.data, locale]);
   useEffect(() => {
     if (state.sessionVerified && state.tenant && state.user) previousOwner.current = { tenantId: state.tenant.tenantId, subjectId: state.user.id };
   }, [state]);
@@ -181,7 +184,6 @@ function ProtectedLayout() {
     returnTo: location.pathname + location.search + location.hash, returnEpoch: session.currentSessionEpoch(), returnOwner: previousOwner.current,
   }} />;
   if (state.user.mustChangePassword) return <PasswordChangeGate onChange={session.changePassword} />;
-  const hasBusinessMenu = Boolean(cores.data && coreNavigationEntries(pages ?? new Map(), cores.data, locale).length);
   return <AgentCapabilityDirectoryProvider key={session.currentSessionEpoch()} enabled={Boolean(options.agentPage || options.agentWorkspace
     && (options.agentWorkspaceChat || options.agentCapabilitySource || options.agentCapabilities?.length))}
     acceptsConversation={options.acceptsConversation} hasConversationSource={options.hasConversationSource}

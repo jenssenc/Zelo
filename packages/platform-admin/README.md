@@ -110,6 +110,8 @@ Core 的界面词条通过可选 `messages` 传给同一应用工厂，沿原语
 
 [成员目录](src/core/useCoreSession.ts)和[空间绑定](src/core/useCoreScope.ts)在可见页面沿 30 秒缓存期限重新读取，恢复焦点或网络连接时即时复核。短暂错误允许一次请求重试，仍不可用时在前台每 15 秒重取，明确拒绝不轮询。失验时不沿用旧授权。租赁术语由原工作区切换、配置失效和按需读取更新。
 
+公共目录、空间绑定和订阅标签通过[查询结果投影](src/runtime/project-query.ts)按需订阅刷新状态。消费端只读取所需字段即可，展开整个结果会订阅全部字段。菜单按页面登记、目录和语言复用展示结果，工作台在打开目标时仍核对当前身份、空间和页面权限。
+
 宿主采用服务端返回的新业务范围后，同步调用 `session.invalidateBusinessScope()`。它中止旧请求、递增会话代次、清除同一查询缓存并通知页面，保留公共登录身份和凭据。已有宿主自行供给 `AdminRuntime` 时，在原切换提交点执行等价的取消、代次、缓存及订阅通知；不要创建第二套缓存。[组合参数](src/application-context.ts) · [范围与路由](src/core/CoreRoutes.tsx) · [公共会话](src/runtime/browser-session.ts)
 
 该应用同时登记 `/invite` 和 `/login/:tenantCode`。公开邀请客户端复用会话创建时的公开 API 基址 `session.apiBaseURL`，与认证请求、租户头和刷新凭据隔离；租户编码只用于表单预填。人员邀请默认提交空业务范围，已有 Rental 宿主从 `/messaging` 提供原经营空间插槽；具体业务授权仍由所属 Core 在原事务裁定。寄件和客服目录按当前集成权限进入，邮件配置目标沿正式公共集成路由。
