@@ -1,7 +1,7 @@
 /** 工作台只汇集原通知和审核入口；读取与办理仍由原页面负责，不建立消息或审批副本。 */
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
-import { ClipboardCheck } from "lucide-react";
+import { ArrowUpRight, ClipboardCheck } from "lucide-react";
 import { CoreScopeReferenceSchema, corePageText, isCoreVersionSupported, matchesCoreScope, type CoreRegisteredPage, type CoreScopeReference } from "@rental-os/core-contracts";
 import { usePlatformApplication } from "../../application-context";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
@@ -91,8 +91,8 @@ function BoundWorkEntry({ page, cores, container, matches, onChanged, compact }:
     ?? cores.data?.cores.find(entry => entry.core.id === page.coreId)?.core.name ?? page.coreId;
   const label = scope.isPending ? text("读取中", "Loading") : scope.error ? text("重试", "Retry")
     : !scope.ready ? text("尚未就绪", "Not ready") : !supported ? text("需升级此 Core", "Core upgrade required") : text("打开", "Open");
-  return <li>{compact && <ClipboardCheck aria-hidden="true"/>}<span>{name} · {corePageText(page.definition.title, locale)}</span>
-    <Button type={compact ? "link" : "default"} disabled={scope.isPending || !scope.error && (!scope.ready || !supported)} onClick={() => {
+  const disabled = scope.isPending || !scope.error && (!scope.ready || !supported);
+  const open = () => {
       if (!active.current) return;
       if (!matches()) { onChanged(); return; }
       if (scope.error) { void scope.refetch(); return; }
@@ -101,6 +101,10 @@ function BoundWorkEntry({ page, cores, container, matches, onChanged, compact }:
         target => target.key === page.key && current());
       if (href && current()) navigate(href);
       else onChanged();
-    }}>{label}</Button>
-  </li>;
+  };
+  const title = name + " · " + corePageText(page.definition.title, locale);
+  return compact ? <li><button type="button" className="home-entry" disabled={disabled} onClick={open}>
+    <ClipboardCheck aria-hidden="true"/><span className="home-row-name" title={title}>{title}</span>
+    <span className="home-row-state"><ArrowUpRight size={14} aria-hidden="true"/>{label}</span>
+  </button></li> : <li><span>{title}</span><Button disabled={disabled} onClick={open}>{label}</Button></li>;
 }

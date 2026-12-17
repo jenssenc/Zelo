@@ -1,7 +1,11 @@
 /** Same role, same artwork in navigation and the assistant directory. */
-export function AssistantMark({ icon, size = 22 }: { icon: string; size?: number }) {
-  const color = icon === "vehicle" ? "violet" : icon === "chart" ? "orange"
+export function assistantMarkTone(icon: string) {
+  return icon === "vehicle" ? "violet" : icon === "chart" ? "orange"
     : icon === "inventory" || icon === "finance" ? "jade" : "blue";
+}
+
+export function AssistantMark({ icon, size = 22 }: { icon: string; size?: number }) {
+  const color = assistantMarkTone(icon);
   return <img className="assistant-nav-icon" alt="" width={size} height={size} src={`/brand/assistant-${color}.svg`} />;
 }
 

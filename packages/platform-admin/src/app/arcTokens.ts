@@ -298,6 +298,8 @@ export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColo
     "--ux-hover": palette.hover, "--ux-selected": palette.selected, "--ux-head": palette.head,
     "--ux-jade": dark ? "#64DFBE" : "#087762", "--ux-violet": dark ? "#BFAAFF" : "#7049CD",
     "--ux-violet-soft": dark ? "#302A4C" : "#F1EDFF", "--ux-amber": dark ? "#FFC478" : "#9B5508",
+    "--ux-jade-soft": dark ? "#163F3B" : "#E2F8F0", "--ux-orange": dark ? "#FFB56F" : "#AA4A08",
+    "--ux-orange-soft": dark ? "#473021" : "#FFEFDF",
   })) root.style.setProperty(name, color);
   const resolved = resolveAdminPrimaryColor(tenantColor);
   const scale = deriveAccentScale(resolved, dark);

@@ -143,7 +143,10 @@ function WorkResults({ source, query, presentation, sourceTitle, expectedContain
     return <section className={featured ? "home-priority" : "home-source"} aria-label={sourceTitle}>
       <div className={featured ? "home-section-title" : "home-source-title"}>
         {!featured && <ListTodo aria-hidden="true"/>}
-        <h2 title={sourceTitle}>{featured ? text("业务待办", "Pending work") : sourceTitle}
+        <h2 title={sourceTitle}>{featured ? text("业务待办", "Pending work") :
+          <button type="button" className="home-source-name" disabled={busy} onClick={() => {
+            if (current()) host.navigate("/work?view=tasks");
+          }}>{sourceTitle}</button>}
           {rows.length > 0 && <small>{rows.length}{result.data?.hasMore ? "+" : ""}</small>}
         </h2>
         <button className="home-reload" type="button" aria-label={text("刷新", "Refresh") + " " + sourceTitle} disabled={busy}

@@ -1,6 +1,6 @@
 /** 共享 Agent 入口连接原任务、业务读取及受控对话插槽。实际执行沿原
  * Runtime/Core；没有原来源时明确不可用，不创建第二份任务或结果账。 */
-import { AssistantMark } from "../../components/AssistantMark";
+import { AssistantMark, assistantMarkTone } from "../../components/AssistantMark";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { coreNavigationEntries, corePageKey, corePageText } from "@rental-os/core-contracts";
 import { usePlatformApplication, type PlatformAgentPageProps } from "../../application-context";
@@ -756,7 +756,7 @@ function HomeAssignment() {
     </WorkWelcome>
     {!canAssign ? <AssistantDirectory compact /> :
     <div className="agent-quick-roles" lang={en ? "en" : "zh-CN"}>
-      {quick.map(item => <button key={item.id} type="button" title={item.description} onClick={() => {
+      {quick.map(item => <button key={item.id} type="button" data-tone={assistantMarkTone(item.icon)} title={item.description} onClick={() => {
         if (!item.skills.every(skill => directory.isCurrent(skill))) return;
         if ((workspace.hasRoleGoal?.(item) && workspace.draft.trim()) || workspace.stageAssistant?.(item)) navigate(assistantPath(item.id));
       }}>
