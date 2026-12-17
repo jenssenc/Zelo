@@ -88,7 +88,7 @@ export const CRM_MIGRATIONS = [
   { id: "crm.w0055-agent-goals", file: "migrations/055-agent-goals.sql", sha256: "78df4dcd710edbfd25e5b79b4833c864b023a3aaa814e56550a4e904dfd0e84e" },
   { id: "crm.w0056-agent-research-tasks", file: "migrations/056-agent-research-tasks.sql", sha256: "90f32dbb3fca92977b6c5900c74145b6d699aed2b7e0aaa9be53e6784e51de91" }
 ];
-const modules = ["agent-run-contracts", "agent-run-native", "agent-task-contracts", "agent-task-native", "agent-goal-boundary", "agent-goal-contracts", "agent-goal-platform", "agent-goal-mysql", "agent-goal-service", "agent-goal-http", "contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
+const modules = ["agent-step-native", "agent-run-contracts", "agent-run-native", "agent-task-contracts", "agent-task-native", "agent-goal-boundary", "agent-goal-contracts", "agent-goal-platform", "agent-goal-mysql", "agent-goal-service", "agent-goal-http", "contracts", "contract-values", "ports", "service", "server", "manifest", "http", "nest", "openapi", "mysql", "platform-host", "package", "metadata",
   "ai", "ai-research-contracts", "ai-research-input", "ai-research-mysql", "ai-research-native", "ai-research-platform",
   "maintenance-contracts", "maintenance-platform", "maintenance-evaluation", "maintenance-mysql", "maintenance-service", "maintenance-http", "maintenance-automation", "maintenance-definition",
   "maintenance-actions", "maintenance-effect-mysql", "maintenance-action-observation",

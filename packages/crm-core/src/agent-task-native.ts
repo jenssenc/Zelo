@@ -1,4 +1,4 @@
-/** 原公共Task创建与CRM引用同事务；Run准备须显式选装，不启动Runner、模型或业务执行。 */
+/** 原公共Task与CRM引用同事务；Run准备/只读执行须显式选装，不启动Worker、模型或外发。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { HttpException } from "@nestjs/common";
 import type { CorePrincipal } from "@rental-os/core-contracts";
@@ -34,7 +34,7 @@ export function createCrmAgentResearchTaskSource(input: { db: Database; transact
   audit: PlatformCoreBusinessAudit<Tx>; clock?: () => Date;
   /** 只有同一完整公共AI Client及实际研究/主体参加者才能选装原Run准备。 */
   runPreparation?: { db: PrismaClient; principals: Pick<PlatformPrincipalAuthority<Tx>, "current">;
-    research: CrmAiResearchReader<Tx>; limits: CrmAgentResearchRunLimits } }) {
+    research: CrmAiResearchReader<Tx>; limits: CrmAgentResearchRunLimits; executeResearch?: true } }) {
   if (!isStrictAiTaskTransactionBoundary(input.transactions) || typeof input.db?.$transaction !== "function"
     || typeof input.goals?.researchTaskSourceOn !== "function" || typeof input.audit?.recordCoreBusinessReceipt !== "function")
     throw new AiTaskRepositoryError("AI_RESOURCE_UNAVAILABLE");
@@ -91,7 +91,7 @@ export function createCrmAgentResearchTaskSource(input: { db: Database; transact
     if (!task) throw denied(); return original;
   };
   return Object.freeze({
-    /** 同一公共tenant工厂核原引用；选装准备也不接纳Step、模型调用或恢复新围栏。 */
+    /** 同一公共tenant工厂核原引用；原Step仓储沿task/task_control，不接纳模型调用或恢复新围栏。 */
     async assertReference(tx: Tx, context: Context, reference: AiTaskTransactionReference) {
       if (reference.kind === "creation") { await sourceOn(tx, context, parse(reference.sceneCode, reference.inputRef), "business"); return; }
       if (reference.kind === "task_control" && reference.operation === undefined) { await taskOn(tx, context, reference.taskId); return; }
@@ -200,20 +200,21 @@ export function createCrmAgentResearchTaskSource(input: { db: Database; transact
       }, { isolationLevel: "ReadCommitted", maxWait: 2500, timeout: 5000 });
       const runPreparation = selectedRun && runSource && runLimits ? createCrmAgentResearchRunPreparation({ db: selectedRun.db,
         authority, transactions, goals: { researchRunSourceOn: runSource.bind(goals) }, audit,
-        principals: selectedRun.principals, research: selectedRun.research, limits: runLimits, clock,
+        principals: selectedRun.principals, research: selectedRun.research, limits: runLimits, clock, executeResearch: selectedRun.executeResearch,
         async readTaskOn(tx, context, taskId) {
           const original = await taskOn(tx, context, taskId);
           return { request: original.request, scopeId: original.scopeId, inputHash: original.inputHash, runId: original.link.runId };
         } }) : undefined;
+      const execution = runPreparation?.execution ? "readonly_research" as const : "unavailable" as const;
       return Object.freeze({ async create(raw: unknown) {
         const { request, command } = await commandFor(raw), task = await persistence.create(authority.transaction, command), link = await originalLink(request);
-        if (task.taskId !== link.taskId || task.runId !== link.runId) throw denied(); return { link, task, execution: "unavailable" as const };
+        if (task.taskId !== link.taskId || task.runId !== link.runId) throw denied(); return { link, task, execution };
       }, async readOriginal(raw: unknown) {
         const { request, command } = await commandFor(raw), receipt = await persistence.readCreation(command);
         if (receipt.state !== "observed") return { ...receipt, link: null, execution: "unavailable" as const };
         const link = await originalLink(request);
         if (receipt.task.taskId !== link.taskId || receipt.task.runId !== link.runId) throw denied();
-        return { ...receipt, link, execution: "unavailable" as const };
+        return { ...receipt, link, execution };
       }, ...(runPreparation ? { runPreparation } : {}) });
     }
   });
