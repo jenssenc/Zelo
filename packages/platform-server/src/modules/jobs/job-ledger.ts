@@ -9,13 +9,29 @@ import type { PlatformJsonValue } from "../platform/platform-auth-data-store";
 type JobJsonObject = { [key: string]: PlatformJsonValue | undefined };
 
 // 这些原任务由所属领域的持久领取/对象授权执行；通用手动入口不能抢写其状态或结果。
-const isDomainManagedJob = (jobType: string) => ["automation.execute", "comment.mention", "business-components.mention-reference"].includes(jobType.toLowerCase());
+const domainManagedJobs = ["automation.execute", "comment.mention", "business-components.mention-reference"];
+const isDomainManagedJob = (jobType: string) => domainManagedJobs.includes(jobType.toLowerCase());
+const dueBatchSize = 10;
+const isDue = (job: AsyncJobSummary, at: number) => job.status === "queued" && !isDomainManagedJob(job.jobType)
+  && (!job.scheduledAt || Date.parse(job.scheduledAt) <= at);
 function assertGenericJob(jobType: string): void {
   if (isDomainManagedJob(jobType)) throw new BadRequestException("该任务由所属业务入口登记和处理，请查看原执行记录");
 }
 
+/** 宿主在原 AsyncJob 表上只选本批候选编号，执行仍需用原键回读。 */
+export function dueJobCandidateQuery(tenantId: string, at: Date) {
+  return {
+    where: { tenantId, status: "queued", jobType: { notIn: [...domainManagedJobs] },
+      OR: [{ scheduledAt: null }, { scheduledAt: { lte: at } }] },
+    orderBy: [{ createdAt: "desc" as const }, { id: "asc" as const }],
+    select: { id: true as const },
+    take: dueBatchSize
+  };
+}
+
 export interface JobLedgerStorage {
   listJobs(tenantId: string): PromiseLike<AsyncJobSummary[]>;
+  listDueJobIds?(tenantId: string, at: Date): PromiseLike<readonly string[]>;
   createJob(input: CreateAsyncJobRequest, tenantId: string): PromiseLike<AsyncJobSummary>;
 }
 
@@ -106,10 +122,12 @@ export class JobLedgerApplication {
   }
 
   async listJobs() {
-    if (this.participants.usePersistentStorage()) {
-      return this.participants.storage.listJobs(requireRequestTenantId());
-    }
-    return [...this.memoryJobsForTenant(requireRequestTenantId())];
+    return this.readJobs(this.participants.usePersistentStorage());
+  }
+
+  private readJobs(persistent: boolean) {
+    const tenantId = requireRequestTenantId();
+    return persistent ? this.participants.storage.listJobs(tenantId) : [...this.memoryJobsForTenant(tenantId)];
   }
 
   async createJob(input: CreateAsyncJobRequest) {
@@ -143,27 +161,33 @@ export class JobLedgerApplication {
 
   async runJob(id: string) {
     const execution = this.requireExecution();
-    const existingJob = this.participants.usePersistentStorage()
-      ? await execution.storage.getJob(id, requireRequestTenantId())
-      : this.memoryJobsForTenant(requireRequestTenantId()).find((item) => item.id === id);
+    const persistent = this.participants.usePersistentStorage();
+    const job = await this.readJob(id, execution, persistent);
+    assertGenericJob(job.jobType);
+    return this.executeJob(job, execution, persistent);
+  }
 
-    if (!existingJob) {
-      throw new BadRequestException("任务不存在");
-    }
-    assertGenericJob(existingJob.jobType);
+  private async readJob(id: string, execution: JobLedgerExecutionParticipants, persistent: boolean) {
+    const tenantId = requireRequestTenantId();
+    const job = persistent ? await execution.storage.getJob(id, tenantId)
+      : this.memoryJobsForTenant(tenantId).find(item => item.id === id);
+    if (!job || job.id !== id) throw new BadRequestException("任务不存在");
+    return job;
+  }
 
-    const result = await execution.buildRunResult(existingJob);
+  private async executeJob(job: AsyncJobSummary, execution: JobLedgerExecutionParticipants, persistent: boolean) {
+    const id = job.id;
+    const result = await execution.buildRunResult(job);
     if (result === null || typeof result !== "object" || Array.isArray(result)) {
       throw new ServiceUnavailableException("宿主未提供有效的任务执行结果");
     }
 
-    if (this.participants.usePersistentStorage()) {
-      const job = await execution.storage.finishJob(id, result, requireRequestTenantId());
-      await execution.recordRunLog(job);
-      return job;
+    if (persistent) {
+      const finished = await execution.storage.finishJob(id, result, requireRequestTenantId());
+      await execution.recordRunLog(finished);
+      return finished;
     }
 
-    const job = existingJob;
     const now = new Date().toISOString();
     job.status = "success";
     job.attempt += 1;
@@ -176,18 +200,33 @@ export class JobLedgerApplication {
     return job;
   }
 
+  private async dueJobIds(persistent: boolean, now: number) {
+    const { storage } = this.participants;
+    if (persistent && storage.listDueJobIds) {
+      const ids = await storage.listDueJobIds(requireRequestTenantId(), new Date(now));
+      return new Set(ids.slice(0, dueBatchSize));
+    }
+    // 旧存储沿原列表。内存批次只复制选中的编号，无须复制整份任务列表。
+    const jobs = persistent ? await this.readJobs(true) : this.memoryJobsForTenant(requireRequestTenantId());
+    const selected = new Set<string>();
+    for (const job of jobs) {
+      if (isDue(job, now)) selected.add(job.id);
+      if (selected.size === dueBatchSize) break;
+    }
+    return selected;
+  }
+
   async runDueJobs() {
-    this.requireExecution();
+    const execution = this.requireExecution();
+    const persistent = this.participants.usePersistentStorage();
     const now = Date.now();
-    const jobs = await this.listJobs();
-    const dueJobs = jobs.filter(
-      (job) =>
-        job.status === "queued" && !isDomainManagedJob(job.jobType) &&
-        (!job.scheduledAt || new Date(job.scheduledAt).getTime() <= now)
-    );
+    const selected = await this.dueJobIds(persistent, now);
     const results = [];
-    for (const job of dueJobs.slice(0, 10)) {
-      results.push(await this.runJob(job.id));
+    for (const id of selected) {
+      // Earlier jobs may have completed or rescheduled a later entry. The
+      // initial list is only a candidate set, not a claim on those jobs.
+      const current = await this.readJob(id, execution, persistent);
+      if (isDue(current, now)) results.push(await this.executeJob(current, execution, persistent));
     }
     return {
       ranCount: results.length,

@@ -20,7 +20,8 @@ export function DataTableSortList<T>({ table, label, disabled = false, hint, key
   const [dragging, setDragging] = useState<string | null>(null);
   const sorting = table.getState().sorting;
   const columns = table.getAllLeafColumns().filter(column => column.getCanSort());
-  const available = columns.filter(column => !sorting.some(sort => sort.id === column.id));
+  const sorted = new Set(sorting.map(sort => sort.id));
+  const available = columns.filter(column => !sorted.has(column.id));
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
   useEffect(() => {
     if (!keyboardShortcut || disabled) return;
@@ -44,7 +45,7 @@ export function DataTableSortList<T>({ table, label, disabled = false, hint, key
       <Popover.Portal><Popover.Content className={`${styles.menu} ${styles.sortMenu}`} align="end" sideOffset={4} collisionPadding={12} aria-labelledby={titleId}>
         <div className={styles.sortHeading}><h4 id={titleId}>{t(sorting.length ? "排序依据" : "尚未设置排序")}</h4>{!sorting.length && <p>{t("添加排序条件来整理数据。")}</p>}</div>
         <SortableContext items={sorting.map(sort => sort.id)} strategy={verticalListSortingStrategy}>
-          <div role="list" className={styles.sortItems}>{sorting.map(sort => <SortItem key={sort.id} sort={sort} label={label} columns={columns.filter(column => column.id === sort.id || !sorting.some(other => other.id === column.id)).map(column => column.id)} onUpdate={update} onRemove={remove} />)}</div>
+          <div role="list" className={styles.sortItems}>{sorting.map(sort => <SortItem key={sort.id} sort={sort} label={label} columns={columns.filter(column => column.id === sort.id || !sorted.has(column.id)).map(column => column.id)} onUpdate={update} onRemove={remove} />)}</div>
         </SortableContext>
         <div className={styles.sortFooter}><Button size="small" type="primary" disabled={!available.length} onClick={() => { const first = available[0]; if (first) table.setSorting(current => [...current, { id: first.id, desc: false }]); }}>{t("添加排序")}</Button>{sorting.length > 0 && <Button size="small" onClick={reset}>{t("清除排序")}</Button>}</div>
       </Popover.Content></Popover.Portal>

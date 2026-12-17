@@ -5,6 +5,7 @@ import { CollaborationIdSchema } from "@rental-os/core-contracts/collaboration";
 import { COLLABORATION_HTTP_PATH, COLLABORATION_PERMISSION, COLLABORATION_REQUESTS,
   CollaborationMappingRejectionSchema, collaborationOpenApiSchema } from "@rental-os/core-contracts/collaboration/http";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
+import { indexHttpOperations } from "../../common/http-operation-index";
 import { getRequestIdentity } from "../../common/request-identity";
 import { hasEffectivePermission } from "../../permission-match";
 import type { AutomationIdentityTransaction } from "../automation/authority";
@@ -57,10 +58,7 @@ const operations = [
   { method: "POST", path: "/runs/:id/mapping", id: "select", request: "SelectMapping", summary: "为未派发协作明确选择当前唯一映射" },
   { method: "POST", path: "/runs/:id/step", id: "step", request: "Step", summary: "继续未派发原步骤或安排原结果核对" }
 ] as const;
-function policy(method: string, path: string) {
-  return operations.find(operation => operation.method === method
-    && new RegExp(`^${COLLABORATION_HTTP_PATH}${operation.path.replace(":id", "[^/]+")}$`, "u").test(path));
-}
+const policy = indexHttpOperations(operations, COLLABORATION_HTTP_PATH);
 export function withPlatformCollaborationHttpAccess(previous: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess {
   return { registered: (method, path, audience) => Boolean(policy(method, path)) || previous.registered(method, path, audience),
     async authorize(method, path) {

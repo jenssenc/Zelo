@@ -8,12 +8,14 @@ export function planListFilters(input: {
   let category = input.category, search = input.search;
   const primaryCount = Number(category > 0) + Number(search > 0) + input.actions.length;
   const fixed = input.actions.reduce((sum, width) => sum + width, 0);
+  const resetWidth = input.resets.reduce((sum, width) => sum + width, 0);
+  const prefix = [0];
+  for (const width of input.fieldWidths) prefix.push(prefix[prefix.length - 1] + width);
   // Narrow rows must reserve their real actions before choosing a keyword floor.
   const searchMin = Math.max(input.searchCompactMin ?? input.searchMin, Math.min(input.searchMin,
     input.available - input.categoryMin - fixed - input.moreWidth - primaryCount * input.gap));
   const total = (count: number, more: boolean, resets: boolean) => category + search + fixed +
-    input.fieldWidths.slice(0, count).reduce((sum, width) => sum + width, 0) +
-    (more ? input.moreWidth : 0) + (resets ? input.resets.reduce((sum, width) => sum + width, 0) : 0) +
+    prefix[count] + (more ? input.moreWidth : 0) + (resets ? resetWidth : 0) +
     Math.max(0, primaryCount + count + Number(more) + (resets ? input.resets.length : 0) - 1) * input.gap;
   if (!input.collapsedCategory && !input.forcedMore && total(input.fieldWidths.length, false, true) <= input.available)
     return { count: input.fieldWidths.length, category, search, more: false };

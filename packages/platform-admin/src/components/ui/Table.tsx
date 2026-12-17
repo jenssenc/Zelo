@@ -158,24 +158,39 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
   useEffect(() => { if (page !== current) setPage(current); }, [current, page]);
   useEffect(() => { if (config.pageSize != null) setSize(config.pageSize); }, [config.pageSize]);
   const loading = typeof props.loading === "object" ? Boolean(props.loading.spinning) : Boolean(props.loading);
-  const getKey = (record: T, index: number) => typeof props.rowKey === "function" ? props.rowKey(record, index)
-    : (record as Record<string, Key>)[String(props.rowKey ?? "key")] ?? index;
+  // Use the original source index even after paging, sorting or expanding a
+  // subset. Ant callbacks take the original key type, TanStack uses strings.
+  const rowKeys = useMemo(() => source.map((record, index) => typeof props.rowKey === "function" ? props.rowKey(record, index)
+    : (record as Record<string, Key>)[String(props.rowKey ?? "key")] ?? index), [source, props.rowKey]);
   const selectionConfig = props.rowSelection || undefined;
   const selectable = props.selectionEnabled !== false && Boolean(selectionConfig || props.batchActions?.length || props.exportConfig);
   const selectedState = !selectable ? {} : selectionConfig?.selectedRowKeys ? Object.fromEntries(selectionConfig.selectedRowKeys.map(key => [String(key), true])) : selection;
   const updateSelection = (next: typeof selectedState) => {
     setSelection(next);
-    const keys = Object.keys(next).filter(key => next[key]);
-    const records = source.filter((row, index) => next[String(getKey(row, index))]);
-    selectionConfig?.onChange?.(keys.map(key => { const index = source.findIndex((row, i) => String(getKey(row, i)) === key); return index < 0 ? key : getKey(source[index], index); }), records, { type: "multiple" });
+    if (!selectionConfig?.onChange) return;
+    const original = new Map<string, Key>();
+    const records = source.filter((_, index) => {
+      const key = rowKeys[index], id = String(key);
+      if (next[id] !== true) return false;
+      if (!original.has(id)) original.set(id, key);
+      return true;
+    });
+    const keys = Object.keys(next).filter(id => next[id]).map(id => original.get(id) ?? id);
+    selectionConfig.onChange(keys, records, { type: "multiple" });
   };
-  const selectedRows = source.filter((row, index) => selectedState[String(getKey(row, index))]);
+  const selectedRows = useMemo(() => selectable && Object.keys(selectedState).length
+    ? source.filter((_, index) => selectedState[String(rowKeys[index])] === true) : [], [selectable, source, rowKeys, selectedState]);
   // Auto selection is bounded to the currently filtered dataset. Never silently select unseen server pages.
   useEffect(() => {
     if (selectionConfig?.selectedRowKeys) return;
-    const keys = new Set(source.map((row, index) => String(getKey(row, index))));
-    setSelection(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => keys.has(key))));
-  }, [props.dataSource, identity]);
+    setSelection(previous => {
+      const ids = Object.keys(previous);
+      if (!ids.length) return previous;
+      const keys = new Set(rowKeys.map(String));
+      if (ids.every(id => keys.has(id))) return previous;
+      return Object.fromEntries(Object.entries(previous).filter(([id]) => keys.has(id)));
+    });
+  }, [rowKeys, identity, selectionConfig?.selectedRowKeys, setSelection]);
   const controlledExpanded = props.expandable?.expandedRowKeys;
   const expansion = controlledExpanded ? Object.fromEntries(controlledExpanded.map(key => [String(key), true])) : expanded;
   const labels: Record<string, string> = {};
@@ -233,7 +248,7 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
     return { column, columnKey: column?.key ?? item.id, field: Array.isArray(field) ? field.map(String) : field == null ? undefined : String(field), order: item.desc ? "descend" : "ascend" };
   });
   const table = useReactTable({
-    data: source, columns, getRowId: (row, index) => String(getKey(row, index)),
+    data: source, columns, getRowId: (_, index) => String(rowKeys[index]),
     getCoreRowModel: getCoreRowModel(), getSortedRowModel: getSortedRowModel(),
     getPaginationRowModel: getPaginationRowModel(), getExpandedRowModel: getExpandedRowModel(),
     manualPagination: remote || !paged, manualSorting: remote,
@@ -254,11 +269,11 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
     onExpandedChange: updater => {
       const next = typeof updater === "function" ? updater(expansion) : updater;
       setExpanded(next);
-      const keys = source.filter((record, index) => next === true || next[String(getKey(record, index))]).map(getKey);
-      props.expandable?.onExpandedRowsChange?.(keys);
+      props.expandable?.onExpandedRowsChange?.(rowKeys.filter(key => next === true || next[String(key)] === true));
+      if (!props.expandable?.onExpand) return;
       source.forEach((record, index) => {
-        const id = String(getKey(record, index));
-        const wasOpen = expansion === true || Boolean(expansion[id]), isOpen = next === true || Boolean(next[id]);
+        const id = String(rowKeys[index]);
+        const wasOpen = expansion === true || expansion[id] === true, isOpen = next === true || next[id] === true;
         if (wasOpen !== isOpen) props.expandable?.onExpand?.(isOpen, record);
       });
     },
@@ -271,7 +286,8 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
     const results = sortResults(sorting);
     props.onChange?.({ ...config, current: nextPage, pageSize: nextSize, total }, {}, results.length === 1 ? results[0] : results, { currentDataSource: source, action: "paginate" });
   };
-  const pageRows = table.getRowModel().rows.map(row => row.original);
+  const pageModel = table.getRowModel().rows;
+  const pageRows = pageModel.map(row => row.original);
   const exportConfig = props.exportConfig ? { ...props.exportConfig, scope: remote ? "page" as const : "filtered" as const } : undefined;
   const pager = paged && total > 0 ? <Pagination {...config} showSizeChanger={config.showSizeChanger ?? true} hideOnSinglePage={config.hideOnSinglePage ?? false}
     disabled={loading || config.disabled} current={current} pageSize={pageSize} total={total} onShowSizeChange={undefined} onChange={changePage} /> : undefined;
@@ -283,8 +299,12 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
       hideSort={props.sorting === false} fixedColumns={props.fixedColumns} hideColumns={Boolean(props.cardView && view === "cards")} extra={<>
         <ListTransferTools config={exportConfig} rows={remote ? pageRows : table.getPrePaginationRowModel().rows.map(row => row.original)} busy={loading} importConfig={props.importConfig} />
       </>} trailingExtra={props.cardView && <ListViewSwitch value={view} onChange={setView} />} />
-    <ContentTransition value={view}>{props.cardView && view === "cards" && source.length > 0 ? <><ListCards key={identity} rows={pageRows} config={props.cardView} busy={loading} canSelect={row => !selectionConfig?.getCheckboxProps?.(row)?.disabled} getKey={row => String(getKey(row, source.indexOf(row)))} selected={new Set(Object.keys(selectedState).filter(key => selectedState[key]))}
-      onSelect={selectable ? (row, checked) => { const id = String(getKey(row, source.indexOf(row))); if (!selectionConfig?.getCheckboxProps?.(row)?.disabled) updateSelection({ ...selectedState, [id]: checked }); } : undefined} />{pager}</> :
+    <ContentTransition value={view}>{props.cardView && view === "cards" && source.length > 0 ? <><ListCards key={identity} rows={pageRows} config={props.cardView} busy={loading}
+      canSelect={row => !selectionConfig?.getCheckboxProps?.(row)?.disabled} getKey={(_, index) => pageModel[index].id}
+      selected={new Set(Object.keys(selectedState).filter(key => selectedState[key]))}
+      onSelect={selectable ? (row, checked, id) => {
+        if (!selectionConfig?.getCheckboxProps?.(row)?.disabled) updateSelection({ ...selectedState, [id]: checked });
+      } : undefined} />{pager}</> :
     <ListHeadingContext.Provider value={null}><ListControlsContext.Provider value={null}><DataTable table={table} compactHeader contentLayout={props.tableLayout === "fixed" ? false : undefined} caption={props.caption ?? t("数据表格")} busy={loading && source.length > 0} loading={loading && source.length === 0} refreshing={props.refreshing}
       emptyScene={props.emptyScene} empty={(typeof props.locale?.emptyText === "function" ? props.locale.emptyText() : props.locale?.emptyText) ?? t("暂无数据")} maxHeight={props.scroll?.y} minWidth={props.tableLayout === "fixed" && props.scroll?.x !== true ? props.scroll?.x : undefined}
       showHeader={props.showHeader} animated motionScope=""
@@ -300,7 +320,8 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
       }}
       renderExpanded={props.expandable?.expandedRowRender ? row => props.expandable!.expandedRowRender!(row.original, row.index, 0, row.getIsExpanded()) : undefined}
       footer={pager} /></ListControlsContext.Provider></ListHeadingContext.Provider>}</ContentTransition>
-    <ListSelectionBar key={identity} rows={selectedRows} clear={() => updateSelection({})} onSelectPage={() => table.toggleAllPageRowsSelected(true)} config={exportConfig} actions={props.batchActions} busy={loading} />
+    <ListSelectionBar key={identity} rows={selectedRows} clear={() => updateSelection({})} onSelectPage={() => table.toggleAllPageRowsSelected(true)}
+      onRefresh={props.onRefresh ?? undefined} config={exportConfig} actions={props.batchActions} busy={loading} />
     {props.footer?.(pageRows)}
   </div>;
 }

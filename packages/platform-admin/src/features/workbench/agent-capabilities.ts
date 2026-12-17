@@ -78,17 +78,28 @@ export function validateAssistantDefinitions(definitions: readonly AssistantDefi
 }
 export function assistantProfiles(definitions: readonly AssistantDefinition[], skills: readonly AgentCapabilityPreset[],
   businessName: (id: string) => string | undefined, english: boolean): AssistantProfile[] {
-  const result: AssistantProfile[] = [], assigned = new Set<AgentCapabilityPreset>();
+  // Definitions have one owner per Core/skill. Preserve declaration order for
+  // desks and directory order for all active versions of a skill.
+  const owners = new Map<string, AgentCapabilityPreset[]>();
+  const desks = new Map<AssistantDefinition, AgentCapabilityPreset[]>();
+  const fallback = new Map<string, AgentCapabilityPreset[]>();
   for (const role of definitions) {
-    const selected = skills.filter(item => role.skills.some(ref => ref.coreId === item.coreId && ref.id === item.id));
-    if (!selected.length) continue;
-    result.push({ ...role, skills: selected });
-    selected.forEach(item => assigned.add(item));
+    const selected: AgentCapabilityPreset[] = [];
+    desks.set(role, selected);
+    for (const ref of role.skills) owners.set(corePageKey(ref.coreId, ref.id), selected);
   }
-  for (const coreId of new Set(skills.filter(skill => !assigned.has(skill)).map(skill => skill.coreId))) {
+  for (const skill of skills) {
+    const selected = owners.get(corePageKey(skill.coreId, skill.id)) ?? fallback.get(skill.coreId);
+    if (selected) selected.push(skill);
+    else fallback.set(skill.coreId, [skill]);
+  }
+  const result: AssistantProfile[] = [];
+  for (const [role, selected] of desks) {
+    if (selected.length) result.push({ ...role, skills: selected });
+  }
+  for (const [coreId, items] of fallback) {
     const name = businessName(coreId);
     if (!name) continue;
-    const items = skills.filter(skill => skill.coreId === coreId && !assigned.has(skill));
     result.push({ id: "business:" + coreId, name: name + (english ? " assistant" : "助手"),
       description: items.map(item => corePageText(item.title, english ? "en-US" : "zh-CN")).join(" · "),
       icon: "ai", skills: items });

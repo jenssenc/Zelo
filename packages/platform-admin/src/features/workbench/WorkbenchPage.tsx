@@ -1,11 +1,11 @@
 /** 公共工作入口仅聚合获权读取与登记导航；领域操作仍由所属Core原页面执行。 */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { coreNavigationEntries, corePageKey, type CorePageLocation } from "@rental-os/core-contracts";
 import { usePlatformApplication } from "../../application-context";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { useCoreSession } from "../../core/useCoreSession";
-import { readCoreNavigationPreference } from "../../core/shell-navigation";
+import { matchNavigationPath, readCoreNavigationPreference } from "../../core/shell-navigation";
 import { coreWorkLocation } from "../../core/work-sources";
 import { useLocale } from "../../app/locale";
 import { PageHeading } from "../../components/PageHeading";
@@ -20,9 +20,8 @@ import "./workbench.css";
 export function WorkNavigationTracker() {
   const { pages } = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale();
   const { pathname } = useLocation(), preferences = useWorkPreferences();
-  const available = pages && cores.data ? coreNavigationEntries(pages, cores.data, locale) : [];
-  const matched = available.filter(entry => pathname === entry.path || pathname.startsWith(entry.path + "/"))
-    .sort((a, b) => b.path.length - a.path.length)[0];
+  const available = useMemo(() => pages && cores.data ? coreNavigationEntries(pages, cores.data, locale) : [], [pages, cores.data, locale]);
+  const matched = useMemo(() => matchNavigationPath(available, pathname), [available, pathname]);
   useEffect(() => {
     if (!matched || preferences.recent[0] === matched.key || !cores.isCurrent(matched.coreId)) return;
     try { preferences.update(value => ({ ...value, recent: [matched.key, ...value.recent.filter(key => key !== matched.key)].slice(0, 8) })); }
@@ -49,7 +48,7 @@ function WorkbenchContent() {
     catch { return ""; }
   });
   const pages = options.pages ?? new Map(), sources = options.workSources ?? [];
-  const available = cores.data ? coreNavigationEntries(pages, cores.data, locale) : [];
+  const available = useMemo(() => cores.data ? coreNavigationEntries(pages, cores.data, locale) : [], [pages, cores.data, locale]);
   const ids = [...new Set([...available.map(entry => entry.coreId), ...[...pages.values()]
     .filter(page => page.definition.workEntry && cores.canAccess(page.coreId, page.definition.permissions)).map(page => page.coreId)])];
   const chosen = selected === "*" && ids.length > 1 ? "*" : ids.includes(selected) ? selected : ids[0] ?? "";
@@ -88,8 +87,10 @@ function WorkPages() {
   const { pages = new Map() } = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale(), navigate = useNavigate();
   const preferences = useWorkPreferences(), { toast } = useFeedback();
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
-  const entries = cores.data ? coreNavigationEntries(pages, cores.data, locale) : [];
-  const registered = new Map(entries.filter(entry => !entry.path.includes(":" )).map(entry => [entry.key, entry]));
+  const registered = useMemo(() => {
+    const entries = cores.data ? coreNavigationEntries(pages, cores.data, locale) : [];
+    return new Map(entries.map(entry => [entry.key, entry]));
+  }, [pages, cores.data, locale]);
   const open = (key: string) => {
     const entry = registered.get(key), page = pages.get(key);
     if (!entry || !page || !cores.isCurrent(entry.coreId)) return;

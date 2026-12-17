@@ -3,7 +3,17 @@
 import { BadRequestException } from "@nestjs/common";
 import type { CreateFileUploadSessionRequest, FileAssetQuery, FileAssetSummary } from "@rental-os/platform-contracts/files";
 import type { PlatformJsonValue } from "../platform/platform-auth-data-store";
-import type { FileStorageOwner, FileStorageTransaction, StoredFileAsset } from "./file-storage.store";
+import type { FileAssetListQuery, FileStorageOwner, FileStorageTransaction, StoredFileAsset } from "./file-storage.store";
+
+const fileListFields = {
+  id: true, businessModule: true, businessType: true, businessId: true,
+  fileName: true, fileExt: true, mimeType: true, sizeBytes: true, storageProvider: true,
+  uploadScene: true, status: true, uploadedBy: true, createdAt: true
+} as const;
+type FileListRow = Pick<StoredFileAsset, keyof typeof fileListFields>;
+type FileReader = Pick<FileStorageTransaction, "fileUploadSession"> & {
+  fileAsset: { findMany(query: FileAssetListQuery & { select: typeof fileListFields }): PromiseLike<FileListRow[]> };
+};
 
 export interface FileUploadFacts {
   input: CreateFileUploadSessionRequest;
@@ -18,14 +28,14 @@ export interface FileUploadFacts {
 }
 
 export class FileStorageRepository {
-  constructor(private readonly database: FileStorageTransaction) {}
+  constructor(private readonly database: FileReader) {}
 
   async listFiles(tenantId: string, query: FileAssetQuery = {}, excludedScene?: string): Promise<FileAssetSummary[]> {
     if (!tenantId) throw new BadRequestException("文件读取缺少当前租户");
     const rows = await this.database.fileAsset.findMany({ where: { tenantId, businessModule: query.businessModule,
       businessType: query.businessType, businessId: query.businessId, uploadScene: query.uploadScene, status: query.status,
       ...(excludedScene ? { NOT: { uploadScene: excludedScene } } : {}) }, orderBy: { createdAt: "desc" },
-      take: Math.min(Math.max(Number(query.limit ?? 80), 1), 200) });
+      select: fileListFields, take: Math.min(Math.max(Number(query.limit ?? 80), 1), 200) });
     return rows.map(fileAssetSummary);
   }
 
@@ -51,7 +61,7 @@ export class FileStorageRepository {
 }
 
 /** 原API文件投影仅释放文件事实。读取ACL在投影之后继续按当前业务范围过滤。 */
-export function fileAssetSummary(row: StoredFileAsset): FileAssetSummary {
+export function fileAssetSummary(row: FileListRow): FileAssetSummary {
   return { id: row.id, businessModule: row.businessModule, businessType: row.businessType, businessId: row.businessId ?? undefined,
     fileName: row.fileName, fileExt: row.fileExt ?? undefined, mimeType: row.mimeType, sizeBytes: row.sizeBytes,
     storageProvider: row.storageProvider,

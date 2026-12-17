@@ -77,19 +77,10 @@ export function ListFilterBar({ children }: { children: ReactNode }) {
   const slots = useRef(new Map<string, HTMLDivElement>());
   const measured = useRef(new Map<string, number>());
   const labels = useRef(new Map<string, HTMLSpanElement>());
-  const [available, setAvailable] = useState(0);
-  const [, setActionWidth] = useState(0);
-  const [layout, setLayout] = useState<ReturnType<typeof planListFilters>>();
-  const [selectWidths, setSelectWidths] = useState<Record<string, number>>({});
+  const [layout, setLayout] = useState<ReturnType<typeof planListFilters> & {
+    compact: boolean; selectWidths: Record<string, number>;
+  }>();
   const [open, setOpen] = useState(false);
-  useLayoutEffect(() => {
-    const node = root.current;
-    if (!node) return;
-    setAvailable(node.getBoundingClientRect().width);
-    const observer = new ResizeObserver(([entry]) => setAvailable(entry.contentRect.width));
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
   const entries = entriesFrom(children, t);
   const categories = entries.filter(item => item.kind === "category");
   const searches = entries.filter(item => item.kind === "search");
@@ -97,52 +88,73 @@ export function ListFilterBar({ children }: { children: ReactNode }) {
   const secondaryFields = entries.filter(item => item.kind === "filter" && item.collapsed);
   const explicitResets = entries.filter(item => item.kind === "reset" && !(isValidElement<{ disabled?: boolean }>(item.children) && item.children.props.disabled));
   const actions = entries.filter(item => item.kind === "action");
-  const actionKeys = JSON.stringify(actions.map(item => item.key));
-  // The refresh clock may appear after the first read without a toolbar resize.
-  useLayoutEffect(() => {
-    const nodes = [...slots.current.values()].filter(el => el.dataset.filterKind === "action");
-    if (!nodes.length) return;
-    const observer = new ResizeObserver(() => setActionWidth(nodes.reduce((sum, el) => sum + el.offsetWidth, 0)));
-    nodes.forEach(el => observer.observe(el));
-    return () => observer.disconnect();
-  }, [actionKeys]);
   const activeEntries = entries.filter(item => item.active && (item.kind === "filter" || item.kind === "search" || item.kind === "category"));
   const canClearAll = activeEntries.length > 0 && activeEntries.every(item => clearEntry(item));
   const resets: Entry[] = explicitResets.length ? explicitResets : canClearAll ? [{ key: "clear-all", kind: "reset", children: <Button type="text" onClick={() => activeEntries.forEach(item => clearEntry(item)?.())}>{t("清除筛选")}</Button> }] : [];
-  const compact = available > 0 && available < ADMIN_LIST_METRICS.categoryInlineMinWidth;
+  const compact = layout?.compact ?? false;
+  const displayLabel = (entry: Entry) => {
+    const select = simpleSelect(entry);
+    if (!select) return entry.label ?? "";
+    return select.props.options?.find(option => Object.is(option.value, select.props.value))?.label ?? entry.label ?? select.props.placeholder ?? "";
+  };
+  // Input text and refreshed rows do not change this layout. Observe actual
+  // content sizes as well, including late fonts, the refresh clock and badges.
+  const geometry = JSON.stringify([...categories, ...searches, ...fields, ...resets, ...actions].map(entry =>
+    [entry.key, entry.kind, entry.width, entry.priority, !!simpleSelect(entry)]));
+  const forcedMore = secondaryFields.length > 0;
   useLayoutEffect(() => {
-    const width = root.current?.clientWidth ?? 0;
-    if (!width) return;
-    for (const entry of entries) {
+    const bar = root.current;
+    if (!bar) return;
+    const intrinsic = [...categories, ...resets, ...actions];
+    const keep = new Set(intrinsic.map(entry => entry.key));
+    for (const key of measured.current.keys()) if (!keep.has(key)) measured.current.delete(key);
+    const adaptive = fields.filter(entry => !entry.width && simpleSelect(entry));
+    const measure = () => {
+      const width = bar.clientWidth;
+      if (!width) return;
+      const narrow = width < ADMIN_LIST_METRICS.categoryInlineMinWidth;
+      for (const entry of intrinsic) {
+        const node = slots.current.get(entry.key);
+        if (!node || !bar.contains(node)) continue;
+        // Portalled controls use panel dimensions, not their inline widths.
+        const size = entry.kind === "category" ? Math.max(node.scrollWidth, ...[...node.querySelectorAll("*")].map(child => child.scrollWidth))
+          : Math.ceil(node.getBoundingClientRect().width);
+        measured.current.set(entry.key, size);
+      }
+      const selectWidths = Object.fromEntries(adaptive.map(entry => [entry.key, Math.min(ADMIN_LIST_METRICS.adaptiveSelectMax,
+        Math.max(ADMIN_LIST_METRICS.adaptiveSelectMin, (labels.current.get(entry.key)?.scrollWidth ?? 0) + ADMIN_LIST_METRICS.adaptiveSelectInset))]));
+      const sizeOf = (entry: Entry) => measured.current.get(entry.key) ?? LIST_WIDTH[entry.width ?? "select"];
+      const category = narrow ? 0 : Math.min(categories.reduce((sum, entry) => sum + (measured.current.get(entry.key) ?? LIST_WIDTH.wide), 0), width * .6);
+      const gap = parseFloat(getComputedStyle(bar).columnGap) || 0;
+      const moreWidth = moreTrigger.current?.offsetWidth ??
+        (width <= ADMIN_LIST_METRICS.compactTriggerMaxWidth ? ADMIN_LIST_METRICS.moreSearchCompactWidth : ADMIN_LIST_METRICS.moreSearchWidth);
+      const next = planListFilters({ available: width, category, categoryMin: category,
+        search: searches.length ? LIST_WIDTH.search : 0,
+        searchMin: searches.length ? LIST_WIDTH.searchMin : 0,
+        searchCompactMin: searches.length ? LIST_WIDTH.compact : 0,
+        fieldWidths: fields.map(entry => selectWidths[entry.key] ?? LIST_WIDTH[entry.width ?? "select"]),
+        preferFirst: Boolean(fields[0]?.priority), actions: actions.map(sizeOf), resets: resets.map(sizeOf),
+        gap, moreWidth, collapsedCategory: narrow && categories.length > 0, forcedMore });
+      setLayout(previous => previous && previous.compact === narrow && previous.more === next.more && previous.count === next.count
+        && previous.search === next.search && previous.category === next.category
+        && Object.keys(previous.selectWidths).length === adaptive.length && adaptive.every(item => previous.selectWidths[item.key] === selectWidths[item.key])
+        ? previous : { ...next, compact: narrow, selectWidths });
+      if (!next.more) setOpen(false);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    if (moreTrigger.current) observer.observe(moreTrigger.current);
+    for (const entry of intrinsic) {
       const node = slots.current.get(entry.key);
-      // Round intrinsic action widths up: offsetWidth can round down and make a
-      // supposedly fitted row wrap by a fraction of a pixel after localization.
-      if (node && !node.closest('[role="dialog"]')) measured.current.set(entry.key,
-        entry.kind === "category" ? Math.max(node.scrollWidth, ...[...node.querySelectorAll("*")].map(child => child.scrollWidth))
-          : entry.kind === "filter" ? !entry.width && simpleSelect(entry)
-            ? Math.min(ADMIN_LIST_METRICS.adaptiveSelectMax, Math.max(ADMIN_LIST_METRICS.adaptiveSelectMin, (labels.current.get(entry.key)?.scrollWidth ?? 0) + ADMIN_LIST_METRICS.adaptiveSelectInset))
-            : LIST_WIDTH[entry.width ?? "select"] : Math.ceil(node.getBoundingClientRect().width));
+      if (!node || !bar.contains(node)) continue;
+      observer.observe(node);
+      if (entry.kind === "category" && node.firstElementChild) observer.observe(node.firstElementChild);
     }
-    const category = compact ? 0 : Math.min(categories.reduce((sum, entry) => sum + (measured.current.get(entry.key) ?? LIST_WIDTH.wide), 0), width * .6);
-    const sizeOf = (entry: Entry) => measured.current.get(entry.key) ?? LIST_WIDTH[entry.width ?? "select"];
-    const nextWidths = Object.fromEntries(fields.filter(entry => !entry.width && simpleSelect(entry)).map(entry => [entry.key, sizeOf(entry)]));
-    setSelectWidths(previous => JSON.stringify(previous) === JSON.stringify(nextWidths) ? previous : nextWidths);
-    const gap = parseFloat(getComputedStyle(root.current!).columnGap) || 0;
-    const moreWidth = moreTrigger.current?.offsetWidth ??
-      (width <= ADMIN_LIST_METRICS.compactTriggerMaxWidth ? ADMIN_LIST_METRICS.moreSearchCompactWidth : ADMIN_LIST_METRICS.moreSearchWidth);
-    // Keep all category choices visible before promoting optional fields.
-    const categoryMin = category;
-    const next = planListFilters({ available: width, category,
-      categoryMin,
-      search: searches.length ? LIST_WIDTH.search : 0,
-      searchMin: searches.length ? LIST_WIDTH.searchMin : 0,
-      searchCompactMin: searches.length ? LIST_WIDTH.compact : 0,
-      fieldWidths: fields.map(sizeOf), preferFirst: Boolean(fields[0]?.priority), actions: actions.map(sizeOf), resets: resets.map(sizeOf),
-      gap, moreWidth,
-      collapsedCategory: compact && categories.length > 0, forcedMore: secondaryFields.length > 0 });
-    setLayout(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
-    if (!next.more && open) setOpen(false);
-  });
+    for (const label of labels.current.values()) observer.observe(label);
+    return () => observer.disconnect();
+  }, [geometry, forcedMore, compact, layout?.more]);
+  const selectWidths = layout?.selectWidths ?? {};
   const inlineFields = fields.slice(0, layout?.count ?? fields.length);
   const collapsed = [...(compact ? categories : []), ...fields.slice(inlineFields.length), ...secondaryFields];
   const activeCount = collapsed.filter(item => item.active).length;
@@ -151,11 +163,6 @@ export function ListFilterBar({ children }: { children: ReactNode }) {
   const ownsPopupTarget = (target: EventTarget | null) => target instanceof Node &&
     [...(panel.current?.querySelectorAll("[aria-controls]") ?? [])].some(control =>
       control.getAttribute("aria-controls")?.split(/\s+/u).some(id => document.getElementById(id)?.contains(target)));
-  const displayLabel = (entry: Entry) => {
-    const select = simpleSelect(entry);
-    if (!select) return entry.label ?? "";
-    return select.props.options?.find(option => Object.is(option.value, select.props.value))?.label ?? entry.label ?? select.props.placeholder ?? "";
-  };
   const item = (entry: Entry, inPanel = false) => <div key={entry.key} data-filter-kind={entry.kind} data-adaptive-select={!entry.width && simpleSelect(entry) ? "" : undefined} data-filter-active={entry.active || undefined}
     ref={node => { if (node) slots.current.set(entry.key, node); else slots.current.delete(entry.key); }}
     style={!inPanel ? { width: entry.kind === "category" && layout ? layout.category / categories.length : entry.kind === "search" && layout ? layout.search : entry.width ? LIST_WIDTH[entry.width] : simpleSelect(entry) ? selectWidths[entry.key] ?? ADMIN_LIST_METRICS.adaptiveSelectMin : undefined } : undefined}

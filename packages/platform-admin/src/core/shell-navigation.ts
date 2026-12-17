@@ -1,6 +1,16 @@
 /** 只对当前受权导航分类。选择偏好不授予 Core、空间或对象权限。 */
 import type { ShellNavigationSection } from "../components/animate-sidebar/NativeNavigation";
 
+/** 在已经授权的入口中取最具体的路径，等长时保留原注册顺序。 */
+export function matchNavigationPath<T extends { path: string }>(entries: readonly T[], pathname: string): T | undefined {
+  let best: T | undefined;
+  for (const entry of entries) {
+    if (pathname === entry.path) return entry;
+    if ((!best || entry.path.length > best.path.length) && pathname.startsWith(entry.path + "/")) best = entry;
+  }
+  return best;
+}
+
 export function partitionCoreNavigation(sections: ShellNavigationSection[], corePaths: ReadonlyMap<string, string>,
   activeCoreId: string | undefined, publicPaths: ReadonlySet<string>, collaborationPaths: ReadonlySet<string>) {
   const select = (accept: (path: string) => boolean) => sections.map(section => ({ ...section,

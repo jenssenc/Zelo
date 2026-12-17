@@ -27,6 +27,7 @@ type SkillBinding = {
   key: string;
   preset: AgentCapabilityPreset;
   grant: string;
+  material: string;
   scope: string;
   getter: PlatformAdminApplicationOptions["getCoreContainer"];
   retired: boolean;
@@ -65,13 +66,16 @@ export function useAgentCapabilities({ enabled, preview, presets = [], pages, ac
     return enabled && Boolean(tenantId && subjectId) && session.sessionVerified && latest.sessionVerified && !latest.user?.isSaasAdmin
       && runtime.currentSessionEpoch() === epoch && latest.tenant?.tenantId === tenantId && latest.user?.id === subjectId;
   };
-  const sources = current() ? (cores.data?.cores ?? []).filter(entry => preview
-    ? presets.some(item => item.coreId === entry.core.id)
+  const previewCores = preview ? new Set(presets.map(item => item.coreId)) : undefined;
+  const sources = current() ? (cores.data?.cores ?? []).filter(entry => previewCores
+    ? previewCores.has(entry.core.id)
     : !hasConversationSource || hasConversationSource(entry.core.id)) : [];
+  const byCore = new Map(sources.map(entry => [entry.core.id, entry]));
   const unknown = sources.filter(entry => entry.admission.state === "unknown");
   const admissionError = new Error("业务准入状态暂时无法核实");
   const entries = preview ? [] : sources.filter(entry => cores.canAccess(entry.core.id, []));
   const descriptors = entries.map(entry => ({ entry, key: ["agent-member-capabilities", epoch, tenantId, subjectId, entry.core.id, JSON.stringify(entry)] }));
+  const byDescriptor = new Map(descriptors.map(descriptor => [descriptor.entry.core.id, descriptor]));
   const queries = useQueries({ queries: descriptors.map(({ entry, key }) => ({
     queryKey: key, retry: false, gcTime: 0, staleTime: 15_000, refetchOnWindowFocus: "always" as const,
     refetchIntervalInBackground: false,
@@ -116,6 +120,10 @@ export function useAgentCapabilities({ enabled, preview, presets = [], pages, ac
   })) });
   // Do not advertise another Core's renderer. Original Task reads remain independent.
   const supported = (preset: AgentCapabilityPreset) => !acceptsConversation || acceptsConversation(preset);
+  // Cache only positions. Validate against the live query on every use, including
+  // a refresh that reorders the catalogue before React receives the new render.
+  const positions = new Map<string, number>();
+  for (const query of queries) query.data?.forEach((item, index) => positions.set(agentCapabilityKey(item), index));
   const eligible = !current() ? [] : preview ? visibleAgentCapabilities(presets, pages, cores.canAccess)
     : queries.flatMap((query, index) => !query.error && query.status === "success"
       && cores.isCurrent(entries[index].core.id) ? visibleAgentCapabilities(query.data.filter(supported), pages, cores.canAccess) : []);
@@ -127,7 +135,7 @@ export function useAgentCapabilities({ enabled, preview, presets = [], pages, ac
   const mounted = useRef(true);
   const [, refresh] = useState(0);
   const scopeOf = (preset: AgentCapabilityPreset) => {
-    const scope = cores.data?.cores.find(entry => entry.core.id === preset.coreId)?.core.scope;
+    const scope = byCore.get(preset.coreId)?.core.scope;
     if (!scope || !cores.isCurrent(preset.coreId)) return null;
     try {
       const pageKey = (page: string) => agentTaskContainerKeyForCore(scope, getter?.(preset.coreId, page));
@@ -140,15 +148,21 @@ export function useAgentCapabilities({ enabled, preview, presets = [], pages, ac
   };
   const bindings = new Map<string, SkillBinding>();
   const missing: AgentCapabilityPreset[] = [];
+  const grants = new Map<string, string>();
   for (const item of eligible) {
     const key = agentCapabilityKey(item), scope = unresolved.current.has(key) ? null : scopeOf(item);
     if (scope === null) { missing.push(item); continue; }
-    const grant = JSON.stringify([epoch, tenantId, subjectId, cores.data?.cores.find(c => c.core.id === item.coreId), item]);
+    let grant = grants.get(item.coreId);
+    if (!grant) {
+      grant = JSON.stringify([epoch, tenantId, subjectId, byCore.get(item.coreId)]);
+      grants.set(item.coreId, grant);
+    }
+    const material = JSON.stringify(item);
     const old = active.current.get(key);
     // Return a distinct handle for each lifetime, even when the cache reuses
     // the same response object. Reordering other skills is not a scope change.
-    bindings.set(key, old && !old.retired && old.grant === grant && old.scope === scope && old.getter === getter
-      ? old : { key, preset: { ...item }, grant, scope, getter, retired: false });
+    bindings.set(key, old && !old.retired && old.grant === grant && old.material === material && old.scope === scope && old.getter === getter
+      ? old : { key, preset: { ...item }, grant, material, scope, getter, retired: false });
   }
   const data = [...bindings.values()].map(binding => binding.preset);
   const scopeError = missing.length ? new Error("业务范围暂时无法核实") : undefined;
@@ -164,10 +178,13 @@ export function useAgentCapabilities({ enabled, preview, presets = [], pages, ac
       return false;
     }
     if (preview) return true;
-    const descriptor = descriptors.find(item => item.entry.core.id === preset.coreId);
+    const descriptor = byDescriptor.get(preset.coreId);
     const cached = descriptor && client.getQueryState<AgentCapabilityPreset[]>(descriptor.key);
-    return Boolean(supported(preset) && cached?.status === "success" && !cached.error
-      && cached.data?.some(item => agentCapabilityKey(item) === binding.key && JSON.stringify(item) === JSON.stringify(preset)));
+    if (!supported(preset) || cached?.status !== "success" || cached.error || !cached.data) return false;
+    const position = positions.get(binding.key);
+    const row = position === undefined ? undefined : cached.data[position];
+    const live = row && agentCapabilityKey(row) === binding.key ? row : cached.data.find(item => agentCapabilityKey(item) === binding.key);
+    return live !== undefined && JSON.stringify(live) === binding.material && JSON.stringify(preset) === binding.material;
   }
   function retire(binding: SkillBinding) {
     if (binding.retired) return;
@@ -182,7 +199,7 @@ export function useAgentCapabilities({ enabled, preview, presets = [], pages, ac
     if (binding?.preset !== preset || !page || page.coreId !== preset.coreId || page.definition.id !== pageId
       || page.definition.purpose === "original_read" || !cores.canAccess(preset.coreId, page.definition.permissions)) return "unavailable";
     if (!valid(binding)) { retire(binding); return "unavailable"; }
-    const scope = cores.data?.cores.find(entry => entry.core.id === preset.coreId)?.core.scope;
+    const scope = byCore.get(preset.coreId)?.core.scope;
     try {
       const key = agentTaskContainerKeyForCore(scope, getter?.(preset.coreId, pageId));
       return key === null ? "unresolved" : key === binding.scope ? "current" : "different";

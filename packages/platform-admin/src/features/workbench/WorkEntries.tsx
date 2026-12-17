@@ -5,7 +5,7 @@ import { corePageText, isCoreVersionSupported, type CoreRegisteredPage, type Cor
 import { usePlatformApplication } from "../../application-context";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { useCoreSession } from "../../core/useCoreSession";
-import { useCoreScope } from "../../core/useCoreScope";
+import { useMemberCoreScope } from "../../core/useCoreScope";
 import { coreWorkLocation } from "../../core/work-sources";
 import { useLocale } from "../../app/locale";
 import { useAgentWorkspaceControls } from "./AgentResultWorkspace";
@@ -22,12 +22,12 @@ export function WorkEntries({ chosen, compact, kinds = ["notifications", "approv
   return <>{kinds.map(kind => {
     const selected = entries.filter(page => page.definition.workEntry?.kind === kind);
     if (compact && kind === "approvals") return <ul key={kind} className="home-approval-links" aria-label={text("审批入口", "Approvals")}>
-      {selected.map(page => <WorkEntry key={page.key} page={page} />)}
+      {selected.map(page => <WorkEntry key={page.key} page={page} cores={cores} />)}
     </ul>;
     return <ListSection key={kind} title={kind === "notifications" ? text("通知入口", "Notifications") : text("审批入口", "Reviews & approvals")}>
       {selected.length || kind === "notifications" && platformNotifications ? <ul className="workbench-links">
         {kind === "notifications" && platformNotifications && <PlatformNotificationEntry />}
-        {selected.map(page => <WorkEntry key={page.key} page={page} />)}</ul>
+        {selected.map(page => <WorkEntry key={page.key} page={page} cores={cores} />)}</ul>
         : <Empty description={kind === "notifications" ? text("当前范围没有已接入且获权的通知入口", "No connected notification page is available in this scope")
           : text("当前范围没有已接入且获权的审批入口", "No connected review page is available in this scope")} />}
     </ListSection>;
@@ -49,14 +49,14 @@ function PlatformNotificationEntry() {
   </li>;
 }
 
-function WorkEntry({ page }: { page: CoreRegisteredPage<unknown> }) {
+function WorkEntry({ page, cores }: { page: CoreRegisteredPage<unknown>; cores: ReturnType<typeof useCoreSession> }) {
   const { pages = new Map(), getCoreContainer } = usePlatformApplication(), runtime = useAdminRuntime();
-  const cores = useCoreSession(), { locale } = useLocale(), navigate = useNavigate();
+  const { locale } = useLocale(), navigate = useNavigate();
   const active = useRef(true);
   useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const containerKey = useSyncExternalStore(runtime.subscribe, () => JSON.stringify(getCoreContainer?.(page.coreId, page.definition.id)) ?? "");
   const container: CoreScopeReference["container"] = containerKey ? JSON.parse(containerKey) : undefined;
-  const scope = useCoreScope(page.coreId, container), range = page.definition.workEntry?.data;
+  const scope = useMemberCoreScope(cores, page.coreId, container), range = page.definition.workEntry?.data;
   const supported = scope.data?.status === "bound" && (!range || isCoreVersionSupported(scope.data.binding.dataVersion, range));
   const current = () => active.current && scope.ready && scope.isCurrent() && supported
     && (JSON.stringify(getCoreContainer?.(page.coreId, page.definition.id)) ?? "") === containerKey

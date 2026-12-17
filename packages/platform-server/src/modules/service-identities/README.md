@@ -20,6 +20,8 @@
 
 审计使用 `serviceId`、凭据或连接引用、Core/操作/版本和对象引用摘要，原业务执行人不会被伪装成人类负责人。列表不返回令牌摘要。Webhook 的连接认证沿 `withConnection` 复用同一身份、占用和 Core 权威，没有第二凭据权限表。
 
+列表仍按身份ID分页，每页最多50项；每项凭据历史按创建时间、ID倒序最多20条，空历史保留空数组。沿同一管理事务先取得本页，再用MySQL 8.4的[LATERAL派生表](https://dev.mysql.com/doc/refman/8.4/en/lateral-derived-tables.html)逐项限量读取，保留与原历史索引相配的租户/身份筛选和排序，并以绑定的[JSON成员判断](https://dev.mysql.com/doc/refman/8.4/en/json-search-functions.html#function_json-contains)限定原页ID；不拉取整租户历史或令牌摘要。非空页固定3次数据查询，空页1次，另加原管理身份的前后检查；共用一次数据库时钟投影状态。查询次数减少不代表实际SQL延时或整个平台的加速倍率，真实执行计划和负载须单独核验。
+
 服务身份、凭据、经营占用和原操作/通知/事件账须一致备份。恢复默认停外发，先核原租户/成员/Core授权、经营政策及 SecretBox；unknown 只读原收据。仅恢复身份行不证明旧外部动作未执行，不换键补做。
 
 持久化随公共数据 `0.1.14` 第19迁移交付：`service_identities` 与 `service_identity_credentials`。服务ID/凭据ID及token摘要唯一；原负责人外键和连接/版本引用阻止直接删除被使用身份。撤销/到期释放额度但保留历史身份与审计，旧令牌不会被恢复。主体永久删除须先由所属业务解除原连接/结果引用，不能用TTL删除代替撤销。

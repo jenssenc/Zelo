@@ -136,19 +136,22 @@ export function DataTable<T>({ table, caption, busy, loading, refreshing, empty,
   const rows = table.getRowModel().rows;
   const columns = table.getVisibleLeafColumns();
   const allColumns = table.getAllLeafColumns();
-  const columnStyle = (column: Column<T>) => pinningStyle(column, contentLayout, allColumns.indexOf(column));
+  const columnIndexes = new Map(allColumns.map((column, index) => [column, index]));
+  const stylesByColumn = new Map(columns.map(column => [column, pinningStyle(column, contentLayout, columnIndexes.get(column)!)]));
+  const columnStyle = (column: Column<T>) => stylesByColumn.get(column) ?? pinningStyle(column, contentLayout, -1);
   const compactColumn = (column: Column<T>) => Boolean(contentLayout && (contentLayout.compactColumns.includes(column.id) || column.columnDef.meta?.contentSizing?.compact));
   const tableMinWidth = minWidth ?? (contentLayout ? "100%" : table.getTotalSize());
   const rootRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const headerRef = useRef<HTMLTableSectionElement>(null);
   const refreshRef = useRef<HTMLDivElement>(null);
-  const visibleColumnsKey = columns.map(column => column.id).join("|");
+  const visibleColumnsKey = JSON.stringify(columns.map(column => [column.id, columnIndexes.get(column), column.getIsPinned()]));
+  const hasPinnedColumns = columns.some(column => column.getIsPinned());
   // TanStack's offsets use configured sizes. Natural columns need real widths,
   // including multi-column pinning, visibility changes and late font/image loads.
   const measurePinning = () => {
     const root = rootRef.current, element = tableRef.current;
-    if (!contentLayout || !root || !element) return;
+    if (!contentLayout || !hasPinnedColumns || !root || !element) return;
     const widths = new Map(Array.from(element.querySelectorAll<HTMLTableCellElement>("thead th[data-column-id]")).map(cell => [cell.dataset.columnId, layoutWidth(cell)]));
     if (!widths.size) {
       element.querySelectorAll<HTMLTableCellElement>("tbody tr:first-child td[data-column-id]").forEach(cell => widths.set(cell.dataset.columnId, layoutWidth(cell)));
@@ -158,7 +161,8 @@ export function DataTable<T>({ table, caption, busy, loading, refreshing, empty,
       if (side === "right") pinned.reverse();
       let offset = 0;
       for (const column of pinned) {
-        root.style.setProperty(`--table-pin-${allColumns.indexOf(column)}`, `${offset}px`);
+        const property = `--table-pin-${columnIndexes.get(column)}`;
+        if (root.style.getPropertyValue(property) !== `${offset}px`) root.style.setProperty(property, `${offset}px`);
         offset += widths.get(column.id) ?? 0;
       }
     }
@@ -166,7 +170,7 @@ export function DataTable<T>({ table, caption, busy, loading, refreshing, empty,
   useLayoutEffect(measurePinning);
   useLayoutEffect(() => {
     const element = tableRef.current;
-    if (!contentLayout || !element || !columns.some(column => column.getIsPinned()) || typeof ResizeObserver === "undefined") return;
+    if (!contentLayout || !element || !hasPinnedColumns || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measurePinning);
     observer.observe(element);
     element.querySelectorAll(showHeader ? "thead th" : "tbody tr:first-child td").forEach(cell => observer.observe(cell));

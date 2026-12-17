@@ -28,6 +28,7 @@ function assertRevision(row: StoredServiceIdentity, revision: number) {
 function assertLive(row: StoredServiceIdentity, now: Date) {
   if (row.revokedAt || row.expiresAt <= now) throw new UnauthorizedException("服务身份已失效");
 }
+type CredentialSummaryRow = Pick<StoredServiceCredential, "id" | "createdAt" | "expiresAt" | "revokedAt" | "lastUsedAt">;
 
 export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction = ServiceIdentityTransaction> {
   private readonly cores: ReadonlyMap<string, CoreServiceIdentityAuthority<Tx>>;
@@ -94,9 +95,12 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
     }
   }
   private async summary(tx: Tx, row: StoredServiceIdentity): Promise<ServiceIdentitySummary<ServiceOperationScope>> {
-    const now = await serviceClock(tx), credentials = await tx.$queryRaw<StoredServiceCredential[]>`
+    const now = await serviceClock(tx), credentials = await tx.$queryRaw<CredentialSummaryRow[]>`
       SELECT id,createdAt,expiresAt,revokedAt,lastUsedAt FROM service_identity_credentials
       WHERE tenantId=${row.tenantId} AND serviceId=${row.id} ORDER BY createdAt DESC,id DESC LIMIT 20`;
+    return this.projectSummary(row, now, credentials);
+  }
+  private projectSummary(row: StoredServiceIdentity, now: Date, credentials: readonly CredentialSummaryRow[]): ServiceIdentitySummary<ServiceOperationScope> {
     return { id: row.id, name: row.name, ownerUserId: row.ownerUserId, revision: row.revision,
       status: row.revokedAt ? "revoked" : row.expiresAt <= now ? "expired" : "active",
       expiresAt: row.expiresAt.toISOString(), revokedAt: row.revokedAt?.toISOString() ?? null,
@@ -224,8 +228,28 @@ export class ServiceIdentitiesApplication<Tx extends ServiceIdentityTransaction 
     return this.database.$transaction(tx => this.management.withCurrent(tx, async user => {
       const rows = await tx.$queryRaw<StoredServiceIdentity[]>`SELECT * FROM service_identities
         WHERE tenantId=${user.tenantId} AND id>${cursor ?? ""} ORDER BY id LIMIT 51`;
-      const items = [];
-      for (const row of rows.slice(0, SERVICE_IDENTITY_POLICY.pageSize)) items.push(await this.summary(tx, row));
+      const page = rows.slice(0, SERVICE_IDENTITY_POLICY.pageSize);
+      if (!page.length) return { items: [], nextCursor: null };
+      const credentials = new Map(page.map(row => [row.id, [] as CredentialSummaryRow[]]));
+      // MySQL 8.4逐项限量取20条，保留可用原历史索引的筛选/排序；不把整租户历史载入应用再截断。
+      // JSON参数固定为已读取页的ID，区间只用于索引；并发新增身份不能混入本页。
+      const history = await tx.$queryRaw<Array<CredentialSummaryRow & { serviceId: string }>>`
+        SELECT recent.serviceId,recent.id,recent.createdAt,recent.expiresAt,recent.revokedAt,recent.lastUsedAt
+        FROM (SELECT tenantId,id FROM service_identities
+          WHERE tenantId=${user.tenantId} AND id>=${page[0].id} AND id<=${page.at(-1)!.id}
+          AND JSON_CONTAINS(${JSON.stringify(page.map(row => row.id))},JSON_QUOTE(id))
+          ORDER BY id LIMIT 50) AS selectedIdentity
+        JOIN LATERAL (SELECT serviceId,id,createdAt,expiresAt,revokedAt,lastUsedAt FROM service_identity_credentials
+          WHERE tenantId=selectedIdentity.tenantId AND serviceId=selectedIdentity.id
+          ORDER BY createdAt DESC,id DESC LIMIT 20) AS recent ON TRUE
+        ORDER BY recent.serviceId,recent.createdAt DESC,recent.id DESC`;
+      for (const value of history) {
+        const selected = credentials.get(value.serviceId);
+        if (!selected || selected.length >= 20) throw new Error("service_credential_page_mismatch");
+        selected.push(value);
+      }
+      const now = await serviceClock(tx);
+      const items = page.map(row => this.projectSummary(row, now, credentials.get(row.id)!));
       return { items, nextCursor: rows.length > SERVICE_IDENTITY_POLICY.pageSize ? items.at(-1)!.id : null };
     }));
   }

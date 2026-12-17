@@ -3,11 +3,11 @@ import { ChevronRight, ClipboardList, FileCheck2, RefreshCw } from "lucide-react
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { corePageKey, corePageText, type CoreScopeReference } from "@rental-os/core-contracts";
+import { corePageKey, corePageText, type CoreManifest, type CoreScopeReference } from "@rental-os/core-contracts";
 import { usePlatformApplication } from "../../application-context";
 import { useAdminRuntime } from "../../runtime";
 import { useCoreSession } from "../../core/useCoreSession";
-import { useCoreScope } from "../../core/useCoreScope";
+import { useMemberCoreScope } from "../../core/useCoreScope";
 import { CorePageHostProvider, useCorePageHost } from "../../core/CorePage";
 import { useCoreRequest } from "../../core/useCoreRequest";
 import { coreWorkLocation, coreWorkReader, validateCoreWorkResult, type CoreWorkSource } from "../../core/work-sources";
@@ -26,7 +26,7 @@ function useSourceContainer(source: CoreWorkSource) {
     try { return agentTaskContainerKeyForCore(scope, getCoreContainer?.(source.coreId, source.pageId)); }
     catch { return null; }
   };
-  return { key: useSyncExternalStore(runtime.subscribe, read), read };
+  return { key: useSyncExternalStore(runtime.subscribe, read), read, catalogue };
 }
 
 /** Deliberate lookup on the business side. No result or query becomes model input. */
@@ -66,21 +66,21 @@ function LookupForm({ source, label, containerKey, current }: {
 /** Only mount the original scope reader for a validated container. An absent
  * container on a container-scoped Core must never trigger a tenant-wide query. */
 export function WorkSource(props: WorkSourceProps) {
-  const { key, read } = useSourceContainer(props.source);
+  const { key, read, catalogue } = useSourceContainer(props.source);
   const en = useLocale().locale === "en-US";
   const [, retry] = useState(0);
   if (key === null || props.expectedContainer !== undefined && key !== props.expectedContainer)
     return <Alert type="info" title={en ? "Check the business workspace" : "请核对当前业务空间"}
       action={<Button onClick={() => retry(n => n + 1)}>{en ? "Retry" : "重试"}</Button>} />;
-  return <BoundSource key={key} {...props} containerKey={key} read={read} />;
+  return <BoundSource key={key} {...props} catalogue={catalogue} containerKey={key} read={read} />;
 }
-function BoundSource({ source, query, presentation = "table", containerKey, read }: WorkSourceProps & {
-  containerKey: string; read(): string | null;
+function BoundSource({ source, query, presentation = "table", containerKey, read, catalogue }: WorkSourceProps & {
+  containerKey: string; read(): string | null; catalogue: ReturnType<typeof useCoreSession>;
 }) {
   const { pages, brandName } = usePlatformApplication();
-  const runtime = useAdminRuntime(), catalogue = useCoreSession(), { locale } = useLocale(), navigate = useNavigate();
+  const runtime = useAdminRuntime(), { locale } = useLocale(), navigate = useNavigate();
   const container: CoreScopeReference["container"] = containerKey ? JSON.parse(containerKey) : undefined;
-  const scope = useCoreScope(source.coreId, container);
+  const scope = useMemberCoreScope(catalogue, source.coreId, container);
   const page = pages?.get(corePageKey(source.coreId, source.pageId));
   const granted = catalogue.data?.cores.find(entry => entry.core.id === source.coreId);
   const business = useAgentWorkspaceControls().businessNames?.[source.coreId] ?? granted?.core.name;
@@ -94,7 +94,8 @@ function BoundSource({ source, query, presentation = "table", containerKey, read
           canAccess: (coreId, permissions) => coreId === source.coreId && scope.isCurrent() && scope.ready
             && read() === containerKey
             && catalogue.canAccess(coreId, permissions), navigate }}>
-          <WorkResults key={JSON.stringify([lifetimeKey, query, locale])} source={source} query={query} presentation={presentation} sourceTitle={title} expectedContainer={containerKey} />
+          <WorkResults key={JSON.stringify([lifetimeKey, query, locale])} source={source} query={query} presentation={presentation}
+            coreScope={granted?.core.scope} sourceTitle={title} expectedContainer={containerKey} />
         </CorePageHostProvider>
         : <Alert type="info" title={locale === "en-US" ? "This source is not ready" : "该工作来源尚未就绪"}
           description={locale === "en-US" ? "Open this Core to check its configuration and workspace." : "请进入该 Core 检查配置和当前空间。"} />}
@@ -103,10 +104,9 @@ function BoundSource({ source, query, presentation = "table", containerKey, read
   return presentation === "table" ? <ListSection title={title}>{content}</ListSection> : content;
 }
 
-function WorkResults({ source, query, presentation, sourceTitle, expectedContainer }: WorkSourceProps) {
+function WorkResults({ source, query, presentation, sourceTitle, expectedContainer, coreScope }: WorkSourceProps & { coreScope?: CoreManifest["scope"] }) {
   const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), runtime = useAdminRuntime(), { locale } = useLocale();
   const { getCoreContainer } = usePlatformApplication();
-  const coreScope = useCoreSession().data?.cores.find(entry => entry.core.id === source.coreId)?.core.scope;
   const [position, setPosition] = useState<{ page: number; cursors: Array<string | undefined> }>({ page: 0, cursors: [undefined] });
   const limit = 10, offset = position.page * limit, cursor = position.cursors[position.page], live = useRef(host); live.current = host;
   const active = useRef(true);

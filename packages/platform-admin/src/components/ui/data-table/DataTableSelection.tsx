@@ -14,7 +14,8 @@ export function useDataTableSelection(scope: string): [RowSelectionState, OnChan
   useEffect(() => setState(current => current.scope === scope ? current : { scope, rows: {} }), [scope]);
   const update = useCallback<OnChangeFn<RowSelectionState>>(updater => setState(current => {
     const previous = current.scope === scope ? current.rows : {};
-    return { scope, rows: typeof updater === "function" ? updater(previous) : updater };
+    const rows = typeof updater === "function" ? updater(previous) : updater;
+    return current.scope === scope && rows === previous ? current : { scope, rows };
   }), [scope]);
   return [state.scope === scope ? state.rows : {}, update];
 }
