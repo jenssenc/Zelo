@@ -419,22 +419,28 @@ function Home() {
     if (target) return <Navigate to={target.path} replace />;
   }
   const needsOnboarding = location.state?.needsTenantOnboarding === true;
-  const checkingCores = tenant && cores.isPending && cores.fetchStatus !== "paused";
+  const start = needsOnboarding ? onboardingPage ?? initialPage : initialPage;
+  const preferredKey = start && corePageKey(start.coreId, start.pageId);
+  const registeredAgent = agentInitialPage && pages?.get(corePageKey(agentInitialPage.coreId, agentInitialPage.pageId));
+  const agentTarget = registeredAgent && !registeredAgent.path.includes(":") ? registeredAgent : undefined;
+  const usesSharedAgent = Boolean(tenant && user && agentWorkspace && !agentPage && (agentWorkspaceChat || agentTaskSources?.length));
   const needsCoreDirectory = needsOnboarding || user?.isSaasAdmin;
+  // The public Agent readers reauthorize their own tenant session. When no
+  // registered landing depends on this directory, start them in parallel.
+  const checksRegisteredLanding = Boolean(agentTarget || (preferredKey && pages?.size) || usesSharedAgent);
+  const checkingCores = (needsCoreDirectory || checksRegisteredLanding) && tenant && cores.isPending && cores.fetchStatus !== "paused";
   if (checkingCores || needsCoreDirectory && (cores.isPending || cores.error))
     return <QueryState loading={cores.isPending} error={cores.error} onRetry={cores.refetch}>{null}</QueryState>;
-  const available = cores.data && cores.isCurrent() ? coreNavigationEntries(pages ?? new Map(), cores.data, locale) : [];
-  const start = needsOnboarding ? onboardingPage ?? initialPage : initialPage;
-  const preferred = start && available.find(page => page.key === corePageKey(start.coreId, start.pageId));
+  const available = (needsOnboarding || preferredKey) && pages?.size && cores.data && cores.isCurrent()
+    ? coreNavigationEntries(pages, cores.data, locale) : [];
+  const preferred = preferredKey ? available.find(page => page.key === preferredKey) : undefined;
   const fallback = preferred?.path ?? (needsOnboarding ? available[0]?.path : undefined) ?? "/work";
-  const agentTarget = agentInitialPage && pages?.get(corePageKey(agentInitialPage.coreId, agentInitialPage.pageId));
   if (!needsOnboarding && !user?.isSaasAdmin) {
-    if (agentTarget && !agentTarget.path.includes(":") && cores.canAccess(agentTarget.coreId, agentTarget.definition.permissions))
+    if (agentTarget && cores.canAccess(agentTarget.coreId, agentTarget.definition.permissions))
       return <Navigate to={agentTarget.path} replace />;
     if (tenant && agentPage && agentLanding && canManagePublicResource(user, "tenant", AI_PUBLIC_WORK_CENTER_PERMISSION))
       return <PublicAgentLanding readers={agentLanding} fallback={fallback} />;
-    if (tenant && user && agentWorkspace && !agentPage && (agentWorkspaceChat || agentTaskSources?.length))
-      return <SharedAgentLanding fallback={fallback} />;
+    if (usesSharedAgent) return <SharedAgentLanding fallback={fallback} />;
   }
   if (!user?.isSaasAdmin || fallback !== "/work") return <Navigate to={fallback} replace />;
   return <><PageHeading title={en ? "Workbench" : "工作台"} brandName={brandName} />
