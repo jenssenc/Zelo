@@ -1,6 +1,7 @@
 /** 公共后台外壳组合。业务路由、菜单和面包屑来自同一受控注册表，当前使用权来自服务端目录。 */
-import { ArrowLeftRight, Bell, House, LogOut, RefreshCw, WifiOff } from "lucide-react";
+import { ArrowLeftRight, Bell, House, LogOut, RefreshCw, ShieldCheck, WifiOff } from "lucide-react";
 import { AssistantMark, AssistantSpark } from "./components/AssistantMark";
+import { WorkspaceGoalContext, workspaceScope } from "./features/workbench/WorkspaceGoals";
 import { Breadcrumb } from "antd";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { PlatformApplicationContext, type PlatformAgentDraftTarget } from "./application-context";
@@ -555,6 +556,37 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   }) : [];
   const latestBusinesses = useRef(businessChoices);
   latestBusinesses.current = businessChoices;
+  const goalShelf = useContext(WorkspaceGoalContext);
+  const goalGrant = (coreId: string) => {
+    const grant = cores.data?.cores.find(entry => entry.core.id === coreId);
+    if (!grant || !cores.isCurrent(coreId) || !cores.canAccess(coreId, []) || !sameDraftSession()) return;
+    const user = session.user;
+    if (!user) return;
+    return JSON.stringify([user.tenantMembership, user.roleIds, user.organizationId, user.scope,
+      user.locationScope, user.dataScope, user.permissions, user.isPlatformAdmin, grant]);
+  };
+  useEffect(() => {
+    if (!goalShelf?.saved.length || !sameDraftSession() || !cores.data || !cores.isCurrent()) return;
+    for (const entry of goalShelf.saved) {
+      const group = coreWorkspaces?.[entry.coreId];
+      if (!group?.options.some(item => item.id === entry.workspace) || !cores.canAccess(entry.coreId, [])) {
+        goalShelf.retire(entry); continue;
+      }
+      if (group.value !== entry.workspace || entry.scope !== workspaceScope(coreWorkspaces)) continue;
+      if (entry.grant !== goalGrant(entry.coreId)) { goalShelf.retire(entry); continue; }
+      const current = draftStore.current, drafts = { ...current.drafts };
+      if (entry.goals.some(goal => goal.roleSkills?.some(skill => {
+        const status = capabilitySource.availability(skill.coreId, skill.key).state;
+        return status === "loading" || status === "failed" || status === "inactive";
+      }))) continue;
+      for (const goal of entry.goals) {
+        if (drafts[goal.key] || goal.roleSkills && !assistants.some(role => roleKey(role) === goal.key && roleCurrent(role))) continue;
+        drafts[goal.key] = { text: goal.text, roleSkills: goal.roleSkills, textRevision: Symbol() };
+      }
+      goalShelf.retire(entry);
+      updateDraftState({ ...current, drafts });
+    }
+  });
   const composerBusiness = agent && preset && !demo && !conversationId && !taskId && !admissionKey
     && capabilitySource.isCurrent(preset) ? businessChoices.find(item => item.id === preset.coreId) : undefined;
   const composerWorkspace = composerBusiness?.workspaces?.options.find(option => option.id === composerBusiness.workspaces?.value);
@@ -792,7 +824,17 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       return false;
     }
     const before = draftStore.current;
-    const chatDrafts = Object.values(before.drafts).some(hasDraftContent);
+    const grant = goalGrant(id);
+    const originScope = workspaceScope(coreWorkspaces);
+    const destination = workspaceScope(coreWorkspaces, { coreId: id, target: space });
+    const retain = goalShelf && grant && originScope && destination;
+    const goals = Object.entries(before.drafts).flatMap(([key, entry]) => {
+      if (!retain || !entry.text || entry.text.length > 4000 || entry.inlineOwner || entry.capability || entry.fields
+        || entry.note || entry.presentation || (key !== JSON.stringify(["assistant-home-goal"]) &&
+          !assistants.some(role => roleKey(role) === key && roleCurrent(role)))) return [];
+      return [{ key, text: entry.text, roleSkills: entry.roleSkills }];
+    });
+    const chatDrafts = Object.values(before.drafts).filter(hasDraftContent).length > goals.length;
     const name = group.options.find(option => option.id === space)?.name;
     const from = group.options.find(option => option.id === group.value)?.name;
     const discarding = chatDrafts || forms.dirty;
@@ -809,11 +851,15 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
             {from && <div><dt>{english ? "Current workspace" : "当前空间"}</dt><dd>{from}</dd></div>}
             <div><dt>{english ? "Destination" : "目标空间"}</dt><dd>{name}</dd></div>
           </dl>
+          {goals.length > 0 && <p>{english ? "Unsent goals stay in this tab. Return to this workspace before signing out or refreshing to resume them."
+            : "未发送的目标保留在本页，返回原空间可以继续编辑。刷新或退出登录后清除。"}</p>}
           {forms.dirty && <p role="alert">{english ? "Unsaved edits will be discarded." : "尚未保存的表单内容将被放弃。"}</p>}
           {chatDrafts && <p role="alert">{english ? "Unsent messages will be discarded. Saved tasks stay in the original workspace."
             : "未发送的对话草稿将被清空，已保存的任务仍属于原空间。"}</p>}
         </div>,
-        okText: discarding ? english ? "Discard and switch" : "放弃草稿并切换" : english ? "Confirm switch" : "确认切换",
+        okText: discarding ? goals.length ? english ? "Keep goals, discard other edits and switch" : "保留目标，放弃其余修改并切换"
+          : english ? "Discard and switch" : "放弃草稿并切换"
+          : goals.length ? english ? "Keep and continue" : "保留并继续" : english ? "Confirm switch" : "确认切换",
         cancelText: discarding ? english ? "Keep editing" : "继续编辑" : english ? "Cancel" : "取消" });
       const dismiss = () => dialog.destroy();
       sessionSignal.addEventListener("abort", dismiss, { once: true });
@@ -825,7 +871,8 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     if (!confirmed || !authorized || confirmed.name !== target.name || authorized.value !== group.value
       || authorized.options.find(option => option.id === group.value)?.name !== from
       || !authorized.options.some(option => option.id === space && option.name === name)
-      || !forms.current() || switchingSpace.current) return false;
+      || !forms.current() || switchingSpace.current || grant !== goalGrant(id)
+      || goals.some(goal => goal.roleSkills && !assistants.some(role => roleKey(role) === goal.key && roleCurrent(role)))) return false;
     // The host remounts the shell with a new epoch before the promise resolves.
     // Stage only the menu preference. Never write an identity or workspace ID.
     const stored = JSON.stringify({ coreId: id, paths: preference.paths });
@@ -836,7 +883,12 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       staged = true;
     } catch { /* Storage is optional. */ }
     switchingSpace.current = true; setSpacePhase("switching");
-    try { await authorized.onChange(space); }
+    try {
+      if (retain && grant && goalShelf && originScope && destination) await goalShelf.switchTo(
+        { coreId: id, workspace: group.value, scope: originScope, grant, goals }, destination,
+        () => authorized.onChange(space));
+      else await authorized.onChange(space);
+    }
     catch (error) {
       if (staged && sameDraftSession()) try {
         if (window.sessionStorage.getItem(preferenceKey) === stored) {
@@ -1115,6 +1167,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       } : undefined}
       actions={[
         { label: t("个人中心"), icon: <AnimatedIcon name="users" />, onSelect: () => navigate("/settings/profile") },
+        { label: english ? "Account security" : "账号安全", icon: <ShieldCheck size={16} />, onSelect: () => navigate("/settings/security") },
         { label: t("外观与音效"), icon: <HugeiconsIcon icon={Settings01Icon} strokeWidth={2} />,
           onSelect: () => navigate("/settings/appearance") },
         ...(canPlatformSettings ? [{ label: t("平台参数"), icon: <HugeiconsIcon icon={Settings01Icon} strokeWidth={2} />,

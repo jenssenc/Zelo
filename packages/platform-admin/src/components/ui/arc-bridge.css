@@ -1,11 +1,11 @@
 /* Integration overrides only. Vendor component CSS/motion stays unchanged. */
 :root {
-  --radius-control: var(--rental-ui-radius-button, 18px);
-  --radius-panel: var(--rental-ui-radius-container, 26px);
-  --radius-surface: 34px;
+  --radius-control: var(--rental-ui-radius-button, 8px);
+  --radius-panel: var(--rental-ui-radius-container, 12px);
+  --radius-surface: var(--rental-ui-radius-container, 12px);
   --font-body: var(--rental-typography-font-family);
   --font-display: var(--rental-typography-font-family);
-  --focus-ring: var(--accent);
+  --focus-ring: var(--accent-strong);
 }
 [data-rental-arc-action] { border-radius: var(--rental-ui-radius-button, 18px); }
 [data-rental-arc-action][data-button-kind="secondary"] {

@@ -10,6 +10,7 @@ import { isTenantLoginAliasPath, resolveLoginTenantCode } from "./features/auth/
 import { BrandIconProvider } from "./app/BrandIconProvider";
 import { AdminUiProvider } from "./AdminUiProvider";
 import { PlatformShell, type PlatformShellProps } from "./PlatformShell";
+import { WorkspaceGoals } from "./features/workbench/WorkspaceGoals";
 import { coreNavigationMessage } from "./coreNavigationMessage";
 import { WorkbenchPage, WorkNavigationTracker } from "./features/workbench/WorkbenchPage";
 import { AgentSkills, AssistantDesk, PersonalWork, AgentWorkbench } from "./features/workbench/AgentWorkbench";
@@ -182,7 +183,7 @@ function ProtectedLayout() {
   }} />;
   if (state.user.mustChangePassword) return <PasswordChangeGate onChange={session.changePassword} />;
   const hasBusinessMenu = Boolean(cores.data && coreNavigationEntries(pages ?? new Map(), cores.data, locale).length);
-  return <AgentCapabilityDirectoryProvider key={session.currentSessionEpoch()} enabled={Boolean(options.agentPage || options.agentWorkspace
+  return <WorkspaceGoals groups={coreWorkspaces} ready={!!cores.data && cores.isCurrent()}><AgentCapabilityDirectoryProvider key={session.currentSessionEpoch()} enabled={Boolean(options.agentPage || options.agentWorkspace
     && (options.agentWorkspaceChat || options.agentCapabilitySource || options.agentCapabilities?.length))}
     acceptsConversation={options.acceptsConversation} hasConversationSource={options.hasConversationSource}
     preview={Boolean(options.agentDemo && options.agentCapabilitySource === "preview")} presets={options.agentCapabilities} pages={pages ?? new Map()}>
@@ -198,7 +199,7 @@ function ProtectedLayout() {
     getCoreContainer={options.getCoreContainer}
     publicSections={applicationPublicSections(options, state.user, !state.user.isSaasAdmin && !hasBusinessMenu)}>
     <WorkspaceRouteReady><Outlet key={session.currentSessionEpoch()} /></WorkspaceRouteReady>
-  </Shell></AgentCapabilityDirectoryProvider>;
+  </Shell></AgentCapabilityDirectoryProvider></WorkspaceGoals>;
 }
 
 function AgentWorkspace() {

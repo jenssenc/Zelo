@@ -285,9 +285,20 @@ export function createThemeConfig(mode: AppearanceMode, tenantThemeColor?: strin
     cssVar: { key: "rental-os", prefix: "rental" },
     token: {
       colorPrimary: primaryColor,
+      colorPrimaryHover: palette.primaryHover,
+      colorPrimaryActive: palette.primaryHover,
+      colorPrimaryBg: palette.hover,
+      colorPrimaryBgHover: palette.selected,
+      colorPrimaryBorder: palette.strongBorder,
+      colorPrimaryText: palette.link,
+      colorPrimaryTextHover: palette.link,
+      colorPrimaryTextActive: palette.link,
+      colorBgMask: "rgba(0, 0, 0, 0.46)",
       colorInfo: ADMIN_STATUS_COLORS[mode === "dark" ? "dark" : "light"].info[0],
       // Link、文字按钮消费校准后的高对比品牌文字色，深浅模式下均清晰锐利。
       colorLink: palette.link,
+      colorLinkHover: palette.link,
+      colorLinkActive: palette.link,
       // Supply complete pairs: algorithm-derived pastel aliases can otherwise
       // turn into muddy green/grey in compatibility notices and status dots.
       ...Object.fromEntries(Object.entries({ Success: "success", Warning: "warning", Error: "error", Info: "info" } as const).flatMap(([name, tone]) => {
@@ -338,6 +349,10 @@ export function createThemeConfig(mode: AppearanceMode, tenantThemeColor?: strin
       },
       Menu: {
         activeBarBorderWidth: 0,
+        itemSelectedBg: palette.selected,
+        itemSelectedColor: palette.foreground,
+        itemHoverBg: palette.hover,
+        itemActiveBg: palette.selected,
         itemBg: "transparent",
         subMenuItemBg: "transparent",
         // 二级全部常显后侧栏很长，行高压到 36 让首屏多放两三项；
@@ -354,13 +369,14 @@ export function createThemeConfig(mode: AppearanceMode, tenantThemeColor?: strin
       // 录入控件（输入组）独立圆角：与按钮/容器分档，表单里输入框可单独设方/圆。
       Input: { ...inputRadii },
       InputNumber: { ...inputRadii },
-      Select: { ...inputRadii },
+      Select: { ...inputRadii, optionSelectedBg: palette.selected, optionSelectedColor: palette.foreground, optionActiveBg: palette.hover },
       DatePicker: { ...inputRadii },
       Cascader: { ...inputRadii },
       TreeSelect: { ...inputRadii },
       Mentions: { ...inputRadii },
       // Same scale as UIArc, including explicit small/large and fallback links.
-      Button: { paddingInline: ADMIN_CONTROL_PADDING.default, paddingInlineSM: ADMIN_CONTROL_PADDING.small, paddingInlineLG: ADMIN_CONTROL_PADDING.large, borderRadius: button, borderRadiusLG: button, borderRadiusSM: Math.max(4, Math.round(button * 0.75)) },
+      Button: { primaryColor: palette.primaryInk, primaryShadow: "0 1px 2px rgb(0 0 0 / 10%)",
+        paddingInline: ADMIN_CONTROL_PADDING.default, paddingInlineSM: ADMIN_CONTROL_PADDING.small, paddingInlineLG: ADMIN_CONTROL_PADDING.large, borderRadius: button, borderRadiusLG: button, borderRadiusSM: Math.max(4, Math.round(button * 0.75)) },
       Table: {
         cellPaddingBlock: ADMIN_TABLE_METRICS.cellPaddingBlock,
         cellPaddingInline: 8,

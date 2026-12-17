@@ -73,7 +73,7 @@
 .expandControl { display: inline-flex; justify-content: center; align-items: center; width: var(--rental-control-height-toolbar); height: var(--rental-control-height-toolbar); padding: 0; border: 0; background: transparent; color: inherit; border-radius: var(--rental-ui-radius-button); cursor: pointer; }
 .expandControl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .root[data-compact-header] { --table-header-height: var(--rental-table-compact-header-height); }
-.root[data-compact-header] .table thead th { height: var(--table-header-height); padding-block: 0; background: var(--surface); color: var(--text-secondary); }
+.root[data-compact-header] .table thead th { height: var(--table-header-height); padding-block: 0; background: var(--ux-head); color: var(--text-secondary); }
 .viewport { position: relative; min-width: 0; }
 .scroll { position: relative; overflow: auto; max-width: 100%; isolation: isolate; border: 1px solid var(--border); border-radius: var(--rental-ui-radius-container); container: table-viewport / inline-size; }
 .table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; color: var(--rental-content-primary); font-size: var(--rental-list-primary-size); line-height: var(--rental-list-primary-line-height); }
@@ -114,7 +114,7 @@
 .table th[data-pinned], .table td[data-pinned] { background: var(--surface); }
 .table [data-pinned="right"] { border-inline-start: 1px solid var(--border); }
 .scroll { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; overscroll-behavior-inline: contain; }
-.scroll[data-scroll-y] .table thead th { position: sticky; top: 0; z-index: 2; background: var(--surface-muted); }
+.scroll[data-scroll-y] .table thead th { position: sticky; top: 0; z-index: 2; background: var(--ux-head); }
 .scroll[data-scroll-y] .table thead th[data-pinned] { z-index: 3; }
 .table tbody tr:hover > td { background: var(--rental-content-hover); }
 .table tbody td { transition: background-color var(--duration-fast) var(--ease-standard); }
@@ -285,7 +285,7 @@
 :global(.app-frame-stage[data-tenant-console]) .root .table thead th {
   height: 40px; background: var(--ux-head); color: var(--rental-shell-secondary);
 }
-:global(.app-frame-stage[data-tenant-console]) .scroll { border-radius: 12px; border-color: var(--rental-shell-border); }
+:global(.app-frame-stage[data-tenant-console]) .scroll { border-radius: var(--rental-ui-radius-container); border-color: var(--rental-shell-border); }
 :global(.app-frame-stage[data-tenant-console]) .root .table :global([data-rental-arc-button][data-button-kind="link"]:not([data-button-danger]):not(:disabled)) { color: var(--rental-sidebar-selected-ink); }
 :global(.app-frame-stage[data-tenant-console]) .statusPill {
   color: var(--table-status-color); background: color-mix(in srgb, currentColor 9%, transparent);

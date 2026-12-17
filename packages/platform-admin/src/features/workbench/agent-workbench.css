@@ -530,10 +530,10 @@
 .agent-welcome-actions button:last-child { margin-inline-start: 8px; }
 .agent-welcome-actions button:hover { text-decoration: underline; }
 .agent-quick-roles, .home-work-card, .agent-quick-links li {
-  border: 1px solid var(--rental-shell-border); border-radius: 12px; box-shadow: var(--ux-panel-shadow);
+  border: 1px solid var(--rental-shell-border); border-radius: var(--rental-ui-radius-container); box-shadow: var(--ux-panel-shadow);
 }
 .agent-quick-roles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); padding: 8px 0; }
-.agent-quick-roles button { background: none; position: relative; display: flex; align-items: center; text-align: start; gap: 12px; border: none; cursor: pointer; padding: 9px clamp(12px,1.45vw,28px); min-height: 68px; border-radius: 8px; min-width: 0; color: inherit; }
+.agent-quick-roles button { background: none; position: relative; display: flex; align-items: center; text-align: start; gap: 12px; border: none; cursor: pointer; padding: 9px clamp(12px,1.45vw,28px); min-height: 68px; border-radius: var(--rental-ui-radius-button); min-width: 0; color: inherit; }
 .agent-quick-roles button + button::before { content: ""; position: absolute; inset: 25% auto 25% 0; border-inline-start: 1px solid var(--rental-shell-border); }
 .agent-quick-roles button:hover, .agent-quick-links li:hover { background: var(--ux-head); color: var(--rental-sidebar-selected-ink); }
 .agent-quick-roles button > span:first-of-type { min-width: 0; flex: 1; }
@@ -661,7 +661,7 @@
 .home-source .agent-source-empty { padding: 0; }
 .home-source > div:last-child { margin-left: auto; }
 .home-entry { width: 100%; color: var(--rental-shell-secondary); gap: 12px; font-size: 14px; }
-.home-entry > svg:first-child { width: 28px; height: 28px; padding: 5px; color: var(--rental-sidebar-selected-ink); border-radius: 8px; }
+.home-entry > svg:first-child { width: 28px; height: 28px; padding: 5px; color: var(--rental-sidebar-selected-ink); border-radius: var(--rental-ui-radius-button); }
 .home-entry:last-child > svg:first-child { color: var(--ux-jade); }
 .home-entry > svg:last-child { width: 15px; margin-left: auto; color: var(--rental-shell-muted); }
 .home-approval-links li::before { content: ""; width: 8px; height: 8px; margin-inline: 10px; background: currentColor; box-shadow: 0 0 0 5px color-mix(in srgb,currentColor 10%,transparent); }

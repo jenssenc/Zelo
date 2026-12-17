@@ -1,7 +1,7 @@
 /** Shared account presentation and browser preferences. Identity and permitted
  * business commands remain with the host; this view has no auth-store imports. */
 import { useRef, useState, type ReactNode } from "react";
-import { ChevronsUpDown, Ellipsis } from "lucide-react";
+import { Ellipsis } from "lucide-react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Logout01Icon, UnfoldMoreIcon, SunMoonIcon, LanguageSkillIcon } from "@hugeicons/core-free-icons";
 import { useLocale, type AdminLocale } from "../../app/locale";
@@ -32,7 +32,7 @@ export function NativeAccountMenuView({ name, account, role, compact = true, ver
   const select = (action: ShellAccountAction) => { action.onSelect(); setOpenMobile(false); };
   return <SidebarMenu><SidebarMenuItem><DropdownMenu>
     <DropdownMenuTrigger aria-label={`${t("账号菜单")}, ${name}`} render={<SidebarMenuButton size="lg" className={`${compact ? "rental-account-trigger " : ""}data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground`} />}>
-      {identity(role || account)}{version ? <Ellipsis size={16} className="rental-account-chevron" aria-hidden="true" /> : compact ? <ChevronsUpDown size={14} strokeWidth={1.75} className="rental-account-chevron" aria-hidden="true" /> : <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={2} className="ml-auto size-4" />}
+      {identity(role || account)}{version || compact ? <Ellipsis size={16} className="rental-account-chevron" aria-hidden="true" /> : <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={2} className="ml-auto size-4" />}
     </DropdownMenuTrigger>
     <DropdownMenuContent className="rental-account-menu w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg" side={isMobile ? "top" : "right"} align="end" sideOffset={4}>
       <DropdownMenuGroup><DropdownMenuLabel className="p-0 font-normal"><div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">{identity(account)}</div>{version}</DropdownMenuLabel></DropdownMenuGroup>

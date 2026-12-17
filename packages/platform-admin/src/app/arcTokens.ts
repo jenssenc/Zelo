@@ -52,13 +52,32 @@ function relativeLuminance(hex: string) {
   return toLinear(r) * .2126 + toLinear(g) * .7152 + toLinear(b) * .0722;
 }
 
-/** 蓝/紫/青/绿/红等饱和品牌色稳定使用白字；仅高明度浅色或亮黄/琥珀色使用深墨字，避免蓝底黑字与悬停闪色。 */
+/** Compare rendered sRGB, including clipped custom colors. Near the crossover
+ * even the usual dark grey can miss 4.5:1, so keep pure black as a last resort. */
 function contrastInk(hex: string) {
-  const { l, h } = hexToOklch(hex);
-  const luminance = relativeLuminance(hex);
-  const brightYellow = h >= 62 && h <= 118 && l >= .68;
-  if (luminance >= .40 || l >= .76 || brightYellow) return ADMIN_NEUTRAL_COLORS.light.foreground;
-  return "#FFFFFF";
+  const luminance = relativeLuminance(hex) + .05;
+  if (1.05 / luminance >= 4.5) return "#FFFFFF";
+  const dark = ADMIN_NEUTRAL_COLORS.light.foreground;
+  return luminance / (relativeLuminance(dark) + .05) >= 4.5 ? dark : "#000000";
+}
+
+/** Keep the label readable across the entire gradient and while pressing.
+ * Change lightness only when a stop would require the opposite foreground. */
+function readableStop(lightness: number, chroma: number, hue: number, ink: string) {
+  const white = ink === "#FFFFFF", inkY = relativeLuminance(ink) + .05;
+  const readable = (color: string) => {
+    const y = relativeLuminance(color) + .05;
+    return (white ? inkY / y : y / inkY) >= 4.5;
+  };
+  const target = oklchToHex(lightness, chroma, hue);
+  if (readable(target)) return target;
+  let good = white ? 0 : 1, bad = lightness;
+  for (let i = 0; i < 10; i++) {
+    const mid = (good + bad) / 2;
+    if (readable(oklchToHex(mid, chroma, hue))) good = mid;
+    else bad = mid;
+  }
+  return oklchToHex(good, chroma, hue);
 }
 
 /** 从默认品牌色或账户自定义色派生浅/深双模式色阶，避免一套 HEX 硬套两种底色。 */
@@ -106,8 +125,8 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
     // 深色模式下亮黄/琥珀保留通透金色（配深字），其余饱和色保持饱满中深明度（配白字不漂白）。
     const solidL = brightYellow ? clamp(l - .02, .72, .80) : clamp(l < .50 ? l + .04 : l, .50, .57);
     const solid = oklchToHex(solidL, Math.min(c, .22), h);
-    const solidHover = oklchToHex(brightYellow ? Math.min(.84, solidL + .04) : Math.min(.62, solidL + .045), Math.min(c, .21), h);
     const solidInk = contrastInk(solid);
+    const solidHover = readableStop(brightYellow ? Math.min(.84, solidL + .04) : Math.min(.62, solidL + .045), Math.min(c, .21), h, solidInk);
     return {
       accent,
       hover: oklchToHex(Math.min(.84, accentL + .05), Math.min(c, .165), h),
@@ -128,7 +147,7 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
   const accentL = hexToOklch(accent).l;
   const strongMaxL = warmBrightHue ? .45 : .48;
   const strong = accentL > strongMaxL ? oklchToHex(strongMaxL, Math.min(c, .22), h) : accent;
-  const hover = oklchToHex(Math.max(.28, accentL - .055), Math.min(.28, c * 1.04), h);
+  const hover = readableStop(Math.max(.28, accentL - .055), Math.min(.28, c * 1.04), h, contrastInk(accent));
   const controlOn = accentL > .72 ? oklchToHex(.64, c, h) : accent;
   const ink = contrastInk(accent);
   const controlInk = contrastInk(controlOn);
@@ -177,6 +196,8 @@ export function getArcPalette(dark: boolean, tenantColor?: string | null) {
   return {
     custom,
     primary: scale.solid,
+    primaryInk: scale.solidForeground,
+    primaryHover: scale.solidHover,
     link: scale.strong,
     accent: scale.accent,
     ...base,
@@ -221,23 +242,24 @@ function deriveGradientTokens(solidHex: string, dark: boolean) {
 
   // 四段非线性横扫曲线：0–28% 保持纯正饱和基色，50% +0.036L / 0.94C，75% +0.078L / 0.84C，100% +0.118L / 0.74C。
   const baseL = clamp(l, .42, .74);
-  const s0 = oklchToHex(baseL, c, h);
-  const s50 = oklchToHex(clamp(baseL + .036, .45, .84), c * .94, h);
-  const s75 = oklchToHex(clamp(baseL + .078, .49, .88), c * .84, h);
-  const s100 = oklchToHex(clamp(baseL + .118, .53, .92), c * .74, h);
+  const stop = (value: number, saturation: number) => readableStop(value, saturation, h, foreground);
+  const s0 = stop(baseL, c);
+  const s50 = stop(clamp(baseL + .036, .45, .84), c * .94);
+  const s75 = stop(clamp(baseL + .078, .49, .88), c * .84);
+  const s100 = stop(clamp(baseL + .118, .53, .92), c * .74);
 
   const hoverBaseL = clamp(baseL + .024, .44, .77);
-  const h0 = oklchToHex(hoverBaseL, Math.min(.27, c * 1.01), h);
-  const h50 = oklchToHex(clamp(hoverBaseL + .036, .48, .86), c * .93, h);
-  const h75 = oklchToHex(clamp(hoverBaseL + .078, .52, .90), c * .83, h);
-  const h100 = oklchToHex(clamp(hoverBaseL + .118, .56, .94), c * .72, h);
+  const h0 = stop(hoverBaseL, Math.min(.27, c * 1.01));
+  const h50 = stop(clamp(hoverBaseL + .036, .48, .86), c * .93);
+  const h75 = stop(clamp(hoverBaseL + .078, .52, .90), c * .83);
+  const h100 = stop(clamp(hoverBaseL + .118, .56, .94), c * .72);
 
-  const a0 = oklchToHex(clamp(baseL - .025, .36, .70), Math.min(.27, c * 1.03), h);
-  const a100 = oklchToHex(clamp(baseL + .085, .48, .86), c * .78, h);
+  const a0 = stop(clamp(baseL - .025, .36, .70), Math.min(.27, c * 1.03));
+  const a100 = stop(clamp(baseL + .085, .48, .86), c * .78);
 
   // 半饱和通透描边（复刻原图 y0 边线：饱和度约 0.54×，明度贴近基色，清晰而不压暗）。
   const border = oklchToHex(clamp(baseL + (dark ? .06 : .02), .34, .82), c * .54, h);
-  const hoverForeground = contrastInk(h0);
+  const hoverForeground = foreground;
   const topRim = whiteInk ? "rgb(255 255 255 / .28)" : "rgb(255 255 255 / .52)";
   const hoverTopRim = whiteInk ? "rgb(255 255 255 / .36)" : "rgb(255 255 255 / .60)";
   const innerRim = whiteInk ? "rgb(255 255 255 / .15)" : "rgb(255 255 255 / .30)";
@@ -287,7 +309,7 @@ export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColo
     "--accent-solid": scale.solid,
     "--accent-solid-hover": scale.solidHover,
     "--accent-solid-foreground": scale.solidForeground,
-    "--accent-solid-hover-foreground": contrastInk(scale.solidHover),
+    "--accent-solid-hover-foreground": scale.solidForeground,
     // UIArc uses these aliases for whole options, rows and menus. Keep only the control itself colored.
     "--accent-subtle": palette.hover,
     "--accent-subtle-strong": palette.selected,
