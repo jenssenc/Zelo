@@ -1,7 +1,7 @@
 /** 所选 schema 的离线源码类型检查。只读依赖；Prisma 5.22 官方 WASM/DMMF 和
  * client generator 只在内存生成声明，compilerHost 禁止落盘。不启动 Client、引擎、
  * 应用或连接数据库；此检查不代替独立包构建或实际数据库结构验收。
- * node scripts/check-selected-prisma-types.cjs --deps <node_modules> --mode rental|rental-ai|platform <入口.ts>...
+ * node scripts/check-selected-prisma-types.cjs --deps <node_modules> --mode rental|rental-ai|platform|platform-ai <入口.ts>...
  * 显式传 --config 且省略源码入口时，使用该 tsconfig 的完整文件集，包含继承的声明。
  */
 const fs = require('node:fs');
@@ -20,8 +20,8 @@ for (let index = 0; index < args.length; index++) {
   else if (args[index].startsWith('--')) throw new Error(`未知选项 ${args[index]}`);
   else entries.push(args[index]);
 }
-if (!['rental', 'rental-ai', 'platform'].includes(mode) || !dependencyDirectory || !configPath || (!entries.length && !explicitConfig)) {
-  throw new Error('须指定 rental/rental-ai/platform、只读依赖目录及源码入口或明确的 --config');
+if (!['rental', 'rental-ai', 'platform', 'platform-ai'].includes(mode) || !dependencyDirectory || !configPath || (!entries.length && !explicitConfig)) {
+  throw new Error('须指定 rental/rental-ai/platform/platform-ai、只读依赖目录及源码入口或明确的 --config');
 }
 const deps = slash(dependencyDirectory), requireDeps = createRequire(deps + '/typescript/package.json');
 const ts = requireDeps('typescript');
@@ -99,7 +99,7 @@ function load(file) {
 }
 const publicSchema = fs.readFileSync(root + '/apps/platform-api/prisma/schema.prisma', 'utf8');
 let selectedSchema = publicSchema;
-if (mode !== 'platform') {
+if (mode === 'rental' || mode === 'rental-ai') {
   selectedSchema = load(root + '/packages/core-contracts/src/prisma.ts').composeCorePrismaSchema(publicSchema, [{
     id: 'rental', schema: fs.readFileSync(root + '/packages/rental-core/prisma/schema.prisma', 'utf8'),
     publicRelations: load(root + '/packages/rental-core/src/prisma-public-relations.ts').RENTAL_PRISMA_PUBLIC_RELATIONS
@@ -111,6 +111,12 @@ if (mode === 'rental-ai') {
     [item.file, fs.readFileSync(root + '/packages/ai-native-data/' + item.file)])));
   selectedSchema = load(root + '/packages/ai-native-data/src/prisma-schema.ts').composeAiNativePrismaSchema(selectedSchema, contribution);
 }
+if (mode === 'platform-ai') {
+  const data = load(root + '/packages/ai-native-data/src/public-data.ts');
+  const contribution = data.createPublicAiDataContribution(new Map(data.PUBLIC_AI_DATA_FILES.map(item =>
+    [item.file, fs.readFileSync(root + '/packages/ai-native-data/' + item.file)])));
+  selectedSchema = data.composePublicAiPrismaSchema(publicSchema, contribution);
+}
 function declaration(label, schema, file) {
   const dmmf = JSON.parse(wasm.get_dmmf(JSON.stringify({ prismaSchema: schema, noColor: true })));
   const text = generator.dmmfToTypes(generator.externalToInternalDmmf(dmmf))
@@ -119,9 +125,10 @@ function declaration(label, schema, file) {
   schemas.push({ schema: label, sha256: createHash('sha256').update(schema).digest('hex'),
     models: dmmf.datamodel.models.length, enums: dmmf.datamodel.enums.length });
 }
-const selectedFile = root + '/apps/rental-api/generated/client/index.d.ts';
+const publicFile = root + '/apps/platform-api/generated/client/index.d.ts';
+const selectedFile = mode === 'platform-ai' ? publicFile : root + '/apps/rental-api/generated/client/index.d.ts';
 declaration(mode, selectedSchema, selectedFile);
-declaration('public', publicSchema, root + '/apps/platform-api/generated/client/index.d.ts');
+if (mode !== 'platform-ai') declaration('public', publicSchema, publicFile);
 packageAliases['@prisma/client'] = [selectedFile];
 packageAliases['@prisma/client/runtime/library'] = [deps + '/@prisma/client/runtime/library.d.ts'];
 const mapped = file => {

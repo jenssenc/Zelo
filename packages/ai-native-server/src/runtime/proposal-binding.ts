@@ -49,7 +49,8 @@ export function createAiProposalBinding(catalogue: ProposalCatalogue) {
   const identitySchema = z.object({ audience, scope, actor }).refine(value => {
     if (value.actor.kind === "saas_admin") return value.audience === "operator" && value.scope.kind === "platform";
     if (value.scope.kind === "platform") return false;
-    return value.actor.kind === "customer" ? value.audience === "client" : value.audience === "operator" || value.audience === "staff";
+    return value.actor.kind === "customer" ? value.audience === "client" : value.audience === "operator" || value.audience === "staff"
+      || value.audience === "client" && value.scope.kind === "tenant";
   });
   const scopeKey = (value: AiExecutionScope) => JSON.stringify(value.kind === "platform" ? [value.kind]
     : value.kind === "tenant" ? [value.kind, value.tenantId] : [value.kind, value.tenantId, value.workspaceId]);

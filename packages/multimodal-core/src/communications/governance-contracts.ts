@@ -1,0 +1,18 @@
+/** 原治理草稿的不可变引用和共享释放依据；不复制工单或财务账。独立于事项服务，避免合同初始化成环。 */
+import { z } from "zod";
+import { OperationsRow } from "../reporting/operations/contracts";
+const Id = z.string().uuid(), User = z.string().min(1).max(191), Hash = z.string().regex(/^[a-f0-9]{64}$/);
+export const GovernanceSupportReference = z.object({
+  enterpriseId: Id, draftId: Id, draftRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 2),
+  operationId: Id, contentHash: Hash, authorityVersion: Hash,
+  responsibilityReference: z.string().min(1).max(191), responsibilityVersion: z.string().min(1).max(191),
+  audience: z.object({ visibility: z.literal("support_shared"), requesterUserId: User,
+    currentEnterpriseId: Id.nullable(), currentAssigneeUserId: User, pendingEnterpriseId: Id, pendingAssigneeUserId: User }).strict(),
+  releases: z.array(z.object({ source: OperationsRow.pick({ enterpriseId: true, dataset: true, id: true, revision: true, sourceVersion: true }).strict(),
+    reference: z.string().min(1).max(191), version: Hash }).strict()).min(1).max(20)
+}).strict();
+export type GovernanceSupportReference = z.infer<typeof GovernanceSupportReference>;
+export const GovernanceSupportView = z.object({ category: z.enum(["data_quality", "organization", "cooperation", "complaint"]),
+  requirement: z.string().min(1).max(2000), evidence: z.string().min(1).max(2000),
+  sources: z.array(OperationsRow).min(1).max(20) }).strict();
+export type GovernanceSupportView = z.infer<typeof GovernanceSupportView>;

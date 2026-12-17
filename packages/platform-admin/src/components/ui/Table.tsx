@@ -273,7 +273,7 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
   return <div data-copilot-list="" data-copilot-source={props.caption} className={`${styles.root} ${selectedRows.length ? capabilityStyles.reserved : ""} ${props.className ?? ""}`} style={props.style}>
     {props.title?.(pageRows)}
     <DataTableToolbar table={table} label={id => labels[id] ?? id} onRefresh={props.onRefresh ?? undefined} busy={loading} controls={props.toolbar} heading={props.toolbarHeading}
-      sortDisabled={!table.getAllLeafColumns().some(column => column.getCanSort())}
+      hideSort={props.sorting === false} sortDisabled={!table.getAllLeafColumns().some(column => column.getCanSort())}
       sortHint={remote && !props.onChange ? t("排序沿用服务端默认顺序") : undefined} note={props.toolbarNote}
       hideColumns={Boolean(props.cardView && view === "cards")} extra={<>
         <ListTransferTools config={exportConfig} rows={remote ? pageRows : table.getPrePaginationRowModel().rows.map(row => row.original)} busy={loading} importConfig={props.importConfig} />

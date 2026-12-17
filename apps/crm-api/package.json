@@ -36,13 +36,17 @@
   },
   "peerDependencies": {
     "@rental-os/rental-api": "0.1.0",
-    "@rental-os/rental-core": "0.2.2"
+    "@rental-os/rental-core": "0.2.2",
+    "@rental-os/multimodal-core": "0.1.0"
   },
   "peerDependenciesMeta": {
     "@rental-os/rental-api": {
       "optional": true
     },
     "@rental-os/rental-core": {
+      "optional": true
+    },
+    "@rental-os/multimodal-core": {
       "optional": true
     }
   }

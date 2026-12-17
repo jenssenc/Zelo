@@ -1,5 +1,7 @@
 /** 公共文件SDK的唯一入口。宿主提供实际业务权威、事务和配置，导入本出口不登记HTTP或启动扫描。 */
 export { FileStoragePrimitives, MAX_FILE_BYTES } from "./file-storage-primitives";
+export { FileContentReader } from "./file-content-reader";
+export type { FileContentReadSnapshot, FileContentReadParticipants, FileContentReadAudit, FileContentReadResult } from "./file-content-reader";
 export { s3ObjectReadRequest } from "./s3-object-read-request";
 export { FileStorageRepository, fileAssetSummary } from "./file-storage.repository";
 export type { FileUploadFacts } from "./file-storage.repository";
@@ -25,6 +27,8 @@ export type { FileDownloadAsset, FileDownloadAccess, FileDownloadAudit, FileDown
 export { FileStorageApplication } from "./file-storage.application";
 export type { FileStorageApplicationParticipants } from "./file-storage.application";
 export type { FileStorageApplicationTransaction, FileActivationTransaction } from "./file-storage.application-store";
+export { holdActiveFileVersionIn } from "./file-active-version";
+export type { FileActiveVersionTransaction } from "./file-active-version";
 export type { FileStorageAuthority, FileStorageBinding, FileUploadAuthorityContext, FileAssetAuthorityContext, FileCompletionAuthorityContext } from "./file-storage-authority";
 export { FileLedgerApplication, createSimulationFileAsset } from "./file-ledger";
 export type { FileLedgerAuthority, FileLedgerStorage, FileLedgerParticipants, FileLedgerMetadataStore } from "./file-ledger";

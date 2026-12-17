@@ -113,6 +113,21 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
     if (!rows[0]) throw new NotFoundException("尚未找到本次提交，请保留原邀请操作键核对");
     return this.view(rows[0]);
   }
+  /** 仅供服务端继续原邀请办理。接受后只能绑定原事务创建的账号，不能按邮箱反查猜测。 */
+  async readBindingByKey(key: string) {
+    const { tenantId } = await this.requireManager();
+    const [row] = await this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations
+      WHERE tenantId = ${tenantId} AND idempotencyKey = ${key} LIMIT 1`);
+    if (!row) throw new NotFoundException("未取得原邀请，请保留原键核对");
+    if (row.status === "accepted") this.assertAccepted(row);
+    const access = snapshot(row), invitation = await this.view(row);
+    return { tenantId, invitedBy: row.invitedBy, email: row.email, organizationId: access.organizationId,
+      roleIds: access.roleIds, workspaceAccessCount: access.workspaceAccesses.length, status: invitation.status,
+      deliveryStatus: invitation.deliveryStatus, acceptedUserId: row.status === "accepted" ? row.acceptedUserId : null };
+  }
+  async currentInvitationManager() {
+    return this.requireManager();
+  }
   async send(input: InviteTenantOperatorRequest) {
     const actor = await this.requireManager(), email = normalizeEmail(input.email);
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u.test(input.idempotencyKey)) throw new BadRequestException("邀请操作键无效");

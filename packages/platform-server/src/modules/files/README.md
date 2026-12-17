@@ -2,6 +2,10 @@
 
 本模块提供公共文件应用、字节处理、格式校验、元数据、上传会话及原回执。Core通过受控宿主登记自己的真实业务权威，再调用同一创建、完成、下载、删除和清理实现。原组合继续提供当前身份、业务授权及专用资料裁定。[模块出口](index.ts) · [原消费者](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/file-storage.runtime.service.ts)
 
+业务保存附件引用时，可在已授权的原事务调用 [holdActiveFileVersionIn](file-active-version.ts)。它按原 Session→File 顺序持有共享锁，核 completed 原会话及完整 active 冻结版本，直到外层事务提交；不授权业务、不修改文件状态、不调用对象存储。调用前仍须完成当前主体/Core/业务对象授权。
+
+创建响应丢失时，公共应用的 `observeUpload(tenantId,{idempotencyKey}|{sessionId},owner)` 只读取原定位和当前权威下的状态；缺原键返回 undefined，返回值不含上传地址，不签名、续期、重放创建或访问存储配置。原 `readUploadReceipt` 保留有效 pending 会话续签 PUT 的既有语义，需要纯观察的消费者须使用 `observeUpload`。
+
 ## 阅读路径
 
 | 源码 | 职责及直接消费者 |
@@ -13,6 +17,7 @@
 | [共用上传DTO](file-upload.dto.ts) | 正式 `/file-dto` 与原Staff/文件HTTP共用原创建、完成类和装饰器；实际场景、权限与metadata由所属Core裁定 |
 | [应用事务端口](file-storage.application-store.ts) | 同一文件表与冻结/激活/清理事务能力，业务表由Core参加者访问 |
 | [公共字节原语](file-storage-primitives.ts) | 原文件类型/大小校验、存储键、会话/资产投影、对象删除及精确限长读取；原运行时继承消费 |
+| [受控内容读取](file-content-reader.ts) | 原冻结字节与摘要校验；宿主在读取前后以独立短事务复核当前权威、文件和配置，成功审计后释放字节，不把服务端读取记为浏览器下载完成 |
 | [内容冻结内核](file-content-freeze.ts) | 原通用上传完成入口委托同一目标占用、单次写入及原目标读取核验；当前授权、配置锁及专用字节由原参加者供给 |
 | [上传事实创建](file-upload-session.ts) | 原普通创建入口委托同一 ID、原键、15 分钟有效期、配置锁及 pending 文件/会话事务，专用规则由原参加者供给 |
 | [原上传回执](file-upload-receipt.ts) | 原会话及同一暂存键续签，保持原有效期，终态、过期和未知冻结只返回原回执 |
@@ -52,9 +57,13 @@ await files.downloadUrl(tenantId, fileAssetId, owner);
 
 需要文件目录时，从同一 `/files` 出口使用 `FileLedgerApplication`，给它提供 `storage`、实际 `authority`、存储模式和原创建日志回调，然后调用 `listFiles(query)`。当前租户从同一ALS读取，存储等待后复核权限范围；缺业务权威时拒绝读取。`excludedScene` 只供所属业务明确排除自己的专用来源，公共模块没有Rental场景枚举。
 
+需要准确分页和可读总数时，使用 `listFilePage(query, { offset, limit })`。宿主为可选 `storage.scanFiles` 供给同一原事务/快照；公共仓储按 ID 升序每批 200 条读取原 FileAsset。应用完整枚举并逐批调用原权威过滤，再分页，不能先截断候选。权限范围变化、重复/乱序游标、不完整或过大的候选范围直接拒绝，不返回部分总数；公共返回仍剔除存储键和公开地址。
+
 `createFile` 与配套存储函数 `createSimulationFileAsset` 只登记原开发模拟元数据，不上传对象。普通Core附件使用前面的原键上传链；模拟创建在应用入口继续拒绝生产模式，日志失败向上返回并保留已经写入的原台账事实。列表和应用返回投影不包含存储键或公开地址。原[服务](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/integrations.service.ts)与[存储](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/integrations.repository.ts)继续在公共调用前处理Rental专用场景。
 
 ## 业务与字节边界
+
+需要逐请求复核权限的媒体入口，从正式 `/files` 出口使用 `FileContentReader`。宿主的 `snapshot` 每次建立新的短事务，供给当前业务授权、原文件和配置；对象读取期间不持有业务事务。读取内核复用原限长/超时逻辑，核冻结 SHA-256，并在读取后、成功审计后分别复核完整快照。授权变化、字节不符或审计失败均不释放结果。HTTP 宿主负责受保护二进制响应和 `private, no-store`，不返回存储键、配置或预签名地址；`file.content.read` 仅证明服务端读取。
 
 公共文件仓储仅保存已核定事实。`businessId`、`workspaceId`、文件 metadata 和客户端摘要不能授予业务读取或写入权限。列表候选继续由原业务 ACL 过滤，未知绑定、知识与资格资料继续按原专用入口处理。公共投影保持原字段集合，不返回存储键或公开地址。公开商品图仍由 Rental 读取真实启用工作空间、租户、已发布客户端渠道及商品媒体绑定证据。
 

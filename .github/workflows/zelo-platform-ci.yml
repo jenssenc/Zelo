@@ -43,6 +43,20 @@ jobs:
           export CORE_DEPLOYMENT_LOCK="$GITHUB_WORKSPACE/apps/rental-api/prisma-development/core.deployment.lock.json"
           node node_modules/typescript/bin/tsc -p apps/crm-admin/tsconfig.rental-collaboration.json --noEmit
           node node_modules/vite/bin/vite.js build apps/crm-admin --config apps/crm-admin/vite.config.ts --configLoader runner --mode rental-collaboration
+          npm run build -w @rental-os/platform-client-contracts
+          npm run build -w @rental-os/platform-client-auth-web
+      - name: 核多式联运 Core 与公共宿主接点
+        run: |
+          node node_modules/typescript/bin/tsc -p packages/platform-client-contracts/tsconfig.json
+          node node_modules/typescript/bin/tsc -p packages/multimodal-core/tsconfig.json
+          node node_modules/typescript/bin/tsc -p apps/multimodal-api/tsconfig.json --noEmit
+          node node_modules/typescript/bin/tsc -p packages/ai-native-data/tsconfig.json
+          node scripts/check-selected-prisma-types.cjs --mode platform-ai --config apps/multimodal-api/tsconfig.client-ai.json
+          # Core 后台与公共宿主的完整类型图均可能超过默认 4 GiB 编译堆；两步保留完整检查，各给 6 GiB 预算。
+          node --max-old-space-size=6144 node_modules/typescript/bin/tsc -p packages/multimodal-core/admin/tsconfig.json
+          node --max-old-space-size=6144 node_modules/typescript/bin/tsc -p apps/multimodal-admin/tsconfig.json
+          node node_modules/typescript/bin/tsc -p apps/multimodal-web/tsconfig.json
+          MULTIMODAL_WEB_TENANT_CODE=demo MULTIMODAL_WEB_TRANSPORT_TASKS=1 node node_modules/vite/bin/vite.js build apps/multimodal-web --config apps/multimodal-web/vite.config.ts --configLoader runner --outDir ../../output/.tmp/ci-multimodal-web
 
   platform:
     name: ${{ matrix.profile }}

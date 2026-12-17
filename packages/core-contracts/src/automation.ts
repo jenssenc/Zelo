@@ -54,6 +54,9 @@ export const AutomationScheduleSchema = z.object({
   kind: z.literal("daily"), timeZone: z.string().min(1).max(100),
   localTime: z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$(?![\s\S])/),
   weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
+  /** 可选的目标当地月内自然日；省略时保持原日/周计划，与weekdays同时过滤。 */
+  monthDays: z.array(z.number().int().min(1).max(31)).min(1).max(31)
+    .refine(days => new Set(days).size === days.length, "月内日期不能重复").optional(),
   startsAt: z.string().datetime({ precision: 3 }), endsAt: z.string().datetime({ precision: 3 }).nullable(),
   missingTime: z.literal("skip"), repeatedTime: z.enum(["earlier", "later"]),
   catchUp: z.enum(["skip", "latest", "bounded"]), catchUpLimit: z.number().int().min(1).max(24),

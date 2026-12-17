@@ -13,6 +13,7 @@
     "./native-ui": "./src/native-ui.ts",
     "./shell": "./src/shell.ts",
     "./runtime": "./src/runtime/index.ts",
+    "./files": "./src/runtime/browser-files.ts",
     "./session-pages": "./src/session-pages.tsx",
     "./application": "./src/application.tsx",
     "./messaging": "./src/features/messaging/index.ts",
@@ -306,6 +307,7 @@
   },
   "typesVersions": {
     "*": {
+      "files": ["src/runtime/browser-files.ts"],
       "collaboration": ["src/features/collaboration/index.ts"],
       "appearance": [
         "src/features/appearance/index.ts"

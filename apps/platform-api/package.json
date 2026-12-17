@@ -19,6 +19,7 @@
     "prelint": "npm run build -w @rental-os/platform-core-host",
     "lint": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
+    "start:client": "node dist/client-main.js",
     "start:ai": "node dist-ai/ai-main.js",
     "grant:ai": "node dist-ai/ai-access.js",
     "initialize": "node dist/initialize.js",

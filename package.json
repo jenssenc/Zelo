@@ -17,6 +17,7 @@
     "packages/example-tickets-core",
     "packages/mcp-server",
     "packages/platform-admin",
+    "packages/platform-client-auth-web",
     "packages/platform-client-contracts",
     "packages/platform-client-web",
     "packages/platform-contracts",
@@ -46,7 +47,11 @@
     "packages/rental-legacy-ai-server",
     "packages/rental-mcp-host",
     "packages/shared",
-    "packages/web-client"
+    "packages/web-client",
+    "packages/multimodal-core",
+    "apps/multimodal-api",
+    "apps/multimodal-admin",
+    "apps/multimodal-web"
   ],
   "scripts": {
     "prepare:client": "node templates/platform-clients/prepare.cjs",

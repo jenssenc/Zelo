@@ -32,8 +32,20 @@ const view = createClientView(runtime, store);
 
 宿主必须订阅原撤权/Core停用事件，更新会话权限修订或调用 `runtime.invalidate()`。这个通知不能替代请求前后及服务端的当前复权。原请求运输与 Auth 采用必须遵守 `ClientLifetime`；通用 UI 无法修复原 Auth 在旧响应中错误地保存令牌。
 
+## 可选业务字段与页面补充
+
+`CustomerWebsite` / `ClientShell` 可接 `renderActionField(context)` 和 `renderPageSupplement(context)`，未供给时保留原通用页面和文本字段。字段渲染返回 `undefined` 时使用原字段控件；业务组件沿原官网主题和当前会话工作，不要求另建后台 QueryClient 或认证上下文。
+
+上下文提供原 view、routeId、generation、request、page、locale、disabled 及 `onActivityChange({dirty,busy})`。字段上下文另有原 action/field、受控 values、当前字段本地输入 `setValue`，以及只写原动作已声明字段的 `setFields(patch, lifetime)`。异步选入文件等引用必须传原 ClientLifetime；setFields 再核当前页面和长度，不自动提交、不改变业务批准。
+
+子字段和页面的 dirty/busy 并入原父编辑器。文件忙碌时阻止父提交、同页其他办理、范围切换和应用导航；未保存草稿离开时沿原确认，浏览器关闭沿 beforeunload 提醒。同页动作后的重新读取保留编辑组件并隐藏、停用旧页面依据，拒绝/unknown/准备失败继续保留输入，只有当前动作 recorded 才清理。关闭或成功提交后，本次字段回调失效，不能污染重新打开的表单。身份或页面 generation 变化、页面读取明确无权或停用时清掉旧编辑器；组件必须遵守 disabled，并在异步采用前复核原寿命。
+
+扩展不得创建嵌套 form，字段值、上传定位和前端保护不授业务权。实际消费者见 [多式联运官网附件](../../apps/multimodal-web/src/attachments/README.md)；原普通动作、原号恢复和实际文件服务仍由该 Core 负责。
+
+公共账号客户网站可单独选择[公共客户浏览器会话](../platform-client-auth-web/README.md)，使用同版正式 Auth 与共享 HTTP；原 Rental 模板继续使用其原客户/员工适配。`password_required` 状态显示公共改密表单并阻止加载业务，确认不一致时定位确认字段；采用前和提交前仍核原寿命。密码只留本次表单／请求，不写业务缓存。账号错误、限流、改密未确认和退出撤销未确认分别提供恢复提示。只有服务端确认改密并返回有效会话才进入业务；失应答要求重新登录核对，不自动重发。
+
 ## 构建与实际边界
 
 准备锁定依赖后运行 `npm run build -w @rental-os/platform-client-web`（源码包类型检查），实际浏览器制品由所选 Web 模板的 Vite build 生成。根 `build` 不自动选择客户端。只读依赖类型核对和进程内冒烟不代表真实 Rental 服务接通，也不替代微信开发者工具和真机证据。
 
-业务读写与缺件由 Rental 原作者在独立仓适配。没有真实会话、当前准入或普通动作收据时保持不可用；禁止通过管理员会话、模拟数据或查询当前对象状态来冒充原收据。
+业务读写与缺件由所属 Core 沿其正式接点适配；当前 Rental 源码在本仓，固定历史模板仍保留原来源。没有真实会话、当前准入或普通动作收据时保持不可用；禁止通过管理员会话、模拟数据或查询当前对象状态来冒充原收据。

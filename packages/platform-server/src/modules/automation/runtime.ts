@@ -10,8 +10,8 @@ import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { PlatformDiagnosticRecorder } from "../../diagnostics/recorder";
 import { hasEffectivePermission } from "../../permission-match";
 import type { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
-import { PlatformAutomationManagementAuthority, withAutomationDelegate,
-  type AutomationIdentityTransaction, type AutomationIdentityReader } from "./authority";
+import { PlatformAutomationManagementAuthority, withAutomationDelegate, assertCoreAutomationDelegation,
+  type AutomationIdentityTransaction, type AutomationIdentityReader, type CoreAutomationDelegation } from "./authority";
 import { AutomationEventHandoff, type AutomationEventCommitAuthority, type AutomationPlatformEventCommitAuthority,
   type AutomationOutboundHandoff, type AutomationEventRetention, type AutomationExecutionRetention } from "./events";
 import { AutomationEngine } from "./engine";
@@ -30,6 +30,8 @@ export interface AutomationCoreParticipants<Tx extends AutomationIdentityTransac
   actions: CoreAutomationRegistry;
   sources: readonly { coreId: string; authority: AutomationEventCommitAuthority<Tx> }[];
   participants: readonly CoreAutomationActionParticipant<Tx>[];
+  /** 原工厂签发且绑定同版静态动作的Core范围；不改变通用自动化管理HTTP的权限。 */
+  delegations?: readonly CoreAutomationDelegation<Tx>[];
   assertDefinition(transaction: Tx, user: SystemUserRow, definition: AutomationRuleDefinition): Promise<void>;
   eventFields(transaction: Tx, actor: AutomationActor, event: CoreEventEnvelope, purpose: AutomationObservationPurpose): Promise<readonly string[]>;
   /** 已派发观察按当前原结果读权/委托人/对象字段ACL和可读数据版本；不隐含要求仍可执行新动作。 */
@@ -56,6 +58,16 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
 }) {
   const cores = options.cores, coreEvents = cores?.events ?? registerCoreEvents([]), actions = cores?.actions ?? registerCoreAutomationActions([]);
   const events = combineAutomationEvents(coreEvents, options.platform?.events ?? registerPlatformEvents([]));
+  const delegations = new Map<string, CoreAutomationDelegation<Tx>>();
+  if ((cores?.delegations?.length ?? 0) > 100) throw new Error("automation_core_delegation_limit");
+  for (const delegation of cores?.delegations ?? []) {
+    assertCoreAutomationDelegation(delegation, actions);
+    const key = `${delegation.coreId}:${delegation.actionId}:${delegation.version}`;
+    if (delegations.has(key) || !cores?.participants.some(participant => participant.coreId === delegation.coreId
+      && participant.actionId === delegation.actionId && participant.version === delegation.version))
+      throw new Error("automation_core_delegation_registration_invalid");
+    delegations.set(key, delegation);
+  }
   const authorities = new Map<string, AutomationEventCommitAuthority<Tx>>();
   for (const source of cores?.sources ?? []) {
     if (authorities.has(source.coreId) || !coreEvents.entries.some(event => event.coreId === source.coreId))
@@ -130,7 +142,12 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
     (transaction, event, version, state) => queue.materializeEvent(transaction, event, version, state), options.diagnostics, options.outbound,
     new Map([...platformSources].map(([source, participant]) => [source, participant.authority])));
   const engine = new AutomationEngine(queue, events, actions, cores?.participants ?? [], {
-    withDelegate: (transaction, actor, work) => withAutomationDelegate(transaction, options.identities, actor, work), eventFields
+    withDelegate: (transaction, actor, work) => withAutomationDelegate(transaction, options.identities, actor, work),
+    withCoreDelegate: (transaction, request, work) => {
+      const action = request.action, delegation = delegations.get(`${action.coreId}:${action.id}:${action.version}`);
+      return delegation ? delegation.withDelegate(transaction, options.identities, request, work)
+        : withAutomationDelegate(transaction, options.identities, request.invocation.actor, work);
+    }, eventFields
   }, options.diagnostics);
   const rules = new AutomationRulesApplication(options.database, management, events, actions, access);
   const scheduler = new AutomationScheduler(queue, platformSources.size ? async (transaction, tenantId, definition) => {

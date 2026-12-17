@@ -1,6 +1,8 @@
 /** 默认无Core的受控宿主装配，仅包含公共源码、公共数据库与公开设置。 */
 import { Module, type DynamicModule, type ExecutionContext } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { APP_INTERCEPTOR, ModuleRef } from "@nestjs/core";
+import { isObservable, lastValueFrom } from "rxjs";
 import { PlatformAuthGuard, PlatformAuthService, PlatformAuthenticationRepository, SecretBox, TenantIntegrationService,
   PlatformServerModule, createPlatformOpenApi, type RegisteredCoreHttpAccess } from "@rental-os/platform-server";
 import { createPlatformCoreHttpAccess, createPlatformCoreOpenApi, createPlatformCorePackageAssemblyHttpAccess,
@@ -31,6 +33,8 @@ import type { ConnectorDeclaration } from "@rental-os/core-contracts/connectors"
 import { createPlatformCollaboration, createCollaborationRetention, PlatformCollaborationModule, createPlatformCollaborationOpenApi,
   withPlatformCollaborationHttpAccess, type CollaborationCoreParticipants } from "@rental-os/platform-server/collaboration";
 import type { PlatformAutomationRuntime } from "@rental-os/platform-server/automation";
+import { PlatformClientAuthModule, PlatformClientAuthService, createPlatformClientAuthOpenApi, withPlatformClientGuard,
+  type RegisteredClientCoreHttpAccess } from "@rental-os/platform-server/client-auth";
 
 @Module({ imports: [PlatformDatabaseModule], providers: [{
   provide: PlatformApplicationLifecycle, inject: [PlatformDatabaseClient],
@@ -42,6 +46,8 @@ const createOpenApi = () => createPlatformCollaborationOpenApi(createPlatformAut
 
 /** Optional modules extend the same public service instance, Guard, lifecycle and database. */
 export interface PlatformHostContribution {
+  /** 显式选装公共账号的独立客户会话；Core客户关系与数据由静态业务参加者核定。 */
+  clientIdentity?: { coreHttp?: RegisteredClientCoreHttpAccess };
   /** 受控宿主静态贡献；不来自请求/模型，不在运行时注册或替换Recorder。 */
   diagnosticOperations?: readonly string[];
   /** 明确选装租户成员SSO；固定origin和网络策略由受信宿主代码持有，不取租户输入。 */
@@ -74,7 +80,8 @@ function platformServer(contribution?: PlatformHostContribution, federationSessi
   const baseDocument = contribution?.federation ? createPlatformFederationOpenApi(createOpenApi()) : createOpenApi();
   const serviceDocument = contribution?.serviceIdentities ? createServiceIdentitiesOpenApi(baseDocument) : baseDocument;
   const webhookDocument = contribution?.webhooks ? createWebhooksOpenApi(serviceDocument) : serviceDocument;
-  const document = contribution?.connectors ? createConnectorsOpenApi(webhookDocument) : webhookDocument;
+  const connectorDocument = contribution?.connectors ? createConnectorsOpenApi(webhookDocument) : webhookDocument;
+  const document = contribution?.clientIdentity ? createPlatformClientAuthOpenApi(connectorDocument) : connectorDocument;
   return PlatformServerModule.register({ imports: [PlatformDatabaseModule, publicCoreModule, publicCorePackagesModule, PlatformLifecycleModule,
     ...(federationSessions ? [federationSessions.runtime] : []),
     ...(contribution?.connectors ? [createSmtpNetworkPolicyModule(contribution.connectors.smtpNetwork)] : [])],
@@ -88,11 +95,14 @@ function platformServer(contribution?: PlatformHostContribution, federationSessi
       useFactory: (guard: PlatformAuthGuard, lifecycle: PlatformApplicationLifecycle, modules: ModuleRef) => {
         const federated = contribution?.federation ? withFederationGuard(guard) : guard;
         const access = contribution?.webhooks ? withWebhookGuard(federated) : federated;
-        return { canActivate: (context: ExecutionContext) => lifecycle.runRequest(() => {
-          if (!contribution?.serviceIdentities) return access.canActivate(context);
+        return { canActivate: (context: ExecutionContext) => lifecycle.runRequest(async () => {
+          const selected = contribution?.clientIdentity ? withPlatformClientGuard(access,
+            modules.get(PlatformClientAuthService, { strict: false }), contribution.clientIdentity.coreHttp) : access;
           // 同一应用图中的唯一静态模块；只在请求阶段取实例，避免装配循环，不从请求注册运行代码。
-          const services = modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false });
-          return withServiceIdentityGuard(access, services).canActivate(context);
+          const guarded = contribution?.serviceIdentities ? withServiceIdentityGuard(selected,
+            modules.get<ServiceIdentityHttpApplication<PublicDatabaseTransaction>>(PLATFORM_SERVICE_IDENTITIES, { strict: false })) : selected;
+          const result = guarded.canActivate(context);
+          return isObservable(result) ? lastValueFrom(result) : result;
         }) };
       } },
     coreHttpProvider: { provide: "public.core-http", inject: [CORE_HOST_APPLICATION, CORE_PACKAGE_ASSEMBLY],
@@ -150,6 +160,10 @@ export function createSelectedPlatformAppModule(contribution: PlatformHostContri
   if (contribution.webhooks && !contribution.serviceIdentities) throw new Error("webhooks_require_service_identities");
   const federationSessions = contribution.federation ? createFederationSessionBridge() : undefined;
   const platform = platformServer(contribution, federationSessions);
+  const clientIdentity = contribution.clientIdentity ? PlatformClientAuthModule.register({ imports: [platform, PlatformDatabaseModule],
+    provider: { inject: [PlatformAuthenticationRepository, ConfigService, PlatformDatabaseClient],
+      useFactory: (authentication: PlatformAuthenticationRepository, config: ConfigService, database: PlatformDatabaseClient) =>
+        new PlatformClientAuthService(authentication, config, undefined, undefined, database) } }) : undefined;
   const selectedDiagnostics = publicDiagnostics(PlatformLifecycleModule, true, [...AUTOMATION_DIAGNOSTIC_OPERATIONS,
     ...(contribution.webhooks ? WEBHOOK_DIAGNOSTIC_OPERATIONS : []), ...(contribution.diagnosticOperations ?? [])], platform);
   const federation = contribution.federation && federationSessions ? PlatformFederationModule.register({
@@ -182,7 +196,7 @@ export function createSelectedPlatformAppModule(contribution: PlatformHostContri
   }) : undefined;
   return { module: SelectedPlatformAppModule, imports: [PlatformLifecycleModule, platform, selectedDiagnostics.runtime, selectedDiagnostics.http,
     selectedAutomation, collaboration(platform, selectedAutomation, contribution.collaboration),
-    ...(federation ? [federation] : []), ...(services ? [services] : []), ...(webhooks ? [webhooks] : []), ...(connectors ? [connectors] : []),
+    ...(clientIdentity ? [clientIdentity] : []), ...(federation ? [federation] : []), ...(services ? [services] : []), ...(webhooks ? [webhooks] : []), ...(connectors ? [connectors] : []),
     ...contribution.modules(platform, selectedDiagnostics.bridge, { runtime: selectedAutomation, token: PLATFORM_AUTOMATION })],
     providers: [lifecycle] };
 }

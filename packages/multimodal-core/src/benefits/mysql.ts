@@ -1,0 +1,169 @@
+/** 原企业租户锁内的权益持久化；发行预算和积分只使用各自精度，所有变化由原事务提交。 */
+import { empty, join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import type { z } from "zod";
+import { MultimodalError } from "../contracts";
+import type { MultimodalSqlTransaction } from "../mysql";
+import { BenefitReservationSchema, BenefitReturnSchema, BenefitRuleSchema, CouponIssueSchema, PointsGrantSchema, PointsLedgerSchema, SuggestionRewardSchema,
+  type BenefitReservation, type BenefitReturn, type BenefitRule, type BenefitsQuery, type CouponIssue, type PointsGrant, type PointsLedger, type SuggestionReward } from "./contracts";
+import type { BenefitsRepository } from "./ports";
+
+const tables = { rule: sql`multimodal_benefit_rules`, coupon: sql`multimodal_coupon_issues`, reservation: sql`multimodal_benefit_reservations`,
+  refund: sql`multimodal_benefit_returns`, grant: sql`multimodal_points_grants`, ledger: sql`multimodal_points_ledger`, reward: sql`multimodal_suggestion_rewards` };
+type JsonValue = BenefitRule | CouponIssue | BenefitReservation | BenefitReturn | PointsGrant | SuggestionReward;
+type Row = { id: string; revision: bigint | number; body: unknown };
+type ColumnValue = [Sql, string | number | Date | null];
+export class MysqlBenefitsRepository implements BenefitsRepository {
+  constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean) {}
+  private decode<Value extends { id: string; tenantId: string; enterpriseId: string }>(schema: z.ZodType<Value>, row: Row, enterpriseId: string) {
+    const value = schema.parse(row.body);
+    if (value.id !== row.id || value.tenantId !== this.tenantId || value.enterpriseId !== enterpriseId || "revision" in value && value.revision !== Number(row.revision))
+      throw new Error("权益索引与持久对象不一致");
+    return value;
+  }
+  private async find<Value extends JsonValue>(kind: keyof typeof tables, schema: z.ZodType<Value>, enterpriseId: string, predicate: Sql, order: Sql = empty) {
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM ${tables[kind]} WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND ${predicate} ${order} LIMIT 1`);
+    return rows[0] && this.decode(schema, rows[0], enterpriseId);
+  }
+  private async all<Value extends JsonValue>(kind: keyof typeof tables, schema: z.ZodType<Value>, enterpriseId: string, predicate: Sql, suffix: Sql = empty) {
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM ${tables[kind]} WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND ${predicate} ${suffix}`);
+    return rows.map(row => this.decode(schema, row, enterpriseId));
+  }
+  private async page<Value extends JsonValue | PointsLedger>(kind: keyof typeof tables, schema: z.ZodType<Value>, enterpriseId: string, query: BenefitsQuery, filter: Sql) {
+    const rows = await this.tx.$queryRaw<Array<Row & { total: number | bigint }>>(sql`WITH visible AS (
+      SELECT * FROM ${tables[kind]} WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} ${filter})
+      SELECT page.*,totals.total FROM (SELECT COUNT(*) AS total FROM visible) totals
+      LEFT JOIN (SELECT * FROM visible ORDER BY created_at DESC,id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE
+      ORDER BY page.created_at DESC,page.id DESC`);
+    if (!rows.length) throw new Error("权益分页缺少同范围总数");
+    return { total: Number(rows[0].total), rows: rows.filter(row => row.id).map(row => this.decode(schema, row, enterpriseId)) };
+  }
+  private unchanged(previous: JsonValue, value: JsonValue, mutable: string[]) {
+    const excluded = new Set(["revision", "updatedAt", "updatedBy", ...mutable]);
+    const content = (record: JsonValue) => JSON.stringify(Object.fromEntries(Object.entries(record).filter(([key]) => !excluded.has(key))));
+    if (content(previous) !== content(value)) throw new MultimodalError("state_conflict", "原权益来源、归属或规则快照不可覆盖");
+  }
+  private async save(kind: keyof typeof tables, value: JsonValue, expectedRevision: number, columns: ColumnValue[]) {
+    if (!this.writable || value.tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不能写入权益范围");
+    if (value.revision !== expectedRevision + 1) throw new MultimodalError("revision_conflict", "权益修订不连续");
+    const indexed: ColumnValue[] = [...columns, [sql`revision`, value.revision], [sql`updated_at`, new Date(value.updatedAt)], [sql`body`, JSON.stringify(value)]];
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO ${tables[kind]} (tenant_id,enterprise_id,id,created_at,${join(indexed.map(([column]) => column))})
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${new Date(value.createdAt)},${join(indexed.map(([, field]) => field))})`);
+    else {
+      const changed = await this.tx.$executeRaw(sql`UPDATE ${tables[kind]} SET ${join(indexed.map(([column, field]) => sql`${column}=${field}`))}
+        WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND id=${value.id} AND revision=${expectedRevision}`);
+      if (changed !== 1) throw new MultimodalError("revision_conflict", "权益资料已变化");
+    }
+  }
+  private async previous<Value extends JsonValue>(kind: keyof typeof tables, schema: z.ZodType<Value>, value: Value, expectedRevision: number) {
+    const previous = await this.find(kind, schema, value.enterpriseId, sql`id=${value.id}`);
+    if (!previous || previous.revision !== expectedRevision) throw new MultimodalError("revision_conflict", "权益资料修订已变化"); return previous;
+  }
+  rules(enterpriseId: string, query: BenefitsQuery) {
+    return this.page("rule", BenefitRuleSchema, enterpriseId, query, sql`AND state<>'deleted' ${query.kind ? sql`AND kind=${query.kind}` : empty}
+      ${query.search ? sql`AND (LOCATE(${query.search},name)>0 OR LOCATE(${query.search},code)>0)` : empty}`);
+  }
+  publishedRules(enterpriseId: string) { return this.all("rule", BenefitRuleSchema, enterpriseId, sql`state='published'`, sql`ORDER BY created_at DESC,id DESC`); }
+  rule(enterpriseId: string, id: string) { return this.find("rule", BenefitRuleSchema, enterpriseId, sql`id=${id}`); }
+  async latestRule(enterpriseId: string, code: string, releasedOnly = false, releasedAt?: Date) {
+    const predicate = sql`code=${code} ${releasedOnly ? sql`AND state IN ('published','retired')` : empty}`;
+    if (!releasedAt) return this.find("rule", BenefitRuleSchema, enterpriseId, predicate, sql`ORDER BY version DESC`);
+    const at = releasedAt.getTime();
+    if (!releasedOnly || !Number.isFinite(at)) throw new MultimodalError("state_conflict", "发行版本须按明确办理时点读取已发布依据");
+    // 有效期保存在原JSON；完整读取同编码发布历史后按原日期选择，不以发布时间提前替代，也不改旧期间。
+    const versions = await this.all("rule", BenefitRuleSchema, enterpriseId, predicate, sql`ORDER BY version DESC`);
+    return versions.find(value => Date.parse(value.validFrom) <= at);
+  }
+  async saveRule(value: BenefitRule, expectedRevision: number) {
+    BenefitRuleSchema.parse(value);
+    if (!expectedRevision && value.state !== "draft") throw new MultimodalError("state_conflict", "新权益规则须为草稿");
+    if (expectedRevision) {
+      const previous = await this.previous("rule", BenefitRuleSchema, value, expectedRevision);
+      if (previous.code !== value.code || previous.kind !== value.kind || previous.version !== value.version) throw new MultimodalError("state_conflict", "权益版本身份不可修改");
+      if (previous.state !== "draft") {
+        if (previous.state !== "published" || value.state !== "retired") throw new MultimodalError("state_conflict", "已发布规则只可停止新发行");
+        this.unchanged(previous, value, ["state"]);
+      }
+    }
+    await this.save("rule", value, expectedRevision, [[sql`code`, value.code], [sql`name`, value.name], [sql`kind`, value.kind], [sql`version`, value.version], [sql`state`, value.state]]);
+  }
+  coupons(enterpriseId: string, query: BenefitsQuery, recipientId?: string) {
+    return this.page("coupon", CouponIssueSchema, enterpriseId, query, sql`${query.customerId ? sql`AND customer_id=${query.customerId}` : empty}
+      ${recipientId ? sql`AND (recipient_id IS NULL OR recipient_id=${recipientId})` : empty} ${query.search ? sql`AND LOCATE(${query.search},rule_code)>0` : empty}`);
+  }
+  coupon(enterpriseId: string, id: string) { return this.find("coupon", CouponIssueSchema, enterpriseId, sql`id=${id}`); }
+  async saveCoupon(value: CouponIssue, expectedRevision: number) {
+    CouponIssueSchema.parse(value);
+    if (value.pointsExchange && value.source !== "exchange" || !expectedRevision && value.source === "exchange" && !value.pointsExchange)
+      throw new MultimodalError("state_conflict", "积分兑换原来源或扣分快照不完整");
+    if (expectedRevision) this.unchanged(await this.previous("coupon", CouponIssueSchema, value, expectedRevision), value, ["state", "reservationId", "budgetAmount", "returnBlocked", "evidence"]);
+    await this.save("coupon", value, expectedRevision, [[sql`rule_id`, value.ruleId], [sql`rule_code`, value.ruleCode], [sql`customer_id`, value.customerId],
+      [sql`recipient_id`, value.recipientId], [sql`state`, value.state], [sql`valid_until`, new Date(value.validUntil)], [sql`budget_amount`, value.budgetAmount],
+      [sql`reservation_id`, value.reservationId], [sql`source`, value.source], [sql`source_id`, value.sourceId]]);
+  }
+  async couponUsage(enterpriseId: string, ruleCode: string, customerId: string | null, at: string) {
+    const rows = await this.tx.$queryRaw<Array<{ count: bigint | number; budget: string }>>(sql`SELECT COUNT(*) AS count,
+      CAST(COALESCE(SUM(CASE WHEN state='consumed' OR state IN ('available','reserved') AND valid_until>${new Date(at)} THEN budget_amount ELSE 0 END),0) AS CHAR) AS budget
+      FROM multimodal_coupon_issues WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND rule_code=${ruleCode}
+      ${customerId ? sql`AND customer_id=${customerId}` : empty}`);
+    if (rows.length !== 1) throw new Error("未取得发行预算观察"); return { count: Number(rows[0].count), budget: rows[0].budget.includes(".") ? rows[0].budget : `${rows[0].budget}.00` };
+  }
+  reservation(enterpriseId: string, id: string) { return this.find("reservation", BenefitReservationSchema, enterpriseId, sql`id=${id}`); }
+  quoteReservation(enterpriseId: string, quoteId: string) { return this.find("reservation", BenefitReservationSchema, enterpriseId, sql`quote_id=${quoteId}`); }
+  async saveReservation(value: BenefitReservation, expectedRevision: number) {
+    BenefitReservationSchema.parse(value);
+    if (expectedRevision) this.unchanged(await this.previous("reservation", BenefitReservationSchema, value, expectedRevision), value, ["state", "orderId", "orderKind", "evidence"]);
+    await this.save("reservation", value, expectedRevision, [[sql`quote_id`, value.quoteId], [sql`customer_id`, value.customerId], [sql`state`, value.state],
+      [sql`valid_until`, new Date(value.validUntil)], [sql`order_id`, value.orderId]]);
+  }
+  returns(enterpriseId: string, reservationId: string) { return this.all("refund", BenefitReturnSchema, enterpriseId, sql`reservation_id=${reservationId}`, sql`ORDER BY created_at,id`); }
+  saveReturn(value: BenefitReturn) {
+    BenefitReturnSchema.parse(value);
+    return this.save("refund", value, 0, [[sql`reservation_id`, value.reservationId], [sql`order_id`, value.orderId], [sql`source_id`, value.sourceId]]);
+  }
+  grants(enterpriseId: string, customerId: string, userId: string) { return this.all("grant", PointsGrantSchema, enterpriseId, sql`customer_id=${customerId} AND user_id=${userId}`, sql`ORDER BY created_at,id`); }
+  grant(enterpriseId: string, id: string) { return this.find("grant", PointsGrantSchema, enterpriseId, sql`id=${id}`); }
+  async saveGrant(value: PointsGrant, expectedRevision: number) {
+    PointsGrantSchema.parse(value);
+    if (BigInt(value.available) + BigInt(value.spent) + BigInt(value.expired) + BigInt(value.revoked) !== BigInt(value.granted)
+      || BigInt(value.recoverable) > BigInt(value.spent)) throw new MultimodalError("state_conflict", "积分流水守恒不符");
+    if (expectedRevision) this.unchanged(await this.previous("grant", PointsGrantSchema, value, expectedRevision), value, ["available", "spent", "expired", "revoked", "recoverable", "state"]);
+    await this.save("grant", value, expectedRevision, [[sql`rule_id`, value.ruleId], [sql`rule_code`, value.ruleCode], [sql`customer_id`, value.customerId],
+      [sql`user_id`, value.userId], [sql`suggestion_id`, value.suggestionId], [sql`granted`, value.granted], [sql`state`, value.state],
+      [sql`valid_until`, value.validUntil ? new Date(value.validUntil) : null]]);
+  }
+  async awardedPoints(enterpriseId: string, ruleCode: string) {
+    const rows = await this.tx.$queryRaw<Array<{ total: string }>>`SELECT CAST(COALESCE(SUM(granted),0) AS CHAR) AS total FROM multimodal_points_grants
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND rule_code=${ruleCode}`;
+    if (rows.length !== 1) throw new Error("未取得积分发行观察"); return rows[0].total;
+  }
+  async appendPoints(value: PointsLedger) {
+    PointsLedgerSchema.parse(value);
+    if (!this.writable || value.tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不能写入积分流水");
+    await this.tx.$executeRaw`INSERT INTO multimodal_points_ledger (tenant_id,enterprise_id,id,customer_id,user_id,grant_id,operation_id,kind,created_at,body)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.customerId},${value.userId},${value.grantId},${value.operationId},${value.kind},${new Date(value.createdAt)},${JSON.stringify(value)})`;
+  }
+  ledger(enterpriseId: string, query: BenefitsQuery, userId?: string) {
+    return this.page("ledger", PointsLedgerSchema, enterpriseId, query, sql`${query.customerId ? sql`AND customer_id=${query.customerId}` : empty}
+      ${userId ? sql`AND user_id=${userId}` : empty}`);
+  }
+  reward(enterpriseId: string, id: string) { return this.find("reward", SuggestionRewardSchema, enterpriseId, sql`id=${id}`); }
+  suggestionReward(enterpriseId: string, suggestionId: string, kind: SuggestionReward["kind"]) { return this.find("reward", SuggestionRewardSchema, enterpriseId, sql`suggestion_id=${suggestionId} AND kind=${kind}`); }
+  rewards(enterpriseId: string, query: BenefitsQuery) {
+    return this.page("reward", SuggestionRewardSchema, enterpriseId, query, sql`${query.customerId ? sql`AND customer_id=${query.customerId}` : empty} ${query.kind ? sql`AND kind=${query.kind}` : empty}`);
+  }
+  async saveReward(value: SuggestionReward, expectedRevision: number) {
+    SuggestionRewardSchema.parse(value);
+    if (expectedRevision) this.unchanged(await this.previous("reward", SuggestionRewardSchema, value, expectedRevision), value, ["state", "recoverablePoints", "recoverableAmount", "evidence"]);
+    await this.save("reward", value, expectedRevision, [[sql`suggestion_id`, value.suggestionId], [sql`customer_id`, value.customerId], [sql`user_id`, value.userId],
+      [sql`kind`, value.kind], [sql`rule_id`, value.ruleId], [sql`state`, value.state]]);
+  }
+  expiredCoupons(enterpriseId: string, at: string, limit: number) {
+    return this.all("coupon", CouponIssueSchema, enterpriseId, sql`state IN ('available','reserved') AND valid_until<=${new Date(at)}`, sql`ORDER BY valid_until,id LIMIT ${limit}`);
+  }
+  expiredGrants(enterpriseId: string, at: string, limit: number) {
+    return this.all("grant", PointsGrantSchema, enterpriseId, sql`state='active' AND valid_until<=${new Date(at)}`, sql`ORDER BY valid_until,id LIMIT ${limit}`);
+  }
+  expiredReservations(enterpriseId: string, at: string, limit: number) {
+    return this.all("reservation", BenefitReservationSchema, enterpriseId, sql`state='reserved' AND valid_until<=${new Date(at)}`, sql`ORDER BY valid_until,id LIMIT ${limit}`);
+  }
+}

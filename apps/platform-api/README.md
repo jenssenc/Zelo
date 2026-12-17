@@ -1,8 +1,10 @@
 # 独立公共 API 宿主
 
+已有公共租户账号的客户身份可沿 [client-main](src/client-main.ts) 显式选择：构建后运行 `npm run start:client -w @rental-os/platform-api`，或在受信宿主贡献中登记 `clientIdentity`。使用原数据库和请求生命周期，默认 `start` 不开放客户 HTTP；不自动建号、授 Core 或迁移。实际账户范围、五项 HTTP、客户业务准入及未接浏览器端口见[公共客户身份](../../packages/platform-server/src/modules/client-auth/README.md)。
+
 首次自部署从[零 Core 安装、首次登录与选装导航](../../scripts/ops/self-host/README.md#从零开始自部署)开始；发行接手见[公开顺序](../../scripts/ops/deployment/README.md#自部署开源版发行接手)。本页含当前源码候选及历史固定验证，二者不能代替已发布 Tag/资产。当前公共数据版本、完整迁移集合与摘要由[唯一数据计划](src/platform-data.ts)提供，模型定义由[同源 schema](prisma/schema.prisma)提供；部署前按所选提交读取，不手填文档中的历史计数。
 
-当前公共数据候选 `0.1.14` 在固定第18基线后追加[第19份外部系统接入迁移](prisma/migrations/20261129040000_public_external_integrations/migration.sql)，共75个公共模型、19份前进SQL。新组合为AI数据 `0.2.14` / SDK `0.2.15`、MCP `0.1.7`，均拒绝未知公共数据 `0.1.15`；前18份SQL及旧发行兼容范围不变。新表存在不启用外发或SSO，所有能力仍由 selected 宿主显式装配。[服务身份](../../packages/platform-server/src/modules/service-identities/README.md) · [Webhook与SMTP](../../packages/platform-server/src/modules/integrations/README.md) · [企业联邦登录](../../packages/platform-server/src/modules/federation/README.md)。
+当前公共数据候选 `0.1.14` 在固定第18基线后追加[第19份外部系统接入迁移](prisma/migrations/20261129040000_public_external_integrations/migration.sql)，共75个公共模型、19份前进SQL。新组合为AI数据包 `0.2.16` / SDK `0.2.17`、MCP `0.1.7`，均拒绝未知公共数据 `0.1.15`；前18份SQL及旧发行兼容范围不变。新表存在不启用外发或SSO，所有能力仍由 selected 宿主显式装配。[服务身份](../../packages/platform-server/src/modules/service-identities/README.md) · [Webhook与SMTP](../../packages/platform-server/src/modules/integrations/README.md) · [企业联邦登录](../../packages/platform-server/src/modules/federation/README.md)。
 
 前一公共数据候选 `0.1.13` 在固定第17基线后登记[第18份协作迁移](prisma/migrations/20261129030000_public_collaboration/migration.sql)，共62个公共模型、18份前进SQL。默认协作目录为空，双方Core只在独立宿主静态选择；公共模块不加载行业包。步骤状态/unknown仍来自原AutomationExecution和AsyncJob。[协作接入与恢复](../../packages/platform-server/src/modules/collaboration/README.md)。新组合使用AI数据 `0.2.12` / SDK `0.2.13`、MCP `0.1.6`，拒绝公共数据 `0.1.14`；原17份SQL及历史发行上界保持。
 
@@ -262,7 +264,7 @@ npm run start -w @rental-os/platform-api
 
 静态宿主调用 `readPlatformRuntimeEvidence` 时，通过 `capabilities` 传入所选完整数据包与正式组合器生成的 schema，使用对应的组合部署锁路径。读取会核完整文件表、原发行、编译来源和实际材料；这些运行证据不代替迁移账、初始化、部署许可或业务授权。
 
-默认入口没有 AI。本次公共数据 `0.1.14` 组合使用公共 AI 服务 SDK `0.2.1`、数据 SDK `0.2.15` 和独立数据包 `0.2.14`；它们是源码候选，尚未发行。新AI数据前置 `[0.1.8, 0.1.15)` 覆盖公共文件存储键扩容、自动化、商业运营、显式协作和外部系统接入；`0.2.12` 保留原 `<0.1.14` 上界；`0.2.10` 保留原 `<0.1.13` 上界；`0.2.6`、`0.2.8` 分别保留原 `<0.1.11`、`<0.1.12` 上界；历史数据发行 `0.2.0/0.2.2/0.2.4` 仍保持原公共数据上界 `<0.1.10`，SDK `0.2.3/0.2.5` 与旧归档不改。从原公共 schema 与锁定的数据包生成此宿主的 149 模型 Client，再运行 `npm run build:ai -w @rental-os/platform-api`。选装工程不使用默认 Client 或旧混合 SDK。[服务包构建配置](../../packages/ai-native-server/tsconfig.public.json) · [数据包工厂](../../packages/ai-native-data/src/public-data-package.ts)
+默认入口没有 AI。本次公共数据 `0.1.14` 组合使用公共 AI 服务 SDK `0.2.1`、数据 SDK `0.2.17` 和独立数据包 `0.2.16`；它们是源码候选，尚未发行。数据版本 `0.2.1` 在原 initial 后追加客户账号约束迁移，原 schema／SQL／provenance 不改；客户 Agent 仍由具体宿主显式装配，默认管理工作中心不开放给 client。新AI数据前置 `[0.1.8, 0.1.15)` 覆盖公共文件存储键扩容、自动化、商业运营、显式协作和外部系统接入；`0.2.12` 保留原 `<0.1.14` 上界；`0.2.10` 保留原 `<0.1.13` 上界；`0.2.6`、`0.2.8` 分别保留原 `<0.1.11`、`<0.1.12` 上界；历史数据发行 `0.2.0/0.2.2/0.2.4` 仍保持原公共数据上界 `<0.1.10`，SDK `0.2.3/0.2.5` 与旧归档不改。从原公共 schema 与锁定的数据包生成此宿主的 149 模型 Client，再运行 `npm run build:ai -w @rental-os/platform-api`。选装工程不使用默认 Client 或旧混合 SDK。[服务包构建配置](../../packages/ai-native-server/tsconfig.public.json) · [数据包工厂](../../packages/ai-native-data/src/public-data-package.ts)
 
 `start:ai` 使用原 `CORE_DEPLOYMENT_LOCK_FILE`、新安装的 `PLATFORM_AI_DATA_PACKAGE_DIR` 两个绝对路径，以及服务端固定的 `PLATFORM_AI_PROFILE_ID`。锁只能包含公共底座和一个公共 AI 数据包，包目录、版本、摘要及所选 Client 均须匹配。此入口不会安装包、应用迁移、建立默认模型或发起模型调用。实际接口走原 Guard、同一数据库/事务和原账观察；使用者仍须具有 `system:ai-provider:view` 或 `system:ai-provider:manage`，选装入口不会给默认角色授权。[显式启动与装配](src/ai-main.ts)
 

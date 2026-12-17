@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./client-auth": { "types": "./dist/modules/client-auth/index.d.ts", "default": "./dist/modules/client-auth/index.js" },
     "./collaboration": { "types": "./dist/modules/collaboration/index.d.ts", "default": "./dist/modules/collaboration/index.js" },
     "./commerce": { "types": "./dist/modules/commerce/index.d.ts", "default": "./dist/modules/commerce/index.js" },
     "./integration-http-transport": { "types": "./dist/modules/integrations/system-outbound.d.ts", "default": "./dist/modules/integrations/system-outbound.js" },
@@ -392,6 +393,7 @@
   },
   "typesVersions": {
     "*": {
+      "client-auth": ["dist/modules/client-auth/index.d.ts"],
       "collaboration": ["dist/modules/collaboration/index.d.ts"],
       "commerce": ["dist/modules/commerce/index.d.ts"],
       "integration-http-transport": ["dist/modules/integrations/system-outbound.d.ts"],

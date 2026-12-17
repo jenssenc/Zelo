@@ -23,7 +23,7 @@ import { createRentalBrowserNotifications } from "@rental-os/rental-core/admin/b
 import { createRentalOrderApi } from "@rental-os/rental-core/admin/orders";
 import { rentalAdminMessages } from "@rental-os/rental-core/admin/messages";
 import { rentalCorePageIcon } from "@rental-os/rental-core/admin/browser-page-icons";
-import crm, { rental } from "virtual:crm-core-manifest";
+import crm, { rental, multimodal } from "virtual:crm-core-manifest";
 
 if (!rental) throw new Error("双 Core 后台缺少已核定的 Rental 清单");
 const sessionOptions = { baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api",
@@ -55,6 +55,7 @@ const host = createRentalBrowserAdminHost({ session, categoryGovernancePreviewEn
 const registered = registerCoreAdminPages([
   { manifest: rental, contribution: createRentalAdminContribution(rental.version, host.contexts, [notifications.page]) },
   { manifest: crm, contribution: createCrmAdmin() },
+  ...multimodal ? [multimodal] : [],
 ]);
 if (!registered.ok) {
   session.dispose();

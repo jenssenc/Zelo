@@ -1,4 +1,4 @@
-/** 有界日历计算；预览与调度共用同一算法。只接受明确 IANA 时区与每日/每周时刻，不解释 cron 或脚本。 */
+/** 有界日历计算；预览与调度共用同一算法。沿明确IANA时区核每日、星期及可选月内日期，不解释cron或脚本。 */
 import { AutomationScheduleSchema, type AutomationSchedule } from "@rental-os/core-contracts/automation";
 import type { AutomationScheduleOccurrence, AutomationSchedulePreview } from "@rental-os/platform-contracts/automation";
 
@@ -38,7 +38,8 @@ export function previewAutomationSchedule(input: unknown, after: string, through
   const all: AutomationScheduleOccurrence[] = [], skippedMissingDates: string[] = [];
   for (let day = Math.floor(from / DAY) * DAY - DAY; day <= until + DAY; day += DAY) {
     const date = new Date(day);
-    if (!schedule.weekdays.includes(date.getUTCDay())) continue;
+    // date表示目标当地日期，UTC仅作日历算术；实际触发时刻仍由下方tzdb换算。
+    if (!schedule.weekdays.includes(date.getUTCDay()) || (schedule.monthDays && !schedule.monthDays.includes(date.getUTCDate()))) continue;
     const desired = day + hour * 3_600_000 + minute * MINUTE, offsets = new Set<number>();
     // 两侧偏移均从同一实际tzdb读取，涵盖30分钟DST及跨日切换；不硬编码一小时夏令时。
     for (let probe = desired - 36 * 3_600_000; probe <= desired + 36 * 3_600_000; probe += 6 * 3_600_000) {

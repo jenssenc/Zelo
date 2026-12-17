@@ -37,7 +37,7 @@ export function tenantRouteConfiguration(route: GatewayRoutingResolution) {
 export async function readPublicTenantModelInput(db: Pick<PrismaClient, 'aiTaskActionInput'>, step: TenantModelStep,
   context: AiExecutionContext, scene: GatewayTextIntentBinding, now: () => Date): Promise<TenantModelInput> {
   if (!tenantModelStepCode(step) || !step.inputRef || context.scope.kind !== 'tenant' || context.actor.kind !== 'user'
-    || context.audience !== 'operator') throw new BudgetError('FORBIDDEN');
+    || !['operator', 'client'].includes(context.audience)) throw new BudgetError('FORBIDDEN');
   const key = { id: step.inputRef, scopeId: step.scopeId, taskId: step.taskId, runId: step.runId,
     toolCode: step.toolCode, toolVersion: step.toolVersion, fingerprint: step.requestFingerprint };
   const row = await db.aiTaskActionInput.findFirst({ where: key });

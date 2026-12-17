@@ -1,4 +1,4 @@
-/** 自动化管理输入与同源OpenAPI投影。仅补本合同的有限union/record/null，不放宽公共严格转换器。 */
+/** 自动化管理输入与同源OpenAPI投影。仅补本合同的有限union/record/null和月内日期去重，不放宽公共严格转换器。 */
 import { z } from "zod";
 import { coreOpenApiSchema } from "./schema";
 import { AutomationRuleDefinitionSchema, AutomationScheduleSchema } from "./automation";
@@ -31,6 +31,9 @@ export const AUTOMATION_REQUEST_SCHEMAS = {
 } as const;
 
 export function automationOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  // 原月内日期refinement可以精确表示为uniqueItems；其他effects仍由严格转换器拒绝。
+  const monthDays = AutomationScheduleSchema.shape.monthDays.unwrap();
+  if (schema === monthDays) return { ...automationOpenApiSchema(monthDays.innerType()), uniqueItems: true };
   if (schema instanceof z.ZodUnion) {
     const options = schema.options as z.ZodTypeAny[];
     const nullable = options.some(option => option instanceof z.ZodNull);

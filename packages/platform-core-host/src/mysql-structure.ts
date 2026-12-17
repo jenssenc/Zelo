@@ -167,7 +167,7 @@ export function mysqlStructureFromMigrations(migrations: readonly string[]): Mys
       const addConstraint = /^ADD ((?:CONSTRAINT|INDEX|KEY|UNIQUE INDEX|UNIQUE KEY) [\s\S]+)$/i.exec(action);
       const modify = /^MODIFY (?:COLUMN )?([\s\S]+)$/i.exec(action);
       const dropDefault = /^ALTER COLUMN `([^`]+)` DROP DEFAULT$/i.exec(action);
-      const drop = /^DROP (CHECK|FOREIGN KEY) `([^`]+)`$/i.exec(action);
+      const drop = /^DROP (CHECK|FOREIGN KEY|INDEX|KEY) `([^`]+)`$/i.exec(action);
       if (addColumn) append(table.columns, column(addColumn[1], table), table.name);
       else if (addConstraint) addDefinition(table, addConstraint[1]);
       else if (modify) {
@@ -179,9 +179,12 @@ export function mysqlStructureFromMigrations(migrations: readonly string[]): Mys
         if (!column) throw new Error(`默认值目标列不存在：${table.name}.${dropDefault[1]}`);
         column.defaultValue = null;
       } else if (drop) {
-        const values = drop[1].toUpperCase() === "CHECK" ? table.checks : table.foreignKeys;
+        const kind = drop[1].toUpperCase();
+        if ((kind === "INDEX" || kind === "KEY") && drop[2].toUpperCase() === "PRIMARY")
+          throw new Error(`不允许通过 DROP INDEX 删除主键：${table.name}`);
+        const values = kind === "CHECK" ? table.checks : kind === "FOREIGN KEY" ? table.foreignKeys : table.indexes;
         const at = values.findIndex(current => current.name === drop[2]);
-        if (at < 0) throw new Error(`删除的约束不存在：${table.name}.${drop[2]}`);
+        if (at < 0) throw new Error(`删除的约束或索引不存在：${table.name}.${drop[2]}`);
         values.splice(at, 1);
       } else throw new Error(`未支持的公共ALTER：${action}`);
     }

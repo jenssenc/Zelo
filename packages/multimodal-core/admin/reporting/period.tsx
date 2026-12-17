@@ -1,0 +1,192 @@
+/** 期间损益集中录入与导入；草稿按当前会话及路由隔离，未知金额明确为空，已确认资料只建立新版本，不覆盖历史。 */
+import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { ActionButton, ConfirmAction, FileUpload, FormSection, Table, downloadCsv } from "@rental-os/platform-admin/ui";
+import { PeriodDataSchema, PeriodFields, SavePeriodData, type PeriodData } from "../../src/reporting/contracts";
+import { ReportingReceiptSchema } from "../../src/reporting/receipt-contracts";
+import { businessWeekWindow } from "../../src/reporting/time-window";
+import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
+import { RecordFacts, RecordDetailStack, Table as ReadTable, ListSection } from "@rental-os/platform-admin/ui";
+import { shortAt, columnRole } from "../list-ui";
+import { destination, options, reportTime, periodCategoryLabels, permit, reportPath, useReportingNavigation, type ReportingAdminContext } from "./shared";
+import { periodAmount, periodImportChanges, periodImportItems, periodImportTemplate, previewPeriodImport, type PeriodImportRow } from "./period-import";
+export function PeriodPage({ context }: { context?: ReportingAdminContext }) {
+  const { params, can } = useReportingNavigation();
+  if (!can("settlements:read") && !can("reporting:period"))
+    return <CorePage actions={[{ id: "back", kind: "navigate", label: "返回统计", slot: "navigation",
+      to: destination("reporting-workspace", { enterpriseId: params.enterpriseId }) }]}>
+      <Alert type="info" title="当前岗位未获准查阅期间财务资料" />
+    </CorePage>;
+  return <AuthorizedPeriod context={context} />;
+}
+function AuthorizedPeriod({ context }: { context?: ReportingAdminContext }) {
+  const { params } = useReportingNavigation(), { queryKey } = useCoreRequest();
+  return <PeriodForm key={JSON.stringify([queryKey, params])} context={context} />;
+}
+function PeriodForm({ context }: { context?: ReportingAdminContext }) {
+  const { params, can } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<PeriodData>();
+  const readable = can("reporting:read"), readAllowed = useRef(readable); readAllowed.current = readable;
+  const lifetime = useRef(new AbortController()), [importError, setImportError] = useState<unknown>(), operation = useEnterpriseOperation(enterpriseId);
+  const [baseline, setBaseline] = useState<{ value: PeriodData | undefined }>();
+  const [preview, setPreview] = useState<{ filename: string; rows: PeriodImportRow[] }>(), [reading, setReading] = useState(false);
+  const currentItems: unknown = Form.useWatch("items", form), changes = preview ? periodImportChanges(preview.rows, currentItems, periodCategoryLabels) : undefined;
+  useEffect(() => { const controller = new AbortController(); lifetime.current = controller; return () => controller.abort(); }, []);
+  const query = useQuery({ queryKey: [...queryKey, "reporting-period", enterpriseId, recordId], enabled: readable && recordId !== "new", meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      const value = PeriodDataSchema.parse(await request(reportPath(enterpriseId, `periods/${recordId}`), { signal }));
+      if (value.enterpriseId !== enterpriseId || value.id !== recordId) throw new Error("期间资料与原企业记录不一致");
+      return value;
+    } });
+  const originalReady = recordId === "new" || query.isSuccess && !query.isPlaceholderData && !query.isFetching && query.fetchStatus === "idle" && !query.error;
+  const unavailable = !context || !readable || !originalReady;
+  const original = baseline?.value, confirmed = original?.state === "confirmed";
+  // 刷新只揭示原修订冲突；不能把当前修订套在仍来自旧版本的输入或导入明细上。
+  const changed = Boolean(original && query.data && original.revision !== query.data.revision);
+  const editor = useCoreForm({ form, permissions: permit("reporting:period"), disabled: !can("reporting:period") || !baseline || unavailable || changed || operation.busy || operation.unknown || Boolean(operation.receipt), onSave: async values => {
+    if (!baseline || unavailable) throw new Error("请先读取当前期间资料后保存");
+    if (changed) throw new Error("期间资料已更新，请保留当前输入并重新查看原版本后办理");
+    const items = values.items.map(item => ({ ...item, amount: periodAmount(item.amount) }));
+    // 币种及替代关系来自原记录；未注册的表单元数据不会随validateFields返回，也不能由导入文件改写。
+    const fields = PeriodFields.parse({ from: values.from, until: values.until, timeZone: values.timeZone, accountingBasis: values.accountingBasis,
+      currency: "CNY", replacesId: confirmed ? original!.id : original?.replacesId ?? null, coverage: values.coverage, evidence: values.evidence, items });
+    const parsed = SavePeriodData.parse({ ...fields, operationId: crypto.randomUUID(),
+      expectedRevision: confirmed ? 0 : original?.revision ?? 0, ...(original && !confirmed ? { id: original.id } : {}) });
+    const { operationId: _operationId, ...body } = parsed; return operation.execute(reportPath(enterpriseId, "periods"), body);
+  } });
+  const locked = !baseline || unavailable || changed || !can("reporting:period") || editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt);
+  const importGeneration = useRef(0), lockedRef = useRef(locked); lockedRef.current = locked;
+  useEffect(() => {
+    if (baseline || unavailable) return;
+    const current = recordId === "new" ? undefined : query.data;
+    form.setFieldsValue(current ?? { ...businessWeekWindow(new Date(), context!.timeZone), currency: "CNY", replacesId: null,
+      coverage: { revenue: false, cost: false, expenses: false, taxes: false, otherPnl: false },
+      items: Object.keys(periodCategoryLabels).map(category => ({ category, amount: null, coreExclusionConfirmed: false })) } as PeriodData);
+    editor.markClean(); setBaseline({ value: current });
+  }, [query.data, unavailable, baseline]);
+  const actions: CoreAdminPageAction<PeriodData>[] = [{ id: "back", kind: "navigate", label: "返回期间资料", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind: "periods" }) }];
+  if (can("reporting:period") && !operation.receipt && !operation.unknown) actions.push({ id: "save", kind: "save", label: confirmed ? "保存替代版本草稿" : "保存期间草稿", emphasis: "primary", form, onSave: editor.submit, disabled: locked, permissions: permit("reporting:period") });
+  if (original?.state === "draft" && can("reporting:period") && !operation.receipt) actions.push({ id: "confirm", kind: "command", label: "核对原账并确认", intent: "review", permissions: permit("reporting:period"), disabled: locked || editor.dirty,
+    execute: () => operation.execute(reportPath(enterpriseId, `periods/${recordId}/confirmation`), { expectedRevision: original.revision, evidence: original.evidence }) });
+  const requireRead = () => {
+    lifetime.current.signal.throwIfAborted();
+    if (!readAllowed.current) throw new DOMException("原期间资料读取权已变化", "AbortError");
+  };
+  if (operation.unknown) actions.push({ id: "original", kind: "command", label: "核对原保存结果", intent: "review", permissions: permit("reporting:read"),
+    disabled: !readable || !operation.ready || operation.busy || editor.busy, execute: async () => {
+      requireRead(); const result = await operation.reconcile(); requireRead(); return result;
+    } });
+  const receipt = readable && operation.receipt ? ReportingReceiptSchema.parse(operation.receipt) : undefined;
+  if (receipt?.reporting.kind === "period" && receipt.reporting.value.enterpriseId === enterpriseId) {
+    const saved = receipt.reporting.value;
+    if (saved.id === recordId) actions.push({ id: "saved", kind: "command", label: "载入已保存期间资料", intent: "refresh", permissions: permit("reporting:read"),
+      disabled: !readable || !operation.ready || query.isFetching || query.isPlaceholderData || query.fetchStatus !== "idle" || operation.busy || editor.busy,
+      execute: async () => {
+        requireRead(); const refreshed = await query.refetch({ throwOnError: true }); requireRead(); const current = refreshed.data;
+        if (!refreshed.isSuccess || refreshed.isPlaceholderData || refreshed.isFetching || refreshed.fetchStatus !== "idle"
+          || !current || current.enterpriseId !== enterpriseId || current.id !== recordId || current.revision < saved.revision)
+          throw new Error("尚未读到原保存版本，请保留原收据稍后核对");
+        operation.prepareNext(); form.setFieldsValue(current); editor.markClean(); setBaseline({ value: current });
+        importGeneration.current++; setPreview(undefined); setImportError(undefined);
+      } });
+    else actions.push({ id: "saved", kind: "navigate", label: "打开已保存期间资料", to: destination("reporting-period", { enterpriseId, recordId: saved.id }) });
+  }
+  const boolean = (name: (string | number)[], label: string) => <Form.Item name={name} label={label} rules={[{ required: true }]}><Select disabled={locked} options={[{ value: true, label: "已核实" }, { value: false, label: "尚未完整核实" }]} /></Form.Item>;
+  // 原号恢复和原版本载入保留读权；不能继承业务表单的写入disabled上下文。
+  if (!can("reporting:period")) {
+    const value = query.error || query.isPlaceholderData ? undefined : query.data;
+    return <CorePage title="期间损益资料" actions={actions.filter(action => action.id === "back" || action.id === "original")}>
+      <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
+      {recordId === "new" ? <Alert type="info" title="请由所属物流企业的财务人员录入期间资料" /> :
+        <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
+          {value && value.id === recordId && value.enterpriseId === enterpriseId && <RecordDetailStack>
+            <ListSection title="期间与核对依据"><RecordFacts items={[
+              { key: "window", label: "损益期间", value: reportTime(value.from, value.timeZone) + " 至 " + reportTime(value.until, value.timeZone) + "（不含）" },
+              { key: "state", label: "确认状态", value: value.state === "confirmed" ? "已确认" : "待确认草稿" },
+              { key: "revision", label: "资料版本", value: "v" + value.revision },
+              { key: "basis", label: "会计及税务口径", value: value.accountingBasis },
+              { key: "currency", label: "币种", value: value.currency },
+              { key: "confirmedAt", label: "确认时间", value: shortAt(value.confirmedAt, "—") },
+              { key: "evidence", label: "来源依据", value: value.evidence, wide: true }
+            ]} /></ListSection>
+            <ListSection title="资料完整性"><RecordFacts items={Object.entries({revenue:"收入",cost:"业务成本",expenses:"期间费用",taxes:"实际税费",otherPnl:"其他损益"})
+              .map(([key,label]) => ({key,label,value:value.coverage[key as keyof typeof value.coverage] ? "已核实" : "待核实"}))} /></ListSection>
+            <ListSection title="期间补充明细"><ReadTable rowKey="line" pagination={{ pageSize: 20 }}
+              dataSource={value.items.map((item,i) => ({ ...item, line:i+1 }))} columns={[
+                { title:"类别", ...columnRole.text(144), render:(_, item) => periodCategoryLabels[item.category] },
+                { title:"金额（元）", ...columnRole.money(120), render:(_, item) => item.amount ?? "待核实" },
+                { title:"来源单据", dataIndex:"sourceReference", ...columnRole.text(160) },
+                { title:"排除重复入账", ...columnRole.text(135), render:(_, item) => item.coreExclusionConfirmed ? "已核实" : "待核实" },
+                { title:"依据", dataIndex:"evidence", ...columnRole.primary(200) }
+              ]} /></ListSection>
+          </RecordDetailStack>}
+        </QueryState>}
+    </CorePage>;
+  }
+  return <><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy || reading} />
+    <CorePage title={confirmed ? "更正已确认期间资料" : "期间财务资料"} actions={actions}>
+      {!context && <Alert type="warning" title="业务时区尚未接入" />}
+      {!readable && <Alert type="warning" title="当前无原期间资料读取权" description="输入和原操作定位继续保留，取得当前读取权限后再核对。" />}
+      {readable && recordId !== "new" && query.fetchStatus === "paused" && <Alert type="info" title="期间资料读取已暂停，恢复连接后请重新核对" />}
+      {readable && recordId !== "new" && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}
+      {readable && changed && !receipt && <Alert type="warning" title="期间资料已更新，当前输入已保留" description={`原修订${original!.revision}已更新为${query.data!.revision}。请返回期间资料重新查看后办理，当前输入不会自动合入新版本。`} />}
+      {receipt && <Alert type="success" title="期间资料已保存原结果" description={receipt.operationId} />}
+      {Boolean(operation.failure || editor.error) && <Alert type="error" title="期间资料尚未保存" description={enterpriseOperationFailure(operation.failure || editor.error)} />}
+      {Boolean(importError) && <Alert type="error" title="导入明细尚未填入草稿" description={importError instanceof Error ? importError.message : "请核对明细文件后重新预览"} />}
+      {readable && originalReady && <Form form={form} layout="vertical" {...editor.formProps}>
+      <FormSection title="期间与依据">{[["from", "期间开始（含时区）"], ["until", "期间结束（不含）"], ["timeZone", "业务时区"], ["accountingBasis", "会计及税务口径"], ["evidence", "来源核对与确认说明"]].map(([name, label]) =>
+        <Form.Item key={name} name={name} label={label} rules={[{ required: true }]}><Input disabled={locked} /></Form.Item>)}
+        <Alert type="info" title="金额未知请留空，已核实为零请填0.00" description="补充项均须明确排除Core已记收入和成本；六类资料确认完整后才能给出企业净利润。" />
+      </FormSection>
+      <FormSection title="完整性确认">{Object.entries({ revenue: "全部收入", cost: "全部业务成本", expenses: "全部期间费用", taxes: "全部实际税费", otherPnl: "全部其他损益" }).map(([key, label]) =>
+        <div key={key}>{boolean(["coverage", key], label)}</div>)}</FormSection>
+      <FormSection title="导入补充明细">
+        <ActionButton label="下载CSV模板" intent="download" disabled={locked} onAction={async () => { downloadCsv("期间财务补充明细", periodImportTemplate(periodCategoryLabels)); }} />
+        <FileUpload disabled={locked} value={[]} accept=".csv,.json,text/csv,application/json" label="选择期间明细文件" multiple={false} maxSize={1048576}
+          description="CSV最多500项，原JSON明细最多600项，文件不超过1MB。先预览，再确认填入草稿；未知金额留空。"
+        onChange={async files => {
+          setImportError(undefined); setPreview(undefined); const selected = files[0], generation = ++importGeneration.current, signal = lifetime.current.signal;
+          if (!selected || lockedRef.current) { setReading(false); return; } setReading(true);
+          try { if (selected.file.size > 1048576) throw new Error("明细文件不能超过1MB"); const content = await selected.file.text(); signal.throwIfAborted();
+            if (generation !== importGeneration.current || lockedRef.current) return;
+            setPreview({ filename: selected.file.name, rows: previewPeriodImport(content, selected.file.name, periodCategoryLabels) });
+          } catch (error) { if (!signal.aborted && generation === importGeneration.current && !lockedRef.current) setImportError(error); }
+          finally { if (!signal.aborted && generation === importGeneration.current) setReading(false); }
+        }} />
+        {reading && <Alert type="info" title="正在读取明细文件" />}
+        {preview && changes && <><Alert type={preview.rows.some(row => row.errors.length) ? "warning" : "info"} title={`预览 ${preview.filename}：${preview.rows.length}项`}
+          description="预览尚未修改草稿或财务账。确认填入会替换当前补充明细，随后仍须保存草稿并核对原账确认。" />
+          <Table rowKey="row" dataSource={changes.rows} pagination={{ pageSize: 10 }} columns={[
+            { title: "项", dataIndex: "row" }, { title: "类别", render: (_, row) => row.value ? periodCategoryLabels[row.value.category] : row.category },
+            { title: "金额（元）", render: (_, row) => row.value ? row.value.amount ?? "未知" : row.amount || "未知" },
+            { title: "来源凭据", render: (_, row) => row.value?.sourceReference ?? row.source },
+            { title: "已排除系统内重复", render: (_, row) => row.value ? row.value.coreExclusionConfirmed ? "是" : "否" : "待修正" },
+            { title: "核对依据", render: (_, row) => row.value?.evidence ?? "待修正" },
+            { title: "原草稿", dataIndex: "previous" }, { title: "差异", dataIndex: "change" },
+            { title: "核对结果", render: (_, row) => row.errors.length ? row.errors.join("；") : row.value?.amount === null ? "金额未知，保存后仍待核实" : "格式通过，仍须人工核对来源" }
+          ]} />
+          {changes.removed.length > 0 && <FormSection title={`将移出当前草稿的${changes.removed.length}项`}><Table rowKey="row" dataSource={changes.removed} pagination={{ pageSize: 10 }} columns={[
+            { title: "原项", dataIndex: "row" }, { title: "类别", dataIndex: "category" }, { title: "金额（元）", dataIndex: "amount" },
+            { title: "来源凭据", render: (_, row) => row.source || "尚未填写" }
+          ]} /></FormSection>}
+          <ConfirmAction key={importGeneration.current} tone="neutral" label="确认填入草稿" prompt="替换当前补充明细？" doneLabel="已填入草稿，尚未保存"
+            disabled={locked || reading || preview.rows.some(row => row.errors.length)} onConfirm={async () => {
+              lifetime.current.signal.throwIfAborted(); if (lockedRef.current) throw new Error("当前不可修改期间草稿");
+              const items = periodImportItems(preview.rows); form.setFieldValue("items", items);
+              editor.formProps.onValuesChange?.({ items }, form.getFieldsValue(true)); setPreview(undefined);
+            }} />
+          <Button disabled={reading} onClick={() => { importGeneration.current++; setPreview(undefined); }}>放弃预览</Button>
+        </>}
+      </FormSection>
+      <Form.List name="items">{(fields, controls) => <FormSection title="期间补充项目">{fields.map(item => <FormSection key={item.key} title={`第${item.name + 1}项`}>
+        <Form.Item name={[item.name, "category"]} label="类别" rules={[{ required: true }]}><Select disabled={locked} options={options(periodCategoryLabels)} /></Form.Item>
+        <Form.Item name={[item.name, "amount"]} label="金额（元，未知留空）"><Input disabled={locked} inputMode="decimal" /></Form.Item>
+        <Form.Item name={[item.name, "sourceReference"]} label="唯一来源凭据" rules={[{ required: true }]}><Input disabled={locked} /></Form.Item>
+        {boolean([item.name, "coreExclusionConfirmed"], "已核实此金额未在Core账内计入")}
+        <Form.Item name={[item.name, "evidence"]} label="原来源及排重核对依据" rules={[{ required: true }]}><Input.TextArea disabled={locked} /></Form.Item>
+        <Button disabled={locked} onClick={() => controls.remove(item.name)}>移除此项</Button>
+      </FormSection>)}<Button disabled={locked || fields.length >= 600} onClick={() => controls.add({ amount: null, coreExclusionConfirmed: false })}>增加来源项目</Button></FormSection>}</Form.List>
+      </Form>}
+    </CorePage>
+  </>;
+}

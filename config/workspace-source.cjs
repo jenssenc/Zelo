@@ -57,7 +57,8 @@ function workspaceSource(root, { command, mode, environment }) {
     }
   }
   for (const directory of ['apps/crm-admin/src', 'packages/platform-admin/src', 'packages/rental-core/admin',
-    'packages/crm-core/admin', 'packages/rental-legacy-ai-admin/src']) scan(path.join(root, directory));
+    'packages/crm-core/admin', 'packages/rental-legacy-ai-admin/src',
+    ...receipt.cores.some(core => core.id === 'multimodal') ? ['packages/multimodal-core/admin'] : []]) scan(path.join(root, directory));
   return { aliases, names, compiled: [...compiled].sort(), receipt };
 }
 module.exports = { workspaceSource };

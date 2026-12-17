@@ -15,6 +15,8 @@ export interface FileLedgerAuthority {
 
 export interface FileLedgerStorage {
   listFiles(tenantId: string, query?: FileAssetQuery, excludedScene?: string): PromiseLike<FileAssetSummary[]>;
+  /** 整次读取须保持调用方同一快照/事务；每页按id递增，200条，短页表示全部候选已读取。 */
+  scanFiles?(tenantId: string, query: FileAssetQuery, afterId: string | undefined, excludedScene?: string): PromiseLike<FileAssetSummary[]>;
   createFile(input: CreateFileAssetRequest, tenantId: string): PromiseLike<FileAssetSummary>;
 }
 
@@ -110,6 +112,37 @@ export class FileLedgerApplication {
     // 原日志失败继续向上返回，已经登记的元数据仍保留在原台账中。
     await this.participants.recordMetadataCreation(input, created);
     return safeFileAssetSummary(created);
+  }
+
+  /** 先逐件核完整范围再计数/分页，不把存储候选总数或单页长度当成获权总数。 */
+  async listFilePage(query: FileAssetQuery, page: { offset: number; limit: number }) {
+    const { authority, storage } = this.participants, { offset, limit } = page;
+    if (!authority || !storage.scanFiles || !this.participants.usePersistentStorage()) throw new ServiceUnavailableException("完整文件读取范围未配置");
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new BadRequestException("文件分页范围无效");
+    const tenantId = this.defaultTenantId, key = authority.authorityKey(tenantId), rows: FileAssetSummary[] = [];
+    let afterId: string | undefined, total = 0, scanned = 0;
+    for (;;) {
+      if (authority.authorityKey(tenantId) !== key) throw new ServiceUnavailableException("文件读取期间授权范围已变化");
+      const candidates = await storage.scanFiles(tenantId, query, afterId, this.participants.excludedScene);
+      if (candidates.length > 200 || (scanned += candidates.length) > 100000) throw new ServiceUnavailableException("文件候选范围过大或分页不完整，请缩小范围");
+      for (const file of candidates) {
+        if (!file.id || afterId && file.id <= afterId) throw new ServiceUnavailableException("文件候选分页未向前推进");
+        afterId = file.id;
+      }
+      const visible = await authority.filterReadable(tenantId, candidates), ids = new Set(candidates.map(file => file.id)), accepted = new Set<string>();
+      for (const file of visible) {
+        if (!ids.has(file.id) || accepted.has(file.id)) throw new ServiceUnavailableException("文件权威返回了范围外或重复结果");
+        accepted.add(file.id);
+      }
+      // 按原候选顺序分页，权威过滤不能改变稳定排序。
+      const byId = new Map(visible.map(file => [file.id, file]));
+      for (const file of candidates) if (byId.has(file.id)) {
+        if (total >= offset && rows.length < limit) rows.push(safeFileAssetSummary(byId.get(file.id)!));
+        total++;
+      }
+      if (authority.authorityKey(tenantId) !== key) throw new ServiceUnavailableException("文件读取期间授权范围已变化");
+      if (candidates.length < 200) return { rows, total, offset, limit };
+    }
   }
 
   private createMemoryFile(input: CreateFileAssetRequest) {

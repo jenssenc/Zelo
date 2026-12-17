@@ -15,6 +15,7 @@ package-lock.json -text whitespace=cr-at-eol
 # Migration bytes are release evidence and must not follow checkout-specific EOL conversion.
 apps/platform-api/prisma/migrations/** -text whitespace=cr-at-eol
 apps/platform-api/prisma/schema.prisma -text
+packages/multimodal-core/migrations/** -text
 packages/rental-core/prisma/migrations/** -text whitespace=cr-at-eol
 packages/rental-core/prisma/schema.prisma -text
 packages/ai-native-data/prisma/** -text whitespace=cr-at-eol

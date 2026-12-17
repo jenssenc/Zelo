@@ -60,6 +60,12 @@ Webhook、协作等下游应在未完成、unknown或仍需原键核对时保留
 
 前缀`/api/platform/automation`，租户运营会话要求原system:integration:manage，SaaS不能代租户执行。管理前后复验原会话/账号/角色。发布者本人是明确委托人，worker逐次核其当前角色、Core、对象、批准。[HTTP清单](http.ts)和宿主`/api/openapi.json`提供同源输入和权限。
 
+Core自己的明确业务入口可静态调用[原权威工厂](authority.ts)`createCoreAutomationDelegation`，以同一动作目录的coreId／actionId／version签发范围。范围只核原账号和角色、该动作全部业务权限，以及宿主提供的当前Core准入／成员／对象权威；原结果读权限必须是动作已登记权限的非空子集。工厂私有登记拒绝同形输入；一次宿主装配还核同版动作及匹配参加者，不从客户端接入或新增身份、权限表。
+
+该范围的`management(principals)`只供Core的窄业务服务复用原规则保存／发布／停用，仍持原会话锁和末次复权；通用HTTP实例继续要求system:integration:manage。脱离会话执行时，`withDelegate`核同一Native上的原execution／不可变version、委托人、动作、版本摘要、actionKey和attempt；原结果读取另须已有dispatchedAt。原用户行、请求和当前权限在异步回调后继续复核，Core参加者仍核自己的确认、派发和业务收据。未静态选入范围的动作及通用通知保留原管理委托。
+
+`AutomationRulesApplication.disable`可单独消费权威的`withDisable`；Core范围按显式`disablePermissionCodes`和当前Core权威核本人的原发布规则、不可变版与同版动作，再停用新实例。停用权限须是动作已登记权限的非空子集，省略时仍要求动作全部权限；它不能用于保存、发布或执行。这样业务用户失去生成报告的权限后，仍可按本人消息管理权暂停原订阅。通用管理及未提供该可选方法的权威保留原`withCurrent`行为。
+
 - GET catalog/state/rules读目录、worker/暂停状态、规则元数据，目录不是获权证明。
 - POST rules/validate传{definition}得规范定义和摘要；POST rules存停用草稿；PUT rules/:id必带当前revision。
 - POST rules/:id/publish传{revision,hash}追加不可变版并启用；后续编辑只改草稿。每租户100规则，每规则1000发布版。
@@ -71,7 +77,7 @@ Webhook、协作等下游应在未完成、unknown或仍需原键核对时保留
 
 ## 计划、领取和恢复
 
-计划为每日/指定星期和分钟，保存IANA时区与起止时间。不存在时刻跳过，重复时刻显式选earlier/later；补跑为skip（最近60秒）、latest或bounded（最多24次/168小时），重叠为skip或queue_one。政策必填，[预览/计算](schedule.ts)共用；游标和实例同事务提交。
+计划为每日/指定星期和分钟，保存IANA时区与起止时间。可选`monthDays`只接受不重复的1～31自然日，与weekdays同时按目标当地日期过滤；省略时保留原日／周定义，短月没有的日期跳过，不顺延。不存在时刻跳过，重复时刻显式选earlier/later；补跑为skip（最近60秒）、latest或bounded（最多24次/168小时），重叠为skip或queue_one。政策必填，[预览/计算](schedule.ts)共用；游标和实例同事务提交。
 
 | 边界 | 限值 |
 | --- | --- |
