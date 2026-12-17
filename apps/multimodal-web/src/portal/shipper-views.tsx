@@ -100,7 +100,7 @@ export function extractHeaderShortcutItems(shortRouteId: string, items: ClientIt
         item.id === "action-reply" ||
         item.id === "action-close" ||
         item.id === "action-reopen" ||
-        (shortRouteId === "profile-account" && item.id === "addresses") ||
+        (shortRouteId === "profile-account" && (item.id === "addresses" || item.id === "customer-links")) ||
         (shortRouteId === "customer-communications-inbox" && (item.id === "subscriptions" || item.id === "batch")));
     if (isShortcut) shortcuts.push(item);
     else remaining.push(item);

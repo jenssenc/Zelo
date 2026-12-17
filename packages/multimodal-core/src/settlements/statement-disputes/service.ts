@@ -2,15 +2,34 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
-import { ChargeAdjustmentSchema, SettlementId, StatementSchema, type SettlementPermission, type Statement } from "../contracts";
-import { chargeAmounts, moneyCents, positiveMoney } from "../ledger";
+import { ChargeAdjustmentSchema, SettlementExportSchema, SettlementId, StatementSchema, type SettlementPermission, type Statement } from "../contracts";
+import { moneyCents, positiveMoney } from "../ledger";
 import type { SettlementAccess, SettlementStore } from "../ports";
+import { readObservedStatementPaymentIn } from "../statement-amounts";
 import { ApplyStatementResolution, DecideStatementLines, RespondStatementLines, StatementDisputeActor, StatementDisputeEvent,
   StatementDisputeHistoryQuery, StatementDisputeReceipt, StatementDisputeRecord, StatementDisputeView,
-  statementDisputeProjection, statementDisputePublicReceipt, StoredStatementDisputeReceipt, type StatementDisputeAction } from "./contracts";
-import { assertStatementDispute, assertStatementDisputeReceipt, assertStatementDisputeTransition, disputeConflict } from "./integrity";
+  statementDisputeProjection, statementDisputePublicReceipt, StoredStatementDisputeReceipt, StatementVersionExport, StatementVersionExportQuery,
+  type StatementDisputeAction, type StatementDisputeResolutionSource } from "./contracts";
+import { assertStatementDispute, assertStatementDisputeReceipt, assertStatementDisputeTransition, disputeConflict, statementResolutionLines,
+  statementResolutionMatches } from "./integrity";
 import { assertDisputeStatement, assertStatementDisputeWrite, disputeDenied, disputeFinancialSource, statementDisputeContext } from "./authority";
 import type { StatementDisputeContext, StatementDisputeOptions, StatementDisputeRepositories } from "./ports";
+
+type FinancialSource = Awaited<ReturnType<typeof disputeFinancialSource>>;
+const confirmedFor = (statement: Statement, expected: Statement["lines"]) => statement.state === "confirmed"
+  && Boolean(statement.ownerConfirmation && statement.counterpartyConfirmation) && statementResolutionMatches(statement.lines, expected);
+const isOriginalReplacement = (original: Statement, replacement: Statement) => original.state === "superseded" && replacement.id !== original.id
+  && replacement.replacesId === original.id && replacement.tenantId === original.tenantId && replacement.enterpriseId === original.enterpriseId
+  && replacement.counterpartyId === original.counterpartyId && replacement.direction === original.direction && replacement.currency === original.currency
+  && requestFingerprint(replacement.seller) === requestFingerprint(original.seller) && requestFingerprint(replacement.buyer) === requestFingerprint(original.buyer);
+const currentAmounts = (value: Statement, source: FinancialSource) => value.lines.every(line => {
+  const fact = source.facts.find(item => item.charge.id === line.chargeId), snapshot = value.chargeSnapshots.find(item => item.chargeId === line.chargeId);
+  return fact?.charge.state === "confirmed" && snapshot?.revision === fact.charge.revision
+    && requestFingerprint(snapshot.amounts) === requestFingerprint(fact.amounts);
+});
+function resolutionFact(kind: StatementDisputeResolutionSource["kind"], { id, revision, amount, ownerConfirmation, counterpartyConfirmation }: Statement): StatementDisputeResolutionSource {
+  return { kind, statement: { id, revision, amount, ownerConfirmation, counterpartyConfirmation } };
+}
 
 export class StatementDisputeService {
   constructor(private readonly options: StatementDisputeOptions) {}
@@ -99,6 +118,23 @@ export class StatementDisputeService {
   private stamp(context: StatementDisputeContext, previous: StatementDisputeRecord | undefined, id: string, operationId: string) {
     return { ...this.options.runner.stamp(context, previous), id, lastOperationId: operationId };
   }
+  private async resolutionSource(context: StatementDisputeContext, statement: Statement, record: StatementDisputeRecord, source: FinancialSource) {
+    if (!record.counterpartyConfirmation || record.acceptedSourceFingerprint !== source.fingerprint) return null;
+    const expected = statementResolutionLines(record);
+    if (!expected.length) return ["pending", "disputed", "confirmed", "superseded"].includes(statement.state)
+      && source.facts.every(fact => moneyCents(fact.amounts.gross) === 0n) ? resolutionFact("withdraw", statement) : null;
+    if (confirmedFor(statement, expected) && currentAmounts(statement, source)) return resolutionFact("original", statement);
+    if (statement.state !== "superseded") return null;
+    // 每份准确替代都包含首笔非零认可费用；沿原账单明细索引寻找直接后继，不扫描全企业账单。
+    const candidates = (await context.store.settlements.statementsForCharge(context.enterprise.id, expected[0].chargeId))
+      .filter(row => row.replacesId === statement.id && row.state === "confirmed");
+    if (candidates.length !== 1) return null;
+    const replacement = candidates[0];
+    if (!isOriginalReplacement(statement, replacement) || !confirmedFor(replacement, expected) || !currentAmounts(replacement, source)) return null;
+    try { await assertDisputeStatement(context, this.options, replacement); }
+    catch (error) { if (error instanceof MultimodalError && (error.code === "denied" || error.code === "not_found")) return null; throw error; }
+    return resolutionFact("replacement", replacement);
+  }
   view(principal: CorePrincipal, enterpriseId: string, id: string, customerId: string | null = null, input: unknown = {}) {
     SettlementId.parse(id); const query = StatementDisputeHistoryQuery.parse(input);
     return this.run(principal, enterpriseId, customerId, "settlements:read", false, async (context, joined) => {
@@ -113,12 +149,28 @@ export class StatementDisputeService {
           || event.record.lastOperationId !== event.operationId || event.revision !== total - query.offset - index
           || requestFingerprint(event.record.basis) !== requestFingerprint(record.basis))
           disputeConflict("原逐行对账历史与当前对象不一致"); }
+      const payment = query.payment ? await readObservedStatementPaymentIn(context, statement, joined.disputes, source.charges) : undefined;
+      const resolutionSource = principal.audience === "operator" && record?.state === "agreed"
+        ? await this.resolutionSource(context, statement, record, source) : undefined;
       return StatementDisputeView.parse({ statement: { id: statement.id, tenantId: statement.tenantId, enterpriseId, counterpartyId: statement.counterpartyId,
         direction: statement.direction, currency: statement.currency, amount: statement.amount, revision: statement.revision, state: statement.state,
         lines: statement.lines, chargeSnapshots: statement.chargeSnapshots }, record: record ? statementDisputeProjection(record) : null,
         sourceFingerprint: source.fingerprint, sourceUpdatedAt: source.sourceUpdatedAt,
+        ...(resolutionSource !== undefined ? { resolutionSource } : {}),
+        ...(query.payment ? { payment: payment ?? null } : {}),
         history: { total: history.total, rows: history.rows.map(event => ({ revision: event.revision, operationId: event.operationId,
           action: event.action, evidence: event.evidence, record: statementDisputeProjection(event.record) })) } });
+    });
+  }
+  exportStatement(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
+    SettlementId.parse(id); const { expectedRevision } = StatementVersionExportQuery.parse(input);
+    return this.run(principal, enterpriseId, null, "settlements:read", false, async (context, joined) => {
+      const statement = await this.statement(context, id);
+      if (statement.revision !== expectedRevision) throw new MultimodalError("revision_conflict", "账单版本已变化，请重新读取后再导出");
+      const payment = await readObservedStatementPaymentIn(context, statement, joined.disputes);
+      const value = StatementVersionExport.parse({ documentType: "企业原账单", cutoff: this.options.runner.clock().toISOString(), statement, payment });
+      return SettlementExportSchema.parse({ fileName: `multimodal-statement-${statement.id}-v${statement.revision}.json`, mediaType: "application/json",
+        content: JSON.stringify(value, null, 2) });
     });
   }
   decide(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown, customerId: string | null = null) {
@@ -210,14 +262,11 @@ export class StatementDisputeService {
       const { statement, previous, source } = await this.current(context, joined, id, command);
       if (!previous || previous.state !== "agreed" || !previous.counterpartyConfirmation || previous.acceptedSourceFingerprint !== source.fingerprint)
         disputeConflict("须由对方明确认可当前准确结果，费用变化后不能沿用旧认可");
-      const expected = previous!.lines.filter(line => line.currentAmount !== "0.00").map(line => ({ chargeId: line.chargeId, amount: line.currentAmount }));
+      const expected = statementResolutionLines(previous!);
       let original = statement, replacement: Statement | null = null; const changed: Statement[] = [];
       if (command.replacementId) {
         replacement = await this.statement(context, command.replacementId);
-        if (replacement.id === id || replacement.replacesId !== id || replacement.state !== "confirmed" || !replacement.ownerConfirmation
-          || !replacement.counterpartyConfirmation || statement.state !== "superseded" || replacement.counterpartyId !== statement.counterpartyId
-          || replacement.direction !== statement.direction || requestFingerprint(replacement.seller) !== requestFingerprint(statement.seller)
-          || requestFingerprint(replacement.buyer) !== requestFingerprint(statement.buyer) || requestFingerprint(replacement.lines) !== requestFingerprint(expected))
+        if (!expected.length || !isOriginalReplacement(statement, replacement) || !confirmedFor(replacement, expected))
           disputeConflict("须关联本双方、准确认可金额且已实际双方确认的原替代账单");
       } else if (expected.length === 0) {
         if (source.facts.some(fact => moneyCents(fact.amounts.gross) !== 0n)) disputeConflict("整单撤回须核原费用真实净额全部为零");
@@ -227,15 +276,9 @@ export class StatementDisputeService {
           original = StatementSchema.parse({ ...statement, ...this.options.runner.stamp(context, statement), state: "superseded" });
           await context.store.settlements.saveStatement(original, statement.revision); changed.push(original);
         }
-      } else if (statement.state !== "confirmed" || !statement.ownerConfirmation || !statement.counterpartyConfirmation
-        || requestFingerprint(statement.lines) !== requestFingerprint(expected)) disputeConflict("请先在原账单流程完成准确金额的双方确认或替代，再关联实际结果");
+      } else if (!confirmedFor(statement, expected)) disputeConflict("请先在原账单流程完成准确金额的双方确认或替代，再关联实际结果");
       const effective = replacement ?? original;
-      if (expected.length) for (const line of effective.lines) {
-        const fact = source.facts.find(item => item.charge.id === line.chargeId), snapshot = effective.chargeSnapshots.find(item => item.chargeId === line.chargeId);
-        if (!fact || fact.charge.state !== "confirmed" || !snapshot || snapshot.revision !== fact.charge.revision
-          || requestFingerprint(snapshot.amounts) !== requestFingerprint(chargeAmounts(fact.charge, fact.adjustments)))
-          disputeConflict("原已确认处理账单缺少当前准确费用版本，须沿原账单再核");
-      }
+      if (expected.length && !currentAmounts(effective, source)) disputeConflict("原已确认处理账单缺少当前准确费用版本，须沿原账单再核");
       const stamp = this.stamp(context, previous, id, command.operationId);
       const record = StatementDisputeRecord.parse({ ...previous!, ...stamp, state: "applied", result: { original, replacement,
         handledBy: { actorId: context.access.userId, method: "member", name: command.confirmedName, at: stamp.updatedAt, evidence: command.evidence } } });

@@ -13,7 +13,7 @@ import { PROJECT_CLIENT_ROUTES } from "../orders/project-client";
 import { ConfirmDelivery, DecideDisposition, DELIVERY_NON_COLLECTION_LABELS, DeliveryPreparationSchema, DeliveryProxyVerificationPreview, DispositionPreparationSchema, ExceptionAction, ExceptionRecordKind, ExceptionRecordSchema, ExceptionsPage,
   ExceptionsReceiptLookup, ExceptionsReceiptSchema, FulfillmentStatusSchema, GrantReceiptAuthority, IncidentDraftPreview, IncidentDraftSource,
   PICKUP_CREDENTIAL_LABELS, PickupIdentification, ReportIncident, SaveIncidentDraft, SubmitIncidentDraft, VerifyDeliveryProxy, type ExceptionRecord, type DeliveryPreparation } from "./contracts";
-import { clientOriginReturnLines, clientActualLines, ExceptionClientBasis, exceptionClientBasis, exceptionClientTime, selectedAuthorityLines } from "./client-input";
+import { clientOriginReturnLines, clientActualLines, clientSealedDelivery, ExceptionClientBasis, exceptionClientBasis, exceptionClientTime, selectedAuthorityLines } from "./client-input";
 import { DecideTransportChangeAgreement, SaveTransportChange, SubmitTransportChange, TransportChangeCommissionsStatus, TRANSPORT_CHANGE_LABELS, transportChangeLabel } from "./change-contracts";
 import { reversePlanProposalViewItems } from "./reverse-plan-proposal-view";
 import { InsuranceCoverageSchema, InsuranceOptionsSchema, SaveInsurancePolicy } from "./insurance-contracts";
@@ -195,6 +195,8 @@ function recordItems(record: ExceptionRecord, lines?: DeliveryPreparation["lines
         { id: "proxy-verification", title: "原纸签核验", detail: proxy.verification ? `${proxy.verification.decision === "verify" ? "核验通过" : "有争议，已要求原录入人补证"} · ${proxy.verification.evidence}` : "尚未核验，不计入最终净交付。" });
     }
     if (record.value.signature) items.push({ id: "signature", title: `签收人：${record.value.signature.signerName}`, detail: `${record.value.signature.signedAt} · ${record.value.signature.signatureEvidence}` });
+    for (const box of record.value.wholeBoxTransfer?.boxes ?? []) items.push({ id: `sealed-${box.container.id}`, title: `${box.sent.registry} ${box.sent.identifier} · ${box.containerType}`,
+      detail: box.received ? `已核箱封及外观，箱内按原清单签收 · ${box.received.evidence}` : "待独立核对原箱封志和外观，箱内未逐件核验" });
   }
   if (record.kind === "incident") {
     const facts = record.value.nonCollection, labels = DELIVERY_NON_COLLECTION_LABELS;
@@ -447,11 +449,16 @@ export function createExceptionsClientPort(http: OrdersClientRequest, navigation
     if (data.delivery.release === null || (data.delivery.release && (data.delivery.release.authorityId !== authority.id || data.delivery.release.authorityRevision !== authority.revision))) throw new ClientError("unavailable");
     if (data.delivery.customerPickup && !data.delivery.pickupCheck) throw new ClientError("unavailable");
     if (data.paymentCheck && data.paymentCheck !== "cleared") throw new ClientError("unavailable");
-    return { title: "逐行确认本批实际签收", description: "填写本批每一行的真实实收、拒收和差异；实收＋拒收＋短少须等于本批量。",
-      items: [{ id: "signer", title: `本人签收：${authority.signerName}`, detail: authority.authorityEvidence }, ...data.lines.map((line, index) => ({ id: line.positionId,
+    const wholeBoxTransfer = data.delivery.wholeBoxTransfer;
+    return { title: wholeBoxTransfer ? "确认本批未开箱实收" : "逐行确认本批实际签收", description: wholeBoxTransfer
+      ? "只有实际收到完整原箱后才确认。请独立填写每只箱所见封志和外观；货物按原清单量签收，箱内不填逐件实测。有异议先联系责任企业登记。"
+      : "填写本批每一行的真实实收、拒收和差异；实收＋拒收＋短少须等于本批量。",
+      items: [{ id: "signer", title: `本人签收：${authority.signerName}`, detail: authority.authorityEvidence },
+        ...(wholeBoxTransfer?.boxes ?? []).map((box, index) => ({ id: `box-${box.container.id}`, title: `整箱 ${index + 1}：${box.sent.registry} ${box.sent.identifier}（${box.containerType}）`,
+          detail: `原交出封志：${box.sent.seal ?? "无"}；${box.positionIds.length} 条箱内原清单` })), ...data.lines.map((line, index) => ({ id: line.positionId,
         title: `货物 ${index + 1}：${line.title}`, detail: `本批 ${line.quantity} ${line.unit}` }))], emptyText: "没有本批货物。",
       actionBasis: JSON.stringify(ExceptionClientBasis.parse({ id, orderId: data.delivery.orderId, revision: data.delivery.revision, state: data.delivery.state, kind: "delivery",
-        authorityId, authorityRevision: authority.revision, lines: data.lines })) };
+        authorityId, authorityRevision: authority.revision, lines: data.lines, ...(wholeBoxTransfer ? { wholeBoxTransfer } : {}) })) };
   };
   const originReturn: ClientRoute["load"] = async (request, scope, lifetime) => {
     const value = await get(request, scope, lifetime, "disposition");
@@ -698,6 +705,6 @@ export function createExceptionsClientPort(http: OrdersClientRequest, navigation
       const basis = exceptionClientBasis(request, "delivery", "offered"); if (basis.authorityId !== request.params.authorityId) throw new ClientError("unavailable");
       return { path: `/my/transport/deliveries/${basis.id}/confirm-receipt`, body: ConfirmDelivery.parse({ operationId, expectedRevision: basis.revision,
         authorityId: basis.authorityId, expectedAuthorityRevision: basis.authorityRevision, signedAt: exceptionClientTime(fields.signedAt), signatureEvidence: fields.signatureEvidence,
-        identityEvidence: fields.identityEvidence, evidence: fields.evidence, lines: clientActualLines(basis, fields) }) };
+        identityEvidence: fields.identityEvidence, evidence: fields.evidence, ...(basis.wholeBoxTransfer ? clientSealedDelivery(basis, fields) : { lines: clientActualLines(basis, fields) }) }) };
     }), prepareAccept: decide("accept"), prepareReject: decide("reject") };
 }

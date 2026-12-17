@@ -12,6 +12,7 @@ import type { ExceptionCargoTransactions } from "./ledger";
 import type { ExceptionsContext } from "./ports";
 import { DeliveryProxyTransactions } from "./delivery-proxies";
 import { commitDeliveryConfirmationIn } from "./delivery-confirmation";
+import { deliveryBoxScopeIn, prepareSealedDeliveryIn, receiveSealedDeliveryIn } from "./sealed-delivery";
 
 export class DeliveryTransactions {
   readonly proxies: DeliveryProxyTransactions;
@@ -71,11 +72,17 @@ export class DeliveryTransactions {
       if (pickupNode && (pickupNode.id !== waybill.receiver.node?.id || pickupNode.version !== waybill.receiver.node?.version))
         return planConflict("实际末段节点与原合同自提地点不符");
       await this.workflow.requireDeliveryPaymentIn(context, order);
+      const scope = await deliveryBoxScopeIn(context, order, waybill);
+      if (command.sealedBoxes && command.lines.length) planConflict("整箱批次由原清单生成，请将散货分开交付");
+      const sealed = command.sealedBoxes && await prepareSealedDeliveryIn(context, scope, command.sealedBoxes, command.occurredAt, this.workflow.clock());
+      if (!sealed && (!command.lines.length || command.lines.some(line => scope.packed.has(line.positionId))))
+        planConflict("在箱货物须按完整原箱核对签收，不能作为散货部分交出");
       let value = DeliverySchema.parse({ ...this.workflow.stamp(context, order, waybill.operatorEnterpriseId), state: "offered", waybillId: waybill.id,
         ...(pickupNode ? { customerPickup: true } : {}),
         ...(waybill.projectExecution ? { projectExecution: waybill.projectExecution } : {}),
+        ...(sealed ? { wholeBoxTransfer: sealed.transfer } : {}),
         waybillRevision: waybill.revision, planId: plan.id, planRevision: plan.revision, node: waybill.receiver.node, occurredAt: command.occurredAt,
-        evidence: command.evidence, lines: command.lines, holdIds: [], actual: [], signature: null, proxy: null, release: null, movementId: null, deliveredPositionIds: [], incidentIds: [], cancelledAt: null, cancelEvidence: null });
+        evidence: command.evidence, lines: sealed ? sealed.lines : command.lines, holdIds: [], actual: [], signature: null, proxy: null, release: null, movementId: null, deliveredPositionIds: [], incidentIds: [], cancelledAt: null, cancelEvidence: null });
       value = { ...value, holdIds: await this.cargo.offerIn(context, order, value) }; await context.store.exceptions.save({ kind: "delivery", value }, 0);
       const receipt = this.workflow.result(context, order, enterpriseId, command.operationId, "offer_delivery", [{ kind: "delivery", value }]);
       await this.workflow.event(context, receipt, "delivery_offered", command.evidence); return receipt;
@@ -177,7 +184,8 @@ export class DeliveryTransactions {
       if (!enterpriseId && authority.signerUserId !== context.access.userId) exceptionDenied("当前本人不是本次授权收货人，不能用货主登录代他人签名");
       const facts = await this.cargo.facts(context, order);
       if (previous.lines.some(line => !authority.lineIds.includes(facts.positions.find(value => value.id === line.positionId)?.lineId ?? ""))) exceptionDenied("原收货授权未覆盖本批全部货物行");
-      return { previous, order, authority, waybill, plan };
+      const sealed = await receiveSealedDeliveryIn(context, order, waybill, previous, command.sealedBoxes, command.signedAt, this.workflow.clock());
+      return { previous: sealed ? { ...previous, wholeBoxTransfer: sealed } : previous, order, authority, waybill, plan };
   }
   /** 本次真实签署/实测行的只读核对，不产生签收、冻结或批准。 */
   async previewConfirmationIn(context: ExceptionsContext, id: string, input: unknown): Promise<DeliveryConfirmationPreview> {

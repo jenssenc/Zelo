@@ -37,15 +37,14 @@ export function prepaidBalanceFromLedger(record: PrepaidCarryover, allocations: 
     sourceFingerprint: requestFingerprint({ record, related: related.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0) }), sourceUpdatedAt });
 }
 export async function prepaidFundsIn<Native extends object>(context: PrepaidContext, joined: PrepaidRepositories<Native>, movementId: string,
-  excludingRefundId?: string, trustedRefundSourceId?: string) {
+  excludingRefundId?: string) {
   const repository = context.store.settlements, movement = await repository.movement(context.enterprise.id, movementId);
   if (!movement || movement.id !== movementId || movement.tenantId !== context.access.tenantId || movement.enterpriseId !== context.enterprise.id
     || movement.kind !== "receipt" || movement.currency !== "CNY") prepaidConflict("原预收款项不存在或越出当前企业");
   const allocations = await repository.allocations(context.enterprise.id, { movementId }), refunds = await repository.movementRefunds(context.enterprise.id, movementId);
   const excluded = excludingRefundId ? refunds.find(value => value.id === excludingRefundId) : undefined;
   if (excludingRefundId && excluded && !["draft", "reserved", "unknown"].includes(excluded.state)) prepaidConflict("原退款终态不能从预收资金观察中排除");
-  const effectiveRefunds = refunds.filter(value => value.id !== excludingRefundId
-    && !(trustedRefundSourceId && value.changeSourceId === trustedRefundSourceId && ["reserved", "unknown"].includes(value.state)));
+  const effectiveRefunds = refunds.filter(value => value.id !== excludingRefundId);
   const bankBalance = movementBalance(movement, allocations, effectiveRefunds), funding = await paymentFunding(context, movement, allocations, effectiveRefunds);
   const records = (await joined.prepaid.movementRecords(context.enterprise.id, movementId)).map(assertPrepaidIntegrity)
     .filter(value => value.state === "carried").sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

@@ -10,6 +10,7 @@ import { invoiceConflict, withinInvoiceAmounts } from "./ledger";
 import { assertOperationsEnterprises } from "../reporting/operations/access";
 import { assertInvoiceRequestOriginalScope } from "./documents";
 import { assertInvoiceReceiptAuthority } from "./read-authority";
+import { readVerifiedInvoiceBasis } from "./basis";
 export interface InvoiceContext { store: InvoiceStore; access: InvoiceAccess; enterprise: Enterprise; write?: boolean }
 export class InvoiceContextRunner {
   constructor(readonly execution: InvoiceExecution, private readonly visible: InvoiceEnterpriseReader,
@@ -82,9 +83,12 @@ export class InvoiceContextRunner {
     const raw = await this.sources.basis!(context.store, context.access, context.enterprise.id, chargeId);
     if (!raw) invoiceConflict("缺少当前费用的真实开票依据");
     const basis = InvoiceBasisSchema.parse(raw), amounts = chargeAmounts(charge!, await context.store.settlements.adjustments(context.enterprise.id, chargeId));
-    if (basis.tenantId !== context.access.tenantId || basis.enterpriseId !== context.enterprise.id || basis.chargeId !== chargeId || basis.chargeRevision !== charge!.revision
+    if (basis.tenantId !== context.access.tenantId || basis.enterpriseId !== context.enterprise.id || basis.chargeId !== chargeId
       || basis.tradeId !== charge!.tradeId || basis.counterpartyId !== charge!.counterpartyId || basis.business.kind !== charge!.business.kind || basis.business.id !== charge!.business.id
       || basis.direction !== (charge!.direction === "receivable" ? "outgoing" : "incoming") || !withinInvoiceAmounts(basis.eligible, amounts)) invoiceConflict("开票依据与当前实际费用主体、修订或价税范围不符");
+    if (basis.chargeRevision !== charge!.revision && (basis.direction !== "incoming" || basis.chargeRevision > charge!.revision
+      || JSON.stringify(basis) !== JSON.stringify(await readVerifiedInvoiceBasis(context.store, context.access, context.enterprise.id, chargeId))))
+      invoiceConflict("开票依据与当前实际费用修订不符");
     const own = basis.direction === "outgoing" ? basis.header.seller : basis.header.buyer, other = basis.direction === "outgoing" ? basis.header.buyer : basis.header.seller;
     const party = await context.store.directory.party(context.enterprise.id, basis.counterpartyId);
     if (!party || party.state === "deleted") invoiceConflict("开票对方不属于原主体目录");

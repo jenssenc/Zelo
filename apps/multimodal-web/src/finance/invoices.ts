@@ -35,9 +35,10 @@ export function invoiceClientRoutes(port: MultimodalInvoiceClientPort): ClientCo
     ]),
     route(INVOICE_CLIENT_ROUTES.submit, text("申请开票", "Request an invoice"), port.submit, [
       action(INVOICE_CLIENT_ROUTES.submit, "submit-invoice", text("提交所选费用开票申请", "Submit invoice request for selected charges"),
-        [{ ...field("net", "本次未税额", "Requested net amount"), required: false },
-          { ...field("tax", "本次税额", "Requested tax amount"), required: false },
-          { ...field("gross", "本次含税额", "Requested gross amount"), required: false },
+        [{ ...field("net", "本次未税额（单笔）", "Net amount (single charge)"), required: false },
+          { ...field("tax", "本次税额（单笔）", "Tax amount (single charge)"), required: false },
+          { ...field("gross", "本次含税额（单笔）", "Gross amount (single charge)"), required: false },
+          { ...field("lineAmounts", "合票逐行价税：已选序号 | 未税额 | 税额 | 含税额", "Combined lines: selected row | net | tax | gross", "textarea", 10000), required: false },
           field("evidence", "申请说明", "Request explanation", "textarea", 2000)], port.prepareSubmission, port.readReceipt)
     ])
   ];

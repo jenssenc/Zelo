@@ -1,6 +1,6 @@
 /** 单一装配工厂只返回原公共文件参加者与原领域窄口；不实例化存储、宿主、事务或清理作业。 */
 import { MultimodalAttachmentApplication } from "./application";
-import { createAttachmentAuthority } from "./authority";
+import { createAttachmentAuthority, type AttachmentSceneAuthority } from "./authority";
 import { createFinanceAttachmentSources, type FinanceAttachmentDependencies } from "./finance";
 import { createMerchantAttachmentParticipants } from "./merchant";
 import { createPortalAttachmentSources, type PortalAttachmentDependencies } from "./portal";
@@ -18,6 +18,7 @@ export function createMultimodalAttachmentParticipants<Native>(input: {
   delivery?: DeliveryAttachmentDependencies<Native>;
   weighing?: WeighingAttachmentDependencies<Native>;
   support?: SupportAttachmentDependencies<Native>;
+  customerVerification?: AttachmentSceneAuthority<Native>;
 }) {
   const merchant = createMerchantAttachmentParticipants(input.contexts, input.files);
   const finance = createFinanceAttachmentSources(input.files, input.finance), portal = createPortalAttachmentSources(input.files, input.portal);
@@ -25,6 +26,7 @@ export function createMultimodalAttachmentParticipants<Native>(input: {
   const weighing = input.weighing ? createWeighingAttachmentParticipants(input.contexts, input.files, input.weighing) : undefined;
   const support = input.support ? createSupportAttachmentParticipants(input.contexts, input.files, input.support) : undefined;
   const authorities = [merchant.authority,
+    ...(input.customerVerification ? [createAttachmentAuthority("customer_verification",input.contexts,input.customerVerification)] : []),
     ...(["invoice_business", "invoice_request", "invoice_book", "closeout_business"] as const).map(scene => createAttachmentAuthority(scene, input.contexts, finance)),
     ...(["portal_content", "portal_application", "portal_cooperation"] as const).map(scene => createAttachmentAuthority(scene, input.contexts, portal)),
     ...(delivery ? [delivery.authority] : []), ...(weighing ? [weighing.authority] : []), ...(support ? [support.authority] : [])];
@@ -33,6 +35,7 @@ export function createMultimodalAttachmentParticipants<Native>(input: {
     : target.scene === "delivery_receipt" ? delivery ? delivery.authorizeTargetIn(context, target, false) : attachmentUnavailable("原纸签文件上下文")
     : target.scene === "handover_weighing" ? weighing ? weighing.authorizeTargetIn(context, target, false) : attachmentUnavailable("原双磅文件上下文")
     : target.scene === "support_case" ? support ? support.authorizeTargetIn(context, target, false) : attachmentUnavailable("原客服附件上下文")
+    : target.scene === "customer_verification" ? attachmentDenied("认证原件只能逐份核对")
     : target.scene.startsWith("invoice_") || target.scene === "closeout_business" ? finance.authorizeTargetIn(context, target, false) : portal.authorizeTargetIn(context, target, false));
   const application = (value: AttachmentFileApplication) => new MultimodalAttachmentApplication(input.contexts, input.files, value, authorities, undefined, listFiles);
   return { authorities, ledgerAuthority: createAttachmentLedgerAuthority(input.contexts, input.files, authorities), merchantFiles: merchant.source,

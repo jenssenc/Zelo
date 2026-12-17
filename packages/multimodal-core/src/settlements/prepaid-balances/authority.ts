@@ -7,6 +7,20 @@ import type { PrepaidCarryover, PrepaidSelection } from "./contracts";
 
 export const prepaidDenied = (): never => { throw new MultimodalError("denied", "当前身份无权办理或读取该原预收余款"); };
 export const samePrepaidBusiness = (a: PrepaidSelection["business"] | null, b: PrepaidSelection["business"]) => a?.kind === b.kind && a.id === b.id;
+// 同一办理上下文的首读与回读必须仍指向同一成员版本，不能在另一岗位下完成前一岗位的请求。
+const membership = new WeakMap<PrepaidContext, Map<string, number>>();
+export async function prepaidMember(context: PrepaidContext, customerId: string) {
+  const { store, enterprise, access, principal } = context;
+  if (principal.audience !== "client" || principal.subjectId !== access.userId || principal.tenantId !== access.tenantId
+    || enterprise.tenantId !== access.tenantId) return prepaidDenied();
+  const matches = (await store.directory.customerMembers(enterprise.id, customerId)).filter(value => value.userId === access.userId);
+  const current = matches[0], versions = membership.get(context) ?? new Map<string, number>();
+  if (matches.length !== 1 || !current.active || current.enterpriseId !== enterprise.id || current.partyId !== customerId
+    || versions.has(customerId) && versions.get(customerId) !== current.revision) return prepaidDenied();
+  versions.set(customerId, current.revision);
+  membership.set(context, versions);
+  return current;
+}
 export async function assertPrepaidActor(context: PrepaidContext, runner: SettlementContextRunner, write = false, permission: SettlementPermission = "settlements:prepare") {
   const { principal, access, enterprise, store } = context;
   if (principal.tenantId !== access.tenantId || principal.subjectId !== access.userId || enterprise.tenantId !== access.tenantId
@@ -18,6 +32,7 @@ export async function assertPrepaidActor(context: PrepaidContext, runner: Settle
   const current = await store.find(enterprise.id);
   if (!current || current.id !== enterprise.id || current.tenantId !== access.tenantId) return prepaidDenied();
   if (write && !["active", "suspended"].includes(current.state)) throw new MultimodalError("state_conflict", "企业尚未开通预收余款办理");
+  for (const customerId of membership.get(context)?.keys() ?? []) await prepaidMember(context, customerId);
 }
 export async function assertPrepaidBusiness(context: PrepaidContext, runner: SettlementContextRunner,
   customerId: string, business: PrepaidSelection["business"], write = false) {
@@ -26,8 +41,8 @@ export async function assertPrepaidBusiness(context: PrepaidContext, runner: Set
   if (!customer || customer.tenantId !== access.tenantId || customer.enterpriseId !== enterprise.id || customer.id !== customerId
     || customer.kind !== "customer" || customer.state === "deleted") return prepaidDenied();
   if (principal.audience === "client") {
-    const member = (await store.directory.customerMembers(enterprise.id, customerId)).find(value => value.active && value.userId === access.userId);
-    if (!member || write && !["administrator", "finance"].includes(member.role)) return prepaidDenied();
+    const member = await prepaidMember(context, customerId);
+    if (write && !["administrator", "finance"].includes(member.role)) return prepaidDenied();
     const fact = await runner.sources.customerBusiness?.(store, access, enterprise.id, customerId, business);
     if (!fact || fact.tenantId !== access.tenantId || fact.enterpriseId !== enterprise.id || fact.customerId !== customerId
       || fact.userId !== access.userId || !samePrepaidBusiness(fact.business, business)) return prepaidDenied();

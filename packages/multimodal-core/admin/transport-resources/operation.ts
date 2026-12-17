@@ -13,7 +13,7 @@ function rejected(error: unknown) {
 }
 export function useMultimodalOriginalOperation<Result extends { operationId: string }>(contract: {
   module: string; receipt(input: unknown): Result; lookup(input: unknown): { status: "unavailable" } | { status: "recorded"; receipt: Result };
-  identity(receipt: Result): { id: string; tenantId: string; enterpriseId: string | null };
+  identity(receipt: Result): { id: string; tenantId: string; enterpriseId: string | null; subjectId?: string };
   recovery?: {
     /** 只保留原观察入口必需的闭合命令；不从缓存取得授权或生成新操作号。 */
     command?(input: unknown): Record<string, unknown> & { operationId: string };
@@ -59,6 +59,7 @@ export function useMultimodalOriginalOperation<Result extends { operationId: str
     requireCurrent(opening);
     const result = contract.receipt(input), identity = contract.identity(result);
     if (result.operationId !== pending.current || identity.tenantId !== session.data?.tenantId || recordId && identity.id !== recordId
+      || identity.subjectId !== undefined && identity.subjectId !== session.data?.subjectId
       || enterpriseId !== undefined && identity.enterpriseId !== enterpriseId) throw new Error("返回结果与原操作不符");
     finished.current = result; clear(); pending.current = undefined; pendingCommand.current = undefined; setUnknown(false); setFailure(undefined); setReceipt(result);
     void cache.invalidateQueries({ queryKey, refetchType: "none" }); return result;

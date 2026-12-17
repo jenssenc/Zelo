@@ -5,6 +5,7 @@ import { BillingMoney } from "../billing/contracts";
 import { CargoLine } from "../transport-plans/contracts";
 import { ContractProjectSnapshot } from "../orders/project-contracts";
 import { TransportEvidence as Evidence, TransportRevision as Revision } from "../transport-resources/contracts";
+import { InsurancePolicySchema } from "./insurance-contracts";
 const At = z.string().datetime(), title = z.string().trim().min(1).max(160);
 export const ClaimParty = z.object({ kind: z.enum(["organization", "individual"]).nullable(), legalName: title, registrationCode: z.string().nullable(),
   enterpriseId: Id.nullable(), directoryPartyId: Id.nullable(), revision: Revision }).strict();
@@ -23,6 +24,8 @@ export const TransportClaimSchema = ClaimRequestFields.extend({ id: Id, tenantId
     liabilityEvidence: Evidence, handoverEvidence: Evidence }).strict().nullable(),
   decision: ClaimDecision.nullable(), closedAt: At.nullable(), closeEvidence: Evidence.nullable(), revisionEvidence: Evidence }).strict();
 export type TransportClaim = z.infer<typeof TransportClaimSchema>;
+export const ReferencedClaimPolicyQuery = z.object({ expectedClaimRevision: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }).strict();
+export const ReferencedClaimPolicyRecord = z.object({ kind: z.literal("policy"), value: InsurancePolicySchema }).strict();
 export const SubmitTransportClaim = ClaimRequestFields.extend({ operationId: Id, incidentId: Id, expectedIncidentRevision: Revision,
   originEvidence: Evidence }).strict();
 export const SubmitSupplierRecovery = SubmitTransportClaim.extend({ relatedClaimId: Id, expectedRelatedClaimRevision: Revision, commissionId: Id, expectedCommissionRevision: Revision }).strict();

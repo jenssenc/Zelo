@@ -2,6 +2,7 @@
 import { add, compare, decimal, divide, exact } from "../billing/decimal";
 import { planConflict, positive } from "../transport-plans/rules";
 import type { Station, StationCapacity, StationStay, StationTask } from "./station-contracts";
+import { sameSharedBoxArrival } from "./whole-box-contracts";
 
 export const stationOverlap = (a: { from: string; until: string }, b: { from: string; until: string }) => Date.parse(a.from) < Date.parse(b.until) && Date.parse(b.from) < Date.parse(a.until);
 export function stationWindow(station: Station, from: string, until: string) {
@@ -24,17 +25,35 @@ export function validateStation(station: Station) {
 export function checkStationStorage(station: Station, stays: StationStay[], candidate: StationStay, now: Date) {
   stationCapacity(station, candidate.reservedCapacity);
   const records = [...stays.filter(value => value.id !== candidate.id && ["reserved", "received"].includes(value.state)), candidate];
+  const boxGroups = new Map<string, StationStay>();
+  for (const stay of records) if (stay.sharedBox) {
+    const key = sharedBoxStorageKey(stay.sharedBox), first = boxGroups.get(key);
+    if (first && (!sameSharedBoxArrival(first.sharedBox, stay.sharedBox) || first.from !== stay.from || first.until !== stay.until
+      || first.locationCode !== stay.locationCode || first.stationRevision !== stay.stationRevision || first.operatorEnterpriseId !== stay.operatorEnterpriseId
+      || first.reservedCapacity.length !== stay.reservedCapacity.length || first.reservedCapacity.some(row => {
+        const same = stay.reservedCapacity.find(item => item.unit === row.unit);
+        return !same || compare(decimal(same.quantity), decimal(row.quantity)) !== 0;
+      }))) planConflict("同一趟次原箱的预留须共用准确场站、货位、窗口和容量");
+    if (!first) boxGroups.set(key, stay);
+  }
   const intervals = records.map(value => ({ value, from: Date.parse(value.receivedAt ?? value.from),
     // 实收占用持续到原离库事实核清；过期未办理预留亦不能凭时钟当作已取消。
     until: value.state === "received" || Date.parse(value.until) < now.getTime() ? Infinity : Date.parse(value.until) }));
   for (const at of new Set(intervals.map(value => value.from))) for (const limit of station.storage) {
+    const countedBoxes = new Set<string>();
     const used = intervals.filter(value => value.from <= at && value.until > at).reduce((sum, value) => {
       const item = value.value.reservedCapacity.find(row => row.unit === limit.unit); if (!item) planConflict("原存储预留缺少当前容量维度，须先核清");
+      if (value.value.sharedBox) {
+        const key = sharedBoxStorageKey(value.value.sharedBox);
+        if (countedBoxes.has(key)) return sum;
+        countedBoxes.add(key);
+      }
       return add(sum, decimal(item.quantity));
     }, exact(0n));
     if (compare(used, decimal(limit.quantity)) > 0) planConflict(`场站${limit.unit}存储容量不足，不能以处理速度替代仓位`);
   }
 }
+const sharedBoxStorageKey = (box: NonNullable<StationStay["sharedBox"]>) => `${box.tripId}:${box.container.id}`;
 export function checkStationTasks(station: Station, tasks: StationTask[], candidate: StationTask, now: Date) {
   stationWindow(station, candidate.from, candidate.until);
   if (new Set(candidate.lines.map(value => value.positionId)).size !== candidate.lines.length || new Set(candidate.assignedUserIds).size !== candidate.assignedUserIds.length

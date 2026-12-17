@@ -104,11 +104,11 @@ function Detail() {
   }
   if (record?.kind === "delivery" && record.value.state === "offered") {
     if (can("exceptions:manage")) available.cancel = "撤回待签收批次";
-    if (can("exceptions:manage") && (owner || record.value.operatorEnterpriseId === enterpriseId)) available.nonCollection = "登记本批未提货";
     if (owner && can("exceptions:confirm") && record.value.release === null) available.issueRelease = "签发本批放货指令";
     if (can("exceptions:manage") && record.value.operatorEnterpriseId === enterpriseId && record.value.customerPickup && record.value.release && !record.value.pickupCheck)
       available.verifyPickup = "现场核对提货人车";
-    if (can("exceptions:manage") && (!record.value.customerPickup || record.value.pickupCheck)) available.proxyRecord = "代录纸质回单待核";
+    if (can("exceptions:manage") && (owner || record.value.operatorEnterpriseId === enterpriseId)) available.nonCollection = "登记本批未提货";
+    if (can("exceptions:manage") && !record.value.wholeBoxTransfer && (!record.value.customerPickup || record.value.pickupCheck)) available.proxyRecord = "代录纸质回单待核";
   }
   if (record?.kind === "delivery" && record.value.state === "proxy_disputed" && record.value.proxy?.recordedEnterpriseId === enterpriseId && can("exceptions:manage")) available.proxyRecord = "原录入人补证重新提交代录";
   if (owner && can("exceptions:confirm")) {
@@ -123,8 +123,8 @@ function Detail() {
   const permission = ["supervisionRequest", "cancel", "nonCollection", "proxyRecord", "verifyPickup", "changeSubmit", "changeWithdraw", "changeRefresh", "policyEdit", "policyWithdraw", "claimSubmit", "claimRecovery", "claimWithdraw", "emergencyRecord", "emergencyPlanEdit"].includes(action ?? "") ? "exceptions:manage" : "exceptions:confirm", source = action === "supervisionRequest" || action === "supervisionTake" ? supervision : action === "proxyRecord" || action === "issueRelease" || action === "verifyPickup" ? preparation : action === "propose" ? ledger : action === "execute" ? disposition : null;
   const releasePayment = action === "issueRelease" || action === "verifyPickup" ? preparation.data?.paymentCheck : undefined;
   const unavailable = !value || Boolean(query.error) || query.isFetching || query.isPlaceholderData || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt)
-    || Boolean(releasePayment && releasePayment !== "cleared")
     || Boolean(action && !can(permission))
+    || Boolean(releasePayment && releasePayment !== "cleared")
     || Boolean(source && (!source.data || source.error || source.isFetching));
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: unavailable || !action || attachmentActivity.busy, onSave: async values => {
     if (unavailable || attachmentActivity.busy || !record || !value || !action || !available[action]) throw new Error("当前原对象不可办理");
@@ -159,6 +159,14 @@ function Detail() {
     }
     if (action === "revoke") return operation.execute(`${prefix}/receipt-authorities/${recordId}/revoke`, ExceptionAction.parse(base));
     if (action === "cancel") return operation.execute(`${prefix}/transport-deliveries/${recordId}/cancel`, ExceptionAction.parse(base));
+    if (action === "issueRelease") {
+      const authority = preparation.data?.authorities.find(value => value.id === values.releaseAuthorityId);
+      if (!authority) throw new Error("须选择本合同当前有效的收货授权");
+      return operation.execute(`${prefix}/transport-deliveries/${recordId}/release`, IssueDeliveryRelease.parse({ ...base,
+        authorityId: authority.id, expectedAuthorityRevision: authority.revision }));
+    }
+    if (action === "verifyPickup") return operation.execute(`${prefix}/transport-deliveries/${recordId}/pickup-check`,
+      VerifyDeliveryPickup.parse({ ...base, signerName: values.signerName, pickup: values.pickup }));
     if (action === "nonCollection" && record.kind === "delivery") return operation.execute(`${prefix}/transport-incidents`, ReportOperatorIncident.parse({
       operationId: base.operationId, orderId: record.value.orderId, waybillId: record.value.waybillId, category: "delay", occurredAt: values.occurredAt,
       description: values.description, evidence: base.evidence, nonCollection: { deliveryId: recordId, expectedDeliveryRevision: base.expectedRevision,
@@ -172,14 +180,6 @@ function Detail() {
     }
     if (action === "supervisionTake") return operation.execute(supervisionPath + "/take", TakeNonCollectionSupervision.parse({ ...base,
       nextFollowUpAt: values.supervisionNextFollowUpAt ?? null }));
-    if (action === "issueRelease") {
-      const authority = preparation.data?.authorities.find(value => value.id === values.releaseAuthorityId);
-      if (!authority) throw new Error("须选择本合同当前有效的收货授权");
-      return operation.execute(`${prefix}/transport-deliveries/${recordId}/release`, IssueDeliveryRelease.parse({ ...base,
-        authorityId: authority.id, expectedAuthorityRevision: authority.revision }));
-    }
-    if (action === "verifyPickup") return operation.execute(`${prefix}/transport-deliveries/${recordId}/pickup-check`,
-      VerifyDeliveryPickup.parse({ ...base, signerName: values.signerName, pickup: values.pickup }));
     if (action === "resolve") return operation.execute(`${prefix}/transport-incidents/${recordId}/resolve`, ExceptionAction.parse(base));
     if (action === "dispositionWithdraw" && record.kind === "disposition") return operation.execute(`${prefix}/transport-dispositions/${recordId}/withdraw`, ExceptionAction.parse(base));
     if (action === "proxyRecord") {
@@ -303,6 +303,11 @@ function Detail() {
       header={<CorePage<Values> title="签收与异常办理" actions={actions}>{null}</CorePage>}>
       <ExceptionsFeedback operation={operation} error={editor.error} />
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{record && <ExceptionFacts record={record} lines={record.kind === "delivery" ? preparation.data?.lines : disposition.data?.lines} />}</QueryState>
+      {record?.kind === "delivery" && record.value.wholeBoxTransfer && <ListSection title="未开箱整箱签收">
+        {record.value.wholeBoxTransfer.boxes.map(box => <p key={box.container.id}>{box.sent.registry} {box.sent.identifier} · {box.containerType} · {box.positionIds.length} 条原在箱清单 · {box.received
+          ? `已核封志及外观：${box.received.evidence}` : "待获权收货人验封"}</p>)}
+        <Alert type="info" title="按原清单签收" description="箱内未逐件实测；用箱归还按独立实物凭据办理。" />
+      </ListSection>}
       {record?.kind === "claim" && <ClaimFinancePanel enterpriseId={enterpriseId} claimId={recordId} revision={record.value.revision} />}
       {record?.kind === "delivery" && <QueryState loading={preparation.isPending} error={preparation.error} onRetry={() => preparation.refetch({ throwOnError: true })}>{null}</QueryState>}
       {record?.kind === "disposition" && <QueryState loading={disposition.isPending} error={disposition.error} onRetry={() => disposition.refetch({ throwOnError: true })}>{null}</QueryState>}
@@ -320,6 +325,13 @@ function Detail() {
           {textField(["signedBy"], "原对方签署人", 160, disabled)}{dateField(["signedAt"], "实际签署时间", disabled)}{noteField(["identityEvidence"], "原对方签署身份依据", disabled)}</>}
         {action === "policyVerify" && <>{dateField(["issuerConfirmedAt"], "保险人实际确认时间", disabled)}{textField(["documentReference"], "原核验凭证号", 160, disabled)}</>}
         {action === "policyCancel" && <>{dateField(["effectiveAt"], "保险人撤保实际生效时间", disabled)}{textField(["documentReference"], "原撤保凭证号", 160, disabled)}</>}
+        {(action === "supervisionRequest" || action === "supervisionTake") && <>
+          {action === "supervisionRequest" && <Form.Item name="supervisionProposalId" label="待货主答复的原方案" rules={[{ required: true }]}>
+            <Select disabled={disabled} options={supervision.data?.proposals.map(row => ({ value: row.id,
+              label: [dispositionKinds[row.kind], row.createdAt, row.id, "修订 " + row.revision].join(" · ") })) ?? []} />
+          </Form.Item>}
+          {dateField(["supervisionNextFollowUpAt"], action === "supervisionRequest" ? "已约定跟进时间（未约定留空）" : "新的约定跟进时间（未改变留空）", disabled, false)}
+        </>}
         {action === "nonCollection" && <>
           <Form.Item name="nonCollectionReason" label="未提货原因" rules={[{ required: true }]}><Select disabled={disabled} options={options(DELIVERY_NON_COLLECTION_LABELS.reason)} /></Form.Item>
           {dateField(["waitingSince"], "实际开始等待时间", disabled)}{dateField(["occurredAt"], "实际确认未提货时间", disabled)}
@@ -339,13 +351,6 @@ function Detail() {
           {releasePayment && releasePayment !== "cleared" && <Alert type="warning" title="暂不能办理自提核验" description="请先由合同责任企业核清本批交付前付款条件。" />}
           <p>填写现场所见的提货人和车辆。人车核对通过后，仍须实际交接并办理签收。</p>
           {textField(["signerName"], "到场提货人姓名", 160, disabled)}<PickupIdentificationFields disabled={disabled} />
-        </>}
-        {(action === "supervisionRequest" || action === "supervisionTake") && <>
-          {action === "supervisionRequest" && <Form.Item name="supervisionProposalId" label="待货主答复的原方案" rules={[{ required: true }]}>
-            <Select disabled={disabled} options={supervision.data?.proposals.map(row => ({ value: row.id,
-              label: [dispositionKinds[row.kind], row.createdAt, row.id, "修订 " + row.revision].join(" · ") })) ?? []} />
-          </Form.Item>}
-          {dateField(["supervisionNextFollowUpAt"], action === "supervisionRequest" ? "已约定跟进时间（未约定留空）" : "新的约定跟进时间（未改变留空）", disabled, false)}
         </>}
         {action === "proxyRecord" && preparation.data && <>
           <Alert type="info" title="纸签代录仅为待核，暂不计入净交付" description="货主或真实上游异体核验通过后才登记实收；同一企业和同一录入人不能自审。" />

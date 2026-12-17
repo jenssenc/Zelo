@@ -67,3 +67,4 @@ export class MysqlProcurementReceivableRepository implements ProcurementReceivab
   operation(operationId: string) { return this.operations.operation(operationId); }
   saveReceipt(receipt: StoredProcurementReceivableReceipt) { return this.operations.saveReceipt(receipt); }
 }
+

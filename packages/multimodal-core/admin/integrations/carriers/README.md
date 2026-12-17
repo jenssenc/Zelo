@@ -21,6 +21,12 @@
 - [sources.tsx](sources.tsx)：消费[carrier-sources两项正式定义](../../../src/integrations/carrier-sources/http.ts)，连接范围从本企业原客户/合同/项目目录分页选择。新映射回填真实ID/修订；既有映射用准确原对象回读采用当前版本，保留身份及dirty/unknown保护。缺路由报原请求错误，不用手填同名对象冒充已接来源。
 - 服务定义及根接线见 [服务模块 README](../../../src/integrations/carriers/README.md) 与 [11条管理HTTP定义](../../../src/integrations/carriers/http.ts)。使用原 `/enterprise-pages`、企业 assignees 与本组路由，不从URL或本地缓存取得授权。
 
+映射保存、退役或按原号取得收据后，可从同一结果提示“读取本次原映射”，直接采用原收据中的企业、连接与映射号进入已登记 `carrier-mapping` 页。入口保留该页原 `carrier-integrations:manage` 及连接读取权限，当前会话变化、失权、办理中或未知时不可导航；不经连接前100项列表猜号。详情回读当前真实绑定与可办理状态，历史修订仍保留在原收据，不自动保存、退役或重办业务。
+
+目录的种类、偏移和页长通过原 `useCoreRequest` 的 `options.params` 传递，路径只保留已登记的 `carrier-source-choices`；不在路径内拼接查询串。客户、合同和项目选择器继续沿原会话、成员及字段范围读取，失败不解释为空目录，不改变原服务端分页或授权。
+
+连接合同范围可切换本方销售合同和本企业受托合同，切换来源及分页保留已选原引用。受托来源直接消费原 `received-commissions` 和 `SupplierCommissionPage`，需要本企业 `plans:read`，不读取买方订单或借其 `orders:read`；只从真实已签发且明确关联本企业的委托取 `orderId`。同合同多份委托仅在当前页合并选项，原总数与翻页仍按委托计算；缺原受托关联的选项保持待核，失败、刷新、失权或来源变化不采用旧结果。选择只设置原 `scope.contracts`，原 [assertDraftIn／selectedIn](../../../src/integrations/carrier-logistics/source.ts) 保存时继续核合同及真实委托，不表示接受、实收或可执行运输。只缓存合同引用和段名，不展示受托计价或买方内部资料。
+
 整组无应用/浏览器启动；仅原内存类型入口核对，不代表页面真实保存、主题/600px、连接启停或厂商联调验收。路由、权限、原收据联合及标准包资产已装配，真实SQL和普通账号实页仍待集中核验。没有创建后台进程、临时文件、依赖或产物副本；没有暂存、提交或推送。
 
 受托委托映射沿原连接的物流choices接口选择`kind=commission`，只采用已获权原委托及其准确修订，不需要受托人取得销售方orders:read。保存仍交原SaveCarrierMapping及assertMappingIn核当前企业、真实合同/委托、连接范围与修订。固定委托选择器不提供销售合同切换；目录不完整、失权或读取失败仍保持原语义，不补造可选委托。

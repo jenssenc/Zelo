@@ -13,6 +13,7 @@ import { assertChargeDetailRead, assertMovementDetailRead } from "./read-authori
 import { readSettlementScopeIn } from "./list-scope/service";
 import { readStatementDisputeCoverageIn } from "./statement-disputes/exposure";
 import type { StatementDisputeRepository } from "./statement-disputes/ports";
+import { activeStatement, readStatementPaymentBasisIn } from "./statement-amounts";
 const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export class SettlementReconciliationService {
   constructor(private readonly runner: SettlementContextRunner, private readonly charges: SettlementChargeService, private readonly money: SettlementMoneyService) {}
@@ -20,7 +21,9 @@ export class SettlementReconciliationService {
     const source = await this.money.detailIn(context, input.movementId), details = [];
     if (source.movement.claim) await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "movement", value: source.movement, evidence: source.movement.voucherEvidence });
     await assertMovementDetailRead(context, this.runner.sources, source);
-    const repository = context.store.settlements.paymentOrders;
+    const ledger = context.store.settlements, repository = ledger.paymentOrders;
+    const statement = input.statementId ? await ledger.statement(context.enterprise.id, input.statementId) : undefined;
+    if (statement) await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "statement", value: statement, evidence: statement.evidence });
     const disputes = (context.store as typeof context.store & { statementDisputes?: StatementDisputeRepository }).statementDisputes;
     for (const id of [...input.chargeIds].sort()) {
       const detail = await this.charges.detailIn(context, id), charge = detail.charge;
@@ -38,11 +41,11 @@ export class SettlementReconciliationService {
         if (statements.some(value => ["disputed", "superseded"].includes(value.state)))
           settlementConflict("尚未取得原逐行认可，不能为争议或替代账单准备核销建议");
       }
-      details.push({ ...detail, coverage, debtHeld: positiveMoney(held), debtSources: [...orders, ...plans]
+      const statementPayment = statement && activeStatement(statement) && statement.lines.some(value => value.chargeId === charge.id)
+        ? await readStatementPaymentBasisIn(ledger, charge, statement, detail.allocations, orders, charge.direction === "payable" ? held : 0n) : null;
+      details.push({ ...detail, coverage, statementPayment, debtHeld: positiveMoney(held), debtSources: [...orders, ...plans]
         .map(value => ({ id: value.id, revision: value.revision })).sort((left, right) => left.id.localeCompare(right.id)) });
     }
-    const statement = input.statementId ? await context.store.settlements.statement(context.enterprise.id, input.statementId) : undefined;
-    if (statement) await assertSettlementReceiptAuthority(context, this.runner.sources, { kind: "statement", value: statement, evidence: statement.evidence });
     const purpose = source.movement.state === "confirmed" ? await this.money.prepaidFundingIn(context, source) : null;
     const usesPrepaid = source.movement.kind === "receipt" && !source.movement.claim;
     const purposeSource = purpose && usesPrepaid ? await this.runner.sources.prepaid!.funding(context, source.movement.id) : null;
@@ -54,7 +57,8 @@ export class SettlementReconciliationService {
     return { source, details, statement, sourceFingerprint: fingerprint({ movement: { id: source.movement.id, revision: source.movement.revision,
       state: source.movement.state, balance: source.balance, funding: source.funding }, purpose: purposeSource, statement: statement ?? null,
       charges: details.map(detail => ({ id: detail.charge.id, revision: detail.charge.revision, state: detail.charge.state, balance: detail.balance,
-        debtHeld: detail.debtHeld, debtSources: detail.debtSources, coverage: detail.coverage })) }), availableAmount };
+        debtHeld: detail.debtHeld, debtSources: detail.debtSources, coverage: detail.coverage,
+        ...(detail.statementPayment ? { statementPayment: detail.statementPayment.sourceFingerprint } : {}) })) }), availableAmount };
   }
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, async context =>
@@ -79,7 +83,7 @@ export class SettlementReconciliationService {
   /** 建议转核销在原写事务中重新核对；人工可选少付或少核几行。 */
   async assertAllocationIn(context: SettlementContext, command: typeof AllocateMoney._type) {
     const reference = command.reconciliation;
-    if (!reference) return;
+    if (!reference) return null;
     await this.runner.authorize(context, "settlements:read");
     const draft = await this.originalIn(context, reference.id);
     if (draft.movementId !== command.movementId || draft.movementState !== "confirmed" || draft.sourceFingerprint !== reference.sourceFingerprint)
@@ -91,6 +95,7 @@ export class SettlementReconciliationService {
     const proposed = new Map(draft.candidates.map(line => [line.chargeId, moneyCents(line.proposedAmount)]));
     if (command.lines.some(line => moneyCents(line.amount) > (proposed.get(line.chargeId) ?? 0n)))
       settlementConflict("本次核销超出原建议费用或其可核销金额");
+    return draft.statementId;
   }
   save(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = SaveReconciliationDraft.parse(input);
@@ -119,14 +124,17 @@ export class SettlementReconciliationService {
         if (statement && !statementLine) settlementConflict("所选候选不属于原引用账单");
         const unheld = (detail.balance.outstandingGross.startsWith("-") ? 0n : moneyCents(detail.balance.outstandingGross)) - moneyCents(detail.debtHeld);
         const outstanding = unheld > 0n ? unheld : 0n;
-        let ceiling = statementLine && moneyCents(statementLine.amount) < outstanding ? moneyCents(statementLine.amount) : outstanding;
+        const bill = detail.statementPayment;
+        let ceiling = bill && bill.available < outstanding ? bill.available : outstanding;
         let acceptance = "";
         if (detail.coverage?.exposure.resolutionPending) {
           const coverage = detail.coverage, gross = moneyCents(coverage.exposure.uncontestedGross);
           if (statement && coverage.statementAcceptedGross === null) settlementConflict("原争议账单缺少准确费用认可范围");
           const accepted = coverage.statementAcceptedGross === null ? gross : moneyCents(coverage.statementAcceptedGross);
-          // 核销原账只关联费用；已用额先扣认可范围，不能假定此前全部付给其他账单或争议部分。
-          const limit = (accepted < gross ? accepted : gross) - moneyCents(detail.balance.settledGross) - moneyCents(detail.debtHeld);
+          // 同时受全费用和原账单的无争议部分限制；有明确归属的其他账单不扣本行额度。
+          const feeLimit = gross - moneyCents(detail.balance.settledGross) - moneyCents(detail.debtHeld);
+          const billLimit = bill ? accepted - bill.used : feeLimit;
+          const limit = billLimit < feeLimit ? billLimit : feeLimit;
           const availableAccepted = limit > 0n ? limit : 0n;
           if (availableAccepted < ceiling) ceiling = availableAccepted;
           acceptance = `；争议尚未办结，仅建议剩余已认可范围${positiveMoney(availableAccepted)}元，争议部分保留`;
@@ -135,7 +143,7 @@ export class SettlementReconciliationService {
         candidates.push({ chargeId: charge.id, chargeRevision: charge.revision, business: charge.business, outstandingAmount: detail.balance.outstandingGross,
           proposedAmount: positiveMoney(proposed), statementAmount: statementLine?.amount ?? null,
           reason: movement.state !== "confirmed" ? "原款项尚未确认，无可核销资金，仅保留核对候选"
-            : `同主体同币种，已扣原待付或分配占用${detail.debtHeld}元，按稳定费用编号顺序且不超过原账单行及费用未清额${acceptance}；待人工核实` });
+            : `同主体同币种，已扣原待付或分配占用${detail.debtHeld}元${bill ? `；本账单行剩余${positiveMoney(bill.available)}元` : ""}，不超过费用未清额${acceptance}；待人工核实` });
         remaining -= proposed;
       }
       const { operationId: _operationId, ...fields } = parsed;

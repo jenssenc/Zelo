@@ -30,3 +30,4 @@ export interface ProcurementReceivableOptions {
   repositoriesIn(context: ProcurementReceivableContext, native: MultimodalSqlTransaction): Promise<ProcurementReceivableRepositories>;
   assertWriteIn(context: ProcurementReceivableContext, native: MultimodalSqlTransaction, operationId: string): Promise<void>;
 }
+

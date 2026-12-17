@@ -2,7 +2,7 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { DecideRecurringDemand, DemandSchema, GenerateRecurringDemands, RecurringDemandSchema, SaveRecurringDemand, type OrderDocument } from "./contracts";
 import { expectedOrderRevision, orderConflict, OrdersWorkflow } from "./context";
-import { validateDemandPayload } from "./rules";
+import { recurringBatchPayload, validateDemandPayload } from "./rules";
 
 export class OrdersRecurring {
   constructor(private readonly workflow: OrdersWorkflow) {}
@@ -38,12 +38,10 @@ export class OrdersRecurring {
       const previous = await context.store.orders.recurringBatches(id), documents: OrderDocument[] = [];
       for (const batch of [...parsed.batches].sort((left, right) => left.number - right.number)) {
         if (batch.number > template.batchCount || previous.some(value => value.recurringBatch === batch.number)) orderConflict("批次超出模板范围或已生成");
-        const payload = validateDemandPayload(batch.payload);
-        if (payload.kind !== template.payload.kind) orderConflict("周期批次不能更换需求类型");
-        const source = template.payload.kind === "transport" ? template.payload.cargo : template.payload.services, lines = payload.kind === "transport" ? payload.cargo : payload.services;
-        if (lines.length !== source.length || lines.some(line => !source.some(original => original.lineId === line.lineId && original.unit === line.unit))) orderConflict("周期批次须沿模板货物或服务行；数量和时间由本批明确确认");
+        const payload = recurringBatchPayload(template.payload, batch.payload);
         const value = DemandSchema.parse({ ...workflow.stamp(context), requesterUserId: template.requesterUserId, state: "draft", payload,
-          sourceDemandId: null, recurringTemplateId: id, recurringBatch: batch.number, evidence: parsed.evidence, submittedAt: null });
+          sourceDemandId: null, recurringTemplateId: id, recurringBatch: batch.number,
+          ...(template.targetEnterpriseId ? { recurringTargetEnterpriseId: template.targetEnterpriseId } : {}), evidence: parsed.evidence, submittedAt: null });
         await context.store.orders.save({ kind: "demand", value }, 0); documents.push({ kind: "demand", value });
       }
       const updated = RecurringDemandSchema.parse({ ...template, ...workflow.stamp(context, template) });

@@ -28,7 +28,7 @@ import {
   capacityLabels,
   confirmationLabels,
   destination,
-  EnterprisePickerList,
+  EnterpriseEntry, EnterprisePickerList,
   kindLabels,
   modeLabels,
   nodeLabels,
@@ -100,20 +100,26 @@ function summarizeLegs(legs: readonly RouteLeg[]) {
   return { modes, distanceText, durationText };
 }
 
+function transportHomeActions() {
+  return [
+    { id: "nodes", kind: "navigate" as const, label: "公共节点", to: destination("transport-public", { kind: "node" }) },
+    { id: "routes", kind: "navigate" as const, label: "参考线路", to: destination("transport-public", { kind: "reference_route" }) },
+    { id: "review", kind: "navigate" as const, label: "公开服务审核", permissions: permit("transport-public:review"), to: destination("transport-review", { kind: "service_route" }) }
+  ];
+}
+
 function TransportHome() {
   const { can, navigate } = useTransportNavigation();
-  return <CorePage actions={[
-    { id: "nodes", kind: "navigate", label: "公共节点", to: destination("transport-public", { kind: "node" }) },
-    { id: "routes", kind: "navigate", label: "参考线路", to: destination("transport-public", { kind: "reference_route" }) },
-    { id: "review", kind: "navigate", label: "公开服务审核", permissions: permit("transport-public:review"), to: destination("transport-review", { kind: "service_route" }) }
-  ]}>
+  return <EnterpriseEntry pageId="transport-enterprise" render={id => <TransportList scope="enterprise" kind="service_route" navigate={navigate} direct={id} />}>
+    <CorePage actions={transportHomeActions()}>
     {can("enterprise:read") ? <EnterprisePickerList
       actions={row => <RowAction onClick={() => navigate("transport-enterprise", { enterpriseId: row.id, kind: "service_route" })}>查看线路与运力</RowAction>}
       cardActions={(row, afterClose) => (
         <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("transport-enterprise", { enterpriseId: row.id, kind: "service_route" }))}>查看线路与运力</NativeButton>
       )}
     /> : <Alert type="info" title="缺少企业目录读取权限" />}
-  </CorePage>;
+  </CorePage>
+  </EnterpriseEntry>;
 }
 
 function TransportListPage({ scope }: { scope: "public" | "enterprise" | "review" }) {
@@ -313,8 +319,8 @@ function buildTransportColumns(
   ];
 }
 
-function TransportList({ scope, kind, navigate }: { scope: "public" | "enterprise" | "review"; kind: TransportKind; navigate: ReturnType<typeof useTransportNavigation>["navigate"] }) {
-  const { params } = useTransportNavigation(), { request, queryKey } = useCoreRequest(), enterpriseId = scope === "enterprise" ? params.enterpriseId : undefined;
+function TransportList({ scope, kind, navigate, direct }: { direct?: string; scope: "public" | "enterprise" | "review"; kind: TransportKind; navigate: ReturnType<typeof useTransportNavigation>["navigate"] }) {
+  const { params } = useTransportNavigation(), { request, queryKey } = useCoreRequest(), enterpriseId = scope === "enterprise" ? direct ?? params.enterpriseId : undefined;
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [search, setSearch] = useState(""), [state, setState] = useState<string | undefined>(scope === "review" ? "in_review" : undefined), [mode, setMode] = useState<string>(), [region, setRegion] = useState("");
   const [sort, setSort] = useState("updated_desc"), key = [...queryKey, "transport-list", scope, enterpriseId, kind, offset, limit, search, state, mode, region, sort];
   const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => TransportPage.parse(await request("/transport-resource-pages",
@@ -323,7 +329,7 @@ function TransportList({ scope, kind, navigate }: { scope: "public" | "enterpris
   return <CorePage title={scope === "review" ? `审核${kindLabels[kind]}` : kindLabels[kind]}
     view={<Tabs activeKey={kind} onChange={next => navigate(scope === "public" ? "transport-public" : scope === "enterprise" ? "transport-enterprise" : "transport-review", { kind: next, ...(enterpriseId ? { enterpriseId } : {}) })}
       items={kinds.map(value => ({ key: value, label: kindLabels[value] }))} />}
-    actions={[{ id: "back", kind: "navigate", label: "线路与运力", slot: "navigation", to: destination("transport") }, ...(scope !== "review" ? [{ id: "new", kind: "navigate" as const, label: `新增${kindLabels[kind]}`, emphasis: "primary" as const,
+    actions={[...(direct ? transportHomeActions() : [{ id: "back", kind: "navigate" as const, label: "线路与运力", slot: "navigation" as const, to: destination("transport") }]), ...(scope !== "review" ? [{ id: "new", kind: "navigate" as const, label: `新增${kindLabels[kind]}`, emphasis: "primary" as const,
       permissions: permit(scope === "public" ? "transport-public:manage" : "transport:manage"), to: destination("transport-edit", { owner: enterpriseId ?? "public", kind, recordId: "new" }) }] : [])]}>
     <MultimodalList<TransportRecord> query={query} queryKey={key} rowKey="id" caption={kindLabels[kind]}
       cardView={buildTransportCardView(kind, navigate)}

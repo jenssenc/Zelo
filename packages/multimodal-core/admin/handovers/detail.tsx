@@ -4,7 +4,9 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, CorePage, Form, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, RecordDetailStack } from "@rental-os/platform-admin/ui";
-import { HandoverRecordKind, HandoverRecordSchema } from "../../src/handovers/contracts";
+import { HandoverRecordKind, HandoverRecordSchema, HandoversPage } from "../../src/handovers/contracts";
+import { MULTIMODAL_HANDOVERS_HTTP } from "../../src/handovers/http";
+import { sameSharedBoxArrival } from "../../src/handovers/whole-box-contracts";
 import { Id } from "../../src/enterprise-contracts";
 import { availableCommands, commandPayload, CommandFields } from "./actions";
 import { blankMeasurement } from "./fields";
@@ -27,11 +29,22 @@ function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
   const { allowed, active } = useEnterpriseWorkAccess(enterpriseId, "dispatch");
   const record = query.error || query.isPlaceholderData ? undefined : query.data;
   const commands = allowed && record ? availableCommands(record, enterpriseId, session.data?.subjectId, can) : [], command = commands.find(value => value.id === action);
+  const shared = command?.id === "confirm" && record?.kind === "handover" ? record.value.wholeBoxTransfer?.sharedArrival : undefined;
+  const boxQuery = useQuery({ queryKey: [...queryKey, "handover-shared-box", enterpriseId, id, record?.value.revision], enabled: Boolean(shared) && !operation.receipt && !operation.unknown,
+    meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      const page = HandoversPage.parse(await request(`/${MULTIMODAL_HANDOVERS_HTTP.handoversPage.path.replace(":enterpriseId", enterpriseId)}`, {
+        signal, params: { kind: "handover", sharedBoxAnchorId: id, offset: 0, limit: 50 } }));
+      const rows = page.rows.flatMap(row => row.kind === "handover" && row.value.receiverEnterpriseId === enterpriseId && row.value.state === "submitted"
+        && sameSharedBoxArrival(row.value.wholeBoxTransfer?.sharedArrival, shared) ? [row.value] : []);
+      if (rows.length < 2 || rows.length !== page.total || !rows.some(row => row.id === id && row.revision === record?.value.revision)) throw new Error("同箱待收交出已变化，请重新读取");
+      return rows;
+    } });
+  const boxMembers = shared && !boxQuery.isFetching && !boxQuery.error ? boxQuery.data : undefined, awaitingBox = Boolean(shared && !boxMembers);
   const changedRevision = Boolean(action && record && actionRevision !== record.value.revision);
   const disabled = !record || query.isFetching || operation.busy || operation.unknown || !operation.ready || Boolean(operation.receipt) || changedRevision;
-  const editor = useCoreForm({ form, permissions: permit(command?.route.permission ?? "handovers:read"), disabled: disabled || attachments.busy || !command, onSave: async (values: Values) => {
-    if (!record || !command || disabled || attachments.busy) throw new Error("当前原状态不可办理");
-    return operation.execute(`/${command.route.path.replace(":enterpriseId", enterpriseId).replace(":id", id)}`, commandPayload(command, record, values));
+  const editor = useCoreForm({ form, permissions: permit(command?.route.permission ?? "handovers:read"), disabled: disabled || awaitingBox || attachments.busy || !command, onSave: async (values: Values) => {
+    if (!record || !command || disabled || awaitingBox || attachments.busy) throw new Error("当前原状态不可办理");
+    return operation.execute(`/${command.route.path.replace(":enterpriseId", enterpriseId).replace(":id", id)}`, commandPayload(command, record, values, boxMembers));
   } });
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回交接与场站列表", slot: "navigation", to: destination("handovers-enterprise", { enterpriseId }) }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", execute: async () => { const receipt = await operation.reconcile(); editor.markClean(); return receipt; } });
@@ -40,7 +53,7 @@ function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
     actions.push({ id: "refresh", kind: "command", label: "刷新当前资料", disabled: editor.dirty || attachments.dirty || attachments.busy || editor.busy || operation.busy, execute: async () => { await query.refetch({ throwOnError: true }); form.resetFields(); setAction(undefined); editor.markClean(); } });
     if (allowed && record && (active || (kind !== "station" && kind !== "stay")) && !(record.kind === "handover" && record.value.directTarget) && record.value.operatorEnterpriseId === enterpriseId
       && (record.value.state === "draft" || record.kind === "station" && record.value.state === "suspended")) actions.push({ id: "edit", kind: "navigate", label: "修改草稿", permissions: permit(kind === "quality" ? "handovers:inspect" : "handovers:manage"), to: destination("handovers-edit", { enterpriseId, kind, recordId: id }), disabled });
-    if (command) actions.push({ id: "apply", kind: "command", label: command.label, emphasis: "primary", permissions: permit(command.route.permission), disabled: disabled || attachments.busy, pending: editor.busy,
+    if (command) actions.push({ id: "apply", kind: "command", label: command.label, emphasis: "primary", permissions: permit(command.route.permission), disabled: disabled || awaitingBox || attachments.busy, pending: editor.busy,
       confirmation: `确认${command.label}？请核对实际数量、时间、原版本和凭证。`, confirmTone: command.dangerous ? "danger" : undefined,
       execute: async () => editor.submit(await form.validateFields()) });
     if (action) actions.push({ id: "clear-command", kind: "command", label: "清除本次输入", disabled: !record || operation.busy || attachments.busy || editor.busy || !operation.ready,
@@ -99,8 +112,18 @@ function Detail({ enterpriseId, id, kind }: { enterpriseId: string; id: string; 
       {changedRevision && <Alert type="warning" title="原办理版本已变化" description="本次输入未提交。请清除本次输入并核对当前资料后重新选择动作。" />}
       <QueryState loading={query.isPending || query.isPlaceholderData} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{record && <RecordDetailStack>
         {!operation.receipt && !operation.unknown && commands.length > 0 && <ListSection title="本次办理"><Select aria-label="选择办理动作" value={action} disabled={disabled || editor.dirty || attachments.dirty || attachments.busy || editor.busy} options={commands.map(value => ({ value: value.id, label: value.label }))} onChange={next => {
-          setAction(next); setActionRevision(record.value.revision); form.resetFields(); if (next === "confirm" && (record.kind === "handover" || record.kind === "pickup_handover")) form.setFieldsValue({ lines: record.value.lines.map(line => ({ positionId: line.positionId, measurement: blankMeasurement() })) }); editor.markClean();
-        }} /><CommandFields command={command} record={record} enterpriseId={enterpriseId} disabled={disabled || editor.busy} attachmentBusy={attachments.busy} activity={attachments.change}
+          setAction(next); setActionRevision(record.value.revision); form.resetFields();
+          if (next === "confirm" && (record.kind === "handover" || record.kind === "pickup_handover")) {
+            const sealed = record.kind === "handover" ? record.value.wholeBoxTransfer : undefined;
+            form.setFieldsValue({ lines: record.value.lines.map(line => ({ positionId: line.positionId,
+              ...(sealed ? { acceptedQuantity: line.quantity } : { measurement: blankMeasurement() }) })),
+              ...(sealed && { sealedBoxes: sealed.boxes.map(box => ({ registry: box.sent.registry, identifier: box.sent.identifier, measurementChoice: "none" })) }) });
+          }
+          editor.markClean();
+        }} />{shared && <QueryState loading={boxQuery.isPending || boxQuery.isFetching} error={boxQuery.error} onRetry={() => boxQuery.refetch({ throwOnError: true })}>
+          {boxMembers && <><Alert type="info" title={`同一实体箱共 ${boxMembers.length} 张待收运单`} description="核对每票原交出记录及本箱封志、外观和整箱计量后一次确认。全部清单量随原箱接收；任一方报告外观差异，整箱货物均待核隔离。" />
+            <ul>{boxMembers.map(value => <li key={value.id}>原运单 {value.waybillId} · 交出版本 {value.revision} · {value.lines.length} 条原清单 · {value.evidence}</li>)}</ul></>}
+        </QueryState>}<CommandFields command={command} record={record} enterpriseId={enterpriseId} disabled={disabled || awaitingBox || editor.busy} attachmentBusy={attachments.busy} activity={attachments.change}
           onDirty={() => editor.formProps.onValuesChange?.({}, form.getFieldsValue())} /></ListSection>}
         <HandoverFacts record={record} enterpriseId={enterpriseId} />
         {"projectTransfer" in record.value && record.value.projectTransfer && <Alert type="info" title="项目实收与检验分开办理" description="项目检验沿本合同实际保管位置、准确入站历史和原检验标准；检验、实收确认与赔偿责任分别办理。返工处置须沿原来源核定。" />}

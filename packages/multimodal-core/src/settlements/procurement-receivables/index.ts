@@ -7,3 +7,4 @@ export { decodeIndependentProcurementReceivableReceipt, createProcurementReceiva
 export { PROCUREMENT_RECEIVABLE_HTTP, createProcurementReceivableHttpHandlers } from "./http";
 export { procurementReceivableModule } from "./module";
 export type { ProcurementReceivableOptions, ProcurementReceivableRepository, ProcurementReceivableContext, ProcurementAcceptanceReader } from "./ports";
+

@@ -17,8 +17,9 @@ function directIndex(record: HandoverRecord) {
   if (record.kind !== "handover") return null;
   const value = record.value, direct = value.directTarget;
   if ((value.stationStayId === null) !== Boolean(direct) || Boolean(value.directResult) !== Boolean(direct && value.state === "confirmed") || direct
-    && (!value.projectTransfer || value.reverseTransfer || value.receiverPartyId || direct.waybillId === value.waybillId))
-    throw new Error("交接必须具有唯一场站存储或项目直接过驳依据");
+    && (Boolean(value.projectTransfer) === Boolean(value.wholeBoxTransfer) || value.wholeBoxTransfer?.sharedArrival || value.reverseTransfer || value.receiverPartyId
+      || direct.waybillId === value.waybillId || value.wholeBoxTransfer && value.state === "confirmed" && value.wholeBoxTransfer.boxes.some(box => !box.received)))
+    throw new Error("交接必须具有唯一场站存储、项目过驳或普通合同整箱直转依据");
   return direct ?? null;
 }
 export function decodeHandoversReceipt(tenantId: string, operationId: string, row: HandoversOperationRow): StoredHandoversReceipt | undefined {

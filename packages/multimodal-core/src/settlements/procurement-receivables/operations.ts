@@ -75,3 +75,4 @@ export function createProcurementReceivableOperations(tx: MultimodalSqlTransacti
     }
   };
 }
+

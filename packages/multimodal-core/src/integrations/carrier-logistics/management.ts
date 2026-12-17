@@ -6,7 +6,7 @@ import type { CarrierExecution, CarrierManagementContext } from "../carriers/por
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import { fail, unavailable } from "../carriers/rules";
 import { CommunicationReceipt } from "../../communications/contracts";
-import { LogisticsCatalog, LogisticsChoices, LogisticsChoicesQuery, LogisticsRequest, LogisticsResultRequest, ExchangeIntake, ExchangeReviewRequest, type LogisticsAnchor } from "./contracts";
+import { LogisticsAnchor, LogisticsAnchorRequest, LogisticsCatalog, LogisticsChoice, LogisticsChoices, LogisticsChoicesQuery, LogisticsRequest, LogisticsResultRequest, ExchangeIntake, ExchangeReviewRequest } from "./contracts";
 import type { CarrierLogisticsOptions } from "./ports";
 import { logisticsRepositoriesIn } from "./ports";
 import type { createCarrierLogisticsSources } from "./source";
@@ -39,6 +39,26 @@ export function createCarrierLogisticsManagement<Native extends CarrierSourceNat
         return LogisticsCatalog.parse({ connectionId, revision: connection.revision, state: connection.state, capabilities: connection.capabilities
           .filter(cap => CARRIER_LOGISTICS_CAPABILITIES.some(def => def.operation === cap.operation && def.version === cap.version))
           .map(cap => ({ operation: cap.operation, fields: cap.fields.filter(field => CARRIER_LOGISTICS_CAPABILITIES.find(def => def.operation === cap.operation)!.fields.includes(field)) })) });
+      });
+    },
+    anchor(principal: CorePrincipal, enterpriseId: string, connectionId: string, raw: unknown) {
+      const query = LogisticsAnchorRequest.parse(raw);
+      return execution.run({ principal, permission: "carrier-integrations:read", purpose: "business" }, async context => {
+        const connection = await connectionIn(context, principal, enterpriseId, connectionId, query.connectionRevision), source = await logisticsRepositoriesIn(options, context);
+        await prepared.logisticsAuthority.memberIn(context, enterpriseId, context.access.userId, "plan");
+        // 单对象回读不扫描或扩大目录上限；仍交原anchorIn核合同、委托和准确持久版本。
+        const value = query.kind === "sale" ? await source.orders.get("order", query.id) : await source.plans.get("commission", query.id);
+        if (!value) return fail("not_found", "原合同或委托不存在或不可见");
+        if (value.id !== query.id || value.tenantId !== context.tenantId) return fail("denied", "原对象租户或标识不符");
+        if (query.kind === "sale" && !("acceptedQuote" in value && value.acceptedQuote && (value.kind === "transport" || value.projectScope))
+          || query.kind === "commission" && !("issuedAt" in value && value.issuedAt)) return fail("denied", "原对象尚未形成可读运输合同或已签发委托");
+        const anchor = LogisticsAnchor.parse({ kind: query.kind, id: value.id, revision: value.revision });
+        await prepared.logisticsAuthority.anchorIn(context, connection, anchor);
+        await connectionIn(context, principal, enterpriseId, connectionId, query.connectionRevision);
+        await prepared.logisticsAuthority.memberIn(context, enterpriseId, context.access.userId, "plan");
+        const facts = await prepared.logisticsAuthority.anchorIn(context, connection, anchor);
+        return LogisticsChoice.parse({ anchor, title: facts.commission ? `${facts.commission.segment.title} · 委托v${facts.commission.version}` : facts.order.internalNumber,
+          orderId: facts.order.id, projectId: facts.scope.projectId });
       });
     },
     choices(principal: CorePrincipal, enterpriseId: string, connectionId: string, raw: unknown) {

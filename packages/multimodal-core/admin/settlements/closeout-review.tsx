@@ -3,10 +3,8 @@ import { BusinessReference, CloseoutSchema, CloseoutViewSchema, FeeSourceReferen
   type Closeout, type CloseoutAdditionalFee, type CloseoutContractFees, type CloseoutFinancialReview as FinancialReview } from "../../src/settlements/contracts";
 import { Alert, Button, Table } from "@rental-os/platform-admin/core";
 import { DataTableMoney, FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
-import { columnRole, RowAction, ShortCode } from "../list-ui";
 import { closeoutDesks, SettlementStatus, useSettlementNavigation } from "./shared";
 import { useFinanceObserver } from "../directory-shared";
-
 import type { CloseoutLineSummary } from "../../src/settlements/contracts";
 
 const sideNames = { sales: "销售应收", procurement: "采购应付", compensation: "赔付", recovery: "追偿" };
@@ -142,18 +140,19 @@ export function CloseoutContractFeeReview({ value, fingerprint, disabled }: { va
     {!value.salesRead && <Alert type="warning" title="原销售接受报价待核" />}
     {value.procurementRead === "unavailable" && <Alert type="warning" title="采购委托范围或历史未齐" />}
     <Table rowKey={row => JSON.stringify([row.source.kind, row.source.id, row.source.lineId])} pagination={{ pageSize: 10 }} dataSource={value.rows} columns={[
-      { title: "原收费行", key: "fee", ...columnRole.primary(210), render: (_, row) => <>{row.name} · <ShortCode value={row.source.lineId} /></> },
+      { title: "原收费行", key: "fee", render: (_, row) => `${row.name} · ${row.source.lineId}` },
       { title: "方向", dataIndex: "direction", render: value => value === "receivable" ? "销售应收" : "采购应付" },
-      { title: "接受依据", key: "contract", ...columnRole.text(190), render: (_, row) => <>{row.contract.kind === "quote" ? "报价" : "委托"} <ShortCode value={row.contract.id} /> · 第 {row.contract.version} 版</> },
+      { title: "接受依据", key: "contract", render: (_, row) => `${row.contract.kind === "quote" ? "报价" : "委托"} ${row.contract.id} · 第 ${row.contract.version} 版` },
       { title: "本方入账", dataIndex: "state", render: state => contractFeeStates[state as keyof typeof contractFeeStates] },
       { title: "说明", dataIndex: "note" },
-      { title: "操作", ...columnRole.actions(110), render: (_, row) => row.charge && can("settlements:read")
-        ? <RowAction disabled={disabled} onClick={() => row.charge && navigate("settlement-closeout-charge", { enterpriseId,
-          businessKind: value.business.kind, businessId: value.business.id, recordId: row.charge.id })}>查看原费用</RowAction>
-        : !observer && !row.charge && row.state === "not_posted" && can("settlements:prepare") && can(row.source.kind === "commission" ? "plans:read" : "orders:read")
-          ? <RowAction disabled={disabled || !can("settlements:read")} onClick={() => navigate("settlement-closeout-charge-prepare", { enterpriseId,
-              businessKind: value.business.kind, businessId: value.business.id, sourceKind: row.source.kind, sourceId: row.source.id,
-              sourceLineId: row.source.lineId, closeoutFingerprint: fingerprint })}>准备本行费用</RowAction> : "—" }
+      { title: "操作", key: "open", render: (_, row) => row.charge ? <Button disabled={disabled || !can("settlements:read")} onClick={() => {
+        if (row.charge && can("settlements:read")) navigate("settlement-closeout-charge", { enterpriseId, businessKind: value.business.kind, businessId: value.business.id, recordId: row.charge.id });
+      }}>查看原费用</Button> : !observer && !row.charge && row.state === "not_posted" && can("settlements:prepare") && can(row.source.kind === "commission" ? "plans:read" : "orders:read")
+        ? <Button disabled={disabled || !can("settlements:read")} onClick={() => {
+          if (!can("settlements:prepare") || !can("settlements:read")) return;
+          navigate("settlement-closeout-charge-prepare", { enterpriseId, businessKind: value.business.kind, businessId: value.business.id,
+            sourceKind: row.source.kind, sourceId: row.source.id, sourceLineId: row.source.lineId, closeoutFingerprint: fingerprint });
+        }}>准备本行费用</Button> : "—" }
     ]} />
   </FormSection>;
 }

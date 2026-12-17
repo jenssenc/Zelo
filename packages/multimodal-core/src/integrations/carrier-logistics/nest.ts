@@ -18,6 +18,10 @@ export class CarrierLogisticsController {
   carrierLogisticsChoices(@Param() params: unknown, @Query() query: unknown) {
     return invokeMultimodalHttp(this.principal, who => createCarrierLogisticsHttpHandlers(this.service.carrierLogistics).carrierLogisticsChoices(who, params, query));
   }
+  @Post(HTTP.carrierLogisticsAnchor.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carrierLogisticsAnchor(@Param() params: unknown, @Body() body: unknown) {
+    return invokeMultimodalHttp(this.principal, who => createCarrierLogisticsHttpHandlers(this.service.carrierLogistics).carrierLogisticsAnchor(who, params, body));
+  }
   @Post(HTTP.carrierLogisticsQuery.path) @HttpCode(200) @Header("Cache-Control", "no-store")
   carrierLogisticsQuery(@Param() params: unknown, @Body() body: unknown) {
     return invokeMultimodalHttp(this.principal, async who => createCarrierLogisticsHttpHandlers(this.service.carrierLogistics).carrierLogisticsQuery(who, params, body));

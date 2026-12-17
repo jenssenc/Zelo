@@ -28,3 +28,4 @@ CREATE TABLE `multimodal_procurement_receivable_receipts` (
     REFERENCES `multimodal_procurement_receivable_bases` (`tenant_id`,`enterprise_id`,`mapping_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `multimodal_procurement_receivable_receipt_schema` CHECK (`schema_version`=1)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+

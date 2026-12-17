@@ -3,14 +3,14 @@ import { useFinanceObserver } from "../directory-shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
-import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, Table, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, Table, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableMoney, RecordDetailLayout, RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
-import { InvoiceDetailSchema, InvoiceId, InvoiceObservationSchema, InvoiceRequestExportSchema, InvoiceRequestSchema, RedInvoiceQuotaSchema } from "../../src/invoices/contracts";
+import { canRecordInvoiceRedInformation, InvoiceDetailSchema, InvoiceId, InvoiceObservationSchema, InvoiceRequestExportSchema, InvoiceRequestSchema, RedInvoiceQuotaSchema, unresolvedInvoiceEvents } from "../../src/invoices/contracts";
 import { InvoiceQuotaReadSchema } from "../../src/invoices/quota-read-contracts";
 import { invoiceCorrectionFromBookAction } from "./correction-request-source";
-import { invoiceAction, invoiceForms, type InvoiceFormKind } from "./form";
+import { invoiceAction, invoiceEventLabels, invoiceEventOutcomes, invoiceForms, type InvoiceFormKind } from "./form";
 import { invoiceRequestSplitAction } from "./request-splits";
-import { invoiceRequestRegistrationAction } from "./request-registration";
+import { invoiceBookForRequest, invoiceRequestRegistrationAction } from "./request-registration";
 import { invoiceRedRequestAction } from "./red-request";
 import { invoiceRedRegistrationAction } from "./red-registration";
 import { enterpriseOperationFailure } from "../operations";
@@ -18,13 +18,25 @@ import { at, destination, invoicePath, InvoiceStatus, permit, useInvoiceNavigati
 const money = (value: string) => <DataTableMoney formatted={`CNY ${value}`} />;
 type Detail = { kind: "requests"; value: z.infer<typeof InvoiceRequestSchema> } | { kind: "books"; value: z.infer<typeof InvoiceDetailSchema> }
   | { kind: "observations"; value: z.infer<typeof InvoiceObservationSchema> };
+function activeIncomingMatch({ book, document, matches, legallyVoided }: z.infer<typeof InvoiceDetailSchema>) {
+  if (legallyVoided || book.state !== "matched" || book.direction !== "incoming" || !book.activeMatchId
+    || document.id !== book.documentId || document.tenantId !== book.tenantId) return;
+  const found = matches.filter(match => match.id === book.activeMatchId), match = found[0];
+  if (found.length !== 1 || match.bookId !== book.id || match.documentId !== document.id || match.enterpriseId !== book.enterpriseId
+    || match.tenantId !== book.tenantId || match.allocations.some(row => row.matchId !== match.id || row.tenantId !== book.tenantId
+      || row.enterpriseId !== book.enterpriseId || row.bookId !== book.id || row.documentId !== document.id || row.colour !== document.colour
+      || row.basis.direction !== "incoming" || row.basis.counterpartyId !== book.counterpartyId || row.basis.chargeId !== row.chargeId
+      || !book.affectedChargeIds.includes(row.chargeId) || !document.lines.some(line => line.lineId === row.documentLineId))) return;
+  return match;
+}
 export function InvoiceDetailPage({ files }: { files?: InvoiceAdminFiles }) {
   const { params } = useInvoiceNavigation(), { queryKey } = useCoreRequest();
   // 身份或范围切换同时释放原下载寿命和导出内容，不能只更换查询缓存。
   return <InvoiceDetail key={JSON.stringify([queryKey, params])} files={files} />;
 }
 function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
-  const { params, navigate } = useInvoiceNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest();
+  const { params, navigate, can } = useInvoiceNavigation(), { enterpriseId, kind, recordId } = params, { request, queryKey } = useCoreRequest();
+  const session = useCoreSession(), tenantId = session.data?.tenantId;
   const [exported, setExported] = useState<z.infer<typeof InvoiceRequestExportSchema>>(), lifetime = useRef(new AbortController());
   const [downloadError, setDownloadError] = useState<unknown>(), [downloading, setDownloading] = useState(false);
   useEffect(() => () => lifetime.current.abort(), []);
@@ -38,34 +50,67 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
     return detail;
   } });
   const value = query.error ? undefined : query.data, blocked = !value || query.isFetching;
+  const readable = Boolean(tenantId) && session.isCurrent("multimodal") && can("invoices:read"), ready = readable && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle";
+  const currentIncomingMatch = ready && value?.kind === "books" && value.value.book.tenantId === tenantId
+    && value.value.book.enterpriseId === enterpriseId && value.value.book.id === recordId ? activeIncomingMatch(value.value) : undefined;
+  const linkedRequest = ready && value?.kind === "requests" && value.value.tenantId === tenantId && value.value.documentId ? value.value : undefined;
+  const linkedBook = useQuery({ queryKey: [...queryKey, "invoice-request-book", enterpriseId, linkedRequest?.id, linkedRequest?.revision],
+    enabled: Boolean(linkedRequest), queryFn: async ({ signal }) => {
+      if (!linkedRequest) throw new Error("当前原申请没有已登记票据");
+      const result = await request(invoicePath(enterpriseId, "books"), { params: { requestId: linkedRequest.id, offset: 0, limit: 2 }, signal });
+      signal.throwIfAborted();
+      if (!session.isCurrent("multimodal") || !can("invoices:read")) throw new Error("当前原票读取权限已变化");
+      return invoiceBookForRequest(result, linkedRequest);
+    } });
   const observer = useFinanceObserver();
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回票据", slot: "navigation", to: destination("invoices-enterprise", { enterpriseId }) },
     { id: "refresh", kind: "command", label: "刷新原记录", slot: "tools", intent: "refresh", execute: () => query.refetch({ throwOnError: true }) }];
   const action = (id: InvoiceFormKind) => actions.push({ id, kind: "navigate", label: invoiceForms[id].title, permissions: permit(invoiceForms[id].permission), disabled: blocked, to: invoiceAction(enterpriseId, id, recordId) });
   if (value?.kind === "requests") {
+    const book = linkedRequest && linkedBook.isSuccess && !linkedBook.isPlaceholderData && linkedBook.fetchStatus === "idle" ? linkedBook.data : undefined;
+    if (book) actions.push({ id: "view-issued-invoice", kind: "navigate", label: book.state === "quarantined" ? "核对已登记真票" : "查看原票账簿",
+      permissions: permit("invoices:read"), to: destination("invoice-detail", { enterpriseId, kind: "books", recordId: book.id }) });
     if (query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
       const split = invoiceRequestSplitAction(enterpriseId, value.value);
       if (split) actions.push({ ...split, disabled: blocked || split.disabled });
       const registration = invoiceRequestRegistrationAction(enterpriseId, value.value);
       if (registration) actions.push({ ...registration, disabled: blocked });
     }
+    if (ready && value.value.tenantId === tenantId && value.value.reissue) {
+      const original = value.value.reissue;
+      actions.push({ id: "reissue-source-red", kind: "navigate", label: "查看重开来源红票", permissions: permit("invoices:read"),
+        to: destination("invoice-detail", { enterpriseId, kind: "books", recordId: original.redBookId }) });
+    }
     if (["draft", "returned"].includes(value.value.state)) action(value.value.purpose === "correction" ? "correction-request" : "request");
     if (["draft", "returned", "submitted", "approved"].includes(value.value.state)) action("prepare-decision");
     if (["submitted", "approved", "issuing", "unknown"].includes(value.value.state)) action("decision");
-    if (value.value.colour === "red" && ["draft", "submitted", "approved"].includes(value.value.state)) action("red-information");
-    if (["approved", "issuing", "unknown", "completed"].includes(value.value.state)) actions.push({ id: "export", kind: "command", label: "导出开票资料", intent: "review", disabled: blocked,
+    if (canRecordInvoiceRedInformation(value.value)) action("red-information");
+    const application = value.value, forIssuance = application.state === "approved" && can("invoices:review")
+      && !application.externalOperationId && !application.externalReference && !application.documentId;
+    if (["approved", "issuing", "unknown", "completed"].includes(application.state)) actions.push({ id: "export", kind: "command",
+      label: forIssuance ? "导出开具准备资料" : "导出原申请资料", intent: "review", permissions: permit("invoices:read"),
+      disabled: blocked || !ready || application.tenantId !== tenantId,
       execute: async () => { const output = InvoiceRequestExportSchema.parse(await request(invoicePath(enterpriseId, `requests/${recordId}/export`), { signal: lifetime.current.signal }));
-        lifetime.current.signal.throwIfAborted(); setExported(output);
+        lifetime.current.signal.throwIfAborted();
+        if (!session.isCurrent("multimodal") || !can("invoices:read") || output.usage && output.usage.requestRevision !== application.revision)
+          throw new Error("当前原申请或读取权限已变化，请刷新后重新导出");
+        setExported(output);
         const url = URL.createObjectURL(new Blob([output.content], { type: output.mediaType }));
         try { const link = document.createElement("a"); link.href = url; link.download = `invoice-application-${InvoiceId.parse(recordId)}.json`; link.click(); }
         finally { URL.revokeObjectURL(url); }
       } });
   } else if (value?.kind === "books") {
+    if (ready && value.value.book.tenantId === tenantId && value.value.book.requestId) actions.push({ id: "invoice-source-request", kind: "navigate", label: "查看原开票申请",
+      permissions: permit("invoices:read"), to: destination("invoice-detail", { enterpriseId, kind: "requests", recordId: value.value.book.requestId }) });
     if (query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") {
       const red = invoiceRedRequestAction(enterpriseId, value.value);
       if (red) actions.push({ ...red, disabled: blocked });
       const redRegistration = invoiceRedRegistrationAction(enterpriseId, value.value);
       if (redRegistration) actions.push({ ...redRegistration, disabled: blocked });
+      const { reissue, book, document } = value.value;
+      if (ready && reissue?.reference.redBookId === book.id && reissue.reference.redDocumentId === document.id && book.tenantId === tenantId)
+        actions.push({ id: "request-from-red", kind: "navigate", label: "准备重开蓝票", permissions: permit("invoices:prepare"), disabled: blocked,
+          to: destination("invoice-form", { enterpriseId, action: "request-from-red", recordId: book.id }) });
     }
     if (!["voided", "corrected"].includes(value.value.book.state) && !value.value.legallyVoided && !value.value.corrections.length) action("match");
     if (value.value.book.state === "quarantined" && value.value.document.colour === "blue" && !value.value.book.activeMatchId) {
@@ -77,10 +122,18 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
       }
     }
     action("event");
+    if (!blocked && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle" && session.isCurrent("multimodal")
+      && can("invoices:read") && value.value.book.tenantId === tenantId && value.value.book.enterpriseId === enterpriseId && value.value.book.id === recordId
+      && unresolvedInvoiceEvents(value.value).length) actions.push({ id: "resolve-invoice-event", kind: "navigate", label: "核实待核结果",
+        permissions: permit("invoices:tax-facts"), to: destination("invoice-form", { enterpriseId, action: "resolve-event", recordId: value.value.book.id }) });
   } else if (value?.kind === "observations" && value.value.state === "pending") {
     action("observation");
     action("transcription");
   }
+  if (value?.kind === "observations" && value.value.state === "resolved" && value.value.resolution
+    && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle") actions.push({
+      id: "view-resolved-book", kind: "navigate", label: "核对已核实原票并继续办理", permissions: permit("invoices:read"), disabled: blocked,
+      to: destination("invoice-detail", { enterpriseId, kind: "books", recordId: value.value.resolution.bookId }) });
   const state = value?.kind === "books" ? value.value.book.state : value?.value.state;
   const invoice = value?.kind === "books" ? value.value.document : value?.kind === "observations" ? value.value.registration : value?.value;
   const title = kind === "requests" ? "开票与红冲申请" : kind === "books" ? "发票账簿详情" : "同号差异核对";
@@ -115,17 +168,27 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
           { key: "at", label: "核实时间", value: at(value.value.resolution.resolvedAt) }]} /></ListSection>}
       </RecordDetailStack>}
       {value?.kind === "requests" && <RecordDetailStack>
+        {linkedRequest && <QueryState loading={linkedBook.isFetching} error={linkedBook.error} onRetry={() => linkedBook.refetch({ throwOnError: true })}>
+          {linkedBook.isSuccess && linkedBook.data === null && <Alert type="info" title="已保存原票引用，当前范围未读到本企业对应账簿" />}
+        </QueryState>}
         <ListSection title="原申请与占用依据"><RecordFacts items={[{ key: "taxChannel", label: "开票渠道", value: value.value.header.channel }, { key: "lines", label: "申请明细", value: value.value.lines.length + " 行" },
           { key: "net", label: "未税额", value: money(value.value.amounts.net) }, { key: "tax", label: "税额", value: money(value.value.amounts.tax) },
           { key: "external", label: "原外发操作号", value: value.value.externalOperationId ?? "尚未登记外发" }, { key: "reference", label: "官方渠道原引用", value: value.value.externalReference ?? "尚无" },
           { key: "red", label: "红字信息确认", value: value.value.colour === "blue" ? "不适用" : value.value.redConfirmation ? ({ pending: "待确认", confirmed: "已确认", not_required: "无需确认" })[value.value.redConfirmation.state] : "尚未核实" }, { key: "evidence", label: "原依据", value: value.value.evidence, wide: true },
           { key: "result-evidence", label: value.value.state === "returned" ? "退回说明" : "办理说明", value: value.value.resultEvidence ?? "尚无办理说明", wide: true }]} /></ListSection>
+        {ready && value.value.reissue && <ListSection title="红冲重开来源"><RecordFacts items={[{ key: "fact", label: "已核依据",
+          value: value.value.reissue.fact.kind === "match" ? "原红票费用匹配" : "原票全额红字更正" },
+        ...value.value.reissue.blueBooks.map(({ bookId }, index) => ({ key: bookId, label: `原蓝票 ${index + 1}`, value: <Button
+          onClick={() => navigate("invoice-detail", { enterpriseId, kind: "books", recordId: bookId })}>查看原蓝票</Button> }))]} /></ListSection>}
         <ListSection title="申请费用明细"><Table rowKey={row => `${row.chargeId}:${row.originalAllocationId}`} pagination={false} dataSource={value.value.lines} columns={[
           { title: "实际费用", dataIndex: "chargeId" }, { title: "服务", key: "service", render: (_, row) => row.basis?.serviceName ?? row.rawOriginal?.line.serviceName }, { title: "税目", key: "tax", render: (_, row) => row.basis?.tax.category ?? row.rawOriginal?.line.tax.category },
           { title: "未税额", key: "net", render: (_, row) => money(row.amounts.net) }, { title: "税额", key: "tax-amount", render: (_, row) => money(row.amounts.tax) }, { title: "含税额", key: "gross", render: (_, row) => money(row.amounts.gross) },
           { title: "原蓝票关联", key: "original", render: (_, row) => row.originalAllocationId ?? (row.rawOriginal ? `${row.rawOriginal.documentId} / ${row.rawOriginal.line.lineId}` : "蓝票申请") }
         ]} /></ListSection>
-        {exported && <ListSection title="开票申请资料"><Alert type="info" title="供官方渠道办理使用" description="此资料为原申请快照；真实税务票据须在官方渠道取得后另行登记。" />
+        {ready && exported && (!exported.usage || exported.usage.requestRevision === value.value.revision) && <ListSection title="开票申请资料">
+          <Alert type="info" title={exported.usage?.kind === "issue_preparation" ? "导出时的开具准备资料" : "原申请核对资料"}
+            description={exported.usage?.kind === "issue_preparation" ? `${at(exported.usage.exportedAt)} 核对。导出后仍须沿原申请登记办理；取得真实税务票据后另行登记。`
+              : "此资料仅供核对原申请和办理状态，请沿原流程核实结果。"} />
           <Input.TextArea value={exported.content} readOnly autoSize aria-label="已审核开票申请资料" /></ListSection>}
       </RecordDetailStack>}
       {value?.kind === "books" && <RecordDetailStack>
@@ -161,12 +224,27 @@ function InvoiceDetail({ files }: { files?: InvoiceAdminFiles }) {
           { title: "原提交", dataIndex: "id" }, { title: "状态", dataIndex: "state", render: state => <InvoiceStatus state={state} /> },
           { title: "操作", key: "detail", render: (_, row) => <Button onClick={() => navigate("invoice-detail", { enterpriseId, kind: "observations", recordId: row.id })}>核对差异</Button> }
         ]} /></ListSection>
-        <ListSection title="匹配及纠错历史"><Table rowKey="id" pagination={false} dataSource={value.value.matches} columns={[
+        {currentIncomingMatch && <ListSection title="当前供应商来票分配">
+          <RecordFacts items={[{ key: "version", label: "当前匹配", value: currentIncomingMatch.id },
+            { key: "at", label: "匹配时间", value: at(currentIncomingMatch.createdAt) }, { key: "evidence", label: "匹配依据", value: currentIncomingMatch.evidence, wide: true }]} />
+          <Table rowKey="id" pagination={false} dataSource={currentIncomingMatch.allocations} columns={[
+            { title: "真实票行", dataIndex: "documentLineId" }, { title: "服务", key: "service", render: (_, row) => row.basis.serviceName },
+            { title: "分配未税额", key: "net", render: (_, row) => money(row.amounts.net) },
+            { title: "分配税额", key: "tax", render: (_, row) => money(row.amounts.tax) },
+            { title: "分配含税额", key: "gross", render: (_, row) => money(row.amounts.gross) },
+            { title: "原应付费用", key: "charge", render: (_, row) => can("settlements:read")
+              ? <Button onClick={() => navigate("settlement-detail", { enterpriseId, kind: "charges", recordId: row.chargeId })}>查看原费用</Button> : row.chargeId }
+          ]} />
+        </ListSection>}
+        <ListSection title="匹配及纠错历史"><Table rowKey="id" pagination={false} dataSource={value.value.matches.filter(match => match.id !== currentIncomingMatch?.id)} columns={[
           { title: "匹配版本", dataIndex: "id" }, { title: "替代原版本", dataIndex: "replacesMatchId", render: value => value ?? "首次匹配" }, { title: "依据", dataIndex: "evidence" },
           { title: "原费用分配", key: "lines", render: (_, row) => <RecordFacts items={row.allocations.map(line => ({ key: line.id, label: `${line.documentLineId} → ${line.chargeId}`, value: money(line.amounts.gross) }))} /> }
         ]} /></ListSection>
         <ListSection title="查验、交付、入账与税务事实"><Table rowKey="id" pagination={false} dataSource={value.value.events} columns={[
-          { title: "事实类型", dataIndex: "kind" }, { title: "真实结果", dataIndex: "outcome" }, { title: "原引用", dataIndex: "externalReference" }, { title: "发生时间", dataIndex: "occurredAt", render: at }, { title: "依据", dataIndex: "evidence" }
+          { title: "事实类型", key: "kind", render: (_, row) => invoiceEventLabels[row.kind] },
+          { title: "真实结果", key: "outcome", render: (_, row) => row.outcome === "unknown" && value.value.events.some(event => event.resolvesEventId === row.id)
+            ? "原待核记录（已有核实结果）" : invoiceEventOutcomes[row.outcome] },
+          { title: "原引用", dataIndex: "externalReference" }, { title: "发生时间", dataIndex: "occurredAt", render: at }, { title: "依据", dataIndex: "evidence" }
         ]} /></ListSection>
       </RecordDetailStack>}
     </QueryState>

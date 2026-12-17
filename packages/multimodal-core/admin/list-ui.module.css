@@ -1,9 +1,33 @@
 /* 多式联运管理后台共享列表与 UIArc 卡片视图样式；仅消费底座语义变量，不覆写 vendor 动效或全局主题。 */
+.detailNote {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--rental-typography-meta-size, 12px);
+  line-height: 18px;
+}
+
+.spanFull {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.repeaterFooter {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2, 8px);
+  padding-top: var(--space-2, 8px);
+  border-top: 1px dashed var(--border);
+}
+
 .inlineControls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2, 8px);
+  min-width: 0;
 }
 
 .rowActions {

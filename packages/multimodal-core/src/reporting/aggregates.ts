@@ -1,13 +1,18 @@
 /** 按原时间口径汇总组成行与共享趟次；企业间客户成交去重，混合单位分别列示，缺失值不补零。 */
-import { add, decimal, divide, exact, fixed } from "../billing/decimal";
+import { add, decimal, exact } from "../billing/decimal";
 import { positiveMoney } from "../settlements/ledger";
 import { ReportAggregate, ReportOrderComposition, ReportTripSummary, type ReportMetric, type ReportOutput, type ReportQuery, type ReportReference, type ReportRow } from "./contracts";
 import type { ReportingDataset } from "./sources";
 import { projectContractCounts } from "./granularity";
-import { businessKey, coverageMissing, inside, matchesBusiness, percent, reportReference, reportingConflict, signedCents, signedFixed } from "./rules";
-const references = (values: ReportReference[]) => [...new Map(values.map(value => [`${value.enterpriseId}:${value.kind}:${value.id}:${value.version}`, value])).values()];
-const sum = (values: Array<string | null>, scale: number) => values.some(value => value === null) ? null
-  : signedFixed(values.reduce((total, value) => add(total, value!.startsWith("-") ? exact(-decimal(value!.slice(1)).numerator, decimal(value!.slice(1)).denominator) : decimal(value!)), exact(0n)), scale);
+import { businessKey, coverageMissing, inside, matchesBusiness, percent, reportReference, reportingConflict, signedCents, signedFixed, transportDurationMs } from "./rules";
+const references = (values: ReportReference[]) => [...new Map(values.map(value => [JSON.stringify([value.enterpriseId, value.kind, value.id, value.version]), value])).values()];
+const sum = (values: Array<string | null>, scale: number, monetary = false) => values.some(value => value === null) ? null
+  : signedFixed(values.reduce((total, value) => {
+    // 账务金额支持24位整数，不能用12位计量值的解析器缩小原金额范围。
+    const amount = monetary ? exact(signedCents(value!), 100n) : value!.startsWith("-")
+      ? exact(-decimal(value!.slice(1)).numerator, decimal(value!.slice(1)).denominator) : decimal(value!);
+    return add(total, amount);
+  }, exact(0n)), scale);
 export function reportAggregates(metrics: ReportMetric[], query: ReportQuery): ReportOutput["aggregates"] {
   const output: ReportOutput["aggregates"] = [], date = new Intl.DateTimeFormat("en-CA", { timeZone: query.timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
   for (const metric of metrics) {
@@ -20,13 +25,18 @@ export function reportAggregates(metrics: ReportMetric[], query: ReportQuery): R
       grouped.set(key, [...(grouped.get(key) ?? []), row]);
     }
     for (const [key, rows] of grouped) {
-      const values = rows.map(row => row.value), scale = metric.unit === "吨" ? 6 : 2, total = sum(values, scale);
+      const values = rows.map(row => row.value), scale = metric.unit === "吨" ? 6 : 2,
+        total = metric.id === "duration_trend" ? null : sum(values, scale, metric.unit === "CNY" || metric.id === "revenue_share");
       const revenue = metrics.find(value => value.id === "revenue")?.value;
-      const amount = metric.id === "duration_trend" && total !== null ? fixed(divide(decimal(total), exact(BigInt(rows.length))), 2, "half_up")
+      const durations = metric.id === "duration_trend" ? rows.map(row => transportDurationMs(row.facts.find(fact => fact.label === "原出发时间")?.value ?? null, row.at)) : [];
+      const durationMissing = durations.includes(null);
+      const amount = metric.id === "duration_trend" ? durationMissing ? null
+        : signedFixed(exact(durations.reduce<bigint>((elapsed, value) => elapsed + value!, 0n), BigInt(rows.length) * 3600000n))
         : metric.id === "revenue_share" ? total !== null && revenue !== null && revenue !== undefined ? percent(signedCents(total), signedCents(revenue)) : null
           : metric.unit === "单" ? String(rows.length) : total;
       output.push(ReportAggregate.parse({ metricId: metric.id, key, label: key, unit: metric.unit, value: amount, samples: rows.length,
-        references: references(rows.flatMap(row => row.references)), missing: [...metric.missing, ...(key.endsWith("待核") ? [key] : []), ...(values.includes(null) ? ["组成金额或数量尚有未知值"] : [])] }));
+        references: references(rows.flatMap(row => row.references)), missing: [...metric.missing, ...(key.endsWith("待核") ? [key] : []),
+          ...(values.includes(null) ? ["组成金额或数量尚有未知值"] : []), ...(durationMissing ? ["原出发或完成时间缺失，不能平均已舍入时长"] : [])] }));
     }
   }
   return output.sort((left, right) => left.metricId.localeCompare(right.metricId) || (left.metricId === "region_ranking" ? right.samples - left.samples : left.key.localeCompare(right.key)));
@@ -35,7 +45,7 @@ export function orderComposition(dataset: ReportingDataset, query: ReportQuery):
   const values = dataset.businesses.filter(value => value.customerMaster && value.business.kind === "transport" && matchesBusiness(value, query));
   const effective = values.filter(value => inside(value.effectiveAt, query)), current = effective.filter(value => !["cancelled", "terminated"].includes(value.state));
   const modes = (value: typeof values[number], field: "actualModes" | "plannedModes") => new Set(value[field].filter(mode => mode !== "transfer")).size;
-  const unknown = dataset.coverage.businesses === "unavailable", amountMissing = current.some(value => value.transactionGross === null), missing = coverageMissing(dataset, "businesses");
+  const unknown = dataset.coverage.businesses !== "complete", amountMissing = current.some(value => value.transactionGross === null), missing = coverageMissing(dataset, "businesses");
   if (amountMissing) missing.push("部分客户主合同成交额未知；成交额不代替实收");
   const customerContracts = dataset.businesses.filter(value => value.customerMaster && matchesBusiness(value, query)
     && inside(value.effectiveAt, query) && !["cancelled", "terminated"].includes(value.state));
@@ -63,12 +73,16 @@ export function tripReports(dataset: ReportingDataset, query: ReportQuery): Repo
     if (Object.keys(query.filter).some(key => key !== "mode")) missing.push("所选业务关联共享趟次按原整趟去重列示，未按客户或线路虚构分摊");
     for (const value of values) if (new Set(value.consumption.map(item => item.unit)).size !== value.consumption.length) reportingConflict("同一趟次的同单位消耗不能重复上报");
     const units = [...new Set(values.flatMap(value => value.consumption.map(item => item.unit)))];
-    if (values.some(value => !value.consumption.length)) missing.push("部分趟次尚无实际车次、车皮、箱位或计费重量消耗依据");
+    const unreported = values.filter(value => !value.consumption.length);
+    if (unreported.length) missing.push("部分趟次尚无实际车次、车皮、箱位或计费重量消耗依据，消耗合计待核");
     return ReportTripSummary.parse({ mode, finishedTrips: values.length, verifiedLoadingTrips: known.length, emptyTrips: empty.length,
       emptyTripRate: percent(BigInt(empty.length), BigInt(known.length)), unknownLoadingTrips: values.length - known.length,
       knownEmptyDistanceKm: values.some(value => value.emptyDistanceKm === null) ? null : sum(values.map(value => value.emptyDistanceKm), 6),
       consumption: units.map(unit => { const selected = values.filter(value => value.consumption.some(item => item.unit === unit));
-        return { unit, quantity: sum(selected.map(value => value.consumption.find(item => item.unit === unit)!.quantity), 6), references: selected.map(value => value.reference) }; }),
+        // 空消耗记录不证明该趟次消耗为零；缺项也保留原趟次引用供下钻核实。
+        return { unit, quantity: dataset.coverage.trips === "complete" && !unreported.length
+          ? sum(selected.map(value => value.consumption.find(item => item.unit === unit)!.quantity), 6) : null,
+          references: [...selected, ...unreported].map(value => value.reference) }; }),
       references: values.map(value => value.reference), missing });
   });
 }

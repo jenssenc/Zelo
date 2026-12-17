@@ -9,7 +9,6 @@ import { TransportPage, TransportQuery, type TransportReference } from "../../sr
 import { compare, decimal } from "../../src/billing/decimal";
 import { WaybillDocumentsProjection, WaybillRecordSchema, type Waybill, type WaybillReceipt } from "../../src/waybills/contracts";
 import type { z } from "zod";
-import { Id } from "../../src/enterprise-contracts";
 import { dateField, noteField, options, quantityField, textField, unitLabels, useWaybillsNavigation, waybillStates } from "./shared";
 import { railwayCargoUnitLabels } from "./railway-request-facts";
 import { RailwayTrackingList } from "./railway-tracking";
@@ -178,22 +177,6 @@ export function readRailwayLoadingWaybill(input: unknown, view: View, enterprise
   if (!bill.loadedAt || bill.state === "planned")
     throw new Error("须选择本次原请车下仍有有效配载关系的已实装运单");
   return bill;
-}
-
-/** 从原请车准备票据时重新读取当前关系；页面传入的号只定位，不授予关联或票面数量。 */
-export async function readRailwayDocumentSource(request: ReturnType<typeof useCoreRequest>["request"],
-  scope: { tenantId: string; enterpriseId: string; bookingId: string; waybillId: string }, isCurrent: () => boolean, signal?: AbortSignal) {
-  const enterpriseId = Id.parse(scope.enterpriseId), bookingId = Id.parse(scope.bookingId), waybillId = Id.parse(scope.waybillId);
-  if (!isCurrent()) throw new Error("当前没有原请车货票读取权限");
-  const view = RailwayRequestView.parse(await request(`/enterprises/${enterpriseId}/railway-requests/${bookingId}`, { signal }));
-  if (!isCurrent()) throw new Error("原请车读取权限已变化");
-  if (view.bookingId !== bookingId || !view.request || view.request.source.tenantId !== scope.tenantId
-    || view.request.source.operatorEnterpriseId !== enterpriseId || view.request.source.orderId !== view.orderId)
-    throw new Error("原请车与当前企业或合同不符");
-  const input = await request(`/enterprises/${enterpriseId}/transport-execution/waybill/${waybillId}`, { signal });
-  if (!isCurrent()) throw new Error("原运单读取权限已变化");
-  const bill = readRailwayLoadingWaybill(input, view, enterpriseId, waybillId);
-  return { view, bill, fingerprint: JSON.stringify([scope.tenantId, enterpriseId, bookingId, view.revision, bill.id, bill.revision]) };
 }
 
 /** 只读回本单原趟次供导航；货票核对或车皮关系不表示整趟已满足发运条件。 */
@@ -368,14 +351,14 @@ function LoadingFields({ enterpriseId, view, disabled }: { enterpriseId: string;
       description={`已读取 ${ticketState.incomplete.length} 张铁路货票；逐行数量、单位或货物行与本次实装不完整，不能用于核对。请按真实票据补录或更正后重读。`} />}
     <Form.Item name="documentId" label="原铁路货票" extra={ticketState && ticketRows?.length === 0 ? ticketState.incomplete.length > 0
       ? "当前货票均未完整覆盖本次实装量，不能提交核对。请补录完整铁路货票。"
-      : `本运单尚无已登记货票。沿运单 ${selected?.number} 登记铁路货票，按票据填写分配数量；返回本请车后重读原货票。` : undefined}
+      : `本运单尚无已登记货票。登记时选择铁路货票，并关联运单 ${selected?.number}；返回本请车后重读原货票。` : undefined}
       rules={[{ required: true }, { validator: async (_, value) => {
         if (value && !ticketRows?.some(ticket => ticket.id === value)) throw new Error("请重新读取并选择本运单的原铁路货票");
       } }]}><Select allowClear showSearch={{ optionFilterProp: "label" }} disabled={fieldsDisabled || !ticketRows?.length}
         options={ticketRows?.map(ticket => ({ value: ticket.id, label: `${ticket.number} · ${ticket.issuer}` })) ?? []} /></Form.Item>
     {!fieldsDisabled && can("waybills:read") && <>
       {ticketRows?.length === 0 && can("waybills:execute") && <Button onClick={() => {
-        if (canContinue() && can("waybills:execute")) navigate("railway-document-create", { enterpriseId, bookingId: view.bookingId, waybillId: selected!.id });
+        if (canContinue() && can("waybills:execute")) navigate("waybills-edit", { enterpriseId, kind: "document", recordId: "new", commissionId: "none" });
       }}>登记承运原单</Button>}
       {selectedTicket && <Button onClick={() => { if (canContinue() && form.getFieldValue("documentId") === selectedTicket.id)
         navigate("waybills-detail", { enterpriseId, kind: "document", recordId: selectedTicket.id }); }}>查看所选原货票</Button>}

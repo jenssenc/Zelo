@@ -11,6 +11,7 @@ import { assertUncollectedUnpackedIn } from "./uncollected-reverse-source";
 import { uncollectedCustodian } from "./uncollected-reverse-source";
 import type { ExceptionsContext } from "./ports";
 import { ExceptionCargoScope, type ExceptionCargoRecord, type ExceptionMovement, type ExceptionPosition } from "./cargo-scope";
+import { assertCompleteSealedReceipt, deliveryBoxScopeIn } from "./sealed-delivery";
 
 export class ExceptionCargoTransactions extends ExceptionCargoScope {
   private line(position: ExceptionPosition, amount = position.quantity) {
@@ -84,6 +85,12 @@ export class ExceptionCargoTransactions extends ExceptionCargoScope {
   /** 读取同一原数量事实供签收核对；不锁量、不保存，不用模型或页面数量取代现有守恒断言。 */
   async confirmationLinesIn(context: ExceptionsContext, order: Order, delivery: Delivery, actuals: DeliveryActualLine[], signedAt: string) {
     if (actuals.length !== delivery.lines.length || new Set(actuals.map(value => value.positionId)).size !== actuals.length) planConflict("须逐项填写本批实收、拒收及短少，不能遗漏或重复");
+    if (!delivery.wholeBoxTransfer) {
+      const waybill = await context.store.waybills.get("waybill", delivery.waybillId);
+      if (!waybill || waybill.orderId !== order.id || waybill.tenantId !== order.tenantId) return planConflict("原实际交付运单已变化");
+      const { packed } = await deliveryBoxScopeIn(context, order, waybill);
+      if (delivery.lines.some(line => packed.has(line.positionId))) return planConflict("本批仍是在箱货物，请撤回旧待签并按完整原箱重新办理");
+    }
     const facts = await this.facts(context, order), rows = [];
     for (const line of delivery.lines) {
       const actual = actuals.find(value => value.positionId === line.positionId), position = facts.positions.find(value => value.id === line.positionId),
@@ -97,7 +104,8 @@ export class ExceptionCargoTransactions extends ExceptionCargoScope {
       for (const amount of [actual.delivered, actual.refused, actual.shortage, actual.damagedDelivered]) if (compare(decimal(amount), exact(0n)) > 0) positive(amount, position.unit);
       if (compare(add(add(decimal(actual.delivered), decimal(actual.refused)), decimal(actual.shortage)), decimal(line.quantity)) !== 0
         || compare(decimal(actual.damagedDelivered), decimal(actual.delivered)) > 0) planConflict("实收、拒收与短少须完整覆盖本批数量；破损已交付量不得超过实收");
-      this.measured(position, actual, signedAt);
+      if (delivery.wholeBoxTransfer) assertCompleteSealedReceipt(delivery, position, actual, line.quantity);
+      else this.measured(position, actual, signedAt);
       rows.push({ actual, position, hold, quantity: line.quantity });
     }
     return rows;

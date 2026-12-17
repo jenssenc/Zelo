@@ -12,15 +12,17 @@ import { assertSettlementReceiptAuthority } from "../receipt-authority";
 import { changeRefundRemaining } from "../refund-applications/change-basis";
 import { ConfirmRefundChangeApproval, RefundChangeApproval, RefundChangeApprovalReceipt, RefundChangeApprovalView, StoredRefundChangeApprovalReceipt } from "./contracts";
 import type { RefundChangeApprovalOptions, RefundChangeApprovalRecords } from "./ports";
+import { feeCreditLedgerIn, feeCreditRefundOptions, originalFeeCreditsIn } from "./fee-credit";
 
 const denied = (): never => { throw new MultimodalError("denied", "当前身份不可核对或办理该原退款核准"); };
 const sameBusiness = (left: BusinessReference, right: BusinessReference) => left.id === right.id && left.kind === right.kind;
-const toBasis = (value: Extract<RefundChangeApproval, { customerId: string }>): SettlementChangeRefundBasis => ({ tenantId: value.tenantId, enterpriseId: value.enterpriseId,
+const currentCredit = (amount: string | undefined) => amount === undefined ? {} : { feeCreditAvailableAmount: amount };
+const toBasis = (value: Extract<RefundChangeApproval, { customerId: string }>, credit?: string): SettlementChangeRefundBasis => ({ tenantId: value.tenantId, enterpriseId: value.enterpriseId,
   customerId: value.customerId, business: value.business, movementId: value.movementId, accountId: value.account.id, allocationId: value.allocationId,
-  sourceId: value.id, maximumRefundAmountForMovement: value.maximumAmount, evidence: value.evidence, confirmedAt: value.approvedAt, state: "confirmed" });
-const toSupplierBasis = (value: Extract<RefundChangeApproval, { supplierId: string }>): SettlementSupplierRefundBasis => ({ tenantId: value.tenantId, enterpriseId: value.enterpriseId,
+  sourceId: value.id, maximumRefundAmountForMovement: value.maximumAmount, ...currentCredit(credit), evidence: value.evidence, confirmedAt: value.approvedAt, state: "confirmed" });
+const toSupplierBasis = (value: Extract<RefundChangeApproval, { supplierId: string }>, credit?: string): SettlementSupplierRefundBasis => ({ tenantId: value.tenantId, enterpriseId: value.enterpriseId,
   supplierId: value.supplierId, business: value.business, movementId: value.movementId, accountId: value.account.id, allocationId: value.allocationId,
-  sourceId: value.id, maximumRefundAmountForMovement: value.maximumAmount, evidence: value.evidence, confirmedAt: value.approvedAt, state: "confirmed" });
+  sourceId: value.id, maximumRefundAmountForMovement: value.maximumAmount, ...currentCredit(credit), evidence: value.evidence, confirmedAt: value.approvedAt, state: "confirmed" });
 
 export class RefundChangeApprovalService {
   constructor(private readonly options: RefundChangeApprovalOptions) {}
@@ -85,6 +87,20 @@ export class RefundChangeApprovalService {
     if (charge.id !== value.chargeId || !sameBusiness(charge.business, value.business)) return denied();
     if (client) await this.client(context, partyId, value.business);
     else await assertSettlementReceiptAuthority(context, this.options.runner.sources, { kind: "charge", value: charge, adjustment: null, evidence: charge.evidence });
+    if (value.creditAdjustmentId) {
+      const credit = (await originalFeeCreditsIn(context, charge)).credits.find(row => row.id === value.creditAdjustmentId);
+      if (!credit || moneyCents(value.maximumAmount) > moneyCents(credit.amounts.gross)) return denied();
+    }
+    return charge;
+  }
+
+  private creditReader(context: SettlementContext, approvals?: (movementId: string) => Promise<RefundChangeApproval[]>) {
+    const cache = new Map<string, ReturnType<typeof feeCreditLedgerIn>>();
+    return (charge: Charge) => {
+      let value = cache.get(charge.id);
+      if (!value) { value = feeCreditLedgerIn(context, charge, approvals); cache.set(charge.id, value); }
+      return value;
+    };
   }
   private async viewIn(context: SettlementContext, records: RefundChangeApprovalRecords, id: string): Promise<RefundChangeApprovalView> {
     const movement = await this.movement(context, id), detail = await this.options.money.detailIn(context, id);
@@ -93,6 +109,7 @@ export class RefundChangeApprovalService {
     const approvals = await records.forMovement(context.enterprise.id, id);
     for (const value of approvals) await this.assertApproval(context, movement, value, false);
     const choices: RefundChangeApprovalView["choices"] = [];
+    const creditLedger = this.creditReader(context, movementId => movementId === id ? Promise.resolve(approvals) : records.forMovement(context.enterprise.id, movementId));
     const account = await context.store.directory.account(context.enterprise.id, movement.accountId), original = movement.accountSnapshot;
     if (account?.id === original.id && account.partyId === null && account.state === "verified" && account.currency === movement.currency
       && account.accountName === original.accountName && account.accountNumber === original.accountNumber && account.bankName === original.bankName) {
@@ -107,10 +124,11 @@ export class RefundChangeApprovalService {
           - promises.filter(value => value.allocationId === line.id).reduce((sum, value) => sum + value.remaining, 0n);
         const maximum = lineAvailable < available ? lineAvailable : available;
         if (maximum <= 0n) continue;
+        const maximumAmount = positiveMoney(maximum), sourceFingerprint = requestFingerprint({ movement, line, chargeId: charge.id, chargeRevision: charge.revision,
+          funding: detail.funding.fingerprint, maximum: maximumAmount, approvals });
+        const creditOptions = feeCreditRefundOptions(await creditLedger(charge), maximum, sourceFingerprint);
         choices.push({ allocationId: line.id, chargeId: charge.id, chargeRevision: charge.revision, business: charge.business,
-          chargeName: charge.chargeName, allocatedAmount: line.amount, maximumAmount: positiveMoney(maximum),
-          sourceFingerprint: requestFingerprint({ movement, line, chargeId: charge.id, chargeRevision: charge.revision,
-            funding: detail.funding.fingerprint, maximum: positiveMoney(maximum), approvals }) });
+          chargeName: charge.chargeName, allocatedAmount: line.amount, maximumAmount, sourceFingerprint, ...(creditOptions.length ? { creditOptions } : {}) });
       }
     }
     return RefundChangeApprovalView.parse({ tenantId: context.access.tenantId, enterpriseId: context.enterprise.id, movementId: movement.id,
@@ -134,8 +152,10 @@ export class RefundChangeApprovalService {
       await this.options.assertWriteIn(context, joined.native, command.operationId);
       if (await joined.records.byReference(enterpriseId, command.decisionReference)) settlementConflict("该财务核准单号及行号已有原记录，请查原款项");
       const source = await this.viewIn(context, joined.records, movementId), choice = source.choices.find(line => line.allocationId === command.allocationId);
-      if (!choice || choice.sourceFingerprint !== command.sourceFingerprint || moneyCents(command.maximumAmount) <= 0n
-        || moneyCents(command.maximumAmount) > moneyCents(choice.maximumAmount)) return settlementConflict("原核销或可核准金额已变化，请重新核对");
+      if (!choice) return settlementConflict("原核销或可核准金额已变化，请重新核对");
+      const selected = command.creditAdjustmentId ? choice.creditOptions?.find(row => row.adjustmentId === command.creditAdjustmentId) : choice;
+      if (!selected || selected.sourceFingerprint !== command.sourceFingerprint || moneyCents(command.maximumAmount) <= 0n
+        || moneyCents(command.maximumAmount) > moneyCents(selected.maximumAmount)) return settlementConflict("原调减、核销或可核准金额已变化，请重新核对");
       await this.options.runner.authorize(context, "settlements:refund", true);
       const value = RefundChangeApproval.parse({ ...command, id: randomUUID(), tenantId: source.tenantId, enterpriseId, movementId,
         movementRevision: source.movementRevision, ...("customerId" in source ? { customerId: source.customerId } : { movementKind: "payment", supplierId: source.supplierId }),
@@ -189,10 +209,12 @@ export class RefundChangeApprovalService {
     if (original && original.id !== sourceId) return denied();
     const approvals = sourceId ? original?.movementId === movementId ? [original] : [] : await records.forMovement(enterpriseId, movementId);
     const bases: SettlementChangeRefundBasis[] = [];
+    const creditLedger = this.creditReader(context);
     for (const value of approvals) {
-      await this.assertApproval(context, movement, value, client);
+      const charge = await this.assertApproval(context, movement, value, client);
       if (!("customerId" in value)) return denied();
-      bases.push(toBasis(value));
+      const credit = value.creditAdjustmentId ? positiveMoney((await creditLedger(charge))?.available ?? 0n) : undefined;
+      bases.push(toBasis(value, credit));
     }
     return bases;
   };
@@ -211,10 +233,12 @@ export class RefundChangeApprovalService {
     if (original && original.id !== sourceId) return denied();
     const approvals = sourceId ? original?.movementId === movementId ? [original] : [] : await records.forMovement(enterpriseId, movementId);
     const bases: SettlementSupplierRefundBasis[] = [];
+    const creditLedger = this.creditReader(context);
     for (const value of approvals) {
-      await this.assertApproval(context, movement, value, false);
+      const charge = await this.assertApproval(context, movement, value, false);
       if (!("supplierId" in value)) return denied();
-      bases.push(toSupplierBasis(value));
+      const credit = value.creditAdjustmentId ? positiveMoney((await creditLedger(charge))?.available ?? 0n) : undefined;
+      bases.push(toSupplierBasis(value, credit));
     }
     await this.options.runner.authorize(context, "settlements:read");
     return bases;

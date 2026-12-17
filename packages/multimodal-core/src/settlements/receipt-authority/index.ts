@@ -1,10 +1,12 @@
 /** 原收据只按历史快照投影；当前原业务权威仅决定可见性，不重算金额或覆盖原版本。 */
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
 import type { BusinessReference, Charge, MoneyMovement, SettlementResult, Statement } from "../contracts";
 import type { SettlementContext } from "../context";
 import type { SettlementBusinessRelation, SettlementSources } from "../ports";
 import type { PaymentAllocationPlan } from "../payment-orders/contracts";
 import { assertClaimChargeAuthority, assertClaimMovementAuthority } from "../claim-finance/authority";
+import { assertChargeDue } from "../charge-due";
 
 export async function assertSettlementReceiptAuthority(context: SettlementContext, sources: Partial<SettlementSources>, result: SettlementResult) {
   const { store, access, enterprise } = context, repository = store.settlements;
@@ -72,6 +74,12 @@ export async function assertSettlementReceiptAuthority(context: SettlementContex
     case "charge":
       if (result.value.source.kind === "claim") await assertClaimChargeAuthority(context, sources, result.value);
       else await business(result.value.business, result.value); return;
+    case "charge_due": {
+      const original = await charge(result.value.chargeId), stored = scoped(await repository.chargeDueById(enterprise.id, result.value.id), result.value.id);
+      assertChargeDue(original, stored);
+      if (requestFingerprint(stored) !== requestFingerprint(result.value)) deny();
+      return;
+    }
     case "revenue": await charge(result.value.chargeId); return;
     case "movement": await movementBusiness(result.value); return;
     case "allocation":
@@ -79,6 +87,11 @@ export async function assertSettlementReceiptAuthority(context: SettlementContex
         const originalCharge = await charge(allocation.chargeId), originalMovement = await movement(allocation.movementId);
         if (originalCharge.counterpartyId !== originalMovement.counterpartyId || originalCharge.direction !== (originalMovement.kind === "receipt" ? "receivable" : "payable")) deny();
         if ((originalCharge.source.kind === "claim" || originalMovement.claim) && originalMovement.claim?.id !== originalCharge.claim?.claimId) deny();
+        if (allocation.statementId) {
+          const bill = scoped(await repository.statement(enterprise.id, allocation.statementId), allocation.statementId);
+          if (bill.counterpartyId !== originalCharge.counterpartyId || bill.direction !== originalCharge.direction || bill.currency !== originalCharge.currency
+            || !bill.lines.some(line => line.chargeId === originalCharge.id)) deny();
+        }
       }
       return;
     case "refund":

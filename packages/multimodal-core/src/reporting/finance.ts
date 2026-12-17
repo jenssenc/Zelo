@@ -1,9 +1,12 @@
 /** 财务报表读取原费用、收入与核销流水，快照保存后不重算历史；同期间补充资料须与原账指纹一致。 */
 import { createHash } from "node:crypto";
 import { InvoiceBookSourceMissingError, invoiceBookDocument, invoiceBookMatchAt } from "../invoices/documents";
+import { readChargeDue } from "../settlements/charge-due";
 import { activeDirectCosts, chargeAmounts, moneyCents, netAllocated, settlementConflict, signedMoney } from "../settlements/ledger";
-import type { CostAllocation } from "../settlements/contracts";
-import { CoreFinancialSummary, type CoreFinancialSummary as FinancialSummary, type ReportQuery, type ReportRow } from "./contracts";
+import type { Charge, ChargeAdjustment, CostAllocation } from "../settlements/contracts";
+import { CostTaxBasisSchema, type CostTaxBasis } from "../settlements/charge-history";
+import { CostPeriodProjection } from "../settlements/cost-periods/contracts";
+import { CoreFinancialSummary, type CoreFinancialSummary as FinancialSummary, type ReportQuery, type ReportReference, type ReportRow } from "./contracts";
 import type { ReportingBusinessFact, ReportingDataset } from "./sources";
 import type { ReportingStore } from "./ports";
 import { businessKey, coverageMissing, inside, knownBy, matchesBusiness, reportReference, reportRow } from "./rules";
@@ -27,7 +30,31 @@ async function* financialPages<T extends { id: string; tenantId: string; enterpr
     if (offset + page.rows.length === total) return;
   }
 }
-export async function collectFinancial(store: ReportingStore, enterpriseIds: readonly string[], query: ReportQuery, dataset: ReportingDataset): Promise<FinancialData> {
+function chargeRecords<T extends { id: string; tenantId: string; enterpriseId: string; chargeId: string }>(
+  charge: Pick<Charge, "id" | "tenantId" | "enterpriseId">, rows: T[]
+): T[] {
+  if (!Array.isArray(rows)) settlementConflict("财务原费用的明细来源不完整");
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!row || typeof row.id !== "string" || !row.id || seen.has(row.id)) settlementConflict("财务原费用的明细缺失或重复");
+    if (row.tenantId !== charge.tenantId || row.enterpriseId !== charge.enterpriseId || row.chargeId !== charge.id)
+      settlementConflict("财务调整、收入或核销正文与原费用归属不符");
+    seen.add(row.id);
+  }
+  // 先核完整原读取，再按期间取数；不能把错误归属的记录过滤掉后给出完整总额。
+  return rows;
+}
+function pendingProcurementAdjustments(charge: Charge, adjustments: readonly ChargeAdjustment[], reference: ReportReference, region: string | null) {
+  return adjustments.map(adjustment => {
+    const gross = moneyCents(adjustment.amounts.gross) * (adjustment.kind === "credit" ? -1n : 1n);
+    return reportRow(adjustment.id, `${charge.chargeName} · 跨期调整待核`, null, "CNY", reference, adjustment.occurredAt, region,
+      [{ label: "原调整", value: adjustment.id }, { label: "原含税变动（非确认期间成本）", value: signedMoney(gross) },
+        { label: "期间归属", value: "待核准" }]);
+  });
+}
+export async function collectFinancial(store: ReportingStore, enterpriseIds: readonly string[], query: ReportQuery, dataset: ReportingDataset,
+  readCostTaxBasis?: (charge: Charge, adjustments: readonly ChargeAdjustment[]) => Promise<CostTaxBasis>,
+  readCostPeriods?: (charge: Charge, adjustments: readonly ChargeAdjustment[]) => Promise<CostPeriodProjection | undefined>): Promise<FinancialData> {
   const businesses = new Map(dataset.businesses.map(value => [businessKey(value.enterpriseId, value.business), value])), revenueRows: ReportRow[] = [], receivableRows: ReportRow[] = [],
     costRows: ReportRow[] = [], invoiceRows: ReportRow[] = [], missing = coverageMissing(dataset, "businesses"), fingerprints: unknown[] = [];
   let revenue = 0n, cost = 0n, outstanding = 0n, tax = 0n, estimated = 0n;
@@ -55,16 +82,51 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
         const business = businesses.get(businessKey(enterpriseId, charge.business));
         if (!businessKnown(business)) continue;
         if (!matchesBusiness(business, query)) continue;
+        const adjustments = chargeRecords(charge, await repository.adjustments(enterpriseId, charge.id)).filter(value => knownBy(value.createdAt, query.cutoff) && knownBy(value.occurredAt, query.cutoff));
+        const chargeInPeriod = inside(charge.occurredAt, query), periodAdjustments = adjustments.filter(value => inside(value.occurredAt, query));
+        const reference = reportReference(enterpriseId, "charge", charge.id, charge.revision);
+        const approved = charge.direction === "payable" ? await readCostPeriods?.(charge, adjustments) : undefined;
+        if (approved) {
+          const projection = CostPeriodProjection.parse(approved);
+          if (projection.tenantId !== charge.tenantId || projection.enterpriseId !== enterpriseId || projection.chargeId !== charge.id)
+            settlementConflict("期间成本归属返回了其他原费用");
+          fingerprints.push(["procurement-period-approval", enterpriseId, charge.id, projection]);
+          if (projection.status === "incomplete") {
+            costComplete = costHistoryComplete = false;
+            missing.push(...projection.missing);
+            costRows.push(reportRow(charge.id, `${charge.chargeName} · 期间归属待核`, null, "CNY", reference, null, business?.originRegion ?? null,
+              [{ label: "当前缺项", value: projection.missing.join("；") }]));
+            if (!chargeInPeriod) costRows.push(...pendingProcurementAdjustments(charge, periodAdjustments, reference, business?.originRegion ?? null));
+          } else if (projection.lines.length) {
+            costCompleteness(business);
+            for (const line of projection.lines) {
+              cost += BigInt(line.cost.replace(".", ""));
+              costRows.push(reportRow(`${line.sourceKind}:${line.sourceId}:${line.from}`, charge.chargeName, line.cost, "CNY", reference, line.from, business?.originRegion ?? null,
+                [{ label: "成本期间截止", value: line.until }, { label: "业务时区", value: line.timeZone }, { label: "原金额来源", value: line.sourceId },
+                  { label: "本期可抵扣税额", value: line.deductibleTax }, { label: "财务核准单号", value: projection.decisionReference },
+                  { label: "原核准时间", value: projection.approvedAt }, { label: "成本归属口径", value: projection.accountingBasis }]));
+            }
+          }
+          // 有原核准时整笔费用走核准归属，不能再按原发生日统计一次。
+          continue;
+        }
         if (!knownBy(charge.updatedAt, query.cutoff)) {
           if (charge.direction === "receivable") revenueComplete = receivableComplete = false;
-          else if (inside(charge.occurredAt, query)) costComplete = costHistoryComplete = false;
+          else if (chargeInPeriod || periodAdjustments.length) costComplete = costHistoryComplete = false;
           missing.push("费用当前修订晚于截止时间，须使用当时已保存的历史报表"); continue;
         }
-        const adjustments = (await repository.adjustments(enterpriseId, charge.id)).filter(value => knownBy(value.createdAt, query.cutoff) && knownBy(value.occurredAt, query.cutoff));
-        const amounts = chargeAmounts(charge, adjustments), reference = reportReference(enterpriseId, "charge", charge.id, charge.revision);
-        if (charge.direction === "receivable" || inside(charge.occurredAt, query)) fingerprints.push(["charge", enterpriseId, charge, adjustments]);
+        const amounts = chargeAmounts(charge, adjustments);
+        // 原费用和差额各有发生时间；缺明确期间归属时，不能将跨期差额全部回填原期间或静默漏掉。
+        const costPeriodUnresolved = charge.direction === "payable" && adjustments.some(value => inside(value.occurredAt, query) !== chargeInPeriod);
+        if (costPeriodUnresolved) {
+          costComplete = costHistoryComplete = false;
+          missing.push("采购费用与调整发生时间跨期，缺少已核准的成本期间归属；不能按当前整笔费用回填历史或忽略本期调整");
+          fingerprints.push(["procurement-period-unresolved", enterpriseId, charge, adjustments]);
+          if (!chargeInPeriod) costRows.push(...pendingProcurementAdjustments(charge, periodAdjustments, reference, business?.originRegion ?? null));
+        }
+        if (charge.direction === "receivable" || chargeInPeriod) fingerprints.push(["charge", enterpriseId, charge, adjustments]);
         if (charge.direction === "receivable") {
-          const revenues = (await repository.revenues(enterpriseId, charge.id)).filter(value => knownBy(value.createdAt, query.cutoff) && inside(value.recognizedAt, query));
+          const revenues = chargeRecords(charge, await repository.revenues(enterpriseId, charge.id)).filter(value => knownBy(value.createdAt, query.cutoff) && inside(value.recognizedAt, query));
           for (const entry of revenues) {
             const amount = moneyCents(entry.amountNet) * (entry.kind === "reverse" ? -1n : 1n); revenue += amount;
             fingerprints.push(["revenue", enterpriseId, entry]);
@@ -72,19 +134,35 @@ export async function collectFinancial(store: ReportingStore, enterpriseIds: rea
               [{ label: "客户", value: charge.counterpartyId }, { label: "线路", value: business?.routeId ?? null }, { label: "原费用", value: charge.id }]));
             costCompleteness(business);
           }
-          const allocations = (await repository.allocations(enterpriseId, { chargeId: charge.id })).filter(value => knownBy(value.createdAt, query.cutoff));
+          const allocations = chargeRecords(charge, await repository.allocations(enterpriseId, { chargeId: charge.id })).filter(value => knownBy(value.createdAt, query.cutoff));
           fingerprints.push(["allocations", enterpriseId, charge.id, allocations]);
           const amount = moneyCents(amounts.gross) - netAllocated(allocations); outstanding += amount;
-          receivableRows.push(reportRow(charge.id, charge.chargeName, signedMoney(amount), "CNY", reference, charge.dueAt, business?.originRegion ?? null));
-        } else if (inside(charge.occurredAt, query)) {
+          const due = await readChargeDue(repository, charge, query.cutoff), dueAt = due?.dueAt ?? charge.dueAt;
+          if (due) fingerprints.push(["charge-due", enterpriseId, charge.id, due]);
+          receivableRows.push(reportRow(charge.id, charge.chargeName, signedMoney(amount), "CNY", reference, dueAt, business?.originRegion ?? null,
+            dueAt === null ? [{ label: "结算期限", value: "到期日待核实" }] : undefined));
+        } else if (chargeInPeriod) {
           fingerprints.push(["procurement", enterpriseId, charge.id, charge.revision, adjustments]);
           costCompleteness(business);
-          const amount = moneyCents(amounts.gross) - moneyCents(charge.deductibleTax ?? "0.00");
+          let taxKnown = charge.deductibleTax !== null && moneyCents(charge.deductibleTax) <= moneyCents(amounts.tax);
+          if (charge.deductibleTax !== null && readCostTaxBasis) {
+            const basis = CostTaxBasisSchema.parse(await readCostTaxBasis(charge, adjustments));
+            if (basis.tenantId !== charge.tenantId || basis.enterpriseId !== charge.enterpriseId || basis.chargeId !== charge.id || basis.chargeRevision !== charge.revision)
+              settlementConflict("抵扣原确认返回了其他费用或修订");
+            fingerprints.push(["cost-tax-basis", enterpriseId, charge.id, basis]);
+            taxKnown = taxKnown && basis.status === "confirmed" && basis.deductibleTax === charge.deductibleTax;
+            if (basis.status === "incomplete") missing.push(...basis.missing);
+          } else if (charge.deductibleTax !== null && adjustments.some(value => moneyCents(value.amounts.tax) > 0n)) {
+            taxKnown = false; missing.push("采购税额变更后尚未接入覆盖当前抵扣的原确认收据");
+            fingerprints.push(["cost-tax-basis-missing", enterpriseId, charge.id, charge.revision]);
+          }
+          const amount = moneyCents(amounts.gross) - (taxKnown && charge.deductibleTax !== null ? moneyCents(charge.deductibleTax) : 0n);
           if (amount < 0n) throw new Error("费用调整后可抵税额超过实际采购金额，须先核实原账");
           cost += amount;
-          if (charge.deductibleTax === null) { costComplete = false; estimated += amount; missing.push("部分采购税务依据待核，暂按含税成本列估计，不当作已确认净成本"); }
-          costRows.push(reportRow(charge.id, charge.chargeName, signedMoney(amount), "CNY", reference, charge.occurredAt, business?.originRegion ?? null,
-            [{ label: "税务成本口径", value: charge.deductibleTax === null ? "暂估含税" : "已核可抵税额" }]));
+          if (!taxKnown) { costComplete = false; estimated += amount; missing.push("部分采购税务依据待核，暂按含税成本列估计，不当作已确认净成本"); }
+          costRows.push(reportRow(charge.id, charge.chargeName, costPeriodUnresolved ? null : signedMoney(amount), "CNY", reference, charge.occurredAt, business?.originRegion ?? null,
+            [{ label: "税务成本口径", value: taxKnown ? "已核可抵税额" : "暂估含税" },
+              ...(costPeriodUnresolved ? [{ label: "期间归属", value: "原费用与调整跨期，期间成本待核准" }] : [])]));
         }
       }
     }

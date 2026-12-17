@@ -3,24 +3,66 @@ import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import { moneyCents } from "../settlements/ledger";
-import { InvoiceBookSchema, InvoiceDetailSchema, InvoiceDocumentSchema, InvoiceEventSchema,
-  InvoiceObservationSchema, InvoiceQuery, InvoiceRequestSchema, MatchInvoice, RecordInvoiceEvent, RegisterExternalInvoice, ResolveInvoiceObservation,
-  type InvoiceBook, type InvoiceDocument, type InvoiceResult } from "./contracts";
+import { InvoiceBookPage, InvoiceBookQuery, InvoiceBookSchema, InvoiceDetailSchema, InvoiceDocumentSchema, InvoiceEventSchema,
+  InvoiceObservationSchema, InvoiceQuery, InvoiceRequestSchema, MatchInvoice, RecordInvoiceEvent, redInformationSettled, RegisterExternalInvoice, ResolveInvoiceObservation,
+  type InvoiceBook, type InvoiceBookChargeTrace, type InvoiceDocument, type InvoiceRequest, type InvoiceResult } from "./contracts";
 import type { InvoiceContext, InvoiceContextRunner } from "./context";
 import { prepareInvoiceRegistrationIn } from "./external-import/preparation";
 import { assertInvoiceQuota, invoiceConflict, invoiceHeld, invoiceQuota, redInvoiceQuota, sameInvoiceAmounts, sumInvoiceAmounts } from "./ledger";
 import { assertInvoiceOriginalResolved, buildInvoiceMatch, matchingHeader } from "./matching";
-import { invoiceBookDocument, invoiceBookOriginalDocument, invoiceTranscriptionDocument } from "./documents";
+import { invoiceBookDocument, invoiceBookMatchAt, invoiceBookOriginalDocument, InvoiceBookSourceMissingError, invoiceTranscriptionDocument } from "./documents";
 import { readSettlementScopeIn } from "../settlements/list-scope/service";
-import { readInvoiceChargesIn, assertInvoiceReceiptAuthority } from "./read-authority";
+import { readInvoiceChargeIn, readInvoiceChargesIn, assertInvoiceReceiptAuthority } from "./read-authority";
+import { assertInvoiceReissueMatch, invoiceReissueOptionIn } from "./reissue";
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+function assertLinkedRequest(book: InvoiceBook, request: InvoiceRequest) {
+  if (book.direction !== "outgoing" || book.requestId !== request.id || book.tenantId !== request.tenantId
+    || book.enterpriseId !== request.enterpriseId || book.counterpartyId !== request.counterpartyId || book.documentId !== request.documentId)
+    invoiceConflict("原申请与本企业真实票据账簿的关联不一致，请先核实原登记");
+}
 export class InvoiceRegistryService {
   constructor(private readonly runner: InvoiceContextRunner) {}
+  private async chargeTraceIn(context: InvoiceContext, book: InvoiceBook, chargeId: string): Promise<InvoiceBookChargeTrace> {
+    const repository = context.store.invoices, legallyVoided = book.state === "voided" || await repository.documentVoided(book.documentId);
+    let original: InvoiceDocument | undefined;
+    try { original = await invoiceBookDocument(repository, book); }
+    catch (error) { if (!(error instanceof InvoiceBookSourceMissingError)) throw error; }
+    const matched = original && !legallyVoided && book.state === "matched";
+    const match = matched ? await invoiceBookMatchAt(repository, book) : undefined;
+    if (matched && (!match || match.id !== book.activeMatchId)) return invoiceConflict("来票账簿缺少当前有效匹配");
+    if (original) await this.runner.assertResultAccess(context, { kind: "book", value: book, document: original, match: match ?? null });
+    let matching: InvoiceBookChargeTrace["matching"] = null;
+    if (original && match) {
+      const document = original;
+      const lines = match.allocations.filter(line => line.chargeId === chargeId);
+      if (!lines.length || lines.some(line => line.basis.chargeId !== chargeId || line.colour !== document.colour
+        || !document.lines.some(source => source.lineId === line.documentLineId))) return invoiceConflict("来票有效分配与本费用或原票行不符");
+      matching = { id: match.id, amounts: sumInvoiceAmounts(lines.map(line => line.amounts)) };
+    }
+    return { bookId: book.id, documentId: book.documentId, legallyVoided, matching,
+      document: original ? { identityNumber: original.identityNumber, issuedAt: original.issuedAt, colour: original.colour } : null };
+  }
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = InvoiceQuery.parse(input); return this.runner.read(principal, enterpriseId, async context => {
+    const query = InvoiceBookQuery.parse(input); return this.runner.read(principal, enterpriseId, async context => {
+      const original = query.chargeTrace && query.chargeId ? await readInvoiceChargeIn(context, this.runner.sources, query.chargeId) : undefined;
+      if (query.chargeTrace && (!original || original.direction !== "payable" || original.state !== "confirmed" || query.direction !== "incoming"
+        || query.requestId || query.counterpartyId && query.counterpartyId !== original.counterpartyId))
+        return invoiceConflict("来票核对须指定本企业已确认的原应付费用和进项方向");
+      const request = query.requestId ? await context.store.invoices.request(enterpriseId, query.requestId) : undefined;
+      if (query.requestId && (!request || request.id !== query.requestId)) throw new MultimodalError("not_found", "原开票申请不存在或不可见");
+      if (request) await assertInvoiceReceiptAuthority(context, this.runner.sources, { kind: "request", value: request });
       const page = await context.store.invoices.books(enterpriseId, query, await readSettlementScopeIn(context, { readScope: this.runner.sources.readScope }));
-      for (const book of page.rows) await readInvoiceChargesIn(context, this.runner.sources, book);
-      return { ...page, rows: page.rows.map(book => ({ ...book, attachments: [], originalDocument: null })) };
+      const trace: InvoiceBookChargeTrace[] = [];
+      for (const book of page.rows) {
+        if (request) assertLinkedRequest(book, request);
+        if (original && (book.tenantId !== original.tenantId || book.enterpriseId !== enterpriseId || book.direction !== "incoming"
+          || book.counterpartyId !== original.counterpartyId || !book.affectedChargeIds.includes(original.id)))
+          return invoiceConflict("来票查询返回了与本费用不符的原账簿");
+        await readInvoiceChargesIn(context, this.runner.sources, book);
+        if (original) trace.push(await this.chargeTraceIn(context, book, original.id));
+      }
+      return InvoiceBookPage.parse({ ...page, rows: page.rows.map(book => ({ ...book, attachments: [], originalDocument: null })),
+        ...(original ? { chargeTrace: { chargeId: original.id, rows: trace } } : {}) });
     });
   }
   async book(context: InvoiceContext, id: string) {
@@ -47,8 +89,9 @@ export class InvoiceRegistryService {
         await assertInvoiceReceiptAuthority(context, this.runner.sources, { kind: "correction", value: correction, blue, red });
       }
       await this.runner.assertFiles(context, [...book.attachments, ...document.attachments, ...(originalDocument?.attachments ?? []), ...transcriptions.flatMap(value => value.document.attachments), ...observations.flatMap(value => value.registration.attachments)]);
+      const reissue = document.colour === "red" ? await invoiceReissueOptionIn(context, this.runner.sources, book) : undefined;
       return InvoiceDetailSchema.parse({ book, document, matches,
-        originalDocument: originalDocument ?? undefined, transcriptions,
+        originalDocument: originalDocument ?? undefined, transcriptions, ...(reissue ? { reissue } : {}),
         events: await repository.events(enterpriseId, id), corrections, observations,
         legallyVoided: await repository.documentVoided(book.documentId), automaticVerification: "not_connected", automaticIssuing: "not_connected" });
     });
@@ -162,11 +205,19 @@ export class InvoiceRegistryService {
       await this.replaceable(context, book);
       const repository = context.store.invoices, document = await invoiceBookDocument(repository, book);
       if (document.colour === "blue" && await repository.documentHasRed(document.id)) invoiceConflict("原蓝票已有真实红票，须在红字更正配对入口共同核对剩余金额");
-      const match = await buildInvoiceMatch(this.runner, context, book, document, parsed.lines, parsed.evidence), allocations = match.allocations;
       const request = book.requestId ? await repository.request(enterpriseId, book.requestId) : undefined;
       if (book.requestId && !request) invoiceConflict("原开票申请记录缺失");
       if (request?.purpose === "correction") invoiceConflict("隔离原票纠错申请只在真实蓝红票更正入口转换，不形成费用分配");
-      if (request && request.state !== "completed" && !invoiceHeld(request)) invoiceConflict("原开票申请没有可转换占用");
+      if (request?.colour === "red" && request.state !== "completed" && !redInformationSettled(request.redConfirmation))
+        invoiceConflict("请先核明原红冲申请的红字信息确认，真实红票及原占用继续保留");
+      if (request) {
+        assertLinkedRequest(book, request);
+        await assertInvoiceReceiptAuthority(context, this.runner.sources, { kind: "request", value: request });
+        if (request.state !== "completed" && !invoiceHeld(request)) invoiceConflict("原开票申请没有可转换占用");
+        if (request.colour !== document.colour || !matchingHeader(request.header, document.header)) invoiceConflict("真实票据不能转换为不同颜色或主体的原申请");
+      }
+      const match = await buildInvoiceMatch(this.runner, context, book, document, parsed.lines, parsed.evidence), allocations = match.allocations;
+      assertInvoiceReissueMatch(request, allocations.map(line => line.chargeId));
       const groups = new Set(allocations.map(value => `${value.chargeId}:${value.originalAllocationId ?? "blue"}`));
       for (const key of groups) {
         const values = allocations.filter(value => `${value.chargeId}:${value.originalAllocationId ?? "blue"}` === key), first = values[0], total = sumInvoiceAmounts(values.map(value => value.amounts));
@@ -175,13 +226,12 @@ export class InvoiceRegistryService {
         else assertInvoiceQuota(total, redInvoiceQuota((await repository.allocation(enterpriseId, first.originalAllocationId!))!, facts.allocations, facts.requests, request?.id, id));
       }
       if (request && request.state !== "completed") {
-        if (request.colour !== document.colour || !matchingHeader(request.header, document.header)) invoiceConflict("真实票据不能转换为不同颜色或主体的原申请");
         const requestAmounts = new Map(request.lines.map(line => [`${line.chargeId}:${line.originalAllocationId ?? "blue"}`, line.amounts]));
         const actualAmounts = new Map([...groups].map(key => [key, sumInvoiceAmounts(allocations.filter(line => `${line.chargeId}:${line.originalAllocationId ?? "blue"}` === key).map(line => line.amounts))]));
         if ((requestAmounts.size !== actualAmounts.size || [...requestAmounts].some(([key, amounts]) => !actualAmounts.has(key) || !sameInvoiceAmounts(amounts, actualAmounts.get(key)!)))
           && !parsed.discrepancyEvidence) invoiceConflict("真实票据与原申请逐行价税不同，须明确核实差异后才转换原占用");
         const value = InvoiceRequestSchema.parse({ ...request, ...this.runner.stamp(context, request), state: "completed", documentId: document.id,
-          resultEvidence: parsed.discrepancyEvidence ?? parsed.evidence, externalReference: document.identityNumber });
+          resultEvidence: parsed.discrepancyEvidence ?? parsed.evidence, externalReference: request.externalReference ?? document.identityNumber });
         await repository.saveRequest(value, request.revision);
       }
       await repository.appendMatch(match);
@@ -194,12 +244,24 @@ export class InvoiceRegistryService {
     Id.parse(id); const parsed = RecordInvoiceEvent.parse(input);
     return this.runner.change(principal, enterpriseId, "invoices:tax-facts", `invoice-event:${id}`, parsed, async context => {
       const book = await this.book(context, id); this.runner.expected(book, parsed.expectedRevision);
+      if (parsed.kind === "download") invoiceConflict("客户下载须由原文件下载完成收据记录");
       const repository = context.store.invoices, document = await invoiceBookDocument(repository, book);
       if (Date.parse(parsed.occurredAt) > this.runner.clock().getTime() || Date.parse(parsed.occurredAt) < Date.parse(document.issuedAt)) invoiceConflict("票据事实日期须在开具后且不晚于当前时间");
       const events = await repository.events(enterpriseId, id);
-      const duplicate = events.find(value => value.kind === parsed.kind && value.externalReference === parsed.externalReference);
+      const related = events.filter(event => event.kind === parsed.kind && event.externalReference === parsed.externalReference);
+      const original = related.find(event => !event.resolvesEventId), resolution = related.find(event => Boolean(event.resolvesEventId));
+      if (related.some(event => event.tenantId !== book.tenantId || event.enterpriseId !== enterpriseId || event.bookId !== book.id || event.documentId !== document.id)
+        || related.length !== Number(Boolean(original)) + Number(Boolean(resolution))
+        || resolution && (!original || original.outcome !== "unknown" || resolution.resolvesEventId !== original.id || resolution.outcome === "unknown"))
+        invoiceConflict("原外部票据记录的范围或待核关联不一致");
+      if (parsed.resolvesEventId && (!original || original.id !== parsed.resolvesEventId || original.outcome !== "unknown" || parsed.outcome === "unknown"))
+        invoiceConflict("须沿同一票据、事实类型和原外部引用登记已核实结果");
+      if (!parsed.resolvesEventId && resolution) invoiceConflict("原外部引用已有核实结果，请查看原记录");
+      const duplicate = parsed.resolvesEventId ? resolution : original;
       if (duplicate) {
-        if (duplicate.outcome !== parsed.outcome || duplicate.occurredAt !== parsed.occurredAt || duplicate.evidence !== parsed.evidence) invoiceConflict("原外部票据事件已有不同结果，须核原引用");
+        if (duplicate.outcome !== parsed.outcome || duplicate.occurredAt !== parsed.occurredAt || duplicate.evidence !== parsed.evidence)
+          invoiceConflict(duplicate.outcome === "unknown" ? "请从原待核记录核实结果，沿用同一外部引用"
+            : "原外部票据记录已有不同结果，须核对原凭据");
         return { kind: "event", value: duplicate, book };
       }
       let state = book.state;
@@ -213,7 +275,7 @@ export class InvoiceRegistryService {
         if (book.requestId) {
           const request = await repository.request(enterpriseId, book.requestId);
           if (request && invoiceHeld(request)) await repository.saveRequest(InvoiceRequestSchema.parse({ ...request, ...this.runner.stamp(context, request), state: "failed",
-            resultEvidence: parsed.evidence, externalReference: parsed.externalReference }), request.revision);
+            resultEvidence: parsed.evidence, externalReference: request.externalReference ?? parsed.externalReference }), request.revision);
         }
       }
       const { operationId: _operationId, expectedRevision: _expectedRevision, ...fields } = parsed;

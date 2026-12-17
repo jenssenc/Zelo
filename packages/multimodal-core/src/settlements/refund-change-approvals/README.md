@@ -6,6 +6,8 @@
 
 财务可从已读核准清单或本次核准收据进入[原退款表单](../../../admin/settlements/form.tsx)。[原对象映射](../../../admin/settlements/refund-approval-selection.ts)重新读取核准与款项详情，准确带入原收款账户、正向核销、核准编号和原因，办理人填写本次退款金额与依据。核准金额只作原依据展示，不作为当前可退余额；保存、正式占额和实际结果继续走原退款服务，不新增资金账或退款通道。
 
+费用已确认调减且净核销超过现有应收应付时，财务可从[原费用详情](../../../admin/settlements/detail.tsx)选定其中一笔正向核销，再在[原核准页](../../../admin/settlements/refund-change-approvals.tsx)选真实调减记录。核准额同时受该笔款项资金、正向核销、整笔费用的多收付款与原调减尚未核准金额限制。整笔费用即使对应多笔银行款项，也扣减其他款项的在途退款和未用核准；已成功的退款只随原反向核销计一次。正式提交时再核当前多收额，核准收据仍返回原金额。普通合同变更核准保留原入口，未核销余款继续走各自的原处置路径。复用原 053 表及收据 JSON，不改迁移；子域资产加入 [fee-credit.ts](fee-credit.ts)。
+
 ## 接入现有中心
 
 - [index.ts](index.ts) 导出 `RefundChangeApprovalService`。以原 `SettlementExecution`、同一 `SettlementContextRunner` 和 `SettlementMoneyService` 构造。`nativeIn` 返回原注册 Native，`repositoriesIn` 返回同一 `store/native/tenantId`、`records` 和 `operations`。`assertWriteIn` 须确认原退款写权限、准确操作号及原写锁。读取和正式核准不另开事务。

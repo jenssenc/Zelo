@@ -3,7 +3,10 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest } from "../service";
 import type { AccountChangeResult, AccountView, Address, AddressBook, AddressBookReference, AddressPolicy, AddressQuery,
   ProfilePermission, ProfileReceipt, SaveAccountProfile } from "./contracts";
-export interface ProfileAccess extends EnterpriseAccess { profilePermissions: readonly ProfilePermission[] }
+export interface ProfileAccess extends EnterpriseAccess {
+  profilePermissions: readonly ProfilePermission[];
+  settlementPermissions?: readonly import("../settlements/contracts").SettlementPermission[];
+}
 export type ProfileStore = EnterpriseRepository & { customerProfile: CustomerProfileRepository };
 export interface ProfileContext { principal: CorePrincipal; access: ProfileAccess; store: ProfileStore }
 export interface ProfileExecution {
@@ -16,6 +19,16 @@ export interface ProfileOperations {
   saveReceipt(receipt: StoredProfileReceipt): Promise<void>;
 }
 export interface CustomerProfileRepository extends ProfileOperations {
+  bookDirectory?(access:ProfileAccess,audience:"client"|"operator",query:import("./contracts").BookDirectoryQuery):
+    Promise<{total:number;rows:Array<{enterpriseId:string;customerId:string;canManage:boolean}>}>;
+  /** 按本人有效岗位查 20 个组织，另取一项判断是否有后页。游标不参与授权。 */
+  organizationKeys?(userId:string, purpose:"members"|"transfers"|"relationships", after?:{enterpriseId:string;partyId:string}):
+    Promise<Array<{enterpriseId:string;partyId:string}>>;
+  transferReference?(userId:string,target:import("./contracts").TransferTarget):Promise<import("./contracts").TransferVersion|undefined>;
+  transferOperation?(userId:string,op:string):Promise<import("./contracts").TransferVersion|undefined>;
+  appendTransferReference?(v:import("./contracts").TransferVersion,expectedRevision:number):Promise<void>;
+  businessContact?(userId:string):Promise<import("./contracts").ContactVersion|undefined>;
+  appendContact?(value:import("./contracts").ContactVersion,expectedRevision:number):Promise<void>;
   book(id: string): Promise<AddressBook | undefined>;
   saveBook(value: AddressBook, expectedRevision: number): Promise<void>;
   address(bookId: string, id: string): Promise<Address | undefined>;

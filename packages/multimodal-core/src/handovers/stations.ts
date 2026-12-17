@@ -2,13 +2,15 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { add, compare, decimal, divide, exact } from "../billing/decimal";
 import { expectPlanRevision } from "../transport-plans/context";
-import { planConflict, quantity } from "../transport-plans/rules";
+import { planConflict, positive, quantity } from "../transport-plans/rules";
 import { handoverDenied, type HandoversWorkflow } from "./context";
 import type { Handover } from "./contracts";
 import type { HandoversContext } from "./ports";
 import { SaveStation, SaveStationStay, StationAction, StationSchema, StationStaySchema, type Station, type StationStay } from "./station-contracts";
 import { checkStationStorage, stationCapacity, stationWindow, validateStation } from "./station-rules";
 import { assertStationQualifications } from "./station-safety";
+import { sameSharedBoxArrival } from "./whole-box-contracts";
+import { sharedBoxArrivalIn } from "./whole-box-transfer";
 
 export class HandoverStations {
   constructor(readonly workflow: HandoversWorkflow) {}
@@ -76,8 +78,15 @@ export class HandoverStations {
         || JSON.stringify(previous.reverseTransfer) !== JSON.stringify(reverseTransfer))) planConflict("只能编辑原同场站同运单同执行关系的存储草稿");
       stationWindow(station, command.from, command.until); stationCapacity(station, command.reservedCapacity);
       if (!command.reservedCapacity.some(value => compare(decimal(value.quantity), exact(0n)) > 0)) planConflict("存储预留须有真实占用维度");
+      const box = command.sharedBoxId ? await sharedBoxArrivalIn(context, waybill, command.sharedBoxId) : undefined;
+      if (box && (projectTransfer || reverseTransfer || order.projectScope)) planConflict("当前共同储位只接受原单合同运单的真实箱货关系");
+      if (previous && (Boolean(previous.sharedBox) !== Boolean(box) || box && !sameSharedBoxArrival(previous.sharedBox, box.arrival)))
+        planConflict("原储位草稿不能更换共同整箱关联");
+      const teu = command.reservedCapacity.find(row => row.unit === "teu");
+      if (box && teu && compare(decimal(teu.quantity), decimal(box.teu)) < 0) planConflict("共同储位不得少于原箱实际TEU");
       const value = StationStaySchema.parse({ ...workflow.stamp(context, previous), enterpriseId: order.enterpriseId, operatorEnterpriseId: enterpriseId, orderId: order.id,
         stationId: station.id, stationRevision: station.revision, node: station.node, state: "draft", waybillId: waybill.id, receiverCommissionId: command.receiverCommissionId,
+        ...(box ? { sharedBox: box.arrival } : {}),
         ...(projectTransfer ? { projectTransfer } : {}), ...(reverseTransfer ? { reverseTransfer } : {}),
         from: command.from, until: command.until, locationCode: command.locationCode, reservedCapacity: command.reservedCapacity, occupiedCapacity: [], handoverId: null, positionIds: [],
         receivedAt: null, releasedAt: null, qualificationEvidence: [], evidence: command.evidence });
@@ -93,23 +102,31 @@ export class HandoverStations {
       const station = await this.station(context, previous.stationId, enterpriseId); expectPlanRevision(station, previous.stationRevision);
       await workflow.receiver(context, previous.orderId, station.node, enterpriseId, previous.receiverCommissionId, true, previous.reverseTransfer?.receiver ?? previous.projectTransfer?.receiver);
       const { order, waybill } = await workflow.waybill(context, previous.waybillId);
+      const stays = await context.store.handovers.stationRecords(station.id, "stay");
+      if (previous.sharedBox) {
+        const { arrival } = await sharedBoxArrivalIn(context, waybill, previous.sharedBox.container.id);
+        if (!sameSharedBoxArrival(previous.sharedBox, arrival) || stays.some(row => row.id !== previous.id && row.waybillId === waybill.id
+          && sameSharedBoxArrival(row.sharedBox, arrival) && ["reserved", "received"].includes(row.state))) planConflict("原运单已有同箱有效预留或共同储位来源已变化");
+      }
       if (order.payload.kind !== "transport") planConflict("原运单缺少运输货物");
       const lines = order.payload.cargo.filter(value => waybill.cargo.some(row => row.lineId === value.lineId));
       if (!lines.length || lines.some(value => value.dangerousGoods === "unknown")) planConflict("存储货物危险性尚未核清");
       const qualificationEvidence = await assertStationQualifications(context, enterpriseId, previous.until, workflow.clock(), lines.some(value => value.dangerousGoods === "yes"));
       if (Date.parse(previous.until) <= workflow.clock().getTime()) planConflict("存储预留不能提交已经结束的计划窗口");
       const value: StationStay = { ...previous, ...workflow.stamp(context, previous), state: "reserved", qualificationEvidence, evidence: command.evidence };
-      checkStationStorage(station, await context.store.handovers.stationRecords(station.id, "stay"), value, workflow.clock());
+      checkStationStorage(station, stays, value, workflow.clock());
       await context.store.handovers.save({ kind: "stay", value }, previous.revision); return workflow.result(context, enterpriseId, command.operationId, "reserve_station_stay", { kind: "stay", value });
     });
   }
-  async receiveIn(context: HandoversContext, handover: Handover, accepted: Handover["accepted"], receivedAt: string, positionIds: string[]) {
+  async receiveIn(context: HandoversContext, handover: Handover, accepted: Handover["accepted"], receivedAt: string, positionIds: string[], sharedOccupancy?: "primary" | "member") {
     if (!handover.stationStayId || handover.directTarget) return planConflict("场站实收须沿原存储预留");
     const previous = await this.stay(context, handover.stationStayId, handover.receiverEnterpriseId), station = await this.station(context, previous.stationId, previous.operatorEnterpriseId);
     if (previous.state !== "reserved" || previous.waybillId !== handover.waybillId || previous.receiverCommissionId !== handover.receiverCommissionId
       || previous.node.id !== handover.node.id || previous.node.version !== handover.node.version || previous.orderId !== handover.orderId
       || JSON.stringify(previous.projectTransfer) !== JSON.stringify(handover.projectTransfer)
       || JSON.stringify(previous.reverseTransfer) !== JSON.stringify(handover.reverseTransfer)) planConflict("实收须沿本次接收方同运单、节点和执行依据的原存储预留");
+    if (Boolean(previous.sharedBox) !== Boolean(sharedOccupancy) || sharedOccupancy && !sameSharedBoxArrival(previous.sharedBox, handover.wholeBoxTransfer?.sharedArrival))
+      planConflict("共同储位只允许沿同一原箱的全部双边交接一次实收");
     expectPlanRevision(station, previous.stationRevision); stationWindow(station, receivedAt, previous.until);
     const tasks = await context.store.handovers.stationRecords(station.id, "task");
     for (const line of accepted) {
@@ -118,7 +135,15 @@ export class HandoverStations {
         .flatMap(value => value.completed).filter(value => value.positionId === line.positionId).reduce((sum, value) => add(sum, decimal(value.quantity)), exact(0n));
       if (compare(processed, decimal(line.acceptedQuantity)) < 0) planConflict("实收前须有该份货物实际卸货完成记录，运单到达不能代替卸货");
     }
-    const occupiedCapacity = station.storage.map(limit => ({ unit: limit.unit, quantity: quantity(accepted.reduce((sum, line) => {
+    const boxes = handover.wholeBoxTransfer?.boxes;
+    const occupiedCapacity = station.storage.map(limit => ({ unit: limit.unit, quantity: quantity(boxes ? boxes.reduce((sum, box) => {
+      if (!box.received) return planConflict("场站整箱占用须有本次独立实收依据");
+      if (limit.unit === "teu") return add(sum, decimal(box.teu));
+      const measurement = box.received.measurement, amount = limit.unit === "tonne" ? measurement?.gross : measurement?.volumeM3;
+      if (amount == null) return planConflict("场站需要本箱实测含箱总重或体积；箱内货物未逐件核验不能替代该容量");
+      const measured = positive(amount, limit.unit);
+      return add(sum, limit.unit === "tonne" && measurement?.weightUnit === "kg" ? divide(measured, exact(1000n)) : measured);
+    }, exact(0n)) : accepted.reduce((sum, line) => {
       if (compare(decimal(line.acceptedQuantity), exact(0n)) === 0) return sum;
       const measurement = line.measurement;
       if (limit.unit === "teu") planConflict("箱位占用须由真实箱货区间提供，不能从手填箱数推定");
@@ -129,7 +154,7 @@ export class HandoverStations {
     for (const value of occupiedCapacity) if (compare(decimal(value.quantity), decimal(previous.reservedCapacity.find(row => row.unit === value.unit)!.quantity)) > 0) planConflict("实际实收超过已确认存储预留，须先重新安排容量");
     const empty = positionIds.length === 0;
     const value: StationStay = { ...previous, ...this.workflow.stamp(context, previous), state: empty ? "released" : "received", handoverId: handover.id,
-      occupiedCapacity, positionIds, receivedAt, releasedAt: empty ? this.workflow.clock().toISOString() : null };
+      occupiedCapacity: sharedOccupancy === "member" ? [] : occupiedCapacity, positionIds, receivedAt, releasedAt: empty ? this.workflow.clock().toISOString() : null };
     if (!empty) checkStationStorage(station, await context.store.handovers.stationRecords(station.id, "stay"), value, this.workflow.clock());
     await context.store.handovers.save({ kind: "stay", value }, previous.revision); return value;
   }

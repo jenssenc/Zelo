@@ -61,3 +61,4 @@ export function assertProcurementReceivableReceipt(input: unknown): StoredProcur
     settlementConflict("供应商应收原收据与办理人、企业或不可变正文不一致");
   return receipt;
 }
+

@@ -3,7 +3,7 @@ import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight, Globe, Layers } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { EnterprisePickerList } from "../../transport-resources/shared";
+import { EnterpriseEntry, EnterprisePickerList } from "../../transport-resources/shared";
 import { Alert, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
 import { CardBadge, CardFacts, CardSection, ListFilterItem, Select, type DataTableStatusTone, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
@@ -36,15 +36,17 @@ const connectionTone: Record<CarrierConnection["state"], DataTableStatusTone> = 
 function CarrierHomePage() { const { queryKey } = useCoreRequest(); return <Home key={JSON.stringify(queryKey)} />; }
 function Home() {
   const { can, navigate } = useCarrierNavigation();
-  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList
+  return <EnterpriseEntry pageId="carrier-enterprise" render={id => <Connections enterpriseId={id} direct />}>
+    <CorePage>{can("enterprise:read") ? <EnterprisePickerList
     actions={row => <RowAction onClick={() => navigate("carrier-enterprise", { enterpriseId: row.id })}>查看系统连接</RowAction>}
     cardActions={(row, afterClose) => <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("carrier-enterprise", { enterpriseId: row.id }))}>查看系统连接</NativeButton>}
-  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
+  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>
+  </EnterpriseEntry>;
 }
 function CarrierEnterprisePage() {
   const { params } = useCarrierNavigation(), { queryKey } = useCoreRequest(); return <Connections key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)} />;
 }
-function Connections({ enterpriseId }: { enterpriseId: string }) {
+function Connections({ enterpriseId, direct }: { enterpriseId: string; direct?: boolean }) {
   const { request, queryKey } = useCoreRequest(), { navigate } = useCarrierNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [state, setState] = useState<string>();
   const key = [...queryKey, "carrier-connections", enterpriseId, state, offset, limit], query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => CarrierConnectionPage.parse(await request(connectionPath(enterpriseId), { signal, params: { state, offset, limit } })) });
   const cardView: ListCard<CarrierConnection> & { defaultView: "list" } = {
@@ -84,7 +86,7 @@ function Connections({ enterpriseId }: { enterpriseId: string }) {
     ),
   };
   return <CorePage title="企业承运商连接" actions={[
-    { id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("carrier-integrations") },
+    ...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("carrier-integrations") }]),
     { id: "standard-webhook", kind: "navigate", label: "标准Webhook核对", slot: "navigation", permissions: permit("carrier-integrations:read"), to: destination("carrier-standard-webhook-entry", { enterpriseId }) },
     { id: "new", kind: "navigate", label: "新建连接草稿", emphasis: "primary", permissions: permit("carrier-integrations:manage"), to: destination("carrier-edit", { enterpriseId, connectionId: "new" }) }
   ]} summary="启用前核当前服务身份、企业关系、静态目标和各业务能力。停用保留原操作及历史引用。">

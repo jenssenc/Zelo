@@ -7,7 +7,7 @@
 - [contracts.ts](contracts.ts) 定义草稿、修订、固定发送引用及 `communications.kind=support_reply_draft` 收据；[rules.ts](rules.ts) 核原对象、摘要和发送引用一致性。正文、依据、可见范围、附件沿 [SupportAction](../contracts.ts)；支持 2000 字，不接受替换动作、自由接收人或 URL。
 - [service.ts](service.ts) 提供 `saveDraft`、`detail`、`page`、`contextForCase`、`originalReceipt`，复用 [原服务 assertSupport](../service.ts)。`caseRevision` 固定原工单版本；修订要求原草稿版本与更正依据；每次保存核原文件 ACL。新草稿、修订及历史收据均重新核当前工单，客户端或本人提交者身份不授予客服内部草稿权限。
 - [ports.ts](ports.ts) 定义原事务的 `SupportReplyDraftStore` / `SupportReplyDraftExecution` / `SupportReplyDraftOperations`；[mysql.ts](mysql.ts) 的 `MysqlSupportReplyDraftRepository` 仅使用注入的 Native，保存当前草稿与不可变版本。发送结果只保存原操作号、答复条目及版本引用。
-- T22只允许消费本服务的 `saveDraft`，工具合同、发布及原 Task 装配仍由 MM21/MM23 拥有；普通包不反向依赖活动中的 AI 工具实现。
+- [consumers.ts](consumers.ts) 的 `createFinanceSupportReplyDrafts` 为 T22 提供仅含原 `saveDraft` 的窄口。返回前按原 `SupportReplyDraftReceipt` 严格解析，核本次 operationId、原主体未变化、tenant／enterprise、工单 ID／修订、save 动作、新草稿修订及原内容摘要；只有原未发送 `support_reply_draft` 收据才能转成既有 `FinanceDraftReference`。工具合同、发布及原 Task 装配仍由 MM21/MM23 拥有，普通包不反向依赖活动中的 AI 工具实现。
 - [http.ts](http.ts) 给出 `SUPPORT_REPLY_DRAFT_HTTP` 及 `createSupportReplyDraftHttpHandlers`；增量控制器及模块声明见下文。[后台贡献](../../../admin/communications/drafts/index.tsx) 导出 `supportReplyDraftPages()` 和可放入原工单详情的 `supportReplyDraftAction(caseId)`。[pages.tsx](../../../admin/communications/drafts/pages.tsx) 与 [shared.tsx](../../../admin/communications/drafts/shared.tsx) 复用公共 Shell/Router、CoreList/CorePage、表单、确认、错误及原操作 Hook。原领域服务端导出集中于 [index.ts](index.ts)。
 
 原工单范围、角色和当前成员关系是权限来源。监管只读沿原授权，不能因全量读取取得企业答复权。内部意见不会出现在客户读取接口；对客答复的原消息受众由原客服事件链决定。工单转交后，旧责任范围不能凭草稿引用续读，新责任企业也不会自动取得前企业的内部草稿。列表先核授权再统计分页。
@@ -38,7 +38,7 @@
 2. 把 `SupportReplyDraftReceipt` 并入中心原结果、统一 `/operations/:operationId` 解码及受控响应合同。原收据读分支调用 `receiptIn(context, stored)`，复核当前原工单后返回对应历史草稿版本；不能返回后来修订版本替代原结果。普通编辑 Hook 的 unknown 只读这一入口，暂未取得结果时保留原号。
 3. 实例化 `MultimodalSupportReplyDraftService(execution, originalCommunicationService, sender?)`。`sender` 缺失时 `sendDraft` 拒绝，页面显示 `not_connected`；这不妨碍保存和修订。`context` 参数同时包含原 `communications` 和草稿仓储，不能分别开启两个执行器。
 4. 原 HTTP/Guard/ALS 注册 [固定路由](http.ts)，按现有 `support:read` / `support:manage` 权限、operator audience 办理。草稿列表在原工单下；原后台总装加入 `supportReplyDraftPages()`，原工单详情加入 `supportReplyDraftAction(id)`。新建页无需人工抄工单或企业 ID。实际编辑固定打开时版本，后台刷新不替换脏输入；版本冲突后明确核对当前资料，再保留输入形成修订。
-5. 将 `createFinanceSupportReplyDrafts(service)` 注入原 T22 内容草稿端口。工具注册仍由原 AI 模块拥有；原 `manualPage=portal` 对 support 分支的结果导航需指向 `support-reply-draft-detail`，记录 ID 为返回的 `recordId`。此处未改公共工具注册。
+5. 将 `createFinanceSupportReplyDrafts(service)` 注入原 T22 内容草稿端口，仅提供原 `saveDraft`；本分支 expectedRevision 固定为 0，回执须为 save／draft／revision=1，修订或正式发送回执拒绝。contentHash 只用原 `supportReplyContentHash` 对本次正文、依据、可见范围及空附件作比对，不替换原收据摘要。sourceVersion 必须满足原收据的64位小写十六进制约束；输入只有工单 ID／修订，完整来源快照及存储 actorId 仍由原 `saveDraft`／`receiptIn` 核验，适配器不合成来源摘要或补造操作者。回执异常不证明未写入，继续保留原 operationId，从原收据入口核对，不换号重做。工具注册仍由原 AI 模块拥有；原 `manualPage=portal` 对 support 分支的结果导航需指向 `support-reply-draft-detail`，记录 ID 为返回的 `recordId`。此处未改公共工具注册。
 
 两表的 `id/case_id/enterprise_id` 均沿原客服 `VARCHAR(36)` 与 `utf8mb4_bin`；当前主键 `(tenant_id,id)`，不可变版本主键 `(tenant_id,id,revision)`。`support_reply_draft_case` 索引保留工单／更新时间，当前草稿引用[008原工单](../../../migrations/008-communications.sql)，历史引用同一草稿，删除／更新均为原 `RESTRICT`。版本表的工单、企业、状态列与 [mysql.ts](mysql.ts) 的索引／正文核对相同；原版本没有 `updated_at`，不补造历史时间。当前没有结构增量；033+新增领域收据使用独立表，不能复制023历史全局CHECK或在操作宽表追加结果列。离线比对只调用[原结构解析器](../../../../platform-core-host/src/mysql-structure.ts)，不执行SQL。
 
@@ -64,4 +64,6 @@ node scripts/check-selected-prisma-types.cjs --deps D:/工作文件/Zelo/node_mo
 
 新增三个薄模块按[两子域的服务端类型入口](../delivery/README.md#必要验证)检查，原index尚未导出这些模块，不能以旧index检查代替。2026-12-07两域合并6根/1131源码，0 diagnostics、0 diskOutputs；一次stdin薄装配核九路的同源schema、原token、同一服务引用、no-store及POST200。客服context/page/detail/save经真实领域服务进入明确拒绝的离线execution，均沿原映射403；page保留原字符串分页转换。sendDraft直接消费原sender，缺接点时409，client发送仍403；没有为冒烟创建发送后备或执行领域回调，不代表同事务发送、真实HTTP或持久收据已验。
 
-本切片没有新增测试脚本、临时环境或依赖，没有启动服务、浏览器、真实 DB/HTTP、迁移、模型或外部渠道。中心源码已接入普通前后台、同事务发送及原操作恢复；真实数据库回滚、并发提交、站内投递、页面交互及完整 AI 工具调用仍未验收，类型检查不代替这些证据。完整 AI 总装另需原 AI 检查入口：当前检出运行现有 rental-ai 模式因缺少 `packages/ai-native-data/src/data.ts` 无法完成。
+T22 消费者的类型核对须显式指定 [consumers.ts](consumers.ts)，原 index 未导出该入口，不能以旧 index 检查代替。2026-12-07 复用上述检查器及本包 tsconfig，仅在 stdin／内存供给[正式公共 AI 数据出口](../../../../ai-native-data/src/public-data.ts)的 `PUBLIC_AI_DATA_FILES → createPublicAiDataContribution → composePublicAiPrismaSchema`，1 入口／1134 源码／0 diagnostics／0 diskOutputs。一次最小 stdin 以仅含 `saveDraft` 的离线 fixture 核原主体与命令引用、六字段结果映射及代表性错范围／版本、修订或 sent 回执、内容摘要不符、来源摘要格式错误和办理中主体变化的拒绝；未调用真实持久服务。
+
+本切片没有新增测试脚本、临时环境或依赖，没有启动服务、浏览器、真实 DB/HTTP、迁移、模型或外部渠道。中心源码已接入普通前后台、同事务发送及原操作恢复；真实数据库回滚、并发提交、站内投递、页面交互及完整 AI 工具调用仍未验收，类型检查不代替这些证据。原检查器的 rental-ai 分支仍引用不存在的 `packages/ai-native-data/src/data.ts`；消费者的公共 AI 内存组合核对通过不代表该旧分支或完整 AI 总装已修复。

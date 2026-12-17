@@ -253,7 +253,6 @@ export class SettlementCloseoutService {
     const { additionalFees: _additionalFees, pendingReview: _pendingReview, ...fingerprintSource } = source;
     if (fingerprintSource.details) fingerprintSource.details = { ...fingerprintSource.details, ...closeoutReferenceRows(fingerprintSource.details) };
     const fingerprint = createHash("sha256").update(JSON.stringify({ source: fingerprintSource, financialFacts })).digest("hex");
-
     const blockers = [...financialBlockers.values()];
     return { business, fulfillmentComplete: source!.fulfillmentComplete, documentsComplete, invoicesComplete,
       lineSummary: lineSummary(charges, balances, details), movementUses,

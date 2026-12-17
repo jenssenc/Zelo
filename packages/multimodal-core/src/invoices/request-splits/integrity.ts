@@ -16,7 +16,8 @@ export function assertInvoiceSplitChildren(original: InvoiceRequest, children: r
   for (const child of children) {
     if (child.tenantId !== original.tenantId || child.enterpriseId !== original.enterpriseId || child.counterpartyId !== original.counterpartyId
       || child.colour !== "blue" || child.purpose !== "business" || child.state !== "approved" || child.externalOperationId || child.documentId
-      || child.revision !== 3 || !same(child.header, original.header) || new Set(child.lines.map(line => line.chargeId)).size !== child.lines.length
+      || child.revision !== 3 || !same(child.header, original.header) || !same(child.reissue ?? null, original.reissue ?? null)
+      || new Set(child.lines.map(line => line.chargeId)).size !== child.lines.length
       || !sameInvoiceAmounts(child.amounts, sumInvoiceAmounts(child.lines.map(line => line.amounts))))
       invoiceConflict("分票子申请缺少原主体、已审核状态或准确价税合计");
     for (const line of child.lines) {

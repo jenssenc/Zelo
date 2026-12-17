@@ -204,3 +204,4 @@ export function procurementReceivableActions(enterpriseId: string, input: unknow
     label: `核准应收 · ${line.title}`, permissions: permit("settlements:read"),
     to: destination(pageId, { enterpriseId, commissionId: parsed.data.id, lineId: line.lineId }) }));
 }
+

@@ -1,7 +1,7 @@
 /** 余款退款只准备原money草稿；执行占额与结果仍在原退款链，成功时原流水只冲减一次。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
-import { moneyCents, positiveMoney, requirePositiveAmount } from "../ledger";
+import { activeRefund, moneyCents, positiveMoney, requirePositiveAmount } from "../ledger";
 import { SettlementReceiptSchema } from "../receipt-contracts";
 import type { SettlementRefundFact } from "../ports";
 import type { Refund } from "../contracts";
@@ -65,7 +65,7 @@ export async function preparePrepaidRefundIn<Native extends object>(context: Pre
   await context.store.saveReceipt({ ...receipt, actorId: context.access.userId, fingerprint }); return receipt;
 }
 
-/** 只为原最终结算的明确退款来源供给总额上界；在途占用不重复加回，成功金额只加回一次供原used判定。 */
+/** 只为原最终结算供给当前可退明细；总额上界包含原退款提交会另计的同来源已有金额。 */
 export async function prepaidRefundSourceIn<Native extends object>(context: PrepaidContext, joined: PrepaidRepositories<Native>, options: PrepaidOptions<Native>, movementId: string, sourceId: string): Promise<SettlementRefundFact | undefined> {
   await assertPrepaidActor(context, options.runner);
   const movement = await context.store.settlements.movement(context.enterprise.id, movementId);
@@ -75,7 +75,7 @@ export async function prepaidRefundSourceIn<Native extends object>(context: Prep
   const raw = await options.finalBasisIn(context, selection, joined), basis = raw ? FinalPrepaidBasis.parse(raw) : null;
   if (!basis || basis.refundSourceId !== sourceId) return;
   const assessment = await assessPrepaidIn(context, joined, options, selection, sourceId);
-  if (assessment.maximumAmount === null || assessment.status === "incomplete"
+  if (assessment.maximumAmount === null || assessment.unallocatedAmount === null || assessment.status === "incomplete"
     || assessment.reasons.some(reason => reason !== "该原预付款没有尚可处置的正向余款")) return;
   const refunds = (await context.store.settlements.refundsBySource(context.enterprise.id, sourceId)).filter(value => value.movementId === movementId);
   for (const refund of refunds) {
@@ -90,9 +90,12 @@ export async function prepaidRefundSourceIn<Native extends object>(context: Prep
     || movement.accountSnapshot.id !== movement.accountId || account.accountName !== movement.accountSnapshot.accountName
     || account.accountNumber !== movement.accountSnapshot.accountNumber || account.bankName !== movement.accountSnapshot.bankName)
     prepaidConflict("原收款账户身份已变化，须核实原支付路径后办理余款退还");
-  const succeeded = refunds.filter(value => value.state === "succeeded");
-  const maximum = moneyCents(assessment.maximumAmount) + succeeded.reduce((sum, value) => sum + moneyCents(value.amount), 0n);
+  const used = refunds.filter(value => activeRefund(value) || value.state === "succeeded")
+    .reduce((sum, value) => sum + moneyCents(value.amount), 0n);
+  const maximum = moneyCents(assessment.maximumAmount) + used;
   await assertPrepaidActor(context, options.runner); await assertPrepaidBusiness(context, options.runner, selection.customerId, selection.business);
   return { tenantId: context.access.tenantId, enterpriseId: context.enterprise.id, movementId, sourceId,
-    maximumRefundAmountForMovement: positiveMoney(maximum), evidence: basis.evidence, state: "confirmed" };
+    maximumRefundAmountForMovement: positiveMoney(maximum), evidence: basis.evidence, state: "confirmed",
+    surplusScope: { accountId: movement.accountId, unallocatedAmount: assessment.unallocatedAmount,
+      corrections: assessment.corrections.map(({ allocationId, amount }) => ({ allocationId, amount })) } };
 }

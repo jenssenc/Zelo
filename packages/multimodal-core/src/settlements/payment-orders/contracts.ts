@@ -22,9 +22,18 @@ export const PaymentIntegrationBindingSchema = z.object({ tenantId: Ref, enterpr
   provider: z.enum(["alipay", "wechat_pay", "stripe"]), configurationId: Ref, configurationVersion: Ref, channelId: Ref,
   merchantId: Ref, merchantOrderNo: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/), amount: BillingMoney, currency: z.literal("CNY") }).strict();
 export type PaymentIntegrationBinding = z.infer<typeof PaymentIntegrationBindingSchema>;
+const AdjustedReceiptCapacity = z.object({ allocatedNet: BillingMoney, otherPaymentHeld: BillingMoney,
+  statement: z.object({ id: Id, revision: Revision }).strict().nullable(),
+  statementAvailable: BillingMoney.nullable(), uncontestedAvailable: BillingMoney.nullable(),
+  disputeFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
+export type AdjustedReceiptCapacity = z.infer<typeof AdjustedReceiptCapacity>;
+const AdjustedReceipt = z.object({ lines: z.array(z.object({ chargeId: Id, chargeRevision: Revision, confirmedGross: BillingMoney,
+  allocationId: Id.nullable(), appliedAmount: BillingMoney, creditAdjustmentIds: z.array(Id), capacity: AdjustedReceiptCapacity.optional() }).strict()).min(1).max(100),
+  allocatedAmount: BillingMoney, unallocatedAtLink: BillingMoney, evidence: BillingEvidence, basis: z.literal("uncontested").optional() }).strict();
 export const PaymentItemSchema = z.object({ id: Id, enterpriseId: Id, customerId: Id, contract: PaymentContract, merchant: PaymentMerchant,
   debts: z.array(PaymentDebt).min(1).max(100), amount: BillingMoney, state: PaymentState, externalReference: Ref.nullable(),
   paymentConfirmedAt: Time.nullable(), receiptMovementId: Id.nullable(), settlementRecordedAt: Time.nullable(), debtApplied: z.boolean(),
+  adjustedReceipt: AdjustedReceipt.optional(),
   integrationBinding: PaymentIntegrationBindingSchema.nullable().optional(),
   manualOutcome: z.object({ state: z.enum(["unknown", "closed"]), reference: Ref, occurredAt: Time, verifiedBy: Ref, evidence: BillingEvidence }).strict().nullable().optional() }).strict();
 export const PaymentChannel = z.object({ id: Ref, version: Ref, combined: z.boolean(), atomicPayment: z.boolean(),
@@ -44,7 +53,8 @@ export const PreparePaymentOrder = z.object({ operationId: Id, actualPayer: Ref,
 export const ConfirmPaymentOrder = z.object({ operationId: Id, expectedRevision: Revision, confirmationReference: Ref,
   externalConfirmation: z.object({ payerName: Ref, at: Time, evidence: BillingEvidence }).strict().nullable().default(null), evidence: BillingEvidence }).strict();
 export const PaymentOrderDecision = z.object({ operationId: Id, expectedRevision: Revision, decision: z.enum(["start", "unknown", "cancel_prepared"]), evidence: BillingEvidence }).strict();
-export const LinkPaymentReceipt = z.object({ operationId: Id, expectedRevision: Revision, itemId: Id, movementId: Id, evidence: BillingEvidence }).strict();
+export const LinkPaymentReceipt = z.object({ operationId: Id, expectedRevision: Revision, itemId: Id, movementId: Id, evidence: BillingEvidence,
+  applyAfterReduction: z.literal(true).optional(), applyUncontested: z.literal(true).optional() }).strict();
 export const RecordManualPaymentOutcome = z.object({ operationId: Id, expectedRevision: Revision, outcome: z.enum(["unknown", "closed"]),
   reference: Ref, occurredAt: Time, evidence: BillingEvidence }).strict();
 export const ObservePaymentResult = z.object({ operationId: Id, expectedRevision: Revision, resultReference: Ref, evidence: BillingEvidence }).strict();

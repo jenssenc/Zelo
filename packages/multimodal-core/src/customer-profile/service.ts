@@ -2,6 +2,8 @@
 import { randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { BookDirectoryPage, BookDirectoryQuery, BusinessContact, ContactVersion } from "./contracts";
+import { referenceVersion } from "./transfer-reference";
 import { MultimodalError } from "../contracts";
 import { AccountChangeResult, AccountFeature, AccountView, Address, AddressBook, AddressBookCatalog, AddressBookReference, AddressDetail, AddressPage,
   AddressPolicy, AddressQuery, AddressReference, AddressSnapshot, ChangeAddress, ProfileReceipt, SaveAccountProfile, SaveAddress, type ProfilePermission } from "./contracts";
@@ -23,12 +25,12 @@ export class MultimodalCustomerProfileService {
     return { principal, store, access };
   }
   private run<T>(principal: CorePrincipal, permission: ProfilePermission, work: (context: ProfileContext) => Promise<T>,
-    write = false, purpose: "business" | "original_receipt" = "business") {
-    return this.execution.run({ principal, permission, purpose, write, startsNewBusiness: false, targetAudience: principal.audience === "client" ? "client" : "operator" },
+    write = false, purpose: "business" | "original_receipt" = "business", startsNewBusiness=false) {
+    return this.execution.run({ principal, permission, purpose, write, startsNewBusiness, targetAudience: principal.audience === "client" ? "client" : "operator" },
       (store, access) => work(this.context(principal, store, access, permission)));
   }
   private change<T extends { operationId: string }>(principal: CorePrincipal, permission: ProfilePermission, action: string, input: T,
-    work: (context: ProfileContext) => Promise<ProfileReceipt>) {
+    work: (context: ProfileContext) => Promise<ProfileReceipt>, afterReceipt?: (context: ProfileContext) => Promise<void>, startsNewBusiness=false) {
     const fingerprint = requestFingerprint({ principal, permission, action, input });
     return this.run(principal, permission, async context => {
       const repository = context.store.customerProfile, previous = await repository.operation(input.operationId);
@@ -39,8 +41,10 @@ export class MultimodalCustomerProfileService {
         const { actorId: _actor, fingerprint: _hash, ...receipt } = previous.receipt; return receipt;
       }
       const receipt = ProfileReceipt.parse(await work(context));
-      await repository.saveReceipt({ ...receipt, actorId: principal.subjectId, fingerprint }); return receipt;
-    }, true);
+      await repository.saveReceipt({ ...receipt, actorId: principal.subjectId, fingerprint });
+      await afterReceipt?.(context);
+      return receipt;
+    }, true,"business",startsNewBusiness);
   }
   private async authorizedBook(context: ProfileContext, reference: AddressBookReference, write = false) {
     const authority = await authorizeAddressBookIn(context, reference, write), id = bookId(context.access.tenantId, authority.owner);
@@ -69,6 +73,27 @@ export class MultimodalCustomerProfileService {
       profile: { kind: "address", id: value.id, revision: String(value.revision), action, actorAudience: context.principal.audience,
         book, bookRevision, state: value.state, originalReference: null } });
   }
+  directory(principal:CorePrincipal,input:unknown) {
+    const q=BookDirectoryQuery.parse(input);
+    return this.run(principal,"addresses:read",async c=>{
+      const repo=c.store.customerProfile;
+      if(!repo.bookDirectory)throw new MultimodalError("state_conflict","尚未接入组织地址簿分页");
+      const page=await repo.bookDirectory(c.access,principal.audience==="client"?"client":"operator",q);
+      const rows=[],seen=new Set<string>();
+      if(page.rows.length!==Math.min(q.limit,Math.max(0,page.total-q.offset)))conflict("地址簿目录已变化");
+      for(const item of page.rows) {
+        const {enterpriseId,customerId}=item,key=enterpriseId+":"+customerId;
+        if(seen.has(key) || q.enterpriseId && enterpriseId!==q.enterpriseId)denied();
+        seen.add(key);
+        const reference=AddressBookReference.options[1].parse({kind:"customer",enterpriseId,customerId});
+        const {label,customerName,enterpriseName}=await authorizeAddressBookIn(c,reference);
+        const canManage=await this.canManage(c,reference);
+        if(canManage!==item.canManage || q.access && canManage!==(q.access==="edit"))conflict("组织地址簿权限已变化");
+        rows.push({reference,label,customerName,enterpriseName,canManage});
+      }
+      return BookDirectoryPage.parse({rows,total:page.total});
+    });
+  }
   catalog(principal: CorePrincipal) {
     return this.run(principal, "addresses:read", async context => {
       const references: AddressBookReference[] = principal.audience === "client" ? [{ kind: "personal" }] : [];
@@ -89,7 +114,7 @@ export class MultimodalCustomerProfileService {
       for (const purpose of ["sender", "recipient"] as const) if (book.defaults[purpose]) {
         const current = await this.active(context, book, book.defaults[purpose]!); if (current.purpose !== purpose) throw new Error("默认地址用途不符");
       }
-      return AddressPage.parse({ book: reference, bookRevision: book.revision, defaults: book.defaults, canManage: await this.canManage(context, reference),
+      return AddressPage.parse({ book: reference, bookRevision: book.revision, defaults: book.defaults, countries:this.countries, canManage: await this.canManage(context, reference),
         rows: page.rows.map(row => addressSummary(row, book)), total: page.total });
     });
   }
@@ -159,9 +184,24 @@ export class MultimodalCustomerProfileService {
     if (value.availability === "connected" ? !value.revision || !value.fields : value.fields !== null || value.revision !== null || value.editable.length > 0) throw new Error("原身份资料状态不完整");
     return value;
   }
-  account(principal: CorePrincipal) { return this.run(principal, "profile:read", context => this.accountIn(context)); }
+  account(principal: CorePrincipal) {
+    return this.run(principal, "profile:read",async context=>{
+      const identity=await this.accountIn(context),repo=context.store.customerProfile;
+      const transferAccess=!!repo.organizationKeys && !!repo.transferReference
+        && !!context.access.settlementPermissions?.includes("settlements:self");
+      if(!repo.businessContact)return AccountView.parse({...identity,transferAccess});
+      const v=await repo.businessContact(context.access.userId);
+      if(v && (v.userId!==context.access.userId || v.tenantId!==context.access.tenantId))denied();
+      const contact=v?BusinessContact.strip().parse(v):{nickname:null,businessPhone:null,businessEmail:null,mailingAddress:null};
+      return AccountView.parse({...identity,transferAccess,
+        businessContact:{...contact,revision:v?.revision??0,updatedAt:v?.updatedAt??null,
+        canEdit:!!repo.appendContact && context.access.profilePermissions.includes("profile:manage")}});
+    });
+  }
   saveAccountProfile(principal: CorePrincipal, input: unknown) {
     const parsed = SaveAccountProfile.parse(input);
+    if(parsed.changes.transferReference)return this.saveReference(principal,parsed);
+    if(parsed.changes.businessContact!==undefined)return this.saveContact(principal,parsed);
     return this.change(principal, "profile:manage", "account.saved", parsed, async context => {
       const account = await this.accountIn(context);
       if (!this.accounts?.saveIn || account.availability !== "connected") return conflict("原账号资料保存与验证接点尚未接入");
@@ -173,11 +213,66 @@ export class MultimodalCustomerProfileService {
           bookRevision: null, state: result.state, originalReference: result.originalReference } });
     });
   }
+  private saveReference(principal:CorePrincipal,parsed:SaveAccountProfile) {
+    let next:Awaited<ReturnType<typeof referenceVersion>>|undefined;
+    return this.change(principal,"profile:manage","transfer-reference.saved",parsed,async c=>{
+      this.self(c);
+      next=await referenceVersion(c,parsed,this.clock());
+      return ProfileReceipt.parse({operationId:parsed.operationId,tenantId:c.access.tenantId,enterpriseId:null,
+        profile:{kind:"account",id:c.access.userId,action:"account.saved",actorAudience:"client",state:"updated",
+          revision:String(next.revision),book:null,bookRevision:null,originalReference:"transfer-reference:"+parsed.operationId}});
+    },async c=>{
+      if(!next || !c.store.customerProfile.appendTransferReference)throw new MultimodalError("state_conflict","缺少原账户引用");
+      await c.store.customerProfile.appendTransferReference(next,next.revision-1);
+    },parsed.changes.transferReference?.active===true);
+  }
+  private saveContact(principal:CorePrincipal,parsed:SaveAccountProfile) {
+    const patch=parsed.changes.businessContact;
+    if(!patch || Object.keys(parsed.changes).length!==1 || !Object.values(patch).some(v=>v!==undefined))
+      throw new MultimodalError("state_conflict","业务联系资料须单独保存，不能同时修改登录信息");
+    let next:ContactVersion|undefined;
+    return this.change(principal,"profile:manage","business-contact.saved",parsed,async c=>{
+      this.self(c);
+      const repo=c.store.customerProfile;
+      if(!repo.businessContact || !repo.appendContact || !c.access.profilePermissions.includes("profile:read"))
+        throw new MultimodalError("denied","请核对本人资料读取与修改权限");
+      const previous=await repo.businessContact(c.access.userId);
+      if(previous && (previous.userId!==c.access.userId || previous.tenantId!==c.access.tenantId))denied();
+      const revision=previous?.revision??0;
+      if(String(revision)!==parsed.expectedRevision)throw new MultimodalError("revision_conflict","请重新核对本人业务资料");
+      const before=previous?BusinessContact.strip().parse(previous):{nickname:null,businessPhone:null,businessEmail:null,mailingAddress:null};
+      const contact=BusinessContact.parse({...before,...patch});
+      if(same(before,contact))return conflict("业务联系资料未变化");
+      next=ContactVersion.parse({...contact,tenantId:c.access.tenantId,userId:c.access.userId,
+        operationId:parsed.operationId,revision:revision+1,updatedAt:this.clock().toISOString()});
+      return ProfileReceipt.parse({operationId:parsed.operationId,tenantId:c.access.tenantId,enterpriseId:null,
+        profile:{kind:"account",id:c.access.userId,action:"account.saved",actorAudience:"client",state:"updated",
+          revision:String(next.revision),book:null,bookRevision:null,originalReference:"business-contact:"+parsed.operationId}});
+    },async c=>{
+      if(!next || !c.store.customerProfile.appendContact)throw new MultimodalError("state_conflict","缺少联系资料版本");
+      await c.store.customerProfile.appendContact(next,next.revision-1);
+    });
+  }
   async assertReceiptIn(context: ProfileContext, receipt: StoredProfileReceipt) {
     if (receipt.tenantId !== context.access.tenantId || receipt.actorId !== context.access.userId || receipt.profile.actorAudience !== context.principal.audience) denied();
     if (receipt.profile.kind === "address") {
       if (!receipt.profile.book) denied(); await this.authorizedBook(context, receipt.profile.book!);
-    } else { this.self(context); if (receipt.profile.id !== context.access.userId) denied(); }
+    } else {
+      this.self(context);
+      if(receipt.profile.id!==context.access.userId || !context.access.profilePermissions.includes("profile:read"))denied();
+      if(receipt.profile.originalReference==="transfer-reference:"+receipt.operationId) {
+        const {store,access}=context,v=await store.customerProfile.transferOperation?.(access.userId,receipt.operationId);
+        if(!v || !access.settlementPermissions?.includes("settlements:self") || String(v.revision)!==receipt.profile.revision
+          || v.userId!==access.userId || v.tenantId!==access.tenantId || v.operationId!==receipt.operationId)
+          throw new MultimodalError("denied","请核对本人账户引用和财务权限");
+        const e=await store.find(v.enterpriseId),party=await store.directory.party(v.enterpriseId,v.partyId);
+        if(!e || e.tenantId!==access.tenantId || e.id!==v.enterpriseId || !["active","suspended"].includes(e.state)
+          || !party || party.kind!=="customer" || party.entityKind!=="organization" || party.state==="deleted"
+          || party.tenantId!==access.tenantId || party.id!==v.partyId || party.enterpriseId!==v.enterpriseId
+          || !(await store.directory.customerMembers(v.enterpriseId,v.partyId)).some(m=>m.active && m.userId===access.userId
+            && m.enterpriseId===v.enterpriseId && m.partyId===v.partyId && ["administrator","finance"].includes(m.role)))denied();
+      }
+    }
   }
   originalReceipt(principal: CorePrincipal, id: string, kind: "address" | "account" = "address") {
     return this.run(principal, kind === "address" ? "addresses:read" : "profile:read", async context => {

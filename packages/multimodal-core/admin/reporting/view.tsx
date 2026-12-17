@@ -1,4 +1,4 @@
-/** 报表显示原Core值、时间口径及可追溯组成行；缺项不会渲染为零或虚构图形。 */
+/** 报表显示原Core值、时间口径及可追溯组成行；已列组成与完整指标分开，不从页面补算缺项。 */
 import { Alert, Button, ListSection, Select, Table, useCoreRequest } from "@rental-os/platform-admin/core";
 import { useMultimodalListState } from "../transport-resources/shared";
 import { RecordDetailStack, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
@@ -16,6 +16,7 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
   return <RecordDetailStack>
     <ListSection title="数据范围与口径"><RecordFacts items={[{ key: "period", label: "统计区间", value: `${time(value.query.from)} 至 ${time(value.query.until)}（不含）` },
       { key: "zone", label: "业务时区", value: value.query.timeZone }, { key: "cutoff", label: "来源截止", value: time(value.query.cutoff) },
+      { key: "definition", label: "指标定义版本", value: value.definitionVersion }, { key: "generated", label: "报告生成时间", value: time(value.generatedAt) },
       { key: "enterprises", label: "企业范围", value: value.scope.enterpriseIds.join("、"), wide: true }]} />
       {value.missing.length > 0 && <Alert type="warning" title="数据尚不完整" description={value.missing.join("；")} />}</ListSection>
     <Tabs activeKey={display.group} onChange={group => change({ ...display, group })} items={[
@@ -41,12 +42,17 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
     {display.group === "metrics" && value.metrics.filter(metric => metric.id === selected?.id).map(metric => <ListSection key={metric.id} title={metric.label}
       controls={<Select aria-label="选择业务指标" showSearch={{ optionFilterProp: "label" }} value={metric.id} options={value.metrics.map(item => ({ value: item.id, label: item.label }))}
         onChange={id => change({ ...display, metric: id })} />}>
-      <RecordFacts items={[{ key: "value", label: "当前值", value: metric.value === null ? "待核或见组成明细" : `${metric.value} ${metric.unit}` },
+      <RecordFacts items={[{ key: "value", label: metric.id === "taxes" ? "已确认实缴税费" : "当前值",
+        value: metric.value === null ? metric.id === "taxes" ? "实缴资料待补" : "待核或见组成明细" : `${metric.value} ${metric.unit}` },
+        ...(metric.id === "taxes" ? [{ key: "invoiceTax", label: "销项蓝红票税额净值",
+          value: value.financial.invoiceTax === null ? "票据税额待核" : `${value.financial.invoiceTax} CNY` }] : []),
         { key: "basis", label: "时间口径", value: metric.timeBasis, wide: true }]} />
-      {metric.missing.length > 0 && <Alert type="warning" title="指标缺项" description={metric.missing.join("；")} />}
+      {(metric.status !== "ready" || metric.missing.length > 0) && <Alert type="warning"
+        title={metric.status === "unavailable" ? "指标来源尚未接入" : "指标存在缺项"}
+        description={metric.missing.length ? metric.missing.join("；") : "当前没有可确认的完整指标值，请核原组成和时间口径。"} />}
       <ReportingChart metric={metric} aggregates={value.aggregates} query={value.query} />
       {value.aggregates.some(row => row.metricId === metric.id) && <Table rowKey="key" dataSource={value.aggregates.filter(row => row.metricId === metric.id)} pagination={{ pageSize: 10 }} columns={[
-        { title: "按业务时区或地区归集", dataIndex: "label" }, { title: "汇总值", key: "value", render: (_, row) => row.value === null ? "待核" : `${row.value} ${row.unit}` },
+        { title: "按业务时区或地区归集", dataIndex: "label" }, { title: "已列组成汇总", key: "value", render: (_, row) => row.value === null ? "待核" : `${row.value} ${row.unit}` },
         { title: "组成条数", dataIndex: "samples" }, { title: "缺项", dataIndex: "missing", render: missing => missing.join("；") },
         { title: "原记录", key: "source", render: (_, row) => row.references.map(reference => <Button key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`}
           onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原记录</Button>) }
@@ -62,10 +68,12 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
       { title: "确认占用", dataIndex: "occupied", render: value => value ?? "待核" }, { title: "利用率", dataIndex: "utilization", render: value => value === null ? "不计算" : `${value}%` },
       { title: "缺项", dataIndex: "missing", render: value => value.join("；") }
     ]} /></ListSection>}
-    {display.group === "trips" && <ListSection title="共享趟次空载与实际消耗"><Table rowKey="mode" dataSource={value.trips} pagination={false} columns={[
-      { title: "运输方式", dataIndex: "mode", render: value => term(value) }, { title: "期间已结束趟次", dataIndex: "finishedTrips" }, { title: "装载可核趟次", dataIndex: "verifiedLoadingTrips" },
-      { title: "全程空载趟次", dataIndex: "emptyTrips" }, { title: "空载趟次率", dataIndex: "emptyTripRate", render: amount => amount === null ? "无可比数据" : `${amount}%` },
-      { title: "装载未齐趟次", dataIndex: "unknownLoadingTrips" }, { title: "可核空驶里程", dataIndex: "knownEmptyDistanceKm", render: amount => amount === null ? "待核" : `${amount}公里` },
+    {display.group === "trips" && <ListSection title="共享趟次空载与实际消耗">
+      <Alert type="info" title="空载率口径" description="全程空载趟次 ÷ 装载可核趟次；装载未齐项不计分母。来源不完整时，仅代表本报告已列趟次。" />
+      <Table rowKey="mode" dataSource={value.trips} pagination={false} columns={[
+      { title: "运输方式", dataIndex: "mode", render: value => term(value) }, { title: "已列结束趟次", dataIndex: "finishedTrips" }, { title: "已列装载可核趟次", dataIndex: "verifiedLoadingTrips" },
+      { title: "已列全程空载趟次", dataIndex: "emptyTrips" }, { title: "可核趟次空载率", dataIndex: "emptyTripRate", render: amount => amount === null ? "无可比数据" : `${amount}%` },
+      { title: "已列装载未齐趟次", dataIndex: "unknownLoadingTrips" }, { title: "已列可核空驶里程", dataIndex: "knownEmptyDistanceKm", render: amount => amount === null ? "待核" : `${amount}公里` },
       { title: "原单位实际消耗", key: "consumption", render: (_, row) => row.consumption.map(value => `${value.quantity ?? "待核"} ${value.unit}`).join("；") },
       { title: "缺项", dataIndex: "missing", render: missing => missing.join("；") },
       { title: "原趟次", key: "references", render: (_, row) => row.references.map(reference => <Button key={reference.id} onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原趟次</Button>) }

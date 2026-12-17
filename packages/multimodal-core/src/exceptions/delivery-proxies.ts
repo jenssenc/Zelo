@@ -53,6 +53,7 @@ export class DeliveryProxyTransactions {
   }
   private async savePendingIn(context: ExceptionsContext, enterpriseId: string, id: string, command: PendingProxyCommand) {
     const previous = await this.workflow.get(context, "delivery", id); expectPlanRevision(previous, command.expectedRevision);
+    if (previous.wholeBoxTransfer) planConflict("本批整箱须由获权客户在线独立验封，当前纸签代录仅支持原逐行实测批次");
     const { order, waybill } = await this.workflow.finalWaybill(context, previous.waybillId);
     if (previous.orderId !== order.id || previous.operatorEnterpriseId !== waybill.operatorEnterpriseId || previous.planId !== waybill.planId
       || JSON.stringify(previous.projectExecution) !== JSON.stringify(waybill.projectExecution)

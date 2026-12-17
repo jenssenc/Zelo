@@ -3,7 +3,7 @@ import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileCheck2, ShieldCheck } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { EnterprisePickerList } from "../../transport-resources/shared";
+import { EnterpriseEntry, EnterprisePickerList } from "../../transport-resources/shared";
 import { Alert, CorePage, DataTableText, useCoreRequest } from "@rental-os/platform-admin/core";
 import { CardBadge, CardFacts, CardSection, type DataTableStatusTone, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
@@ -34,13 +34,15 @@ const verificationTone: Record<MerchantVerificationRecord["state"], DataTableSta
 function MerchantVerificationHomePage() { const { queryKey } = useCoreRequest(); return <Home key={JSON.stringify(queryKey)} />; }
 function Home() {
   const { can, navigate } = useMerchantVerificationNavigation();
-  return <CorePage>{can("enterprise:read") ? <EnterprisePickerList
+  return <EnterpriseEntry pageId="merchant-verifications" render={id => <Records enterpriseId={id} direct />}>
+    <CorePage>{can("enterprise:read") ? <EnterprisePickerList
     actions={row => <RowAction onClick={() => navigate("merchant-verifications", { enterpriseId: row.id })}>查看核验资料</RowAction>}
     cardActions={(row, afterClose) => <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("merchant-verifications", { enterpriseId: row.id }))}>查看核验资料</NativeButton>}
-  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>;
+  /> : <Alert type="info" title="缺少企业目录读取权限" />}</CorePage>
+  </EnterpriseEntry>;
 }
 function MerchantVerificationsPage() { const { params } = useMerchantVerificationNavigation(), { queryKey } = useCoreRequest(); return <Records key={JSON.stringify([queryKey, params])} enterpriseId={Id.parse(params.enterpriseId)} />; }
-function Records({ enterpriseId }: { enterpriseId: string }) {
+function Records({ enterpriseId, direct }: { enterpriseId: string; direct?: boolean }) {
   const { request, queryKey } = useCoreRequest(), { navigate } = useMerchantVerificationNavigation(), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20);
   const key = [...queryKey, "merchant-verifications", enterpriseId, offset, limit], query = useQuery({ queryKey: key, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => MerchantVerificationPage.parse(await request(verificationPath(enterpriseId), { signal, params: { offset, limit } })) });
@@ -80,7 +82,7 @@ function Records({ enterpriseId }: { enterpriseId: string }) {
     ),
   };
   return <CorePage title="商户人工核验资料" actions={[
-    { id: "back", kind: "navigate", slot: "navigation", label: "选择企业", to: destination("merchant-verification-home") },
+    ...(direct ? [] : [{ id: "back", kind: "navigate" as const, slot: "navigation" as const, label: "选择企业", to: destination("merchant-verification-home") }]),
     { id: "new", kind: "navigate", label: "登记核验草稿", emphasis: "primary", permissions: permit("payment-integrations:manage"), to: destination("merchant-verification-edit", { enterpriseId, recordId: "new" }) }
   ]}>
     <MultimodalList<MerchantVerificationRecord> query={query} queryKey={key} rowKey="id" caption="商户人工核验资料" cardView={cardView}

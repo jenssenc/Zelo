@@ -2,7 +2,8 @@
 import { z } from "zod";
 import { ClientError, type ClientAction, type ClientOperationReference, type ClientOperationResult, type ClientRoute, type ClientScope, type ClientLifetime } from "@rental-os/platform-client-contracts";
 import { ClientRecordId, customerPath, financeScope, financeTarget, observedFinance, prepareFinance, readFinance, type FinanceClientRequest } from "../client-shared";
-import { DecideStatementLines, StatementDisputePublicReceipt, StatementDisputeReceiptLookup, StatementDisputeView, type StatementDisputeProjection } from "./contracts";
+import { DecideStatementLines, StatementDisputePublicReceipt, StatementDisputeReceiptLookup, StatementDisputeView, type StatementDisputeProjection,
+  type StatementPaymentBalance } from "./contracts";
 import { parseStatementLineDecisions } from "./line-decisions";
 
 export const STATEMENT_DISPUTE_CLIENT_ROUTE = "finance-statement-line-review";
@@ -17,9 +18,19 @@ function assertView(value: StatementDisputeView, target: { enterpriseId: string;
   return value;
 }
 export async function readCustomerStatementDisputeView(http: FinanceClientRequest, target: { enterpriseId: string; customerId: string }, id: string,
-  scope: ClientScope, lifetime: ClientLifetime, offset = 0) {
-  const value = StatementDisputeView.parse(await readFinance(http, `${path(target)}/${id}/line-review`, scope, lifetime, { offset, limit: 20 }));
+  scope: ClientScope, lifetime: ClientLifetime, offset = 0, limit = 20) {
+  const value = StatementDisputeView.parse(await readFinance(http, `${path(target)}/${id}/line-review`, scope, lifetime, { offset, limit, payment: "current" }));
   return assertView(value, target, id, scope);
+}
+export const statementPaymentStates: Record<StatementPaymentBalance["status"], string> = {
+  unpaid: "尚未核销", partial: "部分核销", settled: "已结清", needs_review: "未清金额待核"
+};
+export function statementPaymentText(value: Omit<StatementPaymentBalance, "status" | "lines">) {
+  return [`已归属净核销 ${value.assignedGross} 元`, `未清 ${value.remainingGross === null ? "待核" : `${value.remainingGross} 元`}`,
+    `当前可安排 ${value.availableGross} 元`,
+    ...(value.heldGross !== "0.00" ? [`计入上限的待付占用 ${value.heldGross} 元`] : []),
+    ...(value.unattributedGross !== "0.00" ? [`该费用有 ${value.unattributedGross} 元核销待核账单归属`] : []),
+    ...(value.reservedRefundGross !== "0.00" ? [`本单已归属在途退款 ${value.reservedRefundGross} 元`] : [])].join("；");
 }
 const lineText = (line: StatementDisputeProjection["lines"][number]) =>
   `原额 ${line.originalAmount} 元；当前 ${line.currentAmount} 元；认可 ${line.acceptedAmount} 元；争议 ${line.disputedAmount} 元。${line.evidence}`
@@ -58,15 +69,22 @@ export function createStatementDisputeClientPort(http: FinanceClientRequest) {
     items: [{ id: "statement", title: `原账单 ${value.statement.amount} 元`, status: value.record ? states[value.record.state] : "尚未逐行反馈",
       detail: `账单版本 ${value.statement.revision}；来源更新 ${value.sourceUpdatedAt}`,
       destination: { routeId: "finance-statement", params: { ...target, id } } },
+      ...(!deciding ? [{ id: "statement-payment", title: "本账单当前付款余额",
+        ...(value.payment ? { status: statementPaymentStates[value.payment.status], detail: statementPaymentText(value.payment) }
+          : { detail: "暂无可核定的当前付款余额，请核对原账单及资金记录。" }) }] : []),
       ...value.statement.lines.map((line, index) => {
         const original = value.statement.chargeSnapshots.find(item => item.chargeId === line.chargeId), current = value.record?.lines.find(item => item.chargeId === line.chargeId);
+        const payment = !deciding ? value.payment?.lines.find(item => item.chargeId === line.chargeId) : undefined;
         return { id: line.chargeId, title: `${index + 1}. ${current?.name ?? original?.name ?? "费用"}`,
-          detail: current ? lineText(current) : `原额 ${line.amount} 元；尚未逐行登记认可金额及异议。` };
+          detail: (current ? lineText(current) : `原额 ${line.amount} 元；尚未逐行登记认可金额及异议。`)
+            + (payment ? ` ${statementPaymentText(payment)}。` : "") };
       }),
-      ...(!deciding && canDecide(value) && value.record ? value.record.lines.flatMap(line => line.business && line.acceptedAmount !== "0.00"
-        ? [{ id: `pay-${line.chargeId}`, title: `准备支付认可金额 · ${line.name ?? "原费用"}`, detail: `本方已认可 ${line.acceptedAmount} 元。`,
-          destination: { routeId: "finance-payment-prepare", params: { ...target, businessKind: line.business.kind, businessId: line.business.id,
-            chargeId: line.chargeId, statementId: id } } }] : []) : []),
+      ...(!deciding && value.payment ? value.payment.lines.flatMap(line => {
+        const source = value.statement.chargeSnapshots.find(item => item.chargeId === line.chargeId);
+        return source && line.availableGross !== "0.00" ? [{ id: `pay-${line.chargeId}`, title: `准备本账单余款 · ${source.name}`,
+          detail: `当前可安排 ${line.availableGross} 元。`, destination: { routeId: "finance-payment-prepare",
+            params: { ...target, businessKind: source.business.kind, businessId: source.business.id, chargeId: line.chargeId, statementId: id } } }] : [];
+      }) : []),
       ...(!deciding && canDecide(value) ? [{ id: "decide", title: "逐行认可或再次提出异议", destination: { routeId: STATEMENT_DISPUTE_DECISION_ROUTE, params: { ...target, id } } }] : []),
       ...(value.record?.handledBy ? [{ id: "handler", title: "原账处理结果关联人", detail: `${value.record.handledBy.name} · ${value.record.handledBy.at}；${value.record.handledBy.evidence}` }] : []),
       ...(deciding ? [{ id: "review", title: "返回原答复与往返历史", destination: { routeId: STATEMENT_DISPUTE_CLIENT_ROUTE, params: { ...target, id } } }] : []),

@@ -50,3 +50,4 @@ export function createProcurementReceivableServices(options: ProcurementReceivab
   return { procurementReceivable: service, procurementReceivableFeeIn: (store, access, enterpriseId, source) =>
     service.feeIn(financeContext(store, access).principal, store, access, enterpriseId, source) };
 }
+

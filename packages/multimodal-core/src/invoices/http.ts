@@ -1,6 +1,6 @@
 /** 票据HTTP显式入口；权限分别控制申请、人工审核、外部真实登记、匹配与税务事实。 */
 import { z } from "zod";
-import { ConfirmInvoiceBasis, InvoiceBasisPreparationSchema, InvoiceBasisHistorySchema, ConfirmRedInformation, PrepareInvoiceDecision, ReviewInvoiceDecision, InvoiceBasisSchema, InvoiceBookPage, InvoiceDetailSchema, InvoiceId, InvoiceQuery,
+import { ConfirmInvoiceBasis, InvoiceBasisPreparationSchema, InvoiceBasisHistorySchema, ConfirmRedInformation, PrepareInvoiceDecision, ReviewInvoiceDecision, InvoiceBasisSchema, InvoiceBookPage, InvoiceBookQuery, InvoiceDetailSchema, InvoiceId, InvoiceQuery,
   InvoiceRequestExportSchema, InvoiceRequestPage, InvoiceRequestSchema, MatchInvoice, MatchCorrectedInvoice, RecordInvoiceEvent, RedInvoiceQuotaSchema,
   RegisterExternalInvoice, ResolveInvoiceCorrection, SaveInvoiceCorrectionRequest, SaveInvoiceRequest, InvoiceObservationPage, InvoiceObservationSchema, ResolveInvoiceObservation, type InvoicePermission } from "./contracts";
 import { InvoiceReceiptSchema } from "./receipts";
@@ -30,11 +30,11 @@ export const MULTIMODAL_INVOICE_HTTP: Readonly<Record<InvoiceHttpRouteId, Invoic
   prepareInvoiceDecision: { ...business, method: "POST", path: "enterprises/:enterpriseId/invoices/requests/:recordId/prepare-decision", permission: "invoices:prepare", summary: "提交申请或撤回尚未外发申请", params: record, body: PrepareInvoiceDecision, response: InvoiceReceiptSchema },
   decideInvoiceRequest: { ...business, method: "POST", path: "enterprises/:enterpriseId/invoices/requests/:recordId/decision", permission: "invoices:review", summary: "人工审核占用或核实原外发结果", params: record, body: ReviewInvoiceDecision, response: InvoiceReceiptSchema },
   confirmRedInformation: { ...business, method: "POST", path: "enterprises/:enterpriseId/invoices/requests/:recordId/red-information", permission: "invoices:review", summary: "登记官方红字信息确认事实", params: record, body: ConfirmRedInformation, response: InvoiceReceiptSchema },
-  invoiceRequestExport: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/requests/:recordId/export", permission: "invoices:read", summary: "导出已审核开票资料而非税务发票", params: record, response: InvoiceRequestExportSchema },
+  invoiceRequestExport: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/requests/:recordId/export", permission: "invoices:read", summary: "复核后导出人工开具准备资料，或导出原申请供结果核对", params: record, response: InvoiceRequestExportSchema },
   invoiceBasis: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/basis/:recordId", permission: "invoices:read", summary: "读取原实际费用开票依据", params: record, response: InvoiceBasisSchema },
   invoiceQuota: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/quotas/:recordId", permission: "invoices:read", summary: "读取费用蓝票额度、争议上限及负值差异", params: record, response: InvoiceQuotaReadSchema },
   redInvoiceQuota: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/red-quotas/:recordId", permission: "invoices:read", summary: "读取原蓝票行可红冲额及在途占用", params: record, response: RedInvoiceQuotaSchema },
-  invoiceBooks: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/books", permission: "invoices:read", summary: "查询本企业销项及供应商来票账簿", params: scope, query: InvoiceQuery, response: InvoiceBookPage },
+  invoiceBooks: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/books", permission: "invoices:read", summary: "查询本企业销项及供应商来票账簿，可沿原申请查询关联票据", params: scope, query: InvoiceBookQuery, response: InvoiceBookPage },
   invoiceBook: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/books/:recordId", permission: "invoices:read", summary: "读取真实原票匹配历史和税务事实", params: record, response: InvoiceDetailSchema },
   registerExternalInvoice: { ...business, method: "POST", path: "enterprises/:enterpriseId/invoices/books", permission: "invoices:register", summary: "登记真实外部票并保留不符申请的待核事实", params: scope, body: RegisterExternalInvoice, response: InvoiceReceiptSchema },
   matchInvoice: { ...business, method: "POST", path: "enterprises/:enterpriseId/invoices/books/:recordId/matches", permission: "invoices:match", summary: "匹配原费用并原子转换占用或保存纠错版本", params: record, body: MatchInvoice, response: InvoiceReceiptSchema },

@@ -4,6 +4,8 @@ import type { OrdersClientRequest } from "./orders/client";
 import { CustomerOrdersPage, type CustomerOrderSchema } from "./orders/projections";
 import { EXCEPTIONS_CLIENT_ROUTES } from "./exceptions/client";
 import { isCustomerTransportTaskPath } from "./orders/customer-transport/task-contracts";
+import { readRelationshipRecords, relationships } from "./portal/account-applications/organization-client";
+import { RelationshipRecordsQuery } from "./portal/account-applications/organization-contracts";
 
 /** 供原订单读取器在同次投影上装配；目标页仍各自复核本人及业务权限。 */
 export function customerOrderItems(order: ReturnType<typeof CustomerOrderSchema.parse>, scope: ClientScope): ClientItem[] {
@@ -23,11 +25,39 @@ export function customerOrderItems(order: ReturnType<typeof CustomerOrderSchema.
   return items;
 }
 
+const billingScope = RelationshipRecordsQuery.omit({ kind: true }).strict();
 export function createCustomerFinanceHub(http: OrdersClientRequest): ClientRoute {
   return { id: "customer-finance", label: { "zh-CN": "账务中心", "en-US": "Billing centre" }, navigation: true,
     async load(request, scope, lifetime) {
       lifetime.assertCurrent();
       if (scope.principal.audience !== "client") throw new ClientError("denied");
+      // 指定身份的请求不得因参数缺失、任职过期或读取失败回退到本人全部合同。
+      if (Object.keys(request.params).some(key => key !== "offset")) {
+        const parsed = billingScope.safeParse(request.params);
+        if (!parsed.success) throw new ClientError("denied");
+        const result = await readRelationshipRecords(http, { ...parsed.data, kind: "order" }, scope, lifetime);
+        if (!result.settlements && !result.invoices) throw new ClientError("denied");
+        const { enterpriseId, partyId, memberRevision, after } = parsed.data;
+        const identity = { enterpriseId, partyId, memberRevision };
+        const items: ClientItem[] = [{ id: "identity", title: "切换货主身份", destination: { routeId: relationships } }];
+        for (const row of result.rows) {
+          if (row.kind !== "order") throw new ClientError("unavailable");
+          const params = { enterpriseId, customerId: partyId, businessKind: row.service, businessId: row.id };
+          items.push({ id: row.id + ":order", title: row.number + " · 合同与履约",
+            detail: result.enterpriseName, destination: { routeId: "transport-order", params: { id: row.id } } });
+          if (row.state === "received") continue;
+          if (result.settlements) items.push({ id: row.id + ":finance", title: row.number + " · 费用与账单",
+            detail: result.enterpriseName, destination: { routeId: "finance-business", params } });
+          if (result.invoices) items.push({ id: row.id + ":invoices", title: row.number + " · 发票与申请",
+            destination: { routeId: "finance-invoices", params } });
+        }
+        if (!result.rows.length) items.push({ id: "empty", title: "当前身份暂无本人合同" });
+        if (result.next) items.push({ id: "next", title: "下一页",
+          destination: { routeId: "customer-finance", params: { ...identity, after: result.next } } });
+        if (after) items.push({ id: "first", title: "返回第一页", destination: { routeId: "customer-finance", params: identity } });
+        return { title: "账务中心", description: result.customer + " · " + result.enterpriseName, items,
+          emptyText: "当前身份暂无本人合同。" };
+      }
       const offset = Number(request.params.offset ?? 0);
       if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) throw new ClientError("denied");
       const page = CustomerOrdersPage.parse(await http.request("/my/transport/records", { method: "get", query: { kind: "order", offset, limit: 20 } }, lifetime));
@@ -38,8 +68,9 @@ export function createCustomerFinanceHub(http: OrdersClientRequest): ClientRoute
           || record.value.customerUserId !== scope.principal.subjectId) throw new ClientError("unavailable");
         const order = record.value, params = { enterpriseId: order.enterpriseId, customerId: order.customerId, businessKind: order.kind, businessId: order.id };
         items.push({ id: `${order.id}:order`, title: `${order.internalNumber} · 合同与履约`,
-          destination: { routeId: "transport-order", params: { id: order.id } } },
-        { id: `${order.id}:finance`, title: `${order.internalNumber} · 费用与账单`,
+          destination: { routeId: "transport-order", params: { id: order.id } } });
+        if (order.state === "received") continue;
+        items.push({ id: `${order.id}:finance`, title: `${order.internalNumber} · 费用与账单`,
           detail: order.acceptedQuote?.seller.legalName, destination: { routeId: "finance-business", params } },
         { id: `${order.id}:invoices`, title: `${order.internalNumber} · 发票与申请`, destination: { routeId: "finance-invoices", params } });
       }
@@ -71,8 +102,14 @@ export function isMultimodalCustomerPath(path: string, method: "get" | "post") {
     "finance/prepaid-balances", "finance/prepaid-balances/refund-drafts", `finance/prepaid-balances/${id}/(?:confirm|cancel)`,
     "finance/refund-applications", "finance/refund-applications/preview", `finance/refund-applications/${id}/withdraw`,
     "invoices/requests", `invoices/requests/${id}/(?:revision|decision)`, `invoices/books/${id}/downloads`];
-  const profile = method === "get" ? ["address-books", "addresses", `addresses/${id}`, `address-operations/${id}`, "account", `account-operations/${id}`]
-    : ["addresses", "address-actions", "account"];
+  const profile = method === "get" ? ["address-books", "addresses", `addresses/${id}`, `address-operations/${id}`, "account", `account-operations/${id}`,
+    "customer-links", `customer-links/operations/${id}`, "account-applications", "account-applications/access",
+    "address-directory", "customer-relationships", "customer-relationships/records", "transfer-references", "customer-links/organizations(?:/members)?", `customer-links/organizations/operations/${id}`,
+    "verification", `verification/operations/${id}`,
+    `account-applications/operations/${id}(?:/versions/[1-9][0-9]{0,15})?`]
+    : ["addresses", "address-actions", "account", "customer-links", "customer-links/withdraw",
+      "customer-links/organizations/(?:preview|decisions)", "account-applications", "verification",
+      "verification/files/(?:uploads|upload-observation|upload-key-observation|upload-completion|inspect)"];
   if (profile.some(suffix => new RegExp(`^/my/profile/${suffix}$`, "u").test(path))) return true;
   return (method === "get" ? reads : writes).some(suffix => new RegExp(`^${customer}/${suffix}$`, "u").test(path))
     || method === "post" && new RegExp(`^/enterprises/${id}/benefits/(?:claim|exchange)$`, "u").test(path);

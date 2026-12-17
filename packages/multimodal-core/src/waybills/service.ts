@@ -5,7 +5,8 @@ import { compare, decimal, exact } from "../billing/decimal";
 import { cargoBalances, planConflict, positionAvailability, quantity, sumQuantity } from "../transport-plans/rules";
 import { DispatchSummary, WaybillCargoOptions, WaybillDocumentsProjection, WaybillRecordSchema, WaybillTaskSchema, WaybillTasksPage, WaybillTasksQuery, DirectContractTaskQuery, DirectContractTaskSchema, ReverseWaybillTaskQuery, ReverseWaybillTaskSchema,
   TripCapacityOptions, WaybillsQuery, type WaybillRecord, type WaybillRecordKind } from "./contracts";
-import { assignmentResources, overlaps, tripTargets } from "./rules";
+import { cargoCapacityTargets, overlaps, tripTargets } from "./rules";
+import { boxCapacityDraftOptionsIn } from "./box-capacity-source";
 import { arrivalRoute, WaybillsWorkflow, waybillDenied } from "./context";
 import { WaybillResources } from "./resources";
 import { WaybillLifecycle } from "./lifecycle";
@@ -17,6 +18,12 @@ import type { WaybillsContext, WaybillsDependencies, WaybillsExecution } from ".
 import { contractFlowIds, contractSegmentCargo, projectCargoBalances } from "../transport-plans/project-rules";
 import { projectCommissionPlanIn } from "../transport-plans/project-commission";
 import { reverseCommissionExecutionReference, reverseExecutionReference } from "../transport-plans/reverse-execution-scope";
+
+function publicExecutionRecord(record: WaybillRecord): WaybillRecord {
+  if (record.kind !== "capacity" || !record.value.boxShares) return record;
+  const { boxShares: _tripMembership, ...value } = record.value;
+  return { kind: "capacity", value };
+}
 
 export class MultimodalWaybillsService {
   readonly workflow: WaybillsWorkflow;
@@ -68,7 +75,7 @@ export class MultimodalWaybillsService {
         dispatch.push(DispatchSummary.parse({ waybillId: bill.id, revision: bill.revision, segmentId: segment.id,
           segmentTitle: segment.title, contractMode: order.projectScope?.mode, operatorName, arrivalRoute: arrivalRoute(basis, bill) }));
       }
-      return query.summary ? { ...page, dispatch } : page;
+      return { ...page, rows: page.rows.map(publicExecutionRecord), ...(query.summary ? { dispatch } : {}) };
     });
   }
   get(principal: CorePrincipal, enterpriseId: string, kind: WaybillRecordKind, id: string, arrival = false) {
@@ -77,7 +84,7 @@ export class MultimodalWaybillsService {
       const record = WaybillRecordSchema.parse({ kind, value: await this.workflow.get(context, kind, id) });
       const basis = await this.readBasis(context, enterpriseId, record);
       if (arrival && basis && record.kind === "waybill") record.arrivalRoute = arrivalRoute(basis, record.value);
-      return record;
+      return publicExecutionRecord(record);
     });
   }
   async taskIn(context: WaybillsContext, enterpriseId: string, commissionId: string) {
@@ -198,7 +205,8 @@ export class MultimodalWaybillsService {
       }
       const [positions, reservations, holds, movements] = await Promise.all([repository.records(order.id, "position"), repository.records(order.id, "reservation"), repository.records(order.id, "hold"), repository.records(order.id, "movement")]);
       cargoBalances(order, positions, movements, reservations, holds);
-      return WaybillCargoOptions.parse({ waybillId: bill.id, revision: bill.revision, rows: positions.flatMap(value => {
+      const boxes = await boxCapacityDraftOptionsIn(context, bill);
+      return WaybillCargoOptions.parse({ waybillId: bill.id, revision: bill.revision, ...(boxes && { boxes }), rows: positions.flatMap(value => {
         const line = bill.cargo.find(line => line.lineId === value.lineId && line.unit === value.unit);
         if (!line || value.uncollectedReturnId || value.reverseCustody || value.location.kind !== "node" || value.location.node.id !== segment.from.id || value.location.node.version !== segment.from.version) return [];
         const free = positionAvailability(value, reservations, holds).free;
@@ -219,7 +227,7 @@ export class MultimodalWaybillsService {
     return this.read(principal, enterpriseId, async context => {
       const trip = await this.workflow.get(context, "trip", id); await this.assertReadIn(context, enterpriseId, { kind: "trip", value: trip });
       const resources = await this.resources.checkTripIn(context, trip, false);
-      const physical = assignmentResources(trip.assignment).filter(value => value.type !== "road_driver" && !(trip.assignment.mode === "road" && trip.assignment.trailer && value.type === "road_vehicle")).map(value => value.reference.id);
+      const physical = cargoCapacityTargets(trip).map(value => value.id);
       const capacities = await context.store.waybills.capacities({ targetIds: tripTargets(trip).map(value => value.id) });
       return TripCapacityOptions.parse({ tripId: trip.id, revision: trip.revision, rows: resources.filter(value => physical.includes(value.id) || value.kind === "schedule").map(value => ({
         target: { id: value.id, version: value.revision }, title: value.title,

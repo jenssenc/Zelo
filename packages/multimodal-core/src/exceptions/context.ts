@@ -8,8 +8,8 @@ import type { TransportProject } from "../orders/project-contracts";
 import { doorDeliveryEndpointIssue, evaluateDeliveryPayment, hasDeliveryPaymentCondition } from "../orders/rules";
 import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict } from "../transport-plans/rules";
-import type { TransportReference } from "../transport-resources/contracts";
 import { arrivalRoute } from "../waybills/context";
+import type { TransportReference } from "../transport-resources/contracts";
 import { ExceptionsReceiptSchema, type Delivery, type DeliverySignature, type ExceptionPermission, type ExceptionRecord, type ExceptionRecordKind, type ExceptionRecordOf, type ExceptionsReceipt } from "./contracts";
 import type { ExceptionEvent, ExceptionsContext, ExceptionsDependencies, ExceptionsExecution } from "./ports";
 import { assertContractAdjustmentResultIn, assertReturnedDeliveryTerminationReceiptIn } from "./change-contract-execution";
@@ -260,18 +260,6 @@ export class ExceptionsWorkflow {
     await assertReverseReturnReceiptIn(context, receipt);
     await assertReverseCustodyReceiptIn(context, receipt);
     await assertNonCollectionSupervisionReceiptIn(context, receipt);
-    if (receipt.action === "report_incident" && receipt.records.length > 1) {
-      const [report, close] = receipt.records, repo = context.store.exceptions;
-      if (receipt.records.length !== 2 || report.kind !== "incident" || report.revision !== 1 || close.kind !== "delivery")
-        exceptionDenied("原未提货收据须同时关联首次报告与结束的待签批次");
-      const incident = await repo.version("incident", report.id, report.revision), delivery = await repo.version("delivery", close.id, close.revision);
-      if (!incident?.nonCollection || incident.state !== "open" || incident.deliveryId !== close.id || !delivery || delivery.state !== "cancelled"
-        || delivery.nonCollectionIncidentId !== report.id || delivery.revision !== incident.nonCollection.offerRevision + 1
-        || (incident.nonCollection.reportOperationId && incident.nonCollection.reportOperationId !== receipt.operationId)
-        || delivery.waybillId !== incident.waybillId || delivery.operatorEnterpriseId !== incident.operatorEnterpriseId
-        || ![order.enterpriseId, delivery.operatorEnterpriseId].some(id => id === receipt.actorEnterpriseId))
-        exceptionDenied("原未提货报告与准确结束批次的历史不符");
-    }
     if (receipt.action === "issue_delivery_release") {
       const reference = receipt.records[0];
       if (receipt.records.length !== 1 || reference.kind !== "delivery") return planConflict("原放货指令须只关联本次签发批次");
@@ -288,6 +276,18 @@ export class ExceptionsWorkflow {
         return planConflict("现场人车收据缺少同号批次修订");
       await this.assertIssuedReleaseIn(context, order, delivery);
       await this.assertPickupCheckIn(context, order, delivery);
+    }
+    if (receipt.action === "report_incident" && receipt.records.length > 1) {
+      const [report, close] = receipt.records, repo = context.store.exceptions;
+      if (receipt.records.length !== 2 || report.kind !== "incident" || report.revision !== 1 || close.kind !== "delivery")
+        exceptionDenied("原未提货收据须同时关联首次报告与结束的待签批次");
+      const incident = await repo.version("incident", report.id, report.revision), delivery = await repo.version("delivery", close.id, close.revision);
+      if (!incident?.nonCollection || incident.state !== "open" || incident.deliveryId !== close.id || !delivery || delivery.state !== "cancelled"
+        || delivery.nonCollectionIncidentId !== report.id || delivery.revision !== incident.nonCollection.offerRevision + 1
+        || (incident.nonCollection.reportOperationId && incident.nonCollection.reportOperationId !== receipt.operationId)
+        || delivery.waybillId !== incident.waybillId || delivery.operatorEnterpriseId !== incident.operatorEnterpriseId
+        || ![order.enterpriseId, delivery.operatorEnterpriseId].some(id => id === receipt.actorEnterpriseId))
+        exceptionDenied("原未提货报告与准确结束批次的历史不符");
     }
     if (receipt.action === "apply_change_contract") {
       const result = receipt.contractAdjustment;

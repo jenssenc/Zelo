@@ -1,6 +1,13 @@
 /** 与原附件HTTP贡献对应的浏览器路由；不导入服务端或存储配置。 */
 import type { AttachmentHttpRoutes, AttachmentTarget } from "./client";
 export function attachmentHttpRoutes(target: AttachmentTarget, audience: "operator" | "client"): AttachmentHttpRoutes {
+  if(target.scene==="customer_verification") {
+    const base=audience==="client"?"/my/profile/verification/files":"/customer-verifications/files";
+    const post=(suffix:string)=>({path:base+"/"+suffix,method:"post" as const});
+    return audience==="client"?{createUpload:post("uploads"),readUpload:post("upload-observation"),
+      readUploadKey:post("upload-key-observation"),completeUpload:post("upload-completion"),inspect:post("inspect")}
+      :{inspect:post("inspect"),download:post("download")};
+  }
   const scope = target.scene.startsWith("invoice_") ? "invoices" : target.scene === "merchant" ? "merchants"
     : target.scene === "closeout_business" ? "closeouts" : target.scene === "delivery_receipt" ? "delivery-receipts"
     : target.scene === "handover_weighing" ? "handover-weighing" : target.scene === "support_case" ? "support" : "portal";

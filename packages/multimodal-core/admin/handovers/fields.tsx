@@ -5,6 +5,7 @@ import { Alert, Button, Form, Input, QueryState, Select, Table, useCoreRequest }
 import { FormSection } from "@rental-os/platform-admin/ui";
 import { SafetyRecordSchema } from "../../src/resource-safety/contracts";
 import type { TransportReference } from "../../src/transport-resources/contracts";
+import { WholeBoxObservations, type WholeBoxObservation } from "../../src/handovers/whole-box-contracts";
 import { AssigneeSelect, SafetyReferenceSelect } from "../resource-safety/fields";
 import { dateField, noteField, numericField, quantityField, textField } from "../transport-resources/fields";
 import { cargoUnitOptions, conditions, differences, options, processes, useHandoverNavigation } from "./shared";
@@ -22,10 +23,42 @@ export function MeasurementFields({ name, disabled }: { name: Name; disabled: bo
     {quantityField([...name, "gross"], "毛重", disabled)}{quantityField([...name, "tare"], "皮重", disabled)}{quantityField([...name, "net"], "净重", disabled)}{quantityField([...name, "volumeM3"], "体积（立方米）", disabled)}
     {dateField([...name, "measuredAt"], "实际计量时间", disabled)}{textField([...name, "source"], "计量来源", 160, disabled)}{textField([...name, "externalReference"], "原计量凭证号", 160, disabled)}{noteField([...name, "evidence"], "计量依据", disabled)}</>;
 }
+export function wholeBoxObservationFields(value: WholeBoxObservation) {
+  return { ...value, sealPresence: value.seal === null ? "none" : "present", measurementChoice: value.measurement ? "measured" : "none" };
+}
+export function wholeBoxObservationsInput(input: unknown) {
+  return WholeBoxObservations.parse(Array.isArray(input) ? input.map(({ sealPresence, measurementChoice, ...row }) => {
+    if (sealPresence !== "present" && sealPresence !== "none") throw new Error("请逐箱明确核对所见封志");
+    return { ...row, registry: typeof row.registry === "string" ? row.registry.trim().toUpperCase() : row.registry,
+      identifier: typeof row.identifier === "string" ? row.identifier.trim().toUpperCase() : row.identifier,
+      seal: sealPresence === "present" ? row.seal : null, measurement: measurementChoice === "measured" ? row.measurement : null };
+  }) : input);
+}
+export function WholeBoxFields({ disabled, expected }: { disabled: boolean; expected?: readonly WholeBoxObservation[] }) {
+  return <FormSection title={expected ? "独立核对整箱实收" : "现场整箱交出"} description="只核封志、外观和原装箱清单。需要计入吨位或体积时，填写本箱的真实整箱计量。">
+    <Form.List name="sealedBoxes">{(items, { add, remove }) => <>{items.map(item => <FormSection key={item.key} title={`实箱 ${item.name + 1}`}>
+      {textField([item.name, "registry"], "箱号登记体系", 40, disabled || Boolean(expected))}
+      {textField([item.name, "identifier"], "现场箱号", 40, disabled || Boolean(expected))}
+      {expected?.[item.name] && <p>交出方所见封志：{expected[item.name].seal ?? "无封志"}。请独立核对当前所见。</p>}
+      <Form.Item name={[item.name, "sealPresence"]} label="本次所见封志" rules={[{ required: true }]}><Select disabled={disabled}
+        options={options({ present: "有封志", none: "确认无封志" })} /></Form.Item>
+      <Form.Item noStyle shouldUpdate>{({ getFieldValue }) => getFieldValue(["sealedBoxes", item.name, "sealPresence"]) === "present"
+        ? textField([item.name, "seal"], "实际所见封志", 160, disabled) : null}</Form.Item>
+      <Form.Item name={[item.name, "exterior"]} label="实际箱体外观" rules={[{ required: true }]}><Select disabled={disabled} options={options(conditions)} /></Form.Item>
+      <Form.Item name={[item.name, "measurementChoice"]} label="整箱计量"><Select disabled={disabled}
+        options={options({ measured: "记录本次实测整箱重量或体积", none: "本次未测量" })} /></Form.Item>
+      <Form.Item noStyle shouldUpdate>{({ getFieldValue }) => getFieldValue(["sealedBoxes", item.name, "measurementChoice"]) === "measured"
+        ? <><p>场站吨位取含箱总重；原箱型负责 TEU。</p><MeasurementFields name={[item.name, "measurement"]} disabled={disabled} /></> : null}</Form.Item>
+      {noteField([item.name, "evidence"], "本箱现场核对依据", disabled)}
+      {!expected && <Button disabled={disabled} onClick={() => remove(item.name)}>移除本箱</Button>}
+    </FormSection>)}{!expected && <Button disabled={disabled || items.length >= 100} onClick={() => add({ measurementChoice: "none" })}>添加现场实箱</Button>}</>}</Form.List>
+  </FormSection>;
+}
 export type CargoPositionChoice = { id: string; revision: number; available?: string; quantity?: string; unit?: string; title?: string };
-export function CargoFields({ disabled, measured = false, accepted = false, positions, positionLabel = "本运单当前可交位置", onPosition, extra }: { disabled: boolean; measured?: boolean; accepted?: boolean;
+export function CargoFields({ disabled, measured = false, accepted = false, manifest = false, positions, positionLabel = "本运单当前可交位置", onPosition, extra }: { disabled: boolean; measured?: boolean; accepted?: boolean; manifest?: boolean;
   positions?: readonly CargoPositionChoice[]; positionLabel?: string; onPosition?: (index: number, revision: number) => void; extra?: (index: number) => ReactNode }) {
-  return <FormSection title={accepted ? "本次实际接收" : "本次货物"} description={accepted ? "逐来源填写本次实收和差异；未收量与破损隔离由原服务处理。" : "引用原货物位置及版本；数量按原计量单位填写。"}>
+  return <FormSection title={accepted ? "本次实际接收" : "本次货物"} description={manifest ? "按完整原清单接收，箱内未逐件核验。外观损坏或可疑时选对应差异。"
+    : accepted ? "逐来源填写本次实收和差异；未收量与破损隔离由原服务处理。" : "引用原货物位置及版本；数量按原计量单位填写。"}>
     <Form.List name="lines">{(fields, { add, remove }) => <>{fields.map(item => <FormSection key={item.key} title={`货物 ${item.name + 1}`}>
       {positions ? <Form.Item name={[item.name, "positionId"]} label={positionLabel} rules={[{ required: true }]}><Select disabled={disabled || accepted}
         options={positions.map(value => ({ value: value.id, label: `${value.title ?? value.id} · 版本 ${value.revision} · ${value.available !== undefined ? `可交 ${value.available}` : `实存 ${value.quantity ?? "待核"}`} ${value.unit ?? ""}` }))}
@@ -37,9 +70,10 @@ export function CargoFields({ disabled, measured = false, accepted = false, posi
         return <>{current && current.revision !== getFieldValue(["lines", item.name, "expectedRevision"]) && <Alert type="warning" title="原位置版本待重新核对" description="保留本行数量和凭证，核对后再采用当前位置版本。" />}
           <Button disabled={disabled || !current || !onPosition} onClick={() => current && onPosition?.(item.name, current.revision)}>采用原位置当前版本</Button></>;
       }}</Form.Item>}
-      {quantityField([item.name, accepted ? "acceptedQuantity" : "quantity"], accepted ? "本次实收量" : "本次交出或作业量", disabled)}
-      {measured && <><Form.Item name={[item.name, accepted ? "difference" : "condition"]} label={accepted ? "差异类型" : "交出货况"} rules={[{ required: true }]}><Select disabled={disabled} options={options(accepted ? differences : conditions)} /></Form.Item>
-        <MeasurementFields name={[item.name, "measurement"]} disabled={disabled} />{noteField([item.name, "evidence"], "本行实际依据", disabled)}</>}
+      {quantityField([item.name, accepted ? "acceptedQuantity" : "quantity"], manifest ? "原清单全量" : accepted ? "本次实收量" : "本次交出或作业量", disabled || manifest)}
+      {measured && <><Form.Item name={[item.name, accepted ? "difference" : "condition"]} label={accepted ? "差异类型" : "交出货况"} rules={[{ required: true }]}><Select disabled={disabled}
+        options={options(manifest ? { none: "无外观差异", damage: "箱体受损", needs_review: "外观待核" } : accepted ? differences : conditions)} /></Form.Item>
+        {!manifest && <MeasurementFields name={[item.name, "measurement"]} disabled={disabled} />}{noteField([item.name, "evidence"], "本行实际依据", disabled)}</>}
       {extra?.(item.name)}
       {!accepted && <Button disabled={disabled} onClick={() => remove(item.name)}>移除本行</Button>}
     </FormSection>)}{!accepted && <Button disabled={disabled || fields.length >= 100} onClick={() => add(measured ? { containerMarks: [], measurement: blankMeasurement(), condition: "needs_review" } : {})}>添加货物行</Button>}</>}</Form.List>

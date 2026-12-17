@@ -18,6 +18,7 @@ import {
   RowAction,
   RowActions,
   shortAt,
+  ShortCode,
   StatusPill,
   TabularText,
   withMultimodalPageShell,
@@ -180,22 +181,22 @@ function EnterpriseRecord() {
     header={<CorePage title={value?.legalName ?? "物流企业资料"} actions={actions}>{null}</CorePage>}
     status={value && <StatusPill tone={stateTone(value.state)}>{states[value.state]}</StatusPill>}
     facts={value ? [
-      { key: "creditCode", label: "统一社会信用代码", value: value.creditCode },
+      { key: "creditCode", label: "统一社会信用代码", value: <TabularText>{value.creditCode}</TabularText> },
       { key: "contact", label: "联系人", value: value.contactName },
-      { key: "phone", label: "联系电话", value: value.contactPhone }
+      { key: "phone", label: "联系电话", value: <TabularText>{value.contactPhone}</TabularText> },
+      { key: "submittedAt", label: "登记时间", value: <TabularText>{shortAt(value.createdAt)}</TabularText> }
     ] : undefined}>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
       {value && <RecordDetailStack>
         {value.state === "approved" && <Alert type="info" title="下一步：核对管理员账号"
           description="由底座账号管理人员准备账号并分配多式联运权限，再绑定为本物流企业的管理员。" />}
         {value.state === "suspended" && <Alert type="warning" title="新增业务已停用" description="原业务责任、历史资料与收据继续保留。" />}
-        <ListSection title="申请材料"><RecordFacts items={[
+        <ListSection title="登记材料与核验"><RecordFacts items={[
           { key: "evidence", label: "材料及核验来源", value: value.evidence, wide: true },
-          { key: "submittedAt", label: "登记时间", value: shortAt(value.createdAt) }
-        ]} /></ListSection>
-        <ListSection title="审核与开通"><RecordFacts items={[
+          { key: "updatedAt", label: "最近更新", value: <TabularText>{shortAt(value.updatedAt)}</TabularText> },
+          { key: "revision", label: "当前修订", value: <TabularText>{`v${value.revision}`}</TabularText> },
           { key: "review", label: "审核或停用说明", value: value.reviewNote ?? "尚无记录", wide: true },
-          { key: "administrator", label: "管理员账号", value: value.administratorId ?? "待核对并绑定" }
+          { key: "administrator", label: "管理员账号", value: value.administratorId ? <ShortCode value={value.administratorId} /> : "待核对并绑定" }
         ]} /></ListSection>
       </RecordDetailStack>}
     </QueryState>

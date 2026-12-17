@@ -5,7 +5,7 @@ import type { CarrierCapability, CarrierCatalog } from "../../../src/integration
 import { AssigneeSelect } from "../../resource-safety/fields";
 import { dateField, linesField, noteField, numericField, textField } from "../../transport-resources/fields";
 import { directions, domains, options, sides } from "./shared";
-import { CarrierScopeSelect } from "./sources";
+import { CarrierContractScopeSelect, CarrierScopeSelect } from "./sources";
 export { dateField, noteField, numericField, textField } from "../../transport-resources/fields";
 type Reference = { id: string; version: number };
 function StaticReference({ value, onChange, entries, disabled }: { value?: Reference | null; onChange?: (value: Reference | null) => void; entries: (Reference & { title: string })[]; disabled: boolean }) {
@@ -52,7 +52,7 @@ export function ConnectionFields({ enterpriseId, catalog, disabled }: { enterpri
     <Form.Item name={["scope", "mode"]} label="范围方式" rules={[{ required: true }]}><Select disabled={disabled} options={options({ selected: "仅选定业务范围", enterprise: "企业范围（须明确授权）" })} /></Form.Item>
     <Form.Item name={["scope", "customers"]} label="本企业原客户"><CarrierScopeSelect enterpriseId={enterpriseId} kind="customer" disabled={disabled} /></Form.Item>
     <Form.Item name={["scope", "projects"]} label="本方合同关联项目"><CarrierScopeSelect enterpriseId={enterpriseId} kind="project" disabled={disabled} /></Form.Item>
-    <Form.Item name={["scope", "contracts"]} label="本方原合同"><CarrierScopeSelect enterpriseId={enterpriseId} kind="order" disabled={disabled} /></Form.Item>
+    <Form.Item name={["scope", "contracts"]} label="原合同范围"><CarrierContractScopeSelect enterpriseId={enterpriseId} disabled={disabled} /></Form.Item>
   </FormSection><FormSection title="允许能力与字段" description="按原静态目录选择准确版本；没有真实实现的能力保持未接通。">
     {!catalog.capabilities.length && <Alert type="info" title="当前尚未登记业务能力" description="可先保存连接资料；业务继续沿本平台原人工入口办理。" />}
     <Form.List name="capabilities">{(rows, { add, remove }) => <>{rows.map(row => <FormSection key={row.key} title={`业务能力 ${row.name + 1}`}><Form.Item name={row.name} label="原能力" rules={[{ required: true }]}><CapabilityChoice entries={catalog.capabilities} disabled={disabled} /></Form.Item><Button disabled={disabled} onClick={() => remove(row.name)}>移除此能力</Button></FormSection>)}<Button disabled={disabled || !catalog.capabilities.length || rows.length >= 100} onClick={() => add(undefined)}>添加业务能力</Button></>}</Form.List>

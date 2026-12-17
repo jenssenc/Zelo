@@ -4,7 +4,7 @@ import { ClientError, clientScopeKey, type ClientOperationReference } from "@ren
 import { clientHash } from "@rental-os/platform-client-web";
 import type { ClientPageSupplementContext, ClientShellProps } from "@rental-os/platform-client-web/customer";
 import type { OrdersClientRequest } from "@rental-os/multimodal-core/client-orders";
-import { readSavedDemandResult, savedDemandAction, savedDemandResultRoutes as routes, type SavedDemandClientFactory } from "./demand-result-source";
+import { readSavedDemandResult, savedDemandAction, savedDemandTarget, savedDemandResultRoutes as routes, type SavedDemandClientFactory } from "./demand-result-source";
 
 const local = (route: string) => route.startsWith("multimodal.") ? route.slice("multimodal.".length) : route;
 type Issue = "unknown" | "stale" | "unavailable";
@@ -12,17 +12,18 @@ function SavedDemandResult({ context, http, factory, reference }: { context: Cli
   http: OrdersClientRequest; factory: SavedDemandClientFactory; reference: ClientOperationReference }) {
   const { view, page, routeId, generation, request, disabled, locale } = context, { session } = view.getSnapshot();
   const owner = session.status === "authenticated" && session.scope.principal.audience === "client" ? clientScopeKey(session.scope) : "";
-  const action = savedDemandAction(routeId), heading = useId(), prefix = local(routeId) === routeId ? "" : "multimodal.", slot = `saved-demand-result:${generation}`;
+  const action = savedDemandAction(routeId, reference.actionId), target = savedDemandTarget(routeId, request), heading = useId(),
+    prefix = local(routeId) === routeId ? "" : "multimodal.", slot = `saved-demand-result:${generation}`;
   const [pending, setPending] = useState(false), [issue, setIssue] = useState<{ page: typeof page; owner: string; value: Issue }>();
   const attempt = useRef<symbol | undefined>(undefined), live = useRef({ page, disabled }); live.current = { page, disabled };
   const current = () => {
     const now = view.getSnapshot(), result = now.feedback;
-    return !!owner && !!action && live.current.page === page && !live.current.disabled && !now.busy && now.generation === generation
+    return !!owner && !!action && !!target && live.current.page === page && !live.current.disabled && !now.busy && now.generation === generation
       && now.destination?.routeId === routeId && now.request === request
       && now.page.status === "ready" && now.page.data === page && now.session.status === "authenticated"
       && now.session.scope.principal.audience === "client" && clientScopeKey(now.session.scope) === owner
       && result?.status === "recorded" && result.reference.coreId === "multimodal" && result.reference.routeId === routeId
-      && result.reference.actionId === action && result.reference.operationKey === reference.operationKey && result.reference.targetId === "new-demand";
+      && result.reference.actionId === action && result.reference.operationKey === reference.operationKey && result.reference.targetId === target;
   };
   useEffect(() => () => { attempt.current = undefined; view.runtime.cancel(slot); }, [view, slot]);
   async function open() {
@@ -64,9 +65,10 @@ function SavedDemandResult({ context, http, factory, reference }: { context: Cli
 type Supplement = NonNullable<ClientShellProps["renderPageSupplement"]>;
 export function withCustomerSavedDemandResult(http: OrdersClientRequest, factory: SavedDemandClientFactory, previous: Supplement): Supplement {
   return context => {
-    const existing = previous(context), feedback = context.view.getSnapshot().feedback, action = savedDemandAction(context.routeId);
-    if (!action || context.request.params.id || feedback?.status !== "recorded" || feedback.reference.coreId !== "multimodal"
-      || feedback.reference.routeId !== context.routeId || feedback.reference.actionId !== action || feedback.reference.targetId !== "new-demand")
+    const existing = previous(context), feedback = context.view.getSnapshot().feedback;
+    if (feedback?.status !== "recorded" || feedback.reference.coreId !== "multimodal" || feedback.reference.routeId !== context.routeId
+      || feedback.reference.actionId !== savedDemandAction(context.routeId, feedback.reference.actionId)
+      || feedback.reference.targetId !== savedDemandTarget(context.routeId, context.request))
       return existing;
     return <>{existing}<SavedDemandResult key={`${context.generation}:${feedback.reference.operationKey}`} context={context}
       http={http} factory={factory} reference={feedback.reference} /></>;

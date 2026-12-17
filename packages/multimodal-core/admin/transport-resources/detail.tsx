@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, CorePage, Form, Input, ListSection, QueryState, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
 import { DecideTransportRecord, TransportPage, TransportRecordSchema, type TransportAction, type TransportRecord, type TransportReference } from "../../src/transport-resources/contracts";
-import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, TabularText } from "../list-ui";
+import { ActionPanel, columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, TabularText } from "../list-ui";
 import { useTransportOperation, transportOperationFailure } from "./operation";
 import { actionLabels, capacityLabels, confirmationLabels, listDestination, destination, kindLabels, modeLabels, nodeLabels, permit, resourceLabels, sourceLabels, TransportStatus, unitLabels, useTransportNavigation } from "./shared";
 
@@ -121,14 +121,21 @@ export function TransportDetailPage() {
   return <Form form={form} layout="vertical" onValuesChange={editor.formProps.onValuesChange} initialValues={{ evidence: "" }}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title={record?.title ?? "运输资源资料"} onBack={() => { const back = record ? listDestination(record) : destination("transport"); navigate(back.pageId, back.params); }} status={record && <TransportStatus state={record.state} />}
+      facts={record ? [
+        { key: "kind", label: "资料类别", value: kindLabels[record.kind] },
+        { key: "owner", label: "发布归属", value: record.enterpriseId ? <ShortCode value={record.enterpriseId} /> : "市级公共资料" },
+        { key: "version", label: "版本 / 对外发布", value: <TabularText>{`v${record.revision} / ${record.publishedVersion ? `v${record.publishedVersion}` : "未发布"}`}</TabularText> },
+        { key: "updated", label: "资料更新时间", value: <TabularText>{shortAt(record.updatedAt)}</TabularText> }
+      ] : undefined}
       header={<CorePage<DecisionValues> title={record?.title ?? "运输资源资料"} actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "facts", label: "资料与办理" }, { key: "versions", label: "版本历史" }]} />}>{null}</CorePage>}>
       {operation.receipt && <Alert type="success" title="办理已记录" description={`已保存版本 ${operation.receipt.record.revision}，本次原收据可继续核对。`} />}
       {operation.unknown && <Alert type="warning" title="原结果待核对" description={`操作号 ${operation.operationId}；不要换号重复办理。`} />}
       {!operation.unknown && Boolean(operation.failure || editor.error) && <Alert type="error" title="本次办理未保存" description={transportOperationFailure(operation.failure || editor.error)} />}
       {tab === "facts" ? <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{record && <RecordDetailStack>
-        {!operation.receipt && permitted.length > 0 && <ListSection title="本次办理依据"><Form.Item name="evidence" label="发布、审核、撤回或删除依据" rules={[{ required: true }, { max: 2000 }]}>
-          <Input.TextArea disabled={unavailable || editor.busy} maxLength={2000} placeholder="填写本次具体办理的材料依据与核对结论。" /></Form.Item></ListSection>}
-        <TransportFacts record={record} />
+        <TransportFacts record={record} current />
+        {record.decisionEvidence && <ListSection title="本版本办理依据"><RecordFacts items={[{ key: "decision", label: "办理结论", value: record.decisionEvidence, wide: true }]} /></ListSection>}
+        {!operation.receipt && permitted.length > 0 && <ActionPanel title="办理依据"><Form.Item name="evidence" label="核对材料与结论" rules={[{ required: true }, { max: 2000 }]}>
+          <Input.TextArea disabled={unavailable || editor.busy} maxLength={2000} placeholder="发布、审核、撤回或删除前填写" /></Form.Item></ActionPanel>}
       </RecordDetailStack>}</QueryState> : <RecordDetailStack>
         <MultimodalList<TransportRecord> query={history} queryKey={key} rowKey="revision" caption="版本历史" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
           { title: "版本", dataIndex: "revision", ...columnRole.compact(80), render: value => <TabularText>{`v${value}`}</TabularText> },

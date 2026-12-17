@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { MultimodalError } from "../../contracts";
 import { moneyCents } from "../../settlements/ledger";
-import { ExternalInvoiceFields, type InvoiceRequest } from "../contracts";
+import { ExternalInvoiceFields, redInformationSettled, type InvoiceRequest } from "../contracts";
 import type { InvoiceContext, InvoiceContextRunner } from "../context";
 import { invoiceBookDocument } from "../documents";
 import { invoiceConflict, invoiceHeld, sameInvoiceAmounts } from "../ledger";
@@ -68,6 +68,8 @@ export async function prepareInvoiceRegistrationIn(context: InvoiceContext, runn
   } else if (request) {
     if (!invoiceHeld(request)) invoiceConflict("原申请已没有在途开具占用，真实票据可另行不关联申请登记");
     if (await repository.bookByRequest(enterpriseId, request.id)) invoiceConflict("该申请已关联真实票据，请读取原登记");
+    if (request.colour === "red" && !redInformationSettled(request.redConfirmation))
+      differences.push("关联原红冲申请的红字信息确认尚待核实，真实票面先留存，暂不转换占用");
     if (!sameInvoiceAmounts(request.amounts, fields.amounts) || request.colour !== fields.colour || !matchingHeader(request.header, fields.header))
       differences.push("真实票据与原外发申请价税、颜色或主体不一致，原占用保留至核实");
   }

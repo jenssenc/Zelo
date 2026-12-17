@@ -10,6 +10,8 @@ export class StatementDisputeController {
     @Inject(MULTIMODAL_HTTP_PRINCIPAL) private readonly principal: MultimodalHttpPrincipalSource) {}
   @Get(HTTP.statementLineReview.path) @Header("Cache-Control", "no-store")
   view(@Param() params: unknown, @Query() query: unknown) { return invokeMultimodalHttp(this.principal, who => createStatementDisputeHttpHandlers(this.service).statementLineReview(who, params, query)); }
+  @Get(HTTP.statementVersionExport.path) @Header("Cache-Control", "no-store")
+  exportStatement(@Param() params: unknown, @Query() query: unknown) { return invokeMultimodalHttp(this.principal, who => createStatementDisputeHttpHandlers(this.service).statementVersionExport(who, params, query)); }
   @Post(HTTP.decideStatementLines.path) @HttpCode(200) @Header("Cache-Control", "no-store")
   decide(@Param() params: unknown, @Body() body: unknown) { return invokeMultimodalHttp(this.principal, who => createStatementDisputeHttpHandlers(this.service).decideStatementLines(who, params, body)); }
   @Post(HTTP.respondStatementLines.path) @HttpCode(200) @Header("Cache-Control", "no-store")

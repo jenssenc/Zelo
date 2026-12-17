@@ -17,10 +17,11 @@ export async function authorizeAddressBookIn(context: ProfileContext, input: Add
     return { owner: AddressBookOwner.parse({ kind: "personal", userId: access.userId }), label: "本人地址簿" };
   }
   const enterprise = await store.find(book.enterpriseId), customer = await store.directory.party(book.enterpriseId, book.customerId);
-  if (!enterprise || enterprise.tenantId !== access.tenantId || !customer || customer.tenantId !== access.tenantId
-    || customer.enterpriseId !== book.enterpriseId || customer.kind !== "customer" || customer.entityKind !== "organization" || customer.state === "deleted") return profileDenied();
+  if (!enterprise || enterprise.id!==book.enterpriseId || enterprise.tenantId !== access.tenantId || !customer || customer.tenantId !== access.tenantId
+    || customer.id!==book.customerId || customer.enterpriseId !== book.enterpriseId || customer.kind !== "customer" || customer.entityKind !== "organization" || customer.state === "deleted") return profileDenied();
   if (principal.audience === "client") {
-    const member = (await store.directory.customerMembers(book.enterpriseId, book.customerId)).find(row => row.userId === access.userId && row.active);
+    const member = (await store.directory.customerMembers(book.enterpriseId, book.customerId)).find(row =>
+      row.enterpriseId===book.enterpriseId && row.partyId===book.customerId && row.userId === access.userId && row.active);
     if (!member || write && !["administrator", "business"].includes(member.role)) profileDenied("客户组织成员或地址办理岗位已失效");
   } else {
     if (write && access.supervisionRead) profileDenied("监管读取权不能代企业修改客户地址");
@@ -28,12 +29,13 @@ export async function authorizeAddressBookIn(context: ProfileContext, input: Add
     if (!supervisoryRead) {
       const inScope = access.dataScope === "all" || access.dataScope === "own" && enterprise.createdBy === access.userId
         || access.dataScope === "organization" && access.organizationId !== null && enterprise.organizationId === access.organizationId;
-      const member = (await store.members(book.enterpriseId)).find(row => row.userId === access.userId && row.active);
+      const member = (await store.members(book.enterpriseId)).find(row => row.enterpriseId===book.enterpriseId && row.userId === access.userId && row.active);
       if (!inScope || !member || write && !["administrator", "business"].includes(member.role)) profileDenied("企业当前业务范围和岗位不能办理该组织地址");
     }
   }
   if (write && (!(["active", "suspended"] as string[]).includes(enterprise.state) || customer.state !== "active")) profileConflict("企业或客户组织当前不能维护地址");
-  return { owner: AddressBookOwner.parse({ kind: "customer", enterpriseId: enterprise.id, customerId: customer.id }), label: `${customer.legalName} · ${enterprise.legalName}`.slice(0, 191) };
+  return { owner: AddressBookOwner.parse({ kind: "customer", enterpriseId: enterprise.id, customerId: customer.id }),
+    customerName:customer.legalName,enterpriseName:enterprise.legalName,label: `${customer.legalName} · ${enterprise.legalName}`.slice(0, 191) };
 }
 export function validateAddress(input: AddressFields, countries: readonly AddressPolicy[]) {
   const fields = AddressFields.parse(input), policy = countries.find(row => row.countryCode === fields.countryCode);

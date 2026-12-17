@@ -21,3 +21,4 @@ export class ProcurementReceivableController {
   receipt(@Param() params: unknown) { return invokeMultimodalHttp(this.principal,
     who => createProcurementReceivableHttpHandlers(this.service).procurementReceivableReceipt(who, params)); }
 }
+

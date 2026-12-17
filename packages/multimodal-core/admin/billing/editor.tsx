@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
 import { Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { Button, DatePicker, FormSection } from "@rental-os/platform-admin/ui";
+import { DatePicker, FormSection } from "@rental-os/platform-admin/ui";
+import { RepeaterAddButton, RepeaterFooter, RepeaterRemoveButton } from "../list-ui";
 import { EnterpriseSchema } from "@rental-os/multimodal-core/contracts";
 import { ChargeDefinitionFields, ChargeDefinitionSchema, PricingRuleFields, PricingRuleSchema, SaveChargeDefinition, SavePricingRule,
   SaveTaxProfile, TaxProfileFields, TaxProfileSchema, type ChargeDefinition, type PricingRule, type TaxProfile } from "../../src/billing/contracts";
@@ -132,7 +133,7 @@ function BillingEditorForm({ kind }: { kind: BillingKind }) {
       {result && <Alert type="success" title="计费资料已保存" />}
       {operation.unknown && <Alert type="warning" title="提交结果待核对" description={`请保留原操作号 ${operation.operationId}，核对后再办理。`} />}
       {!operation.unknown && Boolean(operation.failure || editor.error) && <Alert type="error" title="资料未保存" description={enterpriseOperationFailure(operation.failure || editor.error)} />}
-      <FormSection title={kindLabels[kind]}>
+      <FormSection title={kind === "rules" ? "基础信息与关联" : kindLabels[kind]}>
         <Form.Item name="code" label="编码" rules={[{ required: true }, { pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, message: "使用字母、数字、点、短横线或下划线" }]}><Input disabled={locked || Boolean(previous)} /></Form.Item>
         {text("name", "名称")}
         {kind === "charges" && <>{select("category", "收费类别", categoryLabels)}
@@ -146,30 +147,34 @@ function BillingEditorForm({ kind }: { kind: BillingKind }) {
           {treatment === "external_only" && <Alert type="warning" title="此方式不支持自动计税" description="可保存真实配置，费用试算返回待核；外部税票由原票据流程办理。" />}</>}
         {kind === "rules" && <>
           {select("direction", "价格用途", directionLabels)}
+          <Form.Item name="currency" label="结算币种"><Select disabled options={[{ value: "CNY", label: "人民币（元，金额到分）" }]} /></Form.Item>
           <Form.Item name="chargeDefinitionId" label="收费项" rules={[{ required: true }]}><BillingLookup enterpriseId={enterpriseId} kind="charges" disabled={locked} /></Form.Item>
           <Form.Item name="taxProfileId" label="税务版本" rules={[{ required: true }]}><BillingLookup enterpriseId={enterpriseId} kind="taxes" disabled={locked} /></Form.Item>
-          <Form.Item name="currency" label="结算币种"><Select disabled options={[{ value: "CNY", label: "人民币（元，金额到分）" }]} /></Form.Item>
-          {select("unit", "计费单位", unitLabels)}
-          <Form.Item name="quantityScale" label="计量小数位数" rules={[{ required: true }]}><Select disabled={locked} options={[0, 1, 2, 3, 4, 5, 6].map(value => ({ value, label: String(value) }))} /></Form.Item>
-          {numberText("quantityIncrement", "计量步长", true, "按此步长进位；件、箱、车、趟须采用整数。")}{select("quantityRounding", "计量进位", roundingLabels)}
-          {unit === "chargeable_kg" && numberText("volumetricKgPerCubicMetre", "体积系数（千克/立方米）", true, "填写该企业及线路实际约定系数。")}
-          {String(unit).endsWith("_day") && <>{text(["storage", "startBasis"], "仓储起计事件")}{text(["storage", "endBasis"], "仓储截止事件")}
-            {numberText(["storage", "freeHours"], "免费小时数")}{select(["storage", "dayRounding"], "不足整天处理", roundingLabels)}</>}
-          {select("priceKind", "价格规则", { unit: "按计费量乘单价", fixed: "约定固定金额", tiered: "阶梯计价" })}
-          {priceKind === "fixed" && numberText("fixedAmount", "固定金额（元）")}
-          {priceKind === "unit" && numberText("unitPrice", "单价（元/计费单位）")}
-          {priceKind === "tiered" && <>{select("tierMode", "阶梯方式", { graduated: "逐档累进", volume: "落入档位后全量计价" })}
-            <Form.List name="tiers">{(fields, controls) => <>
-              {fields.map(field => <FormSection key={field.key} title={`第${field.name + 1}档`}>
-                {numberText([field.name, "upTo"], "累计计费量上限", false, "上限包含本值，只有最后一档留空表示无上限。")}
-                {numberText([field.name, "unitPrice"], "本档单价（元）")}
-                <Button disabled={locked} onClick={() => controls.remove(field.name)}>移除此档</Button>
-              </FormSection>)}
-              <Button disabled={locked || fields.length >= 50} onClick={() => controls.add({ upTo: null })}>增加阶梯</Button>
-            </>}</Form.List></>}
-          {numberText("minimumAmount", "最低收费（元）", false, "留空表示无最低收费；口径与本规则单价一致。")}
-          {select("priceBasis", "单价含税口径", { exclusive: "未税价", inclusive: "含税价" })}{select("amountRounding", "费用到分舍入", roundingLabels)}
         </>}
+      </FormSection>
+      {kind === "rules" && <FormSection title="计量与计价规则" description="按实际业务单位设定步长、进位及单价口径；阶梯计价可按档逐级配置。">
+        {select("unit", "计费单位", unitLabels)}
+        <Form.Item name="quantityScale" label="计量小数位数" rules={[{ required: true }]}><Select disabled={locked} options={[0, 1, 2, 3, 4, 5, 6].map(value => ({ value, label: String(value) }))} /></Form.Item>
+        {numberText("quantityIncrement", "计量步长", true, "按此步长进位；件、箱、车、趟须采用整数。")}{select("quantityRounding", "计量进位", roundingLabels)}
+        {unit === "chargeable_kg" && numberText("volumetricKgPerCubicMetre", "体积系数（千克/立方米）", true, "填写该企业及线路实际约定系数。")}
+        {String(unit).endsWith("_day") && <>{text(["storage", "startBasis"], "仓储起计事件")}{text(["storage", "endBasis"], "仓储截止事件")}
+          {numberText(["storage", "freeHours"], "免费小时数")}{select(["storage", "dayRounding"], "不足整天处理", roundingLabels)}</>}
+        {select("priceKind", "价格规则", { unit: "按计费量乘单价", fixed: "约定固定金额", tiered: "阶梯计价" })}
+        {priceKind === "fixed" && numberText("fixedAmount", "固定金额（元）")}
+        {priceKind === "unit" && numberText("unitPrice", "单价（元/计费单位）")}
+        {priceKind === "tiered" && <>{select("tierMode", "阶梯方式", { graduated: "逐档累进", volume: "落入档位后全量计价" })}
+          <Form.List name="tiers">{(fields, controls) => <>
+            {fields.map(field => <FormSection key={field.key} title={`第 ${field.name + 1} 档`}>
+              {numberText([field.name, "upTo"], "累计计费量上限", false, "上限包含本值，只有最后一档留空表示无上限。")}
+              {numberText([field.name, "unitPrice"], "本档单价（元）")}
+              <RepeaterFooter><RepeaterRemoveButton disabled={locked} onClick={() => controls.remove(field.name)}>移除此档</RepeaterRemoveButton></RepeaterFooter>
+            </FormSection>)}
+            <RepeaterAddButton disabled={locked || fields.length >= 50} onClick={() => controls.add({ upTo: null })}>增加阶梯档位</RepeaterAddButton>
+          </>}</Form.List></>}
+        {numberText("minimumAmount", "最低收费（元）", false, "留空表示无最低收费；口径与本规则单价一致。")}
+        {select("priceBasis", "单价含税口径", { exclusive: "未税价", inclusive: "含税价" })}{select("amountRounding", "费用到分舍入", roundingLabels)}
+      </FormSection>}
+      <FormSection title={kind === "charges" ? "配置依据" : "有效期间与变更依据"}>
         {kind !== "charges" && <Form.Item name="period" label="有效期间" rules={[{ required: true }, { validator: async (_, value) => { if (!value?.[0]) throw new Error("请选择开始时间"); } }]}
           extra="截止可留空；开始包含、截止不包含。"><DatePicker.RangePicker showTime allowEmpty={[false, true]} disabled={locked} /></Form.Item>}
         <Form.Item name="evidence" label="规则及变更依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} maxLength={2000} /></Form.Item>

@@ -5,6 +5,9 @@ import { positiveMoney, moneyCents } from "../settlements/ledger";
 import type { ReportRow } from "./contracts";
 import type { ReportingBusinessFact, ReportingDataset } from "./sources";
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
+// 来源编号允许冒号等分隔字符，元组编码才能保持不同原事件的身份；展示键不截断完整来源。
+const sourceKey = (...parts: string[]) => JSON.stringify(parts);
+const rowKey = (prefix: string, key: string) => `${prefix}:${createHash("sha256").update(key).digest("hex")}`;
 export function projectContractCounts(values: ReportingBusinessFact[], complete: boolean) {
   const missing: string[] = [], projects = new Map<string, string>();
   for (const value of values) {
@@ -32,12 +35,12 @@ export function uniqueFirstReceipts(facts: ReportingDataset["freight"]) {
     const source = fact.firstReceiptSource;
     if (!source) {
       missing.push("部分首接记录缺项目货物及原首接键，不能确认去重总重");
-      const key = `unresolved:${fact.reference.enterpriseId}:${fact.reference.id}`;
-      rows.set(key, { key, label: "首接来源待核", value: fact.quantityTonnes, unit: "吨", at: fact.at, region: fact.region,
+      const key = sourceKey("unresolved", fact.reference.enterpriseId, fact.reference.kind, fact.reference.id);
+      rows.set(key, { key: rowKey("unresolved", key), label: "首接来源待核", value: fact.quantityTonnes, unit: "吨", at: fact.at, region: fact.region,
         references: [fact.reference], facts: [{ label: "去重依据", value: null }] });
       continue;
     }
-    const key = `${source.projectId}:${source.cargoSourceId}:${source.firstReceiptId}`,
+    const key = sourceKey("first_received", source.projectId, source.cargoSourceId, source.firstReceiptId),
       content = JSON.stringify([fact.at, fact.quantityTonnes, fact.region, source.sourceVersion, source.sourceUpdatedAt]);
     const previous = rows.get(key);
     if (previous) {
@@ -45,9 +48,7 @@ export function uniqueFirstReceipts(facts: ReportingDataset["freight"]) {
       if (!previous.references.some(value => JSON.stringify(value) === JSON.stringify(fact.reference))) previous.references.push(fact.reference);
       continue;
     }
-    // 展示键保持固定长度；原完整来源放在facts，不截掉业务来源以碰撞去重。
-    const rowKey = `first:${createHash("sha256").update(key).digest("hex")}`;
-    rows.set(key, { key: rowKey, label: "项目货物唯一首接", value: fact.quantityTonnes, unit: "吨", at: fact.at, region: fact.region,
+    rows.set(key, { key: rowKey("first", key), label: "项目货物唯一首接", value: fact.quantityTonnes, unit: "吨", at: fact.at, region: fact.region,
       references: [fact.reference], facts: [{ label: "项目", value: source.projectId }, { label: "货物来源", value: source.cargoSourceId },
         { label: "原首接", value: source.firstReceiptId }, { label: "来源版本", value: source.sourceVersion }, { label: "来源更新", value: source.sourceUpdatedAt }] });
     sourceContent.set(key, content);
@@ -59,18 +60,18 @@ export function uniqueOperationalEvents(facts: ReportingDataset["freight"], kind
   for (const fact of facts.filter(value => value.kind === kind)) {
     if (!fact.eventKey) {
       missing.push("原发布或采用事件去重键缺失，不能按企业分享次数计数");
-      const key = `unresolved:${fact.reference.enterpriseId}:${fact.reference.id}`;
-      rows.set(key, { key, label: "原事件去重来源待核", value: "1", unit: "次", references: [fact.reference], at: fact.at, region: fact.region,
+      const key = sourceKey("unresolved", fact.reference.enterpriseId, fact.reference.kind, fact.reference.id);
+      rows.set(key, { key: rowKey("unresolved", key), label: "原事件去重来源待核", value: "1", unit: "次", references: [fact.reference], at: fact.at, region: fact.region,
         facts: [{ label: "原事件去重键", value: null }] });
       continue;
     }
-    const previous = rows.get(fact.eventKey);
+    const key = sourceKey(kind, fact.eventKey), previous = rows.get(key);
     if (previous) {
       if (previous.at !== fact.at || previous.region !== fact.region) conflict("同一原发布或采用事件来源冲突");
       if (!previous.references.some(value => JSON.stringify(value) === JSON.stringify(fact.reference))) previous.references.push(fact.reference);
       continue;
     }
-    rows.set(fact.eventKey, { key: fact.eventKey, label: kind === "published" ? "真实货源发布" : "实际采用线路变更", value: "1", unit: "次", references: [fact.reference],
+    rows.set(key, { key: rowKey(kind, key), label: kind === "published" ? "真实货源发布" : "实际采用线路变更", value: "1", unit: "次", references: [fact.reference],
       at: fact.at, region: fact.region, facts: [{ label: "原事件", value: fact.eventKey }] });
   }
   return { rows: [...rows.values()], missing: [...new Set(missing)] };

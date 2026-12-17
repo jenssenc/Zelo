@@ -3,11 +3,13 @@ import { useEffect, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
-import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, Button, CoreList, CorePage, DataTableText, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection, RecordDetailLayout, RecordFacts, Table, Tabs } from "@rental-os/platform-admin/ui";
-import { PrepaidAssessment, PrepaidCarryover, PrepaidEvent, PrepaidLookup, PrepaidPage, PrepaidReceipt, PrepaidView } from "../../src/settlements/prepaid-balances/contracts";
+import { PrepaidAssessment, PrepaidCarryover, PrepaidEvent, PrepaidLookup, PrepaidPage, PrepaidReceipt, PrepaidView, UsePrepaidBalance } from "../../src/settlements/prepaid-balances/contracts";
 import { useMultimodalOriginalOperation, transportOperationFailure } from "../transport-resources/operation";
-import { at, destination, permit, useSettlementNavigation } from "./shared";
+import { ConfirmedChargeSelect } from "./charge-select";
+import { at, destination, permit, settlementPath, useSettlementNavigation } from "./shared";
+import { selectedCharge } from "./source-selection";
 import { PrepaidBusinessRoute, PrepaidRecordRoute, PrepaidSurplusRoute, prepaidRootPath as rootPath, prepaidSurplusOperationContract, type PrepaidSurplusReceipt } from "./prepaid-operation";
 
 const states = { proposed: "待双方确认", ready: "双方已确认，待财务执行", carried: "已转为同主体通用预收", cancelled: "原方案已撤回" };
@@ -60,7 +62,7 @@ function SurplusForm({ current }: { current: z.infer<typeof PrepaidSurplusRoute>
     <CorePage title="预收余款处置" actions={pageActions}>
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>
       {changed && <Alert type="warning" title="原余款依据已变化" description="本页输入已保留，请回到原款项重新核对后办理。" />}
-      {visible && <RecordFacts items={[{ key: "final", label: "已确认最终费用", value: visible.finalBasis?.finalGross === null || !visible.finalBasis ? "尚待核实" : `${visible.finalBasis.finalGross} 元` },
+      {visible && <RecordFacts items={[{ key: "final", label: "已确认最终费用", value: !visible.finalBasis?.complete || visible.finalBasis.finalGross === null ? "尚待核实" : `${visible.finalBasis.finalGross} 元` },
         { key: "maximum", label: "当前可处置余款", value: visible.maximumAmount === null ? "范围不完整，金额待核" : `${visible.maximumAmount} 元` },
         { key: "unallocated", label: "其中未核销余款", value: visible.unallocatedAmount === null ? "待核" : `${visible.unallocatedAmount} 元` },
         { key: "source", label: "来源更新", value: visible.sourceUpdatedAt ? at(visible.sourceUpdatedAt) : "未记录" }]} />}
@@ -115,7 +117,47 @@ export function PrepaidCarryoverPage() {
   if (!PrepaidRecordRoute.safeParse(params).success) return <Alert type="error" title="原结转记录定位不正确" description="请从已有结转方案进入原记录。" />;
   return <CarryoverForm key={JSON.stringify([queryKey, params])} />;
 }
-type CarryoverValues = { evidence: string; lines: Array<{ chargeId: string; business: { kind: "transport" | "service"; id: string }; amount: string }> };
+const PrepaidUseTarget = UsePrepaidBalance.shape.lines.element.pick({ chargeId: true, business: true });
+type PrepaidUseTarget = z.infer<typeof PrepaidUseTarget>;
+type CarryoverValues = { evidence: string; lines: Array<{ target: PrepaidUseTarget; amount: string }> };
+
+export function prepaidUseCandidate(input: unknown, record: PrepaidCarryover, chargeId: string) {
+  const { charge, balance } = selectedCharge(input, { tenantId: record.tenantId, enterpriseId: record.enterpriseId,
+    counterpartyId: record.customerId, direction: "receivable", chargeId });
+  const origin = record.plan.business;
+  if (charge.seller.enterpriseId !== record.enterpriseId || charge.buyer.directoryPartyId !== record.customerId
+    || charge.business.kind === origin.kind && charge.business.id === origin.id)
+    throw new Error("通用预收只能核销本企业同客户的后续合同，不能重新核销原合同");
+  if (balance.outstandingGross === "0.00" || balance.outstandingGross.startsWith("-"))
+    throw new Error("该费用当前无待收余额，请选择其他后续费用");
+  return { target: PrepaidUseTarget.parse({ chargeId: charge.id, business: charge.business }), chargeName: charge.chargeName };
+}
+
+function PrepaidUseTargetPicker({ record, value, onChange, disabled }: { record: PrepaidCarryover; value?: PrepaidUseTarget;
+  onChange?(target: PrepaidUseTarget): void; disabled: boolean }) {
+  const { request, queryKey } = useCoreRequest(), session = useCoreSession(), { can } = useSettlementNavigation();
+  const [chargeId, setChargeId] = useState(value?.chargeId);
+  const readable = session.data?.tenantId === record.tenantId && session.isCurrent("multimodal") && can("settlements:read");
+  const query = useQuery({ queryKey: [...queryKey, "prepaid-use-charge", record.enterpriseId, record.id, record.revision, chargeId],
+    enabled: readable && Boolean(chargeId), meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+      if (!chargeId) throw new Error("请先选择后续原费用");
+      return prepaidUseCandidate(await request(settlementPath(record.enterpriseId, `charges/${encodeURIComponent(chargeId)}`), { signal }), record, chargeId);
+    } });
+  const candidate = readable && query.isSuccess && !query.isPlaceholderData && !query.isFetching && query.fetchStatus === "idle" ? query.data : undefined;
+  if (!readable) return <Alert type="warning" title="当前不能读取可核销费用" />;
+  return <>
+    <ConfirmedChargeSelect enterpriseId={record.enterpriseId} counterpartyId={record.customerId} direction="receivable" value={chargeId} onChange={setChargeId} disabled={disabled} />
+    {chargeId && <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
+      {candidate && <Button disabled={disabled} onClick={() => {
+        if (!session.isCurrent("multimodal") || !can("settlements:read") || !can("settlements:allocate")) throw new Error("当前原费用办理权限已变化");
+        onChange?.(candidate.target);
+      }}>采用此费用：{candidate.chargeName}</Button>}
+    </QueryState>}
+    {value && <RecordFacts items={[{ key: "charge", label: "已选费用", value: value.chargeId },
+      { key: "business", label: value.business.kind === "transport" ? "后续运输合同" : "后续独立服务", value: value.business.id }]} />}
+  </>;
+}
+
 function CarryoverForm() {
   const { params, navigate, can } = useSettlementNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest();
   const mode = z.enum(["view", "confirm", "cancel", "carry", "use"]).parse(params.action), [form] = Form.useForm<CarryoverValues>(), [tab, setTab] = useState("facts");
@@ -140,20 +182,24 @@ function CarryoverForm() {
   useEffect(() => { if (!baseline && !query.error && !query.isFetching && query.data) setBaseline(query.data); }, [baseline, query.data, query.error, query.isFetching]);
   const changed = Boolean(baseline && query.data && JSON.stringify(baseline.value) !== JSON.stringify(query.data.value));
   const current = !query.error && !query.isFetching ? baseline : undefined, record = current?.value.record;
+  const usableBalance = Boolean(record && current?.value.balance?.carryoverId === record.id
+    && current.value.balance.movementId === record.plan.movementId && current.value.balance.availableAmount !== "0.00");
   const permittedState = record && (mode === "confirm" ? ["proposed", "ready"].includes(record.state) && !record.sellerConfirmation
-    : mode === "cancel" ? ["proposed", "ready"].includes(record.state) : mode === "carry" ? record.state === "ready" : mode === "use" ? record.state === "carried" : false);
+    : mode === "cancel" ? ["proposed", "ready"].includes(record.state) : mode === "carry" ? record.state === "ready" : mode === "use" ? record.state === "carried" && usableBalance : false);
   const permission = mode === "carry" || mode === "use" ? "settlements:allocate" : "settlements:prepare";
   const locked = !current || !permittedState || changed || current.value.sourceChanged === true && mode !== "cancel" || !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || !can(permission);
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: locked, onSave: async values => {
     if (!record || locked) throw new Error("请先重新核对原结转记录");
     const body = { expectedRevision: record.revision, proposalFingerprint: record.proposalFingerprint, evidence: values.evidence };
-    return operation.execute(`${rootPath(enterpriseId)}/${recordId}/${mode}`, mode === "use" ? { ...body, lines: values.lines.map(line => ({ ...line, amount: normalizeMoney(line.amount) })) } : body);
+    return operation.execute(`${rootPath(enterpriseId)}/${recordId}/${mode}`, mode === "use"
+      ? UsePrepaidBalance.omit({ operationId: true }).parse({ ...body, lines: values.lines?.map(line => ({ ...PrepaidUseTarget.parse(line.target), amount: normalizeMoney(line.amount) })) })
+      : body);
   } });
   const pageActions: CoreAdminPageAction<CarryoverValues>[] = [];
   if (operation.unknown) pageActions.push({ id: "recover", kind: "command", label: "核对原提交", execute: async () => { const value = await operation.reconcile(); editor.markClean(); return value; } });
   else if (mode !== "view" && !operation.receipt) pageActions.push({ id: "save", kind: "save", label: actions[mode], form, onSave: editor.submit, disabled: locked, permissions: permit(permission), emphasis: "primary" });
   if (record && mode === "view") for (const action of ["confirm", "cancel", "carry", "use"] as const) {
-    const enabled = action === "confirm" ? ["proposed", "ready"].includes(record.state) && !record.sellerConfirmation : action === "cancel" ? ["proposed", "ready"].includes(record.state) : action === "carry" ? record.state === "ready" : record.state === "carried";
+    const enabled = action === "confirm" ? ["proposed", "ready"].includes(record.state) && !record.sellerConfirmation : action === "cancel" ? ["proposed", "ready"].includes(record.state) : action === "carry" ? record.state === "ready" : record.state === "carried" && usableBalance;
     if (enabled) pageActions.push({ id: action, kind: "navigate", label: actions[action], permissions: permit(action === "carry" || action === "use" ? "settlements:allocate" : "settlements:prepare"),
       to: destination("settlement-prepaid-record", { enterpriseId, recordId, action }) });
   }
@@ -164,6 +210,7 @@ function CarryoverForm() {
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>
       {changed && <Alert type="warning" title="原方案或用途余额已变化" description="本页输入已保留，请返回原记录重新核对后办理。" />}
       {current?.value.sourceChanged && <Alert type="warning" title="最终义务或资金来源已变化" description="旧确认不能直接执行，请撤回原方案并重新准备；历史仍保留。" />}
+      {mode === "use" && record?.state === "carried" && !usableBalance && <Alert type="info" title="当前没有可用于后续订单的预收余额" />}
       <OperationStatus operation={operation} error={editor.error} />
       {record && (tab === "history" ? <Table rowKey="revision" dataSource={current.history} pagination={{ pageSize: 20 }} columns={[
         { title: "修订", dataIndex: "revision" }, { title: "办理", key: "action", render: (_, event) => actions[event.action] },
@@ -179,10 +226,10 @@ function CarryoverForm() {
           { title: "原核销金额（元）", dataIndex: "amount" }, { title: "原核销", dataIndex: "allocationId" }, { title: "保存时间", dataIndex: "at", render: at }]} />
       </>)}
       {mode !== "view" && <FormSection title={mode === "confirm" ? "销售财务确认同一方案" : actions[mode]}>
-        {mode === "use" && <Form.List name="lines">{(fields, controls) => <>{fields.map(field => <FormSection key={field.key} title={`第${field.name + 1}笔原费用`}>
-          <Form.Item name={[field.name, "chargeId"]} label="后续原费用编号" rules={[{ required: true }]}><Input disabled={locked} /></Form.Item>
-          <Form.Item name={[field.name, "business", "kind"]} label="业务类型" rules={[{ required: true }]}><Select disabled={locked} options={[{ value: "transport", label: "运输合同" }, { value: "service", label: "独立服务" }]} /></Form.Item>
-          <Form.Item name={[field.name, "business", "id"]} label="后续原合同编号" rules={[{ required: true }]}><Input disabled={locked} /></Form.Item>
+        {mode === "use" && record && <Form.List name="lines">{(fields, controls) => <>{fields.map(field => <FormSection key={field.key} title={`第${field.name + 1}笔原费用`}>
+          <Form.Item name={[field.name, "target"]} label="选择并采用后续原费用" rules={[{ required: true }]}>
+            <PrepaidUseTargetPicker record={record} disabled={locked} />
+          </Form.Item>
           <Form.Item name={[field.name, "amount"]} label="核销金额（元）" rules={[{ required: true }]}><Input inputMode="decimal" disabled={locked} /></Form.Item>
           <Button disabled={locked} onClick={() => controls.remove(field.name)}>移除此行</Button></FormSection>)}<Button disabled={locked || fields.length >= 100} onClick={() => controls.add()}>增加原费用行</Button></>}</Form.List>}
         <Form.Item name="evidence" label={mode === "confirm" ? "双方可见的确认依据" : "本次原依据与说明"} rules={[{ required: true }, { max: 2000 }]}><Input.TextArea maxLength={2000} disabled={locked} /></Form.Item>

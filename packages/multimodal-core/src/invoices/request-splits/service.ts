@@ -140,8 +140,10 @@ export class InvoiceRequestSplitService {
         decision: "withdraw" as const, externalReference: null, evidence: command.evidence };
       await this.before(context, "invoices:prepare", `invoice-request-withdraw:${parentRequestId}`, withdraw);
       const parent = (await this.options.requests.decideIn(context, parentRequestId, withdraw)).value, children: InvoiceRequest[] = [];
+      const origin = prepared.original.reissue;
       for (const part of command.parts) {
-        const save = SaveInvoiceRequest.parse({ operationId: command.operationId, expectedRevision: 0, colour: "blue", lines: part.lines, evidence: command.evidence });
+        const save = SaveInvoiceRequest.parse({ operationId: command.operationId, expectedRevision: 0, colour: "blue", lines: part.lines, evidence: command.evidence,
+          ...(origin ? { reissue: { redBookId: origin.redBookId, fact: origin.fact } } : {}) });
         await this.before(context, "invoices:prepare", "invoice-request-save", save);
         let child = (await this.options.requests.saveIn(context, save)).value;
         for (const decision of ["submit", "approve"] as const) {

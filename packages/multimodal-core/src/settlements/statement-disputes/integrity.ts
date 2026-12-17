@@ -1,10 +1,18 @@
 /** 保留原账单、逐行金额与历史；财务答复只引用已经落原账的冲减，不以答复生成减款。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
+import type { Statement } from "../contracts";
 import { moneyCents } from "../ledger";
 import { StatementDisputeRecord, type StatementDisputeAction, type StoredStatementDisputeReceipt } from "./contracts";
 
 export function disputeConflict(message: string): never { throw new MultimodalError("state_conflict", message); }
+export const statementResolutionLines = (record: StatementDisputeRecord) => record.lines.filter(line => line.currentAmount !== "0.00")
+  .map(line => ({ chargeId: line.chargeId, amount: line.currentAmount }));
+export function statementResolutionMatches(value: Statement["lines"], expected: Statement["lines"]) {
+  const amounts = new Map(expected.map(line => [line.chargeId, line.amount]));
+  return amounts.size === expected.length && value.length === expected.length && new Set(value.map(line => line.chargeId)).size === expected.length
+    && value.every(line => amounts.get(line.chargeId) === line.amount);
+}
 export function assertStatementDispute(input: StatementDisputeRecord): StatementDisputeRecord {
   const value = StatementDisputeRecord.parse(input), basis = value.basis;
   if (value.id !== basis.id || value.tenantId !== basis.tenantId || value.enterpriseId !== basis.enterpriseId
@@ -45,13 +53,13 @@ export function assertStatementDispute(input: StatementDisputeRecord): Statement
     if (original.id !== basis.id || !["superseded", "confirmed"].includes(original.state) || original.tenantId !== value.tenantId
       || original.enterpriseId !== value.enterpriseId || requestFingerprint(original.lines) !== requestFingerprint(basis.lines))
       disputeConflict("原账单替代结果改变了原行或范围");
-    const expected = value.lines.filter(line => line.currentAmount !== "0.00").map(line => ({ chargeId: line.chargeId, amount: line.currentAmount }));
+    const expected = statementResolutionLines(value);
     if (replacement ? replacement.replacesId !== basis.id || replacement.state !== "confirmed" || !replacement.ownerConfirmation
       || !replacement.counterpartyConfirmation || replacement.tenantId !== value.tenantId || replacement.enterpriseId !== value.enterpriseId
       || replacement.counterpartyId !== basis.counterpartyId || replacement.direction !== basis.direction
-      || original.state !== "superseded" || requestFingerprint(replacement.lines) !== requestFingerprint(expected)
+      || original.state !== "superseded" || !statementResolutionMatches(replacement.lines, expected)
       : original.state === "confirmed" ? !original.ownerConfirmation || !original.counterpartyConfirmation
-        || requestFingerprint(original.lines) !== requestFingerprint(expected) : expected.length !== 0)
+        || !statementResolutionMatches(original.lines, expected) : expected.length !== 0)
       disputeConflict("替代账单与双方认可的实际费用行不一致");
   }
   return value;

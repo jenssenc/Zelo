@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Calendar, Receipt, Tag } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { AppliedListSearch, EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
+import { EnterpriseBusinessEntry } from "../enterprise-workspace";
 import { CorePage, DataTableText, ListSection, QueryState, Select, Table, UnsavedChangesGuard,
   useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { Alert, CardBadge, CardFacts, CardSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
@@ -60,15 +61,17 @@ function billingSpecSummary(row: RecordValue): string {
 
 function BillingHome() {
   const { navigate } = useBillingNavigation();
-  return <CorePage><EnterprisePickerList
+  return <EnterpriseBusinessEntry pageId="billing-charges" render={id => <BillingListPage kind="charges" direct={id} />}>
+    <CorePage><EnterprisePickerList
     actions={row => <RowAction onClick={() => navigate("billing-charges", { enterpriseId: row.id })}>查看计费配置</RowAction>}
     cardActions={(row, afterClose) => (
       <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("billing-charges", { enterpriseId: row.id }))}>查看计费配置</NativeButton>
     )}
-  /></CorePage>;
+    /></CorePage>
+  </EnterpriseBusinessEntry>;
 }
-function BillingListPage({ kind }: { kind: BillingKind }) {
-  const { params, navigate, can } = useBillingNavigation(), { enterpriseId } = params, { request, queryKey } = useCoreRequest();
+function BillingListPage({ kind, direct }: { kind: BillingKind; direct?: string }) {
+  const { params, navigate, can } = useBillingNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest();
   const [filters, update] = useMultimodalListState([...queryKey, enterpriseId, kind], "billing-filters", {
     offset: 0, limit: 20, search: "", state: undefined as string | undefined, category: undefined as string | undefined,
     direction: undefined as string | undefined, sort: "updated_desc",
@@ -144,7 +147,7 @@ function BillingListPage({ kind }: { kind: BillingKind }) {
   };
   const observer = useFinanceObserver();
   return <CorePage view={<Tabs activeKey={kind} onChange={value => navigate(`billing-${value}`, { enterpriseId })} items={options(kindLabels).map(item => ({ key: item.value, label: item.label }))} />}
-    actions={[{ id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("billing") },
+    actions={[...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("billing") }]),
       ...(!observer && can("billing:manage") ? [{ id: "new", kind: "navigate" as const, label: kind === "charges" ? "新增收费项" : kind === "taxes" ? "新建税务配置" : "新建计费规则", emphasis: "primary" as const, permissions: permit("billing:manage"),
         to: destination(`billing-${kind}-edit`, { enterpriseId, recordId: "new", baseId: "none" }) }] : [])]}>
     <MultimodalList<RecordValue> key={kind} query={query} queryKey={key} rowKey="id" caption={kindLabels[kind]} cardView={cardView}
@@ -212,8 +215,12 @@ function BillingDetailPage({ kind }: { kind: BillingKind }) {
   if (operation.unknown && !deciding) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review", execute: operation.reconcile });
   return <RecordDetailLayout title={value?.name ?? kindLabels[kind]} onBack={() => navigate(`billing-${kind}`, { enterpriseId })}
     header={<CorePage title={value?.name} actions={actions}>{null}</CorePage>} status={value && <BillingStatus state={value.state} />}
-    facts={value ? [{ key: "code", label: "编码", value: value.code }, { key: "revision", label: "资料修订", value: value.revision },
-      ...("version" in value ? [{ key: "version", label: "业务版本", value: value.version }] : [])] : undefined}>
+    facts={value ? [
+      { key: "code", label: "编码", value: <TabularText>{value.code}</TabularText> },
+      { key: "kind", label: kind === "charges" ? "收费类别" : kind === "rules" ? "价格用途" : "计税方式", value: "category" in value ? categoryLabels[value.category] : "direction" in value ? `${directionLabels[value.direction]} · ${unitLabels[value.unit]}` : treatmentLabels[value.treatment] },
+      { key: "version", label: "版本与修订", value: <TabularText>{"version" in value ? `v${value.version}（修订 ${value.revision}）` : `修订 v${value.revision}`}</TabularText> },
+      { key: "updated", label: "最近修改", value: <TabularText>{shortAt(value.updatedAt)}</TabularText> }
+    ] : undefined}>
     {operation.unknown && !deciding && <><UnsavedChangesGuard dirty busy={operation.busy} /><Alert type="warning" title="提交结果待核对" description={`原操作号 ${operation.operationId}`} /></>}
     {operation.receipt && !deciding && <Alert type="success" title="本次处理已保存，刷新查看当前状态" />}
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>

@@ -73,6 +73,20 @@ export class MysqlReportingRepository implements ReportingRepository {
     SupervisionNoteSchema.parse(value); return this.save("note", value, 0, [[sql`reference_kind`, value.reference.kind], [sql`reference_id`, value.reference.id], [sql`previous_id`, value.previousId]]);
   }
   supervisionCases(enterpriseId: string, query: ReportingQuery) { return this.page("supervision", SupervisionCaseSchema, enterpriseId, query); }
+  /** 监管工作台按当前授权企业集合取原件。先查非空批次，再由领域服务核每条引用并分页。 */
+  async supervisionBatch(enterpriseIds: readonly string[], offset: number) {
+    if (!enterpriseIds.length) return [];
+    const rows = await this.tx.$queryRaw<(Row & {enterpriseId: string; state: string})[]>(sql`
+      SELECT id,enterprise_id AS enterpriseId,state,revision,body FROM multimodal_supervision_cases
+      WHERE tenant_id=${this.tenantId} AND enterprise_id IN (${join([...enterpriseIds])})
+      ORDER BY updated_at DESC,enterprise_id,id LIMIT 100 OFFSET ${offset}`);
+    return rows.map(row => {
+      const value = this.decode(SupervisionCaseSchema, row, row.enterpriseId);
+      if (value.state !== row.state || value.reference.enterpriseId !== row.enterpriseId)
+        throw new MultimodalError("state_conflict", "监管事项与原企业或状态不一致");
+      return value;
+    });
+  }
   async supervisionCase(enterpriseId: string, id: string) { return (await this.list("supervision", SupervisionCaseSchema, enterpriseId, sql`id=${id}`))[0]; }
   caseEvents(enterpriseId: string, caseId: string) { return this.list("event", SupervisionCaseEventSchema, enterpriseId, sql`case_id=${caseId}`).then(values => values.sort((left, right) => left.caseRevision - right.caseRevision)); }
   async saveCase(value: SupervisionCase, event: SupervisionCaseEvent, expectedRevision: number) {

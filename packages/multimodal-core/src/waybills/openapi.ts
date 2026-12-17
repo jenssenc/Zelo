@@ -26,8 +26,9 @@ export function waybillsOpenApiSchema(schema: z.ZodTypeAny): Record<string, unkn
   if (schema === SaveWaybill.options[1]) return required(coreOpenApiSchema(SaveWaybill.options[1].omit({ commissionId: true, reverseExecution: true })), "commissionId", noCommission);
   if (schema === SaveWaybill.options[2]) return required(coreOpenApiSchema(SaveWaybill.options[2].omit({ commissionId: true, projectExecution: true })), "commissionId", noCommission);
   if (schema === WaybillSchema || schema === SaveWaybill || schema === WaybillExecutionTaskSchema) {
-    const union = schema === WaybillSchema ? WaybillSchema : schema === SaveWaybill ? SaveWaybill : WaybillExecutionTaskSchema;
-    return { oneOf: union.options.map(option => waybillsOpenApiSchema(option) ?? coreOpenApiSchema(option)) };
+    const options = schema === WaybillSchema ? WaybillSchema.options
+      : schema === SaveWaybill ? SaveWaybill.options : WaybillExecutionTaskSchema.options;
+    return { oneOf: options.map(option => waybillsOpenApiSchema(option) ?? coreOpenApiSchema(option)) };
   }
   if (schema === WaybillRecordSchema) return { discriminator: { propertyName: "kind" }, oneOf: WaybillRecordSchema.options.map(option =>
     required(coreOpenApiSchema(option.omit({ value: true })), "value", waybillsOpenApiSchema(option.shape.value) ?? coreOpenApiSchema(option.shape.value))) };

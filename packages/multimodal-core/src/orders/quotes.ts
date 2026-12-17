@@ -54,6 +54,9 @@ export class OrdersQuotes {
       const seller = await workflow.enterprise(context, enterpriseId, "orders:manage", true, true);
       const { inquiry, demand, share, projectScope } = await this.source(context, parsed.inquiryId, enterpriseId);
       validateContractMeasurementTolerances(parsed.terms, payloadForShare(demand.payload, share.allocations));
+      const useTerms = parsed.terms.containerReturnTerms;
+      if (useTerms && (demand.payload.kind !== "transport" || new Set(useTerms.map(term => JSON.stringify([term.reference, term.version]))).size !== useTerms.length))
+        orderConflict("原用箱条款只能用于运输报价，约定编号和版本不能重复");
       if (inquiry.customerPartyId !== parsed.customerId || parsed.customerUserId !== demand.requesterUserId) orderConflict("报价客户须沿原询价受理关系，不能更换获益人");
       const customer = await workflow.customerParty(context, enterpriseId, parsed.customerId, demand.requesterUserId, false, true);
       const account = await context.store.directory.account(enterpriseId, parsed.collectionAccountId);

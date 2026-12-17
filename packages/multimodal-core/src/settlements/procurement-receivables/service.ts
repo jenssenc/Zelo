@@ -210,3 +210,4 @@ export class ProcurementReceivableService {
       occurredAt: basis.occurredAt, dueAt: basis.dueAt, evidence: basis.acceptanceEvidence, contractEffective: true };
   }
 }
+

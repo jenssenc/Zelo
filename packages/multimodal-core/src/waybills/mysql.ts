@@ -1,7 +1,7 @@
 /** 四类运单、趟次与资源占用使用同一租户原事务；全域操作号索引与原收据共同防跨模块重做。 */
 import { createHash } from "node:crypto";
 import { empty, join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
-import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
+import { EnterpriseSchema, Id, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../mysql";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
 import { WaybillRecordSchema, WaybillReceiptSchema, type WaybillRecord, type WaybillRecordKind, type WaybillRecordOf, type WaybillsQuery } from "./contracts";
@@ -80,8 +80,10 @@ export class MysqlWaybillsRepository implements WaybillsRepository {
   capacities(filter: { targetIds?: readonly string[]; tripId?: string; waybillId?: string; bookingId?: string }) {
     if (filter.targetIds?.length === 0) return Promise.resolve([]);
     if (!filter.targetIds?.length && !filter.tripId && !filter.waybillId && !filter.bookingId) throw new Error("容量观察须指定原资源或任务");
+    const waybillId = filter.waybillId ? Id.parse(filter.waybillId) : undefined;
     return this.related("capacity", sql`1=1 ${filter.targetIds?.length ? sql`AND c.target_id IN (${join([...filter.targetIds])})` : empty}
-      ${filter.tripId ? sql`AND c.trip_id=${filter.tripId}` : empty} ${filter.waybillId ? sql`AND c.waybill_id=${filter.waybillId}` : empty} ${filter.bookingId ? sql`AND c.booking_id=${filter.bookingId}` : empty}`);
+      ${filter.tripId ? sql`AND c.trip_id=${filter.tripId}` : empty} ${waybillId ? sql`AND (c.waybill_id=${waybillId}
+        OR JSON_SEARCH(v.body,'one',${waybillId},NULL,'$.value.boxShares[*].waybillIds[*]') IS NOT NULL)` : empty} ${filter.bookingId ? sql`AND c.booking_id=${filter.bookingId}` : empty}`);
   }
   async bookings(userId: string, query: BookingQuery) {
     const rows = await this.tx.$queryRaw<Array<Indexed & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},c.updated_at AS updatedAt

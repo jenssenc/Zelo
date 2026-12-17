@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
 import { BillingDecimal } from "../billing/contracts";
+import type { Charge, ChargeAdjustment } from "../settlements/contracts";
 import { chargeAmounts, moneyCents } from "../settlements/ledger";
 import { ConfirmInvoiceBasis, InvoiceBasisPreparationSchema, InvoiceBasisSchema, InvoiceId, VerifiedInvoiceBasisSchema,
   type InvoiceBasis } from "./contracts";
@@ -12,6 +13,11 @@ import { invoiceConflict, validateInvoiceAmounts, withinInvoiceAmounts } from ".
 import { assertVerifiedInvoiceBasis } from "./basis-scope";
 import { readInvoiceChargeIn } from "./read-authority";
 export { assertVerifiedInvoiceBasis } from "./basis-scope";
+
+type TaxParty = Pick<InvoiceBasis["header"]["seller"], "kind" | "legalName" | "taxId">;
+const fingerprint = (charge: Charge, adjustments: readonly ChargeAdjustment[], seller: TaxParty, buyer: TaxParty) => createHash("sha256")
+  .update(JSON.stringify({ charge, adjustments: [...adjustments].sort((a, b) => a.id.localeCompare(b.id)), seller, buyer })).digest("hex");
+const payableInvoiceFields = ({ revision, updatedAt, updatedBy, deductibleTax, taxEvidence, ...fields }: Charge) => JSON.stringify(fields);
 
 async function source(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string, chargeId: string) {
   InvoiceId.parse(enterpriseId); InvoiceId.parse(chargeId);
@@ -32,11 +38,12 @@ async function source(store: InvoiceStore, access: InvoiceAccess, enterpriseId: 
     ? charge.contractPricing.benefits.remainingDiscountGross : benefitLine?.discountGross;
   if (charge.benefits && !benefitLine) invoiceConflict("原费用缺少对应优惠行，不能推定折后税基");
   // 原优惠按含税折后金额反算；未抵扣行仍保留原计价口径，不因当前券配置改变。
-  const priceBasis = charge.amountAuthority === "core_calculation" && snapshot
+  const contractPrice = charge.contractPricing?.kind === "fixed_total" && charge.contractPricing.revisedTotal;
+  const priceBasis = (charge.amountAuthority === "core_calculation" || contractPrice) && snapshot
     ? discountGross && moneyCents(discountGross) > 0n ? "inclusive" as const : snapshot.rule.priceBasis : null;
   const tax = snapshot ? { category: snapshot.tax.taxCategory, treatment: snapshot.tax.treatment, rate: snapshot.tax.rate, rounding: snapshot.tax.rounding } : null;
-  const sourceFingerprint = createHash("sha256").update(JSON.stringify({ charge, adjustments: [...adjustments].sort((a, b) => a.id.localeCompare(b.id)), seller, buyer })).digest("hex");
-  return { charge, enterprise, seller, buyer, amounts, tax, priceBasis, sellerTaxpayerIdentity: snapshot?.tax.taxpayerIdentity ?? null, sourceFingerprint };
+  const sourceFingerprint = fingerprint(charge, adjustments, seller, buyer);
+  return { charge, enterprise, seller, buyer, adjustments, amounts, tax, priceBasis, sellerTaxpayerIdentity: snapshot?.tax.taxpayerIdentity ?? null, sourceFingerprint };
 }
 async function latestBasis(store: InvoiceStore, tenantId: string, enterpriseId: string, chargeId: string) {
   const records = await store.invoices.verifiedBases(enterpriseId, chargeId);
@@ -47,12 +54,19 @@ async function latestBasis(store: InvoiceStore, tenantId: string, enterpriseId: 
   }
   return { records: sorted, latest: sorted.at(-1) };
 }
-/** 供InvoiceSources.basis直接消费；当前费用或主体已变更时拒绝沿用，绝不把当前配置覆盖旧版本。 */
+/** 来票匹配与后续抵扣是独立事实；旧依据只在原金额、调整及主体完全相同的情况下继续有效。 */
 export async function readVerifiedInvoiceBasis(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string, chargeId: string): Promise<InvoiceBasis | undefined> {
   const current = await source(store, access, enterpriseId, chargeId), { latest } = await latestBasis(store, access.tenantId, enterpriseId, chargeId);
   if (!latest) return;
-  if (latest.sourceFingerprint !== current.sourceFingerprint || latest.basis.chargeRevision !== current.charge.revision) invoiceConflict("实际费用或主体已变化，须人工重新核实开票依据");
-  return latest.basis;
+  if (latest.sourceFingerprint === current.sourceFingerprint && latest.basis.chargeRevision === current.charge.revision) return latest.basis;
+  if (current.charge.direction === "payable" && current.charge.deductibleTax !== null && current.charge.taxEvidence !== null
+    && latest.basis.direction === "incoming" && latest.basis.chargeRevision < current.charge.revision) {
+    const original = await store.invoices.basisPayableRevision?.(enterpriseId, chargeId, latest.basis.chargeRevision);
+    // 原指纹继续覆盖完整调整集合及双方资料；即使折让和补收刚好相抵，也不能视作仅登记抵扣。
+    if (original?.revision === latest.basis.chargeRevision && payableInvoiceFields(original) === payableInvoiceFields(current.charge)
+      && latest.sourceFingerprint === fingerprint(original, current.adjustments, current.seller, current.buyer)) return latest.basis;
+  }
+  return invoiceConflict("实际费用或主体已变化，或缺少原采购修订收据，须人工重新核实开票依据");
 }
 export class InvoiceBasisService {
   constructor(private readonly runner: InvoiceContextRunner) {}

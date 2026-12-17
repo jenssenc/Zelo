@@ -3,6 +3,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { MultimodalError } from "../../contracts";
 import { multimodalNative, type MultimodalSqlTransaction } from "../../mysql";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
+import type { Charge } from "../../settlements/contracts";
 import type { SettlementContextRunner, SettlementContext } from "../../settlements/context";
 import type { SettlementSources, SettlementStoredReceipt } from "../../settlements/ports";
 import { decodeSettlementResult } from "../../settlements/receipts";
@@ -10,7 +11,7 @@ import type { InvoiceContext, InvoiceContextRunner } from "../context";
 import type { InvoiceChangeParticipant, InvoiceEnterpriseReader, InvoiceSources, InvoiceStoredReceipt } from "../ports";
 import { decodeInvoiceResult } from "../receipts";
 import { createInvoiceRedCorrectionTasks } from "./index";
-import { confirmedSalesChargeIds, invoiceChangedChargeIds, previousInvoiceChargeIds } from "./changes";
+import { confirmedSalesChargeIds, invoiceChangedChargeIds, previousInvoiceChargeIds, returnUnsentBlueRequestsIn } from "./changes";
 
 export interface InvoiceRedCorrectionModuleContext {
   execution: MultimodalExecution; visible: InvoiceEnterpriseReader; clock: () => Date;
@@ -21,30 +22,30 @@ type Origin = { native: MultimodalSqlTransaction; domain: "invoice" | "settlemen
 export function createInvoiceRedCorrectionServices(options: InvoiceRedCorrectionModuleContext) {
   const activeOrigins = new WeakMap<InvoiceContext, Origin>();
   const nativeIn = (context: InvoiceContext) => multimodalNative(context.store as MultimodalRepository);
+  async function assertOriginIn(context: InvoiceContext, native: MultimodalSqlTransaction, origin: { operationId: string; chargeId: string }) {
+    const current = activeOrigins.get(context);
+    if (!current || current.native !== native || native !== nativeIn(context) || origin.operationId !== current.operationId
+      || !current.chargeIds.has(origin.chargeId) || context.write !== true || context.access.principal?.audience !== "operator"
+      || context.access.principal.subjectId !== context.access.userId || context.access.principal.tenantId !== context.access.tenantId)
+      throw new MultimodalError("denied", "红冲观察缺少当前获权原动作及准确费用");
+    await current.authorize();
+    const stored = await context.store.receipt(origin.operationId);
+    if (!stored || stored.actorId !== context.access.userId || stored.operationId !== current.operationId || stored.fingerprint !== current.fingerprint
+      || stored.enterprise.id !== context.enterprise.id || stored.enterprise.tenantId !== context.access.tenantId)
+      throw new MultimodalError("operation_conflict", "红冲观察与本次原操作收据不一致");
+    const result = current.domain === "invoice" ? decodeInvoiceResult(stored.invoice, context.access.tenantId, context.enterprise.id)
+      : decodeSettlementResult((stored as SettlementStoredReceipt).settlement, context.access.tenantId, context.enterprise.id);
+    if (!result || requestFingerprint(result) !== current.resultFingerprint) throw new MultimodalError("operation_conflict", "红冲观察的原领域结果已变化");
+  }
   const invoiceRedCorrectionTasks = createInvoiceRedCorrectionTasks({ execution: options.execution, visible: options.visible,
     sources: options.invoiceSources, clock: options.clock, nativeIn,
     async repositoriesIn(context, native) {
       const store = context.store as MultimodalRepository;
       if (native !== nativeIn(context) || !store.invoiceRedTasks) throw new MultimodalError("denied", "原红冲仓储尚未绑定本事务");
       return { native, tenantId: context.access.tenantId, store, tasks: store.invoiceRedTasks };
-    },
-    async assertOriginIn(context, native, origin) {
-      const current = activeOrigins.get(context);
-      if (!current || current.native !== native || native !== nativeIn(context) || origin.operationId !== current.operationId
-        || !current.chargeIds.has(origin.chargeId) || context.write !== true || context.access.principal?.audience !== "operator"
-        || context.access.principal.subjectId !== context.access.userId || context.access.principal.tenantId !== context.access.tenantId)
-        throw new MultimodalError("denied", "红冲观察缺少当前获权原动作及准确费用");
-      await current.authorize();
-      const stored = await context.store.receipt(origin.operationId);
-      if (!stored || stored.actorId !== context.access.userId || stored.operationId !== current.operationId || stored.fingerprint !== current.fingerprint
-        || stored.enterprise.id !== context.enterprise.id || stored.enterprise.tenantId !== context.access.tenantId)
-        throw new MultimodalError("operation_conflict", "红冲观察与本次原操作收据不一致");
-      const result = current.domain === "invoice" ? decodeInvoiceResult(stored.invoice, context.access.tenantId, context.enterprise.id)
-        : decodeSettlementResult((stored as SettlementStoredReceipt).settlement, context.access.tenantId, context.enterprise.id);
-      if (!result || requestFingerprint(result) !== current.resultFingerprint) throw new MultimodalError("operation_conflict", "红冲观察的原领域结果已变化");
-    } });
+    }, assertOriginIn });
   async function observe(context: InvoiceContext, domain: Origin["domain"], receipt: InvoiceStoredReceipt | SettlementStoredReceipt,
-    ids: readonly string[], authorize: Origin["authorize"]) {
+    ids: readonly string[], authorize: Origin["authorize"], credit?: { charge: Charge; adjustmentId: string }) {
     if (activeOrigins.has(context)) throw new MultimodalError("state_conflict", "同一原红冲观察不能重入");
     const selected = await confirmedSalesChargeIds(context, options.invoiceSources, ids);
     const result = domain === "invoice" ? decodeInvoiceResult((receipt as InvoiceStoredReceipt).invoice, context.access.tenantId, context.enterprise.id)
@@ -52,7 +53,13 @@ export function createInvoiceRedCorrectionServices(options: InvoiceRedCorrection
     if (!result) throw new MultimodalError("operation_conflict", "原动作缺少准确领域收据");
     activeOrigins.set(context, { native: nativeIn(context), domain, operationId: receipt.operationId, fingerprint: receipt.fingerprint,
       resultFingerprint: requestFingerprint(result), chargeIds: new Set(selected), authorize });
-    try { for (const chargeId of selected) await invoiceRedCorrectionTasks.observeIn(context, chargeId, receipt.operationId); }
+    try {
+      if (credit) {
+        await assertOriginIn(context, nativeIn(context), { operationId: receipt.operationId, chargeId: credit.charge.id });
+        await returnUnsentBlueRequestsIn(options.invoiceRunner, context, credit.charge, credit.adjustmentId, receipt.operationId);
+      }
+      for (const chargeId of selected) await invoiceRedCorrectionTasks.observeIn(context, chargeId, receipt.operationId);
+    }
     finally { activeOrigins.delete(context); }
   }
   const invoiceChanges: InvoiceChangeParticipant = {
@@ -76,8 +83,13 @@ export function createInvoiceRedCorrectionServices(options: InvoiceRedCorrection
       await invoiceRedCorrectionTasks.assertFinancialSettlementIn(await invoiceContext(context), result.value.business); return;
     }
     const ids = result.kind === "charge" ? [result.value.id] : result.kind === "statement" ? result.value.lines.map(line => line.chargeId) : [];
+    const credit = context.postedChargeCreditId && result.kind === "charge" && result.value.direction === "receivable"
+      && change.permission === "settlements:confirm" && change.action === `charge-adjust:${result.value.id}` && result.adjustment?.kind === "credit"
+      && result.adjustment.id === context.postedChargeCreditId && result.adjustment.chargeId === result.value.id
+      ? { charge: result.value, adjustmentId: result.adjustment.id } : undefined;
+    if (context.postedChargeCreditId && !credit) throw new MultimodalError("operation_conflict", "本次调减与原费用收据不一致");
     if (ids.length) await observe(await invoiceContext(context), "settlement", change.receipt, ids,
-      () => options.settlementRunner.authorize(context, change.permission, true));
+      () => options.settlementRunner.authorize(context, change.permission, true), credit);
   };
   const invoiceCloseout: NonNullable<SettlementSources["invoiceCloseout"]> = async (store, access, enterpriseId, business, original) => {
     const projected = await invoiceRedCorrectionTasks.wrapCloseoutSource(async () => original,

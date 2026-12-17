@@ -1,17 +1,66 @@
 /** 双方对账独立于资金核销；提交占有效归集额度，替代与释放原归集在同一事务，保留原账单。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
-import { ConfirmStatement, DisputeStatement, SaveStatement, SettlementQuery, StatementSchema, SubmitStatement, type LegalPartySnapshot, type SettlementResult, type Statement } from "./contracts";
+import { ConfirmStatement, DisputeStatement, SaveStatement, StatementListQuery, StatementPage, StatementSchema, SubmitStatement, type LegalPartySnapshot,
+  type SettlementResult, type Statement, type StatementPaymentSummary } from "./contracts";
 import type { SettlementContext, SettlementContextRunner } from "./context";
+import type { SettlementStore } from "./ports";
 import { assertSettlementReceiptAuthority } from "./receipt-authority";
 import { readSettlementScopeIn } from "./list-scope/service";
 import { chargeAmounts, moneyCents, positiveMoney, requirePositiveAmount, settlementConflict } from "./ledger";
-import { statementChargeCapacity } from "./statement-amounts";
+import { activeStatement, readObservedStatementPaymentIn, statementChargeCapacity } from "./statement-amounts";
+import type { StatementDisputeRepository } from "./statement-disputes/ports";
 export class SettlementStatementService {
   constructor(private readonly runner: SettlementContextRunner) {}
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = SettlementQuery.parse(input); return this.runner.read(principal, enterpriseId, async context =>
-      context.store.settlements.statements(enterpriseId, query, await readSettlementScopeIn(context, this.runner.sources)));
+    const { payment, paymentStatus, ...query } = StatementListQuery.parse(input);
+    if (query.from && query.until && Date.parse(query.from) >= Date.parse(query.until)) settlementConflict("账单登记期间的截止时间须晚于起始时间");
+    return this.runner.read(principal, enterpriseId, async context => {
+      const repository = context.store.settlements, scope = await readSettlementScopeIn(context, this.runner.sources);
+      if (!payment && !paymentStatus) return repository.statements(enterpriseId, query, scope);
+      const disputes = (context.store as SettlementStore & { statementDisputes?: StatementDisputeRepository }).statementDisputes;
+      const rows: Statement[] = [], payments: { statementId: string; payment: StatementPaymentSummary | null }[] = [];
+      const retain = (statement: Statement, projection: StatementPaymentSummary | null) => {
+        rows.push(statement); payments.push({ statementId: statement.id, payment: projection });
+      };
+      let total = 0;
+      if (!paymentStatus) {
+        const page = await repository.statements(enterpriseId, query, scope);
+        total = page.total;
+        for (const statement of page.rows) retain(statement, await this.currentPayment(context, statement, disputes));
+      } else {
+        // 原Native共享租户锁内续读已授权候选，只对匹配的账单计数；不在某一原始页上筛出残缺总数。
+        const batch = 100;
+        let after: Pick<Statement, "createdAt" | "id"> | undefined;
+        for (;;) {
+          const candidates = await repository.statementPaymentCandidates(enterpriseId, { ...query, offset: 0, limit: batch }, scope, after);
+          if (candidates.length > batch) return settlementConflict("付款状态候选越出原分页界限");
+          for (const statement of candidates) {
+            const date = Date.parse(statement.createdAt), previous = after ? Date.parse(after.createdAt) : null;
+            if (!activeStatement(statement) || after && previous !== null && (date > previous || date === previous && statement.id >= after.id))
+              return settlementConflict("付款状态候选缺少连续有效原账单");
+            after = { createdAt: statement.createdAt, id: statement.id };
+            const projection = await this.currentPayment(context, statement, disputes);
+            if ((projection?.status ?? "needs_review") !== paymentStatus) continue;
+            if (total >= query.offset && rows.length < query.limit) retain(statement, projection);
+            total++;
+          }
+          if (candidates.length < batch) break;
+        }
+      }
+      await this.runner.authorize(context, "settlements:read");
+      return StatementPage.parse({ rows, total, payments });
+    });
+  }
+  private async currentPayment(context: SettlementContext, statement: Statement, disputes?: StatementDisputeRepository): Promise<StatementPaymentSummary | null> {
+    if (statement.tenantId !== context.access.tenantId || statement.enterpriseId !== context.enterprise.id)
+      throw new MultimodalError("denied", "账单越出当前企业范围");
+    if (!activeStatement(statement)) return null;
+    await this.assertChangeAccess(context, statement);
+    const balance = await readObservedStatementPaymentIn(context, statement, disputes);
+    if (!balance) return null;
+    const { lines, ...summary } = balance;
+    return summary;
   }
   async find(context: SettlementContext, id: string) {
     Id.parse(id); const value = await context.store.settlements.statement(context.enterprise.id, id);

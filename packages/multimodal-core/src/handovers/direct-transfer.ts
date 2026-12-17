@@ -11,6 +11,7 @@ import { ConfirmProjectDirectTransfer, DirectTransferPending, DirectTransferTarg
 import type { HandoversLifecycle } from "./handover";
 import type { HandoversContext } from "./ports";
 import type { WaybillReceipt } from "../waybills/contracts";
+import { directBoxChoicesIn, isLegacyBoxWaybill, legacyDirectBoxFlowIn } from "./direct-box-transfer";
 
 const hasContainerCargo = (line: WaybillCargoLine) => line.containerIds.length > 0 || line.containerType !== null || line.unit === "container";
 
@@ -31,7 +32,8 @@ export class ProjectDirectTransfers {
       const context = workflow.context(principal, { store, access }), load = workflow.dependencies.directLoad;
       await workflow.enterprise(context, enterpriseId, "handovers:confirm", true);
       if (!load) return planConflict("原运单直接装载参加者尚未接入");
-      return load.loadDirectIn(context, enterpriseId, command, previous => this.handovers.confirmDirectSourcesIn(context, enterpriseId, previous, command));
+      return load.loadDirectIn(context, enterpriseId, command, previous => this.handovers.confirmDirectSourcesIn(context, enterpriseId, previous, command),
+        (previous, trip) => this.handovers.prepareDirectBoxesIn(context, enterpriseId, previous, trip, command));
     });
   }
 
@@ -39,9 +41,23 @@ export class ProjectDirectTransfers {
     const { workflow } = this, query = DirectTransferTargetsQuery.parse(input);
     return workflow.execution.run({ principal, permission: "handovers:read", purpose: "business", write: false }, async (store, access) => {
       const context = workflow.context(principal, { store, access }); await workflow.enterprise(context, enterpriseId, "handovers:read");
-      const { waybill, project, segment } = await workflow.waybill(context, waybillId);
-      if (!project || waybill.operatorEnterpriseId !== enterpriseId || waybill.state !== "arrived" || !waybill.arrivedAt)
-        return handoverDenied("只可从本企业原项目已到达运单准备交出");
+      const { waybill, project, reverse, segment, commission } = await workflow.waybill(context, waybillId);
+      if (reverse || waybill.operatorEnterpriseId !== enterpriseId || waybill.state !== "arrived" || !waybill.arrivedAt)
+        return handoverDenied("只可从本企业原已到达正向运单准备交出");
+      if (!project) {
+        const boxes = commission?.state === "accepted" ? await directBoxChoicesIn(context, workflow, waybill) : [], rows: DirectTransferTargets["rows"] = [];
+        if (boxes.length) for (const target of await store.waybills.waybills({ orderId: waybill.orderId })) {
+          if (target.state !== "draft" || target.tripId || !target.cargo.some(line => boxes.some(box => line.containerIds.includes(box.container.id)))
+            || !await legacyDirectBoxFlowIn(context, waybill, target)) continue;
+          const next = await workflow.waybill(context, target.id), receiver = await store.find(target.operatorEnterpriseId);
+          if (next.order.state !== "customer_confirmed" || !next.commission || next.commission.state !== "accepted" || !next.commission.issuedAt
+            || next.commission.arrangement === "delegated" && !next.commission.supplierEnterpriseId || !receiver || receiver.tenantId !== access.tenantId) continue;
+          rows.push({ waybillId: target.id, revision: target.revision, number: target.number, enterpriseId: receiver.id, legalName: receiver.legalName,
+            commissionId: target.commissionId, cargo: target.cargo.map(({ lineId, unit, quantity }) => ({ lineId, unit, quantity })) });
+        }
+        return DirectTransferTargets.parse({ source: { revision: waybill.revision, arrivedAt: waybill.arrivedAt, positions: [], boxes }, total: rows.length,
+          rows: rows.slice(query.offset, query.offset + query.limit) });
+      }
       const { positions, reservations, holds } = await workflow.cargoFacts(context, waybill.orderId);
       const source = { revision: waybill.revision, arrivedAt: waybill.arrivedAt, positions: positions.flatMap(position => {
         if (!("projectId" in position) || position.contractId !== waybill.orderId || position.custodianEnterpriseId !== enterpriseId
@@ -73,18 +89,21 @@ export class ProjectDirectTransfers {
     const { workflow } = this;
     return workflow.execution.run({ principal, permission: "handovers:read", purpose: "business", write: false }, async (store, access) => {
       const context = workflow.context(principal, { store, access }); await workflow.enterprise(context, enterpriseId, "handovers:read");
-      const { waybill, project } = await workflow.waybill(context, waybillId);
-      if (!project || waybill.operatorEnterpriseId !== enterpriseId || waybill.state !== "draft" || waybill.railwayService === "bulk_request" || !project.flow.sources.length)
-        return handoverDenied("只可读取本企业原项目下段草稿的待收过驳");
+      const { waybill, project, reverse, commission } = await workflow.waybill(context, waybillId);
+      if (reverse || waybill.operatorEnterpriseId !== enterpriseId || waybill.state !== "draft" || waybill.railwayService === "bulk_request"
+        || (project ? !project.flow.sources.length : !isLegacyBoxWaybill(waybill) || commission?.state !== "accepted"))
+        return handoverDenied("只可读取本企业原下段草稿的待收过驳");
       const rows: DirectTransferPending["rows"] = [];
-      for (const value of await store.handovers.projectRecords(project.project.id, "handover")) {
+      const handovers = project ? await store.handovers.projectRecords(project.project.id, "handover") : await store.handovers.records(waybill.orderId, "handover");
+      for (const value of handovers) {
         if (value.state !== "submitted" || value.directTarget?.waybillId !== waybill.id) continue;
         await workflow.assertReadIn(context, { kind: "handover", value }, enterpriseId);
         const { waybill: original } = await workflow.arrivedHandoverSourceIn(context, value), sender = await store.find(value.operatorEnterpriseId);
         if (!sender || sender.tenantId !== access.tenantId || value.directTarget.revision !== waybill.revision)
           return planConflict("待收过驳的原上下段版本已变化，须先撤回或拒绝旧交出");
-        const { id, revision, waybillId, operatorEnterpriseId, node, lines, occurredAt, evidence, photos } = value;
-        rows.push({ id, revision, waybillId, operatorEnterpriseId, node, lines, occurredAt, evidence, photos, legalName: sender.legalName, waybillNumber: original.number });
+        const { id, revision, waybillId, operatorEnterpriseId, node, lines, occurredAt, evidence, photos, wholeBoxTransfer } = value;
+        rows.push({ id, revision, waybillId, operatorEnterpriseId, node, lines, occurredAt, evidence, photos,
+          ...(wholeBoxTransfer ? { wholeBoxTransfer } : {}), legalName: sender.legalName, waybillNumber: original.number });
       }
       return DirectTransferPending.parse({ waybillId: waybill.id, revision: waybill.revision, rows });
     });

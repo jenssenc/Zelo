@@ -1,7 +1,7 @@
 /** 普通财务选择只投影已获权的原对象；不计算余额或授权，也不把报价当实际入账。 */
 import { contractFeeReductions, fixedTotalQuantityChange } from "../../src/billing/contract-line-pricing";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
-import { ChargeDetailSchema, ChargePage, type BusinessReference, type FeeSourceReference } from "../../src/settlements/contracts";
+import { ChargeDetailSchema, ChargePage, MovementDetailSchema, MovementPage, type BusinessReference, type FeeSourceReference } from "../../src/settlements/contracts";
 
 export interface FinanceSelectionScope { tenantId: string; enterpriseId: string }
 export interface ChargeSelectionScope extends FinanceSelectionScope { counterpartyId?: string; direction?: "receivable" | "payable"; business?: BusinessReference }
@@ -45,5 +45,18 @@ export function selectedCharge(input: unknown, scope: ChargeSelectionScope & { c
     || scope.counterpartyId && charge.counterpartyId !== scope.counterpartyId || scope.direction && charge.direction !== scope.direction
     || scope.business && (charge.business.kind !== scope.business.kind || charge.business.id !== scope.business.id))
     throw new Error("所选费用不属于当前已确认账务范围，请重新选择");
+  return detail;
+}
+export function movementSelectionPage(input: unknown, scope: FinanceSelectionScope) {
+  const page = MovementPage.parse(input);
+  if (page.rows.some(row => row.tenantId !== scope.tenantId || row.enterpriseId !== scope.enterpriseId))
+    throw new Error("收付款凭证不属于当前租户和企业");
+  return { ...page, rows: page.rows.filter(row => row.state !== "rejected") };
+}
+export function selectedMovement(input: unknown, scope: FinanceSelectionScope & { movementId: string }) {
+  const detail = MovementDetailSchema.parse(input), value = detail.movement;
+  if (value.tenantId !== scope.tenantId || value.enterpriseId !== scope.enterpriseId || value.id !== scope.movementId
+    || value.state === "rejected" || detail.balance.movementId !== value.id)
+    throw new Error("所选收付款凭证不属于当前可核对范围");
   return detail;
 }

@@ -8,7 +8,8 @@ import { ClientRecordId, currentFinance, customerPath, financeScope, financeSour
 import { InvoiceAttachment } from "./contracts";
 import { createInvoiceRequestClientActions, invoiceAmountInput } from "./request-maintenance-client";
 import { CustomerBusinessInvoicesSchema, CustomerInvoiceBookSchema, CustomerInvoiceOptionsSchema, CustomerInvoiceReceiptLookupSchema,
-  CustomerInvoiceReceiptSchema, CustomerInvoiceRequestSchema, RecordCustomerInvoiceDownload, SubmitCustomerInvoice } from "./customer-contracts";
+  CustomerInvoiceReceiptSchema, CustomerInvoiceRequestSchema, CustomerInvoiceSelectionIds, RecordCustomerInvoiceDownload, SubmitCustomerInvoice,
+  customerInvoiceOptionEligible, type CustomerInvoiceOption } from "./customer-contracts";
 export const INVOICE_CLIENT_ROUTES = { business: "finance-invoices", book: "finance-invoice", request: "finance-invoice-request", submit: "finance-invoice-submit" } as const;
 export interface InvoiceClientFiles {
   /** 原公共文件准备只固定引用；不得在prepare中下载或把HTTP成功当下载完成。 */
@@ -19,30 +20,71 @@ export interface InvoiceClientFiles {
 const routes = INVOICE_CLIENT_ROUTES, businessReference = (request: ClientPageRequest) => BusinessReference.parse({ kind: request.params.businessKind, id: request.params.businessId });
 const SubmissionBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, business: BusinessReference,
   lines: SubmitCustomerInvoice.shape.lines, requireAmounts: z.boolean() }).strict();
+const MergeSubmissionBasis = SubmissionBasis.omit({ lines: true, requireAmounts: true }).extend({ mergeAnchorId: ClientRecordId,
+  selection: z.string().regex(/^[0-9a-f]{64}$/),
+  lines: z.array(SubmitCustomerInvoice.shape.lines.element.required({ selectionFingerprint: true }).extend({ requireAmounts: z.boolean() }).strict()).min(2).max(100) }).strict();
 export const CustomerInvoiceFileBasis = z.object({ enterpriseId: ClientRecordId, customerId: ClientRecordId, bookId: ClientRecordId, attachment: InvoiceAttachment,
   attachmentTargets: CustomerInvoiceBookSchema.shape.attachmentTargets }).strict();
 const DownloadBasis = CustomerInvoiceFileBasis;
 const amounts = (value: { net: string; tax: string; gross: string }) => `含税 ${value.gross} 元；未税 ${value.net} 元；税额 ${value.tax} 元`;
+const amountFields = ["net", "tax", "gross"] as const;
+type InvoiceOption = z.infer<typeof CustomerInvoiceOption>;
+const lineDetail = (line: InvoiceOption) => `原价税余额：${amounts(line.quota.available)}；${line.quota.dispute
+  ? `对账争议冻结含税 ${line.quota.dispute.disputedGross} 元；本次新增蓝票含税上限 ${line.quota.dispute.availableGross} 元${line.quota.dispute.resolutionPending ? "；对账往返尚未办结" : ""}`
+  : "争议来源尚未核实，暂不可申请"}；${line.header.buyer.legalName}；额度来源更新 ${line.quotaSource.sourceUpdatedAt ?? "未记录"}${line.quota.reasons.length ? `；${line.quota.reasons.join("；")}` : ""}`;
+const mergeLineDetail = (line: InvoiceOption & { business: z.infer<typeof BusinessReference> }) =>
+  `${line.business.kind === "transport" ? "运输" : "独立服务"} · ${line.serviceName}；${lineDetail(line)}`;
+const requireAmounts = (line: InvoiceOption) => line.quota.dispute?.availableGross !== line.quota.available.gross;
+function selectionIds(anchor: string, value?: string) {
+  const ids = CustomerInvoiceSelectionIds.parse(value ? value.split(",") : [anchor]);
+  if (ids[0] !== anchor || new Set(ids).size !== ids.length) throw new ClientError("unavailable");
+  return ids;
+}
+async function chargeSetFingerprint(ids: readonly string[]) {
+  if (new Set(ids).size !== ids.length) throw new ClientError("unavailable");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode([...ids].sort().join(",")));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+function mergedAmounts(lines: z.infer<typeof MergeSubmissionBasis>["lines"], values: Readonly<Record<string, string>>) {
+  if (amountFields.some(field => values[field]?.trim())) throw new Error("合票请在逐行价税栏填写。");
+  const specified = new Map<number, readonly [string, string, string]>();
+  for (const line of (values.lineAmounts ?? "").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const [number, net, tax, gross, ...rest] = line.split("|").map(part => part.trim()), index = Number(number);
+    if (!/^[1-9]\d*$/.test(number ?? "") || index > lines.length || !net || !tax || !gross || rest.length || specified.has(index))
+      throw new Error("每行请填写“已选序号 | 未税额 | 税额 | 含税额”，序号不得重复。");
+    specified.set(index, [net, tax, gross]);
+  }
+  return lines.map((line, index) => {
+    const adjusted = specified.get(index + 1);
+    if (!adjusted && line.requireAmounts) throw new Error(`已选第 ${index + 1} 行受争议额度限制，请明确填写三项金额。`);
+    return { chargeId: line.chargeId, selectionFingerprint: line.selectionFingerprint, amounts: {
+      net: invoiceAmountInput(adjusted?.[0], line.amounts.net), tax: invoiceAmountInput(adjusted?.[1], line.amounts.tax),
+      gross: invoiceAmountInput(adjusted?.[2], line.amounts.gross) } };
+  });
+}
 const status: Record<string, string> = { draft: "草稿", submitted: "待审核", returned: "已退回", approved: "已批准", issuing: "外部办理中", unknown: "原结果待核", completed: "已完成", failed: "确定失败", withdrawn: "已撤回", matched: "已匹配", voided: "已作废", quarantined: "差异待核", corrected: "已更正" };
 export function createInvoicesClientPort(http: FinanceClientRequest, files: InvoiceClientFiles) {
   const referenceTarget = (reference: ClientOperationReference) => {
     const target = financeTarget(reference);
-    if (!(reference.routeId === routes.submit && reference.actionId === "submit-invoice" && target.kind === "invoice-charge"
+    if (!(reference.routeId === routes.submit && reference.actionId === "submit-invoice" && (target.kind === "invoice-charge" || target.kind === "invoice-merge" && target.selection)
       || reference.routeId === routes.book && reference.actionId === "download-original" && target.kind === "invoice-book")) throw new ClientError("denied");
     return target;
   };
-  const project = (raw: unknown, reference: ClientOperationReference): ClientOperationResult => {
+  const project = async (raw: unknown, reference: ClientOperationReference): Promise<ClientOperationResult> => {
     const target = referenceTarget(reference), receipt = CustomerInvoiceReceiptSchema.parse(raw); sameFinanceScope(receipt, target);
-    if (receipt.operationId !== reference.operationKey || receipt.kind !== (target.kind === "invoice-charge" ? "request" : "download")
-      || receipt.state !== (target.kind === "invoice-charge" ? "submitted" : "confirmed")
-      || target.kind === "invoice-charge" && !receipt.chargeIds.includes(target.id)
-      || target.kind === "invoice-book" && receipt.bookId !== target.id) throw new ClientError("unavailable");
+    if (receipt.operationId !== reference.operationKey || receipt.kind !== (target.kind === "invoice-book" ? "download" : "request")
+      || receipt.state !== (target.kind === "invoice-book" ? "confirmed" : "submitted")
+      || target.kind !== "invoice-book" && !receipt.chargeIds.includes(target.id)
+      || target.kind === "invoice-book" && receipt.bookId !== target.id
+      || target.kind === "invoice-merge" && await chargeSetFingerprint(receipt.chargeIds) !== target.selection) throw new ClientError("unavailable");
     return { status: "recorded", reference, message: receipt.kind === "request" ? "开票申请已提交，待企业审核；当前并未开具税务发票。" : "原公共文件下载完成依据已核实记录。" };
   };
   const readReceipt: ClientAction["readReceipt"] = async (reference, scope, lifetime) => {
     const target = referenceTarget(reference), value = CustomerInvoiceReceiptLookupSchema.parse(await readFinance(http,
       `${customerPath(target)}/invoices/operations/${reference.operationKey}`, scope, lifetime));
-    return value.status === "recorded" ? project(value.receipt, reference) : { status: "unknown", reference };
+    if (value.status !== "recorded") return { status: "unknown", reference };
+    const result = await project(value.receipt, reference); currentFinance(scope, lifetime); return result;
   };
   const business: ClientRoute["load"] = async (request, scope, lifetime) => {
     const target = financeScope(request), business = businessReference(request), params = { ...target, businessKind: business.kind, businessId: business.id };
@@ -86,32 +128,67 @@ export function createInvoicesClientPort(http: FinanceClientRequest, files: Invo
           destination: { routeId: routes.book, params: { ...target, id, attachmentId: item.attachmentId } } }))] };
   };
   const submit: ClientRoute["load"] = async (request, scope, lifetime) => {
-    const target = financeScope(request), business = businessReference(request), value = CustomerInvoiceOptionsSchema.parse(await readFinance(http,
-      `${customerPath(target)}/invoices/options`, scope, lifetime, business)); sameFinanceScope(value, target);
+    const target = financeScope(request), business = businessReference(request), mergeAnchorId = request.params.mergeAnchorId,
+      after = request.params.after, ids = mergeAnchorId ? selectionIds(mergeAnchorId, request.params.selected) : undefined;
+    const value = CustomerInvoiceOptionsSchema.parse(await readFinance(http, `${customerPath(target)}/invoices/options`, scope, lifetime,
+      { ...business, ...(ids ? { mergeAnchorId, ...(after ? { after: ClientRecordId.parse(after) } : {}), selected: ids.join(",") } : {}) }));
+    sameFinanceScope(value, target);
     if (value.business.kind !== business.kind || value.business.id !== business.id) throw new ClientError("unavailable");
+    const params = { ...target, businessKind: business.kind, businessId: business.id };
+    if (ids) {
+      const merge = value.merge;
+      if (!merge || merge.anchorId !== mergeAnchorId || merge.selected.map(line => line.chargeId).join(",") !== ids.join(",")
+        || merge.selected[0].business.id !== business.id || merge.selected[0].business.kind !== business.kind) throw new ClientError("unavailable");
+      const destination = (selected: readonly string[], page?: string) => ({ routeId: routes.submit,
+        params: { ...params, mergeAnchorId: merge.anchorId, selected: selected.join(","), ...(page ? { after: page } : {}) } });
+      const canSubmit = ids.length >= 2 && merge.selected.every(customerInvoiceOptionEligible);
+      const items: ClientItem[] = [
+        { id: "single", title: "返回单笔申请", destination: { routeId: routes.submit, params: { ...params, chargeId: merge.anchorId } } },
+        ...merge.selected.map((line, index) => ({ id: `selected-${line.chargeId}`, title: `已选 ${index + 1} · ${line.chargeName}`,
+          detail: mergeLineDetail(line), status: !customerInvoiceOptionEligible(line) ? "现不可申请" : index ? "移除此费用" : "起始费用",
+          ...(index ? { destination: destination(ids.filter(id => id !== line.chargeId), after) } : {}) })),
+        ...merge.candidates.map(line => ({ id: `candidate-${line.chargeId}`, title: line.chargeName, detail: mergeLineDetail(line),
+          status: ids.length < 100 ? "加入合票" : "已选满 100 笔",
+          ...(ids.length < 100 ? { destination: destination([...ids, line.chargeId], after) } : {}) })),
+        ...(!merge.candidates.length ? [{ id: "no-candidates", title: "本页没有其他可合并的费用" }] : []),
+        ...(after ? [{ id: "first", title: "回到候选首页", destination: destination(ids) }] : []),
+        ...(merge.nextAfter ? [{ id: "next", title: "更多可合票费用", destination: destination(ids, merge.nextAfter) }] : [])
+      ];
+      const selection = canSubmit ? await chargeSetFingerprint(ids) : undefined; currentFinance(scope, lifetime);
+      return { title: "合并申请开票", description: `${merge.selected[0].header.seller.legalName} → ${merge.selected[0].header.buyer.legalName}；已选 ${ids.length} 笔。选择可合并费用后确认逐行金额。需要调整金额时按已选序号填写逐行价税；争议上限较低的费用须明确填写。提交后由企业审核。`,
+        items, emptyText: "暂无可合并的已确认费用。", availableActionIds: canSubmit ? ["submit-invoice"] : [],
+        ...(selection ? { actionBasis: JSON.stringify({ ...target, business, mergeAnchorId, selection,
+          lines: merge.selected.map(line => ({ chargeId: line.chargeId, amounts: line.quota.available, selectionFingerprint: line.selectionFingerprint, requireAmounts: requireAmounts(line) })) }) } : {}) };
+    }
     const selected = request.params.chargeId ? value.charges.find(line => line.chargeId === request.params.chargeId) : undefined;
     if (request.params.chargeId && !selected) throw new ClientError("unavailable");
-    const eligible = (line: typeof value.charges[number]) => Boolean(line.quota.dispute && !line.quota.dispute.availableGross.startsWith("-")
-      && line.quota.dispute.availableGross !== "0.00" && !line.quota.frozen
-      && !Object.values(line.quota.available).some(amount => amount.startsWith("-")) && line.quota.available.gross !== "0.00");
     const items: ClientItem[] = value.charges.map(line => ({ id: line.chargeId, title: line.serviceName,
-      detail: `原价税余额：${amounts(line.quota.available)}；${line.quota.dispute
-        ? `对账争议冻结含税 ${line.quota.dispute.disputedGross} 元；本次新增蓝票含税上限 ${line.quota.dispute.availableGross} 元${line.quota.dispute.resolutionPending ? "；对账往返尚未办结" : ""}`
-        : "争议来源尚未核实，暂不可申请"}；${line.header.buyer.legalName}；额度来源更新 ${line.quotaSource.sourceUpdatedAt ?? "未记录"}${line.quota.reasons.length ? `；${line.quota.reasons.join("；")}` : ""}`,
-      status: eligible(line) ? line.chargeId === selected?.chargeId ? "已选中" : "可申请" : "暂不可申请",
-      ...(eligible(line) ? { destination: { routeId: routes.submit, params: { ...target, businessKind: business.kind, businessId: business.id, chargeId: line.chargeId } } } : {}) }));
-    return { title: "申请开票", description: "选择一项原费用，填写本次未税额、税额和含税额。争议使本次上限低于原价税余额时，三项均须填写；其余情况留空使用原余额。提交后由企业审核。", items, emptyText: "暂无可申请的已确认费用。",
-      ...(selected && eligible(selected) ? { actionBasis: JSON.stringify({ ...target, business,
-        requireAmounts: selected.quota.dispute!.availableGross !== selected.quota.available.gross,
+      detail: lineDetail(line), status: customerInvoiceOptionEligible(line) ? line.chargeId === selected?.chargeId ? "已选中" : "可申请" : "暂不可申请",
+      ...(customerInvoiceOptionEligible(line) ? { destination: { routeId: routes.submit, params: { ...params, chargeId: line.chargeId } } } : {}) }));
+    const canSubmit = selected && customerInvoiceOptionEligible(selected);
+    if (canSubmit) items.unshift({ id: "merge", title: "与其他获权费用合并申请", destination: { routeId: routes.submit, params: { ...params, mergeAnchorId: selected.chargeId } } });
+    return { title: "申请开票", description: "选择一项原费用，可单独填写本次价税，也可继续选择合并费用。争议使本次上限低于原价税余额时，三项均须填写；其余情况留空使用原余额。提交后由企业审核。", items, emptyText: "暂无可申请的已确认费用。",
+      availableActionIds: canSubmit ? ["submit-invoice"] : [],
+      ...(canSubmit ? { actionBasis: JSON.stringify({ ...target, business, requireAmounts: requireAmounts(selected),
         lines: [{ chargeId: selected.chargeId, amounts: selected.quota.available }] }) } : {}) };
   };
   const prepareSubmission = prepareFinance(http, routes.submit, "submit-invoice", (request, values, operationId) => {
-    const target = financeScope(request), basis = observedFinance(request, SubmissionBasis); sameFinanceScope(basis, target);
+    const target = financeScope(request), path = `${customerPath(target)}/invoices/requests`;
+    if (request.params.mergeAnchorId) {
+      const basis = observedFinance(request, MergeSubmissionBasis); sameFinanceScope(basis, target);
+      if (basis.business.id !== request.params.businessId || basis.business.kind !== request.params.businessKind
+        || basis.mergeAnchorId !== request.params.mergeAnchorId
+        || basis.lines.map(line => line.chargeId).join(",") !== selectionIds(basis.mergeAnchorId, request.params.selected).join(",")) throw new ClientError("unavailable");
+      return { target: { ...target, kind: "invoice-merge", id: basis.mergeAnchorId, selection: basis.selection }, path,
+        body: SubmitCustomerInvoice.parse({ operationId, lines: mergedAmounts(basis.lines, values), evidence: values.evidence }) };
+    }
+    const basis = observedFinance(request, SubmissionBasis); sameFinanceScope(basis, target);
     if (basis.business.id !== request.params.businessId || basis.business.kind !== request.params.businessKind || basis.lines.length !== 1 || basis.lines[0].chargeId !== request.params.chargeId) throw new ClientError("unavailable");
+    if (values.lineAmounts?.trim()) throw new Error("单笔申请请填写本次未税额、税额和含税额。");
     if (basis.requireAmounts) for (const field of ["net", "tax", "gross"]) z.string().trim().min(1, "争议额度下请明确填写本次未税额、税额和含税额").parse(values[field]);
     const original = basis.lines[0], lines = [{ chargeId: original.chargeId, amounts: {
       net: invoiceAmountInput(values.net, original.amounts.net), tax: invoiceAmountInput(values.tax, original.amounts.tax), gross: invoiceAmountInput(values.gross, original.amounts.gross) } }];
-    return { target: { ...target, kind: "invoice-charge", id: basis.lines[0].chargeId }, path: `${customerPath(target)}/invoices/requests`,
+    return { target: { ...target, kind: "invoice-charge", id: basis.lines[0].chargeId }, path,
       body: SubmitCustomerInvoice.parse({ operationId, lines, evidence: values.evidence }) };
   }, project, readReceipt);
   const prepareDownload: ClientAction["prepare"] = async (request, _values, scope, lifetime) => {
@@ -129,7 +206,7 @@ export function createInvoicesClientPort(http: FinanceClientRequest, files: Invo
         const downloaded = await prepared.execute(active); currentFinance(scope, active);
         if (downloaded.status !== "completed") return { status: "unknown", reference };
         const result = await http.request(`${customerPath(target)}/invoices/books/${basis.bookId}/downloads`, { method: "post", body, retryAuthentication: false }, active);
-        currentFinance(scope, active); return project(result, reference);
+        currentFinance(scope, active); const projected = await project(result, reference); currentFinance(scope, active); return projected;
       } catch { currentFinance(scope, active); return { status: "unknown", reference }; }
     } };
   };

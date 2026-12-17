@@ -36,11 +36,23 @@ export const CustomerInvoiceBookSchema = z.object({ id: InvoiceId, revision: z.n
 export type CustomerInvoiceBook = z.infer<typeof CustomerInvoiceBookSchema>;
 export const CustomerBusinessInvoicesSchema = CustomerFinanceTarget.extend({ business: BusinessReference,
   requests: z.array(CustomerInvoiceRequestSchema), invoices: z.array(CustomerInvoiceBookSchema) }).strict();
-export const CustomerInvoiceOptionsSchema = CustomerFinanceTarget.extend({ business: BusinessReference,
-  charges: z.array(CustomerInvoiceBasisSource.extend({ chargeId: InvoiceId, serviceName: z.string(), header: CustomerInvoiceHeader,
-    quota: InvoiceQuotaReadSchema, quotaSource: CustomerFinanceSourceSchema }).strict()) }).strict();
+const SelectionFingerprint = z.string().regex(/^[0-9a-f]{64}$/);
+export const CustomerInvoiceSelectionIds = z.array(InvoiceId).min(1).max(100);
+export const CustomerInvoiceOptionsQuery = BusinessReference.extend({ mergeAnchorId: InvoiceId.optional(), after: InvoiceId.optional(),
+  selected: z.string().min(1).max(3699).optional() }).strict();
+export const CustomerInvoiceOption = CustomerInvoiceBasisSource.extend({ chargeId: InvoiceId, serviceName: z.string(), header: CustomerInvoiceHeader,
+  quota: InvoiceQuotaReadSchema, quotaSource: CustomerFinanceSourceSchema }).strict();
+export const CustomerInvoiceMergeOption = CustomerInvoiceOption.extend({ business: BusinessReference, selectionFingerprint: SelectionFingerprint,
+  chargeName: z.string().min(1) }).strict();
+export const CustomerInvoiceOptionsSchema = CustomerFinanceTarget.extend({ business: BusinessReference, charges: z.array(CustomerInvoiceOption),
+  merge: z.object({ anchorId: InvoiceId, selected: z.array(CustomerInvoiceMergeOption).min(1).max(100),
+    candidates: z.array(CustomerInvoiceMergeOption).max(20), nextAfter: InvoiceId.nullable() }).strict().optional() }).strict();
+export function customerInvoiceOptionEligible({ quota }: z.infer<typeof CustomerInvoiceOption>) {
+  return Boolean(quota.dispute && !quota.dispute.availableGross.startsWith("-") && quota.dispute.availableGross !== "0.00"
+    && !quota.frozen && !Object.values(quota.available).some(amount => amount.startsWith("-")) && quota.available.gross !== "0.00");
+}
 export const SubmitCustomerInvoice = z.object({ operationId: InvoiceId,
-  lines: z.array(z.object({ chargeId: InvoiceId, amounts: BillingTotals }).strict()).min(1).max(100), evidence: BillingEvidence }).strict();
+  lines: z.array(z.object({ chargeId: InvoiceId, amounts: BillingTotals, selectionFingerprint: SelectionFingerprint.optional() }).strict()).min(1).max(100), evidence: BillingEvidence }).strict();
 export const ReviseCustomerInvoiceRequest = z.object({ operationId: InvoiceId, expectedRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1),
   lines: z.array(InvoiceRequestSelection).min(1).max(100), evidence: BillingEvidence }).strict();
 export const DecideCustomerInvoiceRequest = z.object({ operationId: InvoiceId, expectedRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1),

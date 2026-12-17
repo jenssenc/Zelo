@@ -18,3 +18,17 @@ export const WorkplaceScope = z.object({
   tenantId: PlatformId, userId: PlatformId, platform: z.boolean(), rows: z.array(Workplace)
 }).strict();
 export type WorkplaceScope = z.infer<typeof WorkplaceScope>;
+
+const CaseState = z.enum(["awaiting_reply","awaiting_review","closed"]);
+export const SupervisionInboxQuery = z.object({
+  offset:z.number().int().min(0).max(1000000), limit:z.number().int().min(1).max(100),
+  state:CaseState.optional()
+}).strict();
+export const SupervisionInbox = z.object({
+  tenantId:PlatformId,userId:PlatformId,total:z.number().int().nonnegative(),
+  counts:z.object({awaiting_reply:z.number().int().nonnegative(),awaiting_review:z.number().int().nonnegative(),
+    closed:z.number().int().nonnegative()}).strict(),
+  rows:z.array(z.object({enterpriseId:Id,legalName:EnterpriseSchema.shape.legalName,id:Id,revision:Revision,
+    state:CaseState,question:z.string().min(1).max(5000),updatedAt:z.string().datetime()}).strict()).max(100)
+}).strict();
+export type SupervisionInbox=z.infer<typeof SupervisionInbox>;

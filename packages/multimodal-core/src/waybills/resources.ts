@@ -4,7 +4,7 @@ import { assessResourceSafetyIn } from "../resource-safety/readiness";
 import type { TransportRecord, TransportReference } from "../transport-resources/contracts";
 import { planConflict, quantity, sumQuantity } from "../transport-plans/rules";
 import { assignmentResources, overlaps, tripTargets, validateCapacityUses, validateTrip } from "./rules";
-import type { CapacityReservation, CapacityUse, Trip, Waybill, WaybillRecord } from "./contracts";
+import type { BoxPlacement, CapacityReservation, CapacityUse, Trip, Waybill, WaybillRecord } from "./contracts";
 import type { WaybillsContext } from "./ports";
 import type { Booking } from "./booking-contracts";
 import { WaybillsWorkflow } from "./context";
@@ -14,6 +14,7 @@ import { railwayBookingScopeIn } from "./rail-requests/source";
 import { railwayCargoFactsIn } from "./rail-requests/cargo";
 import { restoreRailwayCapacityIn } from "./rail-requests/capacity";
 import { saveRailwayBookingIn } from "./rail-requests/persistence";
+import { assertBoxCapacityTargets, changeBoxSharesIn, prepareBoxAllocationIn, saveBoxDraftsIn, type DirectPlacedBox } from "./box-capacity";
 
 export class WaybillResources {
   constructor(readonly workflow: WaybillsWorkflow) {}
@@ -76,7 +77,7 @@ export class WaybillResources {
     return records;
   }
   private async cargoCapacityIn(context: WaybillsContext, waybill: Waybill, trip: Trip, uses: CapacityUse[], bookingId: string | null,
-    railwayAllocationOperationId: string | undefined, mode: "lock" | "read") {
+    railwayAllocationOperationId: string | undefined, mode: "lock" | "read", boxPlacements?: readonly BoxPlacement[], directBoxes?: readonly DirectPlacedBox[]) {
     const resources = await this.checkTripIn(context, trip, true), existing = await context.store.waybills.capacities({ targetIds: tripTargets(trip).map(value => value.id) });
     const task = mode === "read" ? await this.workflow.inspectAssignmentBasisIn(context, waybill, "reserve") : await this.workflow.basis(context, waybill, "reserve"), payload = task.order.payload;
     const booking = bookingId ? await this.workflow.get(context, "booking", bookingId) : null;
@@ -100,7 +101,8 @@ export class WaybillResources {
         && value.target.version === use.target.version && railway.allocation.capacityReservationIds.includes(value.id)
         && compare(decimal(use.quantity), decimal(value.quantity)) <= 0))) planConflict("本实际运单只能承接所选原批复的剩余确认份额");
     }
-    validateCapacityUses(waybill, trip, resources, uses, existing.filter(value => !booked.some(original => original.id === value.id)));
+    const boxes = await prepareBoxAllocationIn(context, waybill, trip, uses, existing, booked, boxPlacements, this.workflow.clock().toISOString(), directBoxes);
+    validateCapacityUses(waybill, trip, resources, uses, existing.filter(value => !booked.some(original => original.id === value.id)), boxes, directBoxes);
     const cargo = payload.kind === "transport" ? payload.cargo.filter(value => waybill.cargo.some(line => line.lineId === value.lineId && line.unit === value.unit)) : [];
     const dangerous = cargo.some(value => value.dangerousGoods === "yes");
     await this.workflow.qualification(context, trip.enterpriseId, trip.assignment.mode, trip.actualCarrierPartyId, dangerous);
@@ -114,7 +116,7 @@ export class WaybillResources {
       const volume = uses.filter(value => value.target.id === resource.id && value.unit === "m3");
       if (resource.data.limits.maximumVolumeM3 !== null && (!volume.length || volume.some(value => compare(decimal(value.quantity), decimal(resource.data.limits.maximumVolumeM3!)) > 0))) planConflict("资源缺少对应体积分配或装载超出原限制");
     }
-    return { task, booking, booked, railway };
+    return { task, booking, booked, railway, boxes };
   }
 
   /** 准备直接过驳时只核可用性，实际办理仍须取锁后按同一规则重新核定。 */
@@ -124,11 +126,14 @@ export class WaybillResources {
   }
 
   async reserveCargoIn(context: WaybillsContext, waybill: Waybill, trip: Trip, uses: CapacityUse[], evidence: string, operationId: string, bookingId: string | null,
-    railwayAllocationOperationId?: string) {
+    railwayAllocationOperationId?: string, boxPlacements?: readonly BoxPlacement[], directBoxes?: readonly DirectPlacedBox[]) {
     await context.store.waybills.lockResources(tripTargets(trip).map(value => value.id));
-    const { task, booking, booked, railway } = await this.cargoCapacityIn(context, waybill, trip, uses, bookingId, railwayAllocationOperationId, "lock");
+    const { task, booking, booked, railway, boxes } = await this.cargoCapacityIn(context, waybill, trip, uses, bookingId, railwayAllocationOperationId, "lock", boxPlacements, directBoxes);
     const result: WaybillRecord[] = [];
     for (const use of uses) {
+      if (use.unit === "teu") {
+        result.push(...await saveBoxDraftsIn(this.workflow, context, trip, boxes.get(use.target.id)!.drafts, evidence)); continue;
+      }
       const original = booked.find(value => value.target.id === use.target.id && value.unit === use.unit);
       if (original) {
         if (railway && compare(decimal(original.quantity), decimal(use.quantity)) > 0) {
@@ -181,8 +186,14 @@ export class WaybillResources {
     await this.workflow.dependencies.bookingEvents!.appendIn(context, { tenantId: value.tenantId, enterpriseId: value.enterpriseId, requesterUserId: value.requesterUserId,
       operationId, type, record: { kind: "booking", id: value.id, revision: value.revision, state: value.state }, evidence, occurredAt: stored.updatedAt });
   }
-  async setCapacityStateIn(context: WaybillsContext, filter: { tripId?: string; waybillId?: string; physicalOnly?: boolean }, state: "occupied" | "released", evidence: string, restoreBookingOperationId?: string) {
-    const values = (await context.store.waybills.capacities(filter)).filter(value => value.state !== "released" && value.state !== state && (!filter.physicalOnly || value.unit === "exclusive")), result: WaybillRecord[] = [];
+  async setCapacityStateIn(context: WaybillsContext, filter: { tripId?: string; waybillId?: string; physicalOnly?: boolean }, state: "occupied" | "released", evidence: string,
+    restoreBookingOperationId?: string, boxCapacityTargets?: readonly TransportReference[]) {
+    const raw = await context.store.waybills.capacities(filter);
+    if (filter.waybillId && boxCapacityTargets) assertBoxCapacityTargets(raw, filter.waybillId, boxCapacityTargets);
+    const shared = filter.waybillId && !filter.physicalOnly
+      ? await changeBoxSharesIn(this.workflow, context, filter.waybillId, raw, state, evidence, restoreBookingOperationId) : undefined;
+    const values = raw.filter(value => value.state !== "released" && value.state !== state && (!filter.physicalOnly || value.unit === "exclusive")
+      && (!filter.waybillId || !value.boxShares || shared?.restore.has(value.id))), result: WaybillRecord[] = shared?.records ?? [];
     const restored = new Set<string>();
     const railwayRestored = new Map<string, Booking>();
     for (const previous of values) {
@@ -197,7 +208,8 @@ export class WaybillResources {
         }
         if (booking.enterpriseId !== previous.enterpriseId || booking.state !== (restored.has(booking.id) ? "confirmed" : "allocated")
           || !restored.has(booking.id) && booking.linkedWaybillId !== filter.waybillId || !booking.capacityReservationIds.includes(previous.id)) planConflict("原预订转配关系不符，不能释放外部已确认份额");
-        const value: CapacityReservation = { ...previous, ...this.workflow.stamp(context, previous.enterpriseId, previous), state: "reserved", tripId: null, waybillId: null, releasedAt: null, evidence };
+        const { boxShares: _allocatedBoxes, ...original } = previous;
+        const value: CapacityReservation = { ...original, ...this.workflow.stamp(context, previous.enterpriseId, previous), state: "reserved", tripId: null, waybillId: null, releasedAt: null, evidence };
         await context.store.waybills.save({ kind: "capacity", value }, previous.revision); result.push({ kind: "capacity", value });
         if (!restored.has(booking.id)) {
           const value: Booking = { ...booking, ...this.workflow.stamp(context, booking.enterpriseId, booking), state: "confirmed", linkedWaybillId: null, evidence };

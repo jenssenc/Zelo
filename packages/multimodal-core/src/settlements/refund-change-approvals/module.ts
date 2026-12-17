@@ -5,7 +5,7 @@ import { REFUND_CHANGE_APPROVAL_HTTP } from "./http";
 import { refundChangeApprovalOpenApiSchema } from "./openapi";
 import { REFUND_CHANGE_APPROVAL_SERVICE, RefundChangeApprovalController } from "./nest";
 import { createRefundChangeApprovalServices, type RefundChangeApprovalModuleContext, type RefundChangeApprovalModuleServices } from "./services";
-const files = ["contracts", "http", "index", "module", "mysql", "nest", "openapi", "operations", "ports", "service", "services", "supplier-basis"];
+const files = ["contracts", "fee-credit", "http", "index", "module", "mysql", "nest", "openapi", "operations", "ports", "service", "services", "supplier-basis"];
 export const refundChangeApprovalModule = {
   id: "finance-refund-change-approvals", createServices: createRefundChangeApprovalServices, http: REFUND_CHANGE_APPROVAL_HTTP,
   serviceHttp: {}, permissions: [], openApiSchema: refundChangeApprovalOpenApiSchema,

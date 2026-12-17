@@ -18,11 +18,15 @@ import type { CommerceMemberSeats } from "./modules/commerce/commerce-seats";
 type PublicMessagingTransaction = PlatformManagementTransaction & TenantInvitationTransaction & TenantSupportEmailTransaction;
 export type PublicMessagingDatabase = PlatformManagementDatabase & TenantInvitationDataStore<PublicMessagingTransaction>
   & TenantDispatchDataStore & TenantSupportEmailDataStore<PublicMessagingTransaction>;
+/** 仅向同一服务端宿主提供原邀请绑定核验，不扩大 HTTP 的应用接口。 */
+export type PublicMessagingApplications = TenantMessagingHttpApplications & {
+  invitations: Pick<PlatformTenantOperatorInvitationsService, "currentInvitationManager" | "readBindingByKey">;
+};
 
 export function createPublicMessagingApplications(database: PublicMessagingDatabase, config: Pick<ConfigService, "get">,
   integrations: Pick<TenantIntegrationService, "assertEnabledInTransaction">,
   email: Pick<TenantEmailRuntimeService, "configuration" | "send">,
-  audit: Pick<PlatformOperationLogService, "record">, seats?: CommerceMemberSeats): TenantMessagingHttpApplications {
+  audit: Pick<PlatformOperationLogService, "record">, seats?: CommerceMemberSeats): PublicMessagingApplications {
   const accounts = new PlatformMemberInvitationAuthority(database, seats);
   return {
     invitations: new PlatformTenantOperatorInvitationsService<PublicMessagingTransaction>(database, config,

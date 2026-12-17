@@ -11,6 +11,7 @@ import { InsuranceEditor } from "./insurance";
 import { EmergencyEditor } from "./emergency";
 import { SupplierChangeEditor } from "./supplier-change";
 import { IncidentDraftEditorPage } from "./incident-drafts";
+import { WholeBoxFields, wholeBoxObservationsInput } from "../handovers/fields";
 import { dateField, destination, ExceptionsFeedback, incidentKinds, noteField, options, permit, quantityField, useExceptionAccess, useExceptionOperation, useExceptionsNavigation } from "./shared";
 type Values = Record<string, unknown>;
 export function ExceptionCreatePage() { const { params } = useExceptionsNavigation(); return params.mode === "incident-draft" ? <IncidentDraftEditorPage /> : params.mode === "insurance"
@@ -28,8 +29,8 @@ export function UncollectedReturnChangePage() {
 function Create({ mode: requestedMode }: { mode?: string } = {}) {
   const { params, can, navigate } = useExceptionsNavigation(), { enterpriseId, orderId, side } = params, mode = requestedMode ?? params.mode,
     sourceWaybillId = requestedMode === "offer" ? params.waybillId : undefined, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>();
-  const allowed = useExceptionAccess(enterpriseId, can);
   const returnCloseout = requestedMode === "terminate-returned-delivery", sourceReturnId = returnCloseout ? params.recordId : undefined;
+  const allowed = useExceptionAccess(enterpriseId, can);
   const [waybillOffset, setWaybillOffset] = useState(0), [selectedWaybill, setSelectedWaybill] = useState<{ value: string; label: string }>();
   const permission = mode === "authority" ? "exceptions:confirm" : "exceptions:manage", operation = useExceptionOperation(orderId, enterpriseId, true), waybillId = Form.useWatch("waybillId", form) as string | undefined;
   const order = useQuery({ queryKey: [...queryKey, "exception-order", enterpriseId, orderId], enabled: mode === "authority" || mode === "change" || returnCloseout, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
@@ -62,6 +63,7 @@ function Create({ mode: requestedMode }: { mode?: string } = {}) {
   const waybillChoices = waybills.data?.rows.flatMap(record => record.kind === "waybill" ? [{ value: record.value.id, label: record.value.number }] : []) ?? [];
   if (selectedWaybill && !waybillChoices.some(value => value.value === selectedWaybill.value)) waybillChoices.push(selectedWaybill);
   const offer = offers.data?.rows.find(value => value.waybillId === waybillId), source = mode === "authority" || mode === "change" || returnCloseout ? order : mode === "offer" ? offers : null;
+  const offerMode = Form.useWatch("deliveryMode", form), sealed = Boolean(offer?.boxes?.length && (!offer.positions.length || offerMode === "sealed"));
   const changeKind = Form.useWatch("changeKind", form) as string | undefined;
   const customerPickup = order.data?.acceptedQuote?.terms.deliveryMethod === "customer_pickup";
   const paymentCheck = mode === "offer" ? offers.data?.paymentCheck : undefined;
@@ -97,9 +99,13 @@ function Create({ mode: requestedMode }: { mode?: string } = {}) {
     if (mode === "offer") {
       if (!offer || offers.error || offers.isFetching || sourceWaybillId && waybillId !== sourceWaybillId) throw new Error("请选择当前实际到达的原交付运单");
       const amounts = (values.amounts ?? {}) as Record<string, unknown>;
+      const sealedBoxes = sealed ? wholeBoxObservationsInput(values.sealedBoxes) : undefined;
+      if (sealedBoxes?.some(box => !offer.boxes?.some(row => row.registry === box.registry && row.identifier === box.identifier)))
+        throw new Error("现场箱号须对应本运单当前完整可交付原箱");
       return operation.execute(`${prefix}/transport-deliveries`, OfferDelivery.parse({ operationId, waybillId, expectedWaybillRevision: offer.waybillRevision,
-        occurredAt: values.occurredAt, evidence: values.evidence, lines: offer.positions.filter(value => amounts[value.positionId] !== undefined && amounts[value.positionId] !== null && amounts[value.positionId] !== "")
-          .map(value => ({ positionId: value.positionId, expectedRevision: value.revision, quantity: amounts[value.positionId] })) }));
+        occurredAt: values.occurredAt, evidence: values.evidence, ...(sealedBoxes ? { lines: [], sealedBoxes }
+          : { lines: offer.positions.filter(value => amounts[value.positionId] !== undefined && amounts[value.positionId] !== null && amounts[value.positionId] !== "")
+            .map(value => ({ positionId: value.positionId, expectedRevision: value.revision, quantity: amounts[value.positionId] })) }) }));
     }
     if (side === "supplier" && !waybillId) throw new Error("受托企业须选择本方原运单");
     return operation.execute(`${prefix}/transport-incidents`, ReportIncident.parse({ operationId, orderId, waybillId: waybillId ?? null,
@@ -118,14 +124,14 @@ function Create({ mode: requestedMode }: { mode?: string } = {}) {
   return <Form form={form} layout="vertical" initialValues={sourceWaybillId ? { waybillId: sourceWaybillId } : undefined} {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <CorePage<Values> title={title} actions={actions}><ExceptionsFeedback operation={operation} error={editor.error} />
       {source && <QueryState loading={source.isPending} error={source.error} onRetry={() => source.refetch({ throwOnError: true })}>{null}</QueryState>}
-      {mode === "offer" && offers.data?.deliveryMethod === "door_delivery" && <Alert type="info" title="本合同约定送达门点"
-        description="途中到站请先在原运单办理交接，并按计划完成末端配送；只有原合同约定地点的实际到达批次可办理交付。" />}
       {returnCloseout && <QueryState loading={returnSource.isPending} error={returnSource.error} onRetry={() => returnSource.refetch({ throwOnError: true })}>
         {returnSource.data && <ListSection title="原货主已核实收回的货物">
           <Alert type="info" title="本次仅准备终止尚未完成的交付" description={returnSource.data.lines.map(line => `${line.title} ${line.quantity} ${line.unit}`).join("；")} />
           {noteField(["description"], "终止原因与拟安排", disabled)}{noteField(["evidence"], "申请依据", disabled)}
         </ListSection>}
       </QueryState>}
+      {mode === "offer" && offers.data?.deliveryMethod === "door_delivery" && <Alert type="info" title="本合同约定送达门点"
+        description="途中到站请先在原运单办理交接，并按计划完成末端配送；只有原合同约定地点的实际到达批次可办理交付。" />}
       {paymentCheck && <Alert type={paymentCheck === "cleared" ? "info" : "warning"}
         title={paymentCheck === "cleared" ? "交付前付款条件已核齐" : paymentCheck === "pending_payment" ? "原已核收款未达到交付前付款条件" : "缺少可信的原收款结果"}
         description={paymentCheck === "cleared" ? "继续按本批货物和原收货授权办理。" : "请由本合同责任企业财务核对原收款，核清后刷新本页。"} />}
@@ -142,8 +148,13 @@ function Create({ mode: requestedMode }: { mode?: string } = {}) {
         {noteField(["description"], "变更原因与拟安排", disabled)}{noteField(["evidence"], "申请依据", disabled)}
       </ListSection>}
       {mode === "offer" && <ListSection title="实际到达的最终运输段"><Form.Item name="waybillId" label="本批交付运单" rules={[{ required: true }]}>
-        <Select disabled={disabled || Boolean(sourceWaybillId)} options={offers.data?.rows.filter(value => !sourceWaybillId || value.waybillId === sourceWaybillId).map(value => ({ value: value.waybillId, label: value.number }))} onChange={() => form.setFieldValue("amounts", {})} /></Form.Item>
-        {offer?.positions.map(value => quantityField(["amounts", value.positionId], `${value.title}（本次最多 ${value.available} ${value.unit}，不交付留空）`, disabled))}
+        <Select disabled={disabled || Boolean(sourceWaybillId)} options={offers.data?.rows.filter(value => !sourceWaybillId || value.waybillId === sourceWaybillId).map(value => ({ value: value.waybillId, label: value.number }))} onChange={() => {
+          form.setFieldValue("amounts", {}); form.setFieldValue("sealedBoxes", []); form.setFieldValue("deliveryMode", undefined);
+        }} /></Form.Item>
+        {Boolean(offer?.boxes?.length && offer.positions.length) && <Form.Item name="deliveryMode" label="本批交付方式" rules={[{ required: true }]}>
+          <Select disabled={disabled} options={[{ value: "sealed", label: "未开箱整箱交付" }, { value: "measured", label: "逐行计量交付" }]} /></Form.Item>}
+        {sealed ? <><p>可按原清单交付的完整整箱：{offer?.boxes?.map(row => `${row.registry} ${row.identifier}（${row.containerType}）`).join("、")}。</p>
+          <WholeBoxFields disabled={disabled} /></> : offer?.positions.map(value => quantityField(["amounts", value.positionId], `${value.title}（本次最多 ${value.available} ${value.unit}，不交付留空）`, disabled))}
       </ListSection>}
       {mode === "report" && <ListSection title="异常范围"><Form.Item name="category" label="异常类别" rules={[{ required: true }]}><Select options={options(incidentKinds)} disabled={disabled} /></Form.Item>
         <Form.Item name="waybillId" label="关联本方运单" rules={[{ required: side === "supplier" }]}><Select allowClear disabled={disabled || !can("waybills:read") || Boolean(waybills.error)}

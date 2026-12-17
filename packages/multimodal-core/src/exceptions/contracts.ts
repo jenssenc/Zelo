@@ -16,6 +16,7 @@ import { ProjectExecutionReference } from "../transport-plans/project-execution-
 import type { FileAssetSummary } from "@rental-os/platform-contracts/files";
 import type { AttachmentProof } from "../attachments/contracts";
 import { TransportEvidence as Evidence, TransportQuantity as Quantity, TransportReference, TransportRevision as Revision } from "../transport-resources/contracts";
+import { WholeBoxObservation, WholeBoxObservations, WholeBoxTransfer } from "../handovers/whole-box-contracts";
 
 const At = z.string().datetime(), title = z.string().trim().min(1).max(160);
 const stamp = { id: Id, tenantId: PlatformId, enterpriseId: Id, operatorEnterpriseId: Id, orderId: Id, customerUserId: PlatformId, projectId: Id.optional(),
@@ -38,6 +39,11 @@ export const GrantReceiptAuthority = z.object({ operationId: Id, orderId: Id, ex
   basis: ReceiptAuthoritySchema.shape.basis, authorityEvidence: Evidence, customerSignedBy: title, customerSignedAt: At, identityEvidence: Evidence,
   pickup: PickupIdentification.optional() }).strict();
 export const DeliveryOfferedLine = z.object({ positionId: Id, expectedRevision: Revision, quantity: Quantity }).strict();
+export const DeliveryBoxTransfer = WholeBoxTransfer.pick({ basis: true, boxes: true }).strict();
+export type DeliveryBoxTransfer = z.infer<typeof DeliveryBoxTransfer>;
+export const DeliveryBoxOption = WholeBoxObservation.pick({ registry: true, identifier: true }).extend({ container: TransportReference,
+  containerType: title, lines: z.array(DeliveryOfferedLine).min(1).max(100) }).strict();
+export type DeliveryBoxOption = z.infer<typeof DeliveryBoxOption>;
 export const DeliveryActualLine = z.object({ positionId: Id, delivered: Quantity, refused: Quantity, shortage: Quantity,
   damagedDelivered: Quantity, measurement: CargoMeasurement.nullable(), evidence: Evidence }).strict();
 export type DeliveryActualLine = z.infer<typeof DeliveryActualLine>;
@@ -68,7 +74,7 @@ export const DeliveryProxySchema = z.object({ recordedOperationId: Id, recordedB
   reason: Evidence, evidence: Evidence, lines: z.array(DeliveryActualLine).min(1).max(100), verification: DeliveryProxyVerification.nullable() }).strict();
 export type DeliveryProxy = z.infer<typeof DeliveryProxySchema>;
 export const DeliverySchema = z.object({ ...stamp, state: z.enum(["offered", "proxy_pending_verify", "proxy_disputed", "confirmed", "cancelled"]), waybillId: Id, waybillRevision: Revision,
-  projectExecution: ProjectExecutionReference.optional(),
+  projectExecution: ProjectExecutionReference.optional(), wholeBoxTransfer: DeliveryBoxTransfer.optional(),
   planId: Id, planRevision: Revision, node: TransportReference, occurredAt: At, evidence: Evidence,
   lines: z.array(DeliveryOfferedLine).min(1).max(100), holdIds: z.array(Id).max(100),
   actual: z.array(DeliveryActualLine).max(100), signature: DeliverySignature.nullable(), proxy: DeliveryProxySchema.nullable().optional(),
@@ -80,9 +86,9 @@ export const DeliverySchema = z.object({ ...stamp, state: z.enum(["offered", "pr
   cancelledAt: At.nullable(), cancelEvidence: Evidence.nullable() }).strict();
 export type Delivery = z.infer<typeof DeliverySchema>;
 export const OfferDelivery = z.object({ operationId: Id, waybillId: Id, expectedWaybillRevision: Revision,
-  occurredAt: At, evidence: Evidence, lines: z.array(DeliveryOfferedLine).min(1).max(100) }).strict();
+  occurredAt: At, evidence: Evidence, lines: z.array(DeliveryOfferedLine).max(100), sealedBoxes: WholeBoxObservations.optional() }).strict();
 export const ConfirmDelivery = ExceptionAction.extend({ authorityId: Id, expectedAuthorityRevision: Revision, signedAt: At,
-  signatureEvidence: Evidence, identityEvidence: Evidence, lines: z.array(DeliveryActualLine).min(1).max(100) }).strict();
+  signatureEvidence: Evidence, identityEvidence: Evidence, lines: z.array(DeliveryActualLine).min(1).max(100), sealedBoxes: WholeBoxObservations.optional() }).strict();
 export const RecordDeliveryProxy = ExceptionAction.extend({ receiptFileId: DeliveryReceiptFileProof.shape.fileId, signedBy: title, signedAt: At, signatureEvidence: Evidence, identityEvidence: Evidence,
   authorityEvidence: Evidence, reason: Evidence, lines: z.array(DeliveryActualLine).min(1).max(100) }).strict();
 export const VerifyDeliveryProxy = ExceptionAction.extend({ decision: z.enum(["verify", "dispute"]), previewHash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -231,7 +237,7 @@ export const FulfillmentStatusSchema = z.object({ orderId: Id, quantitySettled: 
   openIncidentIds: z.array(Id), pendingDeliveryIds: z.array(Id), pendingDispositionIds: z.array(Id), pendingChangeRequestIds: z.array(Id), pendingClaimIds: z.array(Id), pendingEmergencyIds: z.array(Id), balances: z.array(FulfillmentBalanceSchema) }).strict();
 export type FulfillmentStatus = z.infer<typeof FulfillmentStatusSchema>;
 export const DeliveryOptionsSchema = z.object({ orderId: Id, paymentCheck: DeliveryPaymentCheck.optional(), deliveryMethod: ContractDeliveryMethod.optional(), rows: z.array(z.object({ waybillId: Id, waybillRevision: Revision, number: title,
-  arrivedAt: At, node: TransportReference, positions: z.array(z.object({ positionId: Id, revision: Revision, batchId: Id, lineId: Id,
+  arrivedAt: At, node: TransportReference, boxes: z.array(DeliveryBoxOption).max(100).optional(), positions: z.array(z.object({ positionId: Id, revision: Revision, batchId: Id, lineId: Id,
     title, unit: CargoLine.shape.unit, available: Quantity }).strict()) }).strict()) }).strict();
 /** 签收表单只读原货物位置与当前有效授权；不把选择项或页面时间当作正式签收权。 */
 export const DeliveryPreparationSchema = z.object({ delivery: DeliverySchema, evaluatedAt: At, paymentCheck: DeliveryPaymentCheck.optional(),

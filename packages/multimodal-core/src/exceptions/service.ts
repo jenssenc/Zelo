@@ -13,6 +13,7 @@ import type { ExceptionsContext, ExceptionsDependencies, ExceptionsExecution } f
 import { ExceptionsWorkflow, exceptionDenied } from "./context";
 import { ExceptionCargoTransactions } from "./ledger";
 import { DeliveryTransactions } from "./deliveries";
+import { deliveryBoxOption, deliveryBoxScopeIn } from "./sealed-delivery";
 import { IncidentTransactions } from "./incidents";
 import { contractFulfillmentBalances } from "./fulfillment";
 import { TransportChangeRequests } from "./changes";
@@ -121,8 +122,14 @@ export class MultimodalExceptionsService {
         }
         const { waybill } = await this.workflow.finalWaybill(context, candidate.id);
         if (pickupNode && (pickupNode.id !== waybill.receiver.node?.id || pickupNode.version !== waybill.receiver.node?.version)) continue;
+        const packing = await deliveryBoxScopeIn(context, order, waybill);
+        const free = new Map(facts.positions.filter(value => value.location.kind === "waybill" && value.location.waybillId === waybill.id && value.location.phase === "arrived")
+          .map(value => [value.id, positionAvailability(value, facts.reservations, facts.holds).free]));
+        const boxes = packing.choices.filter(box => box.lines.every(line => {
+          const available = free.get(line.positionId); return available && compare(available, decimal(line.quantity)) === 0;
+        })).map(deliveryBoxOption);
         rows.push({ waybillId: waybill.id, waybillRevision: waybill.revision, number: waybill.number, arrivedAt: waybill.arrivedAt!, node: waybill.receiver.node,
-          positions: facts.positions.filter(value => value.location.kind === "waybill" && value.location.waybillId === waybill.id && value.location.phase === "arrived")
+          ...(boxes.length ? { boxes } : {}), positions: facts.positions.filter(value => free.has(value.id) && !packing.packed.has(value.id))
             .map(value => ({ positionId: value.id, revision: value.revision, batchId: value.batchId, lineId: value.lineId,
               title: order.payload.kind === "transport" ? order.payload.cargo.find(line => line.lineId === value.lineId)?.title ?? value.lineId : value.lineId,
               unit: value.unit, available: quantity(positionAvailability(value, facts.reservations, facts.holds).free) }))
@@ -130,7 +137,7 @@ export class MultimodalExceptionsService {
       }
       const paymentCheck = await this.workflow.deliveryPaymentIn(context, order);
       const deliveryMethod = order.acceptedQuote?.terms.deliveryMethod;
-      return DeliveryOptionsSchema.parse({ orderId, ...(paymentCheck ? { paymentCheck } : {}), ...(deliveryMethod ? { deliveryMethod } : {}), rows: rows.filter(value => value.positions.length) });
+      return DeliveryOptionsSchema.parse({ orderId, ...(paymentCheck ? { paymentCheck } : {}), ...(deliveryMethod ? { deliveryMethod } : {}), rows: rows.filter(value => value.positions.length || value.boxes?.length) });
     });
   }
   deliveryPreparation(principal: CorePrincipal, enterpriseId: string | null, id: string) {

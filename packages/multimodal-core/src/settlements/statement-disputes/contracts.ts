@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { BillingEvidence, BillingMoney } from "../../billing/contracts";
 import { EnterpriseSchema, PlatformId } from "../../enterprise-contracts";
-import { BusinessReference, ChargeAdjustmentSchema, SettlementDirection, SettlementId, StatementSchema } from "../contracts";
+import { BusinessReference, ChargeAdjustmentSchema, SettlementDirection, SettlementId, StatementPaymentAmounts, StatementPaymentSummary, StatementSchema } from "../contracts";
 
 const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
 const Fingerprint = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -46,7 +46,7 @@ export const ApplyStatementResolution = SourceCommand.extend({ confirmedName: z.
   replacementId: SettlementId.optional() }).strict();
 export type ApplyStatementResolution = z.infer<typeof ApplyStatementResolution>;
 export const StatementDisputeHistoryQuery = z.object({ offset: z.number().int().min(0).max(1000000).default(0),
-  limit: z.number().int().min(1).max(100).default(20) }).strict();
+  limit: z.number().int().min(1).max(100).default(20), payment: z.literal("current").optional() }).strict();
 
 export const StatementDisputeProjection = StatementDisputeRecord.omit({ basis: true, lines: true, result: true }).extend({
   counterpartyId: SettlementId, direction: SettlementDirection, currency: z.literal("CNY"), originalRevision: Revision,
@@ -61,9 +61,20 @@ export const StatementDisputeReceiptLookup = z.discriminatedUnion("status", [
   z.object({ status: z.literal("unavailable") }).strict(),
   z.object({ status: z.literal("recorded"), receipt: StatementDisputePublicReceipt }).strict()
 ]);
+const StatementPaymentBalance = StatementPaymentSummary.extend({
+  lines: z.array(StatementPaymentAmounts.extend({ chargeId: SettlementId }).strict()).min(1).max(200) }).strict();
+export type StatementPaymentBalance = z.infer<typeof StatementPaymentBalance>;
+export const StatementVersionExportQuery = z.object({ expectedRevision: StatementSchema.shape.revision }).strict();
+export const StatementVersionExport = z.object({ documentType: z.literal("企业原账单"), cutoff: z.string().datetime(),
+  statement: StatementSchema, payment: StatementPaymentBalance.nullable() }).strict();
+export const StatementDisputeResolutionSource = z.object({ kind: z.enum(["original", "replacement", "withdraw"]),
+  statement: StatementSchema.pick({ id: true, revision: true, amount: true, ownerConfirmation: true, counterpartyConfirmation: true }) }).strict();
+export type StatementDisputeResolutionSource = z.infer<typeof StatementDisputeResolutionSource>;
 export const StatementDisputeView = z.object({ statement: StatementSchema.pick({ id: true, tenantId: true, enterpriseId: true,
   counterpartyId: true, direction: true, currency: true, amount: true, revision: true, state: true, lines: true, chargeSnapshots: true }),
   record: StatementDisputeProjection.nullable(), sourceFingerprint: Fingerprint, sourceUpdatedAt: z.string().datetime(),
+  resolutionSource: StatementDisputeResolutionSource.nullable().optional(),
+  payment: StatementPaymentBalance.nullable().optional(),
   history: z.object({ total: z.number().int().min(0), rows: z.array(z.object({ revision: Revision, operationId: SettlementId,
     action: StatementDisputeAction, evidence: BillingEvidence, record: StatementDisputeProjection }).strict()) }).strict()
 }).strict();

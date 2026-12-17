@@ -15,3 +15,4 @@ export const procurementReceivableModule = {
   assets: ["admin/settlements/procurement-receivables.tsx", "src/settlements/procurement-receivables/README.md", "src/settlements/procurement-receivables/schema.sql",
     ...files.flatMap(name => [`src/settlements/procurement-receivables/${name}.ts`, `dist/settlements/procurement-receivables/${name}.js`, `dist/settlements/procurement-receivables/${name}.d.ts`])]
 } as const satisfies SubdomainModuleContribution<ProcurementReceivableModuleContext, ProcurementReceivableModuleServices, typeof PROCUREMENT_RECEIVABLE_HTTP>;
+

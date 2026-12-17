@@ -1,7 +1,7 @@
 /** 票据沿原费用及当前业务权威复权；只核可读范围，不重算或改写历史价税、匹配和占用。 */
 import { Id, MultimodalError } from "../contracts";
 import type { Charge } from "../settlements/contracts";
-import type { InvoiceBasis, InvoiceBook, InvoiceResult } from "./contracts";
+import type { InvoiceBasis, InvoiceBook, InvoiceRequest, InvoiceResult } from "./contracts";
 import type { InvoiceContext } from "./context";
 import type { InvoiceSources } from "./ports";
 type Reference = Pick<InvoiceBook, "affectedChargeIds" | "counterpartyId" | "direction">;
@@ -41,11 +41,37 @@ export async function assertInvoiceReceiptAuthority(context: InvoiceContext, sou
     books.push(book); references.push(book);
     if (book.requestId) requestReferences.set(book.requestId, book.counterpartyId);
   };
+  const checkedReissues = new Set<string>();
+  const addReissue = async (request: InvoiceRequest) => {
+    const source = request.reissue;
+    if (!source) return;
+    if (request.colour !== "blue" || request.purpose !== "business") return deny();
+    const key = JSON.stringify([request.counterpartyId, source]);
+    if (checkedReissues.has(key)) return;
+    checkedReissues.add(key);
+    const repository = context.store.invoices, { id: enterpriseId } = context.enterprise;
+    const scopes = [{ bookId: source.redBookId, documentId: source.redDocumentId }, ...source.blueBooks];
+    for (const scope of scopes) {
+      const book = await repository.book(enterpriseId, scope.bookId);
+      if (!book || book.id !== scope.bookId || book.documentId !== scope.documentId || book.tenantId !== context.access.tenantId
+        || book.enterpriseId !== enterpriseId || book.direction !== "outgoing" || book.counterpartyId !== request.counterpartyId) return deny();
+      references.push(book);
+    }
+    // 原收据核不可变依据仍属本方；不以当前活动匹配或可开余额重做历史重开。
+    const recorded = source.fact.kind === "match"
+      ? (await repository.matches(enterpriseId, source.redBookId)).some(item => item.id === source.fact.id && item.tenantId === request.tenantId
+        && item.enterpriseId === enterpriseId && item.bookId === source.redBookId && item.documentId === source.redDocumentId)
+      : (await repository.corrections(enterpriseId, source.redBookId)).some(item => item.id === source.fact.id && item.tenantId === request.tenantId
+        && item.enterpriseId === enterpriseId && item.redBookId === source.redBookId && item.redDocumentId === source.redDocumentId
+        && source.blueBooks.length === 1 && source.blueBooks[0].bookId === item.blueBookId && source.blueBooks[0].documentId === item.blueDocumentId);
+    if (!recorded) return deny();
+  };
   if (result.kind === "basis") addBasis(result.value.basis);
   if (result.kind === "request") {
     references.push({ affectedChargeIds: result.value.lines.map(line => line.chargeId), counterpartyId: result.value.counterpartyId, direction: "outgoing" });
     for (const line of result.value.lines) if (line.basis) addBasis(line.basis);
     requestReferences.set(result.value.id, result.value.counterpartyId);
+    await addReissue(result.value);
   }
   if (result.kind === "book") {
     addBook(result.value);
@@ -78,6 +104,7 @@ export async function assertInvoiceReceiptAuthority(context: InvoiceContext, sou
       || request.counterpartyId !== counterpartyId) return deny();
     references.push({ affectedChargeIds: request.lines.map(line => line.chargeId), counterpartyId, direction: "outgoing" });
     for (const line of request.lines) if (line.basis) addBasis(line.basis);
+    await addReissue(request);
   }
   const grouped = new Map<string, Reference>(), charges = new Map<string, Charge>();
   for (const reference of references) {

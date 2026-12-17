@@ -30,6 +30,7 @@ export const ForecastPeriodSource = z.object({ window: ForecastWindow, coverage:
   demand: z.array(ForecastDemandFact).max(20000), evidence: TransportEvidence }).strict();
 export const CapacityForecastSource = z.object({ tenantId: PlatformId, enterpriseId: Id, scope: ForecastScope, observedAt: At, sourceVersion: Text,
   scopeReferences: z.array(ForecastReference).max(10),
+  unmappedCapacityReferences: z.array(ForecastReference).max(20000).default([]),
   demandCoverage: ForecastCoverage, capacityCoverage: ForecastCoverage, demand: z.array(ForecastDemandFact).max(20000),
   capacities: z.array(ForecastCapacityFact).max(10000), periods: z.array(ForecastPeriodSource).length(4),
   historicalForecasts: z.array(z.object({ reference: ForecastReference, scope: ForecastScope, predicted: Decimal, madeAt: At }).strict()).max(100),

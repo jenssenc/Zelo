@@ -2,8 +2,8 @@
 CREATE TABLE `multimodal_revenue_stage_approvals` (
   `tenant_id` VARCHAR(191) NOT NULL, `enterprise_id` VARCHAR(36) NOT NULL, `id` VARCHAR(36) NOT NULL,
   `charge_id` VARCHAR(36) NOT NULL, `performance_id` VARCHAR(36) NOT NULL, `decision_reference` VARCHAR(160) NOT NULL,
-  `operation_id` VARCHAR(36) NOT NULL, `approved_at` DATETIME(3) NOT NULL, `body` JSON NOT NULL,
   `revision` INT NOT NULL DEFAULT 1, `previous_approval_id` VARCHAR(36) NULL,
+  `operation_id` VARCHAR(36) NOT NULL, `approved_at` DATETIME(3) NOT NULL, `body` JSON NOT NULL,
   PRIMARY KEY (`tenant_id`,`enterprise_id`,`id`),
   UNIQUE KEY `multimodal_revenue_stage_source` (`tenant_id`,`enterprise_id`,`charge_id`,`performance_id`,`revision`),
   UNIQUE KEY `multimodal_revenue_stage_previous` (`tenant_id`,`enterprise_id`,`previous_approval_id`),
