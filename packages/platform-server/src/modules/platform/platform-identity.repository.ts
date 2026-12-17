@@ -211,14 +211,12 @@ export class PlatformIdentityRepository {
       if (rows.length !== 1) throw invalidIdentity();
       return { session, user: undefined };
     }
-    const identities = rows.map(row => {
-      if (row.id === null || row.tenantId !== input.tenantId) throw invalidIdentity();
-      return { ...row, id: row.id };
-    });
-    return { session, user: this.mysqlUserRow(input.userId, identities) };
+    // mysqlUserRow checks every joined row against this account and tenant.
+    if (first.tenantId !== input.tenantId) throw invalidIdentity();
+    return { session, user: this.mysqlUserRow(input.userId, rows) };
   }
 
-  private mysqlUserRow(id: string, rows: MysqlIdentityRow[]): SystemUserRow | undefined {
+  private mysqlUserRow(id: string, rows: readonly (MysqlIdentityRow | MysqlCurrentIdentityRow)[]): SystemUserRow | undefined {
     if (!Array.isArray(rows)) throw invalidIdentity();
     if (!rows.length) return undefined;
     const first = rows[0];
@@ -408,9 +406,9 @@ export class PlatformIdentityRepository {
         await transaction.$queryRaw`SELECT id FROM auth_sessions WHERE id = ${id} FOR UPDATE`;
       }
     }
+    // 会话只提供定位。账号和租户仍由调用方按当前状态独立复验。
     const session = await (transaction ?? this.prisma).authSession.findFirst({
-      where: { id, revokedAt: null, expiresAt: { gt: new Date() } },
-      include: { user: { include: { tenant: true } } },
+      where: { id, revokedAt: null, expiresAt: { gt: new Date() } }
     });
     // 等锁前可能已经建立RR快照；不能把其旧空间/期限冒充锁定读取得的当前会话。
     if (session && locked && (session.id !== locked.id || session.userId !== locked.userId
@@ -425,14 +423,12 @@ export class PlatformIdentityRepository {
 
   async getAuthSessionByRefreshHash(refreshTokenHash: string) {
     if (this.sessionExtension) return this.prisma.$transaction(async tx => {
-      const session = await tx.authSession.findFirst({ where: { refreshTokenHash, revokedAt: null, expiresAt: { gt: new Date() } },
-        include: { user: { include: { tenant: true } } } });
+      const session = await tx.authSession.findFirst({ where: { refreshTokenHash, revokedAt: null, expiresAt: { gt: new Date() } } });
       if (session) await this.sessionExtension!.assertSession(tx, session);
       return session;
     });
     const session = await this.prisma.authSession.findFirst({
-      where: { refreshTokenHash, revokedAt: null, expiresAt: { gt: new Date() } },
-      include: { user: { include: { tenant: true } } },
+      where: { refreshTokenHash, revokedAt: null, expiresAt: { gt: new Date() } }
     });
     if (session) this.requireSessionExtension(session.id);
     return session;
@@ -514,22 +510,19 @@ export class PlatformIdentityRepository {
   protected toUserRow(
     user: CurrentPlatformUser,
   ): SystemUserRow {
-    const roles = [
-      ...user.roleAssignments.map((item) => item.role),
-      ...(user.role ? [user.role] : []),
-    ].filter((role, index, array) => array.findIndex((item) => item.id === role.id) === index);
+    // 分配角色优先于旧主角色，同一编号保留首次出现的位置和内容。
+    const byId = new Map<string, StoredPlatformRole>();
+    for (const { role } of user.roleAssignments) if (!byId.has(role.id)) byId.set(role.id, role);
+    if (user.role && !byId.has(user.role.id)) byId.set(user.role.id, user.role);
+    const roles = [...byId.values()];
     const activeRoles = roles.filter((role) => role.isActive);
     const isPlatformAdmin = user.isPlatformAdmin || activeRoles.some((role) => role.fixedAllPermissions);
-    const permissions = isPlatformAdmin
-      ? ["*"]
-      : [
-          ...new Set(
-            activeRoles.flatMap((role) => [
-              ...role.permissions.map((item) => item.permission.code),
-              ...(((role.buttonPermissions as string[] | null) ?? []) as string[]),
-            ]),
-          ),
-        ];
+    const permissions = new Set<string>();
+    if (isPlatformAdmin) permissions.add("*");
+    else for (const role of activeRoles) {
+      for (const item of role.permissions) permissions.add(item.permission.code);
+      for (const code of (role.buttonPermissions as string[] | null) ?? []) permissions.add(code);
+    }
 
     return {
       id: user.id,
@@ -539,7 +532,7 @@ export class PlatformIdentityRepository {
       phone: user.phone ?? undefined,
       organizationId: user.organizationId ?? undefined,
       organizationName: user.organization?.name,
-      roleIds: roles.map((role) => role.id),
+      roleIds: [...byId.keys()],
       roleNames: roles.map((role) => (role.isActive ? role.name : `${role.name}（停用）`)),
       scope:
         roles[0]?.scope !== undefined
@@ -551,7 +544,7 @@ export class PlatformIdentityRepository {
       isSaasAdmin: user.isSaasAdmin,
       mustChangePassword: user.mustChangePassword,
       isActive: user.isActive,
-      permissions,
+      permissions: [...permissions],
       dataScope: isPlatformAdmin ? "all" : this.resolveUserDataScope(activeRoles),
     };
   }
@@ -595,9 +588,11 @@ export class PlatformIdentityRepository {
 
   protected resolveUserDataScope(roles: Array<{ dataScope: StoredPlatformDataScope }>) {
     const order: SystemDataScope[] = ["own", "store", "organization", "all"];
-    const scope = roles
-      .map((role) => this.toSharedDataScope(role.dataScope))
-      .sort((left, right) => order.indexOf(right) - order.indexOf(left))[0];
-    return scope ?? "own";
+    let widest = 0;
+    for (const role of roles) {
+      widest = Math.max(widest, order.indexOf(this.toSharedDataScope(role.dataScope)));
+      if (widest === order.length - 1) break;
+    }
+    return order[widest];
   }
 }

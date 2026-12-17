@@ -104,7 +104,7 @@ export interface NotificationLedgerDataStore {
   };
   notificationSendLog: {
     findMany(query: {
-      where: { tenantId: string; OR?: Array<{ templateCode: null | { not: string } }> };
+      where: { tenantId: string };
       orderBy: { createdAt: "desc" };
       take: number;
     }): PromiseLike<StoredNotificationLog[]>;
@@ -330,7 +330,8 @@ export class NotificationLedgerRepository {
         AND (templateCode IS NULL OR CAST(templateCode AS BINARY) <> CAST(${automationTemplate} AS BINARY))
       ORDER BY createdAt DESC LIMIT ${notificationLogLimit}`
       : await this.database.notificationSendLog.findMany({
-        where: { tenantId, OR: [{ templateCode: null }, { templateCode: { not: automationTemplate } }] },
+        // 未声明字节比较的旧适配保留原窗口，再按精确编号过滤。不能假定数据库区分大小写。
+        where: { tenantId },
         orderBy: { createdAt: "desc" }, take: notificationLogLimit
       });
     // 自动化站内内容只从当前收件人和原对象ACL的专用inbox读取。
