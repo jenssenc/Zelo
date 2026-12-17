@@ -1,15 +1,14 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-require("ts-node").register({ transpileOnly: true, compilerOptions: { module: "commonjs", moduleResolution: "node", experimentalDecorators: true, emitDecoratorMetadata: true } });
-// 公共办理逻辑与 DTO 走正式出口；品类适用标签仍是用例显式数据，不加载旧 Rental 宿主。
-const { SubscriptionService } = require("@rental-os/platform-server/subscription");
-const { validateSync } = require("class-validator");
-const dto = require("@rental-os/platform-server/subscription-dto");
-const shared = require("@rental-os/platform-contracts/subscription");
-// 枚举对照使用当前公共 schema 的官方内存 Client，不读取旧组合宿主的生成物。
+// 走当前树正式包源码和同一离线 schema，无需 ts-node、旧 dist 或数据库。
 const { createControllerSourceLoader } = require("../scripts/controller-sources.cjs");
 const publicSchema = createControllerSourceLoader(require("node:path").resolve(__dirname, ".."), undefined,
   { schemaPath: "apps/platform-api/prisma/schema.prisma" });
+const loadPublic = (id) => publicSchema.load(publicSchema.resolveSource(__filename, id, true));
+const { SubscriptionService } = loadPublic("@rental-os/platform-server/subscription");
+const { validateSync } = publicSchema.requireDependency("class-validator");
+const dto = loadPublic("@rental-os/platform-server/subscription-dto");
+const shared = loadPublic("@rental-os/platform-contracts/subscription");
 let db;
 test.before(async () => {
   await publicSchema.prepareOfflinePrisma();
@@ -331,4 +330,99 @@ test("写DTO强制修订号，金额大于零且最多两位小数", () => {
   assert.ok(validateSync(value).some((e) => e.property === "amount")); value.amount = 1.001;
   assert.ok(validateSync(value).some((e) => e.property === "amount")); value.amount = 1.01;
   assert.equal(validateSync(value).length, 0);
+});
+
+/** 只读内存验收；不创建 HTTP/Nest 监听器、Prisma Client 或数据库连接。 */
+test("SaaS 租户订阅只读基线", { skip: process.env.ZELO_SUBSCRIPTION_READ_BASELINE !== "1" }, async (context) => {
+  const { performance } = require("node:perf_hooks");
+  const { PlatformSubscriptionController } = loadPublic("@rental-os/platform-server/subscription-platform-http");
+  const { SUBSCRIPTION_HTTP_OPERATIONS } = loadPublic("@rental-os/platform-server/subscription-http-policy");
+  const { state, client } = fixture(null);
+  const selectedTenant = "fixture-021";
+  state.tenants.length = 0;
+  const indexed = (count, make) => Array.from({ length: count }, (_, index) => make(index + 1));
+  for (const i of indexed(240, (i) => i)) {
+    const id = "fixture-" + String(i).padStart(3, "0");
+    state.tenants.push({ id, code: id, name: "Synthetic tenant " + i });
+    if (i % 6 !== 0) state.subscriptions.push(subscription({ id: "sub-" + i, tenantId: id, plan: i % 2 ? "PRO" : "STANDARD" }));
+    if (i % 6 === 3) state.segments.push(segment({ id: "seg-" + i, tenantId: id }));
+  }
+  for (const i of indexed(64, (i) => i)) state.features.push({ code: "feature-" + i, name: "Feature " + i, module: "synthetic", categories: [],
+    defaultOwnership: "PRO", currentOwnership: "PRO", releaseStatus: "RELEASED" });
+  for (const i of indexed(8, (i) => i)) state.grants.push({ tenantId: selectedTenant, featureCode: "feature-" + i, revokedAt: null, effectiveAt: NOW });
+  for (const i of indexed(12, (i) => i)) state.requests.push({ id: "req-" + i, tenantId: selectedTenant, type: "RENEW_STANDARD",
+    status: i === 1 ? "PENDING" : "PROCESSED", targetPlan: "STANDARD", createdAt: new Date(NOW.getTime() - i * 1000), timeline: [] });
+  for (const i of indexed(80, (i) => i)) state.events.push({ id: "event-" + i, tenantId: selectedTenant, type: "RENEWED",
+    createdAt: new Date(NOW.getTime() - i * 1000), afterJson: { plan: "pro" }, handlingNote: "Synthetic internal note" });
+
+  let reading;
+  const observe = (label, read) => async (...args) => {
+    const start = performance.now();
+    reading.operations[label] = (reading.operations[label] ?? 0) + 1;
+    try { return await read(...args); }
+    finally { reading.fixtureReadMs += performance.now() - start; }
+  };
+  const tx = Object.fromEntries(["tenant", "subscriptionFeatureCatalog", "tenantFeatureGrant", "subscriptionRequest", "subscriptionEvent", "subscriptionStandardPrice"]
+    .map((delegate) => [delegate, Object.fromEntries(["findUnique", "findMany"].filter((method) => typeof client[delegate][method] === "function")
+      .map((method) => [method, observe(delegate + "." + method, async (args) => {
+        const rows = await client[delegate][method](args);
+        // 夹具数据已按时间倒序插入；服务仍须按原契约请求事件上限。
+        return Array.isArray(rows) && args?.take !== undefined ? rows.slice(0, args.take) : rows;
+      })]))]));
+  const countPage = observe("raw.count", async () => [{ total: BigInt(state.tenants.length) }]);
+  const readPageIds = observe("raw.pageIds", async (limit, offset) => state.tenants.slice(offset, offset + limit).map(({ id }) => ({ id })));
+  tx.$queryRaw = async (query) => {
+    // 按已生成的参数和语句形态返回存量夹具，不执行或计时 SQL。
+    if (/^SELECT COUNT\(\*\) AS total FROM Tenant t /u.test(query.sql)) return countPage();
+    assert.match(query.sql, /^SELECT t\.id FROM Tenant t .*ORDER BY t\.id LIMIT \? OFFSET \?$/u);
+    const [limit, offset] = query.values.slice(-2);
+    assert.equal(limit, 20);
+    assert.ok(offset === 0 || offset === 20);
+    return readPageIds(limit, offset);
+  };
+  const controller = new PlatformSubscriptionController(new SubscriptionService({
+    $transaction: async (work) => { reading.transactions++; return work(tx); }
+  }));
+  const route = (id) => {
+    const operation = SUBSCRIPTION_HTTP_OPERATIONS.find((entry) => entry.id === id);
+    assert.ok(operation, id);
+    assert.equal(operation.method, "GET");
+    return operation.path;
+  };
+  const list = route("listTenantSubscriptions"), detail = route("getTenantSubscriptionDetail");
+  const stages = [
+    { name: "firstPage", requestShape: "GET " + list + "?page=1&pageSize=20", read: () => controller.list(undefined, undefined, undefined, undefined, "1", "20") },
+    { name: "secondPage", requestShape: "GET " + list + "?page=2&pageSize=20", read: () => controller.list(undefined, undefined, undefined, undefined, "2", "20") },
+    { name: "detail", requestShape: "GET " + detail, read: () => controller.detail(selectedTenant) }
+  ];
+  const warmup = 5, measured = 25, stats = Object.fromEntries(stages.map(({ name }) => [name, []]));
+  for (let sample = 0; sample < warmup + measured; sample++) {
+    for (const stage of stages) {
+      reading = { transactions: 0, operations: {}, fixtureReadMs: 0 };
+      const start = performance.now(), result = await stage.read();
+      const elapsedMs = performance.now() - start;
+      if (stage.name === "detail") {
+        assert.equal(result.overview.tenantId, selectedTenant);
+        assert.deepEqual([result.entitlements.length, result.requests.length, result.changeLog.length], [64, 12, 50]);
+        assert.equal(result.changeLog[0].internalNote, "Synthetic internal note");
+      } else {
+        assert.deepEqual([result.items.length, result.total, result.page], [20, 240, stage.name === "firstPage" ? 1 : 2]);
+        assert.equal(result.items[0].tenantId, stage.name === "firstPage" ? "fixture-001" : selectedTenant);
+      }
+      if (sample >= warmup) stats[stage.name].push({ ...reading, elapsedMs });
+    }
+  }
+  const percentile = (samples, key, p) => Number([...samples].sort((a, b) => a[key] - b[key])[Math.ceil(p * samples.length) - 1][key].toFixed(3));
+  context.diagnostic(JSON.stringify({
+    scenario: "saas-subscription-browse", mode: "in-memory-controller", warmup, measured,
+    fixture: { tenants: 240, subscriptions: 200, scheduledSegments: 40, features: 64, targetGrants: 8, targetRequests: 12, targetEvents: 80, pageSize: 20 },
+    controllerCallsPerRun: 3, networkRequests: 0, sqlQueryCount: null, sqlDurationMs: null,
+    stages: stages.map(({ name, requestShape }) => {
+      const samples = stats[name], { transactions, operations } = samples[0];
+      for (const sample of samples) assert.deepEqual([sample.transactions, sample.operations], [transactions, operations]);
+      return { name, requestShape, transactions, storageCalls: Object.values(operations).reduce((sum, n) => sum + n, 0), operations,
+        elapsedP50Ms: percentile(samples, "elapsedMs", 0.5), elapsedP95Ms: percentile(samples, "elapsedMs", 0.95),
+        fixtureReadSumP50Ms: percentile(samples, "fixtureReadMs", 0.5) };
+    })
+  }));
 });
