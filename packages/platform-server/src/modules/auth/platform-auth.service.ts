@@ -63,9 +63,15 @@ export class PlatformAuthService extends AuthSessionService<
     const context = await this.resolveAccessContext(authorization);
     if (!context) throw new UnauthorizedException("会话已失效，请重新登录");
     const tenant = await this.identity.findTenantByIdForAuth(context.user.tenantId);
+    // The verified member and tenant are fixed before the two independent
+    // appearance lookups. Each keeps its existing fallback on a read failure.
+    const [branding, user] = await Promise.all([
+      context.user.isSaasAdmin ? {} : this.tenantBranding(tenant.tenantId),
+      this.toAuthUser(context.user, context.tenantUser),
+    ]);
     return {
-      tenant: { ...tenant, ...(context.user.isSaasAdmin ? {} : await this.tenantBranding(tenant.tenantId)) },
-      user: await this.toAuthUser(context.user, context.tenantUser),
+      tenant: { ...tenant, ...branding },
+      user,
     };
   }
 

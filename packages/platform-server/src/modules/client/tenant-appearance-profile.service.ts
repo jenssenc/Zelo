@@ -2,21 +2,14 @@ import { BadRequestException, ConflictException, Inject, Injectable, Optional } 
 import { ADMIN_UI_CORNER_RADIUS_MAX, ADMIN_UI_CORNER_RADIUS_MIN } from "@rental-os/platform-contracts";
 import type { SaveTenantAppearanceRequest, SystemUserRow, TenantAppearanceProfile } from "@rental-os/platform-contracts";
 import { PLATFORM_APPEARANCE_DATA_STORE, LEGACY_TENANT_APPEARANCE_READER,
-  type PlatformAppearanceDataStore, type LegacyTenantAppearanceReader } from "../platform/platform-appearance-data-store";
+  type PlatformAppearanceDataStore, type LegacyTenantAppearanceReader, type StoredTenantAppearance } from "../platform/platform-appearance-data-store";
 import { requireRequestTenantId } from "../../common/request-identity";
 
-type AppearanceRow = {
-  revision: number;
-  brandName: string | null;
-  brandLogoUrl: string | null;
-  faviconUrl: string | null;
-  themeColor: string | null;
-  adminCornerRadius: number | null;
-  adminContainerRadius: number | null;
-  adminButtonRadius: number | null;
-  adminInputRadius: number | null;
-  updatedAt: Date;
-} | null;
+// Only the public profile belongs here. Login-page JSON has its own consumer.
+const profileFields = {
+  revision: true, brandName: true, brandLogoUrl: true, faviconUrl: true, themeColor: true,
+  adminCornerRadius: true, adminContainerRadius: true, adminButtonRadius: true, adminInputRadius: true, updatedAt: true
+} as const satisfies Record<keyof StoredTenantAppearance, true>;
 
 /** 主题色归一化：空=null（回退系统色）；#RGB 展开为 #RRGGBB 并大写；非法拒绝。 */
 function normalizeThemeColor(value: string | undefined | null): string | null {
@@ -65,7 +58,7 @@ export class TenantAppearanceProfileService {
     return user?.tenantId ?? requireRequestTenantId();
   }
 
-  private toSummary(row: AppearanceRow): TenantAppearanceProfile {
+  private toBranding(row: StoredTenantAppearance | null) {
     return {
       brandName: row?.brandName?.trim() || undefined,
       brandLogoUrl: row?.brandLogoUrl ?? undefined,
@@ -74,7 +67,13 @@ export class TenantAppearanceProfileService {
       adminCornerRadius: row?.adminCornerRadius ?? undefined,
       adminContainerRadius: row?.adminContainerRadius ?? undefined,
       adminButtonRadius: row?.adminButtonRadius ?? undefined,
-      adminInputRadius: row?.adminInputRadius ?? undefined,
+      adminInputRadius: row?.adminInputRadius ?? undefined
+    };
+  }
+
+  private toSummary(row: StoredTenantAppearance | null): TenantAppearanceProfile {
+    return {
+      ...this.toBranding(row),
       revision: row?.revision ?? 0,
       updatedAt: row?.updatedAt ? row.updatedAt.toISOString() : undefined
     };
@@ -82,13 +81,13 @@ export class TenantAppearanceProfileService {
 
   async get(user?: SystemUserRow): Promise<TenantAppearanceProfile> {
     const tenantId = this.tenantOf(user);
-    const row = await this.prisma.tenantAppearanceProfile.findUnique({ where: { tenantId } });
+    const row = await this.prisma.tenantAppearanceProfile.findUnique({ where: { tenantId }, select: profileFields });
     return this.toSummary(row);
   }
 
   async save(input: SaveTenantAppearanceRequest, user?: SystemUserRow): Promise<TenantAppearanceProfile> {
     const tenantId = this.tenantOf(user);
-    const existing = await this.prisma.tenantAppearanceProfile.findUnique({ where: { tenantId } });
+    const existing = await this.prisma.tenantAppearanceProfile.findUnique({ where: { tenantId }, select: profileFields });
     if (existing && input.expectedRevision != null && existing.revision !== input.expectedRevision) {
       throw new ConflictException("品牌与外观配置已被其他管理员更新，请刷新后基于最新结果重试");
     }
@@ -107,7 +106,7 @@ export class TenantAppearanceProfileService {
       if (existing) {
         const row = await this.prisma.tenantAppearanceProfile.update({
           where: { tenantId, revision: input.expectedRevision ?? existing.revision },
-          data: { ...data, revision: { increment: 1 } }
+          data: { ...data, revision: { increment: 1 } }, select: profileFields
         });
         return this.toSummary(row);
       }
@@ -116,7 +115,7 @@ export class TenantAppearanceProfileService {
       }
       // 首次独立保存圆角时保留旧渠道中的品牌与其他圆角，不创建空品牌覆盖已有显示。
       const legacy = this.readLegacy ? await this.readLegacy(tenantId) : null;
-      const row = await this.prisma.tenantAppearanceProfile.create({ data: { tenantId, ...legacy, ...data } });
+      const row = await this.prisma.tenantAppearanceProfile.create({ data: { tenantId, ...legacy, ...data }, select: profileFields });
       return this.toSummary(row);
     } catch (error) {
       if (error && typeof error === "object" && "code" in error && (error.code === "P2025" || error.code === "P2002")) {
@@ -131,17 +130,7 @@ export class TenantAppearanceProfileService {
    * P2 会把 auth / client-api / client-auth 的品牌读取切到这里，成为单一真源。
    */
   async getBranding(tenantId: string): Promise<Pick<TenantAppearanceProfile, "brandName" | "brandLogoUrl" | "faviconUrl" | "themeColor" | "adminCornerRadius" | "adminContainerRadius" | "adminButtonRadius" | "adminInputRadius">> {
-    const row = await this.prisma.tenantAppearanceProfile.findUnique({ where: { tenantId } });
-    const s = this.toSummary(row);
-    return {
-      brandName: s.brandName,
-      brandLogoUrl: s.brandLogoUrl,
-      faviconUrl: s.faviconUrl,
-      themeColor: s.themeColor,
-      adminCornerRadius: s.adminCornerRadius,
-      adminContainerRadius: s.adminContainerRadius,
-      adminButtonRadius: s.adminButtonRadius,
-      adminInputRadius: s.adminInputRadius
-    };
+    const row = await this.prisma.tenantAppearanceProfile.findUnique({ where: { tenantId }, select: profileFields });
+    return this.toBranding(row);
   }
 }

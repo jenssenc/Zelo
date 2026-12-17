@@ -67,6 +67,8 @@ const platform = PlatformServerModule.register({
 
 注册时公共认证、外观、管理与订阅指向同一实例。HTTP 中间件使用 [同一个 ALS](src/common/request-identity.ts)，公共新会话不签发业务空间。保留旧 `wid` 的有效签名仍须与原会话一致；进入公共面不从旧 ID 恢复业务权限。Rental 专属范围继续由原认证适配解析。
 
+公共 `/auth/session-context` 在确认账号与租户后并行读取租户品牌和本人外观。SaaS 账号仍跳过租户品牌，各自的外观读取失败沿原默认值处理。租户外观只投影配置页所需字段，不加载独立的登录页 JSON。
+
 所选宿主需要等待 Guard 的在途工作时，可通过 `PlatformServerModule.register` 的可选 `guardProvider` 提供受控 `FactoryProvider<CanActivate>`，注入同一个原 `PlatformAuthGuard` 并包装其调用。它只决定宿主如何等待原请求，不从 Core 清单或请求登记认证代码，也不复制权限逻辑。未提供时仍直接 `useExisting: PlatformAuthGuard`；已有 `applicationsProvider` 供给的同一真实 Guard 保持。[公共接点](src/platform-server.module.ts) · [单工单实际消费者](../../apps/example-tickets-api/src/app.module.ts) · [完整请求排空](../../apps/example-tickets-api/src/lifecycle.ts)
 
 企业OIDC/SAML从 `/federation` [显式选装](src/modules/federation/README.md)。`PlatformServerModule.register({ authSessionExtension: { inject, useFactory, provide } })` 将受信静态工厂的同一参加者注入唯一 `PlatformAuthenticationRepository(database, extension)`；依赖从原 `imports` 解析，不能由HTTP配置替换代码。该选项与完整 `applicationsProvider` 互斥；完整宿主须自行提供已正确接线的同一Auth组合。缺省不装配协议入口或查询联邦表；显式配置缺失时启动拒绝。原会话来源标记在选装关闭后仍被认证/刷新入口拒绝，不能退回普通密码会话。普通密码、失败保护、JWT签发和原refresh原子消费保持。
