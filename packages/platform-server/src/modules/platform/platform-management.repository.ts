@@ -309,15 +309,14 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
     const account = input.account.trim(), displayName = input.displayName.trim();
     if (!account || !displayName) throw new BadRequestException("账号和姓名不能为空");
     const duplicate = await tx.user.findFirst({ where: { tenantId, account,
-      ...(input.id ? { id: { not: input.id } } : {}) }, include: this.userInclude() });
+      ...(input.id ? { id: { not: input.id } } : {}) }, select: { id: true } });
     if (duplicate) throw new BadRequestException("该租户下账号已存在");
-    const adminRole = (await tx.role.findMany({ where: { tenantId, code: "TENANT_ADMIN" },
-      include: { permissions: { include: { permission: true } } } }))[0];
+    const adminRole = (await tx.role.findMany({ where: { tenantId, code: "TENANT_ADMIN" }, select: { id: true } }))[0];
     // 原固定管理员角色只经 isPlatformAdmin 分配，普通账号提交该 ID 时沿原规则剔除。
     const roleIds = input.isPlatformAdmin ? (adminRole ? [adminRole.id] : [])
       : [...new Set(input.roleIds ?? [])].filter(roleId => roleId !== adminRole?.id);
     const roles = await tx.role.findMany({ where: { tenantId, isActive: true, id: { in: roleIds } },
-      include: { permissions: { include: { permission: true } } } });
+      select: { id: true, fixedAllPermissions: true } });
     if (roles.length !== roleIds.length) throw new BadRequestException("角色不存在、已停用或不属于当前租户");
     if (!roles.length && (!input.isPlatformAdmin || !compatibility)) throw new BadRequestException("普通账号至少选择一个有效角色");
     if (!actorIsAdmin && (input.isPlatformAdmin || existing?.isPlatformAdmin || roles.some(role => role.fixedAllPermissions)))

@@ -19,6 +19,7 @@ type PublicRole = Omit<StoredPlatformRole, "permissions"> & {
   tenantId: string; code: string; description: string | null; enabledBusinessScopes: unknown;
   permissions: Array<{ permission: { code: string; kind: "MENU" | "ACTION" | "BUTTON" } }>;
 };
+type PublicRoleWhere = { tenantId: string; id?: { in: string[] }; isActive?: boolean; code?: string };
 type RoleWrite = { code: string; name: string; description?: string | null; scope: StoredPlatformRoleScope; fixedAllPermissions: boolean;
   enabledBusinessScopes: string[]; buttonPermissions: string[]; dataScope: StoredPlatformDataScope; isActive: boolean };
 type StoredOrganization = { id: string; tenantId: string; parentId: string | null; type: StoredPlatformRoleScope;
@@ -45,6 +46,7 @@ export const PLATFORM_TENANT_SUMMARY_PROJECTION = Symbol("platform.tenant-summar
 
 export interface PlatformManagementTransaction extends PlatformAuthTransaction {
   user: PlatformUserStore & {
+    findFirst(query: { where: PublicUserWhere; select: { id: true } }): PromiseLike<{ id: string } | null>;
     findFirst(query: { where: PublicUserWhere; include: PublicUserInclude;
       orderBy?: { createdAt: "asc" } }): PromiseLike<StoredPlatformUser | null>;
     findMany(query: { where: PublicUserWhere & { tenantId: string }; include: PublicUserInclude;
@@ -79,7 +81,9 @@ export interface PlatformManagementTransaction extends PlatformAuthTransaction {
       data: { content: ParameterContent; operator: string } }): PromiseLike<{ count: number }>;
   };
   role: {
-    findMany(query: { where: { tenantId: string; id?: { in: string[] }; isActive?: boolean; code?: string };
+    findMany(query: { where: PublicRoleWhere; select: { id: true; fixedAllPermissions: true } }): PromiseLike<Array<Pick<PublicRole, "id" | "fixedAllPermissions">>>;
+    findMany(query: { where: PublicRoleWhere; select: { id: true } }): PromiseLike<Array<{ id: string }>>;
+    findMany(query: { where: PublicRoleWhere;
       include: { permissions: { include: { permission: true } } };
       orderBy?: Array<{ fixedAllPermissions?: "desc"; code?: "asc" }> }): PromiseLike<PublicRole[]>;
     create(query: { data: RoleWrite & { id: string; tenantId: string } }): PromiseLike<{ id: string }>;
