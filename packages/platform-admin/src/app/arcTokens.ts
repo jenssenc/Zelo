@@ -146,25 +146,7 @@ function deriveAccentScale(baseHex: string, dark: boolean) {
   };
 }
 
-const ACCENT_OVERRIDE_VARS = [
-  "--accent",
-  "--accent-hover",
-  "--accent-strong",
-  "--accent-solid",
-  "--accent-solid-hover",
-  "--accent-solid-foreground",
-  "--accent-solid-hover-foreground",
-  "--accent-subtle",
-  "--accent-subtle-strong",
-  "--accent-border",
-  "--accent-foreground",
-  "--control-on",
-  "--control-glyph",
-  "--control-thumb-on",
-  "--control-fill",
-] as const;
-
-export function getArcPalette(dark: boolean, tenantColor?: string | null) {
+function buildPalette(dark: boolean, tenantColor?: string | null) {
   const custom = /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(tenantColor?.trim() ?? "");
   const base = {
     ...ADMIN_NEUTRAL_COLORS[dark ? "dark" : "light"],
@@ -174,13 +156,18 @@ export function getArcPalette(dark: boolean, tenantColor?: string | null) {
   };
   const resolved = resolveAdminPrimaryColor(tenantColor);
   const scale = deriveAccentScale(resolved, dark);
-  return {
+  const palette = {
     custom,
     primary: scale.solid,
     link: scale.strong,
     accent: scale.accent,
     ...base,
   };
+  return { palette, scale };
+}
+
+export function getArcPalette(dark: boolean, tenantColor?: string | null) {
+  return buildPalette(dark, tenantColor).palette;
 }
 
 /** 基于逐像素采样校准的 OKLCH 通透渐变派生：
@@ -258,15 +245,13 @@ function deriveGradientTokens(solidHex: string, dark: boolean) {
 }
 
 export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColor?: string | null) {
-  const custom = /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(tenantColor?.trim() ?? "");
+  const { palette, scale } = buildPalette(dark, tenantColor);
   root.dataset.theme = dark ? "dark" : "light";
   for (const [tone, [ink, surface]] of Object.entries(ADMIN_STATUS_COLORS[dark ? "dark" : "light"])) {
     root.style.setProperty(`--rental-status-${tone}-ink`, ink);
     root.style.setProperty(`--rental-status-${tone}-surface`, surface);
   }
-  // Keep CSS variables, primary controls, previews and portal surfaces on the same scale.
-  ACCENT_OVERRIDE_VARS.forEach(name => root.style.removeProperty(name));
-  const palette = getArcPalette(dark, tenantColor);
+  // Each accent property is replaced below, including when returning to system colors.
   for (const [name, color] of Object.entries({
     "--background": palette.background, "--surface": palette.surface, "--surface-raised": palette.raised,
     "--surface-muted": palette.muted, "--foreground": palette.foreground, "--text-secondary": palette.secondary,
@@ -277,9 +262,7 @@ export function applyArcThemeTokens(root: HTMLElement, dark: boolean, tenantColo
     "--ux-jade": dark ? "#64DFBE" : "#087762", "--ux-violet": dark ? "#BFAAFF" : "#7049CD",
     "--ux-violet-soft": dark ? "#302A4C" : "#F1EDFF", "--ux-amber": dark ? "#FFC478" : "#9B5508",
   })) root.style.setProperty(name, color);
-  const resolved = resolveAdminPrimaryColor(tenantColor);
-  const scale = deriveAccentScale(resolved, dark);
-  root.dataset.tenantAccent = custom ? "account" : "system";
+  root.dataset.tenantAccent = palette.custom ? "account" : "system";
   const values: Record<string, string> = {
     "--accent": scale.accent,
     "--accent-hover": scale.hover,

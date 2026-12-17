@@ -5,7 +5,7 @@ import { Provider as AntMotionProvider } from "@rc-component/motion";
 import enUS from "antd/locale/en_US";
 import zhCN from "antd/locale/zh_CN";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { LocaleProvider, useLocale, type AdminMessages } from "./app/locale";
 import { AppearanceProvider, createThemeConfig, useAppearance } from "./app/theme";
 import { MotionPreferenceProvider } from "./app/MotionPreferenceProvider";
@@ -33,22 +33,29 @@ export function AdminUiProvider(props: Props) {
   </AppearanceProvider></LocaleProvider></MotionPreferenceProvider>;
 }
 
+function popupContainer(trigger?: HTMLElement) {
+  if (trigger) return trigger.closest<HTMLElement>("[data-rental-arc-drawer]") ?? document.body;
+  const drawers = document.querySelectorAll<HTMLElement>('[data-rental-arc-drawer][data-state="open"]');
+  return drawers.item(drawers.length - 1) ?? document.body;
+}
+
 function ThemedAdmin({ children, queryClient, scope, soundScope, accountThemeColor, radii }: Props) {
   const { mode } = useAppearance(), { locale } = useLocale(), reduced = usePrefersReducedMotion();
+  const { container, button, input, legacy } = radii ?? {};
+  const geometry = useMemo(() => ({ container, button, input, legacy }), [container, button, input, legacy]);
+  const theme = useMemo(() => createThemeConfig(mode, accountThemeColor, geometry), [mode, accountThemeColor, geometry]);
   useLayoutEffect(() => {
-    applyAdminRadiusTokens(document.documentElement, radii);
+    applyAdminRadiusTokens(document.documentElement, geometry);
+  }, [geometry]);
+  useLayoutEffect(() => {
     applyArcThemeTokens(document.documentElement, mode === "dark", accountThemeColor);
-  }, [radii, mode, accountThemeColor]);
+  }, [mode, accountThemeColor]);
   useEffect(() => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) meta.content = resolveAdminPrimaryColor(accountThemeColor);
   }, [accountThemeColor]);
   return <ConfigProvider locale={locale === "en-US" ? enUS : zhCN} variant="outlined"
-    getPopupContainer={trigger => {
-      if (trigger) return trigger.closest<HTMLElement>("[data-rental-arc-drawer]") ?? document.body;
-      const drawers = document.querySelectorAll<HTMLElement>('[data-rental-arc-drawer][data-state="open"]');
-      return drawers.item(drawers.length - 1) ?? document.body;
-    }} theme={createThemeConfig(mode, accountThemeColor, radii)}>
+    getPopupContainer={popupContainer} theme={theme}>
     <AntMotionProvider motion={!reduced}><QueryClientProvider client={queryClient}><AntdApp><FeedbackProvider>
       <GlobalInteractionSounds scope={soundScope} /><BusinessUiScopeProvider value={scope}>{children}</BusinessUiScopeProvider>
     </FeedbackProvider></AntdApp></QueryClientProvider></AntMotionProvider>

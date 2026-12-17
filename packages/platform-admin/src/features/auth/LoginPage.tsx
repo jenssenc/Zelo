@@ -10,7 +10,7 @@ import { AuthCodePreview } from "./AuthCodePreview";
 import { GoogleBrandIcon } from "./LoginProviderIcons";
 import { LoginShowcase } from "./login-showcase/LoginShowcase";
 import { isAxiosError } from "axios";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import type { AdminLoginBranding, LoginRequest, PlatformLoginResponse } from "@rental-os/platform-contracts";
@@ -18,7 +18,7 @@ import type { FederationDiscovery } from "@rental-os/platform-contracts/federati
 import { ADMIN_BRAND_NAME, ADMIN_DEFAULT_LOGO, applyAdminFavicon } from "../../app/branding";
 import { useLocale } from "../../app/locale";
 import { createThemeConfig, useAppearance } from "../../app/theme";
-import { applyArcThemeTokens, getArcPalette } from "../../app/arcTokens";
+import { applyArcThemeTokens } from "../../app/arcTokens";
 import { AppearanceSwitcher } from "../../components/AppearanceSwitcher";
 import { LanguageSwitcher } from "../../components/LanguageSwitcher";
 import { resolveLoginTenantCode } from "./login-entry";
@@ -127,12 +127,12 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   const backgroundSrc = backgroundPath?.startsWith("/") ? `${apiAssetOrigin}${backgroundPath}` : backgroundPath;
   // 通用页（含登录中）保留平台配色，专属页只采用当前网址租户的公开主题。
   const loginThemeColor = tenantBrand?.themeColor;
-  const loginTheme = createThemeConfig(mode, loginThemeColor);
-  const loginPalette = getArcPalette(mode === "dark", loginThemeColor);
+  const loginTheme = useMemo(() => ({ ...createThemeConfig(mode, loginThemeColor),
+    cssVar: { key: "rental-login", prefix: "rental" } }), [mode, loginThemeColor]);
   // 路由先变化、登录页后退出；主按钮锁定本入口配色，不能被后台账号主题的祖先规则染色。
   const loginButtonBackground = accentGradient
     ? "var(--accent-gradient-surface)"
-    : loginPalette.primary;
+    : loginTheme.token?.colorPrimary;
   const loginButtonStyle = {
     background: loginButtonBackground,
     borderColor: accentGradient ? "var(--accent-gradient-border)" : loginButtonBackground,
@@ -216,7 +216,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   };
 
   return (
-    <ConfigProvider theme={{ ...loginTheme, cssVar: { key: "rental-login", prefix: "rental" } }}>
+    <ConfigProvider theme={loginTheme}>
     <div className="login-stage" ref={stageRef}>
       {/* A single page scroller carries the showcase and the unframed login form. */}
       <div className="login-frame">

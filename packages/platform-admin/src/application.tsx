@@ -680,15 +680,24 @@ export function createPlatformAdminApplication(input: ApplicationOptions) {
   ] }
   ] }]);
 
+  // Ordinary navigation belongs to RouterProvider. The theme only needs to
+  // observe transitions into/out of public login, not every pathname change.
+  const usesPublicAppearance = () => {
+    const { matches, location } = router.state;
+    const path = matches.at(-1)?.route.path;
+    return path === "/login" || path === "/login/:tenantCode" || path === COMMERCE_ONBOARDING_PATH
+      || path === "/:tenantCode" && isTenantLoginAliasPath(location.pathname);
+  };
+
   function PlatformAdminApplication() {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const pathname = useSyncExternalStore(router.subscribe, () => router.state.location.pathname);
-  const publicLogin = pathname === "/login" || pathname.startsWith("/login/") || pathname === COMMERCE_ONBOARDING_PATH || isTenantLoginAliasPath(pathname);
+  const publicLogin = useSyncExternalStore(router.subscribe, usesPublicAppearance);
   useEffect(() => { void session.bootstrap(); }, []);
   const identity = JSON.stringify([state.tenant?.tenantId, state.user?.id, state.user?.permissions, state.user?.dataScope,
     state.user?.locationScope, state.user?.organizationId, session.currentSessionEpoch(), state.sessionVerified]);
   const currentIdentity = useRef(identity); currentIdentity.current = identity;
-  return <AdminUiProvider queryClient={session.queryClient} scope={{ identity, currentIdentity: () => currentIdentity.current }}
+  const scope = useMemo(() => ({ identity, currentIdentity: () => currentIdentity.current }), [identity]);
+  return <AdminUiProvider queryClient={session.queryClient} scope={scope}
     messages={options.messages}
     soundScope={state.sessionVerified && state.user ? { key: JSON.stringify([state.tenant?.tenantId, state.user.id]), epoch: session.currentSessionEpoch() } : null}
     accountThemeColor={state.sessionVerified && !publicLogin ? state.user?.accountThemeColor : undefined}
