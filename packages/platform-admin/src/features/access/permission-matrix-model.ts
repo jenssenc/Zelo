@@ -13,7 +13,7 @@ export interface RoleEditorTarget {
 }
 
 export const rolePermissionCodes = (role: SystemRoleRow) => [...new Set([...role.permissions, ...role.buttonPermissions])];
-export const isFixedRole = (role: SystemRoleRow) => role.fixedAllPermissions || rolePermissionCodes(role).includes("*");
+export const isFixedRole = (role: SystemRoleRow) => role.fixedAllPermissions || role.permissions.includes("*") || role.buttonPermissions.includes("*");
 export const roleHasPermission = (role: SystemRoleRow, code: string) => isFixedRole(role) || role.permissions.includes(code) || role.buttonPermissions.includes(code);
 
 export function rolePermissionBaseline(role: SystemRoleRow) {
@@ -36,17 +36,41 @@ export function changePermissionDraft(role: SystemRoleRow, draft: PermissionDraf
   return changes.added.length || changes.removed.length ? updated : null;
 }
 
-export function projectPermissionModules(modules: PermissionModule[], roles: SystemRoleRow[], query: string, moduleCode: string | undefined, differencesOnly: boolean, translate: (text: string) => string) {
+/** One display pass only. The draft and save paths still check the original role and baseline. */
+export function permissionMatrixGrants(roles: SystemRoleRow[]) {
+  const fixed = new Set(roles.filter(isFixedRole));
+  const grants = new Map<SystemRoleRow, Set<string>>();
+  return {
+    fixed: (role: SystemRoleRow) => fixed.has(role),
+    has(role: SystemRoleRow, code: string) {
+      if (fixed.has(role)) return true;
+      let codes = grants.get(role);
+      if (!codes) {
+        codes = new Set([...role.permissions, ...role.buttonPermissions]);
+        grants.set(role, codes);
+      }
+      return codes.has(code);
+    }
+  };
+}
+
+export function projectPermissionModules(modules: PermissionModule[], roles: SystemRoleRow[], query: string, moduleCode: string | undefined,
+  differencesOnly: boolean, translate: (text: string) => string, grants?: ReturnType<typeof permissionMatrixGrants>) {
   const normalized = query.trim().toLocaleLowerCase();
-  return modules.filter(module => !moduleCode || module.code === moduleCode).map(module => ({
-    ...module,
-    children: module.children.filter(permission => {
-      const matches = [translate(module.name), module.code, translate(permission.name), permission.code, permission.description && translate(permission.description)]
-        .filter(Boolean).join(" ").toLocaleLowerCase().includes(normalized);
-      const different = roles.length > 1 && roles.some(role => roleHasPermission(role, permission.code) !== roleHasPermission(roles[0], permission.code));
-      return matches && (!differencesOnly || roles.length < 2 || different);
-    }),
-  })).filter(module => module.children.length);
+  const compare = differencesOnly && roles.length > 1 ? grants ?? permissionMatrixGrants(roles) : undefined;
+  const selected = modules.filter(module => module.children.length && (!moduleCode || module.code === moduleCode));
+  if (!normalized && !compare) return selected;
+  return selected.map(module => {
+    const name = normalized && translate(module.name);
+    const children = module.children.filter(permission => {
+      if (normalized && ![name, module.code, translate(permission.name), permission.code, permission.description && translate(permission.description)]
+        .filter(Boolean).join(" ").toLocaleLowerCase().includes(normalized)) return false;
+      if (!compare) return true;
+      const first = compare.has(roles[0], permission.code);
+      return roles.some((role, index) => index > 0 && compare.has(role, permission.code) !== first);
+    });
+    return { ...module, children };
+  }).filter(module => module.children.length);
 }
 
 export interface PermissionCell { key: string; row: number; column: number }
