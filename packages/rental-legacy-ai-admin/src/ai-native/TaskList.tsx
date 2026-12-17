@@ -58,13 +58,15 @@ export function TaskList({
     );
   }
   const rows: DisplayTask[] = (tasks ?? []).map(toDisplayTask);
-  if (!rows.length) return <EmptyScene compact scene="empty" title={t("暂无 AI 任务")} />;
+  // An authorized continuation can become empty. Keep the pager so the user
+  // can go back with the same filters even after the last row is withdrawn.
+  if (!rows.length && currentPage === 1 && !hasNext) return <EmptyScene compact scene="empty" title={t("暂无 AI 任务")} />;
   return (
     <section aria-label={t("AI 任务列表")} aria-busy={paging}>
       {loading && <p role="status" aria-live="polite">{t("正在刷新任务…")}</p>}
       {error && <Alert type="error" showIcon title={t("任务列表刷新失败")} description={error}
         action={onRetry && <Button onClick={onRetry}>{t("重试")}</Button>} />}
-      <ul className={styles.taskList}>
+      {rows.length ? <ul className={styles.taskList}>
         {rows.map((task) => (
           <li key={task.id} data-selected={selectedTaskId === task.id || undefined}>
             <div className={styles.taskIdentity}>
@@ -85,7 +87,7 @@ export function TaskList({
             <time dateTime={task.updatedAt ?? undefined} title={task.updatedAt ?? undefined}>{task.updatedAt ? new Date(task.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : t("更新时间不可用")}</time>
           </li>
         ))}
-      </ul>
+      </ul> : <EmptyScene compact scene="empty" title={t("本页暂无 AI 任务")} />}
       <nav className={styles.taskPager} aria-label={t("任务分页")}>
         <Button
           disabled={!onPageChange || currentPage <= 1 || paging}

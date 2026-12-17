@@ -13,8 +13,21 @@
   --rental-shell-selected-icon: var(--foreground);
   --rental-shell-hover: color-mix(in oklab, var(--foreground) 4.5%, transparent);
 }
-/* Keep the native collapse hit target; the rounded workspace owns the visible edge. */
-.rental-sidebar-colors [data-sidebar="rail"]::after { display: none; }
+/* Keep the rounded workspace edge clean at rest; reveal a subtle neutral grip line on hover/focus/drag for resizing. */
+.rental-sidebar-colors [data-sidebar="rail"] { touch-action: none; }
+.rental-sidebar-colors [data-sidebar="rail"]::after {
+  display: block;
+  inset-block: 14px;
+  width: 2px;
+  border-radius: var(--rental-ui-radius-pill);
+  background: transparent;
+  transition: background-color 150ms ease;
+}
+.native-admin-shell [data-slot="sidebar"][data-state="expanded"] [data-sidebar="rail"] { cursor: col-resize; }
+.native-admin-shell [data-slot="sidebar"][data-state="expanded"] [data-sidebar="rail"]:is(:hover, :focus-visible, [data-resizing])::after {
+  background: color-mix(in oklab, var(--rental-shell-foreground) 22%, transparent);
+}
+.app-frame-stage[data-sidebar-resizing] { user-select: none; cursor: col-resize; }
 /* Brand/search and mode controls stay outside the menu's only scroll region. */
 .rental-sidebar-colors :is([data-sidebar="header"], [data-sidebar="footer"], .operator-mode-switch) { flex-shrink: 0; }
 /* Remove inherited prose-list margin; the footer's native inset owns bottom spacing. */
@@ -379,7 +392,8 @@
 html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sidebar-submenu-content, .rental-sidebar-rail-trigger > svg, .rental-sidebar-top-trigger, .rental-sidebar-group-chevron, .rental-workspace-chevron, .rental-workspace-option, .rental-workspace-option-icon) { transition-duration: 0s; transition-delay: 0s; }
 /* Chinese labels use the shared control height and one compact spacing rhythm. */
 .rental-sidebar-colors [data-sidebar="content"] { gap: var(--rental-sidebar-menu-gap); }
-.rental-sidebar-colors [data-sidebar="menu"] { gap: var(--rental-sidebar-menu-gap); }
+/* 菜单的组间距由 SidebarGroup 的 padding 与 content gap 管理，不叠加正文 ul 的底边距。 */
+.rental-sidebar-colors [data-sidebar="menu"] { margin-block: 0; gap: var(--rental-sidebar-menu-gap); }
 .rental-sidebar-colors [data-sidebar="group-label"] { height: var(--rental-sidebar-group-label-height); }
 .app-frame-stage[data-reference-sidebar] .rental-sidebar-colors [data-sidebar="group-label"] { transition-property: margin-top, opacity; transition-duration: var(--animate-ui-sidebar-duration), var(--rental-sidebar-label-duration); transition-timing-function: var(--animate-ui-sidebar-easing), var(--rental-sidebar-label-easing); }
 .app-frame-stage[data-reference-sidebar] .rental-sidebar-colors [data-sidebar="menu-button"] > :is(span:not(.rental-animated-icon), div:not([data-slot="avatar"])) { transition: opacity var(--rental-sidebar-label-duration) var(--rental-sidebar-label-easing); }

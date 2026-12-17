@@ -11,14 +11,14 @@ import { useLocale } from "../../app/locale";
 import { Button, Empty, ListSection } from "../../components/ui";
 import { AUTOMATION_PAGE_PATH, canManageAutomation } from "../automation/client";
 
-export function WorkEntries({ chosen }: { chosen: string }) {
+export function WorkEntries({ chosen, kinds = ["notifications", "approvals"] }: { chosen: string; kinds?: readonly ("notifications" | "approvals")[] }) {
   const { pages = new Map(), automationPage } = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale();
   const session = useAdminSession();
   const platformNotifications = Boolean(automationPage && session.sessionVerified && canManageAutomation(session.user));
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const entries = [...pages.values()].filter(page => page.definition.workEntry && (chosen === "*" || chosen === page.coreId)
     && cores.canAccess(page.coreId, page.definition.permissions));
-  return <>{(["notifications", "approvals"] as const).map(kind => {
+  return <>{kinds.map(kind => {
     const selected = entries.filter(page => page.definition.workEntry?.kind === kind);
     return <ListSection key={kind} title={kind === "notifications" ? text("通知入口", "Notifications") : text("审批入口", "Reviews & approvals")}>
       {selected.length || kind === "notifications" && platformNotifications ? <ul className="workbench-links">

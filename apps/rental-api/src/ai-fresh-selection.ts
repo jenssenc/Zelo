@@ -91,7 +91,14 @@ export class FreshRentalAiSelection {
     return { lock, installed, packageReason };
   }
 
+  /** 包与物理计划属于同一选择；缺件或观察期间变化不能输出旧包的数据库结论。 */
   async inspect(database: Pick<CoreHostSqlTransaction, "$queryRaw">) {
-    return { ...this.readInstalled(), observation: await this.#observe.inspect(database) };
+    const before = this.readInstalled();
+    if (!before.installed) throw new Error("新装 AI 观察缺少当前完整 Core 或数据能力包");
+    const observation = await this.#observe.inspect(database);
+    const after = this.readInstalled();
+    if (!after.installed || !isDeepStrictEqual(before, after))
+      throw new Error("新装 AI 观察期间完整 Core 或数据能力包已变化");
+    return { ...after, observation };
   }
 }

@@ -1,8 +1,9 @@
 import { AI_NATIVE_HTTP_HOST_PUBLICATION, type AiNativeHttpHostPublication } from "./http-host-publication";
+import { readAiCoreConversationDatabase } from './core-conversation-bindings';
 import { AI_TASK_READ_POLICY_REQUESTS, composeTaskReadPolicyRequests } from './task-read-policy.application';
 import { AI_TASK_ORIGINAL_READ_POLICY_REQUESTS, composeTaskOriginalReadPolicyRequests } from './task-original-read-policy.application';
 import { AI_TASK_ORDER_HANDOFF_REQUESTS, composeRequestBoundTaskOrderHandoff } from './task-order-handoff.application';
-import { composeRegisteredEntryActionRequests } from './scenes/registered-entry-action.application';
+import { composeRegisteredEntryActionRequests, type RegisteredEntryActionDependencies } from './scenes/registered-entry-action.application';
 import { AI_OPERATOR_ENTRY_ACTIONS, AI_STAFF_ENTRY_ACTIONS, AI_WEBSITE_ENTRY_ACTIONS,
   AI_WECHAT_ENTRY_ACTIONS } from './scenes/registered-entry-action.controller';
 import { AI_TASK_CALENDAR_DRAFT_REQUESTS, composeRequestBoundTaskCalendarDraft } from './task-calendar-draft.application';
@@ -22,6 +23,7 @@ import { AutomationExplanationApplication } from './automation/automation-explan
 import { AI_NATIVE_GATEWAY_CAPACITY, AI_NATIVE_GATEWAY_CAPACITY_PROVIDER } from './gateway-capacity.runtime';
 import { RuntimeTaskFaultAlertPolicySource } from './observability/task-fault-policy.configuration';
 import type { GatewayCapacityPort } from './gateway-capacity.ports';
+import { createRentalTaskControlFence } from './task-center-control-fence';
 /**
  * 职责：将正式业务服务、当前身份和持久仓储接到 AI Native 的 Nest provider 入口。
  * 边界：装配不等于执行开放；各请求仍核验当前政策、权限与实际可用的依赖。
@@ -94,7 +96,8 @@ import { composeRequestBoundOriginalScenes, composeRequestBoundOriginalTaskRecov
 import { AI_ORIGINAL_ORDER_READ_HTTP_REQUESTS, originalOrderReadRequestMethods,
   type OriginalOrderReadHttpRequests } from './scenes/original-order-read.controller';
 import { gatewayPricingSelectionSchema } from './budget/gateway-pricing-evidence';
-import { taskInputCountingConfigurationSchema } from './task-model-gateway.composition';
+import { orderExecutionConfiguration, readConversationConfiguration, readOrderExecutionConfiguration,
+  readQuoteOrderConfiguration } from './scene-model-configuration';
 import { selectOriginalOrderReadHttpRequests } from './scenes/original-order-read-http.module';
 import { AI_ORIGINAL_TASK_ACCOUNTING_REQUESTS } from './scenes/original-task-accounting-http.module';
 import { AI_ORIGINAL_OPENING_MODEL_REQUESTS, type OpeningModelRequests } from './scenes/opening-model-execution.controller';
@@ -114,6 +117,8 @@ import { AI_NATIVE_MODEL_SETTINGS_REQUESTS, composeRequestBoundModelSettings } f
 import { createNativeModelEgressTransport } from './model-egress.transport';
 import { AI_TASK_RULE_DRAFT_REQUESTS, composeRequestBoundTaskRuleDraft } from './task-rule-draft.application';
 import { AI_NATIVE_TASK_CENTER_REQUESTS, composeRequestBoundTaskCenter } from './task-center.application';
+import { createRentalTaskParticipants, RENTAL_TASK_PARTICIPANT_AUTHORITY, type RentalTaskParticipantAuthority } from './task-center-participants';
+import { TaskCenterRelationNotConfigured } from './task-center-related-reads';
 import { composePublishedOrderTaskContinuation } from './runner/published-order-task-continuation.composition';
 import { AI_CONVERSATION_REQUESTS, composeAiConversationRequests } from './conversation.application';
 import { AI_NATIVE_PLATFORM_MODEL_SETTINGS_REQUESTS, composeRequestBoundPlatformModelSettings } from './platform-model-settings.application';
@@ -364,6 +369,20 @@ export const AI_NATIVE_TASK_CENTER_PROVIDER: FactoryProvider = {
     configurationSource?: Pick<ConfigService, 'get'>, merchantDelegations?: EnterpriseMerchantDelegationService,
     transactionOrders?: RentalCoreFactRepository) => {
     const settings = readSettingsExecutionConfiguration(settingsValue), order = readQuoteOrderConfiguration(orderValue);
+    const taskParticipants = () => {
+      // The selected HTTP host registers the direct authority. Resolve it when
+      // handling a request, after DI has bound the same original application.
+      if (!moduleRef) return undefined;
+      let authority: RentalTaskParticipantAuthority | undefined;
+      try { authority = moduleRef.get<RentalTaskParticipantAuthority | undefined>(RENTAL_TASK_PARTICIPANT_AUTHORITY, { strict: true }); }
+      catch { return undefined; }
+      // The bound factory explicitly returns undefined for a lock without
+      // the relation capability. A failed lookup or malformed binding is unknown.
+      if (authority === undefined) return null;
+      if (typeof authority?.members?.resolveTrustedWorkspacePrincipal !== 'function'
+        || typeof authority.core?.requireMember !== 'function') return undefined;
+      return createRentalTaskParticipants({ ...authority, db, auth });
+    };
     const clarification = () => {
       type Call = (request: { headers: { authorization?: unknown } }, value: unknown, signal?: AbortSignal) => Promise<unknown>;
       let original: { resume?: Call; continueAnswer?: Call } | undefined;
@@ -373,8 +392,20 @@ export const AI_NATIVE_TASK_CENTER_PROVIDER: FactoryProvider = {
       if (typeof original?.resume !== 'function' || typeof original.continueAnswer !== 'function') throw unavailable();
       return { resume: original.resume.bind(original), continueAnswer: original.continueAnswer.bind(original) };
     };
-    return composeRequestBoundTaskCenter({ db, auth, guard,
-      ...(transactionOrders ? { transactions: { auth, orders: transactionOrders, quotes: quoteFacts } } : {}),
+    const center = composeRequestBoundTaskCenter({ db, auth, guard,
+      ...(moduleRef ? { persistedRelatedReadPolicies: subject => {
+        const participants = taskParticipants();
+        if (participants === null) throw new TaskCenterRelationNotConfigured();
+        return participants?.registrations(subject) ?? [];
+      } } : {}),
+      originalOwnerHistory(credentials) {
+        let original: Pick<ReturnType<typeof composeMemberNameRequests>, 'taskHistory'> | undefined;
+        try { original = moduleRef?.get(AI_MEMBER_NAME_REQUESTS, { strict: false }); }
+        catch { return undefined; }
+        return original?.taskHistory?.(credentials);
+      },
+      ...(transactionOrders ? { transactions: { auth, orders: transactionOrders, quotes: quoteFacts,
+        coreConversationBindings: readAiCoreConversationDatabase(db) } } : {}),
       originalDb: db, usageDb: db, performanceDb: db, visibleDb: db,
       ...(configurationSource ? { faultOptions: { alertPolicy: new RuntimeTaskFaultAlertPolicySource(configurationSource) } } : {}),
       originalResults: { ...originalResults, async readOrderAnswer(request, reference) {
@@ -412,6 +443,8 @@ export const AI_NATIVE_TASK_CENTER_PROVIDER: FactoryProvider = {
         settings: { db, auth, guard, subscriptions, core, holderId: 'ai-native-human-review', scene: { code: 'opening_diagnosis', version: '1' } },
         decisions: { order: order.enabled, settings: settings.enabled }, selectedOrderDecision, settingsAdmission: settingsTask
       } });
+    const taskControlFence = createRentalTaskControlFence({ db, auth });
+    return Object.freeze({ ...center, taskControlFence, get taskParticipants() { return taskParticipants() ?? undefined; } });
   }
 };
 export const AI_NATIVE_PLATFORM_MODEL_SETTINGS_PROVIDER: FactoryProvider = {
@@ -630,7 +663,7 @@ function originalSceneDependencies(db: PrismaService, auth: AuthService, guard: 
     historySelection?: RequestBoundOriginalSceneDependencies['historySelection'],
     capabilities?: Pick<WorkspaceCapabilityService, 'overview'>): RequestBoundOriginalSceneDependencies {
   return { db, auth, guard, subscriptions, core, business, reports, memberships, payments, funding,
-      transactions: { auth, orders: sceneOrders, quotes: sceneQuotes },
+      transactions: { auth, orders: sceneOrders, quotes: sceneQuotes, coreConversationBindings: readAiCoreConversationDatabase(db) },
       ...(integrations ? { integrations } : {}),
       ...(historySelection ? { historySelection } : {}),
       ...(capabilities ? { capabilities } : {}),
@@ -706,8 +739,7 @@ export const AI_NATIVE_CONVERSATION_PROVIDER: FactoryProvider = {
     observations?: Pick<ReturnType<typeof composeRequestBoundOriginalTaskRecoveryReaders>, 'readModelResult' | 'reopenModelSource'>,
     displayValue?: unknown, modelControls?: ReturnType<typeof composeWorkbenchModelControlRequests>, moduleRef?: Pick<ModuleRef, 'get'>,
     confirmation?: RentalOrderConfirmationService, quoteFacts?: RentalBusinessFactRepository) => {
-    const parsed = z.object({ enabled: z.boolean() }).strict().safeParse(structuredClone(value ?? { enabled: false }));
-    if (!parsed.success) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+    const configuration = readConversationConfiguration(value);
     const original = originalSceneDependencies(db, auth, guard, subscriptions, core, business, reports, memberships, payments, funding, sceneOrders, sceneQuotes,
       undefined, confirmation && quoteFacts ? { confirmation, quoteFacts, core } : undefined);
     const display = readWorkbenchDisplayConfiguration(displayValue);
@@ -723,7 +755,7 @@ export const AI_NATIVE_CONVERSATION_PROVIDER: FactoryProvider = {
         if (!center) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
         return center.review(request, query, signal);
       } }) : undefined;
-    return composeAiConversationRequests(original, parsed.data.enabled, observations, reads, modelControls, {
+    return composeAiConversationRequests(original, configuration.enabled, observations, reads, modelControls, {
       async read(request, query, signal) {
         const center = moduleRef?.get<ReturnType<typeof composeRequestBoundTaskCenter>>(AI_NATIVE_TASK_CENTER_REQUESTS, { strict: false });
         if (!center) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
@@ -811,21 +843,6 @@ export const AI_NATIVE_ORIGINAL_OBSERVATION_PROVIDER: FactoryProvider = {
  * content cannot enable it. Operators still need current task/action/plan policies and all Gateway
  * capability, connection, entitlement and financial evidence dependencies. */
 export const AI_NATIVE_ORIGINAL_ORDER_EXECUTION_CONFIGURATION = Symbol('AI_NATIVE_ORIGINAL_ORDER_EXECUTION_CONFIGURATION');
-const orderExecutionConfiguration = z.discriminatedUnion('enabled', [
-  z.object({ enabled: z.literal(false) }).strict(),
-  z.object({ enabled: z.literal(true), platformProfileId: z.string().min(1).max(36).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u),
-    maxOutputTokens: z.number().int().min(1).max(32768), pricing: gatewayPricingSelectionSchema,
-    inputCounting: taskInputCountingConfigurationSchema.optional(),
-    host: z.object({ holderId: z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u),
-      leaseMs: z.number().int().min(1).max(120000) }).strict(), includeKnowledge: z.boolean() }).strict()
-]);
-function readOrderExecutionConfiguration(value: unknown) {
-  try {
-    const parsed = orderExecutionConfiguration.safeParse(structuredClone(value ?? { enabled: false }));
-    if (parsed.success && !(parsed.data.enabled && parsed.data.inputCounting && parsed.data.pricing.kind !== 'recorded')) return parsed.data;
-  } catch { /* Non-data DI values cannot become configuration. */ }
-  throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
-}
 /** Quote model execution is independent of order creation and capability probes. */
 export const AI_NATIVE_QUOTE_MODEL_EXECUTION_CONFIGURATION = Symbol('AI_NATIVE_QUOTE_MODEL_EXECUTION_CONFIGURATION');
 export const AI_NATIVE_OPENING_MODEL_EXECUTION_CONFIGURATION = Symbol('AI_NATIVE_OPENING_MODEL_EXECUTION_CONFIGURATION');
@@ -1197,14 +1214,6 @@ const originalOrderExecutionOperations = ['claim_run', 'claim_recovery_run', 're
 
 /** One existing quote-selection/approval/Core runner, never a second order
  * execution path. No configuration grants a task policy or business approval. */
-const quoteOrderConfiguration = z.discriminatedUnion('enabled', [z.object({ enabled: z.literal(false) }).strict(),
-  z.object({ enabled: z.literal(true), host: z.object({ holderId: z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u),
-    leaseMs: z.number().int().min(1).max(120000) }).strict(), limits: aiTaskRunnerLimitsSchema }).strict()]);
-function readQuoteOrderConfiguration(value: unknown) {
-  const parsed = quoteOrderConfiguration.safeParse(structuredClone(value ?? { enabled: false }));
-  if (!parsed.success) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
-  return parsed.data;
-}
 export const AI_NATIVE_QUOTE_ORDER_PROVIDERS: FactoryProvider[] = [AI_HUMAN_QUOTE_SELECTION_REQUESTS, AI_HUMAN_QUOTE_ORDER_REQUESTS,
   AI_SELECTED_QUOTE_TASK_REQUESTS].map(provide => ({ provide,
   inject: [...originalSceneInjection, RentalOrderConfirmationService, RentalBusinessFactRepository,
@@ -1436,17 +1445,20 @@ export const AI_NATIVE_TASK_OPENING_PROPOSAL_PROVIDER: FactoryProvider = {
  * bindings initializes task policy, approves an action or dispatches a model. */
 /** Registered navigation stays independent of model/execute budgets. Missing
  * entryActions publication is closed; each leaf keeps original read authority. */
+export const AI_NATIVE_ENTRY_OBSERVATION = Symbol('AI_NATIVE_ENTRY_OBSERVATION');
 export const AI_NATIVE_ENTRY_ACTION_PROVIDERS: FactoryProvider[] = ([
   [AI_OPERATOR_ENTRY_ACTIONS, 'tenant_admin'], [AI_STAFF_ENTRY_ACTIONS, 'staff_miniprogram'],
   [AI_WEBSITE_ENTRY_ACTIONS, 'tenant_website'], [AI_WECHAT_ENTRY_ACTIONS, 'client_miniprogram'],
 ] as const).map(([provide, surface]) => ({
   provide, inject: [PrismaService, AuthService, ApiAuthGuard, SecretBox, ConfigService, RentalCoreService, ClientApiService,
-    AI_TASK_ORDER_HANDOFF_REQUESTS, PlatformService, RentalBusinessService],
+    AI_TASK_ORDER_HANDOFF_REQUESTS, PlatformService, RentalBusinessService,
+    { token: AI_NATIVE_ENTRY_OBSERVATION, optional: true }],
   useFactory: (db: PrismaService, auth: AuthService, guard: ApiAuthGuard, secrets: SecretBox, publication: ConfigService,
     core: RentalCoreService, client: ClientApiService, orderHandoff: ReturnType<typeof composeRequestBoundTaskOrderHandoff>,
-    customers: PlatformService, business: RentalBusinessService) =>
+    customers: PlatformService, business: RentalBusinessService, recordObservation?: RegisteredEntryActionDependencies['recordObservation']) =>
     composeRegisteredEntryActionRequests({ db, auth, guard, secrets, publication, core, client, orderHandoff,
-      notificationDraft: { customers, core, business } }, surface),
+      notificationDraft: { customers, core, business },
+      ...(surface === 'tenant_admin' && recordObservation ? { recordObservation } : {}) }, surface),
 }));
 
 /** Existing server host metadata only. No provider, credential, Action or Task

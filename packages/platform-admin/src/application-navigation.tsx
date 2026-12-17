@@ -14,6 +14,7 @@ import { hasSubscriptionPermission } from "./features/subscription";
 import { hasTenantIntegrationPermission } from "./features/integrations";
 import { hasTenantMessagingPermission } from "./features/messaging";
 import { canReadSecurityBaseline } from "./features/platform-settings/platformSettingsAccess";
+import { AGENT_CAPABILITIES_PATH } from "./features/agent-capabilities/client";
 
 /** 兼容旧链接，页面实现和请求仍使用同一公共应用实例。 */
 export const PUBLIC_ADMIN_ROUTE_ALIASES = {
@@ -41,14 +42,15 @@ export const LEGACY_PUBLIC_ADMIN_ROUTE_ALIASES = {
 } as const;
 
 const groupIcons: Record<string, AnimatedIconName> = {
-  overview: "dashboard", "operations-foundation": "rules", "account-access": "access",
+  overview: "dashboard", "my-work": "dashboard", "operations-foundation": "rules", "account-access": "access",
   "service-channels": "plugins", "platform-management": "rules",
 };
 const groupDisplayLabels: Record<string, string> = {
-  "account-access": "账号权限", "service-channels": "服务渠道",
+  "account-access": "账号权限", "service-channels": "服务管理",
+  "operations-foundation": "订阅管理", "my-work": "业务工作台",
 };
 const routeDisplayLabels: Record<string, string> = {
-  "/settings/subscription": "版本订阅", "/settings/appearance": "外观音效",
+  "/settings/subscription": "版本订阅", "/settings/appearance": "外观音效", "/work": "业务工作台",
   "/platform/tools": "平台治理", "/platform/official-calendars": "公共日历",
   "/platform/subscription-catalog": "功能定价",
 };
@@ -68,6 +70,7 @@ export function publicAdminNavigation(user: AuthUser, showOverview: boolean, pla
     { key: "account-access", label: "账号与权限", icon: <TeamOutlined />, routes: [
       ...(tenant("system:user:manage") ? [{ path: "/tenant/accounts", label: "运营账号", icon: <TeamOutlined /> }] : []),
       ...(tenant("system:role:manage") ? [{ path: "/tenant/roles", label: "角色权限", icon: <SafetyCertificateOutlined /> }] : []),
+      ...(tenant("system:user:manage") ? [{ path: AGENT_CAPABILITIES_PATH, label: "工作能力管理", icon: <AnimatedIcon name="automation" /> }] : []),
     ] },
     { key: "service-channels", label: "服务与渠道", icon: <ApiOutlined />, routes: [
       ...(hasTenantIntegrationPermission(user)

@@ -5,6 +5,7 @@ import { AI_TASK_CENTER_RECOVERY_HTTP, AI_TASK_CENTER_RECOVERY_CONTRACTS, valida
   type ApiResult, type AiSceneRequestReadDraft, type AiTaskRecoveryCommandDraft,
   type AiTaskRecoveryReceiptQueryDraft } from '@rental-os/shared';
 import { AI_EXECUTION_RESPONSE_TIMEOUT_MS } from '@rental-os/rental-legacy-ai-admin/source/api/aiRequestTiming';
+import { captureTaskCenterAttentionChange, captureTaskCenterWriteRefresh } from '@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter';
 import { parseTaskRecoverySnapshot, parseTaskRecoveryOutcome, parseTaskTakeoverReceipt,
   parseTaskRecoveryOperation, sameTaskRecovery, type TaskRecoveryAction, type TaskRecoveryTarget,
   type TaskRecoveryOperation, type TaskRecoveryPort, type TaskRecoveryLocator } from '../task-recovery-session';
@@ -15,6 +16,9 @@ import type { RentalBrowserAdminSession } from "../../browser";
 /** 沿用宿主同一请求与会话；原合同、权限、超时及恢复规则保持。 */
 export function createAiTaskRecoveryApi(session: RentalBrowserAdminSession) {
   const { http, useAuthStore, currentSessionEpoch, currentSessionSignal } = session;
+  const workspace = () => useAuthStore.getState().currentWorkspaceId;
+  const captureAttentionChange = (signal: AbortSignal) =>
+    captureTaskCenterAttentionChange(session.runtime, workspace, signal);
 async function post(action: Action, body: unknown, signal: AbortSignal): Promise<unknown> {
   const contract = AI_TASK_CENTER_RECOVERY_CONTRACTS[action];
   const command: unknown = structuredClone(body);
@@ -23,7 +27,7 @@ async function post(action: Action, body: unknown, signal: AbortSignal): Promise
   const active = AbortSignal.any([signal, currentSessionSignal()]);
   const check = () => {
     const current = useAuthStore.getState();
-    if (active.aborted || epoch !== currentSessionEpoch() || !current.token || !current.user || current.user.isSaasAdmin
+    if (active.aborted || epoch !== currentSessionEpoch() || !current.token || !current.sessionVerified || !current.user || current.user.isSaasAdmin
       || !current.tenant?.tenantId || !current.currentWorkspaceId
       || JSON.stringify([current.user, current.tenant.tenantId, current.currentWorkspaceId]) !== owner) throw Error('AI_SCOPE_CHANGED');
   };
@@ -57,20 +61,28 @@ async function execute(action: TaskRecoveryAction, target: TaskRecoveryTarget, s
   if (!observed.plan) throw Error('AI_RESOURCE_UNAVAILABLE');
   const command: AiTaskRecoveryCommandDraft = { taskId: observed.task.taskId, runId: observed.run.runId, planHash: observed.plan.planHash,
     expectedTaskRevision: observed.task.revision, expectedRunRevision: observed.run.revision, expectedFencingToken: observed.run.fencingToken };
-  const value = await post(action, command, signal);
-  if (!validateAiTaskCenterRecoveryValue('AiTaskRecoveryResultDraft', value)
-    || value.taskId !== command.taskId || value.runId !== command.runId) throw Error('AI_RESULT_UNKNOWN');
-  return parseTaskRecoveryOutcome(value.outcome);
+  const refresh = captureTaskCenterWriteRefresh(session.runtime, workspace, signal);
+  try {
+    const value = await post(action, command, signal);
+    if (!validateAiTaskCenterRecoveryValue('AiTaskRecoveryResultDraft', value)
+      || value.taskId !== command.taskId || value.runId !== command.runId) throw Error('AI_RESULT_UNKNOWN');
+    const outcome = parseTaskRecoveryOutcome(value.outcome);
+    refresh.settled();
+    return outcome;
+  } catch (error) { refresh.failed(error); throw error; }
 }
 async function takeoverReceipt(value: TaskRecoveryOperation, signal: AbortSignal) {
   const operation = parseTaskRecoveryOperation(value, value.taskId);
   const command: AiTaskRecoveryReceiptQueryDraft = { taskId: operation.taskId, runId: operation.runId,
     expectedTaskRevision: operation.expectedTaskRevision, expectedRunRevision: operation.expectedRunRevision,
     expectedFencingToken: operation.expectedFencingToken };
+  const notify = captureAttentionChange(signal);
   const result = await post('receipt', command, signal);
   if (!validateAiTaskCenterRecoveryValue('AiTaskRecoveryReceiptDraft', result) || result.taskId !== operation.taskId
     || result.runId !== operation.runId || !sameTaskRecovery(result.original, operation.original)) throw Error('AI_SCOPE_CHANGED');
-  return parseTaskTakeoverReceipt(result.receipt, operation);
+  const receipt = parseTaskTakeoverReceipt(result.receipt, operation);
+  if (receipt.status === 'observed') notify('receipt_observed');
+  return receipt;
 }
 const aiTaskRecoveryApi: TaskRecoveryPort & { locate: TaskRecoveryLocator } = Object.freeze({ locate, snapshot, execute, takeoverReceipt });
 

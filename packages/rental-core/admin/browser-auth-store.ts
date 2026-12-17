@@ -61,6 +61,15 @@ interface AuthState {
   hasCapability: (capability?: RentalCapability) => boolean;
 }
 
+type BrowserAuthority = Pick<AuthState, "tenant" | "user" | "currentWorkspaceId"> & { workspaces?: readonly BusinessWorkspace[] };
+
+/** Account and tenant presentation fields do not invalidate a verified authority. */
+function authorityKey({ tenant, user, currentWorkspaceId, workspaces }: BrowserAuthority): string {
+  return JSON.stringify([tenant?.tenantId, tenant?.tenantStatus, tenant?.categoryCode, tenant?.capabilities, currentWorkspaceId, workspaces ?? [],
+    user?.id, user?.tenantId, user?.scope, user?.roleIds, user?.permissions, user?.dataScope, user?.locationScope,
+    user?.organizationId, user?.tenantMembership, user?.isPlatformAdmin, user?.isSaasAdmin, user?.mustChangePassword]);
+}
+
 interface RentalAdminAuthStoreOptions {
   api: ReturnType<typeof createRentalAdminSessionApi>;
   queries: ReturnType<typeof createAdminSessionQueries>;
@@ -104,8 +113,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
           if (verification !== attempt || currentSessionEpoch() !== epoch
             || token !== window.localStorage.getItem(keys.token)) return;
           const previous = get();
-          if (previous.user?.id !== context.user.id || previous.tenant?.tenantId !== context.tenant.tenantId
-            || previous.currentWorkspaceId !== context.currentWorkspaceId) clearSessionQueryCache();
+          if (authorityKey(previous) !== authorityKey(context)) clearSessionQueryCache();
           persistSession(context.tenant, context.user, context.workspaces, context.currentWorkspaceId);
           set({
             ready: true,
@@ -273,48 +281,21 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
   });
 
   function syncSessionFromStorage() {
-    const nextWorkspaceId = window.localStorage.getItem(keys.currentWorkspaceId) ?? undefined;
     const previous = useAuthStore.getState();
-    const nextUser = read<AuthUser>(keys.user);
-    const nextTenant = read<TenantContext>(keys.tenant);
     const token = window.localStorage.getItem(keys.token) ?? undefined;
-    if (previous.currentWorkspaceId !== nextWorkspaceId || previous.user?.id !== nextUser?.id
-      || previous.tenant?.tenantId !== nextTenant?.tenantId || Boolean(previous.token) !== Boolean(token)) clearSessionQueryCache();
-    setAuthStateFromStorage(useAuthStore, nextWorkspaceId);
+    const next = { tenant: read<TenantContext>(keys.tenant), user: read<AuthUser>(keys.user),
+      workspaces: read<BusinessWorkspace[]>(keys.workspaces) ?? [],
+      currentWorkspaceId: window.localStorage.getItem(keys.currentWorkspaceId) ?? undefined };
+    const sameAuthority = authorityKey(previous) === authorityKey(next);
+    if (!sameAuthority || Boolean(previous.token) !== Boolean(token)) clearSessionQueryCache();
+    // Storage can invalidate the previous authority. Only the original server
+    // may verify a changed authorization or token.
+    useAuthStore.setState({ ...next, token, verificationError: undefined,
+      sessionVerified: previous.sessionVerified && sameAuthority && previous.token === token });
     // Mounted route gates do not bootstrap again after another tab rotates its
     // token. Recover through the original server read, never through cached flags.
     const current = useAuthStore.getState();
     if (current.token && !current.sessionVerified) void current.bootstrap();
-  }
-
-  function setAuthStateFromStorage(store: typeof useAuthStore, currentWorkspaceId?: string) {
-    const previous = store.getState();
-    const user = read<AuthUser>(keys.user);
-    const tenant = read<TenantContext>(keys.tenant);
-    // Branding events can retain an already verified identity; stored authorization changes require a new server read.
-    const unchangedAuthorization = previous.token === (window.localStorage.getItem(keys.token) ?? undefined)
-      && previous.currentWorkspaceId === currentWorkspaceId
-      && JSON.stringify(previous.workspaces) === JSON.stringify(read<BusinessWorkspace[]>(keys.workspaces) ?? [])
-      && previous.tenant?.tenantId === tenant?.tenantId
-      && previous.tenant?.categoryCode === tenant?.categoryCode
-      && JSON.stringify(previous.tenant?.capabilities) === JSON.stringify(tenant?.capabilities)
-      && previous.user?.id === user?.id && previous.user?.tenantId === user?.tenantId
-      && previous.user?.scope === user?.scope && previous.user?.dataScope === user?.dataScope
-      && previous.user?.organizationId === user?.organizationId
-      && JSON.stringify(previous.user?.locationScope) === JSON.stringify(user?.locationScope)
-      && previous.user?.mustChangePassword === user?.mustChangePassword
-      && previous.user?.isSaasAdmin === user?.isSaasAdmin && previous.user?.isPlatformAdmin === user?.isPlatformAdmin
-      && JSON.stringify(previous.user?.permissions) === JSON.stringify(user?.permissions)
-      && JSON.stringify(previous.user?.tenantMembership) === JSON.stringify(user?.tenantMembership);
-    store.setState({
-      sessionVerified: previous.sessionVerified && unchangedAuthorization,
-      verificationError: undefined,
-      token: window.localStorage.getItem(keys.token) ?? undefined,
-      tenant: read<TenantContext>(keys.tenant),
-      user: read<AuthUser>(keys.user),
-      workspaces: read<BusinessWorkspace[]>(keys.workspaces) ?? [],
-      currentWorkspaceId
-    });
   }
 
   // refresh 可能由任一请求触发；storage 事件覆盖多标签页，CustomEvent 覆盖
@@ -323,8 +304,7 @@ export function createRentalAdminAuthStore({ api, queries, onSessionRefreshed, f
     if (!receipt || receipt.accessToken !== window.localStorage.getItem(keys.token)) return;
     verification = undefined;
     const previous = useAuthStore.getState();
-    if (previous.user?.id !== receipt.user.id || previous.tenant?.tenantId !== receipt.tenant.tenantId
-      || previous.currentWorkspaceId !== receipt.currentWorkspaceId) clearSessionQueryCache();
+    if (authorityKey(previous) !== authorityKey(receipt)) clearSessionQueryCache();
     useAuthStore.setState({ ready: true, sessionVerified: true, verificationError: undefined, token: receipt.accessToken, user: receipt.user, tenant: receipt.tenant,
       workspaces: receipt.workspaces ?? [], currentWorkspaceId: receipt.currentWorkspaceId });
   });

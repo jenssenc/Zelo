@@ -70,11 +70,13 @@ export function FederationLoginPage({ session, tenantCode, brandName, onSignedIn
 }
 export function EnterpriseAccountPage() {
   const text = useExternalText(), api = useExternalIntegrationsApi(), runtime = useAdminRuntime(), session = useAdminSession(), command = useExternalCommand(false);
+  const navigate = useNavigate();
   const permitted = session.sessionVerified && session.user && !session.user.isSaasAdmin;
   const providers = useQuery({ queryKey: ["external", runtime.currentSessionEpoch(), "my-federation"], enabled: Boolean(permitted && session.tenant?.tenantCode),
     queryFn: ({ signal }) => api.memberLoginProviders(signal), retry: false, meta: { liveRefresh: false } });
   if (!permitted) return <Result status="403" title={text("请使用本租户成员账号", "Use your tenant member account")} />;
-  return <div className={styles.stack}><PageHeading brandName={resolveAdminBrandName(session.tenant, session.user)} title={text("登录账号绑定", "Sign-in account binding")} /><CommandError value={command.error} />
+  return <div className={styles.stack}><PageHeading brandName={resolveAdminBrandName(session.tenant, session.user)} title={text("登录方式", "Sign-in methods")}
+      navigation={<Button onClick={() => navigate("/settings/profile")}>{text("返回个人中心", "Back to personal center")}</Button>} /><CommandError value={command.error} />
     <p>{text("绑定当前账号：", "Bind current account: ")}{session.user?.displayName ?? session.user?.id}</p>
     <p className={styles.note}>{text("继续后需在可信提供方验证本人；外部角色不改变本地权限。", "Continue to verify your identity with the trusted provider. External roles do not change your local permissions.")}</p>
     <QueryState loading={providers.isPending} error={providers.error} onRetry={() => providers.refetch()}>

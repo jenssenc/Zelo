@@ -142,16 +142,19 @@ export function CreateTicketPage() {
 }
 
 /** 路由适配显式传入已解析ticketId；不读取并执行任意URL、页面表达式或模型目标。 */
-export function TicketDetailPage({ ticketId, extension }: { ticketId: string;
-  extension?: ComponentType<{ ticketId: string; ticketRevision: number }> }) {
-  return <TicketDetailContent key={ticketId} ticketId={ticketId} extension={extension} />;
+export function TicketDetailPage(props: TicketDetailProps) {
+  return <TicketDetailContent key={props.ticketId} {...props} />;
 }
 
+type TicketDetailProps = { ticketId: string; extension?: ComponentType<{ ticketId: string; ticketRevision: number }>;
+  /** Optional observer captured before a request and notified only after its matching original receipt. */
+  captureConfirmedChange?: () => () => void;
+  /** Advisory refresh for a sent write or ambiguous reply; never supplies a receipt. */
+  captureWriteRefresh?: () => { settled(): void; failed(error: unknown): void } };
 type TicketAction = "assign" | "categorize" | "start" | "close";
 type TicketOperation = { action: TicketAction; data: Record<string, unknown> };
 
-function TicketDetailContent({ ticketId, extension: Extension }: { ticketId: string;
-  extension?: ComponentType<{ ticketId: string; ticketRevision: number }> }) {
+function TicketDetailContent({ ticketId, extension: Extension, captureConfirmedChange, captureWriteRefresh }: TicketDetailProps) {
   const { request, queryKey } = useCoreRequest(), client = useQueryClient(), host = useCorePageHost(), { t, locale } = useLocale();
   const [form] = Form.useForm<{ assigneeId: string }>();
   const [categoryForm] = Form.useForm<{ category: "support" | "maintenance" | "unclassified" }>();
@@ -177,9 +180,17 @@ function TicketDetailContent({ ticketId, extension: Extension }: { ticketId: str
       await retry();
     } catch (error) { setRefreshFailure(error); } // 原业务已确认，单独保留可重读的资料错误。
   };
+  function captureRefresh() {
+    let notify: (() => void) | undefined;
+    try { notify = captureConfirmedChange?.(); } catch { /* This observer is advisory. */ }
+    return () => {
+      try { notify?.(); } catch { /* A refresh failure cannot make the original operation unknown. */ }
+    };
+  }
   const reconcile = async () => {
     const operation = original.current;
     if (!operation) throw new Error("没有原操作可核对");
+    const notify = captureRefresh();
     setSending(true);
     try {
       const result = TICKETS_HTTP.receipt.response.parse(await request(`/operations/${String(operation.data.operationId)}`));
@@ -190,6 +201,7 @@ function TicketDetailContent({ ticketId, extension: Extension }: { ticketId: str
       if (operation.action === "assign" && form.getFieldValue("assigneeId") === operation.data.assigneeId) editor.markClean();
       if (operation.action === "categorize" && (categoryForm.getFieldValue("category") === "unclassified" ? null : categoryForm.getFieldValue("category")) === operation.data.category) categoryEditor.markClean();
       original.current = undefined; setFailed(undefined);
+      notify();
       await refresh();
       return result.receipt;
     } finally { setSending(false); }
@@ -208,13 +220,18 @@ function TicketDetailContent({ ticketId, extension: Extension }: { ticketId: str
     if (!current.data || current.error || current.isFetching || latest.current.refreshFailure || current.data.revision < confirmedRevision.current)
       return Promise.reject(new Error("请先读取当前工单"));
     const input = op.body.parse({ ...extra, operationId: crypto.randomUUID(), expectedRevision: current.data.revision });
+    let observer: ReturnType<NonNullable<TicketDetailProps['captureWriteRefresh']>> | undefined;
+    try { observer = captureWriteRefresh?.(); } catch { /* This observer is advisory. */ }
+    const notify = observer ? undefined : captureRefresh();
     setSending(true); setRejected(false);
     const response = request(pathFor(op.path, ticketId), { method: "post", data: input, retryAuthentication: false }).then(result => {
       const receipt = op.response.parse(result);
       if (receipt.operationId !== input.operationId || receipt.ticket.id !== ticketId) throw new Error("工单回执与原操作不一致");
       confirmedRevision.current = Math.max(confirmedRevision.current, receipt.ticket.revision);
+      try { if (observer) observer.settled(); else notify?.(); } catch { /* Keep the confirmed receipt. */ }
       return receipt;
     }).catch(error => {
+      try { observer?.failed(error); } catch { /* Keep the original failure and operation key. */ }
       if (rejectedBeforeCommit(error)) { setRejected(true); void client.invalidateQueries({ queryKey }); }
       else { original.current = { action, data: input }; setFailed(original.current); }
       throw error;

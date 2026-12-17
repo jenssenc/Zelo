@@ -13,6 +13,7 @@ import { AI_TASK_DRAFT_VERSION, AI_SCENE_REQUEST_DRAFT_VERSION, AI_SCENE_REQUEST
   type AiTaskOpeningProposalSourceDraft, type AiTaskOpeningProposalListDraft, type AiTaskOpeningProposalOperationDraft,
   type AiTaskOpeningProposalMaterialDraft } from '@rental-os/shared';
 import { runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
+import { captureRentalInternalAuthority } from '@rental-os/rental-core/application-internal-authority';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { RENTAL_OPENING_TERMINOLOGY_FIELDS } from './rental-adapters/rental-core-config.repository';
@@ -73,7 +74,8 @@ export class TaskOpeningProposalApplication {
     const check = () => { if (!active || signal?.aborted) throw error('AI_ACCESS_DENIED'); };
     const credentials = { current: async () => { check(); return { authorization, audience: 'operator' as const, requestId }; } };
     try {
-      const result = await waitForTaskApplicationDependency(() => runWithRequestIdentity({}, async () => {
+      const selectedAuthority = captureRentalInternalAuthority();
+      const work = async () => {
         check();
         const input = { ...this.d, credentials }, scopes = new AiScopeRepository(this.d.db,
           new AiTaskCurrentIdentityAuthority(this.d.auth, credentials, clock), clock);
@@ -230,7 +232,13 @@ export class TaskOpeningProposalApplication {
           if (!attempted) throw cause;
           throw new AiTaskRunnerError('AI_RESULT_UNKNOWN');
         }
-      }), action === 'prepare', signal);
+      };
+      // 保留真实所选 Guard；独立旧宿主仍隔离，原 Auth/Task/来源和事务审计不变。
+      const result = await waitForTaskApplicationDependency(async () => {
+        const value = await (selectedAuthority ? work() : runWithRequestIdentity({}, work));
+        if (selectedAuthority && !captureRentalInternalAuthority()) throw error('AI_ACCESS_DENIED');
+        return value;
+      }, action === 'prepare', signal);
       check(); return wire(contract.response, result);
     } finally { active = false; signal?.removeEventListener('abort', close); }
   }

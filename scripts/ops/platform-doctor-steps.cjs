@@ -63,12 +63,24 @@ function installationSteps(report, { rootCommands, host }) {
       '沿原租户创建入口创建租户及首个管理员，受控交付临时口令；租户管理员改密后使用自己的会话。',
       '创建失应答先读取目标租户及原审计，不能重复创建；平台管理员账号不替代租户业务身份。'),
   ];
-  if (selectedCore && report.selection?.lockVersion === 2) steps.splice(1, 0,
+  if (selectedCore && [2, 3].includes(report.selection?.lockVersion)) steps.splice(1, 0,
     step('phased-preparation', '部署者', '核原分阶段准备结果',
-      '所选完整 v2 锁、标准归档、后置扩展及原宿主准备材料已核同。', API + '#core公共-ai-的完整-v2-观察',
+      '所选完整 v2/v3 锁、标准归档、后置扩展及原宿主准备材料已核同。', host + '/README.md',
       '从原宿主只读观察取得 prepared / deployment:pending；这是材料准备结果，数据库和实际运行分别核验。',
-      '缺原准备结果保持 not_checked；不拿 v2.base、v1 候选回执或已经登录补造成功，也不自动重建材料。',
+      '缺原准备结果保持 not_checked；不拿 base、v1 候选回执或已经登录补造成功，也不自动重建材料。',
       { state: report.runtime.phasedInstallation?.preparation ?? 'not_checked' }));
+  if (selectedCore && report.selection?.lockVersion === 3) {
+    const migration = steps.find(item => item.id === 'migration');
+    Object.assign(migration, { title: '核原账后应用已批准的新增迁移',
+      condition: '完整 v3 历史身份、原库物理基线、备份、排他窗口及仅新增 SQL 已批准。',
+      result: '保留原账号、Core、原迁移名称和校验和；新增能力与后置扩展完整成功后重新读取诊断。',
+      recovery: '原账变化或追加链中断时先核原结果和实际 DDL；不执行 fresh 初始化，不改写旧账或重放历史 SQL。' });
+    const account = steps.find(item => item.id === 'platform-account');
+    Object.assign(account, { title: '核对既有账号与各 Core 初始化依据',
+      condition: '存量启用保留已有账号；原宿主明确各 Core 的安装或绑定范围，安装级观察同事务核验。',
+      result: '安装级逐项显示真实状态；绑定级仍为 not_checked，另由当前成员原 scope 读口核定。缺范围或读口不能推断成功。',
+      recovery: '账号或初始化证据不一致时停止启用，按原来源核对；不重新 seed、改密或恢复已撤销授权。' });
+  }
   if (selectedCore) {
     steps.push(
       step('core-admission', '部署者 → SaaS 管理员', '核实际部署并登记 Core 准入',

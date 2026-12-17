@@ -21,7 +21,9 @@ export function platformAdminVite() {
     publicDir: source("../public"),
     // 原后台优先读取 TS 正文，避免源码旁保留的旧 JS 抢占同名合同。
     extensions: [".mjs", ".ts", ".tsx", ".js", ".jsx", ".json"],
-    plugins: [{ name: "zelo-platform-version", config: () => ({ define: { __ZELO_PLATFORM_VERSION__: JSON.stringify(platformVersion) } }) },
+    plugins: [{ name: "zelo-platform-version", config: () => ({ define: { __ZELO_PLATFORM_VERSION__: JSON.stringify(platformVersion) },
+      // 公共管理页面新增的正式CJS出口沿同一预构建，不以TS别名复制另一份运行时合同。
+      optimizeDeps: { include: ["@rental-os/core-contracts/ai", "@rental-os/core-contracts/ai/http", "@rental-os/platform-contracts/ai-task-plan", "@rental-os/platform-contracts/ai-goal-plan", "@rental-os/platform-contracts/ai-goal-verification"] } }) },
       motionPreferenceAdapter(), actionButtonIconAdapter(), kanbanBoardAdapter()],
     postcss: [motionPreferenceStyles(), nativeSidebarStyles(), copilotArchiveStyles()],
     alias: {

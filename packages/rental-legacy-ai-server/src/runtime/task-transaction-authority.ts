@@ -7,6 +7,6 @@ export type { AiTaskTransactionReference } from '../task-transactions';
 export { holdAiTaskDeploymentAdmission } from './rental-adapters/task-deployment-admission';
 export type AiTaskTransactionAuthority = PublicAuthority<Prisma.TransactionClient>;
 
-const boundary = createAiTaskTransactionBoundary<Prisma.TransactionClient>({ isRequired: hasRentalBusinessTenantFence });
+export const rentalTaskTransactions = createAiTaskTransactionBoundary<Prisma.TransactionClient>({ isRequired: hasRentalBusinessTenantFence });
 export const { withAiTaskTransactionAuthority, withAiTaskTransaction, withHeldAiTaskTransaction,
-  hasAiTaskTransactionAuthority } = boundary;
+  hasAiTaskTransactionAuthority } = rentalTaskTransactions;

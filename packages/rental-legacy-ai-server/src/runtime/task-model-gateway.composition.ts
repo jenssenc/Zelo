@@ -34,7 +34,7 @@ import { PrismaGatewayInvocationBindings } from './budget/prisma-gateway-invocat
 import { BudgetError } from './budget/budget.ports';
 import { createNativeModelAdapters } from './native-model-adapters';
 import { isNativeModelProtocol, type NativeModelProtocol } from './native-model-protocols';
-import { AI_TOOL_DRAFT_VERSION, type AiOrderExplainRequestDraft } from '@rental-os/shared';
+import { AI_TOOL_DRAFT_VERSION, AI_SCENE_CODES, type AiOrderExplainRequestDraft } from '@rental-os/shared';
 import { PrismaNativeToolCallBindings } from './model-input/prisma-native-tool-call-bindings';
 import type { ProtocolToolCall } from './model-gateway.ports';
 import { z } from 'zod';
@@ -44,6 +44,7 @@ import { capabilityProfileFingerprint } from './capability-verification';
 import type { GatewayConnectionResolver } from './routed-model-transport';
 import type { NativeToolResultResolver } from './model-input/native-tool-result.ports';
 import type { GatewayCapacityPort } from './gateway-capacity.ports';
+import { readOriginalTaskModelProvenance } from './task-request/prisma-original-request.repository';
 
 export type PersistedTaskCallGatewayDependencies = PersistedTaskAuthorizationDependencies & {
   guard: Pick<ApiAuthGuard, 'canActivate'>;
@@ -181,7 +182,8 @@ export function composePersistedTaskGateway(input: PersistedTaskGatewayDependenc
         && input.nativeProtocol.length > 0 && input.nativeProtocol.every(isNativeModelProtocol))
     || input.nativeProtocol !== undefined && input.adapters !== undefined
     || input.nativeProtocol === undefined && (!Array.isArray(input.adapters) || !input.adapters.length)
-    || input.audit !== undefined && typeof input.audit?.append !== 'function') throw new ModelGatewayError('CONFIG_INVALID');
+    || input.audit !== undefined && typeof input.audit?.append !== 'function'
+    || Reflect.get(input, 'modelSelection') !== undefined) throw new ModelGatewayError('CONFIG_INVALID');
   if (input.nativeToolResults !== undefined && typeof input.nativeToolResults !== 'boolean'
     || input.nativeToolResults && (input.media || input.routeScene !== 'chat')) throw new ModelGatewayError('CONFIG_INVALID');
   const selection = checkedPricing(input.pricing);
@@ -243,6 +245,30 @@ export function composePersistedTaskGateway(input: PersistedTaskGatewayDependenc
   const configAuthority = new TenantModelConfigurationAuthority(guard, credentials, invocation);
   const configuration = createPersistedTenantModelConfiguration({ db, secrets,
     authorize: configAuthority.authorize.bind(configAuthority) });
+  const selectedConfiguration = { selectionForInvocation: async (context: import('./model-gateway.ports').WorkspaceGatewayContext) => {
+    const selected = await configuration.selectionForInvocation(context);
+    const current = await scopes.resolveCurrent(), actor = current.context.actor;
+    if (actor.kind !== 'user' || actor.userId !== context.actorId || current.scope.kind !== 'WORKSPACE'
+      || current.scope.tenantId !== context.tenantId || current.scope.workspaceId !== context.workspaceId) throw new ModelGatewayError('FORBIDDEN');
+    const task = await db.aiTask.findFirst({ where: { id: taskId, scopeId: current.scope.id,
+      ownerKind: 'USER', ownerId: actor.userId, audience: current.context.audience === 'operator' ? 'OPERATOR' : 'STAFF' } });
+    if (!task || task.id !== taskId || task.scopeId !== current.scope.id || task.ownerId !== actor.userId)
+      throw new ModelGatewayError('FORBIDDEN');
+    // Every original scene successor (including clarification/model controls)
+    // reads the immutable request. No HTTP/dependency option can substitute a
+    // new choice or turn a selected original into a default route.
+    if (!task.inputRef || !AI_SCENE_CODES.includes(task.sceneCode as typeof AI_SCENE_CODES[number])
+      || task.creationKey !== `scene-request:${task.inputRef}`) return selected;
+    // The original creation key identifies this protocol. Missing/corrupt
+    // provenance must fail, not hide the choice behind a default route. Its
+    // original reader validates body/hash and needs only one row lookup.
+    const { modelSelection } = await readOriginalTaskModelProvenance(db, task, { includeModelSelection: true });
+    if (!modelSelection) return selected;
+    if (selected.mode !== modelSelection.serviceMode || selected.revision !== modelSelection.selectionRevision)
+      throw new ModelGatewayError('MODEL_NOT_ALLOWED');
+    return { ...selected, ...(modelSelection.kind === 'model' ? { profileSelection: {
+      profileId: modelSelection.profileId, configRevision: modelSelection.configRevision } } : {}) };
+  } };
   const tenant = createScopeBoundTenantModelConnection(configuration, scopes);
   const platform = createAuthorizedPlatformModelConfiguration({ db, guard, credentials,
     invocation, profileId: platformProfileId, secrets }).invocation;
@@ -253,7 +279,7 @@ export function composePersistedTaskGateway(input: PersistedTaskGatewayDependenc
   const accounting = createPersistedGatewayBudget({ db, scopes: budgetAuthority.scopes,
     subscriptions, authorization: budgetAuthority, pricing, clock });
   const capabilities = createPersistedTextCapabilityEvidence(db, clock);
-  const routing = new AiGatewayRoutingService(scopes, configuration,
+  const routing = new AiGatewayRoutingService(scopes, selectedConfiguration,
     new ProviderRouterService({ profiles: new PrismaProviderProfileRepository(db), capabilities }), routeScene);
   const admissions = new PrismaAdmissionRepository(db);
   const deliveryObservation = new PrismaTaskGatewayAudit(db, scopes, accounting.facts, taskId, clock);

@@ -1,6 +1,6 @@
 /** 公共工作入口仅聚合获权读取与登记导航；领域操作仍由所属Core原页面执行。 */
 import { useEffect, useState } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { coreNavigationEntries, corePageKey, type CorePageLocation } from "@rental-os/core-contracts";
 import { usePlatformApplication } from "../../application-context";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
@@ -39,7 +39,10 @@ export function WorkbenchPage() {
 function WorkbenchContent() {
   const options = usePlatformApplication(), session = useAdminSession(), cores = useCoreSession(), { locale } = useLocale();
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
-  const [view, setView] = useState("tasks"), [input, setInput] = useState(""), [query, setQuery] = useState("");
+  const [search, setSearch] = useSearchParams(), requestedView = search.get("view");
+  const view = requestedView && ["tasks", "entries", "search", "pages"].includes(requestedView) ? requestedView : "tasks";
+  const setView = (next: string) => setSearch(previous => { const value = new URLSearchParams(previous); value.set("view", next); return value; });
+  const [input, setInput] = useState(""), [query, setQuery] = useState("");
   const [selected, setSelected] = useState(() => {
     try { return readCoreNavigationPreference(window.sessionStorage,
       JSON.stringify(["platform-core-navigation", session.tenant?.tenantId, session.user?.id])).coreId ?? ""; }
@@ -55,7 +58,7 @@ function WorkbenchContent() {
     return source.kind === view && (chosen === "*" || source.coreId === chosen) && page && cores.canAccess(source.coreId, page.definition.permissions);
   });
   return <div className="platform-workbench">
-    <PageHeading title={text("我的工作", "My work")} brandName={options.brandName}
+    <PageHeading title={text("业务工作台", "Business workbench")} brandName={options.brandName}
       view={<Tabs activeKey={view} onChange={setView} items={[
         { key: "tasks", label: text("待处理", "Pending work") }, { key: "entries", label: text("通知与审批", "Notifications & reviews") },
         { key: "search", label: text("搜索", "Search") },
@@ -66,7 +69,7 @@ function WorkbenchContent() {
         <form role="search" onSubmit={event => { event.preventDefault(); setQuery(input.trim()); }}><ListFilterBar>
           <Select aria-label={text("工作范围", "Work scope")} value={chosen || undefined} disabled={!ids.length}
             options={[...ids.map(id => ({ value: id, label: cores.data?.cores.find(entry => entry.core.id === id)?.core.name ?? id })),
-              ...(ids.length > 1 ? [{ value: "*", label: text("跨 Core 查看", "Across Cores") }] : [])]} onChange={setSelected} />
+              ...(ids.length > 1 ? [{ value: "*", label: text("全部业务", "All business") }] : [])]} onChange={setSelected} />
           {view === "search" && <><SearchField label={text("搜索关键词", "Search keywords")}
             placeholder={text("搜索已接入的业务记录", "Search connected records")} value={input} onValueChange={value => setInput(value.slice(0, 160))} />
             <Button htmlType="submit" type="primary" disabled={!input.trim() || !visible.length}>{text("搜索", "Search")}</Button></>}
@@ -74,7 +77,7 @@ function WorkbenchContent() {
         {view === "entries" ? <WorkEntries chosen={chosen} /> : view === "search" && !query ? <Empty description={text("输入关键词，查询当前获权的业务记录", "Enter keywords to search records you can access")} />
           : visible.length ? visible.map(source => <WorkSource key={JSON.stringify([source.coreId, source.id, chosen, view])} source={source} query={query} />)
             : <Alert type="info" title={text("当前范围没有接入此类工作来源", "No source is connected in this scope")}
-              description={text("可从左栏进入已获权的 Core，或使用“常用与最近”管理页面入口。", "Open an available Core in the sidebar, or manage shortcuts in Favorites & recent.")} />}
+              description={text("可从左侧业务管理进入已获权的页面，或使用“常用与最近”管理页面入口。", "Open an available Core in the sidebar, or manage shortcuts in Favorites & recent.")} />}
       </>}
       </ContentTransition>
     </QueryState>
@@ -114,7 +117,7 @@ function WorkPages() {
       onChange={change} />}>{render(favorites, true)}</ListSection>
     <ListSection title={text("最近访问", "Recent pages")}>{render(recent, false)}</ListSection>
     <ListSection title={text("我的账户", "My account")}><div className="workbench-account">
-      <Button onClick={() => navigate("/settings/profile")}>{text("个人资料", "Profile")}</Button>
+      <Button onClick={() => navigate("/settings/profile")}>{text("个人中心", "Personal center")}</Button>
       <Button onClick={() => navigate("/settings/appearance")}>{text("外观与音效", "Appearance & sound")}</Button>
       <Button onClick={() => navigate("/settings/security")}>{text("账号安全", "Account security")}</Button>
     </div></ListSection>

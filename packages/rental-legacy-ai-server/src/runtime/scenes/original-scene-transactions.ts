@@ -14,7 +14,7 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 import { AiTaskRepositoryError } from '../ai-task.repository';
 import type { AiTaskCredentialSource } from '../task-current-action.authority';
 import { originalIdentityHash, type AiSceneCreationRule } from '../task-request/original-request.authority';
-import { originalBody, originalRequestReferenceSchema, parseOriginalRequest } from '../task-request/original-request.validation';
+import { originalBody, originalRequestReferenceSchema, parseStoredOriginalRequest, originalRequestPayload } from '../task-request/original-request.validation';
 import { holdAiTaskDeploymentAdmission, withAiTaskTransactionAuthority } from '../task-transaction-authority';
 import { withTaskCenterTransactions, type TaskCenterTransactionDependencies } from '../task-center-transactions';
 
@@ -69,11 +69,10 @@ export async function withOriginalSceneTaskTransactions<T>(input: OriginalSceneT
     if (!row || row.id !== reference.inputRef || row.scopeId !== scope.id || row.ownerKind !== 'USER'
       || row.ownerId !== ownerId || row.audience !== 'OPERATOR' || row.status !== 'STORED' || row.erasedAt
       || row.contractVersion !== contracts.AI_SCENE_REQUEST_DRAFT_VERSION || !Number.isSafeInteger(row.revision) || row.revision < 1) throw denied();
-    const body = originalBody(parseOriginalRequest({ draftVersion: row.contractVersion, requestKey: row.requestKey,
-      sceneCode: row.sceneCode, input: structuredClone(row.payload) }));
+    const body = originalBody(parseStoredOriginalRequest(row));
     const contentHash = requestFingerprint({ version: row.contractVersion, scopeId: row.scopeId, audience: row.audience,
       ownerKind: row.ownerKind, ownerId: row.ownerId, sceneCode: row.sceneCode, sceneVersion: row.sceneVersion,
-      revision: row.revision, previousInputRef: row.previousRequestId, input: body.input });
+      revision: row.revision, previousInputRef: row.previousRequestId, input: originalRequestPayload(body) });
     if (contentHash !== row.contentHash) throw denied();
     await live();
     return { scope, row, body };

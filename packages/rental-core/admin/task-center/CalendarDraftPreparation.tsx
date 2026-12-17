@@ -2,11 +2,17 @@ import { useRentalTaskCenter } from "./runtime";
 /** Explicit date differences become a linked R1 proposal. Current identity,
  * visibility and session epoch revoke late responses; original operation keys
  * are persisted before dispatch and uncertain results are read only. */
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef } from 'react';
 import { aiTaskCalendarDraftPreparationReference, type AiTaskCalendarDraftPreparationReference, type AiTaskCalendarDraftReference } from '@rental-os/shared';
 import { ActionButton, Alert, Button, ConfirmAction, Input, Select } from '@rental-os/platform-admin/ui';
 import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
 import { calendarPreparationStorageKey, calendarPreparationStore, createTaskCalendarDraftPreparationSession } from './task-calendar-draft-session';
+import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
+import { useNavigate } from '../assistant/host';
+import { RENTAL_AGENT_TASK_SOURCE_ID } from '../assistant/agent-task-source';
+import { reviewDraftSignal, withdrawReviewDrafts } from '../assistant/ai-native/review-draft-lifetime';
+import { conversationReadAccessDenied } from '../assistant/ai-native/conversation-read-errors';
+import { useOriginalMaterialConfirmation } from '../assistant/ai-native/useOriginalExecutionConfirmation';
 import styles from '@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css';
 
 const english: Record<string, string> = {
@@ -46,40 +52,63 @@ export function useCalendarDraftLocale() {
   return { ...locale, t };
 }
 
-export function CalendarDraftPreparation({ taskId, identity, current, onAccessDenied, date: originalDate, onPrepared, rejected }: {
+export function CalendarDraftPreparation({ taskId, identity, current, onAccessDenied, date: originalDate, onPrepared, rejected, parentDraftSignal }: {
   taskId: string; identity: string; current(): boolean; onAccessDenied(): void; date?: string;
   rejected?: AiTaskCalendarDraftReference;
+  parentDraftSignal?: AbortSignal;
   onPrepared(taskId: string, reference: AiTaskCalendarDraftPreparationReference): void;
 }) {
-  const { useAuthStore, currentSessionEpoch, aiTaskCalendarDraftApi } = useRentalTaskCenter();
+  const { useAuthStore, currentSessionEpoch, currentSessionSignal, aiTaskCalendarDraftApi, APP_ROUTES, canAccessRoute } = useRentalTaskCenter();
 
-  const { t } = useCalendarDraftLocale(), auth = useAuthStore(), [, changed] = useReducer(n => n + 1, 0), fieldId = useId();
-  const [date, setDate] = useState(originalDate ?? '');
+  const { t, locale } = useCalendarDraftLocale(), auth = useAuthStore(), [, changed] = useReducer(n => n + 1, 0), fieldId = useId();
+  const label = (zh: string, en: string) => locale === 'en-US' ? en : t(zh);
+  const navigate = useNavigate(), taskNavigation = useAgentTaskNavigation();
   const stableOwner = JSON.stringify([auth.tenant?.tenantId, auth.currentWorkspaceId, auth.user?.id, taskId]);
   const epoch = currentSessionEpoch(), binding = JSON.stringify([identity, stableOwner, auth.user, epoch, originalDate, rejected]);
+  const memberSignal = currentSessionSignal(), draftSignal = parentDraftSignal ?? reviewDraftSignal(memberSignal, identity, taskId);
   const mounted = useRef(true);
   const owner = useRef({ binding, current }); owner.current = { binding, current };
-  const active = () => mounted.current && owner.current.binding === binding && epoch === currentSessionEpoch() && !document.hidden
-    && auth.hasPermission('rental-os:calendar:edit') && owner.current.current();
+  const owns = () => owner.current.binding === binding && epoch === currentSessionEpoch() && currentSessionSignal() === memberSignal && !memberSignal.aborted;
+  const active = () => mounted.current && owns() && !draftSignal.aborted && !document.hidden
+    && useAuthStore.getState().hasPermission('rental-os:calendar:edit') && owner.current.current();
   const session = useMemo(() => {
     let storage: Storage | undefined; try { if (typeof window !== 'undefined') storage = window.localStorage; } catch { /* Fail closed before dispatch. */ }
     return createTaskCalendarDraftPreparationSession({ taskId, tenantId: auth.tenant?.tenantId ?? '', workspaceId: auth.currentWorkspaceId ?? '',
       current: active, changed, api: aiTaskCalendarDraftApi,
       store: calendarPreparationStore(calendarPreparationStorageKey({ tenantId: auth.tenant?.tenantId,
-        workspaceId: auth.currentWorkspaceId, actorId: auth.user?.id, taskId }), value => aiTaskCalendarDraftPreparationReference.parse(value), storage), rejected });
-  }, [binding]);
-  useEffect(() => { mounted.current = true; session.activate(); const clear = () => session.clear(); document.addEventListener('visibilitychange', clear);
-    return () => { mounted.current = false; document.removeEventListener('visibilitychange', clear); session.dispose(); }; }, [session]);
+        workspaceId: auth.currentWorkspaceId, actorId: auth.user?.id, taskId }), value => aiTaskCalendarDraftPreparationReference.parse(value), storage), rejected,
+      date: originalDate, draftScope: { signal: draftSignal, owner: binding } });
+  }, [binding, draftSignal]);
+  useEffect(() => { mounted.current = true; session.activate(); const clear = () => session.clear(), withdraw = () => session.withdrawDraft();
+    document.addEventListener('visibilitychange', clear); draftSignal.addEventListener('abort', withdraw);
+    return () => { mounted.current = false; if (!owns()) session.withdrawDraft(); document.removeEventListener('visibilitychange', clear);
+      draftSignal.removeEventListener('abort', withdraw); session.dispose(); }; }, [session, draftSignal]);
+  const preparationConfirmation = useOriginalMaterialConfirmation(session.view, () => session.view, () => active()
+    && !!session.view.preview && !session.view.busy && !session.view.invalid);
   if (!active()) return null;
-  const view = session.view, busy = !!view.busy;
+  const view = session.view, date = view.date, busy = !!view.busy;
   const action = (work: () => Promise<void>) => async () => { try { await work(); } catch (error) {
-    const status = (error as { response?: { status?: number } }).response?.status;
-    if (active() && (status === 401 || status === 403)) onAccessDenied(); throw error;
+    if (owns() && conversationReadAccessDenied(error, false)) {
+      session.withdrawDraft();
+      if (!parentDraftSignal) withdrawReviewDrafts(memberSignal, identity, taskId);
+      if (parentDraftSignal || mounted.current && owner.current.current()) onAccessDenied();
+    }
+    throw error;
   } };
   const labels = { open: t('正常营业'), limited: t('限时营业'), closed: t('停止营业'), self_service: t('自助营业') };
   const operation = view.operation?.operation;
   return <section className={styles.stack} aria-label={t('准备日历提案')}>
+    <Button disabled={busy || !APP_ROUTES.rentalSettings || !canAccessRoute(APP_ROUTES.rentalSettings)} onClick={() => {
+      const route = APP_ROUTES.rentalSettings;
+      if (active() && route && canAccessRoute(route)) navigate(route.path, {
+        state: taskNavigation({ coreId: 'rental', sourceId: RENTAL_AGENT_TASK_SOURCE_ID, taskId }),
+      });
+    }}>{label('原日历配置页', 'Original calendar settings')}</Button>
     {view.invalid && <Alert type="warning" title={t('原操作定位不可读取，不能再次发起。')} />}
+    {view.draftChanged && <Alert type="warning" title={label('原日历依据已变化，请核对当前版本与人工改动。',
+      'The original calendar changed. Review the current revision and your edits.')}
+      description={label('同一原目标且仍可编辑的人工改动继续保留，须重新预览和确认。',
+        'Editable changes for the same original target are retained. Preview and confirm them again.')} />}
     {rejected && view.pending && operation?.state === 'ai_proposal_saved' && operation.proposal.reference.taskId === rejected.taskId
       && operation.proposal.reference.runId === rejected.runId && operation.proposal.reference.stepId === rejected.stepId
       && <ActionButton intent="review" label={t('读取当前字段并重新准备')} disabled={busy || view.invalid || !date}
@@ -90,7 +119,7 @@ export function CalendarDraftPreparation({ taskId, identity, current, onAccessDe
     </> : <>
       {!originalDate && <div className={styles.field}><label htmlFor={`${fieldId}-date`}>{t('日期')}</label>
         <Input id={`${fieldId}-date`} type="date" value={date} disabled={busy || view.invalid}
-          onChange={event => { session.clear(); setDate(event.target.value); }} /></div>}
+          onChange={event => session.setDate(event.target.value)} /></div>}
       <ActionButton intent="review" label={t(rejected ? '读取当前字段并重新准备' : '读取日历草稿')} disabled={busy || view.invalid || !date}
         onAction={action(async () => { await session.read(date); if (session.view.preparation?.targets.length === 1) session.select(session.view.preparation.targets[0].id); })} />
     </>}
@@ -106,7 +135,18 @@ export function CalendarDraftPreparation({ taskId, identity, current, onAccessDe
             <Select id={`${fieldId}-status`} value={view.values.businessStatus} disabled={busy || view.invalid}
               options={Object.entries(labels).map(([value, label]) => ({ value, label }))} onChange={value => session.edit('businessStatus', value)} /></div>}
         </div>}
-        <ActionButton intent="review" label={t('核对日期差异')} disabled={busy || view.invalid || !view.values?.name.trim()} onAction={action(() => session.preview())} />
+        {view.unavailableBusinessStatus !== undefined && <Alert type="warning"
+          title={label('当前版本已不允许修改营业状态', 'Business status is no longer editable in this revision')}
+          description={<div className={styles.stack}>
+            <p>{label('保留的人工改动', 'Retained edit')} · {labels[view.unavailableBusinessStatus]}</p>
+            <Button disabled={busy || view.invalid} onClick={() => { if (active()) session.discardUnavailableBusinessStatus(); }}>
+              {label('清除这项改动并保留日期名称', 'Discard this edit and keep the date name')}</Button>
+          </div>} />}
+        <ActionButton intent="review" label={t('核对日期差异')}
+          disabled={busy || view.invalid || !view.values?.name.trim() || view.unavailableBusinessStatus !== undefined}
+          onAction={action(() => session.preview())} />
+        {view.values && <Button disabled={busy || view.invalid} onClick={() => { if (active()) session.discardEdits(); }}>
+          {label('重置本地改动', 'Reset local edits')}</Button>}
       </>}
       {view.preparation.hasMore && <p className={styles.help}>{t('只显示最近20份草稿。')}</p>}
     </>}
@@ -116,7 +156,8 @@ export function CalendarDraftPreparation({ taskId, identity, current, onAccessDe
         <dd>{change.field === 'businessStatus' ? labels[change.before] : change.before} → {change.field === 'businessStatus' ? labels[change.after] : change.after}</dd></div>)}</dl>
       {view.preview.status === 'no_change' ? <p>{t('当前字段没有变化。')}</p> : <ConfirmAction label={t('保存AI日历提案')}
         prompt={t('确认按已核对的日期差异保存AI提案？原日历草稿另行复核和保存。')} confirmLabel={t('确认保存提案')}
-        disabled={busy || view.invalid} onConfirm={action(() => session.prepare(crypto.randomUUID()))} />}
+        disabled={busy || view.invalid} onStateChange={preparationConfirmation.onStateChange}
+        onConfirm={action(async () => { preparationConfirmation.requireCurrent(); await session.prepare(crypto.randomUUID()); })} />}
     </section>}
     {operation?.state === 'ai_proposal_saved' && <>
       <Alert type="success" title={t('新日历提案已保存。')} />

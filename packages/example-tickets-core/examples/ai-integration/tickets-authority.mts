@@ -148,7 +148,7 @@ export class TicketsAiAuthority {
       if (basis.state === "prepared" && hash(basis.ticket) !== hash(binding.original.fact)) throw changed();
       const entitlementRevision = await this.entitlement(tx, who.principal.tenantId), policy = await this.policy(tx, who.scopeId);
       if (row.policyHash !== policy.hash || row.policyRevision !== policy.revision) throw changed();
-      this.active(); return { who, ...source, policy, entitlementRevision };
+      this.active(); return { who, ...source, policy, entitlementRevision, basisState: basis.state };
     });
   }
 
@@ -288,7 +288,9 @@ export class TicketsAiAuthority {
       const row = await tx.aiTaskOriginalRequest.findUnique({ where: { scopeId_audience_ownerKind_ownerId_requestKey: {
         ...ownerFields(who), requestKey: command } } });
       const source = row ? await this.source(tx, who, row.id) : null;
-      if (source) await this.tickets.withTransaction(tx, service => service.get(who.principal, source.binding.original.command.ticketId));
+      // An empty lookup still needs current Core admission. When an original
+      // input exists, the same narrow port also checks its exact ticket ACL.
+      await this.tickets.withTransaction(tx, service => service.assertOriginalTaskRead(who.principal, source?.binding.original.command.ticketId));
       if ((await this.owner(tx, await bound.principalOn(tx))).binding !== who.binding) throw deny();
       return { binding: source?.binding ?? null, retryable: false as const, absence: "not_proof_of_no_commit" as const };
     }, TICKETS_AI_TRANSACTION);

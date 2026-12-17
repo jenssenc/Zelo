@@ -2,6 +2,7 @@
 import type { ComponentProps, ComponentType } from "react";
 import { createRentalAssistantContext, RentalAssistantHost, type RentalAssistantOptions } from "./host";
 import { AiOperatorPage } from "./ai-operator/AiOperatorPage";
+import { AgentWorkbenchChat } from './ai-operator/AgentWorkbenchChat';
 import { AiOperatorNavigation, OperatorModeSwitch } from "./ai-operator/AiOperatorNavigation";
 import { OperatorProvider } from "./ai-operator/OperatorContext";
 import { CopilotProvider } from "./copilot/CopilotProvider";
@@ -11,6 +12,7 @@ import { CalendarSourceEntry } from "./ai-native/CalendarSourceEntry";
 import { RuleSourceEntry } from "./ai-native/RuleSourceEntry";
 import { CategoryAssistFlow } from "./ai-native/CategoryAssistFlow";
 import { NotificationDraftFlow } from "./ai-native/NotificationDraftFlow";
+import { createRentalAgentTaskSources } from './agent-task-source';
 
 export function createRentalAssistant(options: RentalAssistantOptions) {
   const context = createRentalAssistantContext(options);
@@ -22,6 +24,8 @@ export function createRentalAssistant(options: RentalAssistantOptions) {
   return {
     Provider: (props: Omit<ComponentProps<typeof RentalAssistantHost>, "value">) => <RentalAssistantHost value={context} {...props} />,
     AiOperatorPage: bind(AiOperatorPage), AiOperatorNavigation: bind(AiOperatorNavigation), OperatorModeSwitch,
+    AgentWorkbenchChat: bind(AgentWorkbenchChat),
+    agentTaskSources: createRentalAgentTaskSources(context),
     OperatorProvider: bind(OperatorProvider), CopilotProvider: bind(CopilotProvider), CopilotLayout: bind(CopilotLayout), CopilotSection,
     CalendarSourceEntry: bind(CalendarSourceEntry), RuleSourceEntry: bind(RuleSourceEntry), NotificationDraftFlow: bind(NotificationDraftFlow),
     CategoryAssistFlow: bind(CategoryAssistFlow),

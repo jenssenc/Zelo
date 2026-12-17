@@ -146,10 +146,14 @@ export function createRentalCorePackageSources(input: RentalCorePackageSourcesIn
 
   async function readDeployment(readObservation: () => Promise<CoreDataObservation>) {
     if (!await readCurrent()) return;
+    const data = await readObservation();
+    // 原账/物理读取可能等待。只有原完整包和运行材料仍符合这份锁，
+    // 才能发布对应的 installed 描述；缺件不能沿用等待前的核验结果。
+    if (!await readCurrent()) return;
     return { lock: structuredClone(lock), installed: {
       platform: structuredClone(lock.platform), cores: structuredClone(lock.cores),
       ...(lock.dataCapabilities === undefined ? {} : { dataCapabilities: structuredClone(lock.dataCapabilities) })
-    }, data: await readObservation() };
+    }, data };
   }
 
   return {

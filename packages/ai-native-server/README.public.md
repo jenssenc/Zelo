@@ -11,6 +11,9 @@
 - `public-platform-finance` 在同一宿主上显式登记原八条 SaaS 财务路由。向 `PublicPlatformFinanceModule.register` 提供同一个 `PlatformServerModule` 和数据库模块，工厂返回 `{ db, profileId, assertDataAvailable }`。`profileId` 由服务器固定选择，`assertDataAvailable` 使用同一个所选数据能力的原账与结构观察。用 `withPublicPlatformFinanceHttpAccess(existingHttpAccess)` 登记原 Guard 政策，并用 `createPlatformFinanceOpenApi(existingDocument)` 合并同版文档。
 - `model-configuration` 供宿主接原租户和平台配置服务，写入依赖真实的当前事务参加者。
 - `task-persistence` 复用原 Task/Run 仓储和结果读取。宿主注入当前动作权限、原输入和独立收据权威，使用与原预算账相同的 `createAiTaskTransactionBoundary()`。新建和领取受当次事务约束；原结果继续由宿主按来源和字段权限投影，读取不会启动任务。
+- `task-transitions` 的 `completeOriginalInputDeliveryIn` 将单一原输入草稿交付接到原 Task／Run CAS、冻结目标、累计计量和原事件。Core 必须在同一原业务 Native 进入真实 Task 参加者，提供当前业务权限、准确原操作及完整人类回答证据；缺参加者或已有执行／未知占用拒绝。`readOriginalInputDeliveryCompletion` 只观察原完成事件，须先经 Core 原收据权威读取准确结果；不补事件、不重派业务，不表示金融结清。该入口不包含行业规则，多条件／正式提交／外部终态须各自原路径。
+- `task-observation` 的 `TaskPlanObservationReader` 只读原保存计划与登记步骤，复用当前元数据、事件和原结果权限。`createPublicTaskObservation` 的计划读取须显式提供同一个数据库的 `planDb`；缺件保持不可用，不建计划或额度。运行／步骤超过封闭合同窗口时不交付局部计划，原目标由所属Core按原输入授权提供。计划不是执行许可或目标完成证明；新增读口的HTTP、审计及客户端消费须同版配对。
+- 新计划的 `goalPlan` 使用 `@rental-os/platform-contracts/ai-goal-plan`，只保存原目标定位、冻结边界和版本图，不复制目标正文或建立新账。原计划仓储的 `prepareGoalPlan`／`authorizeGoalPlan` 由所属宿主供给；扩展计划须在发布及新工作前复权，旧计划不回填。准备资源定义继续排除目标元数据，入库 JSON 重新校验原指纹。预期完成条件、结构性后继校验与实际交付核验分开，原结果恢复保持原键和原资源来源。
 - `task-resource-ledger` 以同一严格事务边界维护 Task 的累计步骤数、调用数、活动耗时和输出字节。注入当前 Scope、已保存的计划上限及原计量证据。宿主须分别核新工作和原结清的权限，并在写入时复用传入事务。此出口可供 Runner 装配；Gateway 继续拥有模型金额账。
 - `task-runner-resources` 将原计划、准备、预占和计量接到 `createPersistentAiTaskRunner` 的 `plan` 与 `resources`。使用同一严格事务边界和当前请求的 `resourceScopes`，通过 `bindEffectEvidence` 绑定原计量证据。领取恢复与释放租约也使用当次 Task 事务权威。实际工具、步骤转换与唯一 Gateway 仍由宿主显式登记。
 - `task-steps` 将原 Step 登记、转换和回执接到同一 Runner。实例要求宿主的原证据、当前动作与收据权限、明确发布的工具及版本。写入复用原事务和原 CAS，重开只观察已登记 Step；提交后撤权保留原操作待核对。
@@ -25,6 +28,10 @@
 - `runtime/original-result-reads` 和 `runtime/original-task-recovery-read` 只观察真实原结果；租约、审批、原账和发布字段仍由原权威核对。缺当前授权或原证据时不可用。
 
 工作中心与受控 MCP 的公共读取使用 `@rental-os/platform-contracts/ai-work-center` 的 `AI_PUBLIC_WORK_CENTER_ORIGINAL_READS` 和 `AI_PUBLIC_WORK_CENTER_SCHEMAS`。其中 Task 摘要、Task 结果、会话摘要、会话原结果均只接受定位字段。已安装的公共诊断仅办理 BYOK 文本检测。平台托管执行需接入经审阅费率与原调用的可信输入上限，其他业务场景继续由 Core 提供。
+
+公共文本会话由服务端在创建时固定能力版本，新轮次在准备、事务重核与CAS时检查；客户端不能提供或改绑版本。历史NULL不回填并停止新轮次，已有请求和结果仍按原ACL／原键读取。unknown不得换键重做。
+
+当前生产者要求[公共数据0.2.2及配套Client](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-data/README.md)。新页面能读旧服务响应，旧页面的严格schema不保证认识新增字段，因此服务端和工作中心页面须配对更新。此修改仅覆盖公共文本诊断，Core模板版本／摘要绑定和企业配置的执行消费仍不由这个诊断入口提供。源码和数据候选不代表已发行、迁移或完成宿主验收。
 
 `start` 和 `reconcile` 的 `AiPublicTaskExecution` 返回原 Task 快照。Runner 要求人工接管时，快照附带 `runner.nextAction = manual_handoff` 和原运行计量观察。`pending_original_time` 表示该 Run 仍有待核的活动时间占用。已核结果通过原 `resultId` 读取，Task 状态继续按原快照展示。调用方应保留原定位并交人工核对；合同不会为此授予重新启动或重派权限。
 
@@ -65,6 +72,14 @@ const taskOutcome = createPublicAiTaskRunnerOutcomePort(transitions, tasks);
 `transition(command)` 接受原 taskId、expectedRevision、目标状态、reason 和完整 lease。它仅处理 queued／running／waiting_external 的原 Runner 转换，目标为 running／succeeded／partially_succeeded／failed／waiting_external。人工输入、批准确认和取消仍走各自原专用仓储。公共工作中心使用同一工厂。
 
 提交应答丢失或提交后撤权返回 `AI_RESULT_UNKNOWN`、`retryable=false`、`nextAction=reconcile`。保留原 Task／Run／Step 定位，通过原 `task-persistence` 和 `task-observation` 读取事实；不得换键重派或以错误证明回滚。该出口不写业务结果或模型金额账。
+
+## Core 目标结果核验
+
+`task-observation` 的 `TaskGoalVerificationReader` 将目标条件、原计划、Step／Artifact 绑定和交付前复权统一在公共层。Core 通过 `TaskGoalEvidenceSource` 登记准确的 Core／能力版本／条件／证据规则／来源及工具版本，提供原业务读取和当前源 ACL。重复、缺件或未登记的来源不能核实，升级须保留历史版本读取规则，不从模型文字或页面状态推断成功。
+
+`createPublicTaskObservation({ ..., planDb, verification: { db, sources } })` 要求数据库引用完全相同；`verification({ taskId }, signal)` 使用原计划和当前权限。需要原目标正文投影的 Core 可直接创建 reader，计划端口仍必须读取同一原库及受权原输入。来源返回值复用正式合同逐条件校验；已核实来源在交付前复读，临时失败仅撤下对应证明，权限拒绝、Task／计划或证据内容变化撤回整份结果。整次读取限制5秒，取消后停止后续读取；没有模型调用、任务转换、重派、批准或金融账结清。
+
+当前只接分析成果、原输入草稿和原 Core 提交证据；外部终态仍不可核实。该源码接点不自动装配 HTTP，也不表示其他 Core 业务已验收。实现见[公共核验读取器](https://github.com/JinPen-G/Zelo/blob/main/packages/ai-native-server/src/runtime/task-goal-verification.reader.ts)。
 
 ## 审批、知识与保留
 

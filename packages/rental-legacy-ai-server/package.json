@@ -204,6 +204,8 @@
     "lint": "node ../../scripts/build-selected-prisma.cjs --project tsconfig.json --mode rental-ai --noEmit"
   },
   "dependencies": {
+    "@rental-os/ai-native-server": "0.2.1",
+    "@rental-os/core-contracts": "0.1.0",
     "@rental-os/platform-contracts": "0.1.0",
     "@rental-os/shared": "0.1.0",
     "zod": "3.25.76",

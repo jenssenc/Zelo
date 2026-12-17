@@ -29,6 +29,10 @@
       "types": "./dist/additional-cores.d.ts",
       "default": "./dist/additional-cores.js"
     },
+    "./activation-baseline": {
+      "types": "./dist/activation-baseline.d.ts",
+      "default": "./dist/activation-baseline.js"
+    },
     "./bootstrap": {
       "types": "./dist/bootstrap.d.ts",
       "default": "./dist/bootstrap.js"
@@ -37,9 +41,21 @@
       "types": "./dist-ai/ai-app.module.d.ts",
       "default": "./dist-ai/ai-app.module.js"
     },
+    "./ai-fresh-bootstrap": {
+      "types": "./dist-ai/ai-fresh-main.d.ts",
+      "default": "./dist-ai/ai-fresh-main.js"
+    },
     "./ai-data-extension": {
       "types": "./dist-ai/ai-data-extension.d.ts",
       "default": "./dist-ai/ai-data-extension.js"
+    },
+    "./ai-activation-deployment": {
+      "types": "./dist-ai/ai-activation-deployment.d.ts",
+      "default": "./dist-ai/ai-activation-deployment.js"
+    },
+    "./ai-activation-bootstrap": {
+      "types": "./dist-ai/ai-activation-main.d.ts",
+      "default": "./dist-ai/ai-activation-main.js"
     },
     "./mcp-bootstrap": {
       "types": "./dist-mcp/mcp-bootstrap.d.ts",
@@ -66,15 +82,21 @@
       "additional-cores": [
         "dist/additional-cores.d.ts"
       ],
+      "activation-baseline": ["dist/activation-baseline.d.ts"],
       "bootstrap": [
         "dist/bootstrap.d.ts"
       ],
       "ai-app-module": [
         "dist-ai/ai-app.module.d.ts"
       ],
+      "ai-fresh-bootstrap": [
+        "dist-ai/ai-fresh-main.d.ts"
+      ],
       "ai-data-extension": [
         "dist-ai/ai-data-extension.d.ts"
       ],
+      "ai-activation-deployment": ["dist-ai/ai-activation-deployment.d.ts"],
+      "ai-activation-bootstrap": ["dist-ai/ai-activation-main.d.ts"],
       "mcp-bootstrap": [
         "dist-mcp/mcp-bootstrap.d.ts"
       ]
@@ -122,6 +144,7 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
+    "@rental-os/public-ai-data": "file:../../packages/ai-native-data",
     "@types/node": "^22.9.0",
     "typescript": "5.9.3"
   },
@@ -129,7 +152,7 @@
     "@rental-os/rental-legacy-ai-server": "0.1.0",
     "@rental-os/mcp-server": "0.1.7",
     "@rental-os/rental-mcp-host": "0.1.0",
-    "@rental-os/public-ai-data": "0.2.15"
+    "@rental-os/public-ai-data": "0.2.25"
   },
   "peerDependenciesMeta": {
     "@rental-os/rental-legacy-ai-server": {

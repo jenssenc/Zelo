@@ -8,20 +8,43 @@ import { AI_CONVERSATION_HTTP_DRAFT, AI_SCENE_REQUEST_HTTP_DRAFT, AI_SCENE_REQUE
   type AiWorkbenchModelControlCommand, type AiWorkbenchModelControlReference, type AiWorkbenchModelControlPreparation,
   type AiWorkbenchModelControlObservation, validateAiConversationTaskResultDraft, type AiConversationTaskResultDraft,
   type AiSceneModelAnswerQueryDraft, type AiSceneModelQuoteConfirmDraft, type AiTaskSceneReadDraft, type AiTaskSceneObservationDraft } from '@rental-os/shared';
+import type { AiConversationTaskResultReadDraft } from '@rental-os/platform-contracts/ai-original-result';
 import { readConversationHistory, readConversationDetail, readConversationTaskResult } from '../ai-native/conversation-history-reader';
 import { createAiTaskCenterApi } from '@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter';
 import { parseWorkbenchModelControl } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-model-control-session';
 import { displaySame } from '@rental-os/rental-legacy-ai-admin/source/ai-native/workbench-display-host';
 import type { RentalAssistantTransport } from "../transport";
+import { validateAiConversationModelsResponseDraft, type AiConversationModelsReadDraft,
+  type AiConversationModelsResponseDraft } from '@rental-os/shared';
 
-export function createAiConversationsApi(transport: RentalAssistantTransport) {
+export function createAiConversationsApi(transport: RentalAssistantTransport, liveModelText?: true) {
   const { http, useAuthStore, currentSessionEpoch, currentSessionSignal } = transport.session;
   const aiTaskCenterApi = createAiTaskCenterApi(transport.session.runtime);
+async function models(input: AiConversationModelsReadDraft, signal: AbortSignal): Promise<AiConversationModelsResponseDraft> {
+  const command = structuredClone(input), epoch = currentSessionEpoch(), active = AbortSignal.any([signal, currentSessionSignal()]);
+  const auth = useAuthStore.getState(), owner = JSON.stringify([auth.user, auth.tenant?.tenantId, auth.currentWorkspaceId]);
+  const check = () => {
+    const now = useAuthStore.getState();
+    if (active.aborted || epoch !== currentSessionEpoch() || !now.token || !now.sessionVerified || !now.user || now.user.isSaasAdmin
+      || !now.tenant?.tenantId || !now.currentWorkspaceId || owner !== JSON.stringify([now.user, now.tenant.tenantId, now.currentWorkspaceId]))
+      throw Error('AI_SCOPE_CHANGED');
+  };
+  check();
+  const config = { signal: active, timeout: 15000, _authRetry: true };
+  const response = await http.post<ApiResult<unknown>>(`/${AI_CONVERSATION_HTTP_DRAFT.basePath}/models`, command,
+    config);
+  check();
+  if (new TextEncoder().encode(JSON.stringify(response.data.data)).length > 131072
+    || !validateAiConversationModelsResponseDraft(response.data.data, command)) throw Error('AI_RESOURCE_UNAVAILABLE');
+  return structuredClone(response.data.data);
+}
 
 
 async function currentConversationResult(input: AiConversationTurnReferenceDraft, turn: AiConversationTurnObservationDraft,
-  signal: AbortSignal): Promise<AiConversationTaskResultDraft> {
-  const command = structuredClone(input), expected = structuredClone(turn), epoch = currentSessionEpoch();
+  signal: AbortSignal, projection: Pick<AiConversationTaskResultReadDraft, 'includeModel' | 'includeLiveText'> = { includeModel: true }): Promise<AiConversationTaskResultDraft> {
+  const reference = { draftVersion: input.draftVersion, conversationId: input.conversationId, admissionKey: input.admissionKey };
+  const command: AiConversationTaskResultReadDraft = { ...reference, ...projection };
+  const expected = structuredClone(turn), epoch = currentSessionEpoch();
   const active = AbortSignal.any([signal, currentSessionSignal()]), auth = useAuthStore.getState();
   const owner = JSON.stringify([auth.user, auth.tenant?.tenantId, auth.currentWorkspaceId]);
   const check = () => { const now = useAuthStore.getState();
@@ -30,11 +53,11 @@ async function currentConversationResult(input: AiConversationTurnReferenceDraft
       || owner !== JSON.stringify([now.user, now.tenant.tenantId, now.currentWorkspaceId])) throw Error('AI_SCOPE_CHANGED');
   };
   check();
-  const config = { signal: active, timeout: 15000, _authRetry: true };
+  const config = { signal: active, timeout: projection.includeLiveText && !projection.includeModel ? 2000 : 15000, _authRetry: true };
   const response = await http.post<ApiResult<unknown>>(`/${AI_CONVERSATION_HTTP_DRAFT.basePath}/task-result`, command,
     config);
   check();
-  if (!validateAiConversationTaskResultDraft(response.data.data, command, expected)) throw Error('AI_RESOURCE_UNAVAILABLE');
+  if (!validateAiConversationTaskResultDraft(response.data.data, reference, expected, projection)) throw Error('AI_RESOURCE_UNAVAILABLE');
   return structuredClone(response.data.data);
 }
 
@@ -67,7 +90,8 @@ async function workbenchControl(action: 'model-control-prepare' | 'model-control
 async function lifecycle(action: 'create' | 'archive' | 'delete' | 'operation' | 'admit' | 'admission' | 'release' | 'closeUnstarted' | 'read', command: unknown, signal: AbortSignal) {
   const epoch = currentSessionEpoch(), active = AbortSignal.any([signal, currentSessionSignal()]);
   if (active.aborted) throw Error('AI_SCOPE_CHANGED');
-  const result = await http.post<ApiResult<unknown>>(`/${AI_CONVERSATION_HTTP_DRAFT.basePath}/${action}`, structuredClone(command), { signal: active });
+  const result = await http.post<ApiResult<unknown>>(`/${AI_CONVERSATION_HTTP_DRAFT.basePath}/${action}`, structuredClone(command),
+    { signal: active, ...(action === 'create' ? { _authRetry: true } : {}) });
   if (active.aborted || epoch !== currentSessionEpoch()) throw Error('AI_SCOPE_CHANGED');
   return result.data.data;
 }
@@ -110,16 +134,19 @@ async function originalReceipt(input: Extract<AiTaskSceneReadDraft, { kind: 'ori
 async function openingStart(input: AiSceneRequestReadDraft, signal: AbortSignal) {
   const epoch = currentSessionEpoch(), active = AbortSignal.any([signal, currentSessionSignal()]);
   if (active.aborted) throw Error('AI_SCOPE_CHANGED');
+  // An unacknowledged start is reconciled by its original receipt, including after a 401.
+  const config = { signal: active, timeout: 120000, _authRetry: true };
   const response = await http.post<ApiResult<unknown>>(`/${AI_OPENING_MODEL_EXECUTION_HTTP_DRAFT.basePath}/${AI_OPENING_MODEL_EXECUTION_HTTP_DRAFT.start}`,
-    structuredClone(input), { signal: active, timeout: 120000 });
+    structuredClone(input), config);
   if (active.aborted || epoch !== currentSessionEpoch()) throw Error('AI_SCOPE_CHANGED');
   return response.data.data;
 }
 async function quoteStart(input: AiSceneRequestReadDraft, signal: AbortSignal) {
   const epoch = currentSessionEpoch(), active = AbortSignal.any([signal, currentSessionSignal()]);
   if (active.aborted) throw Error('AI_SCOPE_CHANGED');
+  const config = { signal: active, timeout: 120000, _authRetry: true };
   const response = await http.post<ApiResult<unknown>>(`/${AI_SCENE_MODEL_HTTP_DRAFT.basePath}/${AI_SCENE_MODEL_HTTP_DRAFT.start}`,
-    structuredClone(input), { signal: active, timeout: 120000 });
+    structuredClone(input), config);
   if (active.aborted || epoch !== currentSessionEpoch()) throw Error('AI_SCOPE_CHANGED');
   return response.data.data;
 }
@@ -136,11 +163,12 @@ async function orderModel(action: 'readPreparation' | 'start' | 'readOrderResult
   const epoch = currentSessionEpoch(), active = AbortSignal.any([signal, currentSessionSignal()]);
   if (active.aborted) throw Error('AI_SCOPE_CHANGED');
   const response = await http.post<ApiResult<unknown>>(`/${AI_SCENE_ORDER_READ_HTTP_DRAFT.basePath}/${AI_SCENE_ORDER_READ_HTTP_DRAFT[action]}`,
-    structuredClone(input), { signal: active });
+    structuredClone(input), { signal: active, ...(action === 'start' ? { _authRetry: true } : {}) });
   if (active.aborted || epoch !== currentSessionEpoch()) throw Error('AI_SCOPE_CHANGED');
   return response.data.data;
 }
 const aiConversationsApi = Object.freeze({
+  models,
   prepareModelControl: (input: { taskId: string }, signal: AbortSignal) => workbenchControl('model-control-prepare', input, signal),
   modelControl: (input: AiWorkbenchModelControlCommand, signal: AbortSignal) => workbenchControl('model-control', input, signal),
   readModelControl: (input: AiWorkbenchModelControlReference, signal: AbortSignal) => workbenchControl('model-control-read', input, signal),
@@ -193,7 +221,13 @@ const aiConversationsApi = Object.freeze({
       orderAnswer: (original, requestSignal) => orderModel('readAnswer', original, requestSignal),
     }, input, turn, active, () => epoch === currentSessionEpoch());
   },
-  currentResult: currentConversationResult,
+  currentResult: (input: AiConversationTurnReferenceDraft, turn: AiConversationTurnObservationDraft, signal: AbortSignal) =>
+    currentConversationResult(input, turn, signal),
+  currentLiveResult: liveModelText === true
+    ? (input: AiConversationTurnReferenceDraft, turn: AiConversationTurnObservationDraft, signal: AbortSignal,
+      projection: Pick<AiConversationTaskResultReadDraft, 'includeModel'> = {}) =>
+      currentConversationResult(input, turn, signal, { ...projection, includeLiveText: true })
+    : undefined,
   controlResult: controlConversationResult,
 });
 

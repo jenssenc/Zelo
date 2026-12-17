@@ -8,7 +8,8 @@ import { PrismaService } from "./prisma.service";
 import { BUSINESS_FAILURE_OUTBOX, type BusinessFailureOutboxParticipant } from "../business-events/prisma-business-failure-outbox";
 import { resolveScopeWorkspaceId } from "@rental-os/rental-core/mysql-workspace-scope";
 import { enabledOrganizationSubtreeIds } from "@rental-os/platform-server/organization-location-scope";
-import { getRequestDataScope, getRequestIdentity, getRequestLocationIds, getRequestUserId, getRequestWorkspaceId } from "@rental-os/platform-server/request-identity";
+import { getRequestDataScope, getRequestLocationIds, getRequestUserId, getRequestWorkspaceId } from "@rental-os/platform-server/request-identity";
+import { getRentalHumanRequestIdentity as getRequestIdentity } from "@rental-os/rental-core/server-fact-context";
 
 export * from "@rental-os/rental-core/mysql-core-facts";
 export type RentalFactTx = Prisma.TransactionClient;

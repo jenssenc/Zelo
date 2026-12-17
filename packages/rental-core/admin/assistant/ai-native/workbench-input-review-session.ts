@@ -136,7 +136,8 @@ export class WorkbenchInputReviewSession {
   dispose() { this.active = false; this.clear(); }
   async reviewCandidate(candidate: AiWorkbenchHostDraft, material: AiWorkbenchFieldMaterialDraft,
     signal?: AbortSignal): Promise<WorkbenchInputCandidateReview | WorkbenchQuoteParameterReview> {
-    if (!this.active || !this.current() || signal?.aborted) { this.clear(); throw Error('AI_SCOPE_CHANGED'); }
+    if (signal?.aborted) throw Error('AI_SCOPE_CHANGED');
+    if (!this.active || !this.current()) { this.clear(); throw Error('AI_SCOPE_CHANGED'); }
     if (this.request) throw Error('AI_OPERATION_BUSY');
     // Check the candidate before reading sensitive original fields. A caller's
     // source marker can never promote a sandbox packet to a human receipt.

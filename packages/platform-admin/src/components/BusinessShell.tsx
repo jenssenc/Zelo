@@ -1,9 +1,9 @@
 /** Shared presentation frame. Hosts supply identity, permitted navigation and commands;
  * this module owns geometry and motion without importing an authentication runtime. */
-import { Children, isValidElement, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Children, isValidElement, useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { toCssTiming, useShouldReduceMotion, useTempoTransition } from "@animate-ui/react/utils/motion";
-import { ADMIN_SIDEBAR_REFERENCE_MOTION } from "../app/designTokens";
+import { ADMIN_SHELL_METRICS, ADMIN_SIDEBAR_METRICS, ADMIN_SIDEBAR_REFERENCE_MOTION } from "../app/designTokens";
 import { useAppearance } from "../app/theme";
 import { useLocale } from "../app/locale";
 import { RightOutlined } from "./ui/icons";
@@ -49,36 +49,77 @@ export interface BusinessShellProps {
   children: ReactNode;
 }
 
+const SIDEBAR_WIDTH_STORAGE_KEY = "zelo:shell:sidebar-width";
+
+function clampSidebarWidth(value: number, minWidth: number, maxWidth: number) {
+  const dynamicMax = typeof window !== "undefined" ? Math.max(minWidth, Math.min(maxWidth, window.innerWidth - 420)) : maxWidth;
+  return Math.round(Math.min(dynamicMax, Math.max(minWidth, value)));
+}
+
+function readStoredSidebarWidth(storageKey: string, fallback: number, minWidth: number, maxWidth: number) {
+  try {
+    const raw = Number(window.localStorage.getItem(storageKey));
+    return Number.isFinite(raw) && raw >= minWidth && raw <= maxWidth ? Math.round(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function BusinessShell(props: BusinessShellProps) {
   const { mode } = useAppearance();
   const referenceSidebar = props.referenceSidebar ?? props.fullWidth;
   const sidebarMotion = toCssTiming(useTempoTransition(ADMIN_SIDEBAR_REFERENCE_MOTION.layout));
   const labelMotion = toCssTiming(useTempoTransition(ADMIN_SIDEBAR_REFERENCE_MOTION.label));
   const reduced = useShouldReduceMotion();
-  const style = { "--sidebar-width": "var(--rental-sidebar-expanded-width)", ...(props.fullWidth ? {
-    "--rental-sidebar-expanded-width": "var(--rental-shell-sidebar-width)",
+  const defaultWidth = props.fullWidth ? ADMIN_SHELL_METRICS.sidebarDefaultExpandedWidth : ADMIN_SIDEBAR_METRICS.expandedWidth;
+  const storageKey = props.fullWidth ? SIDEBAR_WIDTH_STORAGE_KEY : `${SIDEBAR_WIDTH_STORAGE_KEY}:compact`;
+  const [expandedWidth, setExpandedWidth] = useState(() =>
+    readStoredSidebarWidth(storageKey, defaultWidth, ADMIN_SHELL_METRICS.sidebarMinWidth, ADMIN_SHELL_METRICS.sidebarMaxWidth));
+  const [resizing, setResizing] = useState(false);
+  const updateSidebarWidth = useCallback((next: number) => {
+    const clamped = clampSidebarWidth(next, ADMIN_SHELL_METRICS.sidebarMinWidth, ADMIN_SHELL_METRICS.sidebarMaxWidth);
+    setExpandedWidth(clamped);
+    try { window.localStorage.setItem(storageKey, String(clamped)); } catch { /* 本地偏好不可写不影响导航使用。 */ }
+  }, [storageKey]);
+  const resetSidebarWidth = useCallback(() => {
+    setExpandedWidth(defaultWidth);
+    try { window.localStorage.removeItem(storageKey); } catch { /* 忽略本地存储异常。 */ }
+  }, [defaultWidth, storageKey]);
+  const effectiveExpandedPx = `${expandedWidth}px`;
+  const style = { "--sidebar-width": effectiveExpandedPx, "--rental-sidebar-expanded-width": effectiveExpandedPx, ...(props.fullWidth ? {
     "--rental-sidebar-collapsed-width": "var(--rental-shell-sidebar-collapsed-width)",
     "--sidebar-width-icon": "var(--rental-shell-sidebar-collapsed-width)",
   } : {}), ...(referenceSidebar ? {
     // The inset frame has a different outer offset; its identity still centres on the 52px header.
     ...(!props.fullWidth ? { "--rental-shell-top-row-height": "calc(var(--rental-layout-context-height) - 2px)" } : {}),
-    "--animate-ui-sidebar-duration": `${reduced ? 0 : sidebarMotion.duration}ms`,
+    "--animate-ui-sidebar-duration": `${reduced || resizing ? 0 : sidebarMotion.duration}ms`,
     "--animate-ui-sidebar-easing": sidebarMotion.easing,
     "--rental-sidebar-label-duration": `${reduced ? 0 : labelMotion.duration}ms`,
     "--rental-sidebar-label-easing": labelMotion.easing,
   } : {}) } as CSSProperties;
-  return <TooltipProvider><div className="app-frame-stage" data-tenant-console={props.fullWidth || undefined} data-reference-sidebar={referenceSidebar || undefined}>
+  return <TooltipProvider><div className="app-frame-stage" data-tenant-console={props.fullWidth || undefined}
+    data-reference-sidebar={referenceSidebar || undefined} data-sidebar-resizing={resizing || undefined}>
     <div className="app-shell native-admin-shell"><SidebarProvider animateOnHover={false} style={style}
       className={`rental-animate-scope relative h-full min-h-0${mode === "dark" ? " dark" : ""}`}>
-      <WorkspaceHeaderProvider><BusinessShellContents {...props} /></WorkspaceHeaderProvider>
+      <WorkspaceHeaderProvider><BusinessShellContents {...props} sidebarWidth={expandedWidth} defaultSidebarWidth={defaultWidth}
+        resizingSidebar={resizing} onSidebarResizeState={setResizing} onSidebarWidthChange={updateSidebarWidth}
+        onSidebarWidthReset={resetSidebarWidth} /></WorkspaceHeaderProvider>
     </SidebarProvider></div>
   </div></TooltipProvider>;
 }
 
 function BusinessShellContents({ fullWidth, referenceSidebar = fullWidth, identity, brand, account, selectedKey, navigation: renderNavigation, sidebarExtra, sidebarFooter,
-  headerContext, headerTitleTarget = true, headerActions, headerUtilities, headerTime, headerPanelControl, headerClassName, contentClassName, wrapContent, overlay, children }: BusinessShellProps) {
-  const { state, isMobile, openMobile, setOpenMobile } = useSidebar();
-  const { pathname, search } = useLocation(), { t } = useLocale(), headerSlots = useWorkspaceHeader()!;
+  headerContext, headerTitleTarget = true, headerActions, headerUtilities, headerTime, headerPanelControl, headerClassName, contentClassName, wrapContent, overlay, children,
+  sidebarWidth, defaultSidebarWidth, resizingSidebar, onSidebarResizeState, onSidebarWidthChange, onSidebarWidthReset }: BusinessShellProps & {
+  sidebarWidth: number;
+  defaultSidebarWidth: number;
+  resizingSidebar: boolean;
+  onSidebarResizeState: (resizing: boolean) => void;
+  onSidebarWidthChange: (width: number) => void;
+  onSidebarWidthReset: () => void;
+}) {
+  const { state, isMobile, openMobile, setOpenMobile, toggleSidebar } = useSidebar();
+  const { pathname, search } = useLocation(), { t, locale } = useLocale(), headerSlots = useWorkspaceHeader()!;
   const [query, setQuery] = useState("");
   const navRef = useRef<HTMLDivElement>(null), contentRef = useRef<HTMLDivElement>(null);
   const navigation = useWorkspaceNavigation(contentRef, navRef, identity);
@@ -127,15 +168,63 @@ function BusinessShellContents({ fullWidth, referenceSidebar = fullWidth, identi
   const column = <>{header}<div ref={contentRef} className={`app-content${contentClassName ? ` ${contentClassName}` : ""}`} data-admin-content style={{ flex: "1 1 auto" }}>
     <div className="content-canvas"><WorkspaceNavigationProvider value={navigation.context}>{children}</WorkspaceNavigationProvider></div>
   </div></>;
+  const railResizeLabel = locale === "en-US"
+    ? "Drag to resize navigation sidebar; double-click to reset width"
+    : "拖动调整左侧导航宽度，双击恢复默认宽度";
+  const handleRailPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (isMobile || state !== "expanded" || event.button !== 0) return;
+    event.preventDefault();
+    const target = event.currentTarget;
+    const pointerId = event.pointerId;
+    const startX = event.clientX;
+    const startWidth = sidebarWidth;
+    target.setPointerCapture(pointerId);
+    onSidebarResizeState(true);
+    const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      onSidebarWidthChange(startWidth + (moveEvent.clientX - startX));
+    };
+    const finish = (endEvent: PointerEvent) => {
+      if (endEvent.pointerId !== pointerId) return;
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", finish);
+      target.removeEventListener("pointercancel", finish);
+      onSidebarResizeState(false);
+    };
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", finish);
+    target.addEventListener("pointercancel", finish);
+  };
+  const handleRailKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (isMobile || state !== "expanded") return;
+    const step = event.shiftKey ? 48 : 16;
+    if (event.key === "ArrowLeft") { event.preventDefault(); onSidebarWidthChange(sidebarWidth - step); }
+    else if (event.key === "ArrowRight") { event.preventDefault(); onSidebarWidthChange(sidebarWidth + step); }
+    else if (event.key === "Home") { event.preventDefault(); onSidebarWidthChange(ADMIN_SHELL_METRICS.sidebarMinWidth); }
+    else if (event.key === "End") { event.preventDefault(); onSidebarWidthChange(ADMIN_SHELL_METRICS.sidebarMaxWidth); }
+    else if (event.key === "Enter") { event.preventDefault(); onSidebarWidthReset(); }
+  };
   return <>
-    <Sidebar collapsible="icon" className="rental-sidebar-colors" transition={referenceSidebar ? ADMIN_SIDEBAR_REFERENCE_MOTION.layout : undefined}>
+    <Sidebar collapsible="icon" className="rental-sidebar-colors"
+      transition={resizingSidebar ? { duration: 0 } : referenceSidebar ? ADMIN_SIDEBAR_REFERENCE_MOTION.layout : undefined}>
       <SidebarHeader>{referenceSidebar ? <TenantSidebarHeader workspace={brand} query={query} onQueryChange={setQuery} /> : <>
         {brand}<SidebarInput className="group-data-[collapsible=icon]:hidden" type="search" aria-label={t("搜索菜单")}
           placeholder={t("搜索菜单")} value={query} onChange={event => setQuery(event.target.value)} />
       </>}</SidebarHeader>
       {sidebarExtra?.(slots)}
       <SidebarContent id="app-sidebar-navigation" ref={navRef}>{renderNavigation(slots)}</SidebarContent>
-      <SidebarFooter>{sidebarFooter?.(slots)}{account}</SidebarFooter><SidebarRail />
+      <SidebarFooter>{sidebarFooter?.(slots)}{account}</SidebarFooter>
+      <SidebarRail
+        tabIndex={state === "expanded" && !isMobile ? 0 : -1}
+        aria-label={state === "collapsed" ? navigationLabel : railResizeLabel}
+        title={state === "collapsed" ? navigationLabel : railResizeLabel}
+        data-resizing={resizingSidebar || undefined}
+        data-default-width={sidebarWidth === defaultSidebarWidth || undefined}
+        onPointerDown={handleRailPointerDown}
+        onKeyDown={handleRailKeyDown}
+        onClick={state === "collapsed" ? toggleSidebar : event => event.preventDefault()}
+        onDoubleClick={state === "expanded" ? onSidebarWidthReset : undefined}
+      />
     </Sidebar>
     <SidebarInset className="app-workspace min-h-0">{wrapContent ? wrapContent(column) : <div className="workspace-main-panel">{column}</div>}</SidebarInset>
     {overlay}

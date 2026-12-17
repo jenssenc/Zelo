@@ -10,6 +10,8 @@ import { ActionButton, Alert, Button, ConfirmAction } from "@rental-os/platform-
 import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
 import { createRuleSourceEntrySession, ruleSourceEntryStore } from './rule-source-entry-session';
 import { TaskRuleDraft } from "../../task-center/TaskRuleDraft";
+import { conversationReadAccessDenied } from './conversation-read-errors';
+import { withdrawReviewDrafts } from './review-draft-lifetime';
 import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
 
 const english: Record<string, string> = {
@@ -31,26 +33,44 @@ export function useRuleSourceLocale() {
 export function RuleSourceEntry({ targetId, version, identity, current, onAccessDenied }: {
   targetId: string; version: string; identity: string; current(): boolean; onAccessDenied(): void;
 }) {
-  const { useAuthStore, currentSessionEpoch, aiTaskRuleDraftApi } = useRentalTaskCenter();
+  const { useAuthStore, currentSessionEpoch, currentSessionSignal, aiTaskRuleDraftApi } = useRentalTaskCenter();
 
   const auth = useAuthStore(), { t } = useRuleSourceLocale(), [, changed] = useReducer(n => n + 1, 0);
   const [opened, setOpened] = useState<{ binding: string; taskId: string }>();
   const stable = JSON.stringify([auth.tenant?.tenantId, auth.currentWorkspaceId, auth.user?.id, targetId]);
   const epoch = currentSessionEpoch(), binding = JSON.stringify([identity, stable, auth.user, epoch, version]);
+  const memberSignal = currentSessionSignal(), mounted = useRef(true);
   const owner = useRef({ binding, current }); owner.current = { binding, current };
-  const active = () => owner.current.binding === binding && epoch === currentSessionEpoch() && !document.hidden
-    && auth.hasPermission('rental-os:rules:manage') && owner.current.current();
+  const owns = () => owner.current.binding === binding && epoch === currentSessionEpoch()
+    && currentSessionSignal() === memberSignal && !memberSignal.aborted;
+  const active = () => mounted.current && owns() && !document.hidden
+    && useAuthStore.getState().hasPermission('rental-os:rules:manage') && owner.current.current();
   const session = useMemo(() => {
     let storage: Storage | undefined; try { if (typeof window !== 'undefined') storage = window.localStorage; } catch { /* Preserve-before-create refuses unavailable storage. */ }
     return createRuleSourceEntrySession({ targetId, version, tenantId: auth.tenant?.tenantId ?? '', workspaceId: auth.currentWorkspaceId ?? '',
       current: active, changed, api: aiTaskRuleDraftApi, store: ruleSourceEntryStore(`rental-os-rule-source:${stable}`, storage) });
-  }, [binding]);
-  useEffect(() => { session.activate(); const clear = () => { session.clear(); setOpened(undefined); }; document.addEventListener('visibilitychange', clear);
-    return () => { document.removeEventListener('visibilitychange', clear); session.dispose(); }; }, [session]);
+  }, [binding, memberSignal]);
+  useEffect(() => {
+    mounted.current = true; session.activate();
+    const clear = () => { session.clear(); setOpened(undefined); };
+    document.addEventListener('visibilitychange', clear); memberSignal.addEventListener('abort', clear);
+    return () => { mounted.current = false; document.removeEventListener('visibilitychange', clear);
+      memberSignal.removeEventListener('abort', clear); session.dispose(); };
+  }, [session, memberSignal]);
   if (!active()) return null;
   const view = session.view, operation = view.operation?.operation, task = operation?.state === 'original_request_recorded' ? operation.task : null;
+  const withdraw = () => {
+    if (!owns()) return;
+    for (const taskId of [opened?.binding === binding ? opened.taskId : undefined, view.prepared?.taskId,
+      task?.state === 'observed' ? task.taskId : undefined]) {
+      if (taskId) withdrawReviewDrafts(memberSignal, `${binding}:${taskId}`, taskId);
+    }
+    session.clear();
+    if (mounted.current) setOpened(undefined);
+    if (mounted.current && owner.current.current()) onAccessDenied();
+  };
   const action = (work: () => Promise<void>) => async () => { try { await work(); } catch (error) {
-    if (active() && [401, 403].includes((error as { response?: { status?: number } }).response?.status ?? 0)) onAccessDenied(); throw error;
+    if (conversationReadAccessDenied(error, false)) withdraw(); throw error;
   } };
   return <section className={styles.stack} aria-label={t('准备规则提案')}>
     <p className={styles.help}>{t('原规则版本')} {operation?.state === 'original_request_recorded' ? operation.target.version : version}</p>
@@ -67,7 +87,7 @@ export function RuleSourceEntry({ targetId, version, identity, current, onAccess
     {view.pending && !operation && <Alert type="warning" title={t('原任务结果待核对，请保留原定位。')} />}
     {(operation?.state === 'not_observed' || task?.state === 'not_observed') && <Alert type="warning" title={t('未观察到原任务，请继续核对原操作。')} />}
     {opened?.binding === binding && <TaskRuleDraft key={`${binding}:${opened.taskId}`} taskId={opened.taskId} identity={binding} current={active}
-      onAccessDenied={onAccessDenied} onPrepared={reference => session.prepared(reference)} onCommitted={value => session.confirmed(value)} />}
+      onAccessDenied={withdraw} onPrepared={reference => session.prepared(reference)} onCommitted={value => session.confirmed(value)} />}
     {view.committed && <ConfirmAction label={t('开始下一轮规则准备')} prompt={t('再次核对原 Core 收据后开始下一轮？')}
       confirmLabel={t('确认开始下一轮')} disabled={view.busy || view.invalid} onConfirm={action(async () => { await session.beginNext(); setOpened(undefined); })} />}
     {!!view.error && <Alert type="warning" title={t('当前规则入口不可用，请核对原结果或当前权限。')} />}

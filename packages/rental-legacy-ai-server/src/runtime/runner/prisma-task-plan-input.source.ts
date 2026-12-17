@@ -26,6 +26,8 @@ import type { AiTaskRunnerLease, AiTaskRunnerPlan } from '@rental-os/platform-se
 import { settingsChangeReferenceSchema } from '@rental-os/rental-core/approved-settings-validation';
 import { textProbeCommandSchema, TEXT_CAPABILITY_PROBE_TOOL } from '../text-capability-probe';
 import { verifyOpeningSectionMaterial } from '../tools/opening-section-difference.service';
+import { readAiCoreConversationDatabase } from '../core-conversation-bindings';
+import { hasCoreConversationGoalDatabase, prepareCoreConversationGoalPlan } from '../core-conversation-goal-plan';
 
 export interface OpeningProposalInputDependencies {
   /** Checked Core material and original request binding, not a config write. */
@@ -85,6 +87,37 @@ export class AiTaskPlanInputResultUnknownError extends Error {
 export class PrismaTaskPlanInputSource implements AiTaskPlanEvidenceAuthority, AiStepRegistrationAuthority, ApprovedOrderInputAuthority {
   private readonly validation = new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true });
   private planSources?: ReadonlyMap<PersistedTaskInputTool, PrismaTaskPlanInputSource>;
+  /** Metadata producer for the same original plan store. Unbound legacy Tasks
+   * retain their exact shape; an existing plan is never upgraded in place. */
+  async prepareGoalPlan(plan: Readonly<AiTaskRunnerPlan>, lease: Readonly<AiTaskRunnerLease>) {
+    const bindings = readAiCoreConversationDatabase(this.db);
+    if (!bindings) { if (plan.goalPlan) throw unavailable(); return undefined; }
+    const before = await this.access(plan.taskId, 'read_metadata');
+    await this.held(lease, before);
+    const goalPlan = await this.db.$transaction(tx => withAiTaskTransaction(tx, { kind: 'task', taskId: plan.taskId }, async () => {
+      if (!hasCoreConversationGoalDatabase(tx)) throw unavailable();
+      return prepareCoreConversationGoalPlan(tx, tx, plan, before.context, bindings);
+    }), { isolationLevel: prismaRuntime.TransactionIsolationLevel.ReadCommitted, maxWait: 2500, timeout: 5000 });
+    const after = await this.access(plan.taskId, 'read_metadata');
+    if (after.access.bindingKey !== before.access.bindingKey || after.policyHash !== before.policyHash) throw denied();
+    await this.held(lease, after);
+    return goalPlan;
+  }
+  async authorizeGoalPlan(plan: Readonly<AiTaskRunnerPlan>, lease: Readonly<AiTaskRunnerLease>, native?: Prisma.TransactionClient) {
+    if (!plan.goalPlan) return;
+    const bindings = readAiCoreConversationDatabase(this.db);
+    if (!bindings) throw unavailable();
+    if (!native) {
+      const expected = await this.prepareGoalPlan(plan, lease);
+      if (requestFingerprint(expected ?? null) !== requestFingerprint(plan.goalPlan)) throw denied();
+      return;
+    }
+    if (!hasCoreConversationGoalDatabase(native)) throw unavailable();
+    const current = await this.access(plan.taskId, 'read_metadata', native);
+    await this.held(lease, current, native);
+    const expected = await prepareCoreConversationGoalPlan(native, native, plan, current.context, bindings);
+    if (requestFingerprint(expected ?? null) !== requestFingerprint(plan.goalPlan)) throw denied();
+  }
   /** Server composition only. Freeze a closed group of the existing readers;
    * no caller registry, policy seed or executable write is introduced. */
   static bindReadonlyPlanSources(sources: readonly PrismaTaskPlanInputSource[]) {

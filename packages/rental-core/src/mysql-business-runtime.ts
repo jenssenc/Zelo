@@ -21,7 +21,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { EnterpriseExtensionPrice } from "./approved-extension-ports";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { currentQuoteSource } from "./server-quote-access";
-import type { RentalQuoteOriginalOperation, RentalRewardGrantFacts } from "./mysql-business-facts";
+import type { RentalQuoteOriginalOperation, RentalQuoteTransactionScope, RentalRewardGrantFacts } from "./mysql-business-facts";
 import { isDeepStrictEqual } from "node:util";
 import { snapshotInspectionTemplate } from "./inspection-template-snapshot";
 import { capabilityRequirementRoots, captureCapabilityRequirements, resolveCapabilityRequirements } from "./capability-conditions";
@@ -5876,7 +5876,8 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
   }
 
   async createQuoteForOriginalOperation(tenantId: string, context: BusinessContext, value: RentalQuoteRequest,
-    proof: RentalQuoteOriginalOperation, beforePersist?: (native: TTransaction) => Promise<void>): Promise<RentalQuoteSnapshotV1> {
+    proof: RentalQuoteOriginalOperation, beforePersist?: (native: TTransaction, quote: Readonly<RentalQuoteSnapshotV1>) => Promise<void>,
+    transactionScope?: RentalQuoteTransactionScope<TTransaction>): Promise<RentalQuoteSnapshotV1> {
     const input = structuredClone(value), currentContext = structuredClone(context),
       original = Object.freeze({ key: proof?.key, inputHash: proof?.inputHash });
     if (!/^[a-f0-9]{64}$/u.test(original.key ?? '') || original.inputHash !== requestFingerprint(input))
@@ -5889,7 +5890,7 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
       if (!state.quotes.some(row => row.id === stored.id)) state.quotes.unshift(stored);
       return stored;
     }
-    return this.createQuote(tenantId, currentContext, input, undefined, original, beforePersist);
+    return this.createQuote(tenantId, currentContext, input, undefined, original, beforePersist, transactionScope);
   }
 
   async readQuoteForOriginalOperation(tenantId: string, proof: RentalQuoteOriginalOperation) {
@@ -5915,8 +5916,9 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
   }
 
   async createQuote(tenantId: string, context: BusinessContext, input: RentalQuoteRequest, preResolvedDeliveryAddress?: RentalDeliveryAddressSnapshot,
-    original?: RentalQuoteOriginalOperation, beforePersist?: (native: TTransaction) => Promise<void>) {
-    return this.quoteFromCurrentConfiguration(tenantId, context, input, "commit", preResolvedDeliveryAddress, original, beforePersist);
+    original?: RentalQuoteOriginalOperation, beforePersist?: (native: TTransaction, quote: Readonly<RentalQuoteSnapshotV1>) => Promise<void>,
+    transactionScope?: RentalQuoteTransactionScope<TTransaction>) {
+    return this.quoteFromCurrentConfiguration(tenantId, context, input, "commit", preResolvedDeliveryAddress, original, beforePersist, transactionScope);
   }
 
   /** 正式报价同一计算链的只读投影。不得产生可下单报价、补初始化配置、维护容量或写能力审计。 */
@@ -5944,7 +5946,8 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
 
   private async quoteFromCurrentConfiguration(tenantId: string, context: BusinessContext, input: RentalQuoteRequest,
     mode: "commit" | "preview", preResolvedDeliveryAddress?: RentalDeliveryAddressSnapshot,
-    original?: RentalQuoteOriginalOperation, beforePersist?: (native: TTransaction) => Promise<void>) {
+    original?: RentalQuoteOriginalOperation, beforePersist?: (native: TTransaction, quote: Readonly<RentalQuoteSnapshotV1>) => Promise<void>,
+    transactionScope?: RentalQuoteTransactionScope<TTransaction>) {
     // Capture one caller intent before the first configuration/identity wait.
     // Later caller edits cannot change the original key, customer, quantities,
     // frozen source or calculation context of this quote.
@@ -5974,7 +5977,7 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
       }
     }
     const persisted = await quoteConfigurationContext.run({ owner: this, tenantId, workspaceId, state }, () =>
-      this.createQuoteFromConfiguration(tenantId, context, input, sourceSnapshot, preResolvedDeliveryAddress, original, beforePersist, mode));
+      this.createQuoteFromConfiguration(tenantId, context, input, sourceSnapshot, preResolvedDeliveryAddress, original, beforePersist, mode, transactionScope));
     // The calculation copy never becomes the current configuration cache.
     // A later refresh may have replaced it while this quote awaited persistence.
     const current = this.states.get(workspaceId);
@@ -5986,7 +5989,8 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
 
   private async createQuoteFromConfiguration(tenantId: string, context: BusinessContext, input: RentalQuoteRequest,
     sourceSnapshot: ReturnType<typeof currentQuoteSource>, preResolvedDeliveryAddress?: RentalDeliveryAddressSnapshot,
-    original?: RentalQuoteOriginalOperation, beforePersist?: (native: TTransaction) => Promise<void>, mode: "commit" | "preview" = "commit") {
+    original?: RentalQuoteOriginalOperation, beforePersist?: (native: TTransaction, quote: Readonly<RentalQuoteSnapshotV1>) => Promise<void>, mode: "commit" | "preview" = "commit",
+    transactionScope?: RentalQuoteTransactionScope<TTransaction>) {
     let categoryVersionId: string | undefined;
     let categoryAdoptionRevision: number | undefined;
     if (this.categoryResolver) {
@@ -6015,6 +6019,11 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
     // 仍由 resolveSpaceRates 对所有后续报价执行不可变版本校验。
     if (this.prisma && (process.env.PLATFORM_DATA_SOURCE ?? "mysql").toLowerCase() === "mysql" && !state.configPersisted) {
       if (mode === "preview") throw new ConflictException("经营配置尚未发布，试算不能初始化价格或配置");
+      // An original controlled operation's final participant authorizes quote
+      // persistence only. Lazy configuration writes would happen before that
+      // participant and outside its authority; retain them for the original
+      // manual path, but require published configuration for this path.
+      if (original && beforePersist) throw new ConflictException("当前经营配置尚未发布，请先完成配置再报价");
       await this.persistBusinessConfig(tenantId, state);
       state.configPersisted = true;
       // Preserve the original lazy-save marker only for the same configuration;
@@ -6819,7 +6828,10 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
     let persisted = quote;
     if (original) {
       if (!this.factStore.saveQuoteForOriginalOperation) throw new ServiceUnavailableException('报价原操作持久化不可用');
-      persisted = await this.factStore.saveQuoteForOriginalOperation(quote, original, expectedBinding, beforePersist, configurationBasis);
+      // The host may close an explicitly quote-only task in this same commit.
+      // Give it an owned snapshot; it cannot alter Core prices or the saved row.
+      persisted = await this.factStore.saveQuoteForOriginalOperation(quote, original, expectedBinding,
+        beforePersist ? native => beforePersist(native, structuredClone(quote)) : undefined, configurationBasis, transactionScope);
     } else await this.factStore.upsertQuote(quote, expectedBinding, configurationBasis);
     return persisted;
   }

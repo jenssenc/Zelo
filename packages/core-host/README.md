@@ -26,6 +26,14 @@ Core有HTTP入口时，组合向 `createCoreDeployedCatalogue`额外传 `http: [
 
 ## 读取原迁移账与实际结构
 
+已有标准 v1 安装需要追加可选能力时，从 `@rental-os/core-host/mysql-capability-activation` 使用[基线与增量观察](src/mysql-capability-activation.ts)。`createMysqlCoreCapabilityActivationBaseline` 在传入的同一实际事务内读取全部原账、各模块原物理计划并复核，返回供准备器固定的历史身份与数据观察，不写业务数据或迁移账。
+
+完整 v3 选择使用 `createMysqlCoreCapabilityActivationObservation`。旧记录须与固定历史逐行相同，新增记录须按准确名称、摘要和顺序完整成功；再检查原平台、全部 Core、新增能力和后置扩展的实际表结构。后置扩展计划以对应能力数据版本核验，失败返回固定原因与 `data: null`，准入函数抛出不可用。未知、部分完成或回退记录不能自动重发；所有读口均不读取 logs 正文，不将锁内声明投影成已应用结果。
+
+`inspect(transaction)` 的 `originalMigrations` 来自同次数据库读取，只有完整历史身份比对通过才提供；`data` 仍须新增链和全部物理检查同时通过。宿主可据此提供公共安装诊断，分别显示原账已核与增量未完成，不能用原账局部成功开放业务。该观察器不依赖 Rental、CRM 或其他行业包。
+
+原普通观察器、v2 新装及 mixed 旧账桥接保持各自合同。v3 是显式宿主接点，当前 v1 包升级入口不能删去后置扩展来消费它。采集和启用须有受控迁移窗口；同一事务和前后复核仅保证已观察的一致性，不代替部署排他、备份或执行批准。
+
 从 `@rental-os/core-host/mysql-deployment`导入 `createMysqlCoreDeploymentObservation({ database, platform, cores, dataCapabilities })`，将返回值直接作为部署目录的 `observations`。每个模块提供自己的正式 `data`合同、与迁移ID逐项对应的原Prisma `migrationNames`，以及读取实际表/列/约束的 `readPhysical`。平台与Core均由原数据所有者提供真实检查；不能用清单版本、文件存在或刚执行过迁移代替检查结果。没有选装平台数据能力时省略 `dataCapabilities`，保持原组合。[只读适配](src/mysql-deployment.ts)
 
 部署准入调用 `observations.read(coreId)`，物理检查限于平台、目标Core及显式登记能力；升级预检调用 `read()`检查全组合。读取器每次读取完整 `_prisma_migrations`，保留原完成收据的checksum和执行顺序，不加载logs正文。旧迁移名称按宿主的显式映射归属，正式名称按 `core.<coreId>.` 或 `platform-capability.<capabilityId>.` 精确区分。跨模块重名或冒用别的模块命名空间时拒绝登记。

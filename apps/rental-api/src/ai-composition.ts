@@ -1,15 +1,19 @@
 /** 可选 Rental + AI Native 的同实例组合。只复用原 AI factories、Gateway/账、ACL 和请求工厂。
  * 本入口不导入旧 AppModule、不启动业务生命周期，也不把数据锁声明当作物理部署就绪。
- * 当前 AI 数据有 Rental 外键，仍使用公共 40 + Rental 121 + AI 86 模型；
+ * 所选 AI 数据保留 Rental 外键，Client须来自同次完整公共与Rental组合；
  * 额外 Core 沿原宿主固定包/raw SQL 接点核验，不提供 Rental AI 的身份或权限。 */
 import { Global, Module, type DynamicModule, type FactoryProvider, type ModuleMetadata, type Provider, type Type } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { ModuleRef } from "@nestjs/core";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { relative, resolve } from "node:path";
 import { FreshRentalAiSelection } from "./ai-fresh-selection";
+import { ActivatedRentalAiSelection } from "./ai-activation-selection";
+import { rentalDeploymentPackageRoot } from "./deployment-package";
 import { isDeepStrictEqual } from "node:util";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { CoreDeploymentLockSchema, checkCoreCombination, checkPlatformDataCapabilities,
   coreDeploymentHostVersions, type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { AI_NATIVE_DATA_PACKAGE_VERSION, aiNativeDataPrerequisites } from "@rental-os/rental-legacy-ai-data/data-package";
@@ -75,6 +79,17 @@ import { parse as parseKnowledge } from "@rental-os/rental-legacy-ai-server/runt
 import { TenantKnowledgeObjectReader } from "@rental-os/rental-legacy-ai-server/runtime/integrations/knowledge-object-reader";
 import { createNativeModelEgressTransport } from "@rental-os/rental-legacy-ai-server/runtime/model-egress.transport";
 import { AI_NATIVE_HTTP_HOST_PUBLICATION, type AiNativeHttpHostPublication } from "@rental-os/rental-legacy-ai-server/runtime/http-host-publication";
+import { RENTAL_TASK_PARTICIPANT_AUTHORITY,
+  type RentalTaskParticipantAuthority } from "@rental-os/rental-legacy-ai-server/runtime/task-center-participants";
+import { createRentalStandardAiContribution } from '@rental-os/rental-core/ai';
+import type { CoreAiContribution, CoreAiConversationAuthority } from '@rental-os/core-contracts/ai';
+import { AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER } from '@rental-os/platform-contracts/ai-task-plan';
+import { bindAiCoreConversationDatabase, createAiCoreConversationBindings } from '@rental-os/rental-legacy-ai-server/runtime/core-conversation-bindings';
+import { createRentalCoreConversationPolicies, assertRentalCoreConversationPolicies } from '@rental-os/rental-legacy-ai-server/runtime/rental-core-conversation-policies';
+import { selectRentalStandardConversations, type RentalStandardConversationPresetSelection } from '@rental-os/rental-legacy-ai-server/runtime/rental-standard-conversations';
+import { readRuntimePublication, AI_NATIVE_RUNTIME_PUBLICATION, AI_NATIVE_RUNTIME_PUBLICATION_PROVIDER,
+  type RuntimePublication } from '@rental-os/rental-legacy-ai-server/runtime/runtime-publication.configuration';
+import { createRentalEntryObservationAudit, type RentalEntryObservationAudit } from "./ai-entry-audit";
 
 type Lifecycle = "onModuleInit" | "onApplicationBootstrap" | "beforeApplicationShutdown" | "onModuleDestroy" | "onApplicationShutdown";
 type ServiceView<T> = Omit<T, Lifecycle>;
@@ -96,12 +111,47 @@ class RentalAiRetentionStorage extends FileStoragePrimitives {
   };
 }
 
-/** 同一所选 Client；类型检查必须使用本宿主真实 247 模型生成声明，不能拿原整库声明代证。 */
+/** 同一所选 Client；类型检查使用本次公共/Rental/AI完整组合声明，不拿历史整库声明代证。 */
 export type RentalAiDatabase = PrismaClient & RentalApplication["database"];
 export interface RentalAiBindingInput {
   rental: RentalApplication;
   guard: RentalAuthorizationGuard;
   customers: Pick<RentalCustomerManagementApplication, "getCustomerDetail">;
+  conversationAuthority?: CoreAiConversationAuthority<Prisma.TransactionClient>;
+}
+
+/** Trusted source selects only existing presets and explicit original ceilings.
+ * The actual schemas/model policies are produced from the same publication as
+ * the original factories; callers cannot replace them with executable objects. */
+export type RentalStandardConversations = readonly RentalStandardConversationPresetSelection[];
+
+/** 校验宿主选择与原 Runtime 发布。构造同一份模板供配置发现、请求准入和任务生产使用。 */
+export function prepareRentalStandardConversations(lock: CoreDeploymentLock, presets: RentalStandardConversations,
+  configuration: Pick<ConfigService, "get">) {
+  const rental = lock.cores.find(item => item.manifest.id === "rental")?.manifest;
+  const ai = lock.dataCapabilities?.find(item => item.id === "ai-native");
+  if (!rental || !(ai?.version === "0.2.22" && ai.data.version === "0.2.2"
+    || ai?.version === "0.2.24" && ai.data.version === "0.2.3"))
+    throw new Error("标准能力对话须选择完整公共会话绑定数据");
+  const entry = rental.entries.ai;
+  if (!entry || relative(resolve(realpathSync(rentalDeploymentPackageRoot()), entry),
+    realpathSync(require.resolve("@rental-os/rental-core/ai"))) !== "")
+    throw new Error("标准能力对话的实际 Rental AI 出口与固定清单不同");
+  const standard = selectRentalStandardConversations({ presets, publication: readRuntimePublication(configuration) });
+  const aiContribution = createRentalStandardAiContribution({ manifest: rental, tools: standard.tools, presets: standard.presets });
+  // 新装与存量启用消费同一标准贡献。实际工厂没有登记同源原计划合同时，
+  // 不能仅凭 entries.ai 或存在工厂就把所选标准能力装配为可用。
+  requireRentalTaskPlanContribution(aiContribution);
+  assertRentalCoreConversationPolicies(aiContribution, standard.models);
+  return { standard, aiContribution };
+}
+
+/** The v3 host checks the output of the real factory with the selected publication and templates. */
+export function requireRentalTaskPlanContribution(contribution: CoreAiContribution): void {
+  const expected = AI_ORIGINAL_TASK_PLAN_ARTIFACT_RENDERER;
+  if (!expected || !contribution.artifactRenderers.some(renderer => renderer.kind === expected.kind
+    && renderer.view === expected.view && renderer.schema === expected.schema))
+    throw new Error("所选 Rental 标准贡献未登记同次底座的原计划成果合同");
 }
 
 export interface RentalAiAuthenticatedRequest {
@@ -116,6 +166,7 @@ export interface RentalAiAuthenticatedRequest {
 type Identity = NonNullable<ReturnType<typeof getRequestIdentity>>;
 type KnowledgeScope = { active: boolean; record: OperationLogService["record"];
   read<T>(consume: (access: PrismaKnowledgeFileAccess) => Promise<T>, body: boolean): Promise<T> };
+type EntryAuditScope = { active: boolean; record: RentalEntryObservationAudit };
 const deniedKnowledge = () => new KnowledgeError("unavailable");
 // Only the original KnowledgeSensitiveReadAudit vocabulary may restore the
 // bound identity. Other AI logs neither inherit this bridge nor authorize it.
@@ -164,15 +215,29 @@ export function requireRentalAiSelection(value: CoreDeploymentLock): CoreDeploym
  * 延迟源在绑定前拒绝，不能让循环依赖变成空成功或临时另建业务实例。 */
 export function createRentalAiParticipants(input: {
   database: RentalAiDatabase; configuration: ConfigService; lock: CoreDeploymentLock; fresh?: FreshRentalAiSelection;
+  activated?: ActivatedRentalAiSelection;
+  standardConversations?: RentalStandardConversations;
 }) {
-  const lock = input.fresh instanceof FreshRentalAiSelection ? input.fresh.select(input.lock) : requireRentalAiSelection(input.lock);
+  const fresh = input.fresh instanceof FreshRentalAiSelection ? input.fresh : undefined;
+  const activated = input.activated instanceof ActivatedRentalAiSelection ? input.activated : undefined;
+  if (input.fresh !== undefined && !fresh || input.activated !== undefined && !activated || activated && fresh)
+    throw new Error("公共 AI 运行选择缺失或冲突");
+  const selection = activated ?? fresh;
+  const lock = selection ? selection.select(input.lock) : requireRentalAiSelection(input.lock);
   const { database, configuration } = input;
+  if (input.standardConversations !== undefined && !selection)
+    throw new Error("标准能力对话不能使用旧混合数据");
+  const prepared = input.standardConversations === undefined ? undefined
+    : prepareRentalStandardConversations(lock, input.standardConversations, configuration);
+  const standard = prepared?.standard, aiContribution = prepared?.aiContribution;
+  const standardModels = standard?.models;
   if (typeof database?.$transaction !== "function" || typeof database.aiBusinessFailureOutbox?.create !== "function"
     || typeof database.aiDataErasure?.findUnique !== "function" || typeof configuration?.get !== "function") {
     throw new Error("AI 组合缺少所选数据库或原配置读取器");
   }
   let bound: RentalAiBinding | undefined;
   const knowledgeScopes = new AsyncLocalStorage<KnowledgeScope>();
+  const entryAuditScopes = new AsyncLocalStorage<EntryAuditScope>();
   const current = () => {
     if (!bound) throw new Error("AI 业务参加者尚未绑定同一 Rental 应用");
     return bound;
@@ -220,13 +285,18 @@ export function createRentalAiParticipants(input: {
     },
   } satisfies RentalApplicationParticipants);
 
-  return Object.freeze({ participants, bind(value: RentalAiBindingInput): RentalAiBinding {
+  return Object.freeze({ participants, ...(aiContribution ? { aiContribution } : {}), bind(value: RentalAiBindingInput): RentalAiBinding {
     if (bound) throw new Error("AI 组合已经绑定，不能替换 Rental/Guard 或重建运行实例");
     const { rental, guard, customers } = value;
     if (rental.aiMode !== "enabled" || rental.database !== database || rental.configuration !== configuration
       || rental.failureEvents !== failures || typeof guard?.canActivate !== "function"
       || typeof customers?.getCustomerDetail !== "function") throw new Error("AI 组合必须绑定原 enabled Rental、Guard 与客户应用");
     const bodyDatabase = createAiBodyStorageDatabase(database, rental.secrets);
+    if (standard) {
+      if (!value.conversationAuthority) throw new Error('标准能力对话缺少同一宿主的原企业配置权威');
+      const policies = createRentalCoreConversationPolicies({ db: bodyDatabase, models: standardModels!, orders: rental.foundation.coreFacts });
+      bindAiCoreConversationDatabase(bodyDatabase, createAiCoreConversationBindings(value.conversationAuthority, policies));
+    }
     const source = new CoreBusinessFailureResourceSource({ db: bodyDatabase, nearPolicy: publication,
       allocation: rental.workers.allocation, facts: rental.foundation.coreFacts, business: rental.primary.business,
       coreConfiguration: rental.foundation.coreConfiguration, businessConfiguration: rental.foundation.businessConfiguration,
@@ -257,10 +327,16 @@ export function createRentalAiParticipants(input: {
       return scope.record(input);
     } };
     bound = Object.freeze({ rental, guard, customers, database, configuration, lock, bodyDatabase,
+      ...(standard ? { standardPublication: standard.publication } : {}),
       resources: resourceView, failures, files, operationLogs,
+      recordEntryObservation: (...args: Parameters<RentalEntryObservationAudit>) => {
+        const scope = entryAuditScopes.getStore();
+        if (!scope?.active) throw new Error("原登记入口审计缺少同一已选中请求");
+        return scope.record(...args);
+      },
       async withRequest<T>(request: RentalAiAuthenticatedRequest, consume: () => Promise<T>, signal?: AbortSignal): Promise<T> {
         const sourceIdentity = getRequestIdentity(), header = request?.headers?.authorization;
-        if (knowledgeScopes.getStore() || !hasRentalBusinessTenantFence() || !captureRentalInternalAuthority()
+        if (knowledgeScopes.getStore() || entryAuditScopes.getStore() || !hasRentalBusinessTenantFence() || !captureRentalInternalAuthority()
           || !sourceIdentity?.tenantId || !sourceIdentity.userId || !sourceIdentity.workspaceId
           || sourceIdentity.isSaasAdmin !== false || !["operator", "staff"].includes(sourceIdentity.audience ?? "")
           || !sourceIdentity.accessSession?.sessionId || !Number.isSafeInteger(sourceIdentity.accessSession.expiresAt)
@@ -316,6 +392,9 @@ export function createRentalAiParticipants(input: {
         });
         // 原审计临时使用投影 ALS。本适配恢复已绑定的实际 store，并把 Core 门禁和原日志提交放在同一短事务。
         const restore = AsyncLocalStorage.snapshot();
+        const entryAuditScope: EntryAuditScope = { active: true, record: createRentalEntryObservationAudit({
+          database, auth: rental.auth, request, check, withinRequest: consumeAudit => restore(consumeAudit)
+        }) };
         const logs: Pick<OperationLogService, "record"> = { record: async value => {
           const input = structuredClone(value), projection = structuredClone(getRequestIdentity());
           return restore(async () => {
@@ -360,7 +439,7 @@ export function createRentalAiParticipants(input: {
           });
         } };
         const access = new PrismaKnowledgeFileAccess(bodyDatabase, session, authority, objects, logs, rental.integrations.integrations);
-        const close = () => { active = false; authorization = undefined; scope.active = false; };
+        const close = () => { active = false; authorization = undefined; scope.active = false; entryAuditScope.active = false; };
         // 保存实际已选中请求的 ALS；原 AI 自己隔离 identity 时，文件仍回到这个经 Auth 复核的同一请求。
         const scope: KnowledgeScope = { active: true, record: logs.record, read: (consumeAccess, body) => restore(async () => {
           check();
@@ -375,7 +454,7 @@ export function createRentalAiParticipants(input: {
         try {
           check();
           await session.current();
-          return await knowledgeScopes.run(scope, consume);
+          return await entryAuditScopes.run(entryAuditScope, () => knowledgeScopes.run(scope, consume));
         } finally { close(); signal?.removeEventListener("abort", close); }
       }
     });
@@ -388,11 +467,16 @@ export interface RentalAiBinding extends RentalAiBindingInput {
   configuration: ConfigService;
   lock: CoreDeploymentLock;
   bodyDatabase: RentalAiDatabase;
+  /** Exact original configuration snapshot used to build the selected templates.
+   * Internal composition only; it is neither an HTTP response nor a grant. */
+  readonly standardPublication?: RuntimePublication;
   resources: BusinessFailureResourcePorts;
   failures: PrismaBusinessFailureOutbox;
   files: Pick<FileStorageRuntimeService, "readInspectionBytes" | "readKnowledgeBytes" | "assertKnowledgeBinding" | "eraseAiRetentionObject">;
   /** Only original sensitive knowledge reads use the active request audit bridge; other logs retain their original service. */
   operationLogs: Pick<OperationLogService, "record">;
+  /** 精确 operator 登记入口的原观察审计；只在本绑定的有效请求范围内消费。 */
+  recordEntryObservation: RentalEntryObservationAudit;
   /** 仅已通过原 Guard 和 selected access 的 operator/staff AI 请求；不适用于匿名、客户或平台管理面。 */
   withRequest<T>(request: RentalAiAuthenticatedRequest, consume: () => Promise<T>, signal?: AbortSignal): Promise<T>;
 }
@@ -492,10 +576,16 @@ export class RentalAiCompositionModule {
     httpPublication?: AiNativeHttpHostPublication;
     inspectionOperations?: readonly string[];
     platformRetention?: RentalAiPlatformRetentionFactory;
+    taskParticipantAuthority?: Pick<FactoryProvider<RentalTaskParticipantAuthority | undefined>, "inject" | "useFactory">;
   }): DynamicModule {
     const retention = input.platformRetention;
     if (retention !== undefined && typeof retention !== "function") throw new Error("平台保留缺少所选请求工厂");
     const requests = originalProviders.map(provider => {
+      if (provider.provide === AI_NATIVE_RUNTIME_PUBLICATION) return {
+        provide: provider.provide, inject: [RENTAL_AI_BINDING],
+        useFactory: (binding: RentalAiBinding) => binding.standardPublication
+          ?? AI_NATIVE_RUNTIME_PUBLICATION_PROVIDER.useFactory(binding.configuration)
+      };
       if (provider === original.AI_NATIVE_PLATFORM_RETENTION_PROVIDER && retention) return {
         provide: provider.provide,
         inject: [RENTAL_AI_BINDING, { token: original.AI_NATIVE_PLATFORM_RETENTION_RESTORE_KEY_HASH, optional: true },
@@ -511,7 +601,11 @@ export class RentalAiCompositionModule {
     });
     const providers: Provider[] = [{ provide: RENTAL_AI_BINDING, inject: input.inject, useFactory: input.useFactory },
       ...serviceAliases, ...requests, AiCreditService,
+      { provide: original.AI_NATIVE_ENTRY_OBSERVATION, inject: [RENTAL_AI_BINDING],
+        useFactory: (binding: RentalAiBinding): RentalEntryObservationAudit =>
+          (context, event) => binding.recordEntryObservation(context, event) },
       ...(input.httpPublication ? [{ provide: AI_NATIVE_HTTP_HOST_PUBLICATION, useValue: input.httpPublication }] : []),
+      ...(input.taskParticipantAuthority ? [{ provide: RENTAL_TASK_PARTICIPANT_AUTHORITY, ...input.taskParticipantAuthority }] : []),
       { provide: RENTAL_AI_INSPECTION_BINDING, inject: [AI_STAFF_INSPECTION_REQUESTS, AI_STAFF_INSPECTION_OPERATIONS],
         useFactory: createRentalInspectionEvidenceBinding }];
     const tokens = providers.map(provider => typeof provider === "function" ? provider : provider.provide);

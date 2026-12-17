@@ -5,7 +5,7 @@ import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import type { CoreSessionContext } from "@rental-os/core-contracts";
 import type { CoreDeployedCatalogue } from "@rental-os/core-host";
 import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
-import { composePlatformCoreSessionReader } from "@rental-os/platform-core-host";
+import { composePlatformCoreSessionReader, type PlatformCoreSessionPermissionProjection } from "@rental-os/platform-core-host";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import type { RentalMysqlAuthenticationRepository } from "./mysql-auth-source";
@@ -42,69 +42,77 @@ function currentSession() {
     signedWorkspaceId: evidence.workspaceId, requestWorkspaceId: identity.workspaceId });
 }
 
-/** 公共读取器继续使用原 users；只有 Rental 权限在当前会话、事务和空间下投影。
- * 空间不可用只收回 Rental 空间权限；会话/账号/角色及存储错误仍拒绝整个目录。
+function assertSession(expected: ReturnType<typeof currentSession>) {
+  const current = currentSession();
+  if (current.tenantId !== expected.tenantId || current.userId !== expected.userId
+    || current.sessionId !== expected.sessionId || current.expiresAt !== expected.expiresAt
+    || current.signedWorkspaceId !== expected.signedWorkspaceId
+    || current.requestWorkspaceId !== expected.requestWorkspaceId) {
+    throw new UnauthorizedException("Rental Core 目录读取期间原会话或经营空间已变化");
+  }
+}
+
+/** Core 菜单和工作能力共用原空间权限。只记本事务已持有的锁，不跨事务缓存身份或权限。
+ * 公共调用方须先持有原主体锁，再投影空间权限，最后读取 Core 授权/成员分配。
  */
+export function createRentalCorePermissionProjection<Tx extends RentalCoreSessionTransaction>(
+  authSource: RentalCoreSessionDependencies<Tx>["authSource"]
+): PlatformCoreSessionPermissionProjection<Tx> {
+  if ((["findUserById", "lockMemberSessionUser", "readWorkspaceSessionUser"] as const).some(method =>
+    typeof authSource?.[method] !== "function")) throw new Error("Rental Core 权限投影缺少原认证空间权威");
+  const observations = new WeakMap<Tx, { session: ReturnType<typeof currentSession>; workspaceLocked: boolean }>();
+  return {
+    coreId: RENTAL_CORE_ID,
+    async project(transaction, tenantUser) {
+      if (!transaction || "$transaction" in transaction)
+        throw new UnauthorizedException("Rental Core 目录必须复用原主体与同一身份事务");
+      let observation = observations.get(transaction);
+      if (!observation) {
+        observation = { session: currentSession(), workspaceLocked: false };
+        observations.set(transaction, observation);
+      }
+      const expected = observation.session;
+      assertSession(expected);
+      const assertUser = (user: SystemUserRow): SystemUserRow => {
+        if (user.id !== expected.userId || user.tenantId !== expected.tenantId || !user.isActive || user.mustChangePassword)
+          throw new ForbiddenException("Rental Core 目录的原账号已失效或不属于当前租户");
+        return user;
+      };
+      assertUser(tenantUser);
+      let workspaceUser: SystemUserRow | undefined;
+      if (expected.workspaceId) {
+        const binding = { tenantId: expected.tenantId, userId: expected.userId, workspaceId: expected.workspaceId,
+          sessionId: expected.sessionId, audience: expected.audience };
+        // 原空间仓储补持成员及空间角色共享锁；后续复验重读原会话，不重新解析默认空间。
+        try {
+          workspaceUser = assertUser(observation.workspaceLocked
+            ? await authSource.readWorkspaceSessionUser(transaction, binding)
+            : (await authSource.lockMemberSessionUser(transaction,
+              { ...binding, projection: "workspace", allowInvalidWorkspace: false }, "shared", "shared")).user);
+          observation.workspaceLocked = true;
+        } catch (error) {
+          // 仅原仓储已复验会话/账号后的空间不可用可降为空权限；其他错误继续拒绝。
+          if (!(error instanceof RentalWorkspaceUnavailableError)) throw error;
+        }
+      }
+      assertSession(expected);
+      return rentalCorePermissionCodes({ audience: expected.audience, tenantUser, workspaceUser,
+        workspaceId: expected.workspaceId });
+    }
+  };
+}
+
+/** 公共读取器保留原 users 和精确权限；空间不可用不扩大到租户管理权限。 */
 export function composeRentalCoreSessionReader<Tx extends RentalCoreSessionTransaction>(
   input: RentalCoreSessionDependencies<Tx>
 ): () => Promise<CoreSessionContext> {
-  if (typeof input?.database?.$transaction !== "function" || !input.catalogue
-    || (["findUserById", "lockMemberSessionUser", "readWorkspaceSessionUser"] as const).some(method =>
-      typeof input.authSource?.[method] !== "function")) {
-    throw new Error("Rental Core 会话装配缺少原数据库、认证空间权威或部署目录");
-  }
+  if (typeof input?.database?.$transaction !== "function" || !input.catalogue)
+    throw new Error("Rental Core 会话装配缺少原数据库或部署目录");
+  const read = composePlatformCoreSessionReader<Tx>({ database: input.database, users: input.authSource,
+    catalogue: input.catalogue, permissionProjection: createRentalCorePermissionProjection<Tx>(input.authSource) });
   return async () => {
-    const expected = currentSession();
-    let originalTransaction: Tx | undefined;
-    let workspaceLocked = false;
-    const assertSession = () => {
-      const current = currentSession();
-      if (current.tenantId !== expected.tenantId || current.userId !== expected.userId
-        || current.sessionId !== expected.sessionId || current.expiresAt !== expected.expiresAt
-        || current.signedWorkspaceId !== expected.signedWorkspaceId
-        || current.requestWorkspaceId !== expected.requestWorkspaceId) {
-        throw new UnauthorizedException("Rental Core 目录读取期间原会话或经营空间已变化");
-      }
-    };
-    const assertUser = (user: SystemUserRow): SystemUserRow => {
-      if (user.id !== expected.userId || user.tenantId !== expected.tenantId || !user.isActive || user.mustChangePassword) {
-        throw new ForbiddenException("Rental Core 目录的原账号已失效或不属于当前租户");
-      }
-      return user;
-    };
-    const result = await composePlatformCoreSessionReader<Tx>({ database: input.database,
-      users: input.authSource, catalogue: input.catalogue, permissionProjection: {
-      coreId: RENTAL_CORE_ID,
-      async project(transaction, tenantUser) {
-        assertSession();
-        if (!transaction || originalTransaction && transaction !== originalTransaction) {
-          throw new UnauthorizedException("Rental Core 目录必须复用原主体与同一身份事务");
-        }
-        originalTransaction = transaction;
-        assertUser(tenantUser);
-        let workspaceUser: SystemUserRow | undefined;
-        if (expected.workspaceId) {
-          const binding = { tenantId: expected.tenantId, userId: expected.userId, workspaceId: expected.workspaceId,
-            sessionId: expected.sessionId, audience: expected.audience };
-          // 公共 principal 已共享锁租户/账号/会话/租户角色；原空间仓储补持成员及空间角色共享锁。
-          // 后续 revalidate 只重读这个原会话，不重新解析默认空间或换身份。
-          try {
-            workspaceUser = assertUser(workspaceLocked
-              ? await input.authSource.readWorkspaceSessionUser(transaction, binding)
-              : (await input.authSource.lockMemberSessionUser(transaction,
-                { ...binding, projection: "workspace", allowInvalidWorkspace: false }, "shared", "shared")).user);
-            workspaceLocked = true;
-          } catch (error) {
-            // 此类型只由原仓储在复验会话/账号之后产生；未知 403 和存储故障不能降为空目录。
-            if (!(error instanceof RentalWorkspaceUnavailableError)) throw error;
-          }
-        }
-        assertSession();
-        return rentalCorePermissionCodes({ audience: expected.audience, tenantUser, workspaceUser,
-          workspaceId: expected.workspaceId });
-      }
-    } })();
-    assertSession();
+    const expected = currentSession(), result = await read();
+    assertSession(expected);
     return result;
   };
 }

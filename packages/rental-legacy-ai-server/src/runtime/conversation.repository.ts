@@ -7,11 +7,14 @@ import { randomUUID } from 'node:crypto';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { AI_CONVERSATION_DRAFT_VERSION as version, AI_CONVERSATION_UNSTARTED_DRAFT_VERSION, AI_SCENE_REQUEST_DRAFT_VERSION,
-  type AiConversationUnstartedReceiptDraft,
+  type AiConversationUnstartedReceiptDraft, type AiQuoteDeliverableDraft,
   AI_TASK_CENTER_ENTRY_PERMISSIONS, type AiSceneCode, type AiConversationObservationDraft,
   type AiConversationOperationObservationDraft, type AiConversationTurnObservationDraft,
   type AiConversationListResponseDraft, type AiConversationTurnPageDraft, type AiConversationAdmissionResponseDraft,
   type AiConversationModelResultResponseDraft } from '@rental-os/shared';
+import type { AiConversationCreateDraft, AiConversationTurnAdmissionDraft, AiConversationTurnReferenceDraft,
+  AiSceneRequestBody, AiSceneRequestReceiptDraft } from '@rental-os/shared';
+import type { AiConversationModelsResponseDraft } from '@rental-os/shared';
 import { AiScopeRepository } from './ai-scope.repository';
 import { AiTaskCurrentIdentityAuthority } from './task-current-identity.authority';
 import { AiTaskRepositoryError } from './ai-task.repository';
@@ -22,17 +25,30 @@ import { conversationCommand } from './conversation-contract';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { aiTaskHasUnresolvedEffects } from './task-unresolved-effects';
 import { validateAiSceneModelObservation } from './scenes/scene-observation-contracts';
-import { originalRequestReferenceSchema, freezeOriginalInput } from './task-request/original-request.validation';
+import { originalRequestReferenceSchema, freezeOriginalInput, parseOriginalRequest, parseStoredOriginalRequest,
+  originalBody } from './task-request/original-request.validation';
 import { beginConversationTransaction } from './conversation-transactions';
 import { createOriginalConversationResultRead } from './original-result-reads';
+import { requireConversationBindingIn } from './core-conversation-bindings';
+import { CoreAiConversationBindingSchema, CoreAiConversationPresetSchema } from '@rental-os/core-contracts/ai';
+import { readCoreConversationModelsIn, unavailableConversationModels, modelAdmissionRejectionKey,
+  AiModelAdmissionRejectedError } from './conversation-model-catalogue';
 
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
 const unavailable = () => new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+const boundPreset = (value: unknown) => {
+  const result = CoreAiConversationBindingSchema.safeParse(value);
+  if (!result.success) throw unavailable();
+  const { coreId, presetId, templateVersion, templateDigest } = result.data;
+  return CoreAiConversationPresetSchema.parse({ coreId, presetId, templateVersion, templateDigest });
+};
 type Conversation = Prisma.AiConversationGetPayload<{}>;
 type Turn = Prisma.AiConversationTurnGetPayload<{}>;
 type Operation = Prisma.AiConversationOperationGetPayload<{}>;
 type Session = { scopeId: string; ownerId: string; tenantId: string; workspaceId: string; binding: string };
+type LinkedRequestSource = { receipt: AiSceneRequestReceiptDraft; request: AiSceneRequestBody };
+type LinkedReadDatabase = Pick<Prisma.TransactionClient, '$queryRaw' | 'aiConversationTurn' | 'aiConversationOperation' | 'aiTaskOriginalRequest'>;
 const transaction = { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 };
 
 export class AiConversationRepository {
@@ -58,6 +74,22 @@ export class AiConversationRepository {
       workspaceId: context.scope.workspaceId, binding: originalIdentityHash(context) };
   }
   private owner(session: Session) { return { scopeId: session.scopeId, ownerId: session.ownerId }; }
+  private async lockHead(native: Prisma.TransactionClient, session: Session, conversationId: string) {
+    const rows = await native.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM ai_conversations WHERE id=${conversationId} AND scopeId=${session.scopeId} AND ownerId=${session.ownerId} FOR UPDATE`;
+    if (!Array.isArray(rows) || rows.length !== 1 || rows[0].id !== conversationId) throw unavailable();
+  }
+  private async modelRejection(db: Pick<Prisma.TransactionClient, 'aiConversationOperation'>, session: Session,
+    conversationId: string, admissionKey: string) {
+    const row = await db.aiConversationOperation.findFirst({ where: { ...this.owner(session), conversationId,
+      operationKey: modelAdmissionRejectionKey(conversationId, admissionKey), operation: 'reject_model' } });
+    if (!row) return null;
+    if (row.conversationId !== conversationId || row.scopeId !== session.scopeId || row.ownerId !== session.ownerId
+      || row.operationKey !== modelAdmissionRejectionKey(conversationId, admissionKey) || row.operation !== 'reject_model'
+      || !/^[a-f0-9]{64}$/u.test(row.inputHash) || !Number.isSafeInteger(row.revision) || row.revision < 1 || row.revision > 4294967294)
+      throw unavailable();
+    return row;
+  }
   private transaction<T>(session: Session, consume: (tx: Prisma.TransactionClient) => Promise<T>,
     purpose: 'new_work' | 'task_control' = 'task_control') {
     return this.db.$transaction(async tx => {
@@ -79,9 +111,17 @@ export class AiConversationRepository {
       || row.deletedAt || !['active', 'archived'].includes(row.status) || !this.capabilities.includes(row.capabilityCode)) throw unavailable();
     return row;
   }
-  private summary(row: Conversation) {
+  private summary(row: Conversation, session: Session) {
+    let preset: Pick<AiConversationObservationDraft, 'capabilityBinding' | 'capabilityVersion'> = {};
+    if (row.coreAiBinding != null) {
+      const binding = CoreAiConversationBindingSchema.safeParse(row.coreAiBinding);
+      if (!binding.success || binding.data.tenantId !== session.tenantId || binding.data.subjectId !== session.ownerId
+        || binding.data.subjectId !== row.ownerId || binding.data.audience !== 'operator' || !row.capabilityVersion) throw unavailable();
+      preset = { capabilityBinding: CoreAiConversationPresetSchema.parse({ coreId: binding.data.coreId, presetId: binding.data.presetId,
+        templateVersion: binding.data.templateVersion, templateDigest: binding.data.templateDigest }), capabilityVersion: row.capabilityVersion };
+    }
     return { conversationId: row.id, revision: row.revision, capabilityCode: row.capabilityCode as AiSceneCode,
-      status: row.status as 'active' | 'archived', createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() };
+      status: row.status as 'active' | 'archived', createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), ...preset };
   }
   private operation(row: Operation): AiConversationOperationObservationDraft {
     if (row.operation === 'close_unstarted') return { draftVersion: AI_CONVERSATION_UNSTARTED_DRAFT_VERSION,
@@ -99,24 +139,183 @@ export class AiConversationRepository {
       nextAction: 'read_original_operation', absence: 'not_proof_of_no_commit' };
     return this.operation(row);
   }
-  async create(value: unknown): Promise<AiConversationOperationObservationDraft> {
-    const command = conversationCommand('AiConversationCreateDraft', value), session = await this.current();
+  async models(value: unknown): Promise<AiConversationModelsResponseDraft> {
+    const command = conversationCommand('AiConversationModelsReadDraft', value), session = await this.current();
+    const bindings = this.input.transactions?.coreConversationBindings;
+    if (!bindings || typeof bindings.readPresetIn !== 'function' || typeof bindings.readConversationSelectionIn !== 'function'
+      || typeof bindings.modelPolicyBounds !== 'function') return { request: command,
+      catalogue: unavailableConversationModels('runtime_unavailable', this.clock) };
+    const before = await this.originals.readScenePolicy(command.capabilityCode);
+    if (before.scopeId !== session.scopeId || originalIdentityHash(before.context) !== session.binding
+      || before.sceneVersion !== command.capabilityVersion) throw denied();
+    const catalogue = await this.transaction(session, async native => {
+      const owner = { ...session, sceneCode: command.capabilityCode, sceneVersion: command.capabilityVersion };
+      let selection;
+      if (command.capabilityPreset) {
+        const preset = command.capabilityPreset;
+        selection = await bindings.readPresetIn(native, owner, { coreId: preset.coreId, presetId: preset.presetId, templateVersion: preset.templateVersion });
+        if (selection.binding.templateDigest !== preset.templateDigest) throw conflict();
+      } else {
+        if (!command.conversationId) throw denied();
+        const conversation = await this.row(native, session, command.conversationId);
+        if (conversation.status !== 'active') return unavailableConversationModels('runtime_unavailable', this.clock);
+        selection = await bindings.readConversationSelectionIn(native, { ...owner, conversationId: conversation.id });
+      }
+      const result = await readCoreConversationModelsIn(this.db, native, owner, selection, id => bindings.modelPolicyBounds(id), this.clock);
+      await this.check(session);
+      return result;
+    }, 'new_work');
+    const after = await this.originals.readScenePolicy(command.capabilityCode);
+    if (after.scopeId !== before.scopeId || originalIdentityHash(after.context) !== session.binding
+      || after.policyHash !== before.policyHash || after.sceneVersion !== before.sceneVersion) throw conflict();
+    await this.check(session);
+    return { request: command, catalogue };
+  }
+  /** Shared native creation algorithm. Its caller owns the original transaction
+   * and observes COMMIT; this helper never starts another transaction or Task. */
+  private async createIn(tx: Prisma.TransactionClient, session: Session, command: AiConversationCreateDraft,
+    beforeWrite: () => void = () => undefined): Promise<AiConversationOperationObservationDraft> {
     if (!this.capabilities.includes(command.capabilityCode)) throw unavailable();
     const inputHash = requestFingerprint({ operation: 'create', command });
+    const key = { ...this.owner(session), operationKey: command.operationKey };
+    const existing = await tx.aiConversationOperation.findFirst({ where: key });
+    if (existing) { if (existing.inputHash !== inputHash || existing.operation !== 'create') throw conflict(); await this.check(session); return this.operation(existing); }
+    const at = this.now(), id = randomUUID();
+    const bindings = this.input.transactions?.coreConversationBindings;
+    if (command.capabilityPreset && !bindings) throw unavailable();
+    if (bindings && !command.capabilityPreset) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
+    const rules = this.input.creationRules.filter(rule => rule.sceneCode === command.capabilityCode && rule.audiences.includes('operator'));
+    if (bindings && rules.length !== 1) throw unavailable();
+    const persistBinding = bindings ? await bindings.prepareCreateIn(tx, { ...session, conversationId: id,
+      sceneCode: command.capabilityCode, sceneVersion: rules[0].sceneVersion }, command.capabilityPreset) : undefined;
+    await this.check(session); beforeWrite();
+    await tx.aiConversation.create({ data: { ...this.owner(session), id, capabilityCode: command.capabilityCode,
+      status: 'active', revision: 1, activeTurnId: null, deletedAt: null, createdAt: at, updatedAt: at } });
+    await persistBinding?.();
+    const receipt = await tx.aiConversationOperation.create({ data: { ...key, conversationId: id, operation: 'create', inputHash, revision: 1, createdAt: at } });
+    await this.check(session);
+    return this.operation(receipt);
+  }
+  /** Verify immutable predecessor metadata without renewing its lifetime or
+   * requiring today's model. New-work checks belong to the native association. */
+  private async linkedRequest(db: LinkedReadDatabase, session: Session, source: LinkedRequestSource,
+    request: AiSceneRequestBody, receipt: AiSceneRequestReceiptDraft, operationKey: string) {
+    const previous = originalRequestReferenceSchema.parse({ draftVersion: AI_SCENE_REQUEST_DRAFT_VERSION, inputRef: source.receipt.inputRef });
+    const command = parseOriginalRequest({ draftVersion: AI_SCENE_REQUEST_DRAFT_VERSION, requestKey: receipt.requestKey,
+      previousInputRef: previous.inputRef, ...structuredClone(request) }, true);
+    const body = originalBody(command);
+    if (receipt.previousInputRef !== previous.inputRef || receipt.inputRef === previous.inputRef
+      || receipt.sceneCode !== source.receipt.sceneCode || receipt.sceneCode !== body.sceneCode
+      || source.request.sceneCode !== source.receipt.sceneCode
+      || requestFingerprint(source.request.modelSelection ?? null) !== requestFingerprint(body.modelSelection ?? null)) throw conflict();
+    if (source.request.sceneCode === 'quote_clarification' && (body.sceneCode !== 'quote_clarification'
+      || source.request.input.deliverable !== body.input.deliverable)) throw conflict();
+    const original = await db.aiTaskOriginalRequest.findFirst({ where: { ...this.owner(session), id: previous.inputRef,
+      audience: 'OPERATOR', ownerKind: 'USER' } });
+    if (!original || original.id !== previous.inputRef || original.scopeId !== session.scopeId || original.ownerId !== session.ownerId
+      || original.sceneCode !== source.receipt.sceneCode || original.sceneVersion !== source.receipt.sceneVersion
+      || original.requestKey !== source.receipt.requestKey || original.contentHash !== source.receipt.contentHash
+      || original.status === 'REVOKED' || original.erasedAt
+      || requestFingerprint(originalBody(parseStoredOriginalRequest(original))) !== requestFingerprint(source.request)) throw unavailable();
+    const turns = await db.aiConversationTurn.findMany({ where: { scopeId: session.scopeId, originalRequestId: previous.inputRef }, take: 2 });
+    if (!turns.length) {
+      if (source.request.modelSelection) throw unavailable();
+      return null;
+    }
+    if (turns.length !== 1) throw unavailable();
+    const turn = turns[0];
+    if (turn.scopeId !== session.scopeId || turn.ownerId !== session.ownerId || turn.originalRequestId !== previous.inputRef
+      || turn.originalRequestKey !== source.receipt.requestKey || turn.inputHash !== requestFingerprint(source.request)
+      || turn.capabilityCode !== source.receipt.sceneCode || turn.capabilityVersion !== source.receipt.sceneVersion
+      || receipt.sceneVersion !== turn.capabilityVersion) throw unavailable();
+    const head = await this.linkedHead(db, session, turn.conversationId, source.receipt);
+    const digest = requestFingerprint({ kind: 'linked-conversation-1', ...this.owner(session),
+      previousInputRef: previous.inputRef, requestKey: command.requestKey, operationKey });
+    const capabilityPreset = head.coreAiBinding == null ? undefined : boundPreset(head.coreAiBinding);
+    const create = conversationCommand('AiConversationCreateDraft', { draftVersion: version, operationKey: `linked-create:${digest}`,
+      capabilityCode: receipt.sceneCode, ...(capabilityPreset ? { capabilityPreset: { coreId: capabilityPreset.coreId,
+        presetId: capabilityPreset.presetId, templateVersion: capabilityPreset.templateVersion } } : {}) });
+    return { predecessorId: turn.conversationId, body, create, admissionKey: `linked-admission:${digest}`, capabilityPreset };
+  }
+  private async linkedHead(db: Pick<Prisma.TransactionClient, '$queryRaw'>, session: Session, conversationId: string,
+    receipt: Pick<AiSceneRequestReceiptDraft, 'sceneCode' | 'sceneVersion'>) {
+    // Read raw optional metadata so an older Client cannot hide a stored binding.
+    // Archive/delete changes visibility, not this original Task association.
+    const rows = await db.$queryRaw<Conversation[]>`
+      SELECT * FROM ai_conversations WHERE id=${conversationId} AND scopeId=${session.scopeId} AND ownerId=${session.ownerId}`;
+    const head = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined;
+    if (!head || head.id !== conversationId || head.scopeId !== session.scopeId || head.ownerId !== session.ownerId
+      || head.capabilityCode !== receipt.sceneCode || head.capabilityVersion != null && head.capabilityVersion !== receipt.sceneVersion) throw unavailable();
+    if (head.coreAiBinding != null) {
+      let binding;
+      try { binding = CoreAiConversationBindingSchema.parse(typeof head.coreAiBinding === 'string'
+        ? JSON.parse(head.coreAiBinding) : head.coreAiBinding); } catch { throw unavailable(); }
+      if (binding.tenantId !== session.tenantId || binding.subjectId !== session.ownerId || binding.audience !== 'operator'
+        || head.capabilityVersion !== receipt.sceneVersion) throw denied();
+      return { ...head, coreAiBinding: binding };
+    }
+    return head;
+  }
+  /** Server-only metadata participant in the original request transaction.
+   * A separate original head/turn preserves the occupied predecessor and all
+   * old approvals. Missing standard ancestry is never backfilled. */
+  async associateReissuedRequestIn(native: Prisma.TransactionClient, source: LinkedRequestSource,
+    request: AiSceneRequestBody, receipt: AiSceneRequestReceiptDraft, operationKey: string): Promise<AiConversationTurnReferenceDraft | null> {
+    if (!native || '$transaction' in native) throw unavailable();
+    source = freezeOriginalInput(structuredClone(source)); request = freezeOriginalInput(structuredClone(request));
+    receipt = freezeOriginalInput(structuredClone(receipt));
+    const session = await this.current(), linked = await this.linkedRequest(native, session, source, request, receipt, operationKey);
+    const bindings = this.input.transactions?.coreConversationBindings;
+    if (!linked) { if (bindings) throw unavailable(); await this.check(session); return null; }
+    if ((linked.capabilityPreset && !bindings) || (bindings && (!linked.capabilityPreset || !linked.body.modelSelection))) throw unavailable();
+    if (bindings) {
+      const selected = await bindings.readConversationSelectionIn(native, { ...session, conversationId: linked.predecessorId,
+        sceneCode: receipt.sceneCode, sceneVersion: receipt.sceneVersion });
+      if (requestFingerprint(boundPreset(selected.binding)) !== requestFingerprint(linked.capabilityPreset)) throw conflict();
+    }
+    const prior = await native.aiConversationOperation.findFirst({ where: { ...this.owner(session), operationKey: linked.create.operationKey } });
+    // A committed head without this transaction's request marker is not a
+    // licence to attach an old unbound input or repair another operation.
+    if (prior) throw conflict();
+    const created = await this.createIn(native, session, linked.create);
+    if (created.status !== 'observed' || created.operation !== 'create' || created.revision !== 1) throw unavailable();
+    const admission = conversationCommand('AiConversationTurnAdmissionDraft', { draftVersion: version,
+      conversationId: created.conversationId, admissionKey: linked.admissionKey, expectedRevision: 1, request: linked.body });
+    await this.associateRequestIn(native, session, admission, receipt);
+    await this.check(session);
+    return { draftVersion: version, conversationId: created.conversationId, admissionKey: linked.admissionKey };
+  }
+  /** Original linked-operation evidence only. No current-model admission,
+   * new head/turn, task creation or repair is performed by recovery reads. */
+  async requireReissuedRequestAssociation(db: LinkedReadDatabase, source: LinkedRequestSource,
+    request: AiSceneRequestBody, receipt: AiSceneRequestReceiptDraft, operationKey: string,
+    reference: AiConversationTurnReferenceDraft | null): Promise<void> {
+    source = freezeOriginalInput(structuredClone(source)); request = freezeOriginalInput(structuredClone(request));
+    receipt = freezeOriginalInput(structuredClone(receipt)); reference = freezeOriginalInput(structuredClone(reference));
+    const session = await this.current(), linked = await this.linkedRequest(db, session, source, request, receipt, operationKey);
+    if (!linked) { if (reference !== null) throw unavailable(); await this.check(session); return; }
+    if (!reference) throw unavailable();
+    const ref = conversationCommand('AiConversationTurnReferenceDraft', reference);
+    if (ref.admissionKey !== linked.admissionKey || ref.conversationId === linked.predecessorId) throw unavailable();
+    const operation = await db.aiConversationOperation.findFirst({ where: { ...this.owner(session), operationKey: linked.create.operationKey } });
+    if (!operation || operation.operation !== 'create' || operation.conversationId !== ref.conversationId || operation.revision !== 1
+      || operation.inputHash !== requestFingerprint({ operation: 'create', command: linked.create })) throw unavailable();
+    const head = await this.linkedHead(db, session, ref.conversationId, receipt);
+    if (!Number.isSafeInteger(head.revision) || head.revision < 2 || (head.coreAiBinding == null) !== (linked.capabilityPreset === undefined)
+      || head.coreAiBinding != null && requestFingerprint(boundPreset(head.coreAiBinding)) !== requestFingerprint(linked.capabilityPreset)) throw unavailable();
+    const turns = await db.aiConversationTurn.findMany({ where: { scopeId: session.scopeId, originalRequestId: receipt.inputRef }, take: 2 });
+    const turn = turns.length === 1 ? turns[0] : undefined;
+    if (!turn || turn.scopeId !== session.scopeId || turn.ownerId !== session.ownerId || turn.originalRequestId !== receipt.inputRef
+      || turn.conversationId !== ref.conversationId || turn.admissionKey !== ref.admissionKey
+      || turn.admissionRevision !== 1 || turn.inputHash !== requestFingerprint(linked.body) || turn.originalRequestKey !== receipt.requestKey
+      || turn.capabilityCode !== receipt.sceneCode || turn.capabilityVersion !== receipt.sceneVersion) throw unavailable();
+    await this.check(session);
+  }
+  async create(value: unknown): Promise<AiConversationOperationObservationDraft> {
+    const command = conversationCommand('AiConversationCreateDraft', value), session = await this.current();
     let attempted = false;
     try {
-      const result = await this.transaction(session, async tx => {
-        const key = { ...this.owner(session), operationKey: command.operationKey };
-        const existing = await tx.aiConversationOperation.findFirst({ where: key });
-        if (existing) { if (existing.inputHash !== inputHash) throw conflict(); await this.check(session); return this.operation(existing); }
-        const at = this.now(), id = randomUUID();
-        await this.check(session); attempted = true;
-        await tx.aiConversation.create({ data: { ...this.owner(session), id, capabilityCode: command.capabilityCode,
-          status: 'active', revision: 1, activeTurnId: null, deletedAt: null, createdAt: at, updatedAt: at } });
-        const receipt = await tx.aiConversationOperation.create({ data: { ...key, conversationId: id, operation: 'create', inputHash, revision: 1, createdAt: at } });
-        await this.check(session);
-        return this.operation(receipt);
-      }, 'new_work');
+      const result = await this.transaction(session, tx => this.createIn(tx, session, command, () => { attempted = true; }), 'new_work');
       await this.check(session);
       return result;
     } catch (error) {
@@ -232,13 +431,19 @@ export class AiConversationRepository {
     if (command.capabilityCode && !this.capabilities.includes(command.capabilityCode)) throw unavailable();
     // Filtering a client page loses matching history and can expose retired capabilities.
     // Keep the current registered set in the owned database query, including legacy lists.
-    const where = { ...this.owner(session), status: command.status, deletedAt: null, capabilityCode: command.capabilityCode ?? { in: [...this.capabilities] } };
+    const reference = command.capabilityPreset;
+    const where = { ...this.owner(session), status: command.status, deletedAt: null,
+      capabilityCode: command.capabilityCode ?? { in: [...this.capabilities] }, ...(reference ? { AND: [
+        { coreAiBinding: { path: '$.coreId', equals: reference.coreId } },
+        { coreAiBinding: { path: '$.presetId', equals: reference.presetId } },
+        { coreAiBinding: { path: '$.templateVersion', equals: reference.templateVersion } },
+      ] } : {}) };
     const anchor = command.beforeId && await this.db.aiConversation.findFirst({ where: { ...where, id: command.beforeId }, select: { id: true, createdAt: true } });
     if (command.beforeId && !anchor) throw unavailable();
     const rows = await this.db.aiConversation.findMany({ where: { ...where, ...(anchor ? { OR: [{ createdAt: { lt: anchor.createdAt } },
       { createdAt: anchor.createdAt, id: { lt: anchor.id } }] } : {}) }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: command.limit + 1 });
     await this.check(session);
-    return { draftVersion: version, items: rows.slice(0, command.limit).map(row => this.summary(row)),
+    return { draftVersion: version, items: rows.slice(0, command.limit).map(row => this.summary(row, session)),
       nextBeforeId: rows.length > command.limit ? rows[command.limit - 1].id : null, coverage: 'page_not_total' };
   }
   private async turn(row: Turn): Promise<AiConversationTurnObservationDraft> {
@@ -273,10 +478,12 @@ export class AiConversationRepository {
     if (locator.receipt.state === 'revoked') throw denied();
     if (locator.receipt.inputRef !== row.originalRequestId || locator.receipt.requestKey !== row.originalRequestKey
       || locator.receipt.sceneCode !== row.capabilityCode || locator.receipt.sceneVersion !== row.capabilityVersion) throw unavailable();
+    let quoteDeliverable: AiQuoteDeliverableDraft | undefined;
     if (locator.material === 'retained') {
       const original = await this.originals.readHistorical(reference);
       if (requestFingerprint(original.receipt) !== requestFingerprint(locator.receipt)
         || requestFingerprint(original.request) !== row.inputHash) throw unavailable();
+      if (original.request.sceneCode === 'quote_clarification') quoteDeliverable = original.request.input.deliverable;
     }
     // Erasure has its own validated receipt and current task-read policy. It
     // attests only the original locator, never the missing body or a new grant.
@@ -288,7 +495,8 @@ export class AiConversationRepository {
       if (receipt.state !== 'observed') throw unavailable();
       return { ...common, material: 'erased', task: { taskId: receipt.taskId, runId: receipt.runId } };
     }
-    return { ...common, material: 'retained', task: receipt.state === 'observed' ? { taskId: receipt.taskId, runId: receipt.runId } : null };
+    return { ...common, material: 'retained', ...(quoteDeliverable === undefined ? {} : { quoteDeliverable }),
+      task: receipt.state === 'observed' ? { taskId: receipt.taskId, runId: receipt.runId } : null };
   }
   async read(value: unknown): Promise<AiConversationObservationDraft> {
     const command = conversationCommand('AiConversationReferenceDraft', value), session = await this.current();
@@ -312,7 +520,7 @@ export class AiConversationRepository {
     }
     const after = await this.row(this.db, session, row.id);
     if (row.revision !== after.revision) throw conflict(); await this.check(session);
-    return { draftVersion: version, ...this.summary(row), currentTurn, ...(closedTurn ? { closedTurn } : {}), taskCancellation: 'separate_original_operation', businessRecords: 'not_modified' };
+    return { draftVersion: version, ...this.summary(row, session), currentTurn, ...(closedTurn ? { closedTurn } : {}), taskCancellation: 'separate_original_operation', businessRecords: 'not_modified' };
   }
   async turns(value: unknown): Promise<AiConversationTurnPageDraft> {
     const command = conversationCommand('AiConversationTurnListDraft', value), session = await this.current();
@@ -386,9 +594,14 @@ export class AiConversationRepository {
     const row = await this.row(this.db, session, command.conversationId);
     const turn = await this.db.aiConversationTurn.findFirst({ where: { ...this.owner(session), conversationId: row.id, admissionKey: command.admissionKey } });
     const result = turn ? await this.turn(turn) : null;
+    const rejection = await this.modelRejection(this.db, session, row.id, command.admissionKey);
+    if (rejection && turn) throw unavailable();
     const after = await this.row(this.db, session, row.id); if (row.revision !== after.revision) throw conflict(); await this.check(session);
     return { draftVersion: version, conversationId: row.id, admissionKey: command.admissionKey, result,
-      absence: 'not_proof_of_no_commit' as const, retryable: false as const };
+      absence: 'not_proof_of_no_commit' as const, retryable: false as const,
+      ...(rejection ? { rejection: { kind: 'model_selection' as const, requestHash: rejection.inputHash,
+        expectedRevision: rejection.revision, admission: 'permanently_rejected' as const,
+        task: 'not_created_from_this_admission' as const, nextAction: 'refresh_models_and_select' as const } } : {}) };
   }
   /** Fixed existing artifact reader supplied by server composition. Recheck the
    * original admission after it returns; no execution or reader name from wire. */
@@ -403,6 +616,44 @@ export class AiConversationRepository {
     });
     return read(command, signal);
   }
+  /** The original admission CAS, model refusal fence and turn association are
+   * shared by normal sends and explicit linked requests. No Task is created. */
+  private async associateRequestIn(tx: Prisma.TransactionClient, session: Session, command: AiConversationTurnAdmissionDraft,
+    receipt: AiSceneRequestReceiptDraft) {
+    const inputHash = requestFingerprint(command.request);
+    if (receipt.sceneCode !== command.request.sceneCode) throw conflict();
+    if (command.request.modelSelection) await this.lockHead(tx, session, command.conversationId);
+    const refusal = await this.modelRejection(tx, session, command.conversationId, command.admissionKey);
+    if (refusal) {
+      if (refusal.inputHash !== inputHash || refusal.revision !== command.expectedRevision) throw conflict();
+      throw new AiModelAdmissionRejectedError();
+    }
+    const current = await this.row(tx, session, command.conversationId);
+    const existing = await tx.aiConversationTurn.findFirst({ where: { ...this.owner(session), conversationId: current.id, admissionKey: command.admissionKey } });
+    if (existing) {
+      if (existing.inputHash !== inputHash || existing.admissionRevision !== command.expectedRevision || existing.originalRequestId !== receipt.inputRef
+        || existing.originalRequestKey !== receipt.requestKey || existing.capabilityCode !== receipt.sceneCode || existing.capabilityVersion !== receipt.sceneVersion) throw conflict();
+      await this.check(session); return;
+    }
+    if (current.capabilityCode !== receipt.sceneCode || current.status !== 'active' || current.revision !== command.expectedRevision
+      || current.activeTurnId || current.revision >= 4294967294) throw conflict();
+    await requireConversationBindingIn(tx, { ...session, conversationId: current.id,
+      sceneCode: receipt.sceneCode, sceneVersion: receipt.sceneVersion }, this.input.transactions?.coreConversationBindings);
+    if (command.request.modelSelection) {
+      const bindings = this.input.transactions?.coreConversationBindings;
+      if (!bindings || typeof bindings.assertModelSelectionIn !== 'function') throw unavailable();
+      await bindings.assertModelSelectionIn(tx, { ...session, conversationId: current.id,
+        sceneCode: receipt.sceneCode, sceneVersion: receipt.sceneVersion }, command.request.modelSelection);
+    }
+    const id = randomUUID(), at = this.now(); await this.check(session);
+    const changed = await tx.aiConversation.updateMany({ where: { ...this.owner(session), id: current.id, status: 'active',
+      revision: command.expectedRevision, activeTurnId: null, deletedAt: null }, data: { activeTurnId: id, revision: { increment: 1 }, updatedAt: at } });
+    if (changed.count !== 1) throw conflict();
+    await tx.aiConversationTurn.create({ data: { ...this.owner(session), id, conversationId: current.id, admissionKey: command.admissionKey,
+      admissionRevision: command.expectedRevision, inputHash, originalRequestId: receipt.inputRef, originalRequestKey: receipt.requestKey,
+      capabilityCode: receipt.sceneCode, capabilityVersion: receipt.sceneVersion, createdAt: at } });
+    await this.check(session);
+  }
   async admit(value: unknown): Promise<AiConversationAdmissionResponseDraft> {
     const command = conversationCommand('AiConversationTurnAdmissionDraft', value), session = await this.current();
     const row = await this.row(this.db, session, command.conversationId);
@@ -413,25 +664,76 @@ export class AiConversationRepository {
       if (prior.inputHash !== inputHash || prior.admissionRevision !== command.expectedRevision) throw conflict();
       return this.readAdmission({ draftVersion: version, conversationId: row.id, admissionKey: command.admissionKey });
     }
+    const rejected = await this.modelRejection(this.db, session, row.id, command.admissionKey);
+    if (rejected) {
+      if (rejected.inputHash !== inputHash || rejected.revision !== command.expectedRevision) throw conflict();
+      return this.readAdmission({ draftVersion: version, conversationId: row.id, admissionKey: command.admissionKey });
+    }
     if (row.status !== 'active' || row.revision !== command.expectedRevision || row.activeTurnId || row.revision >= 4294967294) throw conflict();
-    const requestKey = `conversation:${requestFingerprint({ ...this.owner(session), conversationId: row.id, admissionKey: command.admissionKey })}`;
-    await this.originals.save({ draftVersion: AI_SCENE_REQUEST_DRAFT_VERSION, requestKey, ...command.request }, false, async (tx, receipt) => {
-      const current = await this.row(tx, session, row.id);
-      const existing = await tx.aiConversationTurn.findFirst({ where: { ...this.owner(session), conversationId: row.id, admissionKey: command.admissionKey } });
-      if (existing) {
-        if (existing.inputHash !== inputHash || existing.admissionRevision !== command.expectedRevision || existing.originalRequestId !== receipt.inputRef) throw conflict();
-        await this.check(session); return;
+    // This host has no installed attachment material consumer. Keep ordinary
+    // admission unchanged and never strip attachments from a new request.
+    if (command.request.attachments) throw unavailable();
+    // Fast rejection when the Client exposes the binding. The native check below
+    // also reads stored metadata, including fields omitted by a stale Client.
+    if (Reflect.get(row, 'coreAiBinding') != null && !this.input.transactions?.coreConversationBindings) throw unavailable();
+    if (this.input.transactions?.coreConversationBindings && !command.request.modelSelection)
+      throw new AiTaskRepositoryError('AI_INVALID_INPUT');
+    if (command.request.modelSelection && !this.input.transactions?.coreConversationBindings) throw unavailable();
+    if (command.request.modelSelection) {
+      const bindings = this.input.transactions?.coreConversationBindings;
+      if (!bindings || typeof bindings.assertModelSelectionIn !== 'function') throw unavailable();
+      let writingRejection = false;
+      let disposition: 'ready' | 'recorded';
+      try {
+        disposition = await this.transaction(session, async native => {
+          // Both a durable refusal and original association serialize on this
+          // same head. Another same-key request cannot cross a committed refusal.
+          await this.lockHead(native, session, row.id);
+          const existing = await native.aiConversationTurn.findFirst({ where: { ...this.owner(session), conversationId: row.id,
+            admissionKey: command.admissionKey } });
+          if (existing) {
+            if (existing.inputHash !== inputHash || existing.admissionRevision !== command.expectedRevision) throw conflict();
+            return 'recorded';
+          }
+          const refusal = await this.modelRejection(native, session, row.id, command.admissionKey);
+          if (refusal) {
+            if (refusal.inputHash !== inputHash || refusal.revision !== command.expectedRevision) throw conflict();
+            return 'recorded';
+          }
+          const head = await this.row(native, session, row.id);
+          if (head.status !== 'active' || head.revision !== command.expectedRevision || head.activeTurnId) throw conflict();
+          const rules = this.input.creationRules.filter(rule => rule.sceneCode === command.request.sceneCode && rule.audiences.includes('operator'));
+          if (rules.length !== 1) throw unavailable();
+          try { await bindings.assertModelSelectionIn(native, { ...session, conversationId: head.id,
+            sceneCode: command.request.sceneCode, sceneVersion: rules[0].sceneVersion }, command.request.modelSelection!); }
+          catch (error) {
+            if (!(error instanceof AiTaskRepositoryError) || error.code !== 'AI_REVISION_CONFLICT') throw error;
+            await this.check(session); writingRejection = true;
+            await native.aiConversationOperation.create({ data: { ...this.owner(session), conversationId: head.id,
+              operationKey: modelAdmissionRejectionKey(head.id, command.admissionKey), operation: 'reject_model',
+              inputHash, revision: command.expectedRevision, createdAt: this.now() } });
+            return 'recorded';
+          }
+          return 'ready';
+        }, 'new_work');
+      } catch (error) {
+        if (writingRejection) throw new AiOriginalRequestResultUnknownError();
+        throw error;
       }
-      if (current.status !== 'active' || current.revision !== command.expectedRevision || current.activeTurnId) throw conflict();
-      const id = randomUUID(), at = this.now(); await this.check(session);
-      const changed = await tx.aiConversation.updateMany({ where: { ...this.owner(session), id: row.id, status: 'active',
-        revision: command.expectedRevision, activeTurnId: null, deletedAt: null }, data: { activeTurnId: id, revision: { increment: 1 }, updatedAt: at } });
-      if (changed.count !== 1) throw conflict();
-      await tx.aiConversationTurn.create({ data: { ...this.owner(session), id, conversationId: row.id, admissionKey: command.admissionKey,
-        admissionRevision: command.expectedRevision, inputHash, originalRequestId: receipt.inputRef, originalRequestKey: requestKey, capabilityCode: receipt.sceneCode,
-        capabilityVersion: receipt.sceneVersion, createdAt: at } });
-      await this.check(session);
-    });
+      if (disposition === 'recorded') {
+        try { return await this.readAdmission({ draftVersion: version, conversationId: row.id, admissionKey: command.admissionKey }); }
+        catch { throw new AiOriginalRequestResultUnknownError(); }
+      }
+    }
+    const requestKey = `conversation:${requestFingerprint({ ...this.owner(session), conversationId: row.id, admissionKey: command.admissionKey })}`;
+    try { await this.originals.save({ draftVersion: AI_SCENE_REQUEST_DRAFT_VERSION, requestKey, ...command.request }, false,
+      (tx, receipt) => this.associateRequestIn(tx, session, command, receipt)); } catch (error) {
+      if (!(error instanceof AiModelAdmissionRejectedError)) throw error;
+      // The refusal is its original committed record; rollback/error alone
+      // never releases a journal. Read that exact record before returning it.
+      try { return await this.readAdmission({ draftVersion: version, conversationId: row.id, admissionKey: command.admissionKey }); }
+      catch { throw new AiOriginalRequestResultUnknownError(); }
+    }
     // A read failure after the atomic request/admission commit is unknown, not
     // a safe-to-replace send. Creating its Task remains an explicit next step.
     try { return await this.readAdmission({ draftVersion: version, conversationId: row.id, admissionKey: command.admissionKey }); }

@@ -9,7 +9,9 @@
     "lint": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
     "build:collaboration": "node ../../scripts/build-selected-prisma.cjs --project tsconfig.rental-collaboration.json --mode rental",
+    "build:collaboration-ai": "node ../../scripts/build-selected-prisma.cjs --project tsconfig.rental-collaboration-ai.json --mode rental-ai",
     "start:collaboration": "node dist-collaboration/rental-collaboration-main.js",
+    "start:collaboration-ai": "node dist-collaboration-ai/rental-collaboration-ai-main.js",
     "prepare:deployment": "node dist/prepare-deployment.js",
     "register:permissions": "node dist/register-permissions.js"
   },
@@ -36,13 +38,17 @@
   },
   "peerDependencies": {
     "@rental-os/rental-api": "0.1.0",
-    "@rental-os/rental-core": "0.2.2"
+    "@rental-os/rental-core": "0.2.2",
+    "@rental-os/multimodal-core": "0.1.0"
   },
   "peerDependenciesMeta": {
     "@rental-os/rental-api": {
       "optional": true
     },
     "@rental-os/rental-core": {
+      "optional": true
+    },
+    "@rental-os/multimodal-core": {
       "optional": true
     }
   }

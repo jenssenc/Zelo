@@ -14,6 +14,8 @@ import type { AiTaskRunnerOutcomeAdapters } from './runtime/runner/ai-task-runne
 import { TaskPersistenceRepository } from './runtime/task-persistence.repository';
 
 export { AiTaskTransitionResultUnknownError } from './runtime/task-transition-commit';
+export { completeOriginalInputDeliveryIn, readOriginalInputDeliveryCompletion } from './runtime/task-original-input-delivery';
+export type { AiTaskOriginalInputDelivery, AiTaskOriginalInputDeliveryVerifier } from './runtime/task-original-input-delivery';
 type BoundAuthority = Awaited<ReturnType<ReturnType<typeof createPublicTenantTaskAuthority>['bind']>>;
 type Operation = 'transition_task' | 'read_step_terminal';
 const transactionOptions = { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 } as const;

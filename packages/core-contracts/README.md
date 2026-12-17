@@ -2,9 +2,37 @@
 
 可靠事件与自动化使用窄出口`/events`、`/automation`和`/automation/http`，共用原manifest、对象引用、版本与权限。明确的平台能力来源使用独立`/platform-events`，不构造Core ID或清单，也不取得Core动作权限。[接入和恢复说明](../platform-server/src/modules/automation/README.md)覆盖同事务事实交接、静态动作权威、原结果恢复及下游执行/事件引用保留；目录登记不授业务权限。
 
+每个 Core 在同一准确 manifest 版本下只登记一份完整事件贡献，可在 Core 内聚合各子域声明；`CORE_EVENT_DEFINITION_LIMIT` 为256，按事件类型与版本计数，不能拆成同 Core 多份贡献绕过上限。一次注册最多100个 Core，完整目录最多 `CORE_EVENT_REGISTRY_LIMIT`（10,000）项，维持原总容量边界。重复的 Core／类型／版本、未声明权限或版本不符仍拒绝整次装配。解析按准确三元键索引，返回副本保留原顺序且不泄露可修改的内部目录。该容量只针对静态事件定义，不增加单次投递、Webhook订阅、调度批次、字段或信封大小。
+
 这个包让底座和业务 Core 使用同一份清单、版本规则和对象引用。正式入口为 `@rental-os/core-contracts`；目录检查使用 Node 专用出口 `@rental-os/core-contracts/package`。包不导入 Rental、Nest、Prisma 或模型 SDK。
 
 这个包提供清单/页面/服务端合同、包检查、OpenAPI 贡献组合、独立升级预检及本地/固定 GitHub Release 包准备。[公共宿主适配](../platform-core-host/README.md)负责真实身份、租户授权、成员分配、绑定和HTTP接入；默认无Core宿主消费空目录，所选Core由固定包与部署锁装配。开发新Core从下面的五步开始，本手册与代码一起公开发布。
+
+## 运行时 AI 标准能力与企业配置
+
+`@rental-os/core-contracts/ai` 的 [CoreAiContribution](src/ai.ts) 描述版本化能力、固定工具引用、业务权限与范围、刚性检查点、工作模板、结构化成果及提案目标。它与开发期源码扫描索引分别使用。Core 在清单声明 `entries.ai` 后，宿主还须将可信代码导出的贡献显式传给 [registerCoreServers](src/server.ts) 的 `ai` 字段。装配检查准确版本、所属命名空间、清单权限、范围和恢复路径；失败不发布部分目录。旧宿主省略 `ai` 时保持原服务注册行为，不自动启用 Agent。
+
+标准模板给出允许工具、模型策略、资源上限、强制范围及审批。企业仅可修改 `configurable` 指定项目，并且只能收紧：工具和模型取子集、资源不超过原上限、强制范围和审批不可移除。保留写入能力时必须保留其原结果读取能力。`resolveCoreAiPreset` 返回的 `executionGranted: false` 明确表示这些只是限制，身份、对象/字段/用途、批准、模型可用性和资源账仍须服务端重新核验。策略名称与资源键由宿主映射到原正式登记，不能拿一段声明替代执行者。
+
+企业配置绑定 `coreId/presetId/templateVersion`，请求含 `expectedRevision`、唯一 `operationId`、启停、原成员/角色 ID 与限制，租户只从原会话取得。版本使用原配置表有符号整数范围，保留不可变操作收据的版本空间。模板内容或 Core 实现版本变化需发布新模板版本，旧对话与旧操作不能静默换绑。停用、未知结果读取和业务执行权限是不同接点。
+
+同一 `/ai` 出口的 `CoreAiConversationBindingSchema` 描述原会话的不可变能力绑定：准确 Core／模板版本、模板摘要、原租户及 operator 主体、创建时观察的配置修订。绑定由服务端在原会话创建事务内生成并保存；原会话头继续拥有会话 ID、AI scope 和业务范围。该对象不是 HTTP 请求、授权票据或权限快照，不能从菜单、URL、模型内容或当前配置推断历史绑定。历史无绑定记录不得自动补绑；原收据与历史读权独立保留。
+
+后续受理与工具调用必须读取原会话绑定并重核当前配置。配置修订可以前进，执行限制采用当前值；模板版本、摘要与主体不能改变，配置回退拒绝。`CoreAiToolReferenceSchema` 复用能力声明中的原工具代码及版本，支持按实际调用的准确工具检查限制，不能用“此模板仍有其他工具可用”代替本次调用许可。实际会话存储、场景／工具登记及 Runtime 消费仍须由原生产者接通。
+
+模板可用 `conversationScene: { code, version }` 显式映射原 Runtime 场景。该映射参与模板摘要，企业不能修改；不声明时不能作为该 Runtime 的可创建会话模板。`CoreAiConversationAuthority<Native>` 只提供同一原事务内的捕获、当前配置及准确工具限制读取。原会话请求仅传 `CoreAiPresetReference`，租户、主体、摘要与配置修订均由服务端捕获；字段存在不代表任何宿主已安装执行器。
+
+`CoreAiConversationPresetSchema` 是原绑定的浏览器安全投影，只含 Core、模板标识、准确版本与摘要，不含主体、分配或执行权。本人能力目录可返回已声明的原 `conversationScene`，消费者不得按展示名猜场景。原会话历史按准确模板引用在服务端过滤后分页；历史摘要仍不是新轮次或模型派发许可。[原会话合同与校验](../shared/src/ai-conversation-draft.ts)
+
+第一方 [Rental 标准贡献](../rental-core/src/ai.ts)及 [原 Runtime 生产者](../rental-legacy-ai-server/src/runtime/rental-standard-conversations.ts)展示实际配对：从原场景／工具 schema 和同一发布配置生成声明，具名模型政策包含定义摘要，原资源上限由可信宿主明确提供。[宿主](../../apps/rental-api/README.md#标准能力与原runtime配对)再连接企业配置、原会话、Task／Step及Gateway消费者。该示例不要求公共底座依赖Rental，其他Core仍须提供自己真实的政策与执行者。
+
+`CoreAiConversationToolSelection` 保留同一会话绑定、当前配置、准确工具对应能力和 `minimumApprovalRequired` 下限。Runtime 在原步骤启动、模型准备与调用前消费，不能将一个布尔值当作人类批准。宿主只映射已登记的资源键及其原单位到既有计划／累计账；不支持的键或尚无对应审批消费者的工具保持不可用，旧收据读取仍按原权限办理。模型及范围策略必须另接其原消费者，单项工具检查不表示所有政策已接通。
+
+`@rental-os/core-contracts/ai/http` 的 [唯一管理合同](src/ai-http.ts) 提供已有配置分页、模板列表、当前配置、变更和原操作查询，并生成同源 OpenAPI。已有配置目录保留已撤下模板的精确版本，每页最多100条摘要，不含人员分配与限制正文；游标不是授权或跨页快照。HTTP只返回模板元数据，不传输入/输出 schema 对象或执行函数。[公共配置服务](../platform-core-host/src/platform-core-ai-configuration.ts) 和 [存储适配](../platform-core-host/src/core-ai-configuration.store.ts) 消费原身份、租户锁、配置表及审计，无新数据库迁移。本合同版本为1；包发行版本与部署组合在候选发布时一起核定，源码出口不代表运行宿主已升级。
+
+同一出口的 `CORE_AI_MEMBER_CAPABILITIES_HTTP` 是员工本人目录，与管理员配置读口分开。请求只选择Core，租户和员工取原会话；返回当前启用、明确分配且经当前业务权限过滤的精确模板版本／配置修订、目标预设与工具摘要，不含其他成员和配置操作。`requiresApproval`保留模板及企业增加的批准要求；`state: configured`和`executionGranted: false`不证明运行时、模型、对象或工具可执行。缺失、停用、版本摘要变化或未分配的配置不进入本人目录。
+
+管理接口装配与工具执行装配分别核收：仅注册贡献或成功保存企业配置，均不能证明对话持久化、原 Runner 调用前/恢复时检查、业务审批和真实成果已接通。Core 必须通过原工具注册提供实际实现；缺少生产者保持不可用。
 
 ## 单独取出底座源码
 
@@ -314,6 +342,10 @@ node packages/core-contracts/dist/check.js <解包后的Core目录> --host <宿�
 
 需要任务推进的 Core 可以从 `@rental-os/platform-server/ai-runtime` 使用原公共 Runner，把自己的受控工具接到业务效果端口，由宿主供给当前授权、正式计划、原租约、仓储和累计资源。这个入口不依赖 Rental，工具发布、模型 Gateway 和业务批准仍按各自实际接点办理；没有 AI 贡献的 Core 不需要实现这些端口。[公共任务 Runner 接入](../platform-server/src/ai-runtime/README.md)
 
+若原人类回答直接完成一个已声明的方案交付，Core 可接 `@rental-os/ai-native-server/task-transitions` 的[原输入交付参加者](../ai-native-server/README.md#原输入交付的-core-接入)：平台维护任务状态、计量和事件，Core 核自己的权限、原输入及原业务收据。必须使用同一已持有的事务参加者，不能把模型判断、对象ID或页面完成状态当作证据；正式业务提交、多个条件和外部终态不会自动获准。未接真实权威的 Core 保持不可用，无须复制 Rental 的状态机。
+
+目标条件的只读核验沿 `@rental-os/ai-native-server/task-observation` 的[公共核验读取器](../ai-native-server/README.md#目标结果核验的-core-接入)。Core 按准确能力／版本、证据规则和工具登记原事实读取器；平台复用原计划、Step／Artifact、当前读权和交付前复读，不包含行业判断。未登记来源不可核实，历史规则不随当前 Core 版本静默替换。部分来源故障只撤下对应证明，权限或版本冲突撤下整份观察。它不完成 Task、不结金融账，也不凭 `external_terminal` 条件声明推断外部终态。
+
 [授权与生命周期 schema](src/lifecycle.ts)分别定义租户 Core 授权、成员分配、绑定、就绪和原操作引用。已保存事实的修订从 1 开始；变更请求的 `expectedRevision=0` 只表示记录尚不存在。成员分配请求不包含 `tenantId`，由当前租户身份确定管理边界。合同不定义 Core 独立到期日，统一期限继续由原订阅服务维护。
 
 `CorePrincipal` 仅是原认证服务解析后的主体定位，不携带可自报的权限数组。`CoreTransaction` 是宿主事务回调内的临时句柄，适配器只解析成当前 Core 的受限仓储，回调结束后失效；类型标记不能替代运行时校验。[平台绑定适配](../core-host/README.md#首次绑定与原结果)已有同事务初始化及私有句柄解析，实际宿主必须供给原身份与当前部署，缺失时不得以清单或本地缓存补授权。
@@ -394,6 +426,10 @@ Core 只声明本域页面、导航描述、业务权限与动作。独立宿主
 
 `purpose: "configuration"`仅用于Core自己的配置页面，获权且范围读取成功后可在未绑定/未就绪时进入；默认页面要求真实ready。`coreNavigationEntries`从当前本人Core/页面权限过滤菜单，`coreBreadcrumbEntries`沿同一父级链生成名称与允许的链接，无权父级不带可访问链接。[导航生成](src/navigation.ts) · [React路由适配](../platform-admin/src/core/README.md#宿主只装配一次)
 
+`purpose: "original_read"` 声明受信任的独立原记录读页；该组件只能消费所属 Core 已审核的只读端口，不挂载新建、审批执行、恢复或显示回报器。原服务端必须在读取前后复核当前身份、精确权限、容器/字段/对象范围及撤权，并明确允许暂停新业务后的该项读取；HTTP 方法、UI 禁用或此标签本身均不是服务端授权。`canReadCorePage` 仅检查当前仍启用的租户授权、成员分配、页权限及已知 `accepting`/`stopped` 部署状态，`unknown` 拒绝。`canUseCorePage` 保持原执行准入，停新不放开普通页面。
+
+普通页面可用 `originalReadPage: "本Core原记录页ID"` 声明停新或配置未齐时的详情回退。注册要求目标为独立原记录读页、对象参数完全相同且不能继续回跳；路由保留原定位参数。历史页不读取或伪造新业务 readiness/binding，其原端口独立重新授权实际范围。`coreOriginalReadPage`/`coreAccessiblePage` 供当前注册表的只读来源和导航消费；不能用它们代替新业务授权。实际消费者见 [Rental 原任务页](../rental-core/admin/task-center/OriginalTaskPage.tsx)。禁用租户 Core 授权后少数精确收据的服务端恢复特例不扩大为本目录的历史列表权限。
+
 原通知或审核列表可在同一页面描述中声明 `workEntry: { kind: "notifications" | "approvals", data? }`，由公共工作台汇集入口。`data` 是该页所需的可读数据版本范围（`minInclusive`/`maxExclusive`）；不声明时仍须原 Core 绑定及就绪。入口不能指向配置页或带对象参数的详情页，缺省不参与聚合。平台沿原成员/页面权限、当前范围和声明版本判断可达性，点击再次核验；登记不授予额外权限、不创建通知或审批副本，也不能用平台管理通知日志代替普通成员收件箱。[接入与处理边界](../platform-admin/src/core/README.md#通知与审批入口)
 
 例如，工单的路由元数据可以写成下面这样；这里只演示已实现schema的描述，不是完整可运行页面。
@@ -470,6 +506,20 @@ Rental 已提供自己的完整业务 schema、关系贡献和 MySQL 数据计�
 业务扩展依赖公共能力所建表时，通过[分阶段准备器](src/deployment.ts)锁定原 Core 和能力的前置版本、迁移 ID 及摘要。原公共、Core、能力的目录与摘要不改；新增扩展按 `post-capability.<coreId>.<migrationId>` 放在它们之后，回执保留实际所有者、固定来源、原文件与 `_prisma_migrations` 账名。
 
 `lockVersion: 2` 目前只供新装材料准备。旧运行与升级入口会拒绝这类锁；存量库继续使用 original lock 和原账，不能把旧执行记录替换成新装初始迁移。宿主仍须完成自己的部署与物理核验。
+
+### 已有标准安装追加可选能力
+
+从 `@rental-os/core-contracts/capability-activation` 使用[存量准备器](src/capability-activation.ts)。输入包括原 v1 锁、完整成功原账、同次物理基线、全部原 Core 包、新增能力包及必要的 Core 自有后置扩展。输出为独立 `lockVersion: 3`、完整迁移目录和 `pending` 新增清单，状态仍为 `prepared / pending`。普通 v1 和新装 v2 读取器继续拒绝 v3，不将新候选当成已经部署。
+
+该入口保持底座、Core 和已装能力的版本、来源、包摘要与 SQL 不变；只追加未选择的能力。历史跨模块顺序按原账保留，每个模块内部顺序仍须准确匹配原合同。新目录必须位于旧目录链之后，不能夹带 Core 升级、移除功能、转换 mixed 库或修补未知账。原账记录的 ID、名称、摘要及起止时间进入固定选择，失败、未完成、重复、回退或未知记录均拒绝准备，不能伪造或 `resolve` 为完成。
+
+生产者使用[原账与物理基线读取器](../core-host/src/mysql-capability-activation.ts)，在同一受控事务取得观察，迁移前重新核对。准备材料不提供执行许可，不替代备份、迁移排他窗口、实际新增 SQL 的批准及同源 Client 构建；读取前后核账不能单独证明没有并发 DDL。新增能力后置扩展仍由其 Core 维护，不将行业表放入公共平台。
+
+只读安装接口复用 [`phased-installation`](src/phased-installation.ts) 正式出口：`CoreInstallationLockSchema` 保留完整 v2 或 v3，原 v2 封套兼容。v3 的 `database.originalMigrations` 必须来自本次原库读取并与锁内历史身份逐项一致；缺失或冲突不能判定数据就绪。诊断还须逐项核全部实际包、登记、Client、后置物理版本及各 Core 初始化，不把某个行业的成功当作整组成功。`platform-doctor --service` 使用相同合同，不把 `base` 交给普通升级执行器。
+
+`initialization.cores[].scope` 区分安装级 `installation` 与业务绑定级 `binding`，省略时保持旧的安装级语义。范围由可信宿主按所选固定 Core 的实际初始化职责声明，不能由客户端选择或从表存在推断。绑定级在安装观察中必须保持 `state/receipt: not_checked`，不得携带改密结论；它不阻断安装完成，但业务可用性仍须另读当前成员的 Core scope、权限与配置。安装级缺读口或缺选中 Core 仍阻止就绪，平台账号始终须按原主体和审计核验。
+
+同一正式出口的 `createCoreInstallationPreparation({ lock, files })` 供各宿主在原组合器产出完整 schema 后生成通用准备清单，合同为 `CoreInstallationPreparationSchema`。它逐项核完整锁原文、MySQL 迁移锁、全部 SQL 原摘要及 v3 历史身份，拒绝漏项、额外文件、重复目录和越限材料；安装方式从完整锁推导。它只在内存描述实际候选字节，不写库、不生成构建上下文或实际迁移收据，`prepared / pending` 不表示已启用。宿主仍须核 schema 的正式来源、实际 Client、同源运行包、当前授权和原库状态。该准备契约不依赖任何业务 Core。
 
 ### 核对旧 Rental 混合库
 
@@ -680,5 +730,7 @@ node packages/core-contracts/dist/check.js <已解包Core目录> --host <同版�
 公开使用说明以本手册及各源码模块README为入口。维护者的内部需求、任务、记录与接续在本地单独维护，标准包和指南生成均不依赖它们。
 
 跨 Core 显式关系从 `/collaboration` 登记版本化对象、字段投影及步骤，HTTP 从 `/collaboration/http` 消费；运行与恢复沿原 events/automation，见[协作模块](../platform-server/src/modules/collaboration/README.md)。声明不会授予双方业务权限，行业参加者留各自独立 Core。
+
+Agent 任务导航从 `/ai` 复用 `CoreAiTaskWorkspaceReferenceSchema` 与 `CoreAiTaskWorkspaceReference`（[唯一 schema](src/ai.ts)）。宿主按原任务权限返回准确会话、admission 和不可变模板定位；该引用没有正文、任意路径或执行票据。当前模板不匹配、会话已删或原任务没有会话时，前端只能定位已登记且获权的原任务页，不据此新建轮次。原 Runtime 的兼容出口只再导出同一合同。
 
 通用业务字段从 `/business-components` 消费同源校验。`validateBusinessValues` 的 `current` 选项仅供服务端传入同一事务中当前可读的对象事实，用于 `when` 条件；本次输入仍逐字段检查写权，只有获写权的输入覆盖条件依据。校验不修改输入、不把只读事实返回为写入值，新建没有既有对象事实，命令可保留 `partial` 语义。正式动作、导入及批量均经[构件服务](../platform-server/src/modules/business-components/README.md)复核，不能把浏览器草稿当作当前授权事实。

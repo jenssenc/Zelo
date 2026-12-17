@@ -5,6 +5,7 @@ import {
   AI_TASK_DRAFT_VERSION, AI_TASK_STATUSES_DRAFT, AI_STEP_STATUSES_DRAFT,
   type AiTaskEventPageDraft, type AiTaskEventResetDraft, type AiTaskSnapshotDraft
 } from "@rental-os/platform-contracts/ai-task";
+import { AI_TASK_TERMINAL_STEPS, isAiTaskTerminalSteps, isAiTaskTerminalStepsQuery, type AiTaskTerminalStepsDraft } from '@rental-os/shared';
 import type { TaskPersistenceRepository } from './task-persistence.repository';
 import { AiTaskRepositoryError } from '../task-errors';
 import { aiPersistenceEventCursor } from "./persistence-scope";
@@ -18,6 +19,7 @@ const snapshotTaskSelect = { ...taskSelect, status: true, sceneCode: true, scene
   createdAt: true, updatedAt: true, cancelRequestedAt: true } satisfies Prisma.AiTaskSelect;
 const snapshotStepSelect = { id: true, taskId: true, scopeId: true, runId: true,
   sequence: true, revision: true, status: true, toolCode: true, resultRef: true } satisfies Prisma.AiStepSelect;
+const terminalTaskSelect = { id: true, scopeId: true, revision: true, contractVersion: true, sceneCode: true, sceneVersion: true } satisfies Prisma.AiTaskSelect;
 const snapshotSchema = z.object({
   contractVersion: z.literal(AI_TASK_DRAFT_VERSION), taskId: id, revision, status: z.enum(AI_TASK_STATUSES_DRAFT),
   sceneCode: id, sceneVersion: id, createdAt: z.string().datetime({ offset: true }),
@@ -35,7 +37,7 @@ export type TaskEventDatabase = Pick<PrismaClient, '$transaction' | 'aiTask' | '
 export type TaskResultKind = (code: string) => 'model' | 'confirmation' | undefined;
 export class TaskEventReader {
   constructor(private readonly db: TaskEventDatabase, private readonly access: Pick<TaskPersistenceRepository, 'resolveAccess'>,
-    private readonly resultKind: TaskResultKind) {}
+    private readonly resultKind: TaskResultKind, private readonly exactReceiptKind?: (code: string) => 'member_profile' | undefined) {}
 
   /** Metadata and timeline share a RepeatableRead watermark. This does not
    * expose input/output bodies, worker tokens or approval evidence. Terminal
@@ -83,6 +85,61 @@ export class TaskEventReader {
       if (current.bindingKey !== initial.bindingKey) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
     }
     return snapshot;
+  }
+
+  /** Independent Step projection: prove both original Task and terminal-Step
+   * access without opening the timeline or disclosing a different result. */
+  async readTerminalSteps(value: unknown): Promise<AiTaskTerminalStepsDraft> {
+    const query = structuredClone(value);
+    if (!isAiTaskTerminalStepsQuery(query)) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
+    const { taskId, stepId } = query;
+    const authorize = async () => {
+      const metadata = structuredClone(await this.access.resolveAccess(taskId, 'read_metadata'));
+      const terminal = await this.access.resolveAccess(taskId, 'read_step_terminal');
+      if (terminal.bindingKey !== metadata.bindingKey) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+      return { bindingKey: metadata.bindingKey, where: { AND: [metadata.where, terminal.where] } };
+    };
+    const before = await authorize();
+    let packet: { scopeId: string; value: AiTaskTerminalStepsDraft };
+    try {
+      packet = await this.db.$transaction(async tx => {
+        const task = await tx.aiTask.findFirst({ where: before.where, select: terminalTaskSelect });
+        if (!task || task.id !== taskId || task.contractVersion !== AI_TASK_DRAFT_VERSION) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+        const basis = { scopeId: task.scopeId, taskId };
+        const rows = await tx.aiStep.findMany({ where: { ...basis, ...(stepId === undefined ? { status: 'UNKNOWN' as const }
+          : { id: stepId, status: { in: ['UNKNOWN', 'SUCCEEDED', 'FAILED', 'CANCELLED'] } }) }, select: snapshotStepSelect,
+          orderBy: [{ runId: 'asc' }, { sequence: 'asc' }, { id: 'asc' }], take: stepId === undefined ? AI_TASK_TERMINAL_STEPS.limit + 1 : 2 });
+        if (rows.length > (stepId === undefined ? AI_TASK_TERMINAL_STEPS.limit : 1)
+          || rows.some(row => row.taskId !== taskId || row.scopeId !== task.scopeId || stepId !== undefined && row.id !== stepId))
+          throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE');
+        const steps = await Promise.all(rows.map(async row => {
+          const kind = stepId === undefined ? undefined : this.resultKind(row.toolCode) ?? this.exactReceiptKind?.(row.toolCode);
+          let resultId: string | undefined;
+          if (kind === 'model' && (row.status === 'SUCCEEDED' || row.status === 'FAILED') && row.resultRef) {
+            const references = await tx.aiStep.findMany({ where: { ...basis, resultRef: row.resultRef }, select: { id: true }, take: 2 });
+            if (references.length === 1 && references[0].id === row.id) resultId = row.resultRef;
+          }
+          return { stepId: row.id, runId: row.runId, sequence: row.sequence, revision: row.revision, status: row.status.toLowerCase(),
+            ...(kind && { kind }), ...(resultId && { resultId }) };
+        }));
+        const value = { view: query.view, contractVersion: AI_TASK_DRAFT_VERSION, taskId, taskRevision: task.revision,
+          sceneCode: task.sceneCode, sceneVersion: task.sceneVersion, steps, execution: AI_TASK_TERMINAL_STEPS.execution };
+        if (!isAiTaskTerminalSteps(value, query)) throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE');
+        return { scopeId: task.scopeId, value };
+      }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.RepeatableRead, maxWait: 2500, timeout: 5000 });
+    } catch (error) {
+      if (error instanceof AiTaskRepositoryError) throw error;
+      throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE');
+    }
+    const current = await authorize();
+    if (current.bindingKey !== before.bindingKey) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+    const latest = await this.db.aiTask.findFirst({ where: current.where, select: terminalTaskSelect });
+    if (!latest || latest.id !== taskId || latest.scopeId !== packet.scopeId) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+    if (latest.revision !== packet.value.taskRevision || latest.sceneCode !== packet.value.sceneCode
+      || latest.sceneVersion !== packet.value.sceneVersion || latest.contractVersion !== packet.value.contractVersion)
+      throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
+    if ((await authorize()).bindingKey !== before.bindingKey) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+    return packet.value;
   }
 
   async readPage(value: unknown): Promise<AiTaskEventPageDraft | AiTaskEventResetDraft> {

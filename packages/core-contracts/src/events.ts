@@ -6,6 +6,9 @@ import { CoreReleaseVersionSchema } from "./version";
 import { CoreObjectReferenceSchema } from "./reference";
 
 export const CORE_EVENT_FORMAT = "zelo-core-event-1" as const;
+/** 单个 Core 可聚合多个业务子域；总目录仍保持原 100 × 100 的资源上限。 */
+export const CORE_EVENT_DEFINITION_LIMIT = 256;
+export const CORE_EVENT_REGISTRY_LIMIT = 10_000;
 export const CoreEventNameSchema = z.string().min(1).max(80).regex(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$(?![\s\S])/);
 export const CoreEventIdSchema = z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9_.:-]*$(?![\s\S])/);
 export const CoreEventFieldNameSchema = z.string().min(1).max(64)
@@ -37,7 +40,7 @@ export type CoreEventDefinition = z.infer<typeof CoreEventDefinitionSchema>;
 export const CoreEventContributionSchema = z.object({
   coreId: CoreIdSchema,
   implementationVersion: CoreReleaseVersionSchema,
-  events: z.array(CoreEventDefinitionSchema).max(100)
+  events: z.array(CoreEventDefinitionSchema).max(CORE_EVENT_DEFINITION_LIMIT)
 }).strict();
 export type CoreEventContribution = z.infer<typeof CoreEventContributionSchema>;
 
@@ -104,10 +107,11 @@ export function parseCoreEventValues(fields: readonly CoreEventField[], input: u
 }
 
 export function registerCoreEvents(sources: readonly { manifest: CoreManifest; contribution: CoreEventContribution }[]): CoreEventRegistry {
-  const entries: RegisteredCoreEvent[] = [], keys = new Set<string>(), cores = new Set<string>();
+  const entries: RegisteredCoreEvent[] = [], definitions = new Map<string, RegisteredCoreEvent>(), cores = new Set<string>();
   if (sources.length > 100) throw new Error("event_core_limit");
   for (const source of sources) {
     const contribution = CoreEventContributionSchema.parse(source.contribution);
+    if (entries.length + contribution.events.length > CORE_EVENT_REGISTRY_LIMIT) throw new Error("event_definition_limit");
     if (contribution.coreId !== source.manifest.id || contribution.implementationVersion !== source.manifest.version
       || cores.has(contribution.coreId)) throw new Error("event_contribution_source_invalid");
     cores.add(contribution.coreId);
@@ -116,14 +120,16 @@ export function registerCoreEvents(sources: readonly { manifest: CoreManifest; c
       assertCoreEventFields(event.fields);
       const key = `${contribution.coreId}:${event.type}:${event.version}`;
       const permissionCodes = event.readPermissions.map(value => corePermissionCode(contribution.coreId, value));
-      if (keys.has(key) || permissionCodes.some(value => !permissions.has(value))) throw new Error("event_contribution_registration_invalid");
-      keys.add(key);
-      entries.push({ ...event, coreId: contribution.coreId, implementationVersion: contribution.implementationVersion, permissionCodes });
+      if (definitions.has(key) || permissionCodes.some(value => !permissions.has(value))) throw new Error("event_contribution_registration_invalid");
+      const registered = { ...event, coreId: contribution.coreId, implementationVersion: contribution.implementationVersion, permissionCodes };
+      definitions.set(key, registered);
+      entries.push(registered);
     }
   }
   return Object.freeze({ get entries() { return structuredClone(entries); },
     resolve(coreId: string, type: string, version: number) {
-      const found = entries.find(value => value.coreId === coreId && value.type === type && value.version === version);
+      if (typeof coreId !== "string" || typeof type !== "string" || typeof version !== "number") return undefined;
+      const found = definitions.get(`${coreId}:${type}:${version}`);
       return found && structuredClone(found);
     } });
 }

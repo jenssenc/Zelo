@@ -20,8 +20,8 @@ function savedReference(key: string, taskId: string): AiTaskStopQueryDraft | 'in
 export function TaskCancellation({ taskId, identity, current, onAccessDenied }: {
   taskId: string; identity: string; current: () => boolean; onAccessDenied: () => void;
 }) {
-  const { runtime } = useAiAdminHost();
-  const aiTaskCenterApi = useMemo(() => createAiTaskCenterApi(runtime), [runtime]);
+  const { runtime, getSession } = useAiAdminHost();
+  const aiTaskCenterApi = useMemo(() => createAiTaskCenterApi(runtime, () => getSession().currentWorkspaceId), [runtime, getSession]);
   const { t } = useLocale(), key = `ai-task-stop:${identity}:${taskId}`;
   const [original, setOriginal] = useState(() => savedReference(key, taskId));
   const [target, setTarget] = useState<AiTaskStopQueryDraft | null>(null);

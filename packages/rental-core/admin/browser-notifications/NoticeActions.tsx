@@ -26,6 +26,7 @@ export function createRentalNoticeActions(bindings: RentalNotificationBindings,
   /** Additive business slot: original read/folder/dismiss controls stay in their source components. */
   function NoticeActions({ id, surface = 'popup' }: { id: string; surface?: 'popup' | 'inbox' }) {
     const inbox = useNotifications(), auth = useAuthStore(), operator = useOperator(), navigate = useNavigate(), tr = useNotificationText();
+    const epoch = currentSessionEpoch();
     const item = inbox.messages.find(message => message.id === id);
     if (!item) return null;
     const href = allowedHref(item, auth);
@@ -34,6 +35,7 @@ export function createRentalNoticeActions(bindings: RentalNotificationBindings,
       {item.threadId && <AiDraftActions item={item} />}
       <div className="notification-business-links"><Button size="small" disabled={!href} icon={<ArrowUpRight size={14} />} onClick={() => {
         const fresh = inbox.messages.find(message => message.id === id), current = useAuthStore.getState();
+        if (current !== auth || currentSessionEpoch() !== epoch) return;
         const path = fresh && allowedHref(fresh, current);
         if (!path) return;
         inbox.update(id, { read: true });

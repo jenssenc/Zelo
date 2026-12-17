@@ -1,10 +1,13 @@
 /** 公共设置只调用原 API，保留草稿/并发修订和原保存 Promise。业务设置由各 Core 自行贡献。 */
 import { AppearancePage } from "./features/appearance";
+import { Space } from "antd";
+import { useNavigate } from "react-router-dom";
+import { useAdminSession } from "./runtime";
 import { useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { AccountAppearanceProfile, PlatformTenantSummary, SavePlatformSelfProfileRequest,
   SaveTenantAppearanceRequest, SystemUserRow, TenantAppearanceProfile, UpdateTenantRequest } from "@rental-os/platform-contracts";
-import { Alert, ColorPicker, ConfirmAction, Form, Input, SaveButton } from "./components/ui";
+import { Alert, Button, ColorPicker, ConfirmAction, Form, FormSection, Input, SaveButton } from "./components/ui";
 import { PageHeading, QueryState, useServerFormSync } from "./shell";
 import { UnsavedChangesGuard } from "./core";
 import { useLocale } from "./app/locale";
@@ -63,12 +66,19 @@ function SettingsEditor<Values extends object>({ path, title, fields, project, p
   </Form>;
 }
 
-export function SelfProfilePage() {
-  const { locale } = useLocale(), en = locale === "en-US";
-  return <SettingsEditor<SavePlatformSelfProfileRequest> path="/platform/self-profile" title={en ? "My profile" : "本人资料"}
+export function SelfProfilePage({ accountBindingAvailable = false }: { accountBindingAvailable?: boolean } = {}) {
+  const { locale } = useLocale(), en = locale === "en-US", navigate = useNavigate();
+  const session = useAdminSession();
+  return <><SettingsEditor<SavePlatformSelfProfileRequest> path="/platform/self-profile" title={en ? "Personal center" : "个人中心"}
     project={value => { const row = value as SystemUserRow; return { displayName: row.displayName, phone: row.phone ?? "" }; }}
     fields={<><Form.Item name="displayName" label={en ? "Name" : "姓名"} rules={[{ required: true }, { max: 80 }]}><Input /></Form.Item>
-      <Form.Item name="phone" label={en ? "Phone" : "电话"}><Input autoComplete="tel" /></Form.Item></>} />;
+      <Form.Item name="phone" label={en ? "Phone" : "电话"}><Input autoComplete="tel" /></Form.Item></>} />
+    <FormSection title={en ? "Account and preferences" : "账号与偏好"}><Space wrap>
+      <Button onClick={() => navigate("/settings/security")}>{en ? "Account security" : "账号安全"}</Button>
+      {accountBindingAvailable && session.sessionVerified && session.user && !session.user.isSaasAdmin
+        && <Button onClick={() => navigate("/settings/enterprise-login")}>{en ? "Sign-in methods" : "登录方式"}</Button>}
+      <Button onClick={() => navigate("/settings/appearance")}>{en ? "Appearance & sound" : "外观与音效"}</Button>
+    </Space></FormSection></>;
 }
 
 export const AccountAppearancePage = AppearancePage;

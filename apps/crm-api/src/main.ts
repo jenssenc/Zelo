@@ -15,7 +15,8 @@ async function bootstrap() {
   requireCrmRuntime(lock);
   process.env.PLATFORM_DATA_SOURCE = "mysql";
   const { port, trustProxyHops } = crmListenOptions(process.env);
-  const app = await NestFactory.create(crmApplicationModule(lock));
+  // 装配失败交回原进程出口；不能由 Nest 的 process.abort 跳过已登记的失败处理。
+  const app = await NestFactory.create(crmApplicationModule(lock), { abortOnError: false });
   try {
     // 只按部署方声明的代理跳数解析客户端地址；缺省不采信转发头。
     if (trustProxyHops > 0) app.getHttpAdapter().getInstance().set("trust proxy", trustProxyHops);
@@ -31,8 +32,10 @@ async function bootstrap() {
   }
 }
 
-void bootstrap().catch(() => {
-  // 原底层异常可能含连接配置，只在进程出口报告稳定失败，不回显凭据。
-  process.stderr.write("CRM_HOST_START_FAILED：核对固定包、部署锁及数据库配置。\n");
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  void bootstrap().catch(() => {
+    // 原底层异常可能含连接配置，只在进程出口报告稳定失败，不回显凭据。
+    process.stderr.write("CRM_HOST_START_FAILED：核对固定包、部署锁及数据库配置。\n");
+    process.exitCode = 1;
+  });
+}

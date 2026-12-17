@@ -5,6 +5,7 @@ import { safeLink, type ChatSource } from './chat-state';
 import { BrandMark } from '../shared/BrandMark';
 
 type Ast = { type: string; value?: string; url?: string; children?: Ast[] };
+export type ChatContentLinks = 'web' | 'sources' | 'none';
 export function SourceLink({ source, index, row = false }: { source: ChatSource; index?: number; row?: boolean }) {
   const url = safeLink(source.url);
   if (!url) return <span>{index ?? source.title}</span>;
@@ -35,16 +36,20 @@ function words(children: ReactNode, streaming: boolean) {
   return Children.map(children, (child, childIndex) => typeof child === 'string' && streaming
     ? child.split(/(\s+)/).map((word, index) => <span className="chat-word" key={`${childIndex}-${index}`}>{word}</span>) : child);
 }
-export function ChatMarkdown({ content, sources = [], streaming = false, onCopy, visibleText = false }: { content: string; sources?: ChatSource[]; streaming?: boolean; onCopy: (value: string) => void; visibleText?: boolean }) {
-  return <div className={`chat-markdown ${streaming ? 'is-streaming' : ''}`} data-ai-visible-text={visibleText || undefined}><Markdown remarkPlugins={[citationPlugin]} components={{
+export function ChatMarkdown({ content, sources = [], streaming = false, onCopy, visibleText = false, links = 'web' }: {
+  content: string; sources?: ChatSource[]; streaming?: boolean; onCopy: (value: string) => void; visibleText?: boolean; links?: ChatContentLinks;
+}) {
+  return <div className={`chat-markdown ${streaming ? 'is-streaming' : ''}`} data-ai-visible-text={visibleText || undefined}>
+  <Markdown skipHtml={links !== 'web'} remarkPlugins={links === 'none' ? [] : [citationPlugin]} components={{
     p: ({ children }) => <p>{words(children, streaming)}</p>,
     li: ({ children }) => <li>{words(children, streaming)}</li>,
     a: ({ href, children }) => {
-      const index = Number(href?.match(/^#cite-(\d+)$/)?.[1]);
+      const index = links !== 'none' ? Number(href?.match(/^#cite-(\d+)$/)?.[1]) : 0;
       if (index) return sources[index - 1] ? <SourceLink source={sources[index - 1]} index={index} /> : <Fragment>{children}</Fragment>;
-      const url = href ? safeLink(href) : undefined;
+      const url = links === 'web' && href ? safeLink(href) : undefined;
       return url ? <a href={url} target="_blank" rel="noreferrer">{children}</a> : <span>{children}</span>;
     },
+    ...(links !== 'web' ? { img: ({ alt }: { alt?: string }) => alt ? <span>{alt}</span> : null } : {}),
     pre: ({ children }) => <div className="chat-code"><div className="chat-code-bar"><span>{Children.toArray(children).map(child => isValidElement<{ className?: string }>(child) ? child.props.className?.match(/language-([\w+-]+)/)?.[1] : undefined).find(Boolean) ?? 'text'}</span><button type="button" onClick={event => {
       const code = event.currentTarget.closest('.chat-code')?.querySelector('code')?.textContent ?? '';
       onCopy(code);

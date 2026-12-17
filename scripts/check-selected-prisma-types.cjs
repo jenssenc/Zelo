@@ -1,7 +1,7 @@
 /** 所选 schema 的离线源码类型检查。只读依赖；Prisma 5.22 官方 WASM/DMMF 和
  * client generator 只在内存生成声明，compilerHost 禁止落盘。不启动 Client、引擎、
  * 应用或连接数据库；此检查不代替独立包构建或实际数据库结构验收。
- * node scripts/check-selected-prisma-types.cjs --deps <node_modules> --mode rental|rental-ai|platform <入口.ts>...
+ * node scripts/check-selected-prisma-types.cjs --deps <node_modules> --mode rental|rental-ai|rental-ai-fresh|platform <入口.ts>...
  * 显式传 --config 且省略源码入口时，使用该 tsconfig 的完整文件集，包含继承的声明。
  */
 const fs = require('node:fs');
@@ -20,8 +20,8 @@ for (let index = 0; index < args.length; index++) {
   else if (args[index].startsWith('--')) throw new Error(`未知选项 ${args[index]}`);
   else entries.push(args[index]);
 }
-if (!['rental', 'rental-ai', 'platform'].includes(mode) || !dependencyDirectory || !configPath || (!entries.length && !explicitConfig)) {
-  throw new Error('须指定 rental/rental-ai/platform、只读依赖目录及源码入口或明确的 --config');
+if (!['rental', 'rental-ai', 'rental-ai-fresh', 'platform'].includes(mode) || !dependencyDirectory || !configPath || (!entries.length && !explicitConfig)) {
+  throw new Error('须指定 rental/rental-ai/rental-ai-fresh/platform、只读依赖目录及源码入口或明确的 --config');
 }
 const deps = slash(dependencyDirectory), requireDeps = createRequire(deps + '/typescript/package.json');
 const ts = requireDeps('typescript');
@@ -97,6 +97,18 @@ function load(file) {
   new Function('require', 'module', 'exports', '__dirname', '__filename', text)(requireSource, module, module.exports, path.dirname(file), file);
   return module.exports;
 }
+if (mode === 'rental-ai-fresh') {
+  // The fresh host's official build installs this SDK under a distinct name.
+  // Select only its declared public exports, sharing the same source-module
+  // cache. No copied runtime, private deep import or legacy fallback is added.
+  const directory = root + '/packages/ai-native-data', pkg = JSON.parse(fs.readFileSync(directory + '/package.public.json', 'utf8'));
+  for (const [subkey, entry] of Object.entries(pkg.exports)) {
+    const target = typeof entry === 'string' ? entry : entry.types;
+    if (!target?.startsWith('./dist/') || subkey.includes('*')) throw new Error('公共数据SDK正式出口未核定');
+    packageAliases['@rental-os/public-ai-data' + (subkey === '.' ? '' : subkey.slice(1))] = [sourcePath(
+      directory + target.slice(1).replace(/^\/dist\//u, '/src/').replace(/\.d\.ts$/u, '.ts').replace(/\.js$/u, '.ts'))];
+  }
+}
 const publicSchema = fs.readFileSync(root + '/apps/platform-api/prisma/schema.prisma', 'utf8');
 let selectedSchema = publicSchema;
 if (mode !== 'platform') {
@@ -106,10 +118,24 @@ if (mode !== 'platform') {
   }]);
 }
 if (mode === 'rental-ai') {
-  const data = load(root + '/packages/ai-native-data/src/data.ts');
+  // The original mixed Rental Runtime moved intact to its legacy data package.
+  // Public AI has a separate schema/selection; never substitute it for this mode.
+  const data = load(root + '/packages/rental-legacy-ai-data/src/data.ts');
   const contribution = data.createAiNativeDataContribution(new Map(data.AI_NATIVE_DATA_FILES.map(item =>
+    [item.file, fs.readFileSync(root + '/packages/rental-legacy-ai-data/' + item.file)])));
+  selectedSchema = load(root + '/packages/rental-legacy-ai-data/src/prisma-schema.ts').composeAiNativePrismaSchema(selectedSchema, contribution);
+}
+if (mode === 'rental-ai-fresh') {
+  // Consume the actual fresh public contribution and unchanged Rental extension.
+  // Their original asset/hash checks run before official DMMF declarations.
+  const data = load(root + '/packages/ai-native-data/src/public-data.ts');
+  const contribution = data.createPublicAiDataContribution(new Map(data.PUBLIC_AI_DATA_FILES.map(item =>
     [item.file, fs.readFileSync(root + '/packages/ai-native-data/' + item.file)])));
-  selectedSchema = load(root + '/packages/ai-native-data/src/prisma-schema.ts').composeAiNativePrismaSchema(selectedSchema, contribution);
+  const extension = load(root + '/apps/rental-api/src/ai-data-extension.ts');
+  selectedSchema = extension.composeRentalPublicAiPrismaSchema(publicSchema, contribution,
+    fs.readFileSync(root + '/packages/rental-core/prisma/schema.prisma', 'utf8'),
+    extension.readRentalAiDataExtension(new Map(extension.RENTAL_AI_EXTENSION_FILES.map(item =>
+      [item.file, fs.readFileSync(root + '/apps/rental-api/' + item.file)]))));
 }
 function declaration(label, schema, file) {
   const dmmf = JSON.parse(wasm.get_dmmf(JSON.stringify({ prismaSchema: schema, noColor: true })));

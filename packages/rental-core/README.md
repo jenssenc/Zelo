@@ -44,6 +44,18 @@ Rental Core 按租户与经营空间（`rental-workspace`）双层边界隔离�
 | **经营工作台与多端 SDK** | 经营概览、报表分析与 CSV 导出；随包提供租户官网、企业客户门户、客户与员工微信小程序四端消费 SDK | [经营工作台](admin/operations/README.md) · [客户端目录](#阅读路线) |
 | **可选 AI Native 与 MCP** | 不装 AI 即可完整运行全部业务；选装后复用 Zelo 统一 Model Gateway、审批链、原收据核对与受控 MCP | [AI 业务源](src/application-ai-sources.ts) · [AI 工作台前端](admin/assistant/README.md) |
 
+### 标准 Agent 工作能力
+
+`@rental-os/rental-core/ai` 的 [createRentalStandardAiContribution](src/ai.ts) 提供订单查询、开业检查和租赁方案准备三个有版本的工作模板。模板复用原 `order_explanation`、`opening_diagnosis`、`quote_clarification` 场景及准确工具版本。订单查询和开业检查保留读取／分析；租赁方案准备还声明原报价保存、原报价结果读取、经审批建单和原订单结果读取，仍由现有服务和审批流程执行，选择模板本身不产生业务动作。
+
+报价声明为草稿动作，沿原参数确认、Core当前配置／库存依据、原操作键及收据；建单声明为提交动作，原报价核验和人工Proposal批准是必经检查点，企业配置不能取消强制审批。工具收紧后不能继续对应新动作，保留写入工具时也不能移除其原结果读取工具。报价、选单、提案、批准和执行保持各自原语义，不开放设置或资金写入。使用原事务参加者的报价路径要求经营配置已经发布，不在参加者检查之前隐式初始化经营配置；普通手工配置／报价路径保留原行为。
+
+原操作报价的服务端 `RentalQuoteTransactionScope` 可参加既有事实事务：在 Core 父锁前进入，持有至原报价保存和宿主末次复核结束。`beforePersist` 只在新报价插入前获得 Core 最终快照的独立副本；原报价重放不重复该回调。宿主不得借参加者重算金额、另开事务或绕过 Core 当前配置与库存依据。原业务仓储不依赖 AI；Agent 报价任务的完成见证由其原任务参加者保存，直接报价本身不推断任务完成。[原报价仓储](src/mysql-business-facts.ts) · [报价服务](src/mysql-business-runtime.ts)
+
+固定包须显式声明 `entries.ai=dist/ai.js`，并包含该正式出口的实际构建文件。宿主提供原工具输入／输出校验、原模型政策和明确的原 Runner 资源上限；缺项或不同场景版本拒绝整组装配，不填默认额度。可用生产者见 [Rental Runtime 选择](../rental-legacy-ai-server/src/runtime/rental-standard-conversations.ts)，实际宿主与打包方式见 [API 接入说明](../../apps/rental-api/README.md#标准能力与原runtime配对)。
+
+模板按 `@rental-os/core-contracts/ai` 进入公共企业配置与本人目录。企业管理员仍须启用、分配并在模板范围内收紧；当前身份、业务对象／字段／地点、原计划、模型与预算以及每次工具执行继续取权限交集。安装声明不自动创建企业配置、会话、任务或模型调用。传统业务页面和原收据读取保持独立可用。
+
 ---
 
 ## 架构与版本兼容
@@ -167,6 +179,8 @@ npm run lint -w @rental-os/rental-core
 
 ### 源码开发工作区
 
+以下保留迁入前独立仓的固定来源流程，原清单、构建锁和工作流指向同仓迁入来源 `0dc7ec61e7f3bd758f873c6eb75ad14a89f25853`。当前同仓日常开发使用[根开发入口](../../README.zh-CN.md#同仓开发-rental-与-crm)；历史资料中的 `workspace/` 和双仓工具不是本包当前目录。
+
 准备两份 Git 检出和底座已有的锁定 Node 依赖，选择包含双仓工具的底座提交与独立 Rental 提交。下面两个 SHA 都填写完整的 40 位提交值，输出使用尚不存在的 `.tgz` 路径。
 
 ```sh
@@ -175,17 +189,17 @@ node tools/prepare-workspace.cjs --framework-repo "<底座目录>" --repository 
 
 开发快照可使用未打 Tag 的已提交源码。正式标准包继续通过底座的 `scripts/verify-rental-distribution.cjs --portable` 核对版本 Tag、发行来源、实际构建字节与归档摘要。旧 Tag 的根目录布局仍可读取，运行部署继续使用正式部署锁。
 
-独立源码路径由 [rental.source.json](rental.source.json) 声明。`domain` 选择领域包，`host` 加入[普通业务 API](../../apps/rental-api/README.md)、[后台](../../apps/rental-admin)和 [Web 会话](../../packages/web-client/src/index.ts)，`full` 再加入[官网](../../apps/tenant-website)、[企业门户](../../apps/enterprise-portal)、[客户小程序](../../apps/miniprogram)和[员工小程序](../../apps/staff-miniprogram)。应用在组合工作区构建，原页面与设计规范保持。新装开发在带宿主的范围显式加 `--fresh-ai`，需要 MCP 数据计划时再加 `--mcp`；当前开发数据 `0.1.5` 分别使用完整的 22/27 条迁移，旧发行保留原固定链。使用各自空库与原迁移账，旧库不能换锁直接采用。缺少真实 MCP 授权来源时不发布业务入口。声明缺件会中止，不从 Zelo 的旧业务目录补件。
+独立源码路径由 [rental.source.json](https://github.com/JinPen-G/Zelo-rental-core/blob/0dc7ec61e7f3bd758f873c6eb75ad14a89f25853/rental.source.json) 声明。`domain` 选择领域包，`host` 加入[普通业务 API](../../apps/rental-api/README.md)、[后台](../../apps/rental-admin)和 [Web 会话](../../packages/web-client/src/index.ts)，`full` 再加入[官网](../../apps/tenant-website)、[企业门户](../../apps/enterprise-portal)、[客户小程序](../../apps/miniprogram)和[员工小程序](../../apps/staff-miniprogram)。应用在组合工作区构建，原页面与设计规范保持。新装开发在带宿主的范围显式加 `--fresh-ai`，需要 MCP 数据计划时再加 `--mcp`；当前开发数据 `0.1.5` 分别使用完整的 22/27 条迁移，旧发行保留原固定链。使用各自空库与原迁移账，旧库不能换锁直接采用。缺少真实 MCP 授权来源时不发布业务入口。声明缺件会中止，不从 Zelo 的旧业务目录补件。
 
-归档内的 `development.workspace.json` 记录两仓提交、文件来源和摘要。组合从固定底座锁及[独立构建依赖锁](workspace.build-lock.json)核外部依赖；官网和企业门户仍使用各自锁定的 TypeScript，重叠固定依赖冲突直接拒绝。此文件供组合工具消费，解包后以生成的 `package-lock.json` 执行 `npm ci` 和 `npm run check:types`。构建不需要旧业务测试、私有资料、环境文件或作者生成物。
+归档内的 `development.workspace.json` 记录两仓提交、文件来源和摘要。组合从固定底座锁及[独立构建依赖锁](https://github.com/JinPen-G/Zelo-rental-core/blob/0dc7ec61e7f3bd758f873c6eb75ad14a89f25853/workspace.build-lock.json)核外部依赖；官网和企业门户仍使用各自锁定的 TypeScript，重叠固定依赖冲突直接拒绝。此文件供组合工具消费，解包后以生成的 `package-lock.json` 执行 `npm ci` 和 `npm run check:types`。构建不需要旧业务测试、私有资料、环境文件或作者生成物。
 
-旧 Shared 与 AI 兼容源码由本仓的 `workspace/packages/{shared,ai-native-server,ai-native-admin,ai-native-data}` 承接。[来源清单](rental.source.json)的 `compatibility` 项记录原 Zelo 完整提交、目录和文件集摘要；准备工具逐项核对，缺件或字节变化即停止。Shared、原后台和所需数据读口随普通组合选择，旧服务端只随显式 AI 选择。这些固定快照保持旧出口与业务行为，不自动跟随底座的公共 SDK 更新。
+旧 Shared 与 AI 兼容源码由本仓的 `workspace/packages/{shared,ai-native-server,ai-native-admin,ai-native-data}` 承接。[来源清单](https://github.com/JinPen-G/Zelo-rental-core/blob/0dc7ec61e7f3bd758f873c6eb75ad14a89f25853/rental.source.json)的 `compatibility` 项记录原 Zelo 完整提交、目录和文件集摘要；准备工具逐项核对，缺件或字节变化即停止。Shared、原后台和所需数据读口随普通组合选择，旧服务端只随显式 AI 选择。这些固定快照保持旧出口与业务行为，不自动跟随底座的公共 SDK 更新。
 
 显式公共保留组合仍从同次固定 Zelo 源编译公共服务端 `0.2.1`，仅供 `rental-ai-adapters` 解析；旧宿主继续解析本仓的 `0.1.0`。新装公共 AI 数据也从固定 Zelo 源生成，旧数据兼容包 `0.1.1` 保留原读口与历史迁移。更新兼容快照须同时核原调用者、来源摘要与依赖锁，不能改历史 SQL 或拿新 initial 替代旧账。新清单须搭配已支持 `compatibility` 角色的 Zelo 工具提交；旧工具会拒绝该角色。
 
 在 `full` 组合中，四端分别使用 `npm run build:tenant-website`、`npm run build:enterprise-portal`、`npm run build:miniprogram` 和 `npm run build:staff-miniprogram`。官网和企业门户的开发入口为 `npm run dev:tenant-website`、`npm run dev:enterprise-portal`。各端仍须满足原构建前置和部署锁校验。
 
-[独立开发 CI](.github/workflows/development-ci.yml) 使用工作流中固定的 Zelo 提交，编译本次 Rental 提交的普通 API、后台和四端。报告记录两仓来源、依赖锁和编译产物摘要，只用于开发验证；正式发行仍须按下节准备固定版本、部署锁和运行产物。
+[独立开发 CI](https://github.com/JinPen-G/Zelo-rental-core/blob/0dc7ec61e7f3bd758f873c6eb75ad14a89f25853/.github/workflows/development-ci.yml) 使用工作流中固定的 Zelo 提交，编译本次 Rental 提交的普通 API、后台和四端。报告记录两仓来源、依赖锁和编译产物摘要，只用于开发验证；正式发行仍须按下节准备固定版本、部署锁和运行产物。
 
 要在本地运行普通 API，使用含 `--development` 入口的固定 Zelo 工具生成[开发运行包](../../apps/rental-api/README.md#固定双仓普通开发运行包)。该包可在专用新 MySQL 上初始化并启动；它不适用于已有库升级，也不能进入正式部署。后台和四端由同一对固定提交准备。
 
@@ -193,7 +207,7 @@ node tools/prepare-workspace.cjs --framework-repo "<底座目录>" --repository 
 
 在准备命令中选择 `--profile full --with-tests`，并使用支持该选项的固定 Zelo 提交。此选项只接受开发模式，加入 [test](test) 中七份原材料、固定底座的离线守卫和工单示例；企业门户仍从本仓读取。默认开发组合与正式发行不携带测试。
 
-[源码清单](rental.source.json) 的 `verification` 还登记了 [workspace/tests](../../tests) 和 [workspace/scripts](../../scripts)。显式开发组合将它们按固定独立提交的原字节投影到根 `tests/`、`scripts/`，每个文件的来源与摘要写入 `development.workspace.json`。材料不能覆盖底座构建脚本或离线守卫，也不会自动加入测试命令。
+[源码清单](https://github.com/JinPen-G/Zelo-rental-core/blob/0dc7ec61e7f3bd758f873c6eb75ad14a89f25853/rental.source.json) 的 `verification` 还登记了 [workspace/tests](../../tests) 和 [workspace/scripts](../../scripts)。显式开发组合将它们按固定独立提交的原字节投影到根 `tests/`、`scripts/`，每个文件的来源与摘要写入 `development.workspace.json`。材料不能覆盖底座构建脚本或离线守卫，也不会自动加入测试命令。
 
 这些迁入材料包含业务回归、辅助 fixture 和历史运维脚本。运行单项前需核对它实际需要的 helper、宿主与数据库；迁入本身不表示所有入口已经适配完成。仍针对完整旧组合的入口以固定 Zelo `46db0945dee92ac916f7265e95948943fc8b641d` 保留，报价、资金、企业与批准等当前业务回归继续接独立宿主，不以历史版本代替当前验证。
 

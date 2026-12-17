@@ -28,13 +28,15 @@ export default defineConfig(({ mode, command }) => {
     throw new Error("源码开发须使用当前工作区 dev:prepare 的部署锁");
   const lock = CoreDeploymentLockSchema.parse(JSON.parse(readFileSync(lockFile, "utf8")));
   const crm = lock.cores.find(pin => pin.manifest.id === "crm");
+  const multimodalPin = lock.cores.find(pin => pin.manifest.id === "multimodal");
   if (source && source.receipt.cores.some((core: { id: string; version: string }) =>
     lock.cores.find(pin => pin.manifest.id === core.id)?.manifest.version !== core.version))
     throw new Error("源码版本和开发部署锁不一致，请重新 dev:prepare");
   if (!crm || crm.manifest.scope.kind !== "tenant" || lock.dataCapabilities?.length
-    || collaboration && (lock.cores.length !== 2 || !lock.cores.some(pin => pin.manifest.id === "rental"))
+    || collaboration && (!lock.cores.some(pin => pin.manifest.id === "rental")
+      || lock.cores.some(pin => !["rental", "crm", "multimodal"].includes(pin.manifest.id)))
     || !collaboration && lock.cores.length !== 1)
-    throw new Error("CRM后台须选择单CRM，或显式rental-collaboration模式的固定Rental＋CRM组合");
+    throw new Error("CRM后台须选择单CRM，或显式选择Rental＋CRM及可选的多式联运固定包");
   const require = createRequire(import.meta.url);
   const packageRoot = resolve(dirname(require.resolve("@rental-os/crm-core")), "..");
   const { root, manifest } = source ? { root: packageRoot, manifest: crm.manifest }
@@ -43,11 +45,22 @@ export default defineConfig(({ mode, command }) => {
     const rentalRoot = resolve(dirname(require.resolve("@rental-os/rental-core")), "..");
     requireCorePackagePin(rentalRoot, lock.cores.find(pin => pin.manifest.id === "rental")!, lock.platform.versions);
   }
+  if (multimodalPin) {
+    const multimodalRoot = resolve(dirname(require.resolve("@rental-os/multimodal-core")), "..");
+    if (!source) requireCorePackagePin(multimodalRoot, multimodalPin, lock.platform.versions);
+    if (!multimodalPin.manifest.entries.admin
+      || resolve(require.resolve("@rental-os/multimodal-core/admin")) !== resolve(multimodalRoot, multimodalPin.manifest.entries.admin))
+      throw new Error("多式联运后台正式出口与已核定清单入口不一致");
+  }
   if (!manifest.entries.admin || resolve(require.resolve("@rental-os/crm-core/admin")) !== resolve(root, manifest.entries.admin))
     throw new Error("CRM 后台正式出口与已核定清单入口不一致");
   const port = Number(process.env.PORT ?? 5180);
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error("PORT 须为有效的后台开发端口");
   const platform = platformAdminVite(), virtual = "\0crm-core-manifest";
+  // Only this trusted host chooses optional imports. A manifest never supplies an executable module path.
+  const multimodalModule = multimodalPin
+    ? `import { createMultimodalAdmin } from "@rental-os/multimodal-core/admin"; export const multimodal = { manifest: ${JSON.stringify(multimodalPin.manifest)}, contribution: createMultimodalAdmin() };`
+    : "export const multimodal = null;";
   return {
     envDir: false,
     publicDir: platform.publicDir,
@@ -55,9 +68,9 @@ export default defineConfig(({ mode, command }) => {
     define: publicEnvironmentDefinitions("admin", env),
     plugins: [...platform.plugins, { name: "crm-core-manifest",
       resolveId: (source: string) => source === "virtual:crm-core-manifest" ? virtual : undefined,
-      load: (id: string) => id === virtual ? `export default ${JSON.stringify(manifest)}; export const collaboration = ${collaboration}; export const rental = ${JSON.stringify(collaboration ? lock.cores.find(pin => pin.manifest.id === "rental")!.manifest : null)};` : undefined,
+      load: (id: string) => id === virtual ? `${multimodalModule} export default ${JSON.stringify(manifest)}; export const collaboration = ${collaboration}; export const rental = ${JSON.stringify(collaboration ? lock.cores.find(pin => pin.manifest.id === "rental")!.manifest : null)};` : undefined,
       transformIndexHtml: { order: "pre", handler: (html: string) => collaboration
-        ? html.replace('src="/src/main.tsx"', 'src="/src/rental-collaboration-main.tsx"').replace("Zelo · CRM", "Zelo · Rental 与 CRM") : html }
+        ? html.replace('src="/src/main.tsx"', 'src="/src/rental-collaboration-main.tsx"').replace("Zelo · CRM", "Zelo · 业务管理") : html }
     }, tailwindcss(), react()],
     css: { postcss: { plugins: platform.postcss } },
     resolve: { alias: [...source?.aliases ?? [], ...Object.entries(platform.alias).map(([find, replacement]) => ({ find, replacement }))],
@@ -73,8 +86,10 @@ export default defineConfig(({ mode, command }) => {
       "@rental-os/platform-core-host/core-package-ports",
       "@rental-os/platform-core-host/core-package-selection/protocol", "@rental-os/platform-core-host/core-package-preparation/protocol",
       "@rental-os/platform-core-host/core-package-source-protocol",
+      ...(collaboration ? ["@rental-os/rental-core/ai"] : []),
+      ...(multimodalPin ? ["@rental-os/multimodal-core/contracts", "@rental-os/multimodal-core/http"] : []),
       "@rental-os/crm-core/contracts", "@rental-os/crm-core/timeline-contracts", "@rental-os/crm-core/opportunity-contracts", "@rental-os/platform-contracts",
-      "@rental-os/platform-contracts/automation", "@rental-os/platform-contracts/commerce",
+      "@rental-os/platform-contracts/automation", "@rental-os/platform-contracts/commerce", "@rental-os/platform-contracts/ai-work-center",
       "@rental-os/platform-contracts/service-identities", "@rental-os/platform-contracts/federation",
       "@rental-os/platform-contracts/external-webhooks", "@rental-os/platform-contracts/connectors",
       "@rental-os/platform-contracts/rich-text", "@rental-os/platform-contracts/subscription"

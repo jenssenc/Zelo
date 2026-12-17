@@ -2,13 +2,16 @@
  * 经营空间只从已验证会话取得，地址与通知内容仅用于定位登记目标。 */
 import { matchRoutes } from "react-router-dom";
 import {
+  canReadCorePage,
   canUseCorePage,
+  coreOriginalReadPage,
   corePageKey,
   resolveCorePageLocation,
   type CoreRegisteredPage,
   type CoreScopeReference,
   type CoreSessionContext,
 } from "@rental-os/core-contracts";
+import { isAiTaskMetadataQuery } from "@rental-os/platform-contracts";
 import type { CoreRouteAlias, CoreRouteComponent } from "@rental-os/platform-admin/core";
 import { RENTAL_CORE_ID, RENTAL_WORKSPACE_CONTAINER_TYPE } from "@rental-os/rental-core";
 import type { RentalBrowserAdminSession } from "./browser";
@@ -63,10 +66,11 @@ export function createRentalNavigation(
       const matched = matchRoutes(routes, url.pathname)?.at(-1);
       if (!matched) return undefined;
       const page = matched.route.handle;
+      if (pages.get(page.key) !== page) return undefined;
       const params = Object.fromEntries([...page.path.matchAll(/:([a-z][a-zA-Z0-9]*)/g)]
         .map(match => [match[1], matched.params[match[1]]])) as Record<string, string>;
       const path = resolveCorePageLocation(pages, { coreId: page.coreId, pageId: page.definition.id, params });
-      return { page, href: `${path}${url.search}${url.hash}`, search: url.search, hash: url.hash };
+      return { page, params, href: `${path}${url.search}${url.hash}`, search: url.search, hash: url.hash };
     } catch {
       return undefined;
     }
@@ -86,17 +90,22 @@ export function createRentalNavigation(
       ? { type: RENTAL_WORKSPACE_CONTAINER_TYPE, id: auth.currentWorkspaceId } : undefined;
   }
 
-  function canAccessPage(pageId: string, auth: RentalNotificationAuth): boolean {
-    if (!auth.sessionVerified || !auth.token || !auth.tenant?.tenantId
-      || !auth.user?.id || auth.user.isSaasAdmin) return false;
-    const page = pages.get(corePageKey(RENTAL_CORE_ID, pageId));
-    if (!page || (!tenantScoped(pageId) && !auth.currentWorkspaceId)) return false;
+  function currentPageContext(page: CoreRegisteredPage<CoreRouteComponent>, auth: RentalNotificationAuth) {
+    if (auth !== session.useAuthStore.getState() || !auth.sessionVerified || !auth.token || !auth.tenant?.tenantId
+      || !auth.user?.id || auth.user.isSaasAdmin || auth.user.mustChangePassword
+      || pages.get(page.key) !== page || (!tenantScoped(page.definition.id) && !auth.currentWorkspaceId)) return undefined;
     const query = session.queryClient.getQueryState<CoreSessionContext>([
       "platform-core-session", session.currentSessionEpoch(), auth.tenant.tenantId, auth.user.id,
     ]);
     const context = query?.status === "success" && !query.error ? query.data : undefined;
-    return Boolean(context && context.tenantId === auth.tenant.tenantId && context.subjectId === auth.user.id
-      && canUseCorePage(context, page.coreId, page.definition.permissions));
+    return context?.tenantId === auth.tenant.tenantId && context.subjectId === auth.user.id ? context : undefined;
+  }
+
+  function canAccessPage(pageId: string, auth: RentalNotificationAuth): boolean {
+    const page = pages.get(corePageKey(RENTAL_CORE_ID, pageId));
+    if (!page || page.definition.purpose === "original_read") return false;
+    const context = currentPageContext(page, auth);
+    return Boolean(context && canUseCorePage(context, page.coreId, page.definition.permissions));
   }
 
   function resolveNoticeHref(item: Notice, auth: RentalNotificationAuth): string | null {
@@ -109,8 +118,19 @@ export function createRentalNavigation(
         return null;
       }
     }
-    if (!target || !canAccessPage(target.page.definition.id, auth)) return null;
-    return target.href;
+    if (!target) return null;
+    if (canAccessPage(target.page.definition.id, auth)) return target.href;
+    if (item.workOrderId || item.demo || item.threadId
+      || (target.page.definition.purpose !== "original_read" && target.page.definition.id !== "ai-tasks")) return null;
+    const original = coreOriginalReadPage(pages, target.page);
+    const context = original && currentPageContext(original, auth);
+    if (!original || !context || !canReadCorePage(context, original)) return null;
+    // The original reader will reauthorize this exact task. Never replay a
+    // notification's other query intent into the independent history page.
+    const tasks = new URLSearchParams(target.search).getAll("taskId");
+    if (tasks.length !== 1 || !isAiTaskMetadataQuery({ taskIds: tasks })) return null;
+    const path = resolveCorePageLocation(pages, { coreId: original.coreId, pageId: original.definition.id, params: target.params });
+    return `${path}?taskId=${encodeURIComponent(tasks[0])}`;
   }
 
   return {

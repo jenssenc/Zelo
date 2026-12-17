@@ -167,6 +167,9 @@ export function composeHumanQuoteOrder(dependencies: HumanQuoteOrderDependencies
       return freezeOriginalInput({ selection: old.ref, original: input.original, context: original.context,
         scopeId: task.scopeId,
         candidate, originalInput: reference, originalHash: original.receipt.contentHash,
+        // Internal immutable source, never a new client-selected route. The
+        // original content hash already covers this model choice.
+        originalRequest: original.request, originalReceipt: original.receipt,
         reason: eligibility?.state, sourceHash: requestFingerprint({ selection: old.ref, original: input.original,
           originalHash: original.receipt.contentHash, candidateHash: requestFingerprint(candidate) }), intent: input.intent });
     },

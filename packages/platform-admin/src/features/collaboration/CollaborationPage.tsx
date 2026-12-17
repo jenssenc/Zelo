@@ -255,7 +255,7 @@ function Overview() {
   const api = useCollaborationApi(), runtime = useAdminRuntime(), text = useText(), navigate = useNavigate();
   const [cursor, setCursor] = useState<string>(), [view, setView] = useState("runs");
   const query = useQuery({ queryKey: ["collaboration", runtime.currentSessionEpoch(), "runs", cursor], queryFn: ({ signal }) => api.runs(cursor, signal), enabled: view === "runs" });
-  return <><Tabs activeKey={view} onChange={setView} items={[{ key: "runs", label: text("协作记录", "Collaborations") }, { key: "mappings", label: text("显式关联", "Mappings") }]} />
+  return <><Tabs activeKey={view} onChange={setView} items={[{ key: "runs", label: text("协作记录", "Collaborations") }, { key: "mappings", label: text("业务关联", "Business mappings") }]} />
     {view === "mappings" ? <MappingPanel /> : <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()}>
       <Table<CollaborationRun> rowKey="id" dataSource={query.data?.rows ?? []} pagination={false} columns={[
         { title: text("来源对象", "Source object"), render: (_, row) => row.source.objectId },
@@ -273,6 +273,6 @@ export function CollaborationPage() {
   const identity = JSON.stringify([runtime.currentSessionEpoch(), user?.id, user?.permissions, user?.dataScope]);
   if (!sessionVerified || !canManageCollaboration(user)) return <Result status="403" title={text("需要当前租户协作管理权限", "Current tenant collaboration permission required")} />;
   const match = location.pathname.match(/^\/settings\/collaboration\/runs\/([a-zA-Z0-9_.:-]+)$/u);
-  return <div className={styles.stack} key={identity}><PageHeading brandName={resolveAdminBrandName(tenant, user)} title={text("跨Core协作", "Cross-Core collaboration")} />
+  return <div className={styles.stack} key={identity}><PageHeading brandName={resolveAdminBrandName(tenant, user)} title={text("业务协作", "Business collaboration")} />
     {match ? <RunDetail key={match[1]} id={match[1]} /> : location.pathname === COLLABORATION_PAGE_PATH ? <Overview /> : <Result status="404" title="404" />}</div>;
 }

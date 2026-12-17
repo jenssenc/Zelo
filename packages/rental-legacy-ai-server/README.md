@@ -4,7 +4,75 @@
 
 通用任务 Runner 已由[公共服务出口](../platform-server/src/ai-runtime/README.md)持有。本包的原 Runner 路径转接同一类和端口；其他 Core 可从公共出口供给自己的受控业务与存储参加者，无需加载 Rental 场景。完整请求工厂、所选数据、Gateway与业务适配继续按下面的实际宿主范围装配。
 
+明确保存报价的 Task 完成已通过[公共原输入交付接点](../ai-native-server/README.md#原输入交付的-core-接入)办理；[Rental适配](src/runtime/scenes/saved-quote-completion.ts)只提供原报价权限、输入和回答谱系及旧事件兼容读取。事务边界和 Task 错误类从公共正式出口再导出，保证参加者及 `instanceof` 的同一身份；Task／Run CAS、原计量和新完成见证不复制到业务包。原读口不回填旧事件或重发报价，真实数据库验收仍按宿主办理。
+
 排序请求摘要从 `@rental-os/platform-contracts/request-fingerprint` 使用，原 Rental 幂等出口再导出同一函数。[公共实现](../platform-contracts/src/request-fingerprint.ts)保留已保存摘要的排序与 JSON 语义。摘要用于内容绑定；当前权限、业务执行和原操作收据仍由各自真实参加者核对。
+
+## 原业务会话的标准能力绑定
+
+[能力绑定参加者](src/runtime/core-conversation-bindings.ts)复用原 `AiConversation`、轮次和原请求，不另建会话存储或执行账。所选宿主将同一个参加者放在 `transactions.coreConversationBindings`，供[会话仓储](src/runtime/conversation.repository.ts)、[原请求组合](src/runtime/scenes/original-scenes.composition.ts)及[任务事务](src/runtime/task-center-transactions.ts)消费。创建请求只选择准确的 Core／模板版本；原创建事务核当前员工分配、模板与实际场景后，在新会话头保存版本和绑定，再写原操作收据。持久化只允许没有轮次及创建收据的新头，不回填或改绑旧会话。
+
+`createAiCoreConversationBindings(authority, policies)` 必须同时提供实际的范围、原请求与逐工具政策消费者。所选宿主在准确的正文数据库实例上一次绑定该参加者；原会话、TaskCenter 及其请求工厂从同一实例取回，不能各建一份或以缺省 adapter 代替。此映射只固定组合身份，不缓存成员、当前配置或授权。
+
+新轮次、原请求元数据消费、Task 创建以及 Task／Step／Gateway 的新工作事务重核同一原会话绑定和当前企业配置。无参加者时，在原事务直接读取会话元数据，已绑定的原请求明确拒绝继续；旧生成 Client 漏掉绑定字段也不能按旧协议降级。真正没有绑定列的历史数据仍按原来源与权限处理。停止／拒绝、历史和 unknown 核对仍沿原控制、读权和原键，不因停用模板重新受理或删除收据。归档或删除会话本身不取消原 Task。
+
+原 `list` 读口接受可选 `capabilityPreset`，按原不可变绑定的 Core／模板／版本过滤后再取稳定游标页，包括游标锚点。已绑定的列表摘要与详情返回安全 `capabilityBinding` 和原 `capabilityVersion`；历史无绑定记录不补造这些字段。投影先核原租户、operator 主体、会话拥有者和原读权，不要求用当前模板授权来替代历史读权。[会话仓储](src/runtime/conversation.repository.ts)与[响应校验](src/runtime/conversation-contract.ts)保持同一严格合同；读取不创建轮次、运行或新模型调用。
+
+逐工具约束通过同一参加者的 `readOriginalToolIn` 读取原输入→轮次→会话及当前模板，核准确工具代码、版本和绑定。[步骤启动](src/runtime/task-step-transition.repository.ts)在原 CAS 前提供真实 Step；[效果执行](src/runtime/runner/task-measured-effects.ts)在调用及 count-token 准备前使用原 Run 的短事务检查。原 [Provider 派发检查](src/runtime/task-provider-dispatch.ts)在 Vault 等待之后复核同一 Invocation 的 Step，不能换工具版本或改用其他对话避开企业限制。
+
+[工具政策适配](src/runtime/core-conversation-tool-policy.ts)只读原计划与累计资源账。资源键采用原 `aiTaskRunnerLimitsSchema` 的 `maxSteps/maxCalls/maxConcurrent/maxTotalMs/maxStepMs/maxOutputBytes`；累计账的对应单位沿原 `PersistedPlanResourcePolicySource`，`maxTotalMs` 对应活动毫秒。企业收紧后，超出当前限制的原计划或 Task 账上限阻止新工作，不改原计划、已用／预占、原键或收据。未知资源键拒绝，查不到账不解释为零消耗，后续初始化／预占仍由原仓储裁定。企业追加审批时只有原三个确认流程可消费：订单、通知设置、会员档案的受控提交；读／模型工具尚无原批准消费者时保持不可用，不用系统提示词或模拟批准补齐。
+
+实际 [Rental 范围与模型消费者](src/runtime/rental-core-conversation-policies.ts)核原 operator 身份、准确 WORKSPACE scope、原请求内容／修订／期限及 Step→Task→Run→原输入关系。原订单范围使用现有 `lockOrder/findOrder` 的当前可见性；模型输入采用原 `parseTaskModelInput` 与摘要校验，并复用原 Gateway 当前 profile 检查，再按模板允许的模式与角色取交集。此处不创造 ALS、委托、模型路由或预算，不读取凭据或调用 Provider。
+
+[标准模板生产者](src/runtime/rental-standard-conversations.ts)从同一原 Runtime 发布配置生成准确工具 schema、场景与模型政策。订单读取使用原订单事实合同，目录使用原投影 schema；可用量和开业读取共用原服务返回的有界投影校验。模型输入仍由原解析器核定，结果采用原 Gateway 校验。政策 ID 包含完整定义摘要，避免同名政策变化后旧模板摘要仍然有效。可信宿主源码只选择已有模板、模型模式／角色和明确的原资源上限，不接受调用方替换可执行 schema 或填入新工具。
+
+租赁方案模板同时声明原`rental.quote.preview`报价、`rental.quote.receipt`、`rental.order.commit`及`rental.order.receipt`。报价／结果读取是原服务器端口，不能作为任意模型工具派发或伪造Step；建单继续使用原确认执行器、准确Step、Proposal批准和消费事务。模板保留原参数／Core依据与人工审批检查点、原幂等及恢复能力。选择该模板还须显式启用同次发布的`quoteOrderExecution`，其原Runner上限不得超过所选模板上限；共用原配置解析，不因模型启用自动打开建单。模板内容变化会改变摘要，旧配置和旧会话不因此扩大权限，管理员须按实际模板明确核对，历史原记录不回填。
+
+原三个模型工厂与生产者共用 [发布配置校验](src/runtime/scene-model-configuration.ts)；显式标准宿主将同一不可变发布快照交给原 DI 配置工厂。没有选择标准能力的宿主保留原配置读取及缺省关闭行为。没有启用原会话／对应模型配置、配置无效或资源上限缺失时，显式标准选择拒绝；这不初始化场景／任务政策、企业分配、profile、价格或预算。
+
+启用须配对[公共 AI 数据候选](../ai-native-data/README.md)及实际生成 Client 的 `capabilityVersion`／`coreAiBinding` 字段，核原迁移账和物理结构。当前 [新装宿主](../../apps/rental-api/src/ai-app.module.ts)支持源码显式传入 `standardConversations` 并绑定同一企业配置权威；默认启动叶不传此选择。参加者只消费当前原 Rental operator 场景，其他 Core、额外审批及后台 Worker 主体仍须各自实际消费者，不能伪造人类 ALS。原支付／事实适配器共用 `@rental-os/rental-core/server-fact-context`，服务身份不能进入人类业务入口。
+
+## 人工模型选择与原受理
+
+原会话的 `models` 只读入口由[会话请求工厂](src/runtime/conversation.application.ts)和[同源合同](../shared/src/ai-conversation-draft.ts)共同登记。先核原场景政策、当前权益、拥有者与准确模板，再在同一原身份事务中读取[模型目录](src/runtime/conversation-model-catalogue.ts)。目录复用原配置、Router和[原能力收据](src/configuration/text-capability-evidence.reader.ts)；`verifyIn`只将原核验加入调用方的Native，不开嵌套事务、解密凭据或探测Provider。配置就绪和已核能力不是预算预占或执行许可。
+
+组织模式只投影组织策略，平台模型与供应商保持私有；BYOK只列当前配置允许、原协议可消费且能力证据有效的模型。原Router的默认赢家也必须就绪，不能因为后来有可用profile而伪称默认策略可执行。目录与新轮次受理共用当前模板、企业配置、空间、模式及政策摘要；原选择失效返回拒绝，不静默换模型。
+
+新标准轮次将 `modelSelection` 保存在原请求JSON中，业务工具仍只消费原`input`。历史没有选择的请求保持原载荷和摘要，既有请求不回填；原请求重发／修订必须保留原选择，不能通过省略字段改为自动路由。[Task Gateway](src/runtime/task-model-gateway.composition.ts)从原`scene-request`创建键和完整原请求读取选择，原输入缺失或损坏不回退默认。补充信息和模型控制的同Task后继共用该来源，不能通过HTTP或宿主Gateway选项替换原选择。实际调用配置及费用来源继续由原Step／Invocation和财务账保存；聊天中的后续选择不改写这些原记录。
+
+受理前若选择失效，在原`AiConversationOperation`中以`reject_model`保存该原admission键、输入摘要和预期修订，不创建轮次、Task或模型调用。`admission-reject:`是该记录的服务端保留键前缀，用户生命周期写入不得占用；原操作只读格式保持。拒绝与原关联共用会话头锁，原关联会再次检查该关闭记录，不能有另一份同键请求穿过拒绝。`admission`只读入口返回原拒绝结果；客户端仅在核对准确键／摘要／修订后关闭本次受理日志。写入或交付应答未知时仍按原键核对，查不到轮次、TTL或普通异常不证明拒绝或可换键重发。
+
+该能力仍要求同版标准宿主、实际公共AI数据／Client、原模型发布、企业分配、场景和预算政策。其他Core与公共诊断工作中心须提供其自己的当前政策消费者，不能借此加载Rental身份或假定模型可用。
+
+## 人工报价修订与原记录
+
+原TaskCenter的`plans`操作通过[计划读取适配](src/runtime/task-center-plan.reader.ts)复用公共TaskPlanObservationReader，要求同一所选数据库、当前原Task权限和原输入证明。原人类目标只从准确quote_goal请求投影，正文清理后不从模型或模板回填；保存计划不读取今天的模型或计划政策。原 `taskId` 请求保持不变。`original_goal_labels` 视图只接受最多20个准确的本人Task及其修订和场景版本，复核原元数据、事件、终态步骤读策略与原输入，按最早策略期限返回单行短名称；不读取整份计划，也不向参与关系投影名称正文。Controller、Guard、OpenAPI与宿主审计共用原只读入口，不领取租约、不准备输入、不调用模型或批准业务。新旧宿主未配对时，原元数据／结果仍独立可读。
+
+[标准会话的目标与版本图](src/runtime/core-conversation-goal-plan.ts)由原计划输入权威在同一所选数据库和 Task 事务中产生，存入原 Run 的计划 JSON。根 Task 的目标绑定只指向准确原输入；目标正文、金额或模型答案不会复制成新的计划事实。冻结范围、资源来源、能力／工具版本、Core 检查点和强制审批与原计划逐项核同，新 Run 不取得新的累计额度。既有未扩展计划不回填，已有计划不改写。
+
+当前生产者仅支持原成功父 Run 的人工补充、模型修订及业务阶段继续。保留节点须关联准确原 Step 和完整结果 Artifact，核原 actionId、输入指纹、内容摘要及计量；只有 resultRef 或成功状态不足以通过。已完成／unknown 节点的结构冻结由公共合同校验，失败或未知父运行不能通过本入口重派。任意局部重规划及整目标人工接管尚不由此生产者提供；完成条件由下述原证据读口核验，图和模板声明不代表已批准或已交付。
+
+报价原输入可明确选择 `saved_quote`（保存报价）或 `approved_order`（经审批建单），选择与原请求摘要一同冻结，修订不能省略或扩大已有选择。前者声明原报价保存条件，后者另外声明原审批建单条件；缺少选择的历史请求继续原业务流程，目标条件保持待澄清，不从模型文字推断。计划观察保留根 Run 的 `goalSpec`，未发布后继运行计划时仍可展示原目标与交付条件，不把当前 Run 的空计划解释为目标丢失。
+
+TaskCenter的`verification`通过[交付条件读者](src/runtime/task-center-goal-verification.reader.ts)核保存计划已声明的条件，复用原Task结果仓储、当前来源复验模型读口及独立Core收据读口。它从准确原图选该能力的最新有效节点，不接受客户端的计划、条件、来源或证据。原结果的Step／Run／摘要与登记投影相符，并由原场景重新核事实、输入／调用及源ACL后，才记录“分析成果可读取”；原建单条件仅凭准确原Core收据核实，不能由Step成功或模型文字替代。
+
+该读者现为[公共目标核验](../ai-native-server/README.md#目标结果核验的-core-接入)的 Rental 来源装配。仅登记原 `0.2.2` 能力版本的分析、报价和订单证据及准确工具版本；保留这份历史映射，后续 Core 版本须明确兼容登记。计划／步骤索引、Artifact 读取、单条件合同与交付前复读由公共层提供；报价和订单事实及 ACL 仍由本 Core 原读口负责。交付前某个来源失败只撤下该条件，权限拒绝或 Task／计划变化仍撤回整份观察。原 Controller、Guard、查询／响应和5秒读取窗口不变，未接入的 Core 不借 Rental 读取器获得权限。
+
+已核实结果返回前再次核原来源和整份计划／Task水位，身份或依据变化拒绝交付混合观察。原输入清理在订单、开业和报价三场景均表示内容已清理，不从图回填；部分来源故障保留其他独立条件，但不得声称全部满足。[报价证据读者](src/runtime/task-center-quote-verification.reader.ts)按原请求或最新原回答定位 Core 报价操作；证据类型为 `original_input_core_receipt`，不伪造报价 Step。已过期的不可变报价仅证明曾保存，不恢复报价有效期或建单权。当前支持原分析成果、明确的报价保存及原审批建单条件；其他 Core／外部终态缺原参加者时不可核实。Controller、封闭 schema、OpenAPI、原 Guard 和所选宿主审计配对，沿原5秒读取边界，不扩大超时、领取租约、调用模型、批准、重试或更改 Task。实际数据库、耗时及业务链仍须所选宿主验收。
+
+[报价修订组合](src/runtime/scenes/quote-reissue.composition.ts)继续使用原人工资格、候选核对、请求、报价、选单和审批流程。新请求继承旧请求保存的准确模型选择；模型、模板或企业限制不再允许时拒绝新工作，不换默认模型。旧请求过期不被续期，新请求取得自己的有效期和原记录，旧任务、旧提案及批准保持原位。
+
+标准请求在原保存事务中复用[会话仓储](src/runtime/conversation.repository.ts)的创建和轮次关联算法，保存独立会话、不可变模板绑定、轮次及原修订标记。提交后才沿原入口创建Task和准备其策略；报价、选单、新提案与批准仍分别办理。已经提交的请求只能核对原标记和关联，不补建缺失绑定；旧标记按原格式读取。没有标准祖先的历史请求不被改绑成新模板。
+
+[原请求仓储](src/runtime/task-request/prisma-original-request.repository.ts)在关联回调后重核当前原请求绑定；只写审计标记不能替代模型及模板检查。恢复读取核对原创建操作、轮次、请求摘要和模型选择，不创建任务、不重发报价，也不要求今天的模型可调用。新任务的准备状态还检查当前模板是否允许准确的`rental.order.commit`工具；读取／分析模板不会仅因任务策略存在就被标为可启动建单。此判断不代替实际Step、原批准、资源限制和Core执行围栏。
+
+原报价确认及补充条件后的报价确认共用`prepareQuotePersistence`和`assertQuotePersistenceIn`。准备阶段核当前原请求／模板，Core落库前在自己的原事务复核同一绑定、报价工具、原参数／依据和期限；追加Proposal审批却缺实际报价审批消费者时保持不可用，参数确认不能冒充Proposal批准。补充条件的原Task／Run／回答谱系在最终事务锁定并重核，后来的问题、计划、运行或取消使旧材料失效。该受控路径不在最终参加者前隐式初始化经营配置，Core仍独占金额与库存计算、报价原键和提交。
+
+对于明确 `saved_quote` 的原回答后继，[报价完成参加者](src/runtime/scenes/saved-quote-completion.ts)只允许尚未准备、领取租约或开始工作的后继 Run。它在 Core 新报价的同一事务内关闭该 Run 和 Task，并通过原 CAS／事件保存准确输入、回答和报价见证；任一步失败一并回滚。原 Task 事务参加者在 Core 父锁之前进入，原正文 codec 对同一 native 返回同一视图，避免在 Workspace 锁之后升级 Tenant 锁；最后再次复验当前授权。累计资源与原计量必须可核，不生成模型调用、合成 Step、订单、批准或财务结清。
+
+只保存报价的原请求拒绝新选单及建单。明确交付条件却缺原参数问题消费者时保持不可用，不能把模型结束当业务交付。普通直接报价仍只保存报价，不隐式关闭模型 Task。确认响应及独立历史收据读口分别返回完成已观察或未核实；查到报价但没有准确完成事件时不补写事件、不重报、不猜任务完成。失应答沿同一原操作读取恢复。
+
+原[建单提案准备](src/runtime/approval-execution/approved-order-preparation.service.ts)按准确Step加入现有任务围栏；[批准消费参加者](src/runtime/prisma-approval-consumption.repository.ts)在Core原事务检查同一数据实例的会话绑定、准确工具和资源限制，再沿原批准消费与Core提交。独立原收据读取不进入这类新工作检查。原[确认执行器](src/runtime/approval-execution/approved-order-waiting.executor.ts)共用其已有输入结构和输出材料校验；成功材料只有原业务结果定位，仍须原订单结果读取证明，等待、拒绝、取消和unknown不会变成已建单。
 
 ## 公共事务出口
 
@@ -76,13 +144,45 @@
 
 附加出口提供[原提案、批准和消费](src/approval-persistence.ts)、[知识存储](src/knowledge-persistence.ts)、[平台正文保留](src/platform-retention.ts)和[Task 事件观察](src/task-observation.ts)，以及给 Core 宿主使用的[窄事务及结果参加者](src/runtime/public-rental-adapter-ports.ts)。宿主注册原对象 ACL、批准依据、文件来源和同事务业务效果后，才能开放相应入口。Rental 工具枚举及效果确认继续由 Rental 注册，公共投影不携带 Rental 或旧 Shared。旧导入与历史收据沿原兼容包装器。
 
-完整原组合宿主从 [服务装配](../../apps/api/src/application-services.module.ts) 使用这些工厂。[独立 AI 宿主](https://github.com/JinPen-G/Zelo-rental-core/blob/dfb929a71e9e5802c0077ca8552f38f7b301f604/workspace/apps/rental-api/src/ai-app.module.ts) 则显式选择 AI 数据贡献，由 [同实例装配](https://github.com/JinPen-G/Zelo-rental-core/blob/dfb929a71e9e5802c0077ca8552f38f7b301f604/workspace/apps/rental-api/src/ai-composition.ts) 提供原 Auth、Guard、Core、数据库和文件权限。只有该宿主 [实际登记并审核的处理器](https://github.com/JinPen-G/Zelo-rental-core/blob/dfb929a71e9e5802c0077ca8552f38f7b301f604/workspace/apps/rental-api/src/ai-http-policy.ts) 才发布为可调用能力；工厂、类型或合同存在不等于该宿主已开放全部 AI 路由。
+当前同仓 [AI 宿主](../../apps/rental-api/src/ai-app.module.ts)显式选择 AI 数据贡献，由[同实例装配](../../apps/rental-api/src/ai-composition.ts)提供原 Auth、Guard、Core、数据库和文件权限。只有该宿主[实际登记并审核的处理器](../../apps/rental-api/src/ai-http-policy.ts)才发布为可调用能力；工厂、类型或合同存在不等于该宿主已开放全部 AI 路由。
 
 [批准订单授权桥](src/runtime/approval-execution/approved-order-route.authority.ts) 在进入隔离 Guard 前捕获原请求权威；完整 Guard 和身份一致性通过后，准备、读取与执行回调恢复同一原 ALS store。原 Task/批准/Core 事务和幂等仍由真实参加者裁定，失应答保持 unknown，不按新键重发。
 
 Task 准入与人工批准/重新准备复用[同一服务政策读取](src/runtime/task-service-admission.ts)。现代 BYOK 的平台金额为零或未配置时，仍核服务开关、场景政策、凭据配置和计划期限；平台付费与旧政策继续按原金额及层级门槛核定。人工批准在其原事务中读取这些政策，并将配置和计划修订绑定到确认依据，独立人工权限、提交前复核和批准消费由原服务执行。
 
 Core 停用后的已有回答及模型结果核对，由宿主 [只读处理器闭集](https://github.com/JinPen-G/Zelo-rental-core/blob/dfb929a71e9e5802c0077ca8552f38f7b301f604/workspace/apps/rental-api/src/ai-http-policy.ts) 明确开放。原读取器仍执行当前主体、Task/Run 来源、原键和对象权限检查；缺结果保持未知。读取不创建任务、不领取新调用、不恢复模型执行，也不恢复已撤销的成员权限。
+
+TaskCenter的`workspace`读口由[原任务定位读取器](src/runtime/task-center-workspace.reader.ts)复验当前原任务读权。已装配会话读取器时，只投影同主体、同空间的原轮次及不可变模板定位。旧宿主未装配会话读口时，仍可交付经原权限核定的任务定位，由登记的原只读页承接。已装配的会话读口失败或定位不一致时报告错误。Guard／同源OpenAPI／宿主只读清单须一起登记。任务列表的状态集合、搜索、时间及最近定位保持原owner和逐任务政策，全部筛选参与游标摘要。
+
+[会员姓名原任务](src/runtime/task-center-profile.reader.ts)由实际安装的原会员入口按其登记的场景版本接入本人任务列表、定位、快照、事件及原审批决定收据。读取当前会员权限、准确原变更和原创建收据；原决定还须核同一 Task、Run、Step 和原提案。列表和续页锚点重新复权，不把临时执行策略到期当成历史撤权。未装配该来源时没有新增原会员历史或收据能力。不会续期、批准或执行；原决定收据不证明姓名已更新。
+
+原任务 `review` 的 `member_profile_approval` 读取复用原确认检查点和审批权限，验证原会员当前资料版本及提案期限，确认尚无决定、消费或提交收据。列表只读提案定位；请求准确提案修订时才返回该次姓名差异。此读取不开放审批或继续；标准任务页按原路径单独读取已取得的原决定与提交收据。
+
+同一 `review` 路径的 [`pending_approval` 视图](src/runtime/task-center-approval.composition.ts)按已获权 Task 定位唯一登记的待确认 Step，从原订单、设置或会员姓名提案读口核对当前原事项。返回前再次核对原提案仍待确认、未记录决定且没有更新修订，只返回定位与期限，无需 `read_events`。页面精确复读审阅材料，决定、继续和业务执行保持原入口。
+
+[`input` 的 `pending_input` 视图](src/runtime/task-center-input.composition.ts)复用原问题及资料权限核对，返回当前 Task 修订与获权问题的编号、修订和期限。表单、候选字段和提交材料不随列表返回；原表单、答复收据和继续请求仍使用各自原合同。
+
+`TaskCenter.business` 的显式 `member_profile_receipt` 视图沿同一原来源，从准确 Task、Run、Step 和冻结变更找到原业务操作，调用原会员收据读取核验当前权限、对象、原批准消费和提交结果。交付前重读该收据和任务依据。指定定位只读该收据及结果修订；无收据或结果待核对都不重发。已证实提交只投影收据编号、结果修订、时间和原会员对象定位，不返回姓名、提案正文或原操作键。普通订单／设置收据格式保持。
+
+原业务收据的步骤定位只返回同一 Task 中经原业务读口再次复权的有限结果。对象失权不返回该定位；暂不可用会标记覆盖不全，Task／步骤版本或原任务读权变化拒绝整组。正文仍由准确原收据读口独立读取，观察到定位不证明业务已提交。
+
+历史读取与新任务入口权限的配对以 [AI_TASK_CENTER_HISTORY_READ_OPERATIONS](../shared/src/ai-task-draft.ts) 的精确操作集合为准。[原 Guard](../rental-core/src/http-auth.ts)从同一宿主合同消费该集合，只对其中已登记的 POST 路由移除粗粒度的新任务入口门禁；登录、当前租户／成员／Core 及各原 Task、动作、业务／来源 ACL 读权仍须通过。其他操作继续要求原入口和执行准入。未提供该声明的旧宿主保留原入口门禁。OpenAPI 的 `authRequired: true`、`permissions: []` 不授予对象读取权，也不会自动改变 Guard；请求工厂、Guard 及文档须配对使用。
+
+[TaskCenter 请求工厂](src/runtime/task-center.application.ts)在宿主 Guard 复验后直接调用上述操作的原读取器。原读权、快照及按原操作键核对收据继续有效；计划、确认历史、补充问题和结果等读取不要求装配新工作事务参加者。宿主仍分别决定按 Task 查历史和持原键核收据的准入。保存补充、作出决定、续跑、取消请求和写入显示计量仍走原写入通路。
+
+`list`、`workspace`、`snapshot` 和 `events` 沿原 Guard 及各自只读策略读取。前三者可通过 `relation` 选择独立的分配、参与或监督读口。所选宿主通过 `relatedReadSources` 提供正式来源，或通过 `persistedRelatedReadPolicies` 按关系登记[持久来源的正式策略](src/runtime/task-center-related-reads.ts)。策略核当前主体、同一 AI 空间、对象和字段范围，读口还按原 Task 动作策略筛选并在交付前复核。仅在请求关系任务时装配关系来源；来源未登记、重复登记或关系存储未就绪时，该来源报告不可用，本人任务继续走原读口。关系定位只打开原只读页，`snapshot` 只返回摘要和明确授权的时间线。分配和撤销由受权宿主使用原事务与审计办理。
+
+当前置认证与范围核对通过，且所选宿主的已登记工厂明确没有提供参与读口时，关系读取的 404 才带 `reason: task_relation_not_configured`。普通 404、无法解析装配、存储读取失败或旧宿主缺少该信号都不能证明未装配；真实获权的空列表保持原正常响应。此信号供原只读列表和定位消费，参与管理接口及权限保持现有合同。
+
+Rental 选装宿主在选定关系迁移并通过原数据和 Core 准入后，登记[显式参与生产者](src/runtime/task-center-participants.ts)。[管理入口](src/runtime/task-center-participants.controller.ts)只供有 `system:ai-task:manage-participants` 精确权限且当前仍分配 Rental Core 的原任务本人使用；权限需经原角色管理明确分配。允许参与前核同租户、同经营空间的有效内部成员及其原 Core 分配，期限不能晚于 `read_metadata`。参与人沿原列表和原只读详情读取摘要；变更成员权限／范围、原任务出处、原读策略修订，或关系到期／撤销后，旧关系不能交付摘要。授予和撤销按关系修订与原 `OperationLog` 同事务提交。应答不明按同一操作键核对；尚未观察不代表未提交。这个生产者只登记参与摘要，分配、监督、时间线、来源正文、收据以及执行仍由各自的原入口与权限处理。
+
+当前主体仍有效时，已核实的单条关系到期、撤回或原读策略失效只移除该行。本人列表也只发布复核通过的记录及续页；已知过期或当前主体明确缺少该 Task 的原策略权限时排除该记录，缺少策略证据或无法读取时报告来源错误。原分页锚点失效时要求该来源重新读取第一页。Rental 本人同意的参与生产者仅适用于 `participant`，分配与组织监督分别要求正式登记的独立生产者和策略。
+
+[原模型调用读取器](src/runtime/model-input/task-model-observation.reader.ts)仅在原结果及来源已经获权后读取原artifact→Step→冻结输入→Invocation。它投影原配置修订及安全模型信息，不读当前profile、凭据或新价格，也不推断已结清。Invocation的intentHash与Step输入指纹职责不同，不能互相替代。旧宿主缺可选参加者时保留原结果读取；缺记录不表示无消耗，损坏关联拒绝投影，费用仍由原账读取。
+
+调用投影仅在 `result`／`task-result` 查询明确携带 `includeModel: true` 时读取并返回。旧查询不新增model字段，避免破坏旧关闭schema的读取器。查询选项从[同源会话合同](src/runtime/conversation-contract.ts)沿[原结果选择器](src/runtime/conversation-task-result.reader.ts)传到TaskCenter；原admission读口仍只接受三字段引用，没有模型选择、任务重发或新计量。
+
+原报价进入选单建单流程后，[模型祖先读取器](src/runtime/conversation-quote-result.reader.ts)按准确 Task／Run、已登记订单步骤、选单、已消费回答／问题及原报价收据定位保留的模型答案。该定位也适用于业务步骤结束后；不要求审批仍有效，不续报价或请求期限，不把当前业务状态当成模型结果。原模型结果及对象权限继续由 TaskCenter 读取器核验，建单成功由[独立业务收据读取器](src/runtime/task-center-business.reader.ts)证明；批准、当前执行权和资金／履约状态不能由这条历史链推断。
 
 ## 入口与调用方
 
@@ -179,7 +279,7 @@ build/lint 使用[显式所选Client编译器](../../scripts/build-selected-pris
 
 独立镜像沿[Rental构建说明](../rental-core/README.md#使用与构建)的[宿主打包入口](../../scripts/package-rental-host.cjs)，显式选择 `--ai enabled` 并追加 `--ai-data-package <完整固定AI数据包绝对目录>`；同时提供原含AI的prepared目录、完整Rental包、公共41与所选248声明。打包消费已经构建的本包 `dist` 与宿主 `dist-ai/ai-main.js`，核完整AI数据包摘要及原58份迁移；缺包、错模式、缺实际运行出口或不同schema均拒绝。Linux镜像内按原锁生成两个专属Client，当前打包不安装、不执行Docker、不迁移，结果始终区分 `imageBuild=not-run` 与 `deployment=pending`。
 
-旧 [出箱入口](../../apps/api/src/modules/ai-native/business-events/prisma-business-failure-outbox.ts)、[归还异常入口](../../apps/api/src/modules/ai-native/business-events/return-exception-source.ts)、[Task 仓储错误](../../apps/api/src/modules/ai-native/ai-task.repository.ts)和[保留策略](../../apps/api/src/modules/ai-native/privacy/retention-policy.ts)再导出同一对象，保留错误 `instanceof` 和出箱 Symbol 身份。
+Runtime 的兼容[出箱入口](src/runtime/business-events/prisma-business-failure-outbox.ts)、[归还异常入口](src/runtime/business-events/return-exception-source.ts)、[Task 仓储错误](src/runtime/ai-task.repository.ts)和[保留策略](src/runtime/privacy/retention-policy.ts)继续使用迁入后的同一对象，保留错误 `instanceof` 和出箱 Symbol 身份。
 
 原 [通知正文维护者](src/runtime/privacy/retention-notification-draft.ts)继续拥有授权重查、scope 锁、未决效果核对、原密文校验、正文 CAS、快照清理和删除账写入。它复用本包的 reader、`metadataSchema`、`sameReceipt` 及原 ID / scope / hash 校验；这些纯函数不授予清理权限。维护服务、知识服务、任务执行器和模型财务账使用迁入的原实现，旧路径不保留第二份逻辑。
 

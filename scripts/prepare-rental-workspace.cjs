@@ -553,6 +553,12 @@ function projectRentalDevelopmentWorkspace(options, platform, rental, api) {
     if (publicRetention && directory === freshHost.target) metadata.dependencies = { ...metadata.dependencies,
       '@rental-os/rental-ai-adapters': '0.1.0' };
     if (directory === publicDataSdk.owner) {
+      // 同仓开发别名只指向本树公共包。独立固定来源必须继续安装已核 vendor SDK，
+      // 不能让同名历史兼容目录或开发 file: 链接进入准备后的工作区。
+      const developmentAlias = metadata.devDependencies?.[publicDataSdk.name];
+      if (developmentAlias !== undefined && developmentAlias !== 'file:../../packages/ai-native-data')
+        throw Error('公共数据 SDK 的同仓开发别名不受支持');
+      delete metadata.devDependencies?.[publicDataSdk.name];
       if (publicAiDataSdk) {
         if (metadata.peerDependencies?.[publicDataSdk.name] !== readerDefinition.declaration)
           throw Error('宿主没有声明本版公共数据读取器');

@@ -53,6 +53,15 @@ const readiness = z.object({ tenantId: id, workspaceId: id, ready: z.boolean(), 
   key: id, title: z.string().min(1).max(200), done: z.boolean(), missing: z.string().max(1000),
   summary: z.string().max(1000).optional(), unavailable: z.boolean().optional(), optional: z.boolean().optional()
 })).max(50) });
+/** Output minimization uses the original source's fields and calendar schema.
+ * A selected subset never changes the Core aggregate readiness decision. */
+export const aiOpeningReadProjectionSchema = z.object({ requestId: id,
+  scope: z.object({ kind: z.literal('workspace'), tenantId: id, workspaceId: id }).strict(), observedAt: instant,
+  ready: readiness.shape.ready, calendarSource: aiOpeningCalendarSourceDraft.optional(),
+  readinessBasis: z.literal('core_workspace_aggregate'), coverage: z.enum(['requested_sections', 'all_readiness_sections']),
+  items: z.array(readiness.shape.items.element.pick({ key: true, title: true, missing: true, summary: true })
+    .extend({ optional: z.boolean(), status: z.enum(['unavailable', 'ready', 'missing']) }).strict()).max(50)
+}).strict();
 const report = z.object({ tenantId: id, workspaceId: id, currency: z.string().regex(/^[A-Z]{3}$/u), generatedAt: instant,
   orderCount: count, rentalRevenue: amount, receivableTotal: amount, exceptionOrderCount: count,
   utilization: z.object({ orderOccupancy: z.object({ orderCount: count, totalHours: amount, averageHours: amount }) })
@@ -105,7 +114,7 @@ export class AiOpeningReadFactsService {
       const selected = input.data.sections && new Set(input.data.sections);
       const observedAt = observed(this.clock), calendarSource = readAiOpeningCalendarSource(parsed.data.calendarSource, scope, observedAt);
       if (calendarSource && !parsed.data.items.some(row => row.key === 'business_calendar')) throw new ModelGatewayError('INVALID_RESPONSE');
-      return { requestId: context.requestId, scope: { ...scope }, observedAt, ready: parsed.data.ready,
+      return aiOpeningReadProjectionSchema.parse({ requestId: context.requestId, scope: { ...scope }, observedAt, ready: parsed.data.ready,
         ...(calendarSource && (!selected || selected.has('business_calendar')) ? { calendarSource } : {}),
         // The Core aggregate is not recalculated from a selected subset. This
         // is output minimization only, not a per-section database query.
@@ -113,7 +122,7 @@ export class AiOpeningReadFactsService {
         coverage: selected ? 'requested_sections' as const : 'all_readiness_sections' as const,
         items: parsed.data.items.filter(row => !selected || selected.has(row.key)).map(row => ({ key: row.key, title: row.title, missing: row.missing,
           ...(row.summary !== undefined ? { summary: row.summary } : {}),
-          optional: row.optional === true, status: row.unavailable ? 'unavailable' as const : row.done ? 'ready' as const : 'missing' as const })) };
+          optional: row.optional === true, status: row.unavailable ? 'unavailable' as const : row.done ? 'ready' as const : 'missing' as const })) });
     });
   }
 }

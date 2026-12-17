@@ -18,16 +18,27 @@ const legacySelections = ['LICENSE', 'package.json', 'package-lock.json', 'tscon
   'scripts/miniprogram-shared-types.cjs', 'scripts/rental-client-vite.ts', 'scripts/prepare-rental-workspace.cjs'];
 
 function readBuildSnapshot(commit, directory = root, paths = legacySelections, targetRoot = root) {
-  if (!/^[a-f0-9]{40}$/u.test(commit)) throw Error('构建快照须使用完整固定提交 SHA');
+  return snapshotFromFiles(commit, readBuildFiles(commit, 'commit', directory, paths, targetRoot), targetRoot);
+}
+
+/** 未提交的本地观察器可固定到 Git tree。它没有发行用的 commit 身份。 */
+function readObserverTree(tree, directory, paths, targetRoot = root) {
+  const snapshot = snapshotFromFiles(undefined, readBuildFiles(tree, 'tree', directory, paths, targetRoot), targetRoot);
+  return { ...snapshot, tree };
+}
+
+function readBuildFiles(identity, kind, directory, paths, targetRoot) {
+  const kindLabel = kind === 'commit' ? '提交' : '观察器源码树';
+  if (!/^[a-f0-9]{40}$/u.test(identity)) throw Error(`构建快照须使用完整固定${kindLabel} SHA`);
   if (!paths.length || paths.some(file => file !== '.' && (file.startsWith('/') || /[\\:]/u.test(file)
     || file.split('/').some(part => !part || part === '.' || part === '..'))))
     throw Error('构建快照只接受仓库相对文件范围');
   const git = (args, input) => execFileSync('git', ['--no-replace-objects', '--no-lazy-fetch', ...args],
     { cwd: directory, input, maxBuffer: 256 * 1024 * 1024, windowsHide: true });
-  if (git(['rev-parse', '--verify', commit + '^{commit}']).toString().trim() !== commit)
-    throw Error('构建快照不是固定提交对象');
+  if (git(['rev-parse', '--verify', `${identity}^{${kind}}`]).toString().trim() !== identity)
+    throw Error(`构建快照不是固定${kindLabel}对象`);
   // 原始对象不受 autocrlf、export-ignore 或工作区属性影响；声明路径丢失不能被静默裁掉。
-  const tree = git(['--literal-pathspecs', 'ls-tree', '-r', '-z', commit, '--', ...paths]).toString('utf8');
+  const tree = git(['--literal-pathspecs', 'ls-tree', '-r', '-z', identity, '--', ...paths]).toString('utf8');
   const entries = tree.split('\0').filter(Boolean).map(line => {
     const match = /^(100644|100755) blob ([a-f0-9]{40})\t(.+)$/u.exec(line);
     if (!match) throw Error('构建源码只接受普通文件，不接受链接或子模块');
@@ -49,7 +60,7 @@ function readBuildSnapshot(commit, directory = root, paths = legacySelections, t
     offset = start + length + 1;
   }
   if (offset !== objects.length) throw Error('Git 源码含未声明对象');
-  return snapshotFromFiles(commit, files, targetRoot);
+  return files;
 }
 
 function assertSourcePath(name) {
@@ -74,4 +85,4 @@ function snapshotFromFiles(commit, files, targetRoot = root) {
   const entries = directory => directories.get(slash(directory));
   return { commit, files, directories, entries };
 }
-module.exports = { readBuildSnapshot, snapshotFromFiles, assertSourcePath };
+module.exports = { readBuildSnapshot, readObserverTree, snapshotFromFiles, assertSourcePath };

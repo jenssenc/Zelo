@@ -6,6 +6,8 @@ import type { RentalBusinessService, BusinessContext } from "./rental-adapters/r
 import { ModelGatewayError } from "./model-gateway.ports";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { assertCurrentQuoteAddress, type AiQuoteAddressSource } from './scenes/original-quote-address';
+import type { Prisma } from '@prisma/client';
+import type { RentalQuoteTransactionScope } from '@rental-os/rental-core/mysql-business-facts';
 
 const id = z.string().trim().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);
 const timestamp = z.string().datetime({ offset: true });
@@ -100,13 +102,17 @@ export class AiQuotePreviewService {
    * recovery cannot fall through to quote creation when no row is observed. */
   async previewOriginal(value: unknown, original: Readonly<{ reference: string; expectedIdentityHash: string }>,
     expectedConfigurationFingerprint?: string, readOnly = false, expectedAddressFingerprint?: string,
-    revalidateOriginal?: () => Promise<void>): Promise<AiQuotePreviewResult> {
+    revalidateOriginal?: () => Promise<void>, beforePersistOriginal?: (native: Prisma.TransactionClient, quote: Readonly<RentalQuoteSnapshotV1>) => Promise<void>,
+    transactionScope?: RentalQuoteTransactionScope<Prisma.TransactionClient>): Promise<AiQuotePreviewResult> {
     const binding = structuredClone(original);
     if (!binding.reference || binding.reference.length > 512 || !/^[a-f0-9]{64}$/.test(binding.expectedIdentityHash)
       || typeof this.core.createQuoteForOriginalOperation !== 'function'
       || typeof this.core.readQuoteForOriginalOperation !== 'function'
-      || revalidateOriginal !== undefined && typeof revalidateOriginal !== 'function') throw new ModelGatewayError('CONFIG_INVALID');
-    return this.execute(value, expectedConfigurationFingerprint, { ...binding, readOnly }, expectedAddressFingerprint, revalidateOriginal);
+      || revalidateOriginal !== undefined && typeof revalidateOriginal !== 'function'
+      || beforePersistOriginal !== undefined && typeof beforePersistOriginal !== 'function'
+      || transactionScope !== undefined && typeof transactionScope !== 'function') throw new ModelGatewayError('CONFIG_INVALID');
+    return this.execute(value, expectedConfigurationFingerprint, { ...binding, readOnly }, expectedAddressFingerprint,
+      revalidateOriginal, beforePersistOriginal, transactionScope);
   }
 
   /** Called inside the guarded read composition with a currently authorized
@@ -157,7 +163,9 @@ export class AiQuotePreviewService {
 
   private async execute(value: unknown, expectedConfigurationFingerprint?: string,
     original?: Readonly<{ reference: string; expectedIdentityHash: string; readOnly: boolean }>,
-    expectedAddressFingerprint?: string, revalidateOriginal?: () => Promise<void>): Promise<AiQuotePreviewResult> {
+    expectedAddressFingerprint?: string, revalidateOriginal?: () => Promise<void>,
+    beforePersistOriginal?: (native: Prisma.TransactionClient, quote: Readonly<RentalQuoteSnapshotV1>) => Promise<void>,
+    transactionScope?: RentalQuoteTransactionScope<Prisma.TransactionClient>): Promise<AiQuotePreviewResult> {
     const parsed = aiQuotePreviewInputSchema.safeParse(value);
     if (!parsed.success) {
       const fields = [...new Set(parsed.error.issues.map(issue => issue.path.join(".")).filter(Boolean))];
@@ -215,7 +223,13 @@ export class AiQuotePreviewService {
               const quote = operation
                 ? original!.readOnly
                   ? await this.core.readQuoteForOriginalOperation!(scope.tenantId, operation)
-                  : await this.core.createQuoteForOriginalOperation!(scope.tenantId, latest, structuredClone(formalRequest), operation)
+                  : await this.core.createQuoteForOriginalOperation!(scope.tenantId, latest, structuredClone(formalRequest), operation,
+                    beforePersistOriginal ? async (native, quote) => {
+                      // Validate the final Core projection before the host may
+                      // bind task completion to this exact quote transaction.
+                      this.project(final, quote, expectedRequest, parsed.data.lines.length);
+                      await beforePersistOriginal(native, quote);
+                    } : undefined, transactionScope)
                 : await this.core.createQuote(scope.tenantId, latest, structuredClone(formalRequest));
               if (!quote) return { kind: 'failure' as const, status: 'unavailable' as const };
               return { kind: 'quote' as const, quote };

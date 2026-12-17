@@ -65,8 +65,9 @@ export class ConversationOrderExecutionSession {
     this.check(signal);
     const query = { draftVersion: original.draftVersion, conversationId: original.conversationId, admissionKey: original.admissionKey };
     const packet = await this.ports.admission(structuredClone(query), signal); this.check(signal);
-    if (!validateAiConversationAdmissionDraft(packet, query) || !packet.result
-      || JSON.stringify(this.binding(packet.result)) !== JSON.stringify(original)) throw Error('AI_REVISION_CONFLICT');
+    if (!validateAiConversationAdmissionDraft(packet, query)) throw Error('AI_RESULT_UNKNOWN');
+    if (packet.result === null) throw Error('AI_RESULT_UNKNOWN');
+    if (JSON.stringify(this.binding(packet.result)) !== JSON.stringify(original)) throw Error('AI_REVISION_CONFLICT');
     return packet.result;
   }
   private async observe(original: Marker, signal: AbortSignal): Promise<Observation> {

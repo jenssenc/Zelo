@@ -14,7 +14,8 @@ import { useLocale } from "../../app/locale";
 import { Alert, Button, DataTableText, ListSection, Table } from "../../components/ui";
 import { QueryState } from "../../components/QueryState";
 
-export function WorkSource({ source, query }: { source: CoreWorkSource; query: string }) {
+type WorkSourceProps = { source: CoreWorkSource; query: string; presentation?: "table" | "summary" };
+export function WorkSource({ source, query, presentation = "table" }: WorkSourceProps) {
   const { pages, brandName, getCoreContainer } = usePlatformApplication();
   const runtime = useAdminRuntime(), catalogue = useCoreSession(), { locale } = useLocale(), navigate = useNavigate();
   const containerKey = useSyncExternalStore(runtime.subscribe, () => JSON.stringify(getCoreContainer?.(source.coreId, source.pageId)) ?? "");
@@ -32,7 +33,7 @@ export function WorkSource({ source, query }: { source: CoreWorkSource; query: s
           canAccess: (coreId, permissions) => coreId === source.coreId && scope.isCurrent() && scope.ready
             && (JSON.stringify(getCoreContainer?.(source.coreId, source.pageId)) ?? "") === containerKey
             && catalogue.canAccess(coreId, permissions), navigate }}>
-          <WorkResults key={JSON.stringify([lifetimeKey, query, locale])} source={source} query={query} />
+          <WorkResults key={JSON.stringify([lifetimeKey, query, locale])} source={source} query={query} presentation={presentation} />
         </CorePageHostProvider>
         : <Alert type="info" title={locale === "en-US" ? "This source is not ready" : "该工作来源尚未就绪"}
           description={locale === "en-US" ? "Open this Core to check its configuration and workspace." : "请进入该 Core 检查配置和当前空间。"} />}
@@ -40,7 +41,7 @@ export function WorkSource({ source, query }: { source: CoreWorkSource; query: s
   </ListSection>;
 }
 
-function WorkResults({ source, query }: { source: CoreWorkSource; query: string }) {
+function WorkResults({ source, query, presentation }: WorkSourceProps) {
   const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), runtime = useAdminRuntime(), { locale } = useLocale();
   const { getCoreContainer } = usePlatformApplication();
   const [position, setPosition] = useState<{ page: number; cursors: Array<string | undefined> }>({ page: 0, cursors: [undefined] });
@@ -69,7 +70,14 @@ function WorkResults({ source, query }: { source: CoreWorkSource; query: string 
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   return <QueryState loading={result.isPending} error={result.error} onRetry={result.refetch}
     transitionKey={JSON.stringify([host.lifetimeKey, offset, Boolean(result.error)])}>
-    <Table rowKey="id" dataSource={rows} loading={result.isPending} refreshing={result.isFetching} onRefresh={result.refetch} pagination={false} sorting={false}
+    {presentation === "summary" ? <>
+      {rows.length ? <ul className="agent-work-list">{rows.slice(0, 5).map(item => <li key={item.id}>
+        <div><span>{item.title}</span>{item.description && <p>{item.description}</p>}</div>
+        <Button disabled={busy || !href(item.to)} onClick={() => { const target = href(item.to); if (target) host.navigate(target); }}>{text("处理", "Open")}</Button>
+      </li>)}</ul> : <p className="agent-source-empty">{text("当前范围没有待处理事项", "No pending work in this scope")}</p>}
+      <div className="agent-source-actions"><Button disabled={busy} onClick={() => { void result.refetch(); }}>{text("刷新", "Refresh")}</Button>
+        {(rows.length > 5 || result.data?.hasMore) && <Button onClick={() => { if (current()) host.navigate("/work?view=tasks"); }}>{text("查看全部", "View all")}</Button>}</div>
+    </> : <><Table rowKey="id" dataSource={rows} loading={result.isPending} refreshing={result.isFetching} onRefresh={result.refetch} pagination={false} sorting={false}
       locale={{ emptyText: text(source.kind === "tasks" ? "当前范围没有待处理事项" : "没有匹配结果", source.kind === "tasks" ? "No pending work in this scope" : "No matching results") }}
       columns={[{ title: text("事项", "Item"), key: "title", render: (_, item) => <DataTableText primary={item.title} secondary={item.description} /> },
         { title: text("操作", "Action"), key: "actions", render: (_, item) => <Button disabled={busy || !href(item.to)}
@@ -82,6 +90,6 @@ function WorkResults({ source, query }: { source: CoreWorkSource; query: string 
         const next = result.data.nextCursor;
         setPosition(value => ({ page: value.page + 1, cursors: [...value.cursors.slice(0, value.page + 1), next] }));
       }}>{text("下一页", "Next")}</Button>
-    </div>
+    </div></>}
   </QueryState>;
 }

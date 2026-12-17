@@ -3,7 +3,7 @@ import { ForbiddenException } from "@nestjs/common";
 import { registerCoreEvents, type CoreEventRegistry, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import { AutomationEventEnvelopeSchema, registerPlatformEvents, combineAutomationEvents, automationTriggerSourceKey,
   isPlatformEvent, type AutomationEventEnvelope, type PlatformEventEnvelope, type PlatformEventRegistry } from "@rental-os/core-contracts/platform-events";
-import { registerCoreAutomationActions, AutomationRuleDefinitionSchema, type CoreAutomationRegistry,
+import { registerCoreAutomationActions, AutomationRuleDefinitionSchema, AutomationRuleSuggestionSchema, type AutomationRuleSuggestion, type CoreAutomationRegistry,
   type CoreAutomationActionParticipant, type AutomationRuleDefinition, type AutomationActor,
   type AutomationObservationPurpose } from "@rental-os/core-contracts/automation";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
@@ -21,6 +21,7 @@ import { AutomationObservations } from "./observations";
 import { AutomationScheduler } from "./scheduler";
 import { AutomationWorker } from "./worker";
 import { AutomationControls } from "./controls";
+import { validateAutomationDefinition } from "./definition";
 import { parseAutomationJson, readAutomationExecution, readAutomationVersion, type AutomationDatabase, type StoredAutomationEvent } from "./store";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 
@@ -49,6 +50,8 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
   database: AutomationDatabase<Tx>; identities: AutomationIdentityReader<Tx>; principals: PlatformPrincipalAuthority<Tx>;
   cores?: AutomationCoreParticipants<Tx>; diagnostics?: PlatformDiagnosticRecorder;
   platform?: AutomationPlatformParticipants<Tx>;
+  /** 静态装配建议；读取仍走原管理及Core权威，不接请求提供的定义或动态生成器。 */
+  suggestions?: readonly AutomationRuleSuggestion[];
   outbound?: readonly AutomationOutboundHandoff<Tx>[];
   eventRetention?: readonly AutomationEventRetention<Tx>[];
   executionRetention?: readonly AutomationExecutionRetention<Tx>[];
@@ -56,6 +59,12 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
 }) {
   const cores = options.cores, coreEvents = cores?.events ?? registerCoreEvents([]), actions = cores?.actions ?? registerCoreAutomationActions([]);
   const events = combineAutomationEvents(coreEvents, options.platform?.events ?? registerPlatformEvents([]));
+  const suggestionIds = new Set<string>();
+  const suggestions = AutomationRuleSuggestionSchema.array().max(12).parse(options.suggestions ?? []).map(suggestion => {
+    if (suggestionIds.has(suggestion.id)) throw new Error("automation_suggestion_duplicate");
+    suggestionIds.add(suggestion.id);
+    return { ...suggestion, definition: validateAutomationDefinition(suggestion.definition, events, actions) };
+  });
   const authorities = new Map<string, AutomationEventCommitAuthority<Tx>>();
   for (const source of cores?.sources ?? []) {
     if (authorities.has(source.coreId) || !coreEvents.entries.some(event => event.coreId === source.coreId))
@@ -148,11 +157,24 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
     options.eventRetention, options.executionRetention);
   return { handoff, queue, engine, rules, scheduler, worker, observations, controls,
     async catalog() {
-      return options.database.$transaction(transaction => management.withCurrent(transaction, async user => ({
-        events: events.entries.filter(event => event.permissionCodes.every(code => hasEffectivePermission(user.permissions, code))),
-        actions: actions.entries.filter(action => action.permissionCodes.every(code => hasEffectivePermission(user.permissions, code))),
-        notification: { channel: "IN_APP", recipient: "delegate" }, worker: worker.state
-      })));
+      return options.database.$transaction(transaction => management.withCurrent(transaction, async user => {
+        const visibleSuggestions: AutomationRuleSuggestion[] = [];
+        for (const suggestion of suggestions) {
+          try { await assertDefinition(transaction, user, suggestion.definition); }
+          catch (error) {
+            // 仅明确无权隐藏建议；数据库/依赖失败必须保留失败态，不能伪装成无建议。
+            if (error instanceof ForbiddenException) continue;
+            throw error;
+          }
+          visibleSuggestions.push(structuredClone(suggestion));
+        }
+        return {
+          events: events.entries.filter(event => event.permissionCodes.every(code => hasEffectivePermission(user.permissions, code))),
+          actions: actions.entries.filter(action => action.permissionCodes.every(code => hasEffectivePermission(user.permissions, code))),
+          suggestions: visibleSuggestions,
+          notification: { channel: "IN_APP", recipient: "delegate" }, worker: worker.state
+        };
+      }));
     } };
 }
 export type PlatformAutomationRuntime<Tx extends AutomationIdentityTransaction = AutomationIdentityTransaction> = ReturnType<typeof createPlatformAutomation<Tx>>;

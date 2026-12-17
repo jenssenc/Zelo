@@ -124,7 +124,7 @@ export function FederationSettingsPage() {
   if (!session.sessionVerified || !canManageExternalIntegrations(session.user))
     return <Result status="403" title={text("需要本租户集成管理权限", "Tenant integration management permission required")} />;
   const loginUrl = new URL(`/login/${encodeURIComponent(session.tenant!.tenantCode)}`, window.location.origin).href;
-  return <div className={styles.stack}><PageHeading brandName={resolveAdminBrandName(session.tenant, session.user)} title={text("第三方与企业登录", "Social and enterprise sign-in")} />
+  return <div className={styles.stack}><PageHeading brandName={resolveAdminBrandName(session.tenant, session.user)} title={text("登录设置", "Sign-in settings")} />
     <FormSection title={text("租户专用登录链接", "Tenant sign-in link")}><Input readOnly value={loginUrl} aria-label={text("租户专用登录链接", "Tenant sign-in link")} /></FormSection>
     <FederationManagement initialKind="social" /></div>;
 }

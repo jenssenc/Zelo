@@ -1,6 +1,7 @@
 /** 公共 Runner 的业务、存储和资源端口；宿主提供实际授权与原收据。
  * 不导入行业、ORM 或 Provider SDK，不把端口存在视为已授权执行。 */
 import type { AiTaskStatusDraft, AiStepStatusDraft, AiTaskRunnerOutcomeDraft } from "@rental-os/platform-contracts/ai-task";
+import type { AiGoalPlanDraft } from '@rental-os/platform-contracts/ai-goal-plan';
 
 /** C04 runtime input. Revisions and fencing values come from the persisted caller, not a model. */
 export interface AiTaskRunnerClaimInput {
@@ -61,6 +62,9 @@ export interface AiTaskRunnerPlan {
   taskRevision: number;
   steps: readonly AiTaskRunnerStepPlan[];
   limits: AiTaskRunnerLimits;
+  /** Optional new plans only; preserved with the same immutable original Run.
+   * The owning plan authority must revalidate its Core and input provenance. */
+  goalPlan?: AiGoalPlanDraft;
 }
 
 export interface AiTaskRunnerRegisteredStep {

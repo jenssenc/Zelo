@@ -1,7 +1,7 @@
-import { useEffect, useMemo, type ComponentType } from 'react';
+import { useMemo, type ComponentType } from 'react';
 import { Bell, ClipboardCheck, ClipboardList, Sparkles, Wrench } from 'lucide-react';
 import { useLocale } from '@rental-os/platform-admin/locale';
-import { resolveAdminBrandName } from '@rental-os/platform-admin/shell';
+import { resolveAdminBrandName, usePageDocumentTitle } from '@rental-os/platform-admin/shell';
 import { EmptyScene } from '@rental-os/platform-admin/ui';
 import { InboxTriage, type Message } from './archive/inbox-triage/InboxTriage';
 import type { createRentalNotificationProvider } from './NotificationProvider';
@@ -23,7 +23,7 @@ const useAuthStore = options.session.useAuthStore;
 function MessageCenterPage() {
   const inbox = useNotifications(), tr = useNotificationText(), { locale } = useLocale();
   const auth = useAuthStore();
-  useEffect(() => { document.title = `${tr('Message center')} · ${resolveAdminBrandName(auth.tenant, auth.user)}`; }, [locale, auth.tenant, auth.user]);
+  usePageDocumentTitle(tr('Message center'), resolveAdminBrandName(auth.tenant, auth.user));
   const messages = useMemo(() => inbox.messages.map(item => {
     const Icon = item.workOrderId ? Wrench : item.orderNo ? ClipboardList : icons[item.category];
     const description = item.description.replace(/\bappearance_damage\b/g, tr('Appearance damage'));

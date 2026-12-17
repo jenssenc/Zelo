@@ -2,9 +2,9 @@ import { useRentalTaskCenter } from "./runtime";
 /** Trusted controls for the original recovery host. The parent injects the
  * authorized locator; opening, refreshing and storage events never execute.
  * No model/display message can confirm either operation. */
-import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AiTaskRecoverySnapshot } from '@rental-os/shared';
-import { ActionButton, Alert, ConfirmAction } from '@rental-os/platform-admin/ui';
+import { ActionButton, Alert, Button, ConfirmAction } from '@rental-os/platform-admin/ui';
 import { useAiManagementLocale } from '@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale';
 import { safeDisplayText } from '@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display';
 import { TaskRecoverySession, taskRecoveryStorageKey, type TaskRecoveryLocator, type TaskRecoveryState } from './task-recovery-session';
@@ -29,6 +29,7 @@ const english: Record<string, string> = {
   '当前无权读取或恢复这份原任务，请核对权限。': 'You cannot currently read or recover this task. Check access.',
   '未取得可靠结果，请核对原操作或使用人工流程。': 'No reliable result was received. Check the original operation or use the manual workflow.',
   '本次没有启动运行，请核对原状态后再决定。': 'No run started. Review its original state before deciding.',
+  '查看原步骤结果': 'View original step result',
   '原运行已返回，业务结果仍以原收据为准。': 'The original run returned. Business results still require original receipts.',
   '原运行已完成，业务结果仍以原收据为准。': 'The original run completed. Business results still require original receipts.',
   '原运行部分完成，请逐步核对原结果。': 'The original run partly completed. Check its original step results.',
@@ -39,7 +40,11 @@ const english: Record<string, string> = {
   '原接管已记录；不表示远端已停止或业务已完成。': 'The original takeover was recorded. It does not prove remote work stopped or business completed.',
   '尚未观察到原接管收据，不能据此重新提交。': 'The original takeover receipt has not been observed. This does not permit resubmission.',
   '没有可提交的恢复动作；等待输入或审批仍走原入口。': 'No recovery action is available. Input and approval remain in their original workflows.',
-  '已完成': 'Completed', '待核对': 'Needs reconciliation', '未执行': 'Not executed', '执行中': 'Running', '已失败': 'Failed', '已取消': 'Cancelled',
+  '已登记': 'Registered', '执行中': 'Running', '等待补充': 'Awaiting information', '等待人工确认': 'Awaiting human confirmation',
+  '等待外部核对': 'Awaiting external verification', '已请求取消': 'Cancellation requested', '已取消': 'Cancelled',
+  '已完成': 'Completed', '部分完成': 'Partly completed', '已失败': 'Failed', '任务状态': 'Task status',
+  '尚无步骤结果': 'No step result recorded', '步骤结果待核对': 'Step result unresolved', '步骤效果尚未确认': 'Step effect unconfirmed',
+  '原资源待核对': 'Original resource usage needs verification', '原资源仍有预留': 'Original resources are still reserved',
   '任务累计资源': 'Cumulative task resources', '累计资源尚未核实，不能按零计算。': 'Cumulative resources are unverified and cannot be treated as zero.',
   '已用': 'Consumed', '占用': 'Reserved', '上限': 'Limit', '步骤': 'Steps', '调用': 'Calls', '主动耗时': 'Active time', '输出字节': 'Output bytes',
 };
@@ -57,9 +62,22 @@ const outcomes: Record<string, string> = {
   cancelled: '原运行已取消，已发生的业务保留。',
   failed: '原运行失败，原结果和用量记录保留。',
 };
-function stepStatus(step: AiTaskRecoverySnapshot['steps'][number]): string {
-  if (step.status === 'unknown' || step.effect === 'possible') return '待核对';
-  return ({ succeeded: '已完成', pending: '未执行', running: '执行中', failed: '已失败', cancelled: '已取消' } as const)[step.status];
+const taskStatusLabels: Record<AiTaskRecoverySnapshot['task']['status'], string> = {
+  queued: '已登记', running: '执行中', waiting_input: '等待补充', waiting_confirmation: '等待人工确认',
+  waiting_external: '等待外部核对', cancel_requested: '已请求取消', cancelled: '已取消', succeeded: '已完成',
+  partially_succeeded: '部分完成', failed: '已失败',
+};
+const stepStatusLabels: Record<AiTaskRecoverySnapshot['steps'][number]['status'], string> = {
+  succeeded: '已完成', pending: '尚无步骤结果', running: '执行中',
+  failed: '已失败', cancelled: '已取消', unknown: '步骤结果待核对',
+};
+function stepObservations(step: AiTaskRecoverySnapshot['steps'][number]) {
+  // A running Step may have possible effects. Its state, effects and original
+  // resource charges are separate observations, never a dispatch/result claim.
+  return [stepStatusLabels[step.status],
+    ...(step.effect === 'possible' && step.status !== 'unknown' ? ['步骤效果尚未确认'] : []),
+    ...(step.charges.some(charge => charge.status === 'unknown') ? ['原资源待核对'] : []),
+    ...(step.charges.some(charge => charge.status === 'reserved') ? ['原资源仍有预留'] : [])];
 }
 
 export interface TaskRecoveryProps {
@@ -69,8 +87,28 @@ export interface TaskRecoveryProps {
   /** Required source dependency. Absence remains explicitly unavailable. */
   locate?: TaskRecoveryLocator | null;
   onAccessDenied?(): void;
+  /** Historical view permits original reads, never a new lease mutation. */
+  readOnly?: boolean;
+  observationKey?: string;
+  /** Read-only handoff to a registered original-result reader. The host must
+   * recheck `current` after awaits before changing location. */
+  stepNavigation?: TaskRecoveryStepNavigation;
 }
-export function TaskRecovery({ identity, taskId, current, locate: sourceLocate, onAccessDenied }: TaskRecoveryProps) {
+export type TaskRecoveryStepReference = {
+  snapshot: AiTaskRecoverySnapshot;
+  step: AiTaskRecoverySnapshot['steps'][number];
+};
+
+/** Navigation only: it cannot re-read, recover, take over, or execute a task. */
+export interface TaskRecoveryStepNavigation {
+  /** Synchronous availability check only; do not read or mutate recovery state. */
+  canOpen(reference: TaskRecoveryStepReference): boolean;
+  /** Check `current` after each await and immediately before navigation. */
+  open(reference: TaskRecoveryStepReference, origin: Element, current: () => boolean): void | Promise<void>;
+}
+type StepNavigationFlight = { snapshot: AiTaskRecoverySnapshot; navigation: TaskRecoveryStepNavigation };
+
+export function TaskRecovery({ identity, taskId, current, locate: sourceLocate, onAccessDenied, readOnly = false, observationKey = '', stepNavigation }: TaskRecoveryProps) {
   const { useAuthStore, aiTaskRecoveryApi } = useRentalTaskCenter();
   const locate = sourceLocate === undefined ? aiTaskRecoveryApi.locate : sourceLocate;
 
@@ -78,12 +116,14 @@ export function TaskRecovery({ identity, taskId, current, locate: sourceLocate, 
   const auth = useAuthStore.getState();
   const storageKey = taskRecoveryStorageKey({ tenantId: auth.tenant?.tenantId ?? '', workspaceId: auth.currentWorkspaceId ?? '',
     userId: auth.user?.id ?? '', taskId });
-  const scope = useRef({ identity, taskId, storageKey, current, locate, onAccessDenied });
-  scope.current = { identity, taskId, storageKey, current, locate, onAccessDenied };
+  const scope = useRef({ identity, taskId, storageKey, current, locate, onAccessDenied, readOnly, observationKey, stepNavigation });
+  scope.current = { identity, taskId, storageKey, current, locate, onAccessDenied, readOnly, observationKey, stepNavigation };
   const session = useMemo(() => new TaskRecoverySession({ taskId, locate, port: aiTaskRecoveryApi,
     current: () => scope.current.identity === identity && scope.current.taskId === taskId && scope.current.storageKey === storageKey
       && scope.current.locate === locate && !document.hidden && scope.current.current(),
     onAccessDenied: () => scope.current.onAccessDenied?.(),
+    sourceKey: () => scope.current.observationKey,
+    canExecute: () => !scope.current.readOnly,
     store: { read: () => window.localStorage.getItem(storageKey), write: value => window.localStorage.setItem(storageKey, value),
       exclusive: async work => {
         if (!navigator.locks) throw Error('AI_OPERATION_LOCATOR_UNAVAILABLE');
@@ -91,35 +131,83 @@ export function TaskRecovery({ identity, taskId, current, locate: sourceLocate, 
       } },
   }), [identity, taskId, storageKey, locate]);
   const state = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
-  useEffect(() => { session.activate(); return () => session.dispose(); }, [session]);
+  const [navigationFlight, setNavigationFlight] = useState<StepNavigationFlight | null>(null);
+  const navigationFlightRef = useRef<StepNavigationFlight | null>(null);
   useEffect(() => {
-    const hidden = () => { if (document.hidden) session.suspend(); };
+    session.activate();
+    return () => {
+      // A pending original-result navigation belongs to this mounted task
+      // observation. Retire it before disposing the session so its eventual
+      // promise settlement cannot update an unmounted or newer page.
+      navigationFlightRef.current = null;
+      session.dispose();
+    };
+  }, [session]);
+  useEffect(() => {
+    const hidden = () => {
+      if (!document.hidden) return;
+      navigationFlightRef.current = null;
+      setNavigationFlight(null);
+      session.suspend();
+    };
     const changed = (event: StorageEvent) => { if (event.key === storageKey || event.key === null) { session.suspend(); session.activate(); } };
     document.addEventListener('visibilitychange', hidden); window.addEventListener('storage', changed);
     return () => { document.removeEventListener('visibilitychange', hidden); window.removeEventListener('storage', changed); };
   }, [session, storageKey]);
-  useEffect(() => { if (!current()) session.suspend(); }, [session, current]);
+  useEffect(() => {
+    if (current()) return;
+    if (!navigationFlightRef.current && state.busy === null && !state.review && !state.observation && !state.outcome && !state.takeoverReceipt) return;
+    navigationFlightRef.current = null;
+    setNavigationFlight(null);
+    session.suspend();
+  }, [session, current, state]);
+  useEffect(() => {
+    const flight = navigationFlightRef.current;
+    if (flight && (flight.snapshot !== state.observation || flight.navigation !== stepNavigation)) {
+      // The old read may never settle after its source was retired. It cannot
+      // navigate with its stale current() closure, so release its UI lock now.
+      navigationFlightRef.current = null;
+      setNavigationFlight(null);
+    }
+  }, [state.observation, stepNavigation]);
   if (!current() || document.hidden) return null;
   const canWrite = typeof navigator.locks?.request === 'function';
   const canInspect = !!locate && !state.busy && !state.invalid && (!state.original || state.resolved);
-  const ready = canInspect && canWrite;
-  const observed = state.observation;
-  return <section className={styles.section} aria-label={t('原任务恢复与接管')} aria-busy={!!state.busy}>
+  const ready = canInspect && canWrite && !readOnly && session.reviewCurrent();
+  const review = session.reviewCurrent() ? state.review : null;
+  const observed = session.observationCurrent() ? state.observation : null;
+  const stepNavigationCurrent = (reference: TaskRecoveryStepReference, navigation: TaskRecoveryStepNavigation,
+    flight?: StepNavigationFlight) => {
+    try {
+      const latest = session.snapshot();
+      // Block competing actions while a destination is pending; the active
+      // callback must still verify its original flight after each await.
+      return scope.current.stepNavigation === navigation
+        && (!navigationFlightRef.current || navigationFlightRef.current === flight)
+        && scope.current.identity === identity && scope.current.taskId === taskId && scope.current.storageKey === storageKey
+        && scope.current.locate === locate && scope.current.current() && !document.hidden
+        && session.observationCurrent() && state.busy === null && latest.busy === null && latest.observation === reference.snapshot
+        && state.observation === reference.snapshot
+        && reference.snapshot.task.taskId === taskId && reference.snapshot.steps.some(step => step === reference.step)
+        && navigation.canOpen(reference);
+    } catch { return false; }
+  };
+  return <section className={styles.section} aria-label={t('原任务恢复与接管')} aria-busy={!!state.busy || !!navigationFlight}>
     <p className={styles.help}>{t('恢复沿用原任务及累计资源；已完成操作保留，待核对操作只读取原证据。')}</p>
     {!locate && <p className={styles.help}>{t('当前没有受权恢复来源，可继续使用原任务读取或人工业务流程。')}</p>}
-    {!canWrite && <Alert type="warning" title={t('当前浏览器无法安全记录跨标签操作，恢复与接管暂不可提交。')} />}
+    {!readOnly && !canWrite && <Alert type="warning" title={t('当前浏览器无法安全记录跨标签操作，恢复与接管暂不可提交。')} />}
     <div className={styles.toolbar}>
       <ActionButton variant="secondary" label={t('核对恢复目标')} pendingLabel={t('读取中…')} disabled={!canInspect} onAction={() => session.inspect()} />
-      {state.review?.actions.includes('recover') && <ConfirmAction tone="neutral" label={t('恢复原运行')}
+      {!readOnly && review?.actions.includes('recover') && <ConfirmAction tone="neutral" label={t('恢复原运行')}
         prompt={t('确认恢复这次原运行？服务端会重新核对权限和原结果，待核对操作不会重新执行。')}
         doneLabel={t('已返回原运行结果')} disabled={!ready} onConfirm={() => session.execute('recover')} />}
-      {state.review?.actions.includes('takeover') && <ConfirmAction tone="neutral" label={t('接管原运行')}
+      {!readOnly && review?.actions.includes('takeover') && <ConfirmAction tone="neutral" label={t('接管原运行')}
         prompt={t('确认接管这次原运行？已发生的操作保留，待核对结果不会重新执行。')}
         doneLabel={t('已返回原运行结果')} disabled={!ready} onConfirm={() => session.execute('takeover')} />}
       {state.original && <ActionButton variant="secondary" label={t('核对原恢复操作')} pendingLabel={t('核对中…')}
         disabled={!!state.busy} onAction={() => session.read()} />}
     </div>
-    {state.review && state.review.actions.length === 0 && <p className={styles.help}>{t('没有可提交的恢复动作；等待输入或审批仍走原入口。')}</p>}
+    {review && review.actions.length === 0 && <p className={styles.help}>{t('没有可提交的恢复动作；等待输入或审批仍走原入口。')}</p>}
     {state.error && <Alert type="warning" title={t(errors[state.error])} />}
     {state.invalid && !state.error && <Alert type="warning" title={t(errors.journal_unavailable)} />}
     {state.outcome && state.resolved && <p className={styles.help} role="status" aria-live="polite">{t(state.outcome.kind === 'not_started'
@@ -127,13 +215,53 @@ export function TaskRecovery({ identity, taskId, current, locate: sourceLocate, 
     {state.takeoverReceipt && <p className={styles.help} role="status">{t(state.takeoverReceipt.status === 'observed'
       ? '原接管已记录；不表示远端已停止或业务已完成。' : '尚未观察到原接管收据，不能据此重新提交。')}</p>}
     {observed && <>
-      <p className={styles.help}>{t('原运行')}: {safeDisplayText(observed.run.runId, 191)} · {t('任务修订')}: {observed.task.revision}</p>
+      <p className={styles.help}>{t('原运行')}: {safeDisplayText(observed.run.runId, 191)} · {t('任务修订')}: {observed.task.revision}
+        {' · '}{t('任务状态')}: {t(taskStatusLabels[observed.task.status])}</p>
       <ol className={styles.timeline} aria-label={t('步骤')}>
-        {observed.steps.map(step => <li key={step.stepId}>
-          <span>{safeDisplayText(step.toolCode, 191)}</span>
-          <span>{safeDisplayText(step.actionId, 191)}</span>
-          <span>{t(stepStatus(step))}</span>
-        </li>)}
+        {observed.steps.map(step => {
+          const reference: TaskRecoveryStepReference = { snapshot: observed, step };
+          const navigation = stepNavigation;
+          const opening = navigationFlight?.snapshot === observed && navigationFlight.navigation === navigation;
+          return <li key={step.stepId}>
+            <span>{safeDisplayText(step.toolCode, 191)}</span>
+            <span>{safeDisplayText(step.actionId, 191)}</span>
+            <span>{stepObservations(step).map(t).join(' · ')}</span>
+            {/* Keep the origin mounted during async reads: the destination
+                verifies origin.isConnected before accepting its location. */}
+            {navigation && stepNavigationCurrent(reference, navigation, opening ? navigationFlight ?? undefined : undefined)
+              && <Button size="small" type="text" disabled={opening} onClick={event => {
+              if (!stepNavigationCurrent(reference, navigation)) return;
+              const origin = event.currentTarget;
+              const pending = navigationFlightRef.current;
+              if (pending?.snapshot === reference.snapshot && pending.navigation === navigation) return;
+              const flight: StepNavigationFlight = { snapshot: reference.snapshot, navigation };
+              navigationFlightRef.current = flight;
+              setNavigationFlight(flight);
+              const isCurrent = () => origin.isConnected && navigationFlightRef.current === flight
+                && stepNavigationCurrent(reference, navigation, flight);
+              if (!isCurrent()) {
+                navigationFlightRef.current = null;
+                setNavigationFlight(null);
+                return;
+              }
+              try {
+                const opening = navigation.open(reference, event.currentTarget, isCurrent);
+                void Promise.resolve(opening).catch(() => undefined).finally(() => {
+                  if (navigationFlightRef.current === flight) {
+                    navigationFlightRef.current = null;
+                    setNavigationFlight(null);
+                  }
+                });
+              } catch {
+                if (navigationFlightRef.current === flight) {
+                  navigationFlightRef.current = null;
+                  setNavigationFlight(null);
+                }
+                /* A failed locator never authorizes a fallback destination. */
+              }
+            }}>{t('查看原步骤结果')}</Button>}
+          </li>;
+        })}
       </ol>
       <p className={styles.help}>{t('任务累计资源')}</p>
       {observed.resources ? <dl className={styles.facts}>

@@ -220,9 +220,9 @@ async function readRunningVersions(environment = process.env) {
   catch { return { exitCode: 2, status: 'unknown', current: { state: 'unavailable' } }; }
 }
 
-/** 校验一次原宿主观察，输出白名单字段。v1 base 仅核其原数据子集，完整判定还须所有 v2 后置事实。 */
+/** 校验一次原宿主观察，输出白名单字段。完整 v2/v3 还须后置事实；v3 另核原账身份。 */
 function projectPhasedInstallation(value, expected, api) {
-  expected = api.deployment.CorePhasedMigrationLockSchema.parse(expected);
+  expected = api.phased.CoreInstallationLockSchema.parse(expected);
   const observed = api.phased.CorePhasedInstallationObservationSchema.parse(value);
   const phasedReasons = new Set(api.phased.CORE_PHASED_INSTALLATION_ISSUE_CODES);
   const result = { exitCode: 2, state: 'unknown', authority: 'original-phased-host-observation',
@@ -233,7 +233,7 @@ function projectPhasedInstallation(value, expected, api) {
     postCapability: [], issues: observed.issues.map(item => ({ scope: item.scope,
       code: phasedReasons.has(item.code) ? item.code : 'host_prerequisite' })),
     upgrade: 'not_supported_by_v1', business: 'not_checked',
-    repair: '核同一完整 v2 锁、原宿主包/Client、各阶段原账和物理观察；初始化、授权及业务操作仍须显式办理。' };
+    repair: '核同一完整安装锁、原宿主包/Client、各阶段原账和物理观察；初始化、授权及业务操作仍须显式办理。' };
   if (observed.status === 'unavailable') return result;
   if (!isDeepStrictEqual(observed.lock, expected)) return { ...result, exitCode: 1, state: 'selection_conflict',
     issues: [...result.issues, { scope: 'materials', code: 'deployment_changed' }] };
@@ -267,7 +267,14 @@ function projectPhasedInstallation(value, expected, api) {
   result.database.initialization = observed.initialization.platform;
 
   const data = observed.database.base;
-  // 原 planCoreUpdate 的 unchanged 分支只校验基础阶段原链；不生成候选、不把它作为完整 v2 升级基线。
+  const activation = expected.lockVersion === 3;
+  const originalHistory = !activation || isDeepStrictEqual(observed.database.originalMigrations, expected.originalMigrations);
+  if (activation) {
+    result.originalHistory = originalHistory ? 'verified' : observed.database.originalMigrations ? 'conflict' : 'not_checked';
+    if (!originalHistory) result.issues.push({ scope: 'database', code: observed.database.originalMigrations
+      ? 'ledger_mismatch' : 'observation_unavailable' });
+  }
+  // unchanged 仅核基础阶段原链；不生成候选、不把 base 作为完整安装的升级基线。
   const basePlan = data ? api.core.planCoreUpdate(base, { kind: 'platform', release: base.platform }, data) : undefined;
   const baseStates = data ? [data.platform, ...data.cores, ...(data.dataCapabilities ?? [])] : [];
   const baseReady = basePlan?.ok && basePlan.status === 'unchanged'
@@ -282,17 +289,22 @@ function projectPhasedInstallation(value, expected, api) {
     const actual = observed.database.postCapability.find(item => key(item) === key(post));
     const applied = actual?.appliedMigration && isDeepStrictEqual(actual.appliedMigration,
       { id: post.migration.id, sha256: post.migration.sha256 });
+    const physical = actual?.physical && actual.physical.version === base.dataCapabilities
+      ?.find(item => item.id === post.prerequisites.capability.id)?.data.version;
+    if (actual?.physical && !physical) result.issues.push({ scope: 'database', code: 'physical_mismatch' });
     return { coreId: post.coreId, migration: { id: post.migration.id, sha256: post.migration.sha256, source: files.source(post.migration.source) },
       ledgerName: api.deployment.corePostCapabilityPrismaMigrationName(post.coreId, post.migration.id),
-      state: applied && actual.execution?.state === 'ready' && actual.physical ? 'ready' : 'not_checked',
+      state: applied && actual.execution?.state === 'ready' && physical ? 'ready' : 'not_checked',
       applied: applied ? 'observed' : actual?.appliedMigration ? 'conflict' : 'not_checked',
       execution: actual?.execution?.state ?? 'not_checked', physical: actual?.physical ?? null };
   });
-  const databaseReady = Boolean(baseReady && result.postCapability.every(item => item.state === 'ready')
+  const databaseReady = Boolean(baseReady && originalHistory && result.postCapability.every(item => item.state === 'ready')
     && !result.issues.some(item => item.scope === 'database'));
-  const interrupted = baseStates.some(item => item.execution && item.execution.state !== 'ready')
+  const interrupted = result.issues.some(item => item.scope === 'database' && item.code === 'ledger_incomplete')
+    || baseStates.some(item => item.execution && item.execution.state !== 'ready')
     || result.postCapability.some(item => ['failed', 'running', 'unknown'].includes(item.execution));
-  const conflict = basePlan?.ok === false && basePlan.issues.some(item => ['migration_history', 'data_observation_conflict', 'data_version'].includes(item.code))
+  const conflict = result.issues.some(item => item.scope === 'database' && ['ledger_mismatch', 'physical_mismatch'].includes(item.code))
+    || basePlan?.ok === false && basePlan.issues.some(item => ['migration_history', 'data_observation_conflict', 'data_version'].includes(item.code))
     || result.postCapability.some(item => item.applied === 'conflict');
   Object.assign(result.database, { checked: databaseReady || Boolean(interrupted || conflict),
     state: databaseReady ? 'ready' : conflict ? 'incompatible' : interrupted ? 'migration_incomplete' : 'unknown' });
@@ -303,8 +315,11 @@ function projectPhasedInstallation(value, expected, api) {
   if (new Set(coreInitializations.map(item => item.coreId)).size !== coreInitializations.length
     || coreInitializations.some(item => !base.cores.some(pin => pin.manifest.id === item.coreId))) throw Error('phased_initialization_members');
   const initialized = observed.initialization.platform.state === 'initialized'
-    && base.cores.every(pin => coreInitializations.some(item => item.coreId === pin.manifest.id && item.state === 'initialized'));
-  const initializationStates = [observed.initialization.platform, ...coreInitializations].map(item => item.state);
+    && base.cores.every(pin => coreInitializations.some(item => item.coreId === pin.manifest.id
+      && (item.scope === 'binding' || item.state === 'initialized')));
+  // 业务绑定的初始化仍是 not_checked；安装 ready 不替代当前成员的 scope/业务就绪读取。
+  const initializationStates = [observed.initialization.platform, ...coreInitializations.filter(item => item.scope !== 'binding')]
+    .map(item => item.state);
   const initializationConflict = initializationStates.includes('conflict'), initializationRequired = initializationStates.includes('uninitialized');
   if (!initialized) result.issues.push({ scope: 'initialization', code: initializationConflict ? 'initialization_conflict'
     : initializationRequired ? 'initialization_required' : 'initialization_unchecked' });
@@ -320,7 +335,7 @@ async function readPhasedInstallation(lockFile, lockSha256, environment = proces
   try {
     const api = contracts(), bytes = files.read(lockFile);
     if (files.hash(bytes) !== lockSha256) throw Error('selection_changed');
-    const expected = api.deployment.CorePhasedMigrationLockSchema.parse(JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/u, '')));
+    const expected = api.phased.CoreInstallationLockSchema.parse(JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/u, '')));
     const value = await requestJson(connection(environment), api.phased.PHASED_INSTALLATION_HTTP.path, undefined, fetch);
     if (files.hash(files.read(lockFile)) !== lockSha256) throw Error('selection_changed');
     return projectPhasedInstallation(value, expected, api);
@@ -329,7 +344,7 @@ async function readPhasedInstallation(lockFile, lockSha256, environment = proces
       reason: error.statusCode === 404 ? 'phased_endpoint_unavailable' : [401, 403].includes(error.statusCode) ? 'current_access_refused'
         : 'phased_observation_unavailable', selectionMatches: false, current: { state: 'unavailable' },
       database: { checked: false, state: 'unknown', applied: null, pending: null, initialization: { state: 'not_checked' } },
-      repair: '核原宿主完整 v2 只读接口、当前 SaaS 权限和本地固定锁；未取得可靠观察时不初始化、迁移或启用业务。' };
+      repair: '核原宿主完整 v2/v3 只读接口、当前 SaaS 权限和本地固定锁；未取得可靠观察时不初始化、迁移或启用业务。' };
   }
 }
 async function readRunningLock(environment = process.env) {

@@ -8,7 +8,7 @@ import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
 import {
   composePlatformCoreAdmission, composePlatformCoreBindings, composePlatformCoreManagement,
   composePlatformCoreManagementReads, createPlatformCoreCatalogueReader, composePlatformCoreSessionReader,
-  composePlatformCoreScopeReader, composePlatformCoreHttpAccess, composePlatformCorePackageAssembly,
+  composePlatformCoreScopeReader, composePlatformCoreHttpAccess, composePlatformCorePackageAssembly, composePlatformCoreAiConfiguration,
   createPlatformCorePackageAudit, type CoreHostHttpApplication
 } from "@rental-os/platform-core-host";
 import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-os/platform-api/database";
@@ -65,8 +65,10 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
   const shared = { ...dependencies, deployment: catalogue.availability, deploymentForTransaction };
   const selected = { ...dependencies, catalogue, deploymentForTransaction };
   bindings = composePlatformCoreBindings({ ...shared, registrations: catalogue.registrations });
+  const aiConfiguration = composePlatformCoreAiConfiguration(selected);
   // 细粒度正式工厂避免再构造第二个绑定运行时；其句柄不能跨实例解析。
   const application: CoreHostHttpApplication = {
+    aiConfiguration, aiCapabilities: aiConfiguration.members,
     management: {
       admission: composePlatformCoreAdmission(shared), management: composePlatformCoreManagement(shared),
       bindings, registered: createPlatformCoreCatalogueReader(selected), reads: composePlatformCoreManagementReads(shared)

@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { Body, Controller, Header, HttpCode, Inject, Post, Req } from '@nestjs/common';
 import type { IncomingMessage } from 'node:http';
-import { AI_CONVERSATION_HTTP_DRAFT } from '@rental-os/shared';
+import { AI_CONVERSATION_HTTP_DRAFT, type AiTaskModelObservationQueryDraft } from '@rental-os/shared';
 import { runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { captureRentalInternalAuthority } from '@rental-os/rental-core/application-internal-authority';
 import { AiTaskRepositoryError } from './ai-task.repository';
@@ -26,7 +26,7 @@ export function composeAiConversationRequests(dependencies: Omit<AiOriginalScene
   observations?: Pick<ReturnType<typeof composeRequestBoundOriginalTaskRecoveryReaders>, 'readModelResult'>,
   display?: ReturnType<typeof composeAiWorkbenchDisplayRequests>,
   modelControls?: ReturnType<typeof composeWorkbenchModelControlRequests>,
-  taskResults?: { read(request: Request, value: { taskId: string; resultId: string }, signal?: AbortSignal): Promise<unknown> }) {
+  taskResults?: { read(request: Request, value: AiTaskModelObservationQueryDraft, signal?: AbortSignal): Promise<unknown> }) {
   return { async consume(request: Request, action: Action, value: unknown, signal?: AbortSignal) {
     if ((!enabled && action !== 'model-control-read') || 'credentials' in dependencies) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
     if (!Object.hasOwn(AI_CONVERSATION_HTTP_DRAFT.operations, action)) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
@@ -58,10 +58,12 @@ export function composeAiConversationRequests(dependencies: Omit<AiOriginalScene
         const root = composeAiOriginalScenes(input), app = new AiConversationRepository(input, root.requests), supplied = structuredClone(command);
         if (action === 'task-result') {
           if (!taskResults || !modelControls) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
-          const result = await readConversationTaskResult(input, conversationCommand('AiConversationTurnReferenceDraft', supplied), {
+          const query = conversationCommand('AiConversationTaskResultReadDraft', supplied);
+          const reference = { draftVersion: query.draftVersion, conversationId: query.conversationId, admissionKey: query.admissionKey };
+          const result = await readConversationTaskResult(input, reference, {
             result: query => taskResults.read(request, query, signal),
             lineage: query => modelControls.readLineage(request, query, signal),
-          });
+          }, query.includeModel === true ? { includeModel: true } : undefined);
           return conversationResponse(action, result, command);
         }
         const result = action === 'archive' || action === 'delete' ? await app.mutate(supplied, action)
@@ -93,6 +95,8 @@ export class AiConversationController {
   }
   @Post('create') @HttpCode(200) @Header('Cache-Control', 'no-store')
   create(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'create', value); }
+  @Post('models') @HttpCode(200) @Header('Cache-Control', 'no-store')
+  models(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'models', value); }
   @Post('read') @HttpCode(200) @Header('Cache-Control', 'no-store')
   read(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'read', value); }
   @Post('list') @HttpCode(200) @Header('Cache-Control', 'no-store')

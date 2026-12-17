@@ -86,6 +86,8 @@ export interface RentalApplicationAccessDependencies {
    * original uppercase method and matchableRequestPath, never request flags.
    * This waives accepting only; it grants no disabled tenant-Core or object access. */
   deploymentContinuation?(method: string, path: string): boolean;
+  /** Exact audited history handlers of the selected host, without receipt exemptions. */
+  taskHistoryRead?(method: string, path: string): boolean;
   /** 受控宿主从实际只读处理器闭集产生；仅准入原操作/回答/结果核对。
    * 原读取器仍复验Task/Run/操作键和对象归属，不准创建任务、批准或模型调用。 */
   originalReceiptRead?(method: string, path: string): boolean;
@@ -123,6 +125,7 @@ type RequestEvidence = {
   newBusiness: boolean;
   bufferedRead: boolean;
   deploymentContinuation: boolean;
+  taskHistoryRead: boolean;
   originalReceiptFingerprint?: string;
   management?: "catalog" | "tenant";
   leases: WeakMap<object, PlatformPrincipalLease>;
@@ -279,6 +282,8 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
   }
   if (input.deploymentContinuation !== undefined && typeof input.deploymentContinuation !== "function")
     throw new CoreAccessError("core_unavailable", "Rental 部署续程必须由宿主提供固定路由选择器");
+  if (input.taskHistoryRead !== undefined && typeof input.taskHistoryRead !== "function")
+    throw new CoreAccessError("core_unavailable", "Rental 任务历史必须由宿主提供固定读取选择器");
   if (input.platformManagement !== undefined && typeof input.platformManagement !== "function")
     throw new CoreAccessError("core_unavailable", "Rental 平台管理必须由宿主提供固定处理器选择器");
   const deploymentContinuation = input.deploymentContinuation;
@@ -347,6 +352,7 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
       audience, workspaceId, sessionId, expiresAt, selectedLocationId: rentalClientLocationId(request), identity: identityFingerprint(),
       sourceIdentity: identity, actor: actorFingerprint(request, audience), tenantScope,
       newBusiness: policy.isNewBusinessRoute(method, path), bufferedRead: false, deploymentContinuation: deploymentContinuation?.(method, path) === true,
+      taskHistoryRead: input.taskHistoryRead?.(method, path) === true,
       management: management?.kind, leases: new WeakMap(), memberLeases: new WeakMap(), recoveryLeases: new WeakMap() };
   };
 
@@ -488,13 +494,15 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
       const admission = input.admissionForTransaction(reader);
       if (typeof admission?.requireAccepting !== "function" || typeof admission.readCurrent !== "function")
         throw new CoreAccessError("core_unavailable", "Rental 缺少同事务的部署停新读取器");
-      if (evidence.recovery || evidence.originalReceiptFingerprint !== undefined || evidence.deploymentContinuation) {
+      if (evidence.taskHistoryRead || evidence.recovery || evidence.originalReceiptFingerprint !== undefined || evidence.deploymentContinuation) {
         // Exact history/closeout or a server-registered continuation still reads
         // the canonical S lock. Disabled tenant grants allow only registered
         // recovery or original-receipt readers, never new work.
         const current = await admission.readCurrent(RENTAL_CORE_ID);
         if (!current || current.coreId !== RENTAL_CORE_ID)
           throw new CoreAccessError("core_unavailable", "Rental 部署停新记录与当前 Core 不符");
+        if (evidence.taskHistoryRead && current.state !== "accepting" && current.state !== "stopped")
+          throw new CoreAccessError("core_unavailable", "暂无法核定 Rental 部署状态，任务历史不可用");
         admissionClosed = current.state !== "accepting";
       } else {
         // All ordinary handlers, including reads, require admission. Subscription
@@ -595,7 +603,11 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
         throw new CoreAccessError("denied", "Rental 读取须明确登记缓冲或独立事务审计；POST 仅允许已审定读取，不允许派生维护");
       }
       // 仅原处理器的已核缓冲声明选择共享身份锁；请求字段和 GET 方法本身不赋予此模式。
-      if (input.originalReceiptRead?.(evidence.method, evidence.path)) {
+      const originalReceipt = input.originalReceiptRead?.(evidence.method, evidence.path) === true;
+      if (evidence.taskHistoryRead && (!(buffered || audited) || evidence.method !== "POST"
+        || evidence.newBusiness || evidence.management || recovery || originalReceipt))
+        throw new CoreAccessError("denied", "Rental 任务历史只允许分开登记的原只读处理器");
+      if (originalReceipt) {
         if (!(buffered || audited) || evidence.method !== "POST" || evidence.newBusiness || evidence.management
           || evidence.tenantScope || !request.body || typeof request.body !== "object" || Array.isArray(request.body))
           throw new CoreAccessError("denied", "原收据恢复只允许已登记的当前空间读取");

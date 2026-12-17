@@ -2,7 +2,7 @@
   "source": "Animate UI official Hugeicons registry",
   "retrieved": "2026-10-26",
   "license": "../LICENSE.md",
-  "adaptations": "Icon engine import only; host gates motion through the shared preference.",
+  "adaptations": "Existing icons retain their recorded import adapter. ClipboardCheck and Bot are unchanged official registry source and consume the installed @animate-ui/react/icons; the shared AnimatedIcon adapter gates hover, keyboard focus and reduced motion.",
   "files": [
     {
       "file": "chart-column.tsx",
@@ -101,6 +101,22 @@
       "source": "registry/hugeicons/wallet/index.tsx",
       "upstreamSha256": "32844d6186303440721c5df3a4416584c6a4740498fad3f672d51d3bd6f02a73",
       "adaptedSha256": "c2e8a157d79f2e4748659397d8a52d2cb83a829492d79afa98ef5968e3c2eaa6"
+    },
+    {
+      "file": "clipboard-check.tsx",
+      "url": "https://animate-ui.com/r/icons-hugeicons-clipboard-check.json",
+      "source": "registry/hugeicons/clipboard-check/index.tsx",
+      "retrieved": "2026-12-07",
+      "upstreamSha256": "f84fb835c9a224619369e7817ec4c8d064b789570678653e30c0e7f92b792a34",
+      "adaptedSha256": "f84fb835c9a224619369e7817ec4c8d064b789570678653e30c0e7f92b792a34"
+    },
+    {
+      "file": "bot.tsx",
+      "url": "https://animate-ui.com/r/icons-hugeicons-bot.json",
+      "source": "registry/hugeicons/bot/index.tsx",
+      "retrieved": "2026-12-07",
+      "upstreamSha256": "e58c512f89b68741ad2ecad6efdb74f3f667addcdbaf88773c042b0e3774f829",
+      "adaptedSha256": "e58c512f89b68741ad2ecad6efdb74f3f667addcdbaf88773c042b0e3774f829"
     }
   ]
 }

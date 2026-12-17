@@ -218,7 +218,9 @@ const originalWork = async () => {
 };
 const newWork = initial.grant.next.outcome.status === 'running';
 return newWork || this.delivery ? this.transactions.withAiTaskTransaction(tx,
-  { kind: newWork ? 'task' : 'task_control', taskId: input.taskId }, originalWork) : originalWork();
+  // A start supplies the concrete registered Step, so current tool restrictions
+  // are checked before its CAS. Terminal delivery remains original task control.
+  newWork ? { kind: 'step', stepId: input.stepId } : { kind: 'task_control', taskId: input.taskId }, originalWork) : originalWork();
 }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 10000 });
       if (this.delivery) {
         const context = await this.delivery.resolve(input.taskId, 'read_step_terminal');

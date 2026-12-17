@@ -2,7 +2,7 @@
  * The admission Run stays immutable. Reads use original Task/plan/answer/control
  * evidence and the TaskCenter result port; no host, lease or model is started. */
 import { AI_CONVERSATION_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION, validateAiConversationTaskResultDraft,
-  type AiConversationTaskResultDraft, type AiConversationTurnReferenceDraft } from '@rental-os/shared';
+  type AiConversationTaskResultDraft, type AiConversationTurnReferenceDraft, type AiTaskModelObservationQueryDraft } from '@rental-os/shared';
 import type { AiOriginalSceneDependencies } from './scenes/original-scenes.composition';
 import { AiConversationRepository } from './conversation.repository';
 import { composeAiOriginalScenes } from './scenes/original-scenes.composition';
@@ -13,10 +13,10 @@ import { aiTaskRunPlanSchema } from './runner/prisma-task-run-evidence.repositor
 import { readOriginalTaskModelProvenance } from './task-request/prisma-original-request.repository';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import type { WorkbenchModelControlOrigin } from './workbench-model-control.contract';
-import { readConversationQuoteWaitingResult } from './conversation-quote-result.reader';
+import { readConversationQuoteExecutionResult } from './conversation-quote-result.reader';
 
 export interface ConversationTaskResultPorts {
-  result(value: { taskId: string; resultId: string }): Promise<unknown>;
+  result(value: AiTaskModelObservationQueryDraft): Promise<unknown>;
   lineage(value: { taskId: string; runId: string; originRunId: string }): Promise<unknown>;
 }
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
@@ -25,7 +25,8 @@ const changed = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
 const same = (a: unknown, b: unknown) => requestFingerprint(a) === requestFingerprint(b);
 
 export async function readConversationTaskResult(input: AiOriginalSceneDependencies,
-  reference: AiConversationTurnReferenceDraft, ports: ConversationTaskResultPorts): Promise<AiConversationTaskResultDraft> {
+  reference: AiConversationTurnReferenceDraft, ports: ConversationTaskResultPorts,
+  projection: { includeModel?: true } = {}): Promise<AiConversationTaskResultDraft> {
   const scenes = composeAiOriginalScenes(input), conversations = new AiConversationRepository(input, scenes.requests);
   const authorization = composePersistedTaskAuthorization(input), first = await conversations.readAdmission(reference), turn = first.result;
   if (!turn) throw unavailable();
@@ -75,12 +76,14 @@ export async function readConversationTaskResult(input: AiOriginalSceneDependenc
     if (stored && (!plan || stored.scopeId !== key.scopeId || stored.taskId !== task.id || stored.runId !== run.id
       || plan.taskId !== task.id || plan.runId !== run.id || plan.taskRevision > task.revision
       || stored.planHash !== requestFingerprint(plan))) throw denied();
-    let quoteWait: Awaited<ReturnType<typeof readConversationQuoteWaitingResult>> | undefined;
-    if (task.sceneCode === 'quote_clarification' && task.status === 'WAITING_CONFIRMATION') {
+    let quoteOrigin: Awaited<ReturnType<typeof readConversationQuoteExecutionResult>> | undefined;
+    const quoteExecution = task.sceneCode === 'quote_clarification' && plan?.steps.length === 1
+      && plan.steps[0].toolCode === 'rental.order.commit' && plan.steps[0].toolVersion === AI_TOOL_DRAFT_VERSION;
+    if (quoteExecution || task.sceneCode === 'quote_clarification' && task.status === 'WAITING_CONFIRMATION') {
       if (!plan || !stored || !lineage) throw denied();
-      quoteWait = await readConversationQuoteWaitingResult(input, scenes, authorization.tasks,
+      quoteOrigin = await readConversationQuoteExecutionResult(input, scenes, authorization.tasks,
         { task, run, steps, inputs, plan, planHash: stored.planHash, originRunId: original.runId, lineage });
-      run = quoteWait.run;
+      run = quoteOrigin.run;
       lineage = run.id === original.runId ? null
         : await ports.lineage({ taskId: task.id, runId: run.id, originRunId: original.runId }) as WorkbenchModelControlOrigin;
       if (lineage && (!lineage.continuation || lineage.control || !lineage.history.length)) throw denied();
@@ -124,17 +127,17 @@ export async function readConversationTaskResult(input: AiOriginalSceneDependenc
           || step.sequence !== (orderChain ? 3 : 1)) throw denied();
         resultId = step.resultRef;
       }
-      if (quoteWait && (!step || step.status !== 'SUCCEEDED' || step.id !== quoteWait.stepId
-        || frozen.id !== quoteWait.inputId || resultId !== quoteWait.resultId)) throw denied();
+      if (quoteOrigin && (!step || step.status !== 'SUCCEEDED' || step.id !== quoteOrigin.stepId
+        || frozen.id !== quoteOrigin.inputId || resultId !== quoteOrigin.resultId)) throw denied();
     }
     const signature = requestFingerprint({ binding: access.bindingKey, provenance: provenance.bindingHash,
       task: { revision: task.revision, status: task.status, cursor: task.eventCursor.toString(), result: task.resultRef },
       run: { id: run.id, sequence: run.sequence, revision: run.revision, status: run.status, fence: run.fencingToken.toFixed(0),
         inputReceiptId: run.inputReceiptId, origin: run.resourceOriginRunId }, lineage,
-      ...(quoteWait ? { executionRun: { id: executionRun.id, sequence: executionRun.sequence, revision: executionRun.revision,
+      ...(quoteOrigin ? { executionRun: { id: executionRun.id, sequence: executionRun.sequence, revision: executionRun.revision,
         status: executionRun.status, fence: executionRun.fencingToken.toFixed(0), inputReceiptId: executionRun.inputReceiptId,
         origin: executionRun.resourceOriginRunId, holder: executionRun.leaseOwnerId, expiresAt: executionRun.leaseExpiresAt?.toISOString() ?? null },
-        quoteWaitProof: quoteWait.proofHash } : {}),
+        quoteOriginProof: quoteOrigin.proofHash } : {}),
       plan: stored?.planHash ?? null, inputs: inputs.map(row => ({ id: row.id, fingerprint: row.fingerprint })).sort((a, b) => a.id.localeCompare(b.id)),
       steps: steps.map(row => ({ id: row.id, revision: row.revision, sequence: row.sequence, inputRef: row.inputRef,
         actionId: row.actionId, fingerprint: row.requestFingerprint, status: row.status, resultRef: row.resultRef })) });
@@ -142,7 +145,8 @@ export async function readConversationTaskResult(input: AiOriginalSceneDependenc
     return { task, run, resultId, signature, kind: lineage?.control ? 'model_control' as const
       : lineage?.continuation ? 'human_answer' as const : 'original_run' as const };
   };
-  const before = await locate(), result = before.resultId ? await ports.result({ taskId: original.taskId, resultId: before.resultId }) : null;
+  const before = await locate(), result = before.resultId ? await ports.result({ taskId: original.taskId, resultId: before.resultId,
+    ...(projection.includeModel === true ? { includeModel: true as const } : {}) }) : null;
   if ((await locate()).signature !== before.signature) throw changed();
   if (!result) return finish({ ...base, status: 'no_unique_result', result: null, lineage: null });
   const response = { ...base, status: 'observed' as const, result, lineage: { kind: before.kind,

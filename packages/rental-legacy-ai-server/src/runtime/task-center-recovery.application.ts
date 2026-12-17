@@ -11,6 +11,7 @@ import { AI_SCENE_REQUEST_DRAFT_VERSION, AI_TASK_CENTER_ENTRY_PERMISSIONS, AI_TA
   type AiTaskRecoveryReceiptDraft, type AiTaskRecoverySnapshotDraft, type AiTaskRecoveryHostDraft } from '@rental-os/shared';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
+import { captureRentalInternalAuthority } from '@rental-os/rental-core/application-internal-authority';
 import { AiTaskRepositoryError } from './ai-task.repository';
 import { composePersistedTaskCenter } from './task-center.composition';
 import { AiTaskCurrentIdentityAuthority } from './task-current-identity.authority';
@@ -57,7 +58,9 @@ export function composeTaskCenterRecoveryRequests(d: TaskCenterRecoveryDependenc
     const close = () => { active = false; }; signal?.addEventListener('abort', close, { once: true });
     const live = () => { if (!active || signal?.aborted) throw denied(); };
     try {
-      return await runWithRequestIdentity({}, async () => {
+      live();
+      const selected = captureRentalInternalAuthority();
+      const work = async () => {
         const credentials = { current: async () => { live(); return { authorization: header, audience: 'operator' as const, requestId }; } };
         const identity = new AiTaskCurrentIdentityAuthority(d.auth, credentials, clock), before = await identity.resolve(); live();
         if (before.audience !== 'operator' || before.actor.kind !== 'user' || before.scope.kind !== 'workspace'
@@ -182,9 +185,13 @@ export function composeTaskCenterRecoveryRequests(d: TaskCenterRecoveryDependenc
         }
         const after = await identity.resolve(); live();
         if (originalIdentityHash(before) !== originalIdentityHash(after)) throw denied();
+        if (selected && !captureRentalInternalAuthority()) throw denied();
         if (!validateAiTaskCenterRecoveryValue(contract.response, result)) throw unavailable();
         return result;
-      });
+      };
+      // Identity resolution verifies the selected host's own Guard store. Only
+      // a standalone legacy host starts with an isolated, empty store.
+      return await (selected ? work() : runWithRequestIdentity({}, work));
     } finally { close(); signal?.removeEventListener('abort', close); }
   };
   return { consume };

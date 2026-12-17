@@ -11,6 +11,7 @@ import { ActionButton, ConfirmAction } from "@rental-os/platform-admin/ui";
 import type { TicketAiRouteState } from "@rental-os/example-tickets-core";
 import { TicketsAiDebug } from "./tickets-ai-debug";
 import { TicketsAiOriginalUsage } from "./tickets-ai-observation";
+import { captureTicketsTaskChange, captureTicketsTaskWriteRefresh } from "./tickets-task-changes";
 
 const journalSchema = z.object({ version: z.literal(1), operationId: z.string().uuid(), inputRef: z.string().uuid().optional(),
   taskId: z.string().uuid().optional(), runId: z.string().uuid().optional(),
@@ -19,6 +20,7 @@ type Journal = z.infer<typeof journalSchema>;
 type Snapshot = { binding?: TicketsAiTaskResponses["prepareInput"]; task?: TicketsAiTaskResponses["originalTask"];
   approval?: TicketsAiTaskResponses["approval"]; result?: TicketsAiTaskResponses["result"]; availability?: TicketAiRouteState };
 const permission = [{ resource: "ticket", action: "start" }];
+const taskQueueWrites: ReadonlySet<TicketsAiTaskAction> = new Set(["createTask", "prepareApproval", "decide", "execute", "observeInterrupted"]);
 
 export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }: {
   ticketId: string; ticketRevision: number; state: TicketAiRouteState; renderStatus(value: TicketAiRouteState): ReactNode;
@@ -57,8 +59,12 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
     window.sessionStorage.setItem(journalKey, JSON.stringify(checked)); reference.current = checked; setJournal(checked);
   };
   const consume = async <Action extends TicketsAiTaskAction>(action: Action, value: unknown): Promise<TicketsAiTaskResponses[Action]> => {
-    const route = contract[action], data = route.body.parse(value);
-    const result = await request(route.path, { method: "post", data, signal: current(), timeout: 125000, retryAuthentication: false });
+    const route = contract[action], data = route.body.parse(value), signal = current();
+    const refresh = taskQueueWrites.has(action) ? captureTicketsTaskWriteRefresh(runtime, signal) : undefined;
+    let result: unknown;
+    try { result = await request(route.path, { method: "post", data, signal, timeout: 125000, retryAuthentication: false }); }
+    catch (error) { refresh?.failed(error); throw error; }
+    refresh?.settled();
     current(); return route.response.parse(result) as TicketsAiTaskResponses[Action];
   };
   const original = (value: TicketsAiTaskResponses["prepareInput"]) => {
@@ -71,6 +77,7 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
   async function readOriginal() {
     let saved = reference.current;
     if (!saved) return;
+    const changed = captureTicketsTaskChange(runtime, current());
     const next: Snapshot = {}, prepared = await consume("originalInput", { operationId: saved.operationId });
     if (prepared.binding) {
       next.binding = original(prepared.binding);
@@ -82,6 +89,7 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
       if (next.task.state === "observed") {
         const task = next.task.task;
         if (saved.taskId && saved.taskId !== task.taskId || saved.runId && saved.runId !== task.runId) throw new Error("原任务引用已变化");
+        if (saved.attempted === "createTask") changed();
         saved = { ...saved, taskId: task.taskId, runId: task.runId, attempted: saved.attempted === "createTask" ? undefined : saved.attempted }; save(saved);
         next.result = await consume("result", { taskId: task.taskId });
         if (next.result.taskId !== task.taskId || next.result.runId !== task.runId || next.result.ticketId !== ticketId
@@ -94,6 +102,7 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
             || saved.attempted === "decide" && next.approval.decision
             || (saved.attempted === "execute" || saved.attempted === "observeInterrupted") && !next.result.taskReconciliationRequired
               && next.result.step.status !== "pending" && next.result.step.status !== "running") {
+            changed();
             saved = { ...saved, attempted: undefined }; save(saved);
           }
         }
@@ -126,7 +135,8 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
     const saved = reference.current;
     if (!saved) throw new Error("缺少原操作引用");
     save({ ...saved, attempted: action });
-    await work(); current();
+    await work();
+    current();
     save({ ...reference.current!, attempted: undefined });
     await readOriginal();
   });
@@ -152,7 +162,8 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
     return write("decide", async () => {
       const observed = await consume("decide", { taskId: proposal.taskId, proposalId: proposal.proposalId,
         proposalRevision: proposal.proposalRevision, reviewedPayloadHash: proposal.payloadHash, decision });
-      if (observed.decision?.decision !== decision) throw new Error("原决定尚未确认");
+      if (observed.taskId !== proposal.taskId || observed.proposalId !== proposal.proposalId || observed.decision?.decision !== decision)
+        throw new Error("原决定尚未确认");
     });
   };
   const disabled = busy || storageFailure || Boolean(journal?.attempted) || !host.canAccess("example-tickets", permission);
@@ -192,7 +203,8 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
           description={text("业务收据和任务资源分别核对；不要重新执行。", "The business receipt and task usage are checked separately. Do not execute again.")} />}
         {result.taskStatus === "queued" && !result.step && <ActionButton intent="review" label={text("准备批准提案", "Prepare approval")}
           disabled={disabled || snapshot.availability?.state !== "available"} onAction={() => write("prepareApproval", async () => {
-            if ((await consume("prepareApproval", await taskCommand())).status === "NOT_OBSERVED") throw new Error("原提案尚未确认");
+            const query = await taskCommand(), observed = await consume("prepareApproval", query);
+            if (observed.taskId !== query.taskId || observed.status === "NOT_OBSERVED") throw new Error("原提案尚未确认");
           })} />}
         {proposal && proposal.status !== "NOT_OBSERVED" && <>
           <p>{text("批准内容：开始处理", "Approval: start processing")}「{proposal.original.fact.subject}」</p>

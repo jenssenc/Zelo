@@ -13,6 +13,7 @@ import { rentalCorePageIcon } from "@rental-os/rental-core/admin/browser-page-ic
 import { StrictMode, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
+import { useLocation } from "react-router-dom";
 import type { PlatformShellProps } from "@rental-os/platform-admin";
 import { ADMIN_BRAND_NAME, AdminBrandMark, RestProvider } from "@rental-os/platform-admin/shell";
 import { SubscriptionExpiryFloatingCard } from "@rental-os/platform-admin/subscription";
@@ -20,7 +21,7 @@ import { MotionGlobalConfig } from "motion/react";
 import { registerCoreAdminPages, type CoreRegisteredPage } from "@rental-os/core-contracts";
 import { createPlatformAdminApplication } from "@rental-os/platform-admin/application";
 import { applyMotionPreference, isMotionReduced } from "@rental-os/platform-admin/motion";
-import { rentalPublicManagement, rentalPublicPageContent, createRentalAdminContribution, createRentalNavigationPresentation } from "@rental-os/rental-core/admin";
+import { rentalPublicManagement, rentalPublicPageContent, createRentalAdminContribution, createRentalNavigationPresentation, createRentalWorkSources } from "@rental-os/rental-core/admin";
 import { createRentalOrderApi } from "@rental-os/rental-core/admin/orders";
 import { createRentalBrowserAdminSession } from "@rental-os/rental-core/admin/browser";
 import { createRentalBrowserNotifications } from "@rental-os/rental-core/admin/browser-notifications";
@@ -116,7 +117,8 @@ const desktop = createRentalDesktopBrowser({ session,
   useSections: () => App.navigation.useSections(),
 });
 function Shell(props: PlatformShellProps) {
-  if (!desktop.isDesktop()) return <WebShell {...props} />;
+  const location = useLocation();
+  if (!desktop.isDesktop() || location.pathname === '/agent') return <WebShell {...props} />;
   return <rentalHost.assistant.Provider><CopilotProvider><OperatorProvider><notifications.NotificationProvider>
     <desktop.ContentShell RestProvider={RestProvider} SubscriptionExpiryFloatingCard={SubscriptionExpiryFloatingCard}>
       {props.children}
@@ -137,7 +139,11 @@ const App = createPlatformAdminApplication({
   getCorePageIcon: rentalCorePageIcon,
   coreRouteAliases: navigation.aliases,
   initialPage: { coreId: "rental", pageId: "workbench" },
-  agentInitialPage: { coreId: "rental", pageId: "ai-operator" },
+  agentWorkspace: true,
+  workSources: createRentalWorkSources(),
+  agentWorkspaceChat: rentalHost.assistant.AgentWorkbenchChat,
+  agentTaskSources: rentalHost.assistant.agentTaskSources,
+  agentCapabilitySource: 'configured',
   onboardingPage: { coreId: "rental", pageId: "tenant-readiness" },
   loginDisplay: session.loginDisplay,
   management: rentalPublicManagement,

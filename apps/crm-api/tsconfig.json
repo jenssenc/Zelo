@@ -22,6 +22,15 @@
   "exclude": [
     "dist",
     "dist-collaboration",
+    "dist-collaboration-ai",
+    "src/crm-collaboration-core.ts",
+    "src/crm-host-selection.ts",
+    "src/rental-automation.ts",
+    "src/multimodal-core.ts",
+    "src/multimodal-host-selection.ts",
+    "src/rental-collaboration-host.ts",
+    "src/rental-collaboration-baseline.ts",
+    "src/rental-collaboration-ai-main.ts",
     "src/rental-collaboration.ts",
     "src/rental-collaboration-main.ts",
     "src/rental-external-integrations-main.ts"

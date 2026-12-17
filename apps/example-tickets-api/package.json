@@ -41,7 +41,7 @@
     "@types/node": "^22.9.0"
   },
   "peerDependencies": {
-    "@rental-os/ai-native-data": "0.2.15",
+    "@rental-os/ai-native-data": "0.2.25",
     "@rental-os/ai-native-server": "0.2.1",
     "@rental-os/mcp-server": "0.1.7"
   },

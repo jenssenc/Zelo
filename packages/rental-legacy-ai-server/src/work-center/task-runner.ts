@@ -66,7 +66,7 @@ export function createWorkCenterRunner(input: { db: PrismaClient; authority: Bou
     // only the persisted source/policy deadline.
     return { authorityHash: bindingHash, policyVersion: `text-plan:${task.source.policyRevision}`, expiresAt: task.source.expiresAt.toISOString() };
   };
-  const planAuthority: Required<TaskRunPlanAuthority> = { authorize: proof, authorizePreparation: proof };
+  const planAuthority: TaskRunPlanAuthority & Required<Pick<TaskRunPlanAuthority, 'authorizePreparation'>> = { authorize: proof, authorizePreparation: proof };
 
   async function registered(command: AiStepRegistrationCommand, readOnly: boolean, tx?: Tx) {
     const reader = tx ?? db;

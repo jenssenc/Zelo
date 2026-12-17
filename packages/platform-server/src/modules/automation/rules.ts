@@ -138,6 +138,7 @@ export class AutomationRulesApplication<Tx extends AutomationTransaction = Autom
       const version = await readAutomationVersion(transaction, user.tenantId, row.ruleId, row.ruleVersion);
       const result = parseAutomationJson<{ originalResult?: { type: string; id: string } | null } | null>(row.result);
       return { id: row.id, ruleId: row.ruleId, ruleVersion: row.ruleVersion, ruleHash: version.definitionHash, actionKey: row.actionKey,
+        delegateUserId: version.delegateUserId,
         eventId: row.eventId, scheduledFor: row.scheduledFor?.toISOString() ?? null, state: row.status, reason: row.reason,
         attempt: row.attempt, maxAttempts: row.maxAttempts, nextAttemptAt: row.scheduledAt?.toISOString() ?? null,
         startedAt: row.startedAt?.toISOString() ?? null, finishedAt: row.finishedAt?.toISOString() ?? null, createdAt: row.createdAt.toISOString(),

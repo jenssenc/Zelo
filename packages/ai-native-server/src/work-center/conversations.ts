@@ -23,7 +23,9 @@ type ConversationReaders = Pick<Tx, 'aiConversation' | 'aiConversationOperation'
 const scoped = ({ scopeId, ownerId }: Owner) => ({ scopeId, ownerId });
 const requestOwner = (scope: Owner) => ({ ...scoped(scope), audience: 'OPERATOR' as const, ownerKind: 'USER' as const });
 const observation = { taskCancellation: 'not_requested' as const, businessRecords: 'not_modified' as const };
-const summary = (row: AiConversation) => ({ conversationId: row.id, capabilityCode: SCENE, revision: row.revision,
+const summary = (row: AiConversation) => ({ conversationId: row.id, capabilityCode: SCENE, capabilityVersion: row.capabilityVersion,
+  newTurnAvailability: row.capabilityVersion === null ? 'version_unbound' as const
+    : row.capabilityVersion === SCENE_VERSION ? 'current_version' as const : 'version_unavailable' as const, revision: row.revision,
   status: row.status, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
 const operationReceipt = (row: AiConversationOperation) => ({ draftVersion: version, operationKey: row.operationKey,
   status: 'observed' as const, retryable: false as const, conversationId: row.conversationId, revision: row.revision,
@@ -141,7 +143,7 @@ export class WorkCenterConversations {
     if (!turn) throw denied();
     const head = await this.row(tx, scope, turn);
     if (original.contentHash !== row.contentHash || original.creationClosedAt || original.creationCloseKey || head.status !== 'active'
-      || head.activeTurnId !== turn.id) throw denied();
+      || head.activeTurnId !== turn.id || head.capabilityVersion !== null && head.capabilityVersion !== row.sceneVersion) throw denied();
     await this.turn(tx, scope, head, turn);
   }
 
@@ -168,7 +170,8 @@ export class WorkCenterConversations {
   }
   private async turn(db: ConversationReaders, scope: Owner, head: AiConversation, row: AiConversationTurn) {
     if (row.scopeId !== scope.scopeId || row.ownerId !== scope.ownerId || row.conversationId !== head.id || row.capabilityCode !== SCENE
-      || row.capabilityVersion !== SCENE_VERSION || row.inputHash !== hash(inputRequest) || row.admissionRevision >= head.revision) throw unavailable();
+      || row.capabilityVersion !== SCENE_VERSION || head.capabilityVersion !== null && row.capabilityVersion !== head.capabilityVersion
+      || row.inputHash !== hash(inputRequest) || row.admissionRevision >= head.revision) throw unavailable();
     const { row: original } = await this.readOriginal(row.originalRequestId, db, scope);
     if (original.requestKey !== row.originalRequestKey || Boolean(original.creationClosedAt) !== Boolean(original.creationCloseKey)
       || original.creationClosedAt && original.creationClosedAt > this.clock()) throw unavailable();
@@ -259,7 +262,7 @@ export class WorkCenterConversations {
       if (operation === 'create') {
         await authorize?.(tx, scope, null);
         mark();
-        await tx.aiConversation.create({ data: { id, ...scoped(scope), status: 'active', revision, capabilityCode: SCENE,
+        await tx.aiConversation.create({ data: { id, ...scoped(scope), status: 'active', revision, capabilityCode: SCENE, capabilityVersion: SCENE_VERSION,
           activeTurnId: null, deletedAt: null, createdAt: at, updatedAt: at } });
       } else {
         if (!('conversationId' in command)) throw conflict();
@@ -286,6 +289,9 @@ export class WorkCenterConversations {
       if (prior.admissionRevision !== ref.expectedRevision || prior.inputHash !== hash(inputRequest)) throw conflict();
       return this.admission(ref);
     }
+    // Replays keep their original receipt path. A fresh round cannot silently
+    // adopt the current registration for an unbound or differently bound head.
+    if (head.capabilityVersion !== SCENE_VERSION) throw conflict();
     const prepared = await prepare(scope);
     await this.mutate(scope, async (tx, mark) => {
       const live = await this.row(tx, scope, ref), prior = await tx.aiConversationTurn.findFirst({ where: key });
@@ -293,7 +299,8 @@ export class WorkCenterConversations {
         if (prior.admissionRevision !== ref.expectedRevision || prior.inputHash !== hash(inputRequest)) throw conflict();
         return;
       }
-      if (live.status !== 'active' || live.activeTurnId || live.revision !== ref.expectedRevision || live.revision >= 4294967294) throw conflict();
+      if (live.capabilityVersion !== SCENE_VERSION || live.status !== 'active' || live.activeTurnId
+        || live.revision !== ref.expectedRevision || live.revision >= 4294967294) throw conflict();
       await verify(tx, scope, prepared);
       const id = randomUUID(), inputRef = randomUUID(), at = this.clock();
       const requestKey = `conversation:${hash({ ...scoped(scope), conversationId: head.id, admissionKey: ref.admissionKey })}`;
@@ -303,7 +310,7 @@ export class WorkCenterConversations {
         expiresAt: new Date(Math.min(prepared.policy.expiresAt.getTime(), at.getTime() + retentionMs)), createdAt: at };
       mark();
       await tx.aiTaskOriginalRequest.create({ data: { ...original, contentHash: contentHash(original, prepared.payload) } });
-      if ((await tx.aiConversation.updateMany({ where: { ...scoped(scope), id: live.id, revision: live.revision, status: 'active',
+      if ((await tx.aiConversation.updateMany({ where: { ...scoped(scope), id: live.id, revision: live.revision, status: 'active', capabilityVersion: SCENE_VERSION,
         activeTurnId: null, deletedAt: null }, data: { activeTurnId: id, revision: { increment: 1 }, updatedAt: at } })).count !== 1) throw conflict();
       await tx.aiConversationTurn.create({ data: { ...key, id, admissionRevision: ref.expectedRevision, inputHash: hash(inputRequest),
         originalRequestId: inputRef, originalRequestKey: requestKey, capabilityCode: SCENE, capabilityVersion: SCENE_VERSION, createdAt: at } });

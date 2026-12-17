@@ -1,4 +1,4 @@
-/** 完整分阶段安装的 SaaS 只读入口，独立于 v1 包管理；身份仍由公共 Guard 和原事务围栏核定。 */
+/** 完整 v2/v3 安装的 SaaS 只读入口，独立于 v1 包管理；身份仍由公共 Guard 和原事务围栏核定。 */
 import { BadRequestException, Controller, ForbiddenException, Get, Header, Inject, Module, Query, type DynamicModule } from "@nestjs/common";
 import { CorePhasedInstallationObservationSchema, PHASED_INSTALLATION_HTTP,
   type CorePhasedInstallationObservation } from "@rental-os/core-contracts/phased-installation";
@@ -44,7 +44,7 @@ export function withRentalInstallationOpenApi(document: PlatformOpenApiDocument)
   const result = structuredClone(document), path = "/api/" + PHASED_INSTALLATION_HTTP.path;
   if (result.paths[path]) throw new Error("安装观察路由已经登记");
   result.paths[path] = { get: { operationId: "rentalPhasedInstallationStatus", tags: ["安装观察"],
-    summary: "读取当前完整分阶段安装事实", permissions: ["system:tenant:manage"],
+    summary: "读取当前完整安装与能力启用事实", permissions: ["system:tenant:manage"],
     "x-requiredPermissions": ["system:tenant:manage"], "x-permissionAudience": "saas", security: [{ bearerAuth: [] }],
     responses: { "200": { description: "正式 phased-installation 合同；缺依据为 null/not_checked，禁止缓存" },
       "400": { description: "本入口不接受查询参数" }, "401": { description: "原会话缺失或失效" },

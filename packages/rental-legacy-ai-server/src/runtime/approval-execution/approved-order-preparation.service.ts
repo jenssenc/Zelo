@@ -50,7 +50,7 @@ export class ApprovedOrderPreparationService {
     if ((await tx.aiStep.updateMany({ where: { ...key, id: step.id, revision: step.revision,
       inputRef: step.inputRef, requestFingerprint: step.requestFingerprint }, data: { revision: step.revision } })).count !== 1) throw conflict();
     if (Date.parse(command.expiresAt) <= this.clock().getTime()) throw deniedOrder();
-    return { fingerprint: step.requestFingerprint,
+    return { stepId: step.id, fingerprint: step.requestFingerprint,
       binding: requestFingerprint({ id: step.id, revision: step.revision, inputRef: step.inputRef, fingerprint: step.requestFingerprint }) };
   }
 
@@ -115,44 +115,42 @@ export class ApprovedOrderPreparationService {
       // Once the transaction is submitted, a driver error cannot prove rollback.
       // Reconcile the same immutable proposal; never imply approval or dispatch.
       transactionSubmitted = true;
-      const saved = await this.d.db.$transaction(async tx => {
-return withAiTaskTransaction(tx, { kind: 'task', taskId: command.taskId }, async () => {
+      const saved = await this.d.db.$transaction(tx => withAiTaskTransaction(tx, { kind: 'task', taskId: command.taskId }, async () => {
         const current = await this.policy.authorizePreparation(command.taskId, tx);
         if (current.scopeId !== original.scopeId || orderContextHash(current.context) !== orderContextHash(original.context)) throw deniedOrder();
         const step = await this.lock(tx, command, current.context, current.scopeId);
-        const reference = { context: structuredClone(current.context), scopeId: current.scopeId,
-          taskId: command.taskId, actionId: command.actionId, runId: command.lease.runId };
-        const input = structuredClone(await this.d.inputSource.read(reference, tx));
-        if (!input || requestFingerprint(input) !== step.fingerprint) throw deniedOrder();
-        return this.route.withOrderPreparation(current.context, input, async (context, body, actorAuth) => {
-          const quote = await this.quote(context, body, tx);
-          if (Date.parse(command.expiresAt) > Date.parse(quote.expiresAt)) throw deniedOrder();
-          const delegation = body.bookingIdentity?.bookingIdentity === 'enterprise_employee' && this.d.inputSource.readDelegation
-            ? await this.d.inputSource.readDelegation(reference, tx) : null;
-          if (body.bookingIdentity?.bookingIdentity === 'enterprise_employee' && !delegation) {
-            throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
-          }
-          const readDelegation = () => delegation ? readApprovedOrderMerchantDelegation(this.d.merchantDelegations,
-            actorAuth, delegation.reference, body, requestFingerprint(quote), 'prepare') : Promise.resolve(null);
-          if (requestFingerprint(await readDelegation()) !== requestFingerprint(delegation)
-            || delegation && Date.parse(command.expiresAt) > Date.parse(delegation.expiresAt)) throw deniedOrder();
-          const preview = delegation ? { ...quote, merchantDelegation: delegation } : quote;
-          const result = await this.persist(tx, command, context, current.scopeId, body, preview);
-          const latest = await this.policy.authorizePreparation(command.taskId, tx);
-          if (latest.scopeId !== current.scopeId || orderContextHash(latest.context) !== orderContextHash(context)
-            || requestFingerprint(await this.quote(latest.context, body, tx)) !== requestFingerprint(quote)) throw deniedOrder();
-          const latestInput = await this.d.inputSource.read({ ...reference, context: structuredClone(latest.context) }, tx);
-          if (!latestInput || requestFingerprint(latestInput) !== step.fingerprint
-            || (await this.lock(tx, command, latest.context, latest.scopeId)).binding !== step.binding) throw deniedOrder();
-          if (requestFingerprint(await readDelegation()) !== requestFingerprint(delegation)) throw deniedOrder();
-          return { result, body: structuredClone(body) };
+        return withAiTaskTransaction(tx, { kind: 'step', stepId: step.stepId }, async () => {
+          const reference = { context: structuredClone(current.context), scopeId: current.scopeId,
+            taskId: command.taskId, actionId: command.actionId, runId: command.lease.runId };
+          const input = structuredClone(await this.d.inputSource.read(reference, tx));
+          if (!input || requestFingerprint(input) !== step.fingerprint) throw deniedOrder();
+          return this.route.withOrderPreparation(current.context, input, async (context, body, actorAuth) => {
+            const quote = await this.quote(context, body, tx);
+            if (Date.parse(command.expiresAt) > Date.parse(quote.expiresAt)) throw deniedOrder();
+            const delegation = body.bookingIdentity?.bookingIdentity === 'enterprise_employee' && this.d.inputSource.readDelegation
+              ? await this.d.inputSource.readDelegation(reference, tx) : null;
+            if (body.bookingIdentity?.bookingIdentity === 'enterprise_employee' && !delegation) {
+              throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+            }
+            const readDelegation = () => delegation ? readApprovedOrderMerchantDelegation(this.d.merchantDelegations,
+              actorAuth, delegation.reference, body, requestFingerprint(quote), 'prepare') : Promise.resolve(null);
+            if (requestFingerprint(await readDelegation()) !== requestFingerprint(delegation)
+              || delegation && Date.parse(command.expiresAt) > Date.parse(delegation.expiresAt)) throw deniedOrder();
+            const preview = delegation ? { ...quote, merchantDelegation: delegation } : quote;
+            const result = await this.persist(tx, command, context, current.scopeId, body, preview);
+            const latest = await this.policy.authorizePreparation(command.taskId, tx);
+            if (latest.scopeId !== current.scopeId || orderContextHash(latest.context) !== orderContextHash(context)
+              || requestFingerprint(await this.quote(latest.context, body, tx)) !== requestFingerprint(quote)) throw deniedOrder();
+            const latestInput = await this.d.inputSource.read({ ...reference, context: structuredClone(latest.context) }, tx);
+            if (!latestInput || requestFingerprint(latestInput) !== step.fingerprint
+              || (await this.lock(tx, command, latest.context, latest.scopeId)).binding !== step.binding) throw deniedOrder();
+            if (requestFingerprint(await readDelegation()) !== requestFingerprint(delegation)) throw deniedOrder();
+            return { result, body: structuredClone(body) };
+          });
         });
-      // The real input/quote/current-entitlement rechecks can cross Prisma's
-      // five-second default. Keep this preparation bounded; the original
-      // runner deadline, lease/fence and unknown acknowledgement rules remain.
-
-});
-}, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 10000 });
+      // Original preparation remains bounded by the same deadline, lease and
+      // unknown acknowledgement; the exact Step adds no second transaction.
+      }), { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 10000 });
       return await this.route.withOrderPreparation(original.context, saved.body, async context => {
         const current = await this.policy.authorizePreparation(command.taskId);
         if (current.scopeId !== original.scopeId || orderContextHash(current.context) !== orderContextHash(context)) throw deniedOrder();

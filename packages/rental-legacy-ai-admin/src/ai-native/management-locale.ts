@@ -780,6 +780,7 @@ const english: Record<string, string> = {
   '只读跟随设置已更新': 'Read-only follow settings updated',
   '状态读取失败，已停止；旧详情已清除，请手动重读。': 'Status reading failed and has stopped. Previous details have been cleared; read them again manually.',
   '任务状态当前不可读取，已停止跟随并清除详情；请核对权限后重新读取。': 'Task status is currently unavailable. Following has stopped and details have been cleared; check access before reading again.',
+  '任务已有新进展，请重新审阅原提案。已填写条件和原操作定位保留，原收据仍可核对。': 'The task has changed. Review the original proposal again. Entered conditions and original operation references are retained; original receipts remain readable.',
   '当前任务不可读取，请重新核对权限或稍后重试。': 'This task cannot currently be read. Check access or try reading again later.',
 };
 

@@ -29,7 +29,12 @@ const FRESH_AI_RELEASES = new Map([
   ["0.2.8", { extensionMaximum: "0.2.9", platformDataMaximum: "0.1.12" }],
   ["0.2.10", { extensionMaximum: "0.2.11", platformDataMaximum: "0.1.13" }],
   ["0.2.12", { extensionMaximum: "0.2.13", platformDataMaximum: "0.1.14" }],
-  ["0.2.14", { extensionMaximum: "0.2.15", platformDataMaximum: "0.1.15" }]
+  ["0.2.14", { extensionMaximum: "0.2.15", platformDataMaximum: "0.1.15" }],
+  ["0.2.16", { extensionMaximum: "0.2.17", platformDataMaximum: "0.1.15" }],
+  ["0.2.18", { extensionMaximum: "0.2.19", platformDataMaximum: "0.1.16" }],
+  ["0.2.20", { extensionMaximum: "0.2.21", platformDataMaximum: "0.1.17" }],
+  ["0.2.22", { extensionMaximum: "0.2.23", platformDataMaximum: "0.1.17" }],
+  ["0.2.24", { extensionMaximum: "0.2.25", platformDataMaximum: "0.1.17" }]
 ]);
 // 与 Rental 的 rentalAiExtensionPrerequisites 逐版对应；旧锁范围不变，未知数据版不推断兼容。
 const FRESH_RENTAL_DATA_RANGES = new Map([
@@ -41,7 +46,9 @@ const FRESH_RENTAL_DATA_RANGES = new Map([
 ]);
 const AI_RELEASES = new Map([
   ["0.1.1", { dataVersion: "0.1.0", schema: "prisma/schema.prisma", entries: ["data", "prisma-schema", "preparation", "data-package", "mysql-data"] }],
-  ...[...FRESH_AI_RELEASES.keys()].map(version => [version, { dataVersion: "0.2.0", schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }])
+  ...[...FRESH_AI_RELEASES.keys()].map(version => [version, { dataVersion: version === "0.2.24" ? "0.2.3" : version === "0.2.22" ? "0.2.2"
+    : ["0.2.16", "0.2.18", "0.2.20"].includes(version) ? "0.2.1" : "0.2.0",
+    schema: "prisma-public/schema.prisma", entries: ["public-data", "public-data-package", "public-mysql-data"] }])
 ]);
 const MCP_MIGRATIONS = [
   ["mcp.0001-oauth", "mysql-oauth-schema.sql"],
@@ -515,7 +522,8 @@ function comparePreparedRental(previous, candidate) {
   const migrationLockChanged = before.migrationLockSha256 !== after.migrationLockSha256;
   const dataChanged = !isDeepStrictEqual(before.data, after.data);
   const aiVersions = [before.data["ai-native"]?.version, after.data["ai-native"]?.version];
-  const requiresAiDataBridge = aiVersions.includes("0.1.0") && aiVersions.includes("0.2.0");
+  const requiresAiDataBridge = aiVersions.includes("0.1.0")
+    && aiVersions.some(version => ["0.2.0", "0.2.1", "0.2.2"].includes(version));
   const { ai: beforeAi, mcp: beforeMcp, coreIds: beforeCores } = previous.identity.selection;
   const { ai, mcp, coreIds } = candidate.identity.selection;
   const selectionChanged = beforeAi !== ai || beforeMcp !== mcp || !isDeepStrictEqual(beforeCores, coreIds);

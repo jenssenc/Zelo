@@ -1350,6 +1350,10 @@
       "types": "./dist/core-identity.d.ts",
       "default": "./dist/core-identity.js"
     },
+    "./ai": {
+      "types": "./dist/ai.d.ts",
+      "default": "./dist/ai.js"
+    },
     "./server": {
       "types": "./dist/server.d.ts",
       "default": "./dist/server.js"
@@ -3512,6 +3516,9 @@
       ],
       "core-identity": [
         "dist/core-identity.d.ts"
+      ],
+      "ai": [
+        "dist/ai.d.ts"
       ],
       "server": [
         "dist/server.d.ts"

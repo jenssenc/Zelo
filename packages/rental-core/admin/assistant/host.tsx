@@ -5,10 +5,12 @@ import { AiAdminHostProvider, createAiAdminHost } from "@rental-os/rental-legacy
 import { createAiTaskCenterApi } from "@rental-os/rental-legacy-ai-admin/source/api/aiTaskCenter";
 import type { RentalBrowserAdminSession } from "../browser";
 import { createAiConversationsApi } from "./api/aiConversations";
+import { createAiConversationDraftFilesApi } from "./api/aiConversationDraftFiles";
 import { createAiQuoteSelectionsApi } from "./api/aiQuoteSelections";
 import { createAiWorkbenchDisplaysApi } from "./api/aiWorkbenchDisplays";
 import { createAiTaskOrderHandoffApi } from "./api/aiTaskOrderHandoff";
 import { createAiEntryActionsApi } from "./api/aiEntryActions";
+import { createAiTaskGuiControlApi } from "./api/aiTaskGuiControl";
 
 export interface RentalAssistantRoute { path: string; label: string; permission: string; menu?: boolean }
 export interface RentalAssistantNavigation {
@@ -23,6 +25,16 @@ export interface RentalAssistantNavigation {
 export interface RentalAssistantOptions {
   session: RentalBrowserAdminSession;
   useNavigation(): RentalAssistantNavigation;
+  /** Enable only with the paired original task-result projection. */
+  liveModelText?: true;
+  /** Enable draft upload and receipt reads for a paired original conversation host. */
+  draftFileUploads?: true;
+  /** The paired host has the original file-download route and download audit. */
+  draftFileDownloads?: true;
+  /** The paired host has file-history and original-turn downloads with current ACLs. */
+  originalFileDownloads?: true;
+  /** Enable with the paired original task-control read, command and receipt routes. */
+  taskGuiControl?: true;
 }
 
 export function createRentalAssistantContext(options: RentalAssistantOptions) {
@@ -35,9 +47,14 @@ export function createRentalAssistantContext(options: RentalAssistantOptions) {
       user: auth.user, currentWorkspaceId: auth.currentWorkspaceId, hasPermission: auth.hasPermission };
   } });
   const transport = { session, aiHost };
+  const files = options.draftFileUploads === true || options.originalFileDownloads === true
+    ? createAiConversationDraftFilesApi(transport, options.draftFileDownloads === true, options.originalFileDownloads === true) : undefined;
   return Object.freeze({ session, useNavigation, aiHost,
-    aiTaskCenterApi: createAiTaskCenterApi(session.runtime),
-    aiConversationsApi: createAiConversationsApi(transport),
+    aiTaskCenterApi: createAiTaskCenterApi(session.runtime, () => aiHost.getSession().currentWorkspaceId),
+    aiTaskGuiControlApi: options.taskGuiControl === true ? createAiTaskGuiControlApi(transport) : undefined,
+    aiConversationsApi: createAiConversationsApi(transport, options.liveModelText),
+    aiConversationDraftFilesApi: options.draftFileUploads === true ? files : undefined,
+    aiConversationOriginalFilesApi: options.originalFileDownloads === true ? files?.originalFiles : undefined,
     aiQuoteSelectionsApi: createAiQuoteSelectionsApi(transport),
     createAiWorkbenchDisplayPort: createAiWorkbenchDisplaysApi(transport),
     aiTaskOrderHandoffApi: createAiTaskOrderHandoffApi(transport),
@@ -56,6 +73,8 @@ export function useRentalAssistantContext() {
   if (!context) throw new Error("Agent 与 Copilot 必须绑定当前 Rental 宿主");
   return context;
 }
+/** 可选工作台插槽缺装配时显示不可用，不创建临时身份或运输作为回退。 */
+export const useOptionalRentalAssistantContext = () => useContext(Context);
 export function useRentalAssistant() {
   const context = useRentalAssistantContext(), navigation = context.useNavigation();
   const current = useRef(navigation); current.current = navigation;

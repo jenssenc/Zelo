@@ -8,6 +8,7 @@ import { AI_CONVERSATION_DRAFT_VERSION, validateAiConversationAdmissionDraft, va
   type AiSceneModelQuoteConfirmDraft, type AiSceneModelQuotePreparationResponseDraft, type AiSceneModelQuoteConfirmResponseDraft,
   type AiSceneModelQuoteReceiptResponseDraft, type AiTaskInputReceiptReferenceDraft, type AiWorkspaceScope } from '@rental-os/shared';
 import { commandHash } from './budget-settings-session';
+import { conversationPresentationInterrupted, conversationReadFailure } from './conversation-read-errors';
 
 export type QuoteAnswerReference = { reference: AiTaskInputReceiptReferenceDraft; receiptId: string; runId?: string };
 export type ConfirmedQuoteSource = { answer: QuoteAnswerReference; quoteId: string; runId: string };
@@ -15,6 +16,7 @@ type Observed = Extract<AiSceneModelQuotePreparationResponseDraft, { original: u
 type Ready = Observed & { preparation: Extract<Observed['preparation'], { status: 'ready' }>;
   sources: Extract<Observed['sources'], { status: 'prepared_input_sources' }> };
 type Result = Extract<AiSceneModelQuoteReceiptResponseDraft, { result: unknown }>['result'];
+type TaskOutcome = NonNullable<Extract<AiSceneModelQuoteReceiptResponseDraft, { result: unknown }>['taskOutcome']>;
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
 type Ports = {
   admission(query: AiConversationTurnReferenceDraft, signal: AbortSignal): Promise<unknown>;
@@ -26,13 +28,16 @@ type Marker = { version: 1; turn: AiConversationTurnObservationDraft; answer: Qu
   contentHash: string; scope: AiWorkspaceScope; selectionRevision: string; inputFingerprint: string; projectionHash: string };
 type Prepared = { marker: Marker; signature: string };
 export type QuoteConfirmationState = Readonly<{ busy: boolean; locked: boolean; ready: boolean;
-  preparation: Observed | null; result: Result | null; source: ConfirmedQuoteSource | null; feedback: 'idle' | 'observed' | 'unknown' }>;
+  preparation: Observed | null; result: Result | null; source: ConfirmedQuoteSource | null; taskOutcome: TaskOutcome | null;
+  notAttemptedPreparation: Observed['preparation'] | null;
+  feedback: 'idle' | 'observed' | 'not_attempted' | 'answer_not_observed' | 'unavailable' | 'conflict' | 'unknown' }>;
 const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted((value as Record<string, unknown>)[key])])) : value;
 const same = (left: unknown, right: unknown) => JSON.stringify(sorted(left)) === JSON.stringify(sorted(right));
 const code = (v: unknown, max = 191): v is string => typeof v === 'string' && v.length <= max && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(v);
 const hash = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/u.test(v);
-const answerKey = (v: QuoteAnswerReference) => [v.reference.taskId, v.reference.requestId, v.reference.expectedRevision, v.reference.submissionKey, v.receiptId];
+const answerKey = (v: QuoteAnswerReference) => [v.reference.taskId, v.reference.requestId, v.reference.expectedRevision,
+  v.reference.submissionKey, v.receiptId, v.runId];
 const validAnswer = (v: QuoteAnswerReference) => !!v && !!v.reference
   && Object.keys(v).every(key => ['reference', 'receiptId', 'runId'].includes(key))
   && (v.runId === undefined || code(v.runId, 36))
@@ -41,23 +46,39 @@ const validAnswer = (v: QuoteAnswerReference) => !!v && !!v.reference
 const scopeEqual = (a: AiWorkspaceScope, b: AiWorkspaceScope) => a.tenantId === b.tenantId && a.workspaceId === b.workspaceId;
 const projection = (request: Ready['preparation']['request']) => ({ period: { startAt: request.startAt, endAt: request.endAt }, lineUnits: request.lines });
 
+/** Repeated reads get new timestamps. Use the actual source, Core conditions
+ * and inventory observation to decide whether the same manual entry is valid. */
+function manualFormBasis(value: Observed) {
+  const { observedAt: _observedAt, ...preparation } = value.preparation;
+  const conditions = 'request' in preparation ? {
+    ...preparation,
+    availability: { scope: preparation.availability.scope, audience: preparation.availability.audience,
+      request: preparation.availability.source.request, result: preparation.availability.result },
+    review: { ...preparation.review, availabilityObservedAt: undefined },
+  } : preparation;
+  return { originalHash: value.original.contentHash, inputFingerprint: value.inputFingerprint,
+    formalInputFingerprint: value.formalInputFingerprint, conditions };
+}
+
 export class ConversationQuoteConfirmationSession {
   private active = true; private request: AbortController | null = null; private prepared: Prepared | null = null;
   private listeners = new Set<() => void>(); private state: QuoteConfirmationState;
   constructor(private readonly conversationId: string, private readonly turn: AiConversationTurnObservationDraft,
     private readonly ports: Ports, private readonly current: () => boolean, private readonly selected: () => QuoteAnswerReference | null,
-    private readonly storage: Storage | undefined, private readonly key: string) {
+    private readonly storage: Storage | undefined, private readonly key: string, private readonly writeAllowed: () => boolean = () => true) {
     let locked = true; try { locked = !storage || storage.getItem(key) !== null; } catch { /* fail closed */ }
-    this.state = Object.freeze({ busy: false, locked, ready: false, preparation: null, result: null, source: null, feedback: locked ? 'unknown' : 'idle' });
+    this.state = Object.freeze({ busy: false, locked, ready: false, preparation: null, notAttemptedPreparation: null,
+      result: null, source: null, taskOutcome: null, feedback: locked ? 'unknown' : 'idle' });
   }
   snapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   activate() { this.active = true; }
-  retract() { this.prepared = null; this.request?.abort(); this.publish({ ready: false, preparation: null, result: null, source: null }); }
+  retract() { this.prepared = null; this.request?.abort(); this.publish({ ready: false, preparation: null,
+    notAttemptedPreparation: null, result: null, source: null, taskOutcome: null }); }
   dispose() { this.active = false; this.prepared = null; this.request?.abort(); }
   private publish(patch: Partial<QuoteConfirmationState>) { this.state = Object.freeze({ ...this.state, ...patch }); this.listeners.forEach(fn => fn()); }
   private check(signal?: AbortSignal, answer?: QuoteAnswerReference) {
-    if (!this.active || !this.current() || signal?.aborted) throw Error('AI_SCOPE_CHANGED');
+    if (!this.active || !this.current() || signal?.aborted) throw conversationPresentationInterrupted();
     const currentAnswer = this.selected();
     if (answer && (!currentAnswer || !same(answerKey(answer), answerKey(currentAnswer)))) throw Error('AI_REVISION_CONFLICT');
   }
@@ -71,7 +92,9 @@ export class ConversationQuoteConfirmationSession {
       || this.turn.material !== 'retained' || !this.turn.task || 'creation' in this.turn) throw Error('AI_RESOURCE_UNAVAILABLE');
     const query = { draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId: this.conversationId, admissionKey: this.turn.admissionKey };
     const packet = await this.ports.admission(query, signal); this.check(signal);
-    if (!validateAiConversationAdmissionDraft(packet, query) || !packet.result || !same(packet.result, this.turn)) throw Error('AI_REVISION_CONFLICT');
+    if (!validateAiConversationAdmissionDraft(packet, query)) throw Error('AI_RESULT_UNKNOWN');
+    if (packet.result === null) throw Error('AI_RESULT_UNKNOWN');
+    if (!same(packet.result, this.turn)) throw Error('AI_REVISION_CONFLICT');
   }
   private binding(value: { receipt: { taskId: string; requestId: string; receiptId: string; runId?: string }; original?: unknown }, answer: QuoteAnswerReference) {
     if (value.receipt.taskId !== answer.reference.taskId || value.receipt.requestId !== answer.reference.requestId
@@ -123,14 +146,32 @@ export class ConversationQuoteConfirmationSession {
     return { marker, signature };
   }
   inspect = () => this.run('inspect');
-  confirm = () => this.run('confirm');
+  verifyManualForm = async (basis: QuoteConfirmationState) => {
+    const before = basis.preparation;
+    if (this.state !== basis || basis.busy || basis.locked || !before || before.preparation.status === 'ready')
+      throw conversationPresentationInterrupted();
+    await this.inspect();
+    this.check();
+    const checked = this.state, after = checked.preparation;
+    if (!after) throw Error('AI_RESOURCE_UNAVAILABLE');
+    return !checked.locked && after.preparation.status !== 'ready' && same(manualFormBasis(before), manualFormBasis(after))
+      ? checked : null;
+  };
+  confirm = async () => {
+    const response = await this.run('confirm');
+    if (!response || !('result' in response) || !response.result.quote || response.result.quotePersistence !== 'saved')
+      throw Error('AI_RESULT_UNKNOWN');
+    return response;
+  };
   reconcile = () => this.run('receipt');
   private async run(action: 'inspect' | 'confirm' | 'receipt') {
     this.check(); if (this.request) throw Error('AI_BUSY');
+    if (action === 'confirm' && !this.writeAllowed()) throw Error('AI_REVISION_CONFLICT');
     const prior = this.prepared;
     if (action === 'confirm' && (!prior || !this.state.ready || this.state.locked)) throw Error('AI_RESULT_UNKNOWN');
     const controller = new AbortController(); this.request = controller; this.prepared = null;
-    this.publish({ busy: true, ready: false, preparation: null, result: null, source: null });
+    this.publish({ busy: true, ready: false, preparation: null, notAttemptedPreparation: null,
+      result: null, source: null, taskOutcome: null, feedback: 'idle' });
     try {
       if (!this.storage) throw Error('AI_RESULT_UNKNOWN');
       if (action === 'receipt') {
@@ -140,7 +181,8 @@ export class ConversationQuoteConfirmationSession {
         this.binding(value, marker.answer); await this.verifyTurn(controller.signal);
         await this.result(value, marker); this.check(controller.signal);
         if (!same(this.original(), marker)) throw Error('AI_RESULT_UNKNOWN');
-        this.publish({ locked: true, result: structuredClone(value.result), source: this.source(value, marker), feedback: 'observed' }); return value;
+        this.publish({ locked: true, result: structuredClone(value.result), source: this.source(value, marker),
+          taskOutcome: this.taskOutcome(value), feedback: 'observed' }); return value;
       }
       if (this.state.locked || this.storage.getItem(this.key) !== null) throw Error('AI_RESULT_UNKNOWN');
       const answer = action === 'confirm' ? prior!.marker.answer : this.selected(); if (!answer) throw Error('AI_RESOURCE_UNAVAILABLE');
@@ -148,11 +190,13 @@ export class ConversationQuoteConfirmationSession {
       const prepared = value && await this.prepare(value, answer); this.check(controller.signal, answer);
       if (action === 'inspect') {
         if (this.storage.getItem(this.key) !== null) throw Error('AI_RESULT_UNKNOWN');
-        this.prepared = prepared; this.publish({ ready: !!prepared, preparation: value, feedback: value ? 'observed' : 'unknown' }); return value;
+        this.prepared = prepared; this.publish({ ready: !!prepared, preparation: value,
+          feedback: value ? 'observed' : 'answer_not_observed' }); return value;
       }
       if (!prepared || prepared.signature !== prior!.signature) throw Error('AI_REVISION_CONFLICT');
+      if (!this.writeAllowed()) throw Error('AI_REVISION_CONFLICT');
       const raw = JSON.stringify(prepared.marker); if (raw.length > 4096 || this.storage.getItem(this.key) !== null) throw Error('AI_RESULT_UNKNOWN');
-      this.publish({ locked: true }); this.storage.setItem(this.key, raw);
+      this.publish({ locked: true }); this.check(controller.signal, answer); this.storage.setItem(this.key, raw);
       if (this.storage.getItem(this.key) !== raw) throw Error('AI_RESULT_UNKNOWN');
       this.check(controller.signal, answer);
       const reply = await this.ports.quoteConfirm({ ...this.query(answer), selectionRevision: prepared.marker.selectionRevision,
@@ -160,9 +204,28 @@ export class ConversationQuoteConfirmationSession {
       if (!validateAiSceneQuoteHttpResponse('AiSceneModelQuoteConfirmResponseDraft', reply)) throw Error('AI_RESULT_UNKNOWN');
       this.binding(reply, answer); await this.verifyTurn(controller.signal);
       if (this.storage.getItem(this.key) !== raw) throw Error('AI_RESULT_UNKNOWN');
-      if ('result' in reply) { await this.result(reply, prepared.marker); this.check(controller.signal); this.publish({ result: structuredClone(reply.result), source: this.source(reply, prepared.marker) }); }
-      this.publish({ feedback: 'observed' }); return reply;
-    } catch (error) { if (this.active) this.publish({ ready: false, preparation: null, result: null, source: null, feedback: 'unknown' }); throw error; }
+      if ('result' in reply) {
+        await this.result(reply, prepared.marker); this.check(controller.signal);
+        this.publish({ result: structuredClone(reply.result), source: this.source(reply, prepared.marker),
+          taskOutcome: this.taskOutcome(reply), feedback: 'observed' });
+      } else {
+        if (!scopeEqual(reply.preparation.scope, prepared.marker.scope)) throw Error('AI_SCOPE_CHANGED');
+        // The original response may explain why quotation did not start.
+        // Keep that evidence without releasing the already-recorded locator.
+        this.publish({ notAttemptedPreparation: structuredClone(reply.preparation), feedback: 'not_attempted' });
+      }
+      return reply;
+    } catch (error) {
+      if (this.active) {
+        let locked = this.state.locked;
+        try { locked ||= !this.storage || this.storage.getItem(this.key) !== null; } catch { locked = true; }
+        const failure = error as { code?: unknown; message?: unknown; response?: { data?: { code?: unknown } } } | null;
+        const changed = [failure?.code, failure?.message, failure?.response?.data?.code].includes('AI_REVISION_CONFLICT');
+        this.publish({ locked, ready: false, preparation: null, notAttemptedPreparation: null, result: null, source: null, taskOutcome: null,
+          feedback: locked || action === 'receipt' ? 'unknown' : changed ? 'conflict' : 'unavailable' });
+      }
+      throw conversationReadFailure(error, controller.signal);
+    }
     finally { if (this.request === controller) this.request = null; if (this.active) this.publish({ busy: false }); }
   }
   private async result(value: Extract<AiSceneModelQuoteConfirmResponseDraft | AiSceneModelQuoteReceiptResponseDraft, { result: unknown }>, marker: Marker) {
@@ -173,5 +236,20 @@ export class ConversationQuoteConfirmationSession {
   private source(value: Extract<AiSceneModelQuoteConfirmResponseDraft | AiSceneModelQuoteReceiptResponseDraft, { result: unknown }>, marker: Marker): ConfirmedQuoteSource | null {
     return value.result.status === 'quoted' && value.result.quote && value.receipt.state === 'observed'
       ? { answer: structuredClone(marker.answer), quoteId: value.result.quote.id, runId: value.receipt.runId } : null;
+  }
+  private taskOutcome(value: Extract<AiSceneModelQuoteConfirmResponseDraft | AiSceneModelQuoteReceiptResponseDraft, { result: unknown }>): TaskOutcome | null {
+    const outcome = value.taskOutcome;
+    if (this.turn.quoteDeliverable !== 'saved_quote') {
+      if (outcome !== undefined && outcome !== 'not_changed_by_quote') throw Error('AI_RESULT_UNKNOWN');
+      return null;
+    }
+    if (outcome === 'saved_quote_completed') {
+      if (!value.result.quote || value.result.quotePersistence !== 'saved' || !['quoted', 'expired'].includes(value.result.status))
+        throw Error('AI_RESULT_UNKNOWN');
+      return outcome;
+    }
+    // Older hosts may return the original quote but no completion witness.
+    // Keep it readable without interpreting saved quotation as Task success.
+    return 'saved_quote_completion_not_observed';
   }
 }

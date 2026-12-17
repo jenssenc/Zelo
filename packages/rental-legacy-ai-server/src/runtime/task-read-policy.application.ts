@@ -27,6 +27,7 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 import { freezeOriginalInput } from './task-request/original-request.validation';
 import { originalIdentityHash } from './task-request/original-request.authority';
 import { runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
+import { captureRentalInternalAuthority } from '@rental-os/rental-core/application-internal-authority';
 import { waitForTaskApplicationDependency } from './runner/prisma-task-application';
 import { AiTaskRunnerError } from '@rental-os/platform-server/ai-runtime';
 import { respondAiScene } from './scenes/original-scenes.controller';
@@ -72,9 +73,10 @@ export function composeTaskReadPolicyRequests(d: Dependencies) {
       },
     };
     try {
+      const selected = captureRentalInternalAuthority();
       return await waitForTaskApplicationDependency(
-        () =>
-          runWithRequestIdentity({}, async () => {
+        () => {
+          const work = async () => {
             const input = { ...d, credentials },
               identities = new AiTaskCurrentIdentityAuthority(d.auth, credentials, clock),
               scopes = new AiScopeRepository(d.db, identities, clock);
@@ -307,7 +309,10 @@ export function composeTaskReadPolicyRequests(d: Dependencies) {
               if (attempted) throw new AiTaskRunnerError('AI_RESULT_UNKNOWN');
               throw error;
             }
-          }),
+          };
+          // Current Auth verifies the original Guard store in a selected host.
+          return selected ? work() : runWithRequestIdentity({}, work);
+        },
         action === 'enable',
         signal,
       );

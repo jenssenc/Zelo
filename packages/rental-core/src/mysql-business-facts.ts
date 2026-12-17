@@ -36,6 +36,11 @@ export type RentalBusinessFactTx = RentalBusinessFactTransaction;
 /** Server-derived opaque hashes, never authorization or a client DTO. The key
  * must bind current actor/scope and the immutable originating operation. */
 export type RentalQuoteOriginalOperation = Readonly<{ key: string; inputHash: string }>;
+/** Server-owned participant in the existing quote transaction. Enter before
+ * Core locks, await save exactly once, revalidate, and return its original result.
+ * This hook opens no transaction and grants no business authority. */
+export type RentalQuoteTransactionScope<TTransaction> = (native: TTransaction,
+  save: () => Promise<RentalQuoteSnapshotV1>) => Promise<RentalQuoteSnapshotV1>;
 function quoteOriginalOperation(value: RentalQuoteOriginalOperation): RentalQuoteOriginalOperation {
   if (!value || !/^[a-f0-9]{64}$/u.test(value.key) || !/^[a-f0-9]{64}$/u.test(value.inputHash))
     throw new ConflictException('报价原操作绑定无效');
@@ -129,7 +134,8 @@ export interface RentalBusinessFactStore<TTransaction extends RentalBusinessFact
     configurationBasis?: RentalQuoteConfigurationBasis): Promise<void>;
   saveQuoteForOriginalOperation?(quote: RentalQuoteSnapshotV1, original: RentalQuoteOriginalOperation,
     expectedBinding?: { categoryVersionId: string; adoptionRevision: number },
-    beforePersist?: (native: TTransaction) => Promise<void>, configurationBasis?: RentalQuoteConfigurationBasis): Promise<RentalQuoteSnapshotV1>;
+    beforePersist?: (native: TTransaction) => Promise<void>, configurationBasis?: RentalQuoteConfigurationBasis,
+    transactionScope?: RentalQuoteTransactionScope<TTransaction>): Promise<RentalQuoteSnapshotV1>;
   findQuoteForOriginalOperation?(tenantId: string, original: RentalQuoteOriginalOperation): Promise<RentalQuoteSnapshotV1 | undefined>;
   findQuoteForOriginalReference?(tenantId: string, key: string): Promise<RentalQuoteSnapshotV1 | undefined>;
   /**
@@ -638,16 +644,17 @@ export class RentalBusinessFactRepository<TTransaction extends RentalBusinessFac
 
   async saveQuoteForOriginalOperation(quote: RentalQuoteSnapshotV1, value: RentalQuoteOriginalOperation,
     expectedBinding?: { categoryVersionId: string; adoptionRevision: number },
-    beforePersist?: (native: TTransaction) => Promise<void>, configurationBasis?: RentalQuoteConfigurationBasis): Promise<RentalQuoteSnapshotV1> {
+    beforePersist?: (native: TTransaction) => Promise<void>, configurationBasis?: RentalQuoteConfigurationBasis,
+    transactionScope?: RentalQuoteTransactionScope<TTransaction>): Promise<RentalQuoteSnapshotV1> {
     const snapshot = structuredClone(quote), original = quoteOriginalOperation(value);
     if (requestFingerprint(snapshot.request) !== original.inputHash) throw new ConflictException('报价原操作输入冲突');
     return this.persistQuote(snapshot, expectedBinding && { ...expectedBinding }, original, beforePersist,
-      configurationBasis && structuredClone(configurationBasis));
+      configurationBasis && structuredClone(configurationBasis), transactionScope);
   }
 
   private async persistQuote(quote: RentalQuoteSnapshotV1, expectedBinding?: { categoryVersionId: string; adoptionRevision: number },
     original?: RentalQuoteOriginalOperation, beforePersist?: (native: TTransaction) => Promise<void>,
-    configurationBasis?: RentalQuoteConfigurationBasis): Promise<RentalQuoteSnapshotV1> {
+    configurationBasis?: RentalQuoteConfigurationBasis, transactionScope?: RentalQuoteTransactionScope<TTransaction>): Promise<RentalQuoteSnapshotV1> {
     const data = {
       tenantId: quote.tenantId,
       quoteNo: quote.quoteNo,
@@ -800,12 +807,18 @@ export class RentalBusinessFactRepository<TTransaction extends RentalBusinessFac
       return quote;
     };
     return this.store.$transaction(async (tx) => {
-      // Keep the current application fence before the original workspace mutex.
-      // Saved receipts below do not reapply today's quote configuration rules.
-      await lockRentalBusinessTenant(tx, quote.tenantId);
-      await tx.$queryRaw(sql`SELECT id FROM business_workspaces
-        WHERE id = ${workspaceId} AND tenantId = ${quote.tenantId} FOR UPDATE`);
-      return persist(tx);
+      const save = async () => {
+        // Keep the current application fence before the original workspace mutex.
+        // Saved receipts below do not reapply today's quote configuration rules.
+        await lockRentalBusinessTenant(tx, quote.tenantId);
+        await tx.$queryRaw(sql`SELECT id FROM business_workspaces
+          WHERE id = ${workspaceId} AND tenantId = ${quote.tenantId} FOR UPDATE`);
+        return persist(tx);
+      };
+      // A host participant must enter before these parent locks, then remain
+      // held through Core persistence and its own final authority recheck.
+      // Entering only in beforePersist could upgrade Tenant S after Workspace X.
+      return original && transactionScope ? transactionScope(tx, save) : save();
     }, { isolationLevel: "ReadCommitted" });
   }
 

@@ -23,7 +23,10 @@ import { createRentalBrowserNotifications } from "@rental-os/rental-core/admin/b
 import { createRentalOrderApi } from "@rental-os/rental-core/admin/orders";
 import { rentalAdminMessages } from "@rental-os/rental-core/admin/messages";
 import { rentalCorePageIcon } from "@rental-os/rental-core/admin/browser-page-icons";
-import crm, { rental } from "virtual:crm-core-manifest";
+import { createRentalAgentPresets, createRentalAssistantAdminContribution } from "@rental-os/rental-core/admin/assistant-pages";
+import { createRentalAssistant } from '@rental-os/rental-core/admin/assistant';
+import { createRentalAssistantNavigation } from '@rental-os/rental-core/admin/assistant-navigation';
+import crm, { rental, multimodal } from "virtual:crm-core-manifest";
 
 if (!rental) throw new Error("双 Core 后台缺少已核定的 Rental 清单");
 const sessionOptions = { baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api",
@@ -52,9 +55,12 @@ const notifications = createRentalBrowserNotifications({ session,
 const host = createRentalBrowserAdminHost({ session, categoryGovernancePreviewEnabled: false,
   loginDefaults: { title: "一个工作台，管理日常业务。", description: "租赁与客户管理，共用账号和工作空间。",
     highlights: [], footerText: ADMIN_BRAND_NAME } });
+const assistant = createRentalAssistant({ session, useNavigation: createRentalAssistantNavigation(pages, session) });
+const assistantPages = rental.entries.ai ? createRentalAssistantAdminContribution(rental.version, { assistant }).pages : [];
 const registered = registerCoreAdminPages([
-  { manifest: rental, contribution: createRentalAdminContribution(rental.version, host.contexts, [notifications.page]) },
+  { manifest: rental, contribution: createRentalAdminContribution(rental.version, host.contexts, [notifications.page, ...assistantPages]) },
   { manifest: crm, contribution: createCrmAdmin() },
+  ...(multimodal ? [multimodal] : []),
 ]);
 if (!registered.ok) {
   session.dispose();
@@ -99,6 +105,12 @@ function useCoreWorkspaces(): ReturnType<NonNullable<PlatformAdminApplicationOpt
 }
 previous?.app?.dispose();
 const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages,
+  agentWorkspace: true,
+  agentWorkspaceChat: assistant.AgentWorkbenchChat,
+  agentTaskSources: rental.entries.ai ? assistant.agentTaskSources : [],
+  agentCapabilities: createRentalAgentPresets(),
+  agentCapabilitySource: import.meta.env.DEV && !rental.entries.ai ? "preview" : "configured",
+  agentDemo: import.meta.env.DEV,
   workSources: [...createRentalWorkSources(), ...createCrmWorkSources()],
   ...(sessionOptions.federation ? { federationSettingsPage: FederationSettingsPage, federationLoginPage: FederationLoginPage,
     enterpriseAccountPage: EnterpriseAccountPage } : {}),

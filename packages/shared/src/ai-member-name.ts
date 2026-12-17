@@ -36,6 +36,23 @@ const change = z.object({ before: z.string().max(191), after: name, baseRevision
   sharing: z.literal('tenant_member_master_not_workspace_order_access') }).strict();
 const operation = z.object({ receiptId: id, resultRevision: z.number().int().positive().max(4294967294), resultName: name,
   committedAt: time, source: z.literal('original_core_operation_receipt') }).strict();
+const taskRevision = z.number().int().min(1).max(4294967294);
+const taskStep = z.object({ taskId, runId: taskId, stepId: taskId });
+const approvalReference = z.object({ proposalId: taskId, proposalRevision: taskRevision }).strict();
+/** Task Center discovery returns only the original proposal locator. An exact
+ * review can contain the name difference, but neither form grants execution. */
+export const AI_MEMBER_NAME_TASK_APPROVAL = 'member_profile_approval' as const;
+export const aiMemberNameTaskApprovalQuery = taskStep.extend({ view: z.literal(AI_MEMBER_NAME_TASK_APPROVAL),
+  reference: approvalReference.optional() }).strict();
+const memberNameTaskApprovalProjection = z.discriminatedUnion('view', [
+  approvalReference.extend({ view: z.literal('locator'), expiresAt: time }).strict(),
+  approvalReference.extend({ view: z.literal('review'), expiresAt: time, customerId: id, change }).strict(),
+]);
+export const aiMemberNameTaskApprovalObservation = taskStep.extend({ view: z.literal(AI_MEMBER_NAME_TASK_APPROVAL),
+  taskRevision, stepRevision: taskRevision, observedAt: time, approval: memberNameTaskApprovalProjection.nullable(),
+  execution: z.literal('read_only_no_decision_no_continue') }).strict();
+export type AiMemberNameTaskApprovalQuery = z.infer<typeof aiMemberNameTaskApprovalQuery>;
+export type AiMemberNameTaskApprovalObservation = z.infer<typeof aiMemberNameTaskApprovalObservation>;
 const task = z.object({ taskId, runId: taskId, status: z.enum(AI_TASK_STATUSES_DRAFT).nullable(),
   revision: z.number().int().positive().max(4294967294).nullable(), approval: z.enum(['not_observed', 'approved', 'rejected']),
   businessOutcome: z.enum(['not_observed', 'committed', 'unknown']), confirmationHash: hash.nullable() }).strict();
@@ -68,7 +85,7 @@ export type AiMemberNameResponse = z.infer<typeof aiMemberNameResponse>;
 
 type Schema = { type?: string; $ref?: string; enum?: (string | number | boolean | null)[]; format?: string; nullable?: boolean;
   minLength?: number; maxLength?: number; pattern?: string; minimum?: number; maximum?: number; properties?: Record<string, Schema>;
-  required?: string[]; additionalProperties?: boolean; items?: Schema; maxItems?: number };
+  required?: string[]; additionalProperties?: boolean; items?: Schema; maxItems?: number; oneOf?: Schema[] };
 const text = (maxLength = 191): Schema => ({ type: 'string', minLength: 1, maxLength });
 const identifier: Schema = { ...text(), pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]*$' };
 const fingerprint: Schema = { type: 'string', pattern: '^[a-f0-9]{64}$' }, datetime: Schema = { type: 'string', format: 'date-time' };
@@ -83,6 +100,9 @@ const selection = { customerId: identifier, requestKey: { ...identifier, maxLeng
 const intent = object({ ...selection, expiresAt: datetime });
 const changed = object({ before: { type: 'string', maxLength: 191 }, after: text(120), baseRevision: integer(1, 4294967294), expiresAt: datetime,
   source: constant('original_core_profile'), sharing: constant('tenant_member_master_not_workspace_order_access') });
+const shortIdentifier = { ...identifier, maxLength: 36 }, revisionSchema = integer(1, 4294967294);
+const taskStepFields = { taskId: shortIdentifier, runId: shortIdentifier, stepId: shortIdentifier };
+const approvalReferenceFields = { proposalId: shortIdentifier, proposalRevision: revisionSchema };
 const reconfirmationSchema = object({ originalLocator: locator, newLocator: nullable(locator),
   review: nullable(object({ name: text(120), expiresAt: datetime, reviewHash: fingerprint, previous: changed, current: changed, originalBaseMatches: bool })),
   closure: nullable(object({ taskId: { ...identifier, maxLength: 36 }, runId: { ...identifier, maxLength: 36 }, taskRevision: integer(1, 4294967294),
@@ -94,6 +114,13 @@ export const AI_MEMBER_NAME_SCHEMAS: Record<string, Schema> = {
   AiMemberNamePrepareInput: object({ intent, reviewHash: fingerprint, decision: constant('prepare_original_member_name_review') }),
   AiMemberNameReadInput: object({ locator }), AiMemberNameExecuteInput: object({ locator, confirmationHash: fingerprint,
     decision: constant('approve_and_execute_original_member_name') }),
+  AiMemberNameTaskApprovalQuery: object({ ...taskStepFields, view: constant(AI_MEMBER_NAME_TASK_APPROVAL),
+    reference: object(approvalReferenceFields) }, [...Object.keys(taskStepFields), 'view']),
+  AiMemberNameTaskApprovalObservation: object({ ...taskStepFields, view: constant(AI_MEMBER_NAME_TASK_APPROVAL),
+    taskRevision: revisionSchema, stepRevision: revisionSchema, observedAt: datetime,
+    approval: { oneOf: [object({ ...approvalReferenceFields, view: constant('locator'), expiresAt: datetime }),
+      object({ ...approvalReferenceFields, view: constant('review'), expiresAt: datetime, customerId: identifier, change: changed }),
+      { type: 'object', nullable: true, enum: [null] }] }, execution: constant('read_only_no_decision_no_continue') }),
   AiMemberNameReconfirmationInspectInput: object({ locator, name: text(120) }),
   AiMemberNameReconfirmationPrepareInput: object({ locator, name: text(120), expiresAt: datetime, reviewHash: fingerprint,
     decision: constant('prepare_reconfirmed_member_name_change') }),

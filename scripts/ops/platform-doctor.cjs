@@ -300,8 +300,8 @@ function inspectSelection(options, environment, receipt, report, add) {
     const bytes = files.read(lockFile);
     lockSha256 = files.hash(bytes);
     input = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/u, ''));
-    lock = input.lockVersion === 2 ? input.base : input;
-    if (![1, 2].includes(input.lockVersion) || lock?.lockVersion !== 1 || !lock.platform
+    lock = input.lockVersion === 1 ? input : input.base;
+    if (![1, 2, 3].includes(input.lockVersion) || lock?.lockVersion !== 1 || !lock.platform
         || !Array.isArray(lock.cores) || lock.cores.length > 100 || lock.cores.some(pin => !pin?.manifest)
         || !Array.isArray(lock.dataCapabilities ?? []) || (lock.dataCapabilities?.length ?? 0) > 100
         || (lock.dataCapabilities ?? []).some(release => !release || typeof release !== 'object')) throw Error('lock_shape');
@@ -321,6 +321,7 @@ function inspectSelection(options, environment, receipt, report, add) {
   add('profile:selection', selectionMatches ? 'pass' : 'invalid', selectionMatches ? '所选检查模式与锁声明集合一致。'
     : '锁的 Core/能力集合不符合所选模式；公共 AI 默认宿主只接受零 Core。', API_GUIDE);
   if (input.lockVersion === 2) add('lock:phased', 'not_checked', 'v2 锁属于分阶段新装材料，不能作为旧运行/升级入口的放行依据。', CONTRACT_GUIDE);
+  if (input.lockVersion === 3) add('lock:phased', 'not_checked', 'v3 锁属于存量能力启用材料，须核完整原账身份，不能当作 v1 升级或 v2 新装。', CONTRACT_GUIDE);
   const node = files.version(lock.platform?.versions?.node);
   add('lock:node', node === process.versions.node ? 'pass' : 'invalid', '锁声明的 Node 必须与所选诊断/运行工具链版本一致。',
     '使用固定发行要求的 Node 版本再检查。', { declared: node, actual: process.versions.node });
@@ -359,9 +360,9 @@ function inspectSelection(options, environment, receipt, report, add) {
     return;
   }
   try {
-    input = (input.lockVersion === 2 ? load('deployment').CorePhasedMigrationLockSchema : api.CoreDeploymentLockSchema).parse(input);
-    lock = input.lockVersion === 2 ? input.base : input;
-    if (input.lockVersion === 2) report.selection.postCapability = input.postCapability.map(item => ({
+    input = (input.lockVersion === 1 ? api.CoreDeploymentLockSchema : load('phased-installation').CoreInstallationLockSchema).parse(input);
+    lock = input.lockVersion === 1 ? input : input.base;
+    if (input.lockVersion !== 1) report.selection.postCapability = input.postCapability.map(item => ({
       coreId: item.coreId, migration: { id: item.migration.id, sha256: item.migration.sha256,
         source: files.source(item.migration.source) }, prerequisites: item.prerequisites,
       state: 'declaration-only' }));
@@ -377,7 +378,7 @@ function inspectSelection(options, environment, receipt, report, add) {
   add('lock:contract', lock.platform.versions.contract === api.CORE_CONTRACT_VERSION ? 'pass' : 'invalid',
     '本工具加载的合同版本与锁版本比较。', '使用与所选发行一致的诊断工具及正式合同产物。',
     { declared: lock.platform.versions.contract, loaded: api.CORE_CONTRACT_VERSION });
-  try { inspectPackages(options, environment, lock, load, add, input.lockVersion === 2); }
+  try { inspectPackages(options, environment, lock, load, add, input.lockVersion !== 1); }
   catch { add('package-checker', 'not_checked', '正式包检查器不可加载，本地材料校验未完成。',
     '核对本工具同树 core-contracts 的构建产物及锁定依赖。'); }
 }
@@ -388,7 +389,7 @@ function inspectPackages(options, environment, lock, load, add, phased = false) 
     try {
       const pendingPolicy = run();
       if (pendingPolicy) add(id, 'not_checked', '完整包字节核同；旧 API 路径须由原宿主可信策略核定，通用诊断不授予例外。',
-        '使用 --service 读取同一完整 v2 运行包观察；缺宿主依据保持未检查。', pendingPolicy);
+        '使用 --service 读取同一完整安装的运行包观察；缺宿主依据保持未检查。', pendingPolicy);
       else add(id, 'pass', '原正式包检查与完整摘要核同；未加载包代码或执行迁移。');
     }
     catch { add(id, 'invalid', '原包、清单、入口、迁移或摘要校验失败；未采用该材料。', repair); }
@@ -492,8 +493,8 @@ async function main(args = process.argv.slice(2)) {
     }
     if (options.service) {
       report.scope = options.database ? 'explicit-database-and-service-read-only' : 'explicit-service-read-only';
-      // v1 catalogue/receipt 不包含后置扩展；不能只匹配 v2.base 就证明完整 v2 已运行或已准备。
-      const phased = report.selection?.lockVersion === 2;
+      // v1 catalogue/receipt 不包含后置扩展和 v3 原账身份；不能只匹配 base 证明完整安装。
+      const phased = [2, 3].includes(report.selection?.lockVersion);
       const observed = phased ? await require('./platform-doctor-upgrade.cjs').readPhasedInstallation(options.lock, report.selection.lockSha256)
         : await require('./platform-doctor-upgrade.cjs').readRunningVersions();
       report.runtime.versions = observed.current ?? { state: 'unavailable' };
@@ -514,13 +515,14 @@ async function main(args = process.argv.slice(2)) {
         state: versionsVerified ? 'pass' : observed.state === 'selection_conflict'
           || !phased && current?.state === 'observed' && report.selection && !matches ? 'invalid' : 'not_checked',
         message: versionsVerified ? '原宿主当前包身份与本地所选完整组合一致；数据及账号另列。' : '当前版本读取缺少权威，或与本地所选组合不一致。',
-        repair: phased ? '所选 v2 组合须由原宿主提供完整锁、实际包及后置扩展的原账/物理观察；v1 catalogue 不能代替。'
+        repair: phased ? '所选组合须由原宿主提供完整 v2/v3 锁、实际包及后置扩展的原账/物理观察；v1 catalogue 不能代替。'
           : '核 PLATFORM_DOCTOR_API_URL、当前 SaaS 会话及原宿主部署观察；使用同一固定锁，Core＋AI 由所属宿主供给。' });
       if (phased) {
         report.runtime.phasedInstallation = observed;
         report.database = observed.database;
         report.runtime.initialization = observed.database.initialization.state;
-        report.runtime.freshPreparation = observed.preparation ?? 'not_checked';
+        if (report.selection.lockVersion === 2) report.runtime.freshPreparation = observed.preparation ?? 'not_checked';
+        else report.runtime.activationPreparation = observed.preparation ?? 'not_checked';
         // 只补原宿主拥有的路由策略判断；本地字节、清单或其他检查失败仍不改变。
         if (observed.runtimeIdentityVerified) for (const core of observed.current.cores) {
           const check = report.checks.find(item => item.id === 'core:' + core.id);
@@ -531,14 +533,14 @@ async function main(args = process.argv.slice(2)) {
         const dbCheck = report.checks.find(item => item.id === 'database');
         Object.assign(dbCheck, { required: true, state: observed.database.state === 'ready' ? 'pass'
           : ['incompatible', 'migration_incomplete'].includes(observed.database.state) ? 'invalid' : 'not_checked',
-          message: '原宿主完整 v2 原账与物理观察：' + observed.database.state, repair: observed.repair });
+          message: '原宿主完整安装原账与物理观察：' + observed.database.state, repair: observed.repair });
         for (const [id, verified] of [['host:assembly', observed.runtimeIdentityVerified], ['client', observed.runtimeClient === 'verified']]) {
           const check = report.checks.find(item => item.id === id);
-          if (check && verified) Object.assign(check, { state: 'pass', message: '原宿主已核同一完整 v2 材料及实际运行接线。' });
+          if (check && verified) Object.assign(check, { state: 'pass', message: '原宿主已核同一完整安装材料及实际运行接线。' });
         }
         const phasedCheck = report.checks.find(item => item.id === 'lock:phased');
         if (phasedCheck && observed.selectionMatches) Object.assign(phasedCheck, { state: 'pass',
-          message: '原宿主观察包含同一完整 v2 锁；不作为 v1 升级放行。' });
+          message: '原宿主观察包含同一完整安装锁；不作为 v1 升级放行。' });
         report.checks.push({ id: 'service:phased-installation', required: true,
           state: observed.exitCode === 0 ? 'pass' : observed.exitCode === 1 ? 'missing' : 'not_checked',
           message: '完整分阶段安装观察：' + observed.state, repair: observed.repair });

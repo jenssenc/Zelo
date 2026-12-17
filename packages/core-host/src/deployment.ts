@@ -51,7 +51,8 @@ function fixedRegistration(registration: CoreServerRegistration): CoreServerRegi
     ...(server.initialization ? { initialization: Object.freeze({ initialize: server.initialization.initialize.bind(server.initialization) }) } : {}),
     ...(server.assessRemoval ? { assessRemoval: server.assessRemoval.bind(server) } : {})
   });
-  return { manifest: registration.manifest, server: contribution };
+  return { manifest: registration.manifest, server: contribution,
+    ...(registration.ai ? { ai: registration.ai } : {}) };
 }
 
 function dataAvailable(data: CoreDataContract, observation: CoreDataObservation["platform"] | undefined): boolean {
@@ -147,7 +148,8 @@ export function createCoreDeployedCatalogueFactory(input: CoreDeployedCatalogueD
       get registrations() {
         // ReadonlyMap只约束类型；返回隔离清单，调用方改副本不能改本次部署。
         return new Map([...registrations].map(([id, registration]) => [id,
-          { manifest: structuredClone(registration.manifest), server: registration.server }]));
+          { manifest: structuredClone(registration.manifest), server: registration.server,
+            ...(registration.ai ? { ai: registration.ai } : {}) }]));
       },
       availability: {
         requireRegistered,

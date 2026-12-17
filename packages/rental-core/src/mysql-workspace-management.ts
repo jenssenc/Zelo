@@ -7,6 +7,7 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import type { Prisma, PrismaClient, WorkspaceStatus as PrismaWorkspaceStatus, SystemDataScope as PrismaSystemDataScope } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import type { SystemUserRow, SystemDataScope, SaveSystemUserRequest, SaveWorkspaceAccessRequest } from "@rental-os/platform-contracts";
+import { AI_TASK_PARTICIPANT_MANAGE_PERMISSION } from "@rental-os/platform-contracts";
 import { PlatformAuthenticationRepository } from "@rental-os/platform-server/authentication";
 import type { PlatformAuthDataStore } from "@rental-os/platform-server/auth-store";
 import { generateTemporaryPassword, hashPassword } from "@rental-os/platform-server/password";
@@ -143,7 +144,7 @@ export class RentalWorkspaceManagementRepository extends PlatformAuthenticationR
       });
       await tx.rolePermission.createMany({
         data: permissions
-          .filter((permission) => !permission.code.startsWith("system:tenant:"))
+          .filter((permission) => !permission.code.startsWith("system:tenant:") && permission.code !== AI_TASK_PARTICIPANT_MANAGE_PERMISSION)
           .map((permission) => ({ roleId: tenantAdminRole.id, permissionId: permission.id })),
         skipDuplicates: true
       });

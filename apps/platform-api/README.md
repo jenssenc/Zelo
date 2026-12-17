@@ -136,7 +136,9 @@ import {
 // PHASED_INSTALLATION_HTTP.path 相对 /api；format 也从该常量取得。
 ```
 
-封套分 `status: unavailable`（至少一个缺项原因）与 `status: observed`（完整字段）。字段均必需，缺观察明确使用 `null`、空观察集合或 `not_checked`；只有初始化的 `mustChangePassword` 可省略。`CorePhasedMigrationLockSchema`、发行、迁移执行、数据/物理观察与登记摘要直接复用原 schema。消费者对完整锁、集合、迁移 ID/原摘要作一致性检查，基础阶段复用 `planCoreUpdate` 的 `unchanged` 核验，再独立要求全部后置阶段。该局部校验不会把 v2 锁交给 v1 升级执行器。
+封套分 `status: unavailable`（至少一个缺项原因）与 `status: observed`（完整字段）。缺观察明确使用 `null`、空观察集合或 `not_checked`；初始化的 `mustChangePassword` 可省略，`database.originalMigrations` 对旧 v2 可省略、对 v3 就绪判断必需。`CoreInstallationLockSchema` 保留完整 v2 或 v3；发行、迁移执行、数据/物理观察与登记摘要直接复用原 schema。消费者对完整锁、集合、迁移 ID/原摘要作一致性检查，基础阶段复用 `planCoreUpdate` 的 `unchanged` 核验，再独立要求全部后置阶段及其物理版本。该局部校验不会把完整锁交给 v1 升级执行器。
+
+已有标准多 Core 安装追加能力使用完整 v3 锁时，同一命令及只读接口逐项核原账身份，`runtime.phasedInstallation.originalHistory` 区分已核、冲突与缺观察；准备状态记入 `runtime.activationPreparation`，不冒用新装结果。诊断读取原库，不执行迁移或重新初始化。Core 的安装级初始化缺读口时保持未检查；可信宿主明确声明为 `scope: binding` 的项在安装观察中仍为 `not_checked`，另由当前成员原 scope 读取业务就绪。未声明范围沿用安装级语义，不能据此跳过核验。`--steps` 分别提示核既有安装与业务绑定，安装 ready 不代表业务 ready，也不要求重新 seed。宿主还须提供真实 v3 准备上下文和运行包证据；该诊断不自动制备材料，也不证明特定环境已经可用。[宿主接点与当前边界](../rental-api/README.md#已有标准多-core-安装启用公共-ai)
 
 | 字段 | 宿主必须提供的原依据 |
 | --- | --- |
@@ -262,7 +264,7 @@ npm run start -w @rental-os/platform-api
 
 静态宿主调用 `readPlatformRuntimeEvidence` 时，通过 `capabilities` 传入所选完整数据包与正式组合器生成的 schema，使用对应的组合部署锁路径。读取会核完整文件表、原发行、编译来源和实际材料；这些运行证据不代替迁移账、初始化、部署许可或业务授权。
 
-默认入口没有 AI。本次公共数据 `0.1.14` 组合使用公共 AI 服务 SDK `0.2.1`、数据 SDK `0.2.15` 和独立数据包 `0.2.14`；它们是源码候选，尚未发行。新AI数据前置 `[0.1.8, 0.1.15)` 覆盖公共文件存储键扩容、自动化、商业运营、显式协作和外部系统接入；`0.2.12` 保留原 `<0.1.14` 上界；`0.2.10` 保留原 `<0.1.13` 上界；`0.2.6`、`0.2.8` 分别保留原 `<0.1.11`、`<0.1.12` 上界；历史数据发行 `0.2.0/0.2.2/0.2.4` 仍保持原公共数据上界 `<0.1.10`，SDK `0.2.3/0.2.5` 与旧归档不改。从原公共 schema 与锁定的数据包生成此宿主的 149 模型 Client，再运行 `npm run build:ai -w @rental-os/platform-api`。选装工程不使用默认 Client 或旧混合 SDK。[服务包构建配置](../../packages/ai-native-server/tsconfig.public.json) · [数据包工厂](../../packages/ai-native-data/src/public-data-package.ts)
+默认入口没有 AI。会话绑定的源码候选使用数据 SDK `0.2.23`、独立数据发行 `0.2.22`／数据 `0.2.2`，公共数据前置 `[0.1.8, 0.1.17)`；本宿主公共数据仍为 `0.1.14`，没有因此自动升级。旧发行前置保持[数据包逐版映射](../../packages/ai-native-data/README.md)。`selectPublicAiData`先验证所选归档、数据版本和锁，再检查实际生成Client的模型集合及可空 `capabilityVersion`／`coreAiBinding` 字段；只有模型名相同的旧Client仍被拒绝。运行时继续核原迁移账和物理结构，存在字段不等于已迁移。须从原公共schema与所选包生成此宿主的149模型Client，再走原 `build:ai` 与部署流程；当前源码、数据材料与服务版本均未构成已发行或已验收运行组合。[服务包构建配置](../../packages/ai-native-server/tsconfig.public.json) · [数据包工厂](../../packages/ai-native-data/src/public-data-package.ts)
 
 `start:ai` 使用原 `CORE_DEPLOYMENT_LOCK_FILE`、新安装的 `PLATFORM_AI_DATA_PACKAGE_DIR` 两个绝对路径，以及服务端固定的 `PLATFORM_AI_PROFILE_ID`。锁只能包含公共底座和一个公共 AI 数据包，包目录、版本、摘要及所选 Client 均须匹配。此入口不会安装包、应用迁移、建立默认模型或发起模型调用。实际接口走原 Guard、同一数据库/事务和原账观察；使用者仍须具有 `system:ai-provider:view` 或 `system:ai-provider:manage`，选装入口不会给默认角色授权。[显式启动与装配](src/ai-main.ts)
 

@@ -5,6 +5,7 @@ import { AUTOMATION_REQUEST_SCHEMAS, AutomationRuleIdSchema, AutomationExecution
   automationOpenApiSchema } from "@rental-os/core-contracts/automation/http";
 import { PLATFORM_AUTOMATION_PATH, PLATFORM_AUTOMATION_PERMISSION } from "@rental-os/platform-contracts/automation";
 import { AutomationEventEnvelopeSchema } from "@rental-os/core-contracts/platform-events";
+import { AutomationRuleSuggestionSchema } from "@rental-os/core-contracts/automation";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
 import { getRequestIdentity } from "../../common/request-identity";
 import { hasEffectivePermission } from "../../permission-match";
@@ -89,7 +90,7 @@ export class PlatformAutomationModule {
 type Operation = { method: "GET" | "POST" | "PUT"; path: string; id: string; request?: keyof typeof AUTOMATION_REQUEST_SCHEMAS;
   query?: keyof typeof AUTOMATION_REQUEST_SCHEMAS; summary: string };
 export const AUTOMATION_HTTP_OPERATIONS: readonly Operation[] = [
-  { method: "GET", path: "/catalog", id: "catalog", summary: "读取已登记事件/动作目录" },
+  { method: "GET", path: "/catalog", id: "catalog", summary: "读取当前获权事件、动作与配置建议目录" },
   { method: "GET", path: "/state", id: "state", summary: "读取当前worker及停派发状态" },
   { method: "GET", path: "/rules", id: "rules", query: "RulesQuery", summary: "分页读取规则元数据" },
   { method: "GET", path: "/rules/:id", id: "readRule", summary: "读取当前受权规则草稿" },
@@ -132,6 +133,8 @@ export function createPlatformAutomationOpenApi<T extends { paths: Record<string
   result.components.schemas["Automation.RuleDisabled"] = automationOpenApiSchema(AutomationRuleDisabledSchema);
   if (result.components.schemas["Automation.EventEnvelope"]) throw new Error("automation_openapi_schema_conflict");
   result.components.schemas["Automation.EventEnvelope"] = automationOpenApiSchema(AutomationEventEnvelopeSchema);
+  if (result.components.schemas["Automation.RuleSuggestion"]) throw new Error("automation_openapi_schema_conflict");
+  result.components.schemas["Automation.RuleSuggestion"] = automationOpenApiSchema(AutomationRuleSuggestionSchema);
   for (const [name, schema] of Object.entries(AUTOMATION_REQUEST_SCHEMAS)) {
     const key = `Automation.${name}`;
     if (result.components.schemas[key]) throw new Error("automation_openapi_schema_conflict");
@@ -150,8 +153,16 @@ export function createPlatformAutomationOpenApi<T extends { paths: Record<string
       ...(operation.request ? { requestBody: { required: true, content: { "application/json": {
         schema: { $ref: `#/components/schemas/Automation.${operation.request}` } } } } } : {}),
       responses: { [operation.method === "POST" ? "201" : "200"]: { description: "原响应信封。列表只含当前受权元数据，执行详情保持原动作键和原结果引用。",
+        ...(operation.id === "catalog" ? { content: { "application/json": { schema: { type: "object", required: ["data", "requestId"],
+          properties: { data: { type: "object", properties: { suggestions: { type: "array", maxItems: 12,
+            description: "受信宿主静态登记并按当前权限筛选；旧宿主可省略。选择仅填草稿，不保存或发布。",
+            items: { $ref: "#/components/schemas/Automation.RuleSuggestion" } } } }, requestId: { type: "string", format: "uuid" } } } } } } : {}),
         ...(operation.id === "disable" ? { content: { "application/json": { schema: { type: "object", required: ["data", "requestId"],
-          properties: { data: { $ref: "#/components/schemas/Automation.RuleDisabled" }, requestId: { type: "string", format: "uuid" } } } } } } : {}) },
+          properties: { data: { $ref: "#/components/schemas/Automation.RuleDisabled" }, requestId: { type: "string", format: "uuid" } } } } } } : {}),
+        ...(operation.id === "execution" ? { content: { "application/json": { schema: { type: "object", required: ["data", "requestId"],
+          properties: { data: { type: "object", required: ["delegateUserId"], properties: {
+            delegateUserId: { type: "string", description: "原执行绑定的不可变发布版委托账号，不取当前草稿、当前发布版或查看者。旧宿主可能省略此字段。" }
+          } }, requestId: { type: "string", format: "uuid" } } } } } } : {}) },
         "400": { description: "合同或计划输入无效" }, "401": { description: "原会话无效" },
         "403": { description: "当前权限、Core或对象不可用" }, "409": { description: "修订/摘要冲突或原动作待核" } } };
   }

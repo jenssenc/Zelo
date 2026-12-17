@@ -89,7 +89,19 @@ export function RentalAdminApplication() {
 
 选装原 Agent/Copilot 的 Web 宿主使用 `createRentalAssistantShell({ assistant, session, ...原RentalShellOptions })`，传入已经创建的同一个 assistant 和 Rental 会话。该组合沿 `assistant.Provider → CopilotProvider → OperatorProvider → createRentalShell` 各挂一次，通过正式 `PlatformShellProps.layout` 接回原 Agent/Admin 切换、导航、面包屑、内容类及 Copilot 布局。上次 Admin 地址在当前会话范围保存，切换时重新经过原 `useNavigation` 的 `canAccess` 和 `resolve`；未登记、撤权或没有获权回退页时停止导航。宿主直接使用该组合的 Provider 树，页面正文继续消费同一上下文。[Web 主壳组合](<assistant-shell.tsx>) · [原 assistant 接点](<assistant/README.md>) · [正式 layout slot](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/packages/platform-admin/src/PlatformShell.tsx>)
 
-完整浏览器组合使用 `createRentalAssistantBrowserHost`，同时接回会员姓名/通知草稿、规则/日历来源、品类助手及原翻译 Hook。先准备同一页面 Map 和公共 `App.navigation` 的延迟回调，再把 `createRentalAssistantAdminContribution(...).pages` 与通知工厂的 `page` 合入一份 Rental 贡献；注册成功后填入该 Map，最后创建公共应用。消息中心和铃铛传入同一通知实例。具体可直接照两个 Web 的入口，Core 作者无需修改公共后台内部。[浏览器组合](<assistant-browser.tsx>) · [三个 AI 页面](<assistant-pages.tsx>) · [原页面导航](<assistant-navigation.ts>) · [单 Rental 入口](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/rental-admin/src/main.tsx>)
+完整浏览器组合使用 `createRentalAssistantBrowserHost`，同时接回会员姓名/通知草稿、规则/日历来源、品类助手及原翻译 Hook。先准备同一页面 Map 和公共 `App.navigation` 的延迟回调，再把 `createRentalAssistantAdminContribution(...).pages` 与通知工厂的 `page` 合入一份 Rental 贡献；注册成功后填入该 Map，最后创建公共应用。消息中心和铃铛传入同一通知实例。具体可直接照两个 Web 的入口，Core 作者无需修改公共后台内部。[浏览器组合](<assistant-browser.tsx>) · [AI 页面贡献](<assistant-pages.tsx>) · [原页面导航](<assistant-navigation.ts>) · [单 Rental 入口](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/rental-admin/src/main.tsx>)
+
+选装 Rental 助手时，配对登记其页面贡献和 `assistant.agentTaskSources`。当前正式宿主只注册本人显式授予的 `participant` 只读关系；分配与组织监督尚无受信生产者，不登记成可读来源。关系页只从已登记来源生成，使用同一 TaskCenter 与当前会话；打开任务按服务端当前投影显示摘要和获权时间线。关系读口不可用时单独显示失败，本人原任务仍可读取。[任务来源](assistant/agent-task-source.ts) · [原关系读页](task-center/related-task-pages.tsx)
+
+关系列表按原任务顺序查验，只跳过明确无权的候选。只有找到下一条可读记录才生成下一页，游标沿最后一条已交付任务。时间线权限和存储临时失败分别提示，任务摘要仍须按当前原权限复核才能显示。
+
+本人来源固定为当前真实发起人，关系来源固定各自声明的关系。列表、定位和多次读取的汇总沿同一次会话、租户、成员和经营空间交付，任何范围变化都会中止旧读取。[读取范围](assistant/agent-task-read-fence.ts)
+
+原会话重新验证、静默刷新和跨页签同步共用同一授权投影。即使成员和经营空间未变，角色、权限或数据范围改变也会先中止旧读取并清除旧目录。变更后的授权由原服务端响应确认。[浏览器会话](browser-auth-store.ts)
+
+本人来源的“待我处理”分批核对原任务快照、补充请求与待确认方案。返回工作台的内容仅含任务摘要、原事项编号、修订和期限。已决定或过期的事项会撤下，步骤 `unknown` 仅提示核对原结果。现有同主体运行恢复在原任务办理页，人工接管请求尚无独立任务来源。[待处理读取](assistant/agent-task-attention.ts)
+
+首页最近交付最多核对本人来源的三个候选，复用原目标核验、结果与收据读口。旧任务沿已有原结果或可确认的原订单收据核对。最后复验原任务快照和当前摘要，只交付结果类别及核对时间；缺失与 `unknown` 不推断业务或资金状态。[原交付读取](assistant/agent-task-deliveries.ts)
 
 SaaS 的原品类治理与能力目录在原开发预览开关启用时，通过该工厂返回的 `saasPages` 挂载；使用当前 SaaS 身份与原品类权限，无经营空间要求。AI 设置页缺少或无权访问任务中心时保留设置正文，仅隐藏不能定位的原任务链接。
 

@@ -1,4 +1,4 @@
-/** 可选 AI 宿主的真实处理器与提交接点。原输入、三条持久执行链、任务中心、恢复、配置
+/** 可选 AI 宿主的真实处理器与提交接点。原输入、持久执行链、任务中心、恢复、配置
  * 和手动检查各用明确原事务；HTTP 发布不替代原模型/任务开关与当前调用授权。 */
 import { compileRentalHttpAccessPolicy, type RentalHttpAccessDeclaration } from "@rental-os/rental-core/http-access-policy";
 import { createRentalAuthorization } from "@rental-os/rental-core/http-auth";
@@ -16,9 +16,26 @@ import { AiOriginalScenesController, AiOriginalSceneRecoveryController, AiOrigin
 import { AiOriginalOpeningModelExecutionController, AI_ORIGINAL_OPENING_MODEL_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/scenes/opening-model-execution.controller";
 import { AiOriginalOrderReadController, AI_ORIGINAL_ORDER_READ_HTTP_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/scenes/original-order-read.controller";
 import { AiTaskCenterController, AI_NATIVE_TASK_CENTER_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/task-center.application";
+import { AiTaskParticipantsController } from "@rental-os/rental-legacy-ai-server/runtime/task-center-participants.controller";
+import { AiTaskControlFenceController } from "@rental-os/rental-legacy-ai-server/runtime/task-center-control-fence.controller";
+import { OperatorRegisteredEntryActionController, OperatorEntryNotificationDraftController, AI_OPERATOR_ENTRY_ACTIONS }
+  from "@rental-os/rental-legacy-ai-server/runtime/scenes/registered-entry-action.controller";
 import { AiModelSettingsController, AI_NATIVE_MODEL_SETTINGS_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/model-settings.application";
 import { AiConversationController, AI_CONVERSATION_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/conversation.application";
 import { AiTaskOrderHandoffController, AI_TASK_ORDER_HANDOFF_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/task-order-handoff.application";
+import { AiMemberNameController, AI_MEMBER_NAME_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/member-name.application";
+import { AiTaskRuleDraftController, AI_TASK_RULE_DRAFT_REQUESTS }
+  from "@rental-os/rental-legacy-ai-server/runtime/task-rule-draft.application";
+import { AiTaskCalendarDraftController, AI_TASK_CALENDAR_DRAFT_REQUESTS }
+  from "@rental-os/rental-legacy-ai-server/runtime/task-calendar-draft.application";
+import { AiTaskCenterRecoveryController, AI_TASK_CENTER_RECOVERY_REQUESTS }
+  from "@rental-os/rental-legacy-ai-server/runtime/task-center-recovery.application";
+import { AiTaskReadPolicyController, AI_TASK_READ_POLICY_REQUESTS }
+  from "@rental-os/rental-legacy-ai-server/runtime/task-read-policy.application";
+import { AiTaskOriginalReadPolicyController, AI_TASK_ORIGINAL_READ_POLICY_REQUESTS }
+  from "@rental-os/rental-legacy-ai-server/runtime/task-original-read-policy.application";
+import { TaskOpeningProposalController } from "@rental-os/rental-legacy-ai-server/runtime/task-opening-proposal.controller";
+import { TaskOpeningProposalApplication } from "@rental-os/rental-legacy-ai-server/runtime/task-opening-proposal.application";
 import { AI_STAFF_INSPECTION_REQUESTS } from "@rental-os/rental-legacy-ai-server/runtime/inspection-assist/staff-inspection-assist.controller";
 import * as shared from "@rental-os/shared";
 import { RENTAL_HOST_CONTROLLERS } from "./http-policy";
@@ -68,9 +85,13 @@ export const RENTAL_AI_CONTROLLERS = Object.freeze([
   RentalTenantBudgetController, RentalPlatformBudgetController, AiGatewayPricingHistoryController,
   OperatorEntrySceneCatalogController, StaffEntrySceneCatalogController, RentalStaffInspectionAssistController,
   InspectionRecognitionTaskController, StaffInspectionAccountingController,
-  AiOriginalScenesController, AiOriginalSceneRecoveryController, AiTaskCenterController, AiModelSettingsController,
+  AiOriginalScenesController, AiOriginalSceneRecoveryController, AiTaskCenterController, AiTaskParticipantsController, AiTaskControlFenceController, AiModelSettingsController,
+  OperatorRegisteredEntryActionController, OperatorEntryNotificationDraftController,
   AiOriginalQuoteModelExecutionController, AiOriginalOpeningModelExecutionController, AiOriginalOrderReadController,
-  AiScenePlanPolicyController, AiOriginalTaskActionPolicyController, AiConversationController, AiTaskOrderHandoffController,
+  AiScenePlanPolicyController, AiOriginalTaskActionPolicyController, AiConversationController, AiTaskOrderHandoffController, AiMemberNameController,
+  AiTaskRuleDraftController, AiTaskCalendarDraftController, AiTaskCenterRecoveryController,
+  AiTaskReadPolicyController, AiTaskOriginalReadPolicyController,
+  TaskOpeningProposalController,
   RentalWebsiteClientEntryController, RentalWechatClientEntryController
 ]);
 export const RENTAL_AI_MOUNTED_REQUESTS: readonly (symbol | Function)[] = Object.freeze([
@@ -83,8 +104,11 @@ export const RENTAL_AI_MOUNTED_REQUESTS: readonly (symbol | Function)[] = Object
   AI_BUDGET_MANAGEMENT, AI_GATEWAY_PRICING_HISTORY,
   AI_STAFF_INSPECTION_REQUESTS, INSPECTION_RECOGNITION_TASKS, AI_STAFF_INSPECTION_ACCOUNTING, AI_ORIGINAL_SCENE_REQUESTS, AI_ORIGINAL_SCENE_RECOVERY_REQUESTS,
   AI_NATIVE_TASK_CENTER_REQUESTS, AI_NATIVE_MODEL_SETTINGS_REQUESTS,
+  AI_OPERATOR_ENTRY_ACTIONS,
   AI_ORIGINAL_SCENE_PERSISTED_MODEL_REQUESTS, AI_ORIGINAL_OPENING_MODEL_REQUESTS, AI_ORIGINAL_ORDER_READ_HTTP_REQUESTS,
-  AI_SCENE_PLAN_POLICIES, AI_ORIGINAL_TASK_ACTION_POLICIES, AI_CONVERSATION_REQUESTS, AI_TASK_ORDER_HANDOFF_REQUESTS
+  AI_SCENE_PLAN_POLICIES, AI_ORIGINAL_TASK_ACTION_POLICIES, AI_CONVERSATION_REQUESTS, AI_TASK_ORDER_HANDOFF_REQUESTS, AI_MEMBER_NAME_REQUESTS,
+  AI_TASK_RULE_DRAFT_REQUESTS, AI_TASK_CALENDAR_DRAFT_REQUESTS, AI_TASK_CENTER_RECOVERY_REQUESTS,
+  AI_TASK_READ_POLICY_REQUESTS, AI_TASK_ORIGINAL_READ_POLICY_REQUESTS, TaskOpeningProposalApplication
 ]);
 function reviewed(controller: RentalHttpAccessDeclaration["controller"], handlers: readonly Function[],
   kind: "buffered-read" | "audited-read" | "transactional-write", evidence: string): RentalHttpAccessDeclaration[] {
@@ -96,6 +120,16 @@ const quote = AiOriginalQuoteModelExecutionController.prototype, opening = AiOri
 const orders = AiOriginalOrderReadController.prototype;
 const plans = AiScenePlanPolicyController.prototype, actions = AiOriginalTaskActionPolicyController.prototype;
 const conversations = AiConversationController.prototype;
+const memberName = AiMemberNameController.prototype;
+const ruleDraft = AiTaskRuleDraftController.prototype, calendarDraft = AiTaskCalendarDraftController.prototype;
+const taskRecovery = AiTaskCenterRecoveryController.prototype;
+const openingProposals = TaskOpeningProposalController.prototype;
+const readPolicyControllers = [AiTaskReadPolicyController, AiTaskOriginalReadPolicyController] as const;
+const draftControllers = [AiTaskRuleDraftController, AiTaskCalendarDraftController] as const;
+const draftOriginalReads = (controller: typeof draftControllers[number]) => {
+  const p = controller.prototype;
+  return [p.operation, p.preparationOperation, p.entryOperation];
+};
 const capabilityProbe = TextCapabilityProbeController.prototype;
 const counting = AiInputCountingController.prototype;
 const automationPolicy = HumanAutomationPolicyRequestController.prototype;
@@ -115,6 +149,40 @@ const automationOriginalReads = (controller: typeof automationControllers[number
   return [p.readPendingBatch, p.readCreation, p.readQueue, p.read, p.forEvent, p.operation, p.readGrant];
 };
 const declarations: readonly RentalHttpAccessDeclaration[] = [
+  ...reviewed(TaskOpeningProposalController, [openingProposals.list, openingProposals.preview, openingProposals.operation], "buffered-read",
+  "current original Guard ALS and Auth retain the same owned Task/Run and source revision; original section permissions and receipt rechecks remain, no R1 preparation, model dispatch or settings publication"),
+  ...reviewed(TaskOpeningProposalController, [openingProposals.prepare], "transactional-write",
+  "original same-request Guard/Auth, Task/Run/source and section authority remain through linked-request and R1 preparation transactions; original operation keys, source audit and unknown retained, no Core settings publication or model dispatch"),
+  ...reviewed(OperatorRegisteredEntryActionController, [OperatorRegisteredEntryActionController.prototype.issue,
+    OperatorRegisteredEntryActionController.prototype.revalidate, OperatorRegisteredEntryActionController.prototype.fromOrder], "audited-read",
+  "original operator resource and Task/order readers revalidate current Guard and exact sealed navigation; the selected host records the original event under same Auth/Tenant/Core short transaction with response recheck, no Task creation, business execution or model dispatch"),
+  ...reviewed(OperatorEntryNotificationDraftController, [OperatorEntryNotificationDraftController.prototype.prepare,
+    OperatorEntryNotificationDraftController.prototype.read], "audited-read",
+  "original same-operator customer/template and unsent-draft receipt reads, original key and source versions; selected observation audit uses the owning Auth/Tenant/Core transaction, preview does not save or send and delivery rechecks current source"),
+  ...reviewed(OperatorEntryNotificationDraftController, [OperatorEntryNotificationDraftController.prototype.save], "transactional-write",
+  "original unsent notification draft save holds current Auth/Tenant/Core and customer/template/material in its business transaction, retains original CAS/key and saved receipt audit; selected metadata observation is separate and cannot prove a save, unknown never authorizes redispatch or sending"),
+  ...readPolicyControllers.flatMap(controller => [
+    ...reviewed(controller, [controller.prototype.inspect, controller.prototype.operation], "buffered-read",
+    "current original Task owner and manager or original business/resource read permission inspect the existing three reading policies or exact CAS receipts; original Task/Run/source and selected identity rechecked before response, no policy renewal, task creation, lease or dispatch"),
+    ...reviewed(controller, [controller.prototype.enable], "transactional-write",
+    "explicit same-owner renewal of the three original reading policies uses existing Auth/Tenant/Core, source authority and policy CAS/receipt transactions; partial or unknown siblings remain original observations, no execution policy, business authority, approval, model call or retry")
+  ]),
+  ...draftControllers.flatMap(controller => {
+    const p = controller.prototype;
+    return [
+      ...reviewed(controller, [p.list, p.review, p.operation, p.preparation, p.previewPreparation, p.preparationOperation,
+        p.source, p.entryOperation], "buffered-read",
+      "current original operator and exact rule/calendar permission read owned Task/Run/Step, immutable proposal, source version or original operation receipt; previews normalize only original Core data, no scope creation, draft save, request publication, task admission or dispatch; final selected identity and source rechecks"),
+      ...reviewed(controller, [p.save], "transactional-write",
+      "explicit original Core draft save acquires current Auth/Tenant/Core before its original source/material locks; immutable source and proposal hashes, human decision, CAS, original operation key and same-transaction audit remain; save neither publishes the configuration nor dispatches a model"),
+      ...reviewed(controller, [p.prepare, p.entry], "transactional-write",
+      "current owning Guard ALS and original Auth/Task/source readers remain through original linked-request, creation and R1 preparation transactions; same operation marker and audit commit with original request, no Core draft publication, model dispatch or unknown retry")
+    ];
+  }),
+  ...reviewed(AiTaskCenterRecoveryController, [taskRecovery.target, taskRecovery.snapshot, taskRecovery.receipt], "buffered-read",
+  "current original Task owner/action authority derives the exact persisted host, Task/Run/Step revisions and original recovery receipt; no lease claim, fencing change, new plan or dispatch, same selected identity and original lineage rechecked before response"),
+  ...reviewed(AiTaskCenterRecoveryController, [taskRecovery.recover, taskRecovery.takeover], "transactional-write",
+  "explicit same-owner recovery selects the original persisted host and exact Task/Run/fencing CAS; original Auth/Tenant/Core and source authority participate in the owning lease transactions, cumulative resources and Gateway accounting remain, unknown never authorizes a new operation or automatic retry"),
   ...[AiRetentionController, AiPlatformRetentionController].flatMap(controller => [
     ...reviewed(controller, [controller.prototype.receipt, controller.prototype.receipts], "buffered-read",
     "current workspace manager or independent SaaS view reads bounded original erasure receipts; same selected identity and final response recheck, no body or restore access"),
@@ -191,6 +259,12 @@ const declarations: readonly RentalHttpAccessDeclaration[] = [
   "original immutable price/input-bound observations under current management authority and original invocation ownership; same selected identity and response check, no producer, admission, publication or model call"),
   ...reviewed(AiTaskOrderHandoffController, [AiTaskOrderHandoffController.prototype.read], "buffered-read",
   "original Task/Run/input provenance and current guarded order/next-step read; same selected request identity and final scope/source checks, manual handoff grants no approval or execution"),
+  ...reviewed(AiMemberNameController, [memberName.availability, memberName.discover, memberName.inspect,
+    memberName.read, memberName.inspectReconfirmation, memberName.readReconfirmation], "buffered-read",
+  "original member Guard, current tenant/workspace and exact change/Task/Run/approval/Core receipts; selected identity and original source rechecks, inspection does not prepare, approve or execute; original reads remain independent of new-work enablement"),
+  ...reviewed(AiMemberNameController, [memberName.prepare, memberName.execute, memberName.prepareReconfirmation,
+    memberName.startReview], "transactional-write",
+  "explicit original human member-name preparation, Task admission, approval and Core continuation retain their owning Auth/Tenant/Core transactions, exact change/revision and operation keys; fresh reconfirmation never replays unknown or reuses an old approval"),
   ...reviewed(AiConversationController, [conversations.read, conversations.list, conversations.turns,
     conversations.operation, conversations.admission], "buffered-read",
   "original current owner, registered scene and bounded metadata/turn/operation readers; original input and task provenance retained, no admission or model dispatch; selected access rechecks before response"),
@@ -292,15 +366,23 @@ const declarations: readonly RentalHttpAccessDeclaration[] = [
   ...reviewed(AiOriginalOrderReadController, [orders.start, orders.recover, orders.resumePrepared,
     orders.takeover, orders.requestCancel, orders.settleUnstartedCancellation], "transactional-write",
   "one dedicated original order explanation chain, never the legacy single-model driver; same-task Auth/Tenant/Core and original order locks precede original admission/plan/run writes; preparation repair, takeover and cancellation retain exact persisted fences, original receipts and no unknown replay"),
-  ...reviewed(AiTaskCenterController, [center.list, center.snapshot, center.events, center.stopReceipt, center.usage,
+  ...reviewed(AiTaskCenterController, [center.list, center.workspace, center.snapshot, center.events, center.stopReceipt, center.usage,
     center.usageSummary, center.outcomes, center.confirmation, center.review, center.decisionReceipt, center.business,
     center.inputReceipt], "buffered-read",
   "original owner/action/provenance readers and stored confirmation/business receipts; no create/dispatch/re-admission; selected access rechecks before response"),
-  ...reviewed(AiTaskCenterController, [center.result, center.source, center.performance, center.input], "audited-read",
+  ...reviewed(AiTaskCenterController, [center.plans, center.verification, center.result, center.source, center.performance, center.input], "audited-read",
   "original TaskCenter forwards only persisted same-task sources; optional knowledge content retains its ACL/consent and same selected sensitive audit transaction; no model start or arbitrary source access"),
   ...reviewed(AiTaskCenterController, [center.stop, center.visibleReport, center.decision, center.continue,
     center.resumeInput, center.continueInput], "transactional-write",
   "same-task transaction authority participates in original cancel/approval/input/visibility repositories, Auth/Tenant/Core then original Order/Workspace/Task; original runtime gates, approvals, idempotency and Gateway single accounting retained, unsupported provenance fails closed"),
+  ...reviewed(AiTaskParticipantsController, [AiTaskParticipantsController.prototype.read, AiTaskParticipantsController.prototype.operation], "buffered-read",
+  "current original Task owner and exact participant-management permission read the bounded relation or original operation receipt; same Auth and selected Core scope rechecked before delivery"),
+  ...reviewed(AiTaskParticipantsController, [AiTaskParticipantsController.prototype.replace], "transactional-write",
+  "current original Task owner with exact participant-management permission, same-space active target and current Core read grant; the metadata-only relation and original audit commit together under CAS"),
+  ...reviewed(AiTaskControlFenceController, [AiTaskControlFenceController.prototype.read, AiTaskControlFenceController.prototype.operation], "buffered-read",
+  "current original Task owner with live read_metadata policy reads the durable GUI control fence or exact operation receipt inside a workspace-locked transaction with final authority recheck"),
+  ...reviewed(AiTaskControlFenceController, [AiTaskControlFenceController.prototype.command], "transactional-write",
+  "current original Task owner with live entry and transition_task policy commits CAS control state or persists deterministic rejection receipts under workspace/tenant lock without new run dispatch"),
   ...reviewed(AiModelSettingsController, [settings.read, settings.operation, settings.legacy], "buffered-read",
   "original management Guard and current same-identity configuration/legacy/operation reads; no automatic conversion, budget initialization, model or credential disclosure"),
   ...reviewed(AiModelSettingsController, [settings.save, settings.models, settings.detectProtocols], "transactional-write",
@@ -389,6 +471,13 @@ export function rentalAiDeploymentContinuationSelector(policy: ReturnType<typeof
       recognition.settleUnstartedCancellation, recognition.settleReleasedInputCancellation, recognition.readCancellationSettlementReceipt]],
     [StaffInspectionAccountingController, [accounting.read, accounting.reconcile]],
     [AiTaskOrderHandoffController, [AiTaskOrderHandoffController.prototype.read]],
+    [AiMemberNameController, [memberName.read, memberName.readReconfirmation]],
+    [OperatorEntryNotificationDraftController, [OperatorEntryNotificationDraftController.prototype.read]],
+    ...draftControllers.map((controller): [Function, readonly Function[]] =>
+      [controller, [controller.prototype.list, ...draftOriginalReads(controller)]]),
+    [AiTaskCenterRecoveryController, [taskRecovery.snapshot, taskRecovery.receipt]],
+    ...readPolicyControllers.map((controller): [Function, readonly Function[]] =>
+      [controller, [controller.prototype.inspect, controller.prototype.operation]]),
     [AiConversationController, [conversations.read, conversations.list, conversations.turns, conversations.operation,
       conversations.admission, conversations.archive, conversations.delete, conversations.release, conversations.closeUnstarted,
       conversations.modelResult, conversations.taskResult, conversations.display, conversations.displayRevalidate,
@@ -408,10 +497,13 @@ export function rentalAiDeploymentContinuationSelector(policy: ReturnType<typeof
       orders.readOrderResult, orders.readTaskScene, orders.readNextSteps, orders.readTaskSnapshot,
       orders.readCancellationReceipt, orders.readCancellationSettlementReceipt, orders.readModelResult,
       orders.reopenModelSource, orders.recover, orders.requestCancel, orders.settleUnstartedCancellation]],
-    [AiTaskCenterController, [center.list, center.snapshot, center.events, center.stopReceipt, center.usage,
+    [AiTaskCenterController, [center.list, center.workspace, center.plans, center.verification, center.snapshot, center.events, center.stopReceipt, center.usage,
       center.usageSummary, center.outcomes, center.confirmation, center.review, center.decisionReceipt,
       center.business, center.inputReceipt, center.result, center.source, center.performance, center.input,
       center.stop, center.decision]],
+    [AiTaskParticipantsController, [AiTaskParticipantsController.prototype.read, AiTaskParticipantsController.prototype.operation]],
+    [AiTaskControlFenceController, [AiTaskControlFenceController.prototype.read, AiTaskControlFenceController.prototype.operation,
+      AiTaskControlFenceController.prototype.command]],
     [AiScenePlanPolicyController, [plans.read]],
     [AiOriginalTaskActionPolicyController, [actions.read, actions.clear]],
     [AiModelSettingsController, [settings.operation]],
@@ -436,11 +528,27 @@ export function rentalAiDeploymentContinuationSelector(policy: ReturnType<typeof
         ? '[^/]+' : segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('/')}$`, 'u') }));
   const matches = (route: typeof routes[number], request: { method: string; url: string }) =>
     route.method === request.method.toUpperCase() && route.pattern.test(matchableRequestPath(request.url));
+  // History detail reads retain their Task/action, source and receipt ACLs.
+  // Only audited fixed POST handlers can use the known-stop history fence.
+  const historyHandlers = new Set<Function>([center.list, center.workspace, center.plans, center.verification, center.snapshot,
+    center.events, center.usage, center.usageSummary, center.outcomes, center.performance, center.review,
+    center.business, center.source, center.confirmation, center.input,
+    AiTaskControlFenceController.prototype.read, AiTaskControlFenceController.prototype.operation,
+    AiTaskParticipantsController.prototype.read, AiTaskParticipantsController.prototype.operation]);
+  const historyRoutes = routes.filter(route => (route.controller === AiTaskCenterController || route.controller === AiTaskControlFenceController
+    || route.controller === AiTaskParticipantsController)
+    && historyHandlers.has(route.handler));
+  if (new Set(historyRoutes.map(route => route.handler)).size !== historyHandlers.size || historyRoutes.some(route =>
+    route.method !== 'POST' || route.path.includes(':') || !['buffered-read', 'audited-read'].includes(route.review.kind)))
+    throw new Error('原任务历史必须是已审定的精确 POST 读取处理器');
+  const historyKeys = new Set(historyRoutes.map(route => route.method + ' ' + route.path));
   return Object.freeze({
     isHandler: (controller: Function, handler: Function, request?: { method: string; url: string }) =>
       routes.some(route => route.controller === controller && route.handler === handler
         && (!request || matches(route, request))),
-    isRoute: (request: { method: string; url: string }) => routes.some(route => matches(route, request))
+    isRoute: (request: { method: string; url: string }) => routes.some(route => matches(route, request)),
+    isTaskHistoryRoute: (request: { method: string; url: string }) =>
+      historyKeys.has(request.method.toUpperCase() + ' ' + matchableRequestPath(request.url))
   });
 }
 
@@ -487,6 +595,10 @@ export function rentalAiOriginalReceiptSelector(policy: ReturnType<typeof create
     [StaffInspectionAccountingController, [accounting.read]],
     [AiConversationController, [conversations.operation, conversations.modelResult, conversations.taskResult,
       conversations.readModelControl]],
+    [AiMemberNameController, [memberName.read, memberName.readReconfirmation]],
+    ...draftControllers.map((controller): [Function, readonly Function[]] => [controller, draftOriginalReads(controller)]),
+    [AiTaskCenterRecoveryController, [taskRecovery.snapshot, taskRecovery.receipt]],
+    ...readPolicyControllers.map((controller): [Function, readonly Function[]] => [controller, [controller.prototype.operation]]),
     [AiOriginalScenesController, [scene.reconcile, scene.reconcileReissue, scene.recovery]],
     [AiOriginalSceneRecoveryController, [recovery.readRecoverySnapshot, recovery.readTakeoverReceipt,
       recovery.readCancellationReceipt, recovery.readCancellationSettlementReceipt, recovery.readAnswer, recovery.readModelResult]],

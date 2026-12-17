@@ -18,9 +18,19 @@ export interface ShellNavigationSection {
   routes: Array<{ path: string; label: string; displayLabel?: string; icon?: ReactNode }>;
 }
 
-/** Keep the same parent and child rows during rail changes; only their height and visibility move. */
-export function NativeNavigation({ sections, selectedKey, query, onNavigate, flat = false, groupLabel = "业务管理" }: {
-  sections: ShellNavigationSection[]; selectedKey: string; query: string; onNavigate: (path: string) => void; flat?: boolean; groupLabel?: string;
+/** One matcher for route rendering and a composed sidebar's shared empty state. */
+export function filterNavigationSections(sections: ShellNavigationSection[], query: string, translate: (label: string) => string) {
+  const keyword = query.trim().toLocaleLowerCase();
+  const matches = (label: string, displayLabel = label) =>
+    [label, displayLabel, translate(label), translate(displayLabel)].some(value => value.toLocaleLowerCase().includes(keyword));
+  return sections.map(section => ({ ...section, routes: section.routes.filter(route => !keyword ||
+    matches(section.label, section.displayLabel) || matches(route.label, route.displayLabel)) })).filter(section => section.routes.length);
+}
+
+/** Shared navigation: original collapsible groups and native icon-rail popups. */
+export function NativeNavigation({ sections, selectedKey, query, onNavigate, flat = false, showEmpty = true, groupLabel = "业务管理" }: {
+  sections: ShellNavigationSection[]; selectedKey: string; query: string; onNavigate: (path: string) => void;
+  flat?: boolean; showEmpty?: boolean; groupLabel?: string;
 }) {
   const { t } = useLocale(), { state, isMobile } = useSidebar();
   const submenuId = useId();
@@ -36,11 +46,11 @@ export function NativeNavigation({ sections, selectedKey, query, onNavigate, fla
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [popupGroup, setPopupGroup] = useState<string | null>(null);
   const keyword = query.trim().toLocaleLowerCase();
-  const visible = sections.map(section => ({ ...section, routes: section.routes.filter(route => !keyword ||
-    [route.label, route.displayLabel ?? route.label, t(route.label), t(route.displayLabel ?? route.label)].some(label => label.toLocaleLowerCase().includes(keyword))) })).filter(s => s.routes.length);
+  const visible = filterNavigationSections(sections, query, t);
   const collapsed = !isMobile && state === "collapsed";
   useEffect(() => { setPopupGroup(null); }, [collapsed, selectedKey, keyword]);
-  const overview = flat ? { label: "", routes: visible.flatMap(section => section.routes) } : visible.find(s => s.key === "overview");
+  const overview = flat ? visible.length ? { label: sections.length === 1 ? sections[0].label : "", routes: visible.flatMap(section => section.routes) } : undefined : visible.find(s => s.key === "overview");
+  const groups = visible.filter(section => section.key !== "overview");
   const isExpanded = (section: ShellNavigationSection) => Boolean(keyword || (openGroups[section.key] ?? section.routes.some(route => selectedKey === route.path)));
   const selectedSection = visible.find(section => section.routes.some(route => route.path === selectedKey));
   // Only the permitted current route owns the shared surface; hover/focus cannot steal it.
@@ -56,8 +66,8 @@ export function NativeNavigation({ sections, selectedKey, query, onNavigate, fla
         {flat ? route.icon : route.icon ?? <AnimatedIcon name={route.path === "/workbench" ? "dashboard" : route.path === "/notifications" ? "messages" : "report"} />}<span>{t(route.displayLabel ?? route.label)}</span>
       </SidebarMenuButton></div></HighlightItem></SidebarMenuItem>)}
     </SidebarMenu></SidebarGroup>}
-    {!flat && visible.some(s => s.key !== "overview") && <SidebarGroup><SidebarGroupLabel>{t(groupLabel)}</SidebarGroupLabel><SidebarMenu>
-      {visible.filter(s => s.key !== "overview").map(section => {
+    {!flat && groups.length > 0 && <SidebarGroup><SidebarGroupLabel>{t(groupLabel)}</SidebarGroupLabel><SidebarMenu>
+      {groups.map(section => {
         const active = section.routes.some(route => selectedKey === route.path);
         const expanded = isExpanded(section);
         const label = t(section.displayLabel ?? section.label);
@@ -74,7 +84,7 @@ export function NativeNavigation({ sections, selectedKey, query, onNavigate, fla
               aria-expanded={collapsed ? popupGroup === section.key : expanded} aria-controls={collapsed ? undefined : panelId}
               data-sound="press" onClick={() => { if (!collapsed) setOpenGroups(groups => ({ ...groups, [section.key]: !expanded })); }}
               render={<SidebarMenuButton tooltip={label} isActive={active && !panelOpen} />}>
-              {section.icon ?? <AnimatedIcon name="rules" />}
+              {section.icon ?? <AnimatedIcon name="blocks" />}
               <span className="rental-sidebar-label" title={label}>{label}</span>
               <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} className="rental-sidebar-group-chevron" />
             </DropdownMenuTrigger>
@@ -103,6 +113,6 @@ export function NativeNavigation({ sections, selectedKey, query, onNavigate, fla
         </DropdownMenu>;
       })}
     </SidebarMenu></SidebarGroup>}
-    {!visible.length && keyword && <SidebarGroup><SidebarGroupLabel>{t("没有匹配的菜单")}</SidebarGroupLabel></SidebarGroup>}
+    {showEmpty && !visible.length && keyword && <SidebarGroup><SidebarGroupLabel>{t("没有匹配的菜单")}</SidebarGroupLabel></SidebarGroup>}
   </Highlight>;
 }

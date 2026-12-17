@@ -1,7 +1,8 @@
 /** 登录成员的Core目录沿原认证和缓存读取，旧回调即时核对当前主体、本Core授权及部署准入修订。
  * 页面就绪/对象范围仍由宿主及所属Core处理，目录不授予服务端业务执行权。 */
+import { useCallback, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { canUseCorePage, type CoreSessionContext } from "@rental-os/core-contracts";
+import { canReadCorePage, canUseCorePage, type CoreRegisteredPage, type CoreSessionContext } from "@rental-os/core-contracts";
 import { useAdminSession, useAdminRuntime } from "../runtime";
 import { useCoreManagementApi } from "./management-client";
 
@@ -9,29 +10,48 @@ export function useCoreSession() {
   const runtime = useAdminRuntime(), client = useQueryClient(), coreManagementApi = useCoreManagementApi();
   const { tenant, user, sessionVerified } = useAdminSession();
   const epoch = runtime.currentSessionEpoch();
-  const queryKey = ["platform-core-session", epoch, tenant?.tenantId, user?.id];
+  const tenantId = tenant?.tenantId, subjectId = user?.id;
+  const enabled = Boolean(sessionVerified && tenantId && subjectId && !user?.mustChangePassword);
+  const currentMember = () => {
+    const active = runtime.getSession();
+    return enabled && active.sessionVerified && runtime.currentSessionEpoch() === epoch
+      && active.tenant?.tenantId === tenantId && active.user?.id === subjectId && !active.user?.mustChangePassword
+      && active.user?.isSaasAdmin === user?.isSaasAdmin;
+  };
+  // Other directory consumers and Core assignment invalidation use this key.
+  const queryKey = useMemo(() => ["platform-core-session", epoch, tenantId, subjectId] as const, [epoch, tenantId, subjectId]);
+  const subscribeDirectory = useCallback((listener: () => void) => client.getQueryCache().subscribe(event => {
+    if (event.type !== "updated" && event.type !== "removed") return;
+    const key = event.query.queryKey;
+    if (key.length === queryKey.length && queryKey.every((part, index) => part === key[index])) listener();
+  }), [client, queryKey]);
   const query = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
-      const context = await coreManagementApi.sessionContext(signal);
-      if (context.tenantId !== tenant?.tenantId || context.subjectId !== user?.id)
+      const active = AbortSignal.any([signal, runtime.currentSessionSignal()]);
+      const check = () => {
+        if (active.aborted || !currentMember()) throw new DOMException("原Core目录会话已变化", "AbortError");
+      };
+      check();
+      const context = await coreManagementApi.sessionContext(active);
+      check();
+      if (context.tenantId !== tenantId || context.subjectId !== subjectId)
         throw new Error("Core目录与当前原会话不一致");
       return context;
     },
-    enabled: sessionVerified && Boolean(tenant && user)
+    enabled
   });
   const currentContext = () => {
-    const current = runtime.getSession();
     const cached = client.getQueryState<CoreSessionContext>(queryKey);
-    if (!sessionVerified || !current.sessionVerified || runtime.currentSessionEpoch() !== epoch
-      || current.tenant?.tenantId !== tenant?.tenantId || current.user?.id !== user?.id
-      || cached?.status !== "success" || cached.error) return;
+    if (!currentMember() || cached?.status !== "success" || cached.error) return;
     return cached.data;
   };
   const contextSnapshot = JSON.stringify(query.data);
   return {
     ...query,
-    data: sessionVerified && !query.error ? query.data : undefined,
+    data: currentMember() && !query.error ? query.data : undefined,
+    /** Observe this member's directory synchronously, before a React commit. */
+    subscribeDirectory,
     /** 目录管理核原投影，指定Core时只绑定当前管理资格及该Core的授权修订。 */
     isCurrent(coreId?: string): boolean {
       const current = currentContext();
@@ -48,6 +68,14 @@ export function useCoreSession() {
       // 只绑定本Core的授权/分配修订，其他Core变化不释放当前页的草稿和原操作。
       return Boolean(current && original && granted && !query.error
         && JSON.stringify(original) === JSON.stringify(granted) && canUseCorePage(current, coreId, permissions));
+    },
+    /** 仅供受控注册表明确登记的原记录读页；与普通页面/执行准入保持独立。 */
+    canReadPage(page: CoreRegisteredPage<unknown>): boolean {
+      const current = currentContext();
+      const original = query.data?.cores.find(entry => entry.core.id === page.coreId);
+      const granted = current?.cores.find(entry => entry.core.id === page.coreId);
+      return Boolean(!user?.isSaasAdmin && current && original && granted && !query.error
+        && JSON.stringify(original) === JSON.stringify(granted) && canReadCorePage(current, page));
     }
   };
 }

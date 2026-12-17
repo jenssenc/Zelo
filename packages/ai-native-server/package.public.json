@@ -37,7 +37,8 @@
     "./task-observation": { "types": "./dist/task-observation.d.ts", "default": "./dist/task-observation.js" },
     "./runtime/public-approval-persistence": { "types": "./dist/runtime/public-approval-persistence.d.ts", "default": "./dist/runtime/public-approval-persistence.js" },
     "./runtime/public-rental-adapter-ports": { "types": "./dist/runtime/public-rental-adapter-ports.d.ts", "default": "./dist/runtime/public-rental-adapter-ports.js" },
-    "./runtime/platform-retention-http": { "types": "./dist/runtime/platform-retention-http.d.ts", "default": "./dist/runtime/platform-retention-http.js" }
+    "./runtime/platform-retention-http": { "types": "./dist/runtime/platform-retention-http.d.ts", "default": "./dist/runtime/platform-retention-http.js" },
+    "./runtime/gui-takeover-fence": { "types": "./dist/runtime/gui-takeover-fence.d.ts", "default": "./dist/runtime/gui-takeover-fence.js" }
   },
   "typesVersions": { "*": {
     "task-errors": ["dist/task-errors.d.ts"],
@@ -70,7 +71,8 @@
     "task-observation": ["dist/task-observation.d.ts"],
     "runtime/public-approval-persistence": ["dist/runtime/public-approval-persistence.d.ts"],
     "runtime/public-rental-adapter-ports": ["dist/runtime/public-rental-adapter-ports.d.ts"],
-    "runtime/platform-retention-http": ["dist/runtime/platform-retention-http.d.ts"]
+    "runtime/platform-retention-http": ["dist/runtime/platform-retention-http.d.ts"],
+    "runtime/gui-takeover-fence": ["dist/runtime/gui-takeover-fence.d.ts"]
   } },
   "dependencies": {
     "@rental-os/platform-contracts": "0.1.0",

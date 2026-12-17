@@ -5,6 +5,7 @@
  */
 import { isCoreVersionSupported, type CoreScopeRequest } from "@rental-os/core-contracts";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
+import { createMysqlCoreDeploymentAdmission } from "@rental-os/core-host/mysql-deployment-admission";
 import { TicketsService, type TicketExecutionRequest } from "./service";
 import { TicketError, TICKETS_CORE_ID, TICKETS_DATA_READABLE } from "./contracts";
 import { createTicketsServer } from "./server";
@@ -83,7 +84,15 @@ export function composeTicketsPlatformHost<Tx extends PlatformCoreTransaction>(i
           await access.requireMember(transaction, user, TICKETS_CORE_ID);
           await access.requireBusinessAdmission(transaction, TICKETS_CORE_ID);
           if (request.permission === "create") await access.requireNewBusiness(transaction, user.tenantId);
-        } else if (request.permission !== "read") throw new TicketError("denied", "原操作查询只允许工单读取权限");
+        } else if (request.purpose === "original_task_read") {
+          if (request.permission !== "read" || request.readOnly !== true || request.assigneeId)
+            throw new TicketError("denied", "原任务只允许核对当前工单读权");
+          await access.requireMemberRead(transaction, user, TICKETS_CORE_ID);
+          const admission = await createMysqlCoreDeploymentAdmission(transaction).readCurrent(TICKETS_CORE_ID);
+          if (admission.state !== "accepting" && admission.state !== "stopped") throw new Error("无法确认工单原任务读取准入");
+        } else if (request.purpose !== "original_receipt" || request.permission !== "read") {
+          throw new TicketError("denied", "原操作查询只允许工单读取权限");
+        }
         const binding = await access.binding(transaction, scope);
         if (!binding || !isCoreVersionSupported(binding.dataVersion, TICKETS_DATA_READABLE))
           throw new TicketError("denied", "工单Core原绑定数据版本不在当前实现可读范围");
