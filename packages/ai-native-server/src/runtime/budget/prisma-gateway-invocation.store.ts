@@ -23,7 +23,7 @@ type Db = Pick<PrismaClient, '$transaction' | 'aiGatewayInvocation' | 'aiBudgetR
 export type GatewayInvocationReader = Omit<Db, '$transaction'>;
 type Reader = GatewayInvocationReader;
 export interface GatewayInvocationChecks {
-  prepare(db: Reader, step: AiStep, context: AiExecutionContext, input: RegisterGatewayInvocation): Promise<string>;
+  prepare(db: Prisma.TransactionClient, step: AiStep, context: AiExecutionContext, input: RegisterGatewayInvocation): Promise<string>;
   verify(db: Reader, step: AiStep, invocation: { sceneCode: string; intentHash: string }, audience: string): Promise<void>;
   profile?(db: Reader, step: AiStep, input: RegisterGatewayInvocation, profile: AiProviderProfile): Promise<void>;
 }

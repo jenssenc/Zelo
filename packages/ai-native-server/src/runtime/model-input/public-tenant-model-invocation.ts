@@ -14,6 +14,7 @@ export interface TenantModelInput {
   mode: 'invoke' | 'stream'; intent: AiGatewayIntentDraft; configuration: AiGatewayConfigReferenceDraft;
   priceVersion: string; routingHash: string; identityHash: string; prepared: PreparedGatewayTextIntent;
   registrationRef: string; expiresAt: Date;
+  sourceManifest?: unknown;
 }
 export function tenantModelStepCode(step: Pick<TenantModelStep, 'toolCode' | 'toolVersion'>) {
   return step.toolCode === AI_TEXT_MODEL_STEP_CODE && step.toolVersion === AI_TOOL_DRAFT_VERSION;

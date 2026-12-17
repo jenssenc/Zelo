@@ -2,6 +2,7 @@
  * and accounting; the host owns published inputs, entitlements and HTTP. */
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { AiGatewayIntentDraft } from '@rental-os/platform-contracts/ai-gateway';
+import type { AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
 import type { AiTaskRunnerLease, AiTaskRunnerStepRef } from '@rental-os/platform-server/ai-runtime';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import { AiGatewayRoutingService, ModelGatewayError, ProviderCapabilityReader, ProviderRouterService, PublicAiGatewayService,
@@ -23,11 +24,12 @@ import { GatewayInvocationStore } from './runtime/budget/prisma-gateway-invocati
 import { gatewayPreparationReceipt } from './runtime/gateway-preparation-audit';
 import { gatewayTenantBudgetPrincipal } from './runtime/budget/gateway-budget-principal';
 import { createTenantGatewayAccounting, type TenantGatewayBudgetGrant } from './runtime/budget/public-tenant-gateway-accounting';
-import { readPublicTenantModelInput, tenantModelStepCode, tenantRouteConfiguration, type TenantModelInput } from './runtime/model-input/public-tenant-model-invocation';
+import { readPublicTenantModelInput, tenantModelStepCode, tenantRouteConfiguration, type TenantModelInput, type TenantModelStep } from './runtime/model-input/public-tenant-model-invocation';
 import { taskModelIdentity } from './runtime/model-input/task-model-input-binding';
 import { readModelNonDispatchEvidence } from './runtime/model-input/prisma-model-nondispatch.evidence';
 import type { TaskRegisteredExecutor } from './runtime/runner/task-measured-effects';
 export type { TenantGatewayBudgetGrant } from './runtime/budget/public-tenant-gateway-accounting';
+export { taskModelInputBindingSchema, taskModelIdentity } from './runtime/model-input/task-model-input-binding';
 
 type Tx = Prisma.TransactionClient;
 type BoundTenant = Awaited<ReturnType<ReturnType<typeof createPublicTenantTaskAuthority>['bind']>>;
@@ -36,6 +38,13 @@ type Database = Parameters<typeof createTenantGatewayAccounting>[0]['db'] & Cons
 const txOptions = { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 };
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const unknown = () => new AiTaskExecutionBudgetError('AI_RESULT_UNKNOWN');
+
+/** Revalidates server-persisted sources and all inherited inputs on the owning
+ * Native, before registration and immediately before transport. No callbacks
+ * may invoke a provider or open a second transaction. */
+export interface AiTenantModelSourceAuthority {
+  revalidateOn(native: Tx, input: Readonly<{ step: TenantModelStep; context: AiExecutionContext }>): Promise<void>;
+}
 
 export function createPublicTenantTaskGateway(input: {
   db: Database;
@@ -58,6 +67,7 @@ export function createPublicTenantTaskGateway(input: {
   capacity: GatewayCapacityPort;
   budgetGrant: TenantGatewayBudgetGrant;
   collaborationBudget?: object;
+  sourceAuthority?: AiTenantModelSourceAuthority;
   /** Optional telemetry sink. The original preparation receipt is persisted separately. */
   audit?: Pick<UnifiedGatewayAudit, 'append'>;
   clock?: () => Date;
@@ -96,10 +106,20 @@ export function createPublicTenantTaskGateway(input: {
     if (!parsed.success) throw new ModelGatewayError('FORBIDDEN');
     return parsed.data;
   };
+  const revalidateSources = async (tx: Tx, step: TenantModelStep, context: AiExecutionContext) => {
+    const task = await tx.aiTask.findFirst({ where: { scopeId: step.scopeId, id: step.taskId },
+      select: { id: true, scopeId: true, sceneCode: true, sceneVersion: true } });
+    if (!task || task.id !== step.taskId || task.scopeId !== step.scopeId) throw denied();
+    if (task.sceneCode === 'crm-customer-renewal') {
+      if (task.sceneVersion !== '1' || scene.sceneCode !== task.sceneCode || !input.sourceAuthority) throw denied();
+      await input.sourceAuthority.revalidateOn(tx, { step: structuredClone(step), context: structuredClone(context) });
+    }
+  };
   const bindings = new GatewayInvocationStore(db, scopes, clock, transactions, {
     async prepare(tx, step, context, command) {
       if (!tx.aiTaskActionInput) throw denied();
       const frozen = await readPublicTenantModelInput({ aiTaskActionInput: tx.aiTaskActionInput }, step, context, scene, clock);
+      await revalidateSources(tx, step, context);
       if (frozen.mode !== command.mode || frozen.priceVersion !== command.priceVersion || command.expiresAt > frozen.expiresAt
         || requestFingerprint(frozen.intent) !== requestFingerprint(command.intent)
         || requestFingerprint(frozen.configuration) !== requestFingerprint(command.configuration)) throw denied();
@@ -187,8 +207,10 @@ export function createPublicTenantTaskGateway(input: {
           if (invocation.taskId !== command.taskId || invocation.runId !== command.runId || invocation.stepId !== command.stepId
             || invocation.actionId !== command.actionId || invocation.leaseOwnerId !== command.lease.holderId
             || invocation.fencingToken.toFixed(0) !== command.lease.fencingToken) throw denied();
-          const fresh = await readPublicTenantModelInput(tx, initial.step, await authority.principalOn(tx), scene, clock);
+          const context = await authority.principalOn(tx);
+          const fresh = await readPublicTenantModelInput(tx, initial.step, context, scene, clock);
           if (stableInput(fresh) !== stableInput(stored)) throw denied();
+          await revalidateSources(tx, initial.step, context);
           if (dispatch) await accounting.assertDispatch(tx, dispatch.reservationId, { scope: initial.context.scope, config: stored.configuration,
             requestId: invocation.callId, idempotencyKey: invocation.callId, stepId: invocation.stepId, runId: invocation.runId,
             actionId: invocation.actionId, priceVersion: invocation.priceVersion });

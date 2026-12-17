@@ -2,3 +2,4 @@
 export { createCrmRenewalAiParticipant, prepareCrmRenewalAiAction, CRM_RENEWAL_AI_TOOL, CRM_RENEWAL_AI_ACTION_ID,
   CrmRenewalAiActionSchema, type CrmRenewalAiAction, type CrmRenewalAiAuthority } from './renewal-task';
 export { createCrmRenewalSources } from './renewal-sources';
+export { createCrmRenewalInputParticipant, CrmRenewalSourceManifestSchema, type CrmRenewalSourceManifest } from './renewal-inputs';
