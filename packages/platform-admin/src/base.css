@@ -1162,6 +1162,7 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 /* AppleFilled's 896-unit viewBox includes 32 units of empty space above and
    below its 832-unit artwork. Match Google's visible height, keeping its shape. */
 .login-provider-preview .login-provider-apple svg { transform: scale(calc(896 / 832)); transform-origin: center; }
+.login-provider-preview .login-provider-wechat { color: #07c160; }
 .login-password-field { position: relative; }
 .login-password-field .ant-form-item-label { padding-inline-end: 120px; }
 .login-password-field .login-forgot-password { position: absolute; z-index: 1; top: 0; right: 0; min-height: 22px; height: 22px; padding: 0; font-size: 13px; font-weight: 400; color: var(--accent-strong); }

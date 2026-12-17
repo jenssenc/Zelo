@@ -1,11 +1,11 @@
-import { AppleFilled, GithubOutlined } from "@ant-design/icons";
+import { AppleFilled, GithubOutlined, WechatOutlined } from "@ant-design/icons";
 import { ConfigProvider, Typography } from "antd";
 import { Modal } from "../../components/ui";
 import { Form } from "../../components/ui";
 import { Alert } from "../../components/ui";
 import { Input } from "../../components/ui";
 import { Button, PasswordField, SaveButton, Tabs, Dropdown, useFeedback } from "../../components/ui";
-import { Building2, ChevronDown, Globe, LockKeyhole, MessagesSquare, ShieldCheck, UserRound } from "lucide-react";
+import { Building2, ChevronDown, Globe, LockKeyhole, ShieldCheck, UserRound } from "lucide-react";
 import { LoginIllustration } from "./LoginIllustration";
 import loginStyles from "@/registry/blocks/login-centered/login-centered.module.css";
 import { AuthCodePreview } from "./AuthCodePreview";
@@ -81,7 +81,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   const [failedLogo, setFailedLogo] = useState<string>();
   const submittedBrand = useRef<{ tenantCode: string; brand?: AdminLoginBrand } | undefined>(undefined);
   const [startingProvider, setStartingProvider] = useState<string>();
-  const [providerPreview, setProviderPreview] = useState<"enterprise" | "wechat" | "google" | "apple">();
+  const [providerPreview, setProviderPreview] = useState<"enterprise" | "wechat">();
   const signingIn = loggingIn || Boolean(startingProvider);
   const socialPending = useRef(false);
   const socialAttempt = useRef<AbortController | null>(null);
@@ -99,16 +99,15 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   const previewNames = {
     enterprise: locale === "en-US" ? "Enterprise sign-in" : "企业账号登录",
     wechat: locale === "en-US" ? "WeChat" : "微信登录",
-    google: "Google", apple: "Apple",
   };
   const providerIcons = {
-    enterprise: <Building2 size={16} aria-hidden="true"/>, wechat: <MessagesSquare size={16} aria-hidden="true"/>,
+    enterprise: <Building2 size={16} aria-hidden="true"/>, wechat: <WechatOutlined className="login-provider-wechat" aria-hidden="true"/>,
     google: <GoogleBrandIcon />, apple: <AppleFilled className="login-provider-apple" aria-hidden="true"/>,
     github: <GithubOutlined aria-hidden="true"/>,
   };
   const enterpriseButton = onEnterpriseLogin && <Button className={loginStyles.ssoButton}
     icon={providerIcons.enterprise} disabled={signingIn} onClick={onEnterpriseLogin}>{previewNames.enterprise}</Button>;
-  const previews = !previewProviders ? [] : (["enterprise", "wechat", "google", "apple"] as const)
+  const previews = !previewProviders ? [] : (["enterprise", "wechat"] as const)
     .filter(key => key !== "enterprise" || !onEnterpriseLogin);
   const startSocial = async (providerId: string) => {
     if (!lockedTenantCode || !socialLogin || socialPending.current || loggingIn || pendingLogin.current) return;
