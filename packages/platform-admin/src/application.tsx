@@ -11,6 +11,7 @@ import { BrandIconProvider } from "./app/BrandIconProvider";
 import { AdminUiProvider } from "./AdminUiProvider";
 import { PlatformShell, type PlatformShellProps } from "./PlatformShell";
 import { WorkspaceGoals } from "./features/workbench/WorkspaceGoals";
+import { PageRecovery, RouteFailure, SessionCheck } from "./components/PageRecovery";
 import { coreNavigationMessage } from "./coreNavigationMessage";
 import { WorkbenchPage, WorkNavigationTracker } from "./features/workbench/WorkbenchPage";
 import { AgentSkills, AssistantDesk, PersonalWork, AgentWorkbench } from "./features/workbench/AgentWorkbench";
@@ -141,7 +142,7 @@ function ClientAuthorization() {
   const { clientAuthorizationPage: Page } = usePlatformApplication();
   const { user, sessionVerified } = useAdminSession();
   return Page && sessionVerified && canManagePublicResource(user, "tenant", "system:params:manage")
-    ? <Page /> : <Result status="403" title="403" />;
+    ? <Page /> : <PageRecovery status="403" />;
 }
 
 type LoginReturnOwner = { tenantId: string; subjectId: string };
@@ -175,9 +176,7 @@ function ProtectedLayout() {
   useEffect(() => {
     if (state.sessionVerified && state.tenant && state.user) previousOwner.current = { tenantId: state.tenant.tenantId, subjectId: state.user.id };
   }, [state]);
-  if (!state.ready) return <div className="auth-loader"><LoadingState /></div>;
-  if (state.verificationError) return <><QueryState loading={false} error={state.verificationError} onRetry={session.bootstrap}>{null}</QueryState>
-    <Button onClick={() => { void session.signOut().catch(() => undefined); }}>{en ? "Return to sign in" : "返回登录"}</Button></>;
+  if (!state.ready || state.verificationError) return <SessionCheck error={state.verificationError} />;
   if (!state.sessionVerified || !state.user) return <Navigate to="/login" replace state={{
     returnTo: location.pathname + location.search + location.hash, returnEpoch: session.currentSessionEpoch(), returnOwner: previousOwner.current,
   }} />;
@@ -366,7 +365,7 @@ function SignIn() {
   const currentReturn = () => loginReturnPath(readLoginReturnIntent(location.state, session.currentSessionEpoch()), state.tenant?.tenantId, state.user?.id);
   return state.sessionVerified && sameTenant && signingInAt !== location.key && pending.current?.locationKey !== location.key
     ? <Navigate to={currentReturn()} replace />
-    : <AdminLoginPage {...loginDisplay} key={tenantCode} brandName={brandName} tenantCode={tenantCode}
+    : <AdminLoginPage {...loginDisplay} key={tenantCode} expired={state.expired} brandName={brandName} tenantCode={tenantCode}
       socialLogin={federation ? { discover: federationApi.discoverSocialLogin,
         start: async (code, providerId, signal) => {
           const result = await federationApi.startSocialLogin(code, providerId, signal);
@@ -379,7 +378,7 @@ function SignIn() {
 
 function TenantLoginAlias() {
   const { pathname } = useLocation();
-  return isTenantLoginAliasPath(pathname) ? <SignIn /> : <Result status="404" title="404" />;
+  return isTenantLoginAliasPath(pathname) ? <SignIn /> : <PageRecovery status="404" />;
 }
 
 function Home() {
@@ -563,7 +562,7 @@ function TenantSetting() {
   const { session } = usePlatformApplication();
   const { user } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const allowed = canManagePublicResource(user, "tenant", "system:tenant:manage");
-  return allowed ? <TenantProfilePage /> : <Result status="403" title="403" />;
+  return allowed ? <TenantProfilePage /> : <PageRecovery status="403" />;
 }
 
 function AccountSecurity() {
@@ -575,13 +574,13 @@ function AccountSecurity() {
 function SaasPage({ permission, children }: { permission: string; children: ReactNode }) {
   const { user, sessionVerified } = useAdminSession();
   return sessionVerified && canManagePublicResource(user, "saas", permission)
-    ? children : <Result status="403" title="403" />;
+    ? children : <PageRecovery status="403" />;
 }
 
 function TenantAiSettings({ children }: { children: ReactNode }) {
   const { user, sessionVerified } = useAdminSession();
   return sessionVerified && canManagePublicResource(user, "tenant", TENANT_AI_SETTINGS_PERMISSION)
-    ? children : <Result status="403" title="403" />;
+    ? children : <PageRecovery status="403" />;
 }
 
 function ToolsPage() {
@@ -609,13 +608,13 @@ export function createPlatformAdminApplication(input: ApplicationOptions) {
   const commerce = options.commerce;
   const CommerceTenant = commerce?.tenantPage, CommerceOperator = commerce?.operatorPage, CommerceOnboarding = commerce?.onboardingPage;
   const invitationApi = createOperatorInvitationApi(session.apiBaseURL);
-  const router = createBrowserRouter([{ element: <ApplicationRouterLayout />, children: [
+  const router = createBrowserRouter([{ element: <ApplicationRouterLayout />, errorElement: <RouteFailure />, children: [
   { path: "/login", element: <SignIn /> },
   { path: "/login/:tenantCode", element: <SignIn /> },
   { path: "/:tenantCode", element: <TenantLoginAlias /> },
   { path: "/invite", element: <AcceptOperatorInvitationPage api={invitationApi} brandName={options.brandName} {...options.publicPageContent?.operatorInvitation} /> },
   ...(CommerceOnboarding ? [{ path: COMMERCE_ONBOARDING_PATH, element: <CommerceOnboarding apiBaseURL={session.apiBaseURL} brandName={options.brandName} /> }] : []),
-  { element: <ProtectedLayout />, children: [
+  { element: <ProtectedLayout />, children: [{ errorElement: <RouteFailure />, children: [
     { path: "/", element: <Home /> }, { path: "/work", element: <WorkbenchPage /> },
     { path: "/agent", element: <AgentWorkspace /> }, { path: "/settings/profile", element: <SelfProfilePage accountBindingAvailable={Boolean(EnterpriseAccountPage)} /> },
     { path: "/settings/security", element: <AccountSecurity /> },
@@ -675,8 +674,8 @@ export function createPlatformAdminApplication(input: ApplicationOptions) {
       getPageIcon: options.getCorePageIcon,
     })),
     ...Object.entries(LEGACY_PUBLIC_ADMIN_ROUTE_ALIASES).map(([path, target]) => ({ path, element: <Navigate to={target} replace /> })),
-    { path: "*", element: <Result status="404" title="404" /> }
-  ] }
+    { path: "*", element: <PageRecovery status="404" /> }
+  ] }] }
   ] }]);
 
   function PlatformAdminApplication() {

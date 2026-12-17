@@ -9,6 +9,7 @@ import { clearFederationReturn } from "./federation-return";
 interface BrowserSessionSnapshot extends AdminSessionSnapshot {
   ready: boolean;
   verificationError?: unknown;
+  expired?: boolean;
 }
 
 export function createBrowserAdminSession({ baseURL, storageKey, federation = false }: { baseURL: string; storageKey: string; federation?: boolean }) {
@@ -21,11 +22,11 @@ export function createBrowserAdminSession({ baseURL, storageKey, federation = fa
   const emit = (next: BrowserSessionSnapshot) => { state = next; for (const listener of listeners) listener(); };
   const token = () => localStorage.getItem(accessKey) ?? undefined;
   const refreshToken = () => localStorage.getItem(refreshKey) ?? undefined;
-  function clear() {
+  function clear(expired = false) {
     if (federation) clearFederationReturn();
     queries.clearSessionQueryCache();
     localStorage.removeItem(accessKey); localStorage.removeItem(refreshKey);
-    emit({ ready: true, sessionVerified: false });
+    emit({ ready: true, sessionVerified: false, expired });
   }
   function authority(context: PlatformSessionContextResponse | BrowserSessionSnapshot) {
     const user = context.user;
@@ -41,7 +42,7 @@ export function createBrowserAdminSession({ baseURL, storageKey, federation = fa
   const transport = createAdminHttpClient<PlatformLoginResponse>({ baseURL, refreshLockName: `${storageKey}:refresh`, session: {
     accessToken: token, refreshToken, tenant: () => state.sessionVerified ? state.tenant : undefined,
     currentSessionEpoch: queries.currentSessionEpoch, currentSessionSignal: queries.currentSessionSignal,
-    commitRefresh: receipt => accept(receipt, receipt), expire: clear
+    commitRefresh: receipt => accept(receipt, receipt), expire: () => clear(true)
   } });
   const runtime: AdminRuntime = {
     getSession: () => state,

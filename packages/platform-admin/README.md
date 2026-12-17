@@ -4,6 +4,8 @@
 
 [未发送的目标](src/features/workbench/WorkspaceGoals.tsx)仅在本标签页内存中保留。只有原切换成功、同一成员进入指定空间且会话代次符合预期时才暂存。返回相同业务和空间组合后，重新核对目录授权及岗位技能版本，不覆盖新输入。刷新、退出或身份变化会清除。表单、会话、附件和业务引用不随目标迁移。
 
+[登录状态与页面恢复](src/components/PageRecovery.tsx)在身份未确认时只展示核验和登录入口。会话过期提示来自原认证客户端的失效事件。页面加载或渲染失败时可回首页或重新加载，不自动重发业务请求。[读取反馈](src/components/QueryState.tsx)区分断线、超时、限流和失权，仅临时刷新失败可保留同范围旧内容。
+
 [列表排序](src/components/ui/data-table/DataTableSortList.tsx)和[列设置](src/components/ui/data-table/DataTableViewOptions.tsx)在确认后生效。固定列不参与换序，恢复默认值使用该表的初始可见列。服务端分页表通过 `remoteSort` 反映实际请求条件，窄屏可提供 `compactRow`，与完整表共享数据和翻页。
 
 租户后台普通正文统一从上下文栏下方 16px 开始。通过公共 [PageStack](src/components/ui/PageStack.tsx) 组织区块，通过 [DataTableLabel](src/components/ui/data-table/DataTableLabel.tsx) 提供业务图标、色彩角色及可读名称。表格可用 initiallyHidden 声明初始收起的非关键列，用户可在显示列中恢复。侧栏默认 256px，收起 56px，主行 34px、子行 32px，行距 2px。不允许业务包覆盖外框、公共组件内部或主题。

@@ -46,6 +46,7 @@ export interface AdminLoginDisplay {
   };
 }
 export interface AdminLoginPageProps extends AdminLoginDisplay {
+  expired?: boolean;
   brandName: string;
   tenantCode?: string;
   onLogin: (input: LoginRequest) => Promise<PlatformLoginResponse>;
@@ -58,7 +59,7 @@ export interface AdminLoginPageProps extends AdminLoginDisplay {
   };
   onEnterpriseLogin?: () => void;
 }
-export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, onLoginSuccess, onOnboarding,
+export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, expired, onLogin, onLoginSuccess, onOnboarding,
   brandLogo = ADMIN_DEFAULT_LOGO, apiAssetOrigin = "", loadTenantBrand, development, socialLogin, onEnterpriseLogin }: AdminLoginPageProps) {
   const LOCAL_DEMO_ACCOUNTS = development?.accounts ?? [];
   const SHOW_ACCOUNT_SHORTCUTS = Boolean(development);
@@ -276,8 +277,10 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
               </header>
               <div className="login-form-content">
               <div className="login-panel-heading">
-                <Typography.Title level={2}>{locale === "en-US" ? (loginMode === "reset" ? "Reset password" : "Sign in to your workspace")
-                  : loginMode === "reset" ? "找回密码" : "登录工作台"}</Typography.Title>
+                <Typography.Title level={2}>{locale === "en-US" ? (loginMode === "reset" ? "Reset password" : expired ? "Sign in again" : "Sign in to your workspace")
+                  : loginMode === "reset" ? "找回密码" : expired ? "请重新登录" : "登录工作台"}</Typography.Title>
+                {expired && loginMode !== "reset" && <span role="status" className="login-expired">{locale === "en-US"
+                  ? "Your session expired. Sign in again to continue." : "登录已过期，请重新验证身份后继续。"}</span>}
                 {isTenantLocked && <div className="login-company">
                   <Building2 size={16} aria-hidden="true"/><span title={tenantBrand ? loginBrandName : lockedTenantCode}>{tenantBrand ? loginBrandName : lockedTenantCode}</span>
                   <Button type="link" disabled={signingIn} onClick={() => navigate("/login", { replace: true })}>{locale === "en-US" ? "Switch company" : "切换企业"}</Button>

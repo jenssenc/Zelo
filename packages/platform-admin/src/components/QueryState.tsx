@@ -18,7 +18,16 @@ export function QueryState({ loading, error, onRetry, children, transitionKey = 
   const retry = onRetry ?? reader.onRefresh;
   const loaded = useRef({ key: transitionKey, ready: false });
   if (loaded.current.key !== transitionKey) loaded.current = { key: transitionKey, ready: false };
-  const status = (error as { response?: { status?: number } } | undefined)?.response?.status;
+  const issue = error as { response?: { status?: number }; code?: string } | undefined;
+  const status = issue?.response?.status;
+  const en = locale === "en-US";
+  const timeout = status === 408 || status === 504 || issue?.code === "ECONNABORTED" || issue?.code === "ETIMEDOUT";
+  const reason = timeout ? en ? "The read timed out. Try loading again." : "这次读取超时，请重新加载。"
+    : status === 429 ? en ? "Too many requests. Try again later." : "访问过于频繁，请稍后重试。"
+    : status === 404 ? en ? "The requested record could not be found." : "未找到请求的记录。"
+    : status === 401 ? en ? "Verify your session to continue." : "请重新核对登录状态。"
+    : status && status >= 500 ? en ? "The service is temporarily unavailable." : "服务暂时不可用，请稍后重试。"
+    : undefined;
   if (hasData === false || (error && !isTransientRefreshError(error))) loaded.current.ready = false;
   else if (!loading && !error) loaded.current.ready = true;
   const transient = Boolean(error && loaded.current.ready && isTransientRefreshError(error));
@@ -36,10 +45,10 @@ export function QueryState({ loading, error, onRetry, children, transitionKey = 
     : error && !transient
       ? status === 403 ? <Alert type="warning" showIcon title={locale === 'en-US' ? 'You no longer have access to this content.' : '当前无权查看此内容。'} />
         : disconnected ? <EmptyScene scene="offline" title={t("网络连接已断开")} action={retryAction} />
-        : <Alert type="error" showIcon title={t("数据暂不可用，请稍后重试")} action={retryAction} />
+        : <Alert type={status === 429 ? "warning" : "error"} showIcon title={reason ?? t("数据暂不可用，请稍后重试")} action={retryAction} />
       : <>
         {transient ? <Alert type="warning" showIcon title={disconnected ? t('网络连接已断开')
-          : locale === 'en-US' ? 'Could not refresh. Try again later.' : '刷新失败，请稍后重试。'} action={retryAction} /> : null}
+          : reason ?? (en ? 'Could not refresh. Try again later.' : '刷新失败，请稍后重试。')} action={retryAction} /> : null}
         {children}
       </>}</ContentTransition>;
 }

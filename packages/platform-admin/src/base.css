@@ -1184,6 +1184,11 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 .login-form-content:has(.login-company) { padding-block-start: clamp(24px, 50svh - 345px, 200px); }
 .login-panel-heading h2 { margin: 0 !important; font-size: 28px !important; font-weight: 650 !important; line-height: 1.35 !important; letter-spacing: 0; overflow-wrap: anywhere; }
 .login-panel-heading { margin-bottom: clamp(22px, 3.4dvh, 40px); }
+.login-expired { display: block; margin-top: 10px; color: var(--text-secondary); font-size: 14px; }
+.workspace-check > header > div { display: flex; align-items: center; gap: 12px; }
+.workspace-check > main > section { width: min(100%, 480px); }
+.workspace-check > main > section > .workspace-check-actions { margin-top: 8px; }
+.workspace-recovery { display: grid; align-items: center; width: 100%; min-height: min(60dvh, 600px); padding: 24px 16px; }
 .login-card-form .arc-password-field button svg { width: var(--rental-icon-control-size, 16px); height: var(--rental-icon-control-size, 16px); }
 .login-provider-preview .anticon { font-size: var(--rental-login-provider-icon-size, 17px); }
 .login-provider-preview .anticon svg { width: var(--rental-login-provider-icon-size, 17px); height: var(--rental-login-provider-icon-size, 17px); }
