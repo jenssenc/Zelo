@@ -198,20 +198,24 @@ function CollectionReaders({ view, section, scopeKey, sources, directory, curren
           </Suspense>;
         })}
       </> : <>
-    {readers.some(({ source }) => supportsAgentTaskAttention(source)) && <Suspense fallback={null}><section aria-label={english ? 'Needs attention' : '需要你决定'}>
-      <div className="agent-section-heading"><h3>{english ? 'Needs attention' : '需要你决定'}</h3>
+    <div className="home-progress">
+    {readers.some(({ source }) => supportsAgentTaskAttention(source)) && <section aria-label={english ? 'Needs attention' : '等我决定'}>
+      <div className="agent-section-heading"><h2>{english ? 'Needs attention' : '等我决定'}</h2>
         <Link to={'/agent?view=attention' + roleQuery}>{english ? 'View all' : '查看全部'}</Link></div>
-      <Attention scopeKey={`preview:${scopeKey}`} readers={readers} preview />
-    </section></Suspense>}
+      <Suspense fallback={<p role="status">{english ? 'Checking work items…' : '正在核对原事项…'}</p>}>
+        <Attention scopeKey={`preview:${scopeKey}`} readers={readers} preview />
+      </Suspense>
+    </section>}
     <section aria-label={english ? 'In progress' : '正在推进'}>
-      <div className="agent-section-heading"><h3>{english ? 'In progress' : '正在推进'}</h3>
+      <div className="agent-section-heading"><h2>{english ? 'In progress' : '正在推进'}</h2>
         <Link to={'/agent?view=tasks' + roleQuery}>{english ? 'My tasks' : '我的任务'}</Link></div>
       <Tasks scopeKey={scopeKey} readers={readers} summary />
-      <Suspense fallback={null}>
-        <Recent scopeKey={scopeKey} readers={readers} preview />
-      </Suspense>
     </section>
+    </div>
     <Deliveries scopeKey={scopeKey} readers={readers} />
+    <Suspense fallback={null}>
+      <Recent scopeKey={scopeKey} readers={readers} preview />
+    </Suspense>
     </>)}
   </>;
 }

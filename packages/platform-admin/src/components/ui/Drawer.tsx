@@ -25,7 +25,7 @@ function HeaderActions({ children, closeLabel }: { children: ReactNode; closeLab
 }
 
 /** Arc owns entrance/exit/drag, backdrop, focus trap and Escape. The adapter preserves business headers and form popups. */
-export function Drawer(props: DrawerProps & { presentation?: ModalPresentation }) {
+export function Drawer(props: DrawerProps & { presentation?: ModalPresentation; headerDescription?: string }) {
   const { t } = useLocale();
   const popupAnchor = useRef<HTMLSpanElement>(null);
   const wasOpen = useRef(false);
@@ -44,12 +44,12 @@ export function Drawer(props: DrawerProps & { presentation?: ModalPresentation }
   }
   // Preserve keep-alive drawers and special shell/loading/custom-container behavior rather than silently changing it.
   if (!props.destroyOnHidden || props.closable === false || props.mask === false || props.forceRender || props.loading || props.getContainer !== undefined || props.afterOpenChange || props.closeIcon || props.zIndex || props.rootStyle || props.classNames || typeof styles === "function" || styles?.header || styles?.mask || styles?.wrapper || styles?.root || typeof title !== "string") {
-    const { presentation: _presentation, ...nativeProps } = props;
+    const { presentation: _presentation, headerDescription: _description, ...nativeProps } = props;
     return <AntDrawer {...nativeProps} />;
   }
   const dimension = typeof size === "number" ? size : size === "large" ? 736 : width ?? 480;
   return <ArcDrawer open={Boolean(open)} onOpenChange={next => { if (!next) onClose?.({} as Parameters<NonNullable<DrawerProps["onClose"]>>[0]); }}>
-    <DrawerContent title={title} side={placement} className={["rental-arc-drawer", className].filter(Boolean).join(" ")} data-rental-arc-drawer=""
+    <DrawerContent title={title} description={props.headerDescription} side={placement} className={["rental-arc-drawer", className].filter(Boolean).join(" ")} data-rental-arc-drawer=""
       style={{ ...(placement === "right" || placement === "left" ? { width: dimension } : { height: height ?? dimension }), ...props.style }}
       onEscapeKeyDown={event => {
         // An AntD modal lives inside the Radix focus scope. Its Escape must not also
@@ -60,11 +60,11 @@ export function Drawer(props: DrawerProps & { presentation?: ModalPresentation }
       }}
       onInteractOutside={event => { if (props.maskClosable === false) event.preventDefault(); }}
       onCloseAutoFocus={event => { if (!wasOpen.current) opener.current?.(event); }}
-      aria-describedby={undefined}>
+      {...(!props.headerDescription && { "aria-describedby": undefined })}>
       <ConfigProvider getPopupContainer={trigger => trigger?.closest<HTMLElement>('[data-rental-arc-drawer]') ?? popupAnchor.current?.closest<HTMLElement>('[data-rental-arc-drawer]') ?? document.body}>
         <span hidden ref={popupAnchor} />
         <HeaderActions closeLabel={t("关闭")}>{extra}</HeaderActions>
-        <div style={styles?.body}>{children}</div>
+        <div className="arc-drawer-fields" style={styles?.body}>{children}</div>
         {footer && <div className="arc-drawer-footer" style={styles?.footer}>{footer}</div>}
       </ConfigProvider>
     </DrawerContent>

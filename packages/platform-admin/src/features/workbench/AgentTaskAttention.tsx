@@ -4,6 +4,7 @@ import { useAgentWorkspaceControls, useAssistantWork } from "./AgentResultWorksp
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
+import { ClipboardList, FileCheck2, RefreshCw } from 'lucide-react';
 import { corePageKey, corePageText } from '@rental-os/core-contracts';
 import { CoreAiTaskWorkspaceReferenceSchema } from '@rental-os/core-contracts/ai';
 import { AI_TASK_STATUSES_DRAFT, aiTaskAttentionOriginals, projectAiTaskAttentionItem, type AiTaskAttentionItem,
@@ -323,7 +324,8 @@ function AttentionResults({ source, bindingGeneration, scopeKey, preview, contai
   const originalLabel = (original: AiTaskAttentionOriginal, showId: boolean) => <DataTableText primary={text(...agentTaskAttentionLabels[original.kind])}
     secondary={original.expiresAt ? `${text('截止', 'Due')} ${new Date(original.expiresAt).toLocaleString(locale)}`
       : showId ? original.id : undefined} />;
-  return <ListSection title={sourceTitle}>
+  return <ListSection title={sourceTitle} extra={preview ? <Button type="text" size="small" disabled={busy}
+    aria-label={text('刷新', 'Refresh') + ' ' + sourceTitle} icon={<RefreshCw size={14}/>} onClick={retry}/> : undefined}>
     {(restarted || cursorExpired) && <Alert type="warning"
       title={text('原事项分页已到期或变化，已从第一页重新读取', 'The work item page link expired or changed. Reading again from the first page.')} />}
     {(query.error || previousExpired || cursorExpired) && cursors.length > 1 && <Button onClick={() => movePage([firstAgentTaskPage])}>
@@ -336,6 +338,21 @@ function AttentionResults({ source, bindingGeneration, scopeKey, preview, contai
       {page && <>
         {(page.incomplete || needsRecheck) && <Alert type="warning" title={text('部分原事项或续页需重新核对', 'Some original items or the next page need checking')}
           action={<Button disabled={busy} onClick={retry}>{text('重试', 'Retry')}</Button>} />}
+        {preview ? rows.length ? <ul className="home-business-list" aria-busy={busy}>{rows.map(item => {
+          const original = originalPage && !item.additionalOriginals?.length ? item.original : undefined;
+          const count = 1 + (item.additionalOriginals?.length ?? 0);
+          return <li key={JSON.stringify([item.task.taskId, item.task.revision, item.original.kind, item.original.id, item.original.revision])}>
+            <span className="home-job-icon" aria-hidden="true">{item.original.kind === "approval" ? <FileCheck2/> : <ClipboardList/>}</span>
+            <div><strong>{source.sceneLabels?.[item.task.sceneCode] ? corePageText(source.sceneLabels[item.task.sceneCode], locale) : item.task.sceneCode}</strong>
+              <p>{count === 1 ? text(...agentTaskAttentionLabels[item.original.kind]) : text(`${count} 项原事项待核对`, `${count} items to review`)}</p>
+              <small>{item.task.taskId}{original?.expiresAt && <> · {text('截止', 'Due')} {new Date(original.expiresAt).toLocaleString(locale)}</>}</small>
+            </div>
+            <ActionButton variant="secondary" disabled={busy} label={original ? text('查看原事项', 'Review item') : text('打开原任务', 'Open task')}
+              onAction={() => open(item, original)} />
+          </li>;
+        })}</ul> : <p className="agent-source-empty">{page.incomplete || needsRecheck
+          ? text('本页暂无已核对的事项', 'No verified items on this page')
+          : text('本页没有当前有效的原事项', 'No active original items on this page')}</p> :
         <Table<AiTaskAttentionItem> rowKey={item => item.task.taskId} pagination={false} sorting={false} dataSource={rows} refreshing={query.isFetching}
           expandable={!preview && rows.some(item => item.additionalOriginals?.length) ? {
             rowExpandable: item => Boolean(item.additionalOriginals?.length),
@@ -363,7 +380,7 @@ function AttentionResults({ source, bindingGeneration, scopeKey, preview, contai
                 : text('打开原任务', 'Open original task')} onAction={() => open(item, original)} />;
             } },
           ]} locale={{ emptyText: page.incomplete || needsRecheck ? text('本页暂无已核对的事项', 'No verified items on this page')
-          : text('本页没有当前有效的原事项', 'No active original items on this page') }} />
+          : text('本页没有当前有效的原事项', 'No active original items on this page') }} />}
         {!preview && (cursors.length > 1 || nextCursor) && <div className="workbench-pager">
           <Button disabled={busy || !previous || previousExpired} onClick={() => { if (previous) movePage(cursors.slice(0, -1)); }}>
             {text('上一页', 'Previous')}</Button>

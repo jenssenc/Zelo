@@ -6,9 +6,8 @@
  */
 import { flexRender, type Cell, type Column, type Row, type RowData, type Table as TanstackTable } from "@tanstack/react-table";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import * as Popover from "@radix-ui/react-popover";
-import { Command } from "cmdk";
-import { Check, ChevronDown, ChevronsUpDown, ChevronUp, EyeOff, Search, Settings2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronsUpDown, ChevronUp, EyeOff, X } from "lucide-react";
+export { DataTableViewOptions } from "./DataTableViewOptions";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type TdHTMLAttributes, type ReactNode } from "react";
 import { useLocale } from "../../../app/locale";
 import { Button } from "../Button";
@@ -50,31 +49,6 @@ export function DataTableColumnHeader<T>({ column, label, disabled }: { column: 
 }
 
 /** Tablecn's searchable View popover. Column state stays in TanStack, not a second mirror. */
-export function DataTableViewOptions<T>({ table, label, disabled }: { table: TanstackTable<T>; label: (id: string) => string; disabled?: boolean }) {
-  const { t } = useLocale();
-  const [open, setOpen] = useState(false);
-  return <Popover.Root open={open} onOpenChange={setOpen}>
-    <Popover.Trigger asChild><Button size="small" className={styles.viewTrigger} disabled={disabled} role="combobox" title={t("显示列")} aria-label={t("显示或隐藏列")}><Settings2 size={16} /><span className={styles.toolLabel}>{t("显示列")}</span></Button></Popover.Trigger>
-    <Popover.Portal><Popover.Content className={styles.columnViewMenu} align="center" sideOffset={4} collisionPadding={12} aria-label={t("显示或隐藏列")} data-slot="popover-content">
-      <Command className={styles.columnCommand} data-slot="command">
-        <div className={styles.columnSearchWrapper} data-slot="command-input-wrapper">
-          <div className={styles.columnSearch} data-slot="input-group" role="group">
-            <Command.Input data-slot="command-input" placeholder={t("搜索列…")} aria-label={t("搜索列…")} />
-            <span className={styles.columnSearchAddon} data-slot="input-group-addon" data-align="inline-start" onClick={event => event.currentTarget.parentElement?.querySelector("input")?.focus()}><Search size={16} aria-hidden="true" /></span>
-          </div>
-        </div>
-        <Command.List className={styles.columnList} data-slot="command-list">
-          <Command.Empty className={styles.columnEmpty} data-slot="command-empty">{t("没有匹配的列")}</Command.Empty>
-          <Command.Group className={styles.columnGroup} data-slot="command-group">
-            {table.getAllLeafColumns().filter(column => column.getCanHide()).map(column => <Command.Item key={column.id} value={column.id} keywords={[label(column.id)]} className={styles.columnItem} data-slot="command-item" data-checked={column.getIsVisible()} onSelect={() => column.toggleVisibility(!column.getIsVisible())}>
-              <span className={styles.columnLabel}>{label(column.id)}</span><Check size={16} className={styles.columnViewCheck} aria-hidden="true" />
-            </Command.Item>)}
-          </Command.Group>
-        </Command.List>
-      </Command>
-    </Popover.Content></Popover.Portal>
-  </Popover.Root>;
-}
 
 /** Shared natural sizing. Explicit business minima override the default flow. */
 type ContentLayout = {

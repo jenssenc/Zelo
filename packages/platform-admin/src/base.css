@@ -1132,8 +1132,19 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 .app-content .password-change-panel .ant-alert:first-child { margin-top: 0; }
 
 /* Internal sign-in and workspace revalidation use the active public theme. */
-.workspace-check { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--surface); color: var(--foreground); }
+.workspace-check { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr; background: var(--surface); color: var(--foreground); }
+.workspace-check > header { display: flex; align-items: center; justify-content: space-between; padding: 14px 24px; border-bottom: 1px solid var(--border); font-size: 20px; }
+.workspace-check > main { display: grid; place-items: center; padding: 24px 16px max(24px, 14dvh); }
+.workspace-check > main .uxd-symbol { width: 56px; height: 56px; }
 .workspace-check-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; }
+.workspace-confirm-title { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.workspace-confirm p { margin: 0; font-size: 14px; line-height: 22px; color: var(--text-secondary); }
+.workspace-confirm dl { margin: 14px 0 16px; }
+.workspace-confirm dl > div { display: flex; align-items: baseline; justify-content: space-between; padding: 12px 0; gap: 16px; }
+.workspace-confirm dl > div + div { border-block-start: 1px solid var(--border-subtle); }
+.workspace-confirm dt { color: var(--text-secondary); flex: none; }
+.workspace-confirm dd { margin: 0; color: var(--foreground); font-weight: 550; text-align: end; overflow-wrap: anywhere; }
+.workspace-confirm p[role="alert"] { color: var(--rental-status-warning-ink); }
 .login-stage { height: 100dvh; min-height: 0; padding: 0; background: var(--rental-color-bg-container); }
 .login-frame { position: relative; display: grid; height: 100%; min-height: 0; overflow: hidden; background: var(--rental-color-bg-container); }
 .login-topline, .login-appearance, .login-company { display: flex; align-items: center; gap: 12px; }
@@ -1203,10 +1214,12 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 .login-demo-hints .ant-typography { margin-bottom: 8px; }
 .login-demo-accounts { display: flex; }
 .login-card-form .arc-form-item.ant-form-item { margin-bottom: clamp(18px, 2.8dvh, 32px); }
-.login-card-form .login-methods { --rental-tabs-track-padding: 0px; margin-bottom: clamp(20px, 3.2dvh, 36px); }
-.login-methods > [data-overflow] [role="tablist"] { display: flex; }
+.login-card-form .login-methods { margin-bottom: clamp(20px, 3.2dvh, 36px); }
+:is(.login-methods, .uxd-section-tabs) { --rental-tabs-track-padding: 0px; }
+:is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] { display: flex; }
 :is(.login-methods, .uxd-section-tabs) > [data-overflow] { background: transparent; width: 100%; border: none; border-radius: 0; box-shadow: inset 0 -1px var(--border); }
 :is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] { padding: 0; gap: 28px; }
+.rental-tabs.uxd-section-tabs > [data-overflow] [role="tablist"] [role="tab"] { min-height: 40px; }
 :is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] [role="tab"] { min-width: 0; min-height: 44px; padding: 0; border-radius: 0; font-size: 14px; }
 :is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] [role="tab"]:focus-visible { outline-offset: -2px; }
 :is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] [role="tab"][data-state="active"] { color: var(--foreground); font-weight: 600; }
@@ -1414,3 +1427,4 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 .uxd-symbol[data-tone="success"] { color: var(--rental-status-success-ink); background: var(--rental-status-success-surface); }
 .uxd-symbol[data-tone="warning"] { color: var(--rental-status-warning-ink); background: var(--rental-status-warning-surface); }
 .uxd-symbol[data-tone="violet"] { color: var(--ux-violet); background: var(--ux-violet-soft); }
+.uxd-symbol[data-tone="neutral"] { color: var(--text-secondary); background: var(--surface-muted); }

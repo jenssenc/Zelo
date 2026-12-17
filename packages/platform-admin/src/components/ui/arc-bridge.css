@@ -159,6 +159,26 @@
 }
 .arc-drawer-footer { position: sticky; bottom: 0; background: var(--surface-raised); padding-top: 16px; }
 .rental-arc-drawer > div:nth-child(2) { flex: 1; }
+/* Keep bottom-sheet actions outside the scrolling choices, including keyboard focus. */
+.rental-arc-drawer[data-side="bottom"] > div:nth-child(2):has(> .arc-drawer-footer) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.rental-arc-drawer[data-side="bottom"] .arc-drawer-fields:has(+ .arc-drawer-footer) {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px var(--rental-overlay-padding);
+}
+.rental-arc-drawer[data-side="bottom"] .arc-drawer-footer {
+  position: static;
+  flex: none;
+  padding: 12px var(--rental-overlay-padding) max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+}
 [data-rental-arc-drawer][data-side="right"] { border-radius: var(--radius-panel) 0 0 var(--radius-panel); }
 [data-rental-arc-drawer][data-side="left"] { border-radius: 0 var(--radius-panel) var(--radius-panel) 0; }
 [data-selected="true"][role="menuitem"] { color: var(--foreground); background: var(--ux-selected); }

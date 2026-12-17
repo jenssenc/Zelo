@@ -1,5 +1,7 @@
 # 公共邀请、寄件与客服邮件
 
+寄件按收件人、标题或关联编号检索，可叠加渠道和状态。窄屏的紧凑列表、完整表格与详情共用当前条件和页码。服务返回 `appliedSort` 才开放全局排序，缺少该字段的旧服务保留原顺序。自选顺序未获确认时提供恢复默认顺序入口。撤权后清除寄件与详情，查询失败时可按原条件重试。
+
 [寄件清单](TenantDispatchPage.tsx)按当前成员、租户和会话隔离原筛选及分页。[详情](DispatchDetail.tsx)核对来源、编号和渠道，退出回到原列表。待发送、等待回执或结果未明时可重读原投递，不触发重发。受理不等于送达，失权撤下正文。
 
 `AcceptOperatorInvitationPage`、`OperatorInvitations`、`TenantDispatchPage` 和 `CustomerSupportPage` 复用原 React / UIArc 表单、列表、抽屉、邮件布局与共享动效。原后台的邀请、寄件、客服入口消费这些组件。

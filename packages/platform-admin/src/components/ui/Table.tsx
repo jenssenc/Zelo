@@ -24,7 +24,8 @@ import { ListCards, ListSelectionBar, ListTransferTools, ListViewSwitch, type Li
 import type { ListExport, ListImport } from "./data-table/listTransfer";
 import capabilityStyles from "./data-table/ListCapabilities.module.css";
 import { ContentTransition } from "../workspace/ContentTransition";
-import type { EmptySceneKind } from './EmptyScene';
+import { EmptyScene, type EmptySceneKind } from './EmptyScene';
+import { LoadingState } from "../LoadingState";
 import { ListFilterBar } from "./ListFilterBar";
 
 export type BusinessTableProps<T extends object> = TableProps<T> & {
@@ -35,6 +36,12 @@ export type BusinessTableProps<T extends object> = TableProps<T> & {
   caption?: string;
   sortValue?: (row: T, column: number) => unknown;
   sorting?: boolean;
+  /** First suggested rule in the sort editor, without changing the original data order. */
+  suggestedSort?: { id: string; desc: boolean };
+  /** Server-side sorting restored from the owning page's current query. */
+  remoteSort?: SortingState;
+  /** One-tap narrow rows. Reuse the same page model, query, toolbar and pager. */
+  compactRow?: (row: T) => ReactNode;
   /** Compact fixed-column views still use the shared refresh, heading and actions. */
   fixedColumns?: boolean;
   /** Optional first view. Hidden fields stay available from column settings. */
@@ -119,7 +126,7 @@ export function Table<T extends object>(props: BusinessTableProps<T>) {
   const incompatible = incompatibleSelection || props.components || props.summary || props.children ||
     props.columns?.some(column => "children" in column || column.filters || column.filterDropdown) ||
     props.dataSource?.some(row => Array.isArray((row as Record<string, unknown>).children));
-  const { refreshing: _refreshing, initiallyHidden: _initial, selectionEnabled, ...fallbackProps } = props;
+  const { refreshing: _refreshing, initiallyHidden: _initial, compactRow: _compactRow, suggestedSort: _suggestedSort, remoteSort: _remoteSort, selectionEnabled, ...fallbackProps } = props;
   if (selectionEnabled === false) fallbackProps.rowSelection = undefined;
   return incompatible ? <>{toolbarHeading && <div className={styles.sectionHeader}><ListSectionTitle {...toolbarHeading} />{toolbarHeading.extra && <div className={styles.sectionActions}>{toolbarHeading.extra}</div>}</div>}<ListHeadingContext.Provider value={null}>
     {(resolved.toolbar || props.toolbarNote) && <div className={styles.toolbar}>{resolved.toolbar && <div className={styles.toolbarFilters}><ListFilterBar>{resolved.toolbar}</ListFilterBar></div>}{props.toolbarNote && <span className={styles.toolbarNote}>{props.toolbarNote}</span>}</div>}
@@ -147,7 +154,8 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
   const remote = isRemoteTablePage(props.pagination), paged = props.pagination !== false;
   const [page, setPage] = useState(config.defaultCurrent ?? 1);
   const [size, setSize] = useState(config.defaultPageSize ?? config.pageSize ?? 20);
-  const [sorting, setSorting] = useState<SortingState>([]);
+  const [localSort, setSorting] = useState<SortingState>([]);
+  const sorting = remote && props.remoteSort ? props.remoteSort : localSort;
   const [visibility, setVisibility] = useState<VisibilityState>(() => Object.fromEntries((props.initiallyHidden ?? []).filter(key => key !== "actions" && key !== "select").map(key => [key, false])));
   const [expanded, setExpanded] = useState<ExpandedState>(() => Object.fromEntries((props.expandable?.defaultExpandedRowKeys ?? []).map(key => [String(key), true])));
   const source = useMemo(() => [...(props.dataSource ?? [])], [props.dataSource]);
@@ -248,6 +256,7 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
     return { column, columnKey: column?.key ?? item.id, field: Array.isArray(field) ? field.map(String) : field == null ? undefined : String(field), order: item.desc ? "descend" : "ascend" };
   });
   const table = useReactTable({
+    initialState: { columnVisibility: Object.fromEntries((props.initiallyHidden ?? []).filter(key => key !== "actions" && key !== "select").map(key => [key, false])) },
     data: source, columns, getRowId: (_, index) => String(rowKeys[index]),
     getCoreRowModel: getCoreRowModel(), getSortedRowModel: getSortedRowModel(),
     getPaginationRowModel: getPaginationRowModel(), getExpandedRowModel: getExpandedRowModel(),
@@ -291,22 +300,29 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
   const exportConfig = props.exportConfig ? { ...props.exportConfig, scope: remote ? "page" as const : "filtered" as const } : undefined;
   const pager = paged && total > 0 ? <Pagination {...config} showSizeChanger={config.showSizeChanger ?? true} hideOnSinglePage={config.hideOnSinglePage ?? false}
     disabled={loading || config.disabled} current={current} pageSize={pageSize} total={total} onShowSizeChange={undefined} onChange={changePage} /> : undefined;
+  const empty = (typeof props.locale?.emptyText === "function" ? props.locale.emptyText() : props.locale?.emptyText) ?? t("暂无数据");
   return <div data-copilot-list="" data-copilot-source={props.caption} className={`${styles.root} ${selectedRows.length ? capabilityStyles.reserved : ""} ${props.className ?? ""}`} style={props.style}>
     {props.title?.(pageRows)}
     <DataTableToolbar table={table} label={id => labels[id] ?? id} onRefresh={props.onRefresh ?? undefined} busy={loading} controls={props.toolbar} heading={props.toolbarHeading}
+      suggestedSort={props.suggestedSort}
       sortDisabled={!table.getAllLeafColumns().some(column => column.getCanSort())}
       sortHint={remote && !props.onChange ? t("排序沿用服务端默认顺序") : undefined} note={props.toolbarNote}
       hideSort={props.sorting === false} fixedColumns={props.fixedColumns} hideColumns={Boolean(props.cardView && view === "cards")} extra={<>
         <ListTransferTools config={exportConfig} rows={remote ? pageRows : table.getPrePaginationRowModel().rows.map(row => row.original)} busy={loading} importConfig={props.importConfig} />
       </>} trailingExtra={props.cardView && <ListViewSwitch value={view} onChange={setView} />} />
-    <ContentTransition value={view}>{props.cardView && view === "cards" && source.length > 0 ? <><ListCards key={identity} rows={pageRows} config={props.cardView} busy={loading}
+    <ContentTransition value={view}>{props.compactRow && !selectable && !props.expandable ? <>
+      {!pageRows.length ? <div className={styles.compactEmpty} role="region" aria-label={props.caption}>
+        {loading ? <LoadingState /> : typeof empty === "string" ? <EmptyScene compact scene={props.emptyScene ?? "empty"} title={empty} /> : empty}
+      </div> : <ul className={styles.compactList} aria-label={props.caption} aria-busy={props.refreshing || loading}>
+        {pageModel.map(row => <li key={row.id}>{props.compactRow?.(row.original)}</li>)}
+      </ul>}{pager}</> : props.cardView && view === "cards" && source.length > 0 ? <><ListCards key={identity} rows={pageRows} config={props.cardView} busy={loading}
       canSelect={row => !selectionConfig?.getCheckboxProps?.(row)?.disabled} getKey={(_, index) => pageModel[index].id}
       selected={new Set(Object.keys(selectedState).filter(key => selectedState[key]))}
       onSelect={selectable ? (row, checked, id) => {
         if (!selectionConfig?.getCheckboxProps?.(row)?.disabled) updateSelection({ ...selectedState, [id]: checked });
       } : undefined} />{pager}</> :
     <ListHeadingContext.Provider value={null}><ListControlsContext.Provider value={null}><DataTable table={table} compactHeader contentLayout={props.tableLayout === "fixed" ? false : undefined} caption={props.caption ?? t("数据表格")} busy={loading && source.length > 0} loading={loading && source.length === 0} refreshing={props.refreshing}
-      emptyScene={props.emptyScene} empty={(typeof props.locale?.emptyText === "function" ? props.locale.emptyText() : props.locale?.emptyText) ?? t("暂无数据")} maxHeight={props.scroll?.y} minWidth={props.tableLayout === "fixed" && props.scroll?.x !== true ? props.scroll?.x : undefined}
+      emptyScene={props.emptyScene} empty={empty} maxHeight={props.scroll?.y} minWidth={props.tableLayout === "fixed" && props.scroll?.x !== true ? props.scroll?.x : undefined}
       showHeader={props.showHeader} animated motionScope=""
       rowProps={row => {
         const attributes = props.onRow?.(row.original, row.index) ?? {};

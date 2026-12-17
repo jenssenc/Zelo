@@ -1,5 +1,9 @@
 # 公共后台
 
+[业务与空间切换](src/components/animate-sidebar/BusinessSpaceSwitcher.tsx)只预览当前目录。切换空间由[公共外壳](src/PlatformShell.tsx)核对目标、未保存输入和正在办理的操作，确认后交原宿主。结果不明时仅可重新核对当前身份和空间或退出。重新核对不会再次提交切换。
+
+[列表排序](src/components/ui/data-table/DataTableSortList.tsx)和[列设置](src/components/ui/data-table/DataTableViewOptions.tsx)在确认后生效。固定列不参与换序，恢复默认值使用该表的初始可见列。服务端分页表通过 `remoteSort` 反映实际请求条件，窄屏可提供 `compactRow`，与完整表共享数据和翻页。
+
 租户后台普通正文统一从上下文栏下方 16px 开始。通过公共 [PageStack](src/components/ui/PageStack.tsx) 组织区块，通过 [DataTableLabel](src/components/ui/data-table/DataTableLabel.tsx) 提供业务图标、色彩角色及可读名称。表格可用 initiallyHidden 声明初始收起的非关键列，用户可在显示列中恢复。侧栏默认 256px，收起 56px，主行 34px、子行 32px，行距 2px。不允许业务包覆盖外框、公共组件内部或主题。
 
 登录后的企业后台优先使用成员明示保存的主色，未选择时使用当前已验证企业的主题色，最后回退平台默认值。侧栏选中标记、页签、操作和焦点使用同一主题。明暗底面及普通字色保持中性，状态和岗位图形各自表达含义。

@@ -15,6 +15,8 @@ export type TenantDispatchStatus = "queued" | "sent" | "delivery_pending" | "del
 export type TenantDispatchSource = "platform" | "rental" | "verification";
 
 export interface TenantDispatchQuery {
+  /** Ordered comma-separated field:asc/desc rules. Omit for the original newest-first order. */
+  sort?: string;
   channel?: TenantDispatchChannel;
   status?: TenantDispatchStatus;
   search?: string;
@@ -49,6 +51,8 @@ export interface TenantDispatchDetail extends TenantDispatchRow {
 }
 
 export interface TenantDispatchPage {
+  /** Absent on older hosts. A sorted response must confirm the requested order. */
+  appliedSort?: string;
   rows: TenantDispatchRow[];
   total: number;
   page: number;

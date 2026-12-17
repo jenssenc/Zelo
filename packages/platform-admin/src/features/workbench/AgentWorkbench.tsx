@@ -23,11 +23,11 @@ import { agentTaskContainerKeyForCore, visibleAgentTaskSources } from './agent-t
 import { AssistantWorkScope, useAgentWorkspaceControls, type RolePreferences } from "./AgentResultWorkspace";
 import { AgentDemoConversation } from "./AgentDemo";
 import { useState, useSyncExternalStore } from "react";
-import { ChevronRight, LayoutDashboard, Pin, Search } from "lucide-react";
+import { ChevronRight, LayoutDashboard, LayoutGrid, Pin, Search } from "lucide-react";
 import { assistantPath, manualPageKey, type AssistantProfile, type AgentCapabilityPreset, agentCapabilityKey, agentCapabilityLabel, agentCapabilityPath } from "./agent-capabilities";
 import { useAgentCapabilityDirectory } from "./useAgentCapabilities";
 import "./workbench.css";
-import "./agent-workbench.css";
+import { WorkWelcome } from "./WorkWelcome";
 
 /** A shortcut can only reopen a registered business page in the same live
  * scope. It cannot submit a goal or make a page into an executable skill. */
@@ -731,33 +731,30 @@ export function AssistantDesk({ id }: { id: string }) {
 /** Moving text only prepares an assignment. Never dispatch a task from Home. */
 function HomeAssignment() {
   const workspace = useAgentWorkspaceControls(), directory = useAgentCapabilityDirectory();
-  const { user } = useAdminSession(), en = useLocale().locale === "en-US", navigate = useNavigate();
+  const en = useLocale().locale === "en-US", navigate = useNavigate();
   const [selection, setSelection] = useState<string>();
   const roles = (workspace.assistants ?? []).filter(role => role.skills.every(item => directory.isCurrent(item)));
   const role = roles.find(item => item.id === selection) ?? (!selection && roles.length === 1 ? roles[0] : undefined);
   const pending = role && workspace.hasRoleGoal?.(role);
   const conflict = pending && !!workspace.draft.trim();
-  const name = user?.displayName?.trim();
-  const hour = new Date().getHours();
-  const greeting = en ? hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"
-    : hour < 6 ? "你好" : hour < 12 ? "早上好" : hour < 18 ? "下午好" : "晚上好";
   const pinned = (workspace.pinnedAssistants ?? []).flatMap(id => roles.filter(item => item.id === id));
   const quick = [...new Set([...pinned, ...roles])].slice(0, 4);
   const [writing, setWriting] = useState<boolean>();
   const expanded = writing ?? Boolean(workspace.draft);
   const other = roles.filter(item => !quick.includes(item));
-  if (!roles.length || !workspace.stageAssistant) return <AssistantDirectory compact />;
+  const canAssign = roles.length > 0 && !!workspace.stageAssistant;
   return <section className="agent-home-assignment">
-    <div className="agent-welcome" data-freight={roles.some(item => item.icon === "vehicle") || undefined}>
-      <div><h1><span>{greeting}{name && (en ? ", " : "，") + name}</span><img src="/brand/sunrise.svg" alt="" /></h1>
-        <div className="agent-welcome-actions">
+    <WorkWelcome freight={roles.some(item => item.icon === "vehicle")}>
+        {canAssign ? <>
           <button type="button" onClick={() => setWriting(!expanded)} aria-expanded={expanded}>
             {expanded ? en ? "Collapse" : "收起目标" : workspace.draft ? en ? "Edit goal" : "继续编辑目标" : en ? "Write a goal" : "写下目标"}</button>
           <span>{en ? "or choose an assistant" : "或选择一位助手"}</span>
-          <button type="button" onClick={() => navigate("/agent?view=new")}>{en ? "All assistants" : "全部助手"} <ArrowRightOutlined /></button>
-        </div>
-      </div>
-    </div>
+          {quick.length === 4 && <button type="button" onClick={() => navigate("/agent?view=new")}>{en ? "All assistants" : "全部助手"} <ArrowRightOutlined /></button>}
+        </> :
+          <button type="button" onClick={() => navigate("/work")}>{en ? "Open business workbench" : "进入业务工作台"} <ArrowRightOutlined /></button>
+        }
+    </WorkWelcome>
+    {!canAssign ? <AssistantDirectory compact /> :
     <div className="agent-quick-roles" lang={en ? "en" : "zh-CN"}>
       {quick.map(item => <button key={item.id} type="button" title={item.description} onClick={() => {
         if (!item.skills.every(skill => directory.isCurrent(skill))) return;
@@ -767,8 +764,13 @@ function HomeAssignment() {
         <span><strong>{item.name}</strong><small>{workspace.hasRoleGoal?.(item) ? en ? "Open draft" : "查看草稿" : item.description.split("，")[0]}</small></span>
         <ArrowRightOutlined />
       </button>)}
-    </div>
-    {expanded && <><div className="agent-goal-entry">
+      {quick.length < 4 && <button type="button" onClick={() => navigate("/agent?view=new")}>
+        <LayoutGrid className="home-directory-icon" aria-hidden="true"/>
+        <span><strong>{en ? "All assistants" : "全部助手"}</strong><small>{en ? "Choose another role" : "选择其他岗位"}</small></span>
+        <ArrowRightOutlined />
+      </button>}
+    </div>}
+    {canAssign && expanded && <><div className="agent-goal-entry">
       <Input.TextArea aria-label={en ? "New goal" : "新工作目标"} value={workspace.draft} maxLength={4000} rows={3}
         placeholder={en ? "What would you like help with today?" : "今天想交办什么工作？写下目标、期限和要求…"}
         onChange={event => workspace.setDraft(event.target.value)} />
@@ -1012,9 +1014,7 @@ export function AgentWorkbench({ view = "home", conversationId, admissionKey, ta
     {view !== "new" && !compose && <QueryState loading={cores.isPending} error={cores.error} onRetry={cores.refetch}>
       {view === "home" ? <>
         {connected && <section className="agent-results" aria-label={text("任务进展", "Task progress")}>
-          <div className="agent-section-heading"><h2>{text("任务进展", "Task progress")}</h2>
-            <Button type="text" onClick={() => navigate("/agent?view=tasks")}>{text("我的任务", "My tasks")}<ArrowRightOutlined /></Button></div>
-          <AgentTaskCollection view="home" summary />
+          <AgentTaskCollection view="home" summary chosen={chosen} />
         </section>}
         <div className="home-work-grid">
           {scopeUnavailable ? <Empty description={unavailableLabel} /> : tasks[0]}

@@ -7,18 +7,23 @@ import * as Popover from "@radix-ui/react-popover";
 import * as Select from "@radix-ui/react-select";
 import type { ColumnSort, Table } from "@tanstack/react-table";
 import { Command } from "cmdk";
-import { ArrowDownUp, Check, ChevronsUpDown, GripVertical, Search, Trash2 } from "lucide-react";
+import { ArrowDownUp, Check, ChevronsUpDown, GripVertical, Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import { useLocale } from "../../../app/locale";
 import { Button } from "../Button";
 import styles from "./DataTable.module.css";
 
-export function DataTableSortList<T>({ table, label, disabled = false, hint, keyboardShortcut = true }: { table: Table<T>; label: (id: string) => string; disabled?: boolean; hint?: string; keyboardShortcut?: boolean }) {
+export function DataTableSortList<T>({ table, label, disabled = false, hint, suggestedSort, keyboardShortcut = true }: { table: Table<T>; label: (id: string) => string; disabled?: boolean; hint?: string; suggestedSort?: ColumnSort; keyboardShortcut?: boolean }) {
   const { t } = useLocale();
   const titleId = useId();
   const [open, setOpen] = useState(false);
   const [dragging, setDragging] = useState<string | null>(null);
-  const sorting = table.getState().sorting;
+  const applied = table.getState().sorting;
+  const [sorting, setDraft] = useState<ColumnSort[]>([]);
+  const changeOpen = (next: boolean) => {
+    if (next) setDraft(!applied.length && suggestedSort && columns.some(column => column.id === suggestedSort.id) ? [suggestedSort] : applied);
+    setOpen(next);
+  };
   const columns = table.getAllLeafColumns().filter(column => column.getCanSort());
   const sorted = new Set(sorting.map(sort => sort.id));
   const available = columns.filter(column => !sorted.has(column.id));
@@ -27,27 +32,39 @@ export function DataTableSortList<T>({ table, label, disabled = false, hint, key
     if (!keyboardShortcut || disabled) return;
     const keydown = (event: globalThis.KeyboardEvent) => {
       if (event.target instanceof HTMLElement && (event.target.matches("input, textarea, select") || event.target.isContentEditable)) return;
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "s") { event.preventDefault(); setOpen(value => !value); }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "s") { event.preventDefault(); changeOpen(!open); }
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [keyboardShortcut, disabled]);
-  const update = (id: string, patch: Partial<ColumnSort>) => table.setSorting(current => current.map(sort => sort.id === id ? { ...sort, ...patch } : sort));
-  const remove = (id: string) => table.setSorting(current => current.filter(sort => sort.id !== id));
-  const reset = () => table.setSorting([]);
+  }, [keyboardShortcut, disabled, open, applied]);
+  const update = (id: string, patch: Partial<ColumnSort>) => setDraft(current => current.map(sort => sort.id === id ? { ...sort, ...patch } : sort));
+  const remove = (id: string) => setDraft(current => current.filter(sort => sort.id !== id));
+  // Only Apply may change the query or return the list to page one.
+  const apply = () => {
+    if (disabled || sorting.some(item => !columns.some(column => column.id === item.id))) return;
+    if (sorting.length !== applied.length || sorting.some((item, i) => item.id !== applied[i].id || item.desc !== applied[i].desc))
+      table.setSorting(sorting);
+    setOpen(false);
+  };
   const dragEnd = ({ active, over }: DragEndEvent) => {
     setDragging(null);
-    if (over && active.id !== over.id) table.setSorting(current => arrayMove(current, current.findIndex(sort => sort.id === active.id), current.findIndex(sort => sort.id === over.id)));
+    if (over && active.id !== over.id) setDraft(current => arrayMove(current, current.findIndex(sort => sort.id === active.id), current.findIndex(sort => sort.id === over.id)));
   };
   return <DndContext sensors={sensors} modifiers={[restrictToVerticalAxis]} collisionDetection={closestCenter} onDragStart={({ active }) => setDragging(String(active.id))} onDragEnd={dragEnd} onDragCancel={() => setDragging(null)}>
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild><Button size="small" className={styles.viewTrigger} disabled={disabled} title={hint ?? t("排序")} aria-description={hint} aria-label={t("排序管理")} onKeyDown={event => { if (["Backspace", "Delete"].includes(event.key) && sorting.length) { event.preventDefault(); reset(); } }}><ArrowDownUp size={16} /><span className={styles.toolLabel}>{t("排序")}</span>{sorting.length > 0 && <span className={styles.sortCount}>{sorting.length}</span>}</Button></Popover.Trigger>
+    <Popover.Root open={open} onOpenChange={changeOpen}>
+      <Popover.Trigger asChild><Button size="small" className={styles.viewTrigger} disabled={disabled} title={hint ?? t("排序")} aria-description={hint} aria-label={t("排序管理")} onKeyDown={event => { if (["Backspace", "Delete"].includes(event.key) && applied.length) { event.preventDefault(); table.setSorting([]); } }}><ArrowDownUp size={16} /><span className={styles.toolLabel}>{t("排序")}</span>{applied.length > 0 && <span className={styles.sortCount}>{applied.length}</span>}</Button></Popover.Trigger>
       <Popover.Portal><Popover.Content className={`${styles.menu} ${styles.sortMenu}`} align="end" sideOffset={4} collisionPadding={12} aria-labelledby={titleId}>
-        <div className={styles.sortHeading}><h4 id={titleId}>{t(sorting.length ? "排序依据" : "尚未设置排序")}</h4>{!sorting.length && <p>{t("添加排序条件来整理数据。")}</p>}</div>
+        <div className={styles.toolHeading}><h4 id={titleId}>{t("排序")}</h4>
+          <Popover.Close asChild><Button type="text" size="small" aria-label={t("关闭")} icon={<X size={16}/>} /></Popover.Close></div>
         <SortableContext items={sorting.map(sort => sort.id)} strategy={verticalListSortingStrategy}>
           <div role="list" className={styles.sortItems}>{sorting.map(sort => <SortItem key={sort.id} sort={sort} label={label} columns={columns.filter(column => column.id === sort.id || !sorted.has(column.id)).map(column => column.id)} onUpdate={update} onRemove={remove} />)}</div>
         </SortableContext>
-        <div className={styles.sortFooter}><Button size="small" type="primary" disabled={!available.length} onClick={() => { const first = available[0]; if (first) table.setSorting(current => [...current, { id: first.id, desc: false }]); }}>{t("添加排序")}</Button>{sorting.length > 0 && <Button size="small" onClick={reset}>{t("清除排序")}</Button>}</div>
+        <Button className={styles.addSort} size="small" type="text" icon={<Plus size={15}/>} disabled={!available.length} onClick={() => {
+          const first = available[0];
+          if (first) setDraft(current => [...current, { id: first.id, desc: first.getFirstSortDir() === "desc" }]);
+        }}>{t("添加排序条件")}</Button>
+        <div className={styles.toolFooter}><Button size="small" type="link" disabled={!sorting.length} onClick={() => setDraft([])}>{t("重置")}</Button>
+          <Button size="small" type="primary" disabled={disabled} icon={<Check size={15}/>} onClick={apply}>{t("应用")}</Button></div>
       </Popover.Content></Popover.Portal>
     </Popover.Root>
     <DragOverlay>{dragging && <div className={styles.sortOverlay}>{label(dragging)}</div>}</DragOverlay>

@@ -1,5 +1,5 @@
 /** 公共后台外壳组合。业务路由、菜单和面包屑来自同一受控注册表，当前使用权来自服务端目录。 */
-import { Bell, House, LogOut, RefreshCw, WifiOff } from "lucide-react";
+import { ArrowLeftRight, Bell, House, LogOut, RefreshCw, WifiOff } from "lucide-react";
 import { AssistantMark, AssistantSpark } from "./components/AssistantMark";
 import { Breadcrumb } from "antd";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -27,6 +27,7 @@ import type { CoreRouteComponent } from "./core/CoreRoutes";
 import { ADMIN_SHELL_METRICS } from "./app/designTokens";
 import { useLocale } from "./app/locale";
 import { useAdminBrandIcon } from "./app/BrandIconProvider";
+import { AppearanceSwitcher } from "./components/AppearanceSwitcher";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { AiBrain01Icon, Briefcase01Icon, CreditCardIcon, GridViewIcon, Settings01Icon } from "@hugeicons/core-free-icons";
 import { WorkspaceClock } from "./components/WorkspaceClock";
@@ -792,22 +793,38 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     }
     const before = draftStore.current;
     const chatDrafts = Object.values(before.drafts).some(hasDraftContent);
-    if (chatDrafts || forms.dirty) {
-      const name = group.options.find(option => option.id === space)?.name;
-      setNewTaskPending(true);
+    const name = group.options.find(option => option.id === space)?.name;
+    const from = group.options.find(option => option.id === group.value)?.name;
+    const discarding = chatDrafts || forms.dirty;
+    setNewTaskPending(true);
+    try {
+      const dialog = modal.confirm({
+        width: 548,
+        title: <span className="workspace-confirm-title"><span className="uxd-symbol" aria-hidden="true"><ArrowLeftRight size={18}/></span>
+          {english ? `Switch to ${name}?` : `切换到${name}？`}</span>,
+        content: <div className="workspace-confirm">
+          <p>{english ? "Available work and permissions may change." : "目标空间的可用业务和权限可能不同。"}</p>
+          <dl>
+            <div><dt>{english ? "Business" : "业务"}</dt><dd>{target.name}</dd></div>
+            {from && <div><dt>{english ? "Current workspace" : "当前空间"}</dt><dd>{from}</dd></div>}
+            <div><dt>{english ? "Destination" : "目标空间"}</dt><dd>{name}</dd></div>
+          </dl>
+          {forms.dirty && <p role="alert">{english ? "Unsaved edits will be discarded." : "尚未保存的表单内容将被放弃。"}</p>}
+          {chatDrafts && <p role="alert">{english ? "Unsent messages will be discarded. Saved tasks stay in the original workspace."
+            : "未发送的对话草稿将被清空，已保存的任务仍属于原空间。"}</p>}
+        </div>,
+        okText: discarding ? english ? "Discard and switch" : "放弃草稿并切换" : english ? "Confirm switch" : "确认切换",
+        cancelText: discarding ? english ? "Keep editing" : "继续编辑" : english ? "Cancel" : "取消" });
+      const dismiss = () => dialog.destroy();
+      sessionSignal.addEventListener("abort", dismiss, { once: true });
       try {
-        const proceed = await modal.confirm({
-          title: locale === "en-US" ? `Switch to ${name}?` : `切换至“${name}”？`,
-          content: [forms.dirty && (english ? "Unsaved edits will be discarded." : "尚未保存的表单内容将被放弃。"),
-            chatDrafts && (english ? "Unsent messages will be discarded. Saved tasks stay in the original workspace."
-              : "未发送的对话草稿将被清空，已保存的任务仍属于原空间。")].filter(Boolean).join(" "),
-          okText: english ? "Discard and switch" : "放弃草稿并切换",
-          cancelText: english ? "Keep editing" : "继续编辑" });
-        if (!proceed || before !== draftStore.current) return false;
-      } finally { setNewTaskPending(false); }
-    }
-    const authorized = current()?.workspaces;
-    if (!authorized || authorized.value !== group.value || !authorized.options.some(option => option.id === space)
+        if (!await dialog || before !== draftStore.current) return false;
+      } finally { sessionSignal.removeEventListener("abort", dismiss); }
+    } finally { setNewTaskPending(false); }
+    const confirmed = current(), authorized = confirmed?.workspaces;
+    if (!confirmed || !authorized || confirmed.name !== target.name || authorized.value !== group.value
+      || authorized.options.find(option => option.id === group.value)?.name !== from
+      || !authorized.options.some(option => option.id === space && option.name === name)
       || !forms.current() || switchingSpace.current) return false;
     // The host remounts the shell with a new epoch before the promise resolves.
     // Stage only the menu preference. Never write an identity or workspace ID.
@@ -964,9 +981,13 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const activeAttention = !agentPanelOpen && agentAttention && agentAttention.owner === agentContentOwner && agentAttention.scope === attentionScope
     ? agentAttention.view : null;
   const layoutWidthScope = `${session.tenant?.tenantId ?? "platform"}:${session.user?.id ?? "anonymous"}`;
-  if (spacePhase) return <div className="workspace-check" role="status" aria-busy={spacePhase !== "unknown"}>
+  if (spacePhase) return <div className="workspace-check">
+    <header><strong>{brandName}</strong><AppearanceSwitcher iconOnly /></header>
+    <main role="status" aria-busy={spacePhase !== "unknown"}>
     <Result status={spacePhase === "unknown" ? "warning" : "info"}
-      icon={spacePhase === "unknown" ? <WifiOff size={32}/> : <RefreshCw size={32}/>}
+      icon={<span className="uxd-symbol" data-tone={spacePhase === "unknown" ? "warning" : "neutral"}>
+        {spacePhase === "unknown" ? <WifiOff size={26}/> : <RefreshCw size={26}/>}
+      </span>}
       title={spacePhase === "unknown" ? english ? "Unable to confirm the current workspace" : "暂时无法确认当前空间"
         : spacePhase === "checking" ? english ? "Checking your workspace" : "正在核对当前空间"
         : english ? "Switching workspaces" : "正在切换空间"}
@@ -974,7 +995,8 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       extra={spacePhase === "unknown" && <div className="workspace-check-actions">
         <Button type="primary" icon={<RefreshCw size={16}/>} onClick={() => void checkWorkspace()}>{english ? "Check again" : "重新核对"}</Button>
         <Button icon={<LogOut size={16}/>} onClick={() => { if (sameDraftSession()) void Promise.resolve(onSignOut()).catch(() => undefined); }}>{english ? "Sign out" : "退出登录"}</Button>
-      </div>}/>
+    </div>}/>
+    </main>
   </div>;
   return <WorkspaceDocumentTitle scopeKey={JSON.stringify([identity, location.pathname, location.search, selectedWorkspace?.value])}
     title={documentTitle} brandName={brandName} context={documentContext}>

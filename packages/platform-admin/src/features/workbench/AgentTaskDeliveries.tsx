@@ -64,9 +64,9 @@ function deliveryLocationsMatch(page: AiTaskDeliveryPage, locations: readonly De
 export function AgentTaskDeliveries({ readers, scopeKey, paged = false }: { readers: readonly AgentTaskSourceBinding[]; scopeKey: string; paged?: boolean }) {
   const { locale } = useLocale(), english = locale === 'en-US';
   const available = readers.flatMap(({ source, ...binding }) => supportsDeliveries(source) ? [{ source, ...binding }] : []);
-  const title = paged ? english ? 'Delivery records' : '交付记录' : english ? 'Recent deliveries' : '最近交付';
+  const title = paged ? english ? 'Delivery records' : '交付记录' : english ? 'Recent results' : '最近成果';
   const { role } = useAssistantWork();
-  return <section aria-label={title}>
+  return <section aria-label={title} className={paged ? undefined : 'home-deliveries'}>
     <div className="agent-section-heading"><h3>{title}</h3>
       {!paged && available.length > 0 && <Link to={'/agent?view=deliveries' + (role ? '&role=' + encodeURIComponent(role.id) : '')}>
         {english ? 'All deliveries' : '查看全部成果'}</Link>}</div>
@@ -251,7 +251,9 @@ function DeliveryList({ source, bindingGeneration, scopeKey, scopeCurrent, paged
         action={<ActionButton variant="secondary" label={text('重新核对', 'Check again')} onAction={retry} />} />}
       {needsRecheck && <Alert type="warning" title={text('部分原交付或覆盖范围需重新核对', 'Some original deliveries or their coverage need checking')}
         action={<ActionButton variant="secondary" disabled={query.isFetching} label={text('重新核对', 'Check again')} onAction={retry} />} />}
-      {visible.length > 0 ? <ul className="agent-work-list">{visible.map(({ item, observations }) => <li key={item.task.taskId}>
+      {visible.length > 0 ? <ul className="agent-work-list">{(paged ? visible : visible.slice(0, 3)).map(({ item, observations }) => <li key={item.task.taskId}>
+        {!paged && <img alt="" src={observations.some(o => o.kind === "original_core_receipt") ? "/brand/preview-sheet.svg"
+          : observations.some(o => o.kind === "original_model_output") ? "/brand/preview-chart.svg" : "/brand/preview-map.svg"} />}
         <div><span>{assistant.label(source.coreId, item.task) && assistant.label(source.coreId, item.task) + " · "}{source.sceneLabels?.[item.task.sceneCode] ? corePageText(source.sceneLabels[item.task.sceneCode], locale) : item.task.sceneCode}</span>
           <p>{text('原任务', 'Original task')} <code>{item.task.taskId}</code></p>
           <p>{observations.map(value => text(...label[value.kind])).join(' · ')}</p>

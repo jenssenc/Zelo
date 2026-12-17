@@ -523,7 +523,7 @@
 .agent-welcome:not([data-freight]) { --sky: url("/brand/harbor.svg#city"); }
 [data-theme="dark"] .agent-welcome:not([data-freight]) { --sky: url("/brand/harbor-night.svg#city"); }
 .agent-welcome > div { max-width: 44%; }
-.agent-welcome h1 { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 26px; line-height: 1.4; letter-spacing: -.55px; font-weight: 600; overflow-wrap: anywhere; }
+.agent-welcome h1 { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 26px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
 .agent-welcome h1 img { flex: none; width: 30px; }
 .agent-welcome-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; color: var(--rental-shell-muted); }
 .agent-welcome-actions button { background: none; border: none; padding: 4px 0; color: var(--accent-strong); cursor: pointer; }
@@ -581,7 +581,43 @@
 }
 
 .agent-home-page { container: agent-home / inline-size; }
-.agent-quick-roles button > svg { width: 15px; color: var(--rental-shell-muted); transform: rotate(-45deg); }
+.agent-quick-roles button > svg:last-child { width: 15px; color: var(--rental-shell-muted); transform: rotate(-45deg); }
+.agent-quick-roles .home-directory-icon { width: 38px; height: 38px; flex: none; padding: 8px; color: var(--ux-jade); background: var(--rental-status-success-surface); border-radius: var(--rental-ui-radius-button); }
+.agent-home-page .agent-results { margin: 0; border: 0; }
+.home-progress { display: grid; grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr); gap: 24px; }
+.home-progress > section { min-width: 0; }
+.home-progress > section:only-child { grid-column: 1 / -1; }
+.agent-home-page .agent-results .agent-section-heading { margin: 0 0 12px; min-height: 36px; }
+.agent-home-page .agent-results .agent-section-heading :is(h2,h3,h4) { font-size: 16px; font-weight: 600; line-height: 24px; margin: 0; }
+.agent-home-page .agent-results .agent-section-heading a { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+.agent-home-page .agent-results .agent-section-heading a::after { content: ""; width: 5px; height: 5px; transform: rotate(45deg); border-block-start: 1px solid; border-inline-end: 1px solid; }
+.agent-home-page .agent-results .agent-section-heading a:hover { color: var(--accent-strong); }
+.agent-home-page .agent-results [data-list-section] { gap: 8px; }
+.agent-home-page .agent-results [data-list-section] + [data-list-section] { margin-top: 16px; }
+.agent-home-page .agent-results [data-list-section] [role="heading"] { font-size: 13px; font-weight: 500; color: var(--text-secondary); overflow-wrap: anywhere; }
+.home-progress .agent-work-list li { min-height: 60px; flex-wrap: wrap; }
+.home-progress .agent-work-list li > div:first-of-type { flex: 1 1 130px; }
+.home-progress .agent-work-list li > div:first-of-type > span { font-weight: 500; }
+.home-progress .home-task-icon { color: var(--accent-strong); flex: none; }
+.home-progress .home-business-list li:has(small) { min-height: 106px; }
+.agent-home-page .agent-results > :is(.home-deliveries,section) { margin-top: 26px; }
+.home-deliveries .agent-work-list { display: grid; gap: 16px; grid-template-columns: repeat(3,minmax(0,1fr)); }
+.home-deliveries .agent-work-list > li { display: grid; grid-template-columns: minmax(64px,30%) minmax(0,1fr); align-content: start; padding: 16px; gap: 12px; border: 1px solid var(--border); border-radius: var(--rental-ui-radius-container); }
+.home-deliveries .agent-work-list img { width: 100%; border-radius: var(--rental-ui-radius-button); }
+.home-deliveries .agent-work-list li > div > span { font-size: 14px; font-weight: 600; }
+.home-deliveries .agent-source-actions { grid-column: 1 / -1; margin-top: 0; justify-content: start; }
+.home-deliveries .agent-source-actions > * { max-width: 100%; }
+@container agent-home (max-width: 900px) {
+  .home-progress { grid-template-columns: minmax(0,1fr); gap: 20px; }
+  .home-deliveries .agent-work-list { grid-template-columns: repeat(auto-fit,minmax(min(280px,100%),1fr)); }
+}
+@container agent-home (max-width: 580px) {
+  .agent-quick-roles button > svg.home-directory-icon { display: block; width: 34px; height: 34px; }
+  .home-progress .home-business-list li { flex-wrap: wrap; }
+  .home-progress .home-business-list li > div { flex-basis: 140px; }
+  .agent-home-page .agent-work-list li { flex-wrap: wrap; }
+  .home-deliveries .agent-work-list > li { padding: 12px; }
+}
 .home-work-grid { display: grid; grid-template-columns: minmax(0,1.22fr) minmax(0,1fr); gap: 24px; margin-top: 26px; }
 .home-work-grid > :only-child { grid-column: 1 / -1; }
 .home-priority, .home-secondary { display: flex; flex-direction: column; min-width: 0; }

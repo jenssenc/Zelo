@@ -1,5 +1,7 @@
 # 公共消息应用
 
+寄件列表支持可选的 `sort`。多条规则用逗号分隔，格式为 `字段:asc` 或 `字段:desc`。仅接受 `createdAt`、`subject`、`workspaceName`、`status`、`provider`，字段不重复。默认 `createdAt:desc`。响应的 `appliedSort` 回传采用的规则，查询追加时间及来源、编号、渠道作为稳定的分页顺序。
+
 公共模块持有运营邀请、寄件中心和客服邮件的应用编排，以及服务端邀请模板和缺表错误映射。当前主体沿公共 ALS 读取，宿主提供真实权限、业务范围、存储和审计。SMTP、IMAP 与 MIME 复用已有集成实现。
 
 ## 三步接入
@@ -25,7 +27,7 @@
 | 入口 | 存储及真实参加者 | 关键行为 |
 | --- | --- | --- |
 | [运营邀请](tenant-operator-invitations.service.ts) | 公共邀请台账、账号只读检查、原权限与账号授权权威、配置和邮件运行时 | 先查重，事务锁租户及邀请，SMTP 出站前登记 `delivery_uncertain`，一次性令牌与账号授权同事务提交 |
-| [寄件中心](tenant-dispatch.service.ts) | 公共通知和验证码日志、可选业务寄件参加者、原管理权限及审计 | 全局 SQL 分页，原状态归一化，详情经成功必需的审计后投影 |
+| [寄件中心](tenant-dispatch.service.ts) | 公共通知和验证码日志、可选业务寄件参加者、原管理权限及审计 | 归一化状态，按白名单字段全局排序后分页，详情经成功必需的审计后投影 |
 | [客服邮件](tenant-support-email.service.ts) | 公共邮件和邮箱台账、原配置及管理权限、IMAP 和审计 | 连接 fingerprint、120 秒租约、UIDVALIDITY/UID 去重，配置复核后同事务保存邮件及游标，仅释放本次租约 |
 
 原凭证读取已接受邀请时，先核对原 `acceptedUserId` 和有效 `acceptedAt`，仅返回租户编码、提示及 `status: "accepted"`。该原结果在邀请有效期结束后仍可读取。待接受邀请保留当前授权复验，账号与权限在原事务提交；并发锁定后已接受则读取原结果。

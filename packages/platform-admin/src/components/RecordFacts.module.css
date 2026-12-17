@@ -10,7 +10,19 @@
 .facts[data-layout="paired"] > div { gap: var(--space-2); }
 .facts[data-layout="paired"] dt { font-size: var(--rental-list-secondary-size); color: var(--text-muted); }
 .facts[data-layout="paired"] dd { font-size: 14px; }
+.facts:is([data-layout="inline"], [data-layout="rows"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
+.facts:is([data-layout="inline"], [data-layout="rows"]) > div { flex-direction: row; gap: 12px; align-items: baseline; padding-block: 10px; }
+.facts:is([data-layout="inline"], [data-layout="rows"]) dt { font-size: 13px; line-height: 22px; flex: none; width: 74px; overflow-wrap: anywhere; font-weight: 400; }
+.facts:is([data-layout="inline"], [data-layout="rows"]) dd { min-width: 0; font-size: 14px; line-height: 22px; font-weight: 400; }
+.facts[data-layout="rows"] { grid-template-columns: minmax(0, 1fr); }
+.facts[data-layout="rows"] > div { justify-content: space-between; padding-block: 15px; }
+.facts[data-layout="rows"] > div + div { border-top: 1px solid var(--border-subtle); }
+.facts[data-layout="rows"] dd { text-align: end; font-weight: 550; }
 @container record-facts (max-width: 520px) {
+  .facts[data-layout="inline"] { grid-template-columns: minmax(0, 1fr); }
+  .facts[data-layout="inline"] > div { justify-content: space-between; }
+  .facts[data-layout="inline"] > div + div { border-top: 1px solid var(--border-subtle); }
+  .facts[data-layout="inline"] dd { text-align: end; font-weight: 500; }
   .facts[data-layout="paired"] { grid-template-columns: minmax(0,1fr); gap: var(--space-4); }
   .facts[data-layout="paired"] .wide { grid-column: 1; }
 }

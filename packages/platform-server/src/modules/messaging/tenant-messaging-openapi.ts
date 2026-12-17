@@ -30,6 +30,8 @@ export const TENANT_MESSAGING_OPENAPI_QUERY_SCHEMAS = {
   page: { type: "integer", minimum: 1 },
   pageSize: { type: "integer", minimum: 1, maximum: 100 },
   search: { type: "string", maxLength: 100 },
+  sort: { type: "string", maxLength: 120, description: "按优先级传入逗号分隔的 字段:方向，每个字段最多一次。",
+    pattern: "^(?:createdAt|subject|workspaceName|status|provider):(?:asc|desc)(?:,(?:createdAt|subject|workspaceName|status|provider):(?:asc|desc)){0,4}$" },
   channel,
   status
 };
@@ -48,7 +50,7 @@ export function createTenantMessagingOpenApiSchemas(namespace: string, minimumWo
       isActive: bool
     } satisfies Record<keyof SaveWorkspaceAccessRequest, Schema>, ["workspaceId", "isActive"]),
     TenantDispatchRow: object(row, ["id", "source", "channel", "recipient", "subject", "status", "provider", "createdAt"]),
-    TenantDispatchPage: object({ rows: array("TenantDispatchRow"), total: number, page: number, pageSize: number }, ["rows", "total", "page", "pageSize"]),
+    TenantDispatchPage: object({ rows: array("TenantDispatchRow"), total: number, page: number, pageSize: number, appliedSort: string }, ["rows", "total", "page", "pageSize"]),
     TenantDispatchDetail: object({ ...row, sender: string, renderedText: string,
       renderedHtml: { type: "string", description: "发送时保存的安全邮件预览，邀请凭证隐藏，缺失历史样式明确表示。" },
       templateVersion: string, providerMessageId: string, errorMessage: string, attempts: number },

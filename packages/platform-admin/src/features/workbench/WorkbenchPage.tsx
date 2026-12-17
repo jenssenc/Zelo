@@ -1,6 +1,7 @@
 /** 公共工作入口仅聚合获权读取与登记导航；领域操作仍由所属Core原页面执行。 */
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowRight, FolderOpen, History, Star } from "lucide-react";
 import { coreNavigationEntries, corePageKey, type CorePageLocation } from "@rental-os/core-contracts";
 import { usePlatformApplication } from "../../application-context";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
@@ -14,6 +15,7 @@ import { Alert, Button, Empty, ListFilterBar, ListSection, SearchField, Select, 
 import { ContentTransition } from "../../components/workspace/ContentTransition";
 import { WorkSource } from "./WorkSource";
 import { WorkEntries } from "./WorkEntries";
+import { WorkWelcome } from "./WorkWelcome";
 import { useWorkPreferences } from "./preferences";
 import "./workbench.css";
 
@@ -57,6 +59,8 @@ function WorkbenchContent() {
     return source.kind === view && (chosen === "*" || source.coreId === chosen) && page && cores.canAccess(source.coreId, page.definition.permissions);
   });
   return <div className="platform-workbench">
+    {requestedView === null && !cores.isPending && !cores.error && session.sessionVerified &&
+      <WorkPages homeScope={chosen} />}
     <PageHeading title={text("业务工作台", "Business workbench")} brandName={options.brandName}
       view={<Tabs activeKey={view} onChange={setView} items={[
         { key: "tasks", label: text("待处理", "Pending work") }, { key: "entries", label: text("通知与审批", "Notifications & reviews") },
@@ -83,7 +87,7 @@ function WorkbenchContent() {
   </div>;
 }
 
-function WorkPages() {
+function WorkPages({ homeScope }: { homeScope?: string }) {
   const { pages = new Map() } = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale(), navigate = useNavigate();
   const preferences = useWorkPreferences(), { toast } = useFeedback();
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
@@ -91,11 +95,14 @@ function WorkPages() {
     const entries = cores.data ? coreNavigationEntries(pages, cores.data, locale) : [];
     return new Map(entries.map(entry => [entry.key, entry]));
   }, [pages, cores.data, locale]);
-  const open = (key: string) => {
+  const destination = (key: string) => {
     const entry = registered.get(key), page = pages.get(key);
     if (!entry || !page || !cores.isCurrent(entry.coreId)) return;
     const location: CorePageLocation = { coreId: entry.coreId, pageId: page.definition.id };
-    const href = coreWorkLocation(entry, location, pages, target => cores.canAccess(target.coreId, target.definition.permissions));
+    return coreWorkLocation(entry, location, pages, target => cores.canAccess(target.coreId, target.definition.permissions));
+  };
+  const open = (key: string) => {
+    const href = destination(key);
     if (href) navigate(href);
   };
   const change = (key: string) => {
@@ -105,6 +112,24 @@ function WorkPages() {
     catch { toast({ type: "error", title: text("无法保存常用页面", "Could not save favorites") }); }
   };
   const favorites = preferences.favorites.filter(key => registered.has(key)), recent = preferences.recent.filter(key => registered.has(key));
+  if (homeScope !== undefined) {
+    const shortcuts = [];
+    for (const key of new Set([...favorites, ...recent, ...registered.keys()])) {
+      const entry = registered.get(key);
+      if (!entry || entry.path.includes(":") || (homeScope !== "*" && homeScope !== entry.coreId) || !destination(key)) continue;
+      const Icon = favorites.includes(key) ? Star : recent.includes(key) ? History : FolderOpen;
+      shortcuts.push(<button key={key} type="button" title={entry.coreName + " · " + entry.label} onClick={() => open(key)}>
+        <Icon className="home-directory-icon" aria-hidden="true" />
+        <span><strong>{entry.label}</strong><small>{entry.coreName}</small></span>
+        <ArrowRight aria-hidden="true" />
+      </button>);
+      if (shortcuts.length === 3) break;
+    }
+    return <section className="workbench-start">
+      <WorkWelcome>{text("业务工作台", "Business workbench")}</WorkWelcome>
+      {shortcuts.length > 0 && <nav className="agent-quick-roles" lang={locale} aria-label={text("业务快捷入口", "Business shortcuts")}>{shortcuts}</nav>}
+    </section>;
+  }
   const render = (keys: string[], favorite: boolean) => keys.length ? <ul className="workbench-links">{keys.map(key => {
     const entry = registered.get(key)!;
     return <li key={key}><Button onClick={() => open(key)}>{entry.coreName} · {entry.label}</Button>

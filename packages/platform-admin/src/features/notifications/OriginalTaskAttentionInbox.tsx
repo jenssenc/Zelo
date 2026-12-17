@@ -30,7 +30,7 @@ function ConnectedInbox({ coreId, children }: { coreId: string; children: ReactN
   const attention = views.length === 1 && views[0] === attentionView;
   if (!attention && !canOpenAttention()) return children;
   const en = locale === 'en-US';
-  return <Tabs aria-label={en ? 'Message center views' : '消息中心视图'} destroyOnHidden
+  return <Tabs className="uxd-section-tabs" aria-label={en ? 'Message center views' : '消息中心视图'} destroyOnHidden
     activeKey={attention ? attentionView : 'messages'} onChange={key => {
       if (!active || document.hidden || runtime.currentSessionEpoch() !== epoch) return;
       const params = new URLSearchParams(location.search);

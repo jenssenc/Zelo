@@ -11,6 +11,7 @@ export const TENANT_MESSAGING_HTTP_OPERATIONS = [
   { method: "GET", path: "/platform/dispatch", id: "listTenantDispatches", summary: "按当前租户管理范围查看原短信和邮件发送记录",
     access: "tenant", permission: "system:integration:manage", response: "Messaging.TenantDispatchPage",
     parameters: [...pagination,
+      { name: "sort", in: "query", required: false, schema: TENANT_MESSAGING_OPENAPI_QUERY_SCHEMAS.sort },
       { name: "channel", in: "query", required: false, schema: TENANT_MESSAGING_OPENAPI_QUERY_SCHEMAS.channel },
       { name: "status", in: "query", required: false, schema: TENANT_MESSAGING_OPENAPI_QUERY_SCHEMAS.status }] },
   { method: "GET", path: "/platform/dispatch/:source/:id", id: "readTenantDispatch", summary: "审计后读取原发送内容、模板与投递结果",

@@ -303,8 +303,10 @@ function TaskResults({ source, bindingGeneration, scopeKey, summary, filter, fil
       {text('返回第一页', 'Back to first page')}</Button>}
     <QueryState loading={checking} error={query.error} onRetry={retry}>
       {!query.error && !withdrawn && (summary ? <>
-        {rows.length ? <ul className="agent-work-list">{rows.map(row => <li key={row.taskId}><div><span>{title(row)}</span>
-          <p>{text(...labels[row.status])} · {new Date(row.updatedAt).toLocaleString(locale)}</p></div>
+        {rows.length ? <ul className="agent-work-list">{rows.slice(0, 3).map(row => <li key={row.taskId}>
+          <FileText className="home-task-icon" size={18} aria-hidden="true"/>
+          <div><span>{title(row)}</span><p>{new Date(row.updatedAt).toLocaleString(locale)}</p></div>
+          <DataTableStatus variant="soft" tone={tones[row.status]}>{text(...labels[row.status])}</DataTableStatus>
           <ActionButton variant="secondary" disabled={busy} label={text('查看任务', 'Open task')} onAction={() => open(row)} />
         </li>)}</ul> : <p className="agent-source-empty" role={checking ? 'status' : undefined}>{empty}</p>}
       </> : <>

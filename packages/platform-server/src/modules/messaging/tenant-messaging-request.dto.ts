@@ -23,6 +23,7 @@ export class TenantInvitationWorkspaceAccessDto implements SaveWorkspaceAccessRe
 }
 
 export class TenantDispatchQueryDto implements TenantDispatchQuery {
+  @IsOptional() @IsString() @MaxLength(120) sort?: string;
   @IsOptional() @IsIn(["sms", "email"]) channel?: TenantDispatchQuery["channel"];
   @IsOptional() @IsIn(["queued", "sent", "delivery_pending", "delivered", "delivery_failed", "failed", "delivery_uncertain", "simulated", "simulation_failed"]) status?: TenantDispatchQuery["status"];
   @IsOptional() @IsString() @MaxLength(100) search?: string;
