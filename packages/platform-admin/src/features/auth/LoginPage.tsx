@@ -8,7 +8,7 @@ import { Button, PasswordField, SaveButton, Segmented, useFeedback } from "../..
 import loginStyles from "@/registry/blocks/login-centered/login-centered.module.css";
 import { AuthCodePreview } from "./AuthCodePreview";
 import { GoogleBrandIcon } from "./LoginProviderIcons";
-import { LoginShowcase } from "./login-showcase/LoginShowcase";
+import { LoginShowcaseFrame } from "./login-showcase/LoginShowcaseFrame";
 import { isAxiosError } from "axios";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -224,7 +224,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
         <main className="login-workspace">
           {/* The showcase is illustrative; authentication remains in the original form. */}
           <div className="login-card">
-            <LoginShowcase title={loginBranding?.title} description={loginBranding?.description}
+            <LoginShowcaseFrame title={loginBranding?.title} description={loginBranding?.description}
               footer={loginBranding?.footerText} background={backgroundSrc}
               showTitle={showBrandTitle} showDescription={showBrandDescription} showFooter={showBrandFooter}
               highlights={loginBranding?.highlights} showHighlights={loginBranding?.showHighlights !== false} />

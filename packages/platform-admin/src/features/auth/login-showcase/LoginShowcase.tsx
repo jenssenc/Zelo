@@ -13,6 +13,7 @@ import { DeliverablesDemo } from "./source/components/demos/DeliverablesDemo.jsx
 import { ScheduledOperationsDemo } from "./source/components/demos/ScheduledOperationsDemo.jsx";
 import { ExecutionTraceDemo } from "./source/components/demos/ExecutionTraceDemo.jsx";
 import { motionTokens } from "@/lib/motion-tokens";
+import "./login-showcase-frame.css";
 import "./showcase-source.css";
 import "./login-showcase.css";
 

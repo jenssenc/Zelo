@@ -1,0 +1,19 @@
+.login-showcase-slot { display: contents; }
+.login-showcase {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: calc(100dvh - 24px);
+  min-height: 320px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container);
+  background: var(--ux-sidebar);
+  color: var(--foreground);
+}
+.login-showcase--failed { padding: var(--space-4); }
+@media (max-width: 879px) { .login-showcase-slot, .login-showcase { display: none; } }
