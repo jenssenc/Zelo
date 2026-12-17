@@ -146,19 +146,26 @@ export function DataTable<T>({ table, caption, busy, loading, refreshing, empty,
   const headerRef = useRef<HTMLTableSectionElement>(null);
   const refreshRef = useRef<HTMLDivElement>(null);
   const visibleColumnsKey = JSON.stringify(columns.map(column => [column.id, columnIndexes.get(column), column.getIsPinned()]));
-  const hasPinnedColumns = columns.some(column => column.getIsPinned());
+  const left = columns.filter(column => column.getIsPinned() === "left");
+  const right = columns.filter(column => column.getIsPinned() === "right").reverse();
+  // Only a pinned neighbour needs the preceding width. A single column on
+  // either edge always has zero offset, even as text and fonts change.
+  const measuredIds = new Set([...left.slice(0, -1), ...right.slice(0, -1)].map(column => column.id));
+  const pinningCells = (element: HTMLTableElement) => {
+    const cells = element.querySelectorAll<HTMLTableCellElement>(showHeader
+      ? "thead th[data-column-id]" : "tbody tr:first-child td[data-column-id]");
+    return Array.from(cells).filter(cell => measuredIds.has(cell.dataset.columnId!));
+  };
   // TanStack's offsets use configured sizes. Natural columns need real widths,
   // including multi-column pinning, visibility changes and late font/image loads.
   const measurePinning = () => {
     const root = rootRef.current, element = tableRef.current;
-    if (!contentLayout || !hasPinnedColumns || !root || !element) return;
-    const widths = new Map(Array.from(element.querySelectorAll<HTMLTableCellElement>("thead th[data-column-id]")).map(cell => [cell.dataset.columnId, layoutWidth(cell)]));
-    if (!widths.size) {
-      element.querySelectorAll<HTMLTableCellElement>("tbody tr:first-child td[data-column-id]").forEach(cell => widths.set(cell.dataset.columnId, layoutWidth(cell)));
+    if (!contentLayout || !root || !element || !(left.length || right.length)) return;
+    const widths = new Map<string, number>();
+    if (measuredIds.size) {
+      for (const cell of pinningCells(element)) widths.set(cell.dataset.columnId!, layoutWidth(cell));
     }
-    for (const side of ["left", "right"] as const) {
-      const pinned = columns.filter(column => column.getIsPinned() === side);
-      if (side === "right") pinned.reverse();
+    for (const pinned of [left, right]) {
       let offset = 0;
       for (const column of pinned) {
         const property = `--table-pin-${columnIndexes.get(column)}`;
@@ -168,31 +175,33 @@ export function DataTable<T>({ table, caption, busy, loading, refreshing, empty,
     }
   };
   useLayoutEffect(measurePinning);
+  const firstBodyRow = showHeader ? undefined : loading ? "loading" : rows[0]?.id;
   useLayoutEffect(() => {
     const element = tableRef.current;
-    if (!contentLayout || !element || !hasPinnedColumns || typeof ResizeObserver === "undefined") return;
+    if (!contentLayout || !element || !measuredIds.size || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measurePinning);
     observer.observe(element);
-    element.querySelectorAll(showHeader ? "thead th" : "tbody tr:first-child td").forEach(cell => observer.observe(cell));
+    for (const cell of pinningCells(element)) observer.observe(cell);
     return () => observer.disconnect();
-  }, [table, contentLayout, visibleColumnsKey, showHeader]);
+  }, [table, contentLayout, visibleColumnsKey, showHeader, firstBodyRow, loading]);
   // Font loading, zoom or grouped headers can make the real header taller than
   // its minimum token. Never let the data placeholder cover that real header.
   useLayoutEffect(() => {
     const header = headerRef.current, overlay = refreshRef.current;
     if (!busy || loading || !header || !overlay) return;
     const measure = () => {
-      overlay.style.top = `${header.getBoundingClientRect().height}px`;
-      if (!contentLayout) return;
+      const top = `${header.getBoundingClientRect().height}px`;
       // A separate skeleton table cannot infer the real data's intrinsic widths.
       // Copy the current geometry only while the existing refresh overlay is shown.
-      const sourceTable = header.closest("table"), placeholder = overlay.querySelector("table");
-      if (!sourceTable || !placeholder) return;
+      const sourceTable = contentLayout && header.closest("table"), placeholder = contentLayout && overlay.querySelector("table");
+      if (!sourceTable || !placeholder) { overlay.style.top = top; return; }
       const width = `${layoutWidth(sourceTable)}px`;
+      const widths = new Map(Array.from(header.querySelectorAll<HTMLTableCellElement>("th[data-column-id]")).map(cell => [cell.dataset.columnId, layoutWidth(cell)]));
+      // Read every size before changing the placeholder layout.
+      overlay.style.top = top;
       overlay.style.width = width;
       placeholder.style.width = width;
       placeholder.style.tableLayout = "fixed";
-      const widths = new Map(Array.from(header.querySelectorAll<HTMLTableCellElement>("th[data-column-id]")).map(cell => [cell.dataset.columnId, layoutWidth(cell)]));
       overlay.querySelectorAll<HTMLTableCellElement>("td[data-column-id]").forEach(cell => {
         const size = widths.get(cell.dataset.columnId);
         if (size != null) cell.style.width = `${size}px`;
@@ -204,7 +213,7 @@ export function DataTable<T>({ table, caption, busy, loading, refreshing, empty,
     observer.observe(header);
     header.querySelectorAll("th").forEach(cell => observer.observe(cell));
     return () => observer.disconnect();
-  }, [busy, loading, contentLayout, visibleColumnsKey]);
+  }, [busy, loading, contentLayout, visibleColumnsKey, showHeader, rows.length]);
   const skeletonRows = (count: number) => Array.from({ length: count }, (_, index) => <tr key={`skeleton-${index}`} className={styles.skeletonRow} aria-hidden="true">
     {columns.map(column => <td key={column.id} style={columnStyle(column)} data-column-id={column.id} data-pinned={column.getIsPinned() || undefined}>
       <TableSkeletonCell columnId={column.id} />
