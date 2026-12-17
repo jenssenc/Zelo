@@ -122,15 +122,17 @@ export class SubscriptionService {
   async getTenantView(tenantId: string, includeInternal = false): Promise<TenantSubscriptionView> {
     return this.prisma.$transaction(async (tx) => {
       const now = new Date();
-      const [tenant, state, catalog, grants, requests, events, prices] = await Promise.all([
-        tx.tenant.findUnique({ where: { id: tenantId }, select: tenantSelect }), this.readState(tx, tenantId, now),
+      const [{ tenant, state }, catalog, grants, requests, events, prices] = await Promise.all([
+        tx.tenant.findUnique({ where: { id: tenantId }, select: tenantSelect }).then((tenant) => {
+          if (!tenant) throw new NotFoundException("租户不存在");
+          return { tenant, state: this.project(tenant.subscription, tenant.subscriptionSegments, now) };
+        }),
         tx.subscriptionFeatureCatalog.findMany({ orderBy: [{ module: "asc" }, { name: "asc" }] }),
         tx.tenantFeatureGrant.findMany({ where: { tenantId, revokedAt: null, effectiveAt: { lte: now } } }),
         tx.subscriptionRequest.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } }),
         tx.subscriptionEvent.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 50 }),
         tx.subscriptionStandardPrice.findMany()
       ]);
-      if (!tenant) throw new NotFoundException("租户不存在");
       return {
         overview: this.toOverview(tenant, state, now),
         entitlements: this.buildEntitlements(catalog, state.current, new Set(grants.map((g) => g.featureCode)), now),
