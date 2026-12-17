@@ -27,6 +27,8 @@
 
 [字典清单](DictionaryWorkspace.tsx)与[编辑器](DictionaryEditor.tsx)共用同一企业与成员会话。提交带原版本和操作编号。版本冲突时保留表单，逐项比较名称、模块和说明，未手改的字段采用最新值。选择保留个人修改后仍需明确保存。结果未知时仅在[当前标签](dictionaryOperations.ts)保留原编号和字典编码供核对，未查到原结果不能重新提交。新界面与支持原操作读取的服务成对使用。已确认保存但清单未刷新时只刷新清单。
 
+字典页签显示本次已获权清单的实际总数，不随本地筛选缩减。失权或无法读取时撤下数字。
+
 全部十一个写方法设置 `retryAuthentication: false`，401直接返回本次失败，不刷新凭据后重发写入；八个读取方法仍可沿原会话刷新重读。网络结果不明按原设置、文件或作业事实核对，不自动补发写入。实际请求范围见[客户端](client.ts)：`/platform/dictionaries`、`/platform/number-rules`、`/platform/filter-presets`、`/files`、`/notifications/templates`、`/notifications/logs`、`/jobs`、`/jobs/print` 及各自明确的子操作。HTTP 宿主必须沿[公共服务装配](../../../../platform-server/src/platform-server.module.ts)接通相同路径。
 
 定向验证复用[既有源码加载入口](../../../../../tests/admin-work-order-board.test.cjs)，核对接口、取消信号、失败 Promise、原页签与字段、当前权限、单次提交及旧回调拒绝。类型和离线组件夹具各有边界；浏览器、Portal、实际回车/快速点击、窄窗口、完整主题和真实接口继续在原宿主验收。[项目规则](../../../../../AGENTS.md#修改验证与交付) · [Core接入手册](../../../../core-contracts/README.md#五步快速接入)

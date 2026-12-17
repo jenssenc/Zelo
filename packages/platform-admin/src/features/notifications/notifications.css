@@ -47,6 +47,14 @@
 .inbox-trigger { display: grid; width: 100%; grid-template-columns: auto minmax(0,1fr) auto; gap: var(--space-3); align-items: center; padding: 12px 14px; text-align: start; border: 0; background: transparent; color: var(--foreground); font: inherit; cursor: pointer; min-height: 68px; margin-block: 3px; border-radius: var(--rental-ui-radius-button); }
 .inbox-trigger:hover { background: var(--ux-hover); }
 .inbox-trigger[aria-expanded=true] { background: var(--ux-selected); }
+/* On narrow viewports the same commands are available below the message.
+   Do not let a lingering touch hover obscure the title or unread marker. */
+.rental-inbox:not([data-split=true]) .inbox-panel .inbox-trigger[aria-expanded=true] + .inbox-triage_quick__yKPvs { display: none; }
+.rental-inbox[data-split=true] .inbox-panel .inbox-triage_row___zfLG:is(:hover,:focus-within):has(.inbox-triage_quick__yKPvs:focus-within) .inbox-date { visibility: hidden; }
+@media (hover:hover) and (pointer:fine) {
+  .inbox-panel .inbox-triage_row___zfLG:hover .inbox-date { visibility: hidden; }
+  .rental-inbox:not([data-split=true]) .inbox-panel .inbox-trigger[aria-expanded=true] .inbox-date { visibility: visible; }
+}
 .inbox-filterbar .triage-action[aria-pressed=true] { background: var(--ux-selected); color: var(--foreground); }
 .inbox-reader .inbox-commands .triage-action:hover, .inbox-toolbar .triage-action:hover { background: var(--ux-hover); }
 .inbox-commands .triage-action:focus-visible, .inbox-filterbar .triage-action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -81,6 +89,10 @@
 .inbox-reader .notification-business-buttons, .inbox-reader .notification-business-links { vertical-align: middle; }
 .rental-inbox .inbox-triage_footer__RZvfS { border: none; background: transparent; padding-inline: var(--space-1); }
 @container triage (max-width: 540px) {
+  .rental-inbox .inbox-panel .inbox-triage_row___zfLG .inbox-triage_quick__yKPvs { display: none; }
+  .rental-inbox .inbox-panel .inbox-triage_row___zfLG .inbox-date { visibility: visible; }
+  .rental-inbox .inbox-triage_detailActions__hcIWc { gap: 4px; }
+  .rental-inbox .inbox-triage_detailActions__hcIWc kbd { display: none; }
   .inbox-toolbar .inbox-commands { flex-wrap: nowrap; min-height: 36px; }
   .inbox-toolbar .inbox-triage_tabs__fJaJq { gap: 18px; }
   .inbox-filterbar { padding: 10px 8px; }

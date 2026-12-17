@@ -14,7 +14,7 @@ import { ActionButton, Alert, Button, Empty } from '../../components/ui';
 import { QueryState } from '../../components/QueryState';
 import { agentTaskContainerKeyForCore, canReadAgentTaskSource, type PlatformAgentTaskSource } from './agent-task-sources';
 import { agentTaskSourcesForView, type AgentTaskCollectionView, type AgentTaskSourceBinding } from './agent-task-collection-scope';
-import { agentTaskCollectionLocationScope, useAgentTaskCollectionLocation, type AgentTaskCollectionLocation } from './agent-task-collection-location';
+import { agentTaskCollectionLocationScope, useAgentTaskCollectionLocation, useAgentTaskCollectionViewLink, type AgentTaskCollectionLocation } from './agent-task-collection-location';
 import { supportsAgentTaskAttention } from './agent-task-attention-source';
 import { useAdminRuntime, useAdminSession } from '../../runtime';
 import { WorkspaceHeaderActiveContext } from '../../components/workspace/WorkspaceHeaderContext';
@@ -63,7 +63,7 @@ export function AgentTaskCollection(props: { view?: AgentTaskCollectionView; cho
       action={<ActionButton variant="secondary" label={english ? 'Retry' : '重试'} disabled={cores.isFetching}
         onAction={() => cores.refetch({ throwOnError: true })} />} />}
     {sources.length ? <Suspense fallback={<p className="agent-source-empty" role="status">{locale === 'en-US' ? 'Reading task entry…' : '正在读取任务入口…'}</p>}>
-      <CollectionReaders key={owner} section={props.section} scopeKey={owner} view={view} sources={sources} directory={cores.data}
+      <CollectionReaders key={owner} section={props.section} chosen={chosen} scopeKey={owner} view={view} sources={sources} directory={cores.data}
         current={readCurrent} canReadSource={canReadSource} subscribeDirectory={cores.subscribeDirectory} presentation={presentation} />
     </Suspense> : cores.data && !unknown && <Empty description={requested.length ? (english
       ? 'No original task source is available to this member in this scope' : '当前成员在此范围内没有可读取的原任务来源')
@@ -76,7 +76,8 @@ type SourceBinding = AgentTaskSourceBinding & { grant: string | undefined;
   getter: PlatformAdminApplicationOptions['getCoreContainer'] };
 const sourceKey = (source: PlatformAgentTaskSource) => corePageKey(source.coreId, source.id);
 
-function CollectionReaders({ view, section, scopeKey, sources, directory, current, canReadSource, subscribeDirectory, presentation }: {
+function CollectionReaders({ view, section, chosen, scopeKey, sources, directory, current, canReadSource, subscribeDirectory, presentation }: {
+  chosen: string;
   section?: 'deliveries' | 'mandates';
   view: AgentTaskCollectionView; scopeKey: string; sources: readonly PlatformAgentTaskSource[]; directory?: CoreSessionContext;
   current(): boolean; canReadSource(source: PlatformAgentTaskSource): boolean; subscribeDirectory(listener: () => void): () => void;
@@ -85,7 +86,9 @@ function CollectionReaders({ view, section, scopeKey, sources, directory, curren
   const options = usePlatformApplication(), runtime = useAdminRuntime(), { locale } = useLocale();
   const {role} = useAssistantWork();
   const english = locale === 'en-US';
-  const roleQuery = role ? '&role=' + encodeURIComponent(role.id) : '';
+  const viewLink = useAgentTaskCollectionViewLink(chosen);
+  const target = (view: 'tasks' | 'attention') => role
+    ? { to: '/agent?view=' + view + '&role=' + encodeURIComponent(role.id) } : viewLink(view);
   const [, retryScopes] = useState(0);
   const mounted = useRef(false), activeBindings = useRef<ReadonlySet<SourceBinding>>(new Set());
   // Keep a failed source retired across descriptor refreshes. Only explicit
@@ -201,20 +204,20 @@ function CollectionReaders({ view, section, scopeKey, sources, directory, curren
     <div className="home-progress">
     {readers.some(({ source }) => supportsAgentTaskAttention(source)) && <section aria-label={english ? 'Needs attention' : '等我决定'}>
       <div className="agent-section-heading"><h2>{english ? 'Needs attention' : '等我决定'}</h2>
-        <Link to={'/agent?view=attention' + roleQuery}>{english ? 'View all' : '查看全部'}</Link></div>
+        <Link {...target('attention')}>{english ? 'View all' : '查看全部'}</Link></div>
       <Suspense fallback={<p role="status">{english ? 'Checking work items…' : '正在核对原事项…'}</p>}>
         <Attention scopeKey={`preview:${scopeKey}`} readers={readers} preview />
       </Suspense>
     </section>}
     <section aria-label={english ? 'In progress' : '正在推进'}>
       <div className="agent-section-heading"><h2>{english ? 'In progress' : '正在推进'}</h2>
-        <Link to={'/agent?view=tasks' + roleQuery}>{english ? 'My tasks' : '我的任务'}</Link></div>
+        <Link {...target('tasks')}>{english ? 'My tasks' : '我的任务'}</Link></div>
       <Tasks scopeKey={scopeKey} readers={readers} summary />
     </section>
     </div>
     <Deliveries scopeKey={scopeKey} readers={readers} />
     <Suspense fallback={null}>
-      <Recent scopeKey={scopeKey} readers={readers} preview />
+      <Recent scopeKey={scopeKey} readers={readers} preview chosen={chosen} />
     </Suspense>
     </>)}
   </>;

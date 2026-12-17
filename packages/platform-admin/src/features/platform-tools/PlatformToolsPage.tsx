@@ -37,6 +37,8 @@ export function usePlatformToolsTabs() {
   const epoch = runtime.currentSessionEpoch();
   const canDictionary = sessionVerified && Boolean(user?.tenantId && user.id) && canManagePlatformDictionaries(user);
   const canNumber = sessionVerified && canManagePlatformNumberRules(user);
+  const dictionaryOwner = JSON.stringify([epoch, user?.tenantId, user?.id]);
+  const [dictionaryCount, setDictionaryCount] = useState<{ owner: string; total: number }>();
   const numbers = useQuery({ queryKey: ["platform-number-rules", epoch],
     queryFn: ({ signal }) => api.numberRules(signal), enabled: canNumber, meta: { liveRefresh: false } });
   const numberFilter = useListFilter(numbers.data, { fields: row => [row.name, row.code] });
@@ -119,8 +121,9 @@ export function usePlatformToolsTabs() {
   }
 
   const items = [];
-  if (canDictionary && user) items.push({ key: "dictionaries", label: t("数据字典"), children:
-    <DictionaryWorkspace key={JSON.stringify([epoch, user.tenantId, user.id])} user={user} />
+  if (canDictionary && user) items.push({ key: "dictionaries", label: dictionaryCount?.owner === dictionaryOwner
+    ? `${t("数据字典")} ${dictionaryCount.total}` : t("数据字典"), children:
+    <DictionaryWorkspace key={dictionaryOwner} user={user} ownerKey={dictionaryOwner} reportCount={setDictionaryCount} />
   });
   if (canNumber) items.push({ key: "numbers", label: `${t("编号规则")} ${numbers.data?.length ?? 0}`, children:
     <QueryState loading={numbers.isLoading} error={numbers.error} onRetry={() => numbers.refetch({ throwOnError: true })}>

@@ -29,7 +29,9 @@ function DictionaryIcon({ group }: { group: Group }) {
   return <span className="uxd-symbol" aria-hidden="true" data-tone={tone}><Icon size={17}/></span>;
 }
 
-export function DictionaryWorkspace({ user }: { user: AuthUser }) {
+export function DictionaryWorkspace({ user, ownerKey, reportCount }: {
+  user: AuthUser; ownerKey: string; reportCount(value?: { owner: string; total: number }): void;
+}) {
   const { t } = useLocale();
   const { message } = App.useApp();
   const runtime = useAdminRuntime(), api = usePlatformToolsApi();
@@ -52,6 +54,11 @@ export function DictionaryWorkspace({ user }: { user: AuthUser }) {
   const filter = useListFilter(list.data, { fields: row => [row.name, row.code] });
   const { compact, toggle } = useCompactList();
   const revoked = denied || forbidden(list.error);
+  const total = !revoked && list.isSuccess ? list.data.length : undefined;
+  useLayoutEffect(() => {
+    reportCount(total === undefined ? undefined : { owner: ownerKey, total });
+    return () => reportCount(undefined);
+  }, [ownerKey, total, reportCount]);
   useLayoutEffect(() => {
     if (revoked) { setEditor(undefined); flight.current?.abort(); }
   }, [revoked]);

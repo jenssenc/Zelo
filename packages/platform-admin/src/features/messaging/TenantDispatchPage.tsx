@@ -118,7 +118,7 @@ function DispatchWorkspace({ renderHeader, description = "查看当前租户的�
           update({ sort: rules.join(",") || undefined });
         } : undefined}
         locale={{ emptyText: !page && records.error ? <QueryState loading={false} error={records.error} onRetry={retry}>{null}</QueryState>
-          : <EmptyScene compact scene="empty" title={t(filtered ? "没有符合条件的寄件" : "暂无寄件记录")}
+          : <EmptyScene compact scene={filtered ? "search" : "empty"} title={t(filtered ? "没有符合条件的寄件" : "暂无寄件记录")}
           action={filtered && <Button onClick={() => {
             setQuery({ page: 1, pageSize: query.pageSize, sort: query.sort }); searchBox.current?.focus();
           }}>{t("清除筛选")}</Button>} /> }}

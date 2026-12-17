@@ -1,5 +1,5 @@
 /** 邮件预览复用原UIArc抽屉与Tabs，srcDoc为服务端安全模板并禁止脚本/导航。 */
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { TenantDispatchRow, TenantDispatchStatus } from "@rental-os/platform-contracts";
 import { useLocale } from "../../app/locale";
@@ -29,9 +29,11 @@ export function DispatchDetail({ selected, onClose, businessScopeLabel = "业务
   const api = useTenantMessagingApi();
   const allowed = sessionVerified && !!tenant?.tenantId && hasTenantMessagingPermission(user, "system:integration:manage");
   const lastChannel = useRef(selected?.channel);
+  const [tab, setTab] = useState<string>();
+  useLayoutEffect(() => { setTab(undefined); }, [selected?.source, selected?.id, selected?.channel]);
   useLayoutEffect(() => { if (selected) lastChannel.current = selected.channel; }, [selected]);
   const email = (selected?.channel ?? lastChannel.current) === "email";
-  const identity = [runtime.currentSessionEpoch(), tenant?.tenantId, user?.id, selected?.source, selected?.id, selected?.channel];
+  const identity = [runtime.currentSessionEpoch(), tenant?.tenantId, user?.id, user?.tenantMembership, selected?.source, selected?.id, selected?.channel];
   const detail = useQuery({ queryKey: ["tenant-dispatch-detail", ...identity], gcTime: 0, retry: false, refetchOnWindowFocus: false,
     enabled: allowed && Boolean(selected), queryFn: async ({ signal }) => {
       if (!selected) throw Error("DISPATCH_UNAVAILABLE");
@@ -65,7 +67,10 @@ export function DispatchDetail({ selected, onClose, businessScopeLabel = "业务
         </div>}
         {data.status === "sent" && <p className={styles.note}><Info size={15} aria-hidden="true"/>{t("已受理表示邮箱或短信服务器接受请求，不代表收件人已收到或阅读。")}</p>}
         {data.channel === "email" && !data.renderedHtml && <p className={styles.note}>{t("此历史邮件仅保留正文，未保存邮件样式。")}</p>}
-        <Tabs className="uxd-section-tabs" defaultActiveKey={data.status === "delivery_uncertain" ? "delivery" : undefined} items={[
+        <Tabs className="uxd-section-tabs" activeKey={tab === "delivery" || tab === "text" ? tab
+          : tab === "preview" && data.channel === "email" && data.renderedHtml ? tab
+          : data.status === "delivery_uncertain" ? "delivery" : data.channel === "email" && data.renderedHtml ? "preview" : "text"}
+          onChange={setTab} items={[
           ...(data.channel === "email" && data.renderedHtml ? [{ key: "preview", label: t("邮件预览"), children:
             <iframe className={styles.email} title={t("邮件内容预览")} sandbox="" referrerPolicy="no-referrer" srcDoc={data.renderedHtml} /> }] : []),
           { key: "text", label: t("正文"), children: <div className={styles.text}>{data.renderedText}</div> },

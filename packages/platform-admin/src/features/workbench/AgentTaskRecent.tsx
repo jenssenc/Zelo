@@ -16,7 +16,7 @@ import { AGENT_TASK_METADATA_READ_WINDOW_MS, InvalidAgentRecentTaskLocators, age
   agentTaskSearchQuery, agentTaskSourceIsInitiatorOnly, canReadAgentTaskSource, readAgentRecentTasks, resolveAgentTaskDestination, type AgentRecentTaskLocator,
   type PlatformAgentTaskSource } from './agent-task-sources';
 import type { AgentTaskSourceBinding } from './agent-task-collection-scope';
-import { useAgentTaskCollectionFilters, type AgentTaskCollectionLocation } from './agent-task-collection-location';
+import { useAgentTaskCollectionFilters, useAgentTaskCollectionViewLink, type AgentTaskCollectionLocation } from './agent-task-collection-location';
 import { subscribeAgentTaskAttentionChanges } from './agent-task-attention-source';
 import { AGENT_RECENT_TASK_LIMIT, agentRecentTaskKey, subscribeAgentRecentTaskLocations } from './agent-task-recent-locators';
 import { useAgentCapabilityDirectory } from './useAgentCapabilities';
@@ -99,10 +99,12 @@ const statuses: { [K in AiTaskStatusDraft]: [string, string] } = {
   partially_succeeded: ['部分完成', 'Partly completed'], failed: ['失败', 'Failed'],
 };
 
-export function AgentTaskRecent({ readers, scopeKey, preview = false, presentation }: {
+export function AgentTaskRecent({ readers, scopeKey, preview = false, presentation, chosen = '*' }: {
+  chosen?: string;
   readers: readonly AgentTaskSourceBinding[]; scopeKey: string; preview?: boolean; presentation?: AgentTaskCollectionLocation;
 }) {
   const options = usePlatformApplication(), cores = useCoreSession(), capabilities = useAgentCapabilityDirectory();
+  const viewLink = useAgentTaskCollectionViewLink(chosen);
   const runtime = useAdminRuntime(), session = useAdminSession(), queryClient = useQueryClient(), navigate = useNavigate();
   const { locale } = useLocale(), text = (zh: string, en: string) => locale === 'en-US' ? en : zh;
   const epoch = runtime.currentSessionEpoch(), tenantId = session.tenant?.tenantId, subjectId = session.user?.id;
@@ -299,7 +301,7 @@ export function AgentTaskRecent({ readers, scopeKey, preview = false, presentati
     label={text('打开原任务', 'Open original task')} onAction={() => open(row)} />;
   if (preview) return <section aria-label={text('最近打开', 'Recently opened')}>
     <div className="agent-section-heading"><h4>{text('最近打开', 'Recently opened')}</h4>
-      <Link to="/agent?view=recent">{text('查看最近任务', 'View recent tasks')}</Link></div>
+      <Link {...viewLink('recent')}>{text('查看最近任务', 'View recent tasks')}</Link></div>
     {sourceWarnings}
     {rows.length ? <ul className="agent-work-list" aria-busy={refreshing}>{rows.map(row => <li key={row.rowKey}>
       <div><span>{title(row)}</span><p>{entries[row.index].title} · {text(...statuses[row.task.status])} · {new Date(row.openedAt).toLocaleString(locale)}</p></div>

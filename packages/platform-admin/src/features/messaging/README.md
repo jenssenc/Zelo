@@ -4,6 +4,8 @@
 
 [寄件清单](TenantDispatchPage.tsx)按当前成员、租户和会话隔离原筛选及分页。[详情](DispatchDetail.tsx)核对来源、编号和渠道，退出回到原列表。待发送、等待回执或结果未明时可重读原投递，不触发重发。受理不等于送达，失权撤下正文。
 
+重读同一封寄件时保留当前阅读页签，切换记录后重新选择默认页。缺少原邮件样式时仅显示仍可读取的正文和投递信息。
+
 `AcceptOperatorInvitationPage`、`OperatorInvitations`、`TenantDispatchPage` 和 `CustomerSupportPage` 复用原 React / UIArc 表单、列表、抽屉、邮件布局与共享动效。原后台的邀请、寄件、客服入口消费这些组件。
 
 ## 接入
