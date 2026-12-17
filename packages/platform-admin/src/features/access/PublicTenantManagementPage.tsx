@@ -46,6 +46,7 @@ const statusMeta = {
 } as const;
 
 type Editor<Tenant> = { type: "create" } | { type: "edit"; tenant: Tenant } | { type: "status"; tenant: Tenant } | undefined;
+const tenantFields = (row: PlatformTenantSummary) => [row.tenantName, row.tenantCode];
 export function PublicTenantManagementPage<Tenant extends PlatformTenantSummary = PlatformTenantSummary>({
   Heading = ManagementPageHeading, business, form: providedForm, routeEdit = false, routeStatus = false, coreAccess = true,
 }: { Heading?: ManagementHeading; business?: PublicTenantBusiness<Tenant>; form?: FormInstance<Record<string, unknown>>; routeEdit?: boolean; routeStatus?: boolean; coreAccess?: boolean }) {
@@ -63,7 +64,7 @@ export function PublicTenantManagementPage<Tenant extends PlatformTenantSummary 
   const tenants = useQuery({ queryKey: key, queryFn: ({ signal }) => business
     ? business.tenants(signal) : api.tenants(signal) as Promise<Tenant[]>, meta: { liveRefresh: false } });
   const rows = useMemo(() => (tenants.data ?? []).filter(tenant => tenant.tenantCode !== "platform" && (filter === "all" || tenant.tenantStatus === filter)), [tenants.data, filter]);
-  const tenantFilter = useListFilter(rows, { fields: row => [row.tenantName, row.tenantCode] });
+  const tenantFilter = useListFilter(rows, { fields: tenantFields });
   const canCreate = canManagePublicResource(user, "saas", "system:tenant:bootstrap");
   function current() { const signal = life.current(); business?.assertCurrent(); return signal; }
   const refresh = () => queryClient.invalidateQueries({ queryKey: key }, { throwOnError: true });

@@ -15,6 +15,8 @@ import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { usePlatformSettingsApi } from "./client";
 import { canReadOrganizations, canWriteOrganizations } from "./platformSettingsAccess";
 
+const organizationFields = (row: OrganizationSummary) => [row.name, row.code];
+
 export function useOrganizationsQuery() {
   const api = usePlatformSettingsApi();
   const runtime = useAdminRuntime();
@@ -35,16 +37,19 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
   const api = usePlatformSettingsApi();
   const queryClient = useQueryClient();
   const organizations = useOrganizationsQuery();
-  const filter = useListFilter(organizations.data, { fields: row => [row.name, row.code] });
+  const filter = useListFilter(organizations.data, { fields: organizationFields });
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<OrganizationSummary>();
   const [form] = Form.useForm<SaveOrganizationRequest>();
   const pending = useRef<Promise<OrganizationSummary> | null>(null);
   const epoch = runtime.currentSessionEpoch();
   const canWrite = sessionVerified && canWriteOrganizations(user);
+  const byId = useMemo(() => new Map(organizations.data?.map(row => [row.id, row])), [organizations.data]);
+  const parentOptions = useMemo(() => (organizations.data ?? []).filter(row => row.id !== editing?.id)
+    .map(row => ({ value: row.id, label: row.name })), [organizations.data, editing?.id]);
   const source = useMemo(() => editing
-    ? organizations.data?.find(row => row.id === editing.id)
-    : { tenantId: user?.tenantId, type: "store", code: "", name: "", status: "enabled" }, [editing, organizations.data, user?.tenantId]);
+    ? byId.get(editing.id)
+    : { tenantId: user?.tenantId, type: "store", code: "", name: "", status: "enabled" }, [editing, byId, user?.tenantId]);
   const isCurrent = useServerFormSync(form, source, () => {
     if (source) form.setFieldsValue(source as SaveOrganizationRequest);
   }, `${epoch}:${open}:${editing?.id ?? "new"}`);
@@ -112,7 +117,7 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
         dataSource={filter.rows} pagination={filter.pagination} columns={[
           { title: t("组织"), render: (_, record) => <><b>{record.name}</b><br /><span className="muted">{record.code}</span></> },
           { title: t("类型"), dataIndex: "type", render: value => <Tag>{t(String(value))}</Tag> },
-          { title: t("上级组织"), dataIndex: "parentId", render: value => organizations.data?.find(row => row.id === value)?.name ?? t("根组织") },
+          { title: t("上级组织"), dataIndex: "parentId", render: value => byId.get(value)?.name ?? t("根组织") },
           { title: t("状态"), render: (_, record) => <Switch checked={record.status === "enabled"} disabled={!canWrite || save.isPending || status.isPending}
             loading={status.isPending} onChange={enabled => { void status.mutateAsync({ id: record.id, enabled }).catch(() => undefined); }} /> },
           { title: t("操作"), render: (_, record) => <Button type="link" icon={<EditOutlined />} disabled={!canWrite || status.isPending} onClick={() => edit(record)}>{t("编辑")}</Button> }
@@ -129,7 +134,7 @@ export function OrganizationsPage({ embedded = false, onSaved }: { embedded?: bo
           { value: "operator", label: t("营运中心") }, { value: "car_shop", label: t("业务公司") },
           { value: "store", label: t("门店") }, { value: "station", label: t("履约点") }
         ]} /></Form.Item>
-        <Form.Item name="parentId" label={t("上级组织")}><Select allowClear options={(organizations.data ?? []).filter(row => row.id !== editing?.id).map(row => ({ value: row.id, label: row.name }))} /></Form.Item>
+        <Form.Item name="parentId" label={t("上级组织")}><Select allowClear options={parentOptions} /></Form.Item>
         <Form.Item name="status" label={t("状态")}><Select options={[{ value: "enabled", label: t("启用") }, { value: "disabled", label: t("停用") }]} /></Form.Item>
       </Form>
     </Drawer>

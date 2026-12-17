@@ -5,7 +5,7 @@ import { RoleScope } from "@rental-os/platform-contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Col, Row, Typography } from "antd";
 import { KeyRound, LockKeyhole, Mail, Pencil } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLocale } from "../../app/locale";
 import { formSnapshotFingerprint } from "../../forms";
@@ -43,6 +43,11 @@ export interface PublicUserBusinessAccess {
   invitations(props: { open: boolean; onClose(): void; roles: SystemRoleRow[] }): ReactNode;
 }
 
+const accountSearch = {
+  fields: (row: SystemUserRow) => [row.account, row.displayName, row.phone, row.organizationName],
+  status: (row: SystemUserRow) => row.isActive ? "active" : "disabled"
+};
+
 export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, business, routeEdit = false, routeAction = false }: {
   Heading?: ManagementHeading; business?: PublicUserBusinessAccess; routeEdit?: boolean; routeAction?: boolean;
 }) {
@@ -54,7 +59,7 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
   const organizations = useQuery({ queryKey: [...key, "organizations"], queryFn: ({ signal }) => api.organizations(signal), meta: { liveRefresh: false } });
   const users = useQuery({ queryKey: [...key, "users"], queryFn: ({ signal }) => api.users(signal), meta: { liveRefresh: false } });
   const roles = useQuery({ queryKey: [...key, "roles"], queryFn: ({ signal }) => api.roles(signal), meta: { liveRefresh: false } });
-  const accountFilter = useListFilter(users.data, { fields: row => [row.account, row.displayName, row.phone, row.organizationName], status: row => row.isActive ? "active" : "disabled" });
+  const accountFilter = useListFilter(users.data, accountSearch);
   const [form] = Form.useForm<AccountForm>();
   const [editing, setEditing] = useState<SystemUserRow>();
   const [drawerOpen, setDrawerOpen] = useState(false), [invitationOpen, setInvitationOpen] = useState(false);
@@ -63,7 +68,7 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
   const pending = useRef<Promise<SystemUserRow> | null>(null);
   const baseline = useRef<string | undefined>(undefined);
   const routeOpened = useRef<string | undefined>(undefined), navigate = useNavigate(), { id } = useParams();
-  const activeRoles = (roles.data ?? []).filter(role => role.isActive);
+  const activeRoles = useMemo(() => (roles.data ?? []).filter(role => role.isActive), [roles.data]);
   const defaultRoleId = activeRoles.find(role => role.scope === RoleScope.Store && !role.fixedAllPermissions)?.id
     ?? activeRoles.find(role => !role.fixedAllPermissions)?.id ?? activeRoles[0]?.id;
   const loading = organizations.isLoading || users.isLoading || roles.isLoading || Boolean(business?.loading);
