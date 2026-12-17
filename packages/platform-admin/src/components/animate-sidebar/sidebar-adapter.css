@@ -743,7 +743,7 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
   & [data-sidebar="menu"].business-space-menu { padding-block-start: 0; border: 0; }
   & [data-sidebar="menu-button"].business-space-trigger { border-radius: var(--rental-ui-radius-container); box-shadow: 0 2px 6px rgb(0 0 0 / 3%); }
   & .business-space-mark { background: var(--rental-sidebar-selected-bg); color: var(--rental-sidebar-selected-ink); width: 31px; height: 31px; }
-  & .business-space-mark[data-scoped] { color: var(--ux-jade); background: color-mix(in srgb,var(--ux-jade) 10%,transparent); }
+  & .business-space-mark[data-scoped] { color: var(--ux-jade); background: var(--rental-sidebar-selected-bg); }
   & .assistant-nav-icon { width: 21px; height: 21px; flex: none; margin-inline: -2px; }
 }
 :root[data-theme="dark"] .tenant-wordmark { content: url("/brand/zelo-wordmark-white.svg"); }

@@ -1,5 +1,5 @@
 /** 每个来源独立读取原目录/范围，失效立即隐藏；不把跨Core选择当成联合授权。 */
-import { ChevronRight, ClipboardList, FileCheck2, RefreshCw } from "lucide-react";
+import { Building2, ChevronRight, ClipboardList, ListTodo, RefreshCw, Route } from "lucide-react";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -108,6 +108,7 @@ function WorkResults({ source, query, presentation, sourceTitle, expectedContain
   const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), runtime = useAdminRuntime(), { locale } = useLocale();
   const { getCoreContainer } = usePlatformApplication();
   const [position, setPosition] = useState<{ page: number; cursors: Array<string | undefined> }>({ page: 0, cursors: [undefined] });
+  const [expanded, setExpanded] = useState(false);
   const limit = 10, offset = position.page * limit, cursor = position.cursors[position.page], live = useRef(host); live.current = host;
   const active = useRef(true);
   useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
@@ -137,26 +138,31 @@ function WorkResults({ source, query, presentation, sourceTitle, expectedContain
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   if (presentation !== "table") {
     const featured = presentation === "featured";
-    const more = rows.length > 3 || result.data?.hasMore;
+    const limitShown = featured ? 2 : 3;
+    const more = rows.length > limitShown || result.data?.hasMore;
     return <section className={featured ? "home-priority" : "home-source"} aria-label={sourceTitle}>
       <div className={featured ? "home-section-title" : "home-source-title"}>
+        {!featured && <ListTodo aria-hidden="true"/>}
         <h2 title={sourceTitle}>{featured ? text("业务待办", "Pending work") : sourceTitle}
           {rows.length > 0 && <small>{rows.length}{result.data?.hasMore ? "+" : ""}</small>}
         </h2>
         <button className="home-reload" type="button" aria-label={text("刷新", "Refresh") + " " + sourceTitle} disabled={busy}
           onClick={() => void result.refetch()}><RefreshCw size={14} /></button>
+        {featured && rows.length > limitShown && <button type="button" className="home-expand" aria-expanded={expanded}
+          onClick={() => setExpanded(value => !value)}>{expanded ? text("收起", "Show less")
+            : text(`再看 ${rows.length - limitShown} 项`, `Show ${rows.length - limitShown} more`)}</button>}
         {(featured || more) && <button type="button" className="home-more" onClick={() => {
           if (current()) host.navigate("/work?view=tasks");
         }}>{text("查看全部", "View all")}<ChevronRight size={14} /></button>}
       </div>
       <div className={featured ? "home-work-card" : undefined}>
         <QueryState loading={result.isPending} error={result.error} onRetry={result.refetch}>
-          {rows.length ? <ul className="home-business-list">{rows.slice(0, 3).map((item, index) => <li key={item.id}>
-            <span className="home-job-icon" aria-hidden="true">{index === 0 ? <FileCheck2 /> : <ClipboardList />}</span>
+          {rows.length ? <ul className="home-business-list">{rows.slice(0, expanded ? rows.length : limitShown).map((item, index) => <li key={item.id}>
+            <span className="home-job-icon" aria-hidden="true">{index === 0 ? <Route /> : <ClipboardList />}</span>
             <div><strong>{item.title}</strong>{item.description && <p>{item.description}</p>}
-              {featured && rows.length < 3 && <small>{sourceTitle}</small>}</div>
+              {featured && <small><span className="home-item-source"><Building2 size={15} aria-hidden="true"/>{sourceTitle}</span></small>}</div>
             <Button size="small" type={index === 0 && featured ? "primary" : "default"} disabled={busy || !href(item.to)}
-              onClick={() => { const target = href(item.to); if (target) host.navigate(target); }}>{text("处理", "Open")}</Button>
+              onClick={() => { const target = href(item.to); if (target) host.navigate(target); }}>{text("查看详情", "Details")}</Button>
           </li>)}</ul> : <p className="agent-source-empty">{text("当前范围没有待处理事项", "No pending work in this scope")}</p>}
         </QueryState>
       </div>

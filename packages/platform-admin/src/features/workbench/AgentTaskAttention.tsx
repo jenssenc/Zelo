@@ -5,6 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { ClipboardList, FileCheck2, RefreshCw } from 'lucide-react';
+import { AssistantMark } from '../../components/AssistantMark';
 import { corePageKey, corePageText } from '@rental-os/core-contracts';
 import { CoreAiTaskWorkspaceReferenceSchema } from '@rental-os/core-contracts/ai';
 import { AI_TASK_STATUSES_DRAFT, aiTaskAttentionOriginals, projectAiTaskAttentionItem, type AiTaskAttentionItem,
@@ -338,16 +339,19 @@ function AttentionResults({ source, bindingGeneration, scopeKey, preview, contai
       {page && <>
         {(page.incomplete || needsRecheck) && <Alert type="warning" title={text('部分原事项或续页需重新核对', 'Some original items or the next page need checking')}
           action={<Button disabled={busy} onClick={retry}>{text('重试', 'Retry')}</Button>} />}
-        {preview ? rows.length ? <ul className="home-business-list" aria-busy={busy}>{rows.map(item => {
+        {preview ? rows.length ? <ul className="home-business-list" aria-busy={busy}>{rows.map((item, index) => {
           const original = originalPage && !item.additionalOriginals?.length ? item.original : undefined;
+          const profile = assistant.profile(source.coreId, item.task);
           const count = 1 + (item.additionalOriginals?.length ?? 0);
           return <li key={JSON.stringify([item.task.taskId, item.task.revision, item.original.kind, item.original.id, item.original.revision])}>
             <span className="home-job-icon" aria-hidden="true">{item.original.kind === "approval" ? <FileCheck2/> : <ClipboardList/>}</span>
             <div><strong>{source.sceneLabels?.[item.task.sceneCode] ? corePageText(source.sceneLabels[item.task.sceneCode], locale) : item.task.sceneCode}</strong>
               <p>{count === 1 ? text(...agentTaskAttentionLabels[item.original.kind]) : text(`${count} 项原事项待核对`, `${count} items to review`)}</p>
-              <small>{item.task.taskId}{original?.expiresAt && <> · {text('截止', 'Due')} {new Date(original.expiresAt).toLocaleString(locale)}</>}</small>
+              <small title={item.task.taskId}>{profile ? <span className="home-item-source">
+                <AssistantMark icon={profile.icon} size={16}/>{profile.name}</span> : item.task.taskId}
+                {original?.expiresAt && <> · <time dateTime={original.expiresAt}>{text('截止', 'Due')} {new Date(original.expiresAt).toLocaleString(locale)}</time></>}</small>
             </div>
-            <ActionButton variant="secondary" disabled={busy} label={original ? text('查看原事项', 'Review item') : text('打开原任务', 'Open task')}
+            <ActionButton variant={index === 0 ? "primary" : "secondary"} disabled={busy} label={original ? text('查看原事项', 'Review item') : text('打开原任务', 'Open task')}
               onAction={() => open(item, original)} />
           </li>;
         })}</ul> : <p className="agent-source-empty">{page.incomplete || needsRecheck

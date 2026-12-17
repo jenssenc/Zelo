@@ -206,13 +206,13 @@ function CollectionReaders({ view, section, chosen, scopeKey, sources, directory
       <div className="agent-section-heading"><h2>{english ? 'Needs attention' : '等我决定'}</h2>
         <Link {...target('attention')}>{english ? 'View all' : '查看全部'}</Link></div>
       <Suspense fallback={<p role="status">{english ? 'Checking work items…' : '正在核对原事项…'}</p>}>
-        <Attention scopeKey={`preview:${scopeKey}`} readers={readers} preview />
+        <div className="home-work-card"><Attention scopeKey={`preview:${scopeKey}`} readers={readers} preview /></div>
       </Suspense>
     </section>}
     <section aria-label={english ? 'In progress' : '正在推进'}>
       <div className="agent-section-heading"><h2>{english ? 'In progress' : '正在推进'}</h2>
-        <Link {...target('tasks')}>{english ? 'My tasks' : '我的任务'}</Link></div>
-      <Tasks scopeKey={scopeKey} readers={readers} summary />
+        <Link {...target('tasks')}>{english ? 'View all' : '查看全部'}</Link></div>
+      <div className="home-work-card"><Tasks scopeKey={scopeKey} readers={readers} summary /></div>
     </section>
     </div>
     <Deliveries scopeKey={scopeKey} readers={readers} />

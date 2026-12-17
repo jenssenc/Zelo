@@ -4,8 +4,8 @@ import { Modal } from "../../components/ui";
 import { Form } from "../../components/ui";
 import { Alert } from "../../components/ui";
 import { Input } from "../../components/ui";
-import { Button, PasswordField, SaveButton, Tabs, Dropdown, useFeedback } from "../../components/ui";
-import { Building2, ChevronDown, Globe, LockKeyhole, ShieldCheck, UserRound } from "lucide-react";
+import { Button, PasswordField, SaveButton, Tabs, useFeedback } from "../../components/ui";
+import { Building2, LockKeyhole, ShieldCheck, UserRound } from "lucide-react";
 import { LoginIllustration } from "./LoginIllustration";
 import loginStyles from "@/registry/blocks/login-centered/login-centered.module.css";
 import { AuthCodePreview } from "./AuthCodePreview";
@@ -22,7 +22,7 @@ import { useLocale } from "../../app/locale";
 import { createThemeConfig, useAppearance } from "../../app/theme";
 import { applyArcThemeTokens, getArcPalette } from "../../app/arcTokens";
 import { resolveLoginPrimaryColor } from "../../app/designTokens";
-import { AppearanceSwitcher } from "../../components/AppearanceSwitcher";
+import { LoginHeader } from "./LoginHeader";
 import { resolveLoginTenantCode } from "./login-entry";
 import attributionStyles from "./LoginAttribution.module.css";
 
@@ -67,7 +67,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, expired, 
   const [form] = Form.useForm<LoginValues>();
   const [demoPasswordForm] = Form.useForm<DemoPasswordValues>();
   const { toast } = useFeedback();
-  const { locale, setLocale, t } = useLocale();
+  const { locale, t } = useLocale();
   const { mode, accentGradient } = useAppearance();
   const stageRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<HTMLElement>(null);
@@ -81,7 +81,6 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, expired, 
   const [loginError, setLoginError] = useState<string | undefined>(undefined);
   const [loginMode, setLoginMode] = useState<"password" | "code" | "reset">("password");
   const [loggingIn, setLoggingIn] = useState(false);
-  const [failedLogo, setFailedLogo] = useState<string>();
   const submittedBrand = useRef<{ tenantCode: string; brand?: AdminLoginBrand } | undefined>(undefined);
   const [startingProvider, setStartingProvider] = useState<string>();
   const [providerPreview, setProviderPreview] = useState<"enterprise" | "wechat">();
@@ -142,7 +141,6 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, expired, 
   const tenantLockedButUnresolved = isTenantLocked && Boolean(loadTenantBrand) && publicBootstrap.isFetched && !tenantBrand;
   const loginBrandName = tenantBrand?.merchant.name?.trim() || brandName;
   const loginBrandLogo = tenantBrand?.merchant.logoUrl?.trim() || brandLogo;
-  const platformBrand = loginBrandLogo === ADMIN_DEFAULT_LOGO || failedLogo === loginBrandLogo;
   const loginBranding = tenantBrand?.adminLogin;
   const showBrandTitle = loginBranding?.showTitle !== false;
   const showBrandDescription = loginBranding?.showDescription !== false;
@@ -256,25 +254,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, expired, 
           {/* The showcase is illustrative; authentication remains in the original form. */}
           <div className="login-card">
             <div className="login-card-form">
-              <header className="login-topline">
-              {/* One brand mark remains visible above the form at every width. */}
-              <div className={`login-brand login-brand--compact${platformBrand ? " login-brand--platform" : " login-brand--tenant"}`}>
-                {platformBrand ? <>
-                  <span className="zelo-brand-tile" aria-hidden="true" />
-                  <img src={mode === "dark" ? "/brand/zelo-wordmark-white.svg" : "/brand/zelo-wordmark-black.svg"} alt={ADMIN_BRAND_NAME} />
-                </> : <img key={loginBrandLogo} src={loginBrandLogo} alt={loginBrandName} onError={() => setFailedLogo(loginBrandLogo)} />}
-              </div>
-              <div className="login-appearance">
-                <Dropdown trigger={["click"]} menu={{ selectedKeys: [locale],
-                  items: [{ key: "zh-CN", label: "简体中文" }, { key: "en-US", label: "English" }],
-                  onClick: ({ key }) => setLocale(key === "en-US" ? "en-US" : "zh-CN") }}>
-                  <Button type="text" className="login-language" aria-label={t("切换语言")}>
-                    <Globe aria-hidden="true"/><span className="login-language-name">{locale === "en-US" ? "English" : "简体中文"}</span><ChevronDown aria-hidden="true"/>
-                  </Button>
-                </Dropdown>
-                <AppearanceSwitcher iconOnly />
-              </div>
-              </header>
+              <LoginHeader name={loginBrandName} logo={loginBrandLogo} />
               <div className="login-form-content">
               <div className="login-panel-heading">
                 <Typography.Title level={2}>{locale === "en-US" ? (loginMode === "reset" ? "Reset password" : expired ? "Sign in again" : "Sign in to your workspace")

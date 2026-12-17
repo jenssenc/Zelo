@@ -6,7 +6,7 @@ import { Button } from "../../components/ui";
 import styles from "./LoginIllustration.module.css";
 
 /** 登录前只展示岗位示例，原演示仍可进入。品牌内容沿当前租户的公开配置展示。 */
-export function LoginIllustration({ name, children, custom }: { name: string; children: ReactNode; custom: boolean }) {
+export function LoginIllustration({ name, children, custom, firstLogin }: { name: string; children?: ReactNode; custom?: boolean; firstLogin?: boolean }) {
   const { locale } = useLocale();
   const { mode } = useAppearance();
   const [demo, setDemo] = useState(false);
@@ -22,7 +22,8 @@ export function LoginIllustration({ name, children, custom }: { name: string; ch
   return <aside className={styles.scene}>
     <div className={styles.art}>
       <strong className={styles.company} title={name}>{name}</strong>
-      <div className={styles.welcome}>{greeting}<br/>{en ? "Welcome back" : "欢迎回到工作台"}</div>
+      <div className={styles.welcome}>{firstLogin ? en ? "Get started," : "从这里开始，" : greeting}<br/>
+        {firstLogin ? en ? "Work with your team" : "和团队一起工作" : en ? "Welcome back" : "欢迎回到工作台"}</div>
       <svg className={styles.route} viewBox="0 0 728 854" aria-hidden="true">
         <path d="M70 532 C-8 417 232 370 344 404 C452 436 440 484 392 470 C309 437 444 319 542 208"
           fill="none" stroke="currentColor" strokeWidth="1.6" strokeDasharray="6 8" strokeLinecap="round"/>
@@ -46,8 +47,8 @@ export function LoginIllustration({ name, children, custom }: { name: string; ch
       </div>)}
       <img className={styles.harbor} src={mode === "dark" ? "/brand/harbor-night.svg" : "/brand/harbor.svg"} alt=""/>
     </div>
-    <button type="button" className={styles.more} onClick={() => setDemo(true)}>
+    {children && <button type="button" className={styles.more} onClick={() => setDemo(true)}>
       {en ? "See the assistants at work" : "岗位助手工作示例"}<ChevronRight size={13} aria-hidden="true"/>
-    </button>
+    </button>}
   </aside>;
 }

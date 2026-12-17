@@ -5,6 +5,7 @@ import { useAssistantWork } from "./AgentResultWorkspace";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText } from 'lucide-react';
+import { AssistantMark } from '../../components/AssistantMark';
 import { useNavigate } from 'react-router-dom';
 import { coreOriginalReadPage, corePageKey, corePageText } from '@rental-os/core-contracts';
 import { AI_TASK_STATUSES_DRAFT, bindAiTaskMetadataWindow, isAiTaskMetadataPage, projectAiTaskMetadataWindow,
@@ -303,12 +304,16 @@ function TaskResults({ source, bindingGeneration, scopeKey, summary, filter, fil
       {text('返回第一页', 'Back to first page')}</Button>}
     <QueryState loading={checking} error={query.error} onRetry={retry}>
       {!query.error && !withdrawn && (summary ? <>
-        {rows.length ? <ul className="agent-work-list">{rows.slice(0, 3).map(row => <li key={row.taskId}>
-          <FileText className="home-task-icon" size={18} aria-hidden="true"/>
-          <div><span>{title(row)}</span><p>{new Date(row.updatedAt).toLocaleString(locale)}</p></div>
-          <DataTableStatus variant="soft" tone={tones[row.status]}>{text(...labels[row.status])}</DataTableStatus>
-          <ActionButton variant="secondary" disabled={busy} label={text('查看任务', 'Open task')} onAction={() => open(row)} />
-        </li>)}</ul> : <p className="agent-source-empty" role={checking ? 'status' : undefined}>{empty}</p>}
+        {rows.length ? <ul className="home-task-list">{rows.slice(0, 4).map(row => {
+          const profile = assistant.profile(source.coreId, row);
+          const updated = new Date(row.updatedAt).toLocaleString(locale);
+          return <li key={row.taskId}><button type="button" disabled={busy} onClick={() => selectTask(row)}
+            title={title(row) + ' · ' + updated} aria-label={[text('查看任务', 'Open task'), title(row), text(...labels[row.status]), updated].join(' · ')}>
+            {profile ? <AssistantMark icon={profile.icon} size={22}/> : <FileText className="home-task-icon" size={20} aria-hidden="true"/>}
+            <span>{source.sceneLabels?.[row.sceneCode] ? corePageText(source.sceneLabels[row.sceneCode], locale) : row.sceneCode}</span>
+            <DataTableStatus variant="soft" tone={tones[row.status]}>{text(...labels[row.status])}</DataTableStatus>
+          </button></li>;
+        })}</ul> : <p className="agent-source-empty" role={checking ? 'status' : undefined}>{empty}</p>}
       </> : <>
         <Table rowKey="taskId" dataSource={rows} loading={query.isFetching} refreshing={query.isFetching} onRefresh={retry}
           pagination={false} sorting={false} locale={{ emptyText: empty }} columns={[

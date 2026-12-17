@@ -226,7 +226,7 @@ button, input, textarea, select { font: inherit; }
 /* Same Menu engine, theme itemHeight (36px), icon/label spacing and inline indent as business navigation. */
 .sider-quick-nav .ant-menu { padding: 0; border-inline-end: 0; background: transparent; }
 .sider-quick-label { display: block; text-align: start; }
-.sider-quick-count { position: absolute; top: 50%; inset-inline-end: var(--space-3); transform: translateY(-50%); min-width: 24px; padding-inline: var(--space-2); border-radius: var(--rental-ui-radius-pill); background: color-mix(in oklab, var(--accent) 18%, var(--surface)); color: var(--accent); text-align: center; font-size: var(--rental-typography-meta-size); line-height: var(--rental-typography-meta-line-height); pointer-events: none; }
+.sider-quick-count { position: absolute; top: 50%; inset-inline-end: var(--space-3); transform: translateY(-50%); min-width: 24px; padding-inline: var(--space-2); border-radius: var(--rental-ui-radius-pill); background: var(--ux-selected); color: var(--accent-strong); text-align: center; font-size: var(--rental-typography-meta-size); line-height: var(--rental-typography-meta-line-height); pointer-events: none; }
 .sider-quick-divider { height: 1px; margin-top: var(--space-3); background: var(--rental-color-border-secondary); }
 /* 侧栏底色见 app/theme.tsx 的 SIDER_BG；变量落地前的那一帧回落到外壳底色。 */
 .app-sider {
@@ -1184,6 +1184,10 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 .login-form-content:has(.login-company) { padding-block-start: clamp(24px, 50svh - 345px, 200px); }
 .login-panel-heading h2 { margin: 0 !important; font-size: 28px !important; font-weight: 650 !important; line-height: 1.35 !important; letter-spacing: 0; overflow-wrap: anywhere; }
 .login-panel-heading { margin-bottom: clamp(22px, 3.4dvh, 40px); }
+.login-first-password { padding-block-start: clamp(24px, 50svh - 330px, 170px); }
+.login-first-password .login-panel-heading h2 { margin-bottom: 10px !important; }
+.login-first-password .login-panel-heading { margin-bottom: 20px; }
+.login-first-password .ant-input-affix-wrapper { width: 100%; }
 .login-expired { display: block; margin-top: 10px; color: var(--text-secondary); font-size: 14px; }
 .workspace-check > header > div { display: flex; align-items: center; gap: 12px; }
 .workspace-check > main > section { width: min(100%, 480px); }

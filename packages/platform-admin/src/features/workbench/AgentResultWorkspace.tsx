@@ -155,7 +155,11 @@ export function useAssistantWork() {
   const matches = (role: AssistantProfile, coreId: string, task: { sceneCode: string; sceneVersion: string }) =>
     role.skills.some(skill => skill.coreId === coreId && skill.configuration && skill.conversationScene?.code === task.sceneCode
       && skill.conversationScene.version === task.sceneVersion);
-  return { ...filter,
+  const profile = (coreId: string, task: { sceneCode: string; sceneVersion: string }) => {
+    const candidates = assistants.filter(role => matches(role, coreId, task));
+    return candidates.length === 1 ? candidates[0] : undefined;
+  };
+  return { ...filter, profile,
     scene: (coreId: string) => {
       const codes = new Set(filter.role?.skills.flatMap(skill => skill.coreId === coreId && skill.configuration && skill.conversationScene
         ? [skill.conversationScene.code] : []));
@@ -163,13 +167,7 @@ export function useAssistantWork() {
     },
     includes: (coreId: string, task: { sceneCode: string; sceneVersion: string }) =>
       !filter.role || matches(filter.role, coreId, task),
-    roleId: (coreId: string, task: { sceneCode: string; sceneVersion: string }) => {
-      const candidates = assistants.filter(role => matches(role, coreId, task));
-      return candidates.length === 1 ? candidates[0].id : undefined;
-    },
-    label: (coreId: string, task: { sceneCode: string; sceneVersion: string }) => {
-      const candidates = assistants.filter(role => matches(role, coreId, task));
-      return candidates.length === 1 ? candidates[0].name : undefined;
-    },
+    roleId: (...args: Parameters<typeof profile>) => profile(...args)?.id,
+    label: (...args: Parameters<typeof profile>) => profile(...args)?.name,
   };
 }

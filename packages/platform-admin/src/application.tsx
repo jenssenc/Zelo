@@ -8,6 +8,7 @@ import { coreNavigationEntries, coreOriginalReadPage, corePageKey, corePageText 
 import { AdminRuntimeProvider } from "./runtime";
 import { isTenantLoginAliasPath, resolveLoginTenantCode } from "./features/auth/login-entry";
 import { BrandIconProvider } from "./app/BrandIconProvider";
+import { resolveAdminBrandName, resolveAdminLogo } from "./app/branding";
 import { AdminUiProvider } from "./AdminUiProvider";
 import { PlatformShell, type PlatformShellProps } from "./PlatformShell";
 import { WorkspaceGoals } from "./features/workbench/WorkspaceGoals";
@@ -180,7 +181,8 @@ function ProtectedLayout() {
   if (!state.sessionVerified || !state.user) return <Navigate to="/login" replace state={{
     returnTo: location.pathname + location.search + location.hash, returnEpoch: session.currentSessionEpoch(), returnOwner: previousOwner.current,
   }} />;
-  if (state.user.mustChangePassword) return <PasswordChangeGate onChange={session.changePassword} />;
+  if (state.user.mustChangePassword) return <PasswordChangeGate key={session.currentSessionEpoch()} onChange={session.changePassword}
+    name={resolveAdminBrandName(state.tenant, state.user)} logo={resolveAdminLogo(state.tenant, state.user)} />;
   const hasBusinessMenu = Boolean(cores.data && coreNavigationEntries(pages ?? new Map(), cores.data, locale).length);
   return <WorkspaceGoals groups={coreWorkspaces} ready={!!cores.data && cores.isCurrent()}><AgentCapabilityDirectoryProvider key={session.currentSessionEpoch()} enabled={Boolean(options.agentPage || options.agentWorkspace
     && (options.agentWorkspaceChat || options.agentCapabilitySource || options.agentCapabilities?.length))}

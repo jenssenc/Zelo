@@ -6,6 +6,8 @@
 
 [登录状态与页面恢复](src/components/PageRecovery.tsx)在身份未确认时只展示核验和登录入口。会话过期提示来自原认证客户端的失效事件。页面加载或渲染失败时可回首页或重新加载，不自动重发业务请求。[读取反馈](src/components/QueryState.tsx)区分断线、超时、限流和失权，仅临时刷新失败可保留同范围旧内容。
 
+[首次改密](src/features/auth/PasswordChangeGate.tsx)和普通登录共用[品牌、语言与外观切换](src/features/auth/LoginHeader.tsx)。改密页仅使用已核身份的品牌信息，保留临时密码、强度和重复输入校验；不提供绕过改密进入后台的操作。
+
 [列表排序](src/components/ui/data-table/DataTableSortList.tsx)和[列设置](src/components/ui/data-table/DataTableViewOptions.tsx)在确认后生效。固定列不参与换序，恢复默认值使用该表的初始可见列。服务端分页表通过 `remoteSort` 反映实际请求条件，窄屏可提供 `compactRow`，与完整表共享数据和翻页。
 
 租户后台普通正文统一从上下文栏下方 16px 开始。通过公共 [PageStack](src/components/ui/PageStack.tsx) 组织区块，通过 [DataTableLabel](src/components/ui/data-table/DataTableLabel.tsx) 提供业务图标、色彩角色及可读名称。表格可用 initiallyHidden 声明初始收起的非关键列，用户可在显示列中恢复。侧栏默认 256px，收起 56px，主行 34px、子行 32px，行距 2px。不允许业务包覆盖外框、公共组件内部或主题。

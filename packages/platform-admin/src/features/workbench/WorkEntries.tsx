@@ -1,6 +1,7 @@
 /** 工作台只汇集原通知和审核入口；读取与办理仍由原页面负责，不建立消息或审批副本。 */
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
+import { ClipboardCheck } from "lucide-react";
 import { CoreScopeReferenceSchema, corePageText, isCoreVersionSupported, matchesCoreScope, type CoreRegisteredPage, type CoreScopeReference } from "@rental-os/core-contracts";
 import { usePlatformApplication } from "../../application-context";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
@@ -22,7 +23,7 @@ export function WorkEntries({ chosen, compact, kinds = ["notifications", "approv
   return <>{kinds.map(kind => {
     const selected = entries.filter(page => page.definition.workEntry?.kind === kind);
     if (compact && kind === "approvals") return <ul key={kind} className="home-approval-links" aria-label={text("审批入口", "Approvals")}>
-      {selected.map(page => <WorkEntry key={page.key} page={page} cores={cores} />)}
+      {selected.map(page => <WorkEntry key={page.key} page={page} cores={cores} compact />)}
     </ul>;
     return <ListSection key={kind} title={kind === "notifications" ? text("通知入口", "Notifications") : text("审批入口", "Reviews & approvals")}>
       {selected.length || kind === "notifications" && platformNotifications ? <ul className="workbench-links">
@@ -49,9 +50,9 @@ function PlatformNotificationEntry() {
   </li>;
 }
 
-type EntryProps = { page: CoreRegisteredPage<unknown>; cores: ReturnType<typeof useCoreSession> };
+type EntryProps = { page: CoreRegisteredPage<unknown>; cores: ReturnType<typeof useCoreSession>; compact?: boolean };
 
-function WorkEntry({ page, cores }: EntryProps) {
+function WorkEntry({ page, cores, compact }: EntryProps) {
   const { getCoreContainer } = usePlatformApplication(), runtime = useAdminRuntime();
   const { locale } = useLocale();
   const [attempt, retry] = useState(0);
@@ -69,11 +70,11 @@ function WorkEntry({ page, cores }: EntryProps) {
   const key = useSyncExternalStore(runtime.subscribe, readScope, readScope);
   if (key === null) return <li><span>{core?.name ?? page.coreId} · {corePageText(page.definition.title, locale)}</span>
     <Button onClick={() => { failed.current = false; retry(value => value + 1); }}>{locale === "en-US" ? "Retry" : "重试"}</Button></li>;
-  return <BoundWorkEntry key={`${attempt}:${key}`} page={page} cores={cores} container={JSON.parse(key)[0] ?? undefined}
+  return <BoundWorkEntry key={`${attempt}:${key}`} page={page} cores={cores} compact={compact} container={JSON.parse(key)[0] ?? undefined}
     matches={() => readScope() === key} onChanged={() => retry(value => value + 1)} />;
 }
 
-function BoundWorkEntry({ page, cores, container, matches, onChanged }: EntryProps & {
+function BoundWorkEntry({ page, cores, container, matches, onChanged, compact }: EntryProps & {
   container?: CoreScopeReference["container"]; matches(): boolean; onChanged(): void;
 }) {
   const { pages = new Map() } = usePlatformApplication();
@@ -90,8 +91,8 @@ function BoundWorkEntry({ page, cores, container, matches, onChanged }: EntryPro
     ?? cores.data?.cores.find(entry => entry.core.id === page.coreId)?.core.name ?? page.coreId;
   const label = scope.isPending ? text("读取中", "Loading") : scope.error ? text("重试", "Retry")
     : !scope.ready ? text("尚未就绪", "Not ready") : !supported ? text("需升级此 Core", "Core upgrade required") : text("打开", "Open");
-  return <li><span>{name} · {corePageText(page.definition.title, locale)}</span>
-    <Button disabled={scope.isPending || !scope.error && (!scope.ready || !supported)} onClick={() => {
+  return <li>{compact && <ClipboardCheck aria-hidden="true"/>}<span>{name} · {corePageText(page.definition.title, locale)}</span>
+    <Button type={compact ? "link" : "default"} disabled={scope.isPending || !scope.error && (!scope.ready || !supported)} onClick={() => {
       if (!active.current) return;
       if (!matches()) { onChanged(); return; }
       if (scope.error) { void scope.refetch(); return; }
