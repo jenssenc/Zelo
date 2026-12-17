@@ -140,6 +140,13 @@ export function resolveAdminPrimaryColor(value?: string | null) {
   return `#${expanded.toUpperCase()}`;
 }
 
+/** 未识别企业或未设置有效品牌色时，登录入口保持黑白主题。 */
+export function resolveLoginPrimaryColor(brandColor?: string | null) {
+  return HEX_COLOR_PATTERN.test(brandColor?.trim() ?? "")
+    ? resolveAdminPrimaryColor(brandColor)
+    : ADMIN_NEUTRAL_COLORS.light.foreground;
+}
+
 /**
  * 品牌色转 `r, g, b`（供登录页左栏渐变用 `rgba(var(--login-brand-rgb), alpha)`）。
  * 复用同一份十六进制校验，非法/缺省时回退品牌默认色，不把任意租户输入拼进 CSS。

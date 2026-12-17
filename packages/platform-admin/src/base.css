@@ -1152,8 +1152,9 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 .login-appearance button:is(:hover, :active):not(:disabled) { color: var(--foreground); background: var(--surface-muted); box-shadow: none; }
 .login-appearance button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .login-appearance button svg { width: var(--rental-icon-control-size, 16px); height: var(--rental-icon-control-size, 16px); stroke-width: var(--rental-icon-control-stroke, 1.75); }
-.login-workspace { min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; overflow-anchor: none; padding: 24px; }
-.login-card { display: grid; grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); width: 100%; min-height: calc(100dvh - 48px); gap: 24px; }
+.login-workspace { min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; overflow-anchor: none; scrollbar-gutter: stable both-edges; padding-block: 24px; }
+/* Count classic scrollbar gutters inside the same 24px margins as overlay scrollbars. */
+.login-card { display: grid; grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); width: 100%; min-height: calc(100% + var(--login-scroll-offset, 0px)); padding-inline: max(0px, 24px - (100vw - 100%) / 2); gap: 24px; }
 .login-card-form { display: flex; flex-direction: column; min-width: 0; padding: 20px 12px 0 clamp(12px, 2vw, 36px); }
 .login-brand { display: flex; align-items: center; color: var(--rental-color-text-heading); }
 /* Keep the small header wordmark bounded before theme tokens are injected. */
@@ -1167,7 +1168,9 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
   background: var(--accent-solid); border-radius: 11px;
 }
 .login-brand .zelo-brand-tile::after { content: ""; width: 84%; height: 84%; background: var(--accent-solid-foreground); mask: url("/brand/zelo-icon-white.svg") center / contain no-repeat; }
-.login-form-content { width: min(100%, 392px); align-self: center; margin-block: auto; padding-block: clamp(24px, 5dvh, 68px) 8px; }
+/* The heading and method track stay anchored regardless of form height. */
+.login-form-content { width: min(100%, 392px); align-self: center; padding-block: clamp(24px, 50svh - 382px, 168px) 8px; }
+.login-form-content:has(.login-company) { padding-block-start: clamp(24px, 50svh - 345px, 200px); }
 .login-panel-heading h2 { margin: 0 !important; font-size: 28px !important; font-weight: 650 !important; line-height: 1.35 !important; letter-spacing: 0; overflow-wrap: anywhere; }
 .login-panel-heading { margin-bottom: clamp(22px, 3.4dvh, 40px); }
 .login-card-form .arc-password-field button svg { width: var(--rental-icon-control-size, 16px); height: var(--rental-icon-control-size, 16px); }
@@ -1200,14 +1203,15 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 .login-demo-hints .ant-typography { margin-bottom: 8px; }
 .login-demo-accounts { display: flex; }
 .login-card-form .arc-form-item.ant-form-item { margin-bottom: clamp(18px, 2.8dvh, 32px); }
-.login-card-form .login-methods { margin-bottom: clamp(20px, 3.2dvh, 36px); }
+.login-card-form .login-methods { --rental-tabs-track-padding: 0px; margin-bottom: clamp(20px, 3.2dvh, 36px); }
+.login-methods > [data-overflow] [role="tablist"] { display: flex; }
 :is(.login-methods, .uxd-section-tabs) > [data-overflow] { background: transparent; width: 100%; border: none; border-radius: 0; box-shadow: inset 0 -1px var(--border); }
 :is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] { padding: 0; gap: 28px; }
 :is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] [role="tab"] { min-width: 0; min-height: 44px; padding: 0; border-radius: 0; font-size: 14px; }
 :is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] [role="tab"]:focus-visible { outline-offset: -2px; }
 :is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] [role="tab"][data-state="active"] { color: var(--foreground); font-weight: 600; }
 :is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tab"] > span[aria-hidden="true"] { border: none; border-radius: 0; background: transparent; box-shadow: inset 0 -2px var(--accent); }
-.login-submit { width: 100% !important; min-height: 44px; margin-top: 8px; font-size: 15px; }
+.login-card-form .login-submit { width: 100% !important; min-height: 44px; margin-top: 8px; font-size: 15px; }
 .login-brand-product { white-space: nowrap; }
 .login-brand-settings-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-2); }
 .login-brand-settings-heading label { font-weight: 500; cursor: pointer; }
@@ -1218,7 +1222,6 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
   .login-card { grid-template-columns: minmax(0, 1fr); }
   .login-panel-heading h2 { font-size: 24px !important; }
   .login-card-form { width: min(100%, 560px); justify-self: center; padding: 12px 32px; }
-  .login-card { min-height: calc(100dvh - 48px); }
 }
 .login-code-preview { display: grid; gap: var(--space-5); }
 .login-preview-links { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
@@ -1304,9 +1307,8 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
   .sider-drawer-trigger { top: 8px; left: 8px; }
   /* 窄屏内层卡片贴边留白收窄、去描边/阴影，避免"外框里还套一层卡片框"的双重边界感。 */
   .login-card { border: 0; box-shadow: none; border-radius: 0; }
-  .login-card-form { padding: 24px 24px 16px; }
-  .login-card { min-height: 100dvh; }
-  .login-form-content { padding-block: 32px 12px; }
+  .login-card-form { padding: 24px 0 16px; }
+  .login-card-form .login-form-content { padding-block: 32px 12px; }
   .login-appearance .login-language-name, .login-appearance .login-language svg:last-child, .login-appearance::before { display: none; }
   .login-brand.login-brand--platform > img { height: 26px; }
   .login-brand .zelo-brand-tile { width: 33px; height: 33px; }

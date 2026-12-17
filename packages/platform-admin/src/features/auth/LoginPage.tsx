@@ -21,6 +21,7 @@ import { ADMIN_BRAND_NAME, ADMIN_DEFAULT_LOGO, applyAdminFavicon } from "../../a
 import { useLocale } from "../../app/locale";
 import { createThemeConfig, useAppearance } from "../../app/theme";
 import { applyArcThemeTokens, getArcPalette } from "../../app/arcTokens";
+import { resolveLoginPrimaryColor } from "../../app/designTokens";
 import { AppearanceSwitcher } from "../../components/AppearanceSwitcher";
 import { resolveLoginTenantCode } from "./login-entry";
 import attributionStyles from "./LoginAttribution.module.css";
@@ -68,6 +69,7 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   const { locale, setLocale, t } = useLocale();
   const { mode, accentGradient } = useAppearance();
   const stageRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<HTMLElement>(null);
   const navigate = useNavigate();
   // 只有网址指定的租户才展示其品牌；通用页手输编码只参与原登录。
   const lockedTenantCode = resolveLoginTenantCode(urlTenantCode);
@@ -146,8 +148,8 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   const showBrandFooter = loginBranding?.showFooter !== false;
   const backgroundPath = loginBranding?.backgroundImageUrl;
   const backgroundSrc = backgroundPath?.startsWith("/") ? `${apiAssetOrigin}${backgroundPath}` : backgroundPath;
-  // 通用页（含登录中）保留平台配色，专属页只采用当前网址租户的公开主题。
-  const loginThemeColor = tenantBrand?.themeColor;
+  // 通用页手填编码不切主题，只有网址与公开品牌匹配才使用企业配色。
+  const loginThemeColor = resolveLoginPrimaryColor(tenantBrand?.themeColor);
   const loginTheme = createThemeConfig(mode, loginThemeColor);
   const loginPalette = getArcPalette(mode === "dark", loginThemeColor);
   // 路由先变化、登录页后退出；主按钮锁定本入口配色，不能被后台账号主题的祖先规则染色。
@@ -206,7 +208,9 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
   };
 
   const switchLoginMode = (mode: typeof loginMode) => {
-    // CSS keeps every login method within the current viewport, including resize.
+    // 短屏已向下滚动时，为较短的表单保留当前滚动距离，防止浏览器把页签推回下方。
+    const workspace = workspaceRef.current;
+    if (workspace) workspace.style.setProperty("--login-scroll-offset", `${Math.ceil(workspace.scrollTop)}px`);
     form.setFieldValue("password", "");
     setLoginError(undefined);
     setLoginMode(mode);
@@ -244,7 +248,10 @@ export function AdminLoginPage({ brandName, tenantCode: urlTenantCode, onLogin, 
     <div className="login-stage" ref={stageRef}>
       {/* A single page scroller carries the showcase and the unframed login form. */}
       <div className="login-frame">
-        <main className="login-workspace">
+        <main className="login-workspace" ref={workspaceRef}
+          onScroll={event => {
+            if (event.currentTarget.scrollTop === 0) event.currentTarget.style.removeProperty("--login-scroll-offset");
+          }}>
           {/* The showcase is illustrative; authentication remains in the original form. */}
           <div className="login-card">
             <div className="login-card-form">
