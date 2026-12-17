@@ -1,7 +1,7 @@
 /** 工作台只汇集原通知和审核入口；读取与办理仍由原页面负责，不建立消息或审批副本。 */
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
-import { corePageText, isCoreVersionSupported, type CoreRegisteredPage, type CoreScopeReference } from "@rental-os/core-contracts";
+import { CoreScopeReferenceSchema, corePageText, isCoreVersionSupported, matchesCoreScope, type CoreRegisteredPage, type CoreScopeReference } from "@rental-os/core-contracts";
 import { usePlatformApplication } from "../../application-context";
 import { useAdminRuntime, useAdminSession } from "../../runtime";
 import { useCoreSession } from "../../core/useCoreSession";
@@ -49,17 +49,41 @@ function PlatformNotificationEntry() {
   </li>;
 }
 
-function WorkEntry({ page, cores }: { page: CoreRegisteredPage<unknown>; cores: ReturnType<typeof useCoreSession> }) {
-  const { pages = new Map(), getCoreContainer } = usePlatformApplication(), runtime = useAdminRuntime();
+type EntryProps = { page: CoreRegisteredPage<unknown>; cores: ReturnType<typeof useCoreSession> };
+
+function WorkEntry({ page, cores }: EntryProps) {
+  const { getCoreContainer } = usePlatformApplication(), runtime = useAdminRuntime();
+  const { locale } = useLocale();
+  const [attempt, retry] = useState(0);
+  const failed = useRef(false);
+  const core = cores.data?.cores.find(item => item.core.id === page.coreId)?.core;
+  function readScope() {
+    if (!core || failed.current || !cores.isCurrent(page.coreId)) return null;
+    try {
+      const parsed = CoreScopeReferenceSchema.shape.container.safeParse(getCoreContainer?.(page.coreId, page.definition.id));
+      if (parsed.success && matchesCoreScope(core.scope, parsed.data)) return JSON.stringify([parsed.data]);
+    } catch { /* 这一页的范围不可用，其他入口保持可读。 */ }
+    failed.current = true;
+    return null;
+  }
+  const key = useSyncExternalStore(runtime.subscribe, readScope, readScope);
+  if (key === null) return <li><span>{core?.name ?? page.coreId} · {corePageText(page.definition.title, locale)}</span>
+    <Button onClick={() => { failed.current = false; retry(value => value + 1); }}>{locale === "en-US" ? "Retry" : "重试"}</Button></li>;
+  return <BoundWorkEntry key={`${attempt}:${key}`} page={page} cores={cores} container={JSON.parse(key)[0] ?? undefined}
+    matches={() => readScope() === key} onChanged={() => retry(value => value + 1)} />;
+}
+
+function BoundWorkEntry({ page, cores, container, matches, onChanged }: EntryProps & {
+  container?: CoreScopeReference["container"]; matches(): boolean; onChanged(): void;
+}) {
+  const { pages = new Map() } = usePlatformApplication();
   const { locale } = useLocale(), navigate = useNavigate();
   const active = useRef(true);
   useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
-  const containerKey = useSyncExternalStore(runtime.subscribe, () => JSON.stringify(getCoreContainer?.(page.coreId, page.definition.id)) ?? "");
-  const container: CoreScopeReference["container"] = containerKey ? JSON.parse(containerKey) : undefined;
   const scope = useMemberCoreScope(cores, page.coreId, container), range = page.definition.workEntry?.data;
   const supported = scope.data?.status === "bound" && (!range || isCoreVersionSupported(scope.data.binding.dataVersion, range));
   const current = () => active.current && scope.ready && scope.isCurrent() && supported
-    && (JSON.stringify(getCoreContainer?.(page.coreId, page.definition.id)) ?? "") === containerKey
+    && matches()
     && cores.canAccess(page.coreId, page.definition.permissions);
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const name = useAgentWorkspaceControls().businessNames?.[page.coreId]
@@ -67,12 +91,15 @@ function WorkEntry({ page, cores }: { page: CoreRegisteredPage<unknown>; cores: 
   const label = scope.isPending ? text("读取中", "Loading") : scope.error ? text("重试", "Retry")
     : !scope.ready ? text("尚未就绪", "Not ready") : !supported ? text("需升级此 Core", "Core upgrade required") : text("打开", "Open");
   return <li><span>{name} · {corePageText(page.definition.title, locale)}</span>
-    <Button disabled={scope.isPending || !scope.error && !current()} onClick={() => {
+    <Button disabled={scope.isPending || !scope.error && (!scope.ready || !supported)} onClick={() => {
+      if (!active.current) return;
+      if (!matches()) { onChanged(); return; }
       if (scope.error) { void scope.refetch(); return; }
-      if (!current()) return;
+      if (!current()) { onChanged(); return; }
       const href = coreWorkLocation(page, { coreId: page.coreId, pageId: page.definition.id }, pages,
         target => target.key === page.key && current());
-      if (href) navigate(href);
+      if (href && current()) navigate(href);
+      else onChanged();
     }}>{label}</Button>
   </li>;
 }

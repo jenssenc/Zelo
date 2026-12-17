@@ -7,7 +7,7 @@ import { ActionButton } from "./ActionButton";
 import { useLocale } from "../../app/locale";
 import { ADMIN_OVERLAY_METRICS } from "../../app/designTokens";
 import { OperationSheet } from "./OperationSheet";
-import { hasOpenFormPopup } from "./overlayPopups";
+import { captureOverlayFocus, hasOpenFormPopup } from "./overlayPopups";
 
 export type ModalPresentation = "dialog" | "side" | "bottom";
 
@@ -19,8 +19,8 @@ export function Modal(props: ModalProps & { onConfirm?: () => Promise<unknown>; 
   const latest = useRef(props);
   latest.current = props;
   const wasOpen = useRef(false);
-  const opener = useRef<HTMLElement | null>(null);
-  if (props.open && !wasOpen.current) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const opener = useRef<ReturnType<typeof captureOverlayFocus> | null>(null);
+  if (props.open && !wasOpen.current) opener.current = captureOverlayFocus();
   wasOpen.current = Boolean(props.open);
   useEffect(() => { if (props.open) setRetained(true); }, [props.open]);
   useLayoutEffect(() => { host.inert = !props.open; }, [host, props.open]);
@@ -40,7 +40,7 @@ export function Modal(props: ModalProps & { onConfirm?: () => Promise<unknown>; 
   const renderedFooter = typeof footer === "function" ? footer(defaultFooter, { OkBtn, CancelBtn }) : footer === undefined ? defaultFooter : footer;
   const close = () => cancel({} as Parameters<typeof cancel>[0]);
   const returnFocus = (event: Event) => {
-    if (!latest.current.open && opener.current?.isConnected) { event.preventDefault(); opener.current.focus({ preventScroll: true }); }
+    if (!latest.current.open) opener.current?.(event);
   };
   const entered = () => latest.current.afterOpenChange?.(true);
   const exited = () => {

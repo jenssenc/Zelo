@@ -1,4 +1,4 @@
-/** 公共宿主的五个原工具接口。原Rental Controller按装配选择窄委托同一服务。 */
+/** 公共工具沿原租户授权，字典回执只核本人原操作。 */
 import { Body, Controller, Get, Param, Post, Put } from "@nestjs/common";
 import { GeneratePlatformNumberDto, SavePlatformDictionaryBodyInputDto, SavePlatformNumberRuleBodyInputDto } from "./platform-tools.dto";
 import { PlatformToolsService } from "./platform-tools.service";
@@ -9,6 +9,9 @@ export class PlatformToolsController {
 
   @Get("dictionaries")
   dictionaries() { return this.tools.listDictionaries(); }
+
+  @Get("dictionaries/operations/:operationId")
+  dictionaryOperation(@Param("operationId") operationId: string) { return this.tools.dictionaryOperation(operationId); }
 
   @Put("dictionaries/:code")
   saveDictionary(@Param("code") code: string, @Body() body: SavePlatformDictionaryBodyInputDto) {

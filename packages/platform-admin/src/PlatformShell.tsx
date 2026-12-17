@@ -1,5 +1,5 @@
 /** 公共后台外壳组合。业务路由、菜单和面包屑来自同一受控注册表，当前使用权来自服务端目录。 */
-import { Bell, House } from "lucide-react";
+import { Bell, House, LogOut, RefreshCw, WifiOff } from "lucide-react";
 import { AssistantMark, AssistantSpark } from "./components/AssistantMark";
 import { Breadcrumb } from "antd";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -7,6 +7,7 @@ import { PlatformApplicationContext, type PlatformAgentDraftTarget } from "./app
 import { matchRoutes, useLocation, useNavigate } from "react-router-dom";
 import { coreBreadcrumbEntries, coreNavigationEntries, corePageKey, corePageText, type CoreRegisteredPage, type CoreScopeReference } from "@rental-os/core-contracts";
 import { BusinessShell } from "./components/BusinessShell";
+import { inspectSessionDrafts } from "./components/UnsavedChangesGuard";
 import { filterNavigationSections, NativeNavigation, type ShellNavigationSection } from "./components/animate-sidebar/NativeNavigation";
 import { NativeAccountMenuView } from "./components/animate-sidebar/NativeAccountMenuView";
 import { NativeContextSwitcher, type ShellContextGroup } from "./components/animate-sidebar/NativeContextSwitcher";
@@ -15,7 +16,7 @@ import { WorkspaceBreadcrumbCurrent } from "./components/workspace/WorkspaceHead
 import { WorkspaceDocumentTitle } from "./components/workspace/WorkspaceDocumentTitle";
 import { WorkspacePanel, WorkspacePanelToggle } from "./components/workspace/WorkspacePanel";
 import { Empty } from "./components/ui/Empty";
-import { AnimatedIcon, App, Button, useFeedback } from "./components/ui";
+import { AnimatedIcon, App, Button, Result, useFeedback } from "./components/ui";
 import { RightOutlined } from "./components/ui/icons";
 import { HeaderNotifications, type ShellNotifications } from "./features/notifications/HeaderNotifications";
 import { RestProvider } from "./features/rest/RestProvider";
@@ -544,7 +545,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const multipleCores = useMemo(() => new Set([...pages.values()].map(page => page.coreId)).size > 1, [pages]);
   const corePicker = !session.user?.isSaasAdmin && (coreWorkspaces !== undefined || multipleCores);
   const sidebarPicker = corePicker && !layout?.navigation;
-  const businessChoices: BusinessChoice[] = sidebarPicker ? permittedCoreIds.flatMap(id => {
+  const businessChoices: BusinessChoice[] = corePicker ? permittedCoreIds.flatMap(id => {
     const core = cores.data?.cores.find(item => item.core.id === id)?.core;
     if (!core || !cores.canAccess(id, [])) return [];
     const display = businessPresentation?.[id];
@@ -561,14 +562,15 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     && pages.get(entry.key)?.definition.id === notifications.center?.pageId);
   const inboxEntry = notificationEntry || inboxEntries.find(entry => entry.coreId === selectedCoreId) || inboxEntries[0];
   const inboxPath = inboxEntry?.path ?? "/work?view=entries";
-  const inboxFallback = location.pathname === "/work" && search.get("view") === "entries" && !inboxEntry;
+  const platformInbox = !!application?.automationPage && canManageAutomation(session.user);
+  const inboxFallback = location.pathname === "/work" && search.get("view") === "entries" && !inboxEntry && platformInbox;
   const workbenchPath = agentAvailable ? "/agent" : "/work";
   const unread = notificationEntry && !notifications.error && notifications.available !== false
-    ? notifications.messages.filter(item => item.folder === "Inbox" && !item.read && !item.demo).length : 0;
+    ? new Set(notifications.messages.filter(item => item.folder === "Inbox" && !item.read && !item.demo).map(item => item.id)).size : 0;
   const primarySections: ShellNavigationSection[] = [{ key: "tenant-start", label: t("常用"), routes: [
     { path: workbenchPath, label: t("首页"), icon: <AnimatedIcon name="house" /> },
-    { path: inboxPath, label: t("消息中心"), icon: <Bell size={18} strokeWidth={1.65} />,
-      ...(unread > 0 ? { badge: unread > 99 ? "99+" : String(unread), badgeLabel: locale === "en-US" ? `${unread} unread` : `${unread} 条未读` } : {}) },
+    ...(inboxEntry || platformInbox ? [{ path: inboxPath, label: t("消息中心"), icon: <Bell size={18} strokeWidth={1.65} />,
+      ...(unread > 0 ? { badge: unread > 99 ? "99+" : String(unread), badgeLabel: locale === "en-US" ? `${unread} unread` : `${unread} 条未读` } : {}) }] : []),
   ] }];
   const selectedEntries = useMemo(() => entries.filter(entry => entry.coreId === selectedCoreId), [entries, selectedCoreId]);
   useEffect(() => {
@@ -736,24 +738,46 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
     const available = entries.filter(entry => entry.coreId === coreId &&
       cores.canAccess(coreId, pages.get(entry.key)?.definition.permissions ?? []));
     if (!available.length) return;
+    if (!agent) {
+      // 导航可能被未保存表单拦下。只有路由真正切换后，才由 registered 更新菜单偏好。
+      const target = available.find(entry => entry.path === preference.paths[coreId]) ?? available[0];
+      if (target) navigate(target.path);
+      return;
+    }
     setPreference(previous => {
       if (previous.coreId === coreId) return previous;
       const next = { coreId, paths: previous.paths };
       try { window.sessionStorage.setItem(preferenceKey, JSON.stringify(next)); } catch { /* 偏好不可写不影响原授权导航。 */ }
       return next;
     });
-    if (!agent) {
-      const target = available.find(entry => entry.path === preference.paths[coreId]) ?? available[0];
-      if (target) navigate(target.path);
-    }
   };
+  const switchingSpace = useRef(false);
+  const [spacePhase, setSpacePhase] = useState<"switching" | "unknown" | "checking">();
+  async function checkWorkspace() {
+    if (spacePhase !== "unknown" || switchingSpace.current || !sameDraftSession()) return;
+    if (!application?.session) { window.location.reload(); return; }
+    const old = application.session.getSnapshot();
+    switchingSpace.current = true;
+    setSpacePhase("checking");
+    try {
+      await application.session.bootstrap();
+      const verified = application.session.getSnapshot();
+      if (!sameDraftSession()) return;
+      if (old === verified || !verified.sessionVerified || verified.verificationError) {
+        setSpacePhase("unknown"); return;
+      }
+      // 只有当前会话的真实回读才能重开业务。丢弃切换前的范围、查询与回调。
+      application.session.invalidateBusinessScope();
+    } catch { if (sameDraftSession()) setSpacePhase("unknown"); }
+    finally { switchingSpace.current = false; }
+  }
   const chooseBusiness = async (id: string, space?: string) => {
     const current = () => {
       if (!sameDraftSession() || draftRoute.current !== draftOrigin || !cores.isCurrent(id) || !cores.canAccess(id, [])) return;
       return latestBusinesses.current.find(item => item.id === id);
     };
     const target = current();
-    if (!target || newTaskPending) return false;
+    if (!target || newTaskPending || spacePhase || switchingSpace.current) return false;
     const group = target.workspaces;
     if (space && !group?.options.some(option => option.id === space)) return false;
     if (!space || group?.value === space) {
@@ -761,22 +785,30 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       return true;
     }
     if (!group) return false;
+    const forms = inspectSessionDrafts();
+    if (!forms.ready) {
+      toast({ type: "warning", title: english ? "Finish the current operation before switching workspaces." : "请等待当前操作完成再切换空间。" });
+      return false;
+    }
     const before = draftStore.current;
-    if (Object.values(before.drafts).some(hasDraftContent)) {
+    const chatDrafts = Object.values(before.drafts).some(hasDraftContent);
+    if (chatDrafts || forms.dirty) {
       const name = group.options.find(option => option.id === space)?.name;
       setNewTaskPending(true);
       try {
         const proceed = await modal.confirm({
           title: locale === "en-US" ? `Switch to ${name}?` : `切换至“${name}”？`,
-          content: locale === "en-US" ? "Switching workspaces clears unsent chat drafts. Saved tasks stay in their original workspace."
-            : "切换经营空间会清空未发送的对话草稿。已保存的任务仍属于原空间。",
-          okText: locale === "en-US" ? "Switch workspace" : "切换空间",
-          cancelText: locale === "en-US" ? "Keep editing" : "保留草稿" });
+          content: [forms.dirty && (english ? "Unsaved edits will be discarded." : "尚未保存的表单内容将被放弃。"),
+            chatDrafts && (english ? "Unsent messages will be discarded. Saved tasks stay in the original workspace."
+              : "未发送的对话草稿将被清空，已保存的任务仍属于原空间。")].filter(Boolean).join(" "),
+          okText: english ? "Discard and switch" : "放弃草稿并切换",
+          cancelText: english ? "Keep editing" : "继续编辑" });
         if (!proceed || before !== draftStore.current) return false;
       } finally { setNewTaskPending(false); }
     }
     const authorized = current()?.workspaces;
-    if (!authorized || authorized.value !== group.value || !authorized.options.some(option => option.id === space)) return false;
+    if (!authorized || authorized.value !== group.value || !authorized.options.some(option => option.id === space)
+      || !forms.current() || switchingSpace.current) return false;
     // The host remounts the shell with a new epoch before the promise resolves.
     // Stage only the menu preference. Never write an identity or workspace ID.
     const stored = JSON.stringify({ coreId: id, paths: preference.paths });
@@ -786,6 +818,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       window.sessionStorage.setItem(preferenceKey, stored);
       staged = true;
     } catch { /* Storage is optional. */ }
+    switchingSpace.current = true; setSpacePhase("switching");
     try { await authorized.onChange(space); }
     catch (error) {
       if (staged && sameDraftSession()) try {
@@ -794,17 +827,15 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
           else window.sessionStorage.setItem(preferenceKey, prior);
         }
       } catch { /* Keep the original rejection. */ }
-      throw error;
-    }
-    if (agent && current()) coreSwitch(id);
+      if (sameDraftSession()) setSpacePhase("unknown");
+      return false;
+    } finally { switchingSpace.current = false; }
+    // 宿主通常已推进 epoch。若只返回应答而未替换会话，仍须先核对实际身份。
+    if (sameDraftSession()) { setSpacePhase("unknown"); return false; }
     return true;
   };
   const workspaceSwitch = selectedWorkspace && selectedCoreId ? { ...selectedWorkspace, onChange: async (id: string) => {
-    const before = runtime.getSession();
-    if (!before.sessionVerified || runtime.currentSessionEpoch() !== epoch || !cores.canAccess(selectedCoreId, [])
-      || !selectedWorkspace.options.some(option => option.id === id)) throw new Error("空间选择已失效");
-    // 原空间命令负责会话与页面寿命。它可能重建整个 Shell，公共壳不在成功后补旧导航。
-    await selectedWorkspace.onChange(id);
+    await chooseBusiness(selectedCoreId, id);
   } } : undefined;
   const demoStage = demoController.phase === "verified" ? 2 : demoController.phase === "awaiting_approval" ? 1 : 0;
   const nonAgentSelectedKey = agent ? "" : (runList || runDetail) && adminSections.some(section => section.routes.some(route => route.path === runListPath))
@@ -820,6 +851,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const selectPrimary = (path: string, onNavigate: (path: string) => void) => {
     if (path === workbenchPath && agentAvailable) { void navigateAgent(path, onNavigate); return; }
     if (!runtime.getSession().sessionVerified || runtime.currentSessionEpoch() !== epoch) return;
+    if (path === inboxPath && !inboxEntry && (!platformInbox || !canManageAutomation(runtime.getSession().user))) return;
     const page = path === inboxEntry?.path ? pages.get(inboxEntry.key) : undefined;
     if (path === inboxEntry?.path && (!page || !cores.canAccess(page.coreId, page.definition.permissions))) return;
     onNavigate(path);
@@ -932,6 +964,18 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
   const activeAttention = !agentPanelOpen && agentAttention && agentAttention.owner === agentContentOwner && agentAttention.scope === attentionScope
     ? agentAttention.view : null;
   const layoutWidthScope = `${session.tenant?.tenantId ?? "platform"}:${session.user?.id ?? "anonymous"}`;
+  if (spacePhase) return <div className="workspace-check" role="status" aria-busy={spacePhase !== "unknown"}>
+    <Result status={spacePhase === "unknown" ? "warning" : "info"}
+      icon={spacePhase === "unknown" ? <WifiOff size={32}/> : <RefreshCw size={32}/>}
+      title={spacePhase === "unknown" ? english ? "Unable to confirm the current workspace" : "暂时无法确认当前空间"
+        : spacePhase === "checking" ? english ? "Checking your workspace" : "正在核对当前空间"
+        : english ? "Switching workspaces" : "正在切换空间"}
+      subTitle={english ? "Access will resume once your identity and workspace are verified." : "核对身份和当前空间后才能继续办理。"}
+      extra={spacePhase === "unknown" && <div className="workspace-check-actions">
+        <Button type="primary" icon={<RefreshCw size={16}/>} onClick={() => void checkWorkspace()}>{english ? "Check again" : "重新核对"}</Button>
+        <Button icon={<LogOut size={16}/>} onClick={() => { if (sameDraftSession()) void Promise.resolve(onSignOut()).catch(() => undefined); }}>{english ? "Sign out" : "退出登录"}</Button>
+      </div>}/>
+  </div>;
   return <WorkspaceDocumentTitle scopeKey={JSON.stringify([identity, location.pathname, location.search, selectedWorkspace?.value])}
     title={documentTitle} brandName={brandName} context={documentContext}>
     <BusinessAgentProvider value={companion.bridge}>
@@ -1037,7 +1081,7 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
         ?? (selectedCore?.scope.kind === "tenant" ? t("整个企业") : undefined)].filter(Boolean).join(" · ") || t("管理后台")}
       brand={brand} brandUnframed={brandIcon.isPlatformMark} compact label={t("业务 Core")} value={selectedCoreId ?? ""}
       options={permittedCoreIds.map(id => ({ id, name: cores.data!.cores.find(entry => entry.core.id === id)!.core.name }))}
-      onChange={coreSwitch} secondary={workspaceSwitch} onError={notifyWorkspaceFailure} />
+      onChange={async id => { await chooseBusiness(id); }} secondary={workspaceSwitch} onError={notifyWorkspaceFailure} />
       : (sidebarPicker ? undefined : contextSwitcher) ?? <NativeContextSwitcher title={saas || platformIdentity ? brandName : session.tenant?.tenantName || brandName}
       subtitle={platformIdentity ? session.tenant!.tenantName : t(saas ? "平台管理面" : "管理后台")}
       brand={brand} platformLogo={brandIcon.isPlatformMark && brandName === "Zelo"} brandUnframed={brandIcon.isPlatformMark} compact options={[]} value="" label={t("业务 Core")} onChange={() => undefined} />}
@@ -1124,7 +1168,8 @@ function ShellContents({ children, brandName, brand, publicSections, pages = noP
       separator={<RightOutlined size={13} className="workspace-breadcrumb-separator" />} items={items} />)}
     headerUtilities={<><AgentTaskReturn workbenchPath={agentAvailable && workbenchIntegrated ? "/agent" : "/work"} />
       <WorkspaceUtilities focus={focusMode} setFocus={setFocusMode}>
-        <HeaderNotifications inbox={notifications} renderDetails={notificationDetails} />
+        {notifications.available !== false && (!notifications.center || notificationEntry) &&
+          <HeaderNotifications inbox={notifications} renderDetails={notificationDetails} />}
       </WorkspaceUtilities></>}
     headerTime={null}
     headerPanelControl={layout?.headerPanelControl ?? (agent && workbenchIntegrated && !showPanel && agentView !== "new" ? <button type="button"

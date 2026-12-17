@@ -79,7 +79,7 @@ const platform = PlatformServerModule.register({
 
 组织读取按当前租户及连续启用的组织子树投影，维护沿原账号管理权限、全租户数据范围和完整地点范围。安全管理的七个操作由 `/settings-http-policy` 与 `/settings-openapi` 同源声明；登录前使用 `readPlatformSecurityBaseline(database)` 读取固定平台主体，管理 HTTP 则经当前主体围栏。全平台安全保存要求 SaaS 身份及原参数管理权限，保留原生效版本和其他配置，写入与审计同事务。[组织、安全及方法对应](src/modules/platform/README.md)
 
-字典与编号从 `/tools` 使用同一 `PlatformToolsService`，请求类从 `/tools-dto` 复用。公共模块已登记五个原 HTTP 操作与同源 OpenAPI；独立公共宿主注册公共 Controller，原组合只保留原 Controller 和同一服务实例。取号与保存先锁租户，再核当前主体、生效配置与审计，失败由调用方读取核对。两个工具权限通过公共初始化补录，不自动授予成员。普通 Core 可消费公共工具，业务本身的编号规则继续由其领域决定。[接入与原子性](src/modules/platform-tools/README.md)
+字典与编号从 `/tools` 使用同一 `PlatformToolsService`，请求类从 `/tools-dto` 复用。公共模块已登记五个原 HTTP 操作、本人字典保存结果查询与同源 OpenAPI；独立公共宿主注册公共 Controller，原组合只保留原 Controller 和同一服务实例。取号与保存先锁租户，再核当前主体、生效配置与审计，失败由调用方读取核对。两个工具权限通过公共初始化补录，不自动授予成员。普通 Core 可消费公共工具，业务本身的编号规则继续由其领域决定。[接入与原子性](src/modules/platform-tools/README.md)
 
 文件服务从 `/files` 消费原字节、格式、原存储键和文件表实现；原运行时与元数据仓储已委托同一实现。`createOriginalFileUploadFacts` 通过原配置锁、授权/引用参加者和同事务建立pending事实，`readOriginalFileUploadReceipt` 仅为仍有效会话续签原暂存键，不延长原有效期。`freezeFileUploadContent` 在原完成链中先提交唯一目标再写一次，恢复只核原目标；最终激活及知识绑定仍在原完成事务。公共文件两模型及迁移已提供，原组合和 Rental 标准宿主已通过同一文件应用供给实际业务 HTTP。知识、专用检查、企业证据及附件读取仍由各自原授权链裁定。[文件入口及数据边界](src/modules/files/README.md)
 

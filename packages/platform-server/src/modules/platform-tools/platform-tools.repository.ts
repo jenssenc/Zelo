@@ -21,7 +21,10 @@ export class PlatformToolsRepository {
     if (!Array.isArray(groups) || groups.some(group => !group || typeof group !== "object" || Array.isArray(group)
       || typeof group.code !== "string" || typeof group.name !== "string" || !Array.isArray(group.items)))
       throw new BadRequestException("现有字典配置格式无法核对");
-    return structuredClone(groups) as PlatformDictionaryGroup[];
+    const result = structuredClone(groups) as PlatformDictionaryGroup[];
+    if (new Set(result.map(group => group.code.trim())).size !== result.length)
+      throw new BadRequestException("现有字典编码重复，请核对配置");
+    return result;
   }
 
   numberRules(content: PlatformToolsContent, defaults: PlatformNumberRule[] = []): PlatformNumberRule[] {

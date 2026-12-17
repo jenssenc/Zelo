@@ -2,6 +2,7 @@ import { useLocale } from "../../app/locale";
 
 const labels: Record<string, string> = {
   'Refresh inbox': '刷新消息',
+  '{count} pending · Reading a message does not complete the work.': '{count} 条待办，已读不会改变办理状态。',
   'Try a different category or clear the filters.': '换个分类或清除筛选再看。', 'Clear filters': '清除筛选',
   'No matching messages': '没有匹配的消息', 'Rental management': '租赁管理', 'Business task': '业务待办',
   'Reading or archiving a message does not change its business status.': '标为已读或归档不会改变业务状态。',

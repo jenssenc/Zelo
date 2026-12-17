@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, useReducedMotion, type AnimationPlaybackControls, type HTMLMotionProps, type TargetAndTransition, type Transition, type Variants } from "motion/react";
-import { Check, CheckCheck, CircleCheck, CircleDot, MessageCircle, TriangleAlert, X } from "lucide-react";
+import { Check, CheckCheck, CircleCheck, CircleDot, MessageCircle, RefreshCw, TriangleAlert, X } from "lucide-react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { Avatar } from "../avatar/avatar";
 import { motionTokens } from "@/lib/motion-tokens";
@@ -28,6 +28,7 @@ export interface NotificationCenterProps {
   label?: string;
   onReadChange?: (notification: NotificationItem, read: boolean) => void;
   onDismiss?: (notification: NotificationItem) => void;
+  onRetry?: () => void;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   avoidCollisions?: boolean;
@@ -112,12 +113,13 @@ function NotificationVisual({ item }: { item: NotificationItem }) {
   </span>;
 }
 
-export function NotificationCenter({ notifications: initial, label = "Notifications", onReadChange, onDismiss, open, onOpenChange, avoidCollisions = true, summaryText, emptyText, renderDetails }: NotificationCenterProps) {
+export function NotificationCenter({ notifications: initial, label = "Notifications", onReadChange, onDismiss, onRetry, open, onOpenChange, avoidCollisions = true, summaryText, emptyText, renderDetails }: NotificationCenterProps) {
   const reduce = useReducedMotion(), reduced = usePrefersReducedMotion(), tr = useNotificationText();
   useEffect(() => { setItems(initial); }, [initial]);
   const layoutId = useId();
   const [internalOpen, setInternalOpen] = useState(false);
-  const [items, setItems] = useState(initial);
+  const [localItems, setItems] = useState(initial);
+  const items = onReadChange && onDismiss ? initial : localItems;
   const [view, setView] = useState<View>("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [bulk, setBulk] = useState(false);
@@ -129,7 +131,7 @@ export function NotificationCenter({ notifications: initial, label = "Notificati
   const unreadCount = useMemo(() => items.filter((item) => !item.read).length, [items]);
   const readCount = items.length - unreadCount;
   const visible = view === "unread" ? items.filter((item) => !item.read) : view === "pending" ? items.filter(item => item.pending) : items;
-  const summary = summaryText ?? (unreadCount ? tr("{count} updates waiting for you", { count: unreadCount }) : tr("You’re all caught up"));
+  const summary = summaryText ?? (unreadCount ? tr("{count} updates waiting for you", { count: unreadCount }) : tr("No unread messages"));
 
   function setOpen(next: boolean) {
     if (open === undefined) setInternalOpen(next);
@@ -188,6 +190,7 @@ export function NotificationCenter({ notifications: initial, label = "Notificati
       <PopoverPrimitive.Content className={`${styles.panel} rental-notification-panel`} align="center" side="bottom" sideOffset={12} collisionPadding={12} avoidCollisions={avoidCollisions} aria-label={tr(label)}>
         <div className={styles.header}>
           <div><div className={styles.heading}><h2>{tr(label)}</h2><span className={styles.count}><RollingCount value={unreadCount} reduce={reduce} /></span></div><p aria-live="polite"><SwapText reduce={reduce}>{summary}</SwapText></p></div>
+          {onRetry && <button type="button" className={styles.close} aria-label={tr('Refresh inbox')} title={tr('Refresh inbox')} onClick={onRetry}><RefreshCw size={16} aria-hidden="true" /></button>}
           <PopoverPrimitive.Close className={styles.close} aria-label={tr('Close notifications')}><X size={17} strokeWidth={1.75} aria-hidden="true" /></PopoverPrimitive.Close>
         </div>
 

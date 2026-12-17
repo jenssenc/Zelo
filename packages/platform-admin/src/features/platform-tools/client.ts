@@ -1,6 +1,6 @@
 /** 原治理、文件与任务工具沿宿主唯一认证请求；写入仅派发一次，401不刷新重发。
  * 文件提供方、打印及作业执行由真实服务端参加者决定，此客户端不补造成功结果。 */
-import type { GeneratePlatformNumberResult, PlatformDictionaryGroup, PlatformNumberRule,
+import type { GeneratePlatformNumberResult, PlatformDictionaryGroup, PlatformDictionarySaveReceipt, PlatformNumberRule,
   SavePlatformDictionaryGroupRequest, SavePlatformNumberRuleRequest,
   AsyncJobSummary, CreateAsyncJobRequest, CreateFileAssetRequest, CreatePrintJobRequest,
   FileAssetSummary, NotificationSendLogSummary, NotificationTemplateSummary,
@@ -12,8 +12,11 @@ import { useAdminRuntime, type AdminRuntime } from "../../runtime";
 export function createPlatformToolsApi(request: AdminRuntime["request"]) {
   return {
     dictionaries: (signal?: AbortSignal) => request<PlatformDictionaryGroup[]>("/platform/dictionaries", { signal }),
-    saveDictionary: (payload: SavePlatformDictionaryGroupRequest) => request<PlatformDictionaryGroup>(
-      `/platform/dictionaries/${encodeURIComponent(payload.code)}`, { method: "put", data: payload, retryAuthentication: false }
+    dictionaryOperation: (operationId: string, signal?: AbortSignal) => request<PlatformDictionarySaveReceipt>(
+      `/platform/dictionaries/operations/${encodeURIComponent(operationId)}`, { signal }
+    ),
+    saveDictionary: ({ code, ...data }: SavePlatformDictionaryGroupRequest) => request<PlatformDictionaryGroup>(
+      `/platform/dictionaries/${encodeURIComponent(code)}`, { method: "put", data, retryAuthentication: false }
     ),
     numberRules: (signal?: AbortSignal) => request<PlatformNumberRule[]>("/platform/number-rules", { signal }),
     saveNumberRule: (payload: SavePlatformNumberRuleRequest) => request<PlatformNumberRule>(

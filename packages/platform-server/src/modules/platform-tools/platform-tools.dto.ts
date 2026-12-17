@@ -1,10 +1,12 @@
 /** 原字典/编号请求校验，路径编码由Controller覆盖body编码。 */
 import type { GeneratePlatformNumberRequest, PlatformDictionaryItem } from "@rental-os/platform-contracts";
 import { Type } from "class-transformer";
-import { IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Min, ValidateNested } from "class-validator";
+import { IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Min, ValidateNested } from "class-validator";
 import { PLATFORM_NUMBER_DATE_PATTERNS, PLATFORM_NUMBER_RESET_CYCLES } from "./platform-tools.values";
 
 export class SavePlatformDictionaryBodyInputDto {
+  @IsOptional() @IsUUID('4') operationId?: string;
+  @IsOptional() @IsString() expectedUpdatedAt?: string | null;
   @IsString() @IsNotEmpty() name!: string;
   @IsString() @IsNotEmpty() module!: string;
   @IsOptional() @IsString() description?: string;

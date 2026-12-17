@@ -87,7 +87,7 @@ export interface AuthUser {
   isSaasAdmin?: boolean;
   mustChangePassword?: boolean;
   permissions?: string[];
-  /** 账户级管理后台主题色（#RRGGBB），跟随登录账户、与租户品牌色（TenantContext.themeColor）相互独立；未设置时管理后台主色回退平台默认色。 */
+  /** 账户级管理后台主题色（#RRGGBB）。未设置时企业后台沿当前租户主题，再回退平台默认色。 */
   accountThemeColor?: string;
   tenantMembership?: {
     permissions: string[];
@@ -342,6 +342,9 @@ export interface PlatformDictionaryGroup {
 }
 
 export interface SavePlatformDictionaryGroupRequest {
+  /** New editors send both fields. null means that the code must still be unused. */
+  expectedUpdatedAt?: string | null;
+  operationId?: string;
   code: string;
   name: string;
   module: string;
@@ -349,6 +352,9 @@ export interface SavePlatformDictionaryGroupRequest {
   items: PlatformDictionaryItem[];
   operator: string;
 }
+
+export type PlatformDictionarySaveReceipt = { operationId: string; state: 'not_observed' }
+  | { operationId: string; state: 'committed'; code: string; updatedAt: string };
 
 export interface PlatformNumberRule {
   code: string;

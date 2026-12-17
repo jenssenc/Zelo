@@ -7,14 +7,16 @@
 | 入口 | 职责与消费者 |
 | --- | --- |
 | [正式模块出口](index.ts) | 服务、Controller、存储类型、HTTP 声明与原格式函数 |
-| [Controller](platform-tools.controller.ts) | 原五个 HTTP 操作，路径编码覆盖请求体编码 |
+| [Controller](platform-tools.controller.ts) | 原五个操作及本人字典保存结果核对，路径编码覆盖请求体编码 |
 | [DTO](platform-tools.dto.ts) | 原四个请求类，保持嵌套字典项、日期、周期和数值校验 |
 | [服务](platform-tools.service.ts) | 原主体授权、当前租户读写、取号、提交前复验及同事务审计 |
 | [仓储](platform-tools.repository.ts) | 当前租户的最高生效版本，保留历史、草稿及其他 JSON 字段 |
 | [私有存储端口](platform-tools.store.ts) | 原身份、配置和审计操作，由宿主同一数据库实现 |
 | [原纯逻辑](platform-tools.values.ts) | 字典正规化、规则正规化、格式与递增，供原演示内存分支消费 |
-| [HTTP 政策](platform-tools-http-policy.ts) | 两个原权限、五个原路径及租户 audience 边界 |
+| [HTTP 政策](platform-tools-http-policy.ts) | 两个原权限、六个路径及租户 audience 边界 |
 | [OpenAPI 字段](platform-tools-openapi.ts) | 宿主组合需要的请求与响应 schema |
+
+字典提交同时提供 `operationId` 和 `expectedUpdatedAt` 时，在原租户锁内核对版本。新增使用 null，编辑沿用同版本字典项。保留旧调用方式。操作与原审计同事务提交，GET `/platform/dictionaries/operations/:operationId` 仅向当前有字典管理权限的同租户原成员返回操作结果。未观察到提交不能证明保存失败。
 
 原 [PlatformService](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/platform/platform.service.ts) 的 MySQL 分支委托五个同名公共方法。`listDictionaries(defaults?)` 与 `listNumberRules(defaults?)` 允许可信 Rental 适配传入原默认资料，其他方法的原请求及结果保持。原 [Controller](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/platform/platform.controller.ts) 保留窄入口，独立公共宿主注册本模块 Controller，各组合按实际装配选择唯一 HTTP 执行者。宿主通过原 `PLATFORM_AUTH_DATA_STORE` 注入相同数据库。[公共页面](../../../../platform-admin/src/features/platform-tools/README.md)
 

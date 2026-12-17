@@ -6,7 +6,7 @@ export const appearanceMessages = {
   "主题色已保存": "Theme color saved",
   "保存失败": "Save failed",
   "管理后台主题色": "Admin theme color",
-  "仅影响你自己的管理后台主色，跟随登录账户；留空使用平台默认色。与租户品牌色相互独立。": "Your admin accent color, saved to your account. Leave blank for the platform default. Tenant branding is separate.",
+  "仅影响你的后台。留空跟随当前企业主题，企业未设置时使用平台默认色。": "Applies only to your account. Leave blank to use your company theme or, if unset, the platform default.",
   "请输入 #RRGGBB 十六进制颜色": "Enter a #RRGGBB hexadecimal color.",
   "保存主题色": "Save theme color",
   "主题色渐变质感": "Accent gradient finish",

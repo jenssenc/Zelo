@@ -1,5 +1,7 @@
 /** 原工具路径及权限，SaaS账号没有租户工具访问权。服务端复验原当前会话及租户。 */
 export const PLATFORM_TOOLS_HTTP_OPERATIONS = [
+  { method: "GET", path: "/platform/dictionaries/operations/:operationId", id: "dictionaryOperation", summary: "核对本人的字典保存结果",
+    access: "tenant", permission: "system:dictionary:manage", response: "PlatformTools.DictionaryReceipt" },
   { method: "GET", path: "/platform/dictionaries", id: "listDictionaries", summary: "读取当前租户字典",
     access: "tenant", permission: "system:dictionary:manage", response: "PlatformTools.Dictionaries" },
   { method: "PUT", path: "/platform/dictionaries/:code", id: "saveDictionaryGroup", summary: "维护当前租户字典",

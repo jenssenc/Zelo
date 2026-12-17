@@ -526,7 +526,7 @@
 .agent-welcome h1 { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 26px; line-height: 1.4; letter-spacing: -.55px; font-weight: 600; overflow-wrap: anywhere; }
 .agent-welcome h1 img { flex: none; width: 30px; }
 .agent-welcome-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; color: var(--rental-shell-muted); }
-.agent-welcome-actions button { background: none; border: none; padding: 4px 0; color: var(--rental-sidebar-selected-ink); cursor: pointer; }
+.agent-welcome-actions button { background: none; border: none; padding: 4px 0; color: var(--accent-strong); cursor: pointer; }
 .agent-welcome-actions button:last-child { margin-inline-start: 8px; }
 .agent-welcome-actions button:hover { text-decoration: underline; }
 .agent-quick-roles, .home-work-card, .agent-quick-links li {

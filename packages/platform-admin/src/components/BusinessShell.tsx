@@ -182,7 +182,7 @@ function BusinessShellContents({ fullWidth, referenceSidebar = fullWidth, identi
       {headerPanelControl && <div className="workspace-header-panel-control">{headerPanelControl}</div>}
     </div>
   </header>;
-  const body = <div ref={contentRef} className={`app-content${contentClassName ? ` ${contentClassName}` : ""}`} data-admin-content style={{ flex: "1 1 auto" }}>
+  const body = <div ref={contentRef} className={`app-content${contentClassName ? ` ${contentClassName}` : ""}`} data-admin-content tabIndex={-1} style={{ flex: "1 1 auto" }}>
     <div className="content-canvas"><WorkspaceNavigationProvider value={navigation.context}>{children}</WorkspaceNavigationProvider></div>
   </div>;
   const column = <>{header}{body}</>;

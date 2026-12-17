@@ -6,8 +6,8 @@ import { LoadingState } from "./LoadingState";
 import { useTableRefresh } from "./ui/data-table/TableRefreshContext";
 import { ContentTransition } from "./workspace/ContentTransition";
 
-export function QueryState({ loading, error, onRetry, children, transitionKey = "" }: { loading: boolean; error?: unknown; onRetry?: () => unknown; children: ReactNode; transitionKey?: string }) {
-  const { t } = useLocale();
+export function QueryState({ loading, error, onRetry, children, transitionKey = "", hasData }: { loading: boolean; error?: unknown; onRetry?: () => unknown; children: ReactNode; transitionKey?: string; hasData?: boolean }) {
+  const { t, locale } = useLocale();
   const [online, setOnline] = useState(() => navigator.onLine);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -18,7 +18,9 @@ export function QueryState({ loading, error, onRetry, children, transitionKey = 
   const retry = onRetry ?? reader.onRefresh;
   const loaded = useRef({ key: transitionKey, ready: false });
   if (loaded.current.key !== transitionKey) loaded.current = { key: transitionKey, ready: false };
-  if (!loading && !error) loaded.current.ready = true;
+  const status = (error as { response?: { status?: number } } | undefined)?.response?.status;
+  if (hasData === false || (error && !isTransientRefreshError(error))) loaded.current.ready = false;
+  else if (!loading && !error) loaded.current.ready = true;
   const transient = Boolean(error && loaded.current.ready && isTransientRefreshError(error));
   const disconnected = !online && isTransientRefreshError(error) && !(error as { response?: { status?: number } } | undefined)?.response?.status;
   const blocking = loading && !loaded.current.ready;
@@ -32,10 +34,12 @@ export function QueryState({ loading, error, onRetry, children, transitionKey = 
   return <ContentTransition value={`${transitionKey}:${phase}`}>{blocking
     ? <div className="query-state-loading"><LoadingState /></div>
     : error && !transient
-      ? disconnected ? <EmptyScene scene="offline" title={t("网络连接已断开")} action={retryAction} />
+      ? status === 403 ? <Alert type="warning" showIcon title={locale === 'en-US' ? 'You no longer have access to this content.' : '当前无权查看此内容。'} />
+        : disconnected ? <EmptyScene scene="offline" title={t("网络连接已断开")} action={retryAction} />
         : <Alert type="error" showIcon title={t("数据暂不可用，请稍后重试")} action={retryAction} />
       : <>
-        {transient ? <Alert type="warning" showIcon title={t("数据暂未更新，正在自动重试")} action={retryAction} /> : null}
+        {transient ? <Alert type="warning" showIcon title={disconnected ? t('网络连接已断开')
+          : locale === 'en-US' ? 'Could not refresh. Try again later.' : '刷新失败，请稍后重试。'} action={retryAction} /> : null}
         {children}
       </>}</ContentTransition>;
 }

@@ -16,8 +16,12 @@ export interface PlatformToolsTransaction extends PlatformAuthTransaction {
     updateMany(query: { where: { id: string; tenantId: string; module: string; versionNo: number; status: "EFFECTIVE" };
       data: { content: PlatformToolsContent; operator: string } }): PromiseLike<{ count: number }>;
   };
-  operationLog: { create(query: { data: { tenantId: string; userId: string; action: string;
-    detail: PlatformToolsContent } }): PromiseLike<unknown> };
+  operationLog: {
+    create(query: { data: { id?: string; tenantId: string; userId: string; action: string;
+      detail: PlatformToolsContent } }): PromiseLike<unknown>;
+    findFirst(query: { where: { id: string; tenantId: string; userId: string; action: string };
+      select: { detail: true } }): PromiseLike<{ detail: PlatformJsonValue } | null>;
+  };
 }
 export type PlatformToolsDatabase = Omit<PlatformAuthDataStore, "$transaction"> & {
   $transaction<T>(work: (transaction: PlatformToolsTransaction) => Promise<T>, options?: { isolationLevel: "Serializable" }): Promise<T>;

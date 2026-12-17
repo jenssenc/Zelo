@@ -10,7 +10,7 @@
   --rental-ui-radius-sm: 6px;
   --rental-ui-radius-lg: 12px;
   --rental-ui-radius-pill: 9999px;
-  --ux-brand-tile: #2563eb;
+  --ux-brand-tile: var(--accent-solid);
   --ux-brand-shadow: 0 2px 4px rgb(0 0 0 / 10%), inset 0 1px 2px #fff5;
   --ux-panel-shadow: 0 1px 2px rgb(0 0 0 / 3%);
   font-synthesis: none;
@@ -640,7 +640,7 @@ main.app-workspace { background: transparent; }
 }
 .workspace-context .ant-breadcrumb-overlay-link:hover { background: var(--rental-color-fill-tertiary); }
 .breadcrumb-home { cursor: pointer; }
-.app-content { min-height: 0; padding: var(--rental-layout-page-top-gap) var(--space-6) var(--space-6); overflow: auto; background: transparent; }
+.app-content { min-height: 0; min-width: 0; padding: var(--rental-layout-page-top-gap) var(--space-6) var(--space-6); overflow: auto; scroll-padding-block: var(--space-4); background: transparent; }
 /* A scrollbar must not repeatedly change the width used to fit list controls. */
 .app-content:not(.ai-operator-host) { scrollbar-gutter: stable; }
 .app-frame-stage[data-tenant-console] .app-content:not(.ai-operator-host) {
@@ -650,7 +650,20 @@ main.app-workspace { background: transparent; }
 @media (forced-colors: active) {
   .app-frame-stage[data-tenant-console] .app-content:not(.ai-operator-host) { scrollbar-color: auto; }
 }
-.content-canvas { width: 100%; container: admin-content / inline-size; }
+.content-canvas { width: 100%; min-width: 0; container: admin-content / inline-size; }
+/* Keep the first block at the host inset when a sidebar or zoom narrows the
+   content panel without changing the viewport breakpoint. */
+@container admin-content (max-width: 540px) {
+  .page-heading, .page-context, .panel-toolbar { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .page-toolbar > :where(.page-heading, .page-context) { flex-basis: 100%; }
+}
+.app-frame-stage[data-tenant-console] :where(button, a[href], [role="tab"], [role="menuitem"]):focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  .app-frame-stage[data-tenant-console] :focus-visible { outline-color: Highlight; }
+}
 
 .page-header { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rental-layout-header-content-gap); min-width: 0; margin-block-end: var(--rental-layout-header-content-gap); }
 .page-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--rental-layout-inline-gap) var(--rental-layout-header-content-gap); min-height: var(--rental-control-height-default); min-width: 0; }
@@ -1119,6 +1132,8 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 .app-content .password-change-panel .ant-alert:first-child { margin-top: 0; }
 
 /* Internal sign-in and workspace revalidation use the active public theme. */
+.workspace-check { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--surface); color: var(--foreground); }
+.workspace-check-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; }
 .login-stage { height: 100dvh; min-height: 0; padding: 0; background: var(--rental-color-bg-container); }
 .login-frame { position: relative; display: grid; height: 100%; min-height: 0; overflow: hidden; background: var(--rental-color-bg-container); }
 .login-topline, .login-appearance, .login-company { display: flex; align-items: center; gap: 12px; }
@@ -1186,12 +1201,12 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 .login-demo-accounts { display: flex; }
 .login-card-form .arc-form-item.ant-form-item { margin-bottom: clamp(18px, 2.8dvh, 32px); }
 .login-card-form .login-methods { margin-bottom: clamp(20px, 3.2dvh, 36px); }
-.login-methods > [data-overflow] { background: transparent; width: 100%; border: none; border-radius: 0; box-shadow: inset 0 -1px var(--border); }
-.login-methods [role="tablist"] { padding: 0; gap: 28px; }
-.login-methods [role="tablist"] [role="tab"] { min-width: 0; min-height: 44px; padding: 0; border-radius: 0; font-size: 14px; }
-.login-methods [role="tablist"] [role="tab"]:focus-visible { outline-offset: -2px; }
-.login-card-form .login-methods [role="tablist"] [role="tab"][data-state="active"] { color: var(--foreground); font-weight: 600; }
-.login-methods [role="tab"] > span[aria-hidden="true"] { border: none; border-radius: 0; background: transparent; box-shadow: inset 0 -2px var(--accent); }
+:is(.login-methods, .uxd-section-tabs) > [data-overflow] { background: transparent; width: 100%; border: none; border-radius: 0; box-shadow: inset 0 -1px var(--border); }
+:is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] { padding: 0; gap: 28px; }
+:is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] [role="tab"] { min-width: 0; min-height: 44px; padding: 0; border-radius: 0; font-size: 14px; }
+:is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] [role="tab"]:focus-visible { outline-offset: -2px; }
+:is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tablist"] [role="tab"][data-state="active"] { color: var(--foreground); font-weight: 600; }
+:is(.login-methods, .uxd-section-tabs) > [data-overflow] [role="tab"] > span[aria-hidden="true"] { border: none; border-radius: 0; background: transparent; box-shadow: inset 0 -2px var(--accent); }
 .login-submit { width: 100% !important; min-height: 44px; margin-top: 8px; font-size: 15px; }
 .login-brand-product { white-space: nowrap; }
 .login-brand-settings-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-2); }
@@ -1391,7 +1406,7 @@ html[data-appearance="dark"] .appearance-toggle-thumb {
 }
 .uxd-symbol {
   display: inline-grid; flex: none; place-items: center; width: 36px; height: 36px;
-  color: var(--rental-status-info-ink); background: var(--rental-status-info-surface);
+  color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 10%, var(--surface));
   border-radius: var(--rental-ui-radius-button);
 }
 .uxd-symbol[data-tone="success"] { color: var(--rental-status-success-ink); background: var(--rental-status-success-surface); }

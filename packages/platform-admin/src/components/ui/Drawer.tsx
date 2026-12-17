@@ -5,7 +5,7 @@ import { Drawer as ArcDrawer, DrawerContent } from "@/registry/components/drawer
 import { useLocale } from "../../app/locale";
 import { Modal, type ModalPresentation } from "./Modal";
 import { Button } from "./Button";
-import { hasOpenFormPopup } from "./overlayPopups";
+import { captureOverlayFocus, hasOpenFormPopup } from "./overlayPopups";
 
 function HeaderActions({ children, closeLabel }: { children: ReactNode; closeLabel: string }) {
   const anchor = useRef<HTMLSpanElement>(null);
@@ -29,8 +29,8 @@ export function Drawer(props: DrawerProps & { presentation?: ModalPresentation }
   const { t } = useLocale();
   const popupAnchor = useRef<HTMLSpanElement>(null);
   const wasOpen = useRef(false);
-  const opener = useRef<HTMLElement | null>(null);
-  if (props.open && !wasOpen.current) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const opener = useRef<ReturnType<typeof captureOverlayFocus> | null>(null);
+  if (props.open && !wasOpen.current) opener.current = captureOverlayFocus();
   wasOpen.current = Boolean(props.open);
   const { open, onClose, children, title, extra, size, width, height, placement = "right", className, styles, footer, presentation = "side" } = props;
   if (presentation !== "side" && props.getContainer === undefined && !props.loading && !props.rootStyle && !props.classNames && !props.closeIcon && props.mask !== false && typeof styles !== "function") {
@@ -59,7 +59,7 @@ export function Drawer(props: DrawerProps & { presentation?: ModalPresentation }
         if (props.keyboard === false || modalOpen || hasOpenFormPopup(event.target)) event.preventDefault();
       }}
       onInteractOutside={event => { if (props.maskClosable === false) event.preventDefault(); }}
-      onCloseAutoFocus={event => { if (opener.current?.isConnected) { event.preventDefault(); opener.current.focus({ preventScroll: true }); } }}
+      onCloseAutoFocus={event => { if (!wasOpen.current) opener.current?.(event); }}
       aria-describedby={undefined}>
       <ConfigProvider getPopupContainer={trigger => trigger?.closest<HTMLElement>('[data-rental-arc-drawer]') ?? popupAnchor.current?.closest<HTMLElement>('[data-rental-arc-drawer]') ?? document.body}>
         <span hidden ref={popupAnchor} />

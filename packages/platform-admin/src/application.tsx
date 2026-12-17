@@ -689,7 +689,9 @@ export function createPlatformAdminApplication(input: ApplicationOptions) {
   return <AdminUiProvider queryClient={session.queryClient} scope={{ identity, currentIdentity: () => currentIdentity.current }}
     messages={options.messages}
     soundScope={state.sessionVerified && state.user ? { key: JSON.stringify([state.tenant?.tenantId, state.user.id]), epoch: session.currentSessionEpoch() } : null}
-    accountThemeColor={state.sessionVerified && !publicLogin ? state.user?.accountThemeColor : undefined}
+    accountThemeColor={state.sessionVerified && !publicLogin
+      ? state.user?.accountThemeColor?.trim() || (state.user && !state.user.isSaasAdmin && state.tenant?.tenantId === state.user.tenantId ? state.tenant?.themeColor : undefined)
+      : undefined}
     radii={state.sessionVerified && !publicLogin ? { container: state.tenant?.adminContainerRadius, button: state.tenant?.adminButtonRadius,
       input: state.tenant?.adminInputRadius, legacy: state.tenant?.adminCornerRadius } : undefined}>
     <AdminRuntimeProvider runtime={session.runtime}><PlatformApplicationContext.Provider value={options}>

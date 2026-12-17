@@ -78,7 +78,7 @@
 /* Accent only marks actions, icons and the small current-page indicator. */
 :root {
   --rental-sidebar-selected-bg: var(--ux-selected);
-  --rental-sidebar-selected-ink: #225ed5;
+  --rental-sidebar-selected-ink: var(--accent-strong);
   /* 经营空间切换弹窗表面与选中态语义，保持中性克制层级。 */
   --rental-workspace-popup-bg: var(--surface-raised, #ffffff);
   --rental-workspace-popup-border: var(--border, oklch(92% 0 0));
@@ -90,7 +90,6 @@
   --rental-workspace-option-active-border: var(--border, oklch(90% 0 0));
 }
 :root[data-theme="dark"] {
-  --rental-sidebar-selected-ink: #93bcff;
   --rental-workspace-popup-bg: var(--surface-raised, oklch(24% 0 0));
   --rental-workspace-popup-border: var(--border-strong, oklch(34% 0 0));
   --rental-workspace-popup-divider: var(--border, oklch(29% 0 0));
@@ -702,7 +701,12 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
     border-radius: 11px; width: 35px; height: 35px; flex: none;
     box-shadow: var(--ux-brand-shadow);
   }
-  & [data-platform-logo] img { width: 29px; height: 29px; }
+  & [data-platform-logo] img { display: none; }
+  & [data-sidebar="brand-mark"][data-platform-logo]::after {
+    content: ""; width: 29px; height: 29px;
+    mask: url("/brand/zelo-icon-white.svg") center / contain no-repeat;
+    background: var(--accent-solid-foreground);
+  }
   & .tenant-wordmark { display: block; height: 25px; width: auto; max-width: 100%; margin: -3px 0 -1px -1px; }
   & .rental-workspace-tenant-name:has(.tenant-wordmark) { line-height: 24px; overflow: visible; }
   & .rental-workspace-name { font-size: 11px; line-height: 15px; font-weight: 500; color: var(--rental-shell-muted); }

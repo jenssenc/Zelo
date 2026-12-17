@@ -17,7 +17,13 @@ const numberRule = { code: text, name: requiredText, module: requiredText, prefi
 export const PLATFORM_TOOLS_SCHEMAS = {
   "PlatformTools.Dictionary": { type: "object", required: ["code", "name", "module", "items", "updatedAt", "updatedBy"], properties: dictionary },
   "PlatformTools.Dictionaries": { type: "array", items: { $ref: "#/components/schemas/PlatformTools.Dictionary" } },
+  "PlatformTools.DictionaryReceipt": { oneOf: [
+    { type: "object", required: ["operationId", "state"], properties: { operationId: requiredText, state: { enum: ["not_observed"] } } },
+    { type: "object", required: ["operationId", "state", "code", "updatedAt"], properties: {
+      operationId: requiredText, state: { enum: ["committed"] }, code: requiredText, updatedAt: requiredText } }
+  ] },
   "PlatformTools.SaveDictionary": { type: "object", required: ["name", "module", "items", "operator"], properties: {
+    operationId: { type: "string", format: "uuid" }, expectedUpdatedAt: { type: "string", nullable: true },
     name: dictionary.name, module: dictionary.module, description: dictionary.description, items: dictionary.items, operator: requiredText
   } },
   "PlatformTools.NumberRule": { type: "object", required: Object.keys(numberRule), properties: numberRule },

@@ -5,7 +5,7 @@
 | 入口 | 用途 |
 | --- | --- |
 | [页面及页签](PlatformToolsPage.tsx) | `PlatformToolsPage` 提供公共页面，`usePlatformToolsTabs()` 返回 `items` 与 `overlay` 供原治理页签嵌入 |
-| [客户端](client.ts) | 十九个原方法、路径和 payload，读取传递取消信号，写入等待真实 Promise |
+| [客户端](client.ts) | 保留原方法并增加本人字典操作结果读取，读取传递取消信号，写入等待真实 Promise |
 | [可见性](platformToolsAccess.ts) | 原 `/platform/tools` 路径和各自权限，SaaS 账号显示原租户工具说明并且不发起租户查询 |
 | [双语词条](messages.ts) | 原英语值与新增错误/刷新提示，供两个宿主语言表合并 |
 
@@ -17,7 +17,9 @@
 
 字典和编号沿各自原权限；文件与任务沿 `tenantMembership` 的全租户 `system:integration:manage` 投影。筛选预设是已登录租户用户的自助设置，不因此给所有用户新增工具导航。服务端仍须复验当前主体、租户、数据范围及文件 ACL。[原消息权限投影](../messaging/messagingAccess.ts)
 
-查询键包含当前会话代次，各工具分别判定原权限后启动查询，读取错误通过原 QueryState 反馈。保存按钮和回车共用单个 Promise；筛选、文件和任务编辑器还按打开代次隔离校验、关闭和保存回调，退出动画不清除新开的草稿。字典和编号表单由原 `useServerFormSync` 保留草稿并检测服务端变化。取号保留原链接按钮，取得服务端结果后显示可复制编号，再刷新当前流水。保存成功与刷新失败分别反馈。
+查询键包含当前会话代次，各工具分别判定原权限后启动查询，读取错误通过原 QueryState 反馈。保存按钮和回车共用单个 Promise。编号表单沿用 `useServerFormSync`。取号保留原链接按钮，取得服务端结果后显示可复制编号，再刷新当前流水。
+
+[字典清单](DictionaryWorkspace.tsx)与[编辑器](DictionaryEditor.tsx)共用同一企业与成员会话。提交带原版本和操作编号。版本冲突时保留表单，逐项比较名称、模块和说明，未手改的字段采用最新值。选择保留个人修改后仍需明确保存。结果未知时仅在[当前标签](dictionaryOperations.ts)保留原编号和字典编码供核对，未查到原结果不能重新提交。新界面与支持原操作读取的服务成对使用。已确认保存但清单未刷新时只刷新清单。
 
 全部十一个写方法设置 `retryAuthentication: false`，401直接返回本次失败，不刷新凭据后重发写入；八个读取方法仍可沿原会话刷新重读。网络结果不明按原设置、文件或作业事实核对，不自动补发写入。实际请求范围见[客户端](client.ts)：`/platform/dictionaries`、`/platform/number-rules`、`/platform/filter-presets`、`/files`、`/notifications/templates`、`/notifications/logs`、`/jobs`、`/jobs/print` 及各自明确的子操作。HTTP 宿主必须沿[公共服务装配](../../../../platform-server/src/platform-server.module.ts)接通相同路径。
 

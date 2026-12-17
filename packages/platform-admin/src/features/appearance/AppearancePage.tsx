@@ -57,8 +57,10 @@ function RadiusPreview({ kind, radius }: { kind: "container" | "button" | "input
 
 type AppearanceForm = Pick<SaveTenantAppearanceRequest, "adminContainerRadius" | "adminButtonRadius" | "adminInputRadius" | "expectedRevision">;
 
-/** 账户级主题色：跟随登录账户、与租户品牌色相互独立。单字段独立表单、独立保存。 */
+/** 账户偏好单独保存；清除个人选择后，预览与后台同样回到当前企业主题。 */
 function AccountThemeColorCard({ onSaved }: { onSaved?: AppearancePageProps["onAccountThemeSaved"] }) {
+  const { tenant, user, sessionVerified } = useAdminSession();
+  const tenantColor = sessionVerified && user && !user.isSaasAdmin && tenant?.tenantId === user.tenantId ? tenant?.themeColor : undefined;
   const { accountAppearanceApi } = useAppearanceApi();
   const { t } = useLocale();
   const { mode, accentGradient, setAccentGradient } = useAppearance();
@@ -71,8 +73,8 @@ function AccountThemeColorCard({ onSaved }: { onSaved?: AppearancePageProps["onA
   const profileCurrent = useServerFormSync(form, profile.data, () => { if (profile.data) form.setFieldsValue({ themeColor: profile.data.themeColor }); });
   // 预览区实时映射当前选中的草稿色，方便保存前直观对照纯色与渐变效果。
   useLayoutEffect(() => {
-    if (previewRef.current) applyArcThemeTokens(previewRef.current, mode === "dark", watchThemeColor);
-  }, [mode, watchThemeColor]);
+    if (previewRef.current) applyArcThemeTokens(previewRef.current, mode === "dark", watchThemeColor?.trim() || tenantColor);
+  }, [mode, watchThemeColor, tenantColor]);
   const save = useMutation({
     meta: { soundFeedback: true },
     mutationFn: async (values: { themeColor?: string }) => {
@@ -89,7 +91,7 @@ function AccountThemeColorCard({ onSaved }: { onSaved?: AppearancePageProps["onA
   return (
     <Card size="small" title={t("管理后台主题色")} data-copilot-anchor="theme-color">
       <Typography.Paragraph type="secondary" className="text-meta" style={{ marginBottom: 12 }}>
-        {t("仅影响你自己的管理后台主色，跟随登录账户；留空使用平台默认色。与租户品牌色相互独立。")}
+        {t("仅影响你的后台。留空跟随当前企业主题，企业未设置时使用平台默认色。")}
       </Typography.Paragraph>
       <Form form={form} layout="vertical" onFinish={(values) => save.mutate(values)}>
         <Form.Item name="themeColor" rules={[{ pattern: /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, message: t("请输入 #RRGGBB 十六进制颜色") }]}>
