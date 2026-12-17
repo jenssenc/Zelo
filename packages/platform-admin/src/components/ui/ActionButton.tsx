@@ -43,14 +43,16 @@ export function ActionButton({ onAction, pending, disabled, pendingLabel, succes
 
 export interface SaveButtonProps<Values> extends Omit<ActionButtonProps, "onAction" | "form"> {
   form: FormInstance<Values>;
+  formId?: string;
+  focusFirstError?: boolean;
   onSave: (values: Values) => Promise<unknown>;
 }
 
 /** Validate first, then await the same mutation as Enter-key submission. No synthetic submit/click. */
-export function SaveButton<Values>({ form, onSave, ...props }: SaveButtonProps<Values>) {
+export function SaveButton<Values>({ form, formId, focusFirstError, onSave, ...props }: SaveButtonProps<Values>) {
   const { t } = useLocale();
-  const formId = useWorkspaceActionForm();
-  return <ActionButton {...props} form={formId} intent={props.intent ?? resolveActionButtonIntent(props.label, "save")} type="submit" onClickCapture={(event) => {
+  const workspaceForm = useWorkspaceActionForm();
+  return <ActionButton {...props} form={formId ?? workspaceForm} intent={props.intent ?? resolveActionButtonIntent(props.label, "save")} type="submit" onClickCapture={(event) => {
     // Preserve the browser's implicit Enter-key submit button, but prevent a second native
     // onFinish request. Arc's click handler below validates and awaits the single mutation.
     props.onClickCapture?.(event);
@@ -58,7 +60,12 @@ export function SaveButton<Values>({ form, onSave, ...props }: SaveButtonProps<V
   }} pendingLabel={props.pendingLabel ?? t("保存中")}
     successLabel={props.successLabel ?? t("已保存")} onAction={async () => {
       const submitted = formSnapshotFingerprint(form.getFieldsValue(true));
-      const values = await form.validateFields();
+      const values = await form.validateFields().catch(error => {
+        // validateFields 不经过原生 onFinishFailed。只定位本次校验的首个错误，过期结果不得抢焦点。
+        const first = error?.errorFields?.[0]?.name;
+        if (focusFirstError && !error?.outOfDate && first) form.scrollToField(first, { focus: true, block: "nearest" });
+        throw error;
+      });
       const result = await onSave(values);
       // Failed saves reject above; do not mark a later, still-unsaved draft clean.
       if (!result || typeof result !== "object" || !("ok" in result) || result.ok !== false) notifyFormSaved(form, submitted);

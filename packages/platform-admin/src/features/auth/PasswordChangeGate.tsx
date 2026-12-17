@@ -20,18 +20,19 @@ export function PasswordChangeGate({ onChange }: { onChange: (input: ChangePassw
   const { message } = App.useApp();
   const { t } = useLocale();
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(false);
   const [form] = Form.useForm<PasswordForm>();
 
   function submit(values: PasswordForm) {
     if (pending.current) return pending.current;
     const request = Promise.resolve().then(async () => {
-    setSubmitting(true);
+    setSubmitting(true); setError(false);
     try {
       await onChange({ currentPassword: values.currentPassword, newPassword: values.newPassword });
       message.success(t("密码已更新，当前会话已重新签发"));
       return true;
     } catch {
-      message.error(t("密码修改失败，请检查当前密码和新密码强度"));
+      setError(true);
       throw new Error(t("密码修改失败"));
     } finally {
       setSubmitting(false);
@@ -50,7 +51,8 @@ export function PasswordChangeGate({ onChange }: { onChange: (input: ChangePassw
           {t("临时密码只能用于首次登录。更新后，其他旧会话会立即失效。")}
         </Typography.Paragraph>
         <Alert type="info" showIcon title={t("至少 8 位，并同时包含字母、数字和特殊字符")} />
-        <Form<PasswordForm> form={form} layout="vertical" requiredMark={false} onFinish={(values) => { void submit(values).catch(() => undefined); }}>
+        {error && <Alert type="error" showIcon title={t("密码修改失败，请检查当前密码和新密码强度")} />}
+        <Form<PasswordForm> form={form} layout="vertical" requiredMark={false} disabled={submitting} scrollToFirstError={{ focus: true }} onFinish={(values) => { void submit(values).catch(() => undefined); }}>
           <Form.Item name="currentPassword" label={t("当前临时密码")} rules={[{ required: true }]}>
             <Input.Password autoComplete="current-password" />
           </Form.Item>
@@ -84,7 +86,7 @@ export function PasswordChangeGate({ onChange }: { onChange: (input: ChangePassw
           >
             <Input.Password autoComplete="new-password" />
           </Form.Item>
-          <SaveButton form={form} label={t("保存并进入系统")} pending={submitting} onSave={submit} style={{ width: "100%" }} />
+          <SaveButton focusFirstError form={form} label={t("保存并进入系统")} pending={submitting} onSave={submit} style={{ width: "100%" }} />
         </Form>
       </div>
     </div>

@@ -82,7 +82,7 @@ Rental 的[租户网站](../../apps/tenant-website/README.md)、[企业门户](.
 
 验证邮件在同一标签页或新页面打开均沿原验证入口，片段凭证转入本标签页后从地址移除，不自动提交验证或开通。设置密码直接使用带强度提示的原表单控件，校验与确认仍由同一表单负责，不另保存密码。
 
-[登录页](src/features/auth/LoginPage.tsx)保留原双栏演示、租户专属网址、验证码与第三方预览、语言主题切换及原密码表单。可选 `loginDisplay` 只提供公开品牌和显式开发快捷入口，登录继续调用宿主唯一会话；`initialPage` 与 `onboardingPage` 只能在当前获权登记页面里选择。主面板没有额外 Core 状态抽屉。
+[登录页](src/features/auth/LoginPage.tsx)在桌面左侧办理登录，右侧[欢迎区](src/features/auth/LoginIllustration.tsx)可打开原工作演示，窄屏优先展示表单。通用页保留租户编码，企业专属网址显示当前企业并可切回通用入口。强调色取当前租户的公开主题，未配置时沿用平台默认色。可选 `loginDisplay` 提供公开品牌与独立的开发快捷入口。验证码、忘记密码的前端预览不依赖开发账号开关。企业登录与第三方授权使用宿主登记入口及当前租户实际提供的方式。预览按钮只说明未接入，不发起授权。已装配开通页的宿主在两种入口均提供申请与恢复。登录继续使用宿主唯一会话，`initialPage` 与 `onboardingPage` 只能在当前获权登记页面里选择。
 
 [外观与音效](src/features/appearance/AppearancePage.tsx)复用原主题、账户色、租户圆角、动效与音效四组设置，保留乐观修订和账户/租户/浏览器各自归属；旧后台通过可选配置面板和会话回调消费同一页。原首次改密由[同源组件](src/features/auth/PasswordChangeGate.tsx)呈现。
 

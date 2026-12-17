@@ -1,5 +1,8 @@
 /** 沿原 main 页面词条，语言只改变展示，不改变请求和权限。 */
 export const authMessages = {
+  "暂时无法连接，请检查网络后重试。": "Unable to connect. Check your network and try again.",
+  "登录尝试过于频繁，请稍后再试。": "Too many sign-in attempts. Try again later.",
+  "登录服务暂不可用，请稍后重试。": "Sign-in is temporarily unavailable. Try again later.",
   "自动化任务": "Automations",
   "已启用": "Enabled",
   "未启用": "Disabled",

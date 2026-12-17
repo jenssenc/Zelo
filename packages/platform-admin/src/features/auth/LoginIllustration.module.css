@@ -1,0 +1,48 @@
+.scene, .demo {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: max(480px, calc(100dvh - 48px));
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  color: var(--foreground);
+  background: var(--ux-head);
+  overflow: hidden;
+}
+.scene { display: grid; place-items: center; container-type: size; }
+.art { width: min(100cqw, 85.25cqh); aspect-ratio: 728/854; position: relative; container-type: inline-size; }
+.route { position: absolute; inset: 0; width: 100%; color: var(--accent); }
+.company, .welcome { position: absolute; left: 8%; }
+.company { top: 7%; max-width: 78%; font-size: 2.35cqw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.welcome { top: 16%; font-size: 5.05cqw; font-weight: 700; line-height: 1.5; }
+.example {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 1.7cqw;
+  width: 33%;
+  min-height: 9%;
+  padding: 1.4cqw 2.5cqw;
+  border-radius: 2.3cqw;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 2.06cqw;
+  line-height: 1.5;
+}
+.example::after { content: ""; position: absolute; top: 29%; right: 8%; width: .9cqw; height: .9cqw; background: var(--ux-jade); border-radius: 50%; }
+.example[data-role="blue"] { left: 11%; top: 36%; transform: rotate(-2.3deg); }
+.example[data-role="blue"]::after { background: var(--ux-amber); }
+.example[data-role="violet"] { right: 9%; top: 43.3%; transform: rotate(2.3deg); }
+.example[data-role="jade"] { left: 23.5%; top: 57%; transform: rotate(-1.5deg); }
+.example img { width: 5cqw; }
+.example small { display: block; color: var(--text-secondary); font-size: 1.64cqw; }
+.example:lang(en) { width: 38%; font-size: 1.82cqw; }
+.harbor { position: absolute; width: 95%; left: 2.5%; bottom: 9.3%; }
+.more { position: absolute; bottom: 3.4%; display: flex; align-items: center; gap: 4px; padding: 8px; border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; font-size: 13px; }
+.more:hover { color: var(--accent-strong); }
+.more:focus-visible { outline: 2px solid var(--accent); }
+.demo { display: flex; flex-direction: column; }
+.demo > button { align-self: start; margin: 8px; }
+.demo > aside { width: 100%; min-height: 0; flex: 1; border: 0; }
+@media (max-width: 879px) { .scene, .demo { display: none; } }
