@@ -23,6 +23,8 @@
 }
 [data-rental-arc-action][data-button-danger]:active:not(:disabled) { border-color: var(--danger); background: var(--surface-muted); }
 .arc-copy-action button { border-radius: var(--rental-ui-radius-button, 18px); }
+.arc-copy-fallback { display: grid; gap: 6px; color: var(--text-secondary); white-space: normal; font-size: 12px; }
+.arc-copy-fallback input { min-width: 0; width: 100%; border: 1px solid var(--border); background: var(--surface); color: var(--foreground); border-radius: var(--rental-ui-radius-input); padding: 6px; }
 [data-rental-arc-button][data-button-kind="link"] { padding-inline: var(--rental-control-padding-small); min-height: var(--rental-control-height-small); }
 [data-rental-arc-button][data-button-kind="link"]:not([data-button-danger]) { color: var(--accent-strong, var(--accent)); }
 :is(:root, .login-stage, .arc-gradient-preview)[data-tenant-accent] [data-rental-arc-button][data-button-kind="primary"] {

@@ -161,7 +161,7 @@ export function PublicTenantManagementPage<Tenant extends PlatformTenantSummary 
           { title: t("状态"), width: 100, dataIndex: "tenantStatus", render: (value: TenantStatus) => <Tag color={statusMeta[value].color}>{t(statusMeta[value].label)}</Tag> },
           { title: t("专属登录链接"), width: 280, render: (_, row) => {
             const url = new URL("/login/" + encodeURIComponent(row.tenantCode), window.location.origin).href;
-            return <Space size={4}><a href={url} target="_blank" rel="noopener noreferrer" title={url}>{t("登录页")}</a><CopyButton value={url} label={t("复制登录链接")} /></Space>;
+            return <Space size={4}><a href={url} target="_blank" rel="noopener noreferrer" title={url}>{t("登录页")}</a><CopyButton allowManualSelection value={url} label={t("复制登录链接")} /></Space>;
           } },
           { title: t("组织"), width: 90, dataIndex: "organizationCount" },
           { title: t("账号"), width: 90, dataIndex: "userCount" },

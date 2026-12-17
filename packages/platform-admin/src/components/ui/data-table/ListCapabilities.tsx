@@ -1,6 +1,6 @@
 /** Optional list capabilities. Domain pages choose fields and legal actions; this layer never invents writes. */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Grid2X2, Rows3 } from "lucide-react";
+import { FileSpreadsheet, Grid2X2, Rows3, Upload } from "lucide-react";
 import { AnimatedIcon } from "../AnimatedIcon";
 import { useLocale } from "../../../app/locale";
 import { useBusinessUiScope } from "../BusinessUiScope";
@@ -26,6 +26,22 @@ export interface ListBatchAction<T> {
 }
 type Outcome = { row: number; name: string; status: "ready" | "duplicate" | "invalid" | "success" | "failed" | "unknown" | "stopped"; error?: string };
 const labels: Record<Outcome["status"], string> = { ready: "待导入", duplicate: "重复，已跳过", invalid: "校验失败", success: "已完成", failed: "操作失败", unknown: "结果待核实", stopped: "未执行" };
+function OperationRows({ rows, preview }: { rows: readonly Outcome[]; preview?: boolean }) {
+  const { t } = useLocale();
+  return <>
+    {rows.some(row => row.status === "unknown") && <div className={styles.notice} role="alert">
+      {t("部分结果待核实。请先按编号核对原记录，避免重复提交。")}
+    </div>}
+    <div className={styles.preview} tabIndex={0} role="region" aria-label={t("逐行核对")}>
+      <table><thead><tr><th>{t("行号")}</th><th>{t("编号")}</th><th>{t(preview ? "符合条件" : "结果")}</th></tr></thead>
+        <tbody>{rows.map(item => <tr key={item.row}><td>{item.row || "—"}</td><td>{item.name || "—"}</td>
+          <td><span className={styles.outcome} data-status={item.status}>{t(preview
+            ? item.status === "ready" ? "符合条件" : "不符合条件，跳过"
+            : labels[item.status])}</span>{item.error && ` · ${t(item.error)}`}</td></tr>)}</tbody>
+      </table>
+    </div>
+  </>;
+}
 function requestError(error: unknown) {
   const status = (error as { response?: { status?: number } })?.response?.status;
   return { unknown: !(error instanceof ListPreflightError) && (!status || status >= 500 || status === 408), message: error instanceof Error ? error.message : "操作失败" };
@@ -43,6 +59,11 @@ export function ListTransferTools<T>({ config, rows, busy, importConfig, loadExp
   const [exporting, setExporting] = useState(false);
   const { currentIdentity: listIdentity } = useBusinessUiScope();
   const exportLocked = useRef(false);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   async function handleExport() {
     if (!config || busy || !rows.length || exportLocked.current) return;
     exportLocked.current = true;
@@ -50,9 +71,9 @@ export function ListTransferTools<T>({ config, rows, busy, importConfig, loadExp
     const identity = listIdentity();
     try {
       const result = loadExportRows ? await loadExportRows() : rows;
-      if (identity === listIdentity()) exportRows(config, result);
+      if (active.current && identity === listIdentity()) exportRows(config, result);
     } catch {
-      message.error(t("导出失败，请重试"));
+      if (active.current && identity === listIdentity()) message.error(t("导出失败，请重试"));
     } finally {
       exportLocked.current = false;
       setExporting(false);
@@ -98,6 +119,7 @@ function ListImportDialog({ config, onClose, onClosed, open }: { config: ListImp
   const { currentIdentity: listIdentity } = useBusinessUiScope();
   const [identity] = useState(listIdentity);
   const [items, setItems] = useState<Array<Outcome & { value?: unknown }>>([]);
+  const [filename, setFilename] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false), [finished, setFinished] = useState(false);
   const locked = useRef(false), generation = useRef(0);
@@ -106,7 +128,7 @@ function ListImportDialog({ config, onClose, onClosed, open }: { config: ListImp
   async function load(file?: File) {
     if (!file || !open || locked.current || !allowed()) return;
     const version = ++generation.current;
-    setItems([]); setError(""); setFinished(false);
+    setItems([]); setError(""); setFinished(false); setFilename(file.name);
     if (file.size > CSV_LIMITS.bytes) { setBusy(false); setError(t("文件不能超过 2MB")); return; }
     setBusy(true);
     try {
@@ -167,20 +189,33 @@ function ListImportDialog({ config, onClose, onClosed, open }: { config: ListImp
       if (version === generation.current) setBusy(false);
     }
   }
+  const remaining = items.filter(item => item.status === "ready").length;
+  const invalid = items.filter(item => item.status === "invalid").length;
   return <Modal presentation="bottom" open={open} afterClose={onClosed} title={t("导入资料")} onCancel={() => { if (!busy) onClose(); }} closable={!busy} maskClosable={!busy} keyboard={!busy} footer={<>
     <Button disabled={busy} onClick={onClose}>{t("关闭")}</Button>
-    {finished ? <Button onClick={() => downloadCsv(`${config.filename}-${t("导入结果")}`, [["row", "key", "status", "error"], ...items.map(item => [item.row, item.name, t(labels[item.status]), item.error ?? ""])])}>{t("下载结果")}</Button>
+    {finished ? <Button disabled={busy || !allowed()} onClick={() => { if (allowed()) downloadCsv(`${config.filename}-${t("导入结果")}`, [["row", "key", "status", "error"], ...items.map(item => [item.row, item.name, t(labels[item.status]), item.error ?? ""])]); }}>{t("下载结果")}</Button>
       : <Button type="primary" loading={busy} disabled={!allowed() || !items.some(item => item.status === "ready") || items.some(item => item.status === "invalid")} onClick={() => void submit()}>{t("确认导入")}</Button>}
   </>}>
     <div className={styles.importBody}>
-      <div><Button disabled={busy} onClick={() => downloadCsv(config.filename, [config.fields.map(field => field.key)])}>{t("下载模板")}</Button></div>
+      <div className={styles.fileHeader}><strong>{t("选择 CSV 文件")}</strong>
+        <Button size="small" icon={<AnimatedIcon name="download" />} disabled={busy || !allowed()} onClick={() => downloadCsv(config.filename, [config.fields.map(field => field.key)])}>{t("下载模板")}</Button>
+      </div>
+      <label className={styles.file} data-picked={!!filename || undefined} data-invalid={!!error && !items.length || undefined}>
+        {filename ? <FileSpreadsheet aria-hidden size={20}/> : <Upload aria-hidden size={20}/>}
+        <strong>{filename || t("选择 CSV 文件")}</strong>
+        {filename && !finished && !busy && <span>{t("重新选择")}</span>}
+        <input aria-label={t("选择 CSV 文件")} type="file" accept=".csv,text/csv" disabled={busy || finished || !allowed()}
+          onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; void load(file); }} />
+      </label>
       <div className={styles.meta}>{t("仅新增，重复项跳过。CSV，最多 500 条、2MB。")}</div>
       <div className={styles.meta}>{t("重复项以提交时核验为准。")}</div>
       <div className={styles.meta}>{config.fields.map(field => `${field.key}: ${t(field.label)}${field.required ? " *" : ""}${field.example ? ` (${field.example})` : ""}`).join(" · ")}</div>
-      <input className={styles.file} aria-label={t("选择 CSV 文件")} type="file" accept=".csv,text/csv" disabled={busy || finished} onChange={event => void load(event.target.files?.[0])} />
       {error && <div role="alert" className={styles.error}>{error}</div>}
-      {!!items.length && <><div role="status">{t("可导入")} {items.filter(item => item.status === "ready").length} · {t("已完成")} {items.filter(item => item.status === "success").length} · {t("跳过")} {items.filter(item => item.status === "duplicate").length}</div>
-        <div className={styles.preview}><table><thead><tr><th>{t("行号")}</th><th>{t("编号")}</th><th>{t("结果")}</th></tr></thead><tbody>{items.map(item => <tr key={item.row}><td>{item.row}</td><td>{item.name || "—"}</td><td>{t(labels[item.status])}{item.error && ` · ${t(item.error)}`}</td></tr>)}</tbody></table></div></>}
+      {busy && !finished && <progress className={styles.progress} aria-label={t("导入资料")}
+        max={items.length || 1} value={items.length ? items.length - remaining : undefined}/>}
+      {!!items.length && <><div role="status">{!finished && <>{t("可导入")} {remaining} · </>}{t("已完成")} {items.filter(item => item.status === "success").length} · {t("跳过")} {items.filter(item => item.status === "duplicate").length}</div>
+        {invalid > 0 && <div className={styles.error} role="alert">{t("校验失败")} {invalid} · {t("请修正文件后重新选择")}</div>}
+        <OperationRows rows={items}/></>}
     </div>
   </Modal>;
 }
@@ -195,6 +230,7 @@ export function ListSelectionBar<T>({ rows, clear, config, actions = [], busy, o
   const [action, setAction] = useState<ListBatchAction<T>>(), [reason, setReason] = useState("");
   const [actionOpen, setActionOpen] = useState(false);
   const [actionRows, setActionRows] = useState<T[]>([]);
+  const [reviewed, setReviewed] = useState<readonly boolean[]>([]);
   const [running, setRunning] = useState(false), [results, setResults] = useState<Outcome[]>([]);
   const [refreshError, setRefreshError] = useState(false);
   const [identity] = useState(listIdentity);
@@ -232,9 +268,8 @@ export function ListSelectionBar<T>({ rows, clear, config, actions = [], busy, o
       for (const [index, row] of actionRows.entries()) {
         if (!current()) return;
         if (!stopped && !action.allowed()) stopped = true;
-        if (!action.eligible(row)) continue;
         const name = String(config?.fields[0]?.value(row) ?? index + 1);
-        if (stopped) {
+        if (stopped || !reviewed[index] || !action.eligible(row)) {
           outcomes.push({ row: index + 1, name, status: "stopped" });
           continue;
         }
@@ -291,18 +326,22 @@ export function ListSelectionBar<T>({ rows, clear, config, actions = [], busy, o
           ...(config ? [{ label: t("导出所选"), icon: <AnimatedIcon name="download" />, disabled: busy || running, onClick: () => exportRows(config, rows) }] : []),
           ...actions.filter(item => item.allowed()).map(item => ({ label: t(item.label), destructive: item.danger,
             disabled: busy || running || !rows.some(item.eligible),
-            onClick: () => { setAction(item); setActionOpen(true); setActionRows([...rows]); setReason(""); setResults([]); setRefreshError(false); } }))
+            onClick: () => { setAction(item); setActionOpen(true); setActionRows([...rows]); setReviewed(rows.map(row => item.eligible(row))); setReason(""); setResults([]); setRefreshError(false); } }))
         ]} />
     </div>
     {action && <Modal open={actionOpen} afterClose={() => setAction(undefined)} title={t(action.label)} closable={!running} maskClosable={!running} keyboard={!running} onCancel={() => { if (!running) setActionOpen(false); }} footer={<>
       <Button disabled={running} onClick={() => setActionOpen(false)}>{t("关闭")}</Button>
       {!!results.length && <Button disabled={running} onClick={() => downloadCsv(t("批量操作结果"), [["row", "key", "status", "error"], ...results.map(item => [item.row, item.name, t(labels[item.status]), item.error ?? ""])])}>{t("下载结果")}</Button>}
       {refreshError && onRefresh && <Button loading={running} disabled={busy || !action.allowed()} icon={<AnimatedIcon name="refresh" />} onClick={() => void retryRefresh()}>{t("刷新表格")}</Button>}
-      {!results.length && <Button type="primary" danger={action.danger} loading={running} disabled={busy || !action.allowed() || !actionRows.some(action.eligible) || action.reason && !reason.trim()} onClick={() => void execute()}>{t("确认")}</Button>}
-    </>}><div className={styles.importBody}><div>{t("符合条件")} {actionRows.filter(action.eligible).length} / {actionRows.length}</div>
+      {!results.length && <Button type="primary" danger={action.danger} loading={running} disabled={busy || !action.allowed() || !actionRows.some((row, i) => reviewed[i] && action.eligible(row)) || action.reason && !reason.trim()} onClick={() => void execute()}>{t("确认")}</Button>}
+    </>}><div className={styles.importBody}>{!results.length && <div>{t("符合条件")} {actionRows.filter((row, i) => reviewed[i] && action.eligible(row)).length} / {actionRows.length}</div>}
       {refreshError && <div role="alert" className={styles.error}>{t("刷新失败，请重试")}</div>}
       {action.reason && <Input.TextArea aria-label={t("操作原因")} placeholder={t("操作原因")} value={reason} disabled={running || !!results.length} maxLength={500} onChange={event => setReason(event.target.value)} />}
-      {!!results.length && <div role="status">{t("已完成")} {results.filter(item => item.status === "success").length} / {actionRows.filter(action.eligible).length}{results.filter(item => item.status !== "success").map(item => <div key={item.row} role="alert">{item.name || t("第 {index} 条", { index: item.row })} · {t(labels[item.status])}{item.error && ` · ${item.error}`}</div>)}</div>}
+      {!!results.length && <div role="status">{t("已完成")} {results.filter(item => item.status === "success").length} / {actionRows.length}</div>}
+      <OperationRows preview={!results.length} rows={results.length ? results : actionRows.map((row, index) => ({
+        row: index + 1, name: String(config?.fields[0]?.value(row) ?? t("第 {index} 条", { index: index + 1 })),
+        status: reviewed[index] && action.eligible(row) ? "ready" : "stopped",
+      }))}/>
     </div></Modal>}
   </>;
 }

@@ -37,7 +37,7 @@ export function localTime(value: string | null) {
   return new Date(value).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "medium" });
 }
 function reference(value: string) {
-  return <span className={styles.reference}><span title={value}>{value.length > 25 ? `${value.slice(0, 14)}…${value.slice(-6)}` : value}</span><CopyButton value={value} /></span>;
+  return <span className={styles.reference}><span title={value}>{value.length > 25 ? `${value.slice(0, 14)}…${value.slice(-6)}` : value}</span><CopyButton allowManualSelection value={value} /></span>;
 }
 
 export function RuleList({ rows, partial, refresh, refreshing, create, actions }: {
