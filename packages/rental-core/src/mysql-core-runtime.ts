@@ -16,7 +16,7 @@ import { assertInspectionRequiredResults } from "./inspection-result-validation"
 import { optionalUsageReading, usageDelta } from "./usage-reading";
 import { hasWholeEarlyReturnReduction } from "./early-return";
 import { quoteRentalLineSource } from "./quote-line-source";
-import { inventoryBasisGroups, assertRentalInventoryBasis } from "./quote-inventory-basis";
+import { inventoryBasisGroups, assertRentalInventoryBasis, readInventoryDependencies } from "./quote-inventory-basis";
 import { selectDamageWaiver } from "./damage-waiver";
 import { inspectionClosureError } from "./inspection-customer-response";
 import { readFrozenInspectionTemplates, snapshotInspectionTemplate } from "./inspection-template-snapshot";
@@ -2490,26 +2490,14 @@ export class RentalCoreService<TTransaction extends RentalCoreRuntimeTransaction
     const locationIds = getRequestStaffLocationIds();
     if (locationIds !== undefined && !locationIds.includes(input.locationId)) throw new ForbiddenException('库存地点不可访问');
     current(); await this.fulfillmentAdmission(tenantId, [{ locationId: input.locationId }], tx); current();
-    const pending = [...new Set(input.lines.map(line => line.itemGroupId))], groups = new Map<string, RentalItemGroupPage['rows'][number]>();
-    // Resolve only requested groups and their required bundle dependencies. A
-    // missing/oversized persisted configuration is not a seeded substitute.
-    for (let index = 0; index < pending.length; index++) {
-      if (pending.length > 100) throw new ServiceUnavailableException('套装库存依赖超出只读上限');
-      const groupId = pending[index], query = parseRentalItemGroupPageQuery({ itemGroupId: groupId, limit: 1 });
-      current();
-      const page = structuredClone(await this.configStore.listItemGroupsPage(tenantId, workspaceId, query, tx)); current();
-      if (page.source !== 'persisted_workspace_configuration' || page.truncated || page.rows.length !== 1
-        || page.rows[0].id !== groupId || page.rows[0].tenantId !== tenantId) throw new NotFoundException('商品库存配置缺失或来源无效');
-      const group = page.rows[0]; groups.set(groupId, group);
-      if (group.inventoryMode === RentalInventoryMode.Bundle) for (const component of group.bundleComponents.filter(row => !row.optional)) {
-        if (!Number.isSafeInteger(component.quantity) || component.quantity <= 0) throw new ConflictException('套装库存组成无效');
-        if (!pending.includes(component.itemGroupId)) pending.push(component.itemGroupId);
-      }
-    }
+    const groups = await readInventoryDependencies(this.configStore, tenantId, workspaceId,
+      input.lines.map(line => line.itemGroupId), tx, 'availability', current);
     current();
-    const snapshot = await this.factStore.readAvailabilitySnapshot(tenantId, workspaceId, { locationId: input.locationId, itemGroupIds: pending }, tx);
+    const snapshot = await this.factStore.readAvailabilitySnapshot(tenantId, workspaceId, {
+      locationId: input.locationId, itemGroupIds: groups.map(group => group.id)
+    }, tx);
     current();
-    return this.computeAvailability({ itemGroups: [...groups.values()] }, snapshot, input);
+    return this.computeAvailability({ itemGroups: groups }, snapshot, input);
   }
 
   async availability(tenantId: string, input: RentalAvailabilityRequest): Promise<RentalAvailabilityResult> {
