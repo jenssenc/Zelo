@@ -1,8 +1,9 @@
 /** 租户寄件目录消费原日志分页；仅只读查看，不提供无证据的重发或删除。 */
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { TenantDispatchChannel, TenantDispatchQuery, TenantDispatchRow, TenantDispatchStatus } from "@rental-os/platform-contracts";
-import { ChevronDown, List, Mail, MessageSquare, Table2 } from "lucide-react";
+import { ChevronDown, Mail, MessageSquare } from "lucide-react";
+import { useCompactList } from "../../components/ui/data-table/useCompactList";
 import { useLocale } from "../../app/locale";
 import { resolveAdminBrandName } from "../../app/branding";
 import { PageHeading, type PageHeadingProps } from "../../components/PageHeading";
@@ -14,13 +15,6 @@ import { useTenantMessagingApi } from "./client";
 import { hasTenantMessagingPermission } from "./messagingAccess";
 import { DispatchDetail, DispatchStatus, DISPATCH_STATUS_LABELS } from "./DispatchDetail";
 import styles from "./Dispatch.module.css";
-
-const phone = "(max-width: 639px)";
-function subscribePhone(notify: () => void) {
-  const media = window.matchMedia(phone);
-  media.addEventListener("change", notify);
-  return () => media.removeEventListener("change", notify);
-}
 
 function ChannelMark({ channel }: { channel: TenantDispatchChannel }) {
   const { t } = useLocale();
@@ -53,9 +47,7 @@ function DispatchWorkspace({ renderHeader, description = "查看当前租户的�
   const [query, setQuery] = useState<TenantDispatchQuery>({ page: 1, pageSize: 10 });
   const searchBox = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<TenantDispatchRow>();
-  const narrow = useSyncExternalStore(subscribePhone, () => window.matchMedia(phone).matches, () => false);
-  const [fullTable, setFullTable] = useState(false);
-  const compact = narrow && !fullTable;
+  const { narrow, compact, toggle } = useCompactList();
   const [statusDraft, setStatusDraft] = useState<TenantDispatchStatus | "all">();
   useEffect(() => { if (!narrow) setStatusDraft(undefined); }, [narrow]);
   const records = useQuery({ queryKey: ["tenant-dispatch", runtime.currentSessionEpoch(), tenant?.tenantId, user?.id, user?.tenantMembership, query],
@@ -130,8 +122,7 @@ function DispatchWorkspace({ renderHeader, description = "查看当前租户的�
           action={filtered && <Button onClick={() => {
             setQuery({ page: 1, pageSize: query.pageSize, sort: query.sort }); searchBox.current?.focus();
           }}>{t("清除筛选")}</Button>} /> }}
-        toolbar={narrow ? <Button type="text" onClick={() => setFullTable(!fullTable)} icon={fullTable ? <List size={16}/> : <Table2 size={16}/>}>
-          {t(fullTable ? "紧凑列表" : "完整表格")}</Button> : <>
+        toolbar={narrow ? toggle : <>
         {search}{channels}
         <Select aria-label={t("发送状态")} value={query.status ?? "all"}
           onChange={(status: TenantDispatchStatus | "all") => update({ status: status === "all" ? undefined : status })}

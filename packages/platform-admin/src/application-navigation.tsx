@@ -14,6 +14,7 @@ import { hasSubscriptionPermission } from "./features/subscription";
 import { hasTenantIntegrationPermission } from "./features/integrations";
 import { hasTenantMessagingPermission } from "./features/messaging";
 import { canReadSecurityBaseline } from "./features/platform-settings/platformSettingsAccess";
+import { canManagePlatformTools, PLATFORM_TOOLS_ROUTE } from "./features/platform-tools/platformToolsAccess";
 import { AGENT_CAPABILITIES_PATH } from "./features/agent-capabilities/client";
 
 /** 兼容旧链接，页面实现和请求仍使用同一公共应用实例。 */
@@ -83,6 +84,9 @@ export function publicAdminNavigation(user: AuthUser, showOverview: boolean, pla
       ...(!user.isSaasAdmin
         ? [{ path: "/settings/appearance", label: "外观与音效", icon: <BgColorsOutlined /> }] : []),
     ] },
+    { key: "tenant-tools", label: "企业管理", icon: <SettingOutlined />, routes:
+      !user.isSaasAdmin && user.tenantId && user.id && canManagePlatformTools(user)
+        ? [{ path: PLATFORM_TOOLS_ROUTE, label: "平台工具与治理", icon: <ControlOutlined /> }] : [] },
     { key: "platform-management", label: "平台管理", icon: <SettingOutlined />, routes: [
       ...(saas("system:tenant:manage") ? [{ path: "/platform/tenants", label: "SaaS 租户", icon: <ShopOutlined /> }] : []),
       ...(saas("system:demo-request:view") ? [{ path: "/platform/demo-requests", label: "演示预约", icon: <CalendarOutlined /> }] : []),
@@ -125,7 +129,7 @@ export function publicAdminNavigation(user: AuthUser, showOverview: boolean, pla
     displayLabel: groupDisplayLabels[section.key],
     icon: groupIcons[section.key] ? <AnimatedIcon name={groupIcons[section.key]} /> : section.icon,
     routes: section.routes.map(route => ({ ...route,
-      displayLabel: routeDisplayLabels[route.path] ?? route.label,
+      displayLabel: section.key === "tenant-tools" ? route.label : routeDisplayLabels[route.path] ?? route.label,
       icon: section.key === "overview" ? <AnimatedIcon name="dashboard" /> : route.icon,
     })),
   }));

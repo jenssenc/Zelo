@@ -48,6 +48,7 @@ export type BusinessTableProps<T extends object> = TableProps<T> & {
   initiallyHidden?: readonly string[];
   /** Search/filters share one responsive row with the standard table tools. */
   toolbar?: ReactNode;
+  toolbarAction?: ReactNode;
   toolbarNote?: ReactNode;
   emptyScene?: EmptySceneKind;
   exportConfig?: ListExport<T>;
@@ -126,10 +127,10 @@ export function Table<T extends object>(props: BusinessTableProps<T>) {
   const incompatible = incompatibleSelection || props.components || props.summary || props.children ||
     props.columns?.some(column => "children" in column || column.filters || column.filterDropdown) ||
     props.dataSource?.some(row => Array.isArray((row as Record<string, unknown>).children));
-  const { refreshing: _refreshing, initiallyHidden: _initial, compactRow: _compactRow, suggestedSort: _suggestedSort, remoteSort: _remoteSort, selectionEnabled, ...fallbackProps } = props;
+  const { refreshing: _refreshing, initiallyHidden: _initial, compactRow: _compactRow, suggestedSort: _suggestedSort, remoteSort: _remoteSort, toolbarAction, selectionEnabled, ...fallbackProps } = props;
   if (selectionEnabled === false) fallbackProps.rowSelection = undefined;
   return incompatible ? <>{toolbarHeading && <div className={styles.sectionHeader}><ListSectionTitle {...toolbarHeading} />{toolbarHeading.extra && <div className={styles.sectionActions}>{toolbarHeading.extra}</div>}</div>}<ListHeadingContext.Provider value={null}>
-    {(resolved.toolbar || props.toolbarNote) && <div className={styles.toolbar}>{resolved.toolbar && <div className={styles.toolbarFilters}><ListFilterBar>{resolved.toolbar}</ListFilterBar></div>}{props.toolbarNote && <span className={styles.toolbarNote}>{props.toolbarNote}</span>}</div>}
+    {(resolved.toolbar || props.toolbarNote || toolbarAction) && <div className={styles.toolbar}>{resolved.toolbar && <div className={styles.toolbarFilters}><ListFilterBar>{resolved.toolbar}</ListFilterBar></div>}{props.toolbarNote && <span className={styles.toolbarNote}>{props.toolbarNote}</span>}{toolbarAction}</div>}
     <div className={styles.legacyContent}><AntTable<T> {...fallbackProps} pagination={props.pagination === false ? false : { ...props.pagination, showTotal: props.pagination?.showTotal ?? ((total, range) => `${range[0]}–${range[1]} / ${total}`) }} tableLayout={props.tableLayout ?? "auto"} columns={props.tableLayout === "fixed" ? columns : naturalColumns(columns)} scroll={props.scroll ? { ...props.scroll, x: props.tableLayout === "fixed" ? props.scroll.x : "100%" } : undefined} /></div></ListHeadingContext.Provider></> : <BusinessTable {...resolved} />;
 }
 Table.listToolbarHost = true;
@@ -309,7 +310,7 @@ function BusinessTable<T extends object>(props: BusinessTableProps<T> & { toolba
       sortHint={remote && !props.onChange ? t("排序沿用服务端默认顺序") : undefined} note={props.toolbarNote}
       hideSort={props.sorting === false} fixedColumns={props.fixedColumns} hideColumns={Boolean(props.cardView && view === "cards")} extra={<>
         <ListTransferTools config={exportConfig} rows={remote ? pageRows : table.getPrePaginationRowModel().rows.map(row => row.original)} busy={loading} importConfig={props.importConfig} />
-      </>} trailingExtra={props.cardView && <ListViewSwitch value={view} onChange={setView} />} />
+      </>} trailingExtra={<>{props.cardView && <ListViewSwitch value={view} onChange={setView} />}{props.toolbarAction}</>} />
     <ContentTransition value={view}>{props.compactRow && !selectable && !props.expandable ? <>
       {!pageRows.length ? <div className={styles.compactEmpty} role="region" aria-label={props.caption}>
         {loading ? <LoadingState /> : typeof empty === "string" ? <EmptyScene compact scene={props.emptyScene ?? "empty"} title={empty} /> : empty}

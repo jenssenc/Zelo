@@ -85,6 +85,7 @@ export const platformToolsMessages = {
   "序号长度": "Sequence length",
   "重置周期": "Reset cycle",
   "平台工具与治理": "Platform tools",
+  "企业管理": "Company administration",
   "首个字典项": "First dictionary item",
   "字典项编码": "Dictionary item code",
   "显示名称": "Display name",

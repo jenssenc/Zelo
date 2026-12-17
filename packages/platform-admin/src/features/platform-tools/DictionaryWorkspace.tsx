@@ -5,6 +5,7 @@ import { Archive, Bell, BookOpen, FileCheck2, FileText, MessageSquare, Network, 
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "../../app/locale";
 import { QueryState } from "../../components/QueryState";
+import { useCompactList } from "../../components/ui/data-table/useCompactList";
 import { Alert, App, Button, DataTableText, EmptyScene, ListFilters, Table, useListFilter } from "../../components/ui";
 import { useAdminRuntime } from "../../runtime";
 import { usePlatformToolsApi } from "./client";
@@ -49,6 +50,7 @@ export function DictionaryWorkspace({ user }: { user: AuthUser }) {
   const list = useQuery({ queryKey: ["platform-dictionaries", epoch, user.tenantId, user.id],
     queryFn: ({ signal }) => api.dictionaries(signal), gcTime: 0, retry: false, meta: { liveRefresh: false } });
   const filter = useListFilter(list.data, { fields: row => [row.name, row.code] });
+  const { compact, toggle } = useCompactList();
   const revoked = denied || forbidden(list.error);
   useLayoutEffect(() => {
     if (revoked) { setEditor(undefined); flight.current?.abort(); }
@@ -98,6 +100,9 @@ export function DictionaryWorkspace({ user }: { user: AuthUser }) {
   if (revoked) return <Alert type="warning" showIcon title={t("当前没有对应工具维护权限")}
     action={<Button onClick={() => void refresh().catch(() => message.warning(t("读取失败，请稍后再核对原操作。")))}>{t("重试")}</Button>} />;
   const disabled = !!checking || !pending || refreshFailed || list.isError || list.isFetching;
+  const edit = (record: Group) => pending?.some(item => item.code === record.code) ? t("保存结果待核对")
+    : <Button type="link" aria-label={t("编辑") + " · " + record.name} disabled={disabled}
+        onClick={() => setEditor({ group: record })}>{t("编辑")}</Button>;
   return <>
     {!pending && <Alert type="warning" showIcon title={t("无法保留操作编号，请检查浏览器存储后重新打开。")}/>}
     {pending?.map(operation => <Alert key={operation.operationId} type="warning" showIcon
@@ -105,8 +110,16 @@ export function DictionaryWorkspace({ user }: { user: AuthUser }) {
     {refreshFailed && <Alert type="warning" showIcon title={t("字典已保存，清单尚未更新。")}
       action={<Button loading={list.isFetching} onClick={() => void refresh().catch(() => undefined)}>{t("刷新清单")}</Button>} />}
     <QueryState loading={list.isPending} error={list.error} hasData={!!list.data} onRetry={refresh}>
-      <Table<Group> caption={t("数据字典")} toolbar={<><ListFilters filter={filter} placeholder={t("字典名称或编码")} />
-        <Button icon={<Plus size={16} />} type="primary" disabled={disabled} onClick={() => setEditor({})}>{t("新增字典")}</Button></>}
+      <Table<Group> caption={t("数据字典")} toolbar={<ListFilters filter={filter} placeholder={t("字典名称或编码")} />}
+        toolbarAction={<>{toggle}<Button icon={<Plus size={16} />} type="primary" disabled={disabled} onClick={() => setEditor({})}>{t("新增字典")}</Button></>}
+        fixedColumns={compact} compactRow={compact ? record => <div className={styles.compactRow}>
+          <DictionaryIcon group={record} />
+          <div><strong>{record.name}</strong><small>{record.code}</small>
+            <small>{record.module} · {record.items.length} {t("项")}</small>
+            {record.updatedBy && <small>{t("更新人")} · {record.updatedBy}</small>}
+          </div>
+          <div>{edit(record)}</div>
+        </div> : undefined}
         locale={{ emptyText: <EmptyScene compact scene={filter.keyword.trim() ? "search" : "empty"}
           title={t(filter.keyword.trim() ? "没有匹配的字典" : "还没有数据字典")}
           action={filter.keyword.trim() && <Button onClick={filter.clear}>{t("清除筛选")}</Button>} /> }}
@@ -116,8 +129,7 @@ export function DictionaryWorkspace({ user }: { user: AuthUser }) {
           { title: t("模块"), dataIndex: "module" }, { title: t("项目数"), dataIndex: "items",
             sorter: (a, b) => a.items.length - b.items.length, render: values => values.length + " " + t("项") },
           { title: t("更新人"), dataIndex: "updatedBy" },
-          { title: t("操作"), render: (_, record) => pending?.some(item => item.code === record.code) ? t("保存结果待核对")
-            : <Button type="link" aria-label={t("编辑") + " · " + record.name} disabled={disabled} onClick={() => setEditor({ group: record })}>{t("编辑")}</Button> }
+          { title: t("操作"), render: (_, record) => edit(record) }
         ]} />
     </QueryState>
     {editor && <DictionaryEditor original={editor.group} operator={user.displayName} current={current} refresh={refresh}

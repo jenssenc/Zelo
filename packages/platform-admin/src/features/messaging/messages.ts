@@ -91,8 +91,6 @@ export const messagingMessages: Readonly<Record<string, string>> = {
   "短信详情": "SMS details",
   "无法确认寄件排序，请恢复默认顺序。": "Unable to verify the sort order. Restore the default order.",
   "恢复默认顺序": "Restore default order",
-  "紧凑列表": "Compact list",
-  "完整表格": "Full table",
   "收件人": "Recipient",
   "发件人": "Sender",
   "发送时间": "Sent at",

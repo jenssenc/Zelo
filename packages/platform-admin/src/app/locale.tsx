@@ -285,6 +285,8 @@ const ENGLISH: Readonly<Record<string, string>> = {
   "恢复默认": "Restore defaults",
   "完成": "Done",
   "调整列位置": "Reorder column",
+  "紧凑列表": "Compact list",
+  "完整表格": "Full table",
   "移除排序": "Remove sort",
   "调整排序优先级": "Change sort priority",
   "排序字段": "Sort field",

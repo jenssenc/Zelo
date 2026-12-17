@@ -60,7 +60,7 @@ export function Modal(props: ModalProps & { onConfirm?: () => Promise<unknown>; 
       data-rental-arc-modal="" data-closable={props.closable === false ? "false" : "true"}
       overlayStyle={{ zIndex: (props.zIndex ?? 1100) - 1, ...styles?.mask }}
       className={["rental-arc-modal", props.className, props.rootClassName, props.wrapClassName].filter(Boolean).join(" ")}
-      style={{ ...styles?.container, ...props.style, width, maxWidth: "calc(100vw - var(--space-8))", zIndex: props.zIndex ?? 1100 }}
+      style={{ ...styles?.container, ...props.style, width, maxWidth: "var(--arc-dialog-max-width, calc(100vw - var(--space-8)))", zIndex: props.zIndex ?? 1100 }}
       onEscapeKeyDown={event => { if (props.keyboard === false || hasOpenFormPopup(event.target)) event.preventDefault(); }}
       onPointerDownOutside={event => { if (props.maskClosable === false || typeof props.mask === "object" && props.mask.closable === false) event.preventDefault(); }}
       onCloseAutoFocus={returnFocus}

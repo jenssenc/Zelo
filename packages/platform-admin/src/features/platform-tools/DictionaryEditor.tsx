@@ -187,7 +187,7 @@ export function DictionaryEditor(props: Props) {
         </Form>
       </div>
     </Modal>
-    <Modal open={discard} title={t("放弃这次修改？")} okText={t("放弃并离开")} okType="danger"
+    <Modal className={styles.discard} open={discard} title={t("放弃这次修改？")} okText={t("放弃并离开")} okType="danger"
       zIndex={1120} cancelText={t("继续编辑")} cancelButtonProps={{type: "primary"}} okButtonProps={{type: "default"}} onCancel={() => setDiscard(false)} onOk={() => {
         alive.current = false; setDiscard(false); setDirty(false); setOpen(false);
       }}><strong>{mine.name || base?.name || t("新增字典")}</strong><p>{t("离开后未保存的输入将丢失。")}</p></Modal>
