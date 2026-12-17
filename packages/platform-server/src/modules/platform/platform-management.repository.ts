@@ -341,8 +341,16 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
       ...(input.organizationId !== undefined ? { organizationId: input.organizationId } : {}),
       roleId: roleIds[0], isPlatformAdmin: Boolean(input.isPlatformAdmin), isActive: input.isActive } });
     else if (input.isActive === false) await tx.user.update({ where: { id }, data: { isActive: false } });
-    await tx.userRole.deleteMany({ where: { userId: id } });
-    if (roleIds.length) await tx.userRole.createMany({ data: roleIds.map(roleId => ({ userId: id, roleId })) });
+    // 公共管理事务已经锁定目标成员。仅当普通单角色账号的原主角色和真实关系都一致时，
+    // 资料保存才保留原关系；不能用去重后的权限投影替代对真实关系的核对。
+    const retainsAssignment = !compatibility && storedExisting?.isActive && input.isActive !== false
+      && !storedExisting.isPlatformAdmin && !input.isPlatformAdmin && roleIds.length === 1 && !roles[0].fixedAllPermissions
+      && storedExisting.role?.id === roleIds[0] && storedExisting.roleAssignments.length === 1
+      && storedExisting.roleAssignments[0].role.id === roleIds[0];
+    if (!retainsAssignment) {
+      await tx.userRole.deleteMany({ where: { userId: id } });
+      if (roleIds.length) await tx.userRole.createMany({ data: roleIds.map(roleId => ({ userId: id, roleId })) });
+    }
     if (input.isActive === false) await tx.authSession.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
     return { ...await this.user(tx, id, tenantId), temporaryPassword };
   }
