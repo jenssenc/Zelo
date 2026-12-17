@@ -1,5 +1,5 @@
 /** 公共 Web 组合工厂，默认空Core。宿主注入登记页面，身份/权限来自原API。 */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { isAiTaskMetadataPage, type AuthUser, type PlatformLoginResponse } from "@rental-os/platform-contracts";
 import { AI_PUBLIC_WORK_CENTER_PERMISSION } from "@rental-os/platform-contracts/ai-work-center";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
@@ -12,7 +12,6 @@ import { AdminUiProvider } from "./AdminUiProvider";
 import { PlatformShell, type PlatformShellProps } from "./PlatformShell";
 import { coreNavigationMessage } from "./coreNavigationMessage";
 import { WorkbenchPage, WorkNavigationTracker } from "./features/workbench/WorkbenchPage";
-import { AgentSkills, AssistantDesk, PersonalWork, AgentWorkbench } from "./features/workbench/AgentWorkbench";
 import { isPermanentHistoryDenial, PublicAgentLanding } from "./features/workbench/PublicAgentLanding";
 import { validateCoreWorkSources } from "./core/work-sources";
 import { agentCapabilityKey, validateAgentCapabilities } from "./features/workbench/agent-capabilities";
@@ -24,30 +23,23 @@ import { LoadingState, PageHeading, QueryState, WorkspaceRouteReady } from "./sh
 import { ActionButton, Alert, AnimatedIcon, Button, Result } from "./components/ui";
 import { SafetyCertificateOutlined } from "./components/ui/icons";
 import { useLocale } from "./app/locale";
-import { createCoreRouteElements, useCoreSession } from "./core";
+import { createCoreRouteElements } from "./core/CoreRoutes";
+import { useCoreSession } from "./core/useCoreSession";
 import { PlatformApplicationContext, usePlatformApplication, type PlatformAdminApplicationOptions } from "./application-context";
 import { createPublicAdminLocationAccess, LEGACY_PUBLIC_ADMIN_ROUTE_ALIASES, publicAdminNavigation,
   PLATFORM_AI_SETTINGS_PATH, TENANT_AI_SETTINGS_PATH, TENANT_AI_SETTINGS_PERMISSION } from "./application-navigation";
-import { AccountAppearancePage, SelfProfilePage, TenantAppearancePage, TenantProfilePage } from "./SettingsPage";
-import { CoreAccessPage } from "./CoreAccessPage";
-import { AgentCapabilitiesPage } from "./features/agent-capabilities/AgentCapabilitiesPage";
+import { lazyAdminPage } from "./lazyAdminPage";
 import { AGENT_CAPABILITIES_PATH } from "./features/agent-capabilities/client";
-import { CorePackagesPage } from "./features/core-packages";
 import { canManagePublicResource } from "./application-access";
 import { useAdminRuntime, useAdminSession } from "./runtime";
 import { PublicManagementCoreProvider } from "./features/access/management-adapter";
 import { PublicManagementPage } from "./features/access/PublicManagementPages";
-import { TenantSubscriptionPage, SubscriptionProPage, SubscriptionRequestDetailPage, PlatformSubscriptionsPage,
-  PlatformSubscriptionDetailPage, SubscriptionCatalogPage, SubscriptionExpiryFloatingCard, SubscriptionRoute,
-  SUBSCRIPTION_ROUTES, hasSubscriptionPermission } from "./features/subscription";
-import { TenantIntegrationsPage, TENANT_INTEGRATIONS_ROUTE, hasTenantIntegrationPermission } from "./features/integrations";
-import { OrganizationsPage, PlatformPage, PlatformSystemPage, PlatformOperationsPage,
-  DemoRequestsPage, OfficialCalendarSourcePage, PLATFORM_SETTINGS_ROUTES } from "./features/platform-settings";
-import { PlatformToolsPage, PLATFORM_TOOLS_ROUTE, canManagePlatformTools } from "./features/platform-tools";
-import { AcceptOperatorInvitationPage, CustomerSupportPage, TenantDispatchPage, createOperatorInvitationApi,
-  hasTenantMessagingPermission } from "./features/messaging";
-
-const clientAuthorizationPath = "/settings/client-authorization";
+import { SubscriptionRoute } from "./features/subscription/SubscriptionRoute";
+import { SUBSCRIPTION_ROUTES } from "./features/subscription/subscriptionRoutes";
+import { TENANT_INTEGRATIONS_ROUTE } from "./features/integrations/integrationAccess";
+import { PLATFORM_SETTINGS_ROUTES } from "./features/platform-settings/platformSettingsAccess";
+import { PLATFORM_TOOLS_ROUTE } from "./features/platform-tools/platformToolsAccess";
+import { createOperatorInvitationApi } from "./features/messaging/client";
 import { AUTOMATION_PAGE_PATH, canManageAutomation } from "./features/automation/client";
 import { EXTERNAL_INTEGRATIONS_PATH, canManageExternalIntegrations, createExternalIntegrationsApi } from "./features/external-integrations/client";
 import { continueFederation, type FederationLoginPageProps } from "./features/external-integrations/FederationLogin";
@@ -61,6 +53,37 @@ export interface PlatformExternalIntegrationPageContribution {
   federationSettingsPage?: ComponentType;
 }
 import { COLLABORATION_PAGE_PATH, canManageCollaboration } from "./features/collaboration/client";
+export { lazyAdminPage };
+
+const clientAuthorizationPath = "/settings/client-authorization";
+const AccountAppearancePage = lazyAdminPage(() => import("./SettingsPage").then(m => m.AccountAppearancePage));
+const SelfProfilePage = lazyAdminPage(() => import("./SettingsPage").then(m => m.SelfProfilePage));
+const TenantProfilePage = lazyAdminPage(() => import("./SettingsPage").then(m => m.TenantProfilePage));
+const CoreAccessPage = lazyAdminPage(() => import("./CoreAccessPage").then(m => m.CoreAccessPage));
+const AgentCapabilitiesPage = lazyAdminPage(() => import("./features/agent-capabilities/AgentCapabilitiesPage").then(m => m.AgentCapabilitiesPage));
+const CorePackagesPage = lazyAdminPage(() => import("./features/core-packages/CorePackagesPage").then(m => m.CorePackagesPage));
+const TenantSubscriptionPage = lazyAdminPage(() => import("./features/subscription/TenantSubscriptionPage").then(m => m.TenantSubscriptionPage));
+const SubscriptionProPage = lazyAdminPage(() => import("./features/subscription/SubscriptionProPage").then(m => m.SubscriptionProPage));
+const SubscriptionRequestDetailPage = lazyAdminPage(() => import("./features/subscription/SubscriptionRequestDetailPage").then(m => m.SubscriptionRequestDetailPage));
+const PlatformSubscriptionsPage = lazyAdminPage(() => import("./features/subscription/PlatformSubscriptionsPage").then(m => m.PlatformSubscriptionsPage));
+const PlatformSubscriptionDetailPage = lazyAdminPage(() => import("./features/subscription/PlatformSubscriptionDetailPage").then(m => m.PlatformSubscriptionDetailPage));
+const SubscriptionCatalogPage = lazyAdminPage(() => import("./features/subscription/SubscriptionCatalogPage").then(m => m.SubscriptionCatalogPage));
+const TenantIntegrationsPage = lazyAdminPage(() => import("./features/integrations/TenantIntegrationsPage").then(m => m.TenantIntegrationsPage));
+const OrganizationsPage = lazyAdminPage(() => import("./features/platform-settings/OrganizationsPage").then(m => m.OrganizationsPage));
+const PlatformPage = lazyAdminPage(() => import("./features/platform-settings/PlatformPage").then(m => m.PlatformPage));
+const PlatformSystemPage = lazyAdminPage(() => import("./features/platform-settings/PlatformSystemPage").then(m => m.PlatformSystemPage));
+const PlatformOperationsPage = lazyAdminPage(() => import("./features/platform-settings/PlatformOperationsPage").then(m => m.PlatformOperationsPage));
+const DemoRequestsPage = lazyAdminPage(() => import("./features/platform-settings/DemoRequestsPage").then(m => m.DemoRequestsPage));
+const OfficialCalendarSourcePage = lazyAdminPage(() => import("./features/platform-settings/OfficialCalendarSourcePage").then(m => m.OfficialCalendarSourcePage));
+const PlatformToolsPage = lazyAdminPage(() => import("./features/platform-tools/PlatformToolsPage").then(m => m.PlatformToolsPage));
+const AcceptOperatorInvitationPage = lazyAdminPage(() => import("./features/messaging/AcceptOperatorInvitationPage").then(m => m.AcceptOperatorInvitationPage));
+const CustomerSupportPage = lazyAdminPage(() => import("./features/messaging/CustomerSupportPage").then(m => m.CustomerSupportPage));
+const TenantDispatchPage = lazyAdminPage(() => import("./features/messaging/TenantDispatchPage").then(m => m.TenantDispatchPage));
+const AgentSkills = lazyAdminPage(() => import("./features/workbench/AgentWorkbench").then(m => m.AgentSkills));
+const AssistantDesk = lazyAdminPage(() => import("./features/workbench/AgentWorkbench").then(m => m.AssistantDesk));
+const PersonalWork = lazyAdminPage(() => import("./features/workbench/AgentWorkbench").then(m => m.PersonalWork));
+const AgentWorkbench = lazyAdminPage(() => import("./features/workbench/AgentWorkbench").then(m => m.AgentWorkbench));
+
 export interface PlatformCollaborationPageContribution { collaborationPage?: ComponentType }
 type ApplicationOptions = PlatformAdminApplicationOptions & PlatformAutomationPageContribution & PlatformExternalIntegrationPageContribution & PlatformCollaborationPageContribution;
 
@@ -134,7 +157,7 @@ function useApplicationNavigationSections(): PlatformShellProps["publicSections"
 
 function ApplicationRouterLayout() {
   const { RouterBridge } = usePlatformApplication();
-  return <>{RouterBridge && <RouterBridge />}<WorkNavigationTracker /><Outlet /></>;
+  return <>{RouterBridge && <RouterBridge />}<WorkNavigationTracker /><Suspense fallback={<LoadingState />}><Outlet /></Suspense></>;
 }
 
 function ClientAuthorization() {
@@ -199,7 +222,9 @@ function ProtectedLayout() {
     agentTaskSources={options.agentTaskSources}
     getCoreContainer={options.getCoreContainer}
     publicSections={applicationPublicSections(options, state.user, !state.user.isSaasAdmin && !hasBusinessMenu)}>
-    <WorkspaceRouteReady><Outlet key={session.currentSessionEpoch()} /></WorkspaceRouteReady>
+    <Suspense fallback={<LoadingState />}>
+      <WorkspaceRouteReady><Outlet key={session.currentSessionEpoch()} /></WorkspaceRouteReady>
+    </Suspense>
   </Shell></AgentCapabilityDirectoryProvider>;
 }
 

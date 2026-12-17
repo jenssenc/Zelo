@@ -1,7 +1,7 @@
 /** 选装公共 Agent 工作台；同一租户会话与 Router，不创建 workspace、模型驱动或业务权限。 */
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { PlatformAgentPageProps } from "@rental-os/platform-admin/application";
-import { canManagePublicResource } from "@rental-os/platform-admin/access";
+import { canManagePublicResource } from "@rental-os/platform-admin/access/permissions";
 import { useLocale } from "@rental-os/platform-admin/locale";
 import { useAdminSession, type AdminRuntime } from "@rental-os/platform-admin/runtime";
 import { PageHeading, resolveAdminBrandName } from "@rental-os/platform-admin/shell";

@@ -18,6 +18,7 @@
     "./application": "./src/application.tsx",
     "./messaging": "./src/features/messaging/index.ts",
     "./access": "./src/access.ts",
+    "./access/permissions": "./src/application-access.ts",
     "./forms": "./src/forms.ts",
     "./motion": "./src/motion.ts",
     "./locale": "./src/app/locale.tsx",

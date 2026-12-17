@@ -10,9 +10,9 @@ import { ApiOutlined, AppstoreOutlined, BgColorsOutlined, CalendarOutlined, Cont
 import type { ShellNavigationSection } from "./components/animate-sidebar/NativeNavigation";
 import { AnimatedIcon, type AnimatedIconName } from "./components/ui/AnimatedIcon";
 import { canManagePublicResource } from "./application-access";
-import { hasSubscriptionPermission } from "./features/subscription";
-import { hasTenantIntegrationPermission } from "./features/integrations";
-import { hasTenantMessagingPermission } from "./features/messaging";
+import { hasSubscriptionPermission } from "./features/subscription/subscription-access";
+import { hasTenantIntegrationPermission } from "./features/integrations/integrationAccess";
+import { hasTenantMessagingPermission } from "./features/messaging/messagingAccess";
 import { canReadSecurityBaseline } from "./features/platform-settings/platformSettingsAccess";
 import { AGENT_CAPABILITIES_PATH } from "./features/agent-capabilities/client";
 

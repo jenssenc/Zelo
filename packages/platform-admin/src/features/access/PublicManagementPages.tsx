@@ -5,10 +5,12 @@ import { useParams } from "react-router-dom";
 import { Result } from "../../components/ui";
 import { useAdminSession } from "../../runtime";
 import { canManagePublicResource } from "../../application-access";
-import { PublicOperationsAccountPage } from "./PublicOperationsAccountPage";
-import { PublicRolePermissionPage } from "./PublicRolePermissionPage";
-import { PublicTenantManagementPage } from "./PublicTenantManagementPage";
+import { lazyAdminPage } from "../../lazyAdminPage";
 import { usePublicManagementCoreAdapter } from "./management-adapter";
+
+const PublicOperationsAccountPage = lazyAdminPage(() => import("./PublicOperationsAccountPage").then(m => m.PublicOperationsAccountPage));
+const PublicRolePermissionPage = lazyAdminPage(() => import("./PublicRolePermissionPage").then(m => m.PublicRolePermissionPage));
+const PublicTenantManagementPage = lazyAdminPage(() => import("./PublicTenantManagementPage").then(m => m.PublicTenantManagementPage));
 
 type Kind = "users" | "roles" | "tenants";
 function ManagementGate({ kind, creating, children }: { kind: Kind; creating: boolean; children: ReactNode }) {
