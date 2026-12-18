@@ -212,7 +212,7 @@ function createTaskInputStore(initial, constraints = {}) {
     return {
       $queryRaw: async sql => {
         const text = sql.sql ?? '', values = sql.values ?? [];
-        if (text.replace(/\s+/g, ' ').trim() === 'SELECT id FROM Tenant WHERE id=? LOCK IN SHARE MODE') {
+        if (text.replace(/\s+/g, ' ').trim() === 'SELECT id FROM "Tenant" WHERE id=? FOR SHARE') {
           if (!Array.isArray(data.tenant) || values.length !== 1) throw Error('tenant lock facts not configured');
           trace.push('row.lock');
           return data.tenant.filter(row => row.id === values[0]).map(row => ({ id: row.id }));

@@ -9,7 +9,7 @@ import { readPlatformDataCapabilityPackage, requirePlatformDataCapabilityFiles }
 import { createAiNativeDataContribution, AI_NATIVE_PRISMA_SCHEMA, type AiNativeDataContribution } from "./data";
 import { AI_NATIVE_DATA_PREREQUISITES } from "./preparation";
 
-export const AI_NATIVE_DATA_PACKAGE_VERSION = "0.1.1";
+export const AI_NATIVE_DATA_PACKAGE_VERSION = "0.2.0";
 const packageName = "@rental-os/rental-legacy-ai-data";
 
 function packageEntries(files: ReadonlyMap<string, Uint8Array>): void {
@@ -18,7 +18,7 @@ function packageEntries(files: ReadonlyMap<string, Uint8Array>): void {
   const metadata = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   if (metadata.name !== packageName || metadata.version !== AI_NATIVE_DATA_PACKAGE_VERSION || metadata.license !== "MIT")
     throw new Error("AI 数据包身份、实现版本或许可不一致");
-  for (const entry of ["data", "prisma-schema", "preparation", "data-package", "mysql-data"]) {
+  for (const entry of ["data", "prisma-schema", "preparation", "data-package", "postgres-data"]) {
     const declared = metadata.exports?.[`./${entry}`];
     for (const [kind, suffix] of [["default", "js"], ["types", "d.ts"]] as const) {
       const target = `dist/${entry}.${suffix}`;
@@ -35,8 +35,8 @@ export function aiNativeDataPrerequisites() {
   const prerequisites = AI_NATIVE_DATA_PREREQUISITES;
   // Rental 0.1.1 仅追加六张换货 raw SQL 表；原 schema、initial 及 AI 外键目标保持。
   // 只接受已核定的 0.1.0/0.1.1，未来数据版本须重新验证，不以 readable 范围代替。
-  return { platform: { minInclusive: prerequisites.platform.dataVersion, maxExclusive: "0.1.10" },
-    cores: [{ coreId: "rental", version: { minInclusive: prerequisites.rental.dataVersion, maxExclusive: "0.1.2" },
+  return { platform: { minInclusive: prerequisites.platform.dataVersion, maxExclusive: "0.3.0" },
+    cores: [{ coreId: "rental", version: { minInclusive: prerequisites.rental.dataVersion, maxExclusive: "0.3.0" },
       migrations: [{ id: prerequisites.rental.migrationId, sha256: prerequisites.rental.migrationSha256 }] }] } satisfies CorePlatformDataCapabilityRelease["prerequisites"];
 }
 

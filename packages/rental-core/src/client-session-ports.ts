@@ -2,7 +2,7 @@
  * 当前用途证明、会员状态和事务由原实现裁定，这些MySQL类型不进入公共Core合同。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { TenantIntegrationRuntimeService } from "@rental-os/platform-server/integration-sms";
-import type { ClientApiRateLimitService } from "./mysql-client-rate-limit";
+import type { ClientApiRateLimitService } from "./postgres-client-rate-limit";
 
 export type RentalClientAuthStorage = Pick<PrismaClient,
   "$transaction" | "$queryRaw" | "businessWorkspace" | "clientAuthSession" | "clientChannelProfile" | "clientWechatIdentity" |

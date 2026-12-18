@@ -10,7 +10,7 @@ import type { RentalCoreConfigurationTransaction } from "./core-configuration-st
 import type { RentalCoreFactTransaction } from "./core-fact-storage";
 import type { RentalSnapshotTransaction } from "./state-storage";
 import type { RentalCategoryCreationReader } from "./category-runtime";
-import type { RentalQuoteCapabilityTransaction } from "./mysql-quote-capabilities";
+import type { RentalQuoteCapabilityTransaction } from "./postgres-quote-capabilities";
 import type { RentalFundingTransaction } from "./funding-storage";
 import type { RentalServiceCapacityTransaction } from "./service-capacity-storage";
 

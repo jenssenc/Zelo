@@ -417,7 +417,7 @@ function packageData(build, memory, source) {
   const reader = memory.load(locate('public-data-package')), data = memory.load(locate('public-data'));
   const files = new Map([...data.PUBLIC_AI_DATA_FILES.map(item => item.file), 'LICENSE', 'README.public.md']
     .map(file => [file, get(build.snapshot.files, absolute(`${directory}/${file}`))]));
-  for (const name of ['public-data', 'public-data-package', 'public-mysql-data']) for (const suffix of ['js', 'd.ts']) {
+  for (const name of ['public-data', 'public-data-package', 'public-postgres-data']) for (const suffix of ['js', 'd.ts']) {
     const file = `${name}.${suffix}`;
     files.set(`dist/${file}`, Buffer.from(build.outputs.get(absolute(`${directory}/dist-public/${file}`))));
   }
@@ -444,7 +444,7 @@ function fixedHostSources(sourceIdentity, paths, extra = [], readSource = requir
 function requireFixedHostExports(readMetadata, publicAi) {
   const entries = [
     ['packages/core-contracts', '@rental-os/core-contracts', 'capability-activation', 'dist/capability-activation.js'],
-    ['packages/core-host', '@rental-os/core-host', 'mysql-capability-activation', 'dist/mysql-capability-activation.js'],
+    ['packages/core-host', '@rental-os/core-host', 'postgres-capability-activation', 'dist/postgres-capability-activation.js'],
     ['apps/rental-api', '@rental-os/rental-api', 'activation-baseline', 'dist/activation-baseline.js'],
     ...(publicAi ? [
       ['apps/rental-api', '@rental-os/rental-api', 'ai-activation-bootstrap', 'dist-ai/ai-activation-main.js'],
@@ -505,7 +505,7 @@ function createLegacyBaselineReader({ sourceCommit, observerTree, previous, pris
   const profile = selectActivationHost(previous.cores);
   const projects = [...publicDirectories.map(directory => `${directory}/tsconfig.json`), ...profile.ordinaryProjects];
   const directories = new Set(projects.map(project => path.posix.dirname(project)));
-  const observerSources = ['packages/core-contracts/src/capability-activation.ts', 'packages/core-host/src/mysql-capability-activation.ts',
+  const observerSources = ['packages/core-contracts/src/capability-activation.ts', 'packages/core-host/src/postgres-capability-activation.ts',
     'apps/rental-api/src/activation-baseline.ts',
     ...(profile.id === 'rental-collaboration' ? ['apps/crm-api/src/rental-collaboration-baseline.ts'] : [])];
   if (Boolean(sourceCommit) === Boolean(observerTree)) throw Error('旧锁观察器须选择一个固定提交或本地源码树');

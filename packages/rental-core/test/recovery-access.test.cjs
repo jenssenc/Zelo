@@ -5,15 +5,15 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { createRentalApplicationAccess, createRentalRecoveryAuthority } = require("../dist/application-access.js");
 const { createRentalPublicApplicationAccess, enterRentalPublicTarget } = require("../dist/application-public-access.js");
-const { createMysqlCoreDeploymentAdmission } = require("@rental-os/core-host/mysql-deployment-admission");
+const { createPostgresCoreDeploymentAdmission } = require("@rental-os/core-host/postgres-deployment-admission");
 const { RentalAuthService } = require("../dist/auth-service.js");
 const { createRentalMemberAuthority } = require("../dist/application-member-authority.js");
-const { ClientAuthService } = require("../dist/mysql-client-auth.js");
+const { ClientAuthService } = require("../dist/postgres-client-auth.js");
 const { createHmac } = require("node:crypto");
-const { RentalWorkspacePrincipalRepository } = require("../dist/mysql-workspace-principal.js");
-const { RentalCoreFactRepository } = require("../dist/mysql-core-facts.js");
-const { RentalIdempotentActionService } = require("../dist/mysql-idempotent-actions.js");
-const { RentalBusinessService } = require("../dist/mysql-business-runtime.js");
+const { RentalWorkspacePrincipalRepository } = require("../dist/postgres-workspace-principal.js");
+const { RentalCoreFactRepository } = require("../dist/postgres-core-facts.js");
+const { RentalIdempotentActionService } = require("../dist/postgres-idempotent-actions.js");
+const { RentalBusinessService } = require("../dist/postgres-business-runtime.js");
 const { RentalCoreController } = require("../dist/http-core.controller.js");
 const { RentalBusinessController } = require("../dist/http-business.controller.js");
 const { ClientApiController } = require("../dist/http-client.controller.js");
@@ -21,35 +21,35 @@ const { PaymentOperationsController } = require("../dist/http-payment-operations
 const { PaymentReconciliationController } = require("../dist/http-payment-reconciliation.controller.js");
 const { EnterpriseWorkflowsController } = require("../dist/http-enterprise-workflows.controller.js");
 const { EnterpriseReadController } = require("../dist/http-enterprise-read.controller.js");
-const { EnterpriseAccessService } = require("../dist/mysql-enterprise-access.js");
-const { EnterpriseOrderReaderService } = require("../dist/mysql-enterprise-orders.js");
-const { RentalFundingService } = require("../dist/mysql-funding.js");
-const { RentalOrderReceivableRepository } = require("../dist/mysql-order-receivables.js");
-const { CustomerCorporateSettlementService } = require("../dist/mysql-customer-corporate-settlement.js");
-const { RentalExchangeInspectionPreparationService } = require("../dist/mysql-exchange-inspection-preparation.js");
-const { RentalExchangeInspectionMediaService } = require("../dist/mysql-exchange-inspection-media.js");
-const { RentalExchangeInspectionConsentService } = require("../dist/mysql-exchange-inspection-consent.js");
-const { EnterpriseExchangeApprovalService } = require("../dist/mysql-enterprise-exchange-approval.js");
-const { EnterpriseApprovalService } = require("../dist/mysql-enterprise-approval.js");
-const { EnterpriseExtensionApprovalService } = require("../dist/mysql-enterprise-extension-approval.js");
-const { EnterpriseManagementRequestService } = require("../dist/mysql-enterprise-management-request.js");
+const { EnterpriseAccessService } = require("../dist/postgres-enterprise-access.js");
+const { EnterpriseOrderReaderService } = require("../dist/postgres-enterprise-orders.js");
+const { RentalFundingService } = require("../dist/postgres-funding.js");
+const { RentalOrderReceivableRepository } = require("../dist/postgres-order-receivables.js");
+const { CustomerCorporateSettlementService } = require("../dist/postgres-customer-corporate-settlement.js");
+const { RentalExchangeInspectionPreparationService } = require("../dist/postgres-exchange-inspection-preparation.js");
+const { RentalExchangeInspectionMediaService } = require("../dist/postgres-exchange-inspection-media.js");
+const { RentalExchangeInspectionConsentService } = require("../dist/postgres-exchange-inspection-consent.js");
+const { EnterpriseExchangeApprovalService } = require("../dist/postgres-enterprise-exchange-approval.js");
+const { EnterpriseApprovalService } = require("../dist/postgres-enterprise-approval.js");
+const { EnterpriseExtensionApprovalService } = require("../dist/postgres-enterprise-extension-approval.js");
+const { EnterpriseManagementRequestService } = require("../dist/postgres-enterprise-management-request.js");
 const { RentalFileBusinessAccessService } = require("../dist/file-business-access.js");
 const { RentalFileStorageApplication } = require("../dist/file-application-runtime.js");
 const { RentalFileBusinessReferences } = require("../dist/file-access.js");
 const { FilesController } = require("../dist/http-files.controller.js");
 const { StaffOfflinePaymentController } = require("../dist/http-staff-payments.controller.js");
-const { StaffOfflinePaymentService } = require("../dist/mysql-staff-payments.js");
-const { EnterpriseCommandService } = require("../dist/mysql-enterprise-command.js");
-const { ClientApiService } = require("../dist/mysql-client-application.js");
-const { RentalWorkspaceReportRepository } = require("../dist/mysql-reports.js");
-const { PaymentReconciliationFileService } = require("../dist/mysql-payment-reconciliation-file.js");
+const { StaffOfflinePaymentService } = require("../dist/postgres-staff-payments.js");
+const { EnterpriseCommandService } = require("../dist/postgres-enterprise-command.js");
+const { ClientApiService } = require("../dist/postgres-client-application.js");
+const { RentalWorkspaceReportRepository } = require("../dist/postgres-reports.js");
+const { PaymentReconciliationFileService } = require("../dist/postgres-payment-reconciliation-file.js");
 const { createRentalNativeResponseBuffer } = require("../dist/http-native-response.js");
 const { sqltag: sql } = require("@prisma/client/runtime/library");
 const { createRentalAuthorization } = require("../dist/http-auth.js");
 const { compileRentalHttpAccessPolicy } = require("../dist/http-access-policy.js");
 const { bindRentalRecovery, declareRentalRecovery } = require("../dist/application-recovery-policy.js");
-const { lockRentalBusinessTenant, assertRentalBusinessOperationAccessAfterLock } = require("../dist/mysql-business-fence.js");
-const { requestFingerprint } = require("../dist/mysql-idempotency.js");
+const { lockRentalBusinessTenant, assertRentalBusinessOperationAccessAfterLock } = require("../dist/postgres-business-fence.js");
+const { requestFingerprint } = require("../dist/postgres-idempotency.js");
 const { runWithRequestIdentity, getRequestWorkspaceId, getRequestIdentity } = require("@rental-os/platform-server/request-identity");
 const shared = require("@rental-os/shared");
 const authorization = createRentalAuthorization(shared);
@@ -197,7 +197,7 @@ function fixture(audience = "operator", corporateParticipants = false, originalP
       ...(originalParticipants ? { originalHistory: originals } : {}),
       ...(corporateParticipants ? { corporateHistory: { access: enterpriseAccess, orders: enterpriseOrders } } : {}) }),
     deploymentForTransaction: () => ({ requireAvailable: async () => { if (!state.available) throw Error("unavailable deployment"); } }),
-    admissionForTransaction: createMysqlCoreDeploymentAdmission, deploymentContinuation,
+    admissionForTransaction: createPostgresCoreDeploymentAdmission, deploymentContinuation,
     term: { requireNewBusiness: async () => {} } });
   const idempotent = new RentalIdempotentActionService(db, { find: async (_tenant, _action, key) => receipts.get(key),
     record: async value => receipts.set(value.key, copy(value)) });
@@ -296,7 +296,7 @@ test("public deployment admission gates original documents and same-transaction 
     if (text.includes("platform_core_bindings")) return [{ bindingId: "tenant-binding", revision: 1, dataVersion: "0.1.0", containerType: null, containerId: null }];
   };
   const publicAccess = createRentalPublicApplicationAccess({ database: f.db, authorization,
-    admissionForTransaction: createMysqlCoreDeploymentAdmission,
+    admissionForTransaction: createPostgresCoreDeploymentAdmission,
     deploymentForTransaction: () => ({ requireAvailable: async () => { if (!f.state.available) throw Error("unavailable deployment"); } }) });
   const run = (method, url, consume) => runWithRequestIdentity({}, () => publicAccess.run(async () => {
     const request = { method, url, headers: {} };

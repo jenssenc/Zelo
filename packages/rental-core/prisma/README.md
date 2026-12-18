@@ -5,7 +5,7 @@ Rental 自己维护121个模型、5个枚举，以及由 raw SQL 仓储使用的
 ## 组合新宿主
 
 1. 从部署锁和明确的已准备包目录调用 `requireRentalDataPackage(directory, pin, hostVersions)`。它核对实际完整包、清单、实现/数据版本、范围、schema 和原迁移摘要；缺少标准清单的源码目录不能充当安装证明。将返回的 `prisma` 贡献交给公共 `composeCorePrismaSchema`，宿主在自己的目录生成组合 Client。[固定包读取](../src/data-package.ts) · [源码组合](../src/prisma-schema.ts)
-2. 使用同次固定包读取返回的 `dataPlan`，将其 `publicForeignKeys` 传给公共 `createPublicPlatformDataPlan`。两份计划分别检查公共表和 Rental 表；迁移执行状态从同一数据库的原 `_prisma_migrations` 读取。原 `createRentalMysqlDataPlan()` 保留给包内已核定源码消费者，新宿主不从另一作者目录混读迁移。[Rental 数据计划](../src/mysql-data.ts) · [公共数据计划](https://github.com/JinPen-G/Nativark/blob/63e20379278cb2292735e43ce2f9677530704e39/apps/platform-api/src/platform-data.ts) · [原账读取](https://github.com/JinPen-G/Nativark/blob/63e20379278cb2292735e43ce2f9677530704e39/packages/core-host/src/mysql-deployment.ts)
+2. 使用同次固定包读取返回的 `dataPlan`，将其 `publicForeignKeys` 传给公共 `createPublicPlatformDataPlan`。两份计划分别检查公共表和 Rental 表；迁移执行状态从同一数据库的原 `_prisma_migrations` 读取。原 `createRentalPostgresDataPlan()` 保留给包内已核定源码消费者，新宿主不从另一作者目录混读迁移。[Rental 数据计划](../src/postgres-data.ts) · [公共数据计划](https://github.com/JinPen-G/Nativark/blob/63e20379278cb2292735e43ce2f9677530704e39/apps/platform-api/src/platform-data.ts) · [原账读取](https://github.com/JinPen-G/Nativark/blob/63e20379278cb2292735e43ce2f9677530704e39/packages/core-host/src/postgres-deployment.ts)
 3. 固定包和版本后，使用公共 `createCoreMigrationDeployment` 准备公共迁移与所选 Core 的新部署目录，再按部署流程应用、初始化与验证。准备文件、应用迁移和租户授权分别办理。[部署组合](https://github.com/JinPen-G/Nativark/blob/63e20379278cb2292735e43ce2f9677530704e39/packages/core-contracts/src/deployment.ts) · [完整接入步骤](https://github.com/JinPen-G/Nativark/blob/63e20379278cb2292735e43ce2f9677530704e39/packages/core-contracts/README.md#五步快速接入)
 
 ```ts
@@ -48,11 +48,11 @@ const platformData = createPublicPlatformDataPlan(rental.dataPlan.publicForeignK
 
 旧 Rental `0.1.12` 实现的数据观察会拒绝新增的所属迁移。程序回退须使用经过实际兼容验证的版本，或由部署负责人按备份恢复方案处理数据库与程序组合，原可读范围声明不能作为升级后回退成功的依据。已有混合库的原七份迁移及数据继续沿原链核对，切换独立迁移链须另行核定。
 
-开发源码的数据版本 `0.1.2` 追加[营销版本迁移](migrations/20261128010000_rental_marketing_rules/migration.sql)：`rental_marketing_plans`保存可变草稿及当前发布指针，`rental_marketing_plan_versions`只追加完整发布正文，`rental_marketing_plan_events`按修订记录实际操作者和原因。三表复用原经营空间复合外键，写入在原品类/空间锁事务内校验修订，发布正文没有原地更新入口。[仓储](../src/mysql-marketing-plans.ts)
+开发源码的数据版本 `0.1.2` 追加[营销版本迁移](migrations/20261128010000_rental_marketing_rules/migration.sql)：`rental_marketing_plans`保存可变草稿及当前发布指针，`rental_marketing_plan_versions`只追加完整发布正文，`rental_marketing_plan_events`按修订记录实际操作者和原因。三表复用原经营空间复合外键，写入在原品类/空间锁事务内校验修订，发布正文没有原地更新入口。[仓储](../src/postgres-marketing-plans.ts)
 
 本迁移只创建新表，没有旧方案/报价/订单/已发券回填，也不会自动启用新计价策略。已发行发现清单继续描述原 `0.2.1` 包；源码迁移尚未执行或发布。上线前须核新表、三份迁移摘要、应用/消费端与权限分配；旧程序会拒绝未知迁移，不能以直接回退二进制代替已核定的成对回退。需要回退时保留新方案与版本原文，并沿部署负责人批准的备份/恢复流程处理，不自动删表或改原账。
 
-开发数据版本`0.1.3`再追加[空间营销策略迁移](migrations/20261128020000_rental_marketing_pricing_policy/migration.sql)。`rental_marketing_pricing_policies`保存当前策略与修订，`rental_marketing_pricing_policy_events`按修订追加操作者、原操作号和原因；业务写入、事件与原幂等收据在同一事务提交。表已核存在且空间没有记录时才观察为`legacy/0`，缺表或读取失败不能当作旧模式。策略及发布规则一起参加原报价提交复验。[策略仓储](../src/mysql-marketing-pricing-policy.ts)
+开发数据版本`0.1.3`再追加[空间营销策略迁移](migrations/20261128020000_rental_marketing_pricing_policy/migration.sql)。`rental_marketing_pricing_policies`保存当前策略与修订，`rental_marketing_pricing_policy_events`按修订追加操作者、原操作号和原因；业务写入、事件与原幂等收据在同一事务提交。表已核存在且空间没有记录时才观察为`legacy/0`，缺表或读取失败不能当作旧模式。策略及发布规则一起参加原报价提交复验。[策略仓储](../src/postgres-marketing-pricing-policy.ts)
 
 该迁移不转换旧方案、不更新历史快照，创建新表也不等于启用新策略。上线前须核完整四份SQL、物理结构及新报价/后继动作的消费者。显式切回`legacy`只影响后续新报价，已保存的新策略报价仍需要能读取该版本的程序；因此切换策略不能代替程序/数据库回退。旧发行声明、SQL、Tag和原迁移账保持原字节，迁移与实际回退仍由部署负责人另行核定。
 

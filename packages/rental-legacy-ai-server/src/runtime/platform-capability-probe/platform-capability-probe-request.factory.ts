@@ -7,7 +7,7 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 import { waitForTaskApplicationDependency } from '../runner/prisma-task-application';
 import { TextProbeOriginalRequestUnknownError } from '../prisma-text-probe-original-request.repository';
 
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { PLATFORM_AI_PROVIDER_PERMISSIONS } from '../rental-adapters/platform-ai-access-policy';
 import { withPlatformProbeTaskTransactions } from './platform-probe-transactions';

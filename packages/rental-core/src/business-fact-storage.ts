@@ -2,7 +2,7 @@
 import type { Prisma } from "@prisma/client";
 import type { RentalQuoteInventoryReader } from "./quote-inventory-basis";
 import type { RentalQuoteConfigurationReader } from "./quote-configuration";
-import type { RentalQuoteCapabilityTransaction } from "./mysql-quote-capabilities";
+import type { RentalQuoteCapabilityTransaction } from "./postgres-quote-capabilities";
 
 export interface RentalBusinessFactTransaction extends RentalQuoteCapabilityTransaction {
   $queryRaw: Prisma.TransactionClient["$queryRaw"];

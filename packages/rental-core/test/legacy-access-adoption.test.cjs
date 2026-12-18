@@ -28,7 +28,7 @@ for (const relative of ['', 'output', 'output/.tmp']) {
 process.once('exit', cleanup);
 for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.once(signal, () => { process.exitCode = code; cleanup(); process.exit(); });
 fs.mkdirSync(temporary, { recursive: true }); ownsTemporary = true;
-Object.assign(process.env, { DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/rental_os_offline',
+Object.assign(process.env, { DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline',
   AI_OFFLINE_WRITE_ROOT: temporary, AI_OFFLINE_AUDIT: path.join(temporary, 'audit.log'), TEMP: temporary, TMP: temporary });
 require(path.join(root, 'tests/fixtures/ai-native/prisma-offline-preload.cjs'));
 const rd = Module.createRequire(path.join(deps, 'offline.cjs')), ts = rd('typescript'), aliases = new Map(), loaded = new Map();
@@ -62,7 +62,7 @@ function load(file) {
 const sourceModule = name => load(path.join(root, 'packages/rental-core/src', name + '.ts'));
 const { createRentalLegacyAccessPreparation } = sourceModule('legacy-access-preparation');
 const { createRentalLegacyAccessAdoption } = sourceModule('legacy-access-adoption');
-const { RentalMysqlAuthenticationRepository } = sourceModule('mysql-auth-source');
+const { RentalPostgresAuthenticationRepository } = sourceModule('postgres-auth-source');
 const { composeRentalPlatformHost } = sourceModule('platform-host');
 const { createRentalManifest } = sourceModule('manifest');
 const { coreBindingScopeKey, createCoreDeployedCatalogue } = load(aliases.get('@rental-os/core-host'));
@@ -265,7 +265,7 @@ function fixture() {
       return result;
     } catch (error) { mark('error', error.message); throw error; } finally { active = undefined; }
   } };
-  const authentication = new RentalMysqlAuthenticationRepository({}), audit = createPlatformCoreAudit();
+  const authentication = new RentalPostgresAuthenticationRepository({}), audit = createPlatformCoreAudit();
   const term = { async requireNewBusiness(tx, tenantId) {
     assert(active); trace.push({ id: active, event: 'term' });
     if (!(await readPublicSubscriptionTerm(tx, tenantId)).newBusinessAllowed) throw Error('原订阅已到期');

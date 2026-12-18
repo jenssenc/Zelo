@@ -8,8 +8,8 @@ import { readPlatformDataCapabilityPackage, requirePlatformDataCapabilityFiles }
 import { createPublicAiDataContribution, PUBLIC_AI_DATA_FILES, PUBLIC_AI_DATA_OWNER,
   PUBLIC_AI_DATA_PREREQUISITES, type PublicAiDataContribution } from "./public-data";
 
-export const PUBLIC_AI_DATA_PACKAGE_VERSION = "0.2.0";
-const entries = ["public-data", "public-data-package", "public-mysql-data"] as const;
+export const PUBLIC_AI_DATA_PACKAGE_VERSION = "0.3.0";
+const entries = ["public-data", "public-data-package", "public-postgres-data"] as const;
 const entry = (name: typeof entries[number]) => ({ types: `./dist/${name}.d.ts`, default: `./dist/${name}.js` });
 const manifest = {
   name: "@rental-os/rental-legacy-ai-data", version: PUBLIC_AI_DATA_PACKAGE_VERSION, private: true, license: "MIT",

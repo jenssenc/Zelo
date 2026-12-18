@@ -25,8 +25,8 @@
 - `createAiNativeDataContribution(files)` 接收同一固定包的字节快照，核 schema、来源清单和 58 份迁移的路径 / SHA-256，返回 `platform-capability / ai-native` 所有者。`AI_NATIVE_DATA_FILES` 列出 60 份必需数据文件，未知 `prisma/` 材料、缺项、空文件或摘要变化拒绝。`AI_NATIVE_DATA_SHA256` 仅指这些有序路径 / 摘要的指纹，完整包另有归档摘要。[data.ts](src/data.ts)
 - `composeAiNativePrismaSchema(base, contribution)` 在**已组合公共与 Rental 的源码**上追加 AI 模型及 21 条原关系回指。公共 40 模型单独作为 base 缺少 Rental 关系目标，重复加入 AI 也拒绝。schema 使用公共纯组合器，业务 Core 清单由宿主单独核定。[prisma-schema.ts](src/prisma-schema.ts) · [回指](src/prisma-relations.ts)
 - `createAiNativeDataPreparation({ baseSchema, contribution })` 返回新的内存文件集合，包含组合 schema、58 份迁移和 `ai-native.data.candidate.json`。状态固定 `prepared / pending`，结果给出完整包 / 部署与迁移执行缺口。保存、Client 生成、连接和 DDL 由所属宿主的独立入口办理。[preparation.ts](src/preparation.ts)
-- `createAiNativeDataRelease({ files, source })` 锁定完整构建包与归档摘要，`readAiNativeDataPackage` 核字节快照，`requireAiNativeDataPackage` 核普通安装目录。包须有 data、prisma-schema、preparation、data-package、mysql-data 五个正式出口的真实 JS / 声明及 schema、SQL、说明和许可，缺实际构建入口拒绝。[data-package.ts](src/data-package.ts) · [正式出口](package.json)
-- `createAiNativeMysqlDataPlanFromContribution(contribution)` 从同一固定贡献形成 MySQL 计划，核实际表、列、索引、CHECK / 外键，供原迁移账观察器使用。正式导入为 `@rental-os/rental-legacy-ai-data/mysql-data`。[mysql-data.ts](src/mysql-data.ts)
+- `createAiNativeDataRelease({ files, source })` 锁定完整构建包与归档摘要，`readAiNativeDataPackage` 核字节快照，`requireAiNativeDataPackage` 核普通安装目录。包须有 data、prisma-schema、preparation、data-package、postgres-data 五个正式出口的真实 JS / 声明及 schema、SQL、说明和许可，缺实际构建入口拒绝。[data-package.ts](src/data-package.ts) · [正式出口](package.json)
+- `createAiNativePostgresDataPlanFromContribution(contribution)` 从同一固定贡献形成 MySQL 计划，核实际表、列、索引、CHECK / 外键，供原迁移账观察器使用。正式导入为 `@rental-os/rental-legacy-ai-data/postgres-data`。[postgres-data.ts](src/postgres-data.ts)
 
 宿主供给所选 publicSchema、已核 Rental 贡献和同一固定包的 aiDataFiles，再按下列顺序组合。保存候选沿已有只写新目录、失败清理的入口，完整锁与当前组合分别保管。
 
@@ -111,7 +111,7 @@ const prepared = createAiNativeDataPreparation({ baseSchema, contribution: ai })
 
 更新已选择的 AI 数据能力时，向 `planCoreUpdate` 提交 `{ kind: "platform-capability", capabilityId: "ai-native", release }`。预检保留底座及其他 Core／能力，只核前进版本、不可变旧迁移、当前物理版本和原执行状态。缺观察、同版本资料改写、降版、unknown 或未选模块还需迁移时都拒绝；它不执行更新或补写成功账。[独立更新合同](../core-contracts/README.md#分别更新底座或一个-core)
 
-宿主向[原账观察器](../core-host/src/mysql-deployment.ts)显式登记能力的 `data`、原迁移名称与真实 `readPhysical`，再通过 `catalogue.requireDataCapabilityAvailable("ai-native")` 核准入。Core 的 `manifest.requires` 只声明所需宿主能力版本；业务权限、工具发布、Gateway、预算及批准继续按原入口执行。
+宿主向[原账观察器](../core-host/src/postgres-deployment.ts)显式登记能力的 `data`、原迁移名称与真实 `readPhysical`，再通过 `catalogue.requireDataCapabilityAvailable("ai-native")` 核准入。Core 的 `manifest.requires` 只声明所需宿主能力版本；业务权限、工具发布、Gateway、预算及批准继续按原入口执行。
 
 ## 实际宿主消费者
 
@@ -126,11 +126,11 @@ const prepared = createAiNativeDataPreparation({ baseSchema, contribution: ai })
 通过正式 MySQL 计划把固定贡献交给宿主的同一原账观察器。
 
 ```ts
-import { createAiNativeMysqlDataPlanFromContribution } from "@rental-os/rental-legacy-ai-data/mysql-data";
-import { createMysqlCoreDeploymentObservation } from "@rental-os/core-host/mysql-deployment";
+import { createAiNativePostgresDataPlanFromContribution } from "@rental-os/rental-legacy-ai-data/postgres-data";
+import { createPostgresCoreDeploymentObservation } from "@rental-os/core-host/postgres-deployment";
 
-const aiPlan = createAiNativeMysqlDataPlanFromContribution(ai);
-const observations = createMysqlCoreDeploymentObservation({
+const aiPlan = createAiNativePostgresDataPlanFromContribution(ai);
+const observations = createPostgresCoreDeploymentObservation({
   database,
   platform: publicPlan,
   cores: [{ ...rentalPlan, coreId: "rental" }],
@@ -138,9 +138,9 @@ const observations = createMysqlCoreDeploymentObservation({
 });
 ```
 
-[严格结构解析](../platform-core-host/src/mysql-structure.ts)和[物理读取](../platform-core-host/src/mysql-physical.ts)覆盖本版 86 表、1271 列、271 索引、77 CHECK 与128外键；支持原CREATE INDEX、MODIFY/DROP、复杂CHECK与provenance注释，未知结构或未执行约束仍拒绝。数据包使用两个窄MySQL出口，避免把HTTP/Nest目录引入纯数据合同。
+[严格结构解析](../platform-core-host/src/postgres-structure.ts)和[物理读取](../platform-core-host/src/postgres-physical.ts)覆盖本版 86 表、1271 列、271 索引、77 CHECK 与128外键；支持原CREATE INDEX、MODIFY/DROP、复杂CHECK与provenance注释，未知结构或未执行约束仍拒绝。数据包使用两个窄MySQL出口，避免把HTTP/Nest目录引入纯数据合同。
 
-唯一billingMode UPDATE按原迁移ID和语句摘要明确识别，只从结构分析分开，原SQL仍完整保留在58项迁移合同中。物理观察只证明结构；[同一原账](../core-host/src/mysql-deployment.ts)的全链checksum、实际执行顺序、finishedAt、未回滚及unknown状态共同决定准入。未匹配的legacy_unknown继续保留，不读取今天数据反推历史回填，也不自动重做或建立第二本执行账。
+唯一billingMode UPDATE按原迁移ID和语句摘要明确识别，只从结构分析分开，原SQL仍完整保留在58项迁移合同中。物理观察只证明结构；[同一原账](../core-host/src/postgres-deployment.ts)的全链checksum、实际执行顺序、finishedAt、未回滚及unknown状态共同决定准入。未匹配的legacy_unknown继续保留，不读取今天数据反推历史回填，也不自动重做或建立第二本执行账。
 
 候选保持prepared/pending，未执行DDL或初始化；实际宿主必须核固定完整包、部署锁和当前物理/原账，再调用catalogue.requireDataCapabilityAvailable("ai-native")。旧完整库的B02桥接、原迁移名和备份恢复仍走原升级链，不能把旧账改名当新候选已执行。
 

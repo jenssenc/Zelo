@@ -9,7 +9,7 @@ type TaskReference = { id: string; scopeId: string };
 
 export async function lockOriginalGuiControlTaskIn(tx: Prisma.TransactionClient, task: TaskReference) {
   const rows = await tx.$queryRaw<Array<TaskReference>>(prismaRuntime.sql`
-    SELECT id, scopeId FROM ai_tasks WHERE scopeId = ${task.scopeId} AND id = ${task.id} FOR UPDATE`);
+    SELECT id, "scopeId" FROM ai_tasks WHERE "scopeId" = ${task.scopeId} AND id = ${task.id} FOR UPDATE`);
   if (rows.length !== 1 || rows[0].id !== task.id || rows[0].scopeId !== task.scopeId)
     throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
 }

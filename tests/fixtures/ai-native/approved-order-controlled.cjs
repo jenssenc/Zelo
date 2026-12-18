@@ -40,7 +40,7 @@ async function controlledApprovedOrderHarness({ prepare = true, initializeOnly =
     };
     const db = {
       $queryRaw: async query => {
-        if (query.sql.replace(/\s+/g, ' ').trim() === 'SELECT id FROM Tenant WHERE id=? LOCK IN SHARE MODE') {
+        if (query.sql.replace(/\s+/g, ' ').trim() === 'SELECT id FROM "Tenant" WHERE id=? FOR SHARE') {
           const tenants = records?.tenant, { values } = query;
           if (!Array.isArray(tenants) || !Array.isArray(values) || values.length !== 1)
             throw Error('tenant lock facts not configured');

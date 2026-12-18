@@ -114,7 +114,7 @@ test("相同清单但包字节被替换仍拒绝，旧路径许可不放宽摘�
 });
 
 function aiFormatFixture() {
-  const entries = ["data", "prisma-schema", "preparation", "data-package", "mysql-data"];
+  const entries = ["data", "prisma-schema", "preparation", "data-package", "postgres-data"];
   const metadata = { name: "@rental-os/rental-legacy-ai-data", version: "0.1.0", license: "MIT",
     exports: Object.fromEntries(entries.map(name => [`./${name}`, { types: `./dist/${name}.d.ts`, default: `./dist/${name}.js` }])) };
   const files = new Map([["package.json", Buffer.from(JSON.stringify(metadata))],

@@ -9,14 +9,14 @@ import { CoreDataObservationSchema, CorePhysicalDataObservationSchema, CoreSourc
 import { CorePhasedMigrationLockSchema, corePostCapabilityPrismaMigrationName, platformCapabilityPrismaMigrationName,
   corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import { CoreAccessError } from "@rental-os/core-host";
-import type { CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
-import { mysqlForeignKeyExtension, mysqlMigrationStatements, mysqlStructureFromMigrations,
-  type MysqlForeignKeyExtension } from "@rental-os/platform-core-host/mysql-structure";
-import { readMysqlPhysicalData } from "@rental-os/platform-core-host/mysql-physical";
+import type { CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
+import { postgresForeignKeyExtension, postgresMigrationStatements, postgresStructureFromMigrations,
+  type PostgresForeignKeyExtension } from "@rental-os/platform-core-host/postgres-structure";
+import { readPostgresPhysicalData } from "@rental-os/platform-core-host/postgres-physical";
 import type { PublicAiDataContribution } from "@rental-os/public-ai-data/public-data";
 import { readPublicAiDataPackage } from "@rental-os/public-ai-data/public-data-package";
-import { createPublicAiMysqlDataPlan } from "@rental-os/public-ai-data/public-mysql-data";
+import { createPublicAiPostgresDataPlan } from "@rental-os/public-ai-data/public-postgres-data";
 
 import { RENTAL_AI_EXTENSION_FILES, RENTAL_AI_EXTENSION_MIGRATION, assertRentalAiDataExtension, readRentalAiDataExtension,
   type RentalAiDataExtension } from "./ai-data-schema";
@@ -25,98 +25,45 @@ export { RENTAL_AI_EXTENSION_FILES, RENTAL_AI_EXTENSION_MIGRATION, readRentalAiD
   createRentalAiPrismaContribution, composeRentalPublicAiPrismaSchema, type RentalAiDataExtension } from "./ai-data-schema";
 
 export const RENTAL_AI_EXTENSION_PREREQUISITES = {
-  publicAi: { minInclusive: "0.2.0", maxExclusive: "0.2.1" },
-  rental: { minInclusive: "0.1.0", maxExclusive: "0.1.2",
-    initial: { id: "rental.20261119030000-initial", sha256: "59e69aadf4db0138561ec9233955941da32a2f27f576583bd7915b9f1a7d05ae" } }
+  publicAi: { minInclusive: "0.3.0", maxExclusive: "0.4.0" },
+  rental: { minInclusive: "0.2.0", maxExclusive: "0.3.0",
+    initial: { id: "rental.20261219000000-pg-initial", sha256: "12fecd82439ce6f2c18a72a326448046bb571255a753f9a65ef2e6b49368e799" } }
 } as const;
-/** Keep old lock requirements intact; the additive operations data has its own
- * bounded compatibility entry. Full migration hashes and physical plans remain mandatory. */
-export function rentalAiExtensionPrerequisites(release: CorePlatformDataCapabilityRelease, rentalDataVersion = "0.1.1") {
-  const expectedData = release.version === "0.2.24" ? "0.2.3" : release.version === "0.2.22" ? "0.2.2"
-    : ["0.2.16", "0.2.18", "0.2.20"].includes(release.version) ? "0.2.1" : "0.2.0";
-  if (release.id !== "ai-native" || release.data.version !== expectedData
-    || release.version === "0.2.24" && release.prerequisites.platform.maxExclusive !== "0.1.17")
+/** PostgreSQL 17 baseline compatibility check; full migration hashes and physical plans remain mandatory. */
+export function rentalAiExtensionPrerequisites(release: CorePlatformDataCapabilityRelease, rentalDataVersion = "0.2.0") {
+  if (release.id !== "ai-native" || release.data.version !== "0.3.0" || release.version !== "0.3.0")
     throw new Error("Rental AI 扩展缺少已核的公共数据版本");
-  const prerequisites = release.version === "0.2.0" ? RENTAL_AI_EXTENSION_PREREQUISITES
-    : release.version === "0.2.2" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.2", maxExclusive: "0.2.3" } } as const
-    : release.version === "0.2.4" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.4", maxExclusive: "0.2.5" } } as const
-    : release.version === "0.2.6" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.6", maxExclusive: "0.2.7" } } as const
-    : release.version === "0.2.8" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.8", maxExclusive: "0.2.9" } } as const
-    : release.version === "0.2.10" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.10", maxExclusive: "0.2.11" } } as const
-    : release.version === "0.2.12" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.12", maxExclusive: "0.2.13" } } as const
-    : release.version === "0.2.14" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.14", maxExclusive: "0.2.15" } } as const
-    : release.version === "0.2.16" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.16", maxExclusive: "0.2.17" } } as const
-    : release.version === "0.2.18" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.18", maxExclusive: "0.2.19" } } as const
-    : release.version === "0.2.20" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.20", maxExclusive: "0.2.21" } } as const
-    : release.version === "0.2.22" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.22", maxExclusive: "0.2.23" } } as const
-    : release.version === "0.2.24" ? { ...RENTAL_AI_EXTENSION_PREREQUISITES,
-      publicAi: { minInclusive: "0.2.24", maxExclusive: "0.2.25" } } as const : undefined;
-  if (!prerequisites) throw new Error("Rental AI 扩展不支持该公共数据发行");
-  if (isCoreVersionSupported(rentalDataVersion, RENTAL_AI_EXTENSION_PREREQUISITES.rental)) return prerequisites;
-  if (rentalDataVersion === "0.1.4") return { ...prerequisites,
-    rental: { ...prerequisites.rental, minInclusive: "0.1.4", maxExclusive: "0.1.5" } } as const;
-  if (rentalDataVersion === "0.1.5") return { ...prerequisites,
-    rental: { ...prerequisites.rental, minInclusive: "0.1.5", maxExclusive: "0.1.6" } } as const;
-  if (rentalDataVersion === "0.1.6") return { ...prerequisites,
-    rental: { ...prerequisites.rental, minInclusive: "0.1.6", maxExclusive: "0.1.7" } } as const;
-  if (rentalDataVersion === "0.1.7") return { ...prerequisites,
-    rental: { ...prerequisites.rental, minInclusive: "0.1.7", maxExclusive: "0.1.8" } } as const;
-  if (rentalDataVersion === "0.1.8") return { ...prerequisites,
-    rental: { ...prerequisites.rental, minInclusive: "0.1.8", maxExclusive: "0.1.9" } } as const;
-  if (rentalDataVersion === "0.1.9") return { ...prerequisites,
-    rental: { ...prerequisites.rental, minInclusive: "0.1.9", maxExclusive: "0.1.10" } } as const;
-  if (rentalDataVersion === "0.1.10") return { ...prerequisites,
-    rental: { ...prerequisites.rental, minInclusive: "0.1.10", maxExclusive: "0.1.11" } } as const;
-  if (rentalDataVersion === "0.1.11") return { ...prerequisites,
-    rental: { ...prerequisites.rental, minInclusive: "0.1.11", maxExclusive: "0.1.12" } } as const;
-  if (rentalDataVersion === "0.1.16") return { ...prerequisites,
-    rental: { ...prerequisites.rental, minInclusive: "0.1.16", maxExclusive: "0.1.17" } } as const;
-  if (rentalDataVersion === "0.1.15") return { ...prerequisites,
-    rental: { ...prerequisites.rental, minInclusive: "0.1.15", maxExclusive: "0.1.16" } } as const;
-  if (rentalDataVersion === "0.1.14") return { ...prerequisites,
-    rental: { ...prerequisites.rental, minInclusive: "0.1.14", maxExclusive: "0.1.15" } } as const;
-  if (rentalDataVersion === "0.1.13") return { ...prerequisites,
-    rental: { ...prerequisites.rental, minInclusive: "0.1.13", maxExclusive: "0.1.14" } } as const;
-  throw new Error("Rental AI 扩展不支持该 Rental 数据版本");
+  if (!isCoreVersionSupported(rentalDataVersion, RENTAL_AI_EXTENSION_PREREQUISITES.rental))
+    throw new Error("Rental AI 扩展不支持该 Rental 数据版本");
+  return RENTAL_AI_EXTENSION_PREREQUISITES;
 }
 
 /** Observe the public tables with their selected keys and the Rental-owned
  * tables separately. Registration of the extension's receipt needs the host's
  * ordered deployment contract; physical evidence alone cannot mark it applied. */
-export function createRentalAiMysqlPlans(ai: PublicAiDataContribution, extension: RentalAiDataExtension,
-  release?: CorePlatformDataCapabilityRelease, rentalDataVersion = "0.1.1") {
+export function createRentalAiPostgresPlans(ai: PublicAiDataContribution, extension: RentalAiDataExtension,
+  release?: CorePlatformDataCapabilityRelease, rentalDataVersion = "0.2.0") {
   if (!release && !isCoreVersionSupported(rentalDataVersion, RENTAL_AI_EXTENSION_PREREQUISITES.rental))
     throw new Error("Rental 新数据版本的 AI 物理计划缺少固定公共发行");
-  if (release ? !isDeepStrictEqual(release.data, ai.data) : ai.data.version !== "0.2.0")
+  if (release ? !isDeepStrictEqual(release.data, ai.data) : ai.data.version !== "0.3.0")
     throw new Error("Rental AI 物理计划与所选公共发行不一致");
   assertRentalAiDataExtension(extension);
-  const created = new Set<string>(), own: string[] = [], keys: MysqlForeignKeyExtension[] = [];
-  for (const sql of mysqlMigrationStatements(extension.sql)) {
-    const create = /^CREATE TABLE `([^`]+)`/iu.exec(sql);
+  const created = new Set<string>(), own: string[] = [], keys: PostgresForeignKeyExtension[] = [];
+  for (const sql of postgresMigrationStatements(extension.sql)) {
+    const create = /^CREATE\s+TABLE\s+"([^"]+)"/iu.exec(sql);
     if (create) created.add(create[1]);
-    const alter = /^ALTER TABLE `([^`]+)`/iu.exec(sql);
-    if (alter && !created.has(alter[1])) keys.push(mysqlForeignKeyExtension(sql));
+    const alter = /^ALTER\s+TABLE\s+"([^"]+)"/iu.exec(sql);
+    if (alter && !created.has(alter[1])) keys.push(postgresForeignKeyExtension(sql));
     else own.push(sql);
   }
-  const expected = mysqlStructureFromMigrations([own.join(";\n") + ";"]);
-  const publicAi = createPublicAiMysqlDataPlan(ai, keys), dataVersion = publicAi.data.version;
+  const expected = postgresStructureFromMigrations([own.join(";\n") + ";"]);
+  const publicAi = createPublicAiPostgresDataPlan(ai, keys), dataVersion = publicAi.data.version;
   return {
     publicAi,
     extension: {
       installation: "fresh-public" as const, owner: extension.owner, migration: { ...RENTAL_AI_EXTENSION_MIGRATION },
       prerequisites: structuredClone(release ? rentalAiExtensionPrerequisites(release, rentalDataVersion) : RENTAL_AI_EXTENSION_PREREQUISITES), sql: extension.sql,
-      readPhysical: (database: Pick<CoreHostSqlTransaction, "$queryRaw">) => readMysqlPhysicalData(database, expected, dataVersion)
+      readPhysical: (database: Pick<CoreHostSqlTransaction, "$queryRaw">) => readPostgresPhysicalData(database, expected, dataVersion)
     }
   };
 }
@@ -124,11 +71,11 @@ export function createRentalAiMysqlPlans(ai: PublicAiDataContribution, extension
 /** v3 准备与启动使用同一份原 SQL 计划和后置迁移声明；这里只构造预期，不连接数据库。 */
 export function createRentalAiActivationPlan(ai: PublicAiDataContribution, release: CorePlatformDataCapabilityRelease,
   extension: RentalAiDataExtension, source: CorePlatformDataCapabilityRelease["source"], rentalDataVersion: string) {
-  const mysql = createRentalAiMysqlPlans(ai, extension, release, rentalDataVersion);
-  const prerequisite = mysql.extension.prerequisites;
+  const postgres = createRentalAiPostgresPlans(ai, extension, release, rentalDataVersion);
+  const prerequisite = postgres.extension.prerequisites;
   const { initial, ...rentalVersion } = prerequisite.rental, [publicMigration] = ai.data.migrations;
   if (!publicMigration) throw new Error("存量启用缺少公共 AI 原迁移前置");
-  return { mysql, postCapability: { coreId: mysql.extension.owner, migration: { ...mysql.extension.migration, source },
+  return { postgres, postCapability: { coreId: postgres.extension.owner, migration: { ...postgres.extension.migration, source },
     prerequisites: { core: { version: rentalVersion, migration: initial }, capability: { id: release.id,
       version: prerequisite.publicAi, migration: { id: publicMigration.id, sha256: publicMigration.sha256 } } } } };
 }
@@ -136,7 +83,7 @@ export function createRentalAiActivationPlan(ai: PublicAiDataContribution, relea
 type OriginalMigrationReceipt = { migrationName: string; checksum: string; finishedAt: Date | null; rolledBackAt: Date | null;
   startedAt?: Date; appliedSteps?: number | bigint };
 const validDate = (value: unknown): value is Date => value instanceof Date && Number.isFinite(value.getTime());
-type ObservationPlan = { version: string; read: CoreMysqlDataPlan["readPhysical"] };
+type ObservationPlan = { version: string; read: CorePostgresDataPlan["readPhysical"] };
 
 export type FreshRentalAiDataReason = "not_checked" | "verified" | "ledger_unavailable" | "ledger_invalid"
   | "ledger_conflict" | "ledger_incomplete" | "physical_unavailable" | "physical_mismatch";
@@ -162,11 +109,11 @@ type FreshRentalAiDataReader = ((database: Pick<CoreHostSqlTransaction, "$queryR
  * extension provenance from its fixed build and reuses its current SQL reader. */
 export function createFreshRentalAiDataObservation(input: {
   lock: unknown;
-  platform: CoreMysqlDataPlan;
-  rental: CoreMysqlDataPlan;
+  platform: CorePostgresDataPlan;
+  rental: CorePostgresDataPlan;
   publicAiFiles: ReadonlyMap<string, Uint8Array>;
   extension: { source: CoreManifest["source"]; files: ReadonlyMap<string, Uint8Array> };
-  mcp?: CoreMysqlDataPlan;
+  mcp?: CorePostgresDataPlan;
 }): FreshRentalAiDataReader {
   const { base, postCapability } = CorePhasedMigrationLockSchema.parse(input.lock);
   const [pin] = base.cores, releases = base.dataCapabilities ?? [], [post] = postCapability;
@@ -199,7 +146,7 @@ export function createFreshRentalAiDataObservation(input: {
     || !isDeepStrictEqual(input.rental.migrationNames, rentalNames))
     throw new Error("Rental AI 新装原账计划与固定底座或 Rental 不一致");
 
-  const ai = createRentalAiMysqlPlans(contribution, readRentalAiDataExtension(input.extension.files), release, pin.manifest.data.version);
+  const ai = createRentalAiPostgresPlans(contribution, readRentalAiDataExtension(input.extension.files), release, pin.manifest.data.version);
   const capabilityPlans = [{ capabilityId: release.id, plan: ai.publicAi },
     ...(mcp && input.mcp ? [{ capabilityId: mcp.id, plan: input.mcp }] : [])];
   const basePlans = [input.platform, input.rental, ...capabilityPlans.map(item => item.plan)];
@@ -225,10 +172,10 @@ export function createFreshRentalAiDataObservation(input: {
       // Preserve the database order across phases. A v1, extra or mixed receipt
       // cannot be projected away to make this fresh installation look complete.
       const receipts = mcp ? await database.$queryRaw<OriginalMigrationReceipt[]>(sql`
-        SELECT migration_name AS migrationName, checksum, started_at AS startedAt, finished_at AS finishedAt,
-          rolled_back_at AS rolledBackAt, applied_steps_count AS appliedSteps
+        SELECT migration_name AS "migrationName", checksum, started_at AS "startedAt", finished_at AS "finishedAt",
+          rolled_back_at AS "rolledBackAt", applied_steps_count AS "appliedSteps"
         FROM _prisma_migrations ORDER BY started_at, id`) : await database.$queryRaw<OriginalMigrationReceipt[]>(sql`
-        SELECT migration_name AS migrationName, checksum, finished_at AS finishedAt, rolled_back_at AS rolledBackAt
+        SELECT migration_name AS "migrationName", checksum, finished_at AS "finishedAt", rolled_back_at AS "rolledBackAt"
         FROM _prisma_migrations ORDER BY started_at, id`);
       result.reason = "ledger_invalid";
       if (!Array.isArray(receipts)) return result;
@@ -267,7 +214,7 @@ export function createFreshRentalAiDataObservation(input: {
         result.physical[index].observation = observed.data;
         if (index === physical.length - 1) extension.physical = observed.data;
       }
-      const state = (plan: CoreMysqlDataPlan, start: number) => ({ version: plan.data.version, execution: { state: "ready" as const },
+      const state = (plan: CorePostgresDataPlan, start: number) => ({ version: plan.data.version, execution: { state: "ready" as const },
         appliedMigrations: appliedReceipts.slice(start, start + plan.migrationNames.length)
           .map((receipt, index) => ({ id: plan.data.migrations[index].id, sha256: receipt.checksum })) });
       let offset = input.platform.migrationNames.length + input.rental.migrationNames.length;

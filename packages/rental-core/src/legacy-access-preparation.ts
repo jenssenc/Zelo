@@ -11,7 +11,7 @@ import {
 } from "@rental-os/core-contracts";
 import { coreBindingScopeKey } from "@rental-os/core-host";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
-import type { RentalMysqlAuthenticationRepository } from "./mysql-auth-source";
+import type { RentalPostgresAuthenticationRepository } from "./postgres-auth-source";
 import { RENTAL_CORE_ID, RENTAL_WORKSPACE_CONTAINER_TYPE } from "./core-identity";
 import { rentalCorePermissionCodes } from "./permissions";
 import { resolveUserBusinessLocationScope } from "./business-location-scope";
@@ -24,7 +24,7 @@ export interface RentalLegacyAccessPreparationDatabase {
 export interface RentalLegacyAccessPreparationInput {
   database: RentalLegacyAccessPreparationDatabase;
   /** 必须是宿主同库的原仓储。所有读取都显式传入上面的同一事务。 */
-  authentication: Pick<RentalMysqlAuthenticationRepository, "findUserById" | "findWorkspaceScopedUser">;
+  authentication: Pick<RentalPostgresAuthenticationRepository, "findUserById" | "findWorkspaceScopedUser">;
 }
 export class RentalLegacyAccessPreparationError extends Error {
   constructor(readonly code: "invalid_request" | "source_unavailable" | "inconsistent_source", message: string) {
@@ -157,15 +157,15 @@ async function readSource(tx: Prisma.TransactionClient, tenantId: string) {
 
 async function readCoreRecords(tx: Prisma.TransactionClient, tenantId: string) {
   const grants = await tx.$queryRaw<Array<{ tenantId: string; coreId: string; state: string; revision: number | bigint; operationId: string }>>`
-    SELECT tenant_id AS tenantId, core_id AS coreId, state, revision, operation_id AS operationId
+    SELECT tenant_id AS "tenantId", core_id AS "coreId", state, revision, operation_id AS "operationId"
     FROM platform_tenant_core_grants WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID}`;
   const assignments = await tx.$queryRaw<Array<{ tenantId: string; coreId: string; userId: string; state: string; revision: number | bigint; operationId: string }>>`
-    SELECT tenant_id AS tenantId, core_id AS coreId, user_id AS userId, state, revision, operation_id AS operationId
+    SELECT tenant_id AS "tenantId", core_id AS "coreId", user_id AS "userId", state, revision, operation_id AS "operationId"
     FROM platform_member_core_assignments WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} ORDER BY user_id`;
   const bindings = await tx.$queryRaw<Array<{ tenantId: string; coreId: string; scopeHash: string; bindingId: string;
     revision: number | bigint; dataVersion: string; containerType: string | null; containerId: string | null }>>`
-    SELECT tenant_id AS tenantId, core_id AS coreId, scope_hash AS scopeHash, binding_id AS bindingId, revision,
-      data_version AS dataVersion, container_type AS containerType, container_id AS containerId
+    SELECT tenant_id AS "tenantId", core_id AS "coreId", scope_hash AS "scopeHash", binding_id AS "bindingId", revision,
+      data_version AS "dataVersion", container_type AS "containerType", container_id AS "containerId"
     FROM platform_core_bindings WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} ORDER BY scope_hash`;
   const own = (row: { tenantId: string; coreId: string }) => ensure(row.tenantId === tenantId && row.coreId === RENTAL_CORE_ID, "Core记录不属于原租户 Rental");
   ensure(grants.length <= 1, "原Core授权记录不唯一");

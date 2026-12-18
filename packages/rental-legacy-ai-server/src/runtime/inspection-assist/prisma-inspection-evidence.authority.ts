@@ -15,8 +15,8 @@ import type { InspectionDraftEvidence } from './inspection-draft.service';
 import type { FileStorageRuntimeService } from '../rental-adapters/file-storage.runtime.service';
 import type { inspectionRecognitionInputSchema } from './inspection-draft.service';
 import type { RentalAuthService } from '@rental-os/rental-core/auth-service';
-import type { RentalCoreFactStore } from '@rental-os/rental-core/mysql-core-facts';
-import { assertRentalBusinessTenantAccessAfterLock } from '@rental-os/rental-core/mysql-business-fence';
+import type { RentalCoreFactStore } from '@rental-os/rental-core/postgres-core-facts';
+import { assertRentalBusinessTenantAccessAfterLock } from '@rental-os/rental-core/postgres-business-fence';
 
 const bindSchema = inspectionTargetSchema.extend({ templateId: inspectionId, attachmentId: inspectionId }).strict();
 type Binding = Awaited<ReturnType<InspectionTemplateService['read']>>;
@@ -122,12 +122,12 @@ export class PrismaInspectionEvidenceAuthority implements InspectionEvidenceAuth
       await assertRentalBusinessTenantAccessAfterLock(tx, scope.tenantId);
       await this.authority.assertTransactionScope(target, scope, lease.user, tx);
       await ports.orders.lockOrder(scope.tenantId, target.orderId, tx);
-      const files = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM FileAsset
-        WHERE id=${attachmentId} AND tenantId=${scope.tenantId} AND businessModule='rental-core'
-        AND businessType='rental_order' AND businessId=${target.orderId} AND uploadedBy=${scope.ownerId} FOR UPDATE`);
+      const files = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM "FileAsset"
+        WHERE id=${attachmentId} AND "tenantId"=${scope.tenantId} AND "businessModule"='rental-core'
+        AND "businessType"='rental_order' AND "businessId"=${target.orderId} AND "uploadedBy"=${scope.ownerId} FOR UPDATE`);
       if (files.length !== 1) throw new InspectionAssistError('STORAGE_UNAVAILABLE');
       const sessions = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM file_upload_sessions
-        WHERE fileAssetId=${attachmentId} AND tenantId=${scope.tenantId} FOR UPDATE`);
+        WHERE "fileAssetId"=${attachmentId} AND "tenantId"=${scope.tenantId} FOR UPDATE`);
       if (sessions.length !== 1) throw new InspectionAssistError('STORAGE_UNAVAILABLE');
       const binding = await this.templates.readInTransaction(target, tx);
       this.assertScope(binding, scope);

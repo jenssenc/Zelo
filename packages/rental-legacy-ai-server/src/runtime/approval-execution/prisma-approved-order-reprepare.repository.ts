@@ -27,7 +27,7 @@ export class PrismaApprovedOrderReprepareRepository {
 
   async find(scopeId: string, operationKey: string, db: Reader = this.db) {
     if (!shortId.safeParse(scopeId).success || !id.safeParse(operationKey).success) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
-    const rows = await db.$queryRaw<unknown[]>(prismaRuntime.sql`SELECT * FROM ai_approval_reprepares WHERE scopeId = ${scopeId} AND operationKey = ${operationKey} LIMIT 1`);
+    const rows = await db.$queryRaw<unknown[]>(prismaRuntime.sql`SELECT * FROM ai_approval_reprepares WHERE "scopeId" = ${scopeId} AND "operationKey" = ${operationKey} LIMIT 1`);
     if (!rows.length) return null;
     const row = readRowSchema.parse(rows[0]);
     if (row.scopeId !== scopeId || row.operationKey !== operationKey) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
@@ -38,7 +38,7 @@ export class PrismaApprovedOrderReprepareRepository {
     const row = reprepareRowSchema.parse(value);
     if (row.originalTaskId === row.replacementTaskId) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
     // Identifiers come only from the fixed schema; every stored value is a bound parameter.
-    await tx.$executeRaw(prismaRuntime.sql`INSERT INTO ai_approval_reprepares (${prismaRuntime.raw(columns.map(key => `\`${key}\``).join(', '))}) VALUES (${prismaRuntime.join(columns.map(key => row[key]))})`);
+    await tx.$executeRaw(prismaRuntime.sql`INSERT INTO ai_approval_reprepares (${prismaRuntime.raw(columns.map(key => `"${key}"`).join(', '))}) VALUES (${prismaRuntime.join(columns.map(key => row[key]))})`);
     return row;
   }
 }

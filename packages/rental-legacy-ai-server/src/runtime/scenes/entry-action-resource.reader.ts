@@ -132,12 +132,12 @@ export function createEntryActionResourceReader(dependencies: EntryActionResourc
     if (typeof d.db?.$queryRaw !== 'function') throw unavailable();
     // Project the original revision only; operation-lock tokens/history never
     // enter this reader. Bind SQL to the already-visible original order version.
-    const rows = await wait(() => d.db.$queryRaw<unknown[]>(prismaRuntime.sql`SELECT id, tenantId, workspaceId, updatedAt,
-      JSON_TYPE(assignment) AS assignmentType, JSON_TYPE(JSON_EXTRACT(assignment, '$.revision')) AS revisionType,
-      CASE WHEN JSON_TYPE(JSON_EXTRACT(assignment, '$.revision')) = 'INTEGER'
-        THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(assignment, '$.revision')) AS UNSIGNED) ELSE NULL END AS assignmentRevision
-      FROM rental_orders WHERE id = ${row.id} AND tenantId = ${row.tenantId} AND workspaceId = ${row.workspaceId}
-        AND updatedAt = ${new Date(row.updatedAt)} LIMIT 1`));
+    const rows = await wait(() => d.db.$queryRaw<unknown[]>(prismaRuntime.sql`SELECT id, "tenantId", "workspaceId", "updatedAt",
+      UPPER(jsonb_typeof(assignment)) AS "assignmentType", UPPER(jsonb_typeof((assignment -> 'revision'))) AS "revisionType",
+      CASE WHEN jsonb_typeof((assignment -> 'revision')) = 'INTEGER'
+        THEN CAST((assignment ->> 'revision') AS BIGINT) ELSE NULL END AS "assignmentRevision"
+      FROM rental_orders WHERE id = ${row.id} AND "tenantId" = ${row.tenantId} AND "workspaceId" = ${row.workspaceId}
+        AND "updatedAt" = ${new Date(row.updatedAt)} LIMIT 1`));
     if (!Array.isArray(rows) || rows.length !== 1) throw changed();
     const found = entryActionAssignmentRowSchema.parse(rows[0]);
     if (found.id !== row.id || found.tenantId !== row.tenantId || found.workspaceId !== row.workspaceId
@@ -200,11 +200,11 @@ export function createEntryActionResourceReader(dependencies: EntryActionResourc
         if (association.id !== order.id || association.tenantId !== order.tenantId || association.workspaceId !== order.workspaceId
           || association.updatedAt.toISOString() !== order.updatedAt) throw changed();
         const assignmentRevision = await assignment(order, wait);
-        const rows = await wait(() => d.db.$queryRaw<unknown[]>(prismaRuntime.sql`SELECT DISTINCT l.itemGroupId,
-          g.tenantId AS itemTenantId, g.workspaceId AS itemWorkspaceId FROM rental_order_lines l
-          JOIN rental_orders o ON o.id = l.orderId LEFT JOIN rental_item_groups g ON g.id = l.itemGroupId
-          WHERE o.id = ${order.id} AND o.tenantId = ${order.tenantId} AND o.workspaceId = ${order.workspaceId}
-            AND o.updatedAt = ${association.updatedAt} ORDER BY l.itemGroupId LIMIT 21`));
+        const rows = await wait(() => d.db.$queryRaw<unknown[]>(prismaRuntime.sql`SELECT DISTINCT l."itemGroupId",
+          g."tenantId" AS "itemTenantId", g."workspaceId" AS "itemWorkspaceId" FROM rental_order_lines l
+          JOIN rental_orders o ON o.id = l."orderId" LEFT JOIN rental_item_groups g ON g.id = l."itemGroupId"
+          WHERE o.id = ${order.id} AND o."tenantId" = ${order.tenantId} AND o."workspaceId" = ${order.workspaceId}
+            AND o."updatedAt" = ${association.updatedAt} ORDER BY l."itemGroupId" LIMIT 21`));
         if (!Array.isArray(rows) || rows.length > 20) throw unavailable();
         const products = rows.map(row => entryActionProductAssociationSchema.parse(row));
         if (products.some(row => row.itemTenantId !== order.tenantId || row.itemWorkspaceId !== order.workspaceId)

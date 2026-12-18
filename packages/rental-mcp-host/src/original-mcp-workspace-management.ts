@@ -77,7 +77,7 @@ export function createOriginalMcpWorkspaceAdmissionManagement(
         const scope = Object.freeze({ kind: 'workspace' as const, tenantId: target.tenantId, workspaceId: target.workspaceId });
         const before = await authorizer.authorize(transaction, { action: 'save', target: scope }, abort); live();
         if (!before || before.kind !== 'workspace' || before.actorId !== v.actorId) throw unavailable();
-        const rows = await transaction.$queryRaw<unknown[]>`SELECT actorId, targetKind, resource, tenantId, workspaceId, resultJson FROM mcp_oauth_admission_operations WHERE operationKey = ${v.operationKey} FOR UPDATE`;
+        const rows = await transaction.$queryRaw<unknown[]>`SELECT "actorId", "targetKind", resource, "tenantId", "workspaceId", "resultJson" FROM mcp_oauth_admission_operations WHERE "operationKey" = ${v.operationKey} FOR UPDATE`;
         live(); if (!Array.isArray(rows) || Object.getPrototypeOf(rows) !== Array.prototype || rows.length !== 1) throw unavailable();
         const item = Object.getOwnPropertyDescriptor(rows, '0'); if (!item?.enumerable || !Object.hasOwn(item, 'value')) throw unavailable();
         const saved = fields(item.value, ['actorId', 'targetKind', 'resource', 'tenantId', 'workspaceId', 'resultJson'], false);

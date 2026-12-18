@@ -4,7 +4,7 @@
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
-import { hasRentalBusinessTenantFence, lockRentalBusinessTenant } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence, lockRentalBusinessTenant } from '@rental-os/rental-core/postgres-business-fence';
 import { AI_TASK_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION } from '@rental-os/shared';
 import { PROFILE_NAME_TOOL_CODE, profileDenied, type ApprovedProfileApplicationDependencies }
   from '../approval-execution/approved-profile-task.authority';

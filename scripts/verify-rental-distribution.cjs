@@ -281,10 +281,10 @@ function verifyPackage(build, portable, buildSource, independentSource) {
   const installedAi = memory.load(build.exported('@rental-os/ai-native-data/data-package', true))
     .requireAiNativeDataPackage(aiDirectory, aiRelease);
   assert.equal(installedAi.release.sha256, aiArchive.sha256);
-  assert.equal(typeof memory.load(path.join(aiDirectory, 'dist/mysql-data.js')).createAiNativeMysqlDataPlanFromContribution, 'function');
-  assert(aiDecoded.files.get('dist/mysql-data.d.ts').byteLength > 0);
-  const missingMysql = new Map(aiDecoded.files); missingMysql.delete('dist/mysql-data.js');
-  assert.throws(() => aiData.readAiNativeDataPackage(missingMysql, aiRelease));
+  assert.equal(typeof memory.load(path.join(aiDirectory, 'dist/postgres-data.js')).createAiNativePostgresDataPlanFromContribution, 'function');
+  assert(aiDecoded.files.get('dist/postgres-data.d.ts').byteLength > 0);
+  const missingPostgres = new Map(aiDecoded.files); missingPostgres.delete('dist/postgres-data.js');
+  assert.throws(() => aiData.readAiNativeDataPackage(missingPostgres, aiRelease));
   const publicRoot = slash(path.join(root, 'apps/platform-api'));
   const platform = memory.load(build.exported('@rental-os/platform-api/data-plan', true)).createPublicPlatformDataPlan();
   const platformFiles = new Map();
@@ -309,7 +309,7 @@ function verifyPackage(build, portable, buildSource, independentSource) {
   for (const migration of aiRelease.data.migrations)
     assert.deepEqual(enabled.files.get(`migrations/platform-capability.${migration.id}/migration.sql`), aiDecoded.files.get(migration.file));
   console.log(JSON.stringify({ aiData: { files: aiFiles.size, bytes: aiArchive.bytes.length, sha256: aiArchive.sha256,
-    sourceCommit: source.commit, migrations: aiRelease.data.migrations.length, mysqlData: 'compiled-and-loaded' },
+    sourceCommit: source.commit, migrations: aiRelease.data.migrations.length, postgresData: 'compiled-and-loaded' },
     deploymentSchemas: [disabled, enabled].map(candidate => (candidate.files.get('schema.prisma').toString().match(/^model /gm) || []).length),
     deployment: 'pending', filesystem: 'memory', database: 'not-connected', diskOutputs: 0 }));
   const tampered = Uint8Array.from(packed.bytes); tampered[tampered.length - 1] ^= 1;

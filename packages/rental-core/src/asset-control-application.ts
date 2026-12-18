@@ -8,7 +8,7 @@ import { sqltag as sql } from "@prisma/client/runtime/library";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import type { RentalHttpApplications } from "./http-applications";
 import type { RentalAssetControl, RentalAssetControlCommand, RentalAssetControlReceipt, RentalAssetControlType } from "./asset-controls";
-import { assertAssetControlAuthority } from "./mysql-asset-controls";
+import { assertAssetControlAuthority } from "./postgres-asset-controls";
 import { assertAssetControlCommand } from "./asset-control-policy";
 
 export const ASSET_CONTROL_ACTIONS = ["create", "emergency", "extend", "cancel", "release", "save_type"] as const;

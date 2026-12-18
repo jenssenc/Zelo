@@ -37,11 +37,11 @@ Rental Core 按租户与经营空间（`rental-workspace`）双层边界隔离�
 
 | 业务域 | 核心功能覆盖 | 入口导读 |
 | --- | --- | --- |
-| **商品目录与资产库存** | 型号/套装目录、单件序列号与数量型库存、资产状态历史、库存作业与处置恢复、图片托管 | [商品与资产前端](admin/catalog/README.md) · [库存事实仓储](src/mysql-core-facts.ts) |
+| **商品目录与资产库存** | 型号/套装目录、单件序列号与数量型库存、资产状态历史、库存作业与处置恢复、图片托管 | [商品与资产前端](admin/catalog/README.md) · [库存事实仓储](src/postgres-core-facts.ts) |
 | **定价、营销与服务容量** | 时间/用量/阶梯/封顶多策略计价、价格版本与冻结快照、优惠方案、优惠券、增值服务与营业日历 | [定价与营销前端](admin/commercial/README.md) · [计价策略](src/pricing.ts) |
 | **报价、订单与履约交接** | 报价试算与不可变快照、订单确认与商户委托、资源配货与改配、交付/归还/续租/换货工作流、养护工单 | [订单前端](admin/orders/README.md) · [养护工单](admin/work-orders/README.md) |
 | **会员体系与企业客户** | 租户共享客户主档、个人会员方案与激励、注册/资质审核、企业授信/月结回款、企业门户与行政交接审批 | [会员管理前端](admin/membership/README.md) · [企业门户 SDK](clients/enterprise-portal/README.md) |
-| **财务结算与支付对账** | 订单账单、押金与预授权、员工线下收款登记/确认、第三方支付/退款回调、批量对账与差异核销 | [支付对账前端](admin/payment-reconciliation/README.md) · [支付运行](src/mysql-payment-runtime.ts) |
+| **财务结算与支付对账** | 订单账单、押金与预授权、员工线下收款登记/确认、第三方支付/退款回调、批量对账与差异核销 | [支付对账前端](admin/payment-reconciliation/README.md) · [支付运行](src/postgres-payment-runtime.ts) |
 | **品类、规则与渠道治理** | 经营空间品类版本采用、空间能力治理、开业配置检查、履约地点管理、租户官网与微信小程序渠道配置 | [品类与规则治理](admin/governance/README.md) · [渠道配置](admin/channels/README.md) · [开业配置](admin/setup/README.md) |
 | **经营工作台与多端 SDK** | 经营概览、报表分析与 CSV 导出；随包提供租户官网、企业客户门户、客户与员工微信小程序四端消费 SDK | [经营工作台](admin/operations/README.md) · [客户端目录](#阅读路线) |
 | **可选 AI Native 与 MCP** | 不装 AI 即可完整运行全部业务；选装后复用 Zelo 统一 Model Gateway、审批链、原收据核对与受控 MCP | [AI 业务源](src/application-ai-sources.ts) · [AI 工作台前端](admin/assistant/README.md) |
@@ -58,7 +58,7 @@ Rental Core 按租户与经营空间（`rental-workspace`）双层边界隔离�
 
 报价声明为草稿动作，沿原参数确认、Core当前配置／库存依据、原操作键及收据；建单声明为提交动作，原报价核验和人工Proposal批准是必经检查点，企业配置不能取消强制审批。工具收紧后不能继续对应新动作，保留写入工具时也不能移除其原结果读取工具。报价、选单、提案、批准和执行保持各自原语义，不开放设置或资金写入。使用原事务参加者的报价路径要求经营配置已经发布，不在参加者检查之前隐式初始化经营配置；普通手工配置／报价路径保留原行为。
 
-原操作报价的服务端 `RentalQuoteTransactionScope` 可参加既有事实事务：在 Core 父锁前进入，持有至原报价保存和宿主末次复核结束。`beforePersist` 只在新报价插入前获得 Core 最终快照的独立副本；原报价重放不重复该回调。宿主不得借参加者重算金额、另开事务或绕过 Core 当前配置与库存依据。原业务仓储不依赖 AI；Agent 报价任务的完成见证由其原任务参加者保存，直接报价本身不推断任务完成。[原报价仓储](src/mysql-business-facts.ts) · [报价服务](src/mysql-business-runtime.ts)
+原操作报价的服务端 `RentalQuoteTransactionScope` 可参加既有事实事务：在 Core 父锁前进入，持有至原报价保存和宿主末次复核结束。`beforePersist` 只在新报价插入前获得 Core 最终快照的独立副本；原报价重放不重复该回调。宿主不得借参加者重算金额、另开事务或绕过 Core 当前配置与库存依据。原业务仓储不依赖 AI；Agent 报价任务的完成见证由其原任务参加者保存，直接报价本身不推断任务完成。[原报价仓储](src/postgres-business-facts.ts) · [报价服务](src/postgres-business-runtime.ts)
 
 固定包须显式声明 `entries.ai=dist/ai.js`，并包含该正式出口的实际构建文件。宿主提供原工具输入／输出校验、原模型政策和明确的原 Runner 资源上限；缺项或不同场景版本拒绝整组装配，不填默认额度。可用生产者见 [Rental Runtime 选择](../rental-legacy-ai-server/src/runtime/rental-standard-conversations.ts)，实际宿主与打包方式见 [API 接入说明](../../apps/rental-api/README.md#标准能力与原runtime配对)。
 
@@ -89,7 +89,7 @@ flowchart TD
 | **Core ID / 版本** | `rental` · `0.2.1` | 标准包见 [v0.2.1 Release](https://github.com/JinPen-G/Zelo-rental-core/releases/tag/v0.2.1) |
 | **兼容 Zelo 底座** | `>=0.2.0 <0.3.0` | 已与 [Zelo `0.2.2`](https://github.com/JinPen-G/Zelo/releases/tag/v0.2.2) 完成正式 API/Web 配对 |
 | **接入契约版本** | `>=0.1.1 <0.2.0` | 沿 `@rental-os/core-contracts` 标准清单校验 |
-| **运行环境** | Node.js `>=22.12.0 <25.0.0` · MySQL 8.4 | 与 Zelo 公共底座保持一致 |
+| **运行环境** | Node.js `>=22.12.0 <25.0.0` · PostgreSQL 17 | 与 Zelo 公共底座保持一致 |
 | **数据版本与迁移** | `dataVersion: 0.1.1`（2 份原始 SQL 迁移） | 含初始租赁表与 `0.1.13` 换货工作流 6 表；详参 [数据升级说明](prisma/README.md#迁移与历史) |
 | **在线发现标签** | `zelo-core` | Zelo 后台 `/platform/core-packages` 直接检索发现 |
 | **许可证** | MIT License | [LICENSE](LICENSE) |
@@ -114,11 +114,11 @@ Core 停用后，受控宿主可通过 `originalReceiptRead` 登记已有操作�
 
 **行业扩展默认未开通。** 单件资产经营档案和原始入库来源浏览使用订阅功能码 `rental.industry.asset-lifecycle`，由原版本与订阅的目录和租户权益控制；代码部署不会登记功能或授予租户权限。功能未登记、未生效或不适用于当前空间品类时，普通读取与修订均拒绝。开通后仍核原业务角色和数据范围。查询原收据继续校验原人、原资产与原操作键，不开放档案详情或新修订。原资产、库存作业、车辆运营和单规则营销沿原入口。[同事务权益读取](src/industry-entitlements.ts)
 
-新报价的[配置组合依据](src/quote-configuration.ts)由报价服务捕获，在原事实事务内复核经营设置、商品与履约配置、价格计划、优惠、服务、日历、规则及不可变价格版本。[仓储组合](src/application-repositories.ts)通过 `mysql-business-facts` 正式出口的 `createRentalQuoteConfigurationReader` 复用同一配置仓储和调用方事务；自行装配事实仓储的宿主也须提供此读口。缺依据或读口时新报价不可保存，已有报价和原操作收据沿原历史事实读取，不重新采用当前配置。
+新报价的[配置组合依据](src/quote-configuration.ts)由报价服务捕获，在原事实事务内复核经营设置、商品与履约配置、价格计划、优惠、服务、日历、规则及不可变价格版本。[仓储组合](src/application-repositories.ts)通过 `postgres-business-facts` 正式出口的 `createRentalQuoteConfigurationReader` 复用同一配置仓储和调用方事务；自行装配事实仓储的宿主也须提供此读口。缺依据或读口时新报价不可保存，已有报价和原操作收据沿原历史事实读取，不重新采用当前配置。
 
 [营销选择](src/discount-selection.ts)提供 `selectMarketingRule` 和 `single_rule_v1` 合同：在同一基础租金上评估方案公共条件及多条规则，只选择一条最低价结果。规则作用于共同命中的租金行，其余行保留原价，按整单租金比较；例如A600+B400，仅A九折，结果940。支持比例、固定减免、满减及每件完整租期的固定租价，后者按数量只乘一次并要求原单位/租期条件。报价保存完整方案/规则版本、逐行金额及策略修订；旧策略仍使用原选择器和历史快照。
 
-`/api/rental/v1/marketing-plans` 提供读取、新建草稿，以及 `/:id/draft` 保存、`/:id/publish` 发布、`/:id/pause` 暂停、`/:id/end` 结束和 `/:id/history` 历史读取。编辑使用 `rental-os:marketing:edit`（兼容原营销/价格管理权），发布动作另需 `rental-os:marketing:publish`；页面准入不代替服务端复核。草稿、不可变发布版本和审计在原品类/空间锁事务中按 `expectedRevision` 提交，编辑草稿不改当前发布正文。见[仓储](src/mysql-marketing-plans.ts)与[开发数据迁移](prisma/README.md#迁移与历史)。
+`/api/rental/v1/marketing-plans` 提供读取、新建草稿，以及 `/:id/draft` 保存、`/:id/publish` 发布、`/:id/pause` 暂停、`/:id/end` 结束和 `/:id/history` 历史读取。编辑使用 `rental-os:marketing:edit`（兼容原营销/价格管理权），发布动作另需 `rental-os:marketing:publish`；页面准入不代替服务端复核。草稿、不可变发布版本和审计在原品类/空间锁事务中按 `expectedRevision` 提交，编辑草稿不改当前发布正文。见[仓储](src/postgres-marketing-plans.ts)与[开发数据迁移](prisma/README.md#迁移与历史)。
 
 营销写入同时要求稳定 `operationId`（1～128位字母、数字、下划线或短横线），通过原 Rental 幂等账与同一业务事务登记结果。同键同请求返回原提交正文，同键不同请求拒绝；后继发布、暂停或结束不覆盖旧操作结果。应答未知时使用 `GET /api/rental/v1/marketing-plans/operations/:operationId?action=save_draft|publish|pause|end` 只读核对。它要求当前营销读取权限及原租户/空间，按当前操作者定位本人原操作，仅返回已提交的方案ID/修订、原账已提交的 `rejected` 结论或 `unknown`，无收据不证明可重发。该入口未开放停用Core后的额外善后权限；报价链启用仍按下文边界核定。
 
@@ -130,7 +130,7 @@ Core 停用后，受控宿主可通过 `originalReceiptRead` 登记已有操作�
 
 营销条件同时支持方案公共/规则细分的活动有效期、下单时间窗、完整用租窗、营业日内时段、提前预订小时、领取/归还地点、原履约方式及认证分面。新报价冻结服务端计价时点与原受权地点/来源，历史复算不读取当前条件补证；旧开始时点限制保持原语义。活动日历可分别浏览三类时间窗，按营业时区裁剪跨日及夏令时。管理端仅采集条件及展示原计算结果，见[商业后台说明](admin/commercial/README.md)。
 
-原客户预约来源通过服务器侧 `RentalOrderCreationParticipant` 参加同一次建单事务，在首个 Tenant 锁前取得来源会话权威，并在写入后复核原材料与自然期限；HTTP 请求不能提供参加者或批准。见[建单端口](src/order-confirmation-ports.ts)和[订单确认](src/mysql-order-confirmation.ts)。
+原客户预约来源通过服务器侧 `RentalOrderCreationParticipant` 参加同一次建单事务，在首个 Tenant 锁前取得来源会话权威，并在写入后复核原材料与自然期限；HTTP 请求不能提供参加者或批准。见[建单端口](src/order-confirmation-ports.ts)和[订单确认](src/postgres-order-confirmation.ts)。
 
 客户端渠道从有效空间身份投影权限；没有有效空间身份时只核租户原集成管理权，不将其他空间页面回退为租户权限。见[权限投影](src/permissions.ts)。
 
@@ -211,7 +211,7 @@ node tools/prepare-workspace.cjs --framework-repo "<底座目录>" --repository 
 
 [独立开发 CI](https://github.com/JinPen-G/Zelo-rental-core/blob/0dc7ec61e7f3bd758f873c6eb75ad14a89f25853/.github/workflows/development-ci.yml) 使用工作流中固定的 Zelo 提交，编译本次 Rental 提交的普通 API、后台和四端。报告记录两仓来源、依赖锁和编译产物摘要，只用于开发验证；正式发行仍须按下节准备固定版本、部署锁和运行产物。
 
-要在本地运行普通 API，使用含 `--development` 入口的固定 Zelo 工具生成[开发运行包](../../apps/rental-api/README.md#固定双仓普通开发运行包)。该包可在专用新 MySQL 上初始化并启动；它不适用于已有库升级，也不能进入正式部署。后台和四端由同一对固定提交准备。
+要在本地运行普通 API，使用含 `--development` 入口的固定 Zelo 工具生成[开发运行包](../../apps/rental-api/README.md#固定双仓普通开发运行包)。该包可在专用新 PostgreSQL 上初始化并启动；它不适用于已有库升级，也不能进入正式部署。后台和四端由同一对固定提交准备。
 
 #### 运行原 Core 回归
 
@@ -276,7 +276,7 @@ Zelo-rental-core/
 ├── CORE_GUIDE.md               # 随包生成的底座五步接入与 Agent 协作指南
 ├── package.json                # @rental-os/rental-core 包声明与细粒度正式子出口
 ├── prisma/                     # 独立租赁 Prisma Schema 与原始 SQL 迁移链
-├── src/                        # 领域服务、MySQL 仓储、HTTP Controller、OpenAPI 贡献与打包工厂
+├── src/                        # 领域服务、PostgreSQL 仓储、HTTP Controller、OpenAPI 贡献与打包工厂
 ├── admin/                      # 管理后台页面贡献（商品、订单、定价、会员、工作台、对账、AI 助手等）
 ├── clients/                    # 面向租户官网、企业门户、客户与员工微信小程序的四端消费 SDK
 └── test/                       # Core 合同、历史授权准备与接管等离线回归测试

@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { CategoryCapabilityPreparationPatch } from "./category-governance";
 import type { RentalCapability, RentalCapabilityConfig, RentalCapabilityLifecycleStatus, RentalCategoryDefinition, TenantRentalBusinessSettings } from "./contracts";
 import type { WorkspaceCapabilityService } from "./workspace-capabilities";
-import { lockActiveCategoryBinding, type CategoryWriteBinding } from "./mysql-category-write";
+import { lockActiveCategoryBinding, type CategoryWriteBinding } from "./postgres-category-write";
 import { categoryAdoptionCapabilityReferences } from "./category-adoption-references";
 import { workspaceCapabilityRequirements } from "./capability-conditions";
 import type { CapabilityHookRuntime } from "./capability-runtime";

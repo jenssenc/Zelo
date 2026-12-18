@@ -5,7 +5,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { sqltag as sql } from "@prisma/client/runtime/library";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { normalizeSecurityBaseline } from "@rental-os/platform-server/security";
-import { hasRentalBusinessTenantFence, lockRentalBusinessTenant, assertRentalBusinessTenantAccessAfterLock } from "./mysql-business-fence";
+import { hasRentalBusinessTenantFence, lockRentalBusinessTenant, assertRentalBusinessTenantAccessAfterLock } from "./postgres-business-fence";
 import { createRentalBootstrapSystemRules } from "./tenant-bootstrap-defaults";
 import { assertNoLegacyAiCredentials, closedLegacyAiSettings } from "./legacy-system-ai";
 import type { SystemRulesConfig, SaveSystemRuleSectionRequest } from "./tenant-bootstrap-contracts";
@@ -71,7 +71,7 @@ export class RentalSystemRulesApplication {
     const tenantId = source!.tenantId!;
     return this.database.$transaction(async tx => {
       // Serialize section merges before taking the Core/member fence; never upgrade an acquired shared parent lock.
-      if (write) await tx.$queryRaw(sql`SELECT id FROM Tenant WHERE id = ${tenantId} FOR UPDATE`);
+      if (write) await tx.$queryRaw(sql`SELECT id FROM "Tenant" WHERE id = ${tenantId} FOR UPDATE`);
       await lockRentalBusinessTenant(tx, tenantId);
       checkIdentity();
       const result = await consume(tx, tenantId);

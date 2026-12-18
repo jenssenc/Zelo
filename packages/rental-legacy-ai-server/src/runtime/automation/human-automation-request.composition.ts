@@ -19,7 +19,7 @@ import { HumanAutomationReviewQueueService } from './human-automation-review-que
 import { OriginalAutomationCreationReader } from './original-automation-creation.reader';
 import { waitForTaskApplicationDependency } from '../runner/prisma-task-application';
 import type { IncomingMessage } from 'node:http';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { createHumanAutomationTransactions, type HumanAutomationTransactionDependencies } from './human-automation-transactions';
 
 export type HumanAutomationHttpRequest = { headers: { authorization?: unknown } } & Partial<Pick<IncomingMessage, 'aborted' | 'once' | 'removeListener'>>;

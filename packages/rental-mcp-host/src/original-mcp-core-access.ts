@@ -6,8 +6,8 @@ import type { Prisma } from '@prisma/client';
 import { isDeepStrictEqual } from 'node:util';
 import { isCoreVersionSupported, MemberCoreAssignmentSchema, TenantCoreGrantSchema } from '@rental-os/core-contracts';
 import { CoreAccessError, type CoreDeploymentAvailability } from '@rental-os/core-host';
-import type { CoreHostSqlTransaction } from '@rental-os/core-host/mysql';
-import { createMysqlCoreDeploymentAdmission } from '@rental-os/core-host/mysql-deployment-admission';
+import type { CoreHostSqlTransaction } from '@rental-os/core-host/postgres';
+import { createPostgresCoreDeploymentAdmission } from '@rental-os/core-host/postgres-deployment-admission';
 import { PlatformCoreAccess, type PlatformCoreUsers, type PlatformCoreTermPolicy } from '@rental-os/platform-core-host';
 import { RENTAL_CORE_ID, RENTAL_WORKSPACE_CONTAINER_TYPE } from '@rental-os/rental-core/server';
 import { RENTAL_DATA_READABLE } from '@rental-os/rental-core/data';
@@ -36,12 +36,12 @@ async function lockQuoteReceiptMembership(native: Prisma.TransactionClient, tena
   type AccessRow = { state: string; revision: bigint | number; operationId: string };
   const coreId = RENTAL_CORE_ID;
   const grants = await native.$queryRaw<AccessRow[]>`
-    SELECT state, revision, operation_id AS operationId FROM platform_tenant_core_grants
+    SELECT state, revision, operation_id AS "operationId" FROM platform_tenant_core_grants
     WHERE tenant_id = ${tenantId} AND core_id = ${coreId} FOR UPDATE`;
   if (grants.length !== 1) throw unavailable();
   const grant = TenantCoreGrantSchema.parse({ ...grants[0], revision: Number(grants[0].revision), tenantId, coreId });
   const assignments = await native.$queryRaw<AccessRow[]>`
-    SELECT state, revision, operation_id AS operationId FROM platform_member_core_assignments
+    SELECT state, revision, operation_id AS "operationId" FROM platform_member_core_assignments
     WHERE tenant_id = ${tenantId} AND core_id = ${coreId} AND user_id = ${userId} FOR UPDATE`;
   if (assignments.length !== 1) throw unavailable();
   const assignment = MemberCoreAssignmentSchema.parse({ ...assignments[0], revision: Number(assignments[0].revision), tenantId, coreId, userId });
@@ -79,7 +79,7 @@ export function createOriginalMcpCoreAccess(input: {
     const check = async () => {
       live();
       const tenants = await native.$queryRaw<Array<{ id: string; status: string }>>`
-        SELECT id, status FROM Tenant WHERE id = ${subject.tenantId} LOCK IN SHARE MODE`;
+        SELECT id, status FROM "Tenant" WHERE id = ${subject.tenantId} FOR SHARE`;
       live();
       if (tenants.length !== 1 || tenants[0].id !== subject.tenantId || tenants[0].status?.toLowerCase() !== 'active') throw unavailable();
       const user = await findUser(subject.userId, native); live();
@@ -99,7 +99,7 @@ export function createOriginalMcpCoreAccess(input: {
       // Run before AI scope/goal/request/resource locks. The original transaction
       // keeps these Core and canonical locks through its own commit/unknown path.
       const before = await check();
-      const admission = await createMysqlCoreDeploymentAdmission(reader).readCurrent(RENTAL_CORE_ID); live();
+      const admission = await createPostgresCoreDeploymentAdmission(reader).readCurrent(RENTAL_CORE_ID); live();
       if (admission.coreId !== RENTAL_CORE_ID) throw unavailable();
       const accepting = () => { live(); if (purpose !== 'ordinary' || admission.state !== 'accepting') throw unavailable(); };
       const lease: OriginalMcpCoreLease = Object.freeze({ requireAccepting: accepting,

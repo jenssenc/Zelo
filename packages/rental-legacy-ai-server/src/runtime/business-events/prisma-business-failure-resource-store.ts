@@ -53,11 +53,11 @@ const parse = <T>(schema: z.ZodType<T>, value: unknown, code: 'unavailable' | 'i
 };
 const unavailable = () => new BusinessFailureError('unavailable');
 
-const columns = prismaRuntime.sql`id, tenantId, workspaceId, eventType, notificationId, refundId, inspectionId, exceptionId,
-  fulfillmentOrderId, configurationKind, configurationId, configurationProfileTenantId, configurationSnapshotWorkspaceId,
-  configurationSettingsWorkspaceId, sectionCode, dueAt, locationId, sourceHash, sourcePolicyId, sourcePolicyRevision,
-  resourceRevision, orderId, failureCode, traceId, causationId, deduplicationKey, occurredAt, expiresAt, status, attempts, fence,
-  leaseOwner, leaseUntil, nextAttemptAt, lastErrorCode, createdAt, updatedAt`;
+const columns = prismaRuntime.sql`id, "tenantId", "workspaceId", "eventType", "notificationId", "refundId", "inspectionId", "exceptionId",
+  "fulfillmentOrderId", "configurationKind", "configurationId", "configurationProfileTenantId", "configurationSnapshotWorkspaceId",
+  "configurationSettingsWorkspaceId", "sectionCode", "dueAt", "locationId", "sourceHash", "sourcePolicyId", "sourcePolicyRevision",
+  "resourceRevision", "orderId", "failureCode", "traceId", "causationId", "deduplicationKey", "occurredAt", "expiresAt", status, attempts, fence,
+  "leaseOwner", "leaseUntil", "nextAttemptAt", "lastErrorCode", "createdAt", "updatedAt"`;
 const foreignKeys: Record<string, { table: string; columns: Array<[string, string]> }> = {
   ai_failure_outbox_workspace_fk: { table: 'business_workspaces', columns: [['tenantId', 'tenantId'], ['workspaceId', 'id']] },
   ai_failure_outbox_fulfillment_fk: { table: 'rental_orders', columns: [['tenantId', 'tenantId'], ['workspaceId', 'workspaceId'], ['fulfillmentOrderId', 'id']] },
@@ -92,9 +92,9 @@ const approvedResourceCheck = `COALESCE((
     AND notificationId IS NULL AND refundId IS NULL AND inspectionId IS NULL AND exceptionId IS NULL
     AND fulfillmentOrderId IS NOT NULL AND orderId IS NOT NULL AND orderId = fulfillmentOrderId
     AND dueAt IS NOT NULL AND dueAt > occurredAt AND locationId IS NOT NULL
-    AND sourceHash IS NOT NULL AND REGEXP_LIKE(sourceHash, '^[a-f0-9]{64}$', 'c')
-    AND sourcePolicyId IS NOT NULL AND CHAR_LENGTH(sourcePolicyId) > 0
-    AND sourcePolicyRevision IS NOT NULL AND sourcePolicyRevision BETWEEN 1 AND 4294967294
+    AND "sourceHash" IS NOT NULL AND "sourceHash" ~ '^[a-f0-9]{64}$'
+    AND "sourcePolicyId" IS NOT NULL AND CHAR_LENGTH("sourcePolicyId") > 0
+    AND "sourcePolicyRevision" IS NOT NULL AND "sourcePolicyRevision" BETWEEN 1 AND 2147483647
     AND configurationKind IS NULL AND configurationId IS NULL AND configurationProfileTenantId IS NULL
     AND configurationSnapshotWorkspaceId IS NULL AND configurationSettingsWorkspaceId IS NULL AND sectionCode IS NULL
   )
@@ -103,8 +103,8 @@ const approvedResourceCheck = `COALESCE((
     AND notificationId IS NULL AND refundId IS NULL AND inspectionId IS NULL AND exceptionId IS NULL
     AND orderId IS NULL AND fulfillmentOrderId IS NULL AND dueAt IS NULL AND locationId IS NULL
     AND sourcePolicyId IS NULL AND sourcePolicyRevision IS NULL
-    AND configurationKind IS NOT NULL AND configurationId IS NOT NULL AND CHAR_LENGTH(configurationId) > 0
-    AND sourceHash IS NOT NULL AND REGEXP_LIKE(sourceHash, '^[a-f0-9]{64}$', 'c')
+    AND "configurationKind" IS NOT NULL AND "configurationId" IS NOT NULL AND CHAR_LENGTH("configurationId") > 0
+    AND "sourceHash" IS NOT NULL AND "sourceHash" ~ '^[a-f0-9]{64}$'
     AND sectionCode IS NOT NULL AND sectionCode IN (
       'workspace_profile', 'accounts_roles', 'fulfillment_network', 'business_rule', 'business_calendar',
       'item_groups', 'pricing_groups_rates', 'price_version', 'membership_base'
@@ -289,19 +289,28 @@ export function createPrismaBusinessFailureResourceStorage(db: QueryDb, clock: (
       // Parsing these explicit columns precedes every write. A missing forward
       // structure is not repaired, guessed or treated as a successful capture.
       await reader.$queryRaw(prismaRuntime.sql`SELECT ${columns} FROM ai_business_failure_outbox WHERE 1 = 0`);
-      const checks = await reader.$queryRaw<Array<{ name: string; enforced: string; clause: string }>>(prismaRuntime.sql`
-        SELECT t.CONSTRAINT_NAME AS name, t.ENFORCED AS enforced, c.CHECK_CLAUSE AS clause
-        FROM information_schema.TABLE_CONSTRAINTS t JOIN information_schema.CHECK_CONSTRAINTS c
-          ON c.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME = t.CONSTRAINT_NAME
-        WHERE t.CONSTRAINT_SCHEMA = DATABASE() AND t.TABLE_NAME = 'ai_business_failure_outbox'
-          AND t.CONSTRAINT_NAME = 'ai_failure_outbox_resource_check' AND t.CONSTRAINT_TYPE = 'CHECK'`);
-      if (!Array.isArray(checks) || checks.length !== 1 || checks[0].enforced !== 'YES' || typeof checks[0].clause !== 'string') throw unavailable();
-      if (resourceCheckStructure(checks[0].clause, true) !== approvedResourceCheckStructure) throw unavailable();
-      const keys = await reader.$queryRaw<Array<{ name: string; position: number; columnName: string; targetTable: string; targetColumn: string }>>(prismaRuntime.sql`
-        SELECT CONSTRAINT_NAME AS name, ORDINAL_POSITION AS position, COLUMN_NAME AS columnName,
-          REFERENCED_TABLE_NAME AS targetTable, REFERENCED_COLUMN_NAME AS targetColumn
-        FROM information_schema.KEY_COLUMN_USAGE WHERE CONSTRAINT_SCHEMA = DATABASE()
-          AND TABLE_NAME = 'ai_business_failure_outbox' AND REFERENCED_TABLE_NAME IS NOT NULL`);
+      const checks = await reader.$queryRaw<Array<{ name: string; validated: boolean; clause: string }>>(prismaRuntime.sql`
+        SELECT con.conname AS name, con.convalidated AS validated, pg_get_constraintdef(con.oid) AS clause
+        FROM pg_catalog.pg_constraint con
+        JOIN pg_catalog.pg_class t ON t.oid = con.conrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+        WHERE n.nspname = current_schema() AND t.relname = 'ai_business_failure_outbox'
+          AND con.conname = 'ai_failure_outbox_resource_check' AND con.contype = 'c'`);
+      if (!Array.isArray(checks) || checks.length !== 1 || !checks[0].validated || typeof checks[0].clause !== 'string') throw unavailable();
+      const { postgresCheckShape } = require('@rental-os/platform-core-host/postgres-structure') as typeof import('@rental-os/platform-core-host/postgres-structure');
+      const expectedCheckShape = postgresCheckShape(approvedResourceCheck);
+      if (!expectedCheckShape || postgresCheckShape(checks[0].clause) !== expectedCheckShape) throw unavailable();
+      const keys = await reader.$queryRaw<Array<{ name: string; position: number | bigint; columnName: string; targetTable: string; targetColumn: string }>>(prismaRuntime.sql`
+        SELECT con.conname AS name, k.ord AS position, a.attname AS "columnName",
+          rt.relname AS "targetTable", ra.attname AS "targetColumn"
+        FROM pg_catalog.pg_constraint con
+        JOIN pg_catalog.pg_class t ON t.oid = con.conrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+        JOIN pg_catalog.pg_class rt ON rt.oid = con.confrelid
+        JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(attnum, refattnum, ord) ON true
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+        JOIN pg_catalog.pg_attribute ra ON ra.attrelid = rt.oid AND ra.attnum = k.refattnum
+        WHERE n.nspname = current_schema() AND t.relname = 'ai_business_failure_outbox' AND con.contype = 'f'`);
       if (!Array.isArray(keys)) throw unavailable();
       for (const [name, expected] of Object.entries(foreignKeys)) {
         const parts = keys.filter(part => part.name === name).sort((a, b) => Number(a.position) - Number(b.position));
@@ -313,8 +322,8 @@ export function createPrismaBusinessFailureResourceStorage(db: QueryDb, clock: (
   };
   const load = async (reader: QueryDb, key: FailureScope & ({ id: string } | { deduplicationKey: string })): Promise<Row | null> => {
     const rows = await reader.$queryRaw<unknown[]>(prismaRuntime.sql`SELECT ${columns} FROM ai_business_failure_outbox
-      WHERE tenantId = ${key.tenantId} AND workspaceId = ${key.workspaceId}
-        AND ${'id' in key ? prismaRuntime.sql`id = ${key.id}` : prismaRuntime.sql`deduplicationKey = ${key.deduplicationKey}`} LIMIT 2`);
+      WHERE "tenantId" = ${key.tenantId} AND "workspaceId" = ${key.workspaceId}
+        AND ${'id' in key ? prismaRuntime.sql`id = ${key.id}` : prismaRuntime.sql`"deduplicationKey" = ${key.deduplicationKey}`} LIMIT 2`);
     if (!Array.isArray(rows) || rows.length > 1) throw unavailable();
     if (!rows.length) return null;
     const row = parse(rowSchema, rows[0]), ref = reference(row), expected = causal(row, ref), stamp = now();
@@ -327,23 +336,23 @@ export function createPrismaBusinessFailureResourceStorage(db: QueryDb, clock: (
   const links = async (reader: QueryDb, binding: FailureScope, ref: ResourceFailureReference, currentRevision: boolean) => {
     let rows: Array<{ tenantId: string; workspaceId: string; id: string; rowRevision?: number }>;
     if (ref.kind === 'order_assignment') {
-      rows = await reader.$queryRaw(prismaRuntime.sql`SELECT o.tenantId, o.workspaceId, o.id FROM rental_orders o
-        JOIN rental_fulfillment_locations l ON l.tenantId = o.tenantId AND l.workspaceId = o.workspaceId AND l.id = ${ref.locationId}
-        WHERE o.tenantId = ${binding.tenantId} AND o.workspaceId = ${binding.workspaceId} AND o.id = ${ref.id} LIMIT 2
+      rows = await reader.$queryRaw(prismaRuntime.sql`SELECT o."tenantId", o."workspaceId", o.id FROM rental_orders o
+        JOIN rental_fulfillment_locations l ON l."tenantId" = o."tenantId" AND l."workspaceId" = o."workspaceId" AND l.id = ${ref.locationId}
+        WHERE o."tenantId" = ${binding.tenantId} AND o."workspaceId" = ${binding.workspaceId} AND o.id = ${ref.id} LIMIT 2
           ${currentRevision ? prismaRuntime.sql`FOR SHARE` : prismaRuntime.empty}`);
     } else if (ref.kind === 'tenant_profile') {
-      rows = await reader.$queryRaw(prismaRuntime.sql`SELECT p.tenantId, w.id AS workspaceId, p.tenantId AS id, p.configurationRevision AS rowRevision
-        FROM tenant_rental_profiles p JOIN business_workspaces w ON w.tenantId = p.tenantId
-        WHERE p.tenantId = ${binding.tenantId} AND p.tenantId = ${ref.id} AND w.id = ${binding.workspaceId}
-          AND w.isDefault = TRUE AND w.defaultMarker = 'default' LIMIT 2 ${currentRevision ? prismaRuntime.sql`FOR SHARE` : prismaRuntime.empty}`);
+      rows = await reader.$queryRaw(prismaRuntime.sql`SELECT p."tenantId", w.id AS "workspaceId", p."tenantId" AS id, p."configurationRevision" AS "rowRevision"
+        FROM tenant_rental_profiles p JOIN business_workspaces w ON w."tenantId" = p."tenantId"
+        WHERE p."tenantId" = ${binding.tenantId} AND p."tenantId" = ${ref.id} AND w.id = ${binding.workspaceId}
+          AND w."isDefault" = TRUE AND w."defaultMarker" = 'default' LIMIT 2 ${currentRevision ? prismaRuntime.sql`FOR SHARE` : prismaRuntime.empty}`);
     } else if (ref.kind === 'core_snapshot') {
-      rows = await reader.$queryRaw(prismaRuntime.sql`SELECT tenantId, workspaceId, workspaceId AS id, configurationRevision AS rowRevision
-        FROM rental_core_state_snapshots WHERE tenantId = ${binding.tenantId} AND workspaceId = ${binding.workspaceId}
-          AND workspaceId = ${ref.id} LIMIT 2 ${currentRevision ? prismaRuntime.sql`FOR SHARE` : prismaRuntime.empty}`);
+      rows = await reader.$queryRaw(prismaRuntime.sql`SELECT "tenantId", "workspaceId", "workspaceId" AS id, "configurationRevision" AS "rowRevision"
+        FROM rental_core_state_snapshots WHERE "tenantId" = ${binding.tenantId} AND "workspaceId" = ${binding.workspaceId}
+          AND "workspaceId" = ${ref.id} LIMIT 2 ${currentRevision ? prismaRuntime.sql`FOR SHARE` : prismaRuntime.empty}`);
     } else {
-      rows = await reader.$queryRaw(prismaRuntime.sql`SELECT tenantId, workspaceId, workspaceId AS id, settingsRevision AS rowRevision
-        FROM rental_tenant_business_settings WHERE tenantId = ${binding.tenantId} AND workspaceId = ${binding.workspaceId}
-          AND workspaceId = ${ref.id} LIMIT 2 ${currentRevision ? prismaRuntime.sql`FOR SHARE` : prismaRuntime.empty}`);
+      rows = await reader.$queryRaw(prismaRuntime.sql`SELECT "tenantId", "workspaceId", "workspaceId" AS id, "settingsRevision" AS "rowRevision"
+        FROM rental_tenant_business_settings WHERE "tenantId" = ${binding.tenantId} AND "workspaceId" = ${binding.workspaceId}
+          AND "workspaceId" = ${ref.id} LIMIT 2 ${currentRevision ? prismaRuntime.sql`FOR SHARE` : prismaRuntime.empty}`);
     }
     if (!Array.isArray(rows) || rows.length !== 1 || rows[0].tenantId !== binding.tenantId || rows[0].workspaceId !== binding.workspaceId
       || rows[0].id !== ref.id || currentRevision && ref.kind !== 'order_assignment' && rows[0].rowRevision !== ref.rowRevision) throw unavailable();
@@ -393,11 +402,11 @@ export function createPrismaBusinessFailureResourceStorage(db: QueryDb, clock: (
       await links(tx, binding, ref, true);
       try {
         await tx.$executeRaw(prismaRuntime.sql`INSERT INTO ai_business_failure_outbox
-          (id, tenantId, workspaceId, eventType, notificationId, refundId, inspectionId, exceptionId,
-           fulfillmentOrderId, configurationKind, configurationId, configurationProfileTenantId, configurationSnapshotWorkspaceId,
-           configurationSettingsWorkspaceId, sectionCode, dueAt, locationId, sourceHash, sourcePolicyId, sourcePolicyRevision,
-           resourceRevision, orderId, failureCode, traceId, causationId, deduplicationKey, occurredAt, expiresAt,
-           status, attempts, fence, leaseOwner, leaseUntil, nextAttemptAt, lastErrorCode, createdAt, updatedAt)
+          (id, "tenantId", "workspaceId", "eventType", "notificationId", "refundId", "inspectionId", "exceptionId",
+           "fulfillmentOrderId", "configurationKind", "configurationId", "configurationProfileTenantId", "configurationSnapshotWorkspaceId",
+           "configurationSettingsWorkspaceId", "sectionCode", "dueAt", "locationId", "sourceHash", "sourcePolicyId", "sourcePolicyRevision",
+           "resourceRevision", "orderId", "failureCode", "traceId", "causationId", "deduplicationKey", "occurredAt", "expiresAt",
+           status, attempts, fence, "leaseOwner", "leaseUntil", "nextAttemptAt", "lastErrorCode", "createdAt", "updatedAt")
           VALUES (${event.eventId}, ${binding.tenantId}, ${binding.workspaceId}, ${event.type}, NULL, NULL, NULL, NULL,
             ${fulfillment ? ref.id : null}, ${fulfillment ? null : ref.kind}, ${fulfillment ? null : ref.id},
             ${ref.kind === 'tenant_profile' ? ref.id : null}, ${ref.kind === 'core_snapshot' ? ref.id : null},
@@ -406,7 +415,7 @@ export function createPrismaBusinessFailureResourceStorage(db: QueryDb, clock: (
             ${fulfillment ? ref.policyId : null}, ${fulfillment ? ref.policyRevision : null}, ${ref.rowRevision},
             ${fulfillment ? ref.id : null}, ${input.failureCode}, ${event.traceId}, ${event.causationId}, ${event.deduplicationKey},
             ${new Date(event.occurredAt)}, ${input.expiresAt}, 'pending', 0, 0, NULL, NULL, ${stamp}, NULL, ${stamp}, ${stamp})
-          ON DUPLICATE KEY UPDATE id = id`);
+          ON CONFLICT DO NOTHING`);
         const captured = await load(tx, key);
         if (!captured) throw unavailable();
         match(captured, input);

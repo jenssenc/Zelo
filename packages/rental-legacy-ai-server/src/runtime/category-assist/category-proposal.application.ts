@@ -7,7 +7,7 @@ import { isRentalCategoryCode, RENTAL_CATEGORY_TEMPLATE_IDS, CATEGORY_DRAFT_SECT
   type RentalCategoryDefinition, type PreviewRentalCategoryCreationRequest,
   type RentalCategoryCreationPreview, type CategoryDraftSection } from '@rental-os/shared';
 import { CategoryAssistError, type CategoryDraftApplication } from './category-draft.application';
-import { patchCategorySection } from '@rental-os/rental-core/mysql-category-governance';
+import { patchCategorySection } from '@rental-os/rental-core/postgres-category-governance';
 import { parsePublishedRentalCategory } from '@rental-os/rental-core/category-runtime';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 

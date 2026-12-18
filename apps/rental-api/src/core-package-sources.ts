@@ -15,7 +15,7 @@ import {
   CorePackageArtifactSchema, createPlatformCorePackageArchiveIndexSource, inspectCorePackageArtifact
 } from "@rental-os/platform-core-host/core-package-preflight";
 import type { CorePackageDeploymentSource } from "@rental-os/platform-core-host/core-package-ports";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import type { CorePackagePreparationMaterialsSource } from "@rental-os/platform-core-host/core-package-preparation";
 import { requireCorePackagePin } from "@rental-os/core-contracts/install";
 import { readPlatformRuntimeEvidence } from "@rental-os/platform-core-host";

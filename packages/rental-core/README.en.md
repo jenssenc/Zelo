@@ -27,11 +27,11 @@ Rental Core enforces two-tier tenant and workspace (`rental-workspace`) isolatio
 
 | Domain | Capabilities Covered | Module Guide |
 | --- | --- | --- |
-| **Catalog, Assets & Inventory** | Item/kit catalog, serialized & quantity inventory, asset status history, stock operations & disposition recovery, media assets | [Catalog Admin](admin/catalog/README.md) · [Core Facts Repo](src/mysql-core-facts.ts) |
+| **Catalog, Assets & Inventory** | Item/kit catalog, serialized & quantity inventory, asset status history, stock operations & disposition recovery, media assets | [Catalog Admin](admin/catalog/README.md) · [Core Facts Repo](src/postgres-core-facts.ts) |
 | **Pricing, Promotions & Capacity** | Time/usage/tiered/capped pricing strategies, frozen price snapshots, discount plans, coupons, add-on services & business calendars | [Commercial Admin](admin/commercial/README.md) · [Pricing Engine](src/pricing.ts) |
 | **Quotes, Orders & Fulfillment** | Immutable quote snapshots, order confirmation & merchant delegation, allocation & reassignment, pickup/return/extension/exchange workflows, maintenance work orders | [Orders Admin](admin/orders/README.md) · [Work Orders](admin/work-orders/README.md) |
 | **Memberships & Enterprise Accounts** | Tenant-shared customer master, personal membership plans & rewards, registration/qualification reviews, corporate credit & monthly settlement, enterprise portal & approval handoffs | [Membership Admin](admin/membership/README.md) · [Enterprise Portal SDK](clients/enterprise-portal/README.md) |
-| **Finance & Payment Reconciliation** | Order bills, refundable deposits & pre-authorizations, staff offline payment recording/confirmation, payment/refund webhooks, batch reconciliation & variance resolution | [Reconciliation Admin](admin/payment-reconciliation/README.md) · [Payment Runtime](src/mysql-payment-runtime.ts) |
+| **Finance & Payment Reconciliation** | Order bills, refundable deposits & pre-authorizations, staff offline payment recording/confirmation, payment/refund webhooks, batch reconciliation & variance resolution | [Reconciliation Admin](admin/payment-reconciliation/README.md) · [Payment Runtime](src/postgres-payment-runtime.ts) |
 | **Category, Rules & Channel Governance** | Workspace category version adoption, capability governance, store opening readiness setup, fulfillment locations, storefront & WeChat Mini Program channels | [Governance Admin](admin/governance/README.md) · [Channels](admin/channels/README.md) · [Setup](admin/setup/README.md) |
 | **Operations Workbench & Client SDKs** | Operational overview, analytics reports & CSV export; ships reusable client SDKs for storefront, enterprise portal, and customer/staff WeChat Mini Programs | [Operations Admin](admin/operations/README.md) · [Client SDKs](#repository-structure--module-guide) |
 | **Optional AI Native & MCP** | Zero AI required for standard business flows; when enabled, shares Zelo's unified Model Gateway, approval linkage, original-receipt reconciliation & governed MCP | [AI Business Sources](src/application-ai-sources.ts) · [AI Assistant UI](admin/assistant/README.md) |
@@ -59,7 +59,7 @@ flowchart TD
 | **Core ID / Version** | `rental` · `0.2.1` | Standard package in the [v0.2.1 release](https://github.com/JinPen-G/Zelo-rental-core/releases/tag/v0.2.1) |
 | **Compatible Zelo Base** | `>=0.2.0 <0.3.0` | Release API/Web images have been paired with [Zelo `0.2.2`](https://github.com/JinPen-G/Zelo/releases/tag/v0.2.2) |
 | **Core Contract Range** | `>=0.1.1 <0.2.0` | Validated via `@rental-os/core-contracts` |
-| **Runtime Requirements** | Node.js `>=22.12.0 <25.0.0` · MySQL 8.4 | Matches the Zelo platform base |
+| **Runtime Requirements** | Node.js `>=22.12.0 <25.0.0` · PostgreSQL 17 | Matches the Zelo platform base |
 | **Data Version & Migrations** | `dataVersion: 0.1.1` (2 raw SQL migrations) | Initial rental schema + `0.1.13` 6-table exchange workflow; see [Data Upgrade Notes](prisma/README.md#迁移与历史) |
 | **Discovery Topic** | `zelo-core` | Discoverable directly inside Zelo `/platform/core-packages` |
 | **License** | MIT License | [LICENSE](LICENSE) |
@@ -144,7 +144,7 @@ In the `full` profile, build the four clients with `npm run build:tenant-website
 
 [Independent development CI](.github/workflows/development-ci.yml) uses the Zelo commit pinned in the workflow to compile the ordinary API, admin UI, and four clients for the current Rental commit. Its report records both source revisions, the dependency lock, and compiled digests. It is development evidence; a release still needs pinned versions, a deployment lock, and runtime artifacts.
 
-To run the ordinary API locally, use the pinned Zelo `--development` tool to prepare the [runtime bundle](workspace/apps/rental-api/README.md#固定双仓普通开发运行包). Initialize and start it against a dedicated new MySQL database. It cannot upgrade an existing installation or pass the production release gate. Prepare the admin UI and clients from the same pair of source commits.
+To run the ordinary API locally, use the pinned Zelo `--development` tool to prepare the [runtime bundle](workspace/apps/rental-api/README.md#固定双仓普通开发运行包). Initialize and start it against a dedicated new PostgreSQL database. It cannot upgrade an existing installation or pass the production release gate. Prepare the admin UI and clients from the same pair of source commits.
 
 #### Running the original Core regression tests
 
@@ -208,7 +208,7 @@ Zelo-rental-core/
 ├── CORE_GUIDE.md               # Generated 5-step integration & AI coding agent guide
 ├── package.json                # @rental-os/rental-core package definition & fine-grained subpath exports
 ├── prisma/                     # Isolated rental Prisma schema & raw SQL migration chain
-├── src/                        # Domain services, MySQL repositories, HTTP controllers, OpenAPI & package factory
+├── src/                        # Domain services, PostgreSQL repositories, HTTP controllers, OpenAPI & package factory
 ├── admin/                      # Admin UI page contributions (catalog, orders, commercial, membership, workbench, AI, etc.)
 ├── clients/                    # Multi-channel SDKs (storefront, enterprise portal, customer & staff WeChat Mini Programs)
 └── test/                       # Offline contract, legacy access preparation, and adoption regression tests

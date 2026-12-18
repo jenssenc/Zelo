@@ -311,7 +311,7 @@ module.exports = async function multiCoreRecoveryCases({ build, memory, load, ro
   const deployment = load('@rental-os/core-contracts/deployment');
   const publicCore = load('@rental-os/platform-core-host');
   const { createCoreDeployedCatalogue } = load('@rental-os/core-host');
-  const { createMysqlCoreDeploymentObservation } = load('@rental-os/core-host/mysql-deployment');
+  const { createPostgresCoreDeploymentObservation } = load('@rental-os/core-host/postgres-deployment');
   const { PlatformAuthenticationRepository } = load('@rental-os/platform-server');
   const { runWithRequestIdentity } = load('@rental-os/platform-server/request-identity');
   const { prismaRuntime } = load('@rental-os/platform-server/prisma-runtime');
@@ -325,7 +325,7 @@ module.exports = async function multiCoreRecoveryCases({ build, memory, load, ro
   const publicPlan = load('@rental-os/platform-api/data-plan').createPublicPlatformDataPlan(rental.dataPlan.publicForeignKeys);
   const ticketsPlan = { coreId: 'example-tickets', data: ticketsPackage.pin.manifest.data,
     migrationNames: ticketsPackage.pin.manifest.data.migrations.map(item => deployment.corePrismaMigrationName('example-tickets', item.id)),
-    readPhysical: load('@rental-os/example-tickets-core/mysql').readTicketsPhysicalData };
+    readPhysical: load('@rental-os/example-tickets-core/postgres').readTicketsPhysicalData };
   const corePlans = [{ ...rental.dataPlan, coreId: 'rental' }, ticketsPlan];
   assert.deepEqual(publicPlan.data, lock.platform.data);
   const sql = [...source.platform.map(item => Buffer.from(item.sql).toString()),
@@ -336,9 +336,9 @@ module.exports = async function multiCoreRecoveryCases({ build, memory, load, ro
   const fixtureSql = sql.map(text => text.replace(
     /REFERENCES `example_tickets` \(`tenant_id`, `id`\)(?=\s*\n\))/u,
     '$& ON DELETE RESTRICT ON UPDATE RESTRICT'));
-  const rows = physicalRows(publicCore.mysqlStructureFromMigrations(fixtureSql));
+  const rows = physicalRows(publicCore.postgresStructureFromMigrations(fixtureSql));
   const f = rowDatabase({ rawSql: prismaRuntime.sql, plans: [publicPlan, ...corePlans], physical: rows });
-  const observer = createMysqlCoreDeploymentObservation({ database: f.database, platform: publicPlan, cores: corePlans });
+  const observer = createPostgresCoreDeploymentObservation({ database: f.database, platform: publicPlan, cores: corePlans });
   const currentCatalogue = createCoreDeployedCatalogue({ lock,
     registrations: [...catalogue.registrations.values()], observations: observer });
   const users = new PlatformAuthenticationRepository(f.database);
@@ -580,7 +580,7 @@ module.exports = async function multiCoreRecoveryCases({ build, memory, load, ro
       const newTable = 'CREATE TABLE `rental_future_fixture` (\n'
         + '  `id` VARCHAR(191) NOT NULL,\n  PRIMARY KEY (`id`)\n'
         + ') DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;';
-      const extra = physicalRows(publicCore.mysqlStructureFromMigrations([newTable]));
+      const extra = physicalRows(publicCore.postgresStructureFromMigrations([newTable]));
       const backfill = 'UPDATE `business_workspaces` SET `id` = `id`;';
       try {
         for (const [kind, text, finishedAt, hasFailure, rolledBackAt = null] of [
@@ -628,7 +628,7 @@ module.exports = async function multiCoreRecoveryCases({ build, memory, load, ro
           prerequisites: { platform: range(lock.platform.data.version), cores: [] }
         });
         let failedPhysicalReads = 0;
-        const isolated = createMysqlCoreDeploymentObservation({ database: f.database, platform: publicPlan, cores: corePlans,
+        const isolated = createPostgresCoreDeploymentObservation({ database: f.database, platform: publicPlan, cores: corePlans,
           dataCapabilities: [{ capabilityId: capability.id, data: capability.data, migrationNames: [],
             async readPhysical() { failedPhysicalReads++; throw Error('fixture: optional AI physical read failed'); } }] });
         const withAi = createCoreDeployedCatalogue({ lock: { ...lock, dataCapabilities: [capability] },

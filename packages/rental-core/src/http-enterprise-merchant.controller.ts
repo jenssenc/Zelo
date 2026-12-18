@@ -95,7 +95,7 @@ export class EnterpriseMerchantController {
   @Post("applications/:id/decision") decision(@Req() req: OperatorRequest, @Param("id") id: string, @Body() input: ReviewEnterpriseApplicationRequestDto) { return this.applications.review(req.user!, id, input); }
   @Get("operations/:key") async operation(@Req() req: OperatorRequest, @Param("key") key: string) {
     const { tenantId, actor } = this.commands.operator(req.user!, "rental-os:corporate:manage");
-    const rows = await this.prisma.$queryRaw<Array<{ result: string | object; target?: string }>>`SELECT result,target FROM enterprise_portal_operations WHERE tenantId=${tenantId} AND operationKey=${key} AND actorUserId=${actor}`;
+    const rows = await this.prisma.$queryRaw<Array<{ result: string | object; target?: string }>>`SELECT result,target FROM enterprise_portal_operations WHERE "tenantId"=${tenantId} AND "operationKey"=${key} AND "actorUserId"=${actor}`;
     this.commands.operator(req.user!, "rental-os:corporate:manage");
     if (rows[0] && (enterpriseJson(rows[0].result) as { paymentProof?: unknown }).paymentProof !== undefined) {
       const match = /^management-request\.review:([a-zA-Z0-9_-]{1,191})$/u.exec(rows[0].target ?? "");

@@ -194,8 +194,8 @@ export class TaskFaultObservationReader {
       // outside the last timeline page; never copy their body into diagnostics.
       const readFailureEvents = async () => timelineAvailable && failures.length ? structuredClone(await query(() => this.db.aiTaskEvent!.findMany({
         where: { ...related, type: 'step.changed', cursor: { lte: task.eventCursor }, taskRevision: { lte: task.revision },
-          OR: failures.slice(0, 20).map(step => ({ AND: [{ payload: { path: '$.data.stepId', equals: step.id } },
-            { payload: { path: '$.data.stepRevision', equals: step.revision } }] })) },
+          OR: failures.slice(0, 20).map(step => ({ AND: [{ payload: { path: ["data", "stepId"], equals: step.id } },
+            { payload: { path: ["data", "stepRevision"], equals: step.revision } }] })) },
         orderBy: { cursor: 'desc' }, take: 21, select: { ...eventSelect, payload: true } }))) : [];
       const failureEvents = await readFailureEvents();
       if (runs.length > 21 || charges.length > 101 || failures.length > 21 || events.length > 101

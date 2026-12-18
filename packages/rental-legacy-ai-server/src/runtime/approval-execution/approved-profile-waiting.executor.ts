@@ -83,8 +83,8 @@ export function composeApprovedProfileWaiting(d: ApprovedProfileApplicationDepen
         || waiting.receipt.record.decision === 'rejected')) {
         const witness = await d.db.$transaction(async tx => {
           const key = { scopeId: found.binding.scopeId, taskId: input.taskId, runId: input.runId, stepId: input.stepId };
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${key.scopeId} AND id = ${key.taskId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${key.scopeId} AND taskId = ${key.taskId} AND id = ${key.runId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${key.scopeId} AND id = ${key.taskId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${key.scopeId} AND "taskId" = ${key.taskId} AND id = ${key.runId} FOR UPDATE`);
           const task = await tx.aiTask.findFirst({ where: { id: key.taskId, scopeId: key.scopeId, ownerKind: 'USER', ownerId: found.grant.actor.actorId } });
           const run = await tx.aiRun.findFirst({ where: { id: key.runId, taskId: key.taskId, scopeId: key.scopeId,
             actorKind: 'USER', actorId: found.grant.actor.actorId, leaseOwnerId: input.lease.holderId, revision: input.lease.revision,

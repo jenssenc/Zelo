@@ -147,7 +147,7 @@ model RentalCoreStateSnapshot {
   workspace   BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Cascade)
   state       Json
   /// Original snapshot row revision, updated by its writer; not a readiness aggregate version.
-  configurationRevision Int @default(1) @db.UnsignedInt
+  configurationRevision Int @default(1)
   updatedAt   DateTime          @updatedAt
 
   /// 一个经营空间至多一份快照；同时供 BusinessWorkspace 侧的一对一反向关系使用。
@@ -210,7 +210,7 @@ model CustomerProfile {
   /// 权威事实在 customer_merge_mappings，这里冗余一份供高频判定，避免漏查映射表。
   mergedIntoCustomerId String?
   /// 普通画像共享版本。唯一主档写入口为每次普通字段写入递增，不能以 updatedAt/姓名 hash 冒充 CAS。
-  ordinaryRevision     Int      @default(1) @db.UnsignedInt
+  ordinaryRevision     Int      @default(1)
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
@@ -272,12 +272,12 @@ model CustomerApprovedProfileChange {
   customerId   String
   actorId      String @db.VarChar(191)
   changeKey    String @db.VarChar(128)
-  baseRevision Int    @db.UnsignedInt
+  baseRevision Int
   beforeName   String @db.VarChar(191)
   afterName    String @db.VarChar(191)
   changeHash   String @db.Char(64)
-  expiresAt    DateTime @db.DateTime(3)
-  createdAt    DateTime @default(now()) @db.DateTime(3)
+  expiresAt    DateTime @db.Timestamp(3)
+  createdAt    DateTime @default(now()) @db.Timestamp(3)
   customer     CustomerProfile @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "customer_profile_change_customer_fk")
   workspace    BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "customer_profile_change_workspace_fk")
   operations   CustomerApprovedProfileOperation[]
@@ -297,12 +297,12 @@ model CustomerApprovedProfileOperation {
   commandHash    String @db.Char(64)
   changeId       String @db.VarChar(36)
   changeHash     String @db.Char(64)
-  baseRevision   Int    @db.UnsignedInt
-  resultRevision Int    @db.UnsignedInt
+  baseRevision   Int
+  resultRevision Int
   resultName     String @db.VarChar(191)
   resultHash     String @db.Char(64)
   approvalRef    Json
-  createdAt      DateTime @default(now()) @db.DateTime(3)
+  createdAt      DateTime @default(now()) @db.Timestamp(3)
   change CustomerApprovedProfileChange @relation(fields: [tenantId, workspaceId, customerId, changeId, changeHash], references: [tenantId, workspaceId, customerId, id, changeHash], onDelete: Restrict, onUpdate: Restrict, map: "customer_profile_operation_change_fk")
 
   @@unique([tenantId, customerId, operationKey], map: "customer_profile_operation_key")
@@ -322,9 +322,9 @@ model CustomerIdentityVerification {
   reason               String          @db.VarChar(500)
   reviewerUserId       String          @db.VarChar(191)
   reviewerName         String          @db.VarChar(120)
-  reviewedAt           DateTime        @db.DateTime(3)
-  verifiedAt           DateTime?       @db.DateTime(3)
-  createdAt            DateTime        @default(now()) @db.DateTime(3)
+  reviewedAt           DateTime        @db.Timestamp(3)
+  verifiedAt           DateTime?       @db.Timestamp(3)
+  createdAt            DateTime        @default(now()) @db.Timestamp(3)
 
   @@index([tenantId, customerId, reviewedAt], map: "customer_identity_verifications_customer_time_idx")
   @@map("customer_identity_verifications")
@@ -398,11 +398,11 @@ model ClientChannelProfile {
   userAgreementName    String?                  @db.VarChar(64)
   userAgreementVersion String?                  @db.VarChar(64)
   userAgreementUrl     String?                  @db.VarChar(512)
-  userAgreementBody    String?                  @db.MediumText
+  userAgreementBody    String?                  @db.Text
   privacyPolicyName    String?                  @db.VarChar(64)
   privacyPolicyVersion String?                  @db.VarChar(64)
   privacyPolicyUrl     String?                  @db.VarChar(512)
-  privacyPolicyBody    String?                  @db.MediumText
+  privacyPolicyBody    String?                  @db.Text
   /// 帮助与客服页：说明与常见问题（JSON 数组 {question, answer}）。
   helpIntro            String?                  @db.Text
   helpFaqJson          Json?
@@ -411,13 +411,13 @@ model ClientChannelProfile {
   /// 客户端主题色（#RRGGBB）；客户端覆盖 --primary 系列，未设置则用系统默认蓝。
   themeColor           String?                  @db.VarChar(16)
   /// 管理后台基础控件圆角（8-20px，或极致圆角离散档 999px，旧字段/回退基准）；胶囊页签、圆形图标按钮等保留形态不由此强行改变。
-  adminCornerRadius    Int?                     @db.UnsignedSmallInt
+  adminCornerRadius    Int?
   /// 容器（卡片/弹窗/抽屉/表格）圆角（8-20px 或 999px）；留空回退 adminCornerRadius。
-  adminContainerRadius Int?                     @db.UnsignedSmallInt
+  adminContainerRadius Int?
   /// 按钮/分段/页签/选中菜单圆角（8-20px 或 999px）；留空回退 adminCornerRadius。
-  adminButtonRadius    Int?                     @db.UnsignedSmallInt
+  adminButtonRadius    Int?
   /// 输入/选择/日期等录入控件圆角（8-20px 或 999px）；留空回退 adminCornerRadius。
-  adminInputRadius     Int?                     @db.UnsignedSmallInt
+  adminInputRadius     Int?
   smsLoginEnabled      Boolean                  @default(true)
   passwordLoginEnabled Boolean                  @default(true)
   defaultWorkspaceId   String?
@@ -490,7 +490,7 @@ model WebsiteAsset {
   scene      String   @db.VarChar(32)
   mimeType   String   @db.VarChar(64)
   sizeBytes  Int
-  data       Bytes    @db.LongBlob
+  data       Bytes
   createdAt  DateTime @default(now())
 
   @@index([tenantId], map: "website_assets_tenant_idx")
@@ -1070,8 +1070,8 @@ model EnterpriseCorporateStatusRecipient {
   corporateCustomerId String
   recipientCustomerId String
   membershipId String
-  membershipUpdatedAt DateTime @db.DateTime(3)
-  capturedAt DateTime @default(now()) @db.DateTime(3)
+  membershipUpdatedAt DateTime @db.Timestamp(3)
+  capturedAt DateTime @default(now()) @db.Timestamp(3)
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "corporate_status_recipient_tenant_fk")
   corporateCustomer CustomerProfile @relation("CorporateStatusRecipientCompany", fields: [tenantId, corporateCustomerId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict, map: "corporate_status_recipient_company_fk")
   recipient CustomerProfile @relation("CorporateStatusRecipientPersonal", fields: [tenantId, recipientCustomerId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict, map: "corporate_status_recipient_person_fk")
@@ -1114,7 +1114,7 @@ model EnterprisePortalGrant {
   membershipId        String
   action              String                      @db.VarChar(40)
   /// Relationship edits invalidate existing grants, including suspend/restore cycles.
-  membershipUpdatedAt DateTime                    @db.DateTime(3)
+  membershipUpdatedAt DateTime                    @db.Timestamp(3)
   portal              EnterpriseCorporatePortal    @relation(fields: [tenantId, corporateCustomerId], references: [tenantId, corporateCustomerId], onDelete: Restrict)
   membership          CustomerCorporateMembership @relation(fields: [tenantId, corporateCustomerId, membershipId], references: [tenantId, corporateCustomerId, id], onDelete: Restrict)
 
@@ -1176,7 +1176,7 @@ model EnterpriseScopePolicy {
   tenantId            String
   corporateCustomerId String
   scopeKey            String
-  membershipUpdatedAt DateTime? @db.DateTime(3)
+  membershipUpdatedAt DateTime? @db.Timestamp(3)
   tenant              Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, map: "enterprise_scope_tenant_fk")
   company             CustomerProfile @relation(fields: [tenantId, corporateCustomerId], references: [tenantId, id], onDelete: Restrict, map: "enterprise_scope_company_fk")
   revision            Int @default(1)
@@ -1206,11 +1206,11 @@ model EnterpriseBookingApproval {
   amount              Decimal @db.Decimal(18, 2)
   currency            String @db.VarChar(3)
   purpose             String @db.VarChar(500)
-  expiresAt           DateTime @db.DateTime(3)
+  expiresAt           DateTime @db.Timestamp(3)
   orderId             String?
   approvedBy          String?
   reviewerMembershipId String?
-  reviewerMembershipUpdatedAt DateTime? @db.DateTime(3)
+  reviewerMembershipUpdatedAt DateTime? @db.Timestamp(3)
   executionKey        String? @db.VarChar(128)
   createdAt           DateTime @default(now())
 
@@ -1242,14 +1242,14 @@ model EnterpriseExtensionApproval {
   revision            Int @default(1)
   reason              String @db.VarChar(500)
   decisionReason      String? @db.VarChar(500)
-  expiresAt           DateTime @db.DateTime(3)
+  expiresAt           DateTime @db.Timestamp(3)
   approvedBy          String?
   reviewerMembershipId String?
-  reviewerMembershipUpdatedAt DateTime? @db.DateTime(3)
+  reviewerMembershipUpdatedAt DateTime? @db.Timestamp(3)
   extensionId         String?
   executionKey        String? @db.VarChar(128)
   closedOperationKey  String? @db.VarChar(128)
-  createdAt           DateTime @default(now()) @db.DateTime(3)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
 
   @@id([tenantId, id])
   @@index([tenantId, applicantCustomerId, workspaceId, state], map: "enterprise_extension_applicant")
@@ -1276,9 +1276,9 @@ model EnterpriseRentalHandoffRequest {
   pendingMarker         String? @db.Char(64)
   merchantReviewReason  String? @db.VarChar(500)
   reviewedBy            String? @db.VarChar(191)
-  reviewedAt            DateTime? @db.DateTime(3)
-  createdAt             DateTime @default(now()) @db.DateTime(3)
-  updatedAt             DateTime @default(now()) @updatedAt @db.DateTime(3)
+  reviewedAt            DateTime? @db.Timestamp(3)
+  createdAt             DateTime @default(now()) @db.Timestamp(3)
+  updatedAt             DateTime @default(now()) @updatedAt @db.Timestamp(3)
 
   @@id([tenantId, workspaceId, id])
   @@unique([tenantId, workspaceId, pendingMarker], map: "enterprise_handoff_pending_key")
@@ -1649,7 +1649,7 @@ model TenantRentalProfile {
   terminology   Json
   configVersion String
   /// Original default-workspace profile row revision; configVersion remains the category reference.
-  configurationRevision Int @default(1) @db.UnsignedInt
+  configurationRevision Int @default(1)
   initializedAt DateTime                 @default(now())
   updatedAt     DateTime                 @updatedAt
 
@@ -1996,7 +1996,7 @@ model RentalAttributeUniqueValue {
 
   @@unique([workspaceId, entityType, fieldCode, normalizedHash], map: "rental_attr_unique_value_key")
   @@unique([workspaceId, entityType, fieldCode, entityId], map: "rental_attr_unique_entity_key")
-  @@index([tenantId, workspaceId, entityId], map: "rental_attribute_unique_values_tenantId_workspaceId_entityId_idx")
+  @@index([tenantId, workspaceId, entityId], map: "rental_attr_unique_tenant_workspace_entity_idx")
   @@map("rental_attribute_unique_values")
 }
 
@@ -2317,7 +2317,7 @@ model RentalOrderDocumentSnapshot {
   snapshotAt           DateTime
   contentHash          String        @db.Char(64)
   snapshot             Json
-  html                 String        @db.LongText
+  html                 String        @db.Text
   createdAt            DateTime      @default(now())
 
   @@unique([tenantId, workspaceId, orderId, documentType, contentHash], map: "rental_order_document_snapshots_content_key")
@@ -2457,7 +2457,7 @@ model RentalPaymentRefund {
   idempotencyHash  String              @db.Char(64)
   /// pending | accepted | succeeded | funding_pending | failed | closed
   status           String              @default("pending") @db.VarChar(32)
-  revision         Int                 @default(1) @db.UnsignedInt
+  revision         Int                 @default(1)
   externalRefundId String?             @db.VarChar(191)
   externalStatus   String?             @db.VarChar(40)
   responseJson     Json?
@@ -2769,8 +2769,8 @@ model RentalInspectionRecord {
   attachments       Json
   operator          String
   createdAt         DateTime                 @default(now())
-  revision          Int                      @default(1) @db.UnsignedInt
-  updatedAt         DateTime                 @default(now()) @updatedAt @db.DateTime(3)
+  revision          Int                      @default(1)
+  updatedAt         DateTime                 @default(now()) @updatedAt @db.Timestamp(3)
 
   @@unique([tenantId, workspaceId, id, orderId], map: "rental_inspection_event_source_key")
   @@index([tenantId, orderId, stage])
@@ -2814,7 +2814,7 @@ model RentalTenantBusinessSettings {
   categoryCode  String @db.VarChar(64)
   category      RentalCategoryDefinition @relation(fields: [categoryCode], references: [code], onDelete: Restrict)
   configVersion String
-  settingsRevision Int @default(1) @db.UnsignedInt
+  settingsRevision Int @default(1)
   /// TenantRentalBusinessSettings 的 pricing/fulfillment/deposit 等嵌套配置块。
   settings      Json
   updatedBy     String
@@ -2831,15 +2831,15 @@ model RentalApprovedSettingsChange {
   workspaceId              String
   actorId                  String @db.VarChar(191)
   changeKey                String @db.VarChar(128)
-  baseRevision             Int @db.UnsignedInt
+  baseRevision             Int
   baseSettingsHash         String @db.Char(64)
   categoryVersionId        String @db.VarChar(191)
   categoryAdoptionRevision Int
   beforeNotifications      Json
   afterNotifications       Json
   changeHash               String @db.Char(64)
-  expiresAt                DateTime @db.DateTime(3)
-  createdAt                DateTime @default(now()) @db.DateTime(3)
+  expiresAt                DateTime @db.Timestamp(3)
+  createdAt                DateTime @default(now()) @db.Timestamp(3)
   workspace BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   operations RentalApprovedSettingsOperation[]
 
@@ -2857,11 +2857,11 @@ model RentalApprovedSettingsOperation {
   commandHash    String @db.Char(64)
   changeId       String @db.VarChar(36)
   changeHash     String @db.Char(64)
-  baseRevision   Int @db.UnsignedInt
-  resultRevision Int @db.UnsignedInt
+  baseRevision   Int
+  resultRevision Int
   resultHash     String @db.Char(64)
   approvalRef    Json
-  createdAt      DateTime @default(now()) @db.DateTime(3)
+  createdAt      DateTime @default(now()) @db.Timestamp(3)
   change RentalApprovedSettingsChange @relation(fields: [tenantId, workspaceId, changeId, changeHash], references: [tenantId, workspaceId, id, changeHash], onDelete: Restrict, onUpdate: Restrict, map: "approved_settings_operation_change_fk")
 
   @@unique([workspaceId, operationKey], map: "approved_settings_operation_key")
@@ -3571,7 +3571,7 @@ model RentalNotificationLog {
   renderedBody         String                     @db.Text
   variables            Json
   status               String                     @default("queued")
-  revision             Int                        @default(1) @db.UnsignedInt
+  revision             Int                        @default(1)
   provider             String
   providerMessageId    String?
   errorMessage         String?

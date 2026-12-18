@@ -3,24 +3,24 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { CompleteFileUploadRequest, CreateFileUploadSessionRequest, FileAssetSummary, FileUploadSessionSummary } from "@rental-os/platform-contracts/files";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
-import type { EnterpriseCoreFundingSource, EnterpriseCoreCreditAccountSource } from "./mysql-enterprise-finance";
+import type { EnterpriseCoreFundingSource, EnterpriseCoreCreditAccountSource } from "./postgres-enterprise-finance";
 import type { RentalEnterpriseReadStorage } from "./enterprise-read-storage";
-import type { EnterpriseOrderReaderService } from "./mysql-enterprise-orders";
-import type { EnterpriseApplicationService } from "./mysql-enterprise-application";
-import type { EnterpriseMembersService } from "./mysql-enterprise-members";
-import type { EnterpriseCommandService } from "./mysql-enterprise-command";
-import type { EnterprisePolicyService } from "./mysql-enterprise-policy";
-import type { EnterpriseManagementRequestService } from "./mysql-enterprise-management-request";
-import type { EnterpriseMerchantDelegationService } from "./mysql-enterprise-merchant-delegation";
-import type { EnterpriseMerchantOrderSubmissionService } from "./mysql-enterprise-merchant-order-submission";
-import type { EnterpriseApprovalService } from "./mysql-enterprise-approval";
-import type { EnterpriseExtensionApprovalService } from "./mysql-enterprise-extension-approval";
-import type { EnterpriseExchangeApprovalService } from "./mysql-enterprise-exchange-approval";
-import type { EnterpriseTaskCenterService } from "./mysql-enterprise-task-center";
-import type { EnterpriseRentalHandoffService } from "./mysql-enterprise-rental-handoff";
-import type { EnterpriseMembershipAuditService } from "./mysql-enterprise-membership-audit";
-import type { RentalApprovedExchangeService } from "./mysql-approved-exchange-execution";
-import type { RentalExchangeInspectionConsentService } from "./mysql-exchange-inspection-consent";
+import type { EnterpriseOrderReaderService } from "./postgres-enterprise-orders";
+import type { EnterpriseApplicationService } from "./postgres-enterprise-application";
+import type { EnterpriseMembersService } from "./postgres-enterprise-members";
+import type { EnterpriseCommandService } from "./postgres-enterprise-command";
+import type { EnterprisePolicyService } from "./postgres-enterprise-policy";
+import type { EnterpriseManagementRequestService } from "./postgres-enterprise-management-request";
+import type { EnterpriseMerchantDelegationService } from "./postgres-enterprise-merchant-delegation";
+import type { EnterpriseMerchantOrderSubmissionService } from "./postgres-enterprise-merchant-order-submission";
+import type { EnterpriseApprovalService } from "./postgres-enterprise-approval";
+import type { EnterpriseExtensionApprovalService } from "./postgres-enterprise-extension-approval";
+import type { EnterpriseExchangeApprovalService } from "./postgres-enterprise-exchange-approval";
+import type { EnterpriseTaskCenterService } from "./postgres-enterprise-task-center";
+import type { EnterpriseRentalHandoffService } from "./postgres-enterprise-rental-handoff";
+import type { EnterpriseMembershipAuditService } from "./postgres-enterprise-membership-audit";
+import type { RentalApprovedExchangeService } from "./postgres-approved-exchange-execution";
+import type { RentalExchangeInspectionConsentService } from "./postgres-exchange-inspection-consent";
 
 /** 由专用Controller核验的原对象绑定，不接受客户端自行提交为授权依据。 */
 export interface RentalEnterpriseEvidenceOwner {

@@ -3,10 +3,10 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { createCipheriv, createHmac, createSign, generateKeyPairSync } = require("node:crypto");
-const { PaymentRuntimeService } = require("../dist/mysql-payment-runtime.js");
+const { PaymentRuntimeService } = require("../dist/postgres-payment-runtime.js");
 const { PaymentWebhookController } = require("../dist/http-payment-webhook.controller.js");
 const { createRentalPaymentCallbackAccess, withVerifiedRentalPaymentCallback } = require("../dist/application-payment-callback-access.js");
-const { createRentalBusinessTenantFence } = require("../dist/mysql-business-fence.js");
+const { createRentalBusinessTenantFence } = require("../dist/postgres-business-fence.js");
 const { createRentalAuthorization } = require("../dist/http-auth.js");
 const { compileRentalHttpAccessPolicy } = require("../dist/http-access-policy.js");
 const { runWithRequestIdentity } = require("@rental-os/platform-server/request-identity");

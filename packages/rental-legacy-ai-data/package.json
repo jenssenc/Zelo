@@ -26,8 +26,8 @@
       "data-package": [
         "dist/data-package.d.ts"
       ],
-      "mysql-data": [
-        "dist/mysql-data.d.ts"
+      "postgres-data": [
+        "dist/postgres-data.d.ts"
       ],
       "public-data": [
         "dist/public-data.d.ts"
@@ -38,8 +38,8 @@
       "public-data-package": [
         "dist/public-data-package.d.ts"
       ],
-      "public-mysql-data": [
-        "dist/public-mysql-data.d.ts"
+      "public-postgres-data": [
+        "dist/public-postgres-data.d.ts"
       ]
     }
   },
@@ -64,9 +64,9 @@
       "types": "./dist/data-package.d.ts",
       "default": "./dist/data-package.js"
     },
-    "./mysql-data": {
-      "types": "./dist/mysql-data.d.ts",
-      "default": "./dist/mysql-data.js"
+    "./postgres-data": {
+      "types": "./dist/postgres-data.d.ts",
+      "default": "./dist/postgres-data.js"
     },
     "./public-data": {
       "types": "./dist/public-data.d.ts",
@@ -80,9 +80,9 @@
       "types": "./dist/public-data-package.d.ts",
       "default": "./dist/public-data-package.js"
     },
-    "./public-mysql-data": {
-      "types": "./dist/public-mysql-data.d.ts",
-      "default": "./dist/public-mysql-data.js"
+    "./public-postgres-data": {
+      "types": "./dist/public-postgres-data.d.ts",
+      "default": "./dist/public-postgres-data.js"
     }
   },
   "scripts": {

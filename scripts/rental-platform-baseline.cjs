@@ -282,7 +282,7 @@ function requireOrdinaryBaselineTransition(previous, current, format) {
 /** 名称和摘要来自正式锁计划或已核原账；实际目录不能多出 Prisma 会发现的迁移。 */
 function readPreparedData(directory, migrations) {
   const expected = new Map([['core.deployment.lock.json', undefined], ['schema.prisma', undefined],
-    ['migrations/migration_lock.toml', hash('provider = "mysql"\n')]]);
+    ['migrations/migration_lock.toml', hash('provider = "postgresql"\n')]]);
   const directories = new Set(['migrations']);
   for (const { migrationName, checksum } of migrations) {
     if (typeof migrationName !== 'string' || !migrationName || /[/\\]/u.test(migrationName)
@@ -388,17 +388,17 @@ function describeBaseline(output, result, archiveSha256, originalHistoryCount) {
 function activationReadOnlyUrl(environment) {
   try {
     const parsed = new URL(environment.ZELO_ACTIVATION_BASELINE_DATABASE_URL ?? '');
-    if (parsed.protocol !== 'mysql:' || !['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)
+    if (!['postgresql:', 'postgres:'].includes(parsed.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)
       || !parsed.username || !/^\/[^/]+$/u.test(parsed.pathname) || parsed.hash
-      || [...parsed.searchParams.keys()].some(key => key.toLowerCase() === 'socket')) throw Error();
+      || [...parsed.searchParams.keys()].some(key => key.toLowerCase() === 'host')) throw Error();
     return parsed.href;
-  } catch { throw Error('ZELO_ACTIVATION_BASELINE_DATABASE_URL 须为已授权的本机 MySQL 只读连接'); }
+  } catch { throw Error('ZELO_ACTIVATION_BASELINE_DATABASE_URL 须为已授权的本机 PostgreSQL 只读连接'); }
 }
 
 async function requireReadOnlyConnection(reader) {
-  const [session] = await reader.$queryRaw`SELECT CONNECTION_ID() AS connectionId, @@SESSION.transaction_read_only AS readOnly`;
+  const [session] = await reader.$queryRaw`SELECT pg_backend_pid() AS "connectionId", current_setting('default_transaction_read_only') AS "defaultReadOnly", current_setting('transaction_read_only') AS "txReadOnly"`;
   const id = String(session?.connectionId);
-  if (!/^[1-9][0-9]*$/u.test(id) || Number(session?.readOnly) !== 1) throw Error('无法确认 MySQL 会话为只读');
+  if (!/^[1-9][0-9]*$/u.test(id) || (session?.defaultReadOnly !== 'on' && session?.txReadOnly !== 'on')) throw Error('无法确认 PostgreSQL 会话为只读');
   return id;
 }
 
@@ -428,10 +428,10 @@ async function readActivationDatabase(directory, expectedSchema, observe, enviro
     const { PrismaClient } = require(client);
     connection = new PrismaClient({ datasourceUrl: databaseUrl.href });
     // 本进程的独立会话由服务器限制为只读。若连接池换了连接，先停止采集。
-    await connection.$executeRaw`SET SESSION TRANSACTION READ ONLY`;
+    await connection.$executeRaw`SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY`;
     const connectionId = await requireReadOnlyConnection(connection);
     const observed = await connection.$transaction(async transaction => {
-      if (await requireReadOnlyConnection(transaction) !== connectionId) throw Error('读取期间 MySQL 会话已变化');
+      if (await requireReadOnlyConnection(transaction) !== connectionId) throw Error('读取期间 PostgreSQL 会话已变化');
       return observe(Object.freeze({ $queryRaw: transaction.$queryRaw.bind(transaction) }));
     }, { isolationLevel: 'RepeatableRead', maxWait: 5000, timeout: 30000 });
     if (!runtime.equals(pack.readOrdinary(client, 32 * 1024 * 1024))

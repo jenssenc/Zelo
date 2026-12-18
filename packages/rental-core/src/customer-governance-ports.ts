@@ -1,9 +1,9 @@
 /** Rental客户治理的私有MySQL与业务参加者。保留原事务和同一主档/状态写入者，
  * 身份、数据范围及注销事实仍由原业务入口复验，不形成公共平台客户权限。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
-import type { SharedCustomerRepository } from "./mysql-customer-master";
-import type { CustomerOperationsRepository } from "./mysql-customer-operations";
-import type { CustomerMergeService } from "./mysql-customer-merge";
+import type { SharedCustomerRepository } from "./postgres-customer-master";
+import type { CustomerOperationsRepository } from "./postgres-customer-operations";
+import type { CustomerMergeService } from "./postgres-customer-merge";
 
 export type RentalCustomerGovernanceStorage = Pick<PrismaClient,
   "$transaction" | "rentalOrder" | "customerProfile" | "customerIdentityVerification" | "fileAsset"

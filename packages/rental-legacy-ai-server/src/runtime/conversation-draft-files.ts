@@ -110,11 +110,11 @@ export async function assertConversationDraftAttachmentsIn(native: Prisma.Transa
   const files = new Map<string, FileAsset>();
   for (const ref of [...references].sort((left, right) => left.uploadSessionId.localeCompare(right.uploadSessionId))) {
     const receipts = await native.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM file_upload_sessions WHERE id=${ref.uploadSessionId} AND tenantId=${owner.tenantId}
-      AND fileAssetId=${ref.fileAssetId} LOCK IN SHARE MODE`;
+      SELECT id FROM file_upload_sessions WHERE id=${ref.uploadSessionId} AND "tenantId"=${owner.tenantId}
+      AND "fileAssetId"=${ref.fileAssetId} FOR SHARE`;
     if (receipts.length !== 1 || receipts[0].id !== ref.uploadSessionId) throw denied();
     const assets = await native.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM FileAsset WHERE id=${ref.fileAssetId} AND tenantId=${owner.tenantId} AND businessId=${target.businessId} LOCK IN SHARE MODE`;
+      SELECT id FROM "FileAsset" WHERE id=${ref.fileAssetId} AND "tenantId"=${owner.tenantId} AND "businessId"=${target.businessId} FOR SHARE`;
     if (assets.length !== 1 || assets[0].id !== ref.fileAssetId) throw denied();
     const row = await native.fileAsset.findFirst({ where: { id: ref.fileAssetId, tenantId: owner.tenantId, ...target },
       include: { uploadSession: true } });

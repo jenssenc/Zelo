@@ -9,10 +9,10 @@ import { sqltag as sql, type InputJsonValue, type JsonObject } from '@prisma/cli
 import { z } from 'zod';
 import { isRentalCategoryCode, type RentalCalendarDay, type RentalCalendarYear } from './contracts';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
-import type { BusinessContext } from './mysql-business-runtime';
+import type { BusinessContext } from './postgres-business-runtime';
 import type { RentalBoundCalendarDraftStorage, RentalBoundCalendarDraftTransaction, RentalBoundCalendarDraftBusiness } from './bound-draft-storage';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import { lockCategoryContext } from './mysql-category-write';
+import { lockCategoryContext } from './postgres-category-write';
 
 const id = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -65,7 +65,7 @@ export class BoundCalendarDraftService {
     const canonical = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
     if (category.definition.code !== command.categoryCode || category.definition.version !== command.categoryVersion)
       throw new ConflictException('原品类采用或 Core 上下文已变化');
-    await tx.$queryRaw(sql`SELECT id FROM rental_business_calendars WHERE tenantId = ${scope.tenantId} AND workspaceId = ${scope.workspaceId} AND year = ${command.year} FOR UPDATE`);
+    await tx.$queryRaw(sql`SELECT id FROM rental_business_calendars WHERE "tenantId" = ${scope.tenantId} AND "workspaceId" = ${scope.workspaceId} AND year = ${command.year} FOR UPDATE`);
     const versions = await tx.rentalBusinessCalendar.findMany({ where: { tenantId: scope.tenantId, workspaceId: scope.workspaceId, year: command.year },
       select: { id: true, tenantId: true, workspaceId: true, year: true, version: true, status: true, revision: true, days: true },
       orderBy: { id: 'asc' }, take: 1001 });

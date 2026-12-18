@@ -33,7 +33,7 @@ import { requireConversationBindingIn } from './core-conversation-bindings';
 import { CoreAiConversationBindingSchema, CoreAiConversationPresetSchema } from '@rental-os/core-contracts/ai';
 import { readCoreConversationModelsIn, unavailableConversationModels, modelAdmissionRejectionKey,
   AiModelAdmissionRejectedError } from './conversation-model-catalogue';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { assertConversationDraftAttachmentsIn, conversationFileCapability, observeOriginalConversationAttachmentsIn,
   createConversationDraftFiles, issueConversationFileDownload, readHistoricalConversationDraftFileIn,
   type AiConversationDraftFileBoundary, type AiConversationFileDraftReference, type ConversationFileDownloadAudit } from './conversation-draft-files';
@@ -85,7 +85,7 @@ export class AiConversationRepository {
   private owner(session: Session) { return { scopeId: session.scopeId, ownerId: session.ownerId }; }
   private async lockHead(native: Prisma.TransactionClient, session: Session, conversationId: string) {
     const rows = await native.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM ai_conversations WHERE id=${conversationId} AND scopeId=${session.scopeId} AND ownerId=${session.ownerId} FOR UPDATE`;
+      SELECT id FROM ai_conversations WHERE id=${conversationId} AND "scopeId"=${session.scopeId} AND "ownerId"=${session.ownerId} FOR UPDATE`;
     if (!Array.isArray(rows) || rows.length !== 1 || rows[0].id !== conversationId) throw unavailable();
   }
   private async modelRejection(db: Pick<Prisma.TransactionClient, 'aiConversationOperation'>, session: Session,
@@ -164,8 +164,8 @@ export class AiConversationRepository {
     const outcome = await this.transaction(session, async (native, acceptingNewWork) => {
       if (!hasRentalBusinessTenantFence()) throw denied();
       const heads = await native.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM ai_conversations WHERE id=${request.conversationId} AND scopeId=${session.scopeId}
-        AND ownerId=${session.ownerId} LOCK IN SHARE MODE`;
+        SELECT id FROM ai_conversations WHERE id=${request.conversationId} AND "scopeId"=${session.scopeId}
+        AND "ownerId"=${session.ownerId} FOR SHARE`;
       if (heads.length !== 1 || heads[0].id !== request.conversationId) throw unavailable();
       const head = await this.row(native, session, request.conversationId);
       if (!head.capabilityVersion || head.coreAiBinding == null) throw unavailable();
@@ -193,8 +193,8 @@ export class AiConversationRepository {
     const participant = this.input.transactions?.coreConversationBindings;
     if (!participant) throw unavailable();
     const heads = await native.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM ai_conversations WHERE id=${request.conversationId} AND scopeId=${session.scopeId}
-      AND ownerId=${session.ownerId} LOCK IN SHARE MODE`;
+      SELECT id FROM ai_conversations WHERE id=${request.conversationId} AND "scopeId"=${session.scopeId}
+      AND "ownerId"=${session.ownerId} FOR SHARE`;
     if (heads.length !== 1 || heads[0].id !== request.conversationId) throw unavailable();
     const head = await this.row(native, session, request.conversationId);
     if (!head.capabilityVersion) throw unavailable();
@@ -420,7 +420,7 @@ export class AiConversationRepository {
     // Read raw optional metadata so an older Client cannot hide a stored binding.
     // Archive/delete changes visibility, not this original Task association.
     const rows = await db.$queryRaw<Conversation[]>`
-      SELECT * FROM ai_conversations WHERE id=${conversationId} AND scopeId=${session.scopeId} AND ownerId=${session.ownerId}`;
+      SELECT * FROM ai_conversations WHERE id=${conversationId} AND "scopeId"=${session.scopeId} AND "ownerId"=${session.ownerId}`;
     const head = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined;
     if (!head || head.id !== conversationId || head.scopeId !== session.scopeId || head.ownerId !== session.ownerId
       || head.capabilityCode !== receipt.sceneCode || head.capabilityVersion != null && head.capabilityVersion !== receipt.sceneVersion) throw unavailable();
@@ -578,9 +578,9 @@ export class AiConversationRepository {
         // Task creation/upsert and retention take the scope first. Keep that
         // order before conversation/original locks to avoid a lock inversion.
         const scopes = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${session.scopeId}
-          AND kind = 'workspace' AND tenantId = ${session.tenantId} AND workspaceId = ${session.workspaceId} FOR UPDATE`);
+          AND kind = 'workspace' AND "tenantId" = ${session.tenantId} AND "workspaceId" = ${session.workspaceId} FOR UPDATE`);
         if (scopes.length !== 1 || scopes[0].id !== session.scopeId) throw unavailable();
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_conversations WHERE scopeId = ${session.scopeId} AND ownerId = ${session.ownerId} AND id = ${command.conversationId} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_conversations WHERE "scopeId" = ${session.scopeId} AND "ownerId" = ${session.ownerId} AND id = ${command.conversationId} FOR UPDATE`);
         const replay = await tx.aiConversationOperation.findFirst({ where: key });
         if (replay) { await this.check(session); return original(replay); }
         const row = await this.row(tx, session, command.conversationId);
@@ -612,9 +612,9 @@ export class AiConversationRepository {
     const reference = command.capabilityPreset;
     const where = { ...this.owner(session), status: command.status, deletedAt: null,
       capabilityCode: command.capabilityCode ?? { in: [...this.capabilities] }, ...(reference ? { AND: [
-        { coreAiBinding: { path: '$.coreId', equals: reference.coreId } },
-        { coreAiBinding: { path: '$.presetId', equals: reference.presetId } },
-        { coreAiBinding: { path: '$.templateVersion', equals: reference.templateVersion } },
+        { coreAiBinding: { path: ["coreId"], equals: reference.coreId } },
+        { coreAiBinding: { path: ["presetId"], equals: reference.presetId } },
+        { coreAiBinding: { path: ["templateVersion"], equals: reference.templateVersion } },
       ] } : {}) };
     const anchor = command.beforeId && await this.db.aiConversation.findFirst({ where: { ...where, id: command.beforeId }, select: { id: true, createdAt: true } });
     if (command.beforeId && !anchor) throw unavailable();

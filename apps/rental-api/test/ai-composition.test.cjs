@@ -187,8 +187,8 @@ const options = {
   datasources: [
     {
       name: 'db',
-      provider: 'mysql',
-      activeProvider: 'mysql',
+      provider: 'postgresql',
+      activeProvider: 'postgresql',
       url: { fromEnvVar: 'DATABASE_URL', value: null },
       sourceFilePath: root + '/apps/rental-api/generated/schema.prisma',
     },
@@ -200,7 +200,7 @@ const options = {
   runtimeNameTs: 'library',
   schemaPath: root + '/apps/rental-api/generated/schema.prisma',
   outputDir: root + '/apps/rental-api/generated/client',
-  activeProvider: 'mysql',
+  activeProvider: 'postgresql',
   binaryPaths: {},
   generator: {
     binaryTargets: [],
@@ -367,7 +367,7 @@ function compositionFixture(selectedLock = lock) {
 
 const { runWithRequestIdentity, getRequestIdentity } = require('@rental-os/platform-server/request-identity');
 const { createRentalApplicationAccess, createRentalMemberAuthority } = require('@rental-os/rental-core/application-access');
-const { RentalWorkspacePrincipalRepository } = require('@rental-os/rental-core/mysql-workspace-principal');
+const { RentalWorkspacePrincipalRepository } = require('@rental-os/rental-core/postgres-workspace-principal');
 const { KnowledgeError } = require(
   '@rental-os/rental-legacy-ai-server/runtime/knowledge/knowledge-errors',
 );
@@ -648,7 +648,7 @@ function knowledgeFixture(selectedLock = lock) {
     database: f.db,
     authorization: f.authorization,
     memberAuthority: createRentalMemberAuthority({ auth: f.rental.auth, authorization: f.authorization }),
-    admissionForTransaction: require('@rental-os/core-host/mysql-deployment-admission').createMysqlCoreDeploymentAdmission,
+    admissionForTransaction: require('@rental-os/core-host/postgres-deployment-admission').createPostgresCoreDeploymentAdmission,
     term: {
       requireNewBusiness: async () => {
         throw Error('unexpected term');
@@ -942,8 +942,8 @@ test('启用宿主的实际 DI、知识权限与原结果边界', async (t) => {
           [require('@rental-os/platform-server/secret-box').SecretBox, f.rental.secrets],
           [adapter('auth.service', 'AuthService'), f.rental.auth],
           [adapter('api-auth.guard', 'ApiAuthGuard'), f.guard],
-          [require('@rental-os/rental-core/mysql-client-application').ClientApiService, f.rental.client.api],
-          [require('@rental-os/rental-core/mysql-client-delivery-address').ClientDeliveryAddressService, f.rental.client.addresses],
+          [require('@rental-os/rental-core/postgres-client-application').ClientApiService, f.rental.client.api],
+          [require('@rental-os/rental-core/postgres-client-delivery-address').ClientDeliveryAddressService, f.rental.client.addresses],
           [adapter('rental-core.service', 'RentalCoreService'), f.rental.primary.core],
           [adapter('rental-business.service', 'RentalBusinessService'), f.rental.primary.business],
           [adapter('rental-core-fact.repository', 'RentalCoreFactRepository'), f.rental.foundation.coreFacts],
@@ -954,10 +954,10 @@ test('启用宿主的实际 DI、知识权限与原结果边界', async (t) => {
           [adapter('rental-funding.service', 'RentalFundingService'), f.rental.foundation.funding],
           [adapter('rental-idempotency.repository', 'RentalIdempotencyRepository'), f.rental.foundation.receipts],
           [adapter('rental-order-confirmation.service', 'RentalOrderConfirmationService'), f.rental.orderConfirmation],
-          [require('@rental-os/rental-core/mysql-reports').RentalWorkspaceReportRepository, f.rental.integrations.reports],
+          [require('@rental-os/rental-core/postgres-reports').RentalWorkspaceReportRepository, f.rental.integrations.reports],
           [adapter('workspace-capability.service', 'WorkspaceCapabilityService'), f.rental.foundation.capabilities],
-          [require('@rental-os/rental-core/mysql-enterprise-merchant-delegation').EnterpriseMerchantDelegationService, f.rental.enterprise.delegations],
-          [require('@rental-os/rental-core/mysql-membership').MembershipService, f.rental.customers.memberships],
+          [require('@rental-os/rental-core/postgres-enterprise-merchant-delegation').EnterpriseMerchantDelegationService, f.rental.enterprise.delegations],
+          [require('@rental-os/rental-core/postgres-membership').MembershipService, f.rental.customers.memberships],
           [adapter('payment.runtime.service', 'PaymentRuntimeService'), f.rental.integrations.payments],
           [require('@rental-os/platform-server/tenant-integration').TenantIntegrationService, f.rental.integrations.integrations],
           [require('@rental-os/platform-server/subscription').SubscriptionService, f.rental.subscriptions],

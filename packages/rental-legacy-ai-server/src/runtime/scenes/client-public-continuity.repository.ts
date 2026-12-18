@@ -92,8 +92,8 @@ export class ClientPublicContinuityRepository {
 
   private async publicRow(reader: Reader, owner: ClientPublicContinuityOwner, publicRef: string, locked = false) {
     const rows = await reader.$queryRaw<unknown[]>(prismaRuntime.sql`SELECT * FROM ai_client_scene_materials
-      WHERE tenantId = ${owner.tenantId} AND workspaceId = ${owner.workspaceId} AND channel = ${owner.channel}
-      AND principalHash = ${owner.principalHash} AND id = ${publicRef} LIMIT 1 ${locked ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.empty}`);
+      WHERE "tenantId" = ${owner.tenantId} AND "workspaceId" = ${owner.workspaceId} AND channel = ${owner.channel}
+      AND "principalHash" = ${owner.principalHash} AND id = ${publicRef} LIMIT 1 ${locked ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.empty}`);
     if (!Array.isArray(rows) || rows.length > 1) throw unavailable();
     if (!rows.length) return null;
     try {
@@ -174,12 +174,9 @@ export class ClientPublicContinuityRepository {
         // The original table's binding/operation unique keys remain the only
         // persistence boundary. A failed INSERT/COMMIT is never retried here.
         await tx.$executeRaw(prismaRuntime.sql`INSERT INTO ai_client_scene_materials
-          (id, tenantId, workspaceId, channel, principalKind, principalHash, bindingHash, publicationHash, operationKey,
-           inputHash, materialHash, command, material, publication, revision, createdAt, expiresAt)
-          VALUES (${row.id}, ${row.tenantId}, ${row.workspaceId}, ${row.channel}, ${row.principalKind}, ${row.principalHash},
-            ${row.bindingHash}, ${row.publicationHash}, ${row.operationKey}, ${row.inputHash}, ${row.materialHash},
-            ${JSON.stringify(protectedBodies.command)}, ${JSON.stringify(protectedBodies.material)}, ${JSON.stringify(protectedBodies.publication)},
-            ${row.revision}, ${row.createdAt}, ${row.expiresAt})`);
+          (id, "tenantId", "workspaceId", channel, "principalKind", "principalHash", "bindingHash", "publicationHash", "operationKey",
+           "inputHash", "materialHash", command, material, publication, revision, "createdAt", "expiresAt")
+          VALUES (${row.id}, ${row.tenantId}, ${row.workspaceId}, ${row.channel}, ${row.principalKind}, ${row.principalHash}, ${row.bindingHash}, ${row.publicationHash}, ${row.operationKey}, ${row.inputHash}, ${row.materialHash}, CAST(${JSON.stringify(protectedBodies.command)} AS JSONB), CAST(${JSON.stringify(protectedBodies.material)} AS JSONB), CAST(${JSON.stringify(protectedBodies.publication)} AS JSONB), ${row.revision}, ${row.createdAt}, ${row.expiresAt})`);
         await tx.operationLog.create({ data: { id: originKey(owner, row.operationKey), tenantId: owner.tenantId,
           workspaceId: owner.workspaceId, userId: null, rentalOrderId: null, action: originAction,
           detail: { payload: origin, payloadHash: hash(origin) } } });

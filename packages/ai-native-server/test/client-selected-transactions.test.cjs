@@ -26,12 +26,12 @@ new Function('require', 'module', 'exports', fs.readFileSync(storeFile, 'utf8'))
   name => name === '../../../apps/api/node_modules/@prisma/client' ? { Prisma: runtime } : createRequire(storeFile)(name),
   storeModule, storeModule.exports);
 const { createTaskInputStore, clone } = storeModule.exports;
-const { ClientAuthService } = load('packages/rental-core/src/mysql-client-auth.ts');
-const { ClientApiService } = load('packages/rental-core/src/mysql-client-application.ts');
-const { RentalCoreFactRepository } = load('packages/rental-core/src/mysql-core-facts.ts');
+const { ClientAuthService } = load('packages/rental-core/src/postgres-client-auth.ts');
+const { ClientApiService } = load('packages/rental-core/src/postgres-client-application.ts');
+const { RentalCoreFactRepository } = load('packages/rental-core/src/postgres-core-facts.ts');
 const { createRentalAuthorization } = load('packages/rental-core/src/http-auth.ts');
 const { createRentalApplicationAccess } = load('packages/rental-core/src/application-access.ts');
-const { createMysqlCoreDeploymentAdmission } = load('packages/core-host/src/mysql-deployment-admission.ts');
+const { createPostgresCoreDeploymentAdmission } = load('packages/core-host/src/postgres-deployment-admission.ts');
 const { captureRentalClientInternalAuthority, captureRentalInternalAuthority } = load('packages/rental-core/src/application-internal-authority.ts');
 const { createAiGuardedClientSession } = load('packages/ai-native-server/src/runtime/client-scene.composition.ts');
 const { composeStandardClientBookingEntry, WebsiteClientEntryController, WechatClientEntryController, AI_WEBSITE_ENTRY, AI_WECHAT_ENTRY } =
@@ -83,11 +83,11 @@ function fixture(channel = 'web', options = {}) {
       customerAccount: sessionReader.customerAccount, customerMembership: sessionReader.customerMembership };
     db.$queryRaw = async (query, ...values) => {
       const q = Array.isArray(query) ? runtime.sql(query, ...values) : query, sql = q.sql.replace(/\s+/gu, ' ').trim();
-      if (readOnly) assert(!/FOR UPDATE|LOCK IN SHARE MODE/u.test(sql), '只读快照不能取行锁');
+      if (readOnly) assert(!/FOR UPDATE|FOR SHARE/u.test(sql), '只读快照不能取行锁');
       state.events.push({ owner, sql, identity: identity.getRequestIdentity() });
       await state.beforeQuery?.(sql, reader, owner);
       if (sql.includes('FROM SystemParameterSet') && q.values.includes('core-deployment-admission:rental')) {
-        assert(sql.endsWith('LOCK IN SHARE MODE'));
+        assert(sql.endsWith('FOR SHARE'));
         assert.notEqual(owner, 'root', '部署准入锁必须参加原事务');
         return [{ id: 'admission-rental', tenantId: 'tenant_platform', module: 'core-deployment-admission:rental',
           versionNo: 1, status: 'effective', operator: 'offline-test', content: { coreId: 'rental',
@@ -164,7 +164,7 @@ function fixture(channel = 'web', options = {}) {
   guard.canActivate = (...args) => { state.guardCalls++; return canActivate(...args); };
   const access = createRentalApplicationAccess({ database: db, authorization,
     term: { requireNewBusiness: async () => { throw Error('本片不执行租赁业务'); } },
-    admissionForTransaction: createMysqlCoreDeploymentAdmission,
+    admissionForTransaction: createPostgresCoreDeploymentAdmission,
     deploymentContinuation: (method, url) => deploymentContinuation.isRoute({ method, url }),
     deploymentForTransaction: () => ({ requireAvailable: async () => {} }) });
   const orders = new RentalCoreFactRepository(db, { ...identity,

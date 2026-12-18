@@ -6,7 +6,7 @@ import { sqltag as sql } from "@prisma/client/runtime/library";
 import { getRequestIdentity, getRequestLocationIds } from "@rental-os/platform-server/request-identity";
 import type { RentalHttpApplications } from "./http-applications";
 import { COMPOSITION_ACTIONS, compositionActionSchema, type CompositionAction, type CompositionReceipt } from "./fixed-compositions";
-import { assertCompositionAuthority } from "./mysql-fixed-compositions";
+import { assertCompositionAuthority } from "./postgres-fixed-compositions";
 interface Original { tenantId: string; workspaceId: string; actorId: string; id: string; receipt: Exclude<CompositionReceipt, { status: "unknown" }> }
 export class RentalFixedCompositionApplication {
   constructor(private readonly core: RentalHttpApplications["core"], private readonly idempotent: RentalHttpApplications["idempotent"]) {}

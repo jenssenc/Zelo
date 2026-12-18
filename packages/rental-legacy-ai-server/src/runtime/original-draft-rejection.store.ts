@@ -8,7 +8,7 @@ import type { Prisma, OperationLog, PrismaClient } from '@prisma/client';
 import { aiTaskDraftRejectedOperation, type AiTaskDraftRejectedOperation } from '@rental-os/shared';
 import { z } from 'zod';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
-import { lockRentalBusinessTenant } from '@rental-os/rental-core/mysql-business-fence';
+import { lockRentalBusinessTenant } from '@rental-os/rental-core/postgres-business-fence';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskRepositoryError } from './ai-task.repository';
 import { freezeOriginalInput, originalRequestReferenceSchema } from './task-request/original-request.validation';
@@ -135,7 +135,7 @@ export class OriginalDraftRejectionStore {
         const { scope } = target.binding;
         await lockRentalBusinessTenant(tx, scope.tenantId);
         const rows = await tx.$queryRaw<Array<{ id: string }>>(
-          prismaRuntime.sql`SELECT id FROM business_workspaces WHERE tenantId = ${scope.tenantId} AND id = ${scope.workspaceId} FOR UPDATE`);
+          prismaRuntime.sql`SELECT id FROM business_workspaces WHERE "tenantId" = ${scope.tenantId} AND id = ${scope.workspaceId} FOR UPDATE`);
         if (rows.length !== 1 || rows[0].id !== scope.workspaceId) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
         await check(tx);
         const prior = await tx.operationLog.findUnique({ where: { id: target.receiptId } });

@@ -5,7 +5,7 @@ import { join, raw, sqltag as sql, type Sql } from "@prisma/client/runtime/libra
 import { CorePlatformRemovalObservationSchema, CoreRemovalAssessmentSchema, CoreRemovalQuerySchema,
   type CorePlatformRemovalObservation, type CoreRemovalAssessment } from "@rental-os/core-contracts";
 import type { CorePlatformRemovalSource } from "@rental-os/core-host";
-import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 
 type Reader = Pick<CoreHostSqlTransaction, "$queryRaw">;
 type Blocker = CoreRemovalAssessment["blockers"][number];
@@ -35,21 +35,21 @@ async function observe(reader: Reader, query: Sql, code: string, message: string
 const rentalTypes = ["rental_order", "rental_quote", "rental_item_group", "rental_asset", "rental_work_order", "order_contract",
   "data_exchange_stations", "data_exchange_vehicles", "data_exchange_members", "data_exchange_corporates", "data_exchange_orders", "data_exchange_import_report"];
 function rentalReference(): Sql {
-  return sql`(r.businessType IN (${join(rentalTypes)})
-    OR (r.businessType = 'order' AND EXISTS(SELECT 1 FROM rental_orders o WHERE o.id = r.businessId AND o.tenantId = r.tenantId))
-    OR (r.businessType = 'quote' AND EXISTS(SELECT 1 FROM rental_quotes o WHERE o.id = r.businessId AND o.tenantId = r.tenantId))
-    OR (r.businessType IN ('customer', 'customer_profile') AND EXISTS(SELECT 1 FROM customer_profiles o WHERE o.id = r.businessId AND o.tenantId = r.tenantId))
-    OR (r.businessType = 'work_order' AND EXISTS(SELECT 1 FROM rental_work_orders o WHERE o.id = r.businessId AND o.tenantId = r.tenantId))
-    OR (r.businessType = 'item_group' AND EXISTS(SELECT 1 FROM rental_item_groups o WHERE o.id = r.businessId AND o.tenantId = r.tenantId))
-    OR (r.businessType = 'asset' AND EXISTS(SELECT 1 FROM rental_assets o WHERE o.id = r.businessId AND o.tenantId = r.tenantId))
-    OR (r.businessType IN ('customer_contract','corporate_contract') AND EXISTS(SELECT 1 FROM customer_corporate_contracts o WHERE o.id = r.businessId AND o.tenantId = r.tenantId))
-    OR (r.businessType IN ('customer_invoice_profile','invoice_profile') AND EXISTS(SELECT 1 FROM customer_corporate_invoice_profiles o WHERE o.id = r.businessId AND o.tenantId = r.tenantId))
-    OR (r.businessType IN ('customer_credit','credit') AND EXISTS(SELECT 1 FROM customer_corporate_credits o WHERE o.id = r.businessId AND o.tenantId = r.tenantId))
-    OR (r.businessType = 'membership_review' AND EXISTS(SELECT 1 FROM customer_membership_reviews o WHERE o.id = r.businessId AND o.tenantId = r.tenantId))
-    OR (r.businessType = 'document_print_job' AND EXISTS(SELECT 1 FROM DocumentPrintJob o WHERE o.id = r.businessId AND o.tenantId = r.tenantId))
-    OR (r.businessType = 'async_job' AND EXISTS(SELECT 1 FROM AsyncJob o WHERE o.id = r.businessId AND o.tenantId = r.tenantId
-      AND o.businessType IN (${join(rentalTypes)})))
-    OR (r.businessType = 'tbox_device' AND EXISTS(SELECT 1 FROM TBoxDevice o WHERE o.id = r.businessId AND o.tenantId = r.tenantId)))`;
+  return sql`(r."businessType" IN (${join(rentalTypes)})
+    OR (r."businessType" = 'order' AND EXISTS(SELECT 1 FROM rental_orders o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
+    OR (r."businessType" = 'quote' AND EXISTS(SELECT 1 FROM rental_quotes o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
+    OR (r."businessType" IN ('customer', 'customer_profile') AND EXISTS(SELECT 1 FROM customer_profiles o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
+    OR (r."businessType" = 'work_order' AND EXISTS(SELECT 1 FROM rental_work_orders o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
+    OR (r."businessType" = 'item_group' AND EXISTS(SELECT 1 FROM rental_item_groups o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
+    OR (r."businessType" = 'asset' AND EXISTS(SELECT 1 FROM rental_assets o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
+    OR (r."businessType" IN ('customer_contract','corporate_contract') AND EXISTS(SELECT 1 FROM customer_corporate_contracts o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
+    OR (r."businessType" IN ('customer_invoice_profile','invoice_profile') AND EXISTS(SELECT 1 FROM customer_corporate_invoice_profiles o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
+    OR (r."businessType" IN ('customer_credit','credit') AND EXISTS(SELECT 1 FROM customer_corporate_credits o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
+    OR (r."businessType" = 'membership_review' AND EXISTS(SELECT 1 FROM customer_membership_reviews o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
+    OR (r."businessType" = 'document_print_job' AND EXISTS(SELECT 1 FROM "DocumentPrintJob" o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
+    OR (r."businessType" = 'async_job' AND EXISTS(SELECT 1 FROM "AsyncJob" o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"
+      AND o."businessType" IN (${join(rentalTypes)})))
+    OR (r."businessType" = 'tbox_device' AND EXISTS(SELECT 1 FROM "TBoxDevice" o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId")))`;
 }
 
 export function createRentalCoreRemovalSource<Tx extends CoreHostSqlTransaction>(input: {
@@ -72,11 +72,11 @@ export function createRentalCoreRemovalSource<Tx extends CoreHostSqlTransaction>
         for (const source of [
           { table: "AsyncJob", code: "platform_async_jobs", label: "公共异步任务", owner: owned,
             active: sql`r.status NOT IN ('success', 'failed', 'skipped')`, kind: "job" as const },
-          { table: "FileAsset", code: "platform_files", label: "公共文件及上传/清理", owner: sql`(${owned} OR r.businessModule IN ('rental-core', 'rental-os')
-              OR (r.businessModule = 'ai-native' AND r.businessType = 'ai_knowledge_document'))`,
+          { table: "FileAsset", code: "platform_files", label: "公共文件及上传/清理", owner: sql`(${owned} OR r."businessModule" IN ('rental-core', 'rental-os')
+              OR (r."businessModule" = 'ai-native' AND r."businessType" = 'ai_knowledge_document'))`,
             active: sql`(r.status IN ('pending_upload', 'delete_queued', 'delete_pending', 'delete_in_progress') OR EXISTS(SELECT 1 FROM file_upload_sessions u
-              WHERE u.fileAssetId = r.id AND u.tenantId = r.tenantId
-                AND (u.status NOT IN ('completed', 'failed') OR u.cleanupError IS NOT NULL)))`, kind: "job" as const },
+              WHERE u."fileAssetId" = r.id AND u."tenantId" = r."tenantId"
+                AND (u.status NOT IN ('completed', 'failed') OR u."cleanupError" IS NOT NULL)))`, kind: "job" as const },
           { table: "ExternalAdapterLog", code: "platform_adapter_receipts", label: "原外部适配调用收据", owner: owned,
             active: sql`r.status NOT IN ('success', 'mock_success', 'failed')`, kind: "callback" as const },
           { table: "NotificationSendLog", code: "platform_notification_receipts", label: "公共通知投递收据", owner: owned,
@@ -96,7 +96,7 @@ export function createRentalCoreRemovalSource<Tx extends CoreHostSqlTransaction>
           complete = known && !blockers.slice(before).some(item => item.code === source.code + "_ownership_missing") && complete;
         }
         complete = await observe(transaction, sql`SELECT EXISTS(SELECT 1 FROM file_upload_sessions u
-          LEFT JOIN FileAsset f ON f.id = u.fileAssetId AND f.tenantId = u.tenantId WHERE f.id IS NULL) AS orphan`,
+          LEFT JOIN "FileAsset" f ON f.id = u."fileAssetId" AND f."tenantId" = u."tenantId" WHERE f.id IS NULL) AS orphan`,
         "platform_upload_sessions_read_unavailable", "公共上传会话与原文件的同租户关联无法读取", {
           orphan: { kind: "unknown", code: "platform_upload_session_owner_missing", message: "存在缺少原文件归属的上传/清理会话，不能证明目标Core无依赖" }
         }, blockers) && complete;
@@ -139,14 +139,14 @@ export function createRentalAiRemovalDependencies<Tx extends CoreHostSqlTransact
     const blockers: Blocker[] = []; let complete = true;
     try {
       await database.$transaction(async tx => {
-        const scope = sql`EXISTS(SELECT 1 FROM ai_scopes s JOIN business_workspaces w ON w.id = s.workspaceId AND w.tenantId = s.tenantId
-          WHERE s.id = t.scopeId AND s.kind = 'workspace')`;
+        const scope = sql`EXISTS(SELECT 1 FROM ai_scopes s JOIN business_workspaces w ON w.id = s."workspaceId" AND w."tenantId" = s."tenantId"
+          WHERE s.id = t."scopeId" AND s.kind = 'workspace')`;
         complete = await observe(tx, sql`SELECT
           EXISTS(SELECT 1 FROM ai_tasks t WHERE ${scope}) AS history,
           EXISTS(SELECT 1 FROM ai_tasks t WHERE ${scope} AND t.status NOT IN ('succeeded','partially_succeeded','failed','cancelled')) AS active,
-          EXISTS(SELECT 1 FROM ai_runs r JOIN ai_tasks t ON t.id = r.taskId AND t.scopeId = r.scopeId
-            WHERE ${scope} AND (r.leaseOwnerId IS NOT NULL OR r.leaseExpiresAt IS NOT NULL)) AS leased,
-          EXISTS(SELECT 1 FROM ai_steps r JOIN ai_tasks t ON t.id = r.taskId AND t.scopeId = r.scopeId
+          EXISTS(SELECT 1 FROM ai_runs r JOIN ai_tasks t ON t.id = r."taskId" AND t."scopeId" = r."scopeId"
+            WHERE ${scope} AND (r."leaseOwnerId" IS NOT NULL OR r."leaseExpiresAt" IS NOT NULL)) AS leased,
+          EXISTS(SELECT 1 FROM ai_steps r JOIN ai_tasks t ON t.id = r."taskId" AND t."scopeId" = r."scopeId"
             WHERE ${scope} AND (r.status = 'unknown' OR r.effect = 'possible')) AS unresolved,
           EXISTS(SELECT 1 FROM ai_tasks t WHERE NOT ${scope}) AS unowned`,
         "rental_ai_tasks_read_unavailable", "原AI Task/Run/Step/scope结构或归属读取不可用", {
@@ -158,18 +158,18 @@ export function createRentalAiRemovalDependencies<Tx extends CoreHostSqlTransact
         }, blockers) && complete;
         complete = await observe(tx, sql`SELECT EXISTS(SELECT 1 FROM ai_usage_ledger_entries) AS history,
           EXISTS(SELECT 1 FROM ai_usage_ledger_entries l WHERE NOT EXISTS(SELECT 1 FROM ai_usage_reservations r
-            JOIN business_workspaces w ON w.id = r.workspaceId AND w.tenantId = r.tenantId
-            WHERE r.id = l.reservationId AND r.tenantId = l.tenantId)) AS unowned`,
+            JOIN business_workspaces w ON w.id = r."workspaceId" AND w."tenantId" = r."tenantId"
+            WHERE r.id = l."reservationId" AND r."tenantId" = l."tenantId")) AS unowned`,
         "rental_ai_usage_ledger_read_unavailable", "原AI用量收据与原占用关联不可读", {
           history: { kind: "history", code: "rental_ai_usage_ledger_retained", message: "存在原AI用量收据，须保留同一占用和当前受权账本读取" },
           unowned: { kind: "unknown", code: "rental_ai_usage_ledger_scope_missing", message: "原AI用量收据缺同租户原占用/空间归属，不能补造归属或解释为零消耗" }
         }, blockers) && complete;
         complete = await observe(tx, sql`SELECT
           EXISTS(SELECT 1 FROM ai_budget_reservations) AS history,
-          EXISTS(SELECT 1 FROM ai_budget_reservations WHERE status NOT IN ('settled','released') OR dispatchState = 'unknown' OR unknownReason IS NOT NULL) AS unresolved,
-          EXISTS(SELECT 1 FROM ai_budget_reservations r LEFT JOIN ai_scopes s ON s.id = r.scopeId
-            LEFT JOIN business_workspaces w ON w.id = s.workspaceId AND w.tenantId = s.tenantId
-            WHERE s.kind <> 'workspace' OR w.id IS NULL OR NOT (r.tenantId <=> s.tenantId) OR NOT (r.workspaceId <=> s.workspaceId)) AS unowned`,
+          EXISTS(SELECT 1 FROM ai_budget_reservations WHERE status NOT IN ('settled','released') OR "dispatchState" = 'unknown' OR "unknownReason" IS NOT NULL) AS unresolved,
+          EXISTS(SELECT 1 FROM ai_budget_reservations r LEFT JOIN ai_scopes s ON s.id = r."scopeId"
+            LEFT JOIN business_workspaces w ON w.id = s."workspaceId" AND w."tenantId" = s."tenantId"
+            WHERE s.kind <> 'workspace' OR w.id IS NULL OR NOT (r."tenantId" IS NOT DISTINCT FROM s."tenantId") OR NOT (r."workspaceId" IS NOT DISTINCT FROM s."workspaceId")) AS unowned`,
         "rental_ai_budget_read_unavailable", "原AI预算占用及派发归属读取不可用", {
           history: { kind: "history", code: "rental_ai_budget_receipts_retained", message: "存在原AI预算/派发占用记录，必须保留同一账本及原收据解释" },
           unresolved: { kind: "unknown", code: "rental_ai_budget_unresolved", message: "原AI占用或派发结果未核定，过期不能释放或重发" },
@@ -177,7 +177,7 @@ export function createRentalAiRemovalDependencies<Tx extends CoreHostSqlTransact
         }, blockers) && complete;
         complete = await observe(tx, sql`SELECT
           EXISTS(SELECT 1 FROM ai_business_failure_outbox) AS history,
-          EXISTS(SELECT 1 FROM ai_business_failure_outbox WHERE status <> 'closed' OR leaseOwner IS NOT NULL OR leaseUntil IS NOT NULL) AS active`,
+          EXISTS(SELECT 1 FROM ai_business_failure_outbox WHERE status <> 'closed' OR "leaseOwner" IS NOT NULL OR "leaseUntil" IS NOT NULL) AS active`,
         "rental_ai_outbox_read_unavailable", "原Rental AI业务失败出箱结构或存在性不可读", {
           history: { kind: "history", code: "rental_ai_outbox_retained", message: "原业务失败出箱引用Rental订单/通知/退款/检查事实，须保留原事件和处理收据" },
           active: { kind: "job", code: "rental_ai_outbox_unresolved", message: "原失败出箱未闭合或仍有租约，expired/重试耗尽不能证明任务及外部效果结束" }
@@ -193,7 +193,7 @@ export function createRentalAiRemovalDependencies<Tx extends CoreHostSqlTransact
           const name = raw(table);
           complete = await observe(tx, sql`SELECT EXISTS(SELECT 1 FROM ${name}) AS history,
             EXISTS(SELECT 1 FROM ${name} r WHERE NOT EXISTS(SELECT 1 FROM business_workspaces w
-              WHERE w.id = r.workspaceId AND w.tenantId = r.tenantId)) AS unowned`,
+              WHERE w.id = r."workspaceId" AND w."tenantId" = r."tenantId")) AS unowned`,
           table + "_removal_read_unavailable", table + " 原资料/关联无法核定", {
             history: { kind: "history", code: table + "_retained", message: table + " 保留原资料、策略或操作收据，不能随代码移除丢失原读取" },
             unowned: { kind: "unknown", code: table + "_scope_missing", message: table + " 缺同租户原空间归属，不能推断Core依赖已清空" }

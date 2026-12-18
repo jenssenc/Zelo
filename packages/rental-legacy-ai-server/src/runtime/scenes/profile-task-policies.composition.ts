@@ -195,13 +195,13 @@ export function composeProfileTaskActionPolicies(d: ApprovedProfileApplicationDe
           // current member authority/CAS/receipt checks, composed on
           // the SAME transaction. A lost COMMIT does not leave a usable partial
           // admission and is never retried with new revisions or TTL.
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM customer_profiles WHERE tenantId = ${before.actor.tenantId} AND id = ${original.customerId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM customer_profiles WHERE "tenantId" = ${before.actor.tenantId} AND id = ${original.customerId} FOR UPDATE`);
           await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${before.task.scopeId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${before.task.scopeId} AND id = ${before.taskId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${before.task.scopeId} AND taskId = ${before.taskId} AND id = ${before.runId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${before.task.scopeId} AND id = ${before.taskId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${before.task.scopeId} AND "taskId" = ${before.taskId} AND id = ${before.runId} FOR UPDATE`);
           await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM customer_approved_profile_changes WHERE id = ${original.changeId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE scopeId = ${before.task.scopeId}
-            AND sceneCode = ${before.task.sceneCode} AND sceneVersion = ${before.task.sceneVersion} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE "scopeId" = ${before.task.scopeId}
+            AND "sceneCode" = ${before.task.sceneCode} AND "sceneVersion" = ${before.task.sceneVersion} FOR UPDATE`);
           const found = await target({ ...d, db: profileTransactionDb(d.db, tx) }, original);
           const current = await found.read();
           if (!same(current, first) || (await found.authorizeInitial()).fingerprint !== source.fingerprint) throw profileConflict();

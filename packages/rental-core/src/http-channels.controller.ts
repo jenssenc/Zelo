@@ -3,7 +3,7 @@ import { BadRequestException, Body, Controller, Get, Inject, Post, Put, Req, Upl
 import { FileInterceptor } from "@nestjs/platform-express";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { SaveClientChannelProfileDto, SaveWebsiteChannelProfileDto, SaveMiniProgramChannelDto } from "./http-channel.dto";
-import type { UploadedWebsiteImage } from "./mysql-client-website-assets";
+import type { UploadedWebsiteImage } from "./postgres-client-website-assets";
 import { RENTAL_CLIENT_CHANNEL_APPLICATION, RENTAL_WEBSITE_CHANNEL_APPLICATION, RENTAL_WEBSITE_ASSET_APPLICATION, RENTAL_MINI_PROGRAM_CHANNEL_APPLICATION } from "./http-channel-applications";
 import type { RentalClientChannelHttpApplication, RentalWebsiteChannelHttpApplication, RentalWebsiteAssetHttpApplication, RentalMiniProgramChannelHttpApplication } from "./http-channel-applications";
 

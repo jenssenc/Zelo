@@ -17,16 +17,16 @@ import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import { requireCorePackagePin } from "@rental-os/core-contracts/install";
 import { readCorePackageFiles } from "@rental-os/core-contracts/package";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
-import type { CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
+import type { CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
 import type { PlatformCoreApplicationInput, PlatformCoreBusinessAudit, PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
-import { mysqlMigrationStatements } from "@rental-os/platform-core-host/mysql-structure";
+import { postgresMigrationStatements } from "@rental-os/platform-core-host/postgres-structure";
 import type { RentalAuthenticationSource } from "@rental-os/rental-core/auth-source";
 import type { RentalApplication } from "@rental-os/rental-core/application";
 import type { RentalDatabaseClient, RentalDatabaseTransaction } from "./database";
 
 export interface RentalHostCoreContext {
   readonly database: RentalDatabaseClient;
-  readonly users: RentalAuthenticationSource & Pick<RentalApplication["authSource"], "findUserByIdInMysqlTransaction">;
+  readonly users: RentalAuthenticationSource & Pick<RentalApplication["authSource"], "findUserByIdInPostgresTransaction">;
   readonly audit: PlatformCoreBusinessAudit<RentalDatabaseTransaction>;
   readonly term: PlatformCoreTermPolicy<RentalDatabaseTransaction>;
   readonly deployment: CoreDeploymentAvailability;
@@ -47,7 +47,7 @@ export interface RentalHostCoreSetup<Binding = unknown> {
   readonly coreId: string;
   /** 宿主静态 require.resolve 正式 server 出口所得的绝对实际路径，不从请求或清单加载代码。 */
   readonly entry: string;
-  readonly dataPlan: CoreMysqlDataPlan;
+  readonly dataPlan: CorePostgresDataPlan;
   readonly http: CoreHttpContribution;
   bind(context: RentalHostCoreContext): RentalHostCoreBinding<Binding>;
 }
@@ -58,7 +58,7 @@ export interface RentalAdditionalCoreDescription<Binding = unknown> {
   readonly root: string;
   readonly manifest: CoreManifest;
   readonly sha256: string;
-  readonly dataPlan: CoreMysqlDataPlan;
+  readonly dataPlan: CorePostgresDataPlan;
   readonly http: CoreHttpContribution;
   readonly openapi: CoreOpenApiContribution;
   bind(context: RentalHostCoreContext): RentalHostCoreBinding<Binding>;
@@ -102,7 +102,7 @@ function requireServerExport(files: ReadonlyMap<string, Uint8Array>, manifest: C
     throw new Error("额外 Core 的实际 server 不是固定包声明的精确运行出口");
 }
 
-function requireTenantData(files: ReadonlyMap<string, Uint8Array>, manifest: CoreManifest, plan: CoreMysqlDataPlan): void {
+function requireTenantData(files: ReadonlyMap<string, Uint8Array>, manifest: CoreManifest, plan: CorePostgresDataPlan): void {
   if (manifest.scope.kind !== "tenant") throw new Error("本 Rental 宿主只接受额外租户级 Core，容器 Core 尚未接入");
   if ("publicForeignKeys" in plan && (!Array.isArray(plan.publicForeignKeys) || plan.publicForeignKeys.length))
     throw new Error("额外 Core 本期不能扩展公共外键");
@@ -112,7 +112,7 @@ function requireTenantData(files: ReadonlyMap<string, Uint8Array>, manifest: Cor
     throw new Error("额外 Core 本期只支持原 raw SQL，未注册的 Prisma 贡献或 Client 不能静默省略");
   // 声明为空不能掩盖原 SQL 给公共表追加的关系。这里只检查归属，不执行或重写迁移。
   const statements = manifest.data.migrations.flatMap(migration =>
-    mysqlMigrationStatements(Buffer.from(files.get(migration.file)!).toString("utf8")));
+    postgresMigrationStatements(Buffer.from(files.get(migration.file)!).toString("utf8")));
   const owned = new Set(statements.flatMap(statement => {
     const name = /^CREATE\s+TABLE\s+`([^`]+)`\s*\(/i.exec(statement)?.[1];
     return name ? [name] : [];
@@ -187,7 +187,7 @@ export function prepareRentalAdditionalCores<Binding = unknown>(
     const openapi = freeze(CoreOpenApiContributionSchema.parse(JSON.parse(Buffer.from(files.get(manifest.entries.openapi)!).toString("utf8"))));
     const http = freeze(CoreHttpContributionSchema.parse(setup.http));
     requireHttp(manifest, http, openapi);
-    const dataPlan: CoreMysqlDataPlan = Object.freeze({ data: manifest.data,
+    const dataPlan: CorePostgresDataPlan = Object.freeze({ data: manifest.data,
       migrationNames: Object.freeze([...setup.dataPlan.migrationNames]), readPhysical: setup.dataPlan.readPhysical.bind(setup.dataPlan) });
     const bind = setup.bind.bind(setup);
     let bound = false;

@@ -285,7 +285,7 @@ export class RentalCategoryResolver {
       where: { status: { in: ["published", "legacy_baseline"] },
         category: { is: { OR: [{ openingScope: "all" }, ...(tenantId ? [{ openingScope: "pilot", openingTenantIds: { array_contains: tenantId } }] : [])] } },
         policy: { is: { OR: [{ createScope: "all" }, ...(tenantId ? [{ createScope: "pilot", createTenantIds: { array_contains: tenantId } }] : [])] } },
-        ...(search ? { OR: [{ categoryCode: { contains: search } }, { versionLabel: { contains: search } }, { definition: { path: "$.name", string_contains: search } }] } : {}) },
+        ...(search ? { OR: [{ categoryCode: { contains: search } }, { versionLabel: { contains: search } }, { definition: { path: ["name"], string_contains: search } }] } : {}) },
       include: { category: { select: { recommendedVersionId: true } } },
       orderBy: [{ categoryCode: "asc" }, { publishedAt: "desc" }, { id: "asc" }], take: 101
     });

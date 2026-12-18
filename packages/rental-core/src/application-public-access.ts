@@ -7,11 +7,11 @@ import { createHash } from "node:crypto";
 import { sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { CoreBindingSchema, CoreScopeReferenceSchema, TenantCoreGrantSchema, isCoreVersionSupported } from "@rental-os/core-contracts";
 import { CoreAccessError, coreBindingScopeKey, type CoreDeploymentAvailability, type CoreDeploymentAdmission } from "@rental-os/core-host";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { matchableRequestPath } from "@rental-os/platform-server/request-path";
 import type { createRentalAuthorization } from "./http-auth";
-import { createRentalBusinessTenantFence, lockRentalBusinessTenant, type RentalBusinessTenantTransaction } from "./mysql-business-fence";
+import { createRentalBusinessTenantFence, lockRentalBusinessTenant, type RentalBusinessTenantTransaction } from "./postgres-business-fence";
 import { RENTAL_CORE_ID, RENTAL_WORKSPACE_CONTAINER_TYPE } from "./core-identity";
 import { RENTAL_DATA_READABLE } from "./data";
 
@@ -129,21 +129,21 @@ export function createRentalPublicApplicationAccess(input: RentalPublicApplicati
     }
     // 与管理写入相同的 Tenant → Core gate 顺序。已有 Tenant X 的挑战不能先取 S 再升级。
     const tenants = await transaction.$queryRaw<Array<{ id: string; code: string; status: string }>>(sql`
-      SELECT id, code, status FROM Tenant WHERE id = ${tenantId} LOCK IN SHARE MODE`);
+      SELECT id, code, status FROM "Tenant" WHERE id = ${tenantId} FOR SHARE`);
     const tenant = tenants.length === 1 ? tenants[0] : undefined;
     if (!tenant || tenant.id !== tenantId || tenant.status !== "active"
       || target.origin.kind === "tenant-code" && tenant.code !== target.origin.tenantCode) {
       throw new CoreAccessError("denied", "Rental 公开目标租户不存在、已停用或与原解析不符");
     }
     const gates = await transaction.$queryRaw<Array<{ tenantId: string; coreId: string }>>(sql`
-      SELECT tenant_id AS tenantId, core_id AS coreId FROM platform_core_access_locks
-      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} LOCK IN SHARE MODE`);
+      SELECT tenant_id AS "tenantId", core_id AS "coreId" FROM platform_core_access_locks
+      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} FOR SHARE`);
     if (gates.length !== 1 || gates[0].tenantId !== tenantId || gates[0].coreId !== RENTAL_CORE_ID) {
       throw new CoreAccessError("denied", "Rental 公开目标缺少租户 Core 门禁");
     }
     const grants = await transaction.$queryRaw<Array<{ state: string; revision: bigint | number; operationId: string }>>(sql`
-      SELECT state, revision, operation_id AS operationId FROM platform_tenant_core_grants
-      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} LOCK IN SHARE MODE`);
+      SELECT state, revision, operation_id AS "operationId" FROM platform_tenant_core_grants
+      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} FOR SHARE`);
     const grant = grants.length === 1 ? TenantCoreGrantSchema.safeParse({ ...grants[0],
       revision: Number(grants[0].revision), tenantId, coreId: RENTAL_CORE_ID }) : undefined;
     if (!grant?.success || grant.data.state !== "enabled") {
@@ -154,9 +154,9 @@ export function createRentalPublicApplicationAccess(input: RentalPublicApplicati
     const scopeKey = coreBindingScopeKey(scope), scopeHash = createHash("sha256").update(scopeKey).digest("hex");
     const bindings = await transaction.$queryRaw<Array<{ bindingId: string; revision: bigint | number; dataVersion: string;
       containerType: string | null; containerId: string | null }>>(sql`
-      SELECT binding_id AS bindingId, revision, data_version AS dataVersion,
-        container_type AS containerType, container_id AS containerId FROM platform_core_bindings
-      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} AND scope_hash = ${scopeHash} LOCK IN SHARE MODE`);
+      SELECT binding_id AS "bindingId", revision, data_version AS "dataVersion",
+        container_type AS "containerType", container_id AS "containerId" FROM platform_core_bindings
+      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} AND scope_hash = ${scopeHash} FOR SHARE`);
     const row = bindings.length === 1 ? bindings[0] : undefined;
     const binding = row ? CoreBindingSchema.safeParse({ coreId: RENTAL_CORE_ID, tenantId, bindingId: row.bindingId,
       revision: Number(row.revision), dataVersion: row.dataVersion,
@@ -180,22 +180,22 @@ export function createRentalPublicApplicationAccess(input: RentalPublicApplicati
     await deployment.requireAvailable(RENTAL_CORE_ID, tenantId);
     if (target.workspaceId) {
       const workspaces = await transaction.$queryRaw<Array<{ id: string; tenantId: string; status: string }>>(sql`
-        SELECT id, tenantId, status FROM business_workspaces
-        WHERE tenantId = ${tenantId} AND id = ${target.workspaceId} LOCK IN SHARE MODE`);
+        SELECT id, "tenantId", status FROM business_workspaces
+        WHERE "tenantId" = ${tenantId} AND id = ${target.workspaceId} FOR SHARE`);
       if (workspaces.length !== 1 || workspaces[0].id !== target.workspaceId || workspaces[0].tenantId !== tenantId || workspaces[0].status !== "active") {
         throw new CoreAccessError("denied", "Rental 公开目标空间不存在、归属变化或已停用");
       }
       if (target.requirePublished) {
         const publications = await transaction.$queryRaw<Array<{ workspaceId: string; enabled: boolean | number }>>(sql`
-          SELECT workspaceId, enabled FROM client_channel_workspaces
-          WHERE tenantId = ${tenantId} AND workspaceId = ${target.workspaceId} LOCK IN SHARE MODE`);
+          SELECT "workspaceId", enabled FROM client_channel_workspaces
+          WHERE "tenantId" = ${tenantId} AND "workspaceId" = ${target.workspaceId} FOR SHARE`);
         if (publications.length !== 1 || publications[0].workspaceId !== target.workspaceId
           || ![true, 1].includes(publications[0].enabled)) throw new CoreAccessError("denied", "Rental 服务当前未向游客发布");
       }
     }
     if (target.loginMethod) {
       const profiles = await transaction.$queryRaw<Array<{ passwordLoginEnabled: boolean | number; smsLoginEnabled: boolean | number }>>(sql`
-        SELECT passwordLoginEnabled, smsLoginEnabled FROM client_channel_profiles WHERE tenantId = ${tenantId} LOCK IN SHARE MODE`);
+        SELECT "passwordLoginEnabled", "smsLoginEnabled" FROM client_channel_profiles WHERE "tenantId" = ${tenantId} FOR SHARE`);
       const enabled = target.loginMethod === "password" ? profiles[0]?.passwordLoginEnabled : profiles[0]?.smsLoginEnabled;
       if (profiles.length > 1 || enabled !== undefined && ![true, 1].includes(enabled)) {
         throw new CoreAccessError("denied", "Rental 原客户登录方式当前未开放");
@@ -203,7 +203,7 @@ export function createRentalPublicApplicationAccess(input: RentalPublicApplicati
     }
     if (target.origin.kind === "challenge") {
       const rows = await transaction.$queryRaw<Array<{ tenantId: string; sourceWorkspaceId: string | null }>>(sql`
-        SELECT tenantId, sourceWorkspaceId FROM client_registration_challenges
+        SELECT "tenantId", "sourceWorkspaceId" FROM client_registration_challenges
         WHERE id = ${target.origin.challengeId}`);
       if (rows.length !== 1 || rows[0].tenantId !== tenantId || (rows[0].sourceWorkspaceId ?? undefined) !== target.workspaceId) {
         throw new CoreAccessError("denied", "Rental 原验证码挑战归属已变化");
@@ -211,14 +211,14 @@ export function createRentalPublicApplicationAccess(input: RentalPublicApplicati
     } else if (target.origin.kind === "session") {
       // 仅核原指针的不可变归属；不先锁会话行，保留刷新原有 customer → session 锁序和一次消费 CAS。
       const rows = await transaction.$queryRaw<Array<{ tenantId: string; workspaceId: string }>>(sql`
-        SELECT tenantId, workspaceId FROM client_auth_sessions
-        WHERE id = ${target.origin.sessionId} AND refreshTokenHash = ${target.origin.refreshTokenHash}`);
+        SELECT "tenantId", "workspaceId" FROM client_auth_sessions
+        WHERE id = ${target.origin.sessionId} AND "refreshTokenHash" = ${target.origin.refreshTokenHash}`);
       if (rows.length !== 1 || rows[0].tenantId !== tenantId || rows[0].workspaceId !== target.workspaceId) {
         throw new CoreAccessError("denied", "Rental 原刷新会话归属已变化");
       }
     } else if (target.origin.kind === "website-host") {
       const rows = await transaction.$queryRaw<Array<{ tenantId: string }>>(sql`
-        SELECT tenantId FROM website_channel_profiles WHERE customDomain = ${target.origin.host} AND enabled = true LOCK IN SHARE MODE`);
+        SELECT "tenantId" FROM website_channel_profiles WHERE "customDomain" = ${target.origin.host} AND enabled = true FOR SHARE`);
       if (rows.length !== 1 || rows[0].tenantId !== tenantId) throw new CoreAccessError("denied", "Rental 原官网域名映射已变化");
     }
     current();

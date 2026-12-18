@@ -53,7 +53,7 @@ export class PrismaTaskTakeoverRepository {
       const acknowledgement = await this.db.$transaction(async tx => {
         const found = await tx.aiTask.findFirst({ where: initial.where, select: { id: true, scopeId: true } });
         if (!found) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${found.scopeId} AND id = ${input.taskId} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${found.scopeId} AND id = ${input.taskId} FOR UPDATE`);
         active();
         const task = await tx.aiTask.findFirst({ where: { ...initial.where, scopeId: found.scopeId,
           revision: input.expectedTaskRevision, contractVersion: AI_TASK_DRAFT_VERSION,

@@ -9,12 +9,12 @@ import { getRequestDataScope, getRequestLocationIds, getRequestWorkspaceId, requ
   requireRequestWorkspaceId } from "@rental-os/platform-server/request-identity";
 import type { CustomerProfileOrderQuery, SaveCustomerProfileAddressRequest, ChangeCustomerAccountStatusRequest, ChangeCustomerMembershipStatusRequest, SaveCustomerIdentityVerificationRequest, CreateCustomerRiskRecordRequest, ReviewCustomerRiskRecordRequest, MergeCustomersRequest, SaveCustomerInvoiceProfileRequest, SaveCustomerContractRequest, SaveCustomerCreditRequest, SaveSharedCustomerRequest, RecordCustomerCorporateCreditMaturityRequest, ReverseCustomerCorporateCreditPaymentRequest, RecordCustomerCorporateCreditPaymentRequest } from "./contracts";
 import type { RentalAuthenticationSource } from "./auth-source";
-import type { SharedCustomerRepository } from "./mysql-customer-master";
-import type { CustomerOperationsService } from "./mysql-customer-governance";
-import type { CustomerMergeService } from "./mysql-customer-merge";
-import type { CustomerCorporateService } from "./mysql-customer-corporate";
-import type { CustomerCorporateSettlementService } from "./mysql-customer-corporate-settlement";
-import type { MembershipService } from "./mysql-membership";
+import type { SharedCustomerRepository } from "./postgres-customer-master";
+import type { CustomerOperationsService } from "./postgres-customer-governance";
+import type { CustomerMergeService } from "./postgres-customer-merge";
+import type { CustomerCorporateService } from "./postgres-customer-corporate";
+import type { CustomerCorporateSettlementService } from "./postgres-customer-corporate-settlement";
+import type { MembershipService } from "./postgres-membership";
 import type { RentalApplication } from "./application";
 
 export interface RentalCustomerManagementDependencies {
@@ -48,14 +48,15 @@ export class RentalCustomerManagementApplication {
    * 空间隔离是安全边界，宁可在无库时明确拒绝，也不给一个"看起来能用"的假实现。
    */
   private requireWorkspaceDataSource() {
-    if (!this.useMysqlDataSource()) {
-      throw new BadRequestException("经营空间管理需要 MySQL 数据源，当前为内存演示模式");
+    if (!this.usePostgresDataSource()) {
+      throw new BadRequestException("经营空间管理需要 PostgreSQL 数据源，当前为内存演示模式");
     }
   }
-  private useMysqlDataSource() {
-    return (
-      this.input.configService.get<string>("PLATFORM_DATA_SOURCE") ?? "mysql"
-    ).toLowerCase() === "mysql";
+  private usePostgresDataSource() {
+    const source = (
+      this.input.configService.get<string>("PLATFORM_DATA_SOURCE") ?? "postgres"
+    ).toLowerCase();
+    return source === "postgres" || source === "postgresql";
   }
   /** Guard 只能按路径放行候选权限；具体目标状态必须在服务层再次授权。 */
   private assertCustomerActionPermission(user: SystemUserRow | undefined, permission: string, action: string) {
@@ -70,7 +71,7 @@ export class RentalCustomerManagementApplication {
    */
   private requireSharedCustomers() {
     if (!this.input.sharedCustomers) {
-      throw new BadRequestException("共享客户主档需要 MySQL 数据源，当前为内存演示模式");
+      throw new BadRequestException("共享客户主档需要 PostgreSQL 数据源，当前为内存演示模式");
     }
     return this.input.sharedCustomers;
   }

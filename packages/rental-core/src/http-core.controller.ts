@@ -83,16 +83,16 @@ import {
   SaveTenantRentalBusinessSettingsDto,
 } from "./config-request.dto";
 import { renderOperationReportCsv } from "./report-csv";
-import { RENTAL_PENDING_PAYMENT_TIMEOUT_REASON } from "./mysql-core-runtime";
+import { RENTAL_PENDING_PAYMENT_TIMEOUT_REASON } from "./postgres-core-runtime";
 import { PrepareRentalExchangeInspectionDto, RentalExchangeInspectionRequirementsDto, CreateRentalExchangeInspectionMediaDto } from "./exchange-inspection-preparation.dto";
 import type { RentalBusinessContext as BusinessContext } from "./configuration-basis";
-import { requestFingerprint } from "./mysql-idempotency";
+import { requestFingerprint } from "./postgres-idempotency";
 import { roundMoney } from "./money";
-import { resolveScopeWorkspaceId } from "./mysql-workspace-scope";
+import { resolveScopeWorkspaceId } from "./postgres-workspace-scope";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { extensionRequestKey } from "./service-occurrence";
 import { exchangeServiceConfirmationHash } from "./service-catalog";
-import { parseRentalOfflinePaymentMethod } from "./mysql-offline-payment-method";
+import { parseRentalOfflinePaymentMethod } from "./postgres-offline-payment-method";
 import { buildRentalWorkbenchTodos, canIncludeWorkbenchOrderTodos, canIncludeWorkbenchWorkOrders } from "./workbench";
 import { inspectionClosureError, validateInspectionCustomerResponse } from "./inspection-customer-response";
 import { inspectionEvidenceIds, inspectionEvidenceRequiredError } from "./inspection-evidence";
@@ -102,7 +102,7 @@ import { canRecordCarrierShipmentEventDirectly, carrierBillableWindow, carrierSh
 import { returnPricingSlices } from "./return-pricing";
 import { exchangePickupInspectionRequirements } from "./exchange-inspection";
 import { PlatformOperationLogService } from "@rental-os/platform-server/operation-log";
-import { lockRentalBusinessTenant } from "./mysql-business-fence";
+import { lockRentalBusinessTenant } from "./postgres-business-fence";
 import { rentalNativeResponse } from "./http-native-response";
 import { RentalAssetOperatingProfileApplication } from "./asset-operating-profile-application";
 import { RentalWorkOrderCostApplication } from "./work-order-cost-application";

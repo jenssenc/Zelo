@@ -46,7 +46,7 @@ import {
   SaveRentalServiceCapacityDto,
 } from "./config-request.dto";
 
-import { parseRentalOfflinePaymentMethod } from "./mysql-offline-payment-method";
+import { parseRentalOfflinePaymentMethod } from "./postgres-offline-payment-method";
 import {
   canManageWorkspaceWideNotifications,
   canResolveNotificationOrderScope,

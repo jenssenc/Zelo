@@ -20,8 +20,8 @@ import type { ApprovedOrderBinding } from "./approved-order-transaction.ports";
 import type { RentalQualificationAction, RentalQualificationCheckWindow } from "./qualification";
 import type { RentalHttpApplications, RentalHttpMembershipOptions, RentalHttpInspectionFailureEvents } from "./http-applications";
 import type { RentalCategoryResolver } from "./category-runtime";
-import type { RentalCoreFactRepository } from "./mysql-core-facts";
-import type { ClientDeliveryAddressService } from "./mysql-client-delivery-address";
+import type { RentalCoreFactRepository } from "./postgres-core-facts";
+import type { ClientDeliveryAddressService } from "./postgres-client-delivery-address";
 
 export type RentalClientApplicationStorage = Pick<PrismaClient,
   "tenant" | "businessWorkspace" | "clientChannelProfile" | "tenantAppearanceProfile" |

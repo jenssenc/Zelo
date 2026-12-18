@@ -12,13 +12,13 @@ export async function readFreshRentalMcpData(lock: unknown, input: { directory: 
     || typeof input?.directory !== 'string' || !isAbsolute(input.directory))
     throw new Error('Selected Rental MCP requires the full fresh AI/MCP lock and fixed MCP package directory');
   const { directory, tableCollation } = input;
-  const [{ requireMcpDataPackage }, { createMcpMysqlDataPlan }] = await Promise.all([
-    import('@rental-os/mcp-server/data-capability'), import('@rental-os/mcp-server/mysql-data')
+  const [{ requireMcpDataPackage }, { createMcpPostgresDataPlan }] = await Promise.all([
+    import('@rental-os/mcp-server/data-capability'), import('@rental-os/mcp-server/postgres-data')
   ]);
   const readDataPackage = () => requireMcpDataPackage(directory, mcp);
   const { files, release } = readDataPackage();
   // A fresh selection uses canonical names only. A legacy mapping requires a
   // separate verified owner-controlled bridge, not a value supplied here.
-  const plan = createMcpMysqlDataPlan({ files, release, tableCollation });
+  const plan = createMcpPostgresDataPlan({ files, release, tableCollation });
   return Object.freeze({ plan: Object.freeze({ ...plan, capabilityId: 'mcp' as const }), readDataPackage });
 }

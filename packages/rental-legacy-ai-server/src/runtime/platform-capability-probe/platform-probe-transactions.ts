@@ -2,7 +2,7 @@
  * 不新增任务、财务账或重发许可。原 input/Task/Run/Step 及操作键逐次绑定。 */
 import type { PrismaClient } from '@prisma/client';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AI_TASK_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION } from '@rental-os/shared';
 import { AiTaskRepositoryError } from '../ai-task.repository';
@@ -60,7 +60,7 @@ export async function withPlatformProbeTaskTransactions<T>(input: {
         leases.push(participant);
         const deployment = await holdAiTaskDeploymentAdmission(tx,
           input.purpose === 'creation' || input.purpose === 'execution' ? 'new_work' : 'task_control');
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE scopeId = ${original.owner.scopeId} AND id = ${original.inputRef} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE "scopeId" = ${original.owner.scopeId} AND id = ${original.inputRef} FOR UPDATE`);
         const verifyReference = async (key: AiTaskTransactionReference) => {
           const current = await tx.aiTaskOriginalRequest.findFirst({ where: { id: original.inputRef, ...original.owner } });
           if (!current || hash(current) !== originalHash) throw denied();

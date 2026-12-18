@@ -5,7 +5,7 @@ import type { ApiAuthGuard } from './rental-adapters/api-auth.guard';
 import { getRequestIdentity, runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { captureRentalClientInternalAuthority } from '@rental-os/rental-core/application-internal-authority';
 import type { ClientRequestContext } from '@rental-os/rental-core/client-context';
-import type { ClientApiService } from '@rental-os/rental-core/mysql-client-application';
+import type { ClientApiService } from '@rental-os/rental-core/postgres-client-application';
 import { ClientCreateQuoteRequestDto } from '@rental-os/rental-core/http-client-request.dto';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import type { Prisma } from '@prisma/client';

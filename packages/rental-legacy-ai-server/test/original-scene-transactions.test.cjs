@@ -25,19 +25,19 @@ const identity = loader.load(loader.resolveSource(__filename, '@rental-os/platfo
 const shared = load('packages/shared/src/index.ts');
 const { ConfigService } = loader.requireDependency('@nestjs/config');
 const { RentalAuthService } = load('packages/rental-core/src/auth-service.ts');
-const { RentalWorkspacePrincipalRepository } = load('packages/rental-core/src/mysql-workspace-principal.ts');
+const { RentalWorkspacePrincipalRepository } = load('packages/rental-core/src/postgres-workspace-principal.ts');
 const { createRentalAuthorization } = load('packages/rental-core/src/http-auth.ts');
 const { createRentalApplicationAccess } = load('packages/rental-core/src/application-access.ts');
 const { createRentalMemberAuthority } = load('packages/rental-core/src/application-member-authority.ts');
-const { createMysqlCoreDeploymentAdmission } = load('packages/core-host/src/mysql-deployment-admission.ts');
+const { createPostgresCoreDeploymentAdmission } = load('packages/core-host/src/postgres-deployment-admission.ts');
 const { createRentalAiHttpPolicy, rentalAiDeploymentContinuationSelector } = load('apps/rental-api/src/ai-http-policy.ts');
 const httpPolicy = createRentalAiHttpPolicy(), deploymentContinuation = rentalAiDeploymentContinuationSelector(httpPolicy);
 const stopRoute = httpPolicy.routes.find(route => route.controller.name === 'AiTaskCenterController' && route.handlerName === 'stop');
 assert(stopRoute);
 const recoveryRoute = httpPolicy.routes.find(route => route.controller.name === 'AiOriginalQuoteModelExecutionController' && route.handlerName === 'recover');
 assert(recoveryRoute);
-const { RentalCoreFactRepository } = load('packages/rental-core/src/mysql-core-facts.ts');
-const { RentalBusinessFactRepository } = load('packages/rental-core/src/mysql-business-facts.ts');
+const { RentalCoreFactRepository } = load('packages/rental-core/src/postgres-core-facts.ts');
+const { RentalBusinessFactRepository } = load('packages/rental-core/src/postgres-business-facts.ts');
 const { AiTaskCurrentIdentityAuthority } = load('packages/rental-legacy-ai-server/src/runtime/task-current-identity.authority.ts');
 const { PrismaOriginalRequestRepository } = load('packages/rental-legacy-ai-server/src/runtime/task-request/prisma-original-request.repository.ts');
 const { originalIdentityHash } = load('packages/rental-legacy-ai-server/src/runtime/task-request/original-request.authority.ts');
@@ -174,7 +174,7 @@ function fixture(body = bodies[0], selectedLocations = false, extraTables = {}) 
   const access = createRentalApplicationAccess({ database: store.db, authorization,
     memberAuthority: createRentalMemberAuthority({ auth, authorization }),
     term: { requireNewBusiness: async () => { throw Error('三场景 Task 元数据不是租赁新业务'); } },
-    admissionForTransaction: createMysqlCoreDeploymentAdmission,
+    admissionForTransaction: createPostgresCoreDeploymentAdmission,
     deploymentContinuation: (method, url) => deploymentContinuation.isRoute({ method, url }),
     deploymentForTransaction: tx => ({ requireAvailable: async () => { assert(tx.$queryRaw); if (!state.available) throw Error('deployment unavailable'); } }) });
   const orders = new RentalCoreFactRepository(store.db, { ...identity,

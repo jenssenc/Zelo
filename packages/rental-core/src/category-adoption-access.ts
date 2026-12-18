@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { getRequestDataScope, getRequestIdentity, getRequestLocationIds } from "@rental-os/platform-server/request-identity";
 import type { RentalCategoryAdoptionAuthority, RentalCategoryAdoptionAccessLease } from "./category-adoption-ports";
-import { assertRentalBusinessTenantAccessAfterLock } from "./mysql-business-fence";
+import { assertRentalBusinessTenantAccessAfterLock } from "./postgres-business-fence";
 
 export const CATEGORY_ADOPTION_MANAGE = "rental-os:category:adopt";
 

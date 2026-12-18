@@ -2,7 +2,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { ExecutionContextHost } from '@nestjs/core/helpers/execution-context-host';
 import type { Prisma } from '@prisma/client';
 import { AI_CONTRACT_DRAFT_VERSION, type AiExecutionContext, type CreateRentalOrderRequest, type SystemUserRow } from '@rental-os/shared';
-import type { EnterpriseMerchantDelegationActorAuth } from '@rental-os/rental-core/mysql-enterprise-merchant-delegation';
+import type { EnterpriseMerchantDelegationActorAuth } from '@rental-os/rental-core/postgres-enterprise-merchant-delegation';
 import type { ApiAuthGuard } from '../rental-adapters/api-auth.guard';
 import { getRequestIdentity, runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { CreateRentalOrderDto } from '@rental-os/rental-core/order-dto';

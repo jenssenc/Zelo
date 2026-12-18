@@ -51,8 +51,8 @@ export function composeProfileReconfirmation(d: ApprovedProfileApplicationDepend
     await found.verify();
     const scopeId = found.before.scopeId, taskId = found.task.taskId, runId = found.task.runId, actor = found.before.actor;
     const observed = await d.db.$transaction(async tx => {
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${scopeId} AND id = ${taskId} FOR UPDATE`);
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${scopeId} AND taskId = ${taskId} AND id = ${runId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${scopeId} AND id = ${taskId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${scopeId} AND "taskId" = ${taskId} AND id = ${runId} FOR UPDATE`);
       const task = await tx.aiTask.findFirst({ where: { id: taskId, scopeId, ownerKind: 'USER', ownerId: actor.actorId } });
       const tasksForChange = await tx.aiTask.findMany({ where: { scopeId, inputRef: found.reference.changeId }, take: 2 });
       const runs = await tx.aiRun.findMany({ where: { taskId, scopeId }, take: 2 }), run = runs[0];
@@ -93,7 +93,7 @@ export function composeProfileReconfirmation(d: ApprovedProfileApplicationDepend
         const tasks = d.originalReadAuthority ? new AiTaskRepository(readDb, d.originalReadAuthority, clock) : authorization.tasks;
         const history = await new PrismaTaskConfirmationHistoryReader(readDb, tasks).read({ taskId, runId, stepId: step.id });
         const resumed = await tx.aiTaskEvent.findMany({ where: { ...taskKey, type: 'task.transition',
-          payload: { path: '$.confirmation.checkpointRef', equals: step.resultRef } }, take: 3 });
+          payload: { path: ["confirmation", "checkpointRef"], equals: step.resultRef } }, take: 3 });
         const continued = resumed.map(event => ({ event, parsed: aiTaskResumedConfirmationSchema.safeParse(event.payload) }))
           .filter(row => row.parsed.success && row.parsed.data.confirmation.decision === 'rejected');
         const terminalSchema = z.object({ data: z.object({ stepId: z.string(), runId: z.string(), stepRevision: z.number().int().positive(),
@@ -101,7 +101,7 @@ export function composeProfileReconfirmation(d: ApprovedProfileApplicationDepend
           initiator: z.object({ kind: z.literal('worker'), id: z.string(), actorKind: z.literal('USER'), actorId: z.string() }).strict(),
           evidence: z.object({ id: z.string(), revision: z.number().int().positive(), digest: hash }).strict() }).passthrough();
         const changes = await tx.aiTaskEvent.findMany({ where: { ...taskKey, type: 'step.changed',
-          payload: { path: '$.data.stepId', equals: step.id } }, take: 3 });
+          payload: { path: ["data", "stepId"], equals: step.id } }, take: 3 });
         const settled = changes.map(event => ({ event, parsed: terminalSchema.safeParse(event.payload) })).filter(row => row.parsed.success);
         const resume = continued[0], terminal = settled[0];
         if (continued.length !== 1 || settled.length !== 1 || !resume.parsed.success || !terminal.parsed.success) throw profileUnavailable();

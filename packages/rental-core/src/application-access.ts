@@ -11,7 +11,7 @@ import { sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { CoreBindingSchema, CoreScopeReferenceSchema, MemberCoreAssignmentSchema, TenantCoreGrantSchema,
   isCoreVersionSupported } from "@rental-os/core-contracts";
 import { CoreAccessError, coreBindingScopeKey, type CoreDeploymentAvailability, type CoreDeploymentAdmission } from "@rental-os/core-host";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { matchableRequestPath, normalizeRequestPath } from "@rental-os/platform-server/request-path";
@@ -20,7 +20,7 @@ import type { PlatformPrincipalAuthority, PlatformPrincipalLease } from "@rental
 import type { PlatformAuthTransaction } from "@rental-os/platform-server/auth-store";
 import type { ClientRequestContext } from "./client-context";
 import type { createRentalAuthorization } from "./http-auth";
-import { createRentalBusinessTenantFence, hasRentalBusinessTenantFence, type RentalBusinessTenantTransaction } from "./mysql-business-fence";
+import { createRentalBusinessTenantFence, hasRentalBusinessTenantFence, type RentalBusinessTenantTransaction } from "./postgres-business-fence";
 import { RENTAL_CORE_ID, RENTAL_WORKSPACE_CONTAINER_TYPE } from "./core-identity";
 import { RENTAL_DATA_READABLE } from "./data";
 import { createRentalInternalAuthorityScope } from "./application-internal-authority";
@@ -166,9 +166,9 @@ async function requireCurrentBinding(transaction: RentalBusinessTenantTransactio
   const scopeKey = coreBindingScopeKey(scope), scopeHash = createHash("sha256").update(scopeKey).digest("hex");
   const bindings = await transaction.$queryRaw<Array<{ bindingId: string; revision: bigint | number; dataVersion: string;
     containerType: string | null; containerId: string | null }>>(sql`
-    SELECT binding_id AS bindingId, revision, data_version AS dataVersion,
-      container_type AS containerType, container_id AS containerId FROM platform_core_bindings
-    WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} AND scope_hash = ${scopeHash} LOCK IN SHARE MODE`);
+    SELECT binding_id AS "bindingId", revision, data_version AS "dataVersion",
+      container_type AS "containerType", container_id AS "containerId" FROM platform_core_bindings
+    WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} AND scope_hash = ${scopeHash} FOR SHARE`);
   const row = bindings.length === 1 ? bindings[0] : undefined;
   const binding = row ? CoreBindingSchema.safeParse({ coreId: RENTAL_CORE_ID, tenantId, bindingId: row.bindingId,
     revision: Number(row.revision), dataVersion: row.dataVersion,
@@ -261,11 +261,11 @@ function currentSubscriptionReader(transaction: RentalBusinessTenantTransaction,
   return { tenant: { async findUnique(query) {
     if (query.where.id !== tenantId) throw new CoreAccessError("denied", "Rental 订阅政策不能切换原事务租户");
     const subscriptions = await transaction.$queryRaw<Array<NonNullable<State["subscription"]>>>(sql`
-      SELECT revision, startAt, endAt FROM tenant_subscriptions WHERE tenantId = ${tenantId} LOCK IN SHARE MODE`);
+      SELECT revision, "startAt", "endAt" FROM tenant_subscriptions WHERE "tenantId" = ${tenantId} FOR SHARE`);
     if (subscriptions.length > 1) throw new CoreAccessError("core_unavailable", "原租户统一期限记录不唯一");
     const subscriptionSegments = await transaction.$queryRaw<State["subscriptionSegments"]>(sql`
-      SELECT id, status, startAt, endAt FROM tenant_subscription_segments
-      WHERE tenantId = ${tenantId} AND status = 'SCHEDULED' ORDER BY id LOCK IN SHARE MODE`);
+      SELECT id, status, "startAt", "endAt" FROM tenant_subscription_segments
+      WHERE "tenantId" = ${tenantId} AND status = 'SCHEDULED' ORDER BY id FOR SHARE`);
     return { subscription: subscriptions[0] ?? null, subscriptionSegments };
   } } };
 }
@@ -454,7 +454,7 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
     // reads preserve that order and never upgrade the existing business parent lock.
     // No workspace/config/principal lock is introduced ahead of an original order lock.
     const tenants = await transaction.$queryRaw<Array<{ id: string; status: string }>>(sql`
-      SELECT id, status FROM Tenant WHERE id = ${tenantId} LOCK IN SHARE MODE`);
+      SELECT id, status FROM "Tenant" WHERE id = ${tenantId} FOR SHARE`);
     if (tenants.length !== 1 || tenants[0].id !== tenantId || tenants[0].status?.toLowerCase() !== "active") {
       throw new CoreAccessError("denied", "Rental 租户当前不可用；尚无停用后的专项善后授权");
     }
@@ -465,20 +465,20 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
         throw new CoreAccessError("denied", "所选门店已不在当前员工范围内");
       }
       const locations = await transaction.$queryRaw<Array<{ id: string }>>(sql`
-        SELECT id FROM rental_fulfillment_locations WHERE tenantId = ${tenantId}
-          AND workspaceId = ${evidence.workspaceId} AND id = ${evidence.selectedLocationId} AND status = 'enabled' LOCK IN SHARE MODE`);
+        SELECT id FROM rental_fulfillment_locations WHERE "tenantId" = ${tenantId}
+          AND "workspaceId" = ${evidence.workspaceId} AND id = ${evidence.selectedLocationId} AND status = 'enabled' FOR SHARE`);
       if (locations.length !== 1 || locations[0].id !== evidence.selectedLocationId) throw new CoreAccessError("denied", "所选门店已不可用");
     }
     const gates = await transaction.$queryRaw<Array<{ tenantId: string; coreId: string }>>(sql`
-      SELECT tenant_id AS tenantId, core_id AS coreId FROM platform_core_access_locks
-      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} LOCK IN SHARE MODE`);
+      SELECT tenant_id AS "tenantId", core_id AS "coreId" FROM platform_core_access_locks
+      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} FOR SHARE`);
     if (gates.length !== 1 || gates[0].tenantId !== tenantId || gates[0].coreId !== RENTAL_CORE_ID) {
       throw new CoreAccessError("denied", "Rental 缺少已登记的租户 Core 门禁");
     }
     type AccessRow = { state: string; revision: bigint | number; operationId: string };
     const grants = await transaction.$queryRaw<AccessRow[]>(sql`
-      SELECT state, revision, operation_id AS operationId FROM platform_tenant_core_grants
-      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} LOCK IN SHARE MODE`);
+      SELECT state, revision, operation_id AS "operationId" FROM platform_tenant_core_grants
+      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} FOR SHARE`);
     const grant = grants.length === 1 ? TenantCoreGrantSchema.safeParse({ ...grants[0],
       revision: Number(grants[0].revision), tenantId, coreId: RENTAL_CORE_ID }) : undefined;
     if (!grant?.success || grant.data.state !== "enabled" && !((evidence.recovery || evidence.originalReceiptFingerprint !== undefined) && grant.data.state === "disabled")) {
@@ -486,8 +486,8 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
     }
     if (evidence.audience !== "client" && !evidence.management) {
       const assignments = await transaction.$queryRaw<AccessRow[]>(sql`
-        SELECT state, revision, operation_id AS operationId FROM platform_member_core_assignments
-        WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} AND user_id = ${evidence.userId} LOCK IN SHARE MODE`);
+        SELECT state, revision, operation_id AS "operationId" FROM platform_member_core_assignments
+        WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} AND user_id = ${evidence.userId} FOR SHARE`);
       const assignment = assignments.length === 1 ? MemberCoreAssignmentSchema.safeParse({ ...assignments[0],
         revision: Number(assignments[0].revision), tenantId, coreId: RENTAL_CORE_ID, userId: evidence.userId }) : undefined;
       if (!assignment?.success || assignment.data.state !== "assigned") {
@@ -538,8 +538,8 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
     if (evidence?.selectedLocationId && orderId && selectedOrderLocked) {
       // 原对象锁及同事务内检查所选门店；选择只收窄，不替换原成员/地点/dataScope复验。
       const rows = await transaction.$queryRaw<Array<Pick<RentalOrder, "fulfillmentLocationId" | "returnLocationId"> & { serviceSnapshots: unknown }>>(sql`
-        SELECT fulfillmentLocationId, returnLocationId, serviceSnapshots FROM rental_orders
-        WHERE tenantId = ${tenantId} AND workspaceId = ${workspaceId} AND id = ${orderId}`);
+        SELECT "fulfillmentLocationId", "returnLocationId", "serviceSnapshots" FROM rental_orders
+        WHERE "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId} AND id = ${orderId}`);
       if (rows.length !== 1) throw new CoreAccessError("denied", "所选门店的原订单不可用");
       const row = rows[0], services = typeof row.serviceSnapshots === "string" ? JSON.parse(row.serviceSnapshots) : row.serviceSnapshots;
       const occurrence = evidence.objectPath.match(/^\/rental\/v1\/orders\/[^/]+\/services\/([^/]+)\/(?:execution|execution-receipt)$/iu)?.[1];

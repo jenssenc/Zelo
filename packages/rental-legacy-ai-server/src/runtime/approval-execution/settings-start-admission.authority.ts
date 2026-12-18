@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { AiExecutionContext } from '@rental-os/shared';
-import { lockActiveCategoryBinding } from '@rental-os/rental-core/mysql-category-write';
+import { lockActiveCategoryBinding } from '@rental-os/rental-core/postgres-category-write';
 import { ApprovedSettingsRouteAuthority } from '@rental-os/rental-core/approved-settings-route-authority';
 import { AiScopeRepository } from '../ai-scope.repository';
 import { AiTaskCurrentIdentityAuthority } from '../task-current-identity.authority';
@@ -55,11 +55,11 @@ export class SettingsStartAdmissionAuthority implements AiTaskActionPolicyMutati
         return this.d.db.$transaction(async tx => {
           await lockActiveCategoryBinding(tx, actor.tenantId, actor.workspaceId);
           await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${target.scopeId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${target.scopeId} AND id = ${target.taskId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${target.scopeId} AND taskId = ${target.taskId} AND id = ${target.runId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${target.scopeId} AND id = ${target.taskId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${target.scopeId} AND "taskId" = ${target.taskId} AND id = ${target.runId} FOR UPDATE`);
           await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM rental_approved_settings_changes WHERE id = ${target.change.changeId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE scopeId = ${target.scopeId}
-            AND sceneCode = ${target.sceneCode} AND sceneVersion = ${target.sceneVersion} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE "scopeId" = ${target.scopeId}
+            AND "sceneCode" = ${target.sceneCode} AND "sceneVersion" = ${target.sceneVersion} FOR UPDATE`);
           return this.transactions.run(tx, async () => {
             await this.resolve(target.taskId, 'configure_action_policy');
             const result = structuredClone(await work(tx));

@@ -4,7 +4,7 @@
 import { ConflictException } from "@nestjs/common";
 import { enterpriseInviteTransferAuditEntrySnapshot, type EnterpriseInviteTransferAuditEntry } from "./enterprise-workflows";
 import { enterpriseTransferDecisionResolutionMatches, type EnterpriseTransferDecisionResolution } from "./enterprise-transfer-decision";
-import { enterpriseHash, enterpriseJson } from "./mysql-enterprise-command";
+import { enterpriseHash, enterpriseJson } from "./postgres-enterprise-command";
 export interface OriginalAdministratorTransferReceiptRow {
   tenantId: string; corporateCustomerId: string | null; auditObjectId: string | null; objectType: string;
   operationKey: string; actorUserId: string; target: string; reason: string; result: unknown; createdAt: Date;

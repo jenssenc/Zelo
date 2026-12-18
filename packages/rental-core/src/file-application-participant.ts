@@ -12,7 +12,7 @@ import { PlatformOperationLogService, type OperationLogInput } from "@rental-os/
 import { getRequestIdentity, runWithRequestIdentity, type RequestIdentity } from "@rental-os/platform-server/request-identity";
 import { resolveUserBusinessLocationScope } from "./business-location-scope";
 import type { RentalFileBusinessAccessService } from "./file-business-access";
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from "./mysql-business-fence";
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from "./postgres-business-fence";
 
 /** 宿主为同一事务提供原会话的主体锁和复验。 */
 export interface RentalFileWorkspaceAuthority {

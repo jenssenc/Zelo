@@ -185,7 +185,7 @@ export class OperationLogService extends PlatformOperationLogService {
       for (let i = 0; i < raw.length; i++) { const p = Object.getOwnPropertyDescriptor(raw, String(i)); if (!p?.enumerable || !Object.hasOwn(p, 'value') || !hash(p.value)) throw fail(); bindings.push(p.value); }
       if (new Set(bindings).size !== bindings.length || (value.kind === 'admitted' ? bindings.length !== 0 : bindings.length === 0)) throw fail();
       bindings.sort();
-      const rows = await native.$queryRaw<unknown[]>`SELECT ownerKey, goalId, grantId, grantRevision, userId, tenantId, workspaceId, authorityHash, recordHash, recordJson FROM mcp_read_catalog_goals WHERE goalId = ${value.goalId} FOR UPDATE NOWAIT`;
+      const rows = await native.$queryRaw<unknown[]>`SELECT "ownerKey", "goalId", "grantId", "grantRevision", "userId", "tenantId", "workspaceId", "authorityHash", "recordHash", "recordJson" FROM mcp_read_catalog_goals WHERE "goalId" = ${value.goalId} FOR UPDATE NOWAIT`;
       if (signal.aborted || !Array.isArray(rows) || rows.length !== 1 || !rows[0] || typeof rows[0] !== 'object') throw fail();
       const row = rows[0] as Record<string, unknown>, fields = Object.getOwnPropertyDescriptors(row);
       for (const key of keys.filter(k => k !== 'kind' && k !== 'bindingKeys')) { const p = fields[key]; if (!p?.enumerable || !Object.hasOwn(p, 'value') || p.value !== value[key]) throw fail(); }
@@ -195,7 +195,7 @@ export class OperationLogService extends PlatformOperationLogService {
       if (requestFingerprint(body) !== value.recordHash || body?.target?.goalId !== value.goalId || body?.ownerKey !== value.ownerKey
         || body?.owner?.userId !== value.userId || body?.owner?.tenantId !== value.tenantId || body?.owner?.workspaceId !== value.workspaceId) throw fail();
       for (const key of bindings) {
-        const associated = await native.$queryRaw<unknown[]>`SELECT goalId, grantId, grantRevision, userId, tenantId, workspaceId FROM mcp_read_target_bindings WHERE bindingKey = ${key} FOR UPDATE NOWAIT`;
+        const associated = await native.$queryRaw<unknown[]>`SELECT "goalId", "grantId", "grantRevision", "userId", "tenantId", "workspaceId" FROM mcp_read_target_bindings WHERE "bindingKey" = ${key} FOR UPDATE NOWAIT`;
         if (signal.aborted || !Array.isArray(associated) || associated.length !== 1 || !associated[0] || typeof associated[0] !== 'object') throw fail();
         const binding = Object.getOwnPropertyDescriptors(associated[0]);
         for (const k of ['goalId','grantId','grantRevision','userId','tenantId','workspaceId']) {
@@ -242,7 +242,7 @@ export class OperationLogService extends PlatformOperationLogService {
       if (![v.userId,v.tenantId,v.workspaceId].every(id) || typeof v.id !== 'string' || !/^[a-f0-9]{64}$/.test(v.id)
         || typeof v.recordHash !== 'string' || !/^[a-f0-9]{64}$/.test(v.recordHash) || typeof v.goalId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v.goalId)
         || typeof v.operationKey !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(v.operationKey) || (v.state === 'pending' ? v.revision !== 1 : !['accepted','denied'].includes(v.state as string) || v.revision !== 2)) throw fail();
-      const rows = await native.$queryRaw<unknown[]>`SELECT id, operationKey, userId, tenantId, workspaceId, goalId, recordHash, revision, state, recordJson FROM mcp_catalog_goal_intents WHERE id = ${v.id} FOR UPDATE NOWAIT`;
+      const rows = await native.$queryRaw<unknown[]>`SELECT id, "operationKey", "userId", "tenantId", "workspaceId", "goalId", "recordHash", revision, state, "recordJson" FROM mcp_catalog_goal_intents WHERE id = ${v.id} FOR UPDATE NOWAIT`;
       if (signal.aborted || !Array.isArray(rows) || rows.length !== 1 || !rows[0] || typeof rows[0] !== 'object') throw fail();
       const f = Object.getOwnPropertyDescriptors(rows[0]);
       for (const key of names) { const field = f[key]; if (!field?.enumerable || !Object.hasOwn(field,'value') || field.value !== v[key]) throw fail(); }
@@ -299,7 +299,7 @@ export class OperationLogService extends PlatformOperationLogService {
       const digest = (x: unknown) => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
       const uuid = (x: unknown) => typeof x === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x);
       if (![v.userId,v.tenantId,v.workspaceId].every(id) || ![v.id,v.ownerKey,v.recordHash].every(digest) || ![v.oldGoalId,v.newGoalId].every(uuid) || v.oldGoalId === v.newGoalId) throw fail();
-      const rows = await native.$queryRaw<unknown[]>`SELECT id, ownerKey, operationKey, userId, tenantId, workspaceId, oldGoalId, newGoalId, intentRecordHash, recordHash, recordJson FROM mcp_catalog_goal_adoptions WHERE id = ${v.id} FOR UPDATE NOWAIT`;
+      const rows = await native.$queryRaw<unknown[]>`SELECT id, "ownerKey", "operationKey", "userId", "tenantId", "workspaceId", "oldGoalId", "newGoalId", "intentRecordHash", "recordHash", "recordJson" FROM mcp_catalog_goal_adoptions WHERE id = ${v.id} FOR UPDATE NOWAIT`;
       if (signal.aborted || !Array.isArray(rows) || rows.length !== 1 || !rows[0] || typeof rows[0] !== 'object') throw fail();
       const fields = Object.getOwnPropertyDescriptors(rows[0]);
       for (const key of names) { const f=fields[key];if (!f?.enumerable || !Object.hasOwn(f,'value') || f.value !== v[key]) throw fail(); }

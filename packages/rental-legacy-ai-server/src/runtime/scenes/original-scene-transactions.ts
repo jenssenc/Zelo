@@ -8,7 +8,7 @@ import { getRequestIdentity } from '@rental-os/platform-server/request-identity'
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { resolveUserBusinessLocationScope } from '@rental-os/rental-core/business-location-scope';
 import { createRentalAuthorization } from '@rental-os/rental-core/http-auth';
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import * as contracts from '@rental-os/shared';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskRepositoryError } from '../ai-task.repository';
@@ -132,9 +132,9 @@ export async function withOriginalSceneTaskTransactions<T>(input: OriginalSceneT
       if (!order || order.id !== orderId || order.tenantId !== tenantId) throw denied();
     };
     await verifyOrder();
-    const spaces = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM business_workspaces WHERE tenantId = ${tenantId} AND id = ${workspaceId} AND status = 'active' FOR UPDATE`);
+    const spaces = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM business_workspaces WHERE "tenantId" = ${tenantId} AND id = ${workspaceId} AND status = 'active' FOR UPDATE`);
     if (spaces.length !== 1 || spaces[0].id !== workspaceId) throw denied();
-    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE scopeId = ${original.scope.id} AND id = ${reference.inputRef} FOR UPDATE`);
+    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE "scopeId" = ${original.scope.id} AND id = ${reference.inputRef} FOR UPDATE`);
     const verifyReference = async (reference: typeof key) => {
       if (reference.kind !== 'creation' || reference.inputRef !== original.row.id || reference.sceneCode !== original.body.sceneCode) throw denied();
       const latest = await readOriginal(tx), now = clock();
