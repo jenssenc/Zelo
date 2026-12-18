@@ -372,7 +372,7 @@ export function createPostgresCrmLeadConversionParticipant<Tx extends PlatformCo
     },
     async savePreview(preview) {
       const count = await tx.$executeRaw`INSERT INTO "crm_lead_conversion_previews"("tenant_id",id,"lead_id","actor_id",fingerprint,"expires_at",consumed,value)
-        VALUES(${tenantId},${preview.id},${preview.leadId},${preview.actorId},${preview.fingerprint},${new Date(preview.expiresAt)},FALSE,CAST(${JSON.stringify(preview.selection)} AS JSONB))`;
+        VALUES(${tenantId},${preview.id},${preview.leadId},${preview.actorId},${preview.fingerprint},(CAST(${new Date(preview.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),FALSE,CAST(${JSON.stringify(preview.selection)} AS JSONB))`;
       if (count !== 1) throw new CrmError("state_conflict", "转化预览未保存");
     },
     async preview(id) {
@@ -384,7 +384,7 @@ export function createPostgresCrmLeadConversionParticipant<Tx extends PlatformCo
     },
     async consume(preview) {
       return await tx.$executeRaw`UPDATE "crm_lead_conversion_previews" SET consumed=TRUE WHERE "tenant_id"=${tenantId} AND id=${preview.id}
-        AND "lead_id"=${preview.leadId} AND "actor_id"=${userId} AND fingerprint=${preview.fingerprint} AND consumed=FALSE AND "expires_at"=${new Date(preview.expiresAt)}` === 1;
+        AND "lead_id"=${preview.leadId} AND "actor_id"=${userId} AND fingerprint=${preview.fingerprint} AND consumed=FALSE AND "expires_at"=(CAST(${new Date(preview.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC')` === 1;
     },
     async original(operationId) {
       const [row] = await tx.$queryRaw<Array<{ actorId: string; leadId: string; id: string; value: unknown }>>`

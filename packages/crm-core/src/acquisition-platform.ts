@@ -1,7 +1,6 @@
 import { crmPlatformData } from "./platform-data-port";
 /** 计划是本人范围；发布冻结真实成员/准入修订，原服务接纳不伪造人类会话或借用Rental空间。 */
 import { isCoreVersionSupported, MemberCoreAssignmentSchema, TenantCoreGrantSchema, type CorePrincipal } from "@rental-os/core-contracts";
-import { createPostgresCoreDeploymentAdmission } from "@rental-os/core-host/postgres-deployment-admission";
 import type { PlatformCoreAccess, PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import type { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import type { AutomationIdentityReader } from "@rental-os/platform-server/automation";
@@ -35,7 +34,7 @@ export function createCrmAcquisitionAuthority<Tx extends PlatformCoreTransaction
     if (purpose === "business") {
       const grants = await crmPlatformData(tx).readPlatformFact<Array<{ state: string; revision: number | bigint; operationId: string }>>([user.tenantId, CRM_CORE_ID]);
       const grant = grants[0] && TenantCoreGrantSchema.parse({ ...grants[0], revision: Number(grants[0].revision), tenantId: user.tenantId, coreId: CRM_CORE_ID });
-      const admission = await createPostgresCoreDeploymentAdmission(tx).readCurrent(CRM_CORE_ID);
+      const admission = await crmPlatformData(tx).readCrmDeploymentAdmission();
       if (grants.length !== 1 || grant?.state !== "enabled" || admission.state !== "accepting") throw new CrmError("denied", "获客原准入已停用");
       business = { grant, admission };
     }

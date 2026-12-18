@@ -36,7 +36,7 @@ export class PostgresCrmImportRepository<Tx extends CoreHostSqlTransaction> {
     if (batch.tenantId !== this.tenantId || batch.ownerId !== this.userId || batch.revision !== 1 || batch.state !== "draft" || batch.source || batch.preview)
       throw new CrmError("denied", "导入批次创建与当前主体不一致");
     await this.tx.$executeRaw`INSERT INTO "crm_import_batches" ("tenant_id",id,"owner_id",revision,state,"created_at","updated_at",value)
-      VALUES (${this.tenantId},${batch.id},${this.userId},${batch.revision},${batch.state},${new Date(batch.createdAt)},${new Date(batch.updatedAt)},CAST(${JSON.stringify(batch)} AS JSONB))`;
+      VALUES (${this.tenantId},${batch.id},${this.userId},${batch.revision},${batch.state},(CAST(${new Date(batch.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${new Date(batch.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(batch)} AS JSONB))`;
   }
   async update(previous: CrmImportBatch, next: CrmImportBatch) {
     const batch = CrmImportBatchSchema.parse(next);
@@ -44,7 +44,7 @@ export class PostgresCrmImportRepository<Tx extends CoreHostSqlTransaction> {
       || batch.name !== previous.name || batch.revision !== previous.revision + 1 || batch.revision > Number.MAX_SAFE_INTEGER)
       throw new CrmError("revision_conflict", "导入批次必须沿原身份和修订更新");
     const count = await this.tx.$executeRaw`UPDATE "crm_import_batches" SET revision=${batch.revision},state=${batch.state},
-      "updated_at"=${new Date(batch.updatedAt)},value=CAST(${JSON.stringify(batch)} AS JSONB)
+      "updated_at"=(CAST(${new Date(batch.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${JSON.stringify(batch)} AS JSONB)
       WHERE "tenant_id"=${this.tenantId} AND id=${batch.id} AND "owner_id"=${this.userId} AND revision=${previous.revision}`;
     if (count !== 1) throw new CrmError("revision_conflict", "导入批次已变化，请读取原批次");
   }

@@ -39,7 +39,7 @@ class PostgresCrmManualActivities implements CrmManualActivityUnit {
       SELECT id,revision,"occurred_at" AS "occurredAt",revoked,value FROM "crm_manual_activities"
       WHERE "tenant_id"=${this.tenantId} AND "object_type"=${this.scope.objectType} AND "object_id"=${this.scope.objectId}
       ${query.includeRevoked ? empty : sql`AND revoked=FALSE`}
-      ${cursor ? sql`AND ("occurred_at"<${cursor.date} OR ("occurred_at"=${cursor.date} AND id<${cursor.id}))` : empty}
+      ${cursor ? sql`AND ("occurred_at"<(CAST(${cursor.date} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR ("occurred_at"=(CAST(${cursor.date} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${cursor.id}))` : empty}
       ORDER BY "occurred_at" DESC,id DESC LIMIT ${limit}`);
     return rows.map(row => this.decode(row));
   }
@@ -69,7 +69,7 @@ class PostgresCrmManualActivities implements CrmManualActivityUnit {
   async insert(input: CrmManualActivity) {
     const row = this.checked(input);
     const changed = await this.tx.$executeRaw`INSERT INTO "crm_manual_activities" ("tenant_id",id,"object_type","object_id","occurred_at",revoked,revision,value)
-      VALUES (${this.tenantId},${row.id},${row.scope.objectType},${row.scope.objectId},${new Date(row.occurredAt)},${row.revoked},
+      VALUES (${this.tenantId},${row.id},${row.scope.objectType},${row.scope.objectId},(CAST(${new Date(row.occurredAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),${row.revoked},
         ${row.revision},CAST(${JSON.stringify(row)} AS JSONB))`;
     if (changed !== 1) throw new CrmError("state_conflict", "销售活动未保存");
   }

@@ -41,7 +41,7 @@ class PostgresCrmOutreachDeliveryStore<Tx extends CoreHostSqlTransaction> implem
       : await this.tx.$executeRaw`INSERT INTO "crm_outreach_controls" ("tenant_id",revision,value) VALUES (${this.access.tenantId},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`;
     if (changed !== 1) throw new CrmError("revision_conflict", "触达控制提交前发生变化");
     const written = await this.tx.$executeRaw`INSERT INTO "crm_outreach_control_versions" ("tenant_id",revision,"actor_id",at,reason,value)
-      VALUES (${this.access.tenantId},${value.revision},${this.access.userId},${new Date(value.updatedAt!)},${reason},CAST(${JSON.stringify(value)} AS JSONB))`;
+      VALUES (${this.access.tenantId},${value.revision},${this.access.userId},(CAST(${new Date(value.updatedAt!)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),${reason},CAST(${JSON.stringify(value)} AS JSONB))`;
     if (written !== 1) throw new CrmError("state_conflict", "触达控制原版本未记录");
   }
   async controlsReceipt(id: string) {

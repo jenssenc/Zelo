@@ -77,7 +77,7 @@ export function createPostgresCrmTaskReminderGeneration<Tx extends PlatformCoreT
         if (original.length) return false;
         const inserted = await tx.$executeRaw`
           INSERT INTO "crm_task_reminders" ("tenant_id",id,"task_kind","parent_id","task_id","schedule_revision","recipient_id","scheduled_at","generated_at","generated_by")
-          VALUES (${tenantId},${randomUUID()},${kind},${reminderParent},${taskId},${scheduleRevision ?? revision},${recipientId},${scheduledAt},${asOf},'crm-reminder-worker')`;
+          VALUES (${tenantId},${randomUUID()},${kind},${reminderParent},${taskId},${scheduleRevision ?? revision},${recipientId},(CAST(${scheduledAt} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${asOf} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),'crm-reminder-worker')`;
         if (inserted !== 1) throw new CrmError("state_conflict", "待办提醒未持久化");
         await lease.revalidate();
         return true;
@@ -180,8 +180,8 @@ export function createPostgresCrmTaskReminderInbox<Tx extends CoreHostSqlTransac
         AND t.state IN ('pending','completed','cancelled')
         AND CAST((t.value #>> '{scheduleRevision}') AS BIGINT)=r."schedule_revision"`;
     const suffix = sql`${id ? sql`AND r.id=${id}` : empty}
-      ${before ? sql`AND (r."generated_at"<${new Date(before.generatedAt)} OR
-        (r."generated_at"=${new Date(before.generatedAt)} AND r.id<${before.id}))` : empty}
+      ${before ? sql`AND (r."generated_at"<(CAST(${new Date(before.generatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR
+        (r."generated_at"=(CAST(${new Date(before.generatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND r.id<${before.id}))` : empty}
       ORDER BY r."generated_at" DESC,r.id DESC LIMIT ${limit}`;
     // 每个领域先按当前对象谓词和游标取得足够候选，再合并全局前 limit 项；隐藏领域不参与分页。
     const rows: InboxRow[] = [];
@@ -207,7 +207,7 @@ export function createPostgresCrmTaskReminderInbox<Tx extends CoreHostSqlTransac
               AND c."owner_id"=${lease.userId} AND c.archived=FALSE
             UNION ALL
             SELECT 'opportunity' AS kind,c.id AS "customerId",t."opportunity_id" AS "parentId",t.id AS "taskId",
-              CAST(LEFT(TRIM(TRAILING 'Z' FROM REPLACE((t.value #>> '{dueAt}'),'T',' ')),23) AS DATETIME(3)) AS "dueAt",
+              CAST((t.value #>> '{dueAt}') AS TIMESTAMPTZ) AT TIME ZONE 'UTC' AS "dueAt",
               t.revision,t.value
             FROM "crm_opportunity_tasks" t JOIN "crm_opportunities" o ON o."tenant_id"=t."tenant_id" AND o.id=t."opportunity_id"
             JOIN "crm_customers" c ON c."tenant_id"=o."tenant_id" AND c.id=o."customer_id"
@@ -216,7 +216,7 @@ export function createPostgresCrmTaskReminderInbox<Tx extends CoreHostSqlTransac
               AND o."owner_id"=${lease.userId} AND c.archived=FALSE
               AND ${await crmOpportunityCustomerPredicate(tx, lease.tenantId, lease.userId, lease.opportunityProjections === true)}
           ) pending
-          ${after ? sql`WHERE ("dueAt">${new Date(after.dueAt)} OR ("dueAt"=${new Date(after.dueAt)} AND
+          ${after ? sql`WHERE ("dueAt">(CAST(${new Date(after.dueAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR ("dueAt"=(CAST(${new Date(after.dueAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND
             (kind>${after.kind} OR (kind=${after.kind} AND ("parentId">${after.parentId} OR
               ("parentId"=${after.parentId} AND "taskId">${after.taskId}))))))` : empty}
           ORDER BY "dueAt",kind,"parentId","taskId" LIMIT ${limit + 1}`);

@@ -43,7 +43,7 @@ export class PostgresCrmTimelineStore<Tx extends CoreHostSqlTransaction> impleme
     const task = this.own(CrmFollowUpTaskSchema.parse(value));
     await this.tx.$executeRaw`INSERT INTO "crm_followup_tasks" ("tenant_id",id,"customer_id","activity_id","collaboration_id","assignee_id",state,"due_at",revision,value)
       VALUES (${this.tenantId},${task.id},${task.customerId},${task.activityId},${task.collaborationId},${task.assigneeId},
-        ${task.state},${new Date(task.dueAt)},${task.revision},CAST(${JSON.stringify(task)} AS JSONB))`;
+        ${task.state},(CAST(${new Date(task.dueAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),${task.revision},CAST(${JSON.stringify(task)} AS JSONB))`;
   }
   async receipt(operationId: string): Promise<CrmStoredTimelineReceipt | undefined> {
     const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; result: unknown }>>`

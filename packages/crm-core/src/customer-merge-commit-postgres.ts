@@ -273,7 +273,7 @@ export async function commitCrmCustomerReferences(tx: CoreHostSqlTransaction, in
   ensure(await tx.$executeRaw`INSERT INTO "crm_customer_merge_results"
     ("tenant_id",id,"preview_id","operation_id","actor_id","source_id","target_id","source_party_id","target_party_id","source_revision","target_revision","created_at",fingerprint,value)
     VALUES (${tenantId},${mergeId},${preview.id},${command.operationId},${userId},${source.id},${target.id},${source.partyId},${target.partyId},
-      ${receipt.sourceRevision},${receipt.targetRevision},${new Date(at)},${fingerprint},CAST(${serialized} AS JSONB))`);
+      ${receipt.sourceRevision},${receipt.targetRevision},(CAST(${new Date(at)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),${fingerprint},CAST(${serialized} AS JSONB))`);
   for (const mapping of pointMappings) ensure(await tx.$executeRaw`INSERT INTO "crm_customer_merge_point_mappings" ("tenant_id","source_point_id","target_point_id","merge_id")
     VALUES (${tenantId},${mapping.sourcePointId},${mapping.targetPointId},${mergeId})`);
   return result;

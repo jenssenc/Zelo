@@ -76,7 +76,7 @@ export class PostgresCrmOutreachFeedback<Tx extends PlatformCoreTransaction> {
     const rows = await this.tx.$queryRaw<FeedbackRow[]>(sql`SELECT ${columns(this.leadRecordsAvailable)} FROM "crm_outreach_feedback"
       WHERE "tenant_id"=${this.tenantId} AND "owner_id"=${ownerId} AND ${this.relation(scope)}
         ${query.intentId ? sql`AND "intent_id"=${query.intentId}` : empty} ${query.kind ? sql`AND kind=${query.kind}` : empty}
-        ${query.before ? sql`AND ("recorded_at"<${new Date(query.before.createdAt)} OR "recorded_at"=${new Date(query.before.createdAt)} AND id<${query.before.id})` : empty}
+        ${query.before ? sql`AND ("recorded_at"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "recorded_at"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${query.before.id})` : empty}
       ORDER BY "recorded_at" DESC,id DESC LIMIT ${query.limit + 1}`);
     return rows.map(row => this.decode(row));
   }
@@ -175,7 +175,7 @@ export class PostgresCrmOutreachFeedback<Tx extends PlatformCoreTransaction> {
       "service_id","source_key",fingerprint,kind,purpose,"occurred_at","recorded_at",value ${this.leadRecordsAvailable ? sql`,"lead_id","lead_point_id"` : empty})
       VALUES (${this.tenantId},${id},${intent.id},${"customerId" in scope ? scope.customerId : null},${"customerId" in scope ? scope.contactId ?? null : null},
         ${"customerId" in scope ? current.point.id : null},${principal.ownerUserId},${principal.serviceId},${sourceKey},${fingerprint},${report.kind},
-        ${intent.snapshot.purpose},${occurredAt},${at},CAST(${JSON.stringify(value)} AS JSONB)
+        ${intent.snapshot.purpose},(CAST(${occurredAt} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${at} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB)
         ${this.leadRecordsAvailable ? sql`,${"leadId" in scope ? scope.leadId : null},${"leadId" in scope ? current.point.id : null}` : empty})`) !== 1)
       throw new CrmError("state_conflict", "原反馈事件未提交");
     await serviceAudit(this.tx, this.tenantId, null, "crm.outreach.feedback-recorded", principal.serviceId,

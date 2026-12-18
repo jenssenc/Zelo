@@ -70,7 +70,7 @@ export async function saveCrmLeadRecordTransfer(tx: CoreHostSqlTransaction, tena
     ("tenant_id","conversion_id","customer_id","lead_id","record_type","record_id","source_type","source_id","source_revision","content_hash","transferred_at",value)
     VALUES (${tenantId},${transfer.conversionId},${transfer.customerId},${transfer.leadId},${record.kind},${record.recordId},
       ${scope.objectType},${scope.objectId},${record.kind === "activity" ? record.sourceRevision : null},${record.contentHash},
-      ${new Date(transfer.transferredAt)},CAST(${JSON.stringify(transfer)} AS JSONB))`;
+      (CAST(${new Date(transfer.transferredAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(transfer)} AS JSONB))`;
   if (changed !== 1) throw new CrmError("state_conflict", "选定记录的交接未保存");
 }
 

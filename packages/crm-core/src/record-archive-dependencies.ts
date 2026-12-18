@@ -55,11 +55,11 @@ export async function requireCrmCustomerArchiveDependencies<Tx extends CoreHostS
       OR EXISTS(SELECT 1 FROM "crm_opportunity_tasks" t JOIN "crm_opportunities" o ON o."tenant_id"=t."tenant_id" AND o.id=t."opportunity_id"
         WHERE t."tenant_id"=${tenantId} AND o."customer_id"=${customerId} AND t.state='pending')
       OR EXISTS(SELECT 1 FROM "crm_followup_tasks" WHERE "tenant_id"=${tenantId} AND "customer_id" IN (${join(origins)}) AND state='pending')) AS "pendingTask",
-    EXISTS(SELECT 1 FROM "crm_lead_conversion_previews" WHERE "tenant_id"=${tenantId} AND consumed=FALSE AND "expires_at">${now}
+    EXISTS(SELECT 1 FROM "crm_lead_conversion_previews" WHERE "tenant_id"=${tenantId} AND consumed=FALSE AND "expires_at">(CAST(${now} AS TIMESTAMPTZ) AT TIME ZONE 'UTC')
       AND (value #>> '{customer,kind}')='existing'
       AND (value #>> '{customer,id}') IN (${join(origins)})) AS conversion,
     EXISTS(SELECT 1 FROM "crm_customer_merge_previews" p WHERE p."tenant_id"=${tenantId} AND (p."source_id"=${customerId} OR p."target_id"=${customerId})
-      AND p."expires_at">${now} AND NOT EXISTS(SELECT 1 FROM "crm_customer_merge_results" r WHERE r."tenant_id"=p."tenant_id" AND r."preview_id"=p.id)) AS merge,
+      AND p."expires_at">(CAST(${now} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND NOT EXISTS(SELECT 1 FROM "crm_customer_merge_results" r WHERE r."tenant_id"=p."tenant_id" AND r."preview_id"=p.id)) AS merge,
     EXISTS(SELECT 1 FROM "crm_import_execution_rows" r LEFT JOIN "crm_customer_operations" p ON p."tenant_id"=r."tenant_id"
       AND p."operation_id"=(r.value #>> '{operationId}')
       WHERE r."tenant_id"=${tenantId} AND r.state IN ('processing','unknown') AND
@@ -83,7 +83,7 @@ export async function requireCrmLeadArchiveDependencies<Tx extends CoreHostSqlTr
   const [row] = await tx.$queryRaw<Array<{ pendingTask: unknown; conversion: unknown; pendingWrite: unknown }>>`SELECT
     EXISTS(SELECT 1 FROM "crm_lead_tasks" WHERE "tenant_id"=${tenantId} AND "lead_id"=${leadId} AND state='pending') AS "pendingTask",
     EXISTS(SELECT 1 FROM "crm_lead_conversion_previews" WHERE "tenant_id"=${tenantId} AND "lead_id"=${leadId}
-      AND consumed=FALSE AND "expires_at">${now}) AS conversion,
+      AND consumed=FALSE AND "expires_at">(CAST(${now} AS TIMESTAMPTZ) AT TIME ZONE 'UTC')) AS conversion,
     EXISTS(SELECT 1 FROM "crm_import_execution_rows" r JOIN "crm_lead_operations" p ON p."tenant_id"=r."tenant_id"
       AND p."operation_id"=(r.value #>> '{operationId}')
       WHERE r."tenant_id"=${tenantId} AND p."lead_id"=${leadId} AND r.state IN ('processing','unknown')) AS "pendingWrite"`;

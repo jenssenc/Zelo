@@ -14,7 +14,7 @@ export async function hasCrmOutreachFeedbackStop(tx: CoreHostSqlTransaction, ten
     : sql`"customer_id"=${scope.customerId} AND "contact_id" IS NOT DISTINCT FROM ${scope.contactId ?? null}`;
   const rows = await tx.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM "crm_outreach_feedback"
     WHERE "tenant_id"=${tenantId} AND ${relation}
-      AND purpose=${purpose} AND kind IN ('reply','unsubscribe') AND "recorded_at">=${new Date(preparedAt)} LIMIT 1`);
+      AND purpose=${purpose} AND kind IN ('reply','unsubscribe') AND "recorded_at">=(CAST(${new Date(preparedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') LIMIT 1`);
   return rows.length !== 0;
 }
 export async function assertCrmOutreachFeedbackDispatch(tx: CoreHostSqlTransaction, tenantId: string, intent: CrmOutreachIntent | CrmLeadOutreachIntent) {

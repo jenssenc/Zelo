@@ -4,6 +4,8 @@
 
 [公共事实适配](src/crm-platform-data.ts)供给 Core [事务窄端口](../../packages/crm-core/src/platform-data-port.ts)，复用原 Auth 数据、成员分配、自动化/协作账及同一事务；缺注入拒绝执行。业务 SQL 无固定 Schema 前缀，独立池/远程复权由宿主替换，不在 Core 新建身份或审计账。
 
+原公共部署准入读取也经该事务端口调用正式 `createPostgresCoreDeploymentAdmission`，避免在 Core 的独立 Schema 中查找公共事实。目标更新沿同源合同改为 `POST /cores/crm/agent/goals/:goalId/update`，修正与查询路由的政策重叠；本域 Controller/OpenAPI/页面已同步，原管理权、修订及操作键不变。该路径用于尚未发布的 PG 组合。
+
 必要 SDK 来源为固定 PG03 `fb436a94773216001d695466c463f74e79574d4f` 的九出口严格闭包，产物只在本树生成；完整 SDK 其他入口诊断另由提供方处理。根锁与 `0.16.0` 版本差异由集成统一对齐，本分支不改根锁。以下旧阶段说明不表示本次 PG17、真实渠道、浏览器或发布已验。
 
 同仓双Core入口可通过 `FEDERATION_PUBLIC_ORIGIN` 静态选装[租户第三方与企业登录](../../packages/platform-server/src/modules/federation/README.md)。同一个Rental认证仓储安装唯一联邦会话参加者，协议入口沿原精确路由、Guard和请求生命周期。浏览器使用同源 `/api`，生产须配置实际HTTPS origin；开发入口只允许其原loopback Web origin。未提供该选项时维持原关闭行为；它不自动选装服务身份或Webhook。
@@ -173,7 +175,9 @@ npm run start -w @rental-os/crm-api
 node scripts/check-selected-prisma-types.cjs --deps '<已有 node_modules 绝对路径>' --mode platform --config apps/crm-api/tsconfig.json
 ```
 
-Core 的 SQL、事务与绑定行为继续使用其现有内存测试。生命周期可用受控数据库/权限端口验证排空和失败行为，但这些证据不替代真实 Auth、PostgreSQL、迁移、标准包启动或浏览器首次配置验收。本阶段没有独立运行包发布证据。
+本次 Core/API 正式 `npm run build -w` 均退出 0；[CRM 原离线自检与 PG17 实库自检](../../packages/crm-core/README.md#验证与发行)分别核十五组原行为，以及双 Schema 的真实服务、原收据、拒绝/撤权、提醒和获客草稿读写。使用固定 PG03 九出口真实源码严格闭包，完整 SDK 其他出口仍由提供方核收，根锁与 `0.16.0` 集成差异保留。
+
+实库身份入口为明确夹具，公共身份、角色、成员和审计来自原表；不代替完整签名 Auth、独立角色/RPC、多 Core 组合、真实来源/渠道、模型、重启、标准包启动及浏览器验收。本阶段没有独立运行包发布证据。
 
 ### 续租来源
 

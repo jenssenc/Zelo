@@ -9,7 +9,7 @@ export const CrmLeadStateSchema = z.enum(["new", "following", "invalid", "conver
 export const CrmLeadKindSchema = z.enum(["unknown", "organization", "person"]);
 export const CrmLeadFieldsSchema = z.object({
   name: CrmCustomerNameSchema, kind: CrmLeadKindSchema, sourceId: CrmIdSchema,
-  demand: z.string().trim().min(1).max(1000).refine(value => !value.includes(String.fromCharCode(0)), "需求不能包含空字节"), nextContactAt: CrmTaskReminderTimeSchema.nullable()
+  demand: z.string().trim().min(1).max(1000).regex(/^[^\u0000]*$/, "需求不能包含空字节"), nextContactAt: CrmTaskReminderTimeSchema.nullable()
 }).strict();
 export const CrmLeadEngagementInputSchema = z.object({
   kind: z.enum(["phone", "email", "meeting", "other"]), occurredAt: CrmTaskReminderTimeSchema,

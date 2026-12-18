@@ -35,8 +35,8 @@ class PostgresCrmCustomerTasks implements CrmCustomerTaskUnit {
     const rows = await this.tx.$queryRaw<TaskRow[]>(sql`SELECT id,"assignee_id" AS "assigneeId",state,revision,"due_at" AS "dueAt",value
       FROM "crm_customer_tasks" WHERE "tenant_id"=${this.tenantId} AND "customer_id"=${this.customerId} AND (state<>'pending' OR "assignee_id"=${this.userId})
       ${query.state === "all" ? empty : sql`AND state=${query.state}`}
-      ${query.dueBefore ? sql`AND "due_at"<${new Date(query.dueBefore)}` : empty}
-      ${cursor ? sql`AND ("due_at">${new Date(cursor.dueAt)} OR ("due_at"=${new Date(cursor.dueAt)} AND id>${cursor.id}))` : empty}
+      ${query.dueBefore ? sql`AND "due_at"<(CAST(${new Date(query.dueBefore)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC')` : empty}
+      ${cursor ? sql`AND ("due_at">(CAST(${new Date(cursor.dueAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR ("due_at"=(CAST(${new Date(cursor.dueAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id>${cursor.id}))` : empty}
       ORDER BY "due_at",id LIMIT ${limit}`);
     return rows.map(row => this.decode(row));
   }
@@ -68,13 +68,13 @@ class PostgresCrmCustomerTasks implements CrmCustomerTaskUnit {
     const task = this.checked(input);
     if (task.revision !== 1 || task.state !== "pending") throw new CrmError("state_conflict", "仅可新建未完待办");
     const changed = await this.tx.$executeRaw`INSERT INTO "crm_customer_tasks" ("tenant_id",id,"customer_id","assignee_id",state,revision,"due_at",value)
-      VALUES (${this.tenantId},${task.id},${task.customerId},${task.assigneeId},${task.state},${task.revision},${new Date(task.dueAt)},CAST(${JSON.stringify(task)} AS JSONB))`;
+      VALUES (${this.tenantId},${task.id},${task.customerId},${task.assigneeId},${task.state},${task.revision},(CAST(${new Date(task.dueAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(task)} AS JSONB))`;
     if (changed !== 1) throw new CrmError("state_conflict", "客户待办未保存");
   }
   async update(input: CrmCustomerTask, expectedRevision: number) {
     const task = this.checked(input);
     if (task.revision !== expectedRevision + 1) throw new CrmError("revision_conflict", "待办修订无效");
-    const changed = await this.tx.$executeRaw`UPDATE "crm_customer_tasks" SET state=${task.state},revision=${task.revision},"due_at"=${new Date(task.dueAt)},value=CAST(${JSON.stringify(task)} AS JSONB)
+    const changed = await this.tx.$executeRaw`UPDATE "crm_customer_tasks" SET state=${task.state},revision=${task.revision},"due_at"=(CAST(${new Date(task.dueAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${JSON.stringify(task)} AS JSONB)
       WHERE "tenant_id"=${this.tenantId} AND "customer_id"=${this.customerId} AND "assignee_id"=${this.userId} AND id=${task.id}
       AND state='pending' AND revision=${expectedRevision}`;
     if (changed !== 1) throw new CrmError("revision_conflict", "客户待办在提交前变化");

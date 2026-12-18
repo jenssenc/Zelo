@@ -211,9 +211,9 @@ export function createPostgresCrmCustomerHandoffExecution<Tx extends PlatformCor
               points: projection.points.map(({ id, contactId, revision }) => ({ id, contactId, revision })), personal: customer.kind === "person" });
             await tx.$executeRaw`INSERT INTO "crm_opportunity_customer_access"
               ("tenant_id","opportunity_id","customer_id","customer_owner_id","opportunity_owner_id","assignment_revision","operation_id","granted_at",value)
-              VALUES (${tenantId},${opportunity.id},${customerId},${customer.ownerId},${choice.ownerId},${recipient.assignmentRevision},${receipt.operationId},${new Date(receipt.at)},CAST(${value} AS JSONB))
+              VALUES (${tenantId},${opportunity.id},${customerId},${customer.ownerId},${choice.ownerId},${recipient.assignmentRevision},${receipt.operationId},(CAST(${new Date(receipt.at)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${value} AS JSONB))
               ON CONFLICT ("tenant_id", "opportunity_id") DO UPDATE SET "customer_id"=${customerId},"customer_owner_id"=${customer.ownerId},"opportunity_owner_id"=${choice.ownerId},
-                "assignment_revision"=${recipient.assignmentRevision},"operation_id"=${receipt.operationId},"granted_at"=${new Date(receipt.at)},value=CAST(${value} AS JSONB)`;
+                "assignment_revision"=${recipient.assignmentRevision},"operation_id"=${receipt.operationId},"granted_at"=(CAST(${new Date(receipt.at)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${value} AS JSONB)`;
           }
         }
         for (const task of state.customerTasks) {

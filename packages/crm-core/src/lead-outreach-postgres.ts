@@ -85,7 +85,7 @@ export function createPostgresCrmLeadOutreachStore<Tx extends PlatformCoreTransa
     async list(query) {
       const rows = await tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM "crm_outreach_intents"
         WHERE "tenant_id"=${tenantId} AND "lead_id"=${leadId} AND "owner_id"=${userId} ${query.state ? sql`AND state=${query.state}` : empty}
-          ${query.before ? sql`AND ("created_at"<${new Date(query.before.createdAt)} OR "created_at"=${new Date(query.before.createdAt)} AND id<${query.before.id})` : empty}
+          ${query.before ? sql`AND ("created_at"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "created_at"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${query.before.id})` : empty}
         ORDER BY "created_at" DESC,id DESC LIMIT ${query.limit + 1}`);
       return rows.map(row => decode(row, leadId, userId));
     },
@@ -121,7 +121,7 @@ export function createPostgresCrmLeadOutreachStore<Tx extends PlatformCoreTransa
       const count = await tx.$executeRaw`INSERT INTO "crm_outreach_intents"
         ("tenant_id",id,"customer_id","contact_id","point_id","lead_id","lead_point_id","owner_id","source_key","content_hash",state,revision,"created_at","expires_at",value)
         VALUES (${tenantId},${original.id},NULL,NULL,NULL,${leadId},${original.snapshot.pointId},${userId},${original.sourceKey},${original.contentHash},
-          ${original.state},${original.revision},${new Date(original.createdAt)},${new Date(original.snapshot.expiresAt)},CAST(${JSON.stringify(original)} AS JSONB))`;
+          ${original.state},${original.revision},(CAST(${new Date(original.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${new Date(original.snapshot.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(original)} AS JSONB))`;
       if (count !== 1) throw new CrmError("state_conflict", "原线索触达意图未写入");
       await version(original);
     },
@@ -180,7 +180,7 @@ export function createPostgresCrmLeadOutreachStore<Tx extends PlatformCoreTransa
   };
   async function version(value: CrmLeadOutreachIntent) {
     const count = await tx.$executeRaw`INSERT INTO "crm_outreach_versions" ("tenant_id","intent_id",revision,"actor_id",at,value)
-      VALUES (${tenantId},${value.id},${value.revision},${userId},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+      VALUES (${tenantId},${value.id},${value.revision},${userId},(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
     if (count !== 1) throw new CrmError("state_conflict", "原线索触达版本未写入");
   }
   return store;

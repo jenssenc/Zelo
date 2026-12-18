@@ -61,14 +61,14 @@ export class PostgresCrmOutreachRuns<Tx extends CoreHostSqlTransaction> {
   async listLead(ownerId: string, leadId: string, query: { before?: { createdAt: string; id: string }; limit: number }) {
     const rows = await this.tx.$queryRaw<RunRow[]>(sql`SELECT ${columns},"lead_id" AS "leadId" FROM "crm_outreach_runs"
       WHERE "tenant_id"=${this.tenantId} AND "owner_id"=${ownerId} AND "lead_id"=${leadId} AND "customer_id" IS NULL
-      ${query.before ? sql`AND ("created_at"<${new Date(query.before.createdAt)} OR "created_at"=${new Date(query.before.createdAt)} AND id<${query.before.id})` : empty}
+      ${query.before ? sql`AND ("created_at"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "created_at"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${query.before.id})` : empty}
       ORDER BY "created_at" DESC,id DESC LIMIT ${query.limit + 1}`);
     return rows.map(row => this.decodeLead(row).value);
   }
   async list(ownerId: string, customerId: string, query: z.infer<typeof CrmOutreachRunQuerySchema>) {
     const rows = await this.tx.$queryRaw<RunRow[]>(sql`SELECT ${columns} FROM "crm_outreach_runs" WHERE "tenant_id"=${this.tenantId}
       AND "owner_id"=${ownerId} AND "customer_id"=${customerId} AND "contact_id" IS NOT DISTINCT FROM ${query.contactId ?? null}
-      ${query.before ? sql`AND ("created_at"<${new Date(query.before.createdAt)} OR "created_at"=${new Date(query.before.createdAt)} AND id<${query.before.id})` : empty}
+      ${query.before ? sql`AND ("created_at"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "created_at"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${query.before.id})` : empty}
       ORDER BY "created_at" DESC,id DESC LIMIT ${query.limit + 1}`);
     return rows.map(row => this.decode(row).value);
   }
@@ -155,10 +155,10 @@ export class PostgresCrmOutreachRuns<Tx extends CoreHostSqlTransaction> {
     const written = productionKey ? await this.tx.$executeRaw`INSERT INTO "crm_outreach_runs"
       ("tenant_id",id,"customer_id","contact_id","authorization_id","owner_id",revision,state,"created_at","next_at","expires_at",value,"production_key")
       VALUES (${this.tenantId},${value.id},${value.customerId},${value.contactId ?? null},${value.authorizationId},${value.ownerId},${value.revision},${value.state},
-        ${new Date(value.createdAt)},${value.nextAt ? new Date(value.nextAt) : null},${new Date(value.expiresAt)},CAST(${JSON.stringify(value)} AS JSONB),${productionKey})`
+        (CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${value.nextAt ? new Date(value.nextAt) : null} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${new Date(value.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB),${productionKey})`
       : await this.tx.$executeRaw`INSERT INTO "crm_outreach_runs" ("tenant_id",id,"customer_id","contact_id","authorization_id","owner_id",revision,state,"created_at","next_at","expires_at",value)
       VALUES (${this.tenantId},${value.id},${value.customerId},${value.contactId ?? null},${value.authorizationId},${value.ownerId},${value.revision},${value.state},
-        ${new Date(value.createdAt)},${value.nextAt ? new Date(value.nextAt) : null},${new Date(value.expiresAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        (CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${value.nextAt ? new Date(value.nextAt) : null} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${new Date(value.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
     if (written !== 1)
       throw new CrmError("state_conflict", "持续触达委托未保存");
     await this.version(value);
@@ -171,7 +171,7 @@ export class PostgresCrmOutreachRuns<Tx extends CoreHostSqlTransaction> {
     if (await this.tx.$executeRaw`INSERT INTO "crm_outreach_runs"
       ("tenant_id",id,"customer_id","contact_id","lead_id","authorization_id","owner_id",revision,state,"created_at","next_at","expires_at",value,"production_key")
       VALUES (${this.tenantId},${value.id},NULL,NULL,${value.leadId},${value.authorizationId},${value.ownerId},1,${value.state},
-        ${new Date(value.createdAt)},${value.nextAt ? new Date(value.nextAt) : null},${new Date(value.expiresAt)},CAST(${JSON.stringify(value)} AS JSONB),${productionKey})` !== 1)
+        (CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${value.nextAt ? new Date(value.nextAt) : null} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${new Date(value.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB),${productionKey})` !== 1)
       throw new CrmError("state_conflict", "原线索序列未保存");
     await this.version(value);
   }
@@ -192,14 +192,14 @@ export class PostgresCrmOutreachRuns<Tx extends CoreHostSqlTransaction> {
       run.definitionHash,run.mode,run.firstAt,run.intervalHours,run.occurrences,run.expiresAt,run.createdAt,run.reason,run.source ?? null];
     if (value.revision !== previous.revision + 1 || requestFingerprint(immutable(value)) !== requestFingerprint(immutable(previous)))
       throw new CrmError("revision_conflict", "持续委托的原范围或修订不能改写");
-    if (await this.tx.$executeRaw`UPDATE "crm_outreach_runs" SET revision=${value.revision},state=${value.state},"next_at"=${value.nextAt ? new Date(value.nextAt) : null},value=CAST(${JSON.stringify(value)} AS JSONB)
+    if (await this.tx.$executeRaw`UPDATE "crm_outreach_runs" SET revision=${value.revision},state=${value.state},"next_at"=(CAST(${value.nextAt ? new Date(value.nextAt) : null} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${JSON.stringify(value)} AS JSONB)
       WHERE "tenant_id"=${this.tenantId} AND id=${previous.id} AND revision=${previous.revision}` !== 1)
       throw new CrmError("revision_conflict", "原持续委托已变化");
     await this.version(value);
   }
   private async version(value: CrmAnyOutreachRun) {
     if (await this.tx.$executeRaw`INSERT INTO "crm_outreach_run_versions" ("tenant_id","run_id",revision,"actor_id",executor,at,value)
-      VALUES (${this.tenantId},${value.id},${value.revision},${value.ownerId},${this.executor},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
+      VALUES (${this.tenantId},${value.id},${value.revision},${value.ownerId},${this.executor},(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
       throw new CrmError("state_conflict", "持续触达版本未保存");
     const key = requestFingerprint([this.tenantId,"crm.outreach.run-version",value.id,value.revision]);
     await this.audit({ tenantId: this.tenantId, actorId: value.ownerId, runId: value.id, operationId: `or${key.slice(0,32)}`,
@@ -250,7 +250,7 @@ export async function claimCrmOutreachRun(tx: CoreHostSqlTransaction, now: Date,
   const [row] = await tx.$queryRaw<Array<{ tenantId: string; id: string; ownerId: string; leadRun: boolean | number | bigint; dataVersion: string }>>`
     SELECT r."tenant_id" AS "tenantId",r.id,r."owner_id" AS "ownerId",((r.value #> '{leadId}') IS NOT NULL) AS "leadRun"
     FROM "crm_outreach_runs" r
-    WHERE r.state IN ('running','waiting_approval') AND r."next_at"<=${now} AND (r."lease_until" IS NULL OR r."lease_until"<=${now})
+    WHERE r.state IN ('running','waiting_approval') AND r."next_at"<=(CAST(${now} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND (r."lease_until" IS NULL OR r."lease_until"<=(CAST(${now} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'))
     ORDER BY r."next_at" NULLS LAST,r."tenant_id",r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED`;
   if (!row) return;
   const bindings = await crmPlatformData(tx).readCrmBindingVersion<Array<{ dataVersion: string }>>([row.tenantId]);
@@ -261,8 +261,8 @@ export async function claimCrmOutreachRun(tx: CoreHostSqlTransaction, now: Date,
   const lead = Boolean(row.leadRun);
   if (lead && !isCoreVersionSupported(row.dataVersion, { ...CRM_DATA_READABLE, minInclusive: "0.6.0" }))
     throw new CrmError("denied", "原绑定尚未提供线索有限序列，不读取新增列");
-  if (await tx.$executeRaw`UPDATE "crm_outreach_runs" SET "lease_token"=${token},"lease_until"=${new Date(now.getTime()+90_000)}
-    WHERE "tenant_id"=${row.tenantId} AND id=${row.id} AND ("lease_until" IS NULL OR "lease_until"<=${now})` !== 1)
+  if (await tx.$executeRaw`UPDATE "crm_outreach_runs" SET "lease_token"=${token},"lease_until"=(CAST(${new Date(now.getTime()+90_000)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC')
+    WHERE "tenant_id"=${row.tenantId} AND id=${row.id} AND ("lease_until" IS NULL OR "lease_until"<=(CAST(${now} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'))` !== 1)
     throw new CrmError("state_conflict", "持续触达原租约已变化");
   return { tenantId: row.tenantId,id:row.id,ownerId:row.ownerId,token,lead };
 }

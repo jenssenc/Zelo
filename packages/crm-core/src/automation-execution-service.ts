@@ -69,8 +69,8 @@ export class CrmAutomationExecutionService<Tx extends PlatformCoreTransaction> {
     if (query.before && (!Number.isFinite(Date.parse(query.before.createdAt)) || new Date(query.before.createdAt).toISOString() !== query.before.createdAt))
       throw new z.ZodError([{ code: "custom", path: ["before", "createdAt"], message: "执行游标必须保留真实原创建时刻" }]);
     return this.run(principal, "read", "business", async (tx, _rules, resolve) => {
-      const before = query.before ? sql`AND (j."createdAt"<${new Date(query.before.createdAt)} OR
-        (j."createdAt"=${new Date(query.before.createdAt)} AND e.id<${query.before.id}))` : empty;
+      const before = query.before ? sql`AND (j."createdAt"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR
+        (j."createdAt"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND e.id<${query.before.id}))` : empty;
       // 当前归属与本域发布委托先过滤，再分页；不返回其他负责人/其他Core的总数或队列定位。
       const candidates = await crmPlatformData(tx).readPlatformFact2<Array<{ id: string }>>([principal.tenantId, principal.subjectId, principal.subjectId, principal.subjectId, query.includeArchived, query.state, query.state, before, query.limit + 1]);
       const visible: CrmAutomationExecutionSummary[] = [];

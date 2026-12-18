@@ -39,7 +39,7 @@ export class PostgresCrmExportRepository<Tx extends CoreHostSqlTransaction> {
     const job = this.decode({ id: value.id, ownerId: value.ownerId, state: value.state, revision: value.revision, expiresAt: new Date(value.expiresAt), value });
     if (job.state !== "prepared" || job.revision !== 1) throw new CrmError("state_conflict", "新导出须从原查询准备开始");
     await this.tx.$executeRaw`INSERT INTO "crm_export_jobs" ("tenant_id",id,"owner_id",revision,state,"expires_at",value)
-      VALUES (${this.tenantId},${job.id},${this.userId},${job.revision},${job.state},${new Date(job.expiresAt)},CAST(${JSON.stringify(job)} AS JSONB))`;
+      VALUES (${this.tenantId},${job.id},${this.userId},${job.revision},${job.state},(CAST(${new Date(job.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(job)} AS JSONB))`;
   }
   async update(previous: CrmStoredExportJob, value: CrmStoredExportJob) {
     const job = this.decode({ id: value.id, ownerId: value.ownerId, state: value.state, revision: value.revision, expiresAt: new Date(value.expiresAt), value });

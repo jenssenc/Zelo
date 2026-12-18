@@ -199,7 +199,7 @@ export class PostgresCrmCustomerMergeRepository<Tx extends CoreHostSqlTransactio
     if (preview.tenantId !== this.tenantId || preview.actorId !== this.userId || result.previewId !== preview.id || result.operationId !== preview.operationId)
       throw new CrmError("denied", "合并预览和原收据主体不一致");
     await this.tx.$executeRaw`INSERT INTO "crm_customer_merge_previews" ("tenant_id",id,"source_id","target_id","actor_id","expires_at",value)
-      VALUES (${this.tenantId},${preview.id},${preview.snapshot.source.id},${preview.snapshot.target.id},${this.userId},${new Date(preview.expiresAt)},CAST(${JSON.stringify(preview)} AS JSONB))`;
+      VALUES (${this.tenantId},${preview.id},${preview.snapshot.source.id},${preview.snapshot.target.id},${this.userId},(CAST(${new Date(preview.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(preview)} AS JSONB))`;
     await this.tx.$executeRaw`INSERT INTO "crm_customer_merge_operations" ("tenant_id","operation_id","preview_id","actor_id",fingerprint,value)
       VALUES (${this.tenantId},${result.operationId},${result.previewId},${this.userId},${preview.fingerprint},CAST(${JSON.stringify(result)} AS JSONB))`;
   }

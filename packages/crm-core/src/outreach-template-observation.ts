@@ -96,7 +96,7 @@ async function assertCrmOutreachTemplateUsage(tx: CoreHostSqlTransaction, tenant
   const [count] = await tx.$queryRaw<Array<{ total: number | bigint }>>`SELECT COUNT(*)::int AS total FROM "crm_outreach_deliveries" d
     JOIN "crm_outreach_template_uses" u ON u."tenant_id"=d."tenant_id" AND u."intent_id"=d."intent_id"
     WHERE u."tenant_id"=${tenantId} AND u."authorization_id"=${authorization.id}
-      AND (d.state IN ('dispatch_fenced','unknown') OR d.state='accepted' AND d."fenced_at">${new Date(at.getTime() - 24 * 3600000)})`;
+      AND (d.state IN ('dispatch_fenced','unknown') OR d.state='accepted' AND d."fenced_at">(CAST(${new Date(at.getTime() - 24 * 3600000)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'))`;
   const total = Number(count?.total);
   if (!Number.isSafeInteger(total) || total < 0) throw new CrmError("state_conflict", "原模板的每日额度占用无法核定");
   if (total >= authorization.definition.rolling24HourLimit) throw new CrmError("state_conflict", "已达到原授权的滚动24小时触达额度");

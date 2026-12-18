@@ -16,6 +16,9 @@ if (offlinePreload && (!path.isAbsolute(offlinePreload) || !offlinePreload.start
 require(offlinePreload || '../../../tests/fixtures/ai-native/prisma-offline-preload.cjs');
 const { createBuild } = require('../../../scripts/check-rental-package-build.cjs');
 const clone = value => structuredClone(value), key = (...parts) => JSON.stringify(parts);
+const fixtureSql = query => (Array.isArray(query) ? query.join('?') : query.sql)
+  .replace(/\s+/g, ' ').trim().replace(/\"/g, '').replace(/CAST\(\? AS JSONB\)/gi, '?')
+  .replace(/\(CAST\(\? AS TIMESTAMPTZ\) AT TIME ZONE 'UTC'\)/g, '?');
 const alice = Object.freeze({ tenantId: 'tenant-a', subjectId: 'alice', audience: 'operator' });
 const bob = Object.freeze({ tenantId: 'tenant-a', subjectId: 'bob', audience: 'operator' });
 const carol = Object.freeze({ tenantId: 'tenant-b', subjectId: 'carol', audience: 'operator' });
@@ -41,7 +44,7 @@ function fixture(api, manifest) {
   // 严格解释本片真实 SQL；未知语句必须失败，不能以空数组掩盖生产查询变更。
   const execute = (tx, write, query, values) => {
     assert(tx.active, '不能使用已结束事务');
-    const sql = (Array.isArray(query) ? query.join('?') : query.sql).replace(/\s+/g, ' ').trim().replace(/\"/g, '').replace(/CAST\(\? AS JSONB\)/gi, '?');
+    const sql = fixtureSql(query);
     const args = Array.isArray(query) ? values : query.values;
     const s = tx.state;
     f.calls.push({ tx: tx.id, write, sql });
@@ -340,7 +343,14 @@ async function run() {
     const client = { async $transaction(work) {
       const next = clone(state);
       const sql = (parts, ...args) => {
-        const text = parts.join('?').replace(/\s+/g, ' ').trim().replace(/\"/g, '').replace(/CAST\(\? AS JSONB\)/gi, '?');
+        const text = fixtureSql(parts);
+        args = Array.isArray(parts) ? args : parts.values;
+        if (text.startsWith('SELECT id,value FROM crm_customers')) {
+          assert.match(text, /WHERE tenant_id=\? AND id=\?$/);
+          assert.equal(args.length, 2);
+          const row = customers.get(key(...args));
+          return row ? [{ id: row.id, value: clone(row) }] : [];
+        }
         if (text.startsWith('SELECT value FROM crm_customers')) {
           assert.match(text, /WHERE tenant_id=\? AND id=\? AND owner_id=\? FOR UPDATE$/);
           const [tenant, id, owner] = args, row = customers.get(key(tenant, id));
@@ -377,7 +387,7 @@ async function run() {
           const rows = [...next.contacts.values()].filter(row => row.tenant === tenant && row.customerId === customerId);
           if (text.includes('person_id=?')) return rows.filter(row => row.personId === selected && row.active);
           if (text.endsWith('AND id=?')) return rows.filter(row => row.id === selected);
-          assert.match(text, /LOCATE\(\?,JSON_UNQUOTE\(JSON_EXTRACT\(value,'\$\.displayName'\)\)\)/);
+          assert.match(text, /strpos\(\(value #>> '\{displayName\}'\), \?\)/);
           const search = args[4];
           const filtered = rows.filter(row => (selected === null || row.active === selected) && row.value.displayName.includes(search))
             .sort((a, b) => a.id.localeCompare(b.id));
@@ -555,7 +565,18 @@ async function run() {
           try {
             const result = await work({ ...boundary, state,
               async $queryRaw(parts, ...args) {
-                const sql = parts.join('?');
+                const sql = fixtureSql(parts);
+                args = Array.isArray(parts) ? args : parts.values;
+                const customer = { id: scope.objectId, tenantId: alice.tenantId };
+                if (sql.startsWith('SELECT id,value FROM crm_customers')) {
+                  assert.match(sql, /WHERE tenant_id=\? AND id=\?$/);
+                  assert.deepEqual(args, [alice.tenantId, scope.objectId]);
+                  return [{ id: customer.id, value: customer }];
+                }
+                if (sql.startsWith('WITH RECURSIVE origins AS')) {
+                  assert.deepEqual(args.slice(0, 3), [alice.tenantId, scope.objectId, alice.tenantId]);
+                  return [{ id: customer.id, value: customer, depth: 0 }];
+                }
                 if (sql.includes('FROM crm_attachment_bindings')) {
                   assert.deepEqual(args, [alice.tenantId, scope.objectType, scope.objectId, fileId]);
                   return [state.row];
@@ -564,7 +585,8 @@ async function run() {
                 throw Error('Unexpected attachment read');
               },
               async $executeRaw(parts, ...args) {
-                const sql = parts.join('?');
+                const sql = fixtureSql(parts);
+                args = Array.isArray(parts) ? args : parts.values;
                 if (sql.includes('UPDATE crm_attachment_bindings')) state.row.detachedAt = args[0];
                 else if (sql.includes('INSERT INTO crm_attachment_detach_operations'))
                   state.receipts.set(args[1], { fileId: args[2], actorId: args[3] });
@@ -615,6 +637,7 @@ async function run() {
     const { createCrmCustomerAccessService } = build.load(path.join(folder, 'customer-access-service.js'));
     const { createCrmCustomerAuthority } = build.load(path.join(folder, 'customer-platform.js'));
     const { PostgresCrmCustomerRepository } = build.load(path.join(folder, 'customer-postgres.js'));
+    const { attachCrmPlatformData } = build.load(path.join(folder, 'platform-data-port.js'));
     const { CrmCustomerService } = load('@rental-os/crm-core');
     const card = { id: 'customer-a', tenantId: alice.tenantId, partyId: 'party-a', kind: 'organization', ownerId: alice.subjectId,
       name: 'Original', sourceId: 'manual', lifecycle: 'prospect', region: '', industry: '', tags: [], archived: false, revision: 1,
@@ -631,18 +654,22 @@ async function run() {
         let foundRows = [];
         const tx = {
           async $queryRaw(parts, ...args) {
-            const sql = Array.isArray(parts) ? parts.join('?') : parts.sql;
+            const sql = fixtureSql(parts);
             const values = Array.isArray(parts) ? args : parts.values;
             const row = { value: card, ownerId: card.ownerId };
             if (sql.includes('FROM crm_customers c')) {
               const [tenantId] = values;
-              const visible = tenantId === card.tenantId && (sql.includes('AND TRUE') || values.includes(card.ownerId)
-                || sql.includes('m.revision=share.assignment_revision') && values.includes(bob.subjectId)
+              const visible = tenantId === card.tenantId && (!sql.includes('c.owner_id=') || values.includes(card.ownerId)
+                || sql.includes('share.assignment_revision=?') && values.includes(bob.subjectId)
                   && draft.grant?.enabled && draft.grant.assignmentRevision === assignment);
               if (sql.includes('COUNT(*)')) { assert.equal(visible, Boolean(foundRows.length)); return [{ count: visible ? 1 : 0 }]; }
               foundRows = visible ? [row] : [];
               beforeRelease();
               return foundRows;
+            }
+            if (sql.startsWith('SELECT id,value FROM crm_customers')) {
+              assert.match(sql, /WHERE tenant_id=\? AND id=\?$/);
+              return values[0] === card.tenantId && values[1] === card.id ? [{ id: card.id, value: card }] : [];
             }
             if (sql.includes('FROM crm_customers')) return values[0] === card.tenantId && values[1] === card.id && values[2] === card.ownerId ? [row] : [];
             if (sql.includes('FROM crm_customer_share_operations')) return [draft.originals.get(values[1])].filter(Boolean);
@@ -654,7 +681,8 @@ async function run() {
             throw Error('Unexpected share query ' + sql);
           },
           async $executeRaw(parts, ...values) {
-            const sql = parts.join('?');
+            const sql = fixtureSql(parts);
+            values = Array.isArray(parts) ? values : parts.values;
             if (sql.includes('INSERT INTO crm_customer_share_operations')) {
               draft.originals.set(values[1], { actorId: values[4], fingerprint: values[5], result: JSON.parse(values[6]) });
             } else if (sql.includes('INSERT INTO crm_customer_shares')) {
@@ -666,6 +694,29 @@ async function run() {
           },
           draft
         };
+        // 公共事实搬到宿主端口后，离线运输仍按本夹具的当前租户、用户和成员修订返回，未知读口明确失败。
+        const facts = {
+          async readAvailableCrmMembers(parameters) {
+            const [coreId, tenantId, after, ownerId, actorId, search, limit] = parameters;
+            assert.equal(coreId, 'crm'); assert.equal(parameters.length, 7);
+            return [...users.values()].filter(user => user.tenantId === tenantId && user.id > after
+              && user.id !== ownerId && user.id !== actorId && user.displayName.includes(search))
+              .sort((left, right) => left.id.localeCompare(right.id)).slice(0, limit).map(({ id }) => ({ id }));
+          },
+          async readCrmMemberAssignment3(parameters) {
+            assert.equal(parameters.length, 3); assert.equal(parameters[1], 'crm');
+            return parameters[0] === card.tenantId && parameters[2] === bob.subjectId && assignment ? [{ revision: assignment }] : [];
+          },
+          async readCurrentCrmAssignment(parameters) {
+            assert.equal(parameters.length, 2);
+            const user = users.get(parameters[1]);
+            return user?.tenantId === parameters[0] && assignment ? [{ state: 'assigned', revision: assignment }] : [];
+          }
+        };
+        attachCrmPlatformData(tx, () => new Proxy(facts, { get(target, name) {
+          if (!(name in target)) throw Error('Unexpected share public fact: ' + String(name));
+          return target[name];
+        } }));
         const result = await work(tx);
         records = draft;
         return result;
@@ -929,11 +980,20 @@ async function run() {
             .filter(([, value]) => !value.isOptional()).map(([name]) => name).sort());
           assert.equal(documented.additionalProperties, false);
         };
-        if (definition.body.shape) assertShape(requestSchema, definition.body);
-        else {
-          assert.equal(requestSchema.discriminator.propertyName, definition.body.discriminator);
-          assert.equal(requestSchema.oneOf.length, definition.body.options.length);
-          definition.body.options.forEach((schema, at) => assertShape(requestSchema.oneOf[at], schema));
+        let structural = definition.body;
+        while (structural._def.typeName === 'ZodEffects') {
+          assert.equal(typeof requestSchema['x-crm-runtime-validation'], 'string', '已知运行时校验必须在接口贡献中保留');
+          structural = structural.innerType();
+        }
+        if (structural.shape) assertShape(requestSchema, structural);
+        else if (structural.discriminator) {
+          assert.equal(requestSchema.discriminator.propertyName, structural.discriminator);
+          assert.equal(requestSchema.oneOf.length, structural.options.length);
+          structural.options.forEach((schema, at) => assertShape(requestSchema.oneOf[at], schema));
+        } else {
+          assert.equal(structural._def.typeName, 'ZodUnion', '请求的未知结构不能跳过核验');
+          assert.equal(requestSchema.anyOf.length, structural.options.length);
+          structural.options.forEach((schema, at) => assertShape(requestSchema.anyOf[at], schema));
         }
         if (action === 'updateSettings') {
           assert.equal(definition.body.safeParse({ ...update('spoof'), tenantId: 'tenant-b' }).success, false);
@@ -944,6 +1004,9 @@ async function run() {
     }
     assert.equal(registered.registry.resolve('DELETE', '/cores/crm/settings', 'operator'), undefined);
     assert.equal(registered.registry.resolve('GET', '/cores/crm/unregistered', 'operator'), undefined);
+    assert.deepEqual(registered.registry.resolve('POST', '/cores/crm/agent/goals/query', 'operator').permissionCodes, ['crm:agent:read']);
+    assert.deepEqual(registered.registry.resolve('POST', '/cores/crm/agent/goals/test-id/update', 'operator').permissionCodes, ['crm:agent:manage']);
+    assert.equal(registered.registry.resolve('POST', '/cores/crm/agent/goals/test-id', 'operator'), undefined);
   });
   await check('当前物理观察纳入联系人关系与原收据；缺表保持不可用', async () => {
     const queries = [];

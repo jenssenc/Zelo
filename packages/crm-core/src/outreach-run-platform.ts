@@ -2,7 +2,6 @@ import { crmPlatformData } from "./platform-data-port";
 /** 人类沿原签名会话发布委托；后台沿持久委托及公共当前账号/角色锁，仅在原事务开放原触达用例。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { isCoreVersionSupported, MemberCoreAssignmentSchema, TenantCoreGrantSchema } from "@rental-os/core-contracts";
-import { createPostgresCoreDeploymentAdmission } from "@rental-os/core-host/postgres-deployment-admission";
 import type { PlatformCoreAccess, PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { PLATFORM_AUTOMATION_PERMISSION } from "@rental-os/platform-contracts/automation";
@@ -48,7 +47,7 @@ export function createCrmOutreachRunAuthority<Tx extends PlatformCoreTransaction
     const currentBinding = await binding(tx,user,lead), assignment = await member(tx,user);
     const grants = await crmPlatformData(tx).readPlatformFact6<Array<{state:string;revision:number|bigint;operationId:string}>>([user.tenantId, CRM_CORE_ID]);
     const grant = grants[0] && TenantCoreGrantSchema.parse({...grants[0],revision:Number(grants[0].revision),tenantId:user.tenantId,coreId:CRM_CORE_ID});
-    const admission = await createPostgresCoreDeploymentAdmission(tx).readCurrent(CRM_CORE_ID);
+    const admission = await crmPlatformData(tx).readCrmDeploymentAdmission();
     if (grants.length!==1 || grant?.state!=="enabled" || admission.state!=="accepting") throw new CrmError("denied", "原CRM触达准入已变化");
     const [controls] = await tx.$queryRaw<Array<{revision:number|bigint}>>`SELECT revision FROM "crm_outreach_controls" WHERE "tenant_id"=${user.tenantId} FOR UPDATE`;
     // 记录原修订而非仅enabled布尔值，停用再开/撤员再分配不能自动续跑旧委托。

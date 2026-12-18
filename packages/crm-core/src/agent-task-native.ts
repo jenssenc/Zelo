@@ -163,7 +163,7 @@ export function createCrmAgentResearchTaskSource(input: { db: Database; transact
           if (await tx.$executeRaw`INSERT INTO "crm_agent_research_tasks" ("tenant_id","goal_id","goal_revision","plan_version","owner_id","creation_key",
             "input_ref","input_hash","scope_id","task_id","run_id","created_at") VALUES (${who.tenantId},${request.goalId},${request.expectedRevision},
             ${request.expectedPlanVersion},${who.subjectId},${command.creationKey},${command.inputRef},${proof.inputHash},
-            ${created.scopeId},${created.taskId},${created.runId},${now()})` !== 1) throw denied();
+            ${created.scopeId},${created.taskId},${created.runId},(CAST(${now()} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'))` !== 1) throw denied();
           const expiresAt = proof.expiresAt ? new Date(proof.expiresAt) : null;
           if (!expiresAt || !Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= now().getTime()) throw denied();
           // 未选装Run时沿原元数据截止；选装后的原计量/租约收尾另有当前读权，不续期新工作。

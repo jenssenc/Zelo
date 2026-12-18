@@ -34,7 +34,7 @@ export class PostgresCrmOutreachRules<Tx extends CoreHostSqlTransaction> {
   async list(ownerId: string, customerId: string, query: z.infer<typeof CrmOutreachRuleQuerySchema>) {
     const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM "crm_outreach_rule_requests" WHERE "tenant_id"=${this.tenantId}
       AND "owner_id"=${ownerId} AND "customer_id"=${customerId} AND "contact_id" IS NOT DISTINCT FROM ${query.contactId ?? null}
-      ${query.before ? sql`AND ("created_at"<${new Date(query.before.createdAt)} OR "created_at"=${new Date(query.before.createdAt)} AND "rule_id"<${query.before.id})` : empty}
+      ${query.before ? sql`AND ("created_at"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "created_at"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND "rule_id"<${query.before.id})` : empty}
       ORDER BY "created_at" DESC,"rule_id" DESC LIMIT ${query.limit + 1}`);
     return rows.map(row => this.decode(row));
   }
@@ -44,7 +44,7 @@ export class PostgresCrmOutreachRules<Tx extends CoreHostSqlTransaction> {
     if (await this.tx.$executeRaw`INSERT INTO "crm_outreach_rule_requests"
       ("tenant_id","rule_id","owner_id","customer_id","contact_id","authorization_id","production_key",revision,enabled,"published_version","published_hash","created_at",value)
       VALUES (${this.tenantId},${value.id},${value.ownerId},${value.customerId},${value.contactId ?? null},${value.authorizationId},${value.productionKey},
-        ${value.revision},${value.enabled},${value.publishedVersion},${value.publishedHash},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
+        ${value.revision},${value.enabled},${value.publishedVersion},${value.publishedHash},(CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
       throw new CrmError("state_conflict", "原公共触达规则未保存");
   }
   async stop(previous: CrmOutreachRuleRequest, value: CrmOutreachRuleRequest) {

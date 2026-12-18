@@ -94,7 +94,7 @@ export class PostgresCrmOutreachStore<Tx extends CoreHostSqlTransaction> impleme
     const rows = await this.tx.$queryRaw<CrmOutreachIntentRow[]>(sql`SELECT ${crmOutreachIntentColumns} FROM "crm_outreach_intents"
       WHERE "tenant_id"=${this.access.tenantId} AND "customer_id"=${this.request.scope.customerId} AND "owner_id"=${this.access.userId}
         AND "contact_id" IS NOT DISTINCT FROM ${this.request.scope.contactId ?? null} ${query.state ? sql`AND state=${query.state}` : empty}
-        ${query.before ? sql`AND ("created_at"<${new Date(query.before.createdAt)} OR "created_at"=${new Date(query.before.createdAt)} AND id<${query.before.id})` : empty}
+        ${query.before ? sql`AND ("created_at"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "created_at"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${query.before.id})` : empty}
       ORDER BY "created_at" DESC,id DESC LIMIT ${query.limit + 1}`);
     return rows.map(row => this.decode(row));
   }
@@ -122,7 +122,7 @@ export class PostgresCrmOutreachStore<Tx extends CoreHostSqlTransaction> impleme
     const changed = await this.tx.$executeRaw`INSERT INTO "crm_outreach_intents"
       ("tenant_id",id,"customer_id","contact_id","point_id","owner_id","source_key","content_hash",state,revision,"created_at","expires_at",value)
       VALUES (${this.access.tenantId},${value.id},${value.snapshot.customerId},${value.snapshot.contactId ?? null},${value.snapshot.pointId},${value.ownerId},${value.sourceKey},
-        ${value.contentHash},${value.state},${value.revision},${new Date(value.createdAt)},${new Date(value.snapshot.expiresAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        ${value.contentHash},${value.state},${value.revision},(CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${new Date(value.snapshot.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
     if (changed !== 1) throw new CrmError("state_conflict", "触达原意图未写入");
     await this.version(value);
   }
@@ -142,7 +142,7 @@ export class PostgresCrmOutreachStore<Tx extends CoreHostSqlTransaction> impleme
   }
   private async version(value: CrmOutreachIntent) {
     const inserted = await this.tx.$executeRaw`INSERT INTO "crm_outreach_versions" ("tenant_id","intent_id",revision,"actor_id",at,value)
-      VALUES (${this.access.tenantId},${value.id},${value.revision},${this.access.userId},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+      VALUES (${this.access.tenantId},${value.id},${value.revision},${this.access.userId},(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
     if (inserted !== 1) throw new CrmError("state_conflict", "原触达版本未写入");
   }
   async receipt(id: string) {

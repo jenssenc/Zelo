@@ -50,7 +50,7 @@ export class PostgresCrmMaintenance {
     const changed = previous ? await this.tx.$executeRaw`UPDATE "crm_maintenance_recipes" SET revision=${value.revision},state=${value.state},value=CAST(${JSON.stringify(value)} AS JSONB)
       WHERE "tenant_id"=${this.tenantId} AND "owner_id"=${this.ownerId} AND id=${value.id} AND revision=${previous.revision}`
       : await this.tx.$executeRaw`INSERT INTO "crm_maintenance_recipes" ("tenant_id",id,"owner_id",revision,state,"created_at",value)
-        VALUES (${this.tenantId},${value.id},${this.ownerId},${value.revision},${value.state},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        VALUES (${this.tenantId},${value.id},${this.ownerId},${value.revision},${value.state},(CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
     if (changed !== 1) throw new CrmError("revision_conflict", "维护提交前已变化");
   }
   async version(recipeId: string, version: number) {
@@ -127,7 +127,7 @@ export class PostgresCrmMaintenance {
         customerId: match.customerId, customerRevision: match.customerRevision, basis: match.basis, basisHash: match.basisHash,
         revision: 1, state: "pending", evaluationId: input.id, enteredAt: input.observedAt, exitedAt: null });
       await this.tx.$executeRaw`INSERT INTO "crm_maintenance_triggers" ("tenant_id",id,"recipe_id",version,"owner_id","customer_id","basis_hash",revision,state,"entered_at",value)
-        VALUES (${this.tenantId},${id},${input.recipeId},${input.version},${this.ownerId},${match.customerId},${match.basisHash},1,'pending',${new Date(input.observedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        VALUES (${this.tenantId},${id},${input.recipeId},${input.version},${this.ownerId},${match.customerId},${match.basisHash},1,'pending',(CAST(${new Date(input.observedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
       entered++;
     }
     const value = CrmMaintenanceEvaluationSchema.parse({ ...input, entered, exited, matched: matches.length });
@@ -154,10 +154,10 @@ export class PostgresCrmMaintenance {
     if (value.ownerId !== this.ownerId || value.revision !== (previous?.revision ?? 0) + 1
       || previous && (previous.id !== value.id || previous.customerId !== value.customerId || previous.revoked
         || requestFingerprint(previous.mergeOrigin ?? null) !== requestFingerprint(value.mergeOrigin ?? null))) throw new CrmError("revision_conflict", "到期纠正不沿原依据修订");
-    const changed = previous ? await this.tx.$executeRaw`UPDATE "crm_maintenance_due_dates" SET revision=${value.revision},revoked=${value.revoked},"expires_at"=${new Date(value.expiresAt)},value=CAST(${JSON.stringify(value)} AS JSONB)
+    const changed = previous ? await this.tx.$executeRaw`UPDATE "crm_maintenance_due_dates" SET revision=${value.revision},revoked=${value.revoked},"expires_at"=(CAST(${new Date(value.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${JSON.stringify(value)} AS JSONB)
       WHERE "tenant_id"=${this.tenantId} AND "owner_id"=${this.ownerId} AND "customer_id"=${value.customerId} AND id=${value.id} AND revision=${previous.revision} AND revoked=FALSE`
       : await this.tx.$executeRaw`INSERT INTO "crm_maintenance_due_dates" ("tenant_id",id,"customer_id","owner_id",revision,revoked,"expires_at",value)
-        VALUES (${this.tenantId},${value.id},${value.customerId},${this.ownerId},1,FALSE,${new Date(value.expiresAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        VALUES (${this.tenantId},${value.id},${value.customerId},${this.ownerId},1,FALSE,(CAST(${new Date(value.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
     if (changed !== 1) throw new CrmError("revision_conflict", "到期依据提交前已变化");
     await this.tx.$executeRaw`INSERT INTO "crm_maintenance_due_date_versions" ("tenant_id","due_date_id",revision,value)
       VALUES (${this.tenantId},${value.id},${value.revision},CAST(${JSON.stringify({ date: value, actorId: this.ownerId, at: value.updatedAt, reason })} AS JSONB))`;

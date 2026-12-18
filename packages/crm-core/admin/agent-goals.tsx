@@ -70,7 +70,7 @@ function Editor({ operation: o, goal, target = goal, inputRequest, close }: { op
   const unavailable = Boolean(candidates.error || options.error || segments.error) || options.data?.boundaryEditing !== "ready"
     || candidates.isFetching || options.isFetching || segments.isFetching;
   const editor = useCoreForm({ form, permissions: [...permissions, { resource: "agent", action: "manage" }], disabled: o.locked || !o.can("manage") || unavailable,
-    onSave: values => o.dispatch(target ? `/agent/goals/${encodeURIComponent(target.id)}${inputRequest ? "/input" : ""}` : "/agent/goals", () => {
+    onSave: values => o.dispatch(target ? `/agent/goals/${encodeURIComponent(target.id)}${inputRequest ? "/input" : "/update"}` : "/agent/goals", () => {
       const value = { operationId: crypto.randomUUID(), definition: definition(values) };
       return target ? inputRequest ? AnswerCrmAgentGoalSchema.parse({ ...value, expectedRevision: target.revision, reason: values.reason, questionKey: inputRequest.key, answer: values.answer })
         : SaveCrmAgentGoalSchema.parse({ ...value, expectedRevision: target.revision, reason: values.reason }) : CreateCrmAgentGoalSchema.parse(value);

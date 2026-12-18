@@ -1,9 +1,11 @@
 /** CRM 的公共事实窄端口。宿主绑定原事务并供给事实；缺注入即拒绝，不从 Core SQL 读取公共表。
  * 端口只承担读取和原锁，不授业务权限；结束后关闭引用，不保留会话或创建另一套身份。 */
 import type { SystemUserRow } from "@rental-os/platform-contracts";
+import type { CoreDeploymentAdmissionObservation } from "@rental-os/core-contracts";
 import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { CrmError } from "./contracts";
 export interface CrmPlatformDataPort {
+  readCrmDeploymentAdmission(): Promise<CoreDeploymentAdmissionObservation>;
   lockServiceMember(member: { tenantId: string; userId: string }, readUser: (id: string) => Promise<SystemUserRow | undefined>): Promise<SystemUserRow>;
   readCrmMemberAssignment<T>(parameters: readonly unknown[]): Promise<T>;
   readCrmMemberAssignment2<T>(parameters: readonly unknown[]): Promise<T>;

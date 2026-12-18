@@ -57,7 +57,7 @@ export class PostgresCrmAcquisitionDiscovery<Tx extends CoreHostSqlTransaction> 
     const count = await this.tx.$executeRaw`INSERT INTO "crm_acquisition_discoveries"
       ("tenant_id",id,"plan_id","owner_id",revision,state,"active_plan_id","next_at","pending_query_id","lease_token","lease_until","created_at",value)
       VALUES (${this.tenantId},${value.id},${value.planId},${value.ownerId},${value.revision},${value.state},${value.planId},
-        ${value.nextAt ? new Date(value.nextAt) : null},NULL,NULL,NULL,${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        (CAST(${value.nextAt ? new Date(value.nextAt) : null} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),NULL,NULL,NULL,(CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
     if (count !== 1) throw new CrmError("state_conflict", "原发现委托未保存");
   }
   async update(previous: CrmDiscoveryRun, value: CrmDiscoveryRun, releaseLease = false) {
@@ -67,7 +67,7 @@ export class PostgresCrmAcquisitionDiscovery<Tx extends CoreHostSqlTransaction> 
       || value.queriesReserved < previous.queriesReserved || value.cycle < previous.cycle || value.updatedAt < previous.updatedAt)
       throw new CrmError("state_conflict", "原发现来源、委托或累计额度不可改写");
     const count = await this.tx.$executeRaw(sql`UPDATE "crm_acquisition_discoveries" SET revision=${value.revision},state=${value.state},
-      "active_plan_id"=${active(value) ? value.planId : null},"next_at"=${value.nextAt ? new Date(value.nextAt) : null},"pending_query_id"=${value.pendingQueryId},
+      "active_plan_id"=${active(value) ? value.planId : null},"next_at"=(CAST(${value.nextAt ? new Date(value.nextAt) : null} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),"pending_query_id"=${value.pendingQueryId},
       value=CAST(${JSON.stringify(value)} AS JSONB) ${releaseLease ? sql`,"lease_token"=NULL,"lease_until"=NULL` : sql``}
       WHERE "tenant_id"=${this.tenantId} AND id=${previous.id} AND "owner_id"=${previous.ownerId} AND revision=${previous.revision}`);
     if (count !== 1) throw new CrmError("revision_conflict", "原发现排期已变化");
@@ -121,7 +121,7 @@ export class PostgresCrmAcquisitionDiscovery<Tx extends CoreHostSqlTransaction> 
     if (await this.tx.$executeRaw`INSERT INTO "crm_acquisition_discovery_queries"
       ("tenant_id",id,"run_id","plan_id","owner_id",sequence,cycle,revision,"cursor_hash","request_hash",state,"issued_at",value)
       VALUES (${this.tenantId},${value.id},${value.runId},${value.planId},${value.ownerId},${value.sequence},${value.cycle},${value.revision},
-        ${requestFingerprint(value.request.cursor)},${value.requestHash},${value.state},${new Date(value.request.issuedAt)},CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
+        ${requestFingerprint(value.request.cursor)},${value.requestHash},${value.state},(CAST(${new Date(value.request.issuedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
       throw new CrmError("state_conflict", "原发现围栏未保存");
   }
   async updateQuery(previous: CrmDiscoveryQuery, value: CrmDiscoveryQuery) {

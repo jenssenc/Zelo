@@ -77,7 +77,7 @@ export class PostgresCrmAcquisitionAdmissions<Tx extends CoreHostSqlTransaction>
     const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM "crm_acquisition_admissions"
       WHERE "tenant_id"=${this.tenantId} AND "owner_id"=${ownerId} AND state='pending'
       ${query.planId ? sql`AND "plan_id"=${query.planId}` : empty}
-      ${query.before ? sql`AND ("updated_at"<${new Date(query.before.updatedAt)} OR "updated_at"=${new Date(query.before.updatedAt)} AND "candidate_id"<${query.before.candidateId})` : empty}
+      ${query.before ? sql`AND ("updated_at"<(CAST(${new Date(query.before.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "updated_at"=(CAST(${new Date(query.before.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND "candidate_id"<${query.before.candidateId})` : empty}
       ORDER BY "updated_at" DESC,"candidate_id" DESC LIMIT ${query.limit + 1}`);
     return rows.map(row => this.value(row));
   }
@@ -94,11 +94,11 @@ export class PostgresCrmAcquisitionAdmissions<Tx extends CoreHostSqlTransaction>
       || !previous && value.revision !== 1) throw new CrmError("state_conflict", "原接纳映射不可改写或重复创建");
     const count = previous ? await this.tx.$executeRaw`UPDATE "crm_acquisition_admissions" SET revision=${value.revision},
       "candidate_revision"=${value.candidateRevision},state=${value.state},"intent_hash"=${requestFingerprint(value.intent)},"lead_id"=${value.result?.lead.leadId ?? null},
-      "updated_at"=${new Date(value.updatedAt)},value=CAST(${JSON.stringify(value)} AS JSONB) WHERE "tenant_id"=${this.tenantId} AND "candidate_id"=${previous.candidateId}
+      "updated_at"=(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${JSON.stringify(value)} AS JSONB) WHERE "tenant_id"=${this.tenantId} AND "candidate_id"=${previous.candidateId}
       AND "plan_id"=${previous.planId} AND "owner_id"=${previous.ownerId} AND revision=${previous.revision} AND state=${previous.state}`
       : await this.tx.$executeRaw`INSERT INTO "crm_acquisition_admissions" ("tenant_id","candidate_id","plan_id","owner_id",revision,"candidate_revision",state,
         "intent_hash","lead_id","created_at","updated_at",value) VALUES (${this.tenantId},${value.candidateId},${value.planId},${value.ownerId},${value.revision},
-        ${value.candidateRevision},${value.state},${requestFingerprint(value.intent)},${value.result?.lead.leadId ?? null},${new Date(value.createdAt)},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        ${value.candidateRevision},${value.state},${requestFingerprint(value.intent)},${value.result?.lead.leadId ?? null},(CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
     if (count !== 1) throw new CrmError("revision_conflict", "候选接纳集合已变化");
   }
 }

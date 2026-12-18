@@ -27,7 +27,7 @@ export class PostgresCrmOutreachTemplateStore<Tx extends CoreHostSqlTransaction>
     const rows = await this.tx.$queryRaw<CrmOutreachTemplateRow[]>(sql`SELECT ${crmOutreachTemplateColumns} FROM "crm_outreach_templates"
       WHERE "tenant_id"=${this.access.tenantId} AND "customer_id"=${this.request.scope.customerId} AND "owner_id"=${this.access.userId}
         AND "contact_id" IS NOT DISTINCT FROM ${this.request.scope.contactId ?? null}
-        ${query.before ? sql`AND ("created_at"<${new Date(query.before.createdAt)} OR "created_at"=${new Date(query.before.createdAt)} AND id<${query.before.id})` : empty}
+        ${query.before ? sql`AND ("created_at"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "created_at"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${query.before.id})` : empty}
       ORDER BY "created_at" DESC,id DESC LIMIT ${query.limit + 1}`);
     return rows.map(row => decodeCrmOutreachTemplate(row, this.access.userId, this.request.scope));
   }
@@ -48,7 +48,7 @@ export class PostgresCrmOutreachTemplateStore<Tx extends CoreHostSqlTransaction>
     const written = await this.tx.$executeRaw`INSERT INTO "crm_outreach_templates"
       ("tenant_id",id,"customer_id","contact_id","point_id","owner_id",state,revision,"definition_hash","created_at","expires_at",value)
       VALUES (${this.access.tenantId},${value.id},${value.definition.customerId},${value.definition.contactId ?? null},${value.definition.pointId},${value.ownerId},
-        ${value.state},${value.revision},${value.definitionHash},${new Date(value.createdAt)},${new Date(value.definition.expiresAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        ${value.state},${value.revision},${value.definitionHash},(CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${new Date(value.definition.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
     if (written !== 1) throw new CrmError("state_conflict", "模板原授权未写入"); await this.version(value);
   }
   async update(previous: CrmOutreachTemplate, value: CrmOutreachTemplate) {

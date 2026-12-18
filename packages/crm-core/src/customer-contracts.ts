@@ -3,7 +3,7 @@ import { z } from "zod";
 import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
 
 export const CrmPartyKindSchema = z.enum(["organization", "person"]);
-export const CrmCustomerNameSchema = z.string().trim().min(1).max(160).refine(value => !value.includes(String.fromCharCode(0)), "名称不能包含空字节");
+export const CrmCustomerNameSchema = z.string().trim().min(1).max(160).regex(/^[^\u0000]*$/, "名称不能包含空字节");
 export const CrmCustomerFieldsSchema = z.object({
   name: CrmCustomerNameSchema,
   sourceId: CrmIdSchema,

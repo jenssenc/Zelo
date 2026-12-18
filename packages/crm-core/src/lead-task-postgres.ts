@@ -36,8 +36,8 @@ export class PostgresCrmLeadTasks implements CrmLeadTaskUnit {
     const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,"assignee_id" AS "assigneeId",state,revision,"due_at" AS "dueAt",value
       FROM "crm_lead_tasks" WHERE "tenant_id"=${this.tenantId} AND "lead_id"=${this.leadId} AND (state<>'pending' OR "assignee_id"=${this.userId})
       ${query.state === "all" ? empty : sql`AND state=${query.state}`}
-      ${query.dueBefore ? sql`AND "due_at"<${new Date(query.dueBefore)}` : empty}
-      ${cursor ? sql`AND ("due_at">${new Date(cursor.dueAt)} OR ("due_at"=${new Date(cursor.dueAt)} AND id>${cursor.id}))` : empty}
+      ${query.dueBefore ? sql`AND "due_at"<(CAST(${new Date(query.dueBefore)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC')` : empty}
+      ${cursor ? sql`AND ("due_at">(CAST(${new Date(cursor.dueAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR ("due_at"=(CAST(${new Date(cursor.dueAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id>${cursor.id}))` : empty}
       ORDER BY "due_at",id LIMIT ${limit}`);
     return rows.map(row => this.decode(row));
   }
@@ -69,13 +69,13 @@ export class PostgresCrmLeadTasks implements CrmLeadTaskUnit {
     if (task.revision !== 1 || task.scheduleRevision !== 1 || task.state !== "pending" || task.conversion)
       throw new CrmError("state_conflict", "仅可新建普通未完线索待办");
     const count = await this.tx.$executeRaw`INSERT INTO "crm_lead_tasks" ("tenant_id",id,"lead_id","assignee_id",state,revision,"due_at",value)
-      VALUES (${this.tenantId},${task.id},${task.leadId},${task.assigneeId},${task.state},${task.revision},${new Date(task.dueAt)},CAST(${JSON.stringify(task)} AS JSONB))`;
+      VALUES (${this.tenantId},${task.id},${task.leadId},${task.assigneeId},${task.state},${task.revision},(CAST(${new Date(task.dueAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(task)} AS JSONB))`;
     if (count !== 1) throw new CrmError("state_conflict", "线索待办未保存");
   }
   async update(input: CrmLeadTask, expectedRevision: number) {
     const task = this.checked(input);
     if (task.revision !== expectedRevision + 1) throw new CrmError("revision_conflict", "线索待办修订无效");
-    const count = await this.tx.$executeRaw`UPDATE "crm_lead_tasks" SET state=${task.state},revision=${task.revision},"due_at"=${new Date(task.dueAt)},value=CAST(${JSON.stringify(task)} AS JSONB)
+    const count = await this.tx.$executeRaw`UPDATE "crm_lead_tasks" SET state=${task.state},revision=${task.revision},"due_at"=(CAST(${new Date(task.dueAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${JSON.stringify(task)} AS JSONB)
       WHERE "tenant_id"=${this.tenantId} AND "lead_id"=${this.leadId} AND "assignee_id"=${this.userId} AND id=${task.id} AND state='pending' AND revision=${expectedRevision}`;
     if (count !== 1) throw new CrmError("revision_conflict", "线索待办在提交前变化");
   }

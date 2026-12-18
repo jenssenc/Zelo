@@ -6,6 +6,8 @@
 
 [物理观察](src/data-plan.ts)核固定字节并通过 `current_schema()` 读取真实结构。默认及 `?schema=core_crm` 已取得相同结构 SHA-256 `9dd7665e76aa1810d111b442e3e9db1c7cf3b7800db2f02f33e09f6d6fe66814`；基线 SQL SHA-256 `e603698efb9cd71bf6da0d1f4ca822acee8233827049a67f329eacdb712b42a0`。
 
+业务日期使用 UTC `TIMESTAMP(3)`。Prisma 的 Date 参数原生为带时区类型，SQL 显式投影到 UTC，避免非 UTC 会话把原值偏移；排期修订使用 BIGINT，缺失或损坏仍按原合同拒绝。设置专属观察保留原三表范围与 `0.1.0` 观察版本，同样复用官方 PG 元数据校验。
+
 公共用户、成员、自动化和协作原账由宿主注入[公共事实窄端口](src/platform-data-port.ts)，Core 原始 SQL 只访问自身表。缺注入拒绝执行；端口不授业务权限，原审计、幂等键、撤权复核及未知结果核对沿原入口。[CRM API 实现](../../apps/crm-api/src/crm-platform-data.ts)保持固定参数化 SQL 和原事务。独立角色、远程复权及跨实例 Outbox 仍须宿主后续装配，本地组合不代替这些验收。
 
 构建消费固定 PG03 SDK `fb436a94773216001d695466c463f74e79574d4f` 的 CRM 九出口严格闭包和本树官方 Prisma Client；完整 SDK 其他入口仍有提供方诊断。根 npm 锁保留 CRM `0.1.26`/API `0.1.25` 条目，集成由负责人统一对齐，本分支不改根锁或降业务版本。
@@ -60,6 +62,8 @@ Agent 工具和销售策略由本 Core 提供，宿主通过公开出口组合�
 `0.14.0` 在 `/cores/crm/agent/goals` 保存本人获客/维护目标及候选研究计划。目标可选择当前本人客户/线索、受控发现画像或本人已发布分群，分别保存允许来源及字段、候选/客户人数上限、期限/复核周期、成功口径、分项资源限额、联系目的/渠道/频率、期望审核模式、人工处理点和停止条件。来源规格只来自宿主登记的原工厂；实际连接和查询执行权仍由原发现计划及 ServiceIdentity 核定，选择目标不产生连接或批准。
 
 [目标服务](src/agent-goal-service.ts)沿当前原身份、CRM成员、绑定与显式管理权保存，读取及提交末次再次核定当前来源。[范围观察](src/agent-goal-boundary.ts)核原分群修订与不可变发布，并保持原名单/活动字段权限；当前已实现研究工具的联系人、活动、待办选择每类至多十条，计划不能扩大这些选择。步骤有限、唯一、无环；每次保存留不可变目标/计划快照，修改目标清除当前计划及旧回答正文，并保留计划版本计数。
+
+PG 组合的目标更新使用 `POST /cores/crm/agent/goals/:goalId/update`，沿原 `crm:agent:manage`、修订、操作键及收据办理。原动态 POST 与 `/agent/goals/query` 重叠，会使底座 HTTP 政策登记失败；同源合同、Controller、OpenAPI 和本域页面已同步收窄更新路径，查询仍要求 `crm:agent:read`。该调整属于尚未发布的 PG 组合，旧运行版本继续由原固定来源说明定位。
 
 缺项一次只返回一个有原修订的问题。补充回答绑定原问题及目标修订，同时校验所问结构字段已补齐；单独一段文字不能授执行权或清除缺项。回答、版本、原收据及审计同事务保存，unknown只核原操作。源转交、归档、合并、修订变化或来源移除后，普通读取不返回旧正文；最小定位入口只返回本人目标ID/修订/状态，可重新填写当前获权目标或归档。历史可逐页读取版本元数据，原收据仅回最小ID/动作/修订，不放旧范围或回答正文。
 
@@ -607,18 +611,25 @@ HTTP 路由为 `GET /api/cores/crm/settings`、`POST /api/cores/crm/settings`、
 
 ## 验证与发行
 
-源码工作区可使用已有依赖执行，不启动服务、生成 Client 或连接业务库：
+先在本工作树按原 npm 锁准备所需公共依赖、同一来源的 SDK 和本树官方 Client，再执行：
 
 ```sh
+npm run build -w @rental-os/crm-core
+npm run build -w @rental-os/crm-api
 node packages/crm-core/test/settings.test.cjs --deps /absolute/path/to/existing/node_modules
+CRM_PG_PSQL=/absolute/path/to/PG17/psql node packages/crm-core/test/postgres.test.cjs
 node scripts/check-selected-prisma-types.cjs --deps /absolute/path/to/existing/node_modules --mode platform --config packages/crm-core/admin/tsconfig.json
 ```
 
-第一条复用仓库现有内存构建器，按正式包配置编译公共依赖及 CRM，并通过真实领域/SQL/公共绑定运行时验证提交、回滚、幂等、修订、隔离、就绪及接口一致性。SQL 运输和授权租约是测试 fixture，不代替真实 PostgreSQL 或完整 Auth 验收。全部测试产物留在内存，临时目录必须保持不存在。第二条依赖公共后台源码 SDK 的开发配置；发行的后台入口只包含 `admin/index.tsx`，由消费者自己的宿主构建配置处理。
+`settings.test.cjs` 复用原内存构建器，按正式包配置编译六个包并验证十五组提交、回滚、幂等、修订、隔离、就绪、HTTP/OpenAPI 和归档行为，最终退出 0；SQL 运输和授权租约为明确夹具，全部产物在内存。隔离核验固定 SDK 时，`CRM_PG_SDK_ROOT`、`CRM_PG_CLIENT_TYPES` 和 `CRM_PG_OFFLINE_PRELOAD` 可显式指向本树真实来源与官方声明，不能指向其他工作树。
+
+Core/API 正式 build 均退出 0，消费固定 PG03 九出口的 830 个真实源文件严格闭包，诊断与 emit 均为 0。完整 SDK 其他出口的 11 个提供方诊断仍未核收。后台类型入口依赖公共后台源码 SDK；本次只核目标更新消费者语法及路径，未宣称后台整包类型或浏览器验收。
+
+`postgres.test.cjs` 在创建资源前断言 PostgreSQL 主版本 17，用原平台基线与 CRM 基线建立独占 `zelo_pg_pm_crm_*` 库，分别验证默认及 `?schema=core_crm`。Auth 入口为明确夹具，当前用户、角色、权限、成员和八条审计来自原公共表与同一物理事务；CRM 设置、客户、线索、客户/线索待办、获客草稿均由正式服务创建。覆盖真实读写、原收据、异主/跨租户/修订拒绝、末次撤权回滚、提醒生成/已读幂等及排期损坏/缺字段拒绝。非 UTC 会话核 UTC 时钟及日期，物理观察核零跨界 FK。测试 Client 只在原子创建成功后取得清理权；finally 独立尝试全部 disconnect、DROP、复查及目录移除，失败汇总后返回失败。已有目录占用反例已验证保留原字节。
 
 构建后使用 `node dist/metadata.js manifest <仓库HTTPS地址> <固定提交>` 或 `openapi` 生成元数据；使用 `package <仓库HTTPS地址> <固定提交> <底座来源JSON> <新包.tgz> --source-repo <CRM Git根目录> --platform-repo <底座Git根目录>` 生成标准归档。两个仓库使用绝对路径，准备后的CRM源码须与固定Git原字节一致；公共接入手册只从指定底座提交读取，不要求独立CRM仓库持有底座历史。命令不覆盖已有归档。迁移摘要随原字节核验，归档只收清单声明文件，不包含根 `docs/`、测试依赖、环境或用户数据。
 
-真实数据库迁移、独立宿主启动、浏览器操作、标准包安装/升级/恢复与多 Core 并存验收仍须取得各自证据；静态包检查或离线通过不表示这些步骤已完成。
+本次实库不代替完整签名 Auth、独立角色/RPC、多 Core 组合、渠道/模型、重启、浏览器和标准包安装/升级/恢复验收；这些边界沿原后继责任核定。没有运行包发布证据。
 
 ## 维护人工接管与明确恢复
 

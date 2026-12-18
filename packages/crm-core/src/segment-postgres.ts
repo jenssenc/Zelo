@@ -43,7 +43,7 @@ export class PostgresCrmSegments {
     const changed = previous ? await this.tx.$executeRaw`UPDATE "crm_customer_segments" SET revision=${value.revision},state=${value.state},value=CAST(${JSON.stringify(value)} AS JSONB)
       WHERE "tenant_id"=${this.tenantId} AND "owner_id"=${this.ownerId} AND id=${value.id} AND revision=${previous.revision}`
       : await this.tx.$executeRaw`INSERT INTO "crm_customer_segments" ("tenant_id",id,"owner_id",revision,state,"created_at",value)
-        VALUES (${this.tenantId},${value.id},${this.ownerId},${value.revision},${value.state},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        VALUES (${this.tenantId},${value.id},${this.ownerId},${value.revision},${value.state},(CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
     if (changed !== 1) throw new CrmError("revision_conflict", "分群提交前已变化");
   }
   async version(segmentId: string, version: number) {

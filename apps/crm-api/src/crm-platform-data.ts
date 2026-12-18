@@ -3,9 +3,12 @@
 import { ForbiddenException } from "@nestjs/common";
 import { empty, join, sqltag as sql } from "@prisma/client/runtime/library";
 import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
+import { createPostgresCoreDeploymentAdmission } from "@rental-os/core-host/postgres-deployment-admission";
 import type { CrmPlatformDataFactory } from "@rental-os/crm-core/platform-host";
 export function createCrmPlatformData<Tx extends CoreHostSqlTransaction>(): CrmPlatformDataFactory<Tx> {
   return tx => ({
+    // 原公共准入服务必须使用宿主的公共事实事务，Core 不把自身 Schema 的连接冒充公共读口。
+    readCrmDeploymentAdmission: () => createPostgresCoreDeploymentAdmission(tx).readCurrent("crm"),
     async lockServiceMember(member, readUser) {
         if (!tx || "$transaction" in tx) throw new ForbiddenException("服务读取必须在原事务内");
         const tenants = await tx.$queryRaw<Array<{ status: string }>>`SELECT status::text AS status FROM "Tenant" WHERE id=${member.tenantId} FOR UPDATE`;

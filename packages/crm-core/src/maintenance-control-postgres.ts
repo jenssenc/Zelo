@@ -83,7 +83,7 @@ export class PostgresCrmMaintenanceControls {
         VALUES (${this.tenantId},${value.id},${value.recipeId},${this.ownerId},1,'held',CAST(${JSON.stringify(value)} AS JSONB))`;
     if (changed !== 1) throw new CrmError("revision_conflict", "人工控制提交前已变化");
     await this.tx.$executeRaw`INSERT INTO "crm_maintenance_takeover_versions" ("tenant_id","takeover_id","recipe_id","owner_id",revision,"recorded_at",value)
-      VALUES (${this.tenantId},${value.id},${value.recipeId},${this.ownerId},${value.revision},${new Date(value.resumedAt ?? value.takenAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+      VALUES (${this.tenantId},${value.id},${value.recipeId},${this.ownerId},${value.revision},(CAST(${new Date(value.resumedAt ?? value.takenAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
   }
   async history(recipeId: string) {
     const rows = await this.tx.$queryRaw<Array<{ id: string; revision: number | bigint; value: unknown }>>`

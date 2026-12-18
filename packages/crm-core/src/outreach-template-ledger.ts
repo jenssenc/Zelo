@@ -12,7 +12,7 @@ export class PostgresCrmOutreachTemplateFacts<Tx extends CoreHostSqlTransaction>
   async version(value: CrmAnyOutreachTemplate) {
     if (value.ownerId !== this.ownerId) throw new CrmError("denied", "模板版本不在原本人范围");
     if (await this.tx.$executeRaw`INSERT INTO "crm_outreach_template_versions" ("tenant_id","authorization_id",revision,"actor_id",at,value)
-      VALUES (${this.tenantId},${value.id},${value.revision},${this.ownerId},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
+      VALUES (${this.tenantId},${value.id},${value.revision},${this.ownerId},(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
       throw new CrmError("state_conflict", "原模板版本未保存");
   }
   async consumedIntents(id: string) {
@@ -33,7 +33,7 @@ export class PostgresCrmOutreachTemplateFacts<Tx extends CoreHostSqlTransaction>
     if (await this.tx.$executeRaw`INSERT INTO "crm_outreach_template_uses"
       ("tenant_id","authorization_id","source_key","intent_id","operation_id","published_revision","definition_hash",at,value)
       VALUES (${this.tenantId},${value.authorizationId},${value.sourceKey},${value.intentId},${value.operationId},${value.publishedRevision},
-        ${value.definitionHash},${new Date(value.at)},CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
+        ${value.definitionHash},(CAST(${new Date(value.at)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
       throw new CrmError("state_conflict", "原模板总额度未占用");
   }
   async receipt(id: string) {

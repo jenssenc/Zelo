@@ -32,7 +32,7 @@ export class PostgresCrmLeadOutreachTemplateStore<Tx extends PlatformCoreTransac
   async list(query: CrmLeadOutreachTemplateQuery) {
     const rows = await this.tx.$queryRaw<CrmLeadOutreachTemplateRow[]>(sql`SELECT ${crmLeadOutreachTemplateColumns} FROM "crm_outreach_templates"
       WHERE "tenant_id"=${this.access.tenantId} AND "lead_id"=${this.request.leadId} AND "owner_id"=${this.access.userId}
-        ${query.before ? sql`AND ("created_at"<${new Date(query.before.createdAt)} OR "created_at"=${new Date(query.before.createdAt)} AND id<${query.before.id})` : empty}
+        ${query.before ? sql`AND ("created_at"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "created_at"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${query.before.id})` : empty}
       ORDER BY "created_at" DESC,id DESC LIMIT ${query.limit + 1}`);
     return rows.map(row => decodeCrmLeadOutreachTemplate(row, this.access.userId, this.request.leadId));
   }
@@ -52,7 +52,7 @@ export class PostgresCrmLeadOutreachTemplateStore<Tx extends PlatformCoreTransac
     if (await this.tx.$executeRaw`INSERT INTO "crm_outreach_templates"
       ("tenant_id",id,"customer_id","contact_id","point_id","lead_id","lead_point_id","owner_id",state,revision,"definition_hash","created_at","expires_at",value)
       VALUES (${this.access.tenantId},${value.id},NULL,NULL,NULL,${value.definition.leadId},${value.definition.pointId},${value.ownerId},
-        ${value.state},${value.revision},${value.definitionHash},${new Date(value.createdAt)},${new Date(value.definition.expiresAt)},CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
+        ${value.state},${value.revision},${value.definitionHash},(CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${new Date(value.definition.expiresAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
       throw new CrmError("state_conflict", "原线索模板未写入");
     await this.facts.version(value);
   }

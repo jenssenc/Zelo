@@ -29,7 +29,7 @@ export async function readCrmCustomerLastContact(tx: CoreHostSqlTransaction, ten
   const activityRows = await tx.$queryRaw<Array<{ id: string; revision: number | bigint; occurredAt: Date; objectType: string; objectId: string; value: unknown }>>(sql`
     SELECT a.id,a.revision,a."occurred_at" AS "occurredAt",a."object_type" AS "objectType",a."object_id" AS "objectId",a.value
     FROM "crm_manual_activities" a
-    WHERE a."tenant_id"=${tenantId} AND a.revoked=FALSE AND a."occurred_at"<=${at}
+    WHERE a."tenant_id"=${tenantId} AND a.revoked=FALSE AND a."occurred_at"<=(CAST(${at} AS TIMESTAMPTZ) AT TIME ZONE 'UTC')
       AND (a.value #>> '{recordedAt}')<=${at.toISOString()}
       AND ((a."object_type"='customer' AND a."object_id"=${customerId}) OR (a."object_type"='opportunity' AND EXISTS (
         SELECT 1 FROM "crm_opportunities" o WHERE o."tenant_id"=a."tenant_id" AND o.id=a."object_id" AND o."customer_id"=${customerId} AND o."owner_id"=${ownerId})))
@@ -45,7 +45,7 @@ export async function readCrmCustomerLastContact(tx: CoreHostSqlTransaction, ten
   const [feedbackRow] = await tx.$queryRaw<Array<{ id: string; occurredAt: Date; value: unknown }>>`
     SELECT id,"occurred_at" AS "occurredAt",value FROM "crm_outreach_feedback"
     WHERE "tenant_id"=${tenantId} AND "customer_id"=${customerId} AND "owner_id"=${ownerId} AND kind='reply'
-      AND "occurred_at"<=${at} AND "recorded_at"<=${at} ORDER BY "occurred_at" DESC,id DESC LIMIT 1`;
+      AND "occurred_at"<=(CAST(${at} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND "recorded_at"<=(CAST(${at} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') ORDER BY "occurred_at" DESC,id DESC LIMIT 1`;
   if (feedbackRow) {
     const feedback = CrmOutreachFeedbackSchema.parse(json(feedbackRow.value));
     if (feedback.id !== feedbackRow.id || feedback.report.kind !== "reply" || feedback.report.customerId !== customerId

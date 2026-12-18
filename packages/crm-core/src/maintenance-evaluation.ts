@@ -42,7 +42,7 @@ export async function readCrmMaintenanceMatches(tx: CoreHostSqlTransaction, tena
     } else if (scenario.kind === "follow-up-due") {
       const rows = await tx.$queryRaw<Array<{ id: string; revision: number | bigint; dueAt: Date; value: unknown }>>`
         SELECT id,revision,"due_at" AS "dueAt",value FROM "crm_customer_tasks" WHERE "tenant_id"=${tenantId} AND "customer_id"=${customer.customerId}
-          AND "assignee_id"=${ownerId} AND state='pending' AND "due_at"<=${at} ORDER BY "due_at",id LIMIT 101 FOR UPDATE`;
+          AND "assignee_id"=${ownerId} AND state='pending' AND "due_at"<=(CAST(${at} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') ORDER BY "due_at",id LIMIT 101 FOR UPDATE`;
       if (rows.length > 100) throw new CrmError("state_conflict", "当前到期待办超过维护上限");
       for (const row of rows) {
         const task = CrmCustomerTaskSchema.parse(json(row.value));

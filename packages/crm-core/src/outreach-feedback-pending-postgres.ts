@@ -82,7 +82,7 @@ export class PostgresCrmOutreachPending<Tx extends PlatformCoreTransaction> {
       "source_key",fingerprint,"destination_key",kind,state,revision,"recorded_at","linked_feedback_id",value ${this.leadRecordsAvailable ? sql`,"lead_id"` : empty})
       VALUES (${this.tenantId},${value.id},${"customerId" in report ? report.customerId : null},${"customerId" in report ? report.contactId ?? null : null},
         ${principal.ownerUserId},${principal.serviceId},${sourceKey},${fingerprint},
-        ${crmContactDestinationKey("email", normalizeCrmContactPoint("email", report.recipient))},${report.kind},${value.state},1,${at},
+        ${crmContactDestinationKey("email", normalizeCrmContactPoint("email", report.recipient))},${report.kind},${value.state},1,(CAST(${at} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),
         ${value.resolution?.receipt.eventId ?? null},CAST(${JSON.stringify(value)} AS JSONB)
         ${this.leadRecordsAvailable ? sql`,${"leadId" in report ? report.leadId : null}` : empty})`) !== 1) throw new CrmError("state_conflict", "原待核报告未提交");
     await serviceAudit(this.tx, this.tenantId, null, "crm.outreach.feedback-pending", principal.serviceId,
@@ -129,7 +129,7 @@ export class PostgresCrmOutreachPending<Tx extends PlatformCoreTransaction> {
       AND "owner_id"=${ownerId} AND ${this.relation(scope)}
       ${query.kind ? sql`AND kind=${query.kind}` : empty} ${query.state ? sql`AND state=${query.state}` : empty}
       ${query.intentId ? sql`AND (value #>> '{report,intentId}')=${query.intentId}` : empty}
-      ${query.before ? sql`AND ("recorded_at"<${new Date(query.before.createdAt)} OR "recorded_at"=${new Date(query.before.createdAt)} AND id<${query.before.id})` : empty}
+      ${query.before ? sql`AND ("recorded_at"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "recorded_at"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${query.before.id})` : empty}
       ORDER BY "recorded_at" DESC,id DESC LIMIT ${query.limit + 1}`);
     return rows.map(row => this.decode(row));
   }

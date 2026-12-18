@@ -17,7 +17,7 @@ export const CRM_AGENT_GOAL_HTTP = {
   agentGoalQuery: { ...read, method: "POST", path: "agent/goals/query", body: CrmAgentGoalQuerySchema, response: CrmAgentGoalPageSchema, summary: "读取本人当前获权的Agent目标草稿" },
   agentGoalRead: { ...read, method: "GET", path: "agent/goals/:goalId", params: goal, response: CrmAgentGoalReadSchema, summary: "重核原范围读取目标和候选计划" },
   agentGoalCreate: { ...write, path: "agent/goals", body: CreateCrmAgentGoalSchema, response: CrmAgentGoalReceiptSchema, summary: "保存本人自然语言目标草稿与缺项" },
-  agentGoalUpdate: { ...write, path: "agent/goals/:goalId", params: goal, body: SaveCrmAgentGoalSchema, response: CrmAgentGoalReceiptSchema, summary: "按原修订更新目标，旧计划保留历史" },
+  agentGoalUpdate: { ...write, path: "agent/goals/:goalId/update", params: goal, body: SaveCrmAgentGoalSchema, response: CrmAgentGoalReceiptSchema, summary: "按原修订更新目标，旧计划保留历史" },
   agentGoalAnswer: { ...write, path: "agent/goals/:goalId/input", params: goal, body: AnswerCrmAgentGoalSchema,
     response: CrmAgentGoalReceiptSchema, summary: "按原问题和修订补充结构字段，不凭回答授执行权" },
   agentGoalPlan: { ...write, path: "agent/goals/:goalId/plan", params: goal, body: SaveCrmAgentPlanSchema, response: CrmAgentGoalReceiptSchema, summary: "保存范围内有界无环的研究计划候选" },

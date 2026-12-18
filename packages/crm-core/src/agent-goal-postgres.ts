@@ -29,7 +29,7 @@ export class PostgresCrmAgentGoals {
   async list(before: z.infer<typeof CrmAgentGoalCursorSchema> | undefined, archived: boolean, limit: number) {
     const rows = await this.tx.$queryRaw<Array<{ value: unknown }>>(sql`SELECT value FROM "crm_agent_goals"
       WHERE "tenant_id"=${this.tenantId} AND "owner_id"=${this.ownerId} ${archived ? empty : sql`AND state='draft'`}
-      ${before ? sql`AND ("created_at"<${new Date(before.createdAt)} OR "created_at"=${new Date(before.createdAt)} AND id<${before.id})` : empty}
+      ${before ? sql`AND ("created_at"<(CAST(${new Date(before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "created_at"=(CAST(${new Date(before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${before.id})` : empty}
       ORDER BY "created_at" DESC,id DESC LIMIT ${limit}`);
     return rows.map(row => this.checked(row.value));
   }
@@ -46,10 +46,10 @@ export class PostgresCrmAgentGoals {
     const changed = previous ? await this.tx.$executeRaw`UPDATE "crm_agent_goals" SET revision=${value.revision},state=${value.state},value=CAST(${JSON.stringify(value)} AS JSONB)
       WHERE "tenant_id"=${this.tenantId} AND "owner_id"=${this.ownerId} AND id=${value.id} AND revision=${previous.revision}`
       : await this.tx.$executeRaw`INSERT INTO "crm_agent_goals" ("tenant_id",id,"owner_id",revision,state,"created_at",value)
-        VALUES (${this.tenantId},${value.id},${this.ownerId},${value.revision},${value.state},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        VALUES (${this.tenantId},${value.id},${this.ownerId},${value.revision},${value.state},(CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
     if (changed !== 1) throw new CrmError("revision_conflict", "目标提交前已变化");
     if (await this.tx.$executeRaw`INSERT INTO "crm_agent_goal_versions" ("tenant_id","goal_id",revision,action,"recorded_at","plan_version",value)
-      VALUES (${this.tenantId},${value.id},${value.revision},${action},${new Date(value.updatedAt)},${value.plan?.version ?? null},CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
+      VALUES (${this.tenantId},${value.id},${value.revision},${action},(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),${value.plan?.version ?? null},CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
       throw new CrmError("state_conflict", "原目标快照未保存");
   }
   async original(operationId: string, fingerprint?: string) {

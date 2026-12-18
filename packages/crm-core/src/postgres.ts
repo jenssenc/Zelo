@@ -3,15 +3,14 @@ import { crmPlatformData } from "./platform-data-port";
  * CRM 自有 PostgreSQL 持久化。授权先由宿主锁定，再锁设置行；业务、收据与审计同事务。
  * 初始化复用宿主绑定事务，不新建公共身份或修改底座数据模型。
  */
-import { createHash } from "node:crypto";
-import { empty, join, sqltag as sql } from "@prisma/client/runtime/library";
-import type { CorePhysicalDataObservation, CoreRemovalAssessment } from "@rental-os/core-contracts";
+import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import type { CoreRemovalAssessment } from "@rental-os/core-contracts";
 import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { CRM_DATA_VERSION, CrmError, CrmIdSchema, CrmMemberIdSchema, CrmPipelinePublicationSchema, CrmPipelineSchema, CrmRevisionSchema, CrmSettingsSchema,
   type CrmPipeline, type CrmPipelinePublication, type CrmSettings } from "./contracts";
 import type { CrmAccess, CrmExecution, CrmExecutionRequest, CrmRepository, CrmStoredReceipt } from "./ports";
 import { readCrmCurrentPhysicalData } from "./data-plan";
-export { readCrmCurrentPhysicalData as readCrmPhysicalData } from "./data-plan";
+export { readCrmCurrentPhysicalData as readCrmPhysicalData, readCrmSettingsPhysicalData } from "./data-plan";
 
 export type CrmSqlTransaction = CoreHostSqlTransaction;
 interface SettingsRow {
@@ -91,9 +90,9 @@ export class PostgresCrmRepository implements CrmRepository {
     const insertedFlow = await this.tx.$executeRaw`INSERT INTO "crm_pipeline_versions" ("tenant_id", version, definition)
       VALUES (${this.tenantId}, ${flow.version}, CAST(${JSON.stringify(flow)} AS JSONB))`;
     const insertedPublication = await this.tx.$executeRaw`INSERT INTO "crm_pipeline_publications" ("tenant_id",version,"operator_id","published_at",reason)
-      VALUES (${this.tenantId},${flow.version},${record.operatorId},${new Date(record.publishedAt)},${record.reason})`;
+      VALUES (${this.tenantId},${flow.version},${record.operatorId},(CAST(${new Date(record.publishedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),${record.reason})`;
     const changed = await this.tx.$executeRaw`UPDATE "crm_settings" SET "pipeline_version" = ${flow.version}, revision = ${value.revision},
-      "updated_by" = ${record.operatorId}, "updated_at" = ${new Date(record.publishedAt)}
+      "updated_by" = ${record.operatorId}, "updated_at" = (CAST(${new Date(record.publishedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC')
       WHERE "tenant_id" = ${this.tenantId} AND revision = ${previousRevision} AND "pipeline_version" = ${flow.version - 1}`;
     if (insertedFlow !== 1 || insertedPublication !== 1 || changed !== 1)
       throw new CrmError("revision_conflict", "原流程或配置修订已变化，请重新读取");
@@ -110,7 +109,7 @@ export class PostgresCrmRepository implements CrmRepository {
     await this.tx.$executeRaw`INSERT INTO "crm_settings"
       ("tenant_id", "time_zone", "default_currency", "default_source_id", sources, revision, "pipeline_version", "created_by", "updated_by", "created_at", "updated_at")
       VALUES (${this.tenantId}, ${value.timeZone}, ${value.defaultCurrency}, ${value.defaultSourceId}, CAST(${JSON.stringify(value.sources)} AS JSONB), ${value.revision}, ${value.pipelineVersion},
-        ${value.createdBy}, ${value.updatedBy}, ${new Date(value.createdAt)}, ${new Date(value.updatedAt)})`;
+        ${value.createdBy}, ${value.updatedBy}, (CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'), (CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'))`;
   }
 
   async updateSettings(settings: CrmSettings, expectedRevision: number): Promise<void> {
@@ -121,7 +120,7 @@ export class PostgresCrmRepository implements CrmRepository {
       throw new CrmError("revision_conflict", "CRM 配置必须按原修订递增");
     const changed = await this.tx.$executeRaw`UPDATE "crm_settings" SET "time_zone" = ${value.timeZone},
       "default_currency" = ${value.defaultCurrency}, revision = ${value.revision}, "updated_by" = ${value.updatedBy},
-      "updated_at" = ${new Date(value.updatedAt)}
+      "updated_at" = (CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC')
       WHERE "tenant_id" = ${this.tenantId} AND revision = ${expectedRevision} AND "pipeline_version" = ${value.pipelineVersion}`;
     if (changed !== 1) throw new CrmError("revision_conflict", "CRM 配置已变化，请重新读取后操作");
   }
@@ -179,124 +178,6 @@ export function createPostgresCrmExecution<Tx extends CrmSqlTransaction>(client:
   } };
 }
 
-/** 只接受本版数值范围约束的有限语法，不能通过去括号把不同布尔表达式误判为等价。 */
-function numericCheck(clause: string): string | undefined {
-  if (clause.length > 2048) return;
-  const matches = [...clause.matchAll(/\s+|`(?:version|revision|pipeline_version)`|[a-z_]+|[0-9]+|>=|<=|[()]/gi)];
-  if (matches.map(([token]) => token).join("") !== clause) return;
-  const tokens = matches.map(([token]) => token.replace(/`/g, "").toLowerCase()).filter(token => !/^\s+$/.test(token));
-  type Node = string | Node[];
-  let offset = 0, depth = 0;
-  const take = (expected: string) => { if (tokens[offset++] !== expected) throw new Error("unsupported check"); };
-  const operand = (): Node => {
-    if (tokens[offset] === "(") {
-      if (++depth > 32) throw new Error("unsupported check");
-      take("("); const result = expression(); take(")"); depth--; return result;
-    }
-    const token = tokens[offset++];
-    if (!token || !/^(?:version|revision|pipeline_version|[0-9]+)$/.test(token)) throw new Error("unsupported check");
-    return token;
-  };
-  const comparison = (): Node => {
-    const left = operand(), operator = tokens[offset];
-    if (operator === "between") {
-      take("between"); const lower = operand(); take("and"); const upper = operand();
-      return ["and", [">=", left, lower], ["<=", left, upper]];
-    }
-    if (operator === ">=" || operator === "<=") { offset++; return [operator, left, operand()]; }
-    return left;
-  };
-  const expression = (): Node => {
-    let result = comparison();
-    while (tokens[offset] === "and") { take("and"); result = ["and", result, comparison()]; }
-    return result;
-  };
-  try { const result = expression(); return offset === tokens.length ? JSON.stringify(result) : undefined; }
-  catch { return; }
-}
-
-/** 读取真实 PostgreSQL 元数据核定本版结构，零 DDL；迁移账和业务配置就绪仍由各自原入口检查。 */
-export async function readCrmSettingsPhysicalData(reader: Pick<CrmSqlTransaction, "$queryRaw">,
-  clock: () => Date = () => new Date()): Promise<CorePhysicalDataObservation | undefined> {
-  const names = ["crm_pipeline_versions", "crm_settings", "crm_setting_operations"];
-  const [tables, columns, indexes, checks, foreignKeys] = await Promise.all([
-    reader.$queryRaw<Array<{ tableName: string; engine: string; collation: string }>>(sql`
-      SELECT TABLE_NAME AS "tableName", ENGINE AS engine, TABLE_COLLATION AS collation FROM "information_schema".TABLES
-      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${join(names)}) ORDER BY TABLE_NAME`),
-    reader.$queryRaw<Array<{ tableName: string; name: string; type: string; nullable: string; collation: string | null; extra: string }>>(sql`
-      SELECT TABLE_NAME AS "tableName", COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE AS nullable, COLLATION_NAME AS collation, EXTRA AS extra
-      FROM "information_schema".COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${join(names)}) ORDER BY TABLE_NAME, ORDINAL_POSITION`),
-    reader.$queryRaw<Array<{ tableName: string; name: string; position: number | bigint; columnName: string; nonUnique: number | bigint; prefix: number | bigint | null; direction: string }>>(sql`
-      SELECT TABLE_NAME AS "tableName", INDEX_NAME AS name, SEQ_IN_INDEX AS position, COLUMN_NAME AS "columnName",
-        NON_UNIQUE AS "nonUnique", SUB_PART AS prefix, COLLATION AS direction FROM "information_schema".STATISTICS
-      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${join(names)}) ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`),
-    reader.$queryRaw<Array<{ tableName: string; name: string; enforced: string; clause: string }>>(sql`
-      SELECT t.TABLE_NAME AS "tableName", t.CONSTRAINT_NAME AS name, t.ENFORCED AS enforced, c.CHECK_CLAUSE AS clause
-      FROM "information_schema".TABLE_CONSTRAINTS t JOIN "information_schema".CHECK_CONSTRAINTS c
-        ON c.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME = t.CONSTRAINT_NAME
-      WHERE t.CONSTRAINT_SCHEMA = DATABASE() AND t.TABLE_NAME IN (${join(names)}) AND t.CONSTRAINT_TYPE = 'CHECK'
-      ORDER BY t.TABLE_NAME, t.CONSTRAINT_NAME`),
-    reader.$queryRaw<Array<{ tableName: string; name: string; position: number | bigint; columnName: string; targetTable: string; targetColumn: string; sameSchema: number | bigint; deleteRule: string; updateRule: string }>>(sql`
-      SELECT k.TABLE_NAME AS "tableName", k.CONSTRAINT_NAME AS name, k.ORDINAL_POSITION AS position, k.COLUMN_NAME AS "columnName",
-        k.REFERENCED_TABLE_NAME AS "targetTable", k.REFERENCED_COLUMN_NAME AS "targetColumn",
-        (k.REFERENCED_TABLE_SCHEMA = DATABASE()) AS "sameSchema", r.DELETE_RULE AS "deleteRule", r.UPDATE_RULE AS "updateRule"
-      FROM "information_schema".KEY_COLUMN_USAGE k JOIN "information_schema".REFERENTIAL_CONSTRAINTS r
-        ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
-      WHERE k.CONSTRAINT_SCHEMA = DATABASE() AND k.TABLE_NAME IN (${join(names)}) AND k.REFERENCED_TABLE_NAME IS NOT NULL
-      ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION`)
-  ]);
-  if (tables.length !== names.length || names.some(name => !tables.some(table => table.tableName === name))
-    || tables.some(table => table.engine !== "InnoDB" || table.collation !== "utf8mb4_bin")) return;
-  const expectedColumns: Record<string, Array<[string, string]>> = {
-    crm_pipeline_versions: [["tenant_id", "varchar(36)"], ["version", "bigint unsigned"], ["definition", "json"]],
-    crm_settings: [["tenant_id", "varchar(36)"], ["time_zone", "varchar(80)"], ["default_currency", "char(3)"], ["default_source_id", "varchar(36)"], ["sources", "json"], ["revision", "bigint unsigned"],
-      ["pipeline_version", "bigint unsigned"], ["created_by", "varchar(36)"], ["updated_by", "varchar(36)"], ["created_at", "datetime(3)"], ["updated_at", "datetime(3)"]],
-    crm_setting_operations: [["tenant_id", "varchar(36)"], ["operation_id", "varchar(36)"], ["actor_id", "varchar(36)"], ["fingerprint", "char(64)"], ["result", "json"]]
-  };
-  for (const [table, expected] of Object.entries(expectedColumns)) {
-    const actual = columns.filter(column => column.tableName === table);
-    if (actual.length !== expected.length || expected.some(([name, type], i) => {
-      const column = actual[i];
-      return column.name !== name || column.type !== type || column.nullable !== "NO" || column.extra !== ""
-        || column.collation !== (/^(?:varchar|char)\(/.test(type) ? "utf8mb4_bin" : null);
-    })) return;
-  }
-  const expectedIndexes: Array<[string, string, string[], number]> = [
-    ["crm_pipeline_versions", "PRIMARY", ["tenant_id", "version"], 0],
-    ["crm_settings", "PRIMARY", ["tenant_id"], 0],
-    ["crm_settings", "crm_settings_pipeline", ["tenant_id", "pipeline_version"], 1],
-    ["crm_setting_operations", "PRIMARY", ["tenant_id", "operation_id"], 0]
-  ];
-  for (const [table, name, expected, nonUnique] of expectedIndexes) {
-    const actual = indexes.filter(index => index.tableName === table && index.name === name);
-    if (actual.length !== expected.length || actual.some((index, i) => Number(index.position) !== i + 1 || index.columnName !== expected[i]
-      || Number(index.nonUnique) !== nonUnique || index.prefix !== null || index.direction !== "A")) return;
-  }
-  if (indexes.some(index => Number(index.nonUnique) === 0 && !expectedIndexes.some(([table, name]) => index.tableName === table && index.name === name))) return;
-  const expectedChecks = [
-    ["crm_pipeline_versions", "crm_pipeline_version_valid", "version"],
-    ["crm_settings", "crm_settings_revision_valid", "revision"],
-    ["crm_settings", "crm_settings_pipeline_valid", "pipeline_version"]
-  ];
-  if (checks.length !== expectedChecks.length || expectedChecks.some(([table, name, field]) => {
-    const check = checks.find(value => value.tableName === table && value.name === name);
-    return !check || check.enforced !== "YES"
-      || numericCheck(check.clause) !== JSON.stringify(["and", [">=", field, "1"], ["<=", field, "9007199254740991"]]);
-  })) return;
-  const expectedKeys: Array<[string, string, string[], string, string[]]> = [
-    ["crm_settings", "crm_settings_pipeline_fk", ["tenant_id", "pipeline_version"], "crm_pipeline_versions", ["tenant_id", "version"]],
-    ["crm_setting_operations", "crm_setting_operations_settings_fk", ["tenant_id"], "crm_settings", ["tenant_id"]]
-  ];
-  if (foreignKeys.length !== 3 || expectedKeys.some(([table, name, fields, target, targetFields]) => {
-    const actual = foreignKeys.filter(key => key.tableName === table && key.name === name);
-    return actual.length !== fields.length || actual.some((key, i) => Number(key.position) !== i + 1 || key.columnName !== fields[i]
-      || key.targetTable !== target || key.targetColumn !== targetFields[i] || Number(key.sameSchema) !== 1
-      || !["RESTRICT", "NO ACTION"].includes(key.deleteRule) || !["RESTRICT", "NO ACTION"].includes(key.updateRule));
-  })) return;
-  return { version: "0.1.0", observedAt: clock().toISOString(),
-    sha256: createHash("sha256").update(JSON.stringify({ tables, columns, indexes, checks, foreignKeys },
-      (_key, value) => typeof value === "bigint" ? value.toString() : value)).digest("hex") };
-}
 
 /** 停用不清空配置或历史；移除代码必须保留受权的配置、流程版本与原收据读取实现。 */
 export async function readCrmRemoval(reader: Pick<CrmSqlTransaction, "$queryRaw">, tenantId?: string): Promise<CoreRemovalAssessment> {

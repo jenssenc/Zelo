@@ -65,7 +65,7 @@ export async function reserveCrmOutreachDispatch<Tx extends CoreHostSqlTransacti
   // 同一个查询跨客户、线索、规则和负责人计数；未决围栏/unknown一直占用，确认受理按原发生时间进入滚动窗口。
   const [count] = await tx.$queryRaw<Array<{ tenantCount: bigint | number; destinationCount: bigint | number | null }>>`SELECT COUNT(*)::int AS "tenantCount",
     COUNT(*) FILTER (WHERE "destination_key"=${snapshot.destinationKey} AND purpose=${snapshot.purpose})::int AS "destinationCount" FROM "crm_outreach_deliveries"
-    WHERE "tenant_id"=${tenantId} AND (state IN ('dispatch_fenced','unknown') OR state='accepted' AND "fenced_at">${since})`;
+    WHERE "tenant_id"=${tenantId} AND (state IN ('dispatch_fenced','unknown') OR state='accepted' AND "fenced_at">(CAST(${since} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'))`;
   const total = Number(count?.tenantCount), destinationCount = Number(count?.destinationCount ?? 0);
   if (!Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(destinationCount) || destinationCount < 0)
     throw new CrmError("state_conflict", "触达频控占用无法核定");
@@ -79,11 +79,11 @@ export async function reserveCrmOutreachDispatch<Tx extends CoreHostSqlTransacti
   const written = "leadId" in value ? await tx.$executeRaw`INSERT INTO "crm_outreach_deliveries"
     ("tenant_id","intent_id","customer_id","contact_id","lead_id","owner_id","operation_id","dispatch_key","destination_key",purpose,"content_hash",state,"fenced_at",value)
     VALUES (${tenantId},${value.intentId},NULL,NULL,${value.leadId},${value.ownerId},${value.operationId},${value.dispatchKey},${snapshot.destinationKey},
-      ${snapshot.purpose},${value.contentHash},${value.state},${now},CAST(${JSON.stringify(value)} AS JSONB))`
+      ${snapshot.purpose},${value.contentHash},${value.state},(CAST(${now} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`
     : await tx.$executeRaw`INSERT INTO "crm_outreach_deliveries"
       ("tenant_id","intent_id","customer_id","contact_id","owner_id","operation_id","dispatch_key","destination_key",purpose,"content_hash",state,"fenced_at",value)
       VALUES (${tenantId},${value.intentId},${value.customerId},${value.contactId ?? null},${value.ownerId},${value.operationId},${value.dispatchKey},
-        ${snapshot.destinationKey},${snapshot.purpose},${value.contentHash},${value.state},${now},CAST(${JSON.stringify(value)} AS JSONB))`;
+        ${snapshot.destinationKey},${snapshot.purpose},${value.contentHash},${value.state},(CAST(${now} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
   if (written !== 1) throw new CrmError("state_conflict", "原派发围栏未保存");
 }
 

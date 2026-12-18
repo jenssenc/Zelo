@@ -56,7 +56,7 @@ export class PostgresCrmAcquisition<Tx extends CoreHostSqlTransaction> {
   async listPlans(ownerId: string, query: z.infer<typeof CrmAcquisitionPlanQuerySchema>) {
     const rows = await this.tx.$queryRaw<PlanRow[]>(sql`SELECT ${plans} FROM "crm_acquisition_plans" WHERE "tenant_id"=${this.tenantId} AND "owner_id"=${ownerId}
       ${query.state ? sql`AND state=${query.state}` : empty}
-      ${query.before ? sql`AND ("created_at"<${new Date(query.before.createdAt)} OR "created_at"=${new Date(query.before.createdAt)} AND id<${query.before.id})` : empty}
+      ${query.before ? sql`AND ("created_at"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "created_at"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${query.before.id})` : empty}
       ORDER BY "created_at" DESC,id DESC LIMIT ${query.limit + 1}`);
     const values = rows.map(row => this.planValue(row));
     for (const value of values) await this.assertPublication(value);
@@ -68,7 +68,7 @@ export class PostgresCrmAcquisition<Tx extends CoreHostSqlTransaction> {
     if (!count || Number(count.total) >= 100) throw new CrmError("state_conflict", "本人活动获客计划已达有界容量，请先完成原计划");
     if (await this.tx.$executeRaw`INSERT INTO "crm_acquisition_plans" ("tenant_id",id,"owner_id",revision,state,"published_version",
       "candidate_count","report_count","created_at","updated_at",value) VALUES (${this.tenantId},${value.id},${value.ownerId},${value.revision},${value.state},NULL,
-      0,0,${new Date(value.createdAt)},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))` !== 1) throw new CrmError("state_conflict", "原获客草稿未保存");
+      0,0,(CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))` !== 1) throw new CrmError("state_conflict", "原获客草稿未保存");
   }
   async updatePlan(previous: CrmAcquisitionPlan, value: CrmAcquisitionPlan) {
     if (previous.id !== value.id || previous.ownerId !== value.ownerId || previous.createdAt !== value.createdAt || value.revision !== previous.revision + 1
@@ -77,7 +77,7 @@ export class PostgresCrmAcquisition<Tx extends CoreHostSqlTransaction> {
       throw new CrmError("state_conflict", "获客修订不能改归属、历史或重置累计额度");
     if (await this.tx.$executeRaw`UPDATE "crm_acquisition_plans" SET revision=${value.revision},state=${value.state},
       "published_version"=${value.publication?.version ?? null},"candidate_count"=${value.candidateCount},"report_count"=${value.reportCount},
-      "updated_at"=${new Date(value.updatedAt)},value=CAST(${JSON.stringify(value)} AS JSONB) WHERE "tenant_id"=${this.tenantId} AND id=${previous.id}
+      "updated_at"=(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${JSON.stringify(value)} AS JSONB) WHERE "tenant_id"=${this.tenantId} AND id=${previous.id}
         AND "owner_id"=${previous.ownerId} AND revision=${previous.revision}` !== 1) throw new CrmError("revision_conflict", "获客计划已变化");
   }
   async insertPublication(value: CrmAcquisitionPublication) {
@@ -143,7 +143,7 @@ export class PostgresCrmAcquisition<Tx extends CoreHostSqlTransaction> {
   async listCandidates(planId: string, ownerId: string, query: z.infer<typeof CrmAcquisitionCandidateQuerySchema>) {
     const rows = await this.tx.$queryRaw<CandidateRow[]>(sql`SELECT ${candidates} FROM "crm_acquisition_candidates"
       WHERE "tenant_id"=${this.tenantId} AND "plan_id"=${planId} AND "owner_id"=${ownerId} ${query.state ? sql`AND state=${query.state}` : empty}
-      ${query.before ? sql`AND ("created_at"<${new Date(query.before.createdAt)} OR "created_at"=${new Date(query.before.createdAt)} AND id<${query.before.id})` : empty}
+      ${query.before ? sql`AND ("created_at"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "created_at"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${query.before.id})` : empty}
       ORDER BY "created_at" DESC,id DESC LIMIT ${query.limit + 1}`);
     const values = rows.map(row => this.candidateValue(row));
     for (const value of values) { if (value.score) await this.scoringBasis(value); if (value.admissionRevision) await this.admissionBasis(value); }
@@ -158,7 +158,7 @@ export class PostgresCrmAcquisition<Tx extends CoreHostSqlTransaction> {
     if (await this.tx.$executeRaw`INSERT INTO "crm_acquisition_candidates" ("tenant_id",id,"plan_id","owner_id","published_version",revision,state,"service_id",
       "external_key","report_count","created_at","updated_at",value) VALUES (${this.tenantId},${value.id},${value.planId},${value.ownerId},${value.publishedVersion},
       ${value.revision},${value.state},${value.source.serviceId},${crmAcquisitionExternalKey(this.tenantId, value.source.serviceId, value.externalId)},
-      ${value.reportCount},${new Date(value.createdAt)},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
+      ${value.reportCount},(CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
       throw new CrmError("state_conflict", "原来源候选未保存");
   }
   async updateCandidate(previous: CrmAcquisitionCandidate, value: CrmAcquisitionCandidate) {
@@ -169,7 +169,7 @@ export class PostgresCrmAcquisition<Tx extends CoreHostSqlTransaction> {
       || previous.admissionRevision && (!value.admissionRevision || value.admissionRevision < previous.admissionRevision))
       throw new CrmError("state_conflict", "补全报告不能覆盖原字段、来源或归属");
     if (await this.tx.$executeRaw`UPDATE "crm_acquisition_candidates" SET revision=${value.revision},state=${value.state},"report_count"=${value.reportCount},
-      "updated_at"=${new Date(value.updatedAt)},value=CAST(${JSON.stringify(value)} AS JSONB) WHERE "tenant_id"=${this.tenantId} AND "plan_id"=${previous.planId}
+      "updated_at"=(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${JSON.stringify(value)} AS JSONB) WHERE "tenant_id"=${this.tenantId} AND "plan_id"=${previous.planId}
       AND id=${previous.id} AND "owner_id"=${previous.ownerId} AND revision=${previous.revision}` !== 1)
       throw new CrmError("revision_conflict", "来源候选已变化");
   }
@@ -232,12 +232,12 @@ export class PostgresCrmAcquisition<Tx extends CoreHostSqlTransaction> {
     if (await this.tx.$executeRaw`INSERT INTO "crm_acquisition_reports" ("tenant_id",id,"plan_id","owner_id","candidate_id","service_id","event_key",fingerprint,"recorded_at",value)
       VALUES (${this.tenantId},${value.id},${value.input.planId},${value.source.ownerUserId},${value.receipt.candidateId},${value.source.serviceId},
       ${crmAcquisitionEventKey(this.tenantId, value.source.serviceId, value.input.sourceEventId)},${crmAcquisitionReportFingerprint(this.tenantId, value.source.serviceId, value.input)},
-      ${new Date(value.recordedAt)},CAST(${JSON.stringify(value)} AS JSONB))` !== 1) throw new CrmError("state_conflict", "原来源报告未保存");
+      (CAST(${new Date(value.recordedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))` !== 1) throw new CrmError("state_conflict", "原来源报告未保存");
   }
   async listReports(planId: string, candidateId: string, ownerId: string, query: z.infer<typeof CrmAcquisitionReportQuerySchema>) {
     const rows = await this.tx.$queryRaw<ReportRow[]>(sql`SELECT ${reports} FROM "crm_acquisition_reports"
       WHERE "tenant_id"=${this.tenantId} AND "plan_id"=${planId} AND "candidate_id"=${candidateId} AND "owner_id"=${ownerId}
-      ${query.before ? sql`AND ("recorded_at"<${new Date(query.before.createdAt)} OR "recorded_at"=${new Date(query.before.createdAt)} AND id<${query.before.id})` : empty}
+      ${query.before ? sql`AND ("recorded_at"<(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') OR "recorded_at"=(CAST(${new Date(query.before.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC') AND id<${query.before.id})` : empty}
       ORDER BY "recorded_at" DESC,id DESC LIMIT ${query.limit + 1}`);
     return rows.map(row => this.reportValue(row));
   }

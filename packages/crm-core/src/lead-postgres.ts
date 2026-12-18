@@ -204,7 +204,7 @@ export function createPostgresCrmLeadExecution<Tx extends PlatformCoreTransactio
           throw new CrmError("denied", "线索创建不符合当前本人范围");
         const inserted = await tx.$executeRaw`INSERT INTO "crm_leads" ("tenant_id",id,"owner_id",state,archived,revision,name,kind,"source_id",demand,"created_at","updated_at",value)
           VALUES (${tenantId},${value.id},${value.ownerId},${value.state},${value.archived},${value.revision},${value.name},${value.kind},${value.sourceId},${value.demand},
-            ${new Date(value.createdAt)},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+            (CAST(${new Date(value.createdAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),CAST(${JSON.stringify(value)} AS JSONB))`;
         if (inserted !== 1) throw new CrmError("state_conflict", "线索未保存");
       },
       async update(input, previous) {
@@ -216,7 +216,7 @@ export function createPostgresCrmLeadExecution<Tx extends PlatformCoreTransactio
           || value.state !== previous.state && ["invalid", "converted"].includes(value.state)))
           await requireCrmLeadOutreachSettled(tx, tenantId, previous.id, Boolean(access.leadOutreachDeliveryAvailable), Boolean(access.leadOutreachFeedbackAvailable), Boolean(access.leadOutreachTemplatesAvailable), Boolean(access.leadOutreachRunsAvailable));
         const changed = await tx.$executeRaw`UPDATE "crm_leads" SET "owner_id"=${value.ownerId},state=${value.state},revision=${value.revision},
-          name=${value.name},kind=${value.kind},"source_id"=${value.sourceId},demand=${value.demand},"updated_at"=${new Date(value.updatedAt)},value=CAST(${JSON.stringify(value)} AS JSONB)
+          name=${value.name},kind=${value.kind},"source_id"=${value.sourceId},demand=${value.demand},"updated_at"=(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${JSON.stringify(value)} AS JSONB)
           WHERE "tenant_id"=${tenantId} AND id=${value.id} AND "owner_id" IS NOT DISTINCT FROM ${previous.ownerId} AND state=${previous.state}
             AND revision=${previous.revision} AND archived=FALSE`;
         if (changed !== 1) throw new CrmError("revision_conflict", "线索已被领取、转交或修改");
@@ -228,7 +228,7 @@ export function createPostgresCrmLeadExecution<Tx extends PlatformCoreTransactio
           || requestFingerprint({ ...value, revision: previous.revision, updatedAt: previous.updatedAt, updatedBy: previous.updatedBy }) !== requestFingerprint(previous))
           throw new CrmError("state_conflict", "纠错说明不能改写线索事实、归属或原转化结果");
         await lockOriginalConversion(tx, tenantId, previous);
-        const changed = await tx.$executeRaw`UPDATE "crm_leads" SET revision=${value.revision},"updated_at"=${new Date(value.updatedAt)},value=CAST(${JSON.stringify(value)} AS JSONB)
+        const changed = await tx.$executeRaw`UPDATE "crm_leads" SET revision=${value.revision},"updated_at"=(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${JSON.stringify(value)} AS JSONB)
           WHERE "tenant_id"=${tenantId} AND id=${value.id} AND COALESCE("history_owner_id","owner_id")=${userId}
             AND state='converted' AND revision=${previous.revision} AND archived=FALSE`;
         if (changed !== 1) throw new CrmError("revision_conflict", "线索历史在纠错提交前变化");
@@ -244,7 +244,7 @@ export function createPostgresCrmLeadExecution<Tx extends PlatformCoreTransactio
           throw new CrmError("state_conflict", "归档不能改写原线索状态、转化映射或未经核定的归属");
         if (previous.state === "converted") await lockOriginalConversion(tx, tenantId, previous);
         const changed = await tx.$executeRaw`UPDATE "crm_leads" SET archived=${value.archived},"owner_id"=${value.ownerId},revision=${value.revision},
-          "updated_at"=${new Date(value.updatedAt)},value=CAST(${JSON.stringify(value)} AS JSONB) WHERE "tenant_id"=${tenantId} AND id=${previous.id}
+          "updated_at"=(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${JSON.stringify(value)} AS JSONB) WHERE "tenant_id"=${tenantId} AND id=${previous.id}
           AND "owner_id" IS NOT DISTINCT FROM ${previous.ownerId} AND "history_owner_id" IS NOT DISTINCT FROM ${previous.historyOwnerId ?? null} AND state=${previous.state}
           AND archived=${previous.archived} AND revision=${previous.revision}`;
         if (changed !== 1) throw new CrmError("revision_conflict", "线索归档状态或当前归属在提交前变化");
@@ -260,7 +260,7 @@ export function createPostgresCrmLeadExecution<Tx extends PlatformCoreTransactio
         await lockOriginalConversion(tx, tenantId, previous);
         if (access.leadOutreachAvailable) await requireCrmLeadOutreachSettled(tx, tenantId, previous.id, Boolean(access.leadOutreachDeliveryAvailable), Boolean(access.leadOutreachFeedbackAvailable), Boolean(access.leadOutreachTemplatesAvailable), Boolean(access.leadOutreachRunsAvailable));
         const changed = await tx.$executeRaw`UPDATE "crm_leads" SET "history_owner_id"=${value.historyOwnerId},revision=${value.revision},
-          "updated_at"=${new Date(value.updatedAt)},value=CAST(${JSON.stringify(value)} AS JSONB) WHERE "tenant_id"=${tenantId} AND id=${value.id}
+          "updated_at"=(CAST(${new Date(value.updatedAt)} AS TIMESTAMPTZ) AT TIME ZONE 'UTC'),value=CAST(${JSON.stringify(value)} AS JSONB) WHERE "tenant_id"=${tenantId} AND id=${value.id}
           AND COALESCE("history_owner_id","owner_id")=${userId} AND state='converted' AND archived=FALSE AND revision=${previous.revision}`;
         if (changed !== 1) throw new CrmError("revision_conflict", "历史管理归属在提交前变化");
       },
