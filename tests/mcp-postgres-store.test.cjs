@@ -173,7 +173,7 @@ function sqlFixture() {
       async $queryRaw(parts, ...values) {
         const text = statement(parts, values);
         if (text.includes('FROM client_api_rate_buckets')) {
-          assert.match(text,/WHERE scopeKey = \? AND bucketStart = \? LIMIT 1 FOR UPDATE$/);
+          assert.match(text,/WHERE scopeKey = \? AND bucketStart = \(CAST\(\? AS TIMESTAMPTZ\) AT TIME ZONE 'UTC'\) LIMIT 1 FOR UPDATE$/);
           if (fixture.missingTrafficSchema) throw Error('explicit missing original rate table');
           const row=working.trafficBuckets[values[0]+'|'+values[1].getTime()];
           return fixture.badTrafficRow ? [] : row ? [{ count:row.count }] : [];
