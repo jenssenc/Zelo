@@ -2,6 +2,7 @@
  * 全包留在内存，未执行安装/迁移/发布，不为缺文件创建兼容占位。 */
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs');
 const path = require('node:path'), cp = require('node:child_process'), crypto = require('node:crypto'), Module = require('node:module');
+const ts = require('typescript');
 const root = path.resolve(__dirname, '../../..'), originalResolve = Module._resolveFilename;
 const inside = file => file === root || file.startsWith(root + path.sep);
 Module._resolveFilename = function(...args) {
@@ -29,6 +30,29 @@ test('MM 标准包只声明并携带完整 PG17 初始基线', async () => {
       sourceDirectory: 'packages/multimodal-core', platformSource: {repository, commit: platformSource}, platformTask: guide, host});
     const archive = readCoreArchive(packed.bytes, packed.sha256), inspection = inspectCorePackageFiles(archive.files, host);
     assert.equal(inspection.ok, true, JSON.stringify(inspection.issues));
+    const missingDependencies = []; let relativeReferences = 0, checkedModules = 0;
+    for (const [file, bytes] of archive.files) {
+      if (!/\.(?:js|ts|tsx)$/.test(file)) continue;
+      checkedModules++;
+      const imports = ts.preProcessFile(Buffer.from(bytes).toString('utf8'), true, true).importedFiles;
+      for (const {fileName: name} of imports) {
+        if (!name.startsWith('.')) continue;
+        relativeReferences++;
+        const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), name));
+        const stem = target.replace(/\.(?:js|jsx)$/, ''), declaration = file.endsWith('.d.ts');
+        const extensions = declaration ? ['.d.ts', '.ts', '.tsx'] : file.endsWith('.js') ? ['.js', '.json'] : ['.ts', '.tsx', '.d.ts', '.js', '.json'];
+        const candidates = [target, ...extensions.flatMap(extension => [stem + extension, stem + '/index' + extension])];
+        if (!candidates.some(candidate => archive.files.has(candidate))) missingDependencies.push({file, name});
+      }
+    }
+    assert.deepEqual(missingDependencies, [], '标准包须闭合全部本域源码、JS 与声明相对依赖');
+    const metadata = JSON.parse(Buffer.from(archive.files.get('package.json')).toString('utf8')), exported = [];
+    const collectExports = value => {if (typeof value === 'string') exported.push(value); else if (value && typeof value === 'object') Object.values(value).forEach(collectExports);};
+    collectExports(metadata.exports);
+    for (const file of [metadata.main, metadata.types, ...exported]) {
+      assert.equal(typeof file, 'string');
+      assert.equal(archive.files.has(file.replace(/^\.\//, '')), true, 'npm 正式出口资产缺失：' + file);
+    }
     const origin = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/postgres-origin.json'), 'utf8'));
     const migration = 'migrations/001-postgres-baseline.sql', declared = corePackageFiles(packed.manifest);
     assert.deepEqual(declared.filter(file => file.endsWith('.sql')), [migration]);
@@ -43,6 +67,7 @@ test('MM 标准包只声明并携带完整 PG17 初始基线', async () => {
     const unpackedBytes = [...archive.files.values()].reduce((total, value) => total + value.byteLength, 0);
     const tarBytes = 1024 + [...archive.files.values()].reduce((total, value) => total + 512 + Math.ceil(value.byteLength / 512) * 512, 0);
     console.log(JSON.stringify({coreSource, platformSource, packageSha256: packed.sha256, archiveBytes: packed.bytes.byteLength, unpackedBytes, tarBytes, files: packed.fileCount,
-      baselineSha256: origin.baselineSha256, registeredMigrations: 1, historicalSourceSqlAssetsExcluded: 26, packageInspection: 'passed', publication: 'not_executed'}));
+      baselineSha256: origin.baselineSha256, registeredMigrations: 1, historicalSourceSqlAssetsExcluded: 26,
+      checkedModules, relativeReferences, npmExportPaths: exported.length, packageInspection: 'passed', publication: 'not_executed'}));
   } finally {Module._resolveFilename = originalResolve;}
 });

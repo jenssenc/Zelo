@@ -989,7 +989,7 @@ export class MultimodalService {
       return { status: "recorded", receipt } as const;
     });
   }
-  submit(principal: CorePrincipal, input: unknown) {
+  submit(principal: CorePrincipal, input: unknown): Promise<Receipt> {
     const parsed = SubmitEnterprise.parse(input);
     return this.change(principal, "enterprise:submit", parsed, undefined, async (store, access) => {
       if (await store.findByCreditCode(parsed.creditCode)) throw new MultimodalError("state_conflict", "该主体已登记，请联系开通人员核对原申请");
@@ -1000,7 +1000,7 @@ export class MultimodalService {
       await store.insert(enterprise); return enterprise;
     });
   }
-  review(principal: CorePrincipal, id: string, input: unknown) {
+  review(principal: CorePrincipal, id: string, input: unknown): Promise<Receipt> {
     Id.parse(id); const parsed = ReviewEnterprise.parse(input);
     return this.change(principal, "onboarding:review", parsed, id, async (store, access) => {
       const enterprise = await this.visible(store, await store.find(id), access);
@@ -1011,7 +1011,7 @@ export class MultimodalService {
       await store.update(updated, parsed.expectedRevision); return updated;
     });
   }
-  resubmit(principal: CorePrincipal, id: string, input: unknown) {
+  resubmit(principal: CorePrincipal, id: string, input: unknown): Promise<Receipt> {
     Id.parse(id); const parsed = ResubmitEnterprise.parse(input);
     return this.change(principal, "enterprise:submit", parsed, id, async (store, access) => {
       const enterprise = await this.visible(store, await store.find(id), access);
@@ -1026,7 +1026,7 @@ export class MultimodalService {
       await store.update(updated, parsed.expectedRevision); return updated;
     });
   }
-  activate(principal: CorePrincipal, id: string, input: unknown) {
+  activate(principal: CorePrincipal, id: string, input: unknown): Promise<Receipt> {
     Id.parse(id); const parsed = ActivateEnterprise.parse(input);
     return this.change(principal, "onboarding:activate", parsed, id, async (store, access) => {
       const enterprise = await this.visible(store, await store.find(id), access);
@@ -1042,7 +1042,7 @@ export class MultimodalService {
       await store.update(updated, parsed.expectedRevision); return updated;
     }, parsed.administratorId);
   }
-  setAvailability(principal: CorePrincipal, id: string, input: unknown) {
+  setAvailability(principal: CorePrincipal, id: string, input: unknown): Promise<Receipt> {
     Id.parse(id); const parsed = SetEnterpriseAvailability.parse(input);
     return this.change(principal, "onboarding:suspend", parsed, id, async (store, access) => {
       const enterprise = await this.visible(store, await store.find(id), access);
