@@ -9,7 +9,7 @@ import { registerCoreAutomationActions, AutomationRuleDefinitionSchema, type Aut
 import { ActionInputSchema, BusinessComponentsError } from "@rental-os/core-contracts/business-components";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
-import { BusinessComponentsService, MysqlBusinessStateStore, businessDigest,
+import { BusinessComponentsService, PostgresBusinessStateStore, businessDigest,
   type BusinessTransaction } from "@rental-os/platform-server/business-components";
 import { AUTOMATION_TRANSACTION_OPTIONS, automationActionInput, parseAutomationJson, readAutomationExecution, readAutomationVersion, withAutomationDelegate,
   type AutomationCoreParticipants, type AutomationDatabase, type AutomationEventHandoff,
@@ -17,7 +17,7 @@ import { AUTOMATION_TRANSACTION_OPTIONS, automationActionInput, parseAutomationJ
 import type { PlatformCoreAccess, PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import { CORE_ID, CORE_VERSION, DATA_READABLE } from "./contracts";
 import { RECORD_OBJECT } from "./business-definition";
-import { ItemMysqlRepository, type SqlTransaction } from "./mysql";
+import { ItemPostgresRepository, type SqlTransaction } from "./postgres";
 import type { StoredReceipt } from "./service";
 
 /** 原Core操作键上限36；此同源确定映射在准备/执行/恢复中始终相同，不是失败后换键重发。 */
@@ -42,7 +42,7 @@ export function createRecordsAutomation<Tx extends Transaction>(input: {
         { id: "definitionRevision", type: "number", required: true, nullable: false }
       ] }] } }]);
   const active = new WeakMap<Tx, AutomationActionInvocation>();
-  const repository = (tx: Tx, tenantId: string) => new ItemMysqlRepository(tx, tenantId, async () => { throw new Error("records_receipt_read_only"); });
+  const repository = (tx: Tx, tenantId: string) => new ItemPostgresRepository(tx, tenantId, async () => { throw new Error("records_receipt_read_only"); });
   const context = <T>(tx: Tx, actor: AutomationActor, purpose: "business" | "original_receipt",
     work: (value: BusinessTransaction<Tx>) => Promise<T>) => withAutomationDelegate(tx, input.identities, actor, async user => {
       const check = async () => {
@@ -54,7 +54,7 @@ export function createRecordsAutomation<Tx extends Transaction>(input: {
         if (!binding || !isCoreVersionSupported(binding.dataVersion, DATA_READABLE)) throw new ForbiddenException("原记录绑定不可读");
       };
       await check();
-      const store = new MysqlBusinessStateStore(tx, CORE_ID, user.tenantId, RECORD_OBJECT.id, user.id);
+      const store = new PostgresBusinessStateStore(tx, CORE_ID, user.tenantId, RECORD_OBJECT.id, user.id);
       await store.lock();
       const allows = (permission: string) => hasEffectivePermission(user.permissions, permission);
       const value = await work({ native: tx, store, access: { tenantId: user.tenantId, userId: user.id, user, allows,
@@ -81,7 +81,7 @@ export function createRecordsAutomation<Tx extends Transaction>(input: {
   async function envelope(tx: Tx, receipt: StoredReceipt): Promise<CoreEventEnvelope> {
     const id = `records:${createHash("sha256").update(receipt.operationId).digest("hex")}`, invocation = active.get(tx);
     const existing = await tx.$queryRaw<Array<{ envelope: unknown }>>`
-      SELECT envelope FROM automation_events WHERE tenantId=${receipt.item.tenantId} AND id=${id}`;
+      SELECT "envelope" FROM automation_events WHERE "tenantId" = ${receipt.item.tenantId} AND "id" = ${id}`;
     const previous = existing[0] ? parseAutomationJson<CoreEventEnvelope>(existing[0].envelope) : undefined;
     const cause = invocation?.event;
     return { format: CORE_EVENT_FORMAT, id, tenantId: receipt.item.tenantId, coreId: CORE_ID, coreVersion: CORE_VERSION,
@@ -159,7 +159,7 @@ export function createRecordsAutomation<Tx extends Transaction>(input: {
       if (version.delegateUserId !== actor.userId) throw new ForbiddenException("仅原委托人可读该记录执行");
       let event: CoreEventEnvelope | null = null;
       if (execution.eventId) {
-        const rows = await tx.$queryRaw<Array<{ envelope: unknown }>>`SELECT envelope FROM automation_events WHERE tenantId=${actor.tenantId} AND id=${execution.eventId}`;
+        const rows = await tx.$queryRaw<Array<{ envelope: unknown }>>`SELECT "envelope" FROM automation_events WHERE "tenantId" = ${actor.tenantId} AND "id" = ${execution.eventId}`;
         if (rows.length !== 1) throw new ForbiddenException("原事件缺失");
         event = parseAutomationJson(rows[0].envelope);
         await eventFields(tx, actor, event!, purpose);

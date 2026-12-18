@@ -45,7 +45,7 @@ function policyFixture() {
         f.trace.push('sql:' + text); f.state.queries.push(text);
         return tx.aiScope.findMany({ where: { id: sql.values[0] }, select: { id: true } });
       }
-      if (text === 'SELECT revision FROM ai_task_plan_policies WHERE scopeId = ? AND sceneCode = ? AND sceneVersion = ? FOR UPDATE') {
+      if (text === 'SELECT revision FROM ai_task_plan_policies WHERE "scopeId" = ? AND "sceneCode" = ? AND "sceneVersion" = ? FOR UPDATE') {
         assert.equal(sql.values.length, 3);
         f.trace.push('sql:' + text); f.state.queries.push(text);
         return tx.aiTaskPlanPolicy.findMany({ where: { scopeId: sql.values[0], sceneCode: sql.values[1], sceneVersion: sql.values[2] },

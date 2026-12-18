@@ -256,23 +256,27 @@ export function postgresStructureFromMigrations(migrations: readonly string[]): 
 }
 
 /** 归一迁移 SQL 与 pg_get_constraintdef() 返回的 PostgreSQL CHECK 表达式。
- * 将 `BETWEEN a AND b` 与 `(x >= a AND x <= b)`、`x IN ('a','b')` 与 `x = ANY (ARRAY['a','b'])` 统一至同一结构表示。 */
+ * 将 `BETWEEN a AND b` 与 `(x >= a AND x <= b)`、`x IN ('a','b')` 与 `x = ANY (ARRAY['a','b'])`、
+ * 多层括号包裹的 `AND`/`OR`/`||`、函数调用、正则匹配与 JSONB 访问统一至同一结构表示。 */
 export function postgresCheckShape(clause: string): string | undefined {
   if (clause.length > 32_768) return;
   let text = clause.trim();
   if (/^CHECK\s*\(/i.test(text) && text.endsWith(")")) text = text.slice(text.indexOf("(") + 1, -1).trim();
+  // 先将 PG 显式数值转换字面量（如 '9223372036854775807'::bigint）还原为数字字面量
+  text = text.replace(/'([+-]?\d+)'::(?:bigint|integer|smallint|numeric|int[248]?)\b/gi, "$1");
   // 剥离 PostgreSQL 显式类型转换 ::text / ::character varying / ::bigint / ::text[] 等
-  text = text.replace(/::(?:character\s+varying|double\s+precision|[a-z_][a-z0-9_]*|"[^"]+")(?:\(\d+(?:,\d+)?\))?(?:\[\])?/gi, "");
-  // 统一把 pg_get_constraintdef 产生的 = ANY (ARRAY[...]) 还原为 IN (...)
-  text = text.replace(/=\s*ANY\s*\(\s*\(?\s*ARRAY\s*\[([^\]]+)\]\s*\)?\s*\)/gi, "IN ($1)");
-  // 将数字字符串字面量（如原 '9007199254740991'::bigint 剥离类型后的 '9007199254740991'）与整数在比较语境下对齐
+  text = text.replace(/::(?:character\s+varying|double\s+precision|timestamp(?:\(\d+\))?\s+(?:with|without)\s+time\s+zone|[a-z_][a-z0-9_]*|"[^"]+")(?:\(\d+(?:,\d+)?\))?(?:\[\])?/gi, "");
+  // 统一把 pg_get_constraintdef 产生的 = ANY (ARRAY[...]) 与 = ANY ((ARRAY[...])) 还原为 IN (...)（严格成对匹配括号）
+  text = text.replace(/=\s*ANY\s*\(\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)\s*\)/gi, "IN ($1)");
+  text = text.replace(/=\s*ANY\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)/gi, "IN ($1)");
+  // 将数字字符串字面量在比较语境下对齐
   text = text.replace(/(<=|>=|<|>|=)\s*'([+-]?\d+)'/g, "$1 $2");
   // 将双引号简单标识符去引号，并把 BETWEEN a AND b 展开为 (x >= a AND x <= b)
   type Tok = { kind: "id" | "str" | "num" | "op" | "kw" | "sym"; val: string };
   const rawTokens: Tok[] = [];
-  const pat = /\s+|"((?:""|[^"])+)"|'((?:''|[^'])*)'|[0-9]+(?:\.[0-9]+)?|>=|<=|<>|!=|[(),=<>+\-]|[A-Za-z_][A-Za-z0-9_]*/gy;
+  const pat = /\s+|"((?:""|[^"])+)"|'((?:''|[^'])*)'|[0-9]+(?:\.[0-9]+)?|>=|<=|<>|!=|!~\*|!~|~\*|->>|->|#>>|#>|\|\||[(),=<>+\-*/%~]|[A-Za-z_][A-Za-z0-9_]*/gy;
   let pos = 0;
-  const KWS = new Set(["AND", "OR", "NOT", "IS", "NULL", "IN", "BETWEEN", "TRUE", "FALSE"]);
+  const KWS = new Set(["AND", "OR", "NOT", "IS", "NULL", "IN", "BETWEEN", "TRUE", "FALSE", "CAST", "AS"]);
   while (pos < text.length) {
     pat.lastIndex = pos;
     const m = pat.exec(text);
@@ -283,8 +287,9 @@ export function postgresCheckShape(clause: string): string | undefined {
     if (m[1] !== undefined) rawTokens.push({ kind: "id", val: unquoteIdent(tok) });
     else if (m[2] !== undefined) rawTokens.push({ kind: "str", val: m[2].replace(/''/g, "'") });
     else if (/^[0-9]/.test(tok)) rawTokens.push({ kind: "num", val: tok });
-    else if (/^(?:>=|<=|<>|!=|[=<>+\-])$/.test(tok)) rawTokens.push({ kind: "op", val: tok === "!=" ? "<>" : tok });
-    else if (/^[(),]$/.test(tok)) rawTokens.push({ kind: "sym", val: tok });
+    else if (/^(?:>=|<=|<>|!=|!~\*|!~|~\*|->>|->|#>>|#>|\|\||[=<>+\-*/%~])$/.test(tok)) {
+      rawTokens.push({ kind: "op", val: tok === "!=" ? "<>" : tok });
+    } else if (/^[(),]$/.test(tok)) rawTokens.push({ kind: "sym", val: tok });
     else {
       const up = tok.toUpperCase();
       rawTokens.push(KWS.has(up) ? { kind: "kw", val: up } : { kind: "id", val: tok.toLowerCase() });
@@ -294,23 +299,32 @@ export function postgresCheckShape(clause: string): string | undefined {
   type Node = string | Node[];
   const peek = () => rawTokens[idx];
   const take = () => rawTokens[idx++];
+  const flatten = (op: string, list: Node[]): Node => {
+    const flat: Node[] = [];
+    for (const item of list) {
+      if (Array.isArray(item) && item[0] === op) flat.push(...item.slice(1));
+      else flat.push(item);
+    }
+    return flat.length === 1 ? flat[0] : [op, ...flat];
+  };
   const parseExpr = (): Node => parseOr();
   const parseOr = (): Node => {
     const items: Node[] = [parseAnd()];
     while (peek()?.kind === "kw" && peek().val === "OR") { take(); items.push(parseAnd()); }
-    return items.length === 1 ? items[0] : ["OR", ...items];
+    return flatten("OR", items);
   };
   const parseAnd = (): Node => {
     const items: Node[] = [parseNot()];
     while (peek()?.kind === "kw" && peek().val === "AND") { take(); items.push(parseNot()); }
-    return items.length === 1 ? items[0] : ["AND", ...items];
+    return flatten("AND", items);
   };
   const parseNot = (): Node => {
     if (peek()?.kind === "kw" && peek().val === "NOT") { take(); return ["NOT", parseNot()]; }
     return parseCmp();
   };
+  const CMP_OPS = new Set(["=", "<>", "<", "<=", ">", ">=", "~", "!~", "~*", "!~*"]);
   const parseCmp = (): Node => {
-    const left = parseAtom();
+    const left = parseConcat();
     const next = peek();
     if (!next) return left;
     if (next.kind === "kw" && next.val === "IS") {
@@ -321,28 +335,65 @@ export function postgresCheckShape(clause: string): string | undefined {
     }
     if (next.kind === "kw" && next.val === "BETWEEN") {
       take();
-      const lo = parseAtom();
+      const lo = parseConcat();
       if (take()?.val !== "AND") throw new Error("check");
-      const hi = parseAtom();
-      return ["AND", [">=", left, lo], ["<=", left, hi]];
+      const hi = parseConcat();
+      return flatten("AND", [[">=", left, lo], ["<=", left, hi]]);
     }
     if (next.kind === "kw" && next.val === "IN") {
       take();
       if (take()?.val !== "(") throw new Error("check");
       const vals: Node[] = [];
       while (peek() && peek().val !== ")") {
-        vals.push(parseAtom());
+        vals.push(parseConcat());
         if (peek()?.val === ",") take();
       }
       if (take()?.val !== ")") throw new Error("check");
       return ["IN", left, ...vals];
     }
-    if (next.kind === "op") {
+    if (next.kind === "op" && CMP_OPS.has(next.val)) {
       const op = take().val;
-      const right = parseAtom();
+      const right = parseConcat();
       return [op, left, right];
     }
     return left;
+  };
+  const parseConcat = (): Node => {
+    const items: Node[] = [parseAdd()];
+    while (peek()?.kind === "op" && peek().val === "||") { take(); items.push(parseAdd()); }
+    return flatten("||", items);
+  };
+  const parseAdd = (): Node => {
+    let left = parseMul();
+    while (peek()?.kind === "op" && (peek().val === "+" || peek().val === "-")) {
+      const op = take().val;
+      left = [op, left, parseMul()];
+    }
+    return left;
+  };
+  const parseMul = (): Node => {
+    let left = parseJson();
+    while (peek()?.kind === "op" && (peek().val === "*" || peek().val === "/" || peek().val === "%")) {
+      const op = take().val;
+      left = [op, left, parseJson()];
+    }
+    return left;
+  };
+  const parseJson = (): Node => {
+    let left = parseUnary();
+    while (peek()?.kind === "op" && (peek().val === "->" || peek().val === "->>" || peek().val === "#>" || peek().val === "#>>")) {
+      const op = take().val;
+      left = [op, left, parseUnary()];
+    }
+    return left;
+  };
+  const parseUnary = (): Node => {
+    if (peek()?.kind === "op" && (peek().val === "-" || peek().val === "+")) {
+      const op = take().val;
+      const operand = parseAtom();
+      return op === "+" ? operand : ["NEG", operand];
+    }
+    return parseAtom();
   };
   const parseAtom = (): Node => {
     const t = peek();
@@ -353,8 +404,35 @@ export function postgresCheckShape(clause: string): string | undefined {
       if (take()?.val !== ")") throw new Error("check");
       return inner;
     }
+    if (t.kind === "kw" && t.val === "CAST") {
+      take();
+      if (take()?.val !== "(") throw new Error("check");
+      const inner = parseExpr();
+      if (take()?.val !== "AS") throw new Error("check");
+      // Skip target type tokens until matching ')'
+      let depth = 0;
+      while (peek() && (depth > 0 || peek().val !== ")")) {
+        const cur = take();
+        if (cur.val === "(") depth++;
+        else if (cur.val === ")") depth--;
+      }
+      if (take()?.val !== ")") throw new Error("check");
+      return inner;
+    }
     take();
-    if (t.kind === "id") return `id:${t.val}`;
+    if (t.kind === "id") {
+      if (peek()?.kind === "sym" && peek().val === "(") {
+        take();
+        const args: Node[] = [];
+        while (peek() && peek().val !== ")") {
+          args.push(parseExpr());
+          if (peek()?.val === ",") take();
+        }
+        if (take()?.val !== ")") throw new Error("check");
+        return ["CALL", t.val.toLowerCase(), ...args];
+      }
+      return `id:${t.val}`;
+    }
     if (t.kind === "str") return `str:${t.val}`;
     if (t.kind === "num") return `num:${t.val}`;
     if (t.kind === "kw" && (t.val === "TRUE" || t.val === "FALSE" || t.val === "NULL")) return `kw:${t.val}`;

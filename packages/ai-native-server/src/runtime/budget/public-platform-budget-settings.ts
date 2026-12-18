@@ -48,8 +48,8 @@ export function createPublicPlatformBudgetSettings(input: {
           // The original model save takes its principal lock before the same
           // Profile. Hold both across the budget CAS and original operation row.
           const rows = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`
-            SELECT id FROM ai_provider_profiles WHERE id = ${profileId} AND scopeId = ${target.scopeId}
-              AND scopeKind = 'PLATFORM' AND serviceMode = 'platform_managed' FOR UPDATE`);
+            SELECT id FROM ai_provider_profiles WHERE id = ${profileId} AND "scopeId" = ${target.scopeId}
+              AND "scopeKind" = 'platform' AND "serviceMode" = 'platform_managed' FOR UPDATE`);
           if (rows.length !== 1 || rows[0].id !== profileId) throw new BudgetError('UNAVAILABLE');
           const revalidate = async () => {
             await assertPlatformFinanceScope(tx, target.scopeId);

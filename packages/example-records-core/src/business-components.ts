@@ -2,11 +2,11 @@
 import { z } from "zod";
 import { sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { BusinessComponentsError, BusinessObjectSchema, type BusinessActionInput, type BusinessRecord } from "@rental-os/core-contracts/business-components";
-import { businessDigest, businessQuerySql, MysqlBusinessStateStore,
+import { businessDigest, businessQuerySql, PostgresBusinessStateStore,
   type BusinessAccess, type BusinessObjectPort, type BusinessSqlTransaction } from "@rental-os/platform-server/business-components";
 import { CORE_ID, CORE_VERSION, ItemError, ItemSchema, type ItemView } from "./contracts";
 import { ItemService, type StoredReceipt } from "./service";
-import { ItemMysqlRepository } from "./mysql";
+import { ItemPostgresRepository } from "./postgres";
 
 import { RECORD_OBJECT } from "./business-definition";
 export { RECORD_OBJECT, COMPONENT_PERMISSIONS } from "./business-definition";
@@ -23,7 +23,7 @@ export function createRecordsBusinessPort<Tx extends BusinessSqlTransaction>(inp
   recipientAllowed(tx: Tx, tenantId: string, userId: string): Promise<boolean>;
 }): BusinessObjectPort<Tx> {
   const inTransaction = (tx: Tx, access: BusinessAccess) => {
-    const repository = new ItemMysqlRepository(tx, access.tenantId, receipt => input.audit(tx, receipt));
+    const repository = new ItemPostgresRepository(tx, access.tenantId, receipt => input.audit(tx, receipt));
     return new ItemService({ run: async (request, work) => {
       if (request.principal.tenantId !== access.tenantId || request.principal.subjectId !== access.userId)
         throw new BusinessComponentsError("denied", "原事务主体不一致");
@@ -60,14 +60,13 @@ export function createRecordsBusinessPort<Tx extends BusinessSqlTransaction>(inp
     definition: RECORD_OBJECT,
     async list(tx, access, query) {
       access.require(permission("read"));
-      const state = new MysqlBusinessStateStore(tx, CORE_ID, access.tenantId, "record", access.userId);
+      const state = new PostgresBusinessStateStore(tx, CORE_ID, access.tenantId, "record", access.userId);
       const extensions = await state.get<{ fields: Array<{ id: string; type: string }> }>("definition", "current");
       const expressions: Record<string, Sql> = { title: sql`i.title`, description: sql`i.description`, category: sql`i.category`, visibility: sql`i.visibility`, state: sql`i.state` };
       for (const field of extensions?.value.fields ?? []) {
-        const expression = sql`NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v.body, ${`$.values.${field.id}`})), 'null')`;
-        // JSON_UNQUOTE返回"true"/"false"；直接与布尔参数比较会被MySQL都转成0。
+        const expression = sql`NULLIF(v.body->'values'->>${field.id}, 'null')`;
         expressions[field.id] = field.type === "number" ? sql`CAST(${expression} AS DECIMAL(30,8))`
-          : field.type === "boolean" ? sql`CASE ${expression} WHEN 'true' THEN 1 WHEN 'false' THEN 0 ELSE NULL END` : expression;
+          : field.type === "boolean" ? sql`CASE ${expression} WHEN 'true' THEN TRUE WHEN 'false' THEN FALSE ELSE NULL END` : expression;
       }
       const clauses = businessQuerySql(query, expressions, sql`i.id ASC`);
       const rows = await tx.$queryRaw<Array<{ id: string | null; revision: number; title: string; description: string; category: string; visibility: string; state: string; total: number | bigint }>>(sql`
@@ -99,7 +98,7 @@ export function createRecordsBusinessPort<Tx extends BusinessSqlTransaction>(inp
     async extensionTargets(tx, access, limit) {
       access.require(permission("configure"));
       const rows = await tx.$queryRaw<Array<{ id: string; createdBy: string; revision: number }>>(sql`
-        SELECT id, created_by AS createdBy, revision FROM core_example_records_items WHERE tenant_id = ${access.tenantId} ORDER BY id LIMIT ${limit}`);
+        SELECT id, created_by AS "createdBy", revision FROM core_example_records_items WHERE tenant_id = ${access.tenantId} ORDER BY id LIMIT ${limit}`);
       // 此示例只开放本人记录；不让管理员配置权限隐式扩展到其他成员的对象迁移。
       if (rows.some(row => row.createdBy !== access.userId)) throw new BusinessComponentsError("denied", "定义作用范围含其他成员记录，须由Core提供获权迁移参加者");
       return rows.map(row => ({ id: row.id, revision: Number(row.revision) }));

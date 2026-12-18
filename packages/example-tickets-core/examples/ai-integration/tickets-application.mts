@@ -44,7 +44,7 @@ export type TicketsAiRequest = { headers: { authorization?: unknown } };
 export function createTicketsAiRequests(input: {
   database: PrismaClient; tickets: TicketsTransactionHost; secrets: Pick<SecretBox, "encrypt" | "decrypt">;
   auth: Pick<PlatformAuthService, "resolveAccessContext">; principals: Pick<PlatformPrincipalAuthority<Tx>, "lock">;
-  subscriptions: Pick<SubscriptionService, "lockCategoryCommercialContextInMysqlTransaction">;
+  subscriptions: Pick<SubscriptionService, "lockCategoryCommercialContextInPostgresTransaction">;
   assertDataAvailable(database: Pick<Tx, "$queryRaw">): Promise<void>;
   clock?: () => Date;
   runnerDiagnostic?: Parameters<typeof createTicketsAiRunner>[0]["diagnostic"];

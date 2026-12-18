@@ -1,4 +1,4 @@
-/** 工单MCP宿主的Prisma原始SQL数值视图。MySQL INT UNSIGNED可返回bigint，
+/** 工单MCP宿主的Prisma原始SQL数值视图。PostgreSQL BIGINT 可返回 bigint，
  * 正式MCP持久合同使用有界JSON整数；只转换已知表/列，不改SQL、事务、账或授权。
  */
 import type { PrismaClient } from "@prisma/client";
@@ -24,7 +24,7 @@ export function createTicketsMcpSqlDatabase(database: PrismaClient): PrismaClien
         const rows: unknown = await member.call(target, query, ...values);
         // 只读取固定语句模板，不读取绑定参数、不匹配模型/客户端提供的SQL。
         const template = Array.isArray(query) && query.every(part => typeof part === "string") ? query.join("?") : "";
-        const table = /^\s*SELECT\s+[\s\S]+?\s+FROM\s+([a-z_]+)\s+WHERE\b/iu.exec(template)?.[1];
+        const table = /^\s*SELECT\s+[\s\S]+?\s+FROM\s+"?([a-z_]+)"?\s+WHERE\b/iu.exec(template)?.[1];
         const fields = table && Object.hasOwn(columns, table) ? columns[table] : undefined;
         if (!fields || !Array.isArray(rows)) return rows;
         return rows.map(row => {
