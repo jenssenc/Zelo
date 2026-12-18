@@ -217,7 +217,7 @@ node scripts/ops/platform-doctor-upgrade.cjs receipt --sha256 <同一摘要>
 
 ## 默认零 Core 的五步
 
-在所选源码根目录执行以下步骤。workspace 命令同时适用于完整源码检出和零 Core 源码发行，实际依赖采用该发行的 npm v3 锁文件。自部署推荐与正式运行包一致的 Node 24.13.0、Prisma 5.22.0 与 MySQL 8.4；依赖的最低 Node 要求不等于其它版本已完成部署验收。
+在所选源码根目录执行以下步骤。workspace 命令同时适用于完整源码检出和零 Core 源码发行，实际依赖采用该发行的 npm v3 锁文件。自部署推荐与正式运行包一致的 Node 24.13.0、Prisma 5.22.0 与 PostgreSQL 17；依赖的最低 Node 要求不等于其它版本已完成部署验收。
 
 | 步骤 | 操作 | 应取得的结果 |
 | --- | --- | --- |
@@ -231,13 +231,13 @@ node scripts/ops/platform-doctor-upgrade.cjs receipt --sha256 <同一摘要>
 
 | 配置 | 使用位置 |
 | --- | --- |
-| `DATABASE_URL` | Client 生成、迁移、初始化及运行使用同一独立 MySQL |
+| `DATABASE_URL` | Client 生成、迁移、初始化及运行使用同一独立 PostgreSQL 17 |
 | `AUTH_TOKEN_SECRET` | API 启动及公共认证，使用部署方自己的随机密钥 |
 | `SEED_PLATFORM_PASSWORD` | 初始化口令至少 8 位且包含字母和数字，已有账号保留原口令 |
 | `API_PORT` | API 默认 3000，允许 1～65535 的整数 |
 | `DATABASE_CONNECT_ON_START` | 显式设为 `true` 时在数据库模块初始化阶段连接，其他情况下实际请求建立连接 |
 
-`PLATFORM_DATA_SOURCE` 在启动时固定为 `mysql`。邮件、集成及包管理使用各自下文配置。以下命令由使用者在自己的独立环境办理。
+`PLATFORM_DATA_SOURCE` 在启动时固定为 `postgresql`。邮件、集成及包管理使用各自下文配置。以下命令由使用者在自己的独立环境办理。
 
 ```sh
 npm ci

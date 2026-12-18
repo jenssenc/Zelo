@@ -9,11 +9,11 @@ interface BoundTerm {
 }
 interface BoundSegment extends Omit<BoundTerm, "revision"> { id: string; status: string; }
 export async function readCommerceSubscriptionTerm(tx: Pick<SubscriptionTransaction, "$queryRaw">, tenantId: string, at = new Date()) {
-  const current = (await tx.$queryRaw<BoundTerm[]>`SELECT revision, commercePlanVersionId, plan, startAt, endAt, billingAnniversary
-    FROM tenant_subscriptions WHERE tenantId = ${tenantId}`)[0];
+  const current = (await tx.$queryRaw<BoundTerm[]>`SELECT "revision", "commercePlanVersionId", "plan"::text AS "plan", "startAt", "endAt", "billingAnniversary"
+    FROM tenant_subscriptions WHERE "tenantId" = ${tenantId}`)[0];
   if (!current) return null;
-  const segments = await tx.$queryRaw<BoundSegment[]>`SELECT id, status, commercePlanVersionId, plan, startAt, endAt, billingAnniversary
-    FROM tenant_subscription_segments WHERE tenantId = ${tenantId} AND status = 'scheduled' ORDER BY startAt, id`;
+  const segments = await tx.$queryRaw<BoundSegment[]>`SELECT "id", "status"::text AS "status", "commercePlanVersionId", "plan"::text AS "plan", "startAt", "endAt", "billingAnniversary"
+    FROM tenant_subscription_segments WHERE "tenantId" = ${tenantId} AND "status"::text = 'scheduled' ORDER BY "startAt", "id"`;
   return projectSubscriptionState({ ...current, plan: current.plan.toUpperCase() }, segments.map(row => ({ ...row,
     status: row.status.toUpperCase(), plan: row.plan.toUpperCase() })), at,
     segment => ({ commercePlanVersionId: segment.commercePlanVersionId, plan: segment.plan, startAt: segment.startAt, endAt: segment.endAt,

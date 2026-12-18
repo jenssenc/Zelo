@@ -5,7 +5,7 @@ import type { PlatformCoreTransaction, PlatformCoreUsers } from "./ports";
 import { PlatformCoreAccess } from "./platform-core-access";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
-import { MysqlBusinessStateStore, type BusinessSqlTransaction, type BusinessExecution, type BusinessTransaction } from "@rental-os/platform-server/business-components";
+import { PostgresBusinessStateStore, type BusinessSqlTransaction, type BusinessExecution, type BusinessTransaction } from "@rental-os/platform-server/business-components";
 
 export function createPlatformBusinessExecution<Tx extends PlatformCoreTransaction & BusinessSqlTransaction>(input: {
   database: { $transaction<T>(work: (tx: Tx) => Promise<T>, options: { isolationLevel: "ReadCommitted" }): Promise<T> };
@@ -28,7 +28,7 @@ export function createPlatformBusinessExecution<Tx extends PlatformCoreTransacti
         await input.assertBinding(native, object, principal);
         return user;
       };
-      const user = await check(), store = new MysqlBusinessStateStore(native, object.coreId, user.tenantId, object.id, user.id);
+      const user = await check(), store = new PostgresBusinessStateStore(native, object.coreId, user.tenantId, object.id, user.id);
       // 与Core写入按固定顺序串行；定义/值/视图不在失去主体锁后提交。
       await store.lock();
       const allows = (permission: string) => hasEffectivePermission(user.permissions, permission);

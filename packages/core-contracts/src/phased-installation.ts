@@ -113,7 +113,7 @@ export function createCoreInstallationPreparation(input: {
     metadata.set(file, { path: file, bytes: content.byteLength, sha256 });
   }
   if (!isDeepStrictEqual(CoreInstallationLockSchema.parse(JSON.parse(bytes.get("core.deployment.lock.json")!.toString("utf8"))), lock)
-    || bytes.get("migrations/migration_lock.toml")!.toString("utf8") !== 'provider = "mysql"\n')
+    || bytes.get("migrations/migration_lock.toml")!.toString("utf8") !== 'provider = "postgresql"\n')
     throw new Error("安装材料的完整锁或迁移执行器与正式准备结果不同");
   if (lock.lockVersion === 3 && lock.originalMigrations.some(receipt =>
     metadata.get(`migrations/${receipt.migrationName}/migration.sql`)?.sha256 !== receipt.checksum))

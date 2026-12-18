@@ -1,7 +1,7 @@
 /** 可选业务构件窄出口；仅导入不安装Core、不建表、不启动任务或文件清理。 */
 export * from "./ports";
-export { MysqlBusinessStateStore, businessComponentsMigration, assessBusinessComponentsRemoval } from "./mysql";
-export type { BusinessSqlTransaction } from "./mysql";
+export { PostgresBusinessStateStore, businessComponentsMigration, assessBusinessComponentsRemoval } from "./postgres";
+export type { BusinessSqlTransaction } from "./postgres";
 export { BusinessComponentsService, businessDigest } from "./service";
 export type { EffectiveDefinition, ExtensionValues } from "./service";
 export { csvText, parseCsv, parseXlsx, parseTransfer, xlsxBytes, cellValue } from "./transfer-codec";

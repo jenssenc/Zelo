@@ -9,12 +9,12 @@ import { CoreCapabilityActivationLockSchema, coreActivationBasePlans, coreCapabi
 } from "@rental-os/core-contracts/capability-activation";
 import { corePostCapabilityPrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import { CoreAccessError } from "./access";
-import { createMysqlCoreDeploymentObservation, type CoreMysqlDataPlan } from "./mysql-deployment";
-import type { CoreHostSqlTransaction } from "./mysql";
+import { createPostgresCoreDeploymentObservation, type CorePostgresDataPlan } from "./postgres-deployment";
+import type { CoreHostSqlTransaction } from "./postgres";
 
 type Reader = Pick<CoreHostSqlTransaction, "$queryRaw">;
-type Plans = { platform: CoreMysqlDataPlan; cores: readonly (CoreMysqlDataPlan & { coreId: string })[];
-  dataCapabilities?: readonly (CoreMysqlDataPlan & { capabilityId: string })[] };
+type Plans = { platform: CorePostgresDataPlan; cores: readonly (CorePostgresDataPlan & { coreId: string })[];
+  dataCapabilities?: readonly (CorePostgresDataPlan & { capabilityId: string })[] };
 type Receipt = { id: string; migrationName: string; checksum: string; startedAt: Date; finishedAt: Date | null;
   rolledBackAt: Date | null; appliedSteps: number | bigint; hasFailure: number | bigint | boolean };
 const unavailable = () => new CoreAccessError("core_unavailable", "已有安装的原账、增量迁移或物理结构尚未核定");
@@ -22,9 +22,9 @@ const validDate = (value: unknown): value is Date => value instanceof Date && Nu
 
 async function readReceipts(database: Reader): Promise<Receipt[]> {
   const receipts = await database.$queryRaw<Receipt[]>(sql`
-    SELECT id, migration_name AS migrationName, checksum, started_at AS startedAt, finished_at AS finishedAt,
-      rolled_back_at AS rolledBackAt, applied_steps_count AS appliedSteps,
-      (logs IS NOT NULL AND logs <> '') AS hasFailure
+    SELECT id, migration_name AS "migrationName", checksum, started_at AS "startedAt", finished_at AS "finishedAt",
+      rolled_back_at AS "rolledBackAt", applied_steps_count AS "appliedSteps",
+      (logs IS NOT NULL AND logs <> '') AS "hasFailure"
     FROM _prisma_migrations ORDER BY started_at, id`);
   if (!Array.isArray(receipts) || receipts.length > 20000 || receipts.some(item => !item
     || typeof item.id !== "string" || !item.id || typeof item.migrationName !== "string" || !item.migrationName
@@ -59,16 +59,16 @@ function fixedPlans(lock: CoreDeploymentLock, input: Plans) {
 }
 
 /** 仅支持原 v1 标准安装。调用方须在同一只读事务中调用，并在正式迁移前重新采集/比对。 */
-export function createMysqlCoreCapabilityActivationBaseline(input: Plans & { lock: CoreDeploymentLock }) {
+export function createPostgresCoreCapabilityActivationBaseline(input: Plans & { lock: CoreDeploymentLock }) {
   const lock = CoreDeploymentLockSchema.parse(input.lock), plans = fixedPlans(lock, input);
-  const toPlan = (owner: string): CoreMysqlDataPlan => {
+  const toPlan = (owner: string): CorePostgresDataPlan => {
     const plan = plans.find(item => item.owner === owner)!;
     return { data: plan.data, migrationNames: plan.names, readPhysical: plan.readPhysical };
   };
   return async (database: Reader) => {
     const first = await readReceipts(database);
     const originalMigrations = requireCoreActivationHistory(lock, first.map(completed));
-    const observed = await createMysqlCoreDeploymentObservation({ database, platform: toPlan("platform"),
+    const observed = await createPostgresCoreDeploymentObservation({ database, platform: toPlan("platform"),
       cores: lock.cores.map(({ manifest }) => ({ coreId: manifest.id, ...toPlan(`core:${manifest.id}`) })),
       dataCapabilities: (lock.dataCapabilities ?? []).map(release => ({ capabilityId: release.id, ...toPlan(`capability:${release.id}`) }))
     }).read();
@@ -86,9 +86,9 @@ export type CoreCapabilityActivationInspection = {
 };
 
 /** v3 的原迁移前缀必须逐行相同；新增链按真实先后核验，完整结构通过后才供原目录准入。 */
-export function createMysqlCoreCapabilityActivationObservation(input: Plans & { lock: unknown;
+export function createPostgresCoreCapabilityActivationObservation(input: Plans & { lock: unknown;
   postCapability: readonly { coreId: string; migration: { id: string; sha256: string };
-    version: string; readPhysical: CoreMysqlDataPlan["readPhysical"] }[];
+    version: string; readPhysical: CorePostgresDataPlan["readPhysical"] }[];
 }) {
   const lock = CoreCapabilityActivationLockSchema.parse(input.lock), plans = fixedPlans(lock.base, input);
   const pending = coreCapabilityActivationMigrations(lock);

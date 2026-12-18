@@ -7,10 +7,10 @@ import { CLIENT_API_RATE_LIMIT_TABLE, PLATFORM_API_RATE_LIMIT_TABLE,
   type RateLimitWindow, type SqlRateLimitStore, type SqlRateLimitTable, type SqlRateLimitTransaction } from "./rate-limit.store";
 
 const sqlTables = {
-  [CLIENT_API_RATE_LIMIT_TABLE]: { insert: prismaRuntime.raw("client_api_rate_buckets"),
-    select: prismaRuntime.raw("`client_api_rate_buckets`") },
-  [PLATFORM_API_RATE_LIMIT_TABLE]: { insert: prismaRuntime.raw("platform_api_rate_buckets"),
-    select: prismaRuntime.raw("`platform_api_rate_buckets`") }
+  [CLIENT_API_RATE_LIMIT_TABLE]: { insert: prismaRuntime.raw('"client_api_rate_buckets"'),
+    select: prismaRuntime.raw('"client_api_rate_buckets"') },
+  [PLATFORM_API_RATE_LIMIT_TABLE]: { insert: prismaRuntime.raw('"platform_api_rate_buckets"'),
+    select: prismaRuntime.raw('"platform_api_rate_buckets"') }
 } as const;
 
 export const WEBSITE_DEMO_REQUEST_RATE_LIMIT_RULE = { code: "website_demo_request", windowSeconds: 600, limit: 5 };
@@ -42,13 +42,13 @@ export async function consumeRateLimitBucket<Tx extends SqlRateLimitTransaction>
   return store.$transaction(async tx => {
     if (beforeIncrement) await beforeIncrement(tx);
     await tx.$executeRaw(prismaRuntime.sql`
-      INSERT INTO ${sqlTable.insert} (id, scopeKey, bucketStart, count, createdAt, updatedAt)
-      VALUES (${randomUUID()}, ${scopeKey}, ${bucketStart}, 1, NOW(3), NOW(3))
-      ON DUPLICATE KEY UPDATE count = count + 1, updatedAt = NOW(3)
+      INSERT INTO ${sqlTable.insert} ("id", "scopeKey", "bucketStart", "count", "createdAt", "updatedAt")
+      VALUES (${randomUUID()}, ${scopeKey}, ${bucketStart}, 1, (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))
+      ON CONFLICT ("scopeKey", "bucketStart") DO UPDATE SET "count" = ${sqlTable.insert}."count" + 1, "updatedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')
     `);
     const rows = await tx.$queryRaw<Array<{ count: number | bigint | string }>>(prismaRuntime.sql`
-      SELECT \`count\` FROM ${sqlTable.select}
-      WHERE \`scopeKey\` = ${scopeKey} AND \`bucketStart\` = ${bucketStart}
+      SELECT "count" FROM ${sqlTable.select}
+      WHERE "scopeKey" = ${scopeKey} AND "bucketStart" = ${bucketStart}
       LIMIT 1
     `);
     const count = Number(rows[0]?.count);

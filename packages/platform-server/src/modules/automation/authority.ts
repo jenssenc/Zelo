@@ -12,7 +12,7 @@ import { lockAutomationTenant, type AutomationTransaction } from "./store";
 export type AutomationIdentityTransaction = AutomationTransaction & PlatformAuthTransaction;
 export interface AutomationIdentityReader<Tx extends AutomationIdentityTransaction> {
   findUserById(id: string, transaction?: Tx): Promise<SystemUserRow | undefined>;
-  findUserByIdInMysqlTransaction(id: string, transaction: Tx): Promise<SystemUserRow | undefined>;
+  findUserByIdInPostgresTransaction(id: string, transaction: Tx): Promise<SystemUserRow | undefined>;
 }
 export interface AutomationManagementAuthority<Tx extends AutomationTransaction> {
   current(): AutomationActor;
@@ -45,25 +45,25 @@ export async function withAutomationDelegate<Tx extends AutomationIdentityTransa
   if (actor.audience !== "operator") throw new ForbiddenException("自动化仅使用已登记的运营委托");
   await lockAutomationTenant(transaction, actor.tenantId);
   const rows = await transaction.$queryRaw<Array<{ roleId: string | null }>>`
-    SELECT roleId FROM \`User\` WHERE tenantId=${actor.tenantId} AND id=${actor.userId} FOR UPDATE`;
+    SELECT "roleId" FROM "User" WHERE "tenantId" = ${actor.tenantId} AND "id" = ${actor.userId} FOR UPDATE`;
   if (rows.length !== 1) throw new ForbiddenException("自动化委托账号不可用");
   const assignments = await transaction.$queryRaw<Array<{ roleId: string }>>`
-    SELECT roleId FROM UserRole WHERE userId=${actor.userId} ORDER BY roleId FOR UPDATE`;
+    SELECT "roleId" FROM "UserRole" WHERE "userId" = ${actor.userId} ORDER BY "roleId" FOR UPDATE`;
   const roles = new Set(assignments.map(row => row.roleId));
   if (rows[0].roleId) roles.add(rows[0].roleId);
   const permissions = new Set<string>();
   for (const roleId of [...roles].sort()) {
     const role = await transaction.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM Role WHERE tenantId=${actor.tenantId} AND id=${roleId} FOR UPDATE`;
+      SELECT "id" FROM "Role" WHERE "tenantId" = ${actor.tenantId} AND "id" = ${roleId} FOR UPDATE`;
     if (role.length !== 1) throw new ForbiddenException("自动化委托角色已变化");
     const allowed = await transaction.$queryRaw<Array<{ permissionId: string }>>`
-      SELECT permissionId FROM RolePermission WHERE roleId=${roleId} ORDER BY permissionId FOR UPDATE`;
+      SELECT "permissionId" FROM "RolePermission" WHERE "roleId" = ${roleId} ORDER BY "permissionId" FOR UPDATE`;
     allowed.forEach(row => permissions.add(row.permissionId));
   }
-  for (const id of [...permissions].sort()) await transaction.$queryRaw`SELECT id FROM Permission WHERE id=${id} FOR UPDATE`;
-  const user = await users.findUserByIdInMysqlTransaction(actor.userId, transaction);
+  for (const id of [...permissions].sort()) await transaction.$queryRaw`SELECT "id" FROM "Permission" WHERE "id" = ${id} FOR UPDATE`;
+  const user = await users.findUserByIdInPostgresTransaction(actor.userId, transaction);
   assertAutomationUser(user, actor);
   const result = await work(user);
-  assertAutomationUser(await users.findUserByIdInMysqlTransaction(actor.userId, transaction), actor);
+  assertAutomationUser(await users.findUserByIdInPostgresTransaction(actor.userId, transaction), actor);
   return result;
 }

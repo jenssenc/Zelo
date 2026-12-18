@@ -25,20 +25,20 @@ function count(rows: CountRow[]): number {
 export class CommerceSeats implements CommerceMemberSeats {
   constructor(readonly usage = new CommerceUsage([memberInvitationUsageAuthority()])) {}
   async observe(tx: CommerceSql, tenantId: string, at?: Date): Promise<CommerceOccupancy | null> {
-    await tx.$queryRaw`SELECT id FROM Tenant WHERE id = ${tenantId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE`;
     // 新字段只能由所选正式schema供给。旧宿主根本不装配本参加者，不能查询失败后假装legacy。
     const current = await readCommerceSubscriptionTerm(tx, tenantId, at);
     if (!current?.commercePlanVersionId) return null;
     const plan = await readCommercePlan(tx, current.commercePlanVersionId);
     if (!plan || current.plan !== "STANDARD") throw new ServiceUnavailableException("原商业目录版本或映射不可用");
-    const members = count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(*) AS count FROM \`User\`
-      WHERE tenantId = ${tenantId} AND isActive = TRUE AND isSaasAdmin = FALSE`);
+    const members = count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(*) AS "count" FROM "User"
+      WHERE "tenantId" = ${tenantId} AND "isActive" = TRUE AND "isSaasAdmin" = FALSE`);
     // 旧导入的邀请若已有原成员，不重复预留；原接受入口仍拒绝已有账号。
-    const reserved = count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(DISTINCT i.email) AS count FROM tenant_operator_invitations i
-      WHERE i.tenantId = ${tenantId} AND i.status = 'pending' AND i.expiresAt > COALESCE(${at ?? null}, NOW(3))
-      AND NOT EXISTS (SELECT 1 FROM \`User\` u WHERE u.tenantId = i.tenantId AND u.account = i.email)`);
-    const services = count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(*) AS count FROM commerce_service_occupancies
-      WHERE tenantId = ${tenantId} AND active = TRUE`);
+    const reserved = count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(DISTINCT i."email") AS "count" FROM tenant_operator_invitations i
+      WHERE i."tenantId" = ${tenantId} AND i."status" = 'pending' AND i."expiresAt" > COALESCE(CAST(${at ?? null} AS TIMESTAMP(3)), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))
+      AND NOT EXISTS (SELECT 1 FROM "User" u WHERE u."tenantId" = i."tenantId" AND u."account" = i."email")`);
+    const services = count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(*) AS "count" FROM commerce_service_occupancies
+      WHERE "tenantId" = ${tenantId} AND "active" = TRUE`);
     return { activeMembers: members, reservedInvitations: reserved, humanLimit: plan.policy.humanSeats,
       serviceIdentities: services, serviceLimit: plan.policy.serviceIdentities,
       overLimit: members + reserved > plan.policy.humanSeats || services > plan.policy.serviceIdentities };
@@ -55,18 +55,18 @@ export class CommerceSeats implements CommerceMemberSeats {
     const occupancy = await this.observe(tx, tenantId);
     if (!occupancy || !input.active) return;
     const rows = input.userId ? await tx.$queryRaw<Array<{ account: string; isActive: boolean | number; isSaasAdmin: boolean | number }>>`
-      SELECT account, isActive, isSaasAdmin FROM \`User\` WHERE id = ${input.userId} AND tenantId = ${tenantId}` : [];
+      SELECT "account", "isActive", "isSaasAdmin" FROM "User" WHERE "id" = ${input.userId} AND "tenantId" = ${tenantId}` : [];
     if (rows[0]?.isSaasAdmin) throw new ConflictException("SaaS经营者身份不属于租户人类席位");
     const wasActive = rows[0]?.isActive === true || rows[0]?.isActive === 1;
     if (wasActive && rows[0].account === input.account) return;
     await this.requireTerm(tx, tenantId);
     // 同邮箱有效邀请转正式成员净占用不增加；停用成员的旧邀请不算预留。
-    const reservation = input.userId ? 0 : count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(*) AS count FROM tenant_operator_invitations
-      WHERE tenantId = ${tenantId} AND email = ${input.account} AND status = 'pending' AND expiresAt > NOW(3)`);
+    const reservation = input.userId ? 0 : count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(*) AS "count" FROM tenant_operator_invitations
+      WHERE "tenantId" = ${tenantId} AND "email" = ${input.account} AND "status" = 'pending' AND "expiresAt" > (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')`);
     // 已有人改账号可能使旧邀请重新变成有效预留，必须一起计算，不利用改名绕过容量。
     const releasedAccount = wasActive && rows[0].account !== input.account
-      ? count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(*) AS count FROM tenant_operator_invitations
-          WHERE tenantId = ${tenantId} AND email = ${rows[0].account} AND status = 'pending' AND expiresAt > NOW(3)`) : 0;
+      ? count(await tx.$queryRaw<CountRow[]>`SELECT COUNT(*) AS "count" FROM tenant_operator_invitations
+          WHERE "tenantId" = ${tenantId} AND "email" = ${rows[0].account} AND "status" = 'pending' AND "expiresAt" > (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')`) : 0;
     const projected = occupancy.activeMembers + occupancy.reservedInvitations + (wasActive ? 0 : 1) - Math.min(1, reservation) + Math.min(1, releasedAccount);
     if (projected > occupancy.humanLimit && projected > occupancy.activeMembers + occupancy.reservedInvitations)
       throw new ConflictException("人类席位已满（含管理员与有效邀请预留）；请先调整套餐或释放原占用");
@@ -76,7 +76,7 @@ export class CommerceSeats implements CommerceMemberSeats {
     const occupancy = await this.observe(tx, tenantId);
     if (!occupancy) return;
     await this.requireTerm(tx, tenantId);
-    const existing = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM \`User\` WHERE tenantId = ${tenantId} AND account = ${email} LIMIT 1`;
+    const existing = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "tenantId" = ${tenantId} AND "account" = ${email} LIMIT 1`;
     if (existing.length) throw new ConflictException("该邮箱已有原成员，不能重复预留席位");
     if (occupancy.activeMembers + occupancy.reservedInvitations >= occupancy.humanLimit)
       throw new ConflictException("人类席位已满，不能创建新的邀请预留");

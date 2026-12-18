@@ -72,13 +72,13 @@
       "types": "./dist/platform-core-scope.d.ts",
       "default": "./dist/platform-core-scope.js"
     },
-    "./mysql-structure": {
-      "types": "./dist/mysql-structure.d.ts",
-      "default": "./dist/mysql-structure.js"
+    "./postgres-structure": {
+      "types": "./dist/postgres-structure.d.ts",
+      "default": "./dist/postgres-structure.js"
     },
-    "./mysql-physical": {
-      "types": "./dist/mysql-physical.d.ts",
-      "default": "./dist/mysql-physical.js"
+    "./postgres-physical": {
+      "types": "./dist/postgres-physical.d.ts",
+      "default": "./dist/postgres-physical.js"
     },
     "./platform-core-session": {
       "types": "./dist/platform-core-session.d.ts",
@@ -197,11 +197,11 @@
       "platform-core-scope": [
         "dist/platform-core-scope.d.ts"
       ],
-      "mysql-structure": [
-        "dist/mysql-structure.d.ts"
+      "postgres-structure": [
+        "dist/postgres-structure.d.ts"
       ],
-      "mysql-physical": [
-        "dist/mysql-physical.d.ts"
+      "postgres-physical": [
+        "dist/postgres-physical.d.ts"
       ],
       "platform-core-session": [
         "dist/platform-core-session.d.ts"

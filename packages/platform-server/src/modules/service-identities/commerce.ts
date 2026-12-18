@@ -9,8 +9,8 @@ export const SERVICE_IDENTITY_COMMERCE_SOURCE = "platform.service-identities";
 /** 交原PlatformServerModule.commerce.serviceIdentityAuthorities静态登记；不持有第二应用实例。 */
 export function serviceIdentityCommerceAuthority(): CommerceServiceIdentityAuthority {
   return Object.freeze<CommerceServiceIdentityAuthority>({ source: SERVICE_IDENTITY_COMMERCE_SOURCE, async confirm(tx, input) {
-    const rows = await tx.$queryRaw<Array<{ revokedAt: Date | null; expiresAt: Date }>>`SELECT revokedAt,expiresAt FROM service_identities
-      WHERE tenantId=${input.tenantId} AND id=${input.subjectId} FOR UPDATE`;
+    const rows = await tx.$queryRaw<Array<{ revokedAt: Date | null; expiresAt: Date }>>`SELECT "revokedAt", "expiresAt" FROM service_identities
+      WHERE "tenantId" = ${input.tenantId} AND "id" = ${input.subjectId} FOR UPDATE`;
     if (rows.length !== 1 || input.active !== (rows[0].revokedAt === null && rows[0].expiresAt > new Date()))
       throw new ConflictException("服务身份占用与同事务原身份事实不一致");
   } });
@@ -37,8 +37,8 @@ export function createCommerceServiceIdentityEntitlements<Tx extends ServiceIden
     },
     async assertUse(tx, principal, target) {
       await current(tx, principal.tenantId, target.purpose === "original_receipt");
-      const rows = await tx.$queryRaw<Array<{ active: boolean | number }>>`SELECT active FROM commerce_service_occupancies
-        WHERE tenantId=${principal.tenantId} AND source=${SERVICE_IDENTITY_COMMERCE_SOURCE} AND subjectId=${principal.serviceId}`;
+      const rows = await tx.$queryRaw<Array<{ active: boolean | number }>>`SELECT "active" FROM commerce_service_occupancies
+        WHERE "tenantId" = ${principal.tenantId} AND "source" = ${SERVICE_IDENTITY_COMMERCE_SOURCE} AND "subjectId" = ${principal.serviceId}`;
       if (rows.length !== 1 || rows[0].active !== true && rows[0].active !== 1) throw new ConflictException("原服务身份占用已释放或不可核定");
     }
   };

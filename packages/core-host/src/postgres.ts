@@ -1,5 +1,5 @@
 /**
- * 平台Core管理事实的私有MySQL适配，独立表不导入Rental模型；原身份/审计沿宿主供给。
+ * 平台Core管理事实的私有PostgreSQL适配，独立表不导入Rental模型；原身份/审计沿宿主供给。
  * 一次管理操作先锁人员/租户再锁tenant/Core，失败连同回执审计回滚，不自动执行迁移。
  */
 import { type Sql } from "@prisma/client/runtime/library";
@@ -13,28 +13,28 @@ export interface CoreHostSqlTransaction {
 export interface CoreHostSqlClient<Tx extends CoreHostSqlTransaction> {
   $transaction<T>(work: (tx: Tx) => Promise<T>, options: { isolationLevel: "ReadCommitted"; timeout?: number }): Promise<T>;
 }
-export interface MysqlCoreManagementAuthority<Tx extends CoreHostSqlTransaction> {
+export interface PostgresCoreManagementAuthority<Tx extends CoreHostSqlTransaction> {
   authorize(tx: Tx, request: CoreManagementRequest): Promise<CoreManagementLease>;
   audit(tx: Tx, receipt: CoreAccessReceipt): Promise<void>;
 }
 
-class MysqlCoreAccessRepository implements CoreAccessRepository {
+class PostgresCoreAccessRepository implements CoreAccessRepository {
   constructor(private readonly tx: CoreHostSqlTransaction, private readonly tenantId: string, private readonly coreId: string,
     private readonly audit: (receipt: CoreAccessReceipt) => Promise<void>) {}
 
   async lock(writing: boolean): Promise<void> {
     if (writing) await this.tx.$executeRaw`INSERT INTO platform_core_access_locks (tenant_id, core_id) VALUES (${this.tenantId}, ${this.coreId})
-      ON DUPLICATE KEY UPDATE core_id = VALUES(core_id)`;
+      ON CONFLICT (tenant_id, core_id) DO NOTHING`;
     await this.tx.$queryRaw`SELECT tenant_id FROM platform_core_access_locks WHERE tenant_id = ${this.tenantId} AND core_id = ${this.coreId} FOR UPDATE`;
   }
   async grant(): Promise<TenantCoreGrant | undefined> {
     const rows = await this.tx.$queryRaw<Array<{ state: string; revision: bigint | number; operationId: string }>>`
-      SELECT state, revision, operation_id AS operationId FROM platform_tenant_core_grants WHERE tenant_id = ${this.tenantId} AND core_id = ${this.coreId}`;
+      SELECT state, revision, operation_id AS "operationId" FROM platform_tenant_core_grants WHERE tenant_id = ${this.tenantId} AND core_id = ${this.coreId}`;
     return rows[0] ? TenantCoreGrantSchema.parse({ ...rows[0], revision: Number(rows[0].revision), tenantId: this.tenantId, coreId: this.coreId }) : undefined;
   }
   async assignment(userId: string): Promise<MemberCoreAssignment | undefined> {
     const rows = await this.tx.$queryRaw<Array<{ state: string; revision: bigint | number; operationId: string }>>`
-      SELECT state, revision, operation_id AS operationId FROM platform_member_core_assignments
+      SELECT state, revision, operation_id AS "operationId" FROM platform_member_core_assignments
       WHERE tenant_id = ${this.tenantId} AND core_id = ${this.coreId} AND user_id = ${userId}`;
     return rows[0] ? MemberCoreAssignmentSchema.parse({ ...rows[0], revision: Number(rows[0].revision), tenantId: this.tenantId, coreId: this.coreId, userId }) : undefined;
   }
@@ -42,17 +42,17 @@ class MysqlCoreAccessRepository implements CoreAccessRepository {
     this.own(value);
     await this.tx.$executeRaw`INSERT INTO platform_tenant_core_grants (tenant_id, core_id, state, revision, operation_id)
       VALUES (${this.tenantId}, ${this.coreId}, ${value.state}, ${value.revision}, ${value.operationId})
-      ON DUPLICATE KEY UPDATE state = VALUES(state), revision = VALUES(revision), operation_id = VALUES(operation_id)`;
+      ON CONFLICT (tenant_id, core_id) DO UPDATE SET state = EXCLUDED.state, revision = EXCLUDED.revision, operation_id = EXCLUDED.operation_id`;
   }
   async saveAssignment(value: MemberCoreAssignment): Promise<void> {
     this.own(value);
     await this.tx.$executeRaw`INSERT INTO platform_member_core_assignments (tenant_id, core_id, user_id, state, revision, operation_id)
       VALUES (${this.tenantId}, ${this.coreId}, ${value.userId}, ${value.state}, ${value.revision}, ${value.operationId})
-      ON DUPLICATE KEY UPDATE state = VALUES(state), revision = VALUES(revision), operation_id = VALUES(operation_id)`;
+      ON CONFLICT (tenant_id, core_id, user_id) DO UPDATE SET state = EXCLUDED.state, revision = EXCLUDED.revision, operation_id = EXCLUDED.operation_id`;
   }
   async receipt(operationId: string): Promise<CoreAccessReceipt | undefined> {
     const rows = await this.tx.$queryRaw<Array<{ kind: string; actorTenantId: string; actorId: string; fingerprint: string; result: unknown }>>`
-      SELECT kind, actor_tenant_id AS actorTenantId, actor_id AS actorId, fingerprint, result FROM platform_core_management_operations
+      SELECT kind, actor_tenant_id AS "actorTenantId", actor_id AS "actorId", fingerprint, result FROM platform_core_management_operations
       WHERE tenant_id = ${this.tenantId} AND core_id = ${this.coreId} AND operation_id = ${operationId}`;
     if (!rows[0]) return undefined;
     const row = rows[0], actor = { tenantId: row.actorTenantId, subjectId: row.actorId, audience: "operator" as const };
@@ -70,7 +70,7 @@ class MysqlCoreAccessRepository implements CoreAccessRepository {
     await this.tx.$executeRaw`INSERT INTO platform_core_management_operations
       (tenant_id, core_id, operation_id, kind, actor_tenant_id, actor_id, fingerprint, result)
       VALUES (${this.tenantId}, ${this.coreId}, ${receipt.result.operationId}, ${receipt.kind}, ${receipt.actor.tenantId}, ${receipt.actor.subjectId},
-        ${receipt.fingerprint}, ${JSON.stringify(receipt.result)})`;
+        ${receipt.fingerprint}, CAST(${JSON.stringify(receipt.result)} AS JSONB))`;
     await this.audit(receipt);
   }
   private own(value: { tenantId: string; coreId: string }): void {
@@ -78,7 +78,7 @@ class MysqlCoreAccessRepository implements CoreAccessRepository {
   }
 }
 
-export function createMysqlCoreManagement<Tx extends CoreHostSqlTransaction>(client: CoreHostSqlClient<Tx>, authority: MysqlCoreManagementAuthority<Tx>): CoreManagementExecution {
+export function createPostgresCoreManagement<Tx extends CoreHostSqlTransaction>(client: CoreHostSqlClient<Tx>, authority: PostgresCoreManagementAuthority<Tx>): CoreManagementExecution {
   return {
     run(request, work) {
       return client.$transaction(async tx => {
@@ -88,7 +88,7 @@ export function createMysqlCoreManagement<Tx extends CoreHostSqlTransaction>(cli
           || lease.actor.audience !== request.actor.audience || request.kind === "tenant_grant" && !lease.canGrant
           || request.kind === "member_assignment" && (!lease.canAssign || lease.targetMemberId !== request.targetMemberId))
           throw new CoreAccessError("denied", "Core管理权限未通过当前原主体核验");
-        const store = new MysqlCoreAccessRepository(tx, request.tenantId, request.coreId, receipt => authority.audit(tx, receipt));
+        const store = new PostgresCoreAccessRepository(tx, request.tenantId, request.coreId, receipt => authority.audit(tx, receipt));
         await store.lock(request.purpose !== "original_receipt");
         const result = await work(store, lease);
         await lease.revalidate();

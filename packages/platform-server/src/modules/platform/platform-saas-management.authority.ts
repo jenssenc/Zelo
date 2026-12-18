@@ -4,7 +4,7 @@ import { ForbiddenException } from "@nestjs/common";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 
 export interface PlatformSaasManagementSource<TTransaction> {
-  useMysqlDataSource(): boolean;
+  usePostgresDataSource(): boolean;
   repository: {
     findUserById(id: string, transaction: TTransaction): Promise<SystemUserRow | undefined>;
   };
@@ -20,7 +20,7 @@ export async function assertTrustedPlatformSaasManagement<TTransaction extends {
   binding: { userId: string; tenantId: string },
   transaction: TTransaction
 ): Promise<Readonly<{ userId: string; tenantId: string }>> {
-  if (!source.useMysqlDataSource() || !transaction?.user || !binding || typeof binding !== "object"
+  if (!source.usePostgresDataSource() || !transaction?.user || !binding || typeof binding !== "object"
     || Array.isArray(binding) || ![Object.prototype, null].includes(Object.getPrototypeOf(binding))) {
     throw new ForbiddenException("可信平台管理需要原持久身份系统");
   }

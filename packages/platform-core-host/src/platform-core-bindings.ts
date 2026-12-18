@@ -2,11 +2,11 @@
  * Core首次绑定消费原账号/会话、当前Core与成员使用权、原订阅和同事务审计。
  * 必要原初始化收据由仍获权的租户管理者只读核对，业务数据范围另由Core保持。
  */
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { PlatformCoreTransaction, PlatformCoreUsers, PlatformCoreTermPolicy, PlatformCoreAudit } from "./ports";
 import type { CoreServerRegistration } from "@rental-os/core-contracts";
 import { CoreBindingService, CoreAccessError, type CoreDeploymentAvailability, type CoreBindingRequest } from "@rental-os/core-host";
-import { createMysqlCoreBindings } from "@rental-os/core-host/mysql-bindings";
+import { createPostgresCoreBindings } from "@rental-os/core-host/postgres-bindings";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
@@ -34,7 +34,7 @@ export function composePlatformCoreBindings<Tx extends PlatformCoreTransaction>(
   const precondition = input.mutationPrecondition;
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
-  const runtime = createMysqlCoreBindings<Tx>(input.database, {
+  const runtime = createPostgresCoreBindings<Tx>(input.database, {
     async lockPrincipal(transaction, request) {
       const lease = await principals.lock(transaction, request.actor, request.scope.tenantId);
       if (!managesTenantCores(lease.user)) throw new CoreAccessError("denied", "绑定及原初始化收据需要当前租户管理权限");

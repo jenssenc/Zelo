@@ -12,7 +12,7 @@ import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { AutomationManagementAuthority } from "../automation/authority";
 import { AUTOMATION_TRANSACTION_OPTIONS, type AutomationDatabase, type AutomationTransaction } from "../automation/store";
 import { CollaborationObjects } from "./objects";
-import { COLLABORATION_HISTORY_PAGE_SIZE, COLLABORATION_MAPPING_PAGE_SIZE, MysqlCollaborationStore } from "./store";
+import { COLLABORATION_HISTORY_PAGE_SIZE, COLLABORATION_MAPPING_PAGE_SIZE, PostgresCollaborationStore } from "./store";
 
 export class CollaborationMappings<Tx extends AutomationTransaction> {
   constructor(private readonly database: AutomationDatabase<Tx>, private readonly authority: AutomationManagementAuthority<Tx>,
@@ -23,9 +23,9 @@ export class CollaborationMappings<Tx extends AutomationTransaction> {
     return value;
   }
   private actor(user: SystemUserRow): AutomationActor { return { tenantId: user.tenantId, userId: user.id, audience: "operator" }; }
-  private run<T>(work: (transaction: Tx, store: MysqlCollaborationStore<Tx>, actor: AutomationActor) => Promise<T>): Promise<T> {
+  private run<T>(work: (transaction: Tx, store: PostgresCollaborationStore<Tx>, actor: AutomationActor) => Promise<T>): Promise<T> {
     return this.database.$transaction(transaction => this.authority.withCurrent(transaction,
-      user => work(transaction, new MysqlCollaborationStore(transaction, user.tenantId), this.actor(user))), AUTOMATION_TRANSACTION_OPTIONS);
+      user => work(transaction, new PostgresCollaborationStore(transaction, user.tenantId), this.actor(user))), AUTOMATION_TRANSACTION_OPTIONS);
   }
   save(input: unknown): Promise<CollaborationMapping> {
     const command = SaveCollaborationMappingSchema.parse(input), definition = this.definition(command.definitionId, command.definitionVersion);

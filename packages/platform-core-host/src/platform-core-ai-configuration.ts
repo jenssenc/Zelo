@@ -3,7 +3,7 @@
 import { join, sqltag as sql } from "@prisma/client/runtime/library";
 import { BadRequestException } from "@nestjs/common";
 import { CoreAccessError, type CoreDeployedCatalogue, type CoreDeploymentAvailability } from "@rental-os/core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import { CoreIdSchema, TenantCoreGrantSchema, type CorePrincipal } from "@rental-os/core-contracts";
 import { ChangeCoreAiTenantConfigurationSchema, CoreAiPresetReferenceSchema, CoreAiConfigurationOperationQuerySchema,
   CoreAiConversationBindingSchema, CoreAiToolReferenceSchema, type CoreAiConversationBinding,
@@ -83,8 +83,8 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
   };
   const requireGrant = async (transaction: Tx, tenantId: string, coreId: string, enabling = true) => {
     const rows = await transaction.$queryRaw<Array<{ state: string; revision: number | bigint; operationId: string }>>`
-      SELECT state,revision,operation_id AS operationId FROM platform_tenant_core_grants
-      WHERE tenant_id=${tenantId} AND core_id=${coreId} LOCK IN SHARE MODE`;
+      SELECT state,revision,operation_id AS "operationId" FROM platform_tenant_core_grants
+      WHERE tenant_id=${tenantId} AND core_id=${coreId} FOR SHARE`;
     if (!Array.isArray(rows) || rows.length !== 1) throw denied();
     const grant = TenantCoreGrantSchema.parse({ ...rows[0], revision: Number(rows[0].revision), tenantId, coreId });
     if (enabling && grant.state !== "enabled") throw denied();
@@ -92,11 +92,11 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
   const requireAssignees = async (transaction: Tx, tenantId: string, assignees: CoreAiTenantConfiguration["assignees"]) => {
     // Tenant父锁已串行化公共成员/角色管理；仍按精确原ID核归属，不用行数代替身份比较。
     const users = assignees.users.length ? await transaction.$queryRaw<Array<{ id: string }>>(sql`
-      SELECT id FROM \`User\` WHERE tenantId=${tenantId} AND id IN (${join(assignees.users)})
-        AND isActive=1 AND isSaasAdmin=0 ORDER BY id LOCK IN SHARE MODE`) : [];
+      SELECT "id" FROM "User" WHERE "tenantId"=${tenantId} AND "id" IN (${join(assignees.users)})
+        AND "isActive"=TRUE AND "isSaasAdmin"=FALSE ORDER BY "id" FOR SHARE`) : [];
     const roles = assignees.roles.length ? await transaction.$queryRaw<Array<{ id: string }>>(sql`
-      SELECT id FROM \`Role\` WHERE tenantId=${tenantId} AND id IN (${join(assignees.roles)})
-        AND isActive=1 ORDER BY id LOCK IN SHARE MODE`) : [];
+      SELECT "id" FROM "Role" WHERE "tenantId"=${tenantId} AND "id" IN (${join(assignees.roles)})
+        AND "isActive"=TRUE ORDER BY "id" FOR SHARE`) : [];
     if (!Array.isArray(users) || !Array.isArray(roles) || users.length !== assignees.users.length
       || roles.length !== assignees.roles.length || assignees.users.some(id => !users.some(row => row.id === id))
       || assignees.roles.some(id => !roles.some(row => row.id === id))) throw denied();
@@ -120,8 +120,8 @@ export function composePlatformCoreAiConfiguration<Tx extends PlatformCoreTransa
     await access.requireNewBusiness(transaction, actor.tenantId);
     // 原roleIds含停用角色供管理展示，能力分配只能采用仍启用且属于当前租户的原角色。
     const roles = lease.user.roleIds.length ? await transaction.$queryRaw<Array<{ id: string }>>(sql`
-      SELECT id FROM \`Role\` WHERE tenantId=${actor.tenantId} AND id IN (${join(lease.user.roleIds)})
-        AND isActive=1 ORDER BY id LOCK IN SHARE MODE`) : [];
+      SELECT "id" FROM "Role" WHERE "tenantId"=${actor.tenantId} AND "id" IN (${join(lease.user.roleIds)})
+        AND "isActive"=TRUE ORDER BY "id" FOR SHARE`) : [];
     if (!Array.isArray(roles) || roles.some(role => !lease.user.roleIds.includes(role.id))) throw denied();
     const permitted = (user: SystemUserRow, code: string, projected: ReadonlySet<string> | undefined) =>
       projection?.coreId === coreId ? projected?.has(code) === true : hasEffectivePermission(user.permissions, code);

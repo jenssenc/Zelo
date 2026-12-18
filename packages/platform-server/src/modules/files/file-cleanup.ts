@@ -167,7 +167,7 @@ export class FileStorageCleanup<Transaction extends FileCleanupTransaction> {
 
   /** Session -> asset matches the original freeze/completion lock order.
    * Each CAS advances both versions, including same-millisecond attempts, so
-   * ownership never depends on MySQL's affected-row count for a no-op update.
+   * ownership never depends on the database's affected-row count for a no-op update.
    * A mismatch rolls both writes back through the host's original transaction. */
   private async replaceExpiredUpload(tx: Transaction, before: ExpiredUpload, after: ExpiredUpload) {
     const session = before.session, asset = before.asset;

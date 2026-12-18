@@ -3,11 +3,11 @@ import { sqltag as sql } from "@prisma/client/runtime/library";
 import { CoreDataContractSchema, CoreDataObservationSchema, CoreIdSchema, CorePhysicalDataObservationSchema,
   type CoreDataContract, type CoreDataObservation, type CorePhysicalDataObservation, type CoreMigrationExecution } from "@rental-os/core-contracts";
 import { CoreAccessError } from "./access";
-import type { CoreHostSqlTransaction } from "./mysql";
+import type { CoreHostSqlTransaction } from "./postgres";
 import type { CoreDeploymentObservationSource } from "./deployment";
 
 type Reader = Pick<CoreHostSqlTransaction, "$queryRaw">;
-export interface CoreMysqlDataPlan {
+export interface CorePostgresDataPlan {
   data: CoreDataContract;
   /** 原部署所登记的Prisma migration_name，与模块不可变迁移ID对应，顺序与data.migrations相同。 */
   migrationNames: readonly string[];
@@ -17,13 +17,13 @@ export interface CoreMysqlDataPlan {
 type Receipt = { migrationName: string; checksum: string; finishedAt: Date | null; rolledBackAt: Date | null; hasFailure: number | bigint | boolean };
 
 /** 每次读取当前原账，按模块隔离缺失观察；平台缺物理证据拒绝全部新准入。 */
-export function createMysqlCoreDeploymentObservation(input: {
+export function createPostgresCoreDeploymentObservation(input: {
   database: Reader;
-  platform: CoreMysqlDataPlan;
-  cores: readonly (CoreMysqlDataPlan & { coreId: string })[];
-  dataCapabilities?: readonly (CoreMysqlDataPlan & { capabilityId: string })[];
+  platform: CorePostgresDataPlan;
+  cores: readonly (CorePostgresDataPlan & { coreId: string })[];
+  dataCapabilities?: readonly (CorePostgresDataPlan & { capabilityId: string })[];
 }): CoreDeploymentObservationSource {
-  const plan = (value: CoreMysqlDataPlan) => {
+  const plan = (value: CorePostgresDataPlan) => {
     const data = CoreDataContractSchema.parse(value.data), names = [...value.migrationNames];
     if (names.length !== data.migrations.length || new Set(names).size !== names.length
       || names.some(name => typeof name !== "string" || !name || name.length > 255 || /[\u0000-\u001f\u007f]/.test(name)))
@@ -107,8 +107,8 @@ export function createMysqlCoreDeploymentObservation(input: {
     // 读取完整原账而不是只查本版清单。新增表/纯回填可能不改变旧表的物理摘要；
     // 完整所属链仍是拒绝旧实例的必要证据。查询失败和无法识别归属的坏行拒绝全部。
     const receipts = await database.$queryRaw<Receipt[]>(sql`
-      SELECT migration_name AS migrationName, checksum, finished_at AS finishedAt, rolled_back_at AS rolledBackAt,
-        (logs IS NOT NULL AND logs <> '') AS hasFailure FROM _prisma_migrations
+      SELECT migration_name AS "migrationName", checksum, finished_at AS "finishedAt", rolled_back_at AS "rolledBackAt",
+        (logs IS NOT NULL AND logs <> '') AS "hasFailure" FROM _prisma_migrations
       ORDER BY started_at, id`);
     if (!Array.isArray(receipts) || receipts.some(receipt => !receipt || typeof receipt.migrationName !== "string"
       || !receipt.migrationName || receipt.migrationName.length > 255 || /[\u0000-\u001f\u007f]/u.test(receipt.migrationName)))

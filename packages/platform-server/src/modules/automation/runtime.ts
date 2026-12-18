@@ -120,7 +120,7 @@ export function createPlatformAutomation<Tx extends AutomationIdentityTransactio
       if (version.delegateUserId !== user.id || !execution.eventId || definition.action.kind !== "notification")
         throw new ForbiddenException("平台通知仅当前原委托人可读");
       const rows = await transaction.$queryRaw<StoredAutomationEvent[]>`SELECT * FROM automation_events
-        WHERE tenantId=${user.tenantId} AND id=${execution.eventId}`;
+        WHERE "tenantId" = ${user.tenantId} AND "id" = ${execution.eventId}`;
       if (rows.length !== 1) throw new ForbiddenException("平台事件原结果不可用");
       const event = AutomationEventEnvelopeSchema.parse(parseAutomationJson(rows[0].envelope));
       if (!isPlatformEvent(event) || event.source !== definition.trigger.source || requestFingerprint(event) !== rows[0].fingerprint)

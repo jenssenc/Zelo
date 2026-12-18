@@ -49,8 +49,8 @@ export function projectCommercePlan(row: StoredCommercePlan): CommercePlanVersio
 }
 
 export async function readCommercePlan(tx: Pick<CommerceSql, "$queryRaw">, id: string): Promise<CommercePlanVersion | null> {
-  const rows = await tx.$queryRaw<StoredCommercePlan[]>`SELECT id, planCode, version, name, policy, policyDigest, publishedAt, retiredAt
-    FROM commerce_plan_versions WHERE id = ${id}`;
+  const rows = await tx.$queryRaw<StoredCommercePlan[]>`SELECT "id", "planCode", "version", "name", "policy", "policyDigest", "publishedAt", "retiredAt"
+    FROM commerce_plan_versions WHERE "id" = ${id}`;
   return rows[0] ? projectCommercePlan(rows[0]) : null;
 }
 

@@ -13,25 +13,25 @@ export interface SqlClient<Tx extends SqlTransaction> {
   $transaction<T>(work: (tx: Tx) => Promise<T>, options: { isolationLevel: "ReadCommitted" }): Promise<T>;
 }
 type Row = Omit<Item, "revision" | "createdAt" | "updatedAt"> & { revision: bigint | number; createdAt: Date; updatedAt: Date };
-const columns = sql`id, tenant_id AS tenantId, created_by AS createdBy, title, description, state, revision,
-  created_at AS createdAt, updated_at AS updatedAt`;
+const columns = sql`id, tenant_id AS "tenantId", created_by AS "createdBy", title, description, state, revision,
+  created_at AS "createdAt", updated_at AS "updatedAt"`;
 const item = (row: Row): Item => ItemSchema.parse({ ...row, revision: Number(row.revision),
   createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
 
 class Repository implements ItemRepository {
   constructor(private readonly tx: SqlTransaction, private readonly tenantId: string, private readonly audit: (receipt: StoredReceipt) => Promise<void>) {}
   async lock() {
-    await this.tx.$executeRaw`INSERT INTO {{TABLE_PREFIX}}_locks (tenant_id) VALUES (${this.tenantId}) ON DUPLICATE KEY UPDATE tenant_id = VALUES(tenant_id)`;
+    await this.tx.$executeRaw`INSERT INTO {{TABLE_PREFIX}}_locks (tenant_id) VALUES (${this.tenantId}) ON CONFLICT (tenant_id) DO NOTHING`;
     await this.tx.$queryRaw`SELECT tenant_id FROM {{TABLE_PREFIX}}_locks WHERE tenant_id = ${this.tenantId} FOR UPDATE`;
   }
   async page(query: ListQuery, ownerId: string) {
     // 一次语句观察同时返回正文/总数；空末页仍有total，字面搜索不把%/_解释成通配。
     const rows = await this.tx.$queryRaw<Array<(Row | { id: null }) & { total: bigint | number }>>(sql`
       WITH visible_items AS (SELECT ${columns} FROM {{TABLE}} WHERE tenant_id = ${this.tenantId} AND created_by = ${ownerId}
-        ${query.title ? sql`AND LOCATE(${query.title}, title) > 0` : empty} ${query.state ? sql`AND state = ${query.state}` : empty})
+        ${query.title ? sql`AND STRPOS(title, ${query.title}) > 0` : empty} ${query.state ? sql`AND state = ${query.state}` : empty})
       SELECT page.*, totals.total FROM (SELECT COUNT(*) AS total FROM visible_items) totals
-      LEFT JOIN (SELECT * FROM visible_items ORDER BY createdAt DESC, id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE
-      ORDER BY page.createdAt DESC, page.id DESC`);
+      LEFT JOIN (SELECT * FROM visible_items ORDER BY "createdAt" DESC, id DESC LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE
+      ORDER BY page."createdAt" DESC, page.id DESC`);
     if (!rows.length) throw new Error("条目分页缺少总数观察");
     return { total: Number(rows[0].total), rows: rows.flatMap(row => { if (row.id === null) return [];
       const { total: _total, ...value } = row; return [item(value)]; }) };
@@ -55,7 +55,7 @@ class Repository implements ItemRepository {
   }
   async receipt(operationId: string): Promise<StoredReceipt | undefined> {
     const rows = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; result: unknown }>>`
-      SELECT actor_id AS actorId, fingerprint, result FROM {{TABLE_PREFIX}}_operations WHERE tenant_id = ${this.tenantId} AND operation_id = ${operationId}`;
+      SELECT actor_id AS "actorId", fingerprint, result FROM {{TABLE_PREFIX}}_operations WHERE tenant_id = ${this.tenantId} AND operation_id = ${operationId}`;
     if (!rows[0]) return undefined;
     const value = ItemSchema.parse(rows[0].result); this.own(value);
     return { operationId, actorId: rows[0].actorId, fingerprint: rows[0].fingerprint, item: value };
@@ -63,16 +63,16 @@ class Repository implements ItemRepository {
   async saveReceipt(value: StoredReceipt) {
     this.own(value.item);
     await this.tx.$executeRaw`INSERT INTO {{TABLE_PREFIX}}_operations (tenant_id, operation_id, actor_id, fingerprint, item_id, result)
-      VALUES (${this.tenantId}, ${value.operationId}, ${value.actorId}, ${value.fingerprint}, ${value.item.id}, ${JSON.stringify(value.item)})`;
+      VALUES (${this.tenantId}, ${value.operationId}, ${value.actorId}, ${value.fingerprint}, ${value.item.id}, CAST(${JSON.stringify(value.item)} AS JSONB))`;
     await this.audit(value);
   }
   private own(value: Item) { if (value.tenantId !== this.tenantId) throw new ItemError("denied", "条目不属于当前事务租户"); }
 }
-export interface MysqlAuthority<Tx extends SqlTransaction> {
+export interface PostgresAuthority<Tx extends SqlTransaction> {
   authorize(tx: Tx, request: ExecutionRequest): Promise<ItemAccess & { revalidate(): Promise<void> }>;
   audit(tx: Tx, receipt: StoredReceipt): Promise<void>;
 }
-export function createMysqlExecution<Tx extends SqlTransaction>(database: SqlClient<Tx>, authority: MysqlAuthority<Tx>): ItemExecution {
+export function createPostgresExecution<Tx extends SqlTransaction>(database: SqlClient<Tx>, authority: PostgresAuthority<Tx>): ItemExecution {
   return { run: (request, work) => database.$transaction(async tx => {
     const access = await authority.authorize(tx, request);
     if (access.tenantId !== request.principal.tenantId || access.userId !== request.principal.subjectId)
@@ -89,12 +89,12 @@ export async function assessRemoval(reader: Pick<SqlTransaction, "$queryRaw">, t
   const tenant = tenantId === undefined ? undefined : IdSchema.parse(tenantId);
   const where = tenant === undefined ? empty : sql`WHERE tenant_id = ${tenant}`;
   const scope = tenant === undefined ? empty : sql`AND tenant_id = ${tenant}`;
-  const rows = await reader.$queryRaw<Array<{ active: number | bigint; history: number | bigint; receipts: number | bigint }>>(sql`
+  const rows = await reader.$queryRaw<Array<{ active: boolean | number | bigint; history: boolean | number | bigint; receipts: boolean | number | bigint }>>(sql`
     SELECT EXISTS(SELECT 1 FROM {{TABLE}} WHERE state = 'active' ${scope}) AS active,
       EXISTS(SELECT 1 FROM {{TABLE}} ${where}) AS history, EXISTS(SELECT 1 FROM {{TABLE_PREFIX}}_operations ${where}) AS receipts`);
-  if (rows.length !== 1 || Object.values(rows[0]).some(value => ![0, 1, 0n, 1n].includes(value))) throw new Error("条目移除缺少完整依赖证据");
+  if (rows.length !== 1 || Object.values(rows[0]).some(value => ![true, false, 0, 1, 0n, 1n].includes(value))) throw new Error("条目移除缺少完整依赖证据");
   const blockers: CoreRemovalAssessment["blockers"] = [];
-  if (Number(rows[0].active)) blockers.push({ kind: "in_flight", code: "items_active", message: "仍有未归档条目" });
-  if (Number(rows[0].history) || Number(rows[0].receipts)) blockers.push({ kind: "history", code: "items_history", message: "仍有条目或原操作回执，须保留受权读取实现" });
+  if (Boolean(Number(rows[0].active))) blockers.push({ kind: "in_flight", code: "items_active", message: "仍有未归档条目" });
+  if (Boolean(Number(rows[0].history)) || Boolean(Number(rows[0].receipts))) blockers.push({ kind: "history", code: "items_history", message: "仍有条目或原操作回执，须保留受权读取实现" });
   return { blockers };
 }

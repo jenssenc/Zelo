@@ -7,9 +7,10 @@ import { requestIdentityMiddleware } from "@rental-os/platform-server";
 export async function bootstrapPlatform(select: () => Promise<Type<unknown> | DynamicModule>) {
   if (!process.env.DATABASE_URL?.trim()) throw new Error("公共宿主必须配置独立DATABASE_URL");
   if (!process.env.AUTH_TOKEN_SECRET?.trim()) throw new Error("公共宿主必须配置AUTH_TOKEN_SECRET");
-  if (process.env.PLATFORM_DATA_SOURCE && process.env.PLATFORM_DATA_SOURCE !== "mysql")
-    throw new Error("公共宿主使用持久化mysql身份与设置");
-  process.env.PLATFORM_DATA_SOURCE = "mysql";
+  const configuredSource = process.env.PLATFORM_DATA_SOURCE?.trim().toLowerCase();
+  if (configuredSource && configuredSource !== "postgresql" && configuredSource !== "postgres")
+    throw new Error("公共宿主使用持久化 PostgreSQL 身份与设置");
+  process.env.PLATFORM_DATA_SOURCE = "postgresql";
   const port = Number(process.env.API_PORT ?? 3000);
   const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
   if (!Number.isSafeInteger(trustProxyHops) || trustProxyHops < 0) throw new Error("TRUST_PROXY_HOPS 须为非负整数");

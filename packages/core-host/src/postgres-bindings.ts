@@ -1,5 +1,5 @@
 /**
- * Core绑定的MySQL私有事务适配。原人员锁→租户/Core锁→当前授权→初始化/绑定/收据/审计。
+ * Core绑定的PostgreSQL私有事务适配。原人员锁→租户/Core锁→当前授权→初始化/绑定/收据/审计。
  * 事务句柄按范围与回调寿命校验，业务适配只能在本回调中解析其私有驱动。
  */
 import { createHash } from "node:crypto";
@@ -7,20 +7,20 @@ import { CoreBindingSchema, CoreOperationReferenceSchema, type CoreBinding, type
 import { CoreAccessError } from "./access";
 import { coreBindingScopeKey, type CoreBindingExecution, type CoreBindingLease,
   type CoreBindingReceipt, type CoreBindingRepository, type CoreBindingRequest } from "./binding";
-import type { CoreHostSqlClient, CoreHostSqlTransaction } from "./mysql";
+import type { CoreHostSqlClient, CoreHostSqlTransaction } from "./postgres";
 
-export interface MysqlCoreBindingAuthority<Tx extends CoreHostSqlTransaction> {
+export interface PostgresCoreBindingAuthority<Tx extends CoreHostSqlTransaction> {
   /** 锁原租户/会话/人员/角色，返回将在Core锁下复核当前授权和业务范围的回调。 */
   lockPrincipal(tx: Tx, request: CoreBindingRequest): Promise<() => Promise<CoreBindingLease>>;
   audit(tx: Tx, receipt: CoreBindingReceipt): Promise<void>;
 }
-export interface MysqlCoreBindingRuntime<Tx extends CoreHostSqlTransaction> {
+export interface PostgresCoreBindingRuntime<Tx extends CoreHostSqlTransaction> {
   execution: CoreBindingExecution;
   /** 仅供宿主私有Core仓储适配，解析时须提供同一已核范围。 */
   resolveTransaction(handle: CoreTransaction, scope: CoreScopeReference): Tx;
 }
 
-class MysqlCoreBindingRepository implements CoreBindingRepository {
+class PostgresCoreBindingRepository implements CoreBindingRepository {
   private readonly scopeHash: string;
   constructor(private readonly tx: CoreHostSqlTransaction, private readonly scope: CoreScopeReference,
     private readonly audit: (receipt: CoreBindingReceipt) => Promise<void>) {
@@ -29,7 +29,7 @@ class MysqlCoreBindingRepository implements CoreBindingRepository {
 
   async lock(initialize: boolean): Promise<void> {
     if (initialize) await this.tx.$executeRaw`INSERT INTO platform_core_access_locks (tenant_id, core_id) VALUES (${this.scope.tenantId}, ${this.scope.coreId})
-      ON DUPLICATE KEY UPDATE core_id = VALUES(core_id)`;
+      ON CONFLICT (tenant_id, core_id) DO NOTHING`;
     await this.tx.$queryRaw`SELECT tenant_id FROM platform_core_access_locks
       WHERE tenant_id = ${this.scope.tenantId} AND core_id = ${this.scope.coreId} FOR UPDATE`;
   }
@@ -37,7 +37,7 @@ class MysqlCoreBindingRepository implements CoreBindingRepository {
   async binding(): Promise<CoreBinding | undefined> {
     const rows = await this.tx.$queryRaw<Array<{ bindingId: string; revision: bigint | number; dataVersion: string;
       containerType: string | null; containerId: string | null }>>`
-      SELECT binding_id AS bindingId, revision, data_version AS dataVersion, container_type AS containerType, container_id AS containerId
+      SELECT binding_id AS "bindingId", revision, data_version AS "dataVersion", container_type AS "containerType", container_id AS "containerId"
       FROM platform_core_bindings WHERE tenant_id = ${this.scope.tenantId} AND core_id = ${this.scope.coreId} AND scope_hash = ${this.scopeHash}`;
     if (!rows[0]) return undefined;
     const row = rows[0];
@@ -58,7 +58,7 @@ class MysqlCoreBindingRepository implements CoreBindingRepository {
 
   async receipt(operationId: string): Promise<CoreBindingReceipt | undefined> {
     const rows = await this.tx.$queryRaw<Array<{ actorId: string; actorTenantId: string; fingerprint: string; operation: unknown; binding: unknown }>>`
-      SELECT actor_id AS actorId, actor_tenant_id AS actorTenantId, fingerprint, operation, binding
+      SELECT actor_id AS "actorId", actor_tenant_id AS "actorTenantId", fingerprint, operation, binding
       FROM platform_core_binding_operations WHERE tenant_id = ${this.scope.tenantId} AND core_id = ${this.scope.coreId}
         AND scope_hash = ${this.scopeHash} AND operation_id = ${operationId}`;
     if (!rows[0]) return undefined;
@@ -77,7 +77,8 @@ class MysqlCoreBindingRepository implements CoreBindingRepository {
     await this.tx.$executeRaw`INSERT INTO platform_core_binding_operations
       (tenant_id, core_id, scope_hash, operation_id, actor_tenant_id, actor_id, fingerprint, operation, binding)
       VALUES (${this.scope.tenantId}, ${this.scope.coreId}, ${this.scopeHash}, ${receipt.operation.operationId},
-        ${receipt.actor.tenantId}, ${receipt.actor.subjectId}, ${receipt.fingerprint}, ${JSON.stringify(receipt.operation)}, ${JSON.stringify(receipt.binding)})`;
+        ${receipt.actor.tenantId}, ${receipt.actor.subjectId}, ${receipt.fingerprint},
+        CAST(${JSON.stringify(receipt.operation)} AS JSONB), CAST(${JSON.stringify(receipt.binding)} AS JSONB))`;
     await this.audit(receipt);
   }
 
@@ -87,9 +88,9 @@ class MysqlCoreBindingRepository implements CoreBindingRepository {
   }
 }
 
-export function createMysqlCoreBindings<Tx extends CoreHostSqlTransaction>(
-  client: CoreHostSqlClient<Tx>, authority: MysqlCoreBindingAuthority<Tx>
-): MysqlCoreBindingRuntime<Tx> {
+export function createPostgresCoreBindings<Tx extends CoreHostSqlTransaction>(
+  client: CoreHostSqlClient<Tx>, authority: PostgresCoreBindingAuthority<Tx>
+): PostgresCoreBindingRuntime<Tx> {
   const handles = new WeakMap<object, { scopeKey: string; tx: Tx }>();
   return {
     execution: {
@@ -97,7 +98,7 @@ export function createMysqlCoreBindings<Tx extends CoreHostSqlTransaction>(
         return client.$transaction(async tx => {
           const readAuthority = await authority.lockPrincipal(tx, request);
           const scope = structuredClone(request.scope);
-          const repository = new MysqlCoreBindingRepository(tx, scope, receipt => authority.audit(tx, receipt));
+          const repository = new PostgresCoreBindingRepository(tx, scope, receipt => authority.audit(tx, receipt));
           await repository.lock(request.purpose === "initialize");
           const lease = await readAuthority();
           if (request.actor.audience !== "operator" || lease.actor.tenantId !== request.actor.tenantId

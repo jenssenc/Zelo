@@ -108,8 +108,8 @@ export function createCoreMigrationDeployment(input: {
   const declared = [...names];
   const ordered = [...declared].sort();
   if (ordered.some((name, index) => name !== declared[index])) throw new Error("Prisma按目录排序执行迁移，声明顺序与实际顺序不一致");
-  files.set("schema.prisma", Buffer.from('datasource db {\n  provider = "mysql"\n  url = env("DATABASE_URL")\n}\n'));
-  files.set("migrations/migration_lock.toml", Buffer.from('provider = "mysql"\n'));
+  files.set("schema.prisma", Buffer.from('datasource db {\n  provider = "postgresql"\n  url = env("DATABASE_URL")\n}\n'));
+  files.set("migrations/migration_lock.toml", Buffer.from('provider = "postgresql"\n'));
   files.set("core.deployment.lock.json", Buffer.from(JSON.stringify(lock, null, 2) + "\n"));
   return files;
 }

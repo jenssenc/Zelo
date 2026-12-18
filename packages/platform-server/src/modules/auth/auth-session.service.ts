@@ -525,9 +525,10 @@ export abstract class AuthSessionService<
   }
 
   protected usesPersistentLoginFailureStore() {
-    const dataSource =
-      this.configService.get<string>("PLATFORM_DATA_SOURCE") ?? process.env.PLATFORM_DATA_SOURCE ?? "mysql";
-    return Boolean(this.prisma) && dataSource.trim().toLowerCase() === "mysql";
+    const dataSource = (
+      this.configService.get<string>("PLATFORM_DATA_SOURCE") ?? process.env.PLATFORM_DATA_SOURCE ?? "postgresql"
+    ).trim().toLowerCase();
+    return Boolean(this.prisma) && (dataSource === "postgresql" || dataSource === "postgres");
   }
 
   protected loginFailureKeyHash(loginKey: string) {

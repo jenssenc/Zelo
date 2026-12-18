@@ -12,7 +12,7 @@ import type {
   CoreDeploymentAdmission, CoreDeploymentAdmissionExecution, CoreDeploymentAdmissionLease,
   CoreDeploymentAdmissionReceipt, CoreDeploymentAdmissionRepository, CoreDeploymentAdmissionRequest
 } from "./deployment-admission";
-import type { CoreHostSqlClient, CoreHostSqlTransaction } from "./mysql";
+import type { CoreHostSqlClient, CoreHostSqlTransaction } from "./postgres";
 
 const tenantId = "tenant_platform";
 const moduleName = (coreId: string) => `core-deployment-admission:${coreId}`;
@@ -59,18 +59,18 @@ function parseReceipt(value: unknown, coreId: string, actor: CorePrincipal, oper
   return { actor: { ...actor }, fingerprint, result };
 }
 function duplicate(error: unknown): boolean {
-  return object(error) && (error.code === "P2002" || error.code === "ER_DUP_ENTRY" || error.code === 1062
-    || error.code === "P2010" && object(error.meta) && (error.meta.code === "1062" || error.meta.code === 1062));
+  return object(error) && (error.code === "P2002" || error.code === "23505" || error.code === "ER_DUP_ENTRY" || error.code === 1062
+    || error.code === "P2010" && object(error.meta) && (error.meta.code === "23505" || error.meta.code === "1062" || error.meta.code === 1062));
 }
 
 /** tx 必须为调用方业务原事务；这里不锁平台父 Tenant，也不另开只读事务。 */
-export function createMysqlCoreDeploymentAdmission(tx: Reader): CoreDeploymentAdmission {
+export function createPostgresCoreDeploymentAdmission(tx: Reader): CoreDeploymentAdmission {
   const readCurrent = async (value: string): Promise<CoreDeploymentAdmissionObservation> => {
     const coreId = CoreIdSchema.parse(value);
     try {
       const found = rows(await tx.$queryRaw`
-        SELECT id, tenantId, module, versionNo, status, content, operator FROM SystemParameterSet
-        WHERE tenantId = ${tenantId} AND module = ${moduleName(coreId)} AND versionNo = 1 LOCK IN SHARE MODE`);
+        SELECT "id", "tenantId", "module", "versionNo", "status", "content", "operator" FROM "SystemParameterSet"
+        WHERE "tenantId" = ${tenantId} AND "module" = ${moduleName(coreId)} AND "versionNo" = 1 FOR SHARE`);
       if (!found.length) return { coreId, state: "unknown", reason: "尚未登记部署准入" };
       if (found.length !== 1) return { coreId, state: "unknown", reason: "部署准入当前记录不唯一" };
       return canonical(found[0], coreId);
@@ -85,13 +85,13 @@ export function createMysqlCoreDeploymentAdmission(tx: Reader): CoreDeploymentAd
   } };
 }
 
-export interface MysqlCoreDeploymentAdmissionAuthority<Tx extends CoreHostSqlTransaction> {
+export interface PostgresCoreDeploymentAdmissionAuthority<Tx extends CoreHostSqlTransaction> {
   /** 原 principal.lock(actor, tenant_platform) 持 Tenant X；首次缺 canonical 也沿此父锁串行。 */
   lock(tx: Tx, request: CoreDeploymentAdmissionRequest): Promise<CoreDeploymentAdmissionLease>;
   audit(tx: Tx, receipt: CoreDeploymentAdmissionReceipt): Promise<void>;
 }
 
-class MysqlDeploymentAdmissionRepository implements CoreDeploymentAdmissionRepository {
+class PostgresDeploymentAdmissionRepository implements CoreDeploymentAdmissionRepository {
   private locked: Row[] = [];
   private orphaned = false;
   constructor(private readonly tx: CoreHostSqlTransaction, private readonly request: CoreDeploymentAdmissionRequest,
@@ -100,12 +100,12 @@ class MysqlDeploymentAdmissionRepository implements CoreDeploymentAdmissionRepos
   async lock(): Promise<void> {
     this.assertActive();
     this.locked = rows(await this.tx.$queryRaw`
-      SELECT id, tenantId, module, versionNo, status, content, operator FROM SystemParameterSet
-      WHERE tenantId = ${tenantId} AND module = ${moduleName(this.request.coreId)} AND versionNo = 1 FOR UPDATE`);
+      SELECT "id", "tenantId", "module", "versionNo", "status", "content", "operator" FROM "SystemParameterSet"
+      WHERE "tenantId" = ${tenantId} AND "module" = ${moduleName(this.request.coreId)} AND "versionNo" = 1 FOR UPDATE`);
     if (!this.locked.length) {
       const archived = rows(await this.tx.$queryRaw`
-        SELECT id FROM SystemParameterSet WHERE tenantId = ${tenantId} AND module = ${moduleName(this.request.coreId)}
-          AND status = 'archived' LIMIT 1 FOR UPDATE`);
+        SELECT "id" FROM "SystemParameterSet" WHERE "tenantId" = ${tenantId} AND "module" = ${moduleName(this.request.coreId)}
+          AND "status" = 'archived' LIMIT 1 FOR UPDATE`);
       this.orphaned = archived.length !== 0;
     }
     this.assertActive();
@@ -124,10 +124,10 @@ class MysqlDeploymentAdmissionRepository implements CoreDeploymentAdmissionRepos
     if (!id(operationId)) throw new CoreAccessError("operation_conflict", "部署准入原操作键无效");
     // 查全部 archived；JSON 字符串精确比较不受配置表默认字符排序规则影响，不限最新版本。
     const found = rows(await this.tx.$queryRaw`
-      SELECT id, tenantId, module, versionNo, status, content, operator FROM SystemParameterSet
-      WHERE tenantId = ${tenantId} AND module = ${moduleName(this.request.coreId)} AND status = 'archived'
-        AND JSON_EXTRACT(content, '$.result.operationId') = CAST(${JSON.stringify(operationId)} AS JSON)
-      ORDER BY versionNo FOR UPDATE`);
+      SELECT "id", "tenantId", "module", "versionNo", "status", "content", "operator" FROM "SystemParameterSet"
+      WHERE "tenantId" = ${tenantId} AND "module" = ${moduleName(this.request.coreId)} AND "status" = 'archived'
+        AND "content"->'result'->>'operationId' = ${operationId}
+      ORDER BY "versionNo" FOR UPDATE`);
     this.assertActive();
     if (!found.length) return undefined;
     if (found.length !== 1) throw new CoreAccessError("operation_conflict", "部署准入原操作存在重复收据");
@@ -157,14 +157,14 @@ class MysqlDeploymentAdmissionRepository implements CoreDeploymentAdmissionRepos
     let changed: number;
     try {
       changed = current ? await this.tx.$executeRaw`
-        UPDATE SystemParameterSet SET content = CAST(${JSON.stringify(next)} AS JSON), operator = ${receipt.actor.subjectId},
-          effectiveAt = CURRENT_TIMESTAMP(3), updatedAt = CURRENT_TIMESTAMP(3)
-        WHERE id = ${rowId} AND tenantId = ${tenantId} AND module = ${moduleName(this.request.coreId)}
-          AND versionNo = 1 AND status = 'effective' AND content = CAST(${JSON.stringify(current)} AS JSON)`
+        UPDATE "SystemParameterSet" SET "content" = CAST(${JSON.stringify(next)} AS JSONB), "operator" = ${receipt.actor.subjectId},
+          "effectiveAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), "updatedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')
+        WHERE "id" = ${rowId} AND "tenantId" = ${tenantId} AND "module" = ${moduleName(this.request.coreId)}
+          AND "versionNo" = 1 AND "status" = 'effective' AND "content" = CAST(${JSON.stringify(current)} AS JSONB)`
         : await this.tx.$executeRaw`
-        INSERT INTO SystemParameterSet (id, tenantId, module, versionNo, status, content, operator, effectiveAt, createdAt, updatedAt)
-        VALUES (${rowId}, ${tenantId}, ${moduleName(this.request.coreId)}, 1, 'effective', CAST(${JSON.stringify(next)} AS JSON),
-          ${receipt.actor.subjectId}, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))`;
+        INSERT INTO "SystemParameterSet" ("id", "tenantId", "module", "versionNo", "status", "content", "operator", "effectiveAt", "createdAt", "updatedAt")
+        VALUES (${rowId}, ${tenantId}, ${moduleName(this.request.coreId)}, 1, 'effective', CAST(${JSON.stringify(next)} AS JSONB),
+          ${receipt.actor.subjectId}, (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))`;
     } catch (error) {
       if (duplicate(error)) throw new CoreAccessError("revision_conflict", "部署准入当前记录已被占用");
       throw error;
@@ -173,9 +173,9 @@ class MysqlDeploymentAdmissionRepository implements CoreDeploymentAdmissionRepos
     this.assertActive();
     try {
       const recorded = await this.tx.$executeRaw`
-        INSERT INTO SystemParameterSet (id, tenantId, module, versionNo, status, content, operator, effectiveAt, createdAt, updatedAt)
+        INSERT INTO "SystemParameterSet" ("id", "tenantId", "module", "versionNo", "status", "content", "operator", "effectiveAt", "createdAt", "updatedAt")
         VALUES (${randomUUID()}, ${tenantId}, ${moduleName(this.request.coreId)}, ${next.revision + 1}, 'archived',
-          CAST(${JSON.stringify(receipt)} AS JSON), ${receipt.actor.subjectId}, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))`;
+          CAST(${JSON.stringify(receipt)} AS JSONB), ${receipt.actor.subjectId}, (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))`;
       if (recorded !== 1) throw new CoreAccessError("operation_conflict", "部署准入原收据未唯一写入");
     } catch (error) {
       if (duplicate(error)) throw new CoreAccessError("operation_conflict", "部署准入原收据版本已被占用");
@@ -188,8 +188,8 @@ class MysqlDeploymentAdmissionRepository implements CoreDeploymentAdmissionRepos
   }
 }
 
-export function createMysqlCoreDeploymentAdmissionExecution<Tx extends CoreHostSqlTransaction>(
-  client: CoreHostSqlClient<Tx>, authority: MysqlCoreDeploymentAdmissionAuthority<Tx>
+export function createPostgresCoreDeploymentAdmissionExecution<Tx extends CoreHostSqlTransaction>(
+  client: CoreHostSqlClient<Tx>, authority: PostgresCoreDeploymentAdmissionAuthority<Tx>
 ): CoreDeploymentAdmissionExecution {
   return { run(request, work) {
     if (!principal(request.actor) || !["change", "original_receipt", "read_current"].includes(request.purpose))
@@ -205,7 +205,7 @@ export function createMysqlCoreDeploymentAdmissionExecution<Tx extends CoreHostS
       };
       const lease: CoreDeploymentAdmissionLease = Object.freeze({ actor: selected.actor, canManage: true,
         async revalidate() { assertActive(); await original.revalidate(); assertActive(); } });
-      const repository = new MysqlDeploymentAdmissionRepository(tx, selected, assertActive, receipt => authority.audit(tx, receipt));
+      const repository = new PostgresDeploymentAdmissionRepository(tx, selected, assertActive, receipt => authority.audit(tx, receipt));
       try {
         assertActive();
         await repository.lock();
