@@ -300,7 +300,8 @@
     "pack:core": "node dist/metadata.js package",
     "prelint:admin": "npm run build",
     "lint:admin": "tsc -p admin/tsconfig.json",
-    "test:postgres": "node --test test/postgres.test.cjs"
+    "test:postgres": "node --test test/postgres.test.cjs",
+    "test:postgres-package": "node --test test/postgres-package.test.cjs"
   },
   "dependencies": {
     "@rental-os/core-contracts": "0.1.0",

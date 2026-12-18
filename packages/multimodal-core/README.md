@@ -158,10 +158,13 @@ Node 22.12～24、底座 `0.3.x`、Core 协议 `0.1.1` 是本候选声明范围�
 npm run build -w @rental-os/multimodal-core
 npm run lint:admin -w @rental-os/multimodal-core
 npm run test:postgres -w @rental-os/multimodal-core
+MM_POSTGRES_PLATFORM_SOURCE="$PLATFORM_SOURCE_COMMIT" npm run test:postgres-package -w @rental-os/multimodal-core
 node packages/multimodal-core/dist/metadata.js package <仓库HTTPS地址> <已提交完整SHA> <底座固定来源JSON> <新包.tgz>
 ```
 
 打包入口沿本仓工单示范的 MIT 标准包收集方式，只取显式资产，生成清单、OpenAPI 和固定来源 `CORE_GUIDE.md`，检查迁移摘要和包闭合性；不会安装或执行包内脚本。不打包根私有 `docs/`。源码、标准包检查、类型检查均不能代替实际授权链、持久化、浏览器验收或生产放行。
+
+标准包测试须显式提供已核平台源码提交 `PLATFORM_SOURCE_COMMIT`，并使用本树已提交、已构建的 Core；它在内存核对完整归档、单份 PostgreSQL 基线及历史 SQL 资产排除，不执行安装、迁移或发布。
 
 箱货与来源轨迹沿原交接权限参加同一事务，见[模块入口](src/handovers/containers/README.md)。全部装载及整趟发运已接真实箱货核对，客户轨迹仅由本人原订单进入；018迁移已登记但未执行，真实宿主验收仍待。
 
