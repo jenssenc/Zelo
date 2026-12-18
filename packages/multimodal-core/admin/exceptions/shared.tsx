@@ -52,7 +52,7 @@ export function ContractFulfillmentItems({ enterpriseId, status, locked }: { ent
       { title: "影响履约的事项", dataIndex: "label", ...columnRole.primary(180) },
       { title: "原记录", key: "ref", ...columnRole.code(148), render: (_, row) => <ShortCode value={row.recordId} /> },
       { title: "涉及岗位", dataIndex: "role", ...columnRole.text(190) },
-      { title: "操作", key: "open", ...columnRole.actions(100), render: (_, row) => can("exceptions:read") &&
+      { title: "操作", ...columnRole.actions(100), render: (_, row) => can("exceptions:read") &&
         <RowAction disabled={locked} onClick={() => navigate("exceptions-detail", { enterpriseId, kind: row.kind, recordId: row.recordId })}>查看原件</RowAction> }
     ]} />}
   </>;

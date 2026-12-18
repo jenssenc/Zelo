@@ -14,7 +14,8 @@
     "start": "node dist/main.js",
     "start:client-ai": "node dist-client-ai/client-ai-main.js",
     "prepare:deployment": "node dist/prepare-deployment.js",
-    "prepare:deployment:client-ai": "node dist-client-ai/client-ai-data.js"
+    "prepare:deployment:client-ai": "node dist-client-ai/client-ai-data.js",
+    "test:postgres-services": "node --test test/postgres-services.test.cjs"
   },
   "dependencies": {
     "@rental-os/platform-contracts": "0.1.0",
