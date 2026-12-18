@@ -9,9 +9,8 @@
  * 再对它做 OPS-01C 的升级与回滚演练。
  *
  * 两条硬边界：
- *   1. **不连接备份原来的库**。备份文件里可能带 `USE`/限定名指向原库（常见于
- *      `mysqldump --databases`）；这些一律改写到新库，改写后仍有指向原库的
- *      可执行语句就拒绝导入。整个过程只连新建的专用库；
+ *   1. **不连接备份原来的库**。只接受 PostgreSQL 17 原生 plain SQL，
+ *      目标来自客户端连接参数；切库、建/删库与源限定引用均拒绝；
  *   2. 目标库必须过专用库守卫，且必须是**新库**——不复用任何既有库。
  */
 
@@ -20,10 +19,10 @@ require("./legacy-checkout.cjs").stopLegacyCommand();
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { buildCloneDatabaseName, quoteSqlString, redact, OpsTargetError } = require("./dedicated-env.cjs");
-const { rewriteBackupForTarget, SAMPLE_TABLES } = require("./restore-core.cjs");
+const { buildCloneDatabaseName, redact, OpsTargetError } = require("./dedicated-env.cjs");
+const { assertPostgresDump, rewriteBackupForTarget, SAMPLE_TABLES, TABLE_COUNT_SQL, readCount } = require("./restore-core.cjs");
 const { assertRestoreAiBarrier, readRetentionCertificates } = require("./ai-retention.cjs");
-const { ROOT, requireTarget, requireAdminTarget, assertContainerEndpoint, log, fail, containerRunning, runMysql, sql } = require("./runtime.cjs");
+const { ROOT, requireTarget, requireAdminTarget, assertContainerEndpoint, log, fail, containerRunning, runPostgres, sql, databaseExists, quoteSqlIdentifier, isolateClone, grantCloneAccess } = require("./runtime.cjs");
 
 const arg = (name) => {
   const index = process.argv.indexOf(`--${name}`);
@@ -31,17 +30,15 @@ const arg = (name) => {
 };
 
 /**
- * 从 mysqldump 头部读出备份原来的库名。
+ * 从 pg_dump 头部读出备份原来的库名。
  *
  * 只用于**改写与残留检查**，不用来建立任何连接。取不到时要求显式 `--source-name`：
  * 猜一个名字会让残留检查形同虚设（改写目标错了，检查自然也查不出问题）。
  */
 function detectSourceName(sqlText) {
-  const header = sqlText.slice(0, 4000);
-  const fromHeader = header.match(/^--\s+Host:.*?Database:\s*(\S+)\s*$/mu);
-  if (fromHeader) return fromHeader[1];
-  const fromUse = header.match(/^USE\s+`([^`]+)`;/mu);
-  return fromUse ? fromUse[1] : undefined;
+  // 原生 pg_dump 不携带可执行切库命令；没有可信数据库名头部就要求 --source-name。
+  const match = sqlText.slice(0, 4000).match(/^--\s+(?:Source database|Database):\s*([A-Za-z0-9_]{1,63})\s*$/mu);
+  return match?.[1];
 }
 
 void (async () => {
@@ -53,12 +50,12 @@ void (async () => {
     target = assertContainerEndpoint(requireTarget());
     admin = requireAdminTarget(target);
     // 账号来自 DATABASE_URL，不能直接拼进以管理权限执行的 GRANT/REVOKE。
-    applicationAccount = `${quoteSqlString(target.user)}@'%'`;
+    applicationAccount = quoteSqlIdentifier(target.user);
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
     return;
   }
-  if (!containerRunning()) fail("MySQL 容器未运行，先跑 ops:preflight");
+  if (!process.env.POSTGRES_BIN_DIR && !containerRunning()) fail("PostgreSQL 容器未运行，先跑 ops:preflight");
 
   const secrets = [target.password, admin.password].filter(Boolean);
   const fileArg = arg("file");
@@ -77,7 +74,9 @@ void (async () => {
   if (expected !== actual) { fail(`备份校验和不匹配：期望 ${expected}，实际 ${actual}`); return; }
   log(`  ✓ 校验和匹配：${actual}`);
 
-  const text = body.toString("utf8");
+  let text;
+  try { text = assertPostgresDump(body); }
+  catch (error) { fail(error.message); return; }
   const sourceName = arg("source-name") || detectSourceName(text);
   if (!sourceName) {
     fail("无法从备份头部识别原库名，请用 --source-name 显式指定（不指定就无法做残留检查）");
@@ -105,37 +104,38 @@ void (async () => {
   if (legacyDb === sourceName) { fail("目标库与备份原库同名，拒绝执行"); return; }
 
   log(`OPS-01C 造历史源库：${path.relative(ROOT, file)}（原库 ${sourceName}）→ ${legacyDb}`);
-  let created = false;
+  let created = false, createAttempted = false;
   try {
-    if (!finalizing && sql(admin, `SHOW DATABASES LIKE '${legacyDb}'`)) {
+    if (!finalizing && databaseExists(admin, legacyDb)) {
       throw new OpsTargetError(`目标库 ${legacyDb} 已存在，拒绝复用既有库`);
     }
     if (!finalizing) {
-      sql(admin, `CREATE DATABASE \`${legacyDb}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      const script = rewriteBackupForTarget(text, sourceName, legacyDb);
+      createAttempted = true;
+      sql(admin, `CREATE DATABASE ${quoteSqlIdentifier(legacyDb)} TEMPLATE template0 ENCODING 'UTF8' ALLOW_CONNECTIONS false`, { database: "postgres" });
       created = true;
+      isolateClone(admin, legacyDb);
 
       // 与演练走同一套内核：改写 + 拒绝仍指向原库的可执行语句。
-      // 无 `--databases` 的备份里本来就没有 USE / 限定名，这一步等于**证明**了
-      // 这份备份不可能写回原库——而不是我们假设它不会。
-      const script = rewriteBackupForTarget(text, sourceName, legacyDb);
-      const load = runMysql("mysql", admin, [legacyDb], { input: script });
+      // PG 目标由连接参数决定；安全校验不改变业务字符串、注释或原迁移字节。
+      const load = runPostgres("psql", admin, ["--single-transaction"], { input: script, database: legacyDb });
       if (load.status !== 0) {
         throw new OpsTargetError(`导入失败：${redact(String(load.stderr ?? ""), secrets)}`);
       }
     } else {
-      if (!sql(admin, `SHOW DATABASES LIKE '${legacyDb}'`)) throw new OpsTargetError('待接续的恢复库不存在');
+      if (!databaseExists(admin, legacyDb)) throw new OpsTargetError('待接续的恢复库不存在');
       created = true;
       log('  AI恢复接续：不再导入/覆盖原备份，只检查重放证明后决定是否授权');
     }
 
-    const tables = Number(sql(admin, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${legacyDb}'`));
+    const tables = readCount(sql(admin, TABLE_COUNT_SQL, { database: legacyDb }), "恢复库表数量");
     if (!tables) throw new OpsTargetError("导入后没有任何表，备份未生效");
-    const migrations = Number(sql(admin, `SELECT COUNT(*) FROM \`${legacyDb}\`._prisma_migrations WHERE finished_at IS NOT NULL`));
+    const migrations = readCount(sql(admin, 'SELECT COUNT(*) FROM "_prisma_migrations" WHERE "finished_at" IS NOT NULL', { database: legacyDb }), "恢复库迁移记录");
     const sampled = [];
     for (const table of SAMPLE_TABLES) {
-      const exists = sql(admin, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${legacyDb}' AND table_name='${table}'`);
+      const exists = readCount(sql(admin, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = '${table}' AND table_type = 'BASE TABLE'`, { database: legacyDb }), "抽样表存在性");
       if (Number(exists) === 0) continue;
-      sampled.push(`${table}=${Number(sql(admin, `SELECT COUNT(*) FROM \`${legacyDb}\`.\`${table}\``))}`);
+      sampled.push(`${table}=${readCount(sql(admin, `SELECT COUNT(*) FROM ${quoteSqlIdentifier(table)}`, { database: legacyDb }), "抽样行数")}`);
     }
     if (!sampled.length) {
       throw new OpsTargetError(`抽样表全部不存在（清单：${SAMPLE_TABLES.join("、")}），这份备份不像本项目的库`);
@@ -143,7 +143,7 @@ void (async () => {
 
     // 应用账号要能连上它：后续演练里 API 以应用账号连接克隆库，
     // 而克隆库的校验需要同时读源库与克隆库。授权在清理阶段回收。
-    if (!finalizing && Number(sql(admin, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${legacyDb}' AND table_name='ai_tasks'`))) {
+    if (!finalizing && readCount(sql(admin, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'ai_tasks'", { database: legacyDb }), "AI 表存在性")) {
       const directory = path.join(ROOT, 'output'); fs.mkdirSync(directory, { recursive: true });
       const journalFile = path.join(directory, `ops-ai-restore-${legacyDb}.json`);
       fs.writeFileSync(journalFile, JSON.stringify({ version: 'ops-ai-restore-1', database: legacyDb,
@@ -152,26 +152,27 @@ void (async () => {
     }
     const certificateFile = arg('ai-retention-certificates');
     const certificates = certificateFile ? readRetentionCertificates(path.resolve(ROOT, certificateFile)) : undefined;
-    assertRestoreAiBarrier(statement => sql(admin, statement), legacyDb, actual, certificates, process.env.OPS_AI_RETENTION_PUBLIC_KEY);
-    sql(admin, `GRANT ALL PRIVILEGES ON \`${legacyDb}\`.* TO ${applicationAccount}`);
-    sql(admin, "FLUSH PRIVILEGES");
+    assertRestoreAiBarrier((statement, options) => sql(admin, statement, options), legacyDb, actual, certificates, process.env.OPS_AI_RETENTION_PUBLIC_KEY);
+    grantCloneAccess(admin, legacyDb, target.user);
 
     log(`  ✓ 表数量：${tables}`);
     log(`  ✓ 已应用迁移：${migrations} 条`);
     log(`  ✓ 抽样行数：${sampled.join("，")}`);
-    log(`  ✓ 已授权应用账号 '${target.user}'@'%' 读写该库`);
+    log(`  ✓ 已授权应用账号 ${applicationAccount} 读写该库`);
     log(`\n✓ 历史源库就绪：${legacyDb}`);
     log("  下一步（演练时把 DATABASE_URL 指向该库）：");
     log(`    DATABASE_URL=\"<同一连接串，库名改为 ${legacyDb}>\" npm run ops:upgrade-drill -- --file ${path.relative(ROOT, file)}`);
     log("  清理（演练结束后）：");
-    log(`    REVOKE ALL PRIVILEGES ON \`${legacyDb}\`.* FROM ${applicationAccount};`);
-    log(`    DROP DATABASE \`${legacyDb}\`;`);
+    log(`    REVOKE ALL PRIVILEGES ON DATABASE ${quoteSqlIdentifier(legacyDb)} FROM ${applicationAccount};`);
+    log(`    DROP DATABASE ${quoteSqlIdentifier(legacyDb)};`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`\n✗ 造历史源库失败：${redact(message, secrets)}`);
     if (created) {
       console.error(`  该库按设计保留供排查：${legacyDb}`);
-      console.error(`  清理：REVOKE ALL PRIVILEGES ON \`${legacyDb}\`.* FROM ${applicationAccount}; DROP DATABASE \`${legacyDb}\`;`);
+      console.error(`  清理：REVOKE ALL PRIVILEGES ON DATABASE ${quoteSqlIdentifier(legacyDb)} FROM ${applicationAccount}; DROP DATABASE ${quoteSqlIdentifier(legacyDb)};`);
+    } else if (createAttempted) {
+      console.error(`  创建未获确认：按原库名 ${legacyDb} 核查，不复用、不重发创建操作。`);
     } else {
       console.error("  本次未创建任何库，无残留。");
     }

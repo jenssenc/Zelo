@@ -14,7 +14,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { redact } = require("./dedicated-env.cjs");
-const { ROOT, requireTarget, log, fail, containerRunning, runMysql } = require("./runtime.cjs");
+const { assertPostgresDump } = require("./restore-core.cjs");
+const { ROOT, requireTarget, log, fail, containerRunning, runPostgres } = require("./runtime.cjs");
 
 const BACKUP_DIR = process.env.OPS_BACKUP_DIR || path.join(ROOT, "backups");
 
@@ -26,37 +27,32 @@ void (() => {
     fail(error instanceof Error ? error.message : String(error));
     return;
   }
-  if (!containerRunning()) fail("MySQL 容器未运行，先跑 ops:preflight");
+  if (!process.env.POSTGRES_BIN_DIR && !containerRunning()) fail("PostgreSQL 容器未运行，先跑 ops:preflight");
 
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
   const file = path.join(BACKUP_DIR, `${target.database}-${stamp}.sql`);
 
   log(`OPS-01A 备份：${target.database} → ${path.relative(ROOT, file)}`);
-  const dump = runMysql("mysqldump", target, [
-    "--single-transaction", "--quick", "--routines", "--events", "--triggers",
-    // 显式带上库名与建库语句：恢复到**新库**时才不需要人工拼 CREATE DATABASE。
-    "--databases", target.database
-  ], { capture: true });
+  const dump = runPostgres("pg_dump", target, [
+    "--format=plain", "--no-owner", "--no-privileges", "--quote-all-identifiers", "--inserts"
+  ], { capture: true, database: target.database });
 
   if (dump.status !== 0) {
-    fail(`mysqldump 失败：${redact(String(dump.stderr ?? ""), [target.password])}`);
+    fail(`pg_dump 失败：${redact(String(dump.stderr ?? ""), [target.password])}`);
     return;
   }
   const body = Buffer.isBuffer(dump.stdout) ? dump.stdout : Buffer.from(String(dump.stdout ?? ""));
   if (!body.length) {
-    fail("mysqldump 退出码为 0 但输出为空——拒绝写出一个空备份");
+    fail("pg_dump 退出码为 0 但输出为空——拒绝写出一个空备份");
     return;
   }
-  const text = body.toString("utf8");
-  if (!/Dump completed/u.test(text)) {
-    fail("备份缺少结束标记（Dump completed），可能被截断——不接受这份产物");
-    return;
-  }
+  try { assertPostgresDump(body); }
+  catch (error) { fail(error.message); return; }
 
-  fs.writeFileSync(file, body);
+  fs.writeFileSync(file, body, { flag: "wx", mode: 0o600 });
   const checksum = crypto.createHash("sha256").update(body).digest("hex");
-  fs.writeFileSync(`${file}.sha256`, `${checksum}  ${path.basename(file)}\n`);
+  fs.writeFileSync(`${file}.sha256`, `${checksum}  ${path.basename(file)}\n`, { flag: "wx", mode: 0o600 });
 
   log(`  文件：${path.relative(ROOT, file)}`);
   log(`  大小：${body.length} 字节`);

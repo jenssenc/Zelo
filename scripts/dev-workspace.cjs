@@ -84,7 +84,7 @@ function write(file, bytes) {
 }
 const encode = value => JSON.stringify(value, null, 2) + '\n';
 function generated(file, value) { write(file, encode(value)); }
-const offline = { DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/zelo_build', PRISMA_SKIP_POSTINSTALL_GENERATE: 'true' };
+const offline = { DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/zelo_build', PRISMA_SKIP_POSTINSTALL_GENERATE: 'true' };
 
 async function ensureClient(mode) {
   const host = mode === 'platform' ? 'platform-api' : 'rental-api';
@@ -390,12 +390,12 @@ function preparePackages(expectedBuildInputSha256) {
   return receipt;
 }
 function settings(candidateVerifier, web, directory, publicAi) {
-  const { loadProjectEnvironment } = require('../config/environment.cjs');
-  const env = loadProjectEnvironment({ appDirectory: root, mode: 'development' });
+  const { loadProjectEnvironment, validateApiEnvironment } = require('../config/environment.cjs');
+  const env = validateApiEnvironment({ ...loadProjectEnvironment({ appDirectory: root, mode: 'development' }), NODE_ENV: 'development' });
   let database;
   try { database = new URL(env.DATABASE_URL ?? ''); } catch { throw Error('请在根 .env.development.local 配置本机 DATABASE_URL。'); }
-  if (database.protocol !== 'mysql:' || !['localhost', '127.0.0.1', '[::1]'].includes(database.hostname) || database.pathname.length < 2)
-    throw Error('同仓开发须指定本机 MySQL 及数据库名。');
+  if (!['postgres:', 'postgresql:'].includes(database.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(database.hostname) || database.pathname.length < 2)
+    throw Error('同仓开发须指定本机 PostgreSQL 17 及数据库名。');
   const port = (value, fallback) => { const n = Number(value ?? fallback); if (!Number.isInteger(n) || n < 1 || n > 65535) throw Error('开发端口无效'); return n; };
   const apiPort = port(env.API_PORT, 3000), adminPort = port(env.REACT_ADMIN_PORT, 5175);
   if (candidateVerifier && web && apiPort === adminPort) throw Error('固定候选的 API 与后台须使用不同端口。');

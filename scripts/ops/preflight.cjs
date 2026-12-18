@@ -12,7 +12,7 @@ require("./legacy-checkout.cjs").stopLegacyCommand();
 const fs = require("node:fs");
 const path = require("node:path");
 const { OpsTargetError, rejectionReason } = require("./dedicated-env.cjs");
-const { ROOT, CONTAINER, loadDatabaseUrl, requireTarget, log, hasCommand, containerRunning, sql } = require("./runtime.cjs");
+const { ROOT, CONTAINER, loadDatabaseUrl, requireTarget, log, hasCommand, containerRunning, sql, databaseExists, assertPostgres17 } = require("./runtime.cjs");
 
 const BACKUP_DIR = process.env.OPS_BACKUP_DIR || path.join(ROOT, "backups");
 
@@ -32,12 +32,12 @@ void (() => {
   const results = [];
   let target;
 
-  results.push(check("docker 可用", () => {
+  if (!process.env.POSTGRES_BIN_DIR) results.push(check("docker 可用", () => {
     if (!hasCommand("docker")) throw new OpsTargetError("未找到 docker，请先安装并启动 Docker Desktop");
     return "已安装";
   }));
-  results.push(check("MySQL 容器运行中", () => {
-    if (!containerRunning()) throw new OpsTargetError(`容器 ${CONTAINER} 未运行；可用 docker compose up -d mysql 启动`);
+  if (!process.env.POSTGRES_BIN_DIR) results.push(check("PostgreSQL 容器运行中", () => {
+    if (!containerRunning()) throw new OpsTargetError(`容器 ${CONTAINER} 未运行；可用 docker compose up -d postgres 启动`);
     return CONTAINER;
   }));
   results.push(check("DATABASE_URL 已配置", () => {
@@ -50,21 +50,25 @@ void (() => {
   }));
 
   if (target) {
+    results.push(check("客户端与服务端为 PostgreSQL 17", () => {
+      const version = assertPostgres17(target, { binary: "pg_dump" });
+      return `psql ${version.clients.psql} / pg_dump ${version.clients.pg_dump} / server ${version.serverVersionNum}`;
+    }));
     results.push(check("数据库可连通且目标库存在", () => {
-      const found = sql(target, `SHOW DATABASES LIKE '${target.database}'`);
+      const found = databaseExists(target, target.database);
       if (!found) throw new OpsTargetError(`连接成功但目标库 ${target.database} 不存在`);
       return "连通";
     }));
     results.push(check("迁移记录表可读", () => {
-      const applied = sql(target, "SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL", { database: target.database });
+      const applied = sql(target, 'SELECT COUNT(*) FROM "_prisma_migrations" WHERE "finished_at" IS NOT NULL', { database: target.database });
       return `已应用 ${applied} 条迁移`;
     }));
     // 只有确认过专用库之后才谈备份目录：错目标下建目录本身就是噪声。
     results.push(check("备份目录可写", () => {
       fs.mkdirSync(BACKUP_DIR, { recursive: true });
       const probe = path.join(BACKUP_DIR, `.write-probe-${process.pid}`);
-      fs.writeFileSync(probe, "ok");
-      fs.unlinkSync(probe);
+      try { fs.writeFileSync(probe, "ok", { flag: "wx" }); }
+      finally { if (fs.existsSync(probe)) fs.unlinkSync(probe); }
       return path.relative(ROOT, BACKUP_DIR) || BACKUP_DIR;
     }));
   }

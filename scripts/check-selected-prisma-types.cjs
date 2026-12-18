@@ -1,4 +1,4 @@
-/** 所选 schema 的离线源码类型检查。只读依赖；Prisma 5.22 官方 WASM/DMMF 和
+/** 所选 PostgreSQL schema 的离线源码类型检查。只读依赖；Prisma 5.22 官方 WASM/DMMF 和
  * client generator 只在内存生成声明，compilerHost 禁止落盘。不启动 Client、引擎、
  * 应用或连接数据库；此检查不代替独立包构建或实际数据库结构验收。
  * node scripts/check-selected-prisma-types.cjs --deps <node_modules> --mode rental|rental-ai|rental-ai-fresh|platform <入口.ts>...
@@ -11,7 +11,7 @@ const { createRequire } = require('node:module');
 const slash = file => path.resolve(file).split(path.sep).join('/');
 const root = slash(path.resolve(__dirname, '..'));
 const args = process.argv.slice(2);
-let dependencyDirectory = path.join(root, 'node_modules'), mode = 'rental', configPath = 'apps/api/tsconfig.json', explicitConfig = false;
+let dependencyDirectory = path.join(root, 'node_modules'), mode = 'rental', configPath, explicitConfig = false;
 const entries = [];
 for (let index = 0; index < args.length; index++) {
   if (args[index] === '--deps') dependencyDirectory = args[++index];
@@ -20,6 +20,7 @@ for (let index = 0; index < args.length; index++) {
   else if (args[index].startsWith('--')) throw new Error(`未知选项 ${args[index]}`);
   else entries.push(args[index]);
 }
+if (!explicitConfig) configPath = mode === 'platform' ? 'apps/platform-api/tsconfig.json' : 'apps/rental-api/tsconfig.json';
 if (!['rental', 'rental-ai', 'rental-ai-fresh', 'platform'].includes(mode) || !dependencyDirectory || !configPath || (!entries.length && !explicitConfig)) {
   throw new Error('须指定 rental/rental-ai/rental-ai-fresh/platform、只读依赖目录及源码入口或明确的 --config');
 }
@@ -138,6 +139,12 @@ if (mode === 'rental-ai-fresh') {
       [item.file, fs.readFileSync(root + '/apps/rental-api/' + item.file)]))));
 }
 function declaration(label, schema, file) {
+  // 原官方解析器核定单一 PG datasource；忽略环境变量缺配，不读取真实连接配置。
+  const { datasources } = JSON.parse(wasm.get_config(JSON.stringify({
+    prismaSchema: schema, datasourceOverrides: {}, ignoreEnvVarErrors: true, env: {}
+  })));
+  if (!Array.isArray(datasources) || datasources.length !== 1 || datasources[0].provider !== 'postgresql')
+    throw new Error('所选 schema 必须使用单一 PostgreSQL datasource');
   const dmmf = JSON.parse(wasm.get_dmmf(JSON.stringify({ prismaSchema: schema, noColor: true })));
   const text = generator.dmmfToTypes(generator.externalToInternalDmmf(dmmf))
     .replace(/(['"])(?:\.\/runtime\/library|@prisma\/client\/library)\1/gu, '"@prisma/client/runtime/library"');
@@ -145,9 +152,10 @@ function declaration(label, schema, file) {
   schemas.push({ schema: label, sha256: createHash('sha256').update(schema).digest('hex'),
     models: dmmf.datamodel.models.length, enums: dmmf.datamodel.enums.length });
 }
-const selectedFile = root + '/apps/rental-api/generated/client/index.d.ts';
+const publicFile = root + '/apps/platform-api/generated/client/index.d.ts';
+const selectedFile = mode === 'platform' ? publicFile : root + '/apps/rental-api/generated/client/index.d.ts';
 declaration(mode, selectedSchema, selectedFile);
-declaration('public', publicSchema, root + '/apps/platform-api/generated/client/index.d.ts');
+if (selectedFile !== publicFile) declaration('public', publicSchema, publicFile);
 packageAliases['@prisma/client'] = [selectedFile];
 packageAliases['@prisma/client/runtime/library'] = [deps + '/@prisma/client/runtime/library.d.ts'];
 const mapped = file => {

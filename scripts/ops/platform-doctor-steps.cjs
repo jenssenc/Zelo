@@ -6,7 +6,7 @@ const API = 'apps/platform-api/README.md';
 const HOST = 'packages/platform-core-host/README.md';
 const CONTRACT = 'packages/core-contracts/README.md';
 
-function installationSteps(report, { rootCommands, host }) {
+function installationSteps(report, { rootCommands, host, startCommand }) {
   const selectedCore = report.profile === 'selected-core';
   const publicAi = report.profile === 'public-ai';
   const localChecks = report.checks.filter(check => check.required);
@@ -17,7 +17,7 @@ function installationSteps(report, { rootCommands, host }) {
   const entries = selectedCore ? { generate: null, build: null, migrate: null, initialize: null, start: null }
     : rootCommands || publicAi ? {
       generate: 'npm run db:generate', build: 'npm run build', migrate: 'npm run db:migrate:deploy',
-      initialize: 'npm run db:initialize', start: publicAi ? 'npm start' : 'npm run dev',
+      initialize: 'npm run db:initialize', start: publicAi ? 'npm start' : startCommand ?? 'npm run dev',
     } : {
       generate: 'npm run prisma:generate -w @rental-os/platform-api', build: 'npm run build -w @rental-os/platform-api',
       migrate: 'npm run prisma:migrate:deploy -w @rental-os/platform-api',
