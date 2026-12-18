@@ -136,11 +136,11 @@
 
 ## 数据和标准包
 
-当前数据版本为 `0.2.0`，可读范围为 `[0.2.0,0.2.1)`，唯一迁移是 [PostgreSQL 17 初始基线](migrations/001-postgres-baseline.sql)。[UTC SQL 参数层](src/postgres-sql.ts)将 Date 转为 ISO UTC 文本并显式 CAST 为 TIMESTAMP(3)，原 Native 在非 UTC 会话下仍沿相同快照时钟读写。[纯数据清单](src/migrations.ts)保留迁移摘要，[正式清单](src/manifest.ts)供标准包和宿主消费。基线由固定完整业务版本 `c1452a95f987e3eebc37f1a35a3ebbff4e88ee74` 的 59 个注册迁移与 26 个子域 SQL 资产核对生成；[原源码与历史 SQL](https://github.com/jenssenc/Zelo/tree/c1452a95f987e3eebc37f1a35a3ebbff4e88ee74/packages/multimodal-core)保留在该 Git 版本，不在当前包维护第二套迁移链。
+当前数据版本为 `0.2.0`，可读范围为 `[0.2.0,0.2.1)`，唯一迁移是 [PostgreSQL 17 初始基线](migrations/001-postgres-baseline.sql)。[UTC SQL 参数层](src/postgres-sql.ts)先用官方 tag 展开 join／嵌套片段，再将 Date 转为 ISO UTC 文本并显式 CAST 为 TIMESTAMP(3)，原 Native 在非 UTC 会话下仍沿相同快照时钟读写。[纯数据清单](src/migrations.ts)保留迁移摘要，[正式清单](src/manifest.ts)供标准包和宿主消费。基线由固定完整业务版本 `c1452a95f987e3eebc37f1a35a3ebbff4e88ee74` 的 59 个注册迁移与 26 个子域 SQL 资产核对生成；[原源码与历史 SQL](https://github.com/jenssenc/Zelo/tree/c1452a95f987e3eebc37f1a35a3ebbff4e88ee74/packages/multimodal-core)保留在该 Git 版本，不在当前包维护第二套迁移链。
 
 基线包含 161 张 `multimodal_*` 表、1,498 列、392 个 CHECK、287 条 Core 内部外键和 529 个显式索引。外键列均有前导索引，表、列、索引与约束名称均不超过 63 字节；没有指向平台或其他 Core 的外键。它只部署到空 PostgreSQL 库或明确选定的 schema，不处理旧库数据重分类，也不回放业务操作。应用不自动执行迁移。
 
-[物理观察](src/data.ts)使用公共 `postgresStructureFromMigrations`／`readPostgresPhysicalData`，从 `pg_catalog` 与 `current_schema()` 核列、唯一键、检查和外键。JSON 列使用 JSONB，参数显式转换；SQL NULL、JSON null 与缺字段分别保留原义。领域事实、唯一操作号、不可变版本及资金精度沿原业务服务；引擎切换不证明原来未验的履约、财务、外部渠道或宿主已经验收。
+[物理观察](src/data.ts)使用公共 `postgresStructureFromMigrations`／`readPostgresPhysicalData`，从 `pg_catalog` 与 `current_schema()` 核列、唯一键、检查和外键。JSON 列使用 JSONB，参数显式转换；SQL NULL、JSON null 与缺字段分别保留原义。待核或缺配的捕获先沿[事务错误边界](src/postgres-errors.ts)外抛数据库失败，原 Native 不继续 SQL；事务退出后按原操作号核对未知结果。领域事实、唯一操作号、不可变版本及资金精度沿原业务服务；引擎切换不证明原来未验的履约、财务、外部渠道或宿主已经验收。
 
 [平台事实端口](src/platform-facts.ts)由[API 宿主](../../apps/multimodal-api/src/platform-facts.ts)注入当前事务。平台身份、租户、事件、通知、Webhook、文件与审计继续使用原宿主和唯一平台数据；Core SQL 只访问本域表。未装配事实来源时拒绝相关功能；独立 schema 使用宿主明确提供的连接来源，不动态修改共享连接池的 `search_path`。
 

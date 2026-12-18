@@ -13,7 +13,7 @@ import { assertInvoiceTranscriptionScope, invoiceBookDocument, originalInvoiceBo
 import { assertVerifiedInvoiceBasis } from "./basis";
 type Value = InvoiceRequest | InvoiceBook | InvoiceMatch | InvoiceEvent | InvoiceCorrection | InvoiceObservation | InvoiceTranscription | VerifiedInvoiceBasis;
 type Row = { id: string; revision: number | bigint; body: unknown };
-type Column = [Sql, string | number | Date | null];
+type Column = [Sql, string | number | Date | null | Sql];
 const tables = { request: sql`"multimodal_invoice_requests"`, book: sql`"multimodal_invoice_books"`, match: sql`"multimodal_invoice_matches"`, event: sql`"multimodal_invoice_events"`, correction: sql`"multimodal_invoice_corrections"`, observation: sql`"multimodal_invoice_observations"`, transcription: sql`"multimodal_invoice_transcriptions"`, basis: sql`"multimodal_invoice_verified_bases"` };
 type Kind = keyof typeof tables;
 export class PostgresInvoiceRepository implements InvoiceRepository {
@@ -45,7 +45,7 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
   private async save(kind: Kind, value: Value, expectedRevision: number, columns: Column[]) {
     this.assertWrite(value);
     if (value.revision !== expectedRevision + 1) throw new MultimodalError("revision_conflict", "票据修订不连续");
-    const fields: Column[] = [...columns, [sql`revision`, value.revision], [sql`updated_at`, new Date(value.updatedAt)], [sql`body`, JSON.stringify(value)]];
+    const fields: Column[] = [...columns, [sql`revision`, value.revision], [sql`updated_at`, new Date(value.updatedAt)], [sql`body`, sql`CAST(${JSON.stringify(value)} AS JSONB)`]];
     if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO ${tables[kind]} (tenant_id,enterprise_id,id,created_at,${join(fields.map(([column]) => column))})
       VALUES (${this.tenantId},${value.enterpriseId},${value.id},${new Date(value.createdAt)},${join(fields.map(([, field]) => field))})`);
     else {

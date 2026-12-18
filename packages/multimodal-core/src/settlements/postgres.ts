@@ -21,7 +21,7 @@ const tables = { charge: sql`"multimodal_charges"`, adjustment: sql`"multimodal_
 type Kind = keyof typeof tables;
 type Value = Charge | ChargeAdjustment | RevenueRecognition | MoneyMovement | SettlementAllocation | Refund | Statement | CostAllocation | Closeout | ReconciliationDraft;
 type Row = { id: string; revision: bigint | number; body: unknown };
-type Column = [Sql, string | number | Date | null];
+type Column = [Sql, string | number | Date | null | Sql];
 export class PostgresSettlementRepository implements SettlementRepository {
   readonly paymentOrders: PostgresPaymentOrderRepository;
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean) {
@@ -68,7 +68,7 @@ export class PostgresSettlementRepository implements SettlementRepository {
   private async save(kind: Kind, value: Value, expectedRevision: number, columns: Column[]) {
     this.writableRecord(value);
     if (value.revision !== expectedRevision + 1) throw new MultimodalError("revision_conflict", "账务修订不连续");
-    const fields: Column[] = [...columns, [sql`revision`, value.revision], [sql`updated_at`, new Date(value.updatedAt)], [sql`body`, JSON.stringify(value)]];
+    const fields: Column[] = [...columns, [sql`revision`, value.revision], [sql`updated_at`, new Date(value.updatedAt)], [sql`body`, sql`CAST(${JSON.stringify(value)} AS JSONB)`]];
     if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO ${tables[kind]} (tenant_id,enterprise_id,id,created_at,${join(fields.map(([column]) => column))})
       VALUES (${this.tenantId},${value.enterpriseId},${value.id},${new Date(value.createdAt)},${join(fields.map(([, field]) => field))})`);
     else {

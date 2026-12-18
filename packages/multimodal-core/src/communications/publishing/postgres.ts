@@ -1,3 +1,4 @@
+import { rethrowMultimodalPostgresFailure } from "../../postgres-errors";
 import { readMultimodalPlatformEvents } from "../../platform-facts";
 /** 原Native事务内的发布草稿/订阅仓储。操作、审计、事件及收件仍委托原消息域；不连接DB、不创建事务。 */
 import { empty } from "@prisma/client/runtime/library";
@@ -173,7 +174,7 @@ export class PostgresPublishingRepository implements PublishingRepository {
         if (!recordedPublication || requestFingerprint(recordedPublication) !== requestFingerprint(publication)) throw new Error("原通知发布快照不符");
         await this.assertReceived(original.receipt.communications.eventId!, publication.review.recipients);
         return { status: "recorded", reference };
-      } catch {
+      } catch (error) { rethrowMultimodalPostgresFailure(error);
         return { status: "unconfirmed", ...(reference ? { reference } : {}) };
       }
     }
@@ -210,7 +211,7 @@ export class PostgresPublishingRepository implements PublishingRepository {
           || operationId !== undefined && reportPeriodOperationId(original, scheduledFor) !== operationId)
           throw new Error("报告截止或期间操作号不符");
       }
-    } catch {
+    } catch (error) { rethrowMultimodalPostgresFailure(error);
       throw new MultimodalError("state_conflict", "原周期规则、订阅版本或计划时刻不符，请核对原计划和操作号");
     }
   }
@@ -257,7 +258,7 @@ export class PostgresPublishingRepository implements PublishingRepository {
       if (subscription.id !== subscriptionId || report.query.from !== from || report.query.until !== until)
         throw new Error("原周期报告与本次查询期间不符");
       return receipt.operationId;
-    } catch {
+    } catch (error) { rethrowMultimodalPostgresFailure(error);
       throw new MultimodalError("operation_conflict", "此前周期报告的原操作尚不能完整核对，请保留原操作号");
     }
   }

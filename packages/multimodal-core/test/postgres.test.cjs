@@ -24,7 +24,7 @@ Module._resolveFilename = function (...args) {
   if (path.isAbsolute(resolved) && !inside(resolved)) throw new Error('依赖越出本树：' + resolved);
   return resolved;
 };
-const { sqltag: sql } = require('@prisma/client/runtime/library');
+const { sqltag: sql, join } = require('@prisma/client/runtime/library');
 const { PrismaClient } = require(path.join(root, 'apps/platform-api/generated/client'));
 const selected = process.env.MM_POSTGRES_PHYSICAL_MODULE;
 if (selected && !path.resolve(selected).startsWith(task + path.sep)) throw new Error('固定依赖须位于本任务目录');
@@ -42,8 +42,26 @@ const expected = structure.postgresStructureFromMigrations([baseline]);
 test('MM PostgreSQL 17 完整基线、JSONB 与原仓储', { timeout: 120000 }, async suite => {
   const clients = [];
   let created = false;
-  fs.mkdirSync(temporary, { recursive: true });
+  let createdTemporary = false;
+  let failure;
+  const cleanup = async () => {
+    const errors = []; let absent = false;
+    try {
+      for (const result of await Promise.allSettled(clients.map(client => client.$disconnect()))) if (result.status === 'rejected') errors.push(result.reason);
+    } finally {
+      try { if (created) query('postgres', 'DROP DATABASE IF EXISTS "' + database + '" WITH (FORCE)'); } catch (error) { errors.push(error); }
+      finally {
+        try { absent = query('postgres', "SELECT datname FROM pg_database WHERE datname=" + escaped(database)) === ''; assert.equal(absent, true); } catch (error) { errors.push(error); }
+        try { if (createdTemporary && fs.existsSync(temporary)) { assert.equal(fs.realpathSync(temporary), temporary); assert.equal(fs.lstatSync(temporary).isSymbolicLink(), false); fs.rmSync(temporary, {recursive: true, force: true}); } assert.equal(fs.existsSync(temporary), false); } catch (error) { errors.push(error); }
+        finally { Module._resolveFilename = originalResolve; }
+      }
+    }
+    console.log(JSON.stringify({database, databaseDropped: absent,
+      testTemporaryRemoved: !fs.existsSync(temporary), resolverRestored: Module._resolveFilename === originalResolve, cleanupErrors: errors.length}));
+    if (errors.length) throw new AggregateError(errors, '全部独占 PG 验证资源已逐项尝试释放');
+  };
   try {
+    assert.equal(fs.existsSync(temporary), false); fs.mkdirSync(temporary, {recursive: true}); createdTemporary = true;
     assert.equal(query('postgres', "SELECT datname FROM pg_database WHERE datname=" + escaped(database)), '');
     const version = Number(query('postgres', "SELECT current_setting('server_version_num')"));
     assert.ok(version >= 170000 && version < 180000);
@@ -170,6 +188,46 @@ test('MM PostgreSQL 17 完整基线、JSONB 与原仓储', { timeout: 120000 }, 
           console.log(JSON.stringify({schema, nonUtcDate: {zone: control.zone, sourceType: control.source_type,
             direct: control.direct.toISOString(), stored: (await repository.find(utc.id)).createdAt, predicateMatched: matched.length}}));
         }, {isolationLevel: 'ReadCommitted'});
+        const payload = {fixture: '仅 SQL 参数回归，不代表业务事实', values: [1, true, null]};
+        await assert.rejects(client.$transaction(async native => {
+          await native.$executeRaw(sql(['CREATE TEMP TABLE "multimodal_pg_parameter_probe" (body JSONB) ON COMMIT DROP']));
+          await native.$executeRaw(sql(['INSERT INTO "multimodal_pg_parameter_probe" (body) VALUES (', ')'], JSON.stringify(payload)));
+        }), error => error.code === 'P2010' && error.meta?.code === '42804');
+        await client.$transaction(async native => {
+          await native.$executeRaw(sql(["SET LOCAL TIME ZONE 'Asia/Shanghai'"]));
+          await native.$executeRaw(sql(['CREATE TEMP TABLE "multimodal_pg_parameter_probe" (created_at TIMESTAMP(3),updated_at TIMESTAMP(3),body JSONB,bytes BYTEA,amount BIGINT,nullable_at TIMESTAMP(3)) ON COMMIT DROP']));
+          const at = new Date('2026-12-18T15:16:17.123Z'), bytes = Buffer.from([0, 128, 255]), large = 9007199254740993n;
+          const nested = join([at, sql(['', ''], at), sql(['CAST(', ' AS JSONB)'], JSON.stringify(payload)), bytes, large, null]);
+          await native.$executeRaw(multimodalSql(['INSERT INTO "multimodal_pg_parameter_probe" VALUES (', ')'], nested));
+          const [row] = await native.$queryRaw(multimodalSql(['SELECT * FROM "multimodal_pg_parameter_probe"']));
+          assert.equal(row.created_at.toISOString(), at.toISOString()); assert.equal(row.updated_at.toISOString(), at.toISOString());
+          assert.deepEqual(row.body, payload); assert.deepEqual(Buffer.from(row.bytes), bytes); assert.equal(row.amount, large); assert.equal(row.nullable_at, null);
+          const [matched] = await native.$queryRaw(...multimodalSqlArguments(sql([
+            'SELECT COUNT(*)::int AS matched FROM "multimodal_pg_parameter_probe" WHERE created_at=', ' AND updated_at=', ''
+          ], sql(['', ''], at), at)));
+          assert.equal(matched.matched, 1);
+          const fragments = ['SELECT ', ',', ',', ',', ''], values = [join([bytes, large]), null, sql(['CAST(', ' AS JSONB)'], JSON.stringify(payload)), false];
+          const original = sql(fragments, ...values), converted = multimodalSql(fragments, ...values);
+          for (const key of ['strings', 'values', 'sql', 'text', 'statement']) assert.deepEqual(converted[key], original[key], key);
+          console.log(JSON.stringify({schema, nestedUtcInsert: row.created_at.toISOString(), nestedUtcUpdated: row.updated_at.toISOString(),
+            nestedUtcPredicateMatched: matched.matched, bareJsonRejected: '42804', explicitJsonb: true, byteaBigintNullPreserved: true, nonDateSqlShapeEqual: true}));
+        });
+        const { ReportSubscription } = require('../dist/communications/publishing/contracts');
+        const { assertRecordedReportConfirmation } = require('../dist/communications/publishing/events');
+        const subscription = ReportSubscription.parse({id: crypto.randomUUID(), tenantId, userId, audience: 'operator', revision: 1,
+          criteria: {enterpriseId: value.id, kind: 'overview', period: 'daily', timeZone: 'Asia/Shanghai', templateId: 'multimodal.previous-period.v1', filter: {}, channel: 'in_app'},
+          state: 'active', job: {kind: 'automation', ruleId: crypto.randomUUID(), revision: 1}, operationId: crypto.randomUUID(), createdAt: value.createdAt, updatedAt: value.updatedAt});
+        await assert.rejects(client.$transaction(async native => assertRecordedReportConfirmation(createPostgresMultimodalRepository(native, tenantId).publishing, subscription)), error => error.code === 'operation_conflict');
+        const failedAt = queries.length;
+        await assert.rejects(client.$transaction(async native => {
+          await native.$executeRaw(sql(['DROP TABLE "multimodal_operation_index" CASCADE']));
+          await assertRecordedReportConfirmation(createPostgresMultimodalRepository(native, tenantId).publishing, subscription);
+        }), error => error.code === 'P2010' && error.meta?.code === '42P01');
+        const failedQueries = queries.slice(failedAt), failedQuery = failedQueries.findIndex(statement => statement.includes('FROM "multimodal_operation_index"'));
+        assert.ok(failedQuery >= 0); assert.deepEqual(failedQueries.slice(failedQuery + 1), ['ROLLBACK']);
+        const [restored] = await client.$queryRaw(sql(['SELECT COUNT(*)::int AS present FROM pg_tables WHERE schemaname=current_schema() AND tablename=\'multimodal_operation_index\'']));
+        assert.equal(restored.present, 1);
+        console.log(JSON.stringify({schema, originalSqlFailure: '42P01', sameNativeAfterFailure: 'ROLLBACK_only', schemaFaultRolledBack: true, missingOriginalStillRejected: true}));
         const { OrdersQuery } = require('../dist/orders/contracts.js');
         const { PortalPageQuery } = require('../dist/portal/contracts.js');
         await client.$transaction(async native => {
@@ -183,13 +241,7 @@ test('MM PostgreSQL 17 完整基线、JSONB 与原仓储', { timeout: 120000 }, 
         assert.ok(queries.some(query => query.includes('EXTRACT(YEAR FROM v.publish_at)') && query.includes('EXTRACT(MONTH FROM v.publish_at)')));
       });
     }
-  } finally {
-    await Promise.all(clients.map(client => client.$disconnect()));
-    if (created) query('postgres', 'DROP DATABASE IF EXISTS "' + database + '" WITH (FORCE)');
-    assert.equal(query('postgres', "SELECT datname FROM pg_database WHERE datname=" + escaped(database)), '');
-    fs.rmSync(temporary, {recursive: true, force: true});
-    assert.equal(fs.existsSync(temporary), false);
-    Module._resolveFilename = originalResolve;
-    console.log(JSON.stringify({database, databaseDropped: true, testTemporaryRemoved: true}));
-  }
+  } catch (error) { failure = error; }
+  finally { try { await cleanup(); } catch (error) { failure = failure ? new AggregateError([failure, error], '验证与独占资源清理均有错误') : error; } }
+  if (failure) throw failure;
 });

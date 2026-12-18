@@ -13,7 +13,7 @@ type Row = { id: string; revision: number | bigint; body: unknown };
 const tables = { period: sql`"multimodal_period_financials"`, report: sql`"multimodal_report_snapshots"`, note: sql`"multimodal_supervision_notes"`,
   supervision: sql`"multimodal_supervision_cases"`, event: sql`"multimodal_supervision_case_events"`, policy: sql`"multimodal_performance_policies"`, review: sql`"multimodal_performance_reviews"` };
 type Kind = keyof typeof tables;
-type Column = [Sql, string | number | Date | null];
+type Column = [Sql, string | number | Date | null | Sql];
 export class PostgresReportingRepository implements ReportingRepository {
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean) {}
   private decode<Result extends Value>(schema: z.ZodType<Result, z.ZodTypeDef, unknown>, row: Row, enterpriseId: string) {
@@ -36,7 +36,7 @@ export class PostgresReportingRepository implements ReportingRepository {
   private async save(kind: Kind, value: Value, expectedRevision: number, columns: Column[]) {
     if (!this.writable || value.tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不能写入该报表范围");
     if (value.revision !== expectedRevision + 1) throw new MultimodalError("revision_conflict", "报表修订不连续");
-    const fields: Column[] = [...columns, [sql`revision`, value.revision], [sql`updated_at`, new Date(value.updatedAt)], [sql`body`, JSON.stringify(value)]];
+    const fields: Column[] = [...columns, [sql`revision`, value.revision], [sql`updated_at`, new Date(value.updatedAt)], [sql`body`, sql`CAST(${JSON.stringify(value)} AS JSONB)`]];
     if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO ${tables[kind]} (tenant_id,enterprise_id,id,created_at,${join(fields.map(([column]) => column))})
       VALUES (${this.tenantId},${value.enterpriseId},${value.id},${new Date(value.createdAt)},${join(fields.map(([, field]) => field))})`);
     else {

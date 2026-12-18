@@ -12,7 +12,7 @@ const tables = { rule: sql`"multimodal_benefit_rules"`, coupon: sql`"multimodal_
   refund: sql`"multimodal_benefit_returns"`, grant: sql`"multimodal_points_grants"`, ledger: sql`"multimodal_points_ledger"`, reward: sql`"multimodal_suggestion_rewards"` };
 type JsonValue = BenefitRule | CouponIssue | BenefitReservation | BenefitReturn | PointsGrant | SuggestionReward;
 type Row = { id: string; revision: bigint | number; body: unknown };
-type ColumnValue = [Sql, string | number | Date | null];
+type ColumnValue = [Sql, string | number | Date | null | Sql];
 export class PostgresBenefitsRepository implements BenefitsRepository {
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean) {}
   private decode<Value extends { id: string; tenantId: string; enterpriseId: string }>(schema: z.ZodType<Value>, row: Row, enterpriseId: string) {
@@ -46,7 +46,7 @@ export class PostgresBenefitsRepository implements BenefitsRepository {
   private async save(kind: keyof typeof tables, value: JsonValue, expectedRevision: number, columns: ColumnValue[]) {
     if (!this.writable || value.tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不能写入权益范围");
     if (value.revision !== expectedRevision + 1) throw new MultimodalError("revision_conflict", "权益修订不连续");
-    const indexed: ColumnValue[] = [...columns, [sql`revision`, value.revision], [sql`updated_at`, new Date(value.updatedAt)], [sql`body`, JSON.stringify(value)]];
+    const indexed: ColumnValue[] = [...columns, [sql`revision`, value.revision], [sql`updated_at`, new Date(value.updatedAt)], [sql`body`, sql`CAST(${JSON.stringify(value)} AS JSONB)`]];
     if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO ${tables[kind]} (tenant_id,enterprise_id,id,created_at,${join(indexed.map(([column]) => column))})
       VALUES (${this.tenantId},${value.enterpriseId},${value.id},${new Date(value.createdAt)},${join(indexed.map(([, field]) => field))})`);
     else {
