@@ -1,11 +1,13 @@
 /** 公共文件会话及冻结由平台处理。CRM 只持对象授权、绑定、下载释放和解绑的业务权威。 */
 import { createHash, randomUUID } from "node:crypto";
+import { join, sqltag as sql } from "@prisma/client/runtime/library";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import type { PlatformCoreBusinessAudit, PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import { frozenFileContentHash } from "@rental-os/platform-contracts/file-content-binding";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { FileStorageApplication, FileStoragePrimitives, FileStorageRepository, type FileStorageApplicationParticipants,
+  readOriginalFileUploadReceipt, assertOriginalFileUploadSnapshot,
   type FileStorageApplicationTransaction, type FileStorageAuthority, type StoredFileAsset } from "@rental-os/platform-server/files";
 import { ServiceUnavailableException } from "@nestjs/common";
 import {
@@ -15,6 +17,9 @@ import {
   type CrmAttachmentScope, type CrmOpportunityEvidenceScope
 } from "./attachment-contracts";
 import { CRM_CORE_ID, CrmError, CrmIdSchema } from "./contracts";
+import { CrmLeadRecordHistoryPageSchema, CrmLeadRecordQuerySchema } from "./lead-record-contracts";
+import { readCrmLeadRecordTransfers } from "./lead-record-postgres";
+import { crmCustomerOriginIds, resolveCrmCustomerId } from "./customer-merge-location";
 
 export type CrmAttachmentPermission = "read" | "upload" | "download" | "detach";
 type TxWithFiles = PlatformCoreTransaction & FileStorageApplicationTransaction;
@@ -34,15 +39,19 @@ export interface CrmAttachmentRuntimeInput<Tx extends TxWithFiles> {
   files: Omit<FileStorageApplicationParticipants<Tx>, "allowSimulation" | "excludedUploadScene">;
   authorize(tx: Tx, principal: CorePrincipal, scope: CrmAttachmentScope, action: CrmAttachmentPermission): Promise<{
     revalidate(): Promise<void>;
+    leadRecordsAvailable?: boolean;
   }>;
   audit: PlatformCoreBusinessAudit<Tx>;
 }
 
 async function binding(tx: CoreHostSqlTransaction, tenantId: string, scope: CrmAttachmentScope, fileId: string) {
-  const rows = await tx.$queryRaw<Binding[]>`
-    SELECT file_asset_id AS fileAssetId, object_type AS objectType, object_id AS objectId, content_hash AS contentHash,
-      attached_at AS attachedAt, detached_at AS detachedAt FROM crm_attachment_bindings
-    WHERE tenant_id=${tenantId} AND object_type=${scope.objectType} AND object_id=${scope.objectId} AND file_asset_id=${fileId} FOR UPDATE`;
+  const current = scope.objectType === "customer" ? await resolveCrmCustomerId(tx, tenantId, scope.objectId) : scope.objectId;
+  if (!current) return undefined;
+  const origins = scope.objectType === "customer" ? await crmCustomerOriginIds(tx, tenantId, current) : [scope.objectId];
+  const rows = await tx.$queryRaw<Binding[]>(sql`
+    SELECT "file_asset_id" AS "fileAssetId", "object_type" AS "objectType", "object_id" AS "objectId", "content_hash" AS "contentHash",
+      "attached_at" AS "attachedAt", "detached_at" AS "detachedAt" FROM "crm_attachment_bindings"
+    WHERE "tenant_id"=${tenantId} AND "object_type"=${scope.objectType} AND "object_id" IN (${join(origins)}) AND "file_asset_id"=${fileId} FOR UPDATE`);
   return rows[0];
 }
 
@@ -76,14 +85,14 @@ export type CrmFileAssetReader = Pick<FileStorageApplicationTransaction["fileAss
 /** 普通关联要求未解绑。历史读取另传原关闭引用中的冻结摘要。 */
 export async function readCrmFrozenAttachment(tx: CoreHostSqlTransaction, assets: CrmFileAssetReader, principal: CorePrincipal,
   scope: CrmAttachmentScope, fileId: string, historyHash?: string) {
-  const fileOwner = owner(principal, scope, false);
   const row = await binding(tx, principal.tenantId, scope, fileId);
-  if (!row || row.fileAssetId !== fileId || row.objectType !== scope.objectType || row.objectId !== scope.objectId
+  if (!row || row.fileAssetId !== fileId || row.objectType !== scope.objectType || scope.objectType !== "customer" && row.objectId !== scope.objectId
     || (historyHash === undefined ? Boolean(row.detachedAt) : historyHash !== row.contentHash))
     throw new CrmError("not_found", "附件不存在或原关联不可用");
   const asset = await assets.findFirst({ where: { id: fileId, tenantId: principal.tenantId, status: "active" } });
   if (!asset || asset.id !== fileId || asset.tenantId !== principal.tenantId || asset.status !== "active")
     throw new CrmError("not_found", "原附件不可读取");
+  const fileOwner = owner(principal, { objectType: scope.objectType, objectId: row.objectId }, false);
   requireOwner(principal.tenantId, fileOwner, asset);
   if (frozenFileContentHash(asset) !== row.contentHash) throw new CrmError("state_conflict", "附件冻结依据已变化");
   return { row, asset, display: project(asset) };
@@ -96,14 +105,14 @@ function opportunityScope({ opportunityId }: CrmOpportunityEvidenceScope): CrmAt
 async function readEvidence(tx: CoreHostSqlTransaction, tenantId: string, target: CrmOpportunityEvidenceScope, onlyFile?: string) {
   // 同一个关闭结果只能读取其自己的冻结引用，即使相同商机稍后再次赢单。
   const closures = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM crm_opportunity_close_results
-    WHERE tenant_id=${tenantId} AND opportunity_id=${target.opportunityId} AND id=${target.closeId}
-      AND JSON_UNQUOTE(JSON_EXTRACT(value,'$.outcome'))='won'`;
+    SELECT id FROM "crm_opportunity_close_results"
+    WHERE "tenant_id"=${tenantId} AND "opportunity_id"=${target.opportunityId} AND id=${target.closeId}
+      AND (value #>> '{outcome}')='won'`;
   if (closures[0]?.id !== target.closeId) throw new CrmError("not_found", "原关闭结果不可访问");
   const rows = await tx.$queryRaw<Array<{ fileId: string; contentHash: string }>>`
-    SELECT file_asset_id AS fileId, content_hash AS contentHash FROM crm_opportunity_close_files
-    WHERE tenant_id=${tenantId} AND opportunity_id=${target.opportunityId} AND close_id=${target.closeId}
-    AND (${onlyFile ?? null} IS NULL OR file_asset_id=${onlyFile ?? null}) ORDER BY file_asset_id LIMIT 11`;
+    SELECT "file_asset_id" AS "fileId", "content_hash" AS "contentHash" FROM "crm_opportunity_close_files"
+    WHERE "tenant_id"=${tenantId} AND "opportunity_id"=${target.opportunityId} AND "close_id"=${target.closeId}
+    AND (CAST(${onlyFile ?? null} AS TEXT) IS NULL OR "file_asset_id"=${onlyFile ?? null}) ORDER BY "file_asset_id" LIMIT 11`;
   if (rows.length > 10) throw new CrmError("state_conflict", "原关闭附件记录不一致");
   return rows;
 }
@@ -134,7 +143,7 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
       if ((operation !== "complete" && operation !== "receipt") || asset.uploadedBy !== principal.subjectId)
         throw new CrmError("denied", "只允许原上传人核对或完成该附件");
       return inTransaction(async transaction => {
-        const lease = await input.authorize(transaction, principal, scope, "upload");
+        const lease = await input.authorize(transaction, principal, scope, operation === "receipt" && asset.status === "active" ? "read" : "upload");
         if (asset.status === "active") await readAsset(transaction, principal, scope, asset.id);
         await lease.revalidate();
       }, tx);
@@ -145,7 +154,7 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
         throw new CrmError("state_conflict", "附件未取得有效的字节冻结依据");
       const lease = await input.authorize(tx, principal, scope, "upload");
       const changed = await tx.$executeRaw`
-        INSERT INTO crm_attachment_bindings (tenant_id, file_asset_id, object_type, object_id, content_hash, attached_at)
+        INSERT INTO "crm_attachment_bindings" ("tenant_id", "file_asset_id", "object_type", "object_id", "content_hash", "attached_at")
         VALUES (${tenantId},${asset.id},${scope.objectType},${scope.objectId},${contentHash},${new Date().toISOString()})`;
       if (changed !== 1) throw new CrmError("state_conflict", "附件关联未保存");
       await audit(tx, principal, scope, asset.id, session.id, "attached");
@@ -159,10 +168,55 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
   const reader = new CrmObjectBytes();
   let reads = 0;
 
+  // 普通文件应用会核上传资格。已激活的原会话只核冻结结果，不能让已并入客户重新取得上传资格。
+  const completedReceipt = (principal: CorePrincipal, scope: CrmAttachmentScope, sessionId: string) =>
+    input.files.transaction(async tx => {
+      const records = new FileStorageRepository(tx);
+      const session = await records.findUploadSession(principal.tenantId, { id: sessionId });
+      if (!session || session.status !== "completed") return undefined;
+      const asset = await tx.fileAsset.findFirst({ where: { id: session.fileAssetId, tenantId: principal.tenantId } });
+      if (!asset || asset.status !== "active") return undefined;
+      const uploadOwner = owner(principal, scope, true);
+      requireOwner(principal.tenantId, uploadOwner, asset);
+      if (asset.uploadedBy !== principal.subjectId) throw new CrmError("denied", "只允许原上传人核对该附件会话");
+      if (asset.storageProvider === "local_mock") throw new ServiceUnavailableException("原附件没有真实文件冻结依据");
+      const lease = await input.authorize(tx, principal, scope, "read");
+      await readAsset(tx, principal, scope, asset.id);
+      const receipt = await readOriginalFileUploadReceipt({ tenantId: principal.tenantId, asset, session, owner: uploadOwner }, {
+        isTenantSharedBinding: () => true,
+        assertBusinessReference: () => lease.revalidate(),
+        runtimeConfig: async () => { throw Error("Completed CRM receipt cannot request storage configuration"); },
+        readSession: () => records.findUploadSession(principal.tenantId, { id: sessionId }),
+        readAsset: () => tx.fileAsset.findFirst({ where: { id: asset.id, tenantId: principal.tenantId } }),
+        signPendingPut: () => { throw Error("Completed CRM receipt cannot sign an upload"); }
+      });
+      await assertOriginalFileUploadSnapshot({ asset, session }, async () => ({
+        asset: await tx.fileAsset.findFirst({ where: { id: asset.id, tenantId: principal.tenantId } }),
+        session: await records.findUploadSession(principal.tenantId, { id: sessionId })
+      }), () => lease.revalidate(), () => new CrmError("state_conflict", "原附件会话在核对期间已变化"));
+      await lease.revalidate();
+      return projectSession(receipt);
+    });
+
+  const transferredAsset = async (tx: Tx, principal: CorePrincipal, customerId: string, fileId: string) => {
+    const { rows } = await readCrmLeadRecordTransfers(tx, principal.tenantId, customerId,
+      CrmLeadRecordQuerySchema.parse({ kind: "attachment", limit: 1 }), fileId);
+    const record = rows[0].record;
+    if (record.kind !== "attachment") throw new CrmError("state_conflict", "交接记录并非原附件");
+    const result = await readAsset(tx, principal, record.source, fileId, record.contentHash);
+    if (requestFingerprint(result.display) !== requestFingerprint(record.attachment) || result.row.attachedAt !== record.attachedAt)
+      throw new CrmError("state_conflict", "交接附件与原冻结元数据不一致");
+    return result;
+  };
+  const requireTransfers = (lease: { leadRecordsAvailable?: boolean }) => {
+    if (!lease.leadRecordsAvailable) throw new CrmError("denied", "当前 CRM 绑定尚未提供记录交接读取");
+  };
+
   async function download(principal: CorePrincipal, scope: CrmAttachmentScope, fileId: string,
-    deliver: (bytes: Buffer, display: ReturnType<typeof project>) => Promise<void>, history?: CrmOpportunityEvidenceScope | "activity") {
+    deliver: (bytes: Buffer, display: ReturnType<typeof project>) => Promise<void>, history?: CrmOpportunityEvidenceScope | "activity" | { customerId: string }) {
     const checkedAsset = async (tx: Tx) => {
       if (!history) return readAsset(tx, principal, scope, fileId);
+      if (typeof history === "object" && "customerId" in history) return transferredAsset(tx, principal, history.customerId, fileId);
       if (history === "activity") {
         const original = await binding(tx, principal.tenantId, scope, fileId);
         if (scope.objectType !== "activity" || !original) throw new CrmError("not_found", "活动附件原关联不可读");
@@ -178,6 +232,7 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
     try {
       const original = await input.files.transaction(async tx => {
         const lease = await input.authorize(tx, principal, scope, "download");
+        if (history && typeof history === "object" && "customerId" in history) requireTransfers(lease);
         const result = await checkedAsset(tx);
         await lease.revalidate();
         return result;
@@ -193,14 +248,16 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
       const display = await input.files.transaction(async tx => {
         await input.files.assertEnabled(tx, principal.tenantId, config);
         const lease = await input.authorize(tx, principal, scope, "download");
+        if (history && typeof history === "object" && "customerId" in history) requireTransfers(lease);
         const current = await checkedAsset(tx);
         if (current.asset.storageKey !== original.asset.storageKey || current.row.contentHash !== original.row.contentHash
           || current.asset.updatedAt.getTime() !== original.asset.updatedAt.getTime()
           || requestFingerprint(current.display) !== requestFingerprint(original.display)
           || frozenFileContentHash(current.asset, config) !== original.row.contentHash)
           throw new CrmError("state_conflict", "读取期间附件依据已变化");
-        await audit(tx, principal, scope, fileId, randomUUID(), history ? "evidence_downloaded" : "downloaded",
-          typeof history === "object" ? history.closeId : undefined);
+        await audit(tx, principal, scope, fileId, randomUUID(), history && typeof history === "object" && "customerId" in history
+          ? "lead_record_downloaded" : history ? "evidence_downloaded" : "downloaded",
+          typeof history === "object" && "closeId" in history ? history.closeId : undefined);
         await lease.revalidate();
         return current.display;
       });
@@ -211,6 +268,22 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
   }
 
   return {
+    async leadRecordHistory(principal: CorePrincipal, customerId: string, value: unknown) {
+      CrmIdSchema.parse(customerId); const query = CrmLeadRecordQuerySchema.parse(value);
+      if (query.kind !== "attachment") throw new CrmError("denied", "交接附件读取用途不一致");
+      return input.files.transaction(async tx => {
+        const lease = await input.authorize(tx, principal, { objectType: "customer", objectId: customerId }, "read");
+        requireTransfers(lease);
+        const result = await readCrmLeadRecordTransfers(tx, principal.tenantId, customerId, query);
+        for (const transfer of result.rows) await transferredAsset(tx, principal, customerId, transfer.record.recordId);
+        await lease.revalidate();
+        return CrmLeadRecordHistoryPageSchema.parse(result);
+      });
+    },
+    downloadLeadRecord(principal: CorePrincipal, customerId: string, fileId: string, deliver: Parameters<typeof download>[3]) {
+      CrmIdSchema.parse(customerId);
+      return download(principal, { objectType: "customer", objectId: customerId }, fileId, deliver, { customerId });
+    },
     async begin(principal: CorePrincipal, target: unknown, value: unknown) {
       const scope = CrmAttachmentScopeSchema.parse(target), { operationId, ...metadata } = BeginCrmAttachmentSchema.parse(value);
       const uploadOwner = owner(principal, scope, true);
@@ -220,17 +293,22 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
     },
     async receipt(principal: CorePrincipal, target: unknown, sessionId: string) {
       const scope = CrmAttachmentScopeSchema.parse(target);
+      CrmIdSchema.parse(sessionId);
+      const completed = await completedReceipt(principal, scope, sessionId);
+      if (completed) return completed;
       return projectSession(await files.readUploadReceipt(principal.tenantId, CrmIdSchema.parse(sessionId), owner(principal, scope, true)));
     },
     async receiptByOperation(principal: CorePrincipal, target: unknown, value: unknown) {
       const scope = CrmAttachmentScopeSchema.parse(target), { operationId } = DetachCrmAttachmentSchema.parse(value);
       const uploadOwner = owner(principal, scope, true);
       await input.files.transaction(async tx => {
-        const lease = await input.authorize(tx, principal, scope, "upload");
+        const lease = await input.authorize(tx, principal, scope, "read");
         await lease.revalidate();
       });
       const session = await fileRecords.findUploadSession(principal.tenantId, { idempotencyKey: operationId });
       if (!session) throw new CrmError("not_found", "原上传会话尚不可核对");
+      const completed = await completedReceipt(principal, scope, session.id);
+      if (completed) return completed;
       return projectSession(await files.readUploadReceipt(principal.tenantId, session.id, uploadOwner));
     },
     async complete(principal: CorePrincipal, target: unknown, sessionId: string, value: unknown) {
@@ -248,10 +326,13 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
       const scope = CrmAttachmentScopeSchema.parse(target), query = CrmAttachmentListQuerySchema.parse(value);
       return input.files.transaction(async tx => {
         const lease = await input.authorize(tx, principal, scope, "read");
-        const ids = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT file_asset_id AS id FROM crm_attachment_bindings
-          WHERE tenant_id=${principal.tenantId} AND object_type=${scope.objectType} AND object_id=${scope.objectId}
-            AND detached_at IS NULL AND file_asset_id>${query.after ?? ""} ORDER BY file_asset_id LIMIT ${query.limit + 1}`;
+        const current = scope.objectType === "customer" ? await resolveCrmCustomerId(tx, principal.tenantId, scope.objectId) : scope.objectId;
+        if (!current) throw new CrmError("not_found", "附件的最终客户不可访问");
+        const origins = scope.objectType === "customer" ? await crmCustomerOriginIds(tx, principal.tenantId, current) : [scope.objectId];
+        const ids = await tx.$queryRaw<Array<{ id: string }>>(sql`
+          SELECT "file_asset_id" AS id FROM "crm_attachment_bindings"
+          WHERE "tenant_id"=${principal.tenantId} AND "object_type"=${scope.objectType} AND "object_id" IN (${join(origins)})
+            AND "detached_at" IS NULL AND "file_asset_id">${query.after ?? ""} ORDER BY "file_asset_id" LIMIT ${query.limit + 1}`);
         const rows = [];
         for (const { id } of ids.slice(0, query.limit)) rows.push((await readAsset(tx, principal, scope, id)).display);
         await lease.revalidate();
@@ -266,19 +347,19 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
         const row = await binding(tx, principal.tenantId, scope, fileId);
         if (!row) throw new CrmError("not_found", "附件不存在或不在当前业务对象范围");
         const records = await tx.$queryRaw<Array<{ fileId: string; actorId: string }>>`
-          SELECT file_asset_id AS fileId, actor_id AS actorId FROM crm_attachment_detach_operations
-           WHERE tenant_id=${principal.tenantId} AND operation_id=${operationId}`;
+          SELECT "file_asset_id" AS "fileId", "actor_id" AS "actorId" FROM "crm_attachment_detach_operations"
+           WHERE "tenant_id"=${principal.tenantId} AND "operation_id"=${operationId}`;
         if (records[0]) {
           if (records[0].fileId !== fileId || records[0].actorId !== principal.subjectId || !row.detachedAt)
             throw new CrmError("operation_conflict", "原操作键已用于其他附件或操作人");
         } else {
           if (row.detachedAt) throw new CrmError("state_conflict", "该附件关联已经解除");
           const changed = await tx.$executeRaw`
-            UPDATE crm_attachment_bindings SET detached_at=${new Date().toISOString()}
-            WHERE tenant_id=${principal.tenantId} AND file_asset_id=${fileId} AND detached_at IS NULL`;
+            UPDATE "crm_attachment_bindings" SET "detached_at"=${new Date().toISOString()}
+            WHERE "tenant_id"=${principal.tenantId} AND "file_asset_id"=${fileId} AND "detached_at" IS NULL`;
           if (changed !== 1) throw new CrmError("state_conflict", "附件关联已变化");
           await tx.$executeRaw`
-            INSERT INTO crm_attachment_detach_operations (tenant_id,operation_id,file_asset_id,actor_id)
+            INSERT INTO "crm_attachment_detach_operations" ("tenant_id","operation_id","file_asset_id","actor_id")
             VALUES (${principal.tenantId},${operationId},${fileId},${principal.subjectId})`;
           await audit(tx, principal, scope, fileId, operationId, "detached");
         }
@@ -304,9 +385,9 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
       return input.files.transaction(async tx => {
         const lease = await input.authorize(tx, principal, scope, "read");
         const references = await tx.$queryRaw<Array<{ fileId: string; contentHash: string }>>`
-          SELECT file_asset_id AS fileId,content_hash AS contentHash FROM crm_attachment_bindings
-          WHERE tenant_id=${principal.tenantId} AND object_type='activity' AND object_id=${scope.objectId}
-            AND file_asset_id>${query.after ?? ""} ORDER BY file_asset_id LIMIT ${query.limit + 1}`;
+          SELECT "file_asset_id" AS "fileId","content_hash" AS "contentHash" FROM "crm_attachment_bindings"
+          WHERE "tenant_id"=${principal.tenantId} AND "object_type"='activity' AND "object_id"=${scope.objectId}
+            AND "file_asset_id">${query.after ?? ""} ORDER BY "file_asset_id" LIMIT ${query.limit + 1}`;
         const rows = [];
         for (const { fileId, contentHash } of references.slice(0, query.limit)) {
           const { row, display } = await readAsset(tx, principal, scope, fileId, contentHash);

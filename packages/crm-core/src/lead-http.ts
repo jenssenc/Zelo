@@ -5,7 +5,7 @@ import { CrmCustomerAccessCandidateQuerySchema, CrmCustomerAccessCandidatesSchem
 import { AssignCrmLeadSchema, ClaimCrmLeadSchema, CreateCrmLeadSchema, CrmLeadHistoryQuerySchema, CrmLeadHistorySchema,
   CrmLeadOptionsSchema, CrmLeadPageSchema, CrmLeadPoolPageSchema, CrmLeadPoolQuerySchema, CrmLeadQuerySchema, CrmLeadReceiptLookupSchema,
   CrmLeadReceiptSchema, CrmLeadSchema, FollowCrmLeadSchema, InvalidateCrmLeadSchema, RestoreCrmLeadSchema,
-  ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema } from "./lead-contracts";
+  ReturnCrmLeadToPoolSchema, UpdateCrmLeadSchema, AppendCrmLeadCorrectionSchema, HandoffCrmLeadHistorySchema, ArchiveCrmLeadSchema, UnarchiveCrmLeadSchema } from "./lead-contracts";
 const params = z.object({ leadId: CrmIdSchema }).strict();
 const read = { resource: "lead", permission: "read", purpose: "business", startsNewBusiness: false } as const;
 const mutation = { ...read, method: "POST", params, response: CrmLeadReceiptSchema } as const;
@@ -21,7 +21,16 @@ export const CRM_LEAD_HTTP = {
   leadUpdate: { ...mutation, permission: "update", path: "leads/:leadId/update", summary: "按修订修改本人线索", body: UpdateCrmLeadSchema },
   leadFollow: { ...mutation, permission: "follow", path: "leads/:leadId/follow", summary: "依据当前可用联系路径或实际接洽开始跟进", body: FollowCrmLeadSchema },
   leadInvalidate: { ...mutation, permission: "invalidate", path: "leads/:leadId/invalidate", summary: "记录线索无效原因", body: InvalidateCrmLeadSchema },
+  leadCorrection: { ...mutation, permission: "correct", path: "leads/:leadId/corrections", summary: "为本人已转化线索追加审计纠错说明", body: AppendCrmLeadCorrectionSchema },
+  leadHistoryHandoff: { ...mutation, permission: "handoff-history", path: "leads/:leadId/history/handoff",
+    summary: "按修订交接已转化线索历史管理归属", body: HandoffCrmLeadHistorySchema },
+  leadHistoryCandidates: { ...read, method: "POST", permission: "handoff-history", path: "leads/:leadId/history/candidates", params,
+    summary: "查询具备历史读取与纠错资格的最小成员信息", body: CrmCustomerAccessCandidateQuerySchema, response: CrmCustomerAccessCandidatesSchema },
   leadRestore: { ...mutation, permission: "restore", path: "leads/:leadId/restore", summary: "沿原线索编号恢复并核定归属", body: RestoreCrmLeadSchema },
+  leadArchive: { ...mutation, permission: "archive", path: "leads/:leadId/archive", summary: "按自身任务与在途依赖归档线索", body: ArchiveCrmLeadSchema },
+  leadUnarchive: { ...mutation, permission: "unarchive", path: "leads/:leadId/unarchive", summary: "沿原状态和编号取消线索归档", body: UnarchiveCrmLeadSchema },
+  leadArchiveCandidates: { ...read, method: "POST", permission: "unarchive", path: "leads/:leadId/unarchive/candidates", params,
+    summary: "在获权取消归档范围内核定有效线索负责人", body: CrmCustomerAccessCandidateQuerySchema, response: CrmCustomerAccessCandidatesSchema },
   leadAssign: { ...mutation, permission: "assign", path: "leads/:leadId/assign", summary: "将可管理线索分配给有效成员", body: AssignCrmLeadSchema },
   leadReturnPool: { ...mutation, permission: "return-pool", path: "leads/:leadId/return-pool", summary: "按原因将有效线索退回公海", body: ReturnCrmLeadToPoolSchema },
   leadClaim: { ...mutation, permission: "claim", path: "leads/:leadId/claim", summary: "原子领取仍未分配的新建线索", body: ClaimCrmLeadSchema },

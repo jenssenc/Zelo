@@ -34,7 +34,7 @@ export const prepareMultimodalHost: PrepareMultimodalHost = (lock, handoff) => {
         ...(handoff ? { communications: { manifest: fixed.manifest, handoff } } : {}),
         users: { findUserById(id, tx) {
           if (!tx) throw new Error("多式联运身份读取必须参加原业务事务");
-          return context.users.findUserByIdInMysqlTransaction(id, tx);
+          return context.users.findUserByIdInPostgresTransaction(id, tx);
         } } });
       return { server: host.server, binding: new BoundMultimodalHost(host) };
     } };

@@ -1,6 +1,6 @@
 /** 客户直接安排的下一步行动；与已发生活动、来源服务跟进及商机待办分别存储。 */
 import { z } from "zod";
-import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema, CrmTaskReminderTimeSchema } from "./contract-values";
+import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema, CrmTaskReminderTimeSchema, CrmCustomerMergeOriginSchema } from "./contract-values";
 
 const title = z.string().trim().min(1).max(160);
 const note = z.string().trim().min(1).max(240);
@@ -9,6 +9,8 @@ const state = z.enum(["pending", "completed", "cancelled"]);
 export const CRM_MAX_PENDING_CUSTOMER_TASKS = 100;
 export const CrmCustomerTaskSchema = z.object({
   id: CrmIdSchema, customerId: CrmIdSchema, assigneeId: CrmMemberIdSchema,
+  customerMerge: CrmCustomerMergeOriginSchema.optional(),
+  scheduleRevision: CrmRevisionSchema.optional(), reminderParentId: CrmIdSchema.optional(),
   title, dueAt: instant, remindAt: CrmTaskReminderTimeSchema.optional(), state, revision: CrmRevisionSchema,
   createdBy: CrmMemberIdSchema, createdAt: instant, updatedAt: instant,
   resolution: z.object({ by: CrmMemberIdSchema, at: instant, note }).strict().optional()
@@ -26,7 +28,7 @@ export const ResolveCrmCustomerTaskSchema = z.discriminatedUnion("action", [
 export const ChangeCrmCustomerTaskSchema = z.discriminatedUnion("action", [
   RescheduleCrmCustomerTaskSchema, ...ResolveCrmCustomerTaskSchema.options
 ]);
-const action = z.enum(["created", "rescheduled", "completed", "cancelled", "transferred"]);
+const action = z.enum(["created", "rescheduled", "completed", "cancelled", "transferred", "merged"]);
 export const CrmCustomerTaskVersionSchema = z.object({
   task: CrmCustomerTaskSchema, action, actorId: CrmMemberIdSchema, at: instant, reason: note.optional()
 }).strict();

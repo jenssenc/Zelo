@@ -14,12 +14,23 @@ export interface CrmCustomerAccess extends CrmAccess {
   readonly opportunityProjections?: boolean;
   readonly handoffTenant?: boolean;
   readonly leadContactPoints?: boolean;
+  readonly leadRecordsAvailable?: boolean;
+  readonly customerMergesAvailable?: boolean;
+  readonly customerArchivesAvailable?: boolean;
+  readonly outreachIntentsAvailable?: boolean;
+  readonly outreachDeliveryAvailable?: boolean;
+  readonly outreachRunsAvailable?: boolean;
+  readonly outreachRulesAvailable?: boolean;
+  readonly outreachPendingFeedbackAvailable?: boolean;
+  readonly archiveTenant?: boolean;
 }
 export interface CrmStoredCustomerReceipt extends CrmCustomerReceipt { tenantId: string; actorId: string; fingerprint: string }
 export interface CrmCustomerRepository {
   /** 列表与总数共用当前授权谓词，读取在同一授权/对象观察锁内完成。 */
   list(query: CrmCustomerQuery, ownerId: string, profileRead?: CrmCustomerProfileRead): Promise<CrmCustomerPage>;
   customer(id: string, ownerId: string): Promise<CrmCustomer | undefined>;
+  /** 仅定位，不能授予旧记录范围；读取最终客户后仍核原资格。业务写入不调用此定位。 */
+  resolveId?(id: string): Promise<string | undefined>;
   visibleCustomer?(id: string, ownerId: string, profileRead: CrmCustomerProfileRead): Promise<CrmCustomer | undefined>;
   sourceActive(id: string): Promise<boolean>;
   sourceChoices(): Promise<Array<{ id: string; name: string }>>;
@@ -27,6 +38,7 @@ export interface CrmCustomerRepository {
   update(customer: CrmCustomer, expectedRevision: number): Promise<void>;
   receipt(operationId: string): Promise<CrmStoredCustomerReceipt | undefined>;
   saveReceipt(receipt: CrmStoredCustomerReceipt): Promise<void>;
+  handoffCreated?(customer: CrmCustomer, receipt: CrmCustomerReceipt): Promise<void>;
 }
 export interface CrmCustomerExecutionRequest {
   principal: CorePrincipal; action: "read" | "create" | "update";
@@ -39,6 +51,8 @@ export interface CrmCustomerExecutionRequest {
   taskReminderInbox?: boolean;
   activityAttachment?: boolean;
   customerHandoff?: boolean;
+  customerArchive?: "archive" | "unarchive" | "history";
+  leadRecordHistory?: boolean;
 }
 export interface CrmCustomerExecution {
   run<T>(request: CrmCustomerExecutionRequest, work: (store: CrmCustomerRepository, access: CrmCustomerAccess) => Promise<T>): Promise<T>;

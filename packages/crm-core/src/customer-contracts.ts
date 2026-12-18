@@ -3,7 +3,7 @@ import { z } from "zod";
 import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
 
 export const CrmPartyKindSchema = z.enum(["organization", "person"]);
-export const CrmCustomerNameSchema = z.string().trim().min(1).max(160);
+export const CrmCustomerNameSchema = z.string().trim().min(1).max(160).refine(value => !value.includes(String.fromCharCode(0)), "名称不能包含空字节");
 export const CrmCustomerFieldsSchema = z.object({
   name: CrmCustomerNameSchema,
   sourceId: CrmIdSchema,
@@ -15,11 +15,13 @@ export const CrmCustomerFieldsSchema = z.object({
 export const CrmCustomerSchema = CrmCustomerFieldsSchema.extend({
   tenantId: CrmIdSchema, id: CrmIdSchema, partyId: CrmIdSchema, kind: CrmPartyKindSchema,
   ownerId: CrmMemberIdSchema, archived: z.boolean(), revision: CrmRevisionSchema,
+  mergedIntoId: CrmIdSchema.optional(), mergedAt: z.string().datetime({ precision: 3 }).optional(),
   createdBy: CrmMemberIdSchema, updatedBy: CrmMemberIdSchema, createdAt: z.string().datetime(), updatedAt: z.string().datetime()
 }).strict();
 export type CrmCustomer = z.infer<typeof CrmCustomerSchema>;
 export const CrmPartySchema = z.object({ tenantId: CrmIdSchema, id: CrmIdSchema,
   kind: CrmPartyKindSchema, name: CrmCustomerNameSchema, revision: CrmRevisionSchema,
+  mergedIntoId: CrmIdSchema.optional(), mergedAt: z.string().datetime({ precision: 3 }).optional(),
   createdBy: CrmMemberIdSchema, updatedBy: CrmMemberIdSchema, createdAt: z.string().datetime(), updatedAt: z.string().datetime() }).strict();
 export type CrmParty = z.infer<typeof CrmPartySchema>;
 // 创建负责人由当前有效CRM成员身份产生；不能通过客户端ownerId/tenantId绕过分派资格。
@@ -29,6 +31,7 @@ export const CrmCustomerQuerySchema = z.object({
   search: z.string().trim().max(160).optional(),
   kind: CrmPartyKindSchema.optional(),
   lifecycle: z.enum(["prospect", "customer", "inactive"]).optional(),
+  includeArchived: z.boolean().optional(),
   offset: z.number().int().min(0).max(1000000).default(0),
   limit: z.number().int().min(1).max(100).default(30)
 }).strict();
@@ -38,7 +41,7 @@ export const CrmCustomerPageSchema = z.object({ rows: z.array(CrmCustomerSchema)
   total: z.number().int().safe().nonnegative() }).strict();
 export type CrmCustomerPage = z.infer<typeof CrmCustomerPageSchema>;
 export const CrmCustomerReceiptSchema = z.object({ operationId: CrmIdSchema,
-  action: z.enum(["created", "updated"]), customerId: CrmIdSchema, revision: CrmRevisionSchema }).strict();
+  action: z.enum(["created", "updated", "archived", "unarchived"]), customerId: CrmIdSchema, revision: CrmRevisionSchema }).strict();
 export type CrmCustomerReceipt = z.infer<typeof CrmCustomerReceiptSchema>;
 export const CrmCustomerReceiptLookupSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("recorded"), receipt: CrmCustomerReceiptSchema }).strict(),

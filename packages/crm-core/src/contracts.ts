@@ -4,9 +4,9 @@ import { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-va
 export { CrmIdSchema, CrmMemberIdSchema, CrmRevisionSchema } from "./contract-values";
 
 export const CRM_CORE_ID = "crm";
-export const CRM_CORE_VERSION = "0.1.26";
-export const CRM_DATA_VERSION = "0.1.22";
-export const CRM_DATA_READABLE = Object.freeze({ minInclusive: "0.1.0", maxExclusive: "0.2.0" });
+export const CRM_CORE_VERSION = "0.16.0";
+export const CRM_DATA_VERSION = "0.15.0";
+export const CRM_DATA_READABLE = Object.freeze({ minInclusive: "0.1.0", maxExclusive: "0.16.0" });
 export const CrmTimeZoneSchema = z.string().min(1).max(80).refine(value => {
   try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; }
 }, "须使用有效的 IANA 时区");
@@ -79,6 +79,10 @@ export class CrmError extends Error {
   }
 }
 export * from "./customer-contracts";
+export * from "./ai-research-contracts";
+export * from "./agent-goal-contracts";
+export * from "./agent-task-contracts";
+export * from "./agent-run-contracts";
 export * from "./contact-contracts";
 export * from "./contact-point-contracts";
 export * from "./attachment-contracts";
@@ -91,3 +95,29 @@ export * from "./customer-handoff-contracts";
 export * from "./lead-contracts";
 export * from "./lead-contact-point-contracts";
 export * from "./lead-conversion-contracts";
+export * from "./lead-task-contracts";
+export * from "./lead-record-contracts";
+export * from "./duplicate-contracts";
+export * from "./import-contracts";
+export * from "./import-revision-contracts";
+export * from "./export-contracts";
+export * from "./customer-merge-contracts";
+export * from "./customer-archive-contracts";
+export * from "./automation-contracts";
+export * from "./outreach-automation-contracts";
+export * from "./outreach-contracts";
+export * from "./lead-outreach-contracts";
+export * from "./lead-outreach-delivery-contracts";
+export * from "./lead-outreach-feedback-contracts";
+export * from "./outreach-delivery-contracts";
+export * from "./outreach-template-contracts";
+export * from "./lead-outreach-template-contracts";
+export * from "./outreach-run-contracts";
+export * from "./lead-outreach-run-contracts";
+export * from "./segment-contracts";
+export * from "./maintenance-contracts";
+export * from "./outreach-feedback-contracts";
+export * from "./outreach-feedback-pending-contracts";
+export * from "./acquisition-contracts";
+export * from "./acquisition-admission-contracts";
+export * from "./acquisition-discovery-contracts";

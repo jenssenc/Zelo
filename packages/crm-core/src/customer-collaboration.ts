@@ -4,7 +4,7 @@ import { CollaborationReferenceSchema, type CollaborationObjectParticipant } fro
 import type { PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import { CRM_CORE_ID, CRM_CORE_VERSION, CrmError, CrmIdSchema } from "./contracts";
 import { createCrmCustomerAuthority } from "./customer-platform";
-import { MysqlCrmCustomerRepository } from "./customer-mysql";
+import { PostgresCrmCustomerRepository } from "./customer-postgres";
 
 export const CRM_MEMBER_CUSTOMER_PROJECTION_V1 = Object.freeze({ coreId: CRM_CORE_ID,
   implementationVersion: CRM_CORE_VERSION, objectType: "customer", fields: Object.freeze(["name", "kind", "lifecycle"]) });
@@ -26,7 +26,7 @@ export function createCrmMemberCustomerReader<Tx extends PlatformCoreTransaction
       const access = await authority.authorize(tx, { principal: { tenantId: request.actor.tenantId,
         subjectId: request.actor.userId, audience: "operator" }, action: "read", mutation: false, purpose: "business" },
         "customer", request.fields.includes("name") ? ["crm:customer-field-name:read"] : []);
-      const store = new MysqlCrmCustomerRepository(tx, access.tenantId, async () => { throw new Error("collaboration_customer_read_only"); });
+      const store = new PostgresCrmCustomerRepository(tx, access.tenantId, async () => { throw new Error("collaboration_customer_read_only"); });
       const customer = access.profileRead ? await store.visibleCustomer(reference.objectId, access.userId, access.profileRead)
         : await store.customer(reference.objectId, access.userId);
       if (!customer || customer.id !== reference.objectId || customer.tenantId !== access.tenantId || customer.archived)
