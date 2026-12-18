@@ -1,6 +1,7 @@
 /** 项目合同只覆盖原服务段及货物份额；各段运量不汇总为项目首接，继续用原路径/数量算法。 */
 import { compare, decimal } from "../billing/decimal";
 import type { Order } from "../orders/contracts";
+import { effectiveOrderAllocations } from "../orders/contract-obligations";
 import type { TransportProject } from "../orders/project-contracts";
 import type { ProjectHold, ProjectMovement, ProjectPlan, ProjectPosition, ProjectReservation } from "./project-contracts";
 import { assertCargoAgainst, balanceCargo, planConflict, quantity, sumQuantity, validateCargoPath } from "./rules";
@@ -38,18 +39,19 @@ export function validateProjectPlan(plan: ProjectPlan, project: TransportProject
     const order = orders.find(value => value.id === binding.orderId), scope = order?.projectScope;
     if (!order || !scope || order.revision !== binding.orderRevision || order.quoteId !== binding.quoteId || order.quoteVersion !== binding.quoteVersion
       || scope.scopeId !== binding.scopeId || scope.scopeRevision !== binding.scopeRevision || scope.projectId !== project.id) planConflict("计划须引用当前真实合同和原服务范围版本");
+    const effectiveCargo = effectiveOrderAllocations(order!);
     if (new Set(binding.flowIds).size !== binding.flowIds.length) planConflict("同合同不能重复承诺同一货物批次流");
     for (const id of binding.flowIds) {
       const flow = plan.flows.find(value => value.id === id), segment = plan.segments.find(value => value.id === flow?.segmentId);
       if (!flow || !segment || assigned.has(id) || scope!.service.category !== "full_transport" && scope!.service.segmentId !== segment.id) planConflict("本合同只能承接原段，且同一段货物批次只能由一个直接合同承接");
-      assigned.add(id); assertCargoAgainst(scope!.cargo, flow!.cargo);
+      assigned.add(id); assertCargoAgainst(effectiveCargo, flow!.cargo);
       if (Date.parse(segment!.departureFrom) < Date.parse(scope!.service.fromAt)
         || Date.parse(segment!.arrivalUntil) > Date.parse(scope!.service.untilAt)
         || order!.acceptedQuote?.promisedArrivalAt && Date.parse(segment!.arrivalUntil) > Date.parse(order!.acceptedQuote.promisedArrivalAt)) planConflict("计划段超出原合同承接期间或已接受报价时限");
     }
     const segments = new Set(binding.flowIds.map(id => plan.flows.find(value => value.id === id)!.segmentId));
     for (const segmentId of segments) for (const line of contractSegmentCargo(plan, order!.id, segmentId)) {
-      const allocation = scope!.cargo.find(value => value.lineId === line.lineId && value.unit === line.unit);
+      const allocation = effectiveCargo.find(value => value.lineId === line.lineId && value.unit === line.unit);
       if (!allocation || compare(decimal(line.quantity), decimal(allocation.quantity)) > 0) planConflict("计划段分配超出本合同货物数量");
     }
     if (scope!.mode === "SINGLE_LEAD" && (plan.bindings.length !== 1 || binding.flowIds.length !== plan.flows.length)) planConflict("单主承运须沿唯一主合同组织全部项目货物");

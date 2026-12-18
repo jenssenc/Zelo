@@ -4,12 +4,14 @@ import { ConfirmServiceDelivery, OrderSchema, RegisterSignature, ServiceDelivery
 import type { OrdersContext } from "./ports";
 import { expectedOrderRevision, orderConflict, OrdersWorkflow } from "./context";
 import { evaluateContractGates, validateServiceDelivery } from "./rules";
+import { OrdersTrunkFormation } from "./trunk-formation";
 
 export class OrdersFulfillment {
   constructor(private readonly workflow: OrdersWorkflow) {}
   async gatesIn(context: OrdersContext, order: Order) {
     const payment = this.workflow.dependencies.payments ? await this.workflow.dependencies.payments.observeIn(context, order) : null;
-    return evaluateContractGates(order, payment, this.workflow.clock());
+    const formation = await new OrdersTrunkFormation(this.workflow).observeIn(context, order);
+    return evaluateContractGates(order, payment, this.workflow.clock(), formation);
   }
   signature(principal: CorePrincipal, id: string, input: unknown) {
     const parsed = RegisterSignature.parse(input), workflow = this.workflow, permission = principal.audience === "client" ? "orders:self" : "orders:manage";

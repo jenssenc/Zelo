@@ -12,11 +12,22 @@ const titles = { issue: "发放企业券", award: "发放建议奖励", expire: 
 export const actionPermission = (kind: BenefitsAction["kind"]) => kind === "rule" ? "benefits:publish" : kind === "expire" ? "benefits:manage" : kind === "award" || kind === "reward" ? "benefits:reward" : "benefits:issue";
 function BeneficiarySelect({ enterpriseId, customerId, value, onChange, disabled }: { enterpriseId: string; customerId?: string; value?: string | null; onChange?: (value: string | null) => void; disabled: boolean }) {
   const { request, queryKey } = useCoreRequest(), { can } = useBenefitsNavigation(), allowed = can("customer-members:read");
-  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "benefits-customer-member", enterpriseId, customerId], enabled: Boolean(customerId) && allowed,
-    queryFn: async ({ signal }) => z.array(CustomerMemberSchema).parse(await request(`/enterprises/${enterpriseId}/parties/${customerId}/members`, { signal })) });
-  return <><Select value={value ?? undefined} onChange={next => onChange?.(next ?? null)} allowClear disabled={disabled || !customerId || !allowed || Boolean(query.error)}
-    options={query.data?.filter(member => member.active).map(member => ({ value: member.userId, label: member.userId }))} />
-    {customerId && allowed && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}</>;
+  const query = useQuery({ queryKey: [...queryKey, "benefits-customer-member", enterpriseId, customerId], enabled: Boolean(customerId) && allowed,
+    queryFn: async ({ signal }) => {
+      const members = z.array(CustomerMemberSchema).parse(await request(`/enterprises/${enterpriseId}/parties/${customerId}/members`, { signal }));
+      if (members.some(member => member.enterpriseId !== enterpriseId || member.partyId !== customerId))
+        throw new Error("成员资料与当前企业客户不一致，请重新读取");
+      return members;
+    } });
+  const ready = Boolean(customerId) && allowed && query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle";
+  const choices = (ready ? query.data!.filter(member => member.active) : []).map(member => ({ value: member.userId, label: member.userId, disabled: false }));
+  if (value && !choices.some(option => option.value === value)) choices.push({ value, label: `已保存成员 · ${value}`, disabled: true });
+  return <><Select value={value ?? undefined} allowClear disabled={disabled || !ready} options={choices}
+    onChange={next => { if (!disabled && ready && (next == null || choices.some(option => option.value === next && !option.disabled))) onChange?.(next ?? null); }} />
+    {customerId && allowed && <QueryState loading={query.fetchStatus !== "paused" && (query.isPending || query.isFetching || query.isPlaceholderData)} error={query.error}
+      transitionKey={JSON.stringify([queryKey, enterpriseId, customerId, query.fetchStatus, query.isPlaceholderData])} onRetry={() => query.refetch({ throwOnError: true })}>
+      {query.fetchStatus === "paused" ? <Alert type="warning" title="客户成员查询已暂停" description="连接恢复后重新读取，再指定当前客户成员。" /> : null}
+    </QueryState>}</>;
 }
 type Values = { ruleId: string; customerId: string; recipientId: string | null; suggestionId: string; rewardKind: "coupon" | "points"; decision: "publish" | "retire" | "delete"; evidence: string };
 export function BenefitsActionDialog({ enterpriseId, action, operation, onClosed }: { enterpriseId: string; action: BenefitsAction; operation: ReturnType<typeof useEnterpriseOperation>; onClosed: () => void }) {
@@ -63,7 +74,7 @@ export function BenefitsActionDialog({ enterpriseId, action, operation, onClosed
         {action.kind === "rule" && <Form.Item name="decision" label="处理方式" rules={[{ required: true }]}><Select disabled={locked} options={options(action.value.state === "draft"
           ? { publish: "发布当前规则", delete: "删除未发布草稿" } : { retire: "停止新发行，保留已发权益及原规则" })} /></Form.Item>}
         {action.kind === "reward" && <Alert type="warning" title="已消费奖励登记待追回" description="当前可用积分不减为负数；已消费奖励不会直接变成客户运费债务。" />}
-        {action.kind === "expire" ? <Alert type="info" title="每次分别处理最多100笔到期占用、券和积分" description="报价占用到期可释放尚未到期的券；结果不明时只核对原操作，不重复发起。" />
+        {action.kind === "expire" ? <Alert type="info" title="按原报价占用整组处理到期权益" description="占用到期可释放尚未到期的券，超出本批容量的留待下一批。结果不明时只核对原操作，不重复发起。" />
           : <Form.Item name="evidence" label="办理依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} maxLength={2000} /></Form.Item>}
       </Form>
     </Modal></>;

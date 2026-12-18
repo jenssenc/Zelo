@@ -8,20 +8,34 @@ import { ConfirmRedInformation, DecideInvoiceRequest, InvoiceQuery, InvoiceReque
 import type { InvoiceContext, InvoiceContextRunner } from "./context";
 import type { InvoiceCorrectionService } from "./corrections";
 import { assertInvoiceQuota, invoiceConflict, invoiceQuota, redInvoiceQuota, sumInvoiceAmounts, validateInvoiceAmounts } from "./ledger";
+import { assertInvoiceRequestOriginalScope } from "./documents";
+import { readSettlementScopeIn } from "../settlements/list-scope/service";
+import { readInvoiceChargeIn } from "./read-authority";
+import { readInvoiceDisputeQuotaIn, type InvoiceQuotaReadSources } from "./quota-read";
 export class InvoiceRequestService {
-  constructor(private readonly runner: InvoiceContextRunner, private readonly corrections: InvoiceCorrectionService) {}
+  constructor(private readonly runner: InvoiceContextRunner, private readonly corrections: InvoiceCorrectionService,
+    private readonly quotaSources: InvoiceQuotaReadSources = {}) {}
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = InvoiceQuery.parse(input); return this.runner.read(principal, enterpriseId, ({ store }) => store.invoices.requests(enterpriseId, query));
+    const query = InvoiceQuery.parse(input); return this.runner.read(principal, enterpriseId, async context => {
+      const page = await context.store.invoices.requests(enterpriseId, query, await readSettlementScopeIn(context, { readScope: this.runner.sources.readScope }));
+      for (const value of page.rows) await this.runner.assertResultAccess(context, { kind: "request", value }); return page;
+    });
   }
   async find(context: InvoiceContext, id: string) {
     Id.parse(id); const value = await context.store.invoices.request(context.enterprise.id, id);
-    if (!value) throw new MultimodalError("not_found", "票据申请不存在或不可见"); return value;
+    if (!value) throw new MultimodalError("not_found", "票据申请不存在或不可见");
+    assertInvoiceRequestOriginalScope(value, context.enterprise.id); return value;
   }
-  get(principal: CorePrincipal, enterpriseId: string, id: string) { return this.runner.read(principal, enterpriseId, context => this.find(context, id)); }
-  basis(principal: CorePrincipal, enterpriseId: string, id: string) { return this.runner.read(principal, enterpriseId, context => this.runner.basis(context, id)); }
+  get(principal: CorePrincipal, enterpriseId: string, id: string) { return this.runner.read(principal, enterpriseId, async context => {
+    const value = await this.find(context, id); await this.runner.assertResultAccess(context, { kind: "request", value }); return value;
+  }); }
+  basis(principal: CorePrincipal, enterpriseId: string, id: string) { return this.runner.read(principal, enterpriseId, async context => {
+    await readInvoiceChargeIn(context, this.runner.sources, id); return this.runner.basis(context, id);
+  }); }
   export(principal: CorePrincipal, enterpriseId: string, id: string) {
     return this.runner.read(principal, enterpriseId, async context => {
       const value = await this.find(context, id);
+      await this.runner.assertResultAccess(context, { kind: "request", value });
       if (!["approved", "issuing", "unknown", "completed"].includes(value.state)) invoiceConflict("只有已审核的原开票资料可以导出");
       return InvoiceRequestExportSchema.parse({ title: "开票申请资料", fileName: `invoice-application-${id}.json`, mediaType: "application/json",
         content: JSON.stringify({ documentType: "开票申请资料，非税务发票", request: value }, null, 2), externalOperationId: value.externalOperationId });
@@ -50,7 +64,8 @@ export class InvoiceRequestService {
         assertInvoiceQuota(selection.amounts, redInvoiceQuota(original!, facts.allocations, facts.requests, requestId));
         basis = original!.basis;
       }
-      validateInvoiceAmounts(selection.amounts, basis.tax);
+      // 红冲以原真实蓝票分配的逐项额度为准，不按后来配置或净额公式重算官方原税额。
+      validateInvoiceAmounts(selection.amounts, basis.tax, colour === "red", basis.priceBasis);
       if (lines[0] && (JSON.stringify(lines[0].basis!.header) !== JSON.stringify(basis.header) || lines[0].basis!.counterpartyId !== basis.counterpartyId)) invoiceConflict("合并开票须同销购主体、币种、票种及渠道可合并条件");
       lines.push({ ...selection, basis, rawOriginal: null });
     }
@@ -74,7 +89,11 @@ export class InvoiceRequestService {
   decide(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     Id.parse(id); const parsed = DecideInvoiceRequest.parse(input);
     const permission = ["submit", "withdraw"].includes(parsed.decision) ? "invoices:prepare" : "invoices:review";
-    return this.runner.change(principal, enterpriseId, permission, `invoice-request-${parsed.decision}:${id}`, parsed, async context => {
+    return this.runner.change(principal, enterpriseId, permission, `invoice-request-${parsed.decision}:${id}`, parsed, context => this.decideIn(context, id, parsed));
+  }
+  /** 已核客户或企业事务共用原状态与占额规则；调用方限定可用动作并写入唯一原收据。 */
+  async decideIn(context: InvoiceContext, id: string, input: z.infer<typeof DecideInvoiceRequest>) {
+      Id.parse(id); const parsed = DecideInvoiceRequest.parse(input), enterpriseId = context.enterprise.id;
       const previous = await this.find(context, id); this.runner.expected(previous, parsed.expectedRevision);
       let state: InvoiceRequest["state"], externalOperationId = previous.externalOperationId;
       if (parsed.decision === "submit" || parsed.decision === "approve" || parsed.decision === "start_external") {
@@ -104,8 +123,7 @@ export class InvoiceRequestService {
       }
       const value = InvoiceRequestSchema.parse({ ...previous, ...this.runner.stamp(context, previous), state, externalOperationId,
         externalReference: parsed.externalReference ?? previous.externalReference, resultEvidence: parsed.evidence });
-      await context.store.invoices.saveRequest(value, previous.revision); return { kind: "request", value };
-    });
+      await context.store.invoices.saveRequest(value, previous.revision); return { kind: "request" as const, value };
   }
   redInformation(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     Id.parse(id); const parsed = ConfirmRedInformation.parse(input);
@@ -119,14 +137,19 @@ export class InvoiceRequestService {
   }
   quota(principal: CorePrincipal, enterpriseId: string, chargeId: string) {
     return this.runner.read(principal, enterpriseId, async context => {
+      await readInvoiceChargeIn(context, this.runner.sources, chargeId);
       const basis = await this.runner.basis(context, chargeId), facts = await this.runner.facts(context, chargeId);
-      return invoiceQuota(basis, facts.allocations, facts.requests, facts.books, facts.observations);
+      return readInvoiceDisputeQuotaIn(context, invoiceQuota(basis, facts.allocations, facts.requests, facts.books, facts.observations), this.quotaSources);
     });
   }
   redQuota(principal: CorePrincipal, enterpriseId: string, allocationId: string) {
     Id.parse(allocationId); return this.runner.read(principal, enterpriseId, async context => {
       const original = await context.store.invoices.allocation(enterpriseId, allocationId);
       if (!original) throw new MultimodalError("not_found", "原有效蓝票分配不存在");
+      const charge = await readInvoiceChargeIn(context, this.runner.sources, original.chargeId);
+      if (original.basis.tenantId !== context.access.tenantId || original.basis.enterpriseId !== enterpriseId
+        || original.basis.business.kind !== charge.business.kind || original.basis.business.id !== charge.business.id)
+        throw new MultimodalError("denied", "原蓝票分配不属于当前获权业务");
       const facts = await this.runner.facts(context, original.chargeId); return redInvoiceQuota(original, facts.allocations, facts.requests);
     });
   }

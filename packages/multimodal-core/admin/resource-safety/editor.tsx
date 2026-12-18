@@ -34,7 +34,7 @@ function SafetyEditor({ kind }: { kind: SafetyKind }) {
   const { params, can } = useSafetyNavigation(), enterpriseId = params.owner === "public" ? null : params.owner, isNew = params.recordId === "new";
   const { request, queryKey } = useCoreRequest(), session = useCoreSession(), [form] = Form.useForm<Values>(), initialized = useRef(false);
   const query = useQuery({ queryKey: [...queryKey, "safety-editor", params.recordId], enabled: !isNew, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
-    const value = SafetyRecordSchema.parse(await request(`/resource-safety/${params.recordId}`, { signal, responseFormat: "raw-json" }));
+    const value = SafetyRecordSchema.parse(await request(`/resource-safety/${params.recordId}`, { signal }));
     if (value.enterpriseId !== enterpriseId || value.kind !== kind) throw new Error("原安全资料归属不符"); return value;
   } });
   const subject = useQuery({ queryKey: [...queryKey, "safety-enterprise", enterpriseId], enabled: Boolean(enterpriseId), meta: { liveRefresh: false }, queryFn: async ({ signal }) => EnterpriseSchema.parse(await request(`/enterprises/${enterpriseId}`, { signal })) });

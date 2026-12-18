@@ -19,7 +19,11 @@ import { PlanDetailPage } from "./detail";
 import { ProjectPlansPage } from "./project";
 import { ProjectPlanEditorPage } from "./project-editor";
 import { ProjectDirectorySection } from "./project-directory";
+import { ProjectCoordinationPage } from "./project-coordination";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
+import { ReversePlanDetailPage, ReversePlanEditorPage, ReversePlansPage } from "./reverse";
+import { ReversePlanChangeEditorPage } from "./reverse-change";
+import { ReversePlanProposalPage } from "./reverse-proposal";
 import { ShortCode, CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
 import type { z } from "zod";
 
@@ -43,7 +47,7 @@ function PlansHome() {
 }
 const issuedStates = ["pending", "accepted", "rejected", "change_requested", "cancel_pending", "cancelled"];
 const planFilters: Partial<Record<PlanRecordKind, string[]>> = {
-  plan: ["draft", "confirmed", "superseded"],
+  plan: ["draft", "confirmed", "superseded"], reverse_plan: ["draft", "confirmed", "superseded"],
   reservation: ["reserved", "consumed", "released"], hold: ["frozen", "released"], commission: ["draft", ...issuedStates],
 };
 function stateFilter(states: string[] | undefined, state: string | undefined, change: (value?: string) => void, received = false) {
@@ -62,12 +66,12 @@ function EnterprisePlans({ direct }: { direct?: string } = {}) {
   const [filters, update] = useMultimodalListState([...queryKey, enterpriseId], "received-commissions", { offset: 0, limit: 20, state: undefined as string | undefined });
   const { offset, limit, state } = filters;
   const key = [...queryKey, "received-commissions", enterpriseId, filters], query = useQuery({ meta: { liveRefresh: false }, queryKey: key, queryFn: async ({ signal }) => SupplierCommissionPage.parse(await request(`/enterprises/${enterpriseId}/received-commissions`, { signal, params: { kind: "commission", ...filters } })) });
-  const { allowed: canPlan } = useEnterpriseWorkAccess(enterpriseId, "dispatch");
+  const { canPlan } = useEnterpriseWorkAccess(enterpriseId, "dispatch");
   const responseLabel = (state: string) => canPlan && can("commissions:respond") && ["pending", "cancel_pending"].includes(state) ? "应答" : "详情";
   const commissionCardView: ListCard<z.infer<typeof SupplierCommission>> & { defaultView: "list" } = {
     defaultView: "list",
     title: value => value.segment.title,
-    subtitle: value => `委托版本 v${value.version}`,
+    subtitle: value => `${value.reverseExecution ? "逆向" : "正向"}委托 · v${value.version}`,
     status: value => <>
       <StatusPill tone={planStateTone(value.state)}>{receivedState(value.state)}</StatusPill>
       <CardBadge>{modeLabels[value.segment.mode]}</CardBadge>
@@ -85,6 +89,7 @@ function EnterprisePlans({ direct }: { direct?: string } = {}) {
         <CardFacts items={[
           { label: "任务段", value: value.segment.title },
           { label: "运输方式", value: modeLabels[value.segment.mode] },
+          { label: "委托方向", value: value.reverseExecution ? "逆向委托" : "正向委托" },
           { label: "版本", value: `v${value.version}` },
           { label: "承运量", value: value.cargo.map(line => `${line.quantity} ${planUnit(line.unit)}`).join("、") },
           { label: "状态", value: receivedState(value.state) },
@@ -97,25 +102,26 @@ function EnterprisePlans({ direct }: { direct?: string } = {}) {
   };
   return <CorePage title="企业运输组织" actions={[...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "运输组织", slot: "navigation" as const, to: destination("transport-plans") }])]}>
     <ProjectDirectorySection key={enterpriseId} enterpriseId={enterpriseId} />
-    <ListSection title="原整单合同" extra={<Button disabled={!orderId} onClick={() => orderId && navigate("transport-plans-order", { enterpriseId, orderId })}>打开合同运输工作台</Button>}><PlanOrderChoice enterpriseId={enterpriseId} value={orderId} onChange={setOrderId} /></ListSection>
+    <ListSection title="原整单合同" extra={<RowActions><Button disabled={!orderId} onClick={() => orderId && navigate("transport-plans-order", { enterpriseId, orderId })}>打开合同运输工作台</Button>
+      <Button disabled={!orderId} onClick={() => orderId && navigate("transport-reverse-plans", { enterpriseId, orderId })}>原合同逆向运输</Button></RowActions>}><PlanOrderChoice enterpriseId={enterpriseId} value={orderId} onChange={setOrderId} /></ListSection>
     <MultimodalList<z.infer<typeof SupplierCommission>> title="受托任务" query={query} queryKey={key} rowKey="id" caption="本企业受托任务" cardView={commissionCardView}
       controls={stateFilter(issuedStates, state, state => update({ ...filters, state, offset: 0 }), true)}
       pagination={{ offset, limit, onChange: (offset, limit) => update({ ...filters, offset, limit }) }} columns={[
-      { title: "受托任务", key: "name", ...columnRole.primary(220), render: (_, value) => <DataTableText primary={value.segment.title} secondary={<><ShortCode value={value.id} /> · v{value.version}</>} /> },
+      { title: "受托任务", key: "name", ...columnRole.primary(220), render: (_, value) => <DataTableText primary={value.segment.title} secondary={`${value.reverseExecution ? "逆向" : "正向"}委托 · v${value.version}`} /> },
       { title: "运输方式", key: "mode", ...columnRole.compact(88), render: (_, value) => modeLabels[value.segment.mode] },
       { title: "本方承运量", key: "cargo", ...columnRole.text(180), render: (_, value) => value.cargo.map(line => `${line.quantity} ${planUnit(line.unit)}`).join("、") },
       { title: "发运时窗", key: "departureWindow", ...columnRole.dateTime(148), render: (_, value) => <DataTableText primary={shortAt(value.segment.departureFrom)} secondary={"至 " + shortAt(value.segment.departureUntil)} /> },
       { title: "最迟到达", key: "arrivalUntil", ...columnRole.dateTime(144), render: (_, value) => shortAt(value.segment.arrivalUntil) },
       { title: "约定含税额", key: "agreed", ...columnRole.money(128), render: (_, value) => value.agreedPrice ? <DataTableMoney formatted={"CNY " + value.agreedPrice.totals.gross} /> : "未提供" },
       { title: "签发 / 应答", key: "issued", ...columnRole.dateTime(148), render: (_, value) => <DataTableText primary={shortAt(value.issuedAt, "未签发")} secondary={shortAt(value.respondedAt, "未应答")} /> },
-      { title: "状态", key: "state", ...columnRole.status(108), render: (_, value) => <StatusPill tone={planStateTone(value.state)}>{receivedState(value.state)}</StatusPill> },
-      { title: "操作", ...columnRole.actions(108), render: (_, value) => <RowActions><RowAction onClick={() => navigate("transport-plans-received", { enterpriseId, recordId: value.id })}>{responseLabel(value.state)}</RowAction></RowActions> },
+      { title: "状态", key: "state", ...columnRole.status(116), render: (_, value) => <StatusPill tone={planStateTone(value.state)}>{receivedState(value.state)}</StatusPill> },
+      { title: "操作", ...columnRole.actions(84), render: (_, value) => <RowActions><RowAction onClick={() => navigate("transport-plans-received", { enterpriseId, recordId: value.id })}>{responseLabel(value.state)}</RowAction></RowActions> },
     ]} />
   </CorePage>;
 }
 // 货物移动的来源和去向分别列示，跨段数量不累加成合同量。
 const fieldLabels: Record<PlanRecordKind, [string, string, string, string]> = {
-  plan: ["计划版本", "运输段", "流向数", "确认时间"],
+  plan: ["计划版本", "运输段", "流向数", "确认时间"], reverse_plan: ["逆向版本", "接回编号", "运输段", "确认时间"],
   batch: ["批次名称", "货物行", "来源批次", "入批流水"], position: ["所在环节", "批次号", "当前数量", "节点 / 运单 / 凭证"],
   movement: ["移动类型", "来源数量", "去向数量", "实际发生"], reservation: ["预留类型", "批次号", "预留数量", "关联编号"],
   hold: ["隔离类型", "位置编号", "隔离数量", "解除时间"], commission: ["委托段", "执行方", "委托量", "应答时间"],
@@ -127,13 +133,14 @@ function highlights(record: PlanRecord) {
   const segments = (items: { title: string }[]) => items.length === 1 ? items[0].title : `${items[0].title} 等 ${items.length} 段`;
   switch (record.kind) {
     case "plan": return [segments(record.value.segments), record.value.flows.length, shortAt(record.value.confirmedAt, "未确认")];
+    case "reverse_plan": return [code(record.value.source.pickupId), segments(record.value.segments), shortAt(record.value.confirmedAt, "未确认")];
     case "batch": return [code(record.value.lineId), record.value.sources.length ? `${record.value.sources.length} 批` : "首次接货", code(record.value.originMovementId)];
     case "position": {
       const { location, batchId } = record.value;
       return [code(batchId), amounts([record.value]), code(location.kind === "node" ? location.node.id : location.kind === "waybill" ? location.waybillId : location.evidenceId)];
     }
     case "movement": return [amounts(record.value.from), amounts(record.value.to), shortAt(record.value.occurredAt)];
-    case "reservation": return [code(record.value.batchId), amounts([record.value]), code(record.value.waybillId ?? record.value.planId)];
+    case "reservation": return [code(record.value.batchId), amounts([record.value]), code(record.value.waybillId ?? record.value.bookingId ?? record.value.planId)];
     case "hold": return [code(record.value.positionId), amounts([record.value]), shortAt(record.value.releasedAt, record.value.state === "released" ? "待核实" : "未解除")];
     case "commission": return [record.value.arrangement === "self" ? "本方自营" : record.value.supplier?.legalName ?? "未指定", amounts(record.value.cargo), shortAt(record.value.respondedAt, "—")];
     case "document": return [record.value.issuerLegalName, amounts(record.value.receivedCargo), record.value.receiptMovementIds.length];
@@ -153,7 +160,7 @@ function LegacyOrderPlans() {
   const [kind, setKind] = useMultimodalListState<PlanRecordKind>(scope, "plan-kind", "plan");
   const [filters, update] = useMultimodalListState([...scope, kind], "plan-list", { offset: 0, limit: 20, state: undefined as string | undefined });
   const { offset, limit, state } = filters, [first, ...fields] = fieldLabels[kind];
-  const { allowed: canPlan, active } = useEnterpriseWorkAccess(enterpriseId, "dispatch");
+  const { canPlan, active } = useEnterpriseWorkAccess(enterpriseId, "dispatch");
   const key = [...scope, "plans-records", kind, filters], query = useQuery({ meta: { liveRefresh: false }, queryKey: key, queryFn: async ({ signal }) => {
     const page = PlansPage.parse(await request(`/enterprises/${enterpriseId}/transport-plans`, { signal, params: { kind, orderId, ...filters } }));
     if (page.rows.some(row => row.kind !== kind || row.value.orderId !== orderId || row.value.enterpriseId !== enterpriseId || (state && row.value.state !== state)))
@@ -221,9 +228,16 @@ export function transportPlansPages(): CoreAdminContribution<ComponentType>["pag
     { id: "transport-waybill-project", path: "/transport-plans/enterprises/:enterpriseId/waybills/:sourceWaybillId/projects/:projectId", title: "运单项目计划", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("waybills:read")], component: ProjectPlansPage },
     { id: "transport-waybill-order", path: "/transport-plans/enterprises/:enterpriseId/waybills/:sourceWaybillId/orders/:orderId", title: "运单合同运输", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("waybills:read")], component: OrderPlans },
     { id: "transport-project-plans", path: "/transport-plans/enterprises/:enterpriseId/projects/:projectId", title: "项目共同计划", parent: "transport-plans", permissions: permit("plans:read"), component: ProjectPlansPage },
+    { id: "transport-project-coordination", path: "/transport-plans/enterprises/:enterpriseId/projects/:projectId/coordination", title: "项目协调授权", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("orders:read")], component: ProjectCoordinationPage },
     { id: "transport-project-plan-edit", path: "/transport-plans/enterprises/:enterpriseId/projects/:projectId/plans/:recordId/:mode", title: "准备共同计划", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: ProjectPlanEditorPage },
     { id: "transport-plans-enterprise", path: "/transport-plans/enterprises/:enterpriseId", title: "企业运输组织", parent: "transport-plans", permissions: permit("plans:read"), component: EnterprisePlans },
     { id: "transport-plans-order", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId", title: "合同运输工作台", parent: "transport-plans", permissions: permit("plans:read"), component: OrderPlans },
+    { id: "transport-reverse-plans", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/reverse", title: "原合同逆向运输", parent: "transport-plans", permissions: permit("plans:read"), component: ReversePlansPage },
+    { id: "transport-reverse-plan-proposal", path: "/transport-plans/enterprises/:enterpriseId/reverse/plans/:reversePlanId/change-requests/:recordId/:mode", title: "完整逆向后继提案", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("exceptions:read"), ...permit("exceptions:manage")], component: ReversePlanProposalPage },
+    { id: "transport-reverse-plan-change-edit", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/reverse/pickups/:pickupId/change-requests/:changeRequestId/plans/:recordId/:mode", title: "准备已确认变更的逆向后继", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage"), ...permit("exceptions:read")], component: ReversePlanChangeEditorPage },
+    { id: "transport-reverse-plan-edit", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/reverse/pickups/:pickupId/plans/:recordId/:mode", title: "准备原同批逆向计划", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: ReversePlanEditorPage },
+    { id: "transport-reverse-commission-edit", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/reverse/plans/:reversePlanId/flows/:flowId/commissions/:recordId/:mode", title: "准备逆向分段委托", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: CommissionEditorPage },
+    { id: "transport-reverse-plan-detail", path: "/transport-plans/enterprises/:enterpriseId/reverse/plans/:recordId", title: "原逆向运输计划", parent: "transport-plans", permissions: permit("plans:read"), component: ReversePlanDetailPage },
     { id: "transport-plans-detail", path: "/transport-plans/enterprises/:enterpriseId/records/:kind/:recordId", title: "运输办理", parent: "transport-plans", permissions: permit("plans:read"), component: PlanDetailPage },
     { id: "transport-plans-edit", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/plan/:recordId/:mode", title: "准备运输计划", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: TransportPlanEditorPage },
     { id: "transport-plans-cargo", path: "/transport-plans/enterprises/:enterpriseId/orders/:orderId/cargo", title: "货物与单证办理", parent: "transport-plans", permissions: [...permit("plans:read"), ...permit("plans:manage")], component: CargoActionPage },

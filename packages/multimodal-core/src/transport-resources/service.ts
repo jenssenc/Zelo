@@ -308,6 +308,8 @@ export class MultimodalTransportResourcesService {
       }
     }
     if (data.kind === "resource") {
+      if (data.railWagon && data.resourceType !== "rail_wagon") conflict("铁路车种只能保存于原铁路车皮档案");
+      if (publication && data.resourceType === "rail_wagon" && !data.railWagon) conflict("铁路车皮发布须补责任方已核车种，不能从规格文字猜测");
       if (time(data.availableFrom) >= time(data.availableUntil) || publication && time(data.availableUntil) <= time(now)) conflict("资源可用时段无效或已结束");
       if (publication && data.qualificationValidUntil && time(data.qualificationValidUntil) <= time(now)) conflict("资源资格资料已到期，须补充责任方有效凭证");
       if (data.resourceType === "road_driver" && data.capacities.length) conflict("司机资格不是可售重量或箱位容量");

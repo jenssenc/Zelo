@@ -4,21 +4,25 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import type { Party } from "../directory-contracts";
 import { BusinessReference } from "../settlements/contracts";
-import { InvoiceAttachment, InvoiceBasisSchema, InvoiceEventSchema, InvoiceRequestSchema, type InvoiceBasis, type InvoiceResult } from "./contracts";
+import { DecideInvoiceRequest, InvoiceAttachment, InvoiceBasisSchema, InvoiceEventSchema, InvoiceRequestSchema, SaveInvoiceRequest,
+  type InvoiceAllocation, type InvoiceBasis, type InvoiceDocument, type InvoiceResult, type InvoiceRequest } from "./contracts";
 import { CustomerBusinessInvoicesSchema, CustomerInvoiceBookSchema, CustomerInvoiceOptionsSchema, CustomerInvoiceReceiptSchema, CustomerInvoiceRequestSchema,
-  RecordCustomerInvoiceDownload, SubmitCustomerInvoice } from "./customer-contracts";
+  DecideCustomerInvoiceRequest, RecordCustomerInvoiceDownload, ReviseCustomerInvoiceRequest, SubmitCustomerInvoice,
+  type CustomerInvoiceBook, type CustomerInvoiceHistoricalBlueSource } from "./customer-contracts";
 import type { InvoiceContext, InvoiceContextRunner } from "./context";
 import type { InvoiceAccess, InvoiceStore, InvoiceStoredReceipt } from "./ports";
 import type { InvoiceRequestService } from "./requests";
 import { invoiceConflict, invoiceQuota } from "./ledger";
 import { decodeInvoiceResult, InvoiceReceiptSchema } from "./receipts";
-import { invoiceBookDocumentSource } from "./documents";
+import { invoiceBookDocumentSource, invoiceBookMatchAt, invoiceBookMatchChain } from "./documents";
 import { assertVerifiedInvoiceBasis } from "./basis";
 import { customerFinanceSource } from "../settlements/customer-source";
+import { readInvoiceDisputeQuotaIn, type InvoiceQuotaReadSources } from "./quota-read";
 type CustomerContext = InvoiceContext & { customer: Party };
 const unavailable = (): never => { throw new MultimodalError("not_found", "当前客户票据资料不存在或不可见"); };
 export class InvoiceCustomerService {
-  constructor(private readonly runner: InvoiceContextRunner, private readonly requests: InvoiceRequestService) {}
+  constructor(private readonly runner: InvoiceContextRunner, private readonly requests: InvoiceRequestService,
+    private readonly quotaSources: InvoiceQuotaReadSources = {}) {}
   private async context(store: InvoiceStore, access: InvoiceAccess, enterpriseId: string, customerId: string, write = false): Promise<CustomerContext> {
     Id.parse(enterpriseId); Id.parse(customerId);
     if (!access.invoicePermissions?.includes("invoices:self")) throw new MultimodalError("denied", "缺少当前客户票据权限");
@@ -39,22 +43,29 @@ export class InvoiceCustomerService {
   }
   private async charge(context: CustomerContext, chargeId: string, optional = false) {
     const charge = await context.store.settlements.charge(context.enterprise.id, Id.parse(chargeId));
-    if (!charge || charge.tenantId !== context.access.tenantId || charge.direction !== "receivable" || charge.counterpartyId !== context.customer.id || charge.state !== "confirmed"
+    if (!charge || charge.id !== chargeId || charge.tenantId !== context.access.tenantId || charge.enterpriseId !== context.enterprise.id
+      || charge.direction !== "receivable" || charge.counterpartyId !== context.customer.id || charge.state !== "confirmed"
       || !await this.business(context, charge.business, optional)) { if (optional) return; unavailable(); }
     return charge;
   }
   private async request(context: CustomerContext, id: string, optional = false) {
     const value = await context.store.invoices.request(context.enterprise.id, Id.parse(id));
-    if (!value || value.counterpartyId !== context.customer.id || value.purpose !== "business") { if (optional) return; unavailable(); }
+    if (!value || value.id !== id) { if (optional) return; return unavailable(); }
+    return this.requestView(context, value, optional);
+  }
+  private async requestView(context: CustomerContext, value: InvoiceRequest, optional = false) {
+    if (value.tenantId !== context.access.tenantId || value.enterpriseId !== context.enterprise.id
+      || value.counterpartyId !== context.customer.id || value.purpose !== "business") { if (optional) return; return unavailable(); }
     const lines = [];
     for (const line of value!.lines) {
       const charge = await this.charge(context, line.chargeId, optional);
       if (!charge || !line.basis || line.rawOriginal || line.basis.chargeId !== line.chargeId) { if (optional) return; return unavailable(); }
-      lines.push({ chargeId: line.chargeId, business: line.basis.business, serviceName: line.basis.serviceName, amounts: line.amounts,
+      lines.push({ chargeId: line.chargeId, originalAllocationId: line.originalAllocationId, business: line.basis.business, serviceName: line.basis.serviceName, amounts: line.amounts,
         ...await this.basisSource(context, line.basis) });
     }
     return CustomerInvoiceRequestSchema.parse({ id: value!.id, revision: value!.revision, colour: value!.colour, header: value!.header, state: value!.state,
-      lines, amounts: value!.amounts, createdAt: value!.createdAt, sourceUpdatedAt: value!.updatedAt, documentId: value!.documentId });
+      lines, amounts: value!.amounts, createdAt: value!.createdAt, sourceUpdatedAt: value!.updatedAt, documentId: value!.documentId,
+      evidence: value.evidence, resultEvidence: value.resultEvidence });
   }
   private async basisSource(context: CustomerContext, basis: InvoiceBasis) {
     if (basis.tenantId !== context.access.tenantId || basis.enterpriseId !== context.enterprise.id || basis.counterpartyId !== context.customer.id || basis.direction !== "outgoing") unavailable();
@@ -67,17 +78,86 @@ export class InvoiceCustomerService {
     }
     return { chargeRevision: basis.chargeRevision, sourceVersion: basis.sourceVersion, sourceUpdatedAt: record?.updatedAt ?? null, project: basis.project ?? null };
   }
-  private async book(context: CustomerContext, id: string, optional = false) {
+  private async historicalBlueSources(context: CustomerContext, red: InvoiceDocument, redAllocations: readonly InvoiceAllocation[]): Promise<CustomerInvoiceHistoricalBlueSource[]> {
+    const repository = context.store.invoices, { id: enterpriseId } = context.enterprise, { tenantId } = context.access;
+    // allocation()在活动且未作废的分配上算额度。这里由红票原行定位候选账簿，再按原分配号核完整前驱链。
+    const source = async (documentId: string) => {
+      try {
+        const book = await repository.bookByDocument(enterpriseId, documentId);
+        if (!book || book.documentId !== documentId || book.tenantId !== tenantId || book.enterpriseId !== enterpriseId
+          || book.counterpartyId !== context.customer.id || book.direction !== "outgoing" || !book.activeMatchId) return;
+        const chain = await invoiceBookMatchChain(repository, book);
+        const current = await this.book(context, book.id, true);
+        if (!current || current.colour !== "blue" || current.documentId !== documentId || current.revision !== book.revision
+          || current.matching?.id !== book.activeMatchId) return;
+        return { book, chain };
+      } catch (error) {
+        if (error instanceof MultimodalError && ["denied", "not_found", "state_conflict"].includes(error.code)) return;
+        throw error;
+      }
+    };
+    const checked = new Map<string, Awaited<ReturnType<typeof source>>>(), result: CustomerInvoiceHistoricalBlueSource[] = [];
+    for (const redAllocation of redAllocations) {
+      if (!redAllocation.originalAllocationId) continue;
+      const lines = red.lines.filter(row => row.lineId === redAllocation.documentLineId);
+      const line = lines.length === 1 ? lines[0] : undefined;
+      if (!line?.originalDocumentId || !line.originalLineId || line.originalDocumentId === red.id) continue;
+      if (!checked.has(line.originalDocumentId)) checked.set(line.originalDocumentId, await source(line.originalDocumentId));
+      const candidate = checked.get(line.originalDocumentId);
+      if (!candidate) continue;
+      const found = candidate.chain.flatMap(match => match.allocations.filter(row => row.id === redAllocation.originalAllocationId).map(allocation => ({ match, allocation })));
+      if (found.length !== 1) continue;
+      const { match, allocation } = found[0], basis = allocation.basis, business = redAllocation.basis.business;
+      if (match.id === candidate.book.activeMatchId || allocation.colour !== "blue" || allocation.originalAllocationId !== null
+        || allocation.documentLineId !== line.originalLineId || allocation.chargeId !== redAllocation.chargeId
+        || basis.chargeId !== allocation.chargeId || basis.tenantId !== tenantId || basis.enterpriseId !== enterpriseId
+        || basis.counterpartyId !== context.customer.id || basis.direction !== "outgoing" || basis.business.kind !== business.kind || basis.business.id !== business.id) continue;
+      const charge = await this.charge(context, allocation.chargeId, true);
+      if (!charge || charge.business.kind !== business.kind || charge.business.id !== business.id) continue;
+      result.push({ redAllocationId: redAllocation.id, originalAllocationId: allocation.id, bookId: candidate.book.id, bookRevision: candidate.book.revision,
+        documentId: allocation.documentId, documentLineId: allocation.documentLineId, matchId: match.id, matchRevision: match.revision, matchedAt: match.createdAt,
+        chargeId: allocation.chargeId, business });
+    }
+    return result;
+  }
+  private async book(context: CustomerContext, id: string, optional = false, includeHistory = false): Promise<CustomerInvoiceBook | undefined> {
     const repository = context.store.invoices, book = await repository.book(context.enterprise.id, Id.parse(id));
-    if (!book || book.direction !== "outgoing" || book.counterpartyId !== context.customer.id || !book.activeMatchId || !["matched", "voided"].includes(book.state)) { if (optional) return; unavailable(); }
-    for (const chargeId of book!.affectedChargeIds) if (!await this.charge(context, chargeId, optional)) return;
+    if (!book || book.id !== id || book.tenantId !== context.access.tenantId || book.enterpriseId !== context.enterprise.id || book.direction !== "outgoing" || book.counterpartyId !== context.customer.id || !book.activeMatchId || !["matched", "voided"].includes(book.state)) { if (optional) return; unavailable(); }
+    const attachmentTargets: { scene: "invoice_book" | "invoice_request" | "invoice_business"; id: string; enterpriseId: string }[] = [
+      { scene: "invoice_book", id: book!.id, enterpriseId: context.enterprise.id },
+      ...(book!.requestId ? [{ scene: "invoice_request" as const, id: book!.requestId, enterpriseId: context.enterprise.id }] : [])
+    ];
+    const charges = new Map<string, NonNullable<Awaited<ReturnType<InvoiceCustomerService["charge"]>>>>();
+    for (const chargeId of book!.affectedChargeIds) {
+      const charge = await this.charge(context, chargeId, optional); if (!charge) return;
+      charges.set(charge.id, charge);
+      if (!attachmentTargets.some(target => target.scene === "invoice_business" && target.id === charge.business.id))
+        attachmentTargets.push({ scene: "invoice_business", id: charge.business.id, enterpriseId: context.enterprise.id });
+    }
     const { document, source: documentSource } = await invoiceBookDocumentSource(repository, book!);
     if (!document || document.tenantId !== context.access.tenantId) unavailable();
+    const match = await invoiceBookMatchAt(repository, book!);
+    if (!match || new Set(match.allocations.map(line => line.id)).size !== match.allocations.length
+      || new Set(match.allocations.map(line => line.chargeId)).size !== charges.size) unavailable();
+    // 关系只取原活动匹配；不拿登记时的候选费用或同合同其他票据当作已匹配。
+    const allocations = match!.allocations.map(line => {
+      const charge = charges.get(line.chargeId), basis = line.basis;
+      if (!charge || basis.chargeId !== line.chargeId || basis.tenantId !== context.access.tenantId || basis.enterpriseId !== context.enterprise.id
+        || basis.counterpartyId !== context.customer.id || basis.direction !== "outgoing" || line.colour !== document.colour
+        || basis.business.kind !== charge.business.kind || basis.business.id !== charge.business.id
+        || !document.lines.some(original => original.lineId === line.documentLineId)) unavailable();
+      return { id: line.id, documentLineId: line.documentLineId, chargeId: line.chargeId, business: basis.business, originalAllocationId: line.originalAllocationId };
+    });
     await this.runner.assertFiles(context, document.attachments);
+    const legallyVoided = await repository.documentVoided(document!.id);
+    const historicalBlueSources = includeHistory && document.colour === "red" ? await this.historicalBlueSources(context, document, match!.allocations) : undefined;
+    for (const chargeId of charges.keys()) await this.charge(context, chargeId);
+    await this.context(context.store, context.access, context.enterprise.id, context.customer.id);
     return CustomerInvoiceBookSchema.parse({ id: book!.id, revision: book!.revision, documentId: document!.id, identityNumber: document!.identityNumber, colour: document!.colour,
-      sourceUpdatedAt: book!.updatedAt, documentSource,
-      header: document!.header, issuedAt: document!.issuedAt, lines: document!.lines, amounts: document!.amounts, attachments: document!.attachments,
-      state: book!.state, legallyVoided: await repository.documentVoided(document!.id), automaticVerification: "not_connected" });
+      sourceUpdatedAt: book!.updatedAt, documentSource, matching: { id: match!.id, revision: match!.revision, sourceUpdatedAt: match!.updatedAt, allocations },
+      ...(historicalBlueSources?.length ? { historicalBlueSources } : {}),
+      header: document!.header, issuedAt: document!.issuedAt, lines: document!.lines, amounts: document!.amounts, attachments: document!.attachments, attachmentTargets,
+      state: book!.state, legallyVoided, automaticVerification: "not_connected" });
   }
   private read<Result>(principal: CorePrincipal, enterpriseId: string, customerId: string, work: (context: CustomerContext) => Promise<Result>) {
     if (principal.audience !== "client") throw new MultimodalError("denied", "此入口仅供原客户身份读取");
@@ -110,22 +190,27 @@ export class InvoiceCustomerService {
         const basis = await this.runner.basis(context, candidate.id), facts = await this.runner.facts(context, candidate.id);
         const source = await this.basisSource(context, basis);
         const matches = (await Promise.all(facts.books.map(book => context.store.invoices.matches(enterpriseId, book.id)))).flat();
+        const quota = await readInvoiceDisputeQuotaIn(context,
+          invoiceQuota(basis, facts.allocations, facts.requests, facts.books, facts.observations), this.quotaSources);
         charges.push({ chargeId: candidate.id, serviceName: basis.serviceName, header: basis.header, ...source,
-          quota: invoiceQuota(basis, facts.allocations, facts.requests, facts.books, facts.observations),
+          quota,
           quotaSource: customerFinanceSource({ basis: [{ id: source.sourceVersion, updatedAt: source.sourceUpdatedAt }],
-            requests: facts.requests, books: facts.books, matches, observations: facts.observations }) });
+            requests: facts.requests, books: facts.books, matches, observations: facts.observations,
+            // 原争议源只有指纹，不能以票据更新时间冒充其发生时间。
+            dispute: quota.dispute ? [{ id: quota.dispute.sourceFingerprint, updatedAt: null }] : [] }) });
       }
       return CustomerInvoiceOptionsSchema.parse({ enterpriseId, customerId, business, charges });
     });
   }
-  getBook(principal: CorePrincipal, enterpriseId: string, customerId: string, id: string) { return this.read(principal, enterpriseId, customerId, async context => (await this.book(context, id))!); }
+  getBook(principal: CorePrincipal, enterpriseId: string, customerId: string, id: string) { return this.read(principal, enterpriseId, customerId, async context => (await this.book(context, id, false, true))!); }
   private async projectReceipt(context: CustomerContext, receipt: InvoiceStoredReceipt) {
     if (receipt.actorId !== context.access.userId) unavailable();
     const result = decodeInvoiceResult(receipt.invoice, context.access.tenantId, context.enterprise.id);
     if (result?.kind === "request") {
-      await this.request(context, result.value.id);
+      await this.request(context, result.value.id); await this.requestView(context, result.value);
       return CustomerInvoiceReceiptSchema.parse({ operationId: receipt.operationId, enterpriseId: context.enterprise.id, customerId: context.customer.id,
-        kind: "request", recordId: result.value.id, bookId: null, revision: result.value.revision, sourceUpdatedAt: result.value.updatedAt, state: result.value.state });
+        kind: "request", recordId: result.value.id, bookId: null, revision: result.value.revision, sourceUpdatedAt: result.value.updatedAt, state: result.value.state,
+        chargeIds: [...new Set(result.value.lines.map(line => line.chargeId))] });
     }
     if (result?.kind === "event" && result.value.kind === "download" && result.value.createdBy === context.access.userId) {
       await this.book(context, result.book.id);
@@ -139,13 +224,15 @@ export class InvoiceCustomerService {
     if (principal.audience !== "client") throw new MultimodalError("denied", "须由原客户身份办理");
     const fingerprint = createHash("sha256").update(JSON.stringify([principal.subjectId, enterpriseId, customerId, "invoices:self", action, input])).digest("hex");
     return this.runner.execution.run({ principal, permission: "invoices:self", purpose: "business", write: true }, async (store, access) => {
-      const context = await this.context(store, access, enterpriseId, customerId, finance), previous = await store.receipt(input.operationId);
+      const context = await this.context(store, access, enterpriseId, customerId), previous = await store.receipt(input.operationId);
       if (previous) {
         if (previous.actorId !== access.userId || previous.fingerprint !== fingerprint || !previous.invoice) throw new MultimodalError("operation_conflict", "操作号已用于其他请求");
         return this.projectReceipt(context, previous);
       }
-      const receipt = { ...InvoiceReceiptSchema.parse({ operationId: input.operationId, enterprise: context.enterprise, invoice: await work(context) }), actorId: access.userId, fingerprint };
-      await store.saveReceipt(receipt); return this.projectReceipt(context, receipt);
+      // 同号沿当前读取权限恢复原结果；只有新办理才要求当前财务岗位及企业可写状态。
+      const writable = await this.context(store, access, enterpriseId, customerId, finance);
+      const receipt = { ...InvoiceReceiptSchema.parse({ operationId: input.operationId, enterprise: writable.enterprise, invoice: await work(writable) }), actorId: access.userId, fingerprint };
+      await store.saveReceipt(receipt); return this.projectReceipt(writable, receipt);
     });
   }
   submit(principal: CorePrincipal, enterpriseId: string, customerId: string, input: unknown) {
@@ -154,11 +241,33 @@ export class InvoiceCustomerService {
   saveDraft(principal: CorePrincipal, enterpriseId: string, customerId: string, input: unknown) {
     return this.createRequest(principal, enterpriseId, customerId, input, false);
   }
+  reviseRequest(principal: CorePrincipal, enterpriseId: string, customerId: string, id: string, input: unknown) {
+    Id.parse(id); const parsed = ReviseCustomerInvoiceRequest.parse(input);
+    return this.change(principal, enterpriseId, customerId, `customer-invoice-revise:${id}`, parsed, true, async context => {
+      const previous = (await this.request(context, id))!;
+      for (const line of parsed.lines) await this.charge(context, line.chargeId);
+      const command = SaveInvoiceRequest.parse({ ...parsed, id, colour: previous.colour });
+      await this.runner.sources.changes?.beforeIn?.(context, { permission: "invoices:self", action: "invoice-request-save", input: command });
+      return this.requests.saveIn(context, command);
+    });
+  }
+  decideRequest(principal: CorePrincipal, enterpriseId: string, customerId: string, id: string, input: unknown) {
+    Id.parse(id); const parsed = DecideCustomerInvoiceRequest.parse(input);
+    return this.change(principal, enterpriseId, customerId, `customer-invoice-${parsed.decision}:${id}`, parsed, true, async context => {
+      await this.request(context, id);
+      const command = DecideInvoiceRequest.parse({ ...parsed, externalReference: null });
+      await this.runner.sources.changes?.beforeIn?.(context, { permission: "invoices:self", action: `invoice-request-${command.decision}:${id}`, input: command });
+      return this.requests.decideIn(context, id, command);
+    });
+  }
   private createRequest(principal: CorePrincipal, enterpriseId: string, customerId: string, input: unknown, submit: boolean) {
     const parsed = SubmitCustomerInvoice.parse(input);
     return this.change(principal, enterpriseId, customerId, submit ? "customer-invoice-submit" : "customer-invoice-draft", parsed, true, async context => {
       for (const line of parsed.lines) await this.charge(context, line.chargeId);
-      const prepared = await this.requests.saveIn(context, { ...parsed, expectedRevision: 0, colour: "blue", lines: parsed.lines.map(line => ({ ...line, originalAllocationId: null })) });
+      const command = SaveInvoiceRequest.parse({ ...parsed, expectedRevision: 0, colour: "blue", lines: parsed.lines.map(line => ({ ...line, originalAllocationId: null })) });
+      // 客户直接参加原申请事务，也须经过与企业入口相同的争议额度门槛。
+      await this.runner.sources.changes?.beforeIn?.(context, { permission: "invoices:self", action: "invoice-request-save", input: command });
+      const prepared = await this.requests.saveIn(context, command);
       if (!submit) return prepared;
       const value = InvoiceRequestSchema.parse({ ...prepared.value, ...this.runner.stamp(context, prepared.value), state: "submitted" });
       await context.store.invoices.saveRequest(value, prepared.value.revision); return { kind: "request", value };

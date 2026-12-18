@@ -6,13 +6,16 @@ import type { EnterpriseAccess, ExecutionRequest } from "../../service";
 import type { ReportingStore } from "../ports";
 import { ReportOutputSchema, type ReportMetric, type ReportQuery, type ReportOutput } from "../contracts";
 import type { PlatformOperationsReadAccess } from "./access";
+import { enterpriseDirectoryPage, type DirectoryEntry } from "./enterprise-directory";
 import { assertOperationsFields, OperationsQuery, OperationsResult, OperationsSourcePage, OperationsStatisticsQuery, OperationsStatisticsResult,
   type OperationsDataset, type OperationsField, type OperationsStatisticRow } from "./contracts";
-export type OperationsAccess = EnterpriseAccess & PlatformOperationsReadAccess;
+export type OperationsAccess = EnterpriseAccess & PlatformOperationsReadAccess & { revalidate?(): Promise<void> };
 export interface OperationsExecution {
   run<T>(request: Omit<ExecutionRequest, "permission"> & { permission: "platform-operations:read" }, work: (store: ReportingStore, access: OperationsAccess) => Promise<T>): Promise<T>;
 }
 export interface OperationsAuthority {
+  /** 与当前授权集合在同一事务读出的企业登记投影，仅用于目录分页。 */
+  directory?: readonly DirectoryEntry[];
   tenantId: string; userId: string; version: string; enterpriseIds: readonly string[];
   datasets: readonly OperationsDataset[]; fields: readonly OperationsField[];
   /** 期间指标须由当前运营授权明确释放；数据集查询权不能自动扩大为所有统计口径。 */
@@ -82,6 +85,11 @@ export class MultimodalOperationsReadService {
         || !authority.datasets.includes(query.dataset) || new Set(authority.enterpriseIds).size !== authority.enterpriseIds.length)
         return denied("当前运营授权或登记数据集不可用");
       if (query.enterpriseId && !authority.enterpriseIds.includes(query.enterpriseId)) return denied("企业不在当前平台运营范围");
+      const names = authority.datasets.includes("enterprises") && authority.fields.includes("name");
+      if (query.enterpriseSearch && (!names || query.dataset !== "enterprises"))
+        return denied("企业名称检索仅供获权运营企业目录使用");
+      if (query.dataset === "enterprises" && authority.directory)
+        return enterpriseDirectoryPage(store, access, authority, authority.directory, query, this.sources.page.bind(this.sources), this.clock);
       const enterprises = (query.enterpriseId ? [query.enterpriseId] : [...authority.enterpriseIds]).sort();
       // 用有限企业过滤缩小大范围，不能截断授权集合后声称全量。
       if (enterprises.length > 1000) throw new MultimodalError("state_conflict", "当前范围过大，请指定企业后分页");
@@ -89,7 +97,9 @@ export class MultimodalOperationsReadService {
       let total = 0, remainingOffset = query.offset;
       for (const enterpriseId of enterprises) {
         const enterprise = await store.find(enterpriseId);
-        if (!enterprise || enterprise.tenantId !== access.tenantId) return denied("原运营企业集合已失效");
+        if (!enterprise || enterprise.id !== enterpriseId || enterprise.tenantId !== access.tenantId) return denied("原运营企业集合已失效");
+        // 在独立运营授权集合内先筛企业再累计页偏移，不能只在第一页内搜索。
+        if (query.enterpriseSearch && !enterprise.legalName.toLowerCase().includes(query.enterpriseSearch.toLowerCase())) continue;
         // 每家都回读原计数；不把第一页汇总当作平台总数。排序为企业ID、各域原稳定行序。
         const limit = Math.max(1, query.limit - rows.length), page = OperationsSourcePage.parse(await this.sources.page(store, { ...access, operationsEnterpriseIds: authority.enterpriseIds }, enterpriseId,
           { ...query, enterpriseId, offset: remainingOffset, limit }));
@@ -99,7 +109,8 @@ export class MultimodalOperationsReadService {
           assertOperationsFields(row);
           if (row.enterpriseId !== enterpriseId || row.dataset !== query.dataset || query.recordId && row.id !== query.recordId)
             return denied("运营结果越出登记对象或企业范围");
-          if (rows.length < query.limit) rows.push({ ...row, fields: row.fields.filter(field => authority.fields.includes(field.code)) });
+          if (rows.length < query.limit) rows.push({ ...row, ...(names ? { enterpriseName: enterprise.legalName } : {}),
+            fields: row.fields.filter(field => authority.fields.includes(field.code)) });
         }
         for (const item of page.missing) missing.add(item);
         fingerprints.push({ enterpriseId, sourceVersion: page.sourceVersion, total: page.total }); times.push(page.sourceUpdatedAt);

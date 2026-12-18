@@ -6,8 +6,12 @@ import { PlansCargo } from "./cargo";
 import { PlansVersions } from "./plans";
 import { PlansCommissions } from "./commissions";
 import { supplierCommission } from "./projections";
+import { assertReverseCommissionCustodyIn } from "./reverse-commission-custody";
 import type { PlansContext, PlansDependencies, PlansExecution } from "./ports";
 import { MultimodalProjectPlansService } from "./project-service";
+import { ReverseTransportPlans } from "./reverse-plans";
+import { ReverseCargoExecutionTransactions } from "./reverse-execution";
+import { reverseCommissionBasisIn } from "./reverse-commissions";
 
 export class MultimodalTransportPlansService {
   readonly workflow: PlansWorkflow;
@@ -15,10 +19,14 @@ export class MultimodalTransportPlansService {
   readonly plans: PlansVersions;
   readonly commissions: PlansCommissions;
   readonly projects: MultimodalProjectPlansService;
+  readonly reversePlans: ReverseTransportPlans;
+  readonly reverseExecution: ReverseCargoExecutionTransactions;
   constructor(execution: PlansExecution, dependencies: PlansDependencies, clock: () => Date = () => new Date()) {
     this.workflow = new PlansWorkflow(execution, dependencies, clock); this.cargo = new PlansCargo(this.workflow);
     this.plans = new PlansVersions(this.workflow, this.cargo); this.commissions = new PlansCommissions(this.workflow);
     this.projects = new MultimodalProjectPlansService(this.workflow);
+    this.reversePlans = new ReverseTransportPlans(this.workflow);
+    this.reverseExecution = new ReverseCargoExecutionTransactions(this.reversePlans);
   }
   assertReceipt(context: PlansContext, receipt: Parameters<PlansWorkflow["assertReceipt"]>[1]) { return this.workflow.assertReceipt(context, receipt); }
   async assertReadIn(context: PlansContext, record: PlanRecord, enterpriseId: string, side: "owner" | "supplier"): Promise<void> {
@@ -29,6 +37,14 @@ export class MultimodalTransportPlansService {
     } else if (record.kind !== "commission" || record.value.supplierEnterpriseId !== enterpriseId || !record.value.issuedAt) planDenied("仅可读取当前企业真实获发的受托任务");
     const order = await context.store.orders.get("order", record.value.orderId);
     if (!order || order.tenantId !== context.access.tenantId || order.enterpriseId !== record.value.enterpriseId || order.kind !== "transport") planDenied("原运输对象与整单合同关系不符");
+    if (record.kind === "commission" && record.value.reverseExecution) {
+      await reverseCommissionBasisIn(context, record.value, false);
+      await assertReverseCommissionCustodyIn(this.workflow, context, record.value, false);
+    }
+    if (record.kind === "reverse_plan") {
+      const source = await this.reversePlans.sourceIn(context, enterpriseId, record.value.source.pickupId);
+      if (JSON.stringify(source) !== JSON.stringify(record.value.source)) planDenied("逆向计划的原接回历史或当前读取范围不符");
+    }
   }
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = PlansQuery.parse(input);

@@ -4,15 +4,15 @@
 
 ## 接入路径
 
-- [合同](contracts.ts) → [服务](service.ts) → [原事务端口](ports.ts) → [MySQL参加者](mysql.ts)。模块总出口为[index.ts](index.ts)。
+- [合同](contracts.ts) → [服务](service.ts) → [原事务端口](ports.ts) → [PostgreSQL参加者](postgres.ts)。模块总出口为[index.ts](index.ts)。
 - [HTTP定义及解析适配](http.ts)只交给本Core原Guard、Nest和OpenAPI注册。[后台贡献](../../admin/transport-resources/index.tsx)交给原Core后台注册表。
-- [004迁移](../../migrations/004-transport-resources.sql)制备版本表、版本引用和原操作表兼容列，模块导入和应用启动均不执行DDL。
+- [004迁移](../../migrations/001-postgres-baseline.sql)制备版本表、版本引用和原操作表兼容列，模块导入和应用启动均不执行DDL。
 
 ## 中心装配
 
 1. 将`TRANSPORT_PERMISSIONS`接入当前权限联合，并由原Auth/Guard/ALS取得`TransportAccess.transportPermissions`。公共维护和审核必须是`dataScope=all`且具有对应显式权限；监管只读不能推导经营或公共写权。企业办理还检查原成员关系和岗位。
 2. 用原执行器提供`TransportExecution.run(request, work)`：`request`是原`ExecutionRequest`仅替换permission类型；回调取得原`EnterpriseRepository`加`transportResources`，原`EnterpriseAccess`加`transportPermissions`。原租户写锁、提交前复权和事务隔离继续适用，不创建嵌套事务。
-3. 同一事务内构造`MysqlTransportResourcesRepository(tx, tenantId, writable, { enterprise, audit })`。`enterprise(id)`委托本事务原企业仓储的`find(id)`；`audit(receipt)`沿原审计参加者处理`transportAuditProjection(receipt)`。业务版本、引用、原收据、审计必须一起提交或一起回滚。
+3. 同一事务内构造`PostgresTransportResourcesRepository(tx, tenantId, writable, { enterprise, audit })`。`enterprise(id)`委托本事务原企业仓储的`find(id)`；`audit(receipt)`沿原审计参加者处理`transportAuditProjection(receipt)`。业务版本、引用、原收据、审计必须一起提交或一起回滚。
 4. 构造`MultimodalTransportResourcesService(execution, clock)`。如需关联计费规则，原同事务仓储提供`billing.rule(enterpriseId,id)`，接口直接复用计费模块`BillingRepository`；未装配时带报价规则的保存明确拒绝。引用保存MM16逻辑`version`，不把其修订号当版本号，只接已发布销售规则。
 5. 将`MULTIMODAL_TRANSPORT_HTTP`并入本Core原HTTP定义；`createTransportHttpHandlers(service)`给出每个定义的闭合解析和服务映射。原控制器调用这些处理器，继续用原错误信封与当前principal。`transportSavePublic`和`transportSaveEnterprise`分开，路径企业在原事务内再次校验；公共审核不提供修改企业业务内容的动作。
 6. 将`transportResourcesPages()`并入原`admin/index`页面贡献及配套菜单清单。模块内部只相对导入本Core合同；跨包公共组件均使用`@rental-os/platform-admin/core`和`/ui`正式出口，无私有外壳、主题、token或HTTP客户端。

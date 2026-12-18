@@ -2,6 +2,7 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "./contracts";
 import type { MultimodalRepository } from "./service";
+import { readOperationsDirectory } from "./reporting/operations/enterprise-directory";
 import { MetricId } from "./reporting/contracts";
 import { OperationsField, OperationsRow, OperationsSourcePage, type OperationsDataset, type OperationsQuery } from "./reporting/operations/contracts";
 import type { OperationsAccess, OperationsSources } from "./reporting/operations/service";
@@ -21,20 +22,14 @@ export function assertOperationsObject(access: OperationsAccess, enterpriseId: s
 }
 export const platformOperationsAuthority: OperationsSources["authority"] = async (store, access) => {
   requirePlatformOperations(access);
-  const enterprises: Array<{ id: string; revision: number }> = [];
-  for (let offset = 0; ; offset += 100) {
-    // 仓储级租户枚举只发生在上述独立权限核验之后，不将globalRead写回业务上下文。
-    const page = await store.page({ offset, limit: 100 }, { ...access, globalRead: true });
-    if (page.total > 1000) throw new MultimodalError("state_conflict", "当前企业集合超过有界查询范围");
-    for (const value of page.rows) {
-      if (value.tenantId !== access.tenantId) throw new MultimodalError("denied", "运营企业来源越出当前租户");
-      enterprises.push({ id: value.id, revision: value.revision });
-    }
-    if (offset + page.rows.length >= page.total) break;
-    if (!page.rows.length) throw new MultimodalError("state_conflict", "运营企业登记分页不完整");
-  }
+  const all = store.operationsDirectory ? await store.operationsDirectory(access) : await readOperationsDirectory(store, access);
+  const allowed = access.operationsEnterpriseIds && new Set(access.operationsEnterpriseIds);
+  const directory = allowed ? all.filter(row => allowed.has(row.id)) : all;
+  if (directory.some(row => row.tenantId !== access.tenantId) || new Set(directory.map(row => row.id)).size !== directory.length
+    || allowed && allowed.size !== directory.length) throw new MultimodalError("denied", "运营企业目录超出授权或缺失");
+  const enterprises = directory.map(({ id, revision }) => ({ id, revision }));
   const datasets = [...CORE_OPERATIONS_DATASETS], fields = [...OperationsField.options], metrics = [...MetricId.options];
-  return { tenantId: access.tenantId, userId: access.userId, enterpriseIds: enterprises.map(value => value.id), datasets, fields, metrics,
+  return { tenantId: access.tenantId, userId: access.userId, directory, enterpriseIds: enterprises.map(value => value.id), datasets, fields, metrics,
     version: requestFingerprint({ tenantId: access.tenantId, userId: access.userId, scope: "all", permission: "platform-operations:read", enterprises, datasets, fields, metrics }) };
 };
 export const coreOperationsPage: OperationsSources["page"] = async (original, access, enterpriseId, query) => {

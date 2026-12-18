@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { ClientError, type ClientItem, type ClientPageRequest, type ClientRoute, type ClientScope, type ClientLifetime } from "@rental-os/platform-client-contracts";
 import { Message, MessagePage, MessageQuery, type MessageTopic } from "../contracts";
+import { INVOICE_REQUEST_SPLIT_CLIENT_ROUTE } from "../../invoices/request-splits/client";
 import { CustomerChangeMessages, CustomerMessageTopic, CustomerSaveSubscription, CustomerSubscriptions } from "./contracts";
 import { CUSTOMER_COMMUNICATION_ROUTES as routes, idOf, label, offsetOf, pagination, type CustomerCommunicationTransport } from "./client-common";
 export const messageTopicLabels: Record<MessageTopic, string> = { quotation: "报价", orders: "订单", departure: "发运", arrival: "到达",
@@ -47,6 +48,11 @@ export function customerInboxRoutes(port: CustomerCommunicationTransport): Clien
       { id: "delivery", title: "站内收件已记录", detail: "此状态不代表短信、邮件或 App 推送已送达。" }];
       if (!unavailable && value.source.kind === "support") items.push({ id: "source", title: "查看原客服工单", destination: { routeId: routes.detail, params: { id: value.source.id } } });
       if (!unavailable && value.source.kind === "order") items.push({ id: "source", title: "查看原订单或服务", destination: { routeId: "transport-order", params: { id: value.source.id } } });
+      if (!unavailable && value.source.kind === "invoice_request_split") {
+        if (value.enterpriseId && value.source.customerId) items.push({ id: "source", title: "查看原申请与分票子申请",
+          destination: { routeId: INVOICE_REQUEST_SPLIT_CLIENT_ROUTE, params: { enterpriseId: value.enterpriseId, customerId: value.source.customerId, id: value.source.id } } });
+        else items.push({ id: "source-unavailable", title: "原分票关联入口未接", detail: "当前消息缺少获权企业或本人客户定位，不能跳转到分票申请。" });
+      }
       return { title: "消息详情", items, description: "阅读详情不会自动标记已读；个人清空不删除业务证据。", emptyText: "消息当前不可读。",
         actionBasis: JSON.stringify({ id: value.id, revision: value.revision }) };
     }, actions: Object.entries(changes).map(([action, title]) => ({ id: action, label: label(title), readReceipt: port.readReceipt,

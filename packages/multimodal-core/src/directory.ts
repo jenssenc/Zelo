@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError, type Enterprise, type Permission, type Receipt } from "./contracts";
-import { SaveParty, PartyDecision, LinkCarrier, PartyQuery, SaveQualification, VerifyQualification, SaveAccount, VerifyAccount,
+import { SaveParty, PartyDecision, LinkCarrier, LinkCustomer, PartyQuery, SaveQualification, VerifyQualification, SaveAccount, VerifyAccount,
   SetCustomerMember, type Party, type Qualification, type SettlementAccount, type CustomerMember } from "./directory-contracts";
 import type { EnterpriseAccess, EnterpriseExecution, EnterpriseRepository } from "./service";
 
@@ -108,8 +108,11 @@ export class MultimodalDirectoryService {
       if (parsed.kind === "carrier" && (parsed.entityKind !== "organization" || !parsed.serviceScopes.length)) conflict("承运商须为有明确服务范围的法律主体");
       if (parsed.kind === "customer" && parsed.serviceScopes.length) conflict("客户档案不声明承运经营范围");
       if (previous && (previous.kind !== parsed.kind || previous.entityKind !== parsed.entityKind
-        || previous.activatedAt && (previous.legalName !== parsed.legalName || previous.registrationCode !== parsed.registrationCode)))
-        conflict("已启用主体的法律身份不能覆盖修改，请保留原主体并核实新档案");
+        || (previous.activatedAt || previous.kind === "customer" && previous.linkedEnterpriseId)
+          && (previous.legalName !== parsed.legalName || previous.registrationCode !== parsed.registrationCode)))
+        conflict(previous.kind === "customer" && previous.linkedEnterpriseId
+          ? "已核验关联客户的法律身份不能覆盖修改，请保留原主体并核实新档案"
+          : "已启用主体的法律身份不能覆盖修改，请保留原主体并核实新档案");
       if (parsed.registrationCode && (await context.store.directory.partiesByCode(enterpriseId, parsed.kind, parsed.registrationCode)).some(value => value.id !== previous?.id))
         conflict("当前企业已有同信用代码档案，请核对原主体；不会按名称合并");
       if (previous?.state === "active" && previous.kind === "carrier" && JSON.stringify(previous.serviceScopes) !== JSON.stringify(parsed.serviceScopes))
@@ -146,6 +149,24 @@ export class MultimodalDirectoryService {
       if (previous.kind !== "carrier" || previous.linkedEnterpriseId || !target || target.state !== "active" || target.id === enterpriseId
         || target.creditCode !== previous.registrationCode || target.legalName !== previous.legalName)
         conflict("须核对已开通企业的同一法律主体，不能按同名关联或覆盖既有关系");
+      const party: Party = { ...previous, ...this.stamp(context, previous), linkedEnterpriseId: target.id, linkageEvidence: parsed.evidence };
+      await context.store.directory.saveParty(party, parsed.expectedRevision); return { party };
+    });
+  }
+  linkCustomer(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
+    Id.parse(id); const parsed = LinkCustomer.parse(input);
+    return this.change(principal, enterpriseId, "parties:manage", `link-customer:${id}`, parsed, true, async context => {
+      const previous = await this.party(context, id); this.expected(previous, parsed.expectedRevision);
+      if (previous.id !== id || previous.enterpriseId !== enterpriseId || previous.tenantId !== context.access.tenantId)
+        throw new MultimodalError("denied", "客户档案不属于当前企业或租户");
+      if (previous.kind !== "customer" || previous.entityKind !== "organization" || !previous.registrationCode || previous.linkedEnterpriseId)
+        conflict("仅可核验关联未有关联且具备信用代码的组织客户");
+      if (parsed.linkedEnterpriseId === enterpriseId) conflict("客户档案不能关联本企业");
+      const target = await context.store.find(parsed.linkedEnterpriseId);
+      if (!target || target.id !== parsed.linkedEnterpriseId || target.tenantId !== context.access.tenantId || target.state !== "active")
+        throw new MultimodalError("not_found", "待关联企业不存在或未开通");
+      if (target.creditCode !== previous.registrationCode || target.legalName !== previous.legalName)
+        conflict("组织客户与待关联企业的信用代码及法定名称须一致");
       const party: Party = { ...previous, ...this.stamp(context, previous), linkedEnterpriseId: target.id, linkageEvidence: parsed.evidence };
       await context.store.directory.saveParty(party, parsed.expectedRevision); return { party };
     });

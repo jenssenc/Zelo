@@ -7,7 +7,7 @@ import { CustomerFinanceTarget } from "./customer-contracts";
 export type FinanceClientRequest = OrdersClientRequest;
 export const ClientRecordId = z.string().uuid();
 export const FinanceTarget = CustomerFinanceTarget.extend({ kind: z.enum(["business", "statement", "movement", "payment-order", "invoice-charge", "invoice-book", "coupon-rule", "exchange"]),
-  id: ClientRecordId, relatedId: ClientRecordId.optional() }).strict();
+  id: ClientRecordId, relatedId: ClientRecordId.optional(), businessKind: z.enum(["transport", "service"]).optional() }).strict();
 export type FinanceTarget = z.infer<typeof FinanceTarget>;
 export function currentFinance(scope: ClientScope, lifetime: ClientLifetime) {
   lifetime.assertCurrent(); if (scope.principal.audience !== "client") throw new ClientError("denied");

@@ -1,34 +1,46 @@
 /** 输入保留原字符串数量和真实计量凭证；差异、余量、检验结论及累计量均由Core决定。 */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, DataTableText, Form, Input, QueryState, Select, Table, useCoreRequest } from "@rental-os/platform-admin/core";
+import { Alert, Button, Form, Input, QueryState, Select, Table, useCoreRequest } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
 import { SafetyRecordSchema } from "../../src/resource-safety/contracts";
 import type { TransportReference } from "../../src/transport-resources/contracts";
-import { columnRole, StatusPill, TabularText } from "../list-ui";
 import { AssigneeSelect, SafetyReferenceSelect } from "../resource-safety/fields";
 import { dateField, noteField, numericField, quantityField, textField } from "../transport-resources/fields";
 import { cargoUnitOptions, conditions, differences, options, processes, useHandoverNavigation } from "./shared";
 export { dateField, noteField, numericField, quantityField, textField, ReferenceSelect } from "../transport-resources/fields";
 type Name = (string | number)[];
+/** 重新读取不会静默升级草稿依赖；由表单onChange记录显式采用并保留dirty保护。 */
+export function SourceRevisionChoice({ value, onChange, currentRevision, disabled }: { value?: number; onChange?: (value: number) => void; currentRevision?: number; disabled: boolean }) {
+  return <><p>已采用版本：{value ?? "尚未核对"}；当前读到版本：{currentRevision ?? "尚未取得"}</p>
+    <Button disabled={disabled || currentRevision === undefined} onClick={() => currentRevision !== undefined && onChange?.(currentRevision)}>核对并采用当前版本</Button>
+    {value !== undefined && currentRevision !== undefined && value !== currentRevision && <Alert type="warning" title="原来源版本已变化" description="输入仍保留，请核对后明确采用当前版本。" />}</>;
+}
 export const blankMeasurement = () => ({ gross: null, tare: null, net: null, volumeM3: null, weightUnit: "kg", source: "", externalReference: "", evidence: "" });
 export function MeasurementFields({ name, disabled }: { name: Name; disabled: boolean }) {
   return <><Form.Item name={[...name, "weightUnit"]} label="实测重量单位" rules={[{ required: true }]}><Select disabled={disabled} options={options({ kg: "千克", tonne: "吨" })} /></Form.Item>
     {quantityField([...name, "gross"], "毛重", disabled)}{quantityField([...name, "tare"], "皮重", disabled)}{quantityField([...name, "net"], "净重", disabled)}{quantityField([...name, "volumeM3"], "体积（立方米）", disabled)}
     {dateField([...name, "measuredAt"], "实际计量时间", disabled)}{textField([...name, "source"], "计量来源", 160, disabled)}{textField([...name, "externalReference"], "原计量凭证号", 160, disabled)}{noteField([...name, "evidence"], "计量依据", disabled)}</>;
 }
-export function CargoFields({ disabled, measured = false, accepted = false, positions, onPosition }: { disabled: boolean; measured?: boolean; accepted?: boolean;
-  positions?: readonly { id: string; revision: number; available: string }[]; onPosition?: (index: number, revision: number) => void }) {
+export type CargoPositionChoice = { id: string; revision: number; available?: string; quantity?: string; unit?: string; title?: string };
+export function CargoFields({ disabled, measured = false, accepted = false, positions, positionLabel = "本运单当前可交位置", onPosition, extra }: { disabled: boolean; measured?: boolean; accepted?: boolean;
+  positions?: readonly CargoPositionChoice[]; positionLabel?: string; onPosition?: (index: number, revision: number) => void; extra?: (index: number) => ReactNode }) {
   return <FormSection title={accepted ? "本次实际接收" : "本次货物"} description={accepted ? "逐来源填写本次实收和差异；未收量与破损隔离由原服务处理。" : "引用原货物位置及版本；数量按原计量单位填写。"}>
     <Form.List name="lines">{(fields, { add, remove }) => <>{fields.map(item => <FormSection key={item.key} title={`货物 ${item.name + 1}`}>
-      {positions ? <Form.Item name={[item.name, "positionId"]} label="本运单当前可交位置" rules={[{ required: true }]}><Select disabled={disabled || accepted}
-        options={positions.map(value => ({ value: value.id, label: `${value.id} · 可交 ${value.available}` }))}
+      {positions ? <Form.Item name={[item.name, "positionId"]} label={positionLabel} rules={[{ required: true }]}><Select disabled={disabled || accepted}
+        options={positions.map(value => ({ value: value.id, label: `${value.title ?? value.id} · 版本 ${value.revision} · ${value.available !== undefined ? `可交 ${value.available}` : `实存 ${value.quantity ?? "待核"}`} ${value.unit ?? ""}` }))}
         onChange={id => { const value = positions.find(row => row.id === id); if (value) onPosition?.(item.name, value.revision); }} /></Form.Item>
         : textField([item.name, "positionId"], "原货物位置", 36, disabled || accepted)}
       {!accepted && numericField([item.name, "expectedRevision"], "原位置版本", disabled || Boolean(positions))}
+      {!accepted && positions && <Form.Item noStyle shouldUpdate>{({ getFieldValue }) => {
+        const current = positions.find(row => row.id === getFieldValue(["lines", item.name, "positionId"]));
+        return <>{current && current.revision !== getFieldValue(["lines", item.name, "expectedRevision"]) && <Alert type="warning" title="原位置版本待重新核对" description="保留本行数量和凭证，核对后再采用当前位置版本。" />}
+          <Button disabled={disabled || !current || !onPosition} onClick={() => current && onPosition?.(item.name, current.revision)}>采用原位置当前版本</Button></>;
+      }}</Form.Item>}
       {quantityField([item.name, accepted ? "acceptedQuantity" : "quantity"], accepted ? "本次实收量" : "本次交出或作业量", disabled)}
       {measured && <><Form.Item name={[item.name, accepted ? "difference" : "condition"]} label={accepted ? "差异类型" : "交出货况"} rules={[{ required: true }]}><Select disabled={disabled} options={options(accepted ? differences : conditions)} /></Form.Item>
         <MeasurementFields name={[item.name, "measurement"]} disabled={disabled} />{noteField([item.name, "evidence"], "本行实际依据", disabled)}</>}
+      {extra?.(item.name)}
       {!accepted && <Button disabled={disabled} onClick={() => remove(item.name)}>移除本行</Button>}
     </FormSection>)}{!accepted && <Button disabled={disabled || fields.length >= 100} onClick={() => add(measured ? { containerMarks: [], measurement: blankMeasurement(), condition: "needs_review" } : {})}>添加货物行</Button>}</>}</Form.List>
   </FormSection>;
@@ -57,7 +69,7 @@ export function StaffingFields({ enterpriseId, disabled }: { enterpriseId: strin
 export function QualityStandardSelect({ enterpriseId, disabled, value, onChange }: { enterpriseId: string; disabled: boolean; value?: TransportReference | null; onChange?: (value: TransportReference | null) => void }) {
   const [scope, setScope] = useState<"public" | "enterprise">("public"), { request, queryKey } = useCoreRequest(), { can } = useHandoverNavigation();
   const allowed = can("resource-safety:read"), query = useQuery({ queryKey: [...queryKey, "handover-quality-standard", value?.id, value?.version], enabled: Boolean(value) && allowed, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
-    const row = SafetyRecordSchema.parse(await request(`/resource-safety/${value!.id}`, { signal, responseFormat: "raw-json" }));
+    const row = SafetyRecordSchema.parse(await request(`/resource-safety/${value!.id}`, { signal }));
     if (row.id !== value!.id || row.revision !== value!.version || row.state !== "active" || row.data.kind !== "standard" || row.data.purpose !== "cargo_quality") throw new Error("所选版本不是当前有效货物检验标准，请重新核对");
     return row.data;
   } });
@@ -66,12 +78,8 @@ export function QualityStandardSelect({ enterpriseId, disabled, value, onChange 
     <SafetyReferenceSelect key={scope} enterpriseId={scope === "public" ? null : enterpriseId} kind="standard" value={value} onChange={onChange} disabled={disabled} />
     {value && <QueryState loading={query.isPending || query.isFetching} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{query.data && !query.error && !query.isFetching && <>
       <p>原采样方法：{query.data.samplingMethod}</p><Table dataSource={query.data.criteria} rowKey="code" pagination={false} columns={[
-        { title: "项目", key: "title", ...columnRole.primary(200), render: (_, row) => <DataTableText primary={row.title} secondary={row.code} /> },
-        { title: "单位", dataIndex: "unit", ...columnRole.compact(80) },
-        { title: "必检", key: "required", ...columnRole.status(84), render: (_, row) => <StatusPill tone={row.required ? "info" : "neutral"}>{row.required ? "必检" : "选检"}</StatusPill> },
-        { title: "最少样本", dataIndex: "samplesRequired", ...columnRole.compact(88), render: value => <TabularText>{value}</TabularText> },
-        { title: "标准原值", key: "value", ...columnRole.code(160), render: (_, row) => <TabularText>{row.valueType === "pass_fail" ? "人工通过 / 不通过" : `下限 ${row.minimum ?? "未设"} · 上限 ${row.maximum ?? "未设"}`}</TabularText> },
-        { title: "检查方法", dataIndex: "method", ...columnRole.text(160) }
+        { title: "项目", render: (_, row) => `${row.title} · ${row.code}` }, { title: "单位", dataIndex: "unit" }, { title: "必检", render: (_, row) => row.required ? "是" : "选检" },
+        { title: "最少样本", dataIndex: "samplesRequired" }, { title: "标准原值", render: (_, row) => row.valueType === "pass_fail" ? "人工通过／不通过" : `下限 ${row.minimum ?? "未设"} · 上限 ${row.maximum ?? "未设"}` }, { title: "检查方法", dataIndex: "method" }
       ]} /></>}</QueryState>}
   </>;
 }

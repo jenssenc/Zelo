@@ -37,7 +37,9 @@ function amount(waybill: Waybill, unit: CapacityUse["unit"]) {
   planConflict("车皮数量须沿实体车皮分配核对，不能用货物吨数替代");
 }
 export function validateCapacityUses(waybill: Waybill, trip: Trip, resources: TransportRecord[], uses: CapacityUse[], existing: CapacityReservation[]) {
-  const cargoTargets = assignmentResources(trip.assignment).filter(value => value.type !== "road_driver" && !(trip.assignment.mode === "road" && trip.assignment.trailer && value.type === "road_vehicle")).map(value => value.reference.id);
+  const cargoTargets = assignmentResources(trip.assignment).filter(value => value.type !== "road_driver" && !(trip.assignment.mode === "road" && trip.assignment.trailer && value.type === "road_vehicle")
+    && (trip.assignment.mode !== "rail" || uses.some(use => use.target.id === value.reference.id))).map(value => value.reference.id);
+  if (!cargoTargets.length) planConflict("须明确本运单实际使用的承载资源，不能只填整趟容量");
   const schedule = "schedule" in trip.assignment ? trip.assignment.schedule.id : null;
   const allowedTargets = [...cargoTargets, ...(schedule ? [schedule] : [])];
   if (new Set(uses.map(value => `${value.target.id}:${value.unit}`)).size !== uses.length || uses.some(value => !allowedTargets.includes(value.target.id))) planConflict("运单容量分配重复或引用未安排的资源");

@@ -63,6 +63,17 @@ export class InvoiceCorrectedMatchService {
       const request = blue.requestId ? await repository.request(enterpriseId, blue.requestId) : undefined;
       if (blue.requestId && (!request || request.purpose !== "business" || request.colour !== "blue" || !invoiceHeld(request)
         || request.documentId !== original.id || !matchingHeader(request.header, original.header))) invoiceConflict("原蓝票申请须仍保留同一外发结果的有效占用");
+      if (request) {
+        if (request.lines.some(line => line.originalAllocationId !== null || line.rawOriginal !== null)
+          || !sameInvoiceAmounts(sumInvoiceAmounts(request.lines.map(line => line.amounts)), request.amounts)) invoiceConflict("原蓝票申请的逐行开具依据不完整");
+        const expected = new Map(request.lines.map(line => [line.chargeId, line.amounts]));
+        const actual = new Map([...new Set(blueMatch.allocations.map(line => line.chargeId))].map(chargeId => [chargeId,
+          sumInvoiceAmounts(blueMatch.allocations.filter(line => line.chargeId === chargeId).map(line => line.amounts))]));
+        if (expected.size !== request.lines.length) invoiceConflict("原蓝票申请不能重复归集同一费用");
+        if ((expected.size !== actual.size || [...expected].some(([chargeId, amounts]) => !actual.has(chargeId) || !sameInvoiceAmounts(amounts, actual.get(chargeId)!))
+          || !sameInvoiceAmounts(request.amounts, original.amounts)) && !parsed.discrepancyEvidence)
+          invoiceConflict("原蓝票与申请逐行价税不同，蓝红票配对前须核明原请求完整结果及差异，不能自动释放占用");
+      }
       for (const chargeId of new Set(blueMatch.allocations.map(value => value.chargeId))) {
         const allocations = blueMatch.allocations.filter(value => value.chargeId === chargeId), facts = await this.runner.facts(context, chargeId);
         // 只在本次原事务的额度校验中加入真实红票；落库时仍保存蓝票全额及红票全额各一次。
@@ -77,7 +88,7 @@ export class InvoiceCorrectedMatchService {
       await repository.saveBook(value, blue.revision);
       for (let index = 0; index < related.length; index++) await repository.saveBook(relatedMatches[index].book, related[index].book.revision);
       if (request) await repository.saveRequest(InvoiceRequestSchema.parse({ ...request, ...this.runner.stamp(context, request), state: "completed",
-        resultEvidence: parsed.evidence, externalReference: original.identityNumber, documentId: original.id }), request.revision);
+        resultEvidence: parsed.discrepancyEvidence ?? parsed.evidence, externalReference: original.identityNumber, documentId: original.id }), request.revision);
       return { kind: "book", value, document: original, match: blueMatch, relatedMatches };
     });
   }

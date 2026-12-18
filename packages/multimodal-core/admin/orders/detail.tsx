@@ -7,11 +7,14 @@ import { modeLabels, useMultimodalListState } from "../transport-resources/share
 import { transportUnit, waybillStates } from "../waybills/shared";
 import { ListFilterItem, SearchField, Segmented } from "@rental-os/platform-admin/ui";
 import { useQuery } from "@tanstack/react-query";
-import { DataTableText, ListSection, Button, Alert, CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { DataTableMoney, FormSection, RecordDetailLayout, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
+import { DataTableText, Alert, Button, CorePage, Form, Input, ListSection, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { RecordDetailLayout, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { OrderDocumentSchema, OrderRecordKind, OrdersPage, ReceiveInquiry, RegisterSignature, ReviewQuote, SubmitQuote, SubmitServiceDelivery } from "../../src/orders/contracts";
-import { ActionPanel, RepeaterAddButton, RepeaterFooter, RepeaterRemoveButton, shortAt, ShortCode, columnRole, MultimodalList, RowActions, RowAction, StatusPill } from "../list-ui";
-import { orderStatus, readInquiry, InquiryFacts, kindLabels, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
+import { ConfirmTrunkFormation, TrunkFormationPreview } from "../../src/orders/trunk-formation-contracts";
+import { ReleaseTrunkFailure, TrunkFailureChoices } from "../../src/orders/trunk-failure-contracts";
+import { columnRole, MultimodalList, RowActions, RowAction, StatusPill, ShortCode, shortAt } from "../list-ui";
+import { OrderAcceptanceFacts } from "./acceptance";
+import { orderStatus, readInquiry, InquiryFacts, OrderChoice, OrderFacts, OrderOperationFeedback, dateField, destination, noteField, options, permit, quantityField, textField, useOrderOperation, useOrdersNavigation } from "./shared";
 
 const orderTone = (state: string): DataTableStatusTone => {
   if (["accepted", "approved", "customer_confirmed", "active"].includes(state)) return "success";
@@ -22,6 +25,8 @@ const orderTone = (state: string): DataTableStatusTone => {
 };
 
 type Values = Record<string, unknown>;
+const detailTitles: Record<string, string> = { inquiry: "询价详情", quote: "销售报价详情", order: "合同详情", delivery: "服务回执详情" };
+const listTitles: Record<string, string> = { inquiry: "企业询价", quote: "销售报价", order: "合同订单", delivery: "服务回执" };
 export function OrderDetailPage() {
   const { params } = useOrdersNavigation(); return <OrderDetail key={`${params.enterpriseId}:${params.kind}:${params.recordId}`} />;
 }
@@ -116,8 +121,8 @@ function OrderDetail() {
     && quoteSource.inquiry.id === document.value.id && quoteSource.inquiry.customerPartyId === document.value.customerPartyId
     && quoteSource.share.id === document.value.shareId && quoteSource.share.demandId === document.value.demandId;
   const liveInvitation = quoteSource?.share.state === "open" && quoteSource.inquiry.state === "invited";
-  const rangeReady = Boolean(quoteSource && (!quoteSource.share.projectScope));
-  const canReceive = currentInquiry && liveInvitation && !quoteSource.inquiry.customerPartyId;
+  const rangeReady = Boolean(quoteSource && (!quoteSource.share.projectScope || quoteSource.range));
+  const canReceive = currentInquiry && liveInvitation && rangeReady && !quoteSource.inquiry.customerPartyId;
   const needsQuoteHistory = Boolean(document?.kind === "quote" || document?.kind === "inquiry" && document.value.customerPartyId);
   const quotes = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "orders-quote-history", enterpriseId, inquiryId, quoteSource?.share.id],
     enabled: needsQuoteHistory && Boolean(quoteSource), staleTime: 0, queryFn: async ({ signal }) => {
@@ -132,9 +137,18 @@ function OrderDetail() {
       return { current: rows.reduce<typeof rows[number] | undefined>((latest, row) => !latest || row.version > latest.version ? row : latest, undefined) };
     } });
   const latest = quotes.error || quotes.isFetching || quotes.isPlaceholderData ? undefined : quotes.data?.current;
-  const canPrepareQuote = Boolean(liveInvitation && !inquiry.isFetching
+  const canPrepareQuote = Boolean(liveInvitation && rangeReady && !inquiry.isFetching
     && quotes.isSuccess && !quotes.isFetching && !quotes.isPlaceholderData);
   const value = document?.value, permission = action === "approve" || action === "reject" ? "orders:review" : "orders:manage";
+  const formation = useQuery({ queryKey: [...queryKey, "orders-trunk-preview", enterpriseId, recordId],
+    enabled: document?.kind === "order" && document.value.state === "customer_confirmed" && Boolean(document.value.acceptedQuote?.terms.trunkFormation), meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => TrunkFormationPreview.parse(await request(`/enterprises/${enterpriseId}/orders/${recordId}/planning/trunk-formation-preview`, { signal })) });
+  const failures = useQuery({ queryKey: [...queryKey, "orders-trunk-failures", enterpriseId, recordId],
+    enabled: action === "trunk_failure_release" && can("orders:read") && can("waybills:read"), meta: { liveRefresh: false },
+    queryFn: async ({ signal }) => {
+      const result = TrunkFailureChoices.parse(await request(`/enterprises/${enterpriseId}/orders/${recordId}/planning/trunk-failure-choices`, { signal }));
+      if (result.orderId !== recordId) throw new Error("失败依据不属于当前合同"); return result;
+    } });
   const { allowed, active } = useEnterpriseWorkAccess(enterpriseId, "orders");
   const unavailable = !document || Boolean(query.error) || query.isFetching || operation.unknown || !operation.ready || operation.busy || Boolean(operation.receipt);
   const editor = useCoreForm({ form, permissions: permit(permission), disabled: !allowed || unavailable || !action, onSave: async values => {
@@ -144,6 +158,16 @@ function OrderDetail() {
     if (action === "submit") return operation.execute(`/enterprises/${enterpriseId}/quotes/${recordId}/submit`, SubmitQuote.parse({ ...base, couponIds: values.couponIds ?? [] }));
     if (action === "approve" || action === "reject") return operation.execute(`/enterprises/${enterpriseId}/quotes/${recordId}/review`, ReviewQuote.parse({ ...base, decision: action === "approve" ? "approve" : "reject" }));
     if (action === "signature") return operation.execute(`/orders/${recordId}/signatures`, RegisterSignature.parse({ ...base, party: values.party, signedBy: values.signedBy, signedAt: values.signedAt, method: values.method }));
+    if (action === "trunk_formation") {
+      if (!formation.data?.canConfirm || formation.error || formation.isFetching || formation.data.orderRevision !== document.value.revision) throw new Error("请重新核对原成团条件及合同版本");
+      return operation.execute(`/enterprises/${enterpriseId}/orders/${recordId}/trunk-formation`, ConfirmTrunkFormation.parse(base));
+    }
+    if (action === "trunk_failure_release") {
+      const source = failures.data?.rows.find(value => value.failure.operationId === values.failureOperationId);
+      if (document.kind !== "order" || !can("waybills:manage") || !source || failures.error || failures.isFetching
+        || failures.data?.orderRevision !== document.value.revision) throw new Error("请重新读取当前合同和原失败依据");
+      return operation.execute(`/enterprises/${enterpriseId}/orders/${recordId}/trunk-failure-release`, ReleaseTrunkFailure.parse({ ...base, failure: source.failure }));
+    }
     if (action === "delivery" && document.kind === "order" && document.value.payload.kind === "service") {
       const lines = (values.lines as Array<{ lineId: string; quantity: string }>).map(line => ({ ...line, unit: document.value.allocations.find(value => value.lineId === line.lineId)?.unit }));
       return operation.execute(`/enterprises/${enterpriseId}/service-orders/${recordId}/deliveries`, SubmitServiceDelivery.parse({ ...base, lines, performedAt: values.performedAt,
@@ -158,12 +182,22 @@ function OrderDetail() {
     if (document?.kind === "order" && document.value.state === "customer_confirmed") {
       if (document.value.signatures.length < 2) available.signature = "登记真实合同签署";
       if (document.value.kind === "service") available.delivery = "提交独立服务回执";
+      if (!document.value.trunkFormation && document.value.acceptedQuote?.terms.trunkFormation && formation.data?.canConfirm
+        && !formation.error && !formation.isFetching && formation.data.orderRevision === document.value.revision) available.trunk_formation = "确认原干线合同成团";
+      if (document.value.acceptedQuote?.terms.trunkFormation && !document.value.contractAdjustments?.length && can("waybills:manage") && can("waybills:read"))
+        available.trunk_failure_release = "按原干线失败条件解除";
     }
   }
   if (allowed && can("orders:review") && document?.kind === "quote" && document.value.state === "under_review") { if (active) available.approve = "审核通过并发给客户"; available.reject = "退回报价"; }
+  const title = detailTitles[kind] ?? "业务详情";
   const back = sourceQuoteId ? destination("orders-detail", { enterpriseId, kind: "quote", recordId: sourceQuoteId })
     : destination("orders-enterprise", { enterpriseId, kind });
-  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: sourceQuoteId ? "返回原报价" : "返回" + ({ inquiry: "企业询价", quote: "销售报价", order: "合同订单", delivery: "服务回执" }[kind] ?? "业务列表"), slot: "navigation", to: back }];
+  const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: sourceQuoteId ? "返回原报价" : `返回${listTitles[kind] ?? "业务列表"}`,
+    slot: "navigation", to: back }];
+  if (currentInquiry && quoteSource?.receivedOrder && !query.isFetching && !operation.unknown && !operation.busy)
+    actions.push({ id: "received-order", kind: "navigate", label: quoteSource.receivedOrder.state === "customer_confirmed" ? "查看已成交合同" : "查看受理单",
+      permissions: permit("orders:read"), disabled: editor.dirty || editor.busy,
+      to: destination("orders-detail", { enterpriseId, kind: "order", recordId: quoteSource.receivedOrder.id }) });
   if (document?.kind === "quote" && !query.error && !query.isFetching) actions.push({
     id: "source", kind: "navigate", label: "查看原询价", permissions: permit("orders:read"), disabled: editor.dirty || editor.busy || operation.unknown,
     to: destination("orders-quote-inquiry", { enterpriseId, sourceQuoteId: recordId, recordId: document.value.inquiryId })
@@ -172,13 +206,18 @@ function OrderDetail() {
     const disabled = query.isFetching || editor.busy || editor.dirty || operation.unknown || operation.busy;
     if (can("settlements:read")) actions.push({ id: "contract-closeout", kind: "navigate", label: "结单核对", permissions: permit("settlements:read"), disabled,
       to: destination("settlement-closeout-business", { enterpriseId, businessKind: "transport", businessId: document.value.id }) });
-    if (can("plans:read") && document.value.state === "customer_confirmed") actions.push({ id: "transport", kind: "navigate", label: "运输计划与货物", permissions: permit("plans:read"), disabled,
-      to: document.value.projectScope ? destination("transport-project-plans", { enterpriseId, projectId: document.value.projectScope.projectId })
-        : destination("transport-plans-order", { enterpriseId, orderId: document.value.id }) });
   }
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原办理", pending: operation.busy, execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
-  else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => { await query.refetch({ throwOnError: true }); if (kind === "inquiry") await inquiry.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
+  else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本继续办理", execute: async () => { await query.refetch({ throwOnError: true }); if (kind === "inquiry") await inquiry.refetch({ throwOnError: true }); if (formation.data && operation.receipt?.action !== "release_trunk_failure") await formation.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); setAction(undefined); editor.markClean(); } });
   else {
+    if (document?.kind === "order" && document.value.kind === "transport" && document.value.state === "customer_confirmed") {
+      if (can("plans:read")) actions.push({ id: "transport", kind: "navigate", label: "运输计划与货物", permissions: permit("plans:read"),
+        disabled: unavailable || editor.busy || editor.dirty, to: document.value.projectScope
+          ? destination("transport-project-plans", { enterpriseId, projectId: document.value.projectScope.projectId })
+          : destination("transport-plans-order", { enterpriseId, orderId: document.value.id }) });
+      if (can("exceptions:read")) actions.push({ id: "transport-exceptions", kind: "navigate", label: "签收与异常", permissions: permit("exceptions:read"),
+        disabled: unavailable || editor.busy || editor.dirty, to: destination("exceptions-order", { enterpriseId, orderId: document.value.id, side: "owner" }) });
+    }
     if (allowed && active && document?.kind === "quote" && latest?.id === recordId && canPrepareQuote && document.value.state !== "accepted") {
       const draft = document.value.state === "draft";
       actions.push({ id: "edit", kind: "navigate", label: draft ? "编辑报价" : "创建替代报价版本", permissions: permit("orders:manage"),
@@ -194,38 +233,51 @@ function OrderDetail() {
   }
   const disabled = unavailable || editor.busy;
   return <Form form={form} layout="vertical" {...editor.formProps}><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
-    <RecordDetailLayout title={document ? kindLabels[document.kind] + "详情" : "业务详情"} status={value && <StatusPill tone={orderTone(value.state)}>{document && orderStatus(document)}</StatusPill>} onBack={() => navigate(back.pageId, back.params)}
-      header={<CorePage<Values> title={document ? kindLabels[document.kind] + "详情" : "业务详情"} actions={actions}>{null}</CorePage>}>
+    <RecordDetailLayout title={title} status={value && <StatusPill tone={orderTone(value.state)}>{document && orderStatus(document)}</StatusPill>} onBack={() => navigate(back.pageId, back.params)}
+      header={<CorePage<Values> title={title} actions={actions}>{null}</CorePage>}>
       <OrderOperationFeedback operation={operation} error={editor.error} />
       {document?.kind === "order" && document.value.kind === "transport" && can("waybills:read") &&
         <ContractWaybills key={document.value.id} enterpriseId={enterpriseId} orderId={document.value.id} projectId={document.value.projectScope?.projectId} locked={editor.dirty || editor.busy || operation.unknown} />}
       <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
-        <div data-agent-reference-scope="">
-        {allowed && active && !query.error && !query.isFetching && document?.kind === "order" && document.value.kind === "transport"
+        {allowed && active && !query.isFetching && document?.kind === "order" && document.value.kind === "transport"
           && document.value.id === recordId && document.value.enterpriseId === enterpriseId &&
-          <TransportAgentReference kind="record" resourceType="transport-contract" id={document.value.id} revision={document.value.revision}
+          <TransportAgentReference kind="record" id={document.value.id} revision={document.value.revision}
             label={"运输合同 · " + document.value.internalNumber} skills={["freight-plan"]}
             facts={[{ label: "状态", value: orderStatus(document) }]} />}
-        {document && <OrderFacts document={document} />}</div></QueryState>
-      {needsQuoteHistory && kind !== "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error}
-        onRetry={() => inquiry.refetch({ throwOnError: true })}>{null}</QueryState>}
-      {needsQuoteHistory && quoteSource && <QueryState loading={quotes.isPending} error={quotes.error}
-        onRetry={() => quotes.refetch({ throwOnError: true })}>{null}</QueryState>}
+        {document && <OrderFacts document={document} />}</QueryState>
+      {document?.kind === "order" && document.value.kind === "transport" && <OrderAcceptanceFacts order={document.value} enterpriseId={enterpriseId}
+        canRead={can("orders:read")} disabled={unavailable || editor.busy || editor.dirty} />}
+      {document?.kind === "order" && document.value.state === "customer_confirmed" && document.value.acceptedQuote?.terms.trunkFormation &&
+        <QueryState loading={formation.isPending} error={formation.error} onRetry={() => formation.refetch({ throwOnError: true })}>{formation.data &&
+          <Alert type={formation.data.status === "formed" ? "info" : "warning"} title={formation.data.status === "formed" ? "原干线合同已成团" : "待干线成团核对"}
+            description={`${formation.data.reasons.join("；")}。成团确认不代表配载、节点接收或发运完成。`} />}</QueryState>}
       {kind === "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error} onRetry={() => inquiry.refetch({ throwOnError: true })}>
         {currentInquiry && quoteSource && <>
           {allowed && active && can("orders:manage") && liveInvitation && rangeReady && quoteSource.payload.kind === "transport"
             && !unavailable && !action && !editor.dirty && !editor.busy &&
-            <TransportAgentReference kind="record" resourceType="inquiry" id={quoteSource.inquiry.id} revision={quoteSource.inquiry.revision}
+            <TransportAgentReference kind="record" id={quoteSource.inquiry.id} revision={quoteSource.inquiry.revision}
               skills={["freight-inquiry"]} label={"运输询价 · " + quoteSource.inquiry.id.slice(0, 8)} facts={[
                 { label: "需求份额", value: quoteSource.share.id.slice(0, 8) },
                 { label: "货物行数", value: String(quoteSource.payload.cargo.length) },
+              ...(quoteSource.range ? [{ label: "承运模式", value: quoteSource.range.mode === "SINGLE_LEAD" ? "单主承运" : "分段直签" }] : []),
               ]} />}
           <InquiryFacts source={quoteSource} />
         </>}
       </QueryState>}
-      {!operation.receipt && Object.keys(available).length > 0 && <ActionPanel title="本次办理" description="选择可执行办理动作并填写事实依据，确认提交后由服务端按当前版本复核。">
-        <Form.Item label="办理动作"><Select aria-label="选择办理动作" placeholder="请选择本次办理动作" value={action} options={options(available)} disabled={disabled} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} /></Form.Item>
+      {needsQuoteHistory && kind !== "inquiry" && <QueryState loading={inquiry.isPending} error={inquiry.error}
+        onRetry={() => inquiry.refetch({ throwOnError: true })}>{null}</QueryState>}
+      {needsQuoteHistory && quoteSource && <QueryState loading={quotes.isPending} error={quotes.error}
+        onRetry={() => quotes.refetch({ throwOnError: true })}>{null}</QueryState>}
+      {!operation.receipt && Object.keys(available).length > 0 && <ListSection title="本次办理">
+        <Select aria-label="选择办理动作" placeholder="请选择本次办理动作" value={action} options={options(available)} disabled={disabled} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} />
         {action && <>{noteField(["evidence"], "办理依据", disabled)}
+          {action === "trunk_failure_release" && <QueryState loading={failures.isPending} error={failures.error} onRetry={() => failures.refetch({ throwOnError: true })}>
+            <Alert type="warning" title="沿原条件解除未发运合同" description="已首接散货须全部实际交还并核原货主收回凭据；装卸、外委和未决订舱须另行核清。独立合同保留，预付款另核原路退款结果。" />
+            {failures.data && <><Form.Item name="failureOperationId" label="原干线失败依据" rules={[{ required: true }]}>
+              <Select disabled={disabled || failures.isFetching || failures.data.orderRevision !== value?.revision} options={failures.data.rows.map(row => ({ value: row.failure.operationId,
+                label: `${row.reason === "carrier_rejected" ? "承运方拒绝" : "外部订舱拒绝"} · ${row.occurredAt}` }))} />
+            </Form.Item><p>{failures.data.reasons.join("；")}</p></>}
+          </QueryState>}
           {action === "receive" && <Form.Item name="customerId" label="本企业原客户档案" rules={[{ required: true }]}><OrderChoice kind="customer" enterpriseId={enterpriseId} disabled={disabled} /></Form.Item>}
           {action === "submit" && document?.kind === "quote" && <Form.Item name="couponIds" label="采用客户原优惠券" extra="不用优惠可留空；提交审核时在原事务核对并占用。"><OrderChoice kind="coupon" multiple enterpriseId={enterpriseId}
             customerId={document.value.customerId} userId={document.value.customerUserId} disabled={disabled} /></Form.Item>}
@@ -235,13 +287,12 @@ function OrderDetail() {
             <Alert type="info" title="电子签章接口未接入" description="此动作仅登记已有真实签署依据，不自动完成电子签署。" /></>}
           {action === "delivery" && document?.kind === "order" && document.value.payload.kind === "service" && <>{dateField(["performedAt"], "实际服务完成时间", disabled)}
             {textField(["providedBy"], "实际服务提供人", 160, disabled)}{textField(["externalReference"], "外部完成凭证号", 160, disabled, false)}
-            <Form.List name="lines">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`服务完成量 ${field.name + 1}`}>
+            <Form.List name="lines">{(fields, { add, remove }) => <>{fields.map(field => <ListSection key={field.key} title={`服务完成量 ${field.name + 1}`}>
               <Form.Item name={[field.name, "lineId"]} label="合同服务" rules={[{ required: true }]}><Select disabled={disabled} options={document.value.payload.kind === "service" ? document.value.payload.services.map(line => ({ value: line.lineId, label: `${line.title} · ${line.unit}` })) : []} /></Form.Item>
-              {quantityField([field.name, "quantity"], "本次完成量", disabled)}
-              <RepeaterFooter><RepeaterRemoveButton disabled={disabled} onClick={() => remove(field.name)}>移除此行</RepeaterRemoveButton></RepeaterFooter>
-            </FormSection>)}<RepeaterAddButton disabled={disabled || fields.length >= 100} onClick={() => add({ lineId: undefined, quantity: null })}>添加完成服务</RepeaterAddButton></>}</Form.List></>}
+              {quantityField([field.name, "quantity"], "本次完成量", disabled)}<Button disabled={disabled} onClick={() => remove(field.name)}>移除此行</Button>
+            </ListSection>)}<Button disabled={disabled || fields.length >= 100} onClick={() => add({ lineId: undefined, quantity: null })}>添加完成服务</Button></>}</Form.List></>}
         </>}
-      </ActionPanel>}
+      </ListSection>}
     </RecordDetailLayout>
   </Form>;
 }

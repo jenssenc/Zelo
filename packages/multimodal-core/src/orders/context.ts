@@ -2,16 +2,23 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
+import { assertOperationsEnterprises } from "../reporting/operations/access";
 import { qualificationValidity } from "../directory";
 import { OrderDocumentSchema, OrdersReceiptSchema, type OrderDocument, type OrderPermission, type OrderRecordKind, type OrderRecordOf, type OrdersReceipt, type Quote } from "./contracts";
 import type { OrdersContext, OrdersDependencies, OrdersEvent, OrdersExecution } from "./ports";
 import { payloadForShare } from "./rules";
+import { assertProjectCoordinationReceiptIn } from "./project-coordination-receipts";
+import { assertTrunkFailureReleaseIn } from "./trunk-failure-receipts";
 
 export const orderConflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 export const orderDenied = (message: string): never => { throw new MultimodalError("denied", message); };
 export function expectedOrderRevision(value: { revision: number } | undefined, expected: number) {
   if ((value?.revision ?? 0) !== expected) throw new MultimodalError("revision_conflict", "原需求或合同版本已变化，请重新读取");
   if (expected >= Number.MAX_SAFE_INTEGER - 1) orderConflict("对象修订已到上限");
+}
+/** 原办理与同号读取共用同一指纹，读取不得改变动作、主体或命令字段。 */
+export function ordersOperationFingerprint(principal: CorePrincipal, permission: OrderPermission, action: OrdersReceipt["action"], target: string | null, input: unknown): string {
+  return createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, permission, action, target, input])).digest("hex");
 }
 export class OrdersWorkflow {
   constructor(readonly execution: OrdersExecution, readonly dependencies: OrdersDependencies, readonly clock: () => Date) {}
@@ -28,13 +35,16 @@ export class OrdersWorkflow {
     this.require(context, "orders:self"); if (userId !== context.access.userId) orderDenied("不能读取或办理他人的需求与订单");
   }
   pool(context: OrdersContext) {
-    this.require(context, "inquiries:assign"); if (context.access.dataScope !== "all") orderDenied("需求池分派须具有完整范围的显式授权");
+    this.require(context, "inquiries:assign");
+    assertOperationsEnterprises(context.access, []);
   }
   async enterprise(context: OrdersContext, enterpriseId: string, permission: OrderPermission, write = false, newBusiness = false) {
     this.require(context, permission);
-    if (write && context.access.supervisionRead) orderDenied("监管身份不能代企业经营办理");
+    if (write && (context.access.supervisionRead || context.access.operationsRead || context.access.globalRead))
+      orderDenied("平台及监管身份不能代物流企业受理、报价或办理合同");
     const enterprise = await context.store.find(Id.parse(enterpriseId));
     if (!enterprise || enterprise.tenantId !== context.access.tenantId) throw new MultimodalError("not_found", "企业不存在或不可见");
+    if (context.access.operationsRead) assertOperationsEnterprises(context.access, [enterpriseId]);
     const scope = context.access.dataScope === "all" || context.access.dataScope === "own" && enterprise.createdBy === context.access.userId
       || context.access.dataScope === "organization" && context.access.organizationId !== null && context.access.organizationId === enterprise.organizationId;
     if (!write && context.access.supervisionRead && context.access.dataScope === "all") return enterprise;
@@ -69,9 +79,12 @@ export class OrdersWorkflow {
   async assertReceipt(context: OrdersContext, receipt: OrdersReceipt, permission?: OrderPermission) {
     this.context(context.principal, context);
     if (receipt.tenantId !== context.access.tenantId) orderDenied("原订单收据范围不符");
+    const coordinationResponse = receipt.action === "respond_project_coordinator";
+    if (receipt.coordinationResponse && !coordinationResponse) orderDenied("协调答复不能附在其他订单动作收据中");
+    if (coordinationResponse) await assertProjectCoordinationReceiptIn(context, receipt);
     if (context.principal.audience === "client") {
       this.customer(context, receipt.requesterUserId);
-      if (receipt.enterpriseId) {
+      if (receipt.enterpriseId && !coordinationResponse) {
         const record = receipt.records.find(value => ["quote", "order", "delivery"].includes(value.kind));
         if (!record) orderDenied("该企业收据不是客户办理结果");
         const value = await this.get(context, record!.kind, record!.id);
@@ -97,12 +110,18 @@ export class OrdersWorkflow {
       const project = await context.store.orders.projectVersion(reference.id, reference.revision);
       if (!project || project.tenantId !== receipt.tenantId || project.requesterUserId !== receipt.requesterUserId) orderDenied("原收据缺少准确项目版本");
       if (context.principal.audience === "client") this.customer(context, project!.requesterUserId);
-      else if (receipt.enterpriseId && !receipt.records.some(value => value.kind === "order" || value.kind === "quote")) orderDenied("企业收据不能借项目引用取得其他合同范围");
+      else if (receipt.enterpriseId && !coordinationResponse && !receipt.records.some(value => value.kind === "order" || value.kind === "quote")) orderDenied("企业收据不能借项目引用取得其他合同范围");
+    }
+    if (receipt.action === "release_trunk_failure") {
+      const reference = receipt.records.find(value => value.kind === "order"), order = reference ? await context.store.orders.version("order", reference.id, reference.revision) : undefined;
+      if (!order?.trunkFailureRelease) return orderConflict("原成团解除缺少准确合同结果");
+      await assertTrunkFailureReleaseIn(context, order.trunkFailureRelease.releasedShare, receipt, this.dependencies.trunkFailures);
     }
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, permission: OrderPermission, action: OrdersReceipt["action"], target: string | null, input: Input,
-    startsNewBusiness: boolean, work: (context: OrdersContext) => Promise<OrdersReceipt>) {
-    const fingerprint = createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, permission, action, target, input])).digest("hex");
+    startsNewBusiness: boolean, work: (context: OrdersContext) => Promise<OrdersReceipt>,
+    afterReceipt?: (context: OrdersContext, receipt: OrdersReceipt) => Promise<void>) {
+    const fingerprint = ordersOperationFingerprint(principal, permission, action, target, input);
     return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness }, async (store, access) => {
       const context = this.context(principal, { store, access }); this.require(context, permission);
       const previous = await store.orders.operation(input.operationId);
@@ -112,7 +131,10 @@ export class OrdersWorkflow {
         const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous.receipt; return receipt;
       }
       const receipt = await work(context);
-      await store.orders.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
+      await store.orders.saveReceipt({ ...receipt, actorId: access.userId, fingerprint });
+      // 原参加者有时必须消费已保存的根收据；仍在同一Native提交前，失败连根结果一起回滚。重放不再调用。
+      if (afterReceipt) await afterReceipt(context, receipt);
+      return receipt;
     });
   }
   async event(context: OrdersContext, receipt: OrdersReceipt, type: OrdersEvent["type"], evidence: string) {

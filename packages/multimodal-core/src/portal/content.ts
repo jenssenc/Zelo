@@ -1,9 +1,10 @@
 /** 编辑版本与发布指针分离；审核只批准该版本，发布、撤回和归档各自留原收据及同事务事件。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import type { z } from "zod";
 import { CLIENT_RICH_TEXT_PREFIX, parseClientRichText, type ClientRichTextNode } from "@rental-os/platform-contracts/rich-text";
 import { ContentDecision, PortalCategory, PortalContent, SaveContentDraft, SavePortalCategory, type PortalContentFields } from "./contracts";
 import type { PortalContext, PortalPublicationEvent } from "./ports";
-import { conflict, deny, expected, missing, PortalRuntime } from "./runtime";
+import { conflict, deny, expected, PortalRuntime } from "./runtime";
 
 /** 原安全富文本的链接也需另走核准目标；正文不接受可执行HTML或未经审核的任意地址。 */
 export function validatePortalBody(body: string) {
@@ -17,7 +18,31 @@ export function validatePortalBody(body: string) {
 }
 export class PortalContentService {
   constructor(readonly runtime: PortalRuntime) {}
-  private async validate(context: PortalContext, fields: PortalContentFields, publish: boolean) {
+  /** 预约及到时执行都读取原批准稿；是否到时只影响时间围栏，不降低审核/文件/受众校验。 */
+  async approvedPublicationIn(context: PortalContext, id: string, revision: number, arrived: boolean) {
+    const content = await this.runtime.get(context, "content", id); expected(content, revision);
+    await this.validateApprovedPublication(context, content, arrived); return content;
+  }
+  private async validateApprovedPublication(context: PortalContext, content: PortalContent, arrived: boolean) {
+    this.runtime.require(context, "portal:publish");
+    if (content.state !== "approved" || !content.reviewedBy) conflict("须先完成当前内容版本审核");
+    const assertTime = () => {
+      const now = Date.parse(this.runtime.now());
+      if (arrived && Date.parse(content.publishAt) > now) conflict("尚未到原发布时间，请保留审核稿或确认原定时计划");
+      if (content.expiresAt && Date.parse(content.expiresAt) <= now) conflict("已到期的内容不能发布");
+    };
+    assertTime();
+    if (content.enterpriseId) {
+      const enterprise = await context.store.find(content.enterpriseId);
+      if (enterprise?.state !== "active" || enterprise.tenantId !== context.access.tenantId) conflict("企业已停用，不能发布新的展示信息");
+    }
+    await this.validate(context, content, true, content.id);
+    if (content.data.kind === "download" && await context.store.portal.currentDownload(content.data.operatingSystem, content.id))
+      conflict("该系统已有有效发布，请先撤回原版本再发布");
+    // 文件/受众读取可能跨过有效期；发布前再核原时间，不用早先的准入掩盖已到期。
+    assertTime(); this.runtime.require(context, "portal:publish");
+  }
+  private async validate(context: PortalContext, fields: PortalContentFields, publish: boolean, contentId?: string, review = false) {
     const category = await context.store.portal.get("category", fields.categoryId);
     if (!category?.active || !category.contentKinds.includes(fields.data.kind)) conflict("分类不存在、已停用或不支持该内容类型");
     if (fields.expiresAt && Date.parse(fields.expiresAt) <= Date.parse(fields.publishAt)) conflict("到期时间须晚于发布生效时间");
@@ -26,7 +51,9 @@ export class PortalContentService {
     if (fields.data.kind === "enterprise" && fields.audience.kind !== "public") conflict("企业展示稿只面向正式公开范围");
     if ("enterpriseId" in fields.data && fields.audience.kind === "customers" && fields.data.enterpriseId !== fields.audience.enterpriseId) conflict("企业服务稿不能选择其他企业客户名单");
     validatePortalBody(fields.body);
-    await this.runtime.files(context, fields.media, publish ? "publish" : "draft", fields.audience);
+    if (fields.media.length && !contentId) conflict("请先保存原稿，再为该原稿上传媒体");
+    await this.runtime.files(context, fields.media, review ? "review" : publish ? "publish" : "draft", fields.audience,
+      contentId ? { scene: "portal_content", id: contentId } : undefined);
     if (publish && (fields.data.kind === "download" || fields.data.kind === "external_link")) {
       if (!this.runtime.sources.targets) conflict("核准下载及外链目标接点 PortalSources.targets 未接入");
       await this.runtime.sources.targets!.assertIn(context, fields.data.targetId, fields.data.kind);
@@ -47,7 +74,7 @@ export class PortalContentService {
       if (previous?.data.kind === "download" && data.data.kind === "download" && previous.data.operatingSystem !== data.data.operatingSystem) conflict("应用修订不能改变系统，请为另一系统新建独立发布");
       if (previous?.state === "in_review" || previous?.state === "deleted") conflict("审核中或已删除的草稿不能修改");
       if (enterpriseId) await this.runtime.enterprise(context, enterpriseId, true);
-      await this.validate(context, data, false);
+      await this.validate(context, data, false, previous?.id);
       const { operationId: _operation, expectedRevision: _revision, id: _id, changeReason, ...fields } = data;
       const content = PortalContent.parse({ ...fields, ...this.runtime.stamp(context, previous), kind: "content", enterpriseId, state: "draft", editedBy: context.access.userId,
         reviewedBy: null, reviewNote: null, changeReason, publishedRevision: previous?.publishedRevision ?? null, publishedAt: previous?.publishedAt ?? null,
@@ -59,7 +86,15 @@ export class PortalContentService {
   decide(principal: CorePrincipal, id: string, input: unknown) {
     const data = ContentDecision.parse(input);
     const permission = ["approve", "reject"].includes(data.action) ? "portal:review" : ["publish", "withdraw", "archive"].includes(data.action) ? "portal:publish" : "portal:read";
-    return this.runtime.change(principal, permission, data.action, { ...data, id }, async context => {
+    return this.runtime.change(principal, permission, data.action, { ...data, id }, context => this.applyDecisionIn(context, id, data));
+  }
+  /** 原自动化参加者只在自己的已核Native内调用；领域分支与人工入口完全相同。 */
+  decideIn(context: PortalContext, id: string, input: unknown) {
+    const data = ContentDecision.parse(input);
+    const permission = ["approve", "reject"].includes(data.action) ? "portal:review" : ["publish", "withdraw", "archive"].includes(data.action) ? "portal:publish" : "portal:read";
+    return this.runtime.changeIn(context, permission, data.action, { ...data, id }, current => this.applyDecisionIn(current, id, data));
+  }
+  private async applyDecisionIn(context: PortalContext, id: string, data: z.infer<typeof ContentDecision>) {
       const previous = await this.runtime.get(context, "content", id); expected(previous, data.expectedRevision);
       if (data.action === "submit_review" || data.action === "delete_draft") {
         this.runtime.require(context, previous.enterpriseId ? "portal-enterprise:manage" : "portal:manage");
@@ -70,25 +105,20 @@ export class PortalContentService {
       switch (data.action) {
         case "submit_review":
           if (!["draft", "rejected"].includes(previous.state)) conflict("仅草稿或退回稿可提交审核");
-          await this.validate(context, previous, false); content.state = "in_review"; break;
+          await this.validate(context, previous, false, previous.id); content.state = "in_review"; break;
         case "approve": case "reject":
           if (previous.state !== "in_review") conflict("当前版本不在审核中");
           if (previous.editedBy === context.access.userId) deny("编辑人不能审核本人版本");
-          await this.validate(context, previous, data.action === "approve");
+          await this.validate(context, previous, data.action === "approve", previous.id, true);
           content.state = data.action === "approve" ? "approved" : "rejected";
           content.reviewedBy = context.access.userId; content.reviewNote = data.note; break;
         case "publish":
-          if (previous.state !== "approved" || !previous.reviewedBy) conflict("须先完成当前内容版本审核");
-          if (previous.expiresAt && Date.parse(previous.expiresAt) <= Date.parse(this.runtime.now())) conflict("已到期的内容不能发布");
-          if (previous.enterpriseId) {
-            const enterprise = await context.store.find(previous.enterpriseId); if (enterprise?.state !== "active") conflict("企业已停用，不能发布新的展示信息");
-          }
-          await this.validate(context, previous, true);
-          if (previous.data.kind === "download" && await context.store.portal.currentDownload(previous.data.operatingSystem, id)) conflict("该系统已有有效发布，请先撤回原版本再发布");
+          await this.runtime.sources.scheduledPublishing?.assertPublishIn(context, id, data);
+          await this.validateApprovedPublication(context, previous, true);
           content.state = "published"; content.availability = "live"; content.publishedRevision = content.revision;
           if (previous.availability === "withdrawn" || previous.availability === "archived") content.publicationFloorRevision = content.revision;
-          content.publishedAt = Date.parse(content.publishAt) > Date.parse(this.runtime.now()) ? content.publishAt : this.runtime.now();
-          // 提前发布后续修订时，尚未到来的首版预约时间不能冒充已经发生的首次发布。
+          content.publishedAt = this.runtime.now();
+          // 首次发布只记录实际到时发布；预约阶段不更新发布指针或发未来事件。
           if (content.originalPublishedAt === null || Date.parse(content.publishedAt) < Date.parse(content.originalPublishedAt)) content.originalPublishedAt = content.publishedAt;
           event = previous.publishedRevision === null ? "content_published" : "content_corrected"; break;
         case "withdraw":
@@ -116,7 +146,6 @@ export class PortalContentService {
           previousPublishedRevision: previous.publishedRevision, effectiveAt: data.action === "publish" ? content.publishedAt! : content.updatedAt, occurredAt: content.updatedAt });
       }
       return this.runtime.receipt(context, data.operationId, data.action, [content]);
-    });
   }
   saveCategory(principal: CorePrincipal, input: unknown) {
     const data = SavePortalCategory.parse(input);

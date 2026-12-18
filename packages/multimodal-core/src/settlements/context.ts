@@ -7,6 +7,7 @@ import type { SettlementAccess, SettlementEnterpriseReader, SettlementExecution,
 import { decodeSettlementResult, SettlementReceiptSchema, type SettlementReceipt } from "./receipts";
 import { settlementConflict } from "./ledger";
 import { assertOperationsEnterprises } from "../reporting/operations/access";
+import { assertSettlementReceiptAuthority } from "./receipt-authority";
 export interface SettlementContext { store: SettlementStore; access: SettlementAccess; enterprise: Enterprise }
 export class SettlementContextRunner {
   constructor(private readonly execution: SettlementExecution, private readonly visible: SettlementEnterpriseReader,
@@ -23,7 +24,7 @@ export class SettlementContextRunner {
       assertOperationsEnterprises(access, [enterprise.id]); return;
     }
     if (!access.settlementPermissions?.includes(permission) || !access.settlementPermissions.includes("settlements:read")) throw new MultimodalError("denied", "缺少当前实际账务权限");
-    if (write && access.supervisionRead) throw new MultimodalError("denied", "政府监管身份不能代企业确认实际账务");
+    if (write && (access.globalRead || access.supervisionRead)) throw new MultimodalError("denied", "平台查看及政府监管身份不能代企业确认实际账务");
     if (!write && access.supervisionRead) return;
     const member = (await store.members(enterprise.id)).find(value => value.active && value.userId === access.userId);
     if (!member || !["administrator", "finance"].includes(member.role)) throw new MultimodalError("denied", "只有本企业当前财务岗位可办理实际账务");
@@ -49,8 +50,11 @@ export class SettlementContextRunner {
       }
       if (!["active", "suspended"].includes(context.enterprise.state)) settlementConflict("企业尚未开通，不能确认实际账务");
       const receipt = SettlementReceiptSchema.parse({ operationId: input.operationId, enterprise: context.enterprise, settlement: await work(context) });
-      if (receipt.settlement.kind === "closeout") await this.assertCloseout(context, receipt.settlement.value);
-      await store.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
+      if (receipt.settlement.kind === "closeout") await this.assertCloseout(context, receipt.settlement.value, true);
+      const stored = { ...receipt, actorId: access.userId, fingerprint };
+      await store.saveReceipt(stored);
+      await this.sources.changedIn?.(context, { permission, action, receipt: stored });
+      return receipt;
     });
   }
   expected(previous: { revision: number } | undefined, expected: number) {
@@ -62,18 +66,34 @@ export class SettlementContextRunner {
     return { id: previous?.id ?? randomUUID(), tenantId: context.access.tenantId, enterpriseId: context.enterprise.id, revision: (previous?.revision ?? 0) + 1,
       createdBy: previous?.createdBy ?? context.access.userId, createdAt: previous?.createdAt ?? now, updatedBy: context.access.userId, updatedAt: now };
   }
-  async assertCloseout(context: SettlementContext, value: Closeout) {
+  async assertCloseout(context: SettlementContext, value: Closeout, write = false) {
     const { store, access, enterprise } = context;
     const source = await this.sources.business?.(store, access, enterprise.id, value.business);
     if (value.tenantId !== access.tenantId || value.enterpriseId !== enterprise.id || !source || source.tenantId !== access.tenantId || source.enterpriseId !== enterprise.id
       || source.business.kind !== value.business.kind || source.business.id !== value.business.id) throw new MultimodalError("denied", "当前身份不可读取原结单业务");
+    const fees = value.contractFees;
+    if (fees && (fees.tenantId !== value.tenantId || fees.enterpriseId !== value.enterpriseId
+      || fees.business.kind !== value.business.kind || fees.business.id !== value.business.id))
+      throw new MultimodalError("denied", "原结单收费行越出当前业务范围");
+    if (fees?.rows.some(row => row.contract.kind === "commission" || row.source.kind === "commission" || row.direction === "payable")) {
+      if (!this.sources.closeoutContractFeesRead) throw new MultimodalError("denied", "缺少原结单采购收费行的当前读权来源");
+      await this.sources.closeoutContractFeesRead(context, fees);
+    }
+    if (value.additionalFees) {
+      if (!this.sources.closeoutAdditionalFeesRead) throw new MultimodalError("denied", "缺少原结单附加费核准依据的当前读权来源");
+      await this.sources.closeoutAdditionalFeesRead(context, value.business, value.additionalFees);
+    }
+    if (value.details) {
+      if (!this.sources.closeoutDetailsRead) throw new MultimodalError("denied", "结单明细缺少当前读取权限来源");
+      await this.sources.closeoutDetailsRead(context, value.business, value.details);
+    }
     for (const balance of value.balances) {
       const charge = await store.settlements.charge(enterprise.id, balance.chargeId);
       if (!charge || charge.tenantId !== access.tenantId || charge.enterpriseId !== enterprise.id || charge.business.kind !== value.business.kind || charge.business.id !== value.business.id)
         throw new MultimodalError("denied", "原结单费用越出当前业务范围");
     }
     for (const attachment of value.details?.attachments ?? []) {
-      const current = await this.sources.attachment?.(store, access, enterprise.id, attachment.attachmentId);
+      const current = await this.sources.attachment?.(store, access, enterprise.id, attachment.attachmentId, { business: value.business, write });
       if (!current || current.tenantId !== access.tenantId || current.enterpriseId !== enterprise.id || current.attachmentId !== attachment.attachmentId || current.fileName !== attachment.fileName)
         throw new MultimodalError("denied", "当前身份不可读取原结单文件");
     }
@@ -86,5 +106,6 @@ export class SettlementContextRunner {
     if (result.kind === "payment_order" && access.operationsRead) assertOperationsEnterprises(access, result.value.items.map(item => item.enterpriseId));
     if (result.kind === "payment_order" && !access.supervisionRead && !access.operationsRead && result.value.items.some(item => item.enterpriseId !== context.enterprise.id)
       && !await this.sources.paymentOrders?.authorizeOrder?.(store, access, result.value)) throw new MultimodalError("denied", "当前身份不可回读原跨企业付款总单");
+    await assertSettlementReceiptAuthority(context, this.sources, result);
   }
 }

@@ -12,6 +12,9 @@ import type { TransportProject } from "./project-contracts";
 import type { ProjectDirectoryQuery } from "./project-directory-contracts";
 import type { ProfileAccess, ProfileStore } from "../customer-profile/ports";
 import type { MultimodalCustomerProfileService } from "../customer-profile/service";
+import type { ConfirmedContractChange, ContractQuantityChangeReference, ProjectReleasedContractReference } from "./contract-adjustment-contracts";
+import type { OriginalTrunkFormationFacts } from "./trunk-formation-contracts";
+import type { TrunkFailureBasis, TrunkFailureReference, TrunkFailureChoices, TrunkTransportRelease } from "./trunk-failure-contracts";
 
 export type OrdersAccess = BillingAccess & BenefitsAccess & ProfileAccess & { orderPermissions: readonly OrderPermission[] };
 export type OrdersStore = BillingStore & BenefitsStore & ProfileStore & { orders: OrdersRepository; transportResources: TransportResourcesRepository };
@@ -28,9 +31,17 @@ export interface OrdersRepository {
   page(query: OrdersQuery, scope: OrdersReadScope): Promise<{ rows: OrderDocument[]; total: number }>;
   save(document: OrderDocument, expectedRevision: number): Promise<void>;
   lockShare(id: string): Promise<void>;
+  /** 仅查本页受邀份额的原事实，缺该能力的仓储不提供列表摘要。 */
+  inquirySources?(rows: readonly OrderRecordOf<"inquiry">[]): Promise<{
+    shares: OrderRecordOf<"share">[]; demands: OrderRecordOf<"demand">[]; projects: TransportProject[];
+  }>;
   shares(demandId: string): Promise<OrderRecordOf<"share">[]>;
+  demandInquiries?(demandId: string): Promise<OrderRecordOf<"inquiry">[]>;
   inquiries(shareId: string): Promise<OrderRecordOf<"inquiry">[]>;
   latestQuote(inquiryId: string): Promise<OrderRecordOf<"quote"> | undefined>;
+  /** 当前正式发出的报价；草稿及待审修订不替代它。时效由办理动作复核。 */
+  publishedQuote(inquiryId: string): Promise<OrderRecordOf<"quote"> | undefined>;
+  previousPublishedQuote(inquiryId: string, version: number): Promise<OrderRecordOf<"quote"> | undefined>;
   orderForShare(enterpriseId: string, shareId: string): Promise<Order | undefined>;
   acceptedOrder(shareId: string): Promise<Order | undefined>;
   deliveries(orderId: string): Promise<OrderRecordOf<"delivery">[]>;
@@ -44,6 +55,9 @@ export interface OrdersRepository {
   lockProject(id: string): Promise<void>;
   saveProject(project: TransportProject, expectedRevision: number): Promise<void>;
   operation(operationId: string): Promise<OrdersOperation>;
+  /** 按本企业、原动作与准确不可变对象定位唯一收据；缺接点不推定未执行。 */
+  receiptForRecord?(enterpriseId: string, action: "receive_inquiry" | "accept_quote",
+    record: { kind: "order" | "quote"; id: string; revision: number }): Promise<StoredOrdersReceipt | undefined>;
   saveReceipt(receipt: StoredOrdersReceipt): Promise<void>;
 }
 export interface OrdersEvent {
@@ -51,9 +65,24 @@ export interface OrdersEvent {
   requesterUserId: string; record: OrdersReceipt["records"][number]; evidence: string; occurredAt: string;
 }
 export interface OrdersDependencies {
+  /** 同一Native内核原明确失败并调用原取消动作；没有真实运输参加者不能解除或重开份额。 */
+  trunkFailures?: {
+    choicesIn?(context: OrdersContext, order: Order): Promise<TrunkFailureChoices>;
+    readIn(context: OrdersContext, order: Order, reference: TrunkFailureReference): Promise<TrunkFailureBasis>;
+    releaseIn(context: OrdersContext, order: Order, operationId: string, evidence: string): Promise<TrunkTransportRelease>;
+    /** 有原退还历史的解除，在恢复和重订时继续核同次原货主收据；缺参加者拒绝。 */
+    assertPhysicalIn?(context: OrdersContext, order: Order, transport: TrunkTransportRelease): Promise<void>;
+  };
+  /** 原订单条件参加者的只读观察；计划／发运在同一Native消费，缺接点保持待成团。 */
+  trunkFormation?: { observeIn(context: OrdersContext, order: Order): Promise<OriginalTrunkFormationFacts | null> };
+  /** 原异常域读取双方已确认方案及当前事实；只能沿调用者同一Native，未供给不可实施。 */
+  contractChanges?: { readIn(context: OrdersContext, reference: ContractQuantityChangeReference): Promise<ConfirmedContractChange>;
+    /** 只核原解除及其唯一收据；重订仍由原询报价办理，缺此原证据不能使用释放份额。 */
+    assertReleaseIn?(context: OrdersContext, reference: ProjectReleasedContractReference): Promise<void> };
   addresses?: Pick<MultimodalCustomerProfileService, "defaultAddressReferenceIn" | "addressSnapshotIn">;
   billing: Pick<MultimodalBillingService, "calculateIn">;
-  benefits: Pick<BenefitsTransactions, "reserveForQuote" | "acceptForOrder" | "releaseForQuote">;
+  benefits: Pick<BenefitsTransactions, "reserveForQuote" | "acceptForOrder" | "releaseForQuote">
+    & Partial<Pick<BenefitsTransactions, "returnForCancellation">>;
   events?: { appendIn(context: OrdersContext, event: OrdersEvent): Promise<void> };
   payments?: { observeIn(context: OrdersContext, order: Order): Promise<OriginalPaymentGateFacts> };
 }

@@ -9,12 +9,20 @@ import { DecideSafetyRecord, SaveSafetyRecord, SafetyQuery, SafetyRecordSchema, 
 import type { ResourceSafetyAccess, ResourceSafetyExecution, ResourceSafetyStore, SafetyReference } from "./ports";
 import { evaluateInspection, validateInspectionStandard } from "./rules";
 import { assessResourceSafetyIn } from "./readiness";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { InspectionMaterialDraft } from "./material-contracts";
+import { ResourceInspectionMaterialPreparation } from "./material-preparation-contracts";
+import { INSPECTION_MATERIAL_DOCUMENT_BINDING, InspectionMaterialDocumentBasis, InspectionMaterialDocumentTarget, inspectionMaterialDocumentBusinessId } from "./material-document-contracts";
 
 type Context = { store: ResourceSafetyStore; access: ResourceSafetyAccess };
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };
 const time = (value: string) => Date.parse(value);
 const configurable = (kind: SafetyRecord["kind"]) => ["standard", "equipment", "plan", "driver_policy"].includes(kind);
 const sameTarget = (left: SafetyTarget | undefined, right: SafetyTarget | undefined) => left?.kind === right?.kind && left?.reference.id === right?.reference.id;
+/** 原安全保存和同号读取共用原表达式；保留既有主体、权限、动作及输入顺序。 */
+export function resourceSafetyOperationFingerprint(principal: CorePrincipal, permission: ResourceSafetyPermission, action: string, input: unknown) {
+  return createHash("sha256").update(JSON.stringify([principal.subjectId, permission, action, input])).digest("hex");
+}
 export function safetyReferences(data: SafetyData): SafetyReference[] {
   const references: SafetyReference[] = [], target = safetyTarget(data);
   if (target) references.push({ kind: target.kind === "transport" ? "transport" : "safety", reference: target.reference });
@@ -93,7 +101,7 @@ export class MultimodalResourceSafetyService {
   }
   private change<Input extends { operationId: string }>(principal: CorePrincipal, permission: ResourceSafetyPermission, action: string, input: Input,
     work: (context: Context) => Promise<SafetyReceipt>) {
-    const fingerprint = createHash("sha256").update(JSON.stringify([principal.subjectId, permission, action, input])).digest("hex");
+    const fingerprint = resourceSafetyOperationFingerprint(principal, permission, action, input);
     return this.run({ principal, permission, purpose: "business", write: true, startsNewBusiness: false }, async (store, access) => {
       const context = { store, access }, previous = await store.resourceSafety.operation(input.operationId);
       if (previous.status !== "absent") {
@@ -189,9 +197,57 @@ export class MultimodalResourceSafetyService {
       }
     }
   }
+  /** 文件宿主逐次核原企业检查；读取不要求旧模板仍生效，新增文件仍须原未确认草稿及完整准备依据。 */
+  async inspectionMaterialDocumentBasisIn(context: Context, input: unknown, write: boolean): Promise<InspectionMaterialDocumentBasis> {
+    const target = InspectionMaterialDocumentTarget.parse(input), record = await this.current(context, target.id);
+    if (target.kind !== "resource" || record.kind !== "inspection" || record.data.kind !== "inspection"
+      || record.enterpriseId !== target.recordedEnterpriseId || record.state === "deleted")
+      throw new MultimodalError("denied", "检验文件须绑定真实资源检查与原录入企业");
+    await this.authorize(context, target.recordedEnterpriseId, write ? "resource-safety:manage" : "resource-safety:read", write);
+    if (write) await this.inspectionMaterialPreparationIn(context, target.recordedEnterpriseId, record.id, record.revision);
+    return InspectionMaterialDocumentBasis.parse({ target, record: { id: record.id, revision: record.revision, state: record.state },
+      binding: { ...INSPECTION_MATERIAL_DOCUMENT_BINDING, businessId: inspectionMaterialDocumentBusinessId(target) },
+      requiresCurrentFileAuthority: true, requiresCurrentModelUseAuthority: true });
+  }
+  /** 原检查草稿和计划绑定的历史模板；材料用途与模型权限仍由原文件／Gateway参加者核验。 */
+  async inspectionMaterialPreparationIn(context: Context, enterpriseId: string, id: string, expectedRevision: number): Promise<ReturnType<typeof ResourceInspectionMaterialPreparation.parse>> {
+    const record = await this.current(context, id);
+    await this.authorize(context, enterpriseId, "resource-safety:manage", true);
+    this.expected(record, expectedRevision);
+    if (record.enterpriseId !== enterpriseId || record.kind !== "inspection" || record.data.kind !== "inspection" || record.state !== "draft" || record.data.evaluation !== null)
+      return conflict("材料只能填入本企业未确认的原检查草稿");
+    await this.validate(context, record.data, enterpriseId, false);
+    const plan = await this.original(context, record.data.plan, enterpriseId, "plan");
+    if (plan.data.kind !== "plan") return conflict("原检查计划类型不符");
+    const standard = await this.original(context, plan.data.standard, enterpriseId, "standard");
+    if (standard.data.kind !== "standard" || standard.data.purpose !== "resource_safety") return conflict("原计划缺少资源检查模板");
+    return ResourceInspectionMaterialPreparation.parse({ record, plan, standard, basisHash: requestFingerprint([record, plan, standard]) });
+  }
+  inspectionMaterialPreparation(principal: CorePrincipal, enterpriseId: string, id: string, expectedRevision: number) {
+    return this.run({ principal, permission: "resource-safety:manage", purpose: "business", write: false },
+      (store, access) => this.inspectionMaterialPreparationIn({ store, access }, enterpriseId, id, expectedRevision));
+  }
   save(principal: CorePrincipal, input: unknown) {
     const parsed = SaveSafetyRecord.parse(input);
-    return this.change(principal, "resource-safety:manage", "save", parsed, async context => {
+    return this.change(principal, "resource-safety:manage", "save", parsed, context => this.saveDraftIn(context, parsed));
+  }
+  /** 只由原T14当前Native消费已核材料元信息；普通HTTP DTO不接受materialDraft，正式检查仍另走record。 */
+  saveInspectionMaterial(principal: CorePrincipal, input: unknown, materialInput: unknown) {
+    const parsed = SaveSafetyRecord.parse(input), material = InspectionMaterialDraft.parse(materialInput);
+    if (!parsed.id || !parsed.enterpriseId || parsed.data.kind !== "inspection") return conflict("须选择本企业已存在的原检查草稿");
+    return this.change(principal, "resource-safety:manage", "save", { ...parsed, materialDraft: material }, async context => {
+      const basis = await this.inspectionMaterialPreparationIn(context, parsed.enterpriseId!, parsed.id!, parsed.expectedRevision);
+      if (material.basisHash !== basis.basisHash || material.template.id !== basis.standard.id || material.template.version !== basis.standard.revision)
+        return conflict("原检查草稿或模板已变化，请重新核材料");
+      const { observations: _before, ...before } = basis.record.data;
+      if (parsed.data.kind !== "inspection") return conflict("材料检查类型不符");
+      const { observations: _after, ...after } = parsed.data;
+      if (requestFingerprint(before) !== requestFingerprint(after) || parsed.title !== basis.record.title)
+        return conflict("材料只可填写检验字段，不能改检查对象、计划、实际采样人或时间");
+      return this.saveDraftIn(context, parsed, material);
+    });
+  }
+  private async saveDraftIn(context: Context, parsed: ReturnType<typeof SaveSafetyRecord.parse>, material?: ReturnType<typeof InspectionMaterialDraft.parse>): Promise<SafetyReceipt> {
       await this.authorize(context, parsed.enterpriseId, "resource-safety:manage", true);
       const previous = parsed.id ? await this.current(context, parsed.id) : undefined;
       if (previous && (previous.enterpriseId !== parsed.enterpriseId || previous.kind !== parsed.data.kind)) conflict("安全资料不能变更归属或类别");
@@ -215,9 +271,8 @@ export class MultimodalResourceSafetyService {
       const value = SafetyRecordSchema.parse({ id: previous?.id ?? randomUUID(), tenantId: context.access.tenantId, enterpriseId: parsed.enterpriseId,
         kind: data.kind, title: parsed.title, revision: parsed.expectedRevision + 1, state: "draft", activeVersion: previous?.activeVersion ?? null,
         data, source, connectionStatus: "not_connected", createdBy: previous?.createdBy ?? context.access.userId, updatedBy: context.access.userId,
-        createdAt: previous?.createdAt ?? now, updatedAt: now, decisionEvidence: null });
+        createdAt: previous?.createdAt ?? now, updatedAt: now, decisionEvidence: null, ...(material ? { materialDraft: material } : {}) });
       await context.store.resourceSafety.save(value, parsed.expectedRevision, safetyReferences(data)); return { operationId: parsed.operationId, action: "save", safety: value };
-    });
   }
   decide(principal: CorePrincipal, id: string, input: unknown) {
     Id.parse(id); const parsed = DecideSafetyRecord.parse(input), permission = ["review", "release"].includes(parsed.action) ? "resource-safety:review" : "resource-safety:manage";

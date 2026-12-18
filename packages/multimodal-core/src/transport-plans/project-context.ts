@@ -4,13 +4,22 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
 import { Id } from "../enterprise-contracts";
 import type { Order } from "../orders/contracts";
+import { activeOrderAllocations } from "../orders/contract-obligations";
 import type { TransportProject } from "../orders/project-contracts";
-import { evaluateContractGates } from "../orders/rules";
+import { acceptedProjectCoordinator } from "../orders/project-coordination-rules";
+import { assertProjectCoordinationReceiptIn } from "../orders/project-coordination-receipts";
+import type { OrdersContext } from "../orders/ports";
+import { doorDeliveryEndpointIssue, evaluateContractGates } from "../orders/rules";
 import { compare, decimal, exact, multiply } from "../billing/decimal";
+import type { TransportRecord } from "../transport-resources/contracts";
 import { expectPlanRevision, planDenied, type PlansWorkflow } from "./context";
 import { ProjectPlansReceiptSchema, type ProjectPlan, type ProjectPlanRecord, type ProjectPlanRecordKind, type ProjectPlansReceipt } from "./project-contracts";
 import type { PlansContext } from "./ports";
 import { planConflict } from "./rules";
+export function projectPlansOperationFingerprint(principal: CorePrincipal, enterpriseId: string, permission: "plans:manage" | "plans:confirm",
+  action: ProjectPlansReceipt["action"], target: string, input: unknown) {
+  return createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, permission, action, target, input])).digest("hex");
+}
 export class ProjectPlansWorkflow {
   constructor(readonly original: PlansWorkflow) {}
   get clock() { return this.original.clock; }
@@ -22,30 +31,44 @@ export class ProjectPlansWorkflow {
   async orders(context: PlansContext, project: TransportProject, allowClosed = false) {
     const values = await context.store.orders.projectOrders(project.id), result: Order[] = [];
     for (const value of values.filter(value => project.contractIds.includes(value.id))) {
-      if (value.tenantId !== project.tenantId || value.kind !== "transport" || !(allowClosed ? ["customer_confirmed", "cancelled"].includes(value.state) : value.state === "customer_confirmed") || !value.acceptedQuote) planConflict("项目合同事实不完整");
+      // 已核条件解除保留项目历史；原订单份额参加者核收据，有效量为零，不阻断其他独立合同和后继计划。
+      const conditionReleased = value.state === "cancelled" && Boolean(value.trunkFailureRelease) && activeOrderAllocations(value).length === 0;
+      if (value.tenantId !== project.tenantId || value.kind !== "transport" || !(allowClosed ? ["customer_confirmed", "cancelled"].includes(value.state)
+        : value.state === "customer_confirmed" || conditionReleased) || !value.acceptedQuote) planConflict("项目合同事实不完整");
       const authority = await this.dependencies().orders.contractScopeIn(context, value);
       if (authority.source !== "customer_confirmed" || authority.project.id !== project.id) planConflict("合同与原项目关系不符"); result.push(value);
     }
     if (result.length !== project.contractIds.length) planConflict("项目缺少原已成立合同"); return result;
   }
   coordinator(project: TransportProject, enterpriseId: string, orders: readonly Order[], at = this.clock()) {
-    return project.mode === "SINGLE_LEAD" ? orders.length === 1 && orders[0].enterpriseId === enterpriseId : Boolean(project.coordinator
-      && project.coordinator.enterpriseId === enterpriseId && project.coordinator.scope === "plan_and_progress"
-      && Date.parse(project.coordinator.validFrom) <= at.getTime() && Date.parse(project.coordinator.validUntil) > at.getTime());
+    const active = orders.filter(value => activeOrderAllocations(value).length > 0);
+    return project.mode === "SINGLE_LEAD" ? active.length === 1 && active[0].enterpriseId === enterpriseId : acceptedProjectCoordinator(project, enterpriseId, at);
+  }
+  async assertAcceptedCoordinatorIn(context: PlansContext, project: TransportProject) {
+    const response = project.coordinator?.response;
+    if (project.mode !== "MULTI_DIRECT" || response?.decision !== "accept") planDenied("当前缺少企业原协调接受");
+    const operation = await context.store.orders.operation(response!.operationId);
+    if (operation.status !== "recorded") return planDenied("协调接受缺少本企业原操作收据");
+    if (operation.receipt.operationId !== response!.operationId
+      || operation.receipt.enterpriseId !== project.coordinator!.enterpriseId) planDenied("协调接受缺少本企业原操作收据");
+    await assertProjectCoordinationReceiptIn(context as OrdersContext, operation.receipt);
   }
   async authority(context: PlansContext, enterpriseId: string, projectId: string, coordinate = false, allowClosed = false) {
     const project = await this.project(context, projectId), orders = await this.orders(context, project, allowClosed), coordinates = this.coordinator(project, enterpriseId, orders);
+    if (coordinates && project.mode === "MULTI_DIRECT") await this.assertAcceptedCoordinatorIn(context, project);
     if (!(context.access.supervisionRead && context.access.dataScope === "all") && !coordinates && !orders.some(value => value.enterpriseId === enterpriseId)) planDenied("当前企业没有本项目合同或有效协调授权");
     if (coordinate && !coordinates) planDenied("维护共同计划须原主承运或客户明确的当前协调授权，不因承接一段取得其他企业经营权");
     return { project, orders, coordinates };
   }
   async effective(context: PlansContext, order: Order, enterpriseId: string) {
     if (order.enterpriseId !== enterpriseId) planDenied("不能替其他企业确认合同或领取其货物");
+    if (!activeOrderAllocations(order).length) planConflict("本合同有效待运义务已全部解除；历史责任保留，新执行须沿重订合同及后继计划");
     const seller = await context.store.find(enterpriseId), customer = await context.store.directory.party(enterpriseId, order.customerId);
     if (!seller || seller.tenantId !== context.access.tenantId || seller.state !== "active" || !customer || customer.kind !== "customer"
       || customer.tenantId !== context.access.tenantId || customer.enterpriseId !== enterpriseId || customer.state !== "active") planConflict("原合同经营主体或客户当前不可履行");
     const payment = this.original.dependencies.payments ? await this.original.dependencies.payments.observeIn(context, order) : null;
-    const gates = evaluateContractGates(order, payment, this.clock()); if (gates.contract !== "effective") planConflict(`本合同尚未生效：${gates.reasons.join("；")}`);
+    const formation = this.original.dependencies.trunkFormation ? await this.original.dependencies.trunkFormation.observeIn(context, order) : null;
+    const gates = evaluateContractGates(order, payment, this.clock(), formation); if (gates.contract !== "effective") planConflict(`本合同尚未生效：${gates.reasons.join("；")}`);
     return gates;
   }
   async get<Kind extends ProjectPlanRecordKind>(context: PlansContext, kind: Kind, id: string) {
@@ -72,7 +95,7 @@ export class ProjectPlansWorkflow {
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: "plans:manage" | "plans:confirm", action: ProjectPlansReceipt["action"],
     target: string, input: Input, newBusiness: boolean, work: (context: PlansContext) => Promise<ProjectPlansReceipt>) {
-    const fingerprint = createHash("sha256").update(JSON.stringify([principal.tenantId, principal.subjectId, principal.audience, enterpriseId, permission, action, target, input])).digest("hex");
+    const fingerprint = projectPlansOperationFingerprint(principal, enterpriseId, permission, action, target, input);
     return this.original.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness: newBusiness }, async (store, access) => {
       const context = this.original.context(principal, { store, access }); await this.original.enterprise(context, enterpriseId, permission, true, newBusiness);
       const existing = await store.transportPlans.projects.operation(input.operationId);
@@ -89,14 +112,15 @@ export class ProjectPlansWorkflow {
     await this.dependencies().events.appendIn(context, { tenantId: receipt.tenantId, projectId: receipt.projectId, enterpriseId: receipt.enterpriseId,
       operationId: receipt.operationId, type: "project_plan_confirmed", record: receipt.records[0], occurredAt: value.updatedAt, evidence });
   }
-  async nodes(context: PlansContext, plan: ProjectPlan) {
+  async nodes(context: PlansContext, plan: ProjectPlan, orders?: readonly Order[]) {
     const project = await this.project(context, plan.projectId), demand = await context.store.orders.get("demand", project.demandId);
     if (!demand || demand.tenantId !== project.tenantId || demand.requesterUserId !== project.requesterUserId || demand.payload.kind !== "transport") planConflict("项目原需求及货物来源缺失");
-    const payload = demand.payload;
+    const payload = demand.payload, nodeVersions = new Map<string, TransportRecord>();
     for (const segment of plan.segments) for (const reference of [segment.from, segment.to]) {
       const node = await context.store.transportResources.version(reference), current = await context.store.transportResources.get(reference.id);
       if (!node || node.tenantId !== context.access.tenantId || node.enterpriseId !== null || node.data.kind !== "node" || !node.data.modes.includes(segment.mode)
         || node.state !== "published" || current?.tenantId !== context.access.tenantId || current?.publishedVersion !== reference.version) planConflict("项目计划须引用支持运输方式的当前公共节点版本");
+      nodeVersions.set(`${reference.id}:${reference.version}`, node);
       const limits = node.data.limits;
       for (const allocation of plan.flows.filter(value => value.segmentId === segment.id).flatMap(value => value.cargo)) {
         const cargo = payload.cargo.find(value => value.lineId === allocation.lineId);
@@ -110,6 +134,16 @@ export class ProjectPlansWorkflow {
       const address = reference.id === project.segments[0].from.id ? payload.origin : reference.id === project.segments.at(-1)!.to.id ? payload.destination : null;
       if (address && (address.node ? address.node.id !== reference.id || address.node.version !== reference.version : address.address.trim() !== node.data.address.trim()))
         planConflict("项目起讫节点不符合原客户地址快照，须先核原需求或正式变更");
+    }
+    const projectEnd = project.segments.at(-1)?.to;
+    for (const binding of plan.bindings) {
+      const order = orders ? orders.find(value => value.id === binding.orderId) : await context.store.orders.get("order", binding.orderId);
+      if (!order || order.tenantId !== project.tenantId || order.projectScope?.projectId !== project.id)
+        planConflict("计划门点校验缺少同项目原合同");
+      if (order.acceptedQuote?.terms.deliveryMethod !== "door_delivery") continue;
+      const endpoint = order.projectScope.service.to;
+      const issue = doorDeliveryEndpointIssue(order, endpoint, nodeVersions.get(`${endpoint.id}:${endpoint.version}`), projectEnd);
+      if (issue) planConflict(issue);
     }
   }
 }

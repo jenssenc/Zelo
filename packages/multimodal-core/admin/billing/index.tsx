@@ -194,7 +194,7 @@ function BillingDetailPage({ kind }: { kind: BillingKind }) {
   const observer = useFinanceObserver();
   const { params, navigate, can } = useBillingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest();
   const operation = useEnterpriseOperation(enterpriseId), [deciding, setDeciding] = useState(false);
-  const query = useQuery<RecordValue>({ meta: { liveRefresh: false }, queryKey: [...queryKey, "billing-detail", enterpriseId, kind, recordId],
+  const query = useQuery<RecordValue>({ queryKey: [...queryKey, "billing-detail", enterpriseId, kind, recordId],
     queryFn: async ({ signal }) => billingRecordSchema[kind].parse(await request(billingPath(enterpriseId, kind, recordId), { signal })) });
   const value = query.error ? undefined : query.data, blocked = !value || query.isFetching || operation.busy || operation.unknown || !operation.ready;
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回列表", slot: "navigation", to: destination(`billing-${kind}`, { enterpriseId }) },
@@ -212,12 +212,8 @@ function BillingDetailPage({ kind }: { kind: BillingKind }) {
   if (operation.unknown && !deciding) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", intent: "review", execute: operation.reconcile });
   return <RecordDetailLayout title={value?.name ?? kindLabels[kind]} onBack={() => navigate(`billing-${kind}`, { enterpriseId })}
     header={<CorePage title={value?.name} actions={actions}>{null}</CorePage>} status={value && <BillingStatus state={value.state} />}
-    facts={value ? [
-      { key: "code", label: "编码", value: <TabularText>{value.code}</TabularText> },
-      { key: "kind", label: kind === "charges" ? "收费类别" : kind === "rules" ? "价格用途" : "计税方式", value: "category" in value ? categoryLabels[value.category] : "direction" in value ? `${directionLabels[value.direction]} · ${unitLabels[value.unit]}` : treatmentLabels[value.treatment] },
-      { key: "version", label: "版本与修订", value: <TabularText>{"version" in value ? `v${value.version}（修订 ${value.revision}）` : `修订 v${value.revision}`}</TabularText> },
-      { key: "updated", label: "最近修改", value: <TabularText>{shortAt(value.updatedAt)}</TabularText> }
-    ] : undefined}>
+    facts={value ? [{ key: "code", label: "编码", value: value.code }, { key: "revision", label: "资料修订", value: value.revision },
+      ...("version" in value ? [{ key: "version", label: "业务版本", value: value.version }] : [])] : undefined}>
     {operation.unknown && !deciding && <><UnsavedChangesGuard dirty busy={operation.busy} /><Alert type="warning" title="提交结果待核对" description={`原操作号 ${operation.operationId}`} /></>}
     {operation.receipt && !deciding && <Alert type="success" title="本次处理已保存，刷新查看当前状态" />}
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
@@ -252,6 +248,7 @@ function BillingDetailPage({ kind }: { kind: BillingKind }) {
         <ListSection title="有效期与变更依据"><RecordFacts items={[
           ...("validFrom" in value ? [{ key: "period", label: "有效期间", value: `${at(value.validFrom)} 至 ${at(value.validUntil)}`, wide: true },
             { key: "published", label: "发布时间", value: value.publishedAt ? at(value.publishedAt) : "尚未发布" }] : []),
+          ...("pricing" in value && value.retireAt ? [{ key: "retirement", label: "排定停止新使用", value: at(value.retireAt) }] : []),
           { key: "evidence", label: "配置依据", value: value.evidence, wide: true }, { key: "updated", label: "最近修改", value: at(value.updatedAt) }
         ]} /></ListSection>
       </RecordDetailStack>}

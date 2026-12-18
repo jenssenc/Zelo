@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { add, compare, decimal, exact, multiply, subtract } from "../billing/decimal";
+import { effectiveOrderAllocations } from "../orders/contract-obligations";
 import { ProjectCargoLedger, ReceiveProjectCargo, ReserveProjectCargo, type ProjectBatch, type ProjectMovement, type ProjectPlanRecord, type ProjectPosition, type ProjectReservation } from "./project-contracts";
 import type { PlansContext } from "./ports";
 import { expectPlanRevision } from "./context";
@@ -9,6 +10,7 @@ import { EndCargoReservation } from "./contracts";
 import type { ProjectPlansWorkflow } from "./project-context";
 import { contractFlowIds, contractSegmentCargo, projectCargoBalances, validateProjectPlan } from "./project-rules";
 import { assertCargoAgainst, planConflict, positionAvailability, positive, quantity, sumQuantity, validateMeasurement } from "./rules";
+import { restructureProjectCargo } from "./project-batches";
 export class ProjectPlansCargo {
   constructor(readonly workflow: ProjectPlansWorkflow) {}
   async ledgerIn(context: PlansContext, projectId: string) {
@@ -29,7 +31,7 @@ export class ProjectPlansCargo {
       if (!order) planConflict("原项目合同缺失"); expectPlanRevision(order, command.expectedOrderRevision); await workflow.effective(context, order, enterpriseId);
       const plan = await workflow.get(context, "plan", command.planId);
       if (plan.projectId !== project.id || plan.state !== "confirmed") planConflict("首接须沿本项目全部所需合同已确认的共同计划");
-      validateProjectPlan(plan, project, orders); assertCargoAgainst(project.cargo, [command.cargo]); assertCargoAgainst(order.projectScope!.cargo, [command.cargo]);
+      validateProjectPlan(plan, project, orders); assertCargoAgainst(project.cargo, [command.cargo]); assertCargoAgainst(effectiveOrderAllocations(order), [command.cargo]);
       const ownFlows = contractFlowIds(plan, order.id), roots = plan.flows.filter(value => !value.sources.length && ownFlows.includes(value.id)
         && value.cargo.some(line => line.lineId === command.cargo.lineId && line.unit === command.cargo.unit));
       if (!roots.some(value => { const segment = plan.segments.find(segment => segment.id === value.segmentId)!; return segment.from.id === command.node.id && segment.from.version === command.node.version; }))
@@ -54,6 +56,7 @@ export class ProjectPlansCargo {
       await this.save(context, records); return workflow.result(context, enterpriseId, command.operationId, "receive_project_cargo", records);
     });
   }
+  restructure(principal: CorePrincipal, enterpriseId: string, input: unknown) { return restructureProjectCargo(this, principal, enterpriseId, input); }
   reserve(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const command = ReserveProjectCargo.parse(input), workflow = this.workflow;
     return workflow.change(principal, enterpriseId, "plans:manage", "reserve_project_cargo", command.positionId, command, true, async context => {
@@ -62,7 +65,7 @@ export class ProjectPlansCargo {
       const repository = context.store.transportPlans.projects; await repository.lockPositions([command.positionId]);
       const plan = await workflow.get(context, "plan", command.planId), ledger = await this.ledgerIn(context, project.id), position = ledger.positions.find(value => value.id === command.positionId);
       expectPlanRevision(position, command.expectedRevision); const segment = plan.segments.find(value => value.id === command.segmentId);
-      if (plan.projectId !== project.id || plan.state !== "confirmed" || !segment || !position || position.contractId !== order.id || position.custodianEnterpriseId !== enterpriseId
+      if (plan.projectId !== project.id || plan.state !== "confirmed" || !segment || !position || position.uncollectedReturnId || position.contractId !== order.id || position.custodianEnterpriseId !== enterpriseId
         || position.location.kind !== "node" || position.location.node.id !== segment.from.id || position.location.node.version !== segment.from.version) planConflict("预留只能领用本合同当前已实收的节点货物，不能代上段移交");
       validateProjectPlan(plan, project, orders);
       const line = contractSegmentCargo(plan, order.id, segment.id).find(value => value.lineId === position.lineId && value.unit === position.unit),
@@ -83,7 +86,7 @@ export class ProjectPlansCargo {
       const previous = await workflow.get(context, "reservation", id); expectPlanRevision(previous, command.expectedRevision);
       const { orders } = await workflow.authority(context, enterpriseId, previous.projectId);
       if (previous.executorEnterpriseId !== enterpriseId || !orders.some(value => value.id === previous.contractId && value.enterpriseId === enterpriseId)
-        || previous.state !== "reserved" || previous.waybillId) planConflict("只能释放本合同尚未交给运单的原预留；运单预留须经原运单办理");
+        || previous.state !== "reserved" || previous.waybillId || previous.bookingId) planConflict("只能释放本合同尚未交给运单或订舱的原预留；运输预留须经原运输办理");
       await context.store.transportPlans.projects.lockPositions([previous.positionId]); const position = await workflow.get(context, "position", previous.positionId);
       if (position.contractId !== previous.contractId || position.custodianEnterpriseId !== enterpriseId || position.projectId !== previous.projectId) planConflict("预留与当前保管关系不符");
       const records: ProjectPlanRecord[] = [{ kind: "reservation", value: { ...previous, ...workflow.stamp(context, previous.projectId, previous), state: "released", evidence: command.evidence, endedAt: workflow.clock().toISOString() } },

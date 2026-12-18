@@ -6,12 +6,14 @@ import { useQuery } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
 import { Clock, MessageSquare, ShieldAlert } from "lucide-react";
 import { Alert, CorePage, Form, Input, Select, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { CardFacts, CardSection, DataTableStatus, DataTableText, DatePicker, FormSection, ListSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Table, type ListCard } from "@rental-os/platform-admin/ui";
+import { Button, CardFacts, CardSection, DataTableStatus, DataTableText, DatePicker, FormSection, ListSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Table, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
+import { AdminAttachmentField, useOriginalAttachmentConnection, type AttachmentActivity } from "../attachments";
 import { supportReplyDraftAction } from "./drafts";
 import { EnterprisePage } from "../../src/contracts";
 import { CreateSupportCase, SupportAction, SupportCase, SupportDetail, SupportPage } from "../../src/communications/contracts";
+import { CARRIER_WEBHOOK_SUPPORT_PENDING } from "../../src/integrations/carrier-logistics/webhook-support-contracts";
 import { actionLabels, at, CommunicationFeedback, destination, options, permit, supportCategories, supportStates, useCommunicationNavigation, useCommunicationOperation } from "./shared";
 const state = (value: SupportCase["state"]) => <DataTableStatus variant="soft" tone={value === "closed" || value === "resolved" ? "success" : value === "open" ? "warning" : value === "awaiting_customer" ? "info" : "neutral"}>{supportStates[value]}</DataTableStatus>;
 const supportChannel = (value: SupportCase) => value.requesterAudience === "client" ? "客户官网" : "管理后台";
@@ -58,7 +60,7 @@ export function SupportListPage() {
     body: row => (
       <CardStack>
         <CardMetaList>
-          <CardMetaRow icon={MessageSquare}>{row.description}</CardMetaRow>
+          <CardMetaRow icon={MessageSquare}>{row.description === CARRIER_WEBHOOK_SUPPORT_PENDING ? "原承运接口投递待核对" : row.description}</CardMetaRow>
           <CardMetaRow icon={row.severity === "serious" ? ShieldAlert : Clock} muted>响应期限：{shortAt(row.dueAt, "未限定")}</CardMetaRow>
         </CardMetaList>
         <CardDividerRow label="最近办理" value={shortAt(row.updatedAt, "未记录")} />
@@ -115,7 +117,7 @@ export function SupportListPage() {
 }
 function EnterpriseChoice({ value, onChange, disabled }: { value?: string | null; onChange?(value: string | null): void; disabled?: boolean }) {
   const { request, queryKey } = useCoreRequest(), [search, setSearch] = useState("");
-  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "support-enterprises", "active", search], queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { params: { offset: 0, limit: 50, search, state: "active" }, signal })) });
+  const query = useQuery({ queryKey: [...queryKey, "support-enterprises", "active", search], queryFn: async ({ signal }) => EnterprisePage.parse(await request("/enterprise-pages", { params: { offset: 0, limit: 50, search, state: "active" }, signal })) });
   return <><Select value={value ?? "public"} disabled={disabled} loading={query.isFetching} showSearch filterOption={false} onSearch={setSearch}
     options={[{ value: "public", label: "公共运营受理" }, ...(query.error ? [] : query.data?.rows ?? []).map(row => ({ value: row.id, label: row.legalName }))]} onChange={id => onChange?.(id === "public" ? null : id)} />
     {query.error && <Alert type="error" title="责任企业读取失败" />}</>;
@@ -140,10 +142,23 @@ export function SupportCreatePage() {
     </Form>
   </CorePage>;
 }
-function SupportEditor({ value, action, own, onClose }: { value: SupportCase; action: keyof typeof actionLabels; own: boolean; onClose(): void }) {
+function SupportCaseAttachments({ caseId, readOnly, disabled, onSelect, onActivityChange }: {
+  caseId: string; readOnly?: boolean; disabled?: boolean;
+  onSelect?: Parameters<typeof AdminAttachmentField>[0]["onSelect"];
+  onActivityChange: (activity: AttachmentActivity) => void;
+}) {
+  const target = { scene: "support_case" as const, id: caseId };
+  const connection = useOriginalAttachmentConnection(target);
+  return <AdminAttachmentField title="工单原证据附件" locator={{ target }} connection={connection} readOnly={readOnly} disabled={disabled}
+    onSelect={onSelect} onActivityChange={onActivityChange} />;
+}
+function SupportEditor({ value, action, own, attachmentsAvailable, onClose }: {
+  value: SupportCase; action: keyof typeof actionLabels; own: boolean; attachmentsAvailable: boolean; onClose(): void;
+}) {
   const [form] = Form.useForm<Record<string, unknown>>(), operation = useCommunicationOperation(value.id);
-  const editor = useCoreForm({ form, disabled: !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt), onSave: values => {
-    const body = SupportAction.parse({ text: values.text, evidence: values.evidence, visibility: "shared", attachments: [],
+  const [attachments, setAttachments] = useState<string[]>([]), [attachmentActivity, setAttachmentActivity] = useState<AttachmentActivity>({ dirty: false, busy: false });
+  const editor = useCoreForm({ form, disabled: !operation.ready || operation.busy || operation.unknown || Boolean(operation.receipt) || attachmentActivity.busy, onSave: values => {
+    const body = SupportAction.parse({ text: values.text, evidence: values.evidence, visibility: "shared", attachments: attachmentsAvailable ? attachments : [],
       operationId: crypto.randomUUID(), expectedRevision: value.revision, action,
       ...(action === "assign" ? { enterpriseId: values.enterpriseId ?? null, assignedUserId: values.assignedUserId || null,
         dueAt: values.dueAt ? (values.dueAt as Dayjs).toISOString() : null } : {}),
@@ -151,13 +166,13 @@ function SupportEditor({ value, action, own, onClose }: { value: SupportCase; ac
     const endpoint = action === "assign" ? "assignment" : action === "accept_assignment" || action === "reject_assignment" ? "assignment-decision" : own ? "responses" : "actions";
     return operation.execute(`/support/${value.id}/${endpoint}`, body);
   } });
-  const disabled = !operation.ready || editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt);
+  const disabled = !operation.ready || editor.busy || operation.busy || operation.unknown || Boolean(operation.receipt) || attachmentActivity.busy;
   const actions: CoreAdminPageAction<Record<string, unknown>>[] = [{ id: "cancel", kind: "command", label: operation.receipt ? "返回工单" : "取消",
-    execute: async () => { editor.markClean(); onClose(); }, confirmation: editor.dirty ? "放弃尚未提交的办理内容？" : undefined,
-    disabled: operation.unknown || operation.busy || editor.busy }];
+    execute: async () => { editor.markClean(); onClose(); }, confirmation: editor.dirty || attachmentActivity.dirty || attachments.length > 0 ? "放弃尚未提交的办理内容？" : undefined,
+    disabled: operation.unknown || operation.busy || editor.busy || attachmentActivity.busy }];
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (!operation.receipt) actions.push({ id: "save", kind: "save", label: actionLabels[action], emphasis: "primary", form, onSave: editor.submit, disabled });
-  return <CorePage title={actionLabels[action]} actions={actions}><CommunicationFeedback operation={operation} /><UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
+  return <CorePage title={actionLabels[action]} actions={actions}><CommunicationFeedback operation={operation} /><UnsavedChangesGuard dirty={editor.dirty || attachmentActivity.dirty || attachments.length > 0 || operation.unknown} busy={editor.busy || operation.busy || attachmentActivity.busy} />
     <Form form={form} layout="vertical" disabled={disabled} {...editor.formProps} initialValues={{ visibility: "shared", enterpriseId: value.enterpriseId,
       assignedUserId: value.assignedUserId, dueAt: value.dueAt ? dayjs(value.dueAt) : null, attachments: [] }}>
       <FormSection title="办理内容"><Form.Item name="text" label={action === "follow_up" ? "实际回访内容" : "办理说明"} rules={[{ required: true }]}><Input.TextArea maxLength={2000} /></Form.Item>
@@ -171,6 +186,15 @@ function SupportEditor({ value, action, own, onClose }: { value: SupportCase; ac
           <Form.Item name="phoneOutcome" label="电话结果" rules={[{ required: true }]}><Select options={options({ reached: "已接通", unreachable: "未接通" })} /></Form.Item></>}
       </FormSection>
     </Form>
+    {attachmentsAvailable && <>
+      {attachments.length > 0 && <ListSection title={`已选入本次办理附件（${attachments.length}/10）`}>
+        <RecordFacts items={attachments.map((fileId, idx) => ({ key: fileId, label: `附件 ${idx + 1}`, value: fileId }))} />
+        <Button disabled={disabled} onClick={() => setAttachments([])}>清空本次已选附件</Button>
+      </ListSection>}
+      <SupportCaseAttachments caseId={value.id} disabled={disabled} onActivityChange={setAttachmentActivity} onSelect={async proof => {
+        setAttachments(prev => prev.includes(proof.fileId) || prev.length >= 10 ? prev : [...prev, proof.fileId]);
+      }} />
+    </>}
   </CorePage>;
 }
 const entryNames = { reply: "答复", assignment: "发起转交", assignment_accepted: "确认接手", assignment_rejected: "退回转交",
@@ -227,7 +251,8 @@ export function SupportDetailPage() {
       {value.state === "resolved" && query.data?.closure.status !== "ready" && <Alert type="warning" title="关闭前待核实"
         description={query.data?.closure.reasons.map(reason => ({ resolution_required: "待登记处理结论", assignment_pending: "待确认接手", follow_up_pending: "待回访接通",
           business_dispute: "关联账单仍有争议", refund_pending: "关联退款未完成", business_unavailable: "关联业务当前结果尚不可核实" })[reason]).join("；")} />}
-      <ListSection title="诉求与处理"><RecordFacts items={[{ key: "description", label: "诉求", value: value.description, wide: true },
+      <ListSection title="诉求与处理"><RecordFacts items={[{ key: "description", label: "诉求", value: value.description === CARRIER_WEBHOOK_SUPPORT_PENDING
+        ? "原承运接口投递待核对，办理依据已关联原工单，请继续补证及处理。" : value.description, wide: true },
         { key: "severity", label: "严重程度", value: value.severity === "serious" ? "严重" : "普通" }, { key: "due", label: "响应期限", value: at(value.dueAt) },
         { key: "channel", label: "发起端", value: supportChannel(value) },
         { key: "scope", label: "责任范围", value: value.enterpriseId ? <DataTableText primary={supportOwner(value)} secondary={<ShortCode value={value.enterpriseId} />} /> : supportOwner(value) },
@@ -241,15 +266,17 @@ export function SupportDetailPage() {
         ...source.fields.map(field => ({ key: field.code, label: ({ name: "名称", business_kind: "业务类型", business_id: "原业务", currency: "币种", amount: "原记录金额", net: "未税金额", tax: "税额", due_at: "期限", occurred_at: "发生时间", created_at: "创建时间", relationship: "关系", mode: "运输方式", item_count: "明细数" } as Record<string, string>)[field.code] ?? field.code,
           value: field.value ?? "未提供" }))
       ]} />)}</ListSection>}
-      {action && <SupportEditor key={`${value.id}:${action}`} value={value} action={action} own={own} onClose={() => { setAction(undefined); void query.refetch(); if (verifyStaff) void authority.refetch(); }} />}
+      {action && <SupportEditor key={`${value.id}:${action}`} value={value} action={action} own={own} attachmentsAvailable={query.data?.attachmentsStatus === "available"} onClose={() => { setAction(undefined); void query.refetch(); if (verifyStaff) void authority.refetch(); }} />}
       <ListSection title="沟通与回访"><Table rowKey="id" pagination={false} dataSource={query.data?.entries ?? []} columns={[
         { title: "办理类型", key: "type", ...columnRole.compact(124), render: (_, entry) =>
           <DataTableText primary={entryNames[entry.kind]} secondary={entry.visibility === "internal" ? "仅内部可见" : "双方可见"} /> },
         { title: "办理记录", key: "text", ...columnRole.primary(240), render: (_, entry) => <DataTableText primary={entry.text} secondary={entry.evidence} /> },
+        { title: "附件", key: "attachments", ...columnRole.code(140), render: (_, entry) => entry.attachments.length ? entry.attachments.join("、") : "—" },
         { title: "实际发生", dataIndex: "occurredAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value, "未记录")}</TabularText> },
         { title: "登记时间", dataIndex: "recordedAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value, "未记录")}</TabularText> },
         { title: "回访结果", dataIndex: "phoneOutcome", ...columnRole.status(96), render: result => result === "reached" ? <StatusPill tone="success">已接通</StatusPill> : result === "unreachable" ? <StatusPill tone="warning">未接通</StatusPill> : "—" }
       ]} /></ListSection>
+      {!action && query.data?.attachmentsStatus === "available" && <SupportCaseAttachments caseId={value.id} readOnly onActivityChange={() => undefined} />}
 
     </RecordDetailStack>}</QueryState>
   </RecordDetailLayout>;

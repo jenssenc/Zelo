@@ -41,7 +41,7 @@ type Opening = { context: SupportReplyDraftContext; draft?: SupportReplyDraft };
 function SupportReplyDraftEditor({ id, caseId }: { id?: string; caseId?: string }) {
   const { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), operation = useSupportReplyDraftOperation(id);
   const opened = useRef<Opening | undefined>(undefined), [snapshot, setSnapshot] = useState<Opening>();
-  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "support-draft-edit", id, caseId], queryFn: async ({ signal }): Promise<Opening> => {
+  const query = useQuery({ queryKey: [...queryKey, "support-draft-edit", id, caseId], queryFn: async ({ signal }): Promise<Opening> => {
     if (id) { const value = SupportReplyDraftDetail.parse(await request(`/support-reply-drafts/${id}`, { signal })); return { context: value.context, draft: value.value }; }
     return { context: SupportReplyDraftContext.parse(await request(`/support/${caseId}/reply-draft-context`, { signal })) };
   } });
@@ -122,7 +122,7 @@ function SupportReplyDraftActions({ detail, refresh }: { detail: Detail; refresh
 }
 export function SupportReplyDraftDetailPage() {
   const { params, navigate } = useCommunicationNavigation(), { request, queryKey } = useCoreRequest(), id = params.recordId;
-  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "support-reply-draft", id], queryFn: async ({ signal }) => SupportReplyDraftDetail.parse(await request(`/support-reply-drafts/${id}`, { signal })) });
+  const query = useQuery({ queryKey: [...queryKey, "support-reply-draft", id], queryFn: async ({ signal }) => SupportReplyDraftDetail.parse(await request(`/support-reply-drafts/${id}`, { signal })) });
   const detail = query.error ? undefined : query.data, value = detail?.value;
   return <RecordDetailLayout title="客服答复草稿" onBack={() => navigate(value ? "support-reply-drafts" : "support", value ? { caseId: value.caseId } : {})}>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>

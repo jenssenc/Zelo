@@ -19,7 +19,7 @@ export interface BillingRepository {
   latestRule(enterpriseId: string, code: string): Promise<PricingRule | undefined>;
   saveRule(value: PricingRule, expectedRevision: number, previousState?: PricingRule["state"]): Promise<void>;
 }
-export type BillingAccess = EnterpriseAccess & { billingPermissions?: readonly BillingPermission[] };
+export type BillingAccess = EnterpriseAccess & import("../reporting/operations/access").PlatformOperationsReadAccess & { billingPermissions?: readonly BillingPermission[] };
 export type BillingStoredReceipt = StoredReceipt & { billing?: BillingResult };
 export interface BillingStore extends EnterpriseRepository {
   billing: BillingRepository;

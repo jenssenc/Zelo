@@ -1,0 +1,162 @@
+/* PG17 全基线及原仓储验证；只创建本进程独占库，退出总是断开并 DROP。
+ * 固定提供方物理观察可以由测试参数选择；不补假类型、假授权或业务事实。 */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const cp = require('node:child_process');
+const crypto = require('node:crypto');
+const Module = require('node:module');
+const root = path.resolve(__dirname, '../../..');
+const task = path.join(root, 'output/.tmp/pg-05-mm');
+const temporary = path.join(task, 'tests');
+const psql = process.env.MM_POSTGRES_PSQL_BIN || (process.platform === 'darwin' ? '/Applications/Postgres.app/Contents/Versions/17/bin/psql' : 'psql');
+const username = os.userInfo().username;
+const database = 'zelo_pg_pm_mm_test_' + process.pid;
+const baseline = fs.readFileSync(path.join(__dirname, '../migrations/001-postgres-baseline.sql'), 'utf8');
+const origin = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/postgres-origin.json'), 'utf8'));
+const originalResolve = Module._resolveFilename;
+const inside = file => file === root || file.startsWith(root + path.sep);
+// 缺本树依赖时直接失败，不上寻主仓库的旧声明或运行产物。
+Module._resolveFilename = function (...args) {
+  const resolved = originalResolve.apply(this, args);
+  if (path.isAbsolute(resolved) && !inside(resolved)) throw new Error('依赖越出本树：' + resolved);
+  return resolved;
+};
+const { sqltag: sql } = require('@prisma/client/runtime/library');
+const { PrismaClient } = require(path.join(root, 'apps/platform-api/generated/client'));
+const selected = process.env.MM_POSTGRES_PHYSICAL_MODULE;
+if (selected && !path.resolve(selected).startsWith(task + path.sep)) throw new Error('固定依赖须位于本任务目录');
+const structure = require(selected ? path.join(path.dirname(selected), 'postgres-structure.js') : '@rental-os/platform-core-host/postgres-structure');
+const physical = require(selected || '@rental-os/platform-core-host/postgres-physical');
+const query = (name, statement) => cp.execFileSync(psql, ['-X', '-h', '127.0.0.1', '-p', '5432', '-U', username,
+  '-d', name, '-v', 'ON_ERROR_STOP=1', '-At'], { input: statement, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+  env: { PATH: process.env.PATH, PGOPTIONS: '-c timezone=UTC', PGCONNECT_TIMEOUT: '10' } }).trim();
+const connection = schema => 'postgresql://' + encodeURIComponent(username) + '@127.0.0.1:5432/' + database
+  + '?schema=' + schema + '&connection_limit=2&pool_timeout=10&connect_timeout=5';
+const escaped = text => "'" + text.replaceAll("'", "''") + "'";
+const checksum = text => crypto.createHash('sha256').update(text).digest('hex');
+const expected = structure.postgresStructureFromMigrations([baseline]);
+
+test('MM PostgreSQL 17 完整基线、JSONB 与原仓储', { timeout: 120000 }, async suite => {
+  const clients = [];
+  let created = false;
+  fs.mkdirSync(temporary, { recursive: true });
+  try {
+    assert.equal(query('postgres', "SELECT datname FROM pg_database WHERE datname=" + escaped(database)), '');
+    const version = Number(query('postgres', "SELECT current_setting('server_version_num')"));
+    assert.ok(version >= 170000 && version < 180000);
+    query('postgres', 'CREATE DATABASE "' + database + '"');
+    created = true;
+    const platform = fs.readFileSync(path.join(root, 'apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql'), 'utf8');
+    query(database, platform + '\n' + baseline);
+    query(database, 'CREATE SCHEMA core_multimodal; SET search_path TO core_multimodal;\n' + baseline);
+    assert.equal(checksum(baseline), origin.baselineSha256);
+    assert.equal(expected.length, origin.final.tables);
+    assert.equal(expected.reduce((sum, table) => sum + table.columns.length, 0), origin.final.columns);
+    assert.equal(expected.reduce((sum, table) => sum + table.checks.length, 0), origin.final.checks);
+    assert.equal(expected.reduce((sum, table) => sum + table.indexes.length, 0), origin.final.indexes);
+    assert.equal(expected.reduce((sum, table) => sum + table.foreignKeys.length, 0), origin.final.foreignKeys);
+    assert.equal(origin.migrations.length, 59);
+    assert.equal(origin.sourceSqlAssets.length, 26);
+    for (const table of expected) {
+      for (const name of [table.name, ...table.columns.map(row => row.name), ...table.indexes.map(row => row.name),
+        ...table.checks.map(row => row.name), ...table.foreignKeys.map(row => row.name)]) assert.ok(Buffer.byteLength(name) <= 63, name);
+      for (const key of table.foreignKeys) {
+        assert.ok(key.targetTable.startsWith('multimodal_'));
+        assert.ok(table.indexes.some(index => key.columns.every((name, at) => index.columns[at] === name)), key.name);
+      }
+    }
+    for (const schema of ['public', 'core_multimodal']) {
+      const queries = [];
+      const client = new PrismaClient({ datasources: { db: { url: connection(schema) } }, log: [{level: 'query', emit: 'event'}] });
+      client.$on('query', event => queries.push(event.query));
+      clients.push(client);
+      await suite.test(schema + '：全部 CHECK 验证与 JSON NULL 原义', async () => {
+        const checks = await client.$queryRaw(sql(["SELECT c.conname AS name,c.convalidated AS validated FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname=current_schema() AND c.contype='c' AND t.relname LIKE 'multimodal_%'"]));
+        assert.equal(checks.length, origin.final.checks);
+        assert.ok(checks.every(row => row.validated === true));
+        const counterparts = await client.$queryRaw(sql(["SELECT t.relname AS table_name,c.conname AS name,pg_get_constraintdef(c.oid) AS clause FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname=current_schema() AND c.conname IN ('multimodal_operation_index_enterprise','multimodal_merchant_version_body') ORDER BY c.conname"]));
+        assert.equal(counterparts.length, 2);
+        assert.ok(counterparts.every(row => structure.postgresCheckShape(row.clause)));
+        console.log(JSON.stringify({schema, checkCounterparts: counterparts}));
+        const values = [
+          ['sql_null', null, null], ['missing', '{}', null], ['json_null', '{"v":null}', 'null'],
+          ['string', '{"v":"原始文本"}', '原始文本'], ['null_string', '{"v":"null"}', 'null'],
+          ['integer', '{"v":42}', '42'], ['decimal', '{"v":1.5}', '1.5'],
+          ['boolean_true', '{"v":true}', 'true'], ['boolean_false', '{"v":false}', 'false'],
+          ['object', '{"v":{"bb":2,"a":1}}', '{"a": 1, "bb": 2}'], ['array', '{"v":[1,"x",null]}', '[1, "x", null]']
+        ];
+        for (const [label, input, output] of values) {
+          const rows = await client.$queryRaw(sql(["SELECT COALESCE(j #>> '{v}',jsonb_typeof(j #> '{v}')) AS value FROM (SELECT CAST(", " AS JSONB) AS j) source"], input));
+          assert.equal(rows[0].value, output, label);
+        }
+        const tenant = 'pg17-mm-check', actor = 'pg17-mm-actor', fingerprint = '1'.repeat(64);
+        for (const input of ['null', '42', 'true', 'false', '"文本"', '{}', '[]']) {
+          await assert.rejects(client.$executeRaw(sql([
+            'INSERT INTO multimodal_operation_index (tenant_id,operation_id,storage_kind,actor_id,request_sha256,enterprise_id,enterprise_snapshot) VALUES (',
+            ',', ",'legacy',", ',', ',NULL,CAST(', ' AS JSONB))'
+          ], tenant, crypto.randomUUID(), actor, fingerprint, input)), error => error.code === 'P2010' && error.meta?.code === '23514', input);
+        }
+        assert.equal(await client.$executeRaw(sql([
+          'INSERT INTO multimodal_operation_index (tenant_id,operation_id,storage_kind,actor_id,request_sha256,enterprise_id,enterprise_snapshot) VALUES (',
+          ',', ",'legacy',", ',', ',NULL,CAST(', ' AS JSONB))'
+        ], tenant, crypto.randomUUID(), actor, fingerprint, null)), 1);
+      });
+      await suite.test(schema + '：官方物理观察与完整 SHA256', async () => {
+        const observed = await physical.readPostgresPhysicalData(client, expected, '0.2.0');
+        assert.match(observed?.sha256 ?? '', /^[a-f0-9]{64}$/);
+        assert.equal(observed.version, '0.2.0');
+        console.log(JSON.stringify({schema, physicalSha256: observed.sha256, provider: selected ? origin.physicalProvider : 'installed-public-package'}));
+      });
+      await suite.test(schema + '：仓储 JSONB/布尔读取、原号及缺审计回滚', async () => {
+        const { createPostgresMultimodalRepository } = require('../dist/postgres.js');
+        const { EnterpriseSchema } = require('../dist/enterprise-contracts.js');
+        const tenantId = 'pg17-mm-repository', userId = 'pg17-mm-user';
+        const make = id => EnterpriseSchema.parse({ tenantId, id, legalName: '星川物流', creditCode: '91330100MA00000001',
+          contactName: '林川', contactPhone: '18000000001', evidence: '仅本进程独占库的仓储回归输入', createdBy: userId,
+          organizationId: null, state: 'submitted', revision: 1, reviewNote: null, reviewedBy: null, reviewedAt: null,
+          administratorId: null, createdAt: '2026-12-19T00:00:00.000Z', updatedAt: '2026-12-19T00:00:00.000Z' });
+        const value = make(crypto.randomUUID());
+        await client.$transaction(async native => {
+          const repository = createPostgresMultimodalRepository(native, tenantId, true);
+          await repository.insert(value);
+          assert.deepEqual(await repository.find(value.id), value);
+          await repository.setMember({ enterpriseId: value.id, userId, role: 'administrator', active: true,
+            evidence: '仅仓储布尔参数验证', revision: 1, updatedAt: value.updatedAt }, 0);
+          assert.equal((await repository.members(value.id))[0].active, true);
+        }, {isolationLevel: 'ReadCommitted'});
+        const index = snapshot => client.$executeRaw(sql([
+          'INSERT INTO "multimodal_operation_index" (tenant_id,operation_id,storage_kind,actor_id,request_sha256,enterprise_id,enterprise_snapshot) VALUES (',
+          ',', ",'legacy',", ',', ',', ',CAST(', ' AS JSONB))'
+        ], tenantId, crypto.randomUUID(), userId, '3'.repeat(64), value.id, JSON.stringify(snapshot)));
+        assert.equal(await index(value), 1);
+        for (const snapshot of [
+          {...value, id: null}, {...value, tenantId: null}, {...value, id: true}, {...value, id: 42},
+          {...value, id: {id: value.id}}, {...value, id: [value.id]}
+        ]) await assert.rejects(index(snapshot), error => error.code === 'P2010' && error.meta?.code === '23514');
+        const writesBefore = queries.filter(query => /\b(?:INSERT|UPDATE|DELETE)\b/i.test(query)).length;
+        const missing = await client.$transaction(native => createPostgresMultimodalRepository(native, tenantId).operationReceipt(crypto.randomUUID()), {isolationLevel: 'ReadCommitted'});
+        assert.equal(missing, undefined);
+        assert.equal(queries.filter(query => /\b(?:INSERT|UPDATE|DELETE)\b/i.test(query)).length, writesBefore);
+        const rejected = {...make(crypto.randomUUID()), creditCode: '91330100MA00000002'};
+        await assert.rejects(client.$transaction(async native => {
+          const repository = createPostgresMultimodalRepository(native, tenantId, true);
+          await repository.insert(rejected);
+          await repository.saveReceipt({enterprise: rejected, operationId: crypto.randomUUID(), actorId: userId, fingerprint: '2'.repeat(64)});
+        }, {isolationLevel: 'ReadCommitted'}), /原审计参加者未装配/);
+        const after = await client.$transaction(native => createPostgresMultimodalRepository(native, tenantId).find(rejected.id), {isolationLevel: 'ReadCommitted'});
+        assert.equal(after, undefined);
+      });
+    }
+  } finally {
+    await Promise.all(clients.map(client => client.$disconnect()));
+    if (created) query('postgres', 'DROP DATABASE IF EXISTS "' + database + '" WITH (FORCE)');
+    assert.equal(query('postgres', "SELECT datname FROM pg_database WHERE datname=" + escaped(database)), '');
+    fs.rmSync(temporary, {recursive: true, force: true});
+    assert.equal(fs.existsSync(temporary), false);
+    Module._resolveFilename = originalResolve;
+    console.log(JSON.stringify({database, databaseDropped: true, testTemporaryRemoved: true}));
+  }
+});

@@ -1,12 +1,12 @@
 /** 计划编辑器表达运输段与拆合来源；表单保存只产生草稿，提交前仍由原服务核合同和数量网络。 */
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CorePage, Form, Input, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { CorePage, Form, QueryState, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
-import { RepeaterAddButton, RepeaterFooter, RepeaterRemoveButton } from "../list-ui";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
 import { PlanRecordSchema, SaveTransportPlan, type PlanFlow, type PlanSegment } from "../../src/transport-plans/contracts";
-import { CargoLinesEditor, dateField, destination, modeLabels, noteField, options, permit, PlansFeedback, ReferenceSelect, textField, usePlanOperation, usePlansNavigation } from "./shared";
+import { destination, noteField, permit, PlansFeedback, usePlanOperation, usePlansNavigation } from "./shared";
+import { PlanStructureFields } from "./structure-fields";
 
 type Values = Record<string, unknown>;
 export function TransportPlanEditorPage() {
@@ -43,26 +43,7 @@ function PlanEditor() {
     <CorePage<Values> title={editing ? "编辑计划草稿" : "准备运输计划"} actions={actions}>
       <QueryState loading={orderQuery.isPending || recordId !== "new" && original.isPending} error={orderQuery.error || original.error} onRetry={async () => { await orderQuery.refetch({ throwOnError: true }); if (recordId !== "new") await original.refetch({ throwOnError: true }); }}>{null}</QueryState>
       <PlansFeedback operation={operation} error={editor.error} />
-      <FormSection title="运输段"><Form.List name="segments">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`运输段 ${field.name + 1}`}>
-        <Form.Item hidden name={[field.name, "id"]}><Input /></Form.Item>{textField([field.name, "title"], "段名称", 160, disabled)}
-        <Form.Item name={[field.name, "from"]} label="起点节点版本" rules={[{ required: true }]}><ReferenceSelect kind="node" label="起点" disabled={disabled} /></Form.Item>
-        <Form.Item name={[field.name, "to"]} label="终点节点版本" rules={[{ required: true }]}><ReferenceSelect kind="node" label="终点" disabled={disabled} /></Form.Item>
-        <Form.Item name={[field.name, "mode"]} label="运输方式" rules={[{ required: true }]}><Select options={options(modeLabels)} disabled={disabled} /></Form.Item>
-        {dateField([field.name, "departureFrom"], "预计最早出发", disabled)}{dateField([field.name, "departureUntil"], "预计最晚出发", disabled)}{dateField([field.name, "arrivalUntil"], "约定到达截止", disabled)}
-        {noteField([field.name, "handlingEvidence"], "衔接与作业安排", disabled)}
-        <RepeaterFooter><RepeaterRemoveButton disabled={disabled} onClick={() => remove(field.name)}>移除未执行段</RepeaterRemoveButton></RepeaterFooter>
-      </FormSection>)}<RepeaterAddButton disabled={disabled || fields.length >= 100} onClick={() => add({ id: crypto.randomUUID(), title: "", from: null, to: null, mode: "road", departureFrom: null, departureUntil: null, arrivalUntil: null, handlingEvidence: "" })}>添加运输段</RepeaterAddButton></>}</Form.List></FormSection>
-      <FormSection title="批次与拆合"><Form.List name="flows">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`计划批次 ${field.name + 1}`}>
-        <Form.Item hidden name={[field.name, "id"]}><Input /></Form.Item>{textField([field.name, "title"], "批次名称", 160, disabled)}
-        <Form.Item name={[field.name, "segmentId"]} label="执行运输段" rules={[{ required: true }]}><Select disabled={disabled} options={segments.map((segment, index) => ({ value: segment.id, label: segment.title || `运输段 ${index + 1}` }))} /></Form.Item>
-        <Form.Item name={[field.name, "cargo"]} label="本批货物" data-wide="" rules={[{ required: true }]}><CargoLinesEditor order={orderQuery.data} disabled={disabled} /></Form.Item>
-        <Form.List name={[field.name, "sources"]}>{(sources, controls) => <>{sources.map(source => <FormSection key={source.key} title={`前序来源 ${source.name + 1}`}>
-          <Form.Item name={[source.name, "flowId"]} label="前序批次" rules={[{ required: true }]}><Select disabled={disabled} options={flows.filter(flow => flow.id !== flows[field.name]?.id).map((flow, index) => ({ value: flow.id, label: flow.title || `批次 ${index + 1}` }))} /></Form.Item>
-          <Form.Item name={[source.name, "cargo"]} label="从前序转入的数量" data-wide="" rules={[{ required: true }]}><CargoLinesEditor order={orderQuery.data} disabled={disabled} /></Form.Item>
-          <RepeaterFooter><RepeaterRemoveButton disabled={disabled} onClick={() => controls.remove(source.name)}>移除此来源</RepeaterRemoveButton></RepeaterFooter>
-        </FormSection>)}<RepeaterAddButton disabled={disabled || sources.length >= 100} onClick={() => controls.add({ flowId: undefined, cargo: [] })}>添加前序批次来源</RepeaterAddButton></>}</Form.List>
-        <RepeaterFooter><RepeaterRemoveButton disabled={disabled} onClick={() => remove(field.name)}>移除此计划批次</RepeaterRemoveButton></RepeaterFooter>
-      </FormSection>)}<RepeaterAddButton disabled={disabled || fields.length >= 500} onClick={() => add({ id: crypto.randomUUID(), title: "", segmentId: undefined, cargo: [], sources: [] })}>添加计划批次</RepeaterAddButton></>}</Form.List></FormSection>
+      <PlanStructureFields segments={segments} flows={flows} order={orderQuery.data} disabled={disabled} />
       <FormSection title="准备依据" description="各段拆分与合并前后的总量应一致。">{noteField(["evidence"], "原合同和运输组织依据", disabled)}</FormSection>
     </CorePage>
   </Form>;

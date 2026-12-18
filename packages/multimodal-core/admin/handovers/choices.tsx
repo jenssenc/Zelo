@@ -15,7 +15,7 @@ export function HandoverChoice({ enterpriseId, kind, orderId, waybillId, station
   const key = JSON.stringify(scope), offset = page?.key === key ? page.offset : 0;
   const enabled = !!enterpriseId && (!predecessor || !!(stayId && stationId && orderId));
   const query = useQuery({ queryKey: [...scope, offset], enabled, meta: { liveRefresh: false },
-    queryFn: async ({ signal }) => HandoversPage.parse(await request(`/enterprises/${enterpriseId}/handovers`, { signal, params: { kind, orderId, waybillId, stationId, state, offset, limit: 20 } })) });
+    queryFn: async ({ signal }) => HandoversPage.parse(await request(`/enterprises/${enterpriseId}/handovers`, { signal, params: { kind, orderId, waybillId, stationId, stayId, state, offset, limit: 20 } })) });
   const rows = !enabled || query.error || query.isPlaceholderData ? [] : (query.data?.rows ?? []).filter(record => !predecessor || record.kind === "task"
     && record.value.stayId === stayId && record.value.operatorEnterpriseId === enterpriseId && record.value.state !== "cancelled" && record.value.id !== predecessor.currentId);
   const choices = rows.map(record => ({ value: record.value.id, label: `${recordTitle(record)} · ${handoverStatus(record, enterpriseId)} · ${record.value.id}` }));

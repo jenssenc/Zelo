@@ -7,10 +7,14 @@
   "scripts": {
     "prebuild": "npm run build -w @rental-os/platform-api && npm run build -w @rental-os/multimodal-core",
     "build": "tsc -p tsconfig.json",
+    "build:client-ai-prepare": "tsc -p tsconfig.client-ai-prepare.json",
+    "build:client-ai": "tsc -p tsconfig.client-ai.json",
     "prelint": "npm run build -w @rental-os/platform-api && npm run build -w @rental-os/multimodal-core",
     "lint": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
-    "prepare:deployment": "node dist/prepare-deployment.js"
+    "start:client-ai": "node dist-client-ai/client-ai-main.js",
+    "prepare:deployment": "node dist/prepare-deployment.js",
+    "prepare:deployment:client-ai": "node dist-client-ai/client-ai-data.js"
   },
   "dependencies": {
     "@rental-os/platform-contracts": "0.1.0",
@@ -28,9 +32,18 @@
     "class-transformer": "^0.5.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "@rental-os/multimodal-core": "0.1.0"
+    "@rental-os/multimodal-core": "0.1.0",
+    "zod": "3.25.76"
   },
   "devDependencies": {
     "@types/node": "^22.9.0"
+  },
+  "peerDependencies": {
+    "@rental-os/ai-native-data": "0.2.17",
+    "@rental-os/ai-native-server": "0.2.1"
+  },
+  "peerDependenciesMeta": {
+    "@rental-os/ai-native-data": { "optional": true },
+    "@rental-os/ai-native-server": { "optional": true }
   }
 }

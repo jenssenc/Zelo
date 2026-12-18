@@ -4,4 +4,4 @@ export * from "./ports";
 export * from "./service";
 export { saveContentDraft } from "./content";
 export * from "./http";
-export { MysqlPortalRepository, decodePortalReceipt } from "./mysql";
+export { PostgresPortalRepository, decodePortalReceipt } from "./postgres";

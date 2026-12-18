@@ -1,35 +1,132 @@
 /** 原全局Guard建立身份，本适配仅解析业务合同并调用同一服务；导入不启动或连接数据库。 */
-import { Body, Controller, Get, Header, HttpCode, HttpException, Inject, Module, Param, Post, Query,
+import { PublicWebsiteChannel } from "./portal/contracts";
+import { clientAddress } from "@rental-os/platform-server/public-rate-limit";
+import { Req, HttpException, type ExecutionContext, Body, Controller, Get, Header, HttpCode, Inject, Module, Param, Post, Query, SetMetadata, StreamableFile,
   type DynamicModule, type FactoryProvider, type ModuleMetadata } from "@nestjs/common";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { z } from "zod";
-import { MultimodalError } from "./contracts";
+import { RAW_HTTP_RESPONSE } from "@rental-os/platform-server/request-id";
 import { MULTIMODAL_HTTP as HTTP } from "./http";
 import { MultimodalService } from "./service";
-import { createSupportReplyDraftHttpHandlers } from "./communications/support-drafts/http";
+import { createCarrierHttpHandlers } from "./integrations/carriers/http";
+import { createCarrierSourceHttpHandlers } from "./integrations/carrier-sources/http";
+import { createPaymentIntegrationHttpHandlers } from "./integrations/payments/http";
+import { createMerchantVerificationHttpHandlers } from "./integrations/merchant-verification/http";
 import { createCustomerCommunicationHttpHandlers } from "./communications/customer/http";
 import { createTransportHttpHandlers } from "./transport-resources/http";
 import { createResourceSafetyHttpHandlers } from "./resource-safety/http";
 import { createCommunicationHttpHandlers } from "./communications/http";
 import { createOrdersHttpHandlers } from "./orders/http";
+import { readCustomerTransportProgressHttp } from "./orders/customer-transport/http";
+import { readCustomerProjectTransportProgressHttp } from "./orders/customer-transport/project-progress-http";
 import { createTransportPlansHttpHandlers } from "./transport-plans/http";
 import { createProjectPlansHttpHandlers } from "./transport-plans/project-http";
-import { readProjectHandoverPreparation } from "./project-handover-sources";
+import { readProjectHandoverPreparation, readStationTaskPositions } from "./project-handover-sources";
 import { createWaybillsHttpHandlers } from "./waybills/http";
 import { createBookingsHttpHandlers } from "./waybills/booking-http";
 import { createHandoversHttpHandlers } from "./handovers/http";
 import { createStationsHttpHandlers } from "./handovers/station-http";
 import { createContainersHttpHandlers } from "./handovers/containers/http";
 import { invokeFinanceHttp } from "./finance-http";
+import { invokeAttachmentHttp } from "./attachments/http";
 import { createPortalHttpHandlers } from "./portal/http";
 import { createProfileHttpHandlers } from "./customer-profile/http";
 import { createPublishingHttpHandlers, createPublishingClientHttpHandlers } from "./communications/publishing/http";
-export interface MultimodalHttpApplication { service: MultimodalService; httpPrincipals: { current(): CorePrincipal } }
-const applicationToken = Symbol("multimodal.application"), principalToken = Symbol("multimodal.principal");
+import { MULTIMODAL_SUBDOMAIN_CONTROLLERS, MULTIMODAL_SUBDOMAIN_PROVIDERS } from "./subdomains/registry";
+import { MULTIMODAL_HTTP_APPLICATION as applicationToken, MULTIMODAL_HTTP_PRINCIPAL as principalToken,
+  MULTIMODAL_HTTP_SERVICE, invokeMultimodalHttp, type MultimodalHttpApplication } from "./subdomains/http-runtime";
+export type { MultimodalHttpApplication } from "./subdomains/http-runtime";
+// 仅识别固定控制器的精确 GET，不以路径前缀开放其他门户读写。
+@Controller("cores/multimodal")
+class WebsiteChannelController {
+  private readonly site = process.env.MULTIMODAL_WEB_TENANT_CODE?.trim();
+  constructor(@Inject(applicationToken) private readonly application: MultimodalHttpApplication & {
+    websiteChannel?: (tenantCode: string, address: string) => Promise<unknown>;
+  }) {}
+  @Get("public/portal/website-channel") @Header("Cache-Control", "private, no-store")
+  async read(@Req() request: { ip?: string; socket?: { remoteAddress?: string }; url: string }) {
+    if (request.url.includes("?")) throw new HttpException("官网渠道不接受查询参数", 400);
+    if (!this.site || !this.application.websiteChannel) throw new HttpException("官网渠道尚未绑定", 503);
+    try {
+      const value = await this.application.websiteChannel(this.site, clientAddress(request));
+      if (value === null) throw new HttpException("请求过于频繁", 429);
+      return PublicWebsiteChannel.parse(value);
+    } catch (error) {
+      if (error instanceof HttpException && error.getStatus() === 429) throw error;
+      throw new HttpException("官网渠道当前不可用", 503);
+    }
+  }
+}
+export function isWebsiteChannelRead(context: ExecutionContext) {
+  return context.getClass() === WebsiteChannelController && context.getHandler() === WebsiteChannelController.prototype.read
+    && context.switchToHttp().getRequest<{ method: string }>().method === "GET";
+}
+
 @Controller("cores/multimodal")
 export class MultimodalController {
   constructor(@Inject(MultimodalService) private readonly service: MultimodalService,
     @Inject(principalToken) private readonly principal: MultimodalHttpApplication["httpPrincipals"]) {}
+  @Get(HTTP.carriersPage.path) @Header("Cache-Control", "no-store")
+  carriersPage(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersPage(who, params, query)); }
+  @Get(HTTP.carriersCatalog.path) @Header("Cache-Control", "no-store")
+  carriersCatalog(@Param() params: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersCatalog(who, params)); }
+  @Get(HTTP.carriersGet.path) @Header("Cache-Control", "no-store")
+  carriersGet(@Param() params: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersGet(who, params)); }
+  @Get(HTTP.carriersOriginal.path) @Header("Cache-Control", "no-store")
+  carriersOriginal(@Param() params: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersOriginal(who, params)); }
+  @Get(HTTP.carrierMappingsGet.path) @Header("Cache-Control", "no-store")
+  carrierMappingsGet(@Param() params: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carrierMappingsGet(who, params)); }
+  @Get(HTTP.carrierSourceChoices.path) @Header("Cache-Control", "no-store")
+  carrierSourceChoices(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createCarrierSourceHttpHandlers(this.service.carrierChoices).carrierSourceChoices(who, params, query)); }
+  @Get(HTTP.carrierSourceReference.path) @Header("Cache-Control", "no-store")
+  carrierSourceReference(@Param() params: unknown) { return this.invoke(who => createCarrierSourceHttpHandlers(this.service.carrierChoices).carrierSourceReference(who, params)); }
+  @Post(HTTP.carriersSave.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carriersSave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersSave(who, params, body)); }
+  @Post(HTTP.carriersEnable.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carriersEnable(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersEnable(who, params, body)); }
+  @Post(HTTP.carriersDisable.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carriersDisable(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersDisable(who, params, body)); }
+  @Post(HTTP.carriersAdoptManual.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carriersAdoptManual(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carriersAdoptManual(who, params, body)); }
+  @Post(HTTP.carrierMappingsSave.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carrierMappingsSave(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carrierMappingsSave(who, params, body)); }
+  @Post(HTTP.carrierMappingsRetire.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  carrierMappingsRetire(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createCarrierHttpHandlers(this.service.carriers).carrierMappingsRetire(who, params, body)); }
+  @Get(HTTP.paymentMerchantBindings.path) @Header("Cache-Control", "no-store")
+  paymentMerchantBindings(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).paymentMerchantBindings(who, params, query)); }
+  @Get(HTTP.paymentMerchantCatalog.path) @Header("Cache-Control", "no-store")
+  paymentMerchantCatalog(@Param() params: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).paymentMerchantCatalog(who, params)); }
+  @Get(HTTP.paymentMerchantBinding.path) @Header("Cache-Control", "no-store")
+  paymentMerchantBinding(@Param() params: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).paymentMerchantBinding(who, params)); }
+  @Post(HTTP.savePaymentMerchantBinding.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  savePaymentMerchantBinding(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).savePaymentMerchantBinding(who, params, body)); }
+  @Post(HTTP.activatePaymentMerchantBinding.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  activatePaymentMerchantBinding(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).activatePaymentMerchantBinding(who, params, body)); }
+  @Post(HTTP.disablePaymentMerchantBinding.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  disablePaymentMerchantBinding(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).disablePaymentMerchantBinding(who, params, body)); }
+  @Get(HTTP.paymentMerchantOriginal.path) @Header("Cache-Control", "no-store")
+  paymentMerchantOriginal(@Param() params: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).paymentMerchantOriginal(who, params)); }
+  @Post(HTTP.recoverPaymentMerchantOriginal.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  recoverPaymentMerchantOriginal(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createPaymentIntegrationHttpHandlers(this.service.paymentIntegrations).recoverPaymentMerchantOriginal(who, params, body)); }
+  @Get(HTTP.merchantVerifications.path) @Header("Cache-Control", "no-store")
+  merchantVerifications(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).merchantVerifications(who, params, query)); }
+  @Get(HTTP.merchantVerification.path) @Header("Cache-Control", "no-store")
+  merchantVerification(@Param() params: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).merchantVerification(who, params)); }
+  @Get(HTTP.merchantVerificationCatalog.path) @Header("Cache-Control", "no-store")
+  merchantVerificationCatalog(@Param() params: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).merchantVerificationCatalog(who, params)); }
+  @Post(HTTP.saveMerchantVerification.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  saveMerchantVerification(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).saveMerchantVerification(who, params, body)); }
+  @Post(HTTP.prepareMerchantVerification.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  prepareMerchantVerification(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).prepareMerchantVerification(who, params, body)); }
+  @Post(HTTP.verifyMerchantIdentity.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  verifyMerchantIdentity(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).verifyMerchantIdentity(who, params, body)); }
+  @Post(HTTP.disableMerchantVerification.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  disableMerchantVerification(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).disableMerchantVerification(who, params, body)); }
+  @Get(HTTP.merchantVerificationHistory.path) @Header("Cache-Control", "no-store")
+  merchantVerificationHistory(@Param() params: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).merchantVerificationHistory(who, params)); }
+  @Get(HTTP.merchantVerificationEvidence.path) @Header("Cache-Control", "no-store")
+  merchantVerificationEvidence(@Param() params: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).merchantVerificationEvidence(who, params)); }
+  @Get(HTTP.merchantVerificationOperation.path) @Header("Cache-Control", "no-store")
+  merchantVerificationOperation(@Param() params: unknown) { return this.invoke(who => createMerchantVerificationHttpHandlers(this.service.merchantVerifications).merchantVerificationOperation(who, params)); }
   @Post(HTTP.operationsAnalyze.path) @HttpCode(200) @Header("Cache-Control", "no-store")
   operationsAnalyze(@Body() body: unknown) { return this.invoke(who => this.service.operations.analyze(who, body)); }
   @Post(HTTP.operationsStatistics.path) @HttpCode(200) @Header("Cache-Control", "no-store")
@@ -118,6 +215,8 @@ export class MultimodalController {
   decideParty(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.decideParty.params.parse(params); return this.service.directory.decideParty(who, p.enterpriseId, p.partyId, body); }); }
   @Post(HTTP.linkCarrier.path) @HttpCode(200)
   linkCarrier(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.linkCarrier.params.parse(params); return this.service.directory.linkCarrier(who, p.enterpriseId, p.partyId, body); }); }
+  @Post(HTTP.linkCustomer.path) @HttpCode(200)
+  linkCustomer(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => { const p = HTTP.linkCustomer.params.parse(params); return this.service.directory.linkCustomer(who, p.enterpriseId, p.partyId, body); }); }
   @Get(HTTP.qualifications.path) @Header("Cache-Control", "no-store")
   qualifications(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.service.directory.qualifications(who,
     HTTP.qualifications.params.parse(params).enterpriseId, HTTP.qualifications.query.parse(query).partyId ?? null)); }
@@ -176,8 +275,9 @@ export class MultimodalController {
   private get transport() { return createTransportHttpHandlers(this.service.transportResources); }
   @Get(HTTP.transportPage.path) @Header("Cache-Control", "no-store")
   transportPage(@Query() query: unknown) { return this.invoke(who => this.transport.transportPage(who, query)); }
+  // 当前资源与安全资料自身含 data，保留完整业务对象供后台和编辑页读取。
   @Get(HTTP.transportGet.path) @Header("Cache-Control", "no-store")
-  transportGet(@Param() params: unknown) { return this.invoke(who => this.transport.transportGet(who, params)); }
+  transportGet(@Param() params: unknown) { return this.invoke(who => this.transport.transportGet(who, params)).then(record => ({ data: record })); }
   @Get(HTTP.transportHistory.path) @Header("Cache-Control", "no-store")
   transportHistory(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.transport.transportHistory(who, params, query)); }
   @Post(HTTP.transportSavePublic.path) @HttpCode(200)
@@ -194,7 +294,7 @@ export class MultimodalController {
   @Get(HTTP.safetyPage.path) @Header("Cache-Control", "no-store")
   safetyPage(@Query() query: unknown) { return this.invoke(who => this.safety.safetyPage(who, query)); }
   @Get(HTTP.safetyGet.path) @Header("Cache-Control", "no-store")
-  safetyGet(@Param() params: unknown) { return this.invoke(who => this.safety.safetyGet(who, params)); }
+  safetyGet(@Param() params: unknown) { return this.invoke(who => this.safety.safetyGet(who, params)).then(record => ({ data: record })); }
   @Get(HTTP.safetyHistory.path) @Header("Cache-Control", "no-store")
   safetyHistory(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.safety.safetyHistory(who, params, query)); }
   @Post(HTTP.safetySave.path) @HttpCode(200)
@@ -299,6 +399,8 @@ export class MultimodalController {
   ordersPage(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.orders.ordersPage(who, params, query)); }
   @Get(HTTP.ordersGet.path) @Header("Cache-Control", "no-store")
   ordersGet(@Param() params: unknown) { return this.invoke(who => this.orders.ordersGet(who, params)); }
+  @Get(HTTP.ordersQuoteCollectionChoices.path) @Header("Cache-Control", "no-store")
+  ordersQuoteCollectionChoices(@Param() params: unknown) { return this.invoke(who => this.orders.ordersQuoteCollectionChoices(who, params)); }
   @Get(HTTP.ordersInquiry.path) @Header("Cache-Control", "no-store")
   ordersInquiry(@Param() params: unknown) { return this.invoke(who => this.orders.ordersInquiry(who, params)); }
   @Post(HTTP.ordersReceive.path) @HttpCode(200)
@@ -325,6 +427,14 @@ export class MultimodalController {
   customerOrdersPage(@Query() query: unknown) { return this.invoke(who => this.orders.customerOrdersPage(who, query)); }
   @Get(HTTP.customerOrdersGet.path) @Header("Cache-Control", "no-store")
   customerOrdersGet(@Param() params: unknown) { return this.invoke(who => this.orders.customerOrdersGet(who, params)); }
+  @Get(HTTP.customerOrderTransportProgress.path) @Header("Cache-Control", "no-store")
+  customerOrderTransportProgress(@Param() params: unknown, @Query() query: unknown) {
+    return this.invoke(who => readCustomerTransportProgressHttp(this.service.customerOrderTransport, who, params, query));
+  }
+  @Get(HTTP.customerProjectTransportProgress.path) @Header("Cache-Control", "no-store")
+  customerProjectTransportProgress(@Param() params: unknown, @Query() query: unknown) {
+    return this.invoke(who => readCustomerProjectTransportProgressHttp(this.service.customerProjectTransport, who, params, query));
+  }
   @Post(HTTP.customerDemandSave.path) @HttpCode(200)
   customerDemandSave(@Body() body: unknown) { return this.invoke(who => this.orders.customerDemandSave(who, body)); }
   @Post(HTTP.customerDemandSubmit.path) @HttpCode(200)
@@ -361,10 +471,24 @@ export class MultimodalController {
   customerProjectConfigure(@Body() body: unknown) { return this.invoke(who => this.orders.customerProjectConfigure(who, body)); }
   @Post(HTTP.customerProjectCoordinator.path) @HttpCode(200)
   customerProjectCoordinator(@Body() body: unknown) { return this.invoke(who => this.orders.customerProjectCoordinator(who, body)); }
+  @Get(HTTP.ordersProjectCoordinationGet.path) @Header("Cache-Control", "no-store")
+  ordersProjectCoordinationGet(@Param() params: unknown) { return this.invoke(who => this.orders.ordersProjectCoordinationGet(who, params)); }
+  @Post(HTTP.ordersProjectCoordinationRespond.path) @HttpCode(200)
+  ordersProjectCoordinationRespond(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.orders.ordersProjectCoordinationRespond(who, params, body)); }
+  @Get(HTTP.ordersProjectCoordinationReceipt.path) @Header("Cache-Control", "no-store")
+  ordersProjectCoordinationReceipt(@Param() params: unknown) { return this.invoke(who => this.orders.ordersProjectCoordinationReceipt(who, params)); }
+  @Get(HTTP.ordersTrunkFormationChoices.path) @Header("Cache-Control", "no-store")
+  ordersTrunkFormationChoices(@Param() params: unknown) { return this.invoke(who => this.orders.ordersTrunkFormationChoices(who, params)); }
+  @Get(HTTP.ordersTrunkFormationPreview.path) @Header("Cache-Control", "no-store")
+  ordersTrunkFormationPreview(@Param() params: unknown) { return this.invoke(who => this.orders.ordersTrunkFormationPreview(who, params)); }
+  @Post(HTTP.ordersTrunkFormation.path) @HttpCode(200)
+  ordersTrunkFormation(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.orders.ordersTrunkFormation(who, params, body)); }
   @Get(HTTP.waybillsDirectTask.path) @Header("Cache-Control", "no-store")
   waybillsDirectTask(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsDirectTask(who, params, query)); }
   @Get(HTTP.projectHandoverPreparation.path) @Header("Cache-Control", "no-store")
   projectHandoverPreparation(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => readProjectHandoverPreparation(this.service.handovers, who, params, query)); }
+  @Get(HTTP.stationTaskPositions.path) @Header("Cache-Control", "no-store")
+  stationTaskPositions(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => readStationTaskPositions(this.service.handovers, who, params, query)); }
   @Get(HTTP.handoversProjectReceiving.path) @Header("Cache-Control", "no-store")
   handoversProjectReceiving(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => this.handovers.handoversProjectReceiving(who, params, query)); }
   @Get(HTTP.projectPlansPage.path) @Header("Cache-Control", "no-store")
@@ -429,7 +553,7 @@ export class MultimodalController {
   @Get(HTTP.waybillsPage.path) @Header("Cache-Control", "no-store")
   waybillsPage(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsPage(who, params, query)); }
   @Get(HTTP.waybillsGet.path) @Header("Cache-Control", "no-store")
-  waybillsGet(@Param() params: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsGet(who, params)); }
+  waybillsGet(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsGet(who, params, query)); }
   @Get(HTTP.waybillsTasks.path) @Header("Cache-Control", "no-store")
   waybillsTasks(@Param() params: unknown, @Query() query: Record<string, unknown>) { return this.invoke(who => createWaybillsHttpHandlers(this.service.waybills).waybillsTasks(who, params, query)); }
   @Get(HTTP.waybillsTask.path) @Header("Cache-Control", "no-store")
@@ -554,6 +678,8 @@ export class MultimodalController {
   allocateSettlementCost(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "allocateSettlementCost", who, params, body, undefined)); }
   @Get(HTTP.settlementCloseout.path) @Header("Cache-Control", "no-store")
   settlementCloseout(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementCloseout", who, params, undefined, query)); }
+  @Get(HTTP.settlementProjectCloseout.path) @Header("Cache-Control", "no-store")
+  settlementProjectCloseout(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "settlementProjectCloseout", who, params, undefined, undefined)); }
   @Post(HTTP.exportSettlementCloseout.path) @HttpCode(200)
   exportSettlementCloseout(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "exportSettlementCloseout", who, params, body, undefined)); }
   @Post(HTTP.saveSettlementCloseout.path) @HttpCode(200)
@@ -588,6 +714,10 @@ export class MultimodalController {
   resolveInvoiceObservation(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "resolveInvoiceObservation", who, params, body, undefined)); }
   @Get(HTTP.invoiceRequests.path) @Header("Cache-Control", "no-store")
   invoiceRequests(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceRequests", who, params, undefined, query)); }
+  @Post(HTTP.previewExternalInvoiceImport.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  previewExternalInvoiceImport(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "previewExternalInvoiceImport", who, params, body, undefined)); }
+  @Post(HTTP.saveImportedExternalInvoice.path) @HttpCode(200) @Header("Cache-Control", "no-store")
+  saveImportedExternalInvoice(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "saveImportedExternalInvoice", who, params, body, undefined)); }
   @Get(HTTP.invoiceRequest.path) @Header("Cache-Control", "no-store")
   invoiceRequest(@Param() params: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "invoiceRequest", who, params, undefined, undefined)); }
   @Post(HTTP.saveInvoiceRequest.path) @HttpCode(200)
@@ -757,10 +887,21 @@ export class MultimodalController {
   claimBenefitCoupon(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.claimCoupon(who, HTTP.claimBenefitCoupon.params.parse(params).enterpriseId, body)); }
   @Post(HTTP.exchangeBenefitPoints.path) @HttpCode(200)
   exchangeBenefitPoints(@Param() params: unknown, @Body() body: unknown) { return this.invoke(who => this.service.benefits.exchangePoints(who, HTTP.exchangeBenefitPoints.params.parse(params).enterpriseId, body)); }
+  @Get(HTTP.websiteChannel.path) @Header("Cache-Control", "no-store")
+  websiteChannel(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).websiteChannel({ principal, params, query, body })); }
+  @Post(HTTP.websiteSave.path) @HttpCode(200)
+  websiteSave(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).websiteSave({ principal, params, query, body })); }
+  @Post(HTTP.websitePublish.path) @HttpCode(200)
+  websitePublish(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).websitePublish({ principal, params, query, body })); }
+  @Post(HTTP.websiteWithdraw.path) @HttpCode(200)
+  websiteWithdraw(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).websiteWithdraw({ principal, params, query, body })); }
   @Get(HTTP.portalPage.path) @Header("Cache-Control", "no-store")
   portalPage(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalPage({ principal, params, query, body })); }
   @Get(HTTP.portalGet.path) @Header("Cache-Control", "no-store")
-  portalGet(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalGet({ principal, params, query, body })); }
+  portalGet(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalGet({ principal, params, query, body })).then(record => {
+    // 内容自身含 data 字段，显式包装以免宿主将业务字段识别为响应信封。
+    return { data: record };
+  }); }
   @Get(HTTP.portalHistory.path) @Header("Cache-Control", "no-store")
   portalHistory(@Param() params: unknown, @Query() query: unknown, @Body() body: unknown) { return this.invoke(principal => createPortalHttpHandlers(this.service.portal).portalHistory({ principal, params, query, body })); }
   @Post(HTTP.portalDraftSave.path) @HttpCode(200)
@@ -903,16 +1044,6 @@ export class MultimodalController {
   prepareCustomerPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "prepareCustomerPaymentOrder", who, params, body, query)); }
   @Post(HTTP.confirmCustomerPaymentOrder.path) @HttpCode(200)
   confirmCustomerPaymentOrder(@Param() params: unknown, @Body() body: unknown, @Query() query: unknown) { return this.invoke(who => invokeFinanceHttp(this.service, "confirmCustomerPaymentOrder", who, params, body, query)); }
-  @Get(HTTP.supportReplyDraftContext.path) @Header("Cache-Control", "no-store")
-  supportReplyDraftContext(@Param() params: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).context(who, params)); }
-  @Get(HTTP.supportReplyDraftPage.path) @Header("Cache-Control", "no-store")
-  supportReplyDraftPage(@Param() params: unknown, @Query() query: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).page(who, params, query)); }
-  @Get(HTTP.supportReplyDraftDetail.path) @Header("Cache-Control", "no-store")
-  supportReplyDraftDetail(@Param() params: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).detail(who, params)); }
-  @Post(HTTP.saveSupportReplyDraft.path) @HttpCode(200)
-  saveSupportReplyDraft(@Body() body: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).save(who, body)); }
-  @Post(HTTP.sendSupportReplyDraft.path) @HttpCode(200)
-  sendSupportReplyDraft(@Body() body: unknown) { return this.invoke(who => createSupportReplyDraftHttpHandlers(this.service.supportReplyDrafts).send(who, body)); }
   @Get(HTTP.customerMessages.path) @Header("Cache-Control", "no-store")
   customerMessages(@Query() query: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerMessages(who, query)); }
   @Get(HTTP.customerMessage.path) @Header("Cache-Control", "no-store")
@@ -941,23 +1072,105 @@ export class MultimodalController {
   customerSubscriptionOperation(@Param() params: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSubscriptionOperation(who, params)); }
   @Get(HTTP.customerSupportOperation.path) @Header("Cache-Control", "no-store")
   customerSupportOperation(@Param() params: unknown) { return this.invoke(who => createCustomerCommunicationHttpHandlers(this.service.customerCommunications).customerSupportOperation(who, params)); }
+  @Post(HTTP.attachmentInvoiceList.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceList(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceList", body)); }
+  @Post(HTTP.attachmentCloseoutList.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutList(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutList", body)); }
+  @Post(HTTP.attachmentMerchantList.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantList(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantList", body)); }
+  @Post(HTTP.attachmentPortalList.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalList(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalList", body)); }
+  @Post(HTTP.attachmentClientPortalList.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalList(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalList", body)); }
+  @Post(HTTP.attachmentClientInvoiceList.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientInvoiceList(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientInvoiceList", body)); }
+  @Post(HTTP.attachmentInvoiceCreateUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceCreateUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceCreateUpload", body)); }
+  @Post(HTTP.attachmentInvoiceReadUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceReadUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceReadUpload", body)); }
+  @Post(HTTP.attachmentInvoiceReadUploadKey.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceReadUploadKey(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceReadUploadKey", body)); }
+  @Post(HTTP.attachmentInvoiceCompleteUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceCompleteUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceCompleteUpload", body)); }
+  @Post(HTTP.attachmentInvoiceInspect.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceInspect", body)); }
+  @Post(HTTP.attachmentInvoiceDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentInvoiceDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentInvoiceDownload", body)); }
+  @Post(HTTP.attachmentCloseoutCreateUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutCreateUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutCreateUpload", body)); }
+  @Post(HTTP.attachmentCloseoutReadUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutReadUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutReadUpload", body)); }
+  @Post(HTTP.attachmentCloseoutReadUploadKey.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutReadUploadKey(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutReadUploadKey", body)); }
+  @Post(HTTP.attachmentCloseoutCompleteUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutCompleteUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutCompleteUpload", body)); }
+  @Post(HTTP.attachmentCloseoutInspect.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutInspect", body)); }
+  @Post(HTTP.attachmentCloseoutDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentCloseoutDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentCloseoutDownload", body)); }
+  @Post(HTTP.attachmentMerchantCreateUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantCreateUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantCreateUpload", body)); }
+  @Post(HTTP.attachmentMerchantReadUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantReadUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantReadUpload", body)); }
+  @Post(HTTP.attachmentMerchantReadUploadKey.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantReadUploadKey(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantReadUploadKey", body)); }
+  @Post(HTTP.attachmentMerchantCompleteUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantCompleteUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantCompleteUpload", body)); }
+  @Post(HTTP.attachmentMerchantInspect.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantInspect", body)); }
+  @Post(HTTP.attachmentMerchantDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentMerchantDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentMerchantDownload", body)); }
+  @Post(HTTP.attachmentPortalCreateUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalCreateUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalCreateUpload", body)); }
+  @Post(HTTP.attachmentPortalReadUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalReadUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalReadUpload", body)); }
+  @Post(HTTP.attachmentPortalReadUploadKey.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalReadUploadKey(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalReadUploadKey", body)); }
+  @Post(HTTP.attachmentPortalCompleteUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalCompleteUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalCompleteUpload", body)); }
+  @Post(HTTP.attachmentPortalInspect.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalInspect", body)); }
+  @Post(HTTP.attachmentPortalDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentPortalDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentPortalDownload", body)); }
+  @Post(HTTP.attachmentClientPortalCreateUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalCreateUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalCreateUpload", body)); }
+  @Post(HTTP.attachmentClientPortalReadUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalReadUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalReadUpload", body)); }
+  @Post(HTTP.attachmentClientPortalReadUploadKey.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalReadUploadKey(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalReadUploadKey", body)); }
+  @Post(HTTP.attachmentClientPortalCompleteUpload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalCompleteUpload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalCompleteUpload", body)); }
+  @Post(HTTP.attachmentClientPortalInspect.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalInspect", body)); }
+  @Post(HTTP.attachmentClientPortalDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientPortalDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientPortalDownload", body)); }
+  @Post(HTTP.attachmentClientInvoiceInspect.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientInvoiceInspect(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientInvoiceInspect", body)); }
+  @Post(HTTP.attachmentClientInvoiceDownload.path) @HttpCode(200) @Header("Cache-Control", "private, no-store")
+  attachmentClientInvoiceDownload(@Body() body: unknown) { return this.invoke(who => invokeAttachmentHttp(this.service, who, "attachmentClientInvoiceDownload", body)); }
+  @Get(HTTP.portalClientMedia.path) @Header("Cache-Control", "private, no-store")
+  @Header("X-Content-Type-Options", "nosniff") @Header("Cross-Origin-Resource-Policy", "same-origin")
+  @SetMetadata(RAW_HTTP_RESPONSE, true)
+  portalClientMedia(@Param() params: unknown) {
+    return this.invoke(async who => {
+      const file = await this.service.readPortalMedia(who, params);
+      return new StreamableFile(file.content, { type: file.mimeType, length: file.sizeBytes,
+        disposition: `inline; filename*=UTF-8''${encodeURIComponent(file.fileName).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`)}` });
+    });
+  }
   private async invoke<T>(work: (who: CorePrincipal) => Promise<T>) {
-    try { return await work(this.principal.current()); }
-    catch (error) {
-      if (error instanceof z.ZodError) throw new HttpException({ code: "input_invalid", message: "请核对业务资料、日期及必填项" }, 400);
-      if (error instanceof MultimodalError) throw new HttpException({ code: error.code, message: error.message },
-        error.code === "denied" ? 403 : error.code === "not_found" ? 404 : 409);
-      throw error;
-    }
+    return invokeMultimodalHttp(this.principal, work);
   }
 }
 @Module({})
 export class MultimodalHttpModule {
   static registerFactory(options: { imports?: ModuleMetadata["imports"] } & Pick<FactoryProvider<MultimodalHttpApplication>, "inject" | "useFactory">): DynamicModule {
-    return { module: MultimodalHttpModule, imports: options.imports ?? [], controllers: [MultimodalController], providers: [
+    return { module: MultimodalHttpModule, imports: options.imports ?? [], controllers: [MultimodalController, WebsiteChannelController, ...MULTIMODAL_SUBDOMAIN_CONTROLLERS], providers: [
       { provide: applicationToken, inject: options.inject ?? [], useFactory: options.useFactory },
       { provide: MultimodalService, inject: [applicationToken], useFactory: (application: MultimodalHttpApplication) => application.service },
-      { provide: principalToken, inject: [applicationToken], useFactory: (application: MultimodalHttpApplication) => application.httpPrincipals }
+      { provide: MULTIMODAL_HTTP_SERVICE, useExisting: MultimodalService },
+      { provide: principalToken, inject: [applicationToken], useFactory: (application: MultimodalHttpApplication) => application.httpPrincipals },
+      ...MULTIMODAL_SUBDOMAIN_PROVIDERS
     ] };
   }
 }

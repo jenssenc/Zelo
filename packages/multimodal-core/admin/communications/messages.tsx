@@ -7,6 +7,8 @@ import { DatePicker, ListFilterItem, ActionButton, ListSection, RecordDetailLayo
 import { ShortCode, columnRole, MultimodalList, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
 import { Message, MessagePage, MessageTopic } from "../../src/communications/contracts";
 import { MessageSubscriptionsView } from "../../src/communications/http";
+import { smsDeliveryAction } from "./delivery";
+import { OriginalEventWorkItems } from "./work-items";
 import { at, CommunicationFeedback, destination, options, permit, topicLabels, useCommunicationNavigation, useCommunicationOperation } from "./shared";
 export function MessagesPage() {
   const { request, queryKey } = useCoreRequest(), { navigate, can } = useCommunicationNavigation();
@@ -83,6 +85,12 @@ export function MessageDetailPage() {
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原提交", execute: async () => { await operation.reconcile(); await query.refetch({ throwOnError: true }); } });
   else if (value && !value.readAt && operation.failure && !operation.receipt) actions.push({ id: "read", kind: "command", label: "标为已读", permissions: permit("messages:manage"), disabled: operation.busy, execute: markRead });
   if (can("support:read") && value?.source.kind === "support") actions.push({ id: "source", kind: "navigate", label: "查看原工单", to: destination("support-detail", { recordId: value.source.id }) });
+  if (value && query.isSuccess && !query.isFetching && !query.isPlaceholderData && query.fetchStatus === "idle"
+    && value.source.kind === "invoice_request_split" && value.enterpriseId) actions.push({
+      id: "invoice-split-source", kind: "navigate", label: "原开票申请与子申请", permissions: permit("invoices:read"),
+      to: destination("invoice-request-splits", { enterpriseId: value.enterpriseId, requestId: value.source.id })
+    });
+  if (value) actions.push(smsDeliveryAction(value.eventId));
   return <RecordDetailLayout title={value?.title ?? "消息详情"} onBack={() => navigate("messages")} header={<CorePage actions={actions}>{null}</CorePage>}>
     <CommunicationFeedback operation={operation} /><QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
       {value && <RecordFacts items={[{ key: "topic", label: "类别", value: topicLabels[value.topic] }, { key: "occurred", label: "业务发生", value: at(value.occurredAt) },
@@ -92,6 +100,8 @@ export function MessageDetailPage() {
         ...(value.importance ? [{ key: "importance", label: "重要程度", value: value.importance === "important" ? "重要" : "普通" }] : []),
         { key: "source", label: "原业务编号", value: value.source.id }, { key: "revision", label: "原业务版本", value: value.source.revision }]} />}
     </QueryState>
+    {value && !query.isFetching && <OriginalEventWorkItems origin={{ kind: "message", recordId: value.id, revision: value.revision }}
+      disabled={operation.busy || operation.unknown} />}
   </RecordDetailLayout>;
 }
 export function SubscriptionsPage() {

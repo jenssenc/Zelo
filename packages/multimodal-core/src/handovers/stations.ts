@@ -56,7 +56,10 @@ export class HandoverStations {
   async stay(context: HandoversContext, id: string, enterpriseId: string) {
     const stay = await this.workflow.get(context, "stay", id);
     if (stay.operatorEnterpriseId !== enterpriseId) handoverDenied("原存储任务不属于当前接收经营企业");
-    await this.workflow.receiver(context, stay.orderId, stay.node, enterpriseId, stay.receiverCommissionId, false, stay.projectTransfer?.receiver); return stay;
+    const source = await this.workflow.waybill(context, stay.waybillId);
+    if (stay.projectTransfer && stay.reverseTransfer || JSON.stringify(source.waybill.reverseExecution) !== JSON.stringify(stay.reverseTransfer?.source)
+      || stay.reverseTransfer && stay.reverseTransfer.receiverEnterpriseId !== enterpriseId) handoverDenied("原逆向存储来源与接收企业不符");
+    await this.workflow.receiver(context, stay.orderId, stay.node, enterpriseId, stay.receiverCommissionId, false, stay.reverseTransfer?.receiver ?? stay.projectTransfer?.receiver); return stay;
   }
   saveStay(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const command = SaveStationStay.parse(input), { workflow } = this;
@@ -65,14 +68,17 @@ export class HandoverStations {
       const { order, waybill, segment } = await workflow.waybill(context, command.waybillId);
       if (segment.to.id !== station.node.id || segment.to.version !== station.node.version || ["cancelled", "deleted", "completed"].includes(waybill.state)) planConflict("存储预告须关联到达本节点的原有效运单");
       await workflow.receiver(context, order.id, station.node, enterpriseId, command.receiverCommissionId, true, command.receiverExecution);
-      const projectTransfer = await workflow.transfer(context, waybill, enterpriseId, command.receiverCommissionId, command.receiverExecution);
+      const projectTransfer = await workflow.transfer(context, waybill, enterpriseId, command.receiverCommissionId, command.receiverExecution),
+        reverseTransfer = await workflow.reverseTransfer(context, waybill, enterpriseId, command.receiverCommissionId, command.receiverExecution);
       const previous = command.id ? await this.stay(context, command.id, enterpriseId) : undefined; expectPlanRevision(previous, command.expectedRevision);
       if (previous && (previous.state !== "draft" || previous.stationId !== station.id || previous.waybillId !== waybill.id
-        || JSON.stringify(previous.projectTransfer) !== JSON.stringify(projectTransfer))) planConflict("只能编辑原同场站同运单同执行关系的存储草稿");
+        || JSON.stringify(previous.projectTransfer) !== JSON.stringify(projectTransfer)
+        || JSON.stringify(previous.reverseTransfer) !== JSON.stringify(reverseTransfer))) planConflict("只能编辑原同场站同运单同执行关系的存储草稿");
       stationWindow(station, command.from, command.until); stationCapacity(station, command.reservedCapacity);
       if (!command.reservedCapacity.some(value => compare(decimal(value.quantity), exact(0n)) > 0)) planConflict("存储预留须有真实占用维度");
       const value = StationStaySchema.parse({ ...workflow.stamp(context, previous), enterpriseId: order.enterpriseId, operatorEnterpriseId: enterpriseId, orderId: order.id,
-        stationId: station.id, stationRevision: station.revision, node: station.node, state: "draft", waybillId: waybill.id, receiverCommissionId: command.receiverCommissionId, ...(projectTransfer ? { projectTransfer } : {}),
+        stationId: station.id, stationRevision: station.revision, node: station.node, state: "draft", waybillId: waybill.id, receiverCommissionId: command.receiverCommissionId,
+        ...(projectTransfer ? { projectTransfer } : {}), ...(reverseTransfer ? { reverseTransfer } : {}),
         from: command.from, until: command.until, locationCode: command.locationCode, reservedCapacity: command.reservedCapacity, occupiedCapacity: [], handoverId: null, positionIds: [],
         receivedAt: null, releasedAt: null, qualificationEvidence: [], evidence: command.evidence });
       await context.store.handovers.save({ kind: "stay", value }, command.expectedRevision);
@@ -85,7 +91,7 @@ export class HandoverStations {
       const previous = await this.stay(context, id, enterpriseId); expectPlanRevision(previous, command.expectedRevision);
       if (previous.state !== "draft") planConflict("只能提交原存储草稿");
       const station = await this.station(context, previous.stationId, enterpriseId); expectPlanRevision(station, previous.stationRevision);
-      await workflow.receiver(context, previous.orderId, station.node, enterpriseId, previous.receiverCommissionId, true, previous.projectTransfer?.receiver);
+      await workflow.receiver(context, previous.orderId, station.node, enterpriseId, previous.receiverCommissionId, true, previous.reverseTransfer?.receiver ?? previous.projectTransfer?.receiver);
       const { order, waybill } = await workflow.waybill(context, previous.waybillId);
       if (order.payload.kind !== "transport") planConflict("原运单缺少运输货物");
       const lines = order.payload.cargo.filter(value => waybill.cargo.some(row => row.lineId === value.lineId));
@@ -98,10 +104,12 @@ export class HandoverStations {
     });
   }
   async receiveIn(context: HandoversContext, handover: Handover, accepted: Handover["accepted"], receivedAt: string, positionIds: string[]) {
+    if (!handover.stationStayId || handover.directTarget) return planConflict("场站实收须沿原存储预留");
     const previous = await this.stay(context, handover.stationStayId, handover.receiverEnterpriseId), station = await this.station(context, previous.stationId, previous.operatorEnterpriseId);
     if (previous.state !== "reserved" || previous.waybillId !== handover.waybillId || previous.receiverCommissionId !== handover.receiverCommissionId
       || previous.node.id !== handover.node.id || previous.node.version !== handover.node.version || previous.orderId !== handover.orderId
-      || JSON.stringify(previous.projectTransfer) !== JSON.stringify(handover.projectTransfer)) planConflict("实收须沿本次接收方同运单、节点和执行依据的原存储预留");
+      || JSON.stringify(previous.projectTransfer) !== JSON.stringify(handover.projectTransfer)
+      || JSON.stringify(previous.reverseTransfer) !== JSON.stringify(handover.reverseTransfer)) planConflict("实收须沿本次接收方同运单、节点和执行依据的原存储预留");
     expectPlanRevision(station, previous.stationRevision); stationWindow(station, receivedAt, previous.until);
     const tasks = await context.store.handovers.stationRecords(station.id, "task");
     for (const line of accepted) {
@@ -126,6 +134,7 @@ export class HandoverStations {
     await context.store.handovers.save({ kind: "stay", value }, previous.revision); return value;
   }
   async reverseIn(context: HandoversContext, handover: Handover) {
+    if (!handover.stationStayId || handover.directTarget) return planConflict("场站更正须沿原存储预留");
     const previous = await this.stay(context, handover.stationStayId, handover.receiverEnterpriseId);
     if (previous.handoverId !== handover.id || !["received", "released"].includes(previous.state)) planConflict("原实收存储占用不符");
     const tasks = await context.store.handovers.stationRecords(previous.stationId, "task");

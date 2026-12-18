@@ -42,6 +42,9 @@ const versionCommand = { operationId: Id, id: Id.optional(), expectedRevision: E
 export const SaveTaxProfile = TaxProfileFields.extend(versionCommand).strict();
 export const ChangeBillingVersionState = z.object({ operationId: Id, expectedRevision: Revision,
   decision: z.enum(["publish", "retire", "delete"]), evidence: BillingEvidence }).strict();
+export const ChangePricingRuleVersionState = ChangeBillingVersionState.extend({
+  retireAt: z.string().datetime().nullable().optional()
+}).strict();
 
 export const BillingTier = z.object({ upTo: BillingDecimal.nullable(), unitPrice: BillingDecimal }).strict();
 export const BillingPricing = z.discriminatedUnion("kind", [
@@ -63,7 +66,8 @@ export const PricingSnapshotSchema = z.object({ format: z.literal("multimodal-bi
   charge: ChargeDefinitionSchema, tax: TaxProfileSchema, seller: BillingSellerSnapshot }).strict();
 export type PricingSnapshot = z.infer<typeof PricingSnapshotSchema>;
 export const PricingRuleSchema = PricingRuleFields.extend({ ...stamp, version: Revision, state: BillingVersionState,
-  snapshot: PricingSnapshotSchema.nullable(), publishedAt: z.string().datetime().nullable(), publishedBy: PlatformId.nullable() }).strict();
+  snapshot: PricingSnapshotSchema.nullable(), publishedAt: z.string().datetime().nullable(), publishedBy: PlatformId.nullable(),
+  retireAt: z.string().datetime().nullable().optional() }).strict();
 export type PricingRule = z.infer<typeof PricingRuleSchema>;
 export const SavePricingRule = PricingRuleFields.extend(versionCommand).strict();
 

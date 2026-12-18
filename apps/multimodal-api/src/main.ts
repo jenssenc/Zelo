@@ -15,12 +15,12 @@ export async function bootstrapMultimodal(select: (lock: ReturnType<typeof CoreD
   const lock = CoreDeploymentLockSchema.parse(JSON.parse(readFileSync(process.env.CORE_DEPLOYMENT_LOCK, "utf8")));
   if (lock.platform.versions.node !== process.versions.node || lock.platform.versions.contract !== CORE_CONTRACT_VERSION)
     throw new Error(`多式联运部署锁须与当前 Node ${process.versions.node} 和 Core 合同 ${CORE_CONTRACT_VERSION} 一致`);
-  process.env.PLATFORM_DATA_SOURCE = "mysql";
+  process.env.PLATFORM_DATA_SOURCE = "postgres";
   const port = Number(process.env.API_PORT ?? 3000);
   const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
   if (!Number.isSafeInteger(trustProxyHops) || trustProxyHops < 0) throw new Error("TRUST_PROXY_HOPS 须为非负整数");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("API_PORT必须为1-65535整数");
-  const app = await NestFactory.create(await select(lock) as Parameters<typeof NestFactory.create>[0]);
+  const app = await NestFactory.create(await select(lock) as Parameters<typeof NestFactory.create>[0], { rawBody: true });
   try {
     // 只按部署方声明的代理跳数解析客户端地址；缺省不采信转发头。
     if (trustProxyHops > 0) app.getHttpAdapter().getInstance().set("trust proxy", trustProxyHops);

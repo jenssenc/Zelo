@@ -7,7 +7,6 @@ import dayjs, { type Dayjs } from "dayjs";
 import { PartyPage } from "@rental-os/multimodal-core/contracts";
 import { PricingRulePage } from "../../src/billing/contracts";
 import { TransportPage, type ResourceType, type TransportKind, type TransportReference } from "../../src/transport-resources/contracts";
-import { InlineControls, RepeaterAddButton, RepeaterFooter, RepeaterRemoveButton } from "../list-ui";
 import { modeLabels, options, unitLabels, useTransportNavigation } from "./shared";
 
 export function ReferenceSelect({ value, onChange, kind, enterpriseId, disabled, label, resourceType, multiple = false }: {
@@ -23,13 +22,13 @@ export function ReferenceSelect({ value, onChange, kind, enterpriseId, disabled,
     .map(row => ({ value: `${row.id}:${row.revision}`, label: `${row.title} · 版本 ${row.revision}` }));
   for (const ref of selected) if (!choices.some(choice => choice.value === `${ref.id}:${ref.version}`)) choices.push({ value: `${ref.id}:${ref.version}`, label: `已保存引用 · ${ref.id} · 版本 ${ref.version}` });
   const decode = (key: string): TransportReference => { const [id, version] = key.split(":"); return { id, version: Number(version) }; };
-  return <><InlineControls><Input value={search} disabled={disabled} placeholder={`搜索${label}`} aria-label={`搜索${label}`} allowClear
+  return <><Input value={search} disabled={disabled} placeholder={`搜索${label}`} aria-label={`搜索${label}`} allowClear
     onChange={event => { setSearch(event.target.value); setOffset(0); }} />
     <Select placeholder={resourceType && !choices.length && !query.isFetching ? `本页无可选${label}` : `选择${label}`} aria-label={label} disabled={disabled || Boolean(query.error)} allowClear mode={multiple ? "multiple" : undefined} showSearch={false}
       value={multiple ? selected.map(ref => `${ref.id}:${ref.version}`) : selected[0] ? `${selected[0].id}:${selected[0].version}` : undefined} options={choices}
       onChange={(next: string | string[] | undefined) => onChange?.(multiple ? (Array.isArray(next) ? next : []).map(decode) : typeof next === "string" ? decode(next) : null)} />
     <Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页</Button>
-    <Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页</Button></InlineControls>
+    <Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页</Button>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState></>;
 }
 export function DirectorySelect({ value, onChange, enterpriseId, kind, disabled }: {
@@ -48,13 +47,13 @@ export function DirectorySelect({ value, onChange, enterpriseId, kind, disabled 
   const choices = (query.error ? [] : query.data?.rows ?? []).map(row => ({ value: "version" in row ? `${row.id}:${row.version}` : row.id,
     label: "legalName" in row ? row.legalName : `${row.name} · 版本 ${row.version}` }));
   if (key && !choices.some(choice => choice.value === key)) choices.push({ value: key, label: `已保存关联 · ${key}` });
-  return <><InlineControls><Input aria-label={kind === "carrier" ? "搜索承运商" : "搜索销售规则"} placeholder={allowed ? "按名称搜索" : "当前账号没有目录读取权限"}
+  return <><Input aria-label={kind === "carrier" ? "搜索承运商" : "搜索销售规则"} placeholder={allowed ? "按名称搜索" : "当前账号没有目录读取权限"}
     value={search} disabled={disabled || !allowed} onChange={event => { setSearch(event.target.value); setOffset(0); }} />
     <Select value={key} options={choices} allowClear disabled={disabled || !allowed || Boolean(query.error)} onChange={(next: string | undefined) => {
       if (!next) onChange?.(null); else if (kind === "carrier") onChange?.(next); else { const [id, version] = next.split(":"); onChange?.({ id, version: Number(version) }); }
     }} />
     <Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页</Button>
-    <Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页</Button></InlineControls>
+    <Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页</Button>
     {allowed && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState>}</>;
 }
 
@@ -94,8 +93,8 @@ export function CapacityFields({ disabled }: { disabled: boolean }) {
     <Form.List name={["data", "capacities"]}>{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`容量 ${field.name + 1}`}>
       <Form.Item name={[field.name, "unit"]} label="单位" rules={[{ required: true }]}><Select disabled={disabled} options={options(unitLabels)} /></Form.Item>
       {quantityField([field.name, "declared"], "登记总量或份额", disabled)}{quantityField([field.name, "confirmed"], "已确认容量", disabled)}
-      <RepeaterFooter><RepeaterRemoveButton disabled={disabled} onClick={() => remove(field.name)}>移除本项容量</RepeaterRemoveButton></RepeaterFooter>
-    </FormSection>)}<RepeaterAddButton disabled={disabled || fields.length >= 7} onClick={() => add({ unit: undefined, declared: null, confirmed: null })}>添加容量单位</RepeaterAddButton></>}</Form.List>
+      <Button disabled={disabled} onClick={() => remove(field.name)}>移除本项容量</Button>
+    </FormSection>)}<Button disabled={disabled || fields.length >= 7} onClick={() => add({ unit: undefined, declared: null, confirmed: null })}>添加容量单位</Button></>}</Form.List>
   </FormSection>;
 }
 export function RouteFields({ disabled }: { disabled: boolean }) {
@@ -106,10 +105,8 @@ export function RouteFields({ disabled }: { disabled: boolean }) {
       <Form.Item name={[field.name, "mode"]} label="运输方式" rules={[{ required: true }]}><Select disabled={disabled} options={options(modeLabels)} /></Form.Item>
       {numericField([field.name, "travelMinutes"], "预计运输时长（分钟）", disabled)}{numericField([field.name, "handlingMinutes"], "作业及衔接时长（分钟）", disabled)}
       {quantityField([field.name, "distanceKm"], "距离（千米）", disabled)}
-      <RepeaterFooter>
-        <Button size="small" disabled={disabled || field.name === 0} onClick={() => move(field.name, field.name - 1)}>向前移动</Button>
-        <RepeaterRemoveButton disabled={disabled} onClick={() => remove(field.name)}>移除运输段</RepeaterRemoveButton>
-      </RepeaterFooter>
-    </FormSection>)}<RepeaterAddButton disabled={disabled || fields.length >= 30} onClick={() => add({ from: null, to: null, mode: undefined, travelMinutes: null, handlingMinutes: null, distanceKm: null })}>添加运输段</RepeaterAddButton></>}</Form.List>
+      <Button disabled={disabled || field.name === 0} onClick={() => move(field.name, field.name - 1)}>向前移动</Button>
+      <Button disabled={disabled} onClick={() => remove(field.name)}>移除运输段</Button>
+    </FormSection>)}<Button disabled={disabled || fields.length >= 30} onClick={() => add({ from: null, to: null, mode: undefined, travelMinutes: null, handlingMinutes: null, distanceKm: null })}>添加运输段</Button></>}</Form.List>
   </FormSection>;
 }

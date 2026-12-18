@@ -1,9 +1,10 @@
 /** 票据HTTP显式入口；权限分别控制申请、人工审核、外部真实登记、匹配与税务事实。 */
 import { z } from "zod";
 import { ConfirmInvoiceBasis, InvoiceBasisPreparationSchema, InvoiceBasisHistorySchema, ConfirmRedInformation, PrepareInvoiceDecision, ReviewInvoiceDecision, InvoiceBasisSchema, InvoiceBookPage, InvoiceDetailSchema, InvoiceId, InvoiceQuery,
-  InvoiceQuotaSchema, InvoiceRequestExportSchema, InvoiceRequestPage, InvoiceRequestSchema, MatchInvoice, MatchCorrectedInvoice, RecordInvoiceEvent, RedInvoiceQuotaSchema,
+  InvoiceRequestExportSchema, InvoiceRequestPage, InvoiceRequestSchema, MatchInvoice, MatchCorrectedInvoice, RecordInvoiceEvent, RedInvoiceQuotaSchema,
   RegisterExternalInvoice, ResolveInvoiceCorrection, SaveInvoiceCorrectionRequest, SaveInvoiceRequest, InvoiceObservationPage, InvoiceObservationSchema, ResolveInvoiceObservation, type InvoicePermission } from "./contracts";
 import { InvoiceReceiptSchema } from "./receipts";
+import { InvoiceQuotaReadSchema } from "./quota-read-contracts";
 const scope = z.object({ enterpriseId: InvoiceId }).strict(), record = scope.extend({ recordId: InvoiceId });
 const business = { purpose: "business", startsNewBusiness: false } as const;
 type InvoiceRoute = { purpose: "business"; startsNewBusiness: false; method: "GET" | "POST"; path: string; permission: InvoicePermission;
@@ -31,7 +32,7 @@ export const MULTIMODAL_INVOICE_HTTP: Readonly<Record<InvoiceHttpRouteId, Invoic
   confirmRedInformation: { ...business, method: "POST", path: "enterprises/:enterpriseId/invoices/requests/:recordId/red-information", permission: "invoices:review", summary: "登记官方红字信息确认事实", params: record, body: ConfirmRedInformation, response: InvoiceReceiptSchema },
   invoiceRequestExport: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/requests/:recordId/export", permission: "invoices:read", summary: "导出已审核开票资料而非税务发票", params: record, response: InvoiceRequestExportSchema },
   invoiceBasis: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/basis/:recordId", permission: "invoices:read", summary: "读取原实际费用开票依据", params: record, response: InvoiceBasisSchema },
-  invoiceQuota: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/quotas/:recordId", permission: "invoices:read", summary: "读取费用蓝票额度及负值待红冲差异", params: record, response: InvoiceQuotaSchema },
+  invoiceQuota: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/quotas/:recordId", permission: "invoices:read", summary: "读取费用蓝票额度、争议上限及负值差异", params: record, response: InvoiceQuotaReadSchema },
   redInvoiceQuota: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/red-quotas/:recordId", permission: "invoices:read", summary: "读取原蓝票行可红冲额及在途占用", params: record, response: RedInvoiceQuotaSchema },
   invoiceBooks: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/books", permission: "invoices:read", summary: "查询本企业销项及供应商来票账簿", params: scope, query: InvoiceQuery, response: InvoiceBookPage },
   invoiceBook: { ...business, method: "GET", path: "enterprises/:enterpriseId/invoices/books/:recordId", permission: "invoices:read", summary: "读取真实原票匹配历史和税务事实", params: record, response: InvoiceDetailSchema },

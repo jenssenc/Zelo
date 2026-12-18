@@ -8,12 +8,15 @@ import { Alert, Button, CorePage, DataTableText, useCoreRequest } from "@rental-
 import { CardFacts, CardSection, ListFilterItem, SearchField, Select, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { Id } from "../../src/enterprise-contracts";
-import { HandoverSchema, QualitySchema, HandoversPage, HandoversQuery, type HandoverRecord, type HandoverRecordKind } from "../../src/handovers/contracts";
+import { HandoverSchema, PickupHandoverSchema, QualitySchema, HandoversPage, HandoversQuery, type HandoverRecord, type HandoverRecordKind } from "../../src/handovers/contracts";
 import { StationSchema, StationStaySchema, StationTaskSchema } from "../../src/handovers/station-contracts";
 import { HandoverDetailPage } from "./detail";
 import { HandoverEditorPage } from "./editor";
+import { DirectTransferLoadPage, DirectTransferSourcePage } from "./direct-transfer";
+import { PickupHandoverSuccessorsPage } from "./pickup-successors";
 import { createLabels, destination, handoverProgress, handoverRole, handoverStatus, kinds, permit, recordTitle, states, useHandoverNavigation } from "./shared";
 import { useEnterpriseWorkAccess } from "../directory-shared";
+import { executionLabel } from "./project-selection";
 import {
   CardDividerRow,
   CardMetaList,
@@ -48,7 +51,7 @@ function handlingTimes(record: HandoverRecord): [string, string] {
   return [shortAt(record.value.occurredAt), shortAt(record.value.receivedAt, "未接收")];
 }
 
-const kindStates = { handover: HandoverSchema.shape.state.options, quality: QualitySchema.shape.state.options, station: StationSchema.shape.state.options,
+const kindStates = { pickup_handover: PickupHandoverSchema.shape.state.options, handover: HandoverSchema.shape.state.options, quality: QualitySchema.shape.state.options, station: StationSchema.shape.state.options,
   stay: StationStaySchema.shape.state.options, task: StationTaskSchema.shape.state.options };
 type Filters = { orderId: string; waybillId: string; stationId: string };
 const emptyFilters: Filters = { orderId: "", waybillId: "", stationId: "" };
@@ -72,8 +75,8 @@ function EnterpriseHandovers({ enterpriseId, direct }: { enterpriseId: string; d
   const { request, queryKey } = useCoreRequest(), { navigate } = useHandoverNavigation(), [kind, setKind] = useMultimodalListState<HandoverRecordKind>([...queryKey, enterpriseId], "handover-tab", "handover");
   const scope = [...queryKey, enterpriseId, kind];
   const { allowed, active } = useEnterpriseWorkAccess(enterpriseId, "dispatch");
-  const timeLabel = ({ handover: "交出 / 接收", quality: "检验 / 登记", station: "联系人 / 经营时段", stay: "进场 / 离场", task: "计划开始 / 结束" })[kind];
-  const progressLabel = ({ handover: "货项 / 差异", quality: "检验与隔离", station: "仓储 / 作业能力", stay: "预留 / 占用", task: "计划 / 已报量" })[kind];
+  const timeLabel = ({ pickup_handover: "交出 / 接收", handover: "交出 / 接收", quality: "检验 / 登记", station: "联系人 / 经营时段", stay: "进场 / 离场", task: "计划开始 / 结束" })[kind];
+  const progressLabel = ({ pickup_handover: "货项 / 差异", handover: "货项 / 差异", quality: "检验与隔离", station: "仓储 / 作业能力", stay: "预留 / 占用", task: "计划 / 已报量" })[kind];
   const [offset, setOffset] = useMultimodalListState(scope, "offset", 0), [limit, setLimit] = useMultimodalListState(scope, "limit", 20);
   const [storedState, storeState] = useMultimodalListState<string | null>(scope, "state", null);
   const state = storedState ?? undefined, setState = (value?: string) => storeState(value ?? null);
@@ -143,11 +146,10 @@ function EnterpriseHandovers({ enterpriseId, direct }: { enterpriseId: string; d
         {fields.map(name => <ListFilterItem key={name} kind={name === "orderId" ? "search" : "filter"} label={labels[name]} width="field" active={!!filters[name]}>
           <SearchField label={labels[name]} value={input[name]} placeholder={`完整${labels[name]}`} onValueChange={value => setDraft({ key: identity, input: { ...input, [name]: value } })} onSearch={applyFilters} />
         </ListFilterItem>)}
-
         {fields.some(name => input[name] !== filters[name]) && <Button onClick={applyFilters}>查询</Button>}
         {(state || fields.some(name => filters[name] || input[name])) && <Button data-list-filter-reset="" onClick={() => { setDraft(undefined); setFilters(emptyFilters); setState(undefined); setOffset(0); }}>清除筛选</Button>}
       </>} columns={[
-        { title: ({ handover: "接收方 / 交接号", quality: "检验人 / 记录号", station: "场站名称 / 编号", stay: "库位 / 预留号", task: "作业 / 任务号" })[kind], key: "record", ...columnRole.primary(194), render: (_, record) => <DataTableText primary={primaryName(record)} secondary={<ShortCode value={record.value.id} />} /> },
+        { title: ({ handover: "接收方 / 交接号", pickup_handover: "接收方 / 交出号", quality: "检验人 / 记录号", station: "场站名称 / 编号", stay: "库位 / 预留号", task: "作业 / 任务号" })[kind], key: "record", ...columnRole.primary(194), render: (_, record) => <DataTableText primary={primaryName(record)} secondary={<ShortCode value={record.value.id} />} /> },
         { title: timeLabel, key: "handling", ...columnRole.dateTime(148), render: (_, row) => {
             const [primary, secondary] = handlingTimes(row);
             return <DataTableText primary={primary} secondary={secondary} />;
@@ -162,6 +164,10 @@ function EnterpriseHandovers({ enterpriseId, direct }: { enterpriseId: string; d
         ...(kind === "stay" ? [{ title: "预约时段", key: "reservation", ...columnRole.dateTime(148), render: (_: unknown, row: HandoverRecord) => row.kind === "stay" && <DataTableText
           primary={shortAt(row.value.from)} secondary={shortAt(row.value.until)} /> }] : []),
         { title: kind === "station" ? "公共节点" : "合同编号", key: "order", ...columnRole.code(142), render: (_, record) => <ShortCode value={record.kind === "station" ? record.value.node.id : record.value.orderId} /> },
+        ...(["handover", "stay", "task"].includes(kind) ? [{ title: "接收项目 / 执行方式", key: "project", ...columnRole.text(176), render: (_: unknown, record: HandoverRecord) => {
+          const transfer = "projectTransfer" in record.value ? record.value.projectTransfer : undefined;
+          return transfer ? <DataTableText primary={<ShortCode value={transfer.receiver.projectId} />} secondary={`v${transfer.receiver.planVersion} · ${executionLabel(transfer.receiver)}`} /> : "—";
+        } }] : []),
         { title: "本方角色", key: "role", ...columnRole.compact(123), render: (_, record) => handoverRole(record, enterpriseId) },
         { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },
         { title: "操作", ...columnRole.actions(82), render: (_, record) => <RowActions><RowAction disabled={query.isFetching || Boolean(query.error)} onClick={() => navigate("handovers-detail", { enterpriseId, kind: record.kind, recordId: record.value.id })}>详情</RowAction></RowActions> },
@@ -172,6 +178,13 @@ export function handoverPages(): CoreAdminContribution<ComponentType>["pages"] {
   return [
     { id: "handovers", path: "/handovers", title: "交接与场站", permissions: permit("handovers:read"), component: HandoversHomePage },
     { id: "handovers-enterprise", path: "/handovers/enterprises/:enterpriseId", title: "企业交接与场站", parent: "handovers", permissions: permit("handovers:read"), component: EnterpriseHandoversPage },
+    { id: "direct-transfer-source", path: "/handovers/enterprises/:enterpriseId/direct-source/:recordId", title: "直接过驳交出", parent: "handovers",
+      permissions: [...permit("handovers:read"), ...permit("handovers:manage")], component: DirectTransferSourcePage },
+    { id: "direct-transfer-source-edit", path: "/handovers/enterprises/:enterpriseId/direct-source/:recordId/:handoverId", title: "修改过驳交出", parent: "handovers",
+      permissions: [...permit("handovers:read"), ...permit("handovers:manage")], component: DirectTransferSourcePage },
+    { id: "direct-transfer-load", path: "/handovers/enterprises/:enterpriseId/direct-load/:recordId", title: "直接过驳实收与装载", parent: "handovers",
+      permissions: [...permit("handovers:read"), ...permit("handovers:confirm"), ...permit("waybills:read"), ...permit("waybills:manage"), ...permit("waybills:execute")], component: DirectTransferLoadPage },
+    { id: "handovers-pickup-successors", path: "/handovers/enterprises/:enterpriseId/pickup-successors/:sourceId", title: "本方保管货物后继交出", parent: "handovers", permissions: permit("handovers:read"), component: PickupHandoverSuccessorsPage },
     { id: "handovers-detail", path: "/handovers/enterprises/:enterpriseId/:kind/:recordId", title: "交接与场站办理", parent: "handovers", permissions: permit("handovers:read"), component: HandoverDetailPage },
     { id: "handovers-edit", path: "/handovers/enterprises/:enterpriseId/edit/:kind/:recordId", title: "准备交接与场站资料", parent: "handovers", permissions: permit("handovers:read"), component: HandoverEditorPage },
     { id: "handovers-prepare", path: "/handovers/enterprises/:enterpriseId/prepare/:kind/:sourceId", title: "沿原资料准备草稿", parent: "handovers", permissions: permit("handovers:read"), component: HandoverEditorPage }

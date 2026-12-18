@@ -10,7 +10,8 @@ export interface BenefitsRepository {
   rules(enterpriseId: string, query: BenefitsQuery): Promise<{ rows: BenefitRule[]; total: number }>;
   publishedRules(enterpriseId: string): Promise<BenefitRule[]>;
   rule(enterpriseId: string, id: string): Promise<BenefitRule | undefined>;
-  latestRule(enterpriseId: string, code: string, releasedOnly?: boolean): Promise<BenefitRule | undefined>;
+  /** releasedAt只用于已发布／停用版本的发行选择；未来版本不提前替代，已生效后继停用也不恢复旧发行。 */
+  latestRule(enterpriseId: string, code: string, releasedOnly?: boolean, releasedAt?: Date): Promise<BenefitRule | undefined>;
   saveRule(value: BenefitRule, expectedRevision: number): Promise<void>;
   coupons(enterpriseId: string, query: BenefitsQuery, recipientId?: string): Promise<{ rows: CouponIssue[]; total: number }>;
   coupon(enterpriseId: string, id: string): Promise<CouponIssue | undefined>;
@@ -66,8 +67,14 @@ export interface BenefitSuggestionFacts {
   state: "approved" | "revoked"; evidence: string;
 }
 export interface BenefitsSources {
+  /** 原报价和已成交订单的当前读取权威；只核原身份关联，不重算历史金额或要求仍可新增业务。 */
+  reservation(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string,
+    reference: Pick<BenefitReservation, "quoteId" | "customerId" | "orderId" | "orderKind">): Promise<{
+      tenantId: string; enterpriseId: string; quoteId: string; customerId: string; orderId: string | null; orderKind: BenefitReservation["orderKind"]
+    } | undefined>;
   eligibleRoute(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, routeId: string): Promise<boolean>;
-  quote(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, quoteId: string): Promise<BenefitQuoteFacts | undefined>;
+  /** retirement 只供同事务释放已失效报价的原占用，不用于客户读取、试算或接受。 */
+  quote(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, quoteId: string, purpose?: "retirement"): Promise<BenefitQuoteFacts | undefined>;
   acceptance(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, quoteId: string): Promise<BenefitAcceptanceFacts | undefined>;
   cancellation(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, sourceId: string): Promise<BenefitCancellationFacts | undefined>;
   suggestion(store: BenefitsStore, access: BenefitsAccess, enterpriseId: string, suggestionId: string): Promise<BenefitSuggestionFacts | undefined>;

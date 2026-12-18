@@ -45,7 +45,7 @@ async function resolveProjectExecutionIn(workflow: ProjectPlansWorkflow, context
   } else {
     const { projectId, configurationRevision, scopeId, scopeRevision } = order.projectScope!;
     const original = await context.store.transportPlans.get("commission", reference.basis.id);
-    if (!original || original.tenantId !== project.tenantId || original.enterpriseId !== order.enterpriseId || original.orderId !== order.id
+    if (!original || original.reverseExecution || original.tenantId !== project.tenantId || original.enterpriseId !== order.enterpriseId || original.orderId !== order.id
       || original.planId !== plan.id || original.segmentId !== segment.id || original.version !== reference.basis.version || !original.issuedAt
       || (original.supplierEnterpriseId ?? original.enterpriseId) !== executorEnterpriseId
       || JSON.stringify(original.projectScope) !== JSON.stringify(ProjectShareReference.parse({ projectId, configurationRevision, scopeId, scopeRevision }))) planDenied("本次执行没有该企业真实获发的项目委托版本");

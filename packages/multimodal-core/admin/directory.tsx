@@ -175,25 +175,20 @@ function PartyDetailPage({ kind }: { kind?: Party["kind"] }) {
     { id: "accounts", kind: "navigate" as const, label: "收付款账户", permissions: permit("accounts:read"), to: destination("accounts", subject) },
     ...(value.kind === "customer" ? [{ id: "members", kind: "navigate" as const, label: "客户成员", permissions: permit("customer-members:read"), to: destination("customer-members", subject) }]
       : !value.linkedEnterpriseId ? [{ id: "link", kind: "navigate" as const, label: "关联已入驻物流企业", permissions: permit("parties:manage"), to: destination("carrier-link", { ...subject, recordId: partyId }) }] : [])]);
+  if (value?.kind === "customer" && value.entityKind === "organization" && value.registrationCode && !value.linkedEnterpriseId)
+    actions.push({ id: "link-customer", kind: "navigate", label: "核验关联采购企业", permissions: permit("parties:manage"),
+      to: destination("customer-link", { ...subject, recordId: partyId }) });
   if (value?.kind === "customer" && value.entityKind === "organization")
     actions.push({ id: "addresses", kind: "navigate", label: "组织地址簿", permissions: permit("addresses:read"),
       to: destination("customer-addresses", { enterpriseId, customerId: partyId }) });
   return <RecordDetailLayout title={value?.legalName ?? "主体资料"} onBack={() => navigate(back.pageId, back.params)}
     header={<CorePage title={value?.legalName ?? "主体资料"} actions={actions}>{null}</CorePage>} status={value && <DirectoryStatus state={value.state} />}
-    facts={value ? [
-      { key: "code", label: "信用代码", value: <TabularText>{value.registrationCode ?? "自然人客户"}</TabularText> },
-      { key: "contact", label: "联系人", value: value.contactName },
-      { key: "phone", label: "联系电话", value: <TabularText>{value.contactPhone}</TabularText> },
-      { key: "updatedAt", label: "最近更新", value: <TabularText>{shortAt(value.updatedAt)}</TabularText> }
-    ] : undefined}>
+    facts={value ? [{ key: "code", label: "信用代码", value: value.registrationCode ?? "自然人客户" }, { key: "contact", label: "联系人", value: value.contactName }, { key: "phone", label: "联系电话", value: value.contactPhone }] : undefined}>
     <QueryState loading={query.isPending} error={error} onRetry={() => query.refetch({ throwOnError: true })}>{value && <RecordDetailStack>
-      <ListSection title={value.kind === "customer" ? "客户资料" : "合作资料"}><RecordFacts items={[
-        { key: "entityKind", label: "主体性质", value: value.entityKind === "individual" ? "自然人" : "企业主体" },
-        { key: "source", label: "资料来源", value: value.kind === "carrier" && !value.linkedEnterpriseId ? "外部企业、人工代录" : "人工登记" },
+      <ListSection title={value.kind === "customer" ? "客户资料" : "合作资料"}><RecordFacts items={[{ key: "address", label: "联系地址", value: value.address, wide: true },
         ...(value.kind === "carrier" ? [{ key: "scopes", label: "服务范围", value: value.serviceScopes.map(scope => scopeLabels[scope]).join("、") || "未登记" }] : []),
-        ...(value.kind === "carrier" || value.linkedEnterpriseId ? [{ key: "link", label: value.kind === "carrier" ? "关联的物流企业" : "关联采购企业", value: value.linkedEnterpriseId ? <ShortCode value={value.linkedEnterpriseId} /> : "未关联" }] : []),
-        { key: "address", label: "联系地址", value: value.address, wide: true },
-      ]} /></ListSection>
+        { key: "source", label: "资料来源", value: value.kind === "carrier" && !value.linkedEnterpriseId ? "外部企业、人工代录" : "人工登记" },
+        ...(value.kind === "carrier" || value.linkedEnterpriseId ? [{ key: "link", label: value.kind === "carrier" ? "关联的物流企业" : "关联采购企业", value: value.linkedEnterpriseId ?? "未关联", wide: true }] : [])]} /></ListSection>
       <ListSection title="核验依据"><RecordFacts items={[{ key: "evidence", label: "登记或变更依据", value: value.evidence, wide: true },
         ...(value.linkageEvidence ? [{ key: "linkEvidence", label: "关联核验依据", value: value.linkageEvidence, wide: true }] : [])]} /></ListSection>
     </RecordDetailStack>}</QueryState>
@@ -206,7 +201,7 @@ function SubjectRecordsPage({ kind, qualificationOwner }: {
   const subjectId = qualificationOwner === "enterprise" ? "enterprise" : params.subjectId ?? params.partyId;
   const isEnterprise = subjectId === "enterprise", subjectParams = isEnterprise ? {} : { partyId: subjectId };
   const base = `/enterprises/${enterpriseId}`, path = kind === "customer-members" ? `${base}/parties/${subjectId}/members` : `${base}/${kind}`;
-  const subject = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "directory-subject", enterpriseId, subjectId], queryFn: async ({ signal }) => {
+  const subject = useQuery({ queryKey: [...queryKey, "directory-subject", enterpriseId, subjectId], queryFn: async ({ signal }) => {
     const value = await request(isEnterprise ? base : `${base}/parties/${subjectId}`, { signal });
     return isEnterprise ? EnterpriseSchema.parse(value) : HTTP.party.response.parse(value);
   } });

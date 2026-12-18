@@ -2,5 +2,5 @@
 export * from "./contracts";
 export * from "./ports";
 export * from "./service";
-export * from "./mysql";
+export * from "./postgres";
 export * from "./http";

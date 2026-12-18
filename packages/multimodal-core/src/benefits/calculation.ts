@@ -43,12 +43,14 @@ export function allocateDiscount(total: bigint, rows: Array<{ key: string; weigh
   if (weight === 0n) return new Map(rows.map(row => [row.key, 0n]));
   const parts = rows.map(row => ({ key: row.key, amount: total * row.weight / weight, remainder: total * row.weight % weight }));
   let remainder = total - parts.reduce((sum, row) => sum + row.amount, 0n);
-  parts.sort((left, right) => left.remainder === right.remainder ? left.key.localeCompare(right.key, "en") : left.remainder > right.remainder ? -1 : 1);
+  // 语言排序可能把不同原行号视为相同；按原字符串排序，尾分归属不随输入顺序或宿主语言变化。
+  parts.sort((left, right) => left.remainder === right.remainder ? (left.key < right.key ? -1 : left.key > right.key ? 1 : 0) : left.remainder > right.remainder ? -1 : 1);
   for (const part of parts) if (remainder > 0n && part.remainder > 0n) { part.amount++; remainder--; }
   if (remainder !== 0n) conflict("优惠尾分未能归属");
   return new Map(parts.map(row => [row.key, row.amount]));
 }
-function discountedAmounts(line: Extract<BillingCalculatedLine, { status: "ready" }>, discount: bigint) {
+/** 原成交优惠或已保存剩余分摊共用原税务算法；调用方负责优惠来源，不能用此函数批准抵扣。 */
+export function discountedAmounts(line: Extract<BillingCalculatedLine, { status: "ready" }>, discount: bigint) {
   if (discount === 0n) return line.amounts;
   const gross = fromCents(cents(line.amounts.gross) - discount), taxProfile = line.snapshot.tax;
   if (taxProfile.treatment === "external_only") conflict("特殊计税费用须先核明合法折后金额");
