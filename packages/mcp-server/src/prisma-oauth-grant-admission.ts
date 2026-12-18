@@ -30,8 +30,8 @@ export function createPrismaOAuthGrantAdmissionSource<Native extends OAuthSqlTra
   const borrow = store.withNative.bind(store), current = authority.access.current.bind(authority.access);
   return Object.freeze({ async readIn(native: Native, grant: PersistedOriginalOAuthGrant, signal: AbortSignal): Promise<OAuthGrantAdmissionState> {
     if (signal.aborted || grant.resource !== resource) return unavailable();
-    try {
-      return await borrow(native, async tx => {
+    // Propagate SQL failure to the original owner; never continue in PG 25P02.
+    return await borrow(native, async tx => {
         const raw = await current(grant.id, tx, signal);
         if (signal.aborted) return unavailable();
         if (raw === undefined) return Object.freeze({ state: "not_current" as const });
@@ -42,7 +42,6 @@ export function createPrismaOAuthGrantAdmissionSource<Native extends OAuthSqlTra
           || row.clientId !== grant.clientId || row.resource !== resource || !isDeepStrictEqual(row.scopes, grant.scopes)
           || typeof row.expiresAt !== "number" || !Number.isSafeInteger(row.expiresAt) || row.expiresAt <= Date.now() / 1000) return unavailable();
         return Object.freeze({ state: "current" as const });
-      }, signal);
-    } catch { return unavailable(); }
+    }, signal);
   } });
 }

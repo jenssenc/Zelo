@@ -6,8 +6,8 @@ const { posix } = require('node:path');
 
 const compatibility = ['quote-selection-read', 'selected-proposal-read', 'selected-order-result-read'];
 const synchronousEsm = new Set(['./original-read-tool', './original-task-recovery-read']);
-const assets = ['data-contribution.json', 'prisma/schema.prisma', 'mysql-oauth-schema.sql', 'mysql-read-budget-schema.sql',
-  'mysql-catalog-goal-schema.sql', 'mysql-catalog-goal-intent-schema.sql', 'mysql-catalog-goal-adoption-schema.sql'];
+const assets = ['data-contribution.json', 'prisma/schema.prisma', 'postgres-oauth-schema.sql', 'postgres-read-budget-schema.sql',
+  'postgres-catalog-goal-schema.sql', 'postgres-catalog-goal-intent-schema.sql', 'postgres-catalog-goal-adoption-schema.sql'];
 const publicPackages = new Set(['@modelcontextprotocol/server', '@rental-os/platform-contracts',
   '@rental-os/core-contracts', '@rental-os/core-host', '@rental-os/platform-core-host']);
 const built = /^dist\/[a-z0-9-]+\.(?:js|d\.ts)$/u;

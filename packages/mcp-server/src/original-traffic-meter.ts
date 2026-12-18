@@ -86,9 +86,9 @@ export function createOriginalMcpTrafficMeter<Native extends OAuthSqlTransaction
     // No token, client, query, goal, source ref or policy revision suffix can reset
     // this class/owner counter. This rate is separate from original goal resources.
     const scopeKey = createHash('sha256').update(JSON.stringify({ kind:'original_mcp_traffic_1', classification, owner })).digest('hex');
-    const changed = await native.$executeRaw`INSERT INTO client_api_rate_buckets (id, scopeKey, bucketStart, count, createdAt, updatedAt) VALUES (${randomUUID()}, ${scopeKey}, ${bucketStart}, 1, NOW(3), NOW(3)) ON DUPLICATE KEY UPDATE count = count + 1, updatedAt = NOW(3)`;
-    live(signal); if (changed !== 1 && changed !== 2) throw fail();
-    const rows = await native.$queryRaw<unknown[]>`SELECT count FROM client_api_rate_buckets WHERE scopeKey = ${scopeKey} AND bucketStart = ${bucketStart} LIMIT 1 FOR UPDATE`;
+    const changed = await native.$executeRaw`INSERT INTO "client_api_rate_buckets" ("id", "scopeKey", "bucketStart", "count", "createdAt", "updatedAt") VALUES (${randomUUID()}, ${scopeKey}, ${bucketStart}, 1, (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')) ON CONFLICT ("scopeKey", "bucketStart") DO UPDATE SET "count" = "client_api_rate_buckets"."count" + 1, "updatedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')`;
+    live(signal); if (changed !== 1) throw fail();
+    const rows = await native.$queryRaw<unknown[]>`SELECT "count" FROM "client_api_rate_buckets" WHERE "scopeKey" = ${scopeKey} AND "bucketStart" = ${bucketStart} LIMIT 1 FOR UPDATE`;
     live(signal); const fixedRows = snapshotJson(rows, bounds);
     if (!Array.isArray(fixedRows) || fixedRows.length !== 1) throw fail();
     const count = exact(fixedRows[0], ['count']).count;

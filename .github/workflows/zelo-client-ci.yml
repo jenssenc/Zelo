@@ -16,9 +16,10 @@ concurrency:
 
 # 仅按已核固定成果更新；不能用活动分支、修改清单或放宽门禁凑兼容。
 env:
-  ZELO_COMMIT: 5a6bbbf7593414a122a060018cb1abd87f1c20bf
-  RENTAL_COMMIT: 2457a57b26fabe6c5d04bfb58250dabbc9a22195
-  RENTAL_HOST_COMMIT: 6e9c91c125bbf218518db1cd6413778d319fa9a0
+  ZELO_COMMIT: ${{ vars.PG17_CLIENT_PLATFORM_COMMIT }}
+  RENTAL_COMMIT: ${{ vars.PG17_CLIENT_RENTAL_COMMIT }}
+  RENTAL_HOST_COMMIT: ${{ vars.PG17_CLIENT_RENTAL_HOST_COMMIT }}
+  PG17_CLIENT_MIGRATION_COUNT: ${{ vars.PG17_CLIENT_MIGRATION_COUNT }}
   CI_DIR: output/.tmp/zelo-client-ci
 
 jobs:
@@ -27,6 +28,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: 核定 PG17 客户端组合来源
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ZELO_COMMIT" =~ ^[a-f0-9]{40}$ && "$RENTAL_COMMIT" =~ ^[a-f0-9]{40}$ && "$RENTAL_HOST_COMMIT" =~ ^[a-f0-9]{40}$ ]] || { echo '待核：缺少固定 PG17 客户端组合来源' >&2; exit 1; }
       - name: 检出客户端候选
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -107,6 +113,11 @@ jobs:
     outputs:
       ready: ${{ steps.check.outputs.ready }}
     steps:
+      - name: 核定 PG17 客户端组合来源
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ZELO_COMMIT" =~ ^[a-f0-9]{40}$ && "$RENTAL_COMMIT" =~ ^[a-f0-9]{40}$ && "$RENTAL_HOST_COMMIT" =~ ^[a-f0-9]{40}$ ]] || { echo '待核：缺少固定 PG17 客户端组合来源' >&2; exit 1; }
       - name: 检出客户端候选
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -214,19 +225,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services:
-      mysql:
-        image: mysql:8.4@sha256:b3b90af2a6552ae30c266fdb7d5dd55f3afb72404bb78d37fe8a23eb857fd3fb
+      postgres:
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
-          MYSQL_ROOT_PASSWORD: zelo_client_ci_root_only
-          MYSQL_DATABASE: zelo_client_ci
-          MYSQL_USER: zelo_ci
-          MYSQL_PASSWORD: zelo_client_ci_database_only
+          POSTGRES_DB: zelo_client_ci
+          POSTGRES_USER: zelo_ci
+          POSTGRES_PASSWORD: zelo_client_ci_database_only
+          TZ: UTC
         ports:
-          - 127.0.0.1:3306:3306
+          - 127.0.0.1:5432:5432
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-cmd="pg_isready -h 127.0.0.1 -U zelo_ci -d zelo_client_ci"
           --health-interval=5s --health-timeout=3s --health-retries=30
     steps:
+      - name: 核定 PG17 客户端组合来源
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ZELO_COMMIT" =~ ^[a-f0-9]{40}$ && "$RENTAL_COMMIT" =~ ^[a-f0-9]{40}$ && "$RENTAL_HOST_COMMIT" =~ ^[a-f0-9]{40}$ ]] || { echo '待核：缺少固定 PG17 客户端组合来源' >&2; exit 1; }
       - name: 检出客户端候选
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -258,13 +274,14 @@ jobs:
           test "$(git rev-parse HEAD)" = "$ZELO_COMMIT"
           test "$(git -C "$task/rental" rev-parse HEAD)" = "$RENTAL_COMMIT"
           test "$(git -C "$task/client" rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$PG17_CLIENT_MIGRATION_COUNT" =~ ^[1-9][0-9]{0,4}$ ]] || { echo '待核：缺少 PG17 客户端组合原迁移数量' >&2; exit 1; }
           # 仅宿主采用已验事务配置补片，客户端继续消费原固定贡献；复用同一 Git 对象库。
           git -C "$task/rental" fetch --no-tags --depth=1 origin "$RENTAL_HOST_COMMIT"
           test "$(git -C "$task/rental" rev-parse FETCH_HEAD)" = "$RENTAL_HOST_COMMIT"
           git -C "$task/rental" diff --exit-code "$RENTAL_COMMIT" "$RENTAL_HOST_COMMIT" -- package.json clients/contribution src prisma tools workspace/apps/rental-api/package.json
           npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$task/npm-cache"
           mkdir "$task/temporary"
-          export DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline
+          export DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public
           export AI_OFFLINE_WRITE_ROOT="$task/temporary" AI_OFFLINE_AUDIT="$task/temporary/audit.log"
           export TEMP="$task/temporary" TMP="$task/temporary" TMPDIR="$task/temporary" XDG_CACHE_HOME="$task/temporary"
           guard="$PWD/tests/fixtures/ai-native/prisma-offline-preload.cjs"
@@ -296,7 +313,7 @@ jobs:
           assert.deepEqual(lock.base.dataCapabilities.map(row => row.id), ['ai-native']);
           const migrations = fs.readdirSync(path.join(root, 'apps/rental-api/prisma-deployment/migrations'), { withFileTypes: true })
             .filter(row => row.isDirectory()).map(row => row.name).sort();
-          assert.equal(migrations.length, 18);
+          assert.equal(migrations.length, Number(process.env.PG17_CLIENT_MIGRATION_COUNT));
           assert.equal(migrations.at(-1), 'post-capability.rental.rental.20261127000000-ai-extension');
           NODE
       - name: 两个 Web 分别沿单端入口装配固定底座
@@ -325,11 +342,11 @@ jobs:
               npm run build
             )
           done
-      - name: 独占 MySQL 初始化及真实客户员工页面
+      - name: 独占 PostgreSQL 17 初始化及真实客户员工页面
         working-directory: ${{ env.CI_DIR }}/host
         shell: bash
         env:
-          DATABASE_URL: mysql://zelo_ci:zelo_client_ci_database_only@127.0.0.1:3306/zelo_client_ci?connection_limit=10
+          DATABASE_URL: postgresql://zelo_ci:zelo_client_ci_database_only@127.0.0.1:5432/zelo_client_ci?schema=public&connection_limit=10
           API_PORT: '3094'
           RENTAL_AI_MODE: enabled
           RENTAL_TRANSACTION_TIMEOUT_MS: '30000'

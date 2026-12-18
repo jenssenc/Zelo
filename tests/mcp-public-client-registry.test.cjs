@@ -1,4 +1,5 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Actual registry/AS sources compiled to package exports; original SQL, platform
  * management and audit are explicit external substitutes. No DB or AS listener. */
 const assert = require('node:assert/strict'), { test, after } = require('node:test');
@@ -130,7 +131,7 @@ function fixture() {
     assert.deepEqual(options, { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 });
     const previous = f.tail; let release; f.tail = new Promise(resolve => { release = resolve; }); await previous;
     f.transactions++; const working = structuredClone(f.state), audit = [];
-    const sql = (parts, values) => { assert.ok(Array.isArray(parts.raw)); const text = parts.join('?').replace(/\s+/g, ' ').trim(); f.calls.push({ text, values: structuredClone(values) }); return text; };
+    const sql = (parts, values) => { assert.ok(Array.isArray(parts.raw)); const text = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(); f.calls.push({ text, values: structuredClone(values) }); return text; };
     const tx = {
       async $queryRaw(parts, ...values) {
         const text = sql(parts, values); assert.match(text, /FOR UPDATE$/);
@@ -255,9 +256,9 @@ test('closed client projections reject secrets, unsafe callbacks, corrupt indice
   const saved = JSON.parse(f.state.operations['original-save-a'].resultJson); saved.registration.enabled = false;
   f.state.operations['original-save-a'].resultJson = JSON.stringify(saved);
   await assert.rejects(() => registry.operation('client-a', 'original-save-a', signal()), unavailable);
-  const text = fs.readFileSync(path.join(root, 'packages/mcp-server/mysql-oauth-schema.sql'), 'utf8');
+  const text = normalizePostgresFixtureSql([fs.readFileSync(path.join(root, 'packages/mcp-server/postgres-oauth-schema.sql'), 'utf8')]);
   assert.match(text, /CREATE TABLE mcp_oauth_public_clients/); assert.match(text, /PRIMARY KEY \(operationKey\)/);
   assert.match(text, /mcp_oauth_public_client_operation_fk FOREIGN KEY \(clientId\)/);
   const registryDdl = text.slice(text.indexOf('CREATE TABLE mcp_oauth_public_clients')).split('-- Current grant/admission storage contract')[0];
-  assert.equal((registryDdl.match(/ENGINE=InnoDB/g) || []).length, 2); assert.equal((registryDdl.match(/ON DELETE RESTRICT/g) || []).length, 1);
+  assert.equal((registryDdl.match(/CREATE TABLE /g) || []).length, 2); assert.equal((registryDdl.match(/ON DELETE RESTRICT/g) || []).length, 1);
 });
