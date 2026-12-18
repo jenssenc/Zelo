@@ -8,7 +8,7 @@ const { PlatformRepository } = require('../../apps/api/src/modules/platform/plat
 const { runWithRequestIdentity } = require('../../apps/api/src/common/request-identity');
 const money = value => new Prisma.Decimal(value);
 
-/** Explicit original facts and rollback only; not a MySQL lock/isolations emulator. */
+/** Explicit original facts and rollback only; not a PostgreSQL lock/isolations emulator. */
 function receivableFixture() {
   const tenantId = 'tenant', workspaceId = 'workspace', customerId = 'corporate', orderId = 'order';
   const db = { events: [], rows: [], trace: [], orders: new Map(), registrations: [], intents: [], refunds: [], webhooks: [] };
@@ -77,8 +77,8 @@ function receivableFixture() {
   db.$queryRaw = async query => {
     db.trace.push({ sql: query.sql, values: query.values });
     if (db.beforeQuery) await db.beforeQuery(query);
-    if (/FROM Tenant /u.test(query.sql)) {
-      assert.equal(query.sql, 'SELECT id FROM Tenant WHERE id=? LOCK IN SHARE MODE');
+    if (/FROM "Tenant" /u.test(query.sql)) {
+      assert.equal(query.sql, 'SELECT id FROM "Tenant" WHERE id=? FOR SHARE');
       assert.deepEqual(query.values, [tenantId]);
       return [{ id: tenantId }];
     }

@@ -5,9 +5,9 @@
  * （seedState 灌入）提供，本 stub 只负责把写穿的那一端吞掉。
  *
  * 刻意**不**实现查询语义。忠实模拟 Prisma 的外键、唯一约束和事务回滚会带来
- * 「对着假实现通过、对着真 MySQL 失败」的分叉风险——本项目 P0-01 的起因正是
+ * 「对着假实现通过、对着真 PostgreSQL 失败」的分叉风险——本项目 P0-01 的起因正是
  * 内存模式固件掩盖了跨租户泄露。因此租户隔离、外键完整性、唯一约束、
- * 过期预占过滤这类断言只放在 tests/mysql-e2e.test.cjs，不在这里假装覆盖。
+ * 过期预占过滤这类断言只由原真实数据库 E2E 验证，不在这里假装覆盖。
  *
  * writes 数组只用于需要断言"确实发生了写穿"的场景，不作为数据源回读。
  */
@@ -55,7 +55,7 @@ function createAbsorbingConfigStore(extraWorkspaces = []) {
  * 与配置 stub 的差别很重要：配置读取走服务内存写穿缓存，所以吸收式 stub 不影响断言；
  * 而事实是**从 store 读**的，返回空意味着订单类断言在这里无法成立。这是有意的——
  * 订单生命周期、库存占用释放、资产状态流转和检查联动都依赖持久化语义，
- * 只有 tests/mysql-e2e.test.cjs 对真实 MySQL 的断言才算证明；在这里靠假实现
+ * 只有原真实数据库 E2E 的持久化断言才算证明；在这里靠假实现
  * 重写一遍查询逻辑只会制造「对着假的过、对着真库挂」的分叉。
  *
  * 因此这个 stub 只保证服务可被构造、配置与纯算法断言可运行。
@@ -74,7 +74,7 @@ function createAbsorbingFactStore() {
     // No DB lock proof: only let configuration/algorithm fixtures construct orders.
     allocateOrderNumber: () => Promise.resolve('RC2601010001'),
     saveOrderAggregate: record("order"),
-    // 与 lockInventoryTargets 同理：锁语义（丢失更新、死锁映射）只能在真 MySQL 里验证，
+    // 与 lockInventoryTargets 同理：锁语义（丢失更新、死锁映射）只能在真 PostgreSQL 里验证，
     // 这里吸收掉，不假装加了锁。
     lockOrder: () => Promise.resolve(),
     lockInventoryTargets: () => Promise.resolve(),
@@ -91,7 +91,7 @@ function createAbsorbingFactStore() {
     listStockBalances: () => Promise.resolve([]),
     upsertStockBalance: record("stockBalance"),
     // 盘点写入在真实实现里是「锁行 → 读现值 → 合并维修量」。锁语义与并发合并同样
-    // 只能在真 MySQL 里验证，这里回显入参：吸收式 store 读永远是空库，省略维修量按 0。
+    // 只能在真 PostgreSQL 里验证，这里回显入参：吸收式 store 读永远是空库，省略维修量按 0。
     applyStockCount: (input) => {
       writes.push({ kind: "stockBalance", id: input?.id });
       return Promise.resolve({
@@ -127,7 +127,7 @@ function createAbsorbingBusinessConfigStore() {
       return record("calendar")(calendar);
     },
     // 乐观锁冲突后的自愈路径。stub 里没有真实存储，返回空数组即"库里没有该年度"，
-    // 单元测试不覆盖冲突场景（冲突需要真实并发，由 MySQL E2E 第 15m 节验证）。
+    // 单元测试不覆盖冲突场景（冲突需要真实并发，由原数据库 E2E 第 15m 节验证）。
     loadCalendarsForYear: () => Promise.resolve([]),
     // 覆盖审计已搬到独立只追加表。stub 里按内存数组模拟，供单元测试断言追加与不截断。
     loadCalendarOverrideAudits: (_tenantId, year, version) =>
@@ -189,7 +189,7 @@ function createAbsorbingBusinessFactStore() {
     upsertQuote: record("quote"),
     upsertCustomerCoupon: record("customerCoupon"),
     // 读返回空：刻意不模拟按键查询语义。奖励幂等真正依赖的是库上的唯一约束
-    // 与前缀匹配，那只能在 MySQL E2E 里验证（第 42 节做了跨重启证伪）。
+    // 与前缀匹配，那只能在原数据库 E2E 里验证（第 42 节做了跨重启证伪）。
     findRewardsByIdempotencyKey: () => Promise.resolve([]),
     upsertRewardEntry: record("rewardEntry"),
     upsertBenefitAccount: record("benefitAccount"),
