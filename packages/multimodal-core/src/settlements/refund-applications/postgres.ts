@@ -1,5 +1,6 @@
 /** 退款申请索引/CAS沿原租户锁；原收据交同Native独立表，已有别种结果必须other。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../postgres";
@@ -21,12 +22,12 @@ export class PostgresRefundApplicationRepository implements RefundApplicationRep
     if (value.tenantId !== this.tenantId || value.enterpriseId !== enterpriseId || value.id !== row.id || value.revision !== Number(row.revision)) throw new Error("退款申请正文与索引不符"); return value;
   }
   async get(enterpriseId: string, id: string) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM "multimodal_refund_applications" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND id=${id}`;
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM "multimodal_refund_applications" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND id=${id}`);
     return rows[0] && this.decode(rows[0], enterpriseId);
   }
   async closureCandidates(scope: RefundClosureScope, offset: number, limit: number) {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("退款关闭分页无效");
-    const rows = await this.tx.$queryRaw<Array<{ kind: RefundClosureCandidate["kind"] | null; id: string | null; total: number | bigint }>>`
+    const rows = await this.tx.$queryRaw<Array<{ kind: RefundClosureCandidate["kind"] | null; id: string | null; total: number | bigint }>>(sql`
       WITH business_movements AS (
         SELECT m.id FROM "multimodal_money_movements" m WHERE m.tenant_id=${this.tenantId} AND m.enterprise_id=${scope.enterpriseId}
           AND m.kind='receipt' AND m.counterparty_id=${scope.customerId} AND
@@ -42,7 +43,7 @@ export class PostgresRefundApplicationRepository implements RefundApplicationRep
           AND (a.customer_id IS NULL OR a.customer_id=${scope.customerId}) AND (a.refund_id IN (SELECT id FROM refunds)
             OR COALESCE((a.body #>> '{draft,movementId}'), jsonb_typeof((a.body #> '{draft,movementId}'))) IN (SELECT id FROM business_movements)))
       SELECT totals.total,page.kind,page.id FROM (SELECT COUNT(*)::int AS total FROM candidates) totals
-        LEFT JOIN (SELECT kind,id FROM candidates ORDER BY kind,id LIMIT ${limit} OFFSET ${offset}) page ON TRUE ORDER BY page.kind,page.id`;
+        LEFT JOIN (SELECT kind,id FROM candidates ORDER BY kind,id LIMIT ${limit} OFFSET ${offset}) page ON TRUE ORDER BY page.kind,page.id`);
     if (!rows.length) throw new Error("退款关闭缺少原来源计数");
     const total = Number(rows[0].total); if (!Number.isSafeInteger(total) || total < 0) throw new Error("退款关闭计数超出精度");
     return { total, rows: rows.filter(row => row.id !== null).map(row => {
@@ -51,7 +52,7 @@ export class PostgresRefundApplicationRepository implements RefundApplicationRep
     }) };
   }
   async forDraft(enterpriseId: string, refundId: string, revision: number) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM "multimodal_refund_applications" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND refund_id=${refundId} AND refund_revision=${revision}`;
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM "multimodal_refund_applications" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND refund_id=${refundId} AND refund_revision=${revision}`);
     return rows[0] && this.decode(rows[0], enterpriseId);
   }
   async page(enterpriseId: string, input: unknown, customerId?: string, scope?: SettlementReadScope) {
@@ -72,14 +73,14 @@ export class PostgresRefundApplicationRepository implements RefundApplicationRep
     RefundApplication.parse(value); assertRefundApplication(value);
     if (!this.writable || value.tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不可写退款申请");
     if (value.revision !== expectedRevision + 1) throw new MultimodalError("revision_conflict", "退款申请版本不连续");
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_refund_applications" (tenant_id,enterprise_id,id,customer_id,refund_id,refund_revision,draft_hash,state,revision,submitted_at,updated_at,body)
-      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.customerId},${value.refundId},${value.refundRevision},${value.draftHash},${value.state},${value.revision},${new Date(value.submittedAt)},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_refund_applications" (tenant_id,enterprise_id,id,customer_id,refund_id,refund_revision,draft_hash,state,revision,submitted_at,updated_at,body)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.customerId},${value.refundId},${value.refundRevision},${value.draftHash},${value.state},${value.revision},${new Date(value.submittedAt)},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
     else {
       const previous = await this.get(value.enterpriseId, value.id);
       if (!previous || requestFingerprint({ ...previous, revision: value.revision, state: value.state, updatedBy: value.updatedBy, updatedAt: value.updatedAt,
         reviewEvidence: value.reviewEvidence, handling: value.handling }) !== requestFingerprint(value)) throw new MultimodalError("state_conflict", "原提交申请和草稿快照不能覆盖");
-      const n = await this.tx.$executeRaw`UPDATE "multimodal_refund_applications" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
-        WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND id=${value.id} AND revision=${expectedRevision}`;
+      const n = await this.tx.$executeRaw(sql`UPDATE "multimodal_refund_applications" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
+        WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND id=${value.id} AND revision=${expectedRevision}`);
       if (n !== 1) throw new MultimodalError("revision_conflict", "退款申请已变化");
     }
   }

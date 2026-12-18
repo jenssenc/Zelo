@@ -6,27 +6,29 @@ import { CarrierSwitchReadiness, type CarrierConnection, type CarrierInbox } fro
 import type { CarrierContext, StoredCarrierReceipt } from "../carriers/ports";
 import { fail } from "../carriers/rules";
 import type { CarrierSourceNative } from "./ports";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 const inventoryLimit = 1000;
 export async function readCarrierSwitchingIn<Native extends CarrierSourceNative>(context: CarrierContext<Native>, connection: CarrierConnection,
   originalIn?: (context: CarrierContext<Native>, connection: CarrierConnection, inbox: CarrierInbox, receipt: StoredCarrierReceipt) => Promise<unknown>) {
   if (connection.tenantId !== context.tenantId || "$transaction" in context.native) return fail("denied", "在途核对须参加原租户Native");
   const checkedAt = (await serviceClock(context.native)).toISOString();
-  const counts = await context.native.$queryRaw<Array<{ incoming: number | bigint; outgoing: number | bigint; operations: number | bigint }>>`
+  const counts = await context.native.$queryRaw<Array<{ incoming: number | bigint; outgoing: number | bigint; operations: number | bigint }>>(mmSql`
     SELECT (SELECT COUNT(*)::int FROM "multimodal_carrier_inbox" WHERE tenant_id=${context.tenantId} AND connection_id=${connection.id}) AS incoming,
       (SELECT COUNT(*)::int FROM "multimodal_carrier_outbox" WHERE tenant_id=${context.tenantId} AND connection_id=${connection.id}) AS outgoing,
       (SELECT COUNT(*)::int FROM "multimodal_operations" WHERE tenant_id=${context.tenantId}
-        AND COALESCE((carrier_result #>> '{receipt,connectionId}'), jsonb_typeof((carrier_result #> '{receipt,connectionId}')))=${connection.id}) AS operations`;
+        AND COALESCE((carrier_result #>> '{receipt,connectionId}'), jsonb_typeof((carrier_result #> '{receipt,connectionId}')))=${connection.id}) AS operations`);
   if (counts.length !== 1) return fail("state_conflict", "原交换完整性数量不可用");
   const count = { incoming: Number(counts[0].incoming), outgoing: Number(counts[0].outgoing), operations: Number(counts[0].operations) };
   if (Object.values(count).some(value => !Number.isSafeInteger(value) || value < 0)) return fail("state_conflict", "原交换完整性数量无效");
   if (Object.values(count).some(value => value > inventoryLimit)) return CarrierSwitchReadiness.parse({ checkedAt, watermark: null, complete: false,
     pending: [{ operationId: connection.id, reason: "原交换记录超过本次完整核对上限，须原账分页核对参加者" }] });
   const incoming = await context.store.carriers.inbox(connection.id, inventoryLimit + 1), outgoing = await context.store.carriers.outbox(connection.id, inventoryLimit + 1);
-  const operations = await context.native.$queryRaw<Array<{ operationId: string }>>`SELECT operation_id AS "operationId" FROM "multimodal_operations"
-    WHERE tenant_id=${context.tenantId} AND COALESCE((carrier_result #>> '{receipt,connectionId}'), jsonb_typeof((carrier_result #> '{receipt,connectionId}')))=${connection.id} ORDER BY operation_id LIMIT 1001`;
-  const versions = await context.native.$queryRaw<Array<{ revision: number | bigint }>>`SELECT revision FROM "multimodal_carrier_connection_versions"
-    WHERE tenant_id=${context.tenantId} AND enterprise_id=${connection.enterpriseId} AND id=${connection.id} ORDER BY revision LIMIT 1001`;
+  const operations = await context.native.$queryRaw<Array<{ operationId: string }>>(mmSql`SELECT operation_id AS "operationId" FROM "multimodal_operations"
+    WHERE tenant_id=${context.tenantId} AND COALESCE((carrier_result #>> '{receipt,connectionId}'), jsonb_typeof((carrier_result #> '{receipt,connectionId}')))=${connection.id} ORDER BY operation_id LIMIT 1001`);
+  const versions = await context.native.$queryRaw<Array<{ revision: number | bigint }>>(mmSql`SELECT revision FROM "multimodal_carrier_connection_versions"
+    WHERE tenant_id=${context.tenantId} AND enterprise_id=${connection.enterpriseId} AND id=${connection.id} ORDER BY revision LIMIT 1001`);
   let complete = incoming.length === count.incoming && outgoing.length === count.outgoing && operations.length === count.operations
     && new Set(operations.map(value => value.operationId)).size === count.operations;
   const pending: { operationId: string; reason: string }[] = [], evidence: unknown[] = [];

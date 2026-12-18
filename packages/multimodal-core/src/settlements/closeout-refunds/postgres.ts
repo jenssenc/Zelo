@@ -3,6 +3,8 @@ import type { MultimodalSqlTransaction } from "../../postgres";
 import { BusinessReference, SettlementId } from "../contracts";
 import { settlementConflict } from "../ledger";
 import type { CloseoutRefundCandidate, CloseoutRefundCandidates } from "./ports";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 export class PostgresCloseoutRefundCandidates implements CloseoutRefundCandidates {
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string) {}
@@ -10,7 +12,7 @@ export class PostgresCloseoutRefundCandidates implements CloseoutRefundCandidate
     SettlementId.parse(enterpriseId); const business = BusinessReference.parse(input);
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       settlementConflict("结单退款候选分页无效");
-    const rows = await this.tx.$queryRaw<Array<{ kind: CloseoutRefundCandidate["kind"] | null; id: string | null; total: bigint | number }>>`
+    const rows = await this.tx.$queryRaw<Array<{ kind: CloseoutRefundCandidate["kind"] | null; id: string | null; total: bigint | number }>>(mmSql`
       WITH business_movements AS (
         SELECT m.id FROM "multimodal_money_movements" m WHERE m.tenant_id=${this.tenantId} AND m.enterprise_id=${enterpriseId} AND
           ((m.business_kind=${business.kind} AND m.business_id=${business.id}) OR EXISTS (
@@ -25,7 +27,7 @@ export class PostgresCloseoutRefundCandidates implements CloseoutRefundCandidate
         WHERE a.tenant_id=${this.tenantId} AND a.enterprise_id=${enterpriseId} AND (a.refund_id IN (SELECT id FROM refunds)
           OR COALESCE((a.body #>> '{draft,movementId}'), jsonb_typeof((a.body #> '{draft,movementId}'))) IN (SELECT id FROM business_movements)))
       SELECT totals.total,page.kind,page.id FROM (SELECT COUNT(*)::int AS total FROM candidates) totals
-        LEFT JOIN (SELECT kind,id FROM candidates ORDER BY kind,id LIMIT ${limit} OFFSET ${offset}) page ON TRUE ORDER BY page.kind,page.id`;
+        LEFT JOIN (SELECT kind,id FROM candidates ORDER BY kind,id LIMIT ${limit} OFFSET ${offset}) page ON TRUE ORDER BY page.kind,page.id`);
     const total = rows.length ? Number(rows[0].total) : NaN;
     if (!Number.isSafeInteger(total) || total < 0 || rows.some(row => Number(row.total) !== total))
       settlementConflict("结单退款候选缺少一致的完整计数");

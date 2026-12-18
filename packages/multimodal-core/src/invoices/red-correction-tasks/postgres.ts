@@ -1,5 +1,6 @@
 /** 仅以调用方原Native保存当前待办和不可变版本；草稿表由中心迁移，不在运行时建表或执行迁移。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../postgres";
@@ -16,8 +17,8 @@ export class PostgresInvoiceRedTaskRepository implements InvoiceRedTaskRepositor
     return value;
   }
   async get(enterpriseId: string, chargeId: string) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,state,source_fingerprint,body FROM "multimodal_invoice_red_tasks"
-      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND id=${chargeId}`;
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,state,source_fingerprint,body FROM "multimodal_invoice_red_tasks"
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND id=${chargeId}`);
     if (rows.length > 1) throw new Error("红冲待办原费用索引重复");
     return rows[0] && this.decode(rows[0], enterpriseId);
   }
@@ -37,8 +38,8 @@ export class PostgresInvoiceRedTaskRepository implements InvoiceRedTaskRepositor
     return { rows: rows.filter((row): row is Row & { total: bigint | number } => row.id !== null).map(row => this.decode(row, enterpriseId)), total };
   }
   async history(enterpriseId: string, chargeId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ task_id: string; revision: bigint | number; body: unknown }>>`SELECT task_id,revision,body
-      FROM "multimodal_invoice_red_task_events" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND task_id=${chargeId} ORDER BY revision`;
+    const rows = await this.tx.$queryRaw<Array<{ task_id: string; revision: bigint | number; body: unknown }>>(sql`SELECT task_id,revision,body
+      FROM "multimodal_invoice_red_task_events" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND task_id=${chargeId} ORDER BY revision`);
     return rows.map(row => {
       const value = InvoiceRedCorrectionTaskEvent.parse(row.body);
       if (value.taskId !== chargeId || value.taskId !== row.task_id || value.revision !== Number(row.revision)
@@ -59,16 +60,16 @@ export class PostgresInvoiceRedTaskRepository implements InvoiceRedTaskRepositor
     if (previous && requestFingerprint({ ...previous, current: value.current, state: value.state, revision: value.revision,
       lastOperationId: value.lastOperationId, updatedBy: value.updatedBy, updatedAt: value.updatedAt, resolvedAt: value.resolvedAt }) !== requestFingerprint(value))
       throw new MultimodalError("state_conflict", "红冲待办初次来源、主体和原操作不能覆盖");
-    if (!previous) await this.tx.$executeRaw`INSERT INTO "multimodal_invoice_red_tasks"
+    if (!previous) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_invoice_red_tasks"
       (tenant_id,enterprise_id,id,business_kind,business_id,state,revision,source_fingerprint,created_at,updated_at,body)
       VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.current.business.kind},${value.current.business.id},${value.state},${value.revision},
-        ${value.current.sourceFingerprint},${new Date(value.createdAt)},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        ${value.current.sourceFingerprint},${new Date(value.createdAt)},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
     else {
-      const count = await this.tx.$executeRaw`UPDATE "multimodal_invoice_red_tasks" SET state=${value.state},revision=${value.revision},source_fingerprint=${value.current.sourceFingerprint},
-        updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB) WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND id=${value.id} AND revision=${expectedRevision}`;
+      const count = await this.tx.$executeRaw(sql`UPDATE "multimodal_invoice_red_tasks" SET state=${value.state},revision=${value.revision},source_fingerprint=${value.current.sourceFingerprint},
+        updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB) WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND id=${value.id} AND revision=${expectedRevision}`);
       if (count !== 1) return conflict("红冲待办并发更新冲突");
     }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_invoice_red_task_events" (tenant_id,enterprise_id,task_id,revision,operation_id,body)
-      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.revision},${event.operationId},CAST(${JSON.stringify(event)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_invoice_red_task_events" (tenant_id,enterprise_id,task_id,revision,operation_id,body)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.revision},${event.operationId},CAST(${JSON.stringify(event)} AS JSONB))`);
   }
 }

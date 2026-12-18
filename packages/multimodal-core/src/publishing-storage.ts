@@ -7,6 +7,8 @@ import { decodePublishingReceipt, PostgresPublishingRepository } from "./communi
 import type { PublishingEvent } from "./communications/publishing/contracts";
 import type { CommunicationOperationRow } from "./communications/postgres";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "./operation-index";
+import { multimodalSql as mmSql } from "./postgres-sql";
+
 
 export function createPublishingRepository(tx: MultimodalSqlTransaction, tenantId: string, writable: boolean, original: {
   enterprise(id: string): Promise<Enterprise | undefined>;
@@ -14,8 +16,8 @@ export function createPublishingRepository(tx: MultimodalSqlTransaction, tenantI
   append?(event: PublishingEvent): Promise<void>;
 }) {
   const operation = async (operationId: string) => {
-    const rows = await tx.$queryRaw<CommunicationOperationRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,communications_result AS "communicationResult"
-      FROM "multimodal_operations" WHERE tenant_id=${tenantId} AND operation_id=${operationId}`;
+    const rows = await tx.$queryRaw<CommunicationOperationRow[]>(mmSql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,communications_result AS "communicationResult"
+      FROM "multimodal_operations" WHERE tenant_id=${tenantId} AND operation_id=${operationId}`);
     if (!rows[0]) {
       if (await hasIndependentMultimodalOperation(tx, tenantId, operationId)) return { status: "other" as const };
       return { status: "absent" as const };
@@ -34,8 +36,8 @@ export function createPublishingRepository(tx: MultimodalSqlTransaction, tenantI
       if ((await operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作已用于其他办理");
       await saveMultimodalOperationIndex(tx, tenantId, "legacy", { operationId: value.operationId,
         actorId, fingerprint, enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
-      await tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,communications_result)
-        VALUES (${tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`;
+      await tx.$executeRaw(mmSql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,communications_result)
+        VALUES (${tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`);
       await original.audit(value);
     },
     async append(event) {

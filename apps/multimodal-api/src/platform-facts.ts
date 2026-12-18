@@ -1,6 +1,7 @@
 /** MM 宿主的固定平台事实适配。SQL 仅属于宿主，Core 不读取平台物理表。
  * 使用原池和当前 Native；分池宿主可显式提供平台来源，禁止动态切 search_path 或自建账。 */
-import { join, sqltag as sql } from "@prisma/client/runtime/library";
+import { join } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "@rental-os/multimodal-core/postgres-sql";
 import type { MultimodalSqlTransaction } from "@rental-os/multimodal-core/postgres";
 import { bindMultimodalPlatformFacts, type MultimodalPlatformFact, type MultimodalPlatformFacts } from "@rental-os/multimodal-core/platform-host";
 export function withMultimodalPlatformFacts<Client extends object>(database: Client, platformNative: (native: MultimodalSqlTransaction) => MultimodalSqlTransaction = native => native): Client {
@@ -141,10 +142,13 @@ export function withMultimodalPlatformFacts<Client extends object>(database: Cli
   bind(database as unknown as MultimodalSqlTransaction);
   return new Proxy(database, { get(target, key, receiver) {
     const value = Reflect.get(target, key, receiver);
-    if (key === "$transaction") return (work: unknown, options?: unknown) => {
-      if (typeof work !== "function") return Reflect.apply(value, target, [work, options]);
-      return Reflect.apply(value, target, [async (native: MultimodalSqlTransaction) => { bind(native); return work(native); }, options]);
-    };
+    if (key === "$transaction") {
+      if (typeof value !== "function") throw new Error("原数据库事务端口未装配");
+      return (work: unknown, options?: unknown) => {
+        if (typeof work !== "function") return Reflect.apply(value, target, [work, options]);
+        return Reflect.apply(value, target, [async (native: MultimodalSqlTransaction) => { bind(native); return work(native); }, options]);
+      };
+    }
     return typeof value === "function" ? value.bind(target) : value;
   } });
 }

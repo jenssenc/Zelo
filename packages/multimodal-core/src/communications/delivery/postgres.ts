@@ -7,6 +7,8 @@ import type { CommunicationOperationRow } from "../postgres";
 import { SmsBinding, SmsOutcome, SmsReceipt, SmsRecipient, type SmsRecord } from "./contracts";
 import type { SmsOperations, SmsRepository, StoredSmsReceipt } from "./ports";
 import { assertSmsRecord } from "./rules";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 type Row = { id: string; businessId: string | null; provider: string; status: string; requestJson: unknown; responseJson: unknown };
 export function decodeSmsReceipt(tenantId: string, operationId: string, row: CommunicationOperationRow): StoredSmsReceipt | undefined {
@@ -48,8 +50,8 @@ export class PostgresSmsRepository implements SmsRepository {
     return rows[0] && this.decode(rows[0]);
   }
   async recipients(eventId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ userId: string; audience: string }>>`SELECT user_id AS "userId",audience
-      FROM "multimodal_message_recipients" WHERE tenant_id=${this.tenantId} AND event_id=${eventId} ORDER BY user_id,audience LIMIT 101`;
+    const rows = await this.tx.$queryRaw<Array<{ userId: string; audience: string }>>(mmSql`SELECT user_id AS "userId",audience
+      FROM "multimodal_message_recipients" WHERE tenant_id=${this.tenantId} AND event_id=${eventId} ORDER BY user_id,audience LIMIT 101`);
     if (rows.length > 100) throw new MultimodalError("state_conflict", "原事件收件范围超过本次短信上限");
     return rows.map(row => SmsRecipient.parse(row));
   }

@@ -1,5 +1,6 @@
 /** 票据仓储只使用原租户事务；真实票据及匹配历史只追加，账簿活动版本与申请状态以CAS推进。 */
-import { empty, join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { empty, join, type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import type { z } from "zod";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -90,9 +91,9 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
     await this.save("request", value, expectedRevision, [[sql`counterparty_id`, value.counterpartyId], [sql`colour`, value.colour], [sql`state`, value.state],
       [sql`external_operation_id`, value.externalOperationId], [sql`document_id`, value.documentId]]);
     if (updateLines) {
-      if (expectedRevision) await this.tx.$executeRaw`DELETE FROM "multimodal_invoice_request_lines" WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND request_id=${value.id}`;
-      for (const [index, line] of value.lines.entries()) await this.tx.$executeRaw`INSERT INTO "multimodal_invoice_request_lines" (tenant_id,enterprise_id,request_id,line_number,charge_id,original_allocation_id,original_document_id)
-        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${index},${line.chargeId},${line.originalAllocationId},${line.rawOriginal?.documentId ?? null})`;
+      if (expectedRevision) await this.tx.$executeRaw(sql`DELETE FROM "multimodal_invoice_request_lines" WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND request_id=${value.id}`);
+      for (const [index, line] of value.lines.entries()) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_invoice_request_lines" (tenant_id,enterprise_id,request_id,line_number,charge_id,original_allocation_id,original_document_id)
+        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${index},${line.chargeId},${line.originalAllocationId},${line.rawOriginal?.documentId ?? null})`);
     }
   }
   private decodeDocument(row: { id: string; identity_key: string; body: unknown }) {
@@ -100,11 +101,11 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
     if (value.id !== row.id || value.tenantId !== this.tenantId || value.identityKey !== row.identity_key) throw new Error("真实票据索引与原文不符"); return value;
   }
   async document(id: string) {
-    const rows = await this.tx.$queryRaw<Array<{ id: string; identity_key: string; body: unknown }>>`SELECT id,identity_key,body FROM "multimodal_invoice_documents" WHERE tenant_id=${this.tenantId} AND id=${id}`;
+    const rows = await this.tx.$queryRaw<Array<{ id: string; identity_key: string; body: unknown }>>(sql`SELECT id,identity_key,body FROM "multimodal_invoice_documents" WHERE tenant_id=${this.tenantId} AND id=${id}`);
     return rows[0] ? this.decodeDocument(rows[0]) : undefined;
   }
   async documentByIdentity(identityKey: string) {
-    const rows = await this.tx.$queryRaw<Array<{ id: string; identity_key: string; body: unknown }>>`SELECT id,identity_key,body FROM "multimodal_invoice_documents" WHERE tenant_id=${this.tenantId} AND identity_key=${identityKey}`;
+    const rows = await this.tx.$queryRaw<Array<{ id: string; identity_key: string; body: unknown }>>(sql`SELECT id,identity_key,body FROM "multimodal_invoice_documents" WHERE tenant_id=${this.tenantId} AND identity_key=${identityKey}`);
     return rows[0] ? this.decodeDocument(rows[0]) : undefined;
   }
   async documentVoided(id: string, cutoff?: string) {
@@ -114,29 +115,29 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
     return Boolean(rows[0]);
   }
   async documentHasRed(id: string) {
-    const rows = await this.tx.$queryRaw<Array<{ document_id: string }>>`SELECT document_id FROM "multimodal_invoice_document_lines"
-      WHERE tenant_id=${this.tenantId} AND original_document_id=${id} AND colour='red' LIMIT 1`;
+    const rows = await this.tx.$queryRaw<Array<{ document_id: string }>>(sql`SELECT document_id FROM "multimodal_invoice_document_lines"
+      WHERE tenant_id=${this.tenantId} AND original_document_id=${id} AND colour='red' LIMIT 1`);
     return Boolean(rows[0]);
   }
   async documentRedIds(id: string) {
-    const rows = await this.tx.$queryRaw<Array<{ document_id: string }>>`SELECT DISTINCT document_id FROM "multimodal_invoice_document_lines"
-      WHERE tenant_id=${this.tenantId} AND original_document_id=${id} AND colour='red' ORDER BY document_id`;
+    const rows = await this.tx.$queryRaw<Array<{ document_id: string }>>(sql`SELECT DISTINCT document_id FROM "multimodal_invoice_document_lines"
+      WHERE tenant_id=${this.tenantId} AND original_document_id=${id} AND colour='red' ORDER BY document_id`);
     return rows.map(row => row.document_id);
   }
   async documentRedPending(id: string) {
-    const rows = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT r.id FROM "multimodal_invoice_requests" r
+    const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT r.id FROM "multimodal_invoice_requests" r
       INNER JOIN "multimodal_invoice_request_lines" line ON line.tenant_id=r.tenant_id AND line.enterprise_id=r.enterprise_id AND line.request_id=r.id
       LEFT JOIN "multimodal_invoice_allocations" a ON a.tenant_id=line.tenant_id AND a.enterprise_id=line.enterprise_id AND a.id=line.original_allocation_id
       WHERE r.tenant_id=${this.tenantId} AND r.colour='red' AND r.state IN ('approved','issuing','unknown')
-      AND (line.original_document_id=${id} OR a.document_id=${id}) LIMIT 1`;
+      AND (line.original_document_id=${id} OR a.document_id=${id}) LIMIT 1`);
     return Boolean(rows[0]);
   }
   async appendDocument(value: InvoiceDocument) {
     InvoiceDocumentSchema.parse(value); this.assertWrite(value);
-    await this.tx.$executeRaw`INSERT INTO "multimodal_invoice_documents" (tenant_id,id,identity_key,fingerprint,created_at,body)
-      VALUES (${this.tenantId},${value.id},${value.identityKey},${value.fingerprint},${new Date(value.registeredAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
-    for (const line of value.lines) await this.tx.$executeRaw`INSERT INTO "multimodal_invoice_document_lines" (tenant_id,document_id,line_id,colour,original_document_id,original_line_id)
-      VALUES (${this.tenantId},${value.id},${line.lineId},${value.colour},${line.originalDocumentId},${line.originalLineId})`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_invoice_documents" (tenant_id,id,identity_key,fingerprint,created_at,body)
+      VALUES (${this.tenantId},${value.id},${value.identityKey},${value.fingerprint},${new Date(value.registeredAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
+    for (const line of value.lines) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_invoice_document_lines" (tenant_id,document_id,line_id,colour,original_document_id,original_line_id)
+      VALUES (${this.tenantId},${value.id},${line.lineId},${value.colour},${line.originalDocumentId},${line.originalLineId})`);
   }
   books(enterpriseId: string, query: InvoiceQuery, scope?: SettlementReadScope) {
     return this.page("book", InvoiceBookSchema, enterpriseId, query, sql`${query.direction ? sql`AND direction=${query.direction}` : empty}
@@ -176,9 +177,9 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
     }
     await this.save("book", value, expectedRevision, [[sql`document_id`, value.documentId], [sql`counterparty_id`, value.counterpartyId], [sql`direction`, value.direction],
       [sql`request_id`, value.requestId], [sql`state`, value.state], [sql`active_match_id`, value.activeMatchId], [sql`active_transcription_id`, value.activeTranscriptionId]]);
-    if (expectedRevision) await this.tx.$executeRaw`DELETE FROM "multimodal_invoice_book_charges" WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND book_id=${value.id}`;
-    for (const chargeId of value.affectedChargeIds) await this.tx.$executeRaw`INSERT INTO "multimodal_invoice_book_charges" (tenant_id,enterprise_id,book_id,charge_id)
-      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${chargeId})`;
+    if (expectedRevision) await this.tx.$executeRaw(sql`DELETE FROM "multimodal_invoice_book_charges" WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND book_id=${value.id}`);
+    for (const chargeId of value.affectedChargeIds) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_invoice_book_charges" (tenant_id,enterprise_id,book_id,charge_id)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${chargeId})`);
   }
   matches(enterpriseId: string, bookId: string) { return this.list("match", InvoiceMatchSchema, enterpriseId, sql`book_id=${bookId}`); }
   async appendMatch(value: InvoiceMatch) {
@@ -187,8 +188,8 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
     for (const line of value.allocations) {
       if (line.tenantId !== this.tenantId || line.enterpriseId !== value.enterpriseId || line.bookId !== value.bookId || line.documentId !== value.documentId || line.matchId !== value.id)
         throw new MultimodalError("denied", "匹配分配不属于原票据范围");
-      await this.tx.$executeRaw`INSERT INTO "multimodal_invoice_allocations" (tenant_id,enterprise_id,id,book_id,match_id,document_id,charge_id,original_allocation_id,colour,body)
-        VALUES (${this.tenantId},${value.enterpriseId},${line.id},${line.bookId},${value.id},${line.documentId},${line.chargeId},${line.originalAllocationId},${line.colour},CAST(${JSON.stringify(line)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_invoice_allocations" (tenant_id,enterprise_id,id,book_id,match_id,document_id,charge_id,original_allocation_id,colour,body)
+        VALUES (${this.tenantId},${value.enterpriseId},${line.id},${line.bookId},${value.id},${line.documentId},${line.chargeId},${line.originalAllocationId},${line.colour},CAST(${JSON.stringify(line)} AS JSONB))`);
     }
   }
   private async allocations(enterpriseId: string, filter: Sql) {
@@ -243,8 +244,8 @@ export class PostgresInvoiceRepository implements InvoiceRepository {
     }
     await this.save("observation", value, expectedRevision, [[sql`document_id`, value.documentId], [sql`counterparty_id`, value.counterpartyId],
       [sql`direction`, value.registration.direction], [sql`request_id`, value.registration.requestId], [sql`observation_key`, value.observationKey], [sql`state`, value.state]]);
-    if (!expectedRevision) for (const chargeId of value.registration.affectedChargeIds) await this.tx.$executeRaw`INSERT INTO "multimodal_invoice_observation_charges"
-      (tenant_id,enterprise_id,observation_id,charge_id) VALUES (${this.tenantId},${value.enterpriseId},${value.id},${chargeId})`;
+    if (!expectedRevision) for (const chargeId of value.registration.affectedChargeIds) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_invoice_observation_charges"
+      (tenant_id,enterprise_id,observation_id,charge_id) VALUES (${this.tenantId},${value.enterpriseId},${value.id},${chargeId})`);
   }
   transcriptions(enterpriseId: string, bookId: string) { return this.list("transcription", InvoiceTranscriptionSchema, enterpriseId, sql`book_id=${bookId}`); }
   transcription(enterpriseId: string, id: string) { return this.find("transcription", InvoiceTranscriptionSchema, enterpriseId, sql`id=${id}`); }

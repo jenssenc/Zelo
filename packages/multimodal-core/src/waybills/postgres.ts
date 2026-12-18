@@ -1,6 +1,7 @@
 /** 四类运单、趟次与资源占用使用同一租户原事务；全域操作号索引与原收据共同防跨模块重做。 */
 import { createHash } from "node:crypto";
-import { empty, join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { empty, join, type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
@@ -123,21 +124,21 @@ export class PostgresWaybillsRepository implements WaybillsRepository {
     const documentNumber = kind === "document" ? record.value.number : null;
     const documentIdentity = kind === "document" ? createHash("sha256").update(JSON.stringify([record.value.mode,record.value.documentType,record.value.issuer.normalize("NFKC").trim(),record.value.number.normalize("NFKC").trim()])).digest("hex") : null;
     try {
-      if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_waybill_records"
+      if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_waybill_records"
         (tenant_id,id,kind,enterprise_id,operator_enterprise_id,state,revision,updated_at,order_id,order_number,plan_id,commission_id,trip_id,waybill_id,booking_id,requester_user_id,target_id,mode,live_number,document_number,document_identity,project_id,execution_basis)
-        VALUES (${this.tenantId},${value.id},${kind},${value.enterpriseId},${operator},${value.state},${value.revision},${new Date(value.updatedAt)},${orderId},${orderNumber},${planId},${commissionId},${tripId},${waybillId},${bookingId},${requesterUserId},${targetId},${mode},${liveNumber},${documentNumber},${documentIdentity},${projectId},${executionBasis})`;
+        VALUES (${this.tenantId},${value.id},${kind},${value.enterpriseId},${operator},${value.state},${value.revision},${new Date(value.updatedAt)},${orderId},${orderNumber},${planId},${commissionId},${tripId},${waybillId},${bookingId},${requesterUserId},${targetId},${mode},${liveNumber},${documentNumber},${documentIdentity},${projectId},${executionBasis})`);
       else {
-        const changed = await this.tx.$executeRaw`UPDATE "multimodal_waybill_records" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},trip_id=${tripId},waybill_id=${waybillId},booking_id=${bookingId},live_number=${liveNumber},mode=${mode}
+        const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_waybill_records" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},trip_id=${tripId},waybill_id=${waybillId},booking_id=${bookingId},live_number=${liveNumber},mode=${mode}
           WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${kind} AND enterprise_id=${value.enterpriseId} AND operator_enterprise_id=${operator} AND revision=${expectedRevision}
-          AND order_id IS NOT DISTINCT FROM ${orderId} AND plan_id IS NOT DISTINCT FROM ${planId} AND commission_id IS NOT DISTINCT FROM ${commissionId} AND project_id IS NOT DISTINCT FROM ${projectId} AND execution_basis IS NOT DISTINCT FROM ${executionBasis}`;
+          AND order_id IS NOT DISTINCT FROM ${orderId} AND plan_id IS NOT DISTINCT FROM ${planId} AND commission_id IS NOT DISTINCT FROM ${commissionId} AND project_id IS NOT DISTINCT FROM ${projectId} AND execution_basis IS NOT DISTINCT FROM ${executionBasis}`);
         if (changed !== 1) throw new MultimodalError("revision_conflict", "运输执行或占用对象已变化");
       }
     } catch (error) { if (duplicate(error)) throw new MultimodalError("state_conflict", "本企业已有该运单／趟次编号或原承运单据，请核对原记录"); throw error; }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_waybill_versions" (tenant_id,id,revision,kind,body) VALUES (${this.tenantId},${value.id},${value.revision},${kind},CAST(${JSON.stringify(record)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_waybill_versions" (tenant_id,id,revision,kind,body) VALUES (${this.tenantId},${value.id},${value.revision},${kind},CAST(${JSON.stringify(record)} AS JSONB))`);
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<WaybillOperationRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,waybill_result AS "waybillResult"
-      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    const rows = await this.tx.$queryRaw<WaybillOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,waybill_result AS "waybillResult"
+      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
     if (!rows.length) return await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? { status: "other" } as const : { status: "absent" } as const;
     await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeWaybillReceipt(this.tenantId, operationId, rows[0]); return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
@@ -153,8 +154,8 @@ export class PostgresWaybillsRepository implements WaybillsRepository {
     await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
       enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
     try {
-      await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,waybill_result)
-        VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,waybill_result)
+        VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`);
     } catch (error) { if (duplicate(error)) throw new MultimodalError("operation_conflict", "原操作号已被其他办理占用"); throw error; }
     await this.original.audit(value);
   }

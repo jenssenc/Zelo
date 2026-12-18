@@ -19,6 +19,8 @@ import { originalReceiptIndexIn } from "../carrier-outbound-results/receipts";
 import { fail } from "../carriers/rules";
 import { CARRIER_WEBHOOK_OPERATION, carrierWebhookFields, carrierWebhookScope, carrierWebhookTarget } from "./contracts";
 import type { CarrierWebhookContext, CarrierWebhookOptions } from "./ports";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 const deniedMembership = (error: unknown) => error instanceof MultimodalError && ["denied", "not_found"].includes(error.code);
 type Read = <T>(work: () => PromiseLike<T>) => Promise<T>;
@@ -99,10 +101,10 @@ export function createCarrierWebhookSource<Native extends CarrierSourceNative>(o
     try { await memberIn(bound, facts.order.enterpriseId, ownerUserId, business, managerUserId); return; }
     catch (error) { if (!deniedMembership(error)) throw error; }
     // 受托方只凭本合同真实已签发委托取得范围；原索引有界读取后仍回原仓储核版本和关系。
-    const rows = await bound.read(() => bound.context.native.$queryRaw<Array<{ id: string; supplierEnterpriseId: string }>>`
+    const rows = await bound.read(() => bound.context.native.$queryRaw<Array<{ id: string; supplierEnterpriseId: string }>>(mmSql`
       SELECT id,supplier_enterprise_id AS "supplierEnterpriseId" FROM "multimodal_plan_records"
       WHERE tenant_id=${bound.context.tenantId} AND order_id=${contractId} AND kind='commission'
-        AND issued_at IS NOT NULL AND supplier_enterprise_id IS NOT NULL ORDER BY id LIMIT 1001`);
+        AND issued_at IS NOT NULL AND supplier_enterprise_id IS NOT NULL ORDER BY id LIMIT 1001`));
     if (rows.length > 1000 || new Set(rows.map(value => value.id)).size !== rows.length) return fail("state_conflict", "原受托合同范围超出完整有界核验");
     for (const row of rows) {
       const { commission } = await commissionIn(bound, Id.parse(row.id));

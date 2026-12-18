@@ -1,5 +1,6 @@
 /** 原租户锁内的PostgreSQL实际账务仓储；正反流水只追加，修改只作CAS状态推进，原操作账由中心统一提交。 */
-import { empty, join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { empty, join, type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import type { z } from "zod";
 import { MultimodalError } from "../contracts";
 import { isNewFixedTotalApproval } from "../billing/contract-line-pricing";
@@ -36,8 +37,8 @@ export class PostgresSettlementRepository implements SettlementRepository {
     ReconciliationDraftSchema.parse(value);
     await this.save("reconciliation", value, 0, [[sql`movement_id`, value.movementId], [sql`statement_id`, value.statementId], [sql`counterparty_id`, value.counterpartyId],
       [sql`direction`, value.direction], [sql`replaces_id`, value.replacesId]]);
-    for (const candidate of value.candidates) await this.tx.$executeRaw`INSERT INTO "multimodal_reconciliation_candidates" (tenant_id,enterprise_id,draft_id,charge_id,business_kind,business_id)
-      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${candidate.chargeId},${candidate.business.kind},${candidate.business.id})`;
+    for (const candidate of value.candidates) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_reconciliation_candidates" (tenant_id,enterprise_id,draft_id,charge_id,business_kind,business_id)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${candidate.chargeId},${candidate.business.kind},${candidate.business.id})`);
   }
   private decode<Result extends Value>(schema: z.ZodType<Result, z.ZodTypeDef, unknown>, row: Row, enterpriseId: string) {
     const value = schema.parse(row.body);
@@ -127,14 +128,14 @@ export class PostgresSettlementRepository implements SettlementRepository {
       [sql`direction`, value.direction], [sql`state`, value.state], [sql`due_at`, new Date(value.dueAt)], [sql`occurred_at`, new Date(value.occurredAt)]]);
   }
   async trade(id: string) {
-    const rows = await this.tx.$queryRaw<Array<{ id: string; body: unknown }>>`SELECT id,body FROM "multimodal_trade_links" WHERE tenant_id=${this.tenantId} AND id=${id}`;
+    const rows = await this.tx.$queryRaw<Array<{ id: string; body: unknown }>>(sql`SELECT id,body FROM "multimodal_trade_links" WHERE tenant_id=${this.tenantId} AND id=${id}`);
     if (!rows[0]) return;
     const value = TradeLinkSchema.parse(rows[0].body); if (value.id !== rows[0].id || value.tenantId !== this.tenantId) throw new Error("双方交易范围不符"); return value;
   }
   async saveTrade(value: TradeLink) {
     TradeLinkSchema.parse(value); this.writableRecord(value); requireBalancedAmounts(value.amounts);
-    await this.tx.$executeRaw`INSERT INTO "multimodal_trade_links" (tenant_id,id,fingerprint,created_at,body)
-      VALUES (${this.tenantId},${value.id},${value.fingerprint},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_trade_links" (tenant_id,id,fingerprint,created_at,body)
+      VALUES (${this.tenantId},${value.id},${value.fingerprint},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   adjustments(enterpriseId: string, chargeId: string) { return this.list("adjustment", ChargeAdjustmentSchema, enterpriseId, sql`charge_id=${chargeId}`); }
   adjustmentBySource(enterpriseId: string, chargeId: string, sourceId: string) { return this.find("adjustment", ChargeAdjustmentSchema, enterpriseId, sql`charge_id=${chargeId} AND source_id=${sourceId}`); }
@@ -223,9 +224,9 @@ export class PostgresSettlementRepository implements SettlementRepository {
     }
     await this.save("statement", value, expectedRevision, [[sql`counterparty_id`, value.counterpartyId], [sql`direction`, value.direction], [sql`state`, value.state], [sql`replaces_id`, value.replacesId], [sql`amount`, value.amount]]);
     if (updateItems) {
-      if (expectedRevision) await this.tx.$executeRaw`DELETE FROM "multimodal_statement_items" WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND statement_id=${value.id}`;
-      for (const line of value.lines) await this.tx.$executeRaw`INSERT INTO "multimodal_statement_items" (tenant_id,enterprise_id,statement_id,charge_id,amount)
-        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${line.chargeId},${line.amount})`;
+      if (expectedRevision) await this.tx.$executeRaw(sql`DELETE FROM "multimodal_statement_items" WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND statement_id=${value.id}`);
+      for (const line of value.lines) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_statement_items" (tenant_id,enterprise_id,statement_id,charge_id,amount)
+        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${line.chargeId},${line.amount})`);
     }
   }
   costs(enterpriseId: string, query: SettlementQuery, scope?: SettlementReadScope) {
@@ -238,8 +239,8 @@ export class PostgresSettlementRepository implements SettlementRepository {
   async appendCost(value: CostAllocation) {
     CostAllocationSchema.parse(value);
     await this.save("cost", value, 0, [[sql`source_id`, value.sourceId], [sql`replaces_id`, value.replacesId], [sql`category`, value.category], [sql`amount`, value.amount], [sql`occurred_at`, new Date(value.occurredAt)]]);
-    for (const line of value.allocations) await this.tx.$executeRaw`INSERT INTO "multimodal_cost_items" (tenant_id,enterprise_id,cost_id,business_kind,business_id,amount)
-      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${line.business.kind},${line.business.id},${line.amount})`;
+    for (const line of value.allocations) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_cost_items" (tenant_id,enterprise_id,cost_id,business_kind,business_id,amount)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${line.business.kind},${line.business.id},${line.amount})`);
   }
   businessCharges(enterpriseId: string, business: BusinessReference) { return this.list("charge", ChargeSchema, enterpriseId, sql`business_kind=${business.kind} AND business_id=${business.id}`); }
   businessMovements(enterpriseId: string, business: BusinessReference) {

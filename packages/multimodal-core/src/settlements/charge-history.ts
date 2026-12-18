@@ -9,6 +9,8 @@ import { ReportReference, type ReportReference as Reference } from "../reporting
 import { AdjustCharge, ChargeAdjustmentSchema, ChargeSchema, PostChargeAdjustment, SetDeductibleTax, SettlementResultSchema, type Charge, type ChargeAdjustment } from "./contracts";
 import { chargeAmounts, moneyCents, settlementConflict } from "./ledger";
 import type { SettlementStoredReceipt } from "./ports";
+import { multimodalSql as mmSql } from "../postgres-sql";
+
 
 const common = { tenantId: PlatformId, enterpriseId: Id, chargeId: Id, chargeRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   sourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/), sourceUpdatedAt: z.string().datetime().nullable() };
@@ -68,7 +70,7 @@ export function createChargeHistoryReportingSources(options: ChargeHistorySource
   const history = async (store: ReportingStore, access: ReportingAccess, value: Charge, native: MultimodalSqlTransaction) => {
     const entries: HistoryEntry[] = [], seen = new Set<string>(); let total: number | undefined;
     for (let offset = 0; ; offset += 100) {
-      const rows = await native.$queryRaw<Array<{ operationId: string | null; total: number | bigint }>>`
+      const rows = await native.$queryRaw<Array<{ operationId: string | null; total: number | bigint }>>(mmSql`
         WITH history AS (SELECT operation_id FROM "multimodal_operations"
           WHERE tenant_id=${access.tenantId} AND enterprise_id=${value.enterpriseId} AND settlement_result IS NOT NULL
           AND COALESCE((settlement_result #>> '{kind}'), jsonb_typeof((settlement_result #> '{kind}')))='charge'
@@ -76,7 +78,7 @@ export function createChargeHistoryReportingSources(options: ChargeHistorySource
         SELECT page.operation_id AS "operationId",totals.total
         FROM (SELECT COUNT(*)::int AS total FROM history) totals
         LEFT JOIN (SELECT operation_id FROM history ORDER BY operation_id LIMIT 100 OFFSET ${offset}) page ON TRUE
-        ORDER BY page.operation_id`;
+        ORDER BY page.operation_id`);
       if (!rows.length) settlementConflict("费用历史缺少同范围总数");
       const count = Number(rows[0].total), ids = rows.flatMap(row => row.operationId === null ? [] : [Id.parse(row.operationId)]);
       if (!Number.isSafeInteger(count) || count < 0 || total !== undefined && count !== total || rows.some(row => Number(row.total) !== count)

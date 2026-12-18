@@ -7,6 +7,8 @@ import { SettlementId } from "../contracts";
 import { settlementConflict } from "../ledger";
 import { ADDITIONAL_CHARGE_STORAGE, AdditionalChargeRecord, AdditionalChargeReceipt, type StoredAdditionalChargeReceipt } from "./contracts";
 import { assertAdditionalReceipt } from "./integrity";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 const Body = AdditionalChargeReceipt.extend({ value: AdditionalChargeRecord }).strict();
 export interface AdditionalChargeReceiptRow extends MultimodalOperationIndexRow {
@@ -42,7 +44,7 @@ export function createAdditionalChargeOperations(tx: MultimodalSqlTransaction, t
   return {
     async operation(operationId: string) {
       SettlementId.parse(operationId);
-      const rows = await tx.$queryRaw<AdditionalChargeReceiptRow[]>`SELECT original.tenant_id AS "operationTenantId", original.operation_id AS "operationId",
+      const rows = await tx.$queryRaw<AdditionalChargeReceiptRow[]>(mmSql`SELECT original.tenant_id AS "operationTenantId", original.operation_id AS "operationId",
         original.actor_id AS "actorId", original.request_sha256 AS fingerprint, original.enterprise_id AS "enterpriseId",
         original.enterprise_snapshot AS result, original.storage_kind AS "storageKind",
         receipt.tenant_id AS "additionalChargeTenantId", receipt.operation_id AS "additionalChargeOperationId",
@@ -51,7 +53,7 @@ export function createAdditionalChargeOperations(tx: MultimodalSqlTransaction, t
         receipt.recorded_at AS "additionalChargeRecordedAt", receipt.schema_version AS "additionalChargeSchemaVersion", receipt.result_json AS "additionalChargeResult"
         FROM "multimodal_operation_index" original LEFT JOIN "multimodal_additional_charge_receipts" receipt
           ON receipt.tenant_id=original.tenant_id AND receipt.operation_id=original.operation_id
-        WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`;
+        WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`);
       if (rows.length > 1) settlementConflict("附加费原操作号重复");
       if (!rows.length) return { status: "absent" as const };
       const receipt = decodeIndependentAdditionalChargeReceipt(tenantId, operationId, rows[0]);
@@ -65,10 +67,10 @@ export function createAdditionalChargeOperations(tx: MultimodalSqlTransaction, t
       await saveMultimodalOperationIndex(tx, tenantId, storage.data, { operationId: value.operationId, actorId: value.actorId,
         fingerprint: value.fingerprint, enterpriseId: value.enterpriseId, enterprise: value.enterprise });
       const body = Body.parse({ operationId: value.operationId, enterpriseId: value.enterpriseId, value: value.value });
-      const count = await tx.$executeRaw`INSERT INTO "multimodal_additional_charge_receipts"
+      const count = await tx.$executeRaw(mmSql`INSERT INTO "multimodal_additional_charge_receipts"
         (tenant_id,enterprise_id,operation_id,basis_id,record_id,version,schema_version,recorded_at,result_json)
         VALUES (${tenantId},${value.enterpriseId},${value.operationId},${value.value.basisId},${value.value.id},${value.value.version},${1},
-          ${new Date(value.value.confirmedAt)},CAST(${JSON.stringify(body)} AS JSONB))`;
+          ${new Date(value.value.confirmedAt)},CAST(${JSON.stringify(body)} AS JSONB))`);
       if (count !== 1) settlementConflict("附加费独立原收据未完整保存");
       await audit(value);
     }

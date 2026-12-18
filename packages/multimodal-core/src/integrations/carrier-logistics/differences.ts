@@ -1,5 +1,6 @@
 /** 原交换/原业务收据的普通核对。比较不写状态、不重发；MM20受理与差异关闭分别表示。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { serviceClock } from "@rental-os/platform-server/service-identities";
 import { CarrierInbox, type CarrierConnection } from "../carriers/contracts";

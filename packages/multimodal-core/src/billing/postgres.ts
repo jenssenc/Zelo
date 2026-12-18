@@ -1,5 +1,6 @@
 /** 计费仓储参加原企业SQL事务及租户锁；仅访问固定表，原操作收据由中心仓储在同一提交保存。 */
-import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { empty, type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { z } from "zod";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -51,12 +52,12 @@ export class PostgresBillingRepository implements BillingRepository {
   chargeByCode(enterpriseId: string, code: string) { return this.latest("charge", ChargeDefinitionSchema, enterpriseId, code); }
   async saveCharge(value: ChargeDefinition, expectedRevision: number) {
     ChargeDefinitionSchema.parse(value); this.write(value, expectedRevision);
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_charge_definitions" (tenant_id,enterprise_id,id,code,name,category,state,revision,updated_at,body)
-      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.code},${value.name},${value.category},${value.state},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_charge_definitions" (tenant_id,enterprise_id,id,code,name,category,state,revision,updated_at,body)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.code},${value.name},${value.category},${value.state},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
     else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_charge_definitions" SET name=${value.name},category=${value.category},state=${value.state},revision=${value.revision},
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_charge_definitions" SET name=${value.name},category=${value.category},state=${value.state},revision=${value.revision},
         updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB) WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId}
-        AND id=${value.id} AND code=${value.code} AND revision=${expectedRevision} AND state<>'deleted'`;
+        AND id=${value.id} AND code=${value.code} AND revision=${expectedRevision} AND state<>'deleted'`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "收费项已变化");
     }
   }
@@ -92,9 +93,9 @@ export class PostgresBillingRepository implements BillingRepository {
     if (value.state !== "published") return;
     if (!value.snapshot) throw new MultimodalError("state_conflict", "发布计费版本缺少原计费快照");
     // 原租户写锁覆盖查询和CAS；不按版本号悄悄赋予新规则优先级，也不修改旧规则有效期。
-    const rows = await this.tx.$queryRaw<Indexed[]>`SELECT id,revision,body FROM "multimodal_pricing_rules"
+    const rows = await this.tx.$queryRaw<Indexed[]>(sql`SELECT id,revision,body FROM "multimodal_pricing_rules"
       WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND state='published' AND id<>${value.id}
-      AND (code=${value.code} OR (direction=${value.direction} AND charge_definition_id=${value.chargeDefinitionId}))`;
+      AND (code=${value.code} OR (direction=${value.direction} AND charge_definition_id=${value.chargeDefinitionId}))`);
     const start = Date.parse(value.validFrom), end = pricingEffectiveUntil(value);
     if (start >= end) return;
     for (const row of rows) {
@@ -112,15 +113,15 @@ export class PostgresBillingRepository implements BillingRepository {
     TaxProfileSchema.parse(value); this.write(value, expectedRevision);
     if (!expectedRevision) {
       if (value.state !== "draft") throw new MultimodalError("state_conflict", "新税务版本须为草稿");
-      await this.tx.$executeRaw`INSERT INTO "multimodal_tax_profiles" (tenant_id,enterprise_id,id,code,name,version,state,revision,updated_at,body)
-        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.code},${value.name},${value.version},${value.state},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_tax_profiles" (tenant_id,enterprise_id,id,code,name,version,state,revision,updated_at,body)
+        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.code},${value.name},${value.version},${value.state},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
     } else {
       const previous = await this.tax(value.enterpriseId, value.id);
       if (!previous || previous.revision !== expectedRevision || previous.state !== previousState) throw new MultimodalError("revision_conflict", "税务版本已变化");
       this.immutable(previous, value);
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_tax_profiles" SET name=${value.name},state=${value.state},revision=${value.revision},
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_tax_profiles" SET name=${value.name},state=${value.state},revision=${value.revision},
         updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB) WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId}
-        AND id=${value.id} AND revision=${expectedRevision} AND state=${previousState}`;
+        AND id=${value.id} AND revision=${expectedRevision} AND state=${previousState}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "税务版本已变化");
     }
   }
@@ -128,16 +129,16 @@ export class PostgresBillingRepository implements BillingRepository {
     PricingRuleSchema.parse(value); this.write(value, expectedRevision);
     if (!expectedRevision) {
       if (value.state !== "draft") throw new MultimodalError("state_conflict", "新计费版本须为草稿");
-      await this.tx.$executeRaw`INSERT INTO "multimodal_pricing_rules" (tenant_id,enterprise_id,id,code,name,version,direction,charge_definition_id,tax_profile_id,state,revision,updated_at,body)
-        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.code},${value.name},${value.version},${value.direction},${value.chargeDefinitionId},${value.taxProfileId},${value.state},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_pricing_rules" (tenant_id,enterprise_id,id,code,name,version,direction,charge_definition_id,tax_profile_id,state,revision,updated_at,body)
+        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.code},${value.name},${value.version},${value.direction},${value.chargeDefinitionId},${value.taxProfileId},${value.state},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
     } else {
       const previous = await this.rule(value.enterpriseId, value.id);
       if (!previous || previous.revision !== expectedRevision || previous.state !== previousState) throw new MultimodalError("revision_conflict", "计费版本已变化");
       this.immutable(previous, value);
       await this.publication(value);
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_pricing_rules" SET name=${value.name},direction=${value.direction},charge_definition_id=${value.chargeDefinitionId},
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_pricing_rules" SET name=${value.name},direction=${value.direction},charge_definition_id=${value.chargeDefinitionId},
         tax_profile_id=${value.taxProfileId},state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
-        WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND id=${value.id} AND revision=${expectedRevision} AND state=${previousState}`;
+        WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND id=${value.id} AND revision=${expectedRevision} AND state=${previousState}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "计费版本已变化");
     }
   }

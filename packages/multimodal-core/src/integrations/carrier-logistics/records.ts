@@ -1,7 +1,7 @@
 /** 读取原领域schema与准确版本，不引入运输计算或状态更新。 */
 import { z } from "zod";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { sqltag as sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { PlanRecordSchema } from "../../transport-plans/contracts";
 import { ProjectPlanRecordSchema } from "../../transport-plans/project-contracts";
 import { TripSchema, WaybillRecordKind, WaybillRecordSchema, WaybillSchema, type Waybill, type WaybillRecord, type WaybillRecordOf } from "../../waybills/contracts";

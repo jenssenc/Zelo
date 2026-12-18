@@ -1,5 +1,6 @@
 /** 原版本表的有界读取适配。只发参数化SELECT，持原Core租户锁；无迁移、快照账或根事务。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import type { CarrierContext } from "../carriers/ports";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import { fail } from "../carriers/rules";

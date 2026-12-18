@@ -1,6 +1,7 @@
 /** 报表仓储只持久期间补充、不可变报告与监管意见；业务明细仍读原费用、票据和运输仓储。 */
 import { createHash } from "node:crypto";
-import { empty, join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { empty, join, type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import type { z } from "zod";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";

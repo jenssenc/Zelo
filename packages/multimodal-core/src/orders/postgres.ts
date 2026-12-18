@@ -1,5 +1,6 @@
 /** 需求、询价、合同版本和唯一份额成交的原仓储；业务历史与原收据分开，全域操作号索引与收据同事务。 */
-import { empty, join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { empty, join, type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
@@ -66,7 +67,7 @@ export class PostgresOrdersRepository implements OrdersRepository {
       : scope.kind === "pool" ? sql`c.kind='demand' AND c.state IN ('submitted','assigned','partially_accepted')`
         : sql`(c.enterprise_id=${scope.enterpriseId} OR c.kind IN ('demand','share') AND EXISTS (SELECT 1 FROM "multimodal_order_records" invitation
           WHERE invitation.tenant_id=c.tenant_id AND invitation.kind='inquiry' AND invitation.enterprise_id=${scope.enterpriseId}
-            AND invitation.demand_id=IF(c.kind='demand',c.id,c.demand_id) AND (c.kind='demand' OR invitation.share_id=c.id)))`;
+            AND invitation.demand_id=CASE WHEN c.kind='demand' THEN c.id ELSE c.demand_id END AND (c.kind='demand' OR invitation.share_id=c.id)))`;
     const rows = await this.tx.$queryRaw<Array<Indexed & { total: number | bigint }>>(sql`WITH visible AS (SELECT ${columns},c.updated_at AS "updatedAt"
       FROM "multimodal_order_records" c JOIN "multimodal_order_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
       WHERE c.tenant_id=${this.tenantId} AND c.kind=${query.kind} AND ${visibility}
@@ -124,8 +125,8 @@ export class PostgresOrdersRepository implements OrdersRepository {
   async acceptedOrder(shareId: string) { return (await this.related("order", sql`c.accepted_share_id=${shareId}`))[0]; }
   async lockShare(id: string) {
     this.write();
-    const rows = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "multimodal_order_records"
-      WHERE tenant_id=${this.tenantId} AND kind='share' AND id=${id} FOR UPDATE`;
+    const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM "multimodal_order_records"
+      WHERE tenant_id=${this.tenantId} AND kind='share' AND id=${id} FOR UPDATE`);
     if (rows.length !== 1) throw new MultimodalError("not_found", "需求份额不存在");
   }
   async save(document: OrderDocument, expectedRevision: number) {
@@ -144,43 +145,43 @@ export class PostgresOrdersRepository implements OrdersRepository {
     const quoteInquiry = kind === "quote" ? document.value.inquiryId : null, quoteVersion = kind === "quote" ? document.value.version : null;
     const templateId = kind === "demand" ? document.value.recurringTemplateId : null, batch = kind === "demand" ? document.value.recurringBatch : null;
     try {
-      if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_order_records"
+      if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_order_records"
         (tenant_id,id,kind,enterprise_id,requester_user_id,customer_id,demand_id,share_id,order_id,state,revision,updated_at,
           inquiry_key,received_share_id,accepted_share_id,quote_inquiry_id,quote_version,template_id,template_batch)
         VALUES (${this.tenantId},${value.id},${kind},${enterpriseId},${requester},${customerId},${demandId},${shareId},${orderId},${value.state},${value.revision},${new Date(value.updatedAt)},
-          ${kind === "inquiry" ? shareId : null},${kind === "order" ? shareId : null},${acceptedShare},${quoteInquiry},${quoteVersion},${templateId},${batch})`;
+          ${kind === "inquiry" ? shareId : null},${kind === "order" ? shareId : null},${acceptedShare},${quoteInquiry},${quoteVersion},${templateId},${batch})`);
       else {
-        const changed = await this.tx.$executeRaw`UPDATE "multimodal_order_records" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},
+        const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_order_records" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},
           customer_id=${customerId},accepted_share_id=${acceptedShare} WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${kind}
-          AND enterprise_id IS NOT DISTINCT FROM ${enterpriseId} AND requester_user_id=${requester} AND revision=${expectedRevision}`;
+          AND enterprise_id IS NOT DISTINCT FROM ${enterpriseId} AND requester_user_id=${requester} AND revision=${expectedRevision}`);
         if (changed !== 1) throw new MultimodalError("revision_conflict", "需求、报价或订单版本已变化");
       }
     } catch (error) { if (duplicate(error)) throw new MultimodalError("state_conflict", "需求份额、询价、报价版本或周期批次已被其他办理占用"); throw error; }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_order_versions" (tenant_id,id,revision,kind,body)
-      VALUES (${this.tenantId},${value.id},${value.revision},${kind},CAST(${JSON.stringify(document)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_order_versions" (tenant_id,id,revision,kind,body)
+      VALUES (${this.tenantId},${value.id},${value.revision},${kind},CAST(${JSON.stringify(document)} AS JSONB))`);
     const targets = [...new Set([demandId, shareId, orderId, templateId, kind === "quote" ? document.value.inquiryId : null,
       kind === "quote" ? document.value.baseQuoteId : null, kind === "order" ? document.value.quoteId : null, kind === "share" ? document.value.parentShareId : null].filter((id): id is string => Boolean(id) && id !== value.id))];
     for (const target of targets) {
-      const inserted = await this.tx.$executeRaw`INSERT INTO "multimodal_order_references" (tenant_id,source_id,source_revision,target_id,target_revision)
-        SELECT tenant_id,${value.id},${value.revision},id,revision FROM "multimodal_order_records" WHERE tenant_id=${this.tenantId} AND id=${target}`;
+      const inserted = await this.tx.$executeRaw(sql`INSERT INTO "multimodal_order_references" (tenant_id,source_id,source_revision,target_id,target_revision)
+        SELECT tenant_id,${value.id},${value.revision},id,revision FROM "multimodal_order_records" WHERE tenant_id=${this.tenantId} AND id=${target}`);
       if (inserted !== 1) throw new Error("订单引用缺少原对象版本");
     }
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<OrdersOperationRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,orders_result AS "ordersResult"
-      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    const rows = await this.tx.$queryRaw<OrdersOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,orders_result AS "ordersResult"
+      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
     if (!rows.length) return await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? { status: "other" } as const : { status: "absent" } as const;
     await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeOrdersReceipt(this.tenantId, operationId, rows[0]);
     return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
   }
   async receiptForRecord(enterpriseId: string, action: "receive_inquiry" | "accept_quote", record: { kind: "order" | "quote"; id: string; revision: number }) {
-    const rows = await this.tx.$queryRaw<Array<OrdersOperationRow & { operationId: string }>>`SELECT operation_id AS "operationId",
+    const rows = await this.tx.$queryRaw<Array<OrdersOperationRow & { operationId: string }>>(sql`SELECT operation_id AS "operationId",
       actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,orders_result AS "ordersResult"
       FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId}
         AND COALESCE((orders_result #>> '{action}'), jsonb_typeof((orders_result #> '{action}')))=${action}
         AND ((orders_result #> '{records}') @> CAST(jsonb_build_object('kind', CAST(${record.kind} AS TEXT), 'id', CAST(${record.id} AS TEXT), 'revision', CAST(${record.revision} AS TEXT)) AS JSONB))
-      LIMIT 2`;
+      LIMIT 2`);
     if (rows.length > 1) throw new MultimodalError("operation_conflict", "同一原对象修订存在多个受理或成交收据，不能择新覆盖");
     const row = rows[0]; if (!row) return undefined;
     await assertLegacyMultimodalOperation(this.tx, this.tenantId, row.operationId, row);
@@ -206,8 +207,8 @@ export class PostgresOrdersRepository implements OrdersRepository {
     await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
       enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
     try {
-      await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,orders_result)
-        VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,orders_result)
+        VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`);
     } catch (error) { if (duplicate(error)) throw new MultimodalError("operation_conflict", "原操作号已用于其他办理"); throw error; }
     await this.original.audit(value);
   }

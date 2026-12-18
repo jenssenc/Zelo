@@ -7,6 +7,8 @@ import { SettlementId } from "../contracts";
 import { settlementConflict } from "../ledger";
 import { PROCUREMENT_RECEIVABLE_STORAGE, ProcurementReceivableRecord, ProcurementReceivableReceipt, type StoredProcurementReceivableReceipt } from "./contracts";
 import { assertProcurementReceivableReceipt } from "./integrity";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 const Body = ProcurementReceivableReceipt.extend({ value: ProcurementReceivableRecord }).strict();
 export interface ProcurementReceivableReceiptRow extends MultimodalOperationIndexRow {
@@ -43,7 +45,7 @@ export function createProcurementReceivableOperations(tx: MultimodalSqlTransacti
   return {
     async operation(operationId: string) {
       SettlementId.parse(operationId);
-      const rows = await tx.$queryRaw<ProcurementReceivableReceiptRow[]>`SELECT original.tenant_id AS "operationTenantId", original.operation_id AS "operationId",
+      const rows = await tx.$queryRaw<ProcurementReceivableReceiptRow[]>(mmSql`SELECT original.tenant_id AS "operationTenantId", original.operation_id AS "operationId",
         original.actor_id AS "actorId", original.request_sha256 AS fingerprint, original.enterprise_id AS "enterpriseId",
         original.enterprise_snapshot AS result, original.storage_kind AS "storageKind",
         receipt.tenant_id AS "procurementReceivableTenantId", receipt.operation_id AS "procurementReceivableOperationId",
@@ -52,7 +54,7 @@ export function createProcurementReceivableOperations(tx: MultimodalSqlTransacti
         receipt.recorded_at AS "procurementReceivableRecordedAt", receipt.schema_version AS "procurementReceivableSchemaVersion", receipt.result_json AS "procurementReceivableResult"
         FROM "multimodal_operation_index" original LEFT JOIN "multimodal_procurement_receivable_receipts" receipt
           ON receipt.tenant_id=original.tenant_id AND receipt.operation_id=original.operation_id
-        WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`;
+        WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`);
       if (rows.length > 1) settlementConflict("委托应收原操作号重复");
       if (!rows.length) return { status: "absent" as const };
       const receipt = decodeIndependentProcurementReceivableReceipt(tenantId, operationId, rows[0]);
@@ -66,10 +68,10 @@ export function createProcurementReceivableOperations(tx: MultimodalSqlTransacti
       await saveMultimodalOperationIndex(tx, tenantId, storage.data, { operationId: value.operationId, actorId: value.actorId,
         fingerprint: value.fingerprint, enterpriseId: value.enterpriseId, enterprise: value.enterprise });
       const body = Body.parse({ operationId: value.operationId, enterpriseId: value.enterpriseId, value: value.value });
-      const count = await tx.$executeRaw`INSERT INTO "multimodal_procurement_receivable_receipts"
+      const count = await tx.$executeRaw(mmSql`INSERT INTO "multimodal_procurement_receivable_receipts"
         (tenant_id,enterprise_id,operation_id,mapping_id,record_id,version,schema_version,recorded_at,result_json)
         VALUES (${tenantId},${value.enterpriseId},${value.operationId},${value.value.mappingId},${value.value.id},${value.value.version},${1},
-          ${new Date(value.value.confirmedAt)},CAST(${JSON.stringify(body)} AS JSONB))`;
+          ${new Date(value.value.confirmedAt)},CAST(${JSON.stringify(body)} AS JSONB))`);
       if (count !== 1) settlementConflict("委托应收财务独立收据未完整保存");
       await audit(value);
     }

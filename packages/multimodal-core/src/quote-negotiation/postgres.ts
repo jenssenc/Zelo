@@ -1,5 +1,5 @@
 /** 原报价议价仓储。当前记录与每次原操作快照沿同一 Native，租户和索引不得取自正文。 */
-import { sqltag as sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { MultimodalError } from "../contracts";
 import { Id } from "../enterprise-contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -90,12 +90,12 @@ export class PostgresQuoteNegotiationRepository implements QuoteNegotiationRepos
     if (!this.writable || value.tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不可写入该议价");
     if (value.revision !== expected + 1) conflict("原议价修订号不符");
     const body = JSON.stringify(value);
-    const affected = expected === 0 ? await this.tx.$executeRaw`INSERT INTO "multimodal_quote_negotiations"
+    const affected = expected === 0 ? await this.tx.$executeRaw(sql`INSERT INTO "multimodal_quote_negotiations"
       (tenant_id,enterprise_id,id,quote_id,quote_revision,customer_user_id,revision,requested_at,body)
-      VALUES (${value.tenantId},${value.enterpriseId},${value.id},${value.quote.id},${value.quote.revision},${value.customerUserId},${value.revision},${new Date(value.requestedAt)},CAST(${body} AS JSONB))`
-      : await this.tx.$executeRaw`UPDATE "multimodal_quote_negotiations" SET revision=${value.revision},body=CAST(${body} AS JSONB)
+      VALUES (${value.tenantId},${value.enterpriseId},${value.id},${value.quote.id},${value.quote.revision},${value.customerUserId},${value.revision},${new Date(value.requestedAt)},CAST(${body} AS JSONB))`)
+      : await this.tx.$executeRaw(sql`UPDATE "multimodal_quote_negotiations" SET revision=${value.revision},body=CAST(${body} AS JSONB)
         WHERE tenant_id=${value.tenantId} AND enterprise_id=${value.enterpriseId} AND id=${value.id} AND revision=${expected}
-          AND quote_id=${value.quote.id} AND quote_revision=${value.quote.revision} AND customer_user_id=${value.customerUserId}`;
+          AND quote_id=${value.quote.id} AND quote_revision=${value.quote.revision} AND customer_user_id=${value.customerUserId}`);
     if (affected !== 1) throw new MultimodalError("revision_conflict", "议价已变化，请重新读取");
   }
   async operation(operationId: string) {
@@ -103,12 +103,12 @@ export class PostgresQuoteNegotiationRepository implements QuoteNegotiationRepos
     const index = await findMultimodalOperationIndex(this.tx, this.tenantId, operationId);
     if (!index) return { status: "absent" } as const;
     if (index.storageKind !== QUOTE_NEGOTIATION_STORAGE) return { status: "other" } as const;
-    const rows = await this.tx.$queryRaw<QuoteNegotiationReceiptRow[]>`SELECT o.tenant_id AS "operationTenantId",o.operation_id AS "operationId",
+    const rows = await this.tx.$queryRaw<QuoteNegotiationReceiptRow[]>(sql`SELECT o.tenant_id AS "operationTenantId",o.operation_id AS "operationId",
       o.actor_id AS "actorId",o.request_sha256 AS fingerprint,o.enterprise_id AS "enterpriseId",o.enterprise_snapshot AS result,o.storage_kind AS "storageKind",
       r.operation_id AS "negotiationReceiptId",r.negotiation_id AS "negotiationReceiptRecord",r.revision AS "negotiationReceiptRevision",
       r.recorded_at AS "negotiationReceiptRecordedAt",r.result_json AS "negotiationReceiptResult"
       FROM "multimodal_operation_index" o JOIN "multimodal_quote_negotiation_receipts" r ON r.tenant_id=o.tenant_id AND r.operation_id=o.operation_id
-      WHERE o.tenant_id=${this.tenantId} AND o.operation_id=${operationId}`;
+      WHERE o.tenant_id=${this.tenantId} AND o.operation_id=${operationId}`);
     const receipt = rows.length === 1 ? decodeQuoteNegotiationReceipt(this.tenantId, operationId, rows[0]) : undefined;
     if (!receipt) return conflict("议价原操作号存在，收据缺失或不唯一");
     return { status: "recorded", receipt } as const;
@@ -118,9 +118,9 @@ export class PostgresQuoteNegotiationRepository implements QuoteNegotiationRepos
     if (!this.writable || receipt.tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不可写议价收据");
     await saveMultimodalOperationIndex(this.tx, this.tenantId, QUOTE_NEGOTIATION_STORAGE, receipt);
     const { actorId: _actor, fingerprint: _fingerprint, enterprise: _enterprise, ...body } = receipt;
-    const written = await this.tx.$executeRaw`INSERT INTO "multimodal_quote_negotiation_receipts"
+    const written = await this.tx.$executeRaw(sql`INSERT INTO "multimodal_quote_negotiation_receipts"
       (tenant_id,enterprise_id,operation_id,negotiation_id,revision,recorded_at,result_json)
-      VALUES (${receipt.tenantId},${receipt.enterpriseId},${receipt.operationId},${receipt.negotiationId},${receipt.revision},${new Date(receipt.recordedAt)},CAST(${JSON.stringify(body)} AS JSONB))`;
+      VALUES (${receipt.tenantId},${receipt.enterpriseId},${receipt.operationId},${receipt.negotiationId},${receipt.revision},${new Date(receipt.recordedAt)},CAST(${JSON.stringify(body)} AS JSONB))`);
     if (written !== 1) conflict("议价原收据未完整保存");
     await this.audit(receipt);
   }

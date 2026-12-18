@@ -19,6 +19,8 @@ import { createPublishingEventContribution, readPublishingEvent, publishingEnvel
 import { PostgresCommunicationRepository } from "./postgres";
 import type { CommunicationAccess, CommunicationContext, CommunicationStore } from "./ports";
 import type { MultimodalCommunicationService } from "./service";
+import { multimodalSql as mmSql, multimodalSqlArguments as mmSqlArguments } from "../postgres-sql";
+
 
 /** 原规则确认与宿主运行共用这一份Core目录；动作由已装配的同源参加者明确供给。 */
 export function createMultimodalCommunicationCatalog(manifest: CoreManifest, actions: readonly CoreAutomationAction[] = []) {
@@ -148,7 +150,7 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
     }
   } };
   const retention: AutomationEventRetention<Tx> = { id: "multimodal.inbox", async retain(tx, tenantId, eventId) {
-    const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "multimodal_message_recipients" WHERE tenant_id=${tenantId} AND event_id=${eventId} LIMIT 1`;
+    const rows = await tx.$queryRaw<Array<{ id: string }>>(...mmSqlArguments(mmSql`SELECT id FROM "multimodal_message_recipients" WHERE tenant_id=${tenantId} AND event_id=${eventId} LIMIT 1`));
     return rows.length > 0;
   } };
   return { cores, outbound, retention, async appendPublishing(tx: Tx, inputEvent: PublishingEvent) {

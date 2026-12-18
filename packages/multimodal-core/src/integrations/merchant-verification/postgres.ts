@@ -1,5 +1,5 @@
 /** 仅参加原 Native：核验历史追加、当前指针 CAS；商户归属复用支付原 owner，收据委托唯一 operations。 */
-import { sqltag as sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { MultimodalSqlTransaction } from "../../postgres";
 import { MerchantVerificationFields, MerchantVerificationQuery, MerchantVerificationReceipt, MerchantVerificationRecord } from "./contracts";
@@ -39,7 +39,7 @@ export class PostgresMerchantVerificationRepository implements MerchantVerificat
     return rows[0] && this.decode(rows[0]);
   }
   async version(id: string, revision: number) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,enterprise_id AS "enterpriseId",revision,body FROM "multimodal_merchant_verification_versions" WHERE tenant_id=${this.tenantId} AND id=${id} AND revision=${revision}`;
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,enterprise_id AS "enterpriseId",revision,body FROM "multimodal_merchant_verification_versions" WHERE tenant_id=${this.tenantId} AND id=${id} AND revision=${revision}`);
     return rows[0] && this.decode(rows[0]);
   }
   async page(enterpriseId: string, raw: MerchantVerificationQuery) {
@@ -66,21 +66,21 @@ export class PostgresMerchantVerificationRepository implements MerchantVerificat
     }
     if (value.state === "verified") {
       // 与支付绑定使用同一归属表；停用仍保留原商户所属企业，不能换企业认领历史商户。
-      await this.tx.$executeRaw`INSERT INTO "multimodal_payment_merchant_owners" (tenant_id,provider,merchant_id,enterprise_id)
-        VALUES (${this.tenantId},${value.provider},${value.merchantId},${value.enterpriseId}) ON CONFLICT (tenant_id,provider,merchant_id) DO NOTHING`;
-      const owner = await this.tx.$queryRaw<Array<{ enterpriseId: string }>>`SELECT enterprise_id AS "enterpriseId" FROM "multimodal_payment_merchant_owners"
-        WHERE tenant_id=${this.tenantId} AND provider=${value.provider} AND merchant_id=${value.merchantId} FOR UPDATE`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_payment_merchant_owners" (tenant_id,provider,merchant_id,enterprise_id)
+        VALUES (${this.tenantId},${value.provider},${value.merchantId},${value.enterpriseId}) ON CONFLICT (tenant_id,provider,merchant_id) DO NOTHING`);
+      const owner = await this.tx.$queryRaw<Array<{ enterpriseId: string }>>(sql`SELECT enterprise_id AS "enterpriseId" FROM "multimodal_payment_merchant_owners"
+        WHERE tenant_id=${this.tenantId} AND provider=${value.provider} AND merchant_id=${value.merchantId} FOR UPDATE`);
       if (owner[0]?.enterpriseId !== value.enterpriseId) merchantFail("state_conflict", "真实商户已属于另一企业，不能共用租户商户");
-      const other = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "multimodal_merchant_verifications"
-        WHERE tenant_id=${this.tenantId} AND provider=${value.provider} AND merchant_id=${value.merchantId} AND state='verified' AND id<>${value.id} LIMIT 1`;
+      const other = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM "multimodal_merchant_verifications"
+        WHERE tenant_id=${this.tenantId} AND provider=${value.provider} AND merchant_id=${value.merchantId} AND state='verified' AND id<>${value.id} LIMIT 1`);
       if (other.length) merchantFail("state_conflict", "该商户已有有效人工核验；先停用旧版再核新版");
     }
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_merchant_verifications" (tenant_id,id,enterprise_id,provider,merchant_id,revision,state)
-      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.provider},${value.merchantId},${value.revision},${value.state})`;
-    else if (await this.tx.$executeRaw`UPDATE "multimodal_merchant_verifications" SET provider=${value.provider},merchant_id=${value.merchantId},revision=${value.revision},state=${value.state}
-      WHERE tenant_id=${this.tenantId} AND id=${value.id} AND enterprise_id=${value.enterpriseId} AND revision=${expectedRevision}` !== 1) merchantFail("revision_conflict", "核验资料已被其他办理修改");
-    await this.tx.$executeRaw`INSERT INTO "multimodal_merchant_verification_versions" (tenant_id,id,enterprise_id,revision,body)
-      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`;
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_merchant_verifications" (tenant_id,id,enterprise_id,provider,merchant_id,revision,state)
+      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.provider},${value.merchantId},${value.revision},${value.state})`);
+    else if (await this.tx.$executeRaw(sql`UPDATE "multimodal_merchant_verifications" SET provider=${value.provider},merchant_id=${value.merchantId},revision=${value.revision},state=${value.state}
+      WHERE tenant_id=${this.tenantId} AND id=${value.id} AND enterprise_id=${value.enterpriseId} AND revision=${expectedRevision}`) !== 1) merchantFail("revision_conflict", "核验资料已被其他办理修改");
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_merchant_verification_versions" (tenant_id,id,enterprise_id,revision,body)
+      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   operation(id: string) { return this.original.operation(id); }
   async saveReceipt(value: StoredMerchantVerificationReceipt) {

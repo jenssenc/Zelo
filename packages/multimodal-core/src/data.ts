@@ -2,7 +2,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "./postgres-sql";
 import { postgresStructureFromMigrations, readPostgresPhysicalData } from "@rental-os/platform-core-host";
 import type { CoreRemovalAssessment } from "@rental-os/core-contracts";
 import type { MultimodalSqlTransaction } from "./postgres";

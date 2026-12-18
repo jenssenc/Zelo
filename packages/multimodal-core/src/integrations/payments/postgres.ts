@@ -1,7 +1,8 @@
 /** 原Native中的商户版本与证据；不启事务、不执行DDL，不维护第二支付/作业/操作账。 */
 import { z } from "zod";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../../operation-index";
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import type { MultimodalSqlTransaction } from "../../postgres";
 import { EnterpriseSchema, type Enterprise } from "../../enterprise-contracts";
 import { MerchantBinding, PaymentEvidence, PaymentIntegrationReceipt, Ref, type PaymentIntegrationQuery } from "./contracts";
@@ -46,7 +47,7 @@ export class PostgresPaymentIntegrationRepository implements PaymentIntegrationR
     if (!rows.length) throw new Error("商户列表缺少总数"); return { rows: rows.filter(row => row.id).map(row => this.decode(row)), total: Number(rows[0].total) };
   }
   async merchantOwner(provider: MerchantBinding["provider"], merchantId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ enterpriseId: string }>>`SELECT enterprise_id AS "enterpriseId" FROM "multimodal_payment_merchant_owners" WHERE tenant_id=${this.tenantId} AND provider=${provider} AND merchant_id=${merchantId}`;
+    const rows = await this.tx.$queryRaw<Array<{ enterpriseId: string }>>(sql`SELECT enterprise_id AS "enterpriseId" FROM "multimodal_payment_merchant_owners" WHERE tenant_id=${this.tenantId} AND provider=${provider} AND merchant_id=${merchantId}`);
     return rows[0]?.enterpriseId;
   }
   async configurationBindings(configurationId: string) {
@@ -58,12 +59,12 @@ export class PostgresPaymentIntegrationRepository implements PaymentIntegrationR
     const value = MerchantBinding.parse(raw); this.write(value.tenantId);
     if (value.revision !== expectedRevision + 1) fail("revision_conflict", "商户绑定版本须连续追加");
     // 唯一归属行与绑定版本共同提交，两个企业不能并发认领同一真实商户。
-    await this.tx.$executeRaw`INSERT INTO "multimodal_payment_merchant_owners" (tenant_id,provider,merchant_id,enterprise_id) VALUES (${this.tenantId},${value.provider},${value.merchantId},${value.enterpriseId}) ON CONFLICT (tenant_id,provider,merchant_id) DO NOTHING`;
-    const owner = await this.tx.$queryRaw<Array<{ enterpriseId: string }>>`SELECT enterprise_id AS "enterpriseId" FROM "multimodal_payment_merchant_owners" WHERE tenant_id=${this.tenantId} AND provider=${value.provider} AND merchant_id=${value.merchantId} FOR UPDATE`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_payment_merchant_owners" (tenant_id,provider,merchant_id,enterprise_id) VALUES (${this.tenantId},${value.provider},${value.merchantId},${value.enterpriseId}) ON CONFLICT (tenant_id,provider,merchant_id) DO NOTHING`);
+    const owner = await this.tx.$queryRaw<Array<{ enterpriseId: string }>>(sql`SELECT enterprise_id AS "enterpriseId" FROM "multimodal_payment_merchant_owners" WHERE tenant_id=${this.tenantId} AND provider=${value.provider} AND merchant_id=${value.merchantId} FOR UPDATE`);
     if (owner[0]?.enterpriseId !== value.enterpriseId) fail("state_conflict", "真实商户已归其他企业");
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_payment_merchant_bindings" (tenant_id,id,enterprise_id,provider,merchant_id,configuration_id,revision) VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.provider},${value.merchantId},${value.configurationId},${value.revision})`;
-    else if (await this.tx.$executeRaw`UPDATE "multimodal_payment_merchant_bindings" SET revision=${value.revision} WHERE tenant_id=${this.tenantId} AND id=${value.id} AND enterprise_id=${value.enterpriseId} AND provider=${value.provider} AND merchant_id=${value.merchantId} AND configuration_id=${value.configurationId} AND revision=${expectedRevision}` !== 1) fail("revision_conflict", "商户绑定版本已变化");
-    await this.tx.$executeRaw`INSERT INTO "multimodal_payment_merchant_versions" (tenant_id,id,enterprise_id,revision,body) VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`;
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_payment_merchant_bindings" (tenant_id,id,enterprise_id,provider,merchant_id,configuration_id,revision) VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.provider},${value.merchantId},${value.configurationId},${value.revision})`);
+    else if (await this.tx.$executeRaw(sql`UPDATE "multimodal_payment_merchant_bindings" SET revision=${value.revision} WHERE tenant_id=${this.tenantId} AND id=${value.id} AND enterprise_id=${value.enterpriseId} AND provider=${value.provider} AND merchant_id=${value.merchantId} AND configuration_id=${value.configurationId} AND revision=${expectedRevision}`) !== 1) fail("revision_conflict", "商户绑定版本已变化");
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_payment_merchant_versions" (tenant_id,id,enterprise_id,revision,body) VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   private evidenceRow(row: { id: string; enterpriseId: string; itemId: string; sourceKey: string; body: unknown }) {
     const value = PaymentEvidence.parse(row.body);
@@ -78,11 +79,11 @@ export class PostgresPaymentIntegrationRepository implements PaymentIntegrationR
   itemEvidence(itemId: string) { return this.evidenceRows(sql`item_id=${itemId}`, 100); }
   async appendEvidence(raw: PaymentEvidence) {
     const value = PaymentEvidence.parse(raw); this.write(value.tenantId);
-    await this.tx.$executeRaw`INSERT INTO "multimodal_payment_evidence" (tenant_id,id,enterprise_id,item_id,source_key,received_at,body)
-      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.binding.itemId},${value.sourceKey},${new Date(value.receivedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_payment_evidence" (tenant_id,id,enterprise_id,item_id,source_key,received_at,body)
+      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.binding.itemId},${value.sourceKey},${new Date(value.receivedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<PaymentIntegrationOperationRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,payment_integration_result AS "paymentIntegrationResult" FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    const rows = await this.tx.$queryRaw<PaymentIntegrationOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,payment_integration_result AS "paymentIntegrationResult" FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
     if (rows.length > 1) fail("state_conflict", "商户原操作索引重复");
     if (!rows.length) return { status: await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? "other" as const : "absent" as const };
     await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
@@ -94,8 +95,8 @@ export class PostgresPaymentIntegrationRepository implements PaymentIntegrationR
     if ((await this.operation(receipt.operationId)).status !== "absent") fail("operation_conflict", "原操作号已经存在");
     await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: receipt.operationId,
       actorId: receipt.actorId, fingerprint: receipt.fingerprint, enterpriseId: receipt.enterpriseId, enterprise: EnterpriseSchema.parse(enterprise) });
-    await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,payment_integration_result)
-      VALUES (${this.tenantId},${receipt.operationId},${receipt.actorId},${receipt.fingerprint},${receipt.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,payment_integration_result)
+      VALUES (${this.tenantId},${receipt.operationId},${receipt.actorId},${receipt.fingerprint},${receipt.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`);
     await this.original.audit(receipt);
   }
 }

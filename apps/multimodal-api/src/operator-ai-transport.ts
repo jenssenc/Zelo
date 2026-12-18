@@ -1,7 +1,7 @@
 /** 承运商 operator 原请求、Task 创建、首次 Run、恢复与原成果回读；沿原租户会话、Core 权限与同一 Native。 */
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
-import { sqltag as sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "@rental-os/multimodal-core/postgres-sql";
 import { z } from "zod";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
 import { AI_TASK_STATUSES_DRAFT } from "@rental-os/platform-contracts/ai-task";

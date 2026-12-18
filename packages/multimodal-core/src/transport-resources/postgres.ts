@@ -1,5 +1,6 @@
 /** 使用宿主原事务和原收据表；全域操作号索引同次保存，版本不可覆盖，权限和租户写锁由Core执行器承担。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../operation-index";
@@ -87,15 +88,15 @@ export class PostgresTransportResourcesRepository implements TransportResourcesR
     this.write(value.tenantId); TransportRecordSchema.parse(value);
     if (value.revision !== expectedRevision + 1 || value.kind !== value.data.kind) throw new Error("运输版本追加不连续或类型不符");
     const data = value.data, resource = data.kind === "resource" ? data : null;
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_transport_records"
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_transport_records"
       (tenant_id,id,enterprise_id,kind,state,revision,published_version,resource_type,registry,identifier,live_identifier)
       VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.kind},${value.state},${value.revision},${value.publishedVersion},
-        ${resource?.resourceType ?? null},${resource?.registry ?? null},${resource?.identifier ?? null},${value.state === "deleted" ? null : resource?.identifier ?? null})`;
+        ${resource?.resourceType ?? null},${resource?.registry ?? null},${resource?.identifier ?? null},${value.state === "deleted" ? null : resource?.identifier ?? null})`);
     else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_transport_records" SET state=${value.state},revision=${value.revision},published_version=${value.publishedVersion},
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_transport_records" SET state=${value.state},revision=${value.revision},published_version=${value.publishedVersion},
         live_identifier=${value.state === "deleted" ? null : resource?.identifier ?? null}
         WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision} AND kind=${value.kind}
-          AND enterprise_id IS NOT DISTINCT FROM ${value.enterpriseId}`;
+          AND enterprise_id IS NOT DISTINCT FROM ${value.enterpriseId}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "运输资源版本已变化");
     }
     const legs = data.kind === "reference_route" || data.kind === "service_route" ? data.legs : [];
@@ -104,17 +105,17 @@ export class PostgresTransportResourcesRepository implements TransportResourcesR
     const to = data.kind === "schedule" ? data.to.id : legs[legs.length - 1]?.to.id ?? null;
     const startsAt = data.kind === "schedule" ? data.departureAt : data.kind === "resource" ? data.availableFrom : data.kind === "service_route" ? data.validFrom : null;
     const endsAt = data.kind === "schedule" ? data.arrivalAt : data.kind === "resource" ? data.availableUntil : data.kind === "service_route" ? data.validUntil : null;
-    await this.tx.$executeRaw`INSERT INTO "multimodal_transport_versions"
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_transport_versions"
       (tenant_id,id,revision,enterprise_id,kind,state,title,modes,region,from_node_id,to_node_id,starts_at,ends_at,updated_at,body)
       VALUES (${this.tenantId},${value.id},${value.revision},${value.enterpriseId},${value.kind},${value.state},${value.title},CAST(${JSON.stringify(modes)} AS JSONB),
         ${data.kind === "node" ? data.region : null},${from},${to},${startsAt ? new Date(startsAt) : null},${endsAt ? new Date(endsAt) : null},
-        ${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
-    for (const reference of references) await this.tx.$executeRaw`INSERT INTO "multimodal_transport_references"
-      (tenant_id,source_id,source_revision,target_id,target_revision) VALUES (${this.tenantId},${value.id},${value.revision},${reference.id},${reference.version})`;
+        ${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
+    for (const reference of references) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_transport_references"
+      (tenant_id,source_id,source_revision,target_id,target_revision) VALUES (${this.tenantId},${value.id},${value.revision},${reference.id},${reference.version})`);
   }
   async hasReferences(id: string) {
-    const rows = await this.tx.$queryRaw<Array<{ present: number | bigint }>>`SELECT EXISTS(SELECT 1 FROM "multimodal_transport_references"
-      WHERE tenant_id=${this.tenantId} AND target_id=${id}) AS present`;
+    const rows = await this.tx.$queryRaw<Array<{ present: number | bigint }>>(sql`SELECT EXISTS(SELECT 1 FROM "multimodal_transport_references"
+      WHERE tenant_id=${this.tenantId} AND target_id=${id}) AS present`);
     return rows.length !== 1 || Number(rows[0].present) !== 0;
   }
   async identityExists(resourceType: string, registry: string, identifier: string, exceptId?: string) {
@@ -142,8 +143,8 @@ export class PostgresTransportResourcesRepository implements TransportResourcesR
     return rows.length > 0;
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<TransportOperationRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,transport_result AS "transportResult"
-      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    const rows = await this.tx.$queryRaw<TransportOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,transport_result AS "transportResult"
+      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
     if (!rows.length) return await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? { status: "other" } as const : { status: "absent" } as const;
     await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeTransportReceipt(this.tenantId, operationId, rows[0]);
@@ -161,8 +162,8 @@ export class PostgresTransportResourcesRepository implements TransportResourcesR
     await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
       enterpriseId: value.record.enterpriseId, enterprise: enterprise ?? null });
     try {
-      await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,transport_result)
-        VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.record.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,transport_result)
+        VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.record.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`);
     } catch (error) {
       const known = error as { code?: string; meta?: { code?: string } };
       if (known.code === "P2002" || known.code === "P2010" && known.meta?.code === "23505") conflict("原操作号已用于其他请求");

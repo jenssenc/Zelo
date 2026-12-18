@@ -1,7 +1,8 @@
 /** 原Native内版本、交换引用与统一操作号；旧结果保持原表，不启动事务、不执行DDL或外部发送。 */
 import { z } from "zod";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../../operation-index";
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import type { MultimodalSqlTransaction } from "../../postgres";
 import { EnterpriseSchema, PlatformId } from "../../enterprise-contracts";
 import { CarrierConnection, CarrierInbox, CarrierMapping, CarrierOutbox, CarrierReceipt, type CarrierPageQuery } from "./contracts";
@@ -53,9 +54,9 @@ export class PostgresCarrierRepository implements CarrierRepository {
   async saveConnection(input: CarrierConnection, expectedRevision: number) {
     const value = CarrierConnection.parse(input); this.write(value.tenantId);
     if (value.revision !== expectedRevision + 1) fail("revision_conflict", "连接版本须连续追加");
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_carrier_connections" (tenant_id,id,enterprise_id,revision,state,governing_revision) VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.revision},${value.state},${value.governingRevision})`;
-    else if (await this.tx.$executeRaw`UPDATE "multimodal_carrier_connections" SET revision=${value.revision},state=${value.state},governing_revision=${value.governingRevision} WHERE tenant_id=${this.tenantId} AND id=${value.id} AND enterprise_id=${value.enterpriseId} AND revision=${expectedRevision}` !== 1) fail("revision_conflict", "连接版本已变化");
-    await this.tx.$executeRaw`INSERT INTO "multimodal_carrier_connection_versions" (tenant_id,id,enterprise_id,revision,state,body) VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.revision},${value.state},CAST(${JSON.stringify(value)} AS JSONB))`;
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_carrier_connections" (tenant_id,id,enterprise_id,revision,state,governing_revision) VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.revision},${value.state},${value.governingRevision})`);
+    else if (await this.tx.$executeRaw(sql`UPDATE "multimodal_carrier_connections" SET revision=${value.revision},state=${value.state},governing_revision=${value.governingRevision} WHERE tenant_id=${this.tenantId} AND id=${value.id} AND enterprise_id=${value.enterpriseId} AND revision=${expectedRevision}`) !== 1) fail("revision_conflict", "连接版本已变化");
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_carrier_connection_versions" (tenant_id,id,enterprise_id,revision,state,body) VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.revision},${value.state},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   private mappingRow(row: Row & { connectionId: string; mappingVersion: number | bigint; objectType: string; externalId: string; localId: string }) {
     const value = CarrierMapping.parse(row.body);
@@ -75,12 +76,12 @@ export class PostgresCarrierRepository implements CarrierRepository {
   async saveMapping(input: CarrierMapping, expectedRevision: number) {
     const value = CarrierMapping.parse(input); this.write(value.tenantId);
     if (value.revision !== expectedRevision + 1) fail("revision_conflict", "映射版本须连续追加");
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_carrier_mappings" (tenant_id,id,enterprise_id,connection_id,mapping_version,object_type,external_id,local_id,revision)
-      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.connectionId},${value.mappingVersion},${value.objectType},${value.externalId},${value.localId},${value.revision})`;
-    else if (await this.tx.$executeRaw`UPDATE "multimodal_carrier_mappings" SET revision=${value.revision} WHERE tenant_id=${this.tenantId} AND id=${value.id} AND enterprise_id=${value.enterpriseId} AND connection_id=${value.connectionId}
-      AND mapping_version=${value.mappingVersion} AND object_type=${value.objectType} AND external_id=${value.externalId} AND local_id=${value.localId} AND revision=${expectedRevision}` !== 1) fail("revision_conflict", "映射身份或版本已变化");
-    await this.tx.$executeRaw`INSERT INTO "multimodal_carrier_mapping_versions" (tenant_id,id,enterprise_id,connection_id,mapping_version,object_type,external_id,local_id,revision,state,body)
-      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.connectionId},${value.mappingVersion},${value.objectType},${value.externalId},${value.localId},${value.revision},${value.state},CAST(${JSON.stringify(value)} AS JSONB))`;
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_carrier_mappings" (tenant_id,id,enterprise_id,connection_id,mapping_version,object_type,external_id,local_id,revision)
+      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.connectionId},${value.mappingVersion},${value.objectType},${value.externalId},${value.localId},${value.revision})`);
+    else if (await this.tx.$executeRaw(sql`UPDATE "multimodal_carrier_mappings" SET revision=${value.revision} WHERE tenant_id=${this.tenantId} AND id=${value.id} AND enterprise_id=${value.enterpriseId} AND connection_id=${value.connectionId}
+      AND mapping_version=${value.mappingVersion} AND object_type=${value.objectType} AND external_id=${value.externalId} AND local_id=${value.localId} AND revision=${expectedRevision}`) !== 1) fail("revision_conflict", "映射身份或版本已变化");
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_carrier_mapping_versions" (tenant_id,id,enterprise_id,connection_id,mapping_version,object_type,external_id,local_id,revision,state,body)
+      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.connectionId},${value.mappingVersion},${value.objectType},${value.externalId},${value.localId},${value.revision},${value.state},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   private inboxRow(row: { id: string; tenantId: string; enterpriseId: string; connectionId: string; operationId: string; externalRequestId: string; eventId: string | null; body: unknown }) {
     const value = CarrierInbox.parse(row.body);
@@ -102,11 +103,11 @@ export class PostgresCarrierRepository implements CarrierRepository {
   }
   async appendInbox(input: CarrierInbox) {
     const value = CarrierInbox.parse(input); this.write(value.tenantId);
-    await this.tx.$executeRaw`INSERT INTO "multimodal_carrier_inbox" (tenant_id,id,enterprise_id,connection_id,operation_id,external_request_id,event_id,object_type,external_id,source_sequence,disposition,received_at,body)
-      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.connectionId},${value.operationId},${value.externalRequestId},${value.cause.eventId},${value.object.type},${value.object.externalId},${value.cause.sequence},${value.disposition},${new Date(value.receivedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_carrier_inbox" (tenant_id,id,enterprise_id,connection_id,operation_id,external_request_id,event_id,object_type,external_id,source_sequence,disposition,received_at,body)
+      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.connectionId},${value.operationId},${value.externalRequestId},${value.cause.eventId},${value.object.type},${value.object.externalId},${value.cause.sequence},${value.disposition},${new Date(value.receivedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   async sequence(connectionId: string, objectType: string, externalId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ sequence: number | bigint | null }>>`SELECT MAX(source_sequence) AS sequence FROM "multimodal_carrier_inbox" WHERE tenant_id=${this.tenantId} AND connection_id=${connectionId} AND object_type=${objectType} AND external_id=${externalId} AND disposition='applied'`;
+    const rows = await this.tx.$queryRaw<Array<{ sequence: number | bigint | null }>>(sql`SELECT MAX(source_sequence) AS sequence FROM "multimodal_carrier_inbox" WHERE tenant_id=${this.tenantId} AND connection_id=${connectionId} AND object_type=${objectType} AND external_id=${externalId} AND disposition='applied'`);
     return rows[0]?.sequence == null ? null : Number(rows[0].sequence);
   }
   private async outboxRows(connectionId: string, predicate = empty, limit = 50) {
@@ -117,17 +118,17 @@ export class PostgresCarrierRepository implements CarrierRepository {
   async outboxEvent(connectionId: string, eventId: string) { return (await this.outboxRows(connectionId, sql`AND event_id=${eventId}`, 1))[0]; }
   async appendOutbox(input: CarrierOutbox) {
     const value = CarrierOutbox.parse(input); this.write(value.tenantId);
-    await this.tx.$executeRaw`INSERT INTO "multimodal_carrier_outbox" (tenant_id,id,enterprise_id,connection_id,event_id,execution_id,created_at,body)
-      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.connectionId},${value.eventId},${value.executionId},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_carrier_outbox" (tenant_id,id,enterprise_id,connection_id,event_id,execution_id,created_at,body)
+      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.connectionId},${value.eventId},${value.executionId},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   async hasActivity(connectionId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ present: number }>>`SELECT 1 AS present FROM "multimodal_carrier_inbox" WHERE tenant_id=${this.tenantId} AND connection_id=${connectionId}
-      UNION ALL SELECT 1 AS present FROM "multimodal_carrier_outbox" WHERE tenant_id=${this.tenantId} AND connection_id=${connectionId} LIMIT 1`; return rows.length > 0;
+    const rows = await this.tx.$queryRaw<Array<{ present: number }>>(sql`SELECT 1 AS present FROM "multimodal_carrier_inbox" WHERE tenant_id=${this.tenantId} AND connection_id=${connectionId}
+      UNION ALL SELECT 1 AS present FROM "multimodal_carrier_outbox" WHERE tenant_id=${this.tenantId} AND connection_id=${connectionId} LIMIT 1`); return rows.length > 0;
   }
-  async retainEvent(eventId: string) { return (await this.tx.$queryRaw<unknown[]>`SELECT id FROM "multimodal_carrier_outbox" WHERE tenant_id=${this.tenantId} AND event_id=${eventId} LIMIT 1`).length > 0; }
-  async retainExecution(executionId: string) { return (await this.tx.$queryRaw<unknown[]>`SELECT id FROM "multimodal_carrier_outbox" WHERE tenant_id=${this.tenantId} AND execution_id=${executionId} LIMIT 1`).length > 0; }
+  async retainEvent(eventId: string) { return (await this.tx.$queryRaw<unknown[]>(sql`SELECT id FROM "multimodal_carrier_outbox" WHERE tenant_id=${this.tenantId} AND event_id=${eventId} LIMIT 1`)).length > 0; }
+  async retainExecution(executionId: string) { return (await this.tx.$queryRaw<unknown[]>(sql`SELECT id FROM "multimodal_carrier_outbox" WHERE tenant_id=${this.tenantId} AND execution_id=${executionId} LIMIT 1`)).length > 0; }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<CarrierOperationRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,carrier_result AS "carrierResult" FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    const rows = await this.tx.$queryRaw<CarrierOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,carrier_result AS "carrierResult" FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
     if (rows.length > 1) fail("state_conflict", "承运商原操作索引重复");
     if (!rows.length) return { status: await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? "other" as const : "absent" as const };
     await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
@@ -139,15 +140,15 @@ export class PostgresCarrierRepository implements CarrierRepository {
     if (joinOriginal) {
       await this.original.assertDomainReceipt(value.operationId, value.enterpriseId, actor);
       // 原领域已写同一operation行；不覆盖其请求摘要、业务结果或审计主体。
-      if (await this.tx.$executeRaw`UPDATE "multimodal_operations" SET carrier_result=CAST(${JSON.stringify(body)} AS JSONB) WHERE tenant_id=${this.tenantId} AND operation_id=${value.operationId}
-        AND enterprise_id=${value.enterpriseId} AND actor_id=${actor.id} AND carrier_result IS NULL` !== 1) fail("operation_conflict", "原领域收据不可追加交换投影");
+      if (await this.tx.$executeRaw(sql`UPDATE "multimodal_operations" SET carrier_result=CAST(${JSON.stringify(body)} AS JSONB) WHERE tenant_id=${this.tenantId} AND operation_id=${value.operationId}
+        AND enterprise_id=${value.enterpriseId} AND actor_id=${actor.id} AND carrier_result IS NULL`) !== 1) fail("operation_conflict", "原领域收据不可追加交换投影");
     } else {
       const enterprise = await this.original.enterprise(value.enterpriseId); if (!enterprise || enterprise.tenantId !== this.tenantId) fail("not_found", "原企业不存在");
       if ((await this.operation(value.operationId)).status !== "absent") fail("operation_conflict", "原操作号已存在");
       await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId,
         actorId: actor.id, fingerprint, enterpriseId: value.enterpriseId, enterprise: EnterpriseSchema.parse(enterprise) });
-      await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,carrier_result)
-        VALUES (${this.tenantId},${value.operationId},${actor.id},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(body)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,carrier_result)
+        VALUES (${this.tenantId},${value.operationId},${actor.id},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(body)} AS JSONB))`);
     }
     await this.original.audit(value);
   }

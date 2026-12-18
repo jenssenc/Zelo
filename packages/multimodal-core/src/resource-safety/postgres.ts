@@ -1,5 +1,6 @@
 /** 安全版本与引用在原事务保存；原收据保留原表，全域操作号索引与结果和审计同次提交。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { randomUUID } from "node:crypto";
 import { EnterpriseSchema, MultimodalError, type Enterprise } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -65,26 +66,26 @@ export class PostgresResourceSafetyRepository implements ResourceSafetyRepositor
     this.write(value.tenantId); SafetyRecordSchema.parse(value);
     if (value.revision !== expectedRevision + 1 || value.data.kind !== value.kind) throw new Error("安全修订不连续或类型不符");
     const target = safetyTarget(value.data), equipment = value.data.kind === "equipment" ? value.data : null;
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_safety_records"
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_safety_records"
       (tenant_id,id,enterprise_id,kind,state,revision,active_version,target_id,registry,identifier,live_identifier)
       VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.kind},${value.state},${value.revision},${value.activeVersion},
-        ${target?.reference.id ?? null},${equipment?.registry ?? null},${equipment?.identifier ?? null},${value.state === "deleted" ? null : equipment?.identifier ?? null})`;
+        ${target?.reference.id ?? null},${equipment?.registry ?? null},${equipment?.identifier ?? null},${value.state === "deleted" ? null : equipment?.identifier ?? null})`);
     else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_safety_records" SET state=${value.state},revision=${value.revision},active_version=${value.activeVersion},
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_safety_records" SET state=${value.state},revision=${value.revision},active_version=${value.activeVersion},
         live_identifier=${value.state === "deleted" ? null : equipment?.identifier ?? null}
-        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND enterprise_id IS NOT DISTINCT FROM ${value.enterpriseId} AND kind=${value.kind} AND revision=${expectedRevision}`;
+        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND enterprise_id IS NOT DISTINCT FROM ${value.enterpriseId} AND kind=${value.kind} AND revision=${expectedRevision}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "安全资料版本已变化");
     }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_safety_versions" (tenant_id,id,revision,enterprise_id,kind,title,updated_at,body)
-      VALUES (${this.tenantId},${value.id},${value.revision},${value.enterpriseId},${value.kind},${value.title},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
-    for (const reference of references) await this.tx.$executeRaw`INSERT INTO "multimodal_safety_references"
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_safety_versions" (tenant_id,id,revision,enterprise_id,kind,title,updated_at,body)
+      VALUES (${this.tenantId},${value.id},${value.revision},${value.enterpriseId},${value.kind},${value.title},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
+    for (const reference of references) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_safety_references"
       (tenant_id,id,source_id,source_revision,transport_id,transport_revision,safety_id,safety_revision)
       VALUES (${this.tenantId},${randomUUID()},${value.id},${value.revision},${reference.kind === "transport" ? reference.reference.id : null},
         ${reference.kind === "transport" ? reference.reference.version : null},${reference.kind === "safety" ? reference.reference.id : null},
-        ${reference.kind === "safety" ? reference.reference.version : null})`;
+        ${reference.kind === "safety" ? reference.reference.version : null})`);
   }
   async referenced(id: string) {
-    const rows = await this.tx.$queryRaw<Array<{ present: number | bigint }>>`SELECT EXISTS(SELECT 1 FROM "multimodal_safety_references" WHERE tenant_id=${this.tenantId} AND safety_id=${id}) AS present`;
+    const rows = await this.tx.$queryRaw<Array<{ present: number | bigint }>>(sql`SELECT EXISTS(SELECT 1 FROM "multimodal_safety_references" WHERE tenant_id=${this.tenantId} AND safety_id=${id}) AS present`);
     return rows.length !== 1 || Number(rows[0].present) !== 0;
   }
   async equipmentIdentity(registry: string, identifier: string, exceptId?: string) {
@@ -99,8 +100,8 @@ export class PostgresResourceSafetyRepository implements ResourceSafetyRepositor
     return { rows: rows.slice(0, 1000).map(row => this.decode(row)), coverageComplete: rows.length <= 1000 };
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<SafetyOperationRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,resource_safety_result AS "resourceSafetyResult"
-      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    const rows = await this.tx.$queryRaw<SafetyOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,resource_safety_result AS "resourceSafetyResult"
+      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
     if (!rows.length) return await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? { status: "other" } as const : { status: "absent" } as const;
     await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeSafetyReceipt(this.tenantId, operationId, rows[0]);
@@ -114,8 +115,8 @@ export class PostgresResourceSafetyRepository implements ResourceSafetyRepositor
     await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: receipt.operationId, actorId, fingerprint,
       enterpriseId: receipt.safety.enterpriseId, enterprise: enterprise ?? null });
     try {
-      await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,resource_safety_result)
-        VALUES (${this.tenantId},${receipt.operationId},${actorId},${fingerprint},${receipt.safety.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,resource_safety_result)
+        VALUES (${this.tenantId},${receipt.operationId},${actorId},${fingerprint},${receipt.safety.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`);
     } catch (error) {
       const known = error as { code?: string; meta?: { code?: string } };
       if (known.code === "P2002" || known.code === "P2010" && known.meta?.code === "23505") throw new MultimodalError("operation_conflict", "操作号已被其他办理占用");

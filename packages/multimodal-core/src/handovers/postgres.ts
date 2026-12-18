@@ -1,5 +1,6 @@
 /** 交接对象与不可变修订参加原SQL事务；全域操作号索引、原收据和审计同次提交。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -112,22 +113,22 @@ export class PostgresHandoversRepository implements HandoversRepository {
     if (record.kind === "pickup_handover" && record.value.receiverExecution.orderId !== value.orderId) throw new Error("节点交接不得改写原合同索引");
     if (project && reverse || reverse && reverse.source.orderId !== reverse.receiver.orderId) throw new Error("逆向交接不能混入正向引用或其他合同");
     if (transfer && (transfer.source.projectId !== transfer.receiver.projectId || transfer.source.orderId !== value.orderId)) throw new Error("项目交接须沿真实同项目来源");
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_handover_records"
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_handover_records"
       (tenant_id,id,kind,enterprise_id,operator_enterprise_id,receiver_enterprise_id,order_id,waybill_id,position_id,station_id,stay_id,state,revision,updated_at,project_id,receiver_order_id,direct_waybill_id,direct_waybill_revision)
-      VALUES (${this.tenantId},${value.id},${kind},${value.enterpriseId},${value.operatorEnterpriseId},${receiver},${value.orderId},${waybillId},${positionId},${stationId},${stayId},${value.state},${value.revision},${new Date(value.updatedAt)},${projectId},${receiverOrderId},${directWaybillId},${directWaybillRevision})`;
+      VALUES (${this.tenantId},${value.id},${kind},${value.enterpriseId},${value.operatorEnterpriseId},${receiver},${value.orderId},${waybillId},${positionId},${stationId},${stayId},${value.state},${value.revision},${new Date(value.updatedAt)},${projectId},${receiverOrderId},${directWaybillId},${directWaybillRevision})`);
     else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_handover_records" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},receiver_enterprise_id=${receiver}
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_handover_records" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},receiver_enterprise_id=${receiver}
         WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${kind} AND enterprise_id=${value.enterpriseId} AND operator_enterprise_id=${value.operatorEnterpriseId}
           AND order_id IS NOT DISTINCT FROM ${value.orderId} AND revision=${expectedRevision} AND waybill_id IS NOT DISTINCT FROM ${waybillId} AND position_id IS NOT DISTINCT FROM ${positionId} AND station_id IS NOT DISTINCT FROM ${stationId} AND stay_id IS NOT DISTINCT FROM ${stayId}
           AND project_id IS NOT DISTINCT FROM ${projectId} AND receiver_order_id IS NOT DISTINCT FROM ${receiverOrderId} AND direct_waybill_id IS NOT DISTINCT FROM ${directWaybillId}
-          AND direct_waybill_revision IS NOT DISTINCT FROM ${directWaybillRevision}`;
+          AND direct_waybill_revision IS NOT DISTINCT FROM ${directWaybillRevision}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "原交接或检验对象已变化");
     }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_handover_versions" (tenant_id,id,kind,revision,body) VALUES (${this.tenantId},${value.id},${kind},${value.revision},CAST(${JSON.stringify(record)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_handover_versions" (tenant_id,id,kind,revision,body) VALUES (${this.tenantId},${value.id},${kind},${value.revision},CAST(${JSON.stringify(record)} AS JSONB))`);
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<HandoversOperationRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,handover_result AS "handoverResult"
-      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    const rows = await this.tx.$queryRaw<HandoversOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,handover_result AS "handoverResult"
+      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
     if (!rows.length) return await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? { status: "other" } as const : { status: "absent" } as const;
     await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeHandoversReceipt(this.tenantId, operationId, rows[0]); return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
@@ -144,8 +145,8 @@ export class PostgresHandoversRepository implements HandoversRepository {
     await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
       enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
     try {
-      await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,handover_result)
-        VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,handover_result)
+        VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`);
     } catch (error) { if (duplicate(error)) throw new MultimodalError("operation_conflict", "原操作号已被其他办理占用"); throw error; }
     await this.original.audit(value);
   }

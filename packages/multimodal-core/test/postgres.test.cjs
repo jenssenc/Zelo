@@ -95,12 +95,12 @@ test('MM PostgreSQL 17 完整基线、JSONB 与原仓储', { timeout: 120000 }, 
         const tenant = 'pg17-mm-check', actor = 'pg17-mm-actor', fingerprint = '1'.repeat(64);
         for (const input of ['null', '42', 'true', 'false', '"文本"', '{}', '[]']) {
           await assert.rejects(client.$executeRaw(sql([
-            'INSERT INTO multimodal_operation_index (tenant_id,operation_id,storage_kind,actor_id,request_sha256,enterprise_id,enterprise_snapshot) VALUES (',
+            'INSERT INTO "multimodal_operation_index" (tenant_id,operation_id,storage_kind,actor_id,request_sha256,enterprise_id,enterprise_snapshot) VALUES (',
             ',', ",'legacy',", ',', ',NULL,CAST(', ' AS JSONB))'
           ], tenant, crypto.randomUUID(), actor, fingerprint, input)), error => error.code === 'P2010' && error.meta?.code === '23514', input);
         }
         assert.equal(await client.$executeRaw(sql([
-          'INSERT INTO multimodal_operation_index (tenant_id,operation_id,storage_kind,actor_id,request_sha256,enterprise_id,enterprise_snapshot) VALUES (',
+          'INSERT INTO "multimodal_operation_index" (tenant_id,operation_id,storage_kind,actor_id,request_sha256,enterprise_id,enterprise_snapshot) VALUES (',
           ',', ",'legacy',", ',', ',NULL,CAST(', ' AS JSONB))'
         ], tenant, crypto.randomUUID(), actor, fingerprint, null)), 1);
       });
@@ -110,8 +110,8 @@ test('MM PostgreSQL 17 完整基线、JSONB 与原仓储', { timeout: 120000 }, 
         assert.equal(observed.version, '0.2.0');
         console.log(JSON.stringify({schema, physicalSha256: observed.sha256, provider: selected ? origin.physicalProvider : 'installed-public-package'}));
       });
-      await suite.test(schema + '：仓储 JSONB/布尔读取、原号及缺审计回滚', async () => {
-        const { createPostgresMultimodalRepository } = require('../dist/postgres.js');
+      await suite.test(schema + '：仓储 JSONB/布尔/非UTC读取、原号及缺审计回滚', async () => {
+        const { createPostgresMultimodalRepository, multimodalSql, multimodalSqlArguments } = require('../dist/postgres.js');
         const { EnterpriseSchema } = require('../dist/enterprise-contracts.js');
         const tenantId = 'pg17-mm-repository', userId = 'pg17-mm-user';
         const make = id => EnterpriseSchema.parse({ tenantId, id, legalName: '星川物流', creditCode: '91330100MA00000001',
@@ -148,6 +148,39 @@ test('MM PostgreSQL 17 完整基线、JSONB 与原仓储', { timeout: 120000 }, 
         }, {isolationLevel: 'ReadCommitted'}), /原审计参加者未装配/);
         const after = await client.$transaction(native => createPostgresMultimodalRepository(native, tenantId).find(rejected.id), {isolationLevel: 'ReadCommitted'});
         assert.equal(after, undefined);
+        await client.$transaction(async native => {
+          await native.$executeRaw(sql(["SET LOCAL TIME ZONE 'Asia/Shanghai'"]));
+          const at = new Date('2026-12-18T15:16:17.123Z');
+          const [control] = await native.$queryRaw(sql([
+            "SELECT current_setting('TimeZone') AS zone,pg_typeof(", ")::text AS source_type,CAST(", ' AS TIMESTAMP(3)) AS direct'
+          ], at, at));
+          assert.equal(control.zone, 'Asia/Shanghai');
+          assert.equal(control.source_type, 'timestamp with time zone');
+          assert.equal(control.direct.toISOString(), '2026-12-18T23:16:17.123Z');
+          const utc = {...make(crypto.randomUUID()), creditCode: '91330100MA00000003', createdAt: at.toISOString(), updatedAt: at.toISOString()};
+          const repository = createPostgresMultimodalRepository(native, tenantId, true);
+          await repository.insert(utc);
+          assert.deepEqual(await repository.find(utc.id), utc);
+          const matched = await native.$queryRaw(...multimodalSqlArguments(multimodalSql([
+            'SELECT id FROM "multimodal_enterprises" WHERE tenant_id=', ' AND id=', ' AND created_at>=', ' AND created_at<', ''
+          ], tenantId, utc.id, at, new Date(at.getTime() + 1))));
+          assert.deepEqual(matched, [{id: utc.id}]);
+          const [nullable] = await native.$queryRaw(multimodalSql(['SELECT CAST(', ' AS TIMESTAMP(3)) AS value'], null));
+          assert.equal(nullable.value, null);
+          console.log(JSON.stringify({schema, nonUtcDate: {zone: control.zone, sourceType: control.source_type,
+            direct: control.direct.toISOString(), stored: (await repository.find(utc.id)).createdAt, predicateMatched: matched.length}}));
+        }, {isolationLevel: 'ReadCommitted'});
+        const { OrdersQuery } = require('../dist/orders/contracts.js');
+        const { PortalPageQuery } = require('../dist/portal/contracts.js');
+        await client.$transaction(async native => {
+          const repository = createPostgresMultimodalRepository(native, tenantId);
+          for (const kind of ['demand', 'share']) assert.deepEqual(await repository.orders.page(OrdersQuery.parse({kind}),
+            {kind: 'enterprise', enterpriseId: value.id}), {rows: [], total: 0});
+          assert.deepEqual(await repository.portal.page('content', PortalPageQuery.parse({year: 2026, month: 12}),
+            {kind: 'admin'}), {rows: [], total: 0, reads: {}});
+        }, {isolationLevel: 'ReadCommitted'});
+        assert.ok(queries.some(query => query.includes("CASE WHEN c.kind='demand'")));
+        assert.ok(queries.some(query => query.includes('EXTRACT(YEAR FROM v.publish_at)') && query.includes('EXTRACT(MONTH FROM v.publish_at)')));
       });
     }
   } finally {

@@ -1,6 +1,7 @@
 import { readMultimodalPlatformEvents } from "../../platform-facts";
 /** 原Native事务内的发布草稿/订阅仓储。操作、审计、事件及收件仍委托原消息域；不连接DB、不创建事务。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { AutomationRuleDefinitionSchema } from "@rental-os/core-contracts/automation";
 import { CoreEventEnvelopeSchema } from "@rental-os/core-contracts/events";
 import { EnterpriseSchema, MultimodalError } from "../../contracts";
@@ -93,29 +94,29 @@ export class PostgresPublishingRepository implements PublishingRepository {
     return value;
   }
   async notification(id: string) {
-    const rows = await this.tx.$queryRaw<NotificationCurrentRow[]>`SELECT id,enterprise_id AS "enterpriseId",state,title,revision,updated_at AS "updatedAt",body FROM "multimodal_notification_drafts" WHERE tenant_id=${this.tenantId} AND id=${id}`;
+    const rows = await this.tx.$queryRaw<NotificationCurrentRow[]>(sql`SELECT id,enterprise_id AS "enterpriseId",state,title,revision,updated_at AS "updatedAt",body FROM "multimodal_notification_drafts" WHERE tenant_id=${this.tenantId} AND id=${id}`);
     return rows[0] && this.currentNotificationRow(rows[0]);
   }
   async notificationVersion(id: string, revision: number) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM "multimodal_notification_versions" WHERE tenant_id=${this.tenantId} AND id=${id} AND revision=${revision}`;
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM "multimodal_notification_versions" WHERE tenant_id=${this.tenantId} AND id=${id} AND revision=${revision}`);
     return rows[0] && this.notificationRow(rows[0]);
   }
   async notificationVersions(id: string, input: NotificationVersionQuery) {
     const query = NotificationVersionQuery.parse(input);
-    const count = await this.tx.$queryRaw<Array<{ total: bigint | number }>>`SELECT COUNT(*)::int AS total FROM "multimodal_notification_versions"
-      WHERE tenant_id=${this.tenantId} AND id=${id} AND revision<=${query.currentRevision}`;
+    const count = await this.tx.$queryRaw<Array<{ total: bigint | number }>>(sql`SELECT COUNT(*)::int AS total FROM "multimodal_notification_versions"
+      WHERE tenant_id=${this.tenantId} AND id=${id} AND revision<=${query.currentRevision}`);
     if (!count[0]) throw new Error("原通知版本计数未返回");
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM "multimodal_notification_versions"
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM "multimodal_notification_versions"
       WHERE tenant_id=${this.tenantId} AND id=${id} AND revision<=${query.currentRevision}
-      ORDER BY revision DESC LIMIT ${query.limit} OFFSET ${query.offset}`;
+      ORDER BY revision DESC LIMIT ${query.limit} OFFSET ${query.offset}`);
     return { rows: rows.map(row => this.notificationRow(row)), total: Number(count[0].total) };
   }
   async notificationWasWithdrawn(id: string, publicationRevision: number) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM "multimodal_notification_versions"
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM "multimodal_notification_versions"
       WHERE tenant_id=${this.tenantId} AND id=${id} AND revision>${publicationRevision}
       AND COALESCE((body #>> '{state}'), jsonb_typeof((body #> '{state}')))='withdrawn'
       AND CAST(COALESCE((body #>> '{publication,revision}'), jsonb_typeof((body #> '{publication,revision}'))) AS BIGINT)>=${publicationRevision}
-      ORDER BY revision DESC LIMIT 1`;
+      ORDER BY revision DESC LIMIT 1`);
     if (!rows[0]) return false;
     const value = this.notificationRow(rows[0]);
     if (value.id !== id || value.state !== "withdrawn" || value.publication?.state !== "withdrawn"
@@ -135,26 +136,26 @@ export class PostgresPublishingRepository implements PublishingRepository {
     this.write(value.tenantId); NotificationDraft.parse(value); assertNotification(value);
     if (value.revision !== expectedRevision + 1) throw new Error("通知修订不连续");
     const title = notificationTitle(value);
-    if (expectedRevision === 0) await this.tx.$executeRaw`INSERT INTO "multimodal_notification_drafts"
+    if (expectedRevision === 0) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_notification_drafts"
       (tenant_id,id,enterprise_id,state,title,revision,updated_at,body)
-      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.state},${title},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.state},${title},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
     else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_notification_drafts" SET state=${value.state},title=${title},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
-        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision} AND enterprise_id IS NOT DISTINCT FROM ${value.enterpriseId}`;
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_notification_drafts" SET state=${value.state},title=${title},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
+        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision} AND enterprise_id IS NOT DISTINCT FROM ${value.enterpriseId}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "通知已变化");
     }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_notification_versions" (tenant_id,id,revision,body) VALUES (${this.tenantId},${value.id},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_notification_versions" (tenant_id,id,revision,body) VALUES (${this.tenantId},${value.id},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   async notificationDeliveryOperation(source: NotificationSourceSnapshot, templateId: string, recipients: readonly NotificationRecipient[]): Promise<NotificationDeliveryMatch | undefined> {
     // 先找原发布版本；缺失或错类的操作收据不能被 JOIN 筛掉而误认为可以再次发送。
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM "multimodal_notification_versions"
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM "multimodal_notification_versions"
       WHERE tenant_id=${this.tenantId}
       AND revision=CAST(COALESCE((body #>> '{publication,revision}'), jsonb_typeof((body #> '{publication,revision}'))) AS BIGINT)
       AND COALESCE((body #>> '{publication,review,source,source,kind}'), jsonb_typeof((body #> '{publication,review,source,source,kind}')))=${source.source.kind}
       AND COALESCE((body #>> '{publication,review,source,source,id}'), jsonb_typeof((body #> '{publication,review,source,source,id}')))=${source.source.id}
       AND COALESCE((body #>> '{publication,review,source,source,revision}'), jsonb_typeof((body #> '{publication,review,source,source,revision}')))=${String(source.source.revision)}
       AND COALESCE((body #>> '{publication,review,source,sourceVersion}'), jsonb_typeof((body #> '{publication,review,source,sourceVersion}')))=${source.sourceVersion}
-      AND COALESCE((body #>> '{publication,review,preview,templateId}'), jsonb_typeof((body #> '{publication,review,preview,templateId}')))=${templateId} ORDER BY id,revision LIMIT 1001`;
+      AND COALESCE((body #>> '{publication,review,preview,templateId}'), jsonb_typeof((body #> '{publication,review,preview,templateId}')))=${templateId} ORDER BY id,revision LIMIT 1001`);
     const keys = new Set(recipients.map(row => JSON.stringify([row.userId, row.audience]))), fingerprint = requestFingerprint(source);
     for (const row of bounded(rows)) {
       let reference: NotificationDeliveryMatch["reference"];
@@ -178,14 +179,14 @@ export class PostgresPublishingRepository implements PublishingRepository {
     }
   }
   async subscription(id: string) {
-    const rows = await this.tx.$queryRaw<SubscriptionRow[]>`SELECT id,user_id AS "userId",audience,enterprise_id AS "enterpriseId",state,revision,body
-      FROM "multimodal_report_subscriptions" WHERE tenant_id=${this.tenantId} AND id=${id}`;
+    const rows = await this.tx.$queryRaw<SubscriptionRow[]>(sql`SELECT id,user_id AS "userId",audience,enterprise_id AS "enterpriseId",state,revision,body
+      FROM "multimodal_report_subscriptions" WHERE tenant_id=${this.tenantId} AND id=${id}`);
     return rows[0] && this.subscriptionRow(rows[0]);
   }
   async subscriptionVersion(id: string, revision: number) {
     const key = ReportSubscription.pick({ id: true, revision: true }).parse({ id, revision });
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM "multimodal_report_subscription_versions"
-      WHERE tenant_id=${this.tenantId} AND id=${key.id} AND revision=${key.revision}`;
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM "multimodal_report_subscription_versions"
+      WHERE tenant_id=${this.tenantId} AND id=${key.id} AND revision=${key.revision}`);
     const value = rows[0] && this.subscriptionVersionRow(rows[0]);
     if (value && (value.id !== key.id || value.revision !== key.revision)) throw new Error("原订阅版本与当前请求不符");
     return value;
@@ -214,8 +215,8 @@ export class PostgresPublishingRepository implements PublishingRepository {
     }
   }
   async subscriptions(userId: string, audience: "operator" | "client") {
-    const rows = await this.tx.$queryRaw<SubscriptionRow[]>`SELECT id,user_id AS "userId",audience,enterprise_id AS "enterpriseId",state,revision,body FROM "multimodal_report_subscriptions"
-      WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} ORDER BY updated_at DESC,id DESC LIMIT 1001`;
+    const rows = await this.tx.$queryRaw<SubscriptionRow[]>(sql`SELECT id,user_id AS "userId",audience,enterprise_id AS "enterpriseId",state,revision,body FROM "multimodal_report_subscriptions"
+      WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} ORDER BY updated_at DESC,id DESC LIMIT 1001`);
     return bounded(rows).map(row => {
       const value = this.subscriptionRow(row);
       if (value.userId !== userId || value.audience !== audience) throw new MultimodalError("denied", "只能读取本人的周期报告订阅");
@@ -225,25 +226,25 @@ export class PostgresPublishingRepository implements PublishingRepository {
   async saveReportSubscription(value: ReportSubscription, expectedRevision: number) {
     this.write(value.tenantId); ReportSubscription.parse(value);
     if (value.revision !== expectedRevision + 1) throw new Error("报告订阅修订不连续");
-    if (expectedRevision === 0) await this.tx.$executeRaw`INSERT INTO "multimodal_report_subscriptions"
+    if (expectedRevision === 0) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_report_subscriptions"
       (tenant_id,id,user_id,audience,enterprise_id,state,revision,updated_at,body)
-      VALUES (${this.tenantId},${value.id},${value.userId},${value.audience},${value.criteria.enterpriseId},${value.state},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+      VALUES (${this.tenantId},${value.id},${value.userId},${value.audience},${value.criteria.enterpriseId},${value.state},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
     else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_report_subscriptions" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
-        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND user_id=${value.userId} AND audience=${value.audience} AND enterprise_id=${value.criteria.enterpriseId} AND revision=${expectedRevision}`;
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_report_subscriptions" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
+        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND user_id=${value.userId} AND audience=${value.audience} AND enterprise_id=${value.criteria.enterpriseId} AND revision=${expectedRevision}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "报告订阅已变化");
     }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_report_subscription_versions" (tenant_id,id,revision,body) VALUES (${this.tenantId},${value.id},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_report_subscription_versions" (tenant_id,id,revision,body) VALUES (${this.tenantId},${value.id},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   async reportPeriodOperation(subscriptionId: string, from: string, until: string) {
     // JSON 条件只定位候选。原恢复与去重都要核历史订阅及报告事件，不能只信查询命中。
-    const rows = await this.tx.$queryRaw<Array<{ id: string; communicationResult: unknown } & LegacyOperation>>`SELECT operation_id AS id,actor_id AS "actorId",fingerprint,
+    const rows = await this.tx.$queryRaw<Array<{ id: string; communicationResult: unknown } & LegacyOperation>>(sql`SELECT operation_id AS id,actor_id AS "actorId",fingerprint,
       enterprise_id AS "enterpriseId",result,communications_result AS "communicationResult"
       FROM "multimodal_operations" WHERE tenant_id=${this.tenantId}
       AND COALESCE((communications_result #>> '{communications,action}'), jsonb_typeof((communications_result #> '{communications,action}')))='report.generated'
       AND COALESCE((communications_result #>> '{communications,id}'), jsonb_typeof((communications_result #> '{communications,id}')))=${subscriptionId}
       AND COALESCE((communications_result #>> '{communications,report,query,from}'), jsonb_typeof((communications_result #> '{communications,report,query,from}')))=${from}
-      AND COALESCE((communications_result #>> '{communications,report,query,until}'), jsonb_typeof((communications_result #> '{communications,report,query,until}')))=${until} LIMIT 2`;
+      AND COALESCE((communications_result #>> '{communications,report,query,until}'), jsonb_typeof((communications_result #> '{communications,report,query,until}')))=${until} LIMIT 2`);
     if (rows.length > 1) throw new MultimodalError("operation_conflict", "同一订阅周期存在重复原结果，请保留原操作号核对");
     const row = rows[0];
     if (!row) return;
@@ -276,8 +277,8 @@ export class PostgresPublishingRepository implements PublishingRepository {
     return candidates.map(row => row.id);
   }
   async newsSubscription(userId: string, audience: "operator" | "client") {
-    const rows = await this.tx.$queryRaw<NewsSubscriptionRow[]>`SELECT tenant_id AS "tenantId",user_id AS "userId",audience,topic,revision,body FROM "multimodal_message_subscriptions"
-      WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} AND topic='news'`;
+    const rows = await this.tx.$queryRaw<NewsSubscriptionRow[]>(sql`SELECT tenant_id AS "tenantId",user_id AS "userId",audience,topic,revision,body FROM "multimodal_message_subscriptions"
+      WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} AND topic='news'`);
     if (rows.length > 1) throw new Error("本人新闻订阅存在重复原行");
     if (!rows[0]) return;
     const { value, recipient } = this.newsSubscriptionRow(rows[0]);
@@ -294,20 +295,20 @@ export class PostgresPublishingRepository implements PublishingRepository {
   async saveNewsSubscription(userId: string, audience: "operator" | "client", value: NewsSubscription, expectedRevision: number) {
     this.write(); NewsSubscription.parse(value); if (value.revision !== expectedRevision + 1) throw new Error("新闻订阅修订不连续");
     if (!expectedRevision) {
-      const inserted = await this.tx.$executeRaw`INSERT INTO "multimodal_message_subscriptions" (tenant_id,user_id,audience,topic,revision,body)
-        VALUES (${this.tenantId},${userId},${audience},'news',${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`;
+      const inserted = await this.tx.$executeRaw(sql`INSERT INTO "multimodal_message_subscriptions" (tenant_id,user_id,audience,topic,revision,body)
+        VALUES (${this.tenantId},${userId},${audience},'news',${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`);
       if (inserted !== 1) throw new MultimodalError("state_conflict", "原新闻订阅未完整保存");
     } else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_message_subscriptions" SET revision=${value.revision},body=CAST(${JSON.stringify(value)} AS JSONB)
-        WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} AND topic='news' AND revision=${expectedRevision}`;
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_message_subscriptions" SET revision=${value.revision},body=CAST(${JSON.stringify(value)} AS JSONB)
+        WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} AND topic='news' AND revision=${expectedRevision}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "原新闻订阅已变化");
     }
   }
   async newsSubscribers(categoryId: string) {
-    const rows = await this.tx.$queryRaw<NewsSubscriptionRow[]>`SELECT tenant_id AS "tenantId",user_id AS "userId",audience,topic,revision,body FROM "multimodal_message_subscriptions"
+    const rows = await this.tx.$queryRaw<NewsSubscriptionRow[]>(sql`SELECT tenant_id AS "tenantId",user_id AS "userId",audience,topic,revision,body FROM "multimodal_message_subscriptions"
       WHERE tenant_id=${this.tenantId} AND topic='news' AND (body #> '{enabled}') = 'true'::jsonb
       AND ((body #> '{categoryIds}') IS NULL OR jsonb_typeof((body #> '{categoryIds}'))='null'
-        OR ((body #> '{categoryIds}') @> CAST(to_jsonb(CAST(${categoryId} AS TEXT)) AS JSONB))) ORDER BY user_id,audience LIMIT 501`;
+        OR ((body #> '{categoryIds}') @> CAST(to_jsonb(CAST(${categoryId} AS TEXT)) AS JSONB))) ORDER BY user_id,audience LIMIT 501`);
     if (rows.length > 500) throw new MultimodalError("state_conflict", "新闻订阅超过原单次投递上限，需由原作业分批办理");
     // 候选与本人设置共用原行核对，坏修订不能被筛选成空集合或当作已订阅。
     const decoded = rows.map(row => this.newsSubscriptionRow(row));
@@ -326,10 +327,10 @@ export class PostgresPublishingRepository implements PublishingRepository {
     const original = (await readMultimodalPlatformEvents(this.tx, this.tenantId, [eventId])).get(eventId);
     if (!original || original.state !== "recorded" || original.handoff !== "original_receipt")
       throw new MultimodalError("state_conflict", "原站内事件尚未完整成立");
-    const rows = await this.tx.$queryRaw<Array<{ userId: string; audience: string }>>`
+    const rows = await this.tx.$queryRaw<Array<{ userId: string; audience: string }>>(sql`
       SELECT i.user_id AS "userId",i.audience FROM "multimodal_message_recipients" i
       WHERE i.tenant_id=${this.tenantId} AND i.event_id=${eventId}
-      ORDER BY i.user_id,i.audience LIMIT 51`;
+      ORDER BY i.user_id,i.audience LIMIT 51`);
     const keys = (items: readonly { userId: string; audience: string }[]) => items.map(value => JSON.stringify([value.userId, value.audience])).sort();
     if (!recipients.length || rows.length !== recipients.length || JSON.stringify(keys(rows)) !== JSON.stringify(keys(recipients)))
       throw new MultimodalError("state_conflict", "原站内事件或接收记录未完整成立");

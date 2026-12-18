@@ -6,6 +6,8 @@ import { parseAutomationJson, type StoredAutomationEvent } from "@rental-os/plat
 import { MultimodalError } from "../../contracts";
 import { findMultimodalOperationIndex } from "../../operation-index";
 import type { EventNatives, EventRecords } from "./ports";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 export function createPostgresEventRecords(natives: EventNatives): EventRecords {
   const operationIndex: EventRecords["operationIndex"] = (context, operationId) => natives.withNative(context, async native => {
     const index = await findMultimodalOperationIndex(native, context.access.tenantId, operationId);
@@ -17,11 +19,11 @@ export function createPostgresEventRecords(natives: EventNatives): EventRecords 
     operationIndex,
     supervisionOperation: (context, enterpriseId, caseId, revision) => natives.withNative(context, async native => {
       // 原报告收据已经保存事项和要求版本；只定位这一条原结果，再由同源收据核元数据与权威。
-      const rows = await native.$queryRaw<Array<{ operationId: string }>>`SELECT operation_id AS "operationId"
+      const rows = await native.$queryRaw<Array<{ operationId: string }>>(mmSql`SELECT operation_id AS "operationId"
         FROM "multimodal_operations" WHERE tenant_id=${context.access.tenantId} AND enterprise_id=${enterpriseId}
           AND COALESCE((reporting_result #>> '{kind}'), jsonb_typeof((reporting_result #> '{kind}')))='supervision_case'
           AND COALESCE((reporting_result #>> '{value,id}'), jsonb_typeof((reporting_result #> '{value,id}')))=${caseId}
-          AND COALESCE((reporting_result #>> '{value,revision}'), jsonb_typeof((reporting_result #> '{value,revision}')))=${String(revision)} LIMIT 2`;
+          AND COALESCE((reporting_result #>> '{value,revision}'), jsonb_typeof((reporting_result #> '{value,revision}')))=${String(revision)} LIMIT 2`);
       if (rows.length !== 1 || !rows[0]?.operationId)
         throw new MultimodalError("state_conflict", "原监管要求的准确操作关联缺失或重复，请在原事项核对");
       await operationIndex(context, rows[0].operationId);
@@ -41,9 +43,9 @@ export function createPostgresEventRecords(natives: EventNatives): EventRecords 
       return { event, operationId: row.receiptReference, fingerprint: row.fingerprint, operationIndex: index };
     }),
     delivery: (context, eventId) => natives.withNative(context, async native => {
-      const rows = await native.$queryRaw<Array<{ id: string }>>`SELECT id FROM "multimodal_message_recipients"
+      const rows = await native.$queryRaw<Array<{ id: string }>>(mmSql`SELECT id FROM "multimodal_message_recipients"
         WHERE tenant_id=${context.access.tenantId} AND event_id=${eventId} AND user_id=${context.access.userId}
-          AND audience=${context.principal.audience} AND cleared_at IS NULL`;
+          AND audience=${context.principal.audience} AND cleared_at IS NULL`);
       if (rows.length > 1) throw new MultimodalError("state_conflict", "原事件有重复本人收件关系");
       return { state: rows.length ? "in_app_recorded" : "not_received", messageId: rows[0]?.id ?? null };
     })

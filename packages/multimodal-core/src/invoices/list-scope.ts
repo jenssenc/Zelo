@@ -1,5 +1,6 @@
 /** 票据列表在分页前核全部原费用、申请及本方账簿；范围来自原事务，不能从查询参数授予。 */
-import { sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { MultimodalError } from "../contracts";
 import { SettlementReadScope } from "../settlements/list-scope/contracts";
 export function invoiceListPredicate(kind: "request" | "book" | "observation", tenantId: string, enterpriseId: string, input: SettlementReadScope): Sql {

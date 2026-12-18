@@ -11,6 +11,8 @@ import { fail } from "../carriers/rules";
 import { CARRIER_WEBHOOK_SUPPORT_PENDING } from "./webhook-support-contracts";
 import { createCarrierWebhookSupportMaterials } from "./webhook-support-materials";
 import type { CarrierWebhookSourceReceiptEvidence } from "./webhook-source-receipt";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 const snapshot = (value: unknown) => requestFingerprint(JSON.parse(JSON.stringify(value ?? null)));
 const standardSchema = (JSON.parse(CARRIER_WEBHOOK_SUPPORT_PENDING) as { schema: string }).schema;
@@ -48,8 +50,8 @@ export function createCarrierWebhookSupportAccess<Native extends CarrierSourceNa
     await authorize();
     const caseId = Id.parse(value.id), caseHash = snapshot(value), contractId = value.source.id, enterpriseId = value.enterpriseId;
     const currentIn = () => read(() => support.call(repository, caseId)), initialIn = () => read(() => supportVersion.call(repository, caseId, 1));
-    const locateIn = () => read(() => native.$queryRaw<Array<{ operationId: string }>>`SELECT creation_operation_id AS "operationId"
-      FROM "multimodal_carrier_webhook_support_materials" WHERE tenant_id=${tenantId} AND support_id=${caseId} LIMIT 2`);
+    const locateIn = () => read(() => native.$queryRaw<Array<{ operationId: string }>>(mmSql`SELECT creation_operation_id AS "operationId"
+      FROM "multimodal_carrier_webhook_support_materials" WHERE tenant_id=${tenantId} AND support_id=${caseId} LIMIT 2`));
     const first = await initialIn();
     if (snapshot(await currentIn()) !== caseHash || !first || first.id !== caseId || first.tenantId !== tenantId || first.revision !== 1
       || first.enterpriseId !== enterpriseId || first.customerId !== null || first.requesterAudience !== "operator" || first.state !== "open"

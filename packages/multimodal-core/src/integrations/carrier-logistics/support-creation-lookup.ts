@@ -5,6 +5,8 @@ import type { CommunicationContext } from "../../communications/ports";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import { fail } from "../carriers/rules";
 import { CarrierSupportCreationReference, createCarrierSupportCreationReader, type CarrierSupportCreationEvidence } from "./support-creation";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 export const CarrierSupportCreationLookup = CarrierSupportCreationReference.pick({ supportId: true });
 export type CarrierSupportCreationLookupEvidence =
@@ -54,13 +56,13 @@ export function createCarrierSupportCreationLookup<Native extends CarrierSourceN
     };
     await authorize();
     // 只定位该工单第1版。旧行不JOIN过滤统一索引；索引损坏仍交原读取器拒绝。
-    const candidatesIn = () => native.$queryRaw<Array<{ operationId: string }>>`
+    const candidatesIn = () => native.$queryRaw<Array<{ operationId: string }>>(mmSql`
       SELECT operation_id AS "operationId" FROM "multimodal_operations"
       WHERE tenant_id=${access.tenantId}
         AND COALESCE((communications_result #>> '{communications,kind}'), jsonb_typeof((communications_result #> '{communications,kind}')))=${"support"}
         AND COALESCE((communications_result #>> '{communications,id}'), jsonb_typeof((communications_result #> '{communications,id}')))=${reference.supportId}
         AND COALESCE((communications_result #>> '{communications,revision}'), jsonb_typeof((communications_result #> '{communications,revision}')))=${"1"}
-      ORDER BY operation_id LIMIT 2`;
+      ORDER BY operation_id LIMIT 2`);
     const candidates = observe(await read(candidatesIn));
     if (candidates.length > 2 || new Set(candidates.map(value => value.operationId)).size !== candidates.length)
       return fail("state_conflict", "原工单创建引用重复或超过定位上限");

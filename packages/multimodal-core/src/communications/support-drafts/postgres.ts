@@ -5,6 +5,8 @@ import type { CommunicationOperationRow } from "../postgres";
 import { SupportReplyDraft, SupportReplyDraftReceipt } from "./contracts";
 import type { StoredSupportReplyDraftReceipt, SupportReplyDraftOperations, SupportReplyDraftRepository } from "./ports";
 import { assertSupportReplyDraftIntegrity } from "./rules";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 type Row = { id: string; caseId: string; enterpriseId: string | null; revision: number | bigint; state: string; body: unknown };
 export function decodeSupportReplyDraftReceipt(tenantId: string, operationId: string, row: CommunicationOperationRow): StoredSupportReplyDraftReceipt | undefined {
   if (row.communicationResult === null) return;
@@ -26,18 +28,18 @@ export class PostgresSupportReplyDraftRepository implements SupportReplyDraftRep
     return value;
   }
   async draft(id: string) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,case_id AS "caseId",enterprise_id AS "enterpriseId",revision,state,body
-      FROM "multimodal_support_reply_drafts" WHERE tenant_id=${this.tenantId} AND id=${id}`;
+    const rows = await this.tx.$queryRaw<Row[]>(mmSql`SELECT id,case_id AS "caseId",enterprise_id AS "enterpriseId",revision,state,body
+      FROM "multimodal_support_reply_drafts" WHERE tenant_id=${this.tenantId} AND id=${id}`);
     return rows[0] && this.decode(rows[0]);
   }
   async version(id: string, revision: number) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,case_id AS "caseId",enterprise_id AS "enterpriseId",revision,state,body
-      FROM "multimodal_support_reply_draft_versions" WHERE tenant_id=${this.tenantId} AND id=${id} AND revision=${revision}`;
+    const rows = await this.tx.$queryRaw<Row[]>(mmSql`SELECT id,case_id AS "caseId",enterprise_id AS "enterpriseId",revision,state,body
+      FROM "multimodal_support_reply_draft_versions" WHERE tenant_id=${this.tenantId} AND id=${id} AND revision=${revision}`);
     return rows[0] && this.decode(rows[0]);
   }
   async candidates(caseId: string) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,case_id AS "caseId",enterprise_id AS "enterpriseId",revision,state,body
-      FROM "multimodal_support_reply_drafts" WHERE tenant_id=${this.tenantId} AND case_id=${caseId} ORDER BY updated_at DESC,id DESC LIMIT 1001`;
+    const rows = await this.tx.$queryRaw<Row[]>(mmSql`SELECT id,case_id AS "caseId",enterprise_id AS "enterpriseId",revision,state,body
+      FROM "multimodal_support_reply_drafts" WHERE tenant_id=${this.tenantId} AND case_id=${caseId} ORDER BY updated_at DESC,id DESC LIMIT 1001`);
     if (rows.length > 1000) throw new MultimodalError("state_conflict", "该工单草稿超出当前可核范围，请由原客服核查归档范围");
     return rows.map(row => this.decode(row));
   }
@@ -45,16 +47,16 @@ export class PostgresSupportReplyDraftRepository implements SupportReplyDraftRep
     const value = SupportReplyDraft.parse(input); assertSupportReplyDraftIntegrity(value);
     if (!this.writable || value.tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不能修改客服答复草稿");
     if (value.revision !== expectedRevision + 1) throw new Error("客服答复草稿修订不连续");
-    if (expectedRevision === 0) await this.tx.$executeRaw`INSERT INTO "multimodal_support_reply_drafts"
+    if (expectedRevision === 0) await this.tx.$executeRaw(mmSql`INSERT INTO "multimodal_support_reply_drafts"
       (tenant_id,id,case_id,enterprise_id,revision,state,updated_at,body)
-      VALUES (${this.tenantId},${value.id},${value.caseId},${value.enterpriseId},${value.revision},${value.state},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+      VALUES (${this.tenantId},${value.id},${value.caseId},${value.enterpriseId},${value.revision},${value.state},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
     else {
-      const count = await this.tx.$executeRaw`UPDATE "multimodal_support_reply_drafts" SET revision=${value.revision},state=${value.state},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
-        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND case_id=${value.caseId} AND enterprise_id IS NOT DISTINCT FROM ${value.enterpriseId} AND revision=${expectedRevision} AND state='draft'`;
+      const count = await this.tx.$executeRaw(mmSql`UPDATE "multimodal_support_reply_drafts" SET revision=${value.revision},state=${value.state},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
+        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND case_id=${value.caseId} AND enterprise_id IS NOT DISTINCT FROM ${value.enterpriseId} AND revision=${expectedRevision} AND state='draft'`);
       if (count !== 1) throw new MultimodalError("revision_conflict", "客服答复草稿已变化，请核对当前版本");
     }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_support_reply_draft_versions" (tenant_id,id,case_id,enterprise_id,revision,state,body)
-      VALUES (${this.tenantId},${value.id},${value.caseId},${value.enterpriseId},${value.revision},${value.state},CAST(${JSON.stringify(value)} AS JSONB))`;
+    await this.tx.$executeRaw(mmSql`INSERT INTO "multimodal_support_reply_draft_versions" (tenant_id,id,case_id,enterprise_id,revision,state,body)
+      VALUES (${this.tenantId},${value.id},${value.caseId},${value.enterpriseId},${value.revision},${value.state},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   operation(id: string) { return this.original.operation(id); }
   saveReceipt(receipt: StoredSupportReplyDraftReceipt) {

@@ -1,5 +1,6 @@
 /** 原Native保存草稿索引、不可变版本及独立收据；统一操作号和审计同次提交，不追加旧operations结果列。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { EnterpriseSchema, type Enterprise } from "../../enterprise-contracts";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../postgres";
@@ -76,22 +77,22 @@ export class PostgresTransportEventDraftRepository implements TransportEventDraf
     if (value.revision !== expectedRevision + 1) throw new MultimodalError("revision_conflict", "物流草稿版本不连续");
     try {
       if (expectedRevision === 0) {
-        if (await this.tx.$executeRaw`INSERT INTO "multimodal_transport_event_drafts"
+        if (await this.tx.$executeRaw(sql`INSERT INTO "multimodal_transport_event_drafts"
           (tenant_id,id,enterprise_id,author_id,trip_id,waybill_id,revision,state,updated_at)
-          VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.createdBy},${value.source.trip.id},${value.source.selectedWaybillId},${value.revision},${value.state},${new Date(value.updatedAt)})` !== 1)
+          VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.createdBy},${value.source.trip.id},${value.source.selectedWaybillId},${value.revision},${value.state},${new Date(value.updatedAt)})`) !== 1)
           throw new MultimodalError("state_conflict", "物流材料索引未完整保存");
       }
-      else if (await this.tx.$executeRaw`UPDATE "multimodal_transport_event_drafts" SET revision=${value.revision},state=${value.state},updated_at=${new Date(value.updatedAt)}
+      else if (await this.tx.$executeRaw(sql`UPDATE "multimodal_transport_event_drafts" SET revision=${value.revision},state=${value.state},updated_at=${new Date(value.updatedAt)}
         WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision} AND enterprise_id=${value.enterpriseId}
-          AND author_id=${value.createdBy} AND trip_id=${value.source.trip.id} AND waybill_id=${value.source.selectedWaybillId} AND state='draft'` !== 1)
+          AND author_id=${value.createdBy} AND trip_id=${value.source.trip.id} AND waybill_id=${value.source.selectedWaybillId} AND state='draft'`) !== 1)
         throw new MultimodalError("revision_conflict", "原物流草稿已变化");
-      if (await this.tx.$executeRaw`INSERT INTO "multimodal_transport_event_draft_versions" (tenant_id,id,revision,body)
-        VALUES (${this.tenantId},${value.id},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))` !== 1)
+      if (await this.tx.$executeRaw(sql`INSERT INTO "multimodal_transport_event_draft_versions" (tenant_id,id,revision,body)
+        VALUES (${this.tenantId},${value.id},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`) !== 1)
         throw new MultimodalError("state_conflict", "物流材料历史未完整保存");
     } catch (error) { if (duplicate(error)) throw new MultimodalError("revision_conflict", "原物流草稿版本已存在"); throw error; }
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<TransportEventDraftOperationRow[]>`SELECT original.tenant_id AS "operationTenantId",original.operation_id AS "operationId",
+    const rows = await this.tx.$queryRaw<TransportEventDraftOperationRow[]>(sql`SELECT original.tenant_id AS "operationTenantId",original.operation_id AS "operationId",
       original.actor_id AS "actorId",original.request_sha256 AS fingerprint,original.enterprise_id AS "enterpriseId",
       original.enterprise_snapshot AS result,original.storage_kind AS "storageKind",
       receipt.tenant_id AS "eventDraftTenantId",receipt.operation_id AS "eventDraftOperationId",receipt.enterprise_id AS "eventDraftEnterpriseId",
@@ -99,7 +100,7 @@ export class PostgresTransportEventDraftRepository implements TransportEventDraf
       receipt.schema_version AS "eventDraftSchemaVersion",receipt.result_json AS "transportEventDraftResult"
       FROM "multimodal_operation_index" original LEFT JOIN "multimodal_transport_event_draft_receipts" receipt
         ON receipt.tenant_id=original.tenant_id AND receipt.operation_id=original.operation_id
-      WHERE original.tenant_id=${this.tenantId} AND original.operation_id=${operationId}`;
+      WHERE original.tenant_id=${this.tenantId} AND original.operation_id=${operationId}`);
     if (rows.length > 1) throw new MultimodalError("state_conflict", "原物流材料操作号重复");
     if (!rows.length) return { status: "absent" } as const;
     const receipt = decodeTransportEventDraftReceipt(this.tenantId, operationId, rows[0]); return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
@@ -114,9 +115,9 @@ export class PostgresTransportEventDraftRepository implements TransportEventDraf
       throw new MultimodalError("state_conflict", "物流材料收据缺少准确作者、企业或历史结果");
     await saveMultimodalOperationIndex(this.tx, this.tenantId, transportEventDraftOperationStorage(),
       { operationId: value.operationId, actorId, fingerprint, enterpriseId: value.enterpriseId, enterprise });
-    try { if (await this.tx.$executeRaw`INSERT INTO "multimodal_transport_event_draft_receipts"
+    try { if (await this.tx.$executeRaw(sql`INSERT INTO "multimodal_transport_event_draft_receipts"
       (tenant_id,enterprise_id,operation_id,draft_id,revision,action,schema_version,result_json)
-      VALUES (${this.tenantId},${value.enterpriseId},${value.operationId},${reference.id},${reference.revision},${receipt.action},${1},CAST(${JSON.stringify(receipt)} AS JSONB))` !== 1)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.operationId},${reference.id},${reference.revision},${receipt.action},${1},CAST(${JSON.stringify(receipt)} AS JSONB))`) !== 1)
       throw new MultimodalError("state_conflict", "物流材料独立收据未完整保存"); }
     catch (error) { if (duplicate(error)) throw new MultimodalError("operation_conflict", "原操作号已占用"); throw error; }
     await this.original.audit(value);

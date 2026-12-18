@@ -7,6 +7,8 @@ import { InvoiceId } from "../contracts";
 import { invoiceConflict } from "../ledger";
 import { INVOICE_REQUEST_SPLIT_STORAGE, InvoiceRequestSplitReceipt, type StoredInvoiceRequestSplitReceipt } from "./contracts";
 import { assertStoredInvoiceRequestSplit, publicInvoiceRequestSplit } from "./integrity";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 export interface InvoiceRequestSplitReceiptRow extends MultimodalOperationIndexRow {
   splitTenantId: string | null; splitEnterpriseId: string | null; splitOperationId: string | null;
@@ -41,7 +43,7 @@ export function createInvoiceRequestSplitOperations(native: MultimodalSqlTransac
   return {
     async operation(operationId: string) {
       InvoiceId.parse(operationId);
-      const rows = await native.$queryRaw<InvoiceRequestSplitReceiptRow[]>`SELECT original.tenant_id AS "operationTenantId",
+      const rows = await native.$queryRaw<InvoiceRequestSplitReceiptRow[]>(mmSql`SELECT original.tenant_id AS "operationTenantId",
         original.operation_id AS "operationId",original.actor_id AS "actorId",original.request_sha256 AS fingerprint,
         original.enterprise_id AS "enterpriseId",original.enterprise_snapshot AS result,original.storage_kind AS "storageKind",
         receipt.tenant_id AS "splitTenantId",receipt.enterprise_id AS "splitEnterpriseId",receipt.operation_id AS "splitOperationId",
@@ -49,7 +51,7 @@ export function createInvoiceRequestSplitOperations(native: MultimodalSqlTransac
         receipt.schema_version AS "splitSchemaVersion",receipt.recorded_at AS "splitRecordedAt",receipt.result_json AS "splitResult"
         FROM "multimodal_operation_index" original LEFT JOIN "multimodal_invoice_split_receipts" receipt
           ON receipt.tenant_id=original.tenant_id AND receipt.operation_id=original.operation_id
-        WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`;
+        WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`);
       if (rows.length > 1) return invoiceConflict("分票原操作号重复");
       if (!rows.length) return { status: "absent" as const };
       const receipt = decodeIndependentInvoiceRequestSplitReceipt(tenantId, operationId, rows[0]);
@@ -62,15 +64,15 @@ export function createInvoiceRequestSplitOperations(native: MultimodalSqlTransac
       if (!storage.success) return invoiceConflict("中心尚未注册分票独立操作号及正式迁移");
       await saveMultimodalOperationIndex(native, tenantId, storage.data, { operationId: receipt.operationId, actorId: receipt.actorId,
         fingerprint: receipt.fingerprint, enterpriseId: receipt.enterpriseId, enterprise: receipt.enterprise });
-      const count = await native.$executeRaw`INSERT INTO "multimodal_invoice_split_receipts"
+      const count = await native.$executeRaw(mmSql`INSERT INTO "multimodal_invoice_split_receipts"
         (tenant_id,enterprise_id,operation_id,parent_request_id,parent_revision,schema_version,recorded_at,result_json)
         VALUES (${tenantId},${receipt.enterpriseId},${receipt.operationId},${receipt.parentRequestId},${receipt.original.revision},${1},
-          ${new Date(receipt.recordedAt)},CAST(${JSON.stringify(publicInvoiceRequestSplit(receipt))} AS JSONB))`;
+          ${new Date(receipt.recordedAt)},CAST(${JSON.stringify(publicInvoiceRequestSplit(receipt))} AS JSONB))`);
       if (count !== 1) return invoiceConflict("分票独立收据未完整保存");
       for (const [index, child] of receipt.children.entries()) {
-        const linked = await native.$executeRaw`INSERT INTO "multimodal_invoice_split_links"
+        const linked = await native.$executeRaw(mmSql`INSERT INTO "multimodal_invoice_split_links"
           (tenant_id,enterprise_id,parent_request_id,child_request_id,operation_id,ordinal)
-          VALUES (${tenantId},${receipt.enterpriseId},${receipt.parentRequestId},${child.id},${receipt.operationId},${index + 1})`;
+          VALUES (${tenantId},${receipt.enterpriseId},${receipt.parentRequestId},${child.id},${receipt.operationId},${index + 1})`);
         if (linked !== 1) return invoiceConflict("分票子申请关系未完整保存");
       }
       await audit(receipt);

@@ -1,7 +1,7 @@
 import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 只读原carrier outbox、automation事件和AsyncJob；不领取、重试、调厂商或修改原结果。 */
 import { z } from "zod";
-import { sqltag as sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CoreEventEnvelopeSchema } from "@rental-os/core-contracts/events";
 import { AutomationRuleDefinitionSchema } from "@rental-os/core-contracts/automation";
@@ -150,7 +150,7 @@ export function createCarrierOutboundReader<Native extends CarrierSourceNative>(
   };
   const evidenceIn = async (context: CarrierContext<Native>, connection: CarrierConnection, userId: string, input: unknown, serviceIdentityId?: string) => {
     const query = OutboundOriginalQuery.parse(input), current = await basis(context, connection, userId, query.anchor, serviceIdentityId);
-    const rows = await context.native.$queryRaw<Array<{ body: unknown }>>`SELECT body FROM "multimodal_carrier_outbox" WHERE tenant_id=${context.tenantId} AND connection_id=${connection.id} AND id=${query.outboxId}`;
+    const rows = await context.native.$queryRaw<Array<{ body: unknown }>>(sql`SELECT body FROM "multimodal_carrier_outbox" WHERE tenant_id=${context.tenantId} AND connection_id=${connection.id} AND id=${query.outboxId}`);
     if (rows.length > 1) return fail("state_conflict", "原出站索引重复");
     const row = rows.length === 1 ? CarrierOutbox.parse(rows[0].body) : undefined;
     if (row && row.id !== query.outboxId) return fail("state_conflict", "原出站索引不符");

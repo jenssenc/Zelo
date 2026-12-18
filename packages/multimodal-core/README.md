@@ -136,7 +136,7 @@
 
 ## 数据和标准包
 
-当前数据版本为 `0.2.0`，可读范围为 `[0.2.0,0.2.1)`，唯一迁移是 [PostgreSQL 17 初始基线](migrations/001-postgres-baseline.sql)。[纯数据清单](src/migrations.ts)保留迁移摘要，[正式清单](src/manifest.ts)供标准包和宿主消费。基线由固定完整业务版本 `c1452a95f987e3eebc37f1a35a3ebbff4e88ee74` 的 59 个注册迁移与 26 个子域 SQL 资产核对生成；[原源码与历史 SQL](https://github.com/jenssenc/Zelo/tree/c1452a95f987e3eebc37f1a35a3ebbff4e88ee74/packages/multimodal-core)保留在该 Git 版本，不在当前包维护第二套迁移链。
+当前数据版本为 `0.2.0`，可读范围为 `[0.2.0,0.2.1)`，唯一迁移是 [PostgreSQL 17 初始基线](migrations/001-postgres-baseline.sql)。[UTC SQL 参数层](src/postgres-sql.ts)将 Date 转为 ISO UTC 文本并显式 CAST 为 TIMESTAMP(3)，原 Native 在非 UTC 会话下仍沿相同快照时钟读写。[纯数据清单](src/migrations.ts)保留迁移摘要，[正式清单](src/manifest.ts)供标准包和宿主消费。基线由固定完整业务版本 `c1452a95f987e3eebc37f1a35a3ebbff4e88ee74` 的 59 个注册迁移与 26 个子域 SQL 资产核对生成；[原源码与历史 SQL](https://github.com/jenssenc/Zelo/tree/c1452a95f987e3eebc37f1a35a3ebbff4e88ee74/packages/multimodal-core)保留在该 Git 版本，不在当前包维护第二套迁移链。
 
 基线包含 161 张 `multimodal_*` 表、1,498 列、392 个 CHECK、287 条 Core 内部外键和 529 个显式索引。外键列均有前导索引，表、列、索引与约束名称均不超过 63 字节；没有指向平台或其他 Core 的外键。它只部署到空 PostgreSQL 库或明确选定的 schema，不处理旧库数据重分类，也不回放业务操作。应用不自动执行迁移。
 

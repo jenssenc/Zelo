@@ -1,7 +1,8 @@
 /** 客服版本、原事件收件关系和个人状态；只使用调用者Native事务，不创建连接或通用消息账。 */
 import { readMultimodalPlatformEvents } from "../platform-facts";
 import { randomUUID } from "node:crypto";
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { CoreEventEnvelopeSchema, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import { EnterpriseSchema, MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -40,11 +41,11 @@ export class PostgresCommunicationRepository implements CommunicationRepository 
     return value;
   }
   async support(id: string) {
-    const rows = await this.tx.$queryRaw<CaseRow[]>`SELECT id,enterprise_id AS "enterpriseId",pending_enterprise_id AS "pendingEnterpriseId",pending_assignee_user_id AS "pendingUserId",revision,body FROM "multimodal_support_cases" WHERE tenant_id=${this.tenantId} AND id=${id}`;
+    const rows = await this.tx.$queryRaw<CaseRow[]>(sql`SELECT id,enterprise_id AS "enterpriseId",pending_enterprise_id AS "pendingEnterpriseId",pending_assignee_user_id AS "pendingUserId",revision,body FROM "multimodal_support_cases" WHERE tenant_id=${this.tenantId} AND id=${id}`);
     return rows[0] && this.decodeCase(rows[0]);
   }
   async supportVersion(id: string, revision: number) {
-    const rows = await this.tx.$queryRaw<CaseRow[]>`SELECT id,enterprise_id AS "enterpriseId",revision,body FROM "multimodal_support_versions" WHERE tenant_id=${this.tenantId} AND id=${id} AND revision=${revision}`;
+    const rows = await this.tx.$queryRaw<CaseRow[]>(sql`SELECT id,enterprise_id AS "enterpriseId",revision,body FROM "multimodal_support_versions" WHERE tenant_id=${this.tenantId} AND id=${id} AND revision=${revision}`);
     return rows[0] && this.decodeCase(rows[0]);
   }
   async supportCandidates(query: SupportQuery) {
@@ -56,50 +57,50 @@ export class PostgresCommunicationRepository implements CommunicationRepository 
     return bounded(rows).map(row => this.decodeCase(row));
   }
   async entries(caseId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ body: unknown }>>`SELECT body FROM "multimodal_support_entries" WHERE tenant_id=${this.tenantId} AND case_id=${caseId} ORDER BY revision,id LIMIT 1001`;
+    const rows = await this.tx.$queryRaw<Array<{ body: unknown }>>(sql`SELECT body FROM "multimodal_support_entries" WHERE tenant_id=${this.tenantId} AND case_id=${caseId} ORDER BY revision,id LIMIT 1001`);
     return bounded(rows).map(row => SupportEntry.parse(row.body));
   }
   async saveSupport(value: SupportCase, expectedRevision: number, entry?: SupportEntry) {
     this.write(value.tenantId); SupportCase.parse(value);
     if (value.revision !== expectedRevision + 1) throw new Error("客服修订不连续");
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_support_cases"
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_support_cases"
       (tenant_id,id,enterprise_id,pending_enterprise_id,pending_assignee_user_id,requester_user_id,requester_audience,category,state,title,revision,updated_at,body)
-      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.pendingAssignment?.enterpriseId ?? null},${value.pendingAssignment?.assignedUserId ?? null},${value.requesterUserId},${value.requesterAudience},${value.category},${value.state},${value.title},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+      VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.pendingAssignment?.enterpriseId ?? null},${value.pendingAssignment?.assignedUserId ?? null},${value.requesterUserId},${value.requesterAudience},${value.category},${value.state},${value.title},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
     else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_support_cases" SET enterprise_id=${value.enterpriseId},pending_enterprise_id=${value.pendingAssignment?.enterpriseId ?? null},pending_assignee_user_id=${value.pendingAssignment?.assignedUserId ?? null},state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
-        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision} AND requester_user_id=${value.requesterUserId} AND requester_audience=${value.requesterAudience}`;
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_support_cases" SET enterprise_id=${value.enterpriseId},pending_enterprise_id=${value.pendingAssignment?.enterpriseId ?? null},pending_assignee_user_id=${value.pendingAssignment?.assignedUserId ?? null},state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
+        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision} AND requester_user_id=${value.requesterUserId} AND requester_audience=${value.requesterAudience}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "客服工单已变化");
     }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_support_versions" (tenant_id,id,revision,enterprise_id,body)
-      VALUES (${this.tenantId},${value.id},${value.revision},${value.enterpriseId},CAST(${JSON.stringify(value)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_support_versions" (tenant_id,id,revision,enterprise_id,body)
+      VALUES (${this.tenantId},${value.id},${value.revision},${value.enterpriseId},CAST(${JSON.stringify(value)} AS JSONB))`);
     if (entry) {
       SupportEntry.parse(entry);
       if (entry.caseId !== value.id || entry.revision !== value.revision) throw new Error("客服办理记录与原工单修订不符");
-      await this.tx.$executeRaw`INSERT INTO "multimodal_support_entries" (tenant_id,id,case_id,revision,body)
-        VALUES (${this.tenantId},${entry.id},${value.id},${value.revision},CAST(${JSON.stringify(entry)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_support_entries" (tenant_id,id,case_id,revision,body)
+        VALUES (${this.tenantId},${entry.id},${value.id},${value.revision},CAST(${JSON.stringify(entry)} AS JSONB))`);
     }
   }
   async newsRecipients(categoryId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ userId: string; audience: CommunicationAudience; body: unknown }>>`SELECT user_id AS "userId",audience,body FROM "multimodal_message_subscriptions"
+    const rows = await this.tx.$queryRaw<Array<{ userId: string; audience: CommunicationAudience; body: unknown }>>(sql`SELECT user_id AS "userId",audience,body FROM "multimodal_message_subscriptions"
       WHERE tenant_id=${this.tenantId} AND topic='news' AND (body #> '{enabled}') = 'true'::jsonb
       AND ((body #> '{categoryIds}') IS NULL OR jsonb_typeof((body #> '{categoryIds}'))='null'
-        OR ((body #> '{categoryIds}') @> CAST(to_jsonb(CAST(${categoryId} AS TEXT)) AS JSONB))) ORDER BY user_id,audience LIMIT 501`;
+        OR ((body #> '{categoryIds}') @> CAST(to_jsonb(CAST(${categoryId} AS TEXT)) AS JSONB))) ORDER BY user_id,audience LIMIT 501`);
     if (rows.length > 500) throw new MultimodalError("state_conflict", "新闻订阅超过原单次投递上限，需由原作业分批办理");
     return rows.filter(row => { const value = MessageSubscription.parse(row.body); return value.topic === "news" && value.enabled && value.channels.includes("in_app")
       && (value.categoryIds == null || value.categoryIds.includes(categoryId)); }).map(({ userId, audience }) => ({ userId, audience }));
   }
   async subscriptions(userId: string, audience: CommunicationAudience) {
-    const rows = await this.tx.$queryRaw<Array<{ body: unknown }>>`SELECT body FROM "multimodal_message_subscriptions" WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} ORDER BY topic`;
+    const rows = await this.tx.$queryRaw<Array<{ body: unknown }>>(sql`SELECT body FROM "multimodal_message_subscriptions" WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} ORDER BY topic`);
     return rows.map(row => MessageSubscription.parse(row.body));
   }
   async saveSubscription(userId: string, audience: CommunicationAudience, value: MessageSubscription, expectedRevision: number) {
     this.write(); MessageSubscription.parse(value);
     if (value.revision !== expectedRevision + 1) throw new Error("订阅修订不连续");
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_message_subscriptions" (tenant_id,user_id,audience,topic,revision,body)
-      VALUES (${this.tenantId},${userId},${audience},${value.topic},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`;
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_message_subscriptions" (tenant_id,user_id,audience,topic,revision,body)
+      VALUES (${this.tenantId},${userId},${audience},${value.topic},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`);
     else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_message_subscriptions" SET revision=${value.revision},body=CAST(${JSON.stringify(value)} AS JSONB)
-        WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} AND topic=${value.topic} AND revision=${expectedRevision}`;
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_message_subscriptions" SET revision=${value.revision},body=CAST(${JSON.stringify(value)} AS JSONB)
+        WHERE tenant_id=${this.tenantId} AND user_id=${userId} AND audience=${audience} AND topic=${value.topic} AND revision=${expectedRevision}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "订阅设置已变化");
     }
   }
@@ -134,14 +135,14 @@ export class PostgresCommunicationRepository implements CommunicationRepository 
   async saveMessage(value: InboxRecord, expectedRevision: number) {
     this.write(value.event.tenantId);
     if (value.revision !== expectedRevision + 1) throw new Error("收件状态修订不连续");
-    const changed = await this.tx.$executeRaw`UPDATE "multimodal_message_recipients" SET revision=${value.revision},read_at=${value.readAt ? new Date(value.readAt) : null},
+    const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_message_recipients" SET revision=${value.revision},read_at=${value.readAt ? new Date(value.readAt) : null},
       archived_at=${value.archivedAt ? new Date(value.archivedAt) : null},cleared_at=${value.clearedAt ? new Date(value.clearedAt) : null}
-      WHERE tenant_id=${this.tenantId} AND id=${value.id} AND user_id=${value.userId} AND audience=${value.audience} AND revision=${expectedRevision}`;
+      WHERE tenant_id=${this.tenantId} AND id=${value.id} AND user_id=${value.userId} AND audience=${value.audience} AND revision=${expectedRevision}`);
     if (changed !== 1) throw new MultimodalError("revision_conflict", "个人消息状态已变化");
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<CommunicationOperationRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,communications_result AS "communicationResult"
-      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    const rows = await this.tx.$queryRaw<CommunicationOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,communications_result AS "communicationResult"
+      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
     if (!rows.length) {
       if (await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId)) return { status: "other" } as const;
       return { status: "absent" } as const;
@@ -157,8 +158,8 @@ export class PostgresCommunicationRepository implements CommunicationRepository 
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "操作号已用于其他办理");
     await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId,
       actorId, fingerprint, enterpriseId: value.enterpriseId, enterprise: value.enterpriseId ? EnterpriseSchema.parse(enterprise) : null });
-    await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,communications_result)
-      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,communications_result)
+      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`);
     await this.original.audit(value);
   }
   async stageEvent(input: CommunicationEvent) {
@@ -175,10 +176,10 @@ export class PostgresCommunicationRepository implements CommunicationRepository 
   /** 仅原handoff的下游参加者调用。去重键不因个人清空而移除；无外发副作用。 */
   async receive(event: CoreEventEnvelope, userId: string, audience: CommunicationAudience) {
     this.write(event.tenantId);
-    const previous = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "multimodal_message_recipients"
-      WHERE tenant_id=${this.tenantId} AND event_id=${event.id} AND user_id=${userId} AND audience=${audience}`;
+    const previous = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM "multimodal_message_recipients"
+      WHERE tenant_id=${this.tenantId} AND event_id=${event.id} AND user_id=${userId} AND audience=${audience}`);
     if (previous.length) return;
-    await this.tx.$executeRaw`INSERT INTO "multimodal_message_recipients" (tenant_id,id,event_id,user_id,audience,revision,received_at,read_at,archived_at,cleared_at)
-      VALUES (${this.tenantId},${randomUUID()},${event.id},${userId},${audience},1,(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'),NULL,NULL,NULL)`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_message_recipients" (tenant_id,id,event_id,user_id,audience,revision,received_at,read_at,archived_at,cleared_at)
+      VALUES (${this.tenantId},${randomUUID()},${event.id},${userId},${audience},1,(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'),NULL,NULL,NULL)`);
   }
 }

@@ -1,5 +1,6 @@
 /** 原PostgreSQL事务内的版本仓储；公开过滤先于计数分页，原操作只写multimodal_operations.portal_result。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
@@ -22,10 +23,10 @@ export class PostgresPortalRepository implements PortalRepository {
   constructor(private readonly tx: MultimodalSqlTransaction, private readonly tenantId: string, private readonly writable: boolean,
     private readonly original: { enterprise(id: string): Promise<Enterprise | undefined>; audit(receipt: StoredPortalReceipt): Promise<void> }) {}
   async customerCandidates(userId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ enterpriseId: string; customerId: string }>>`SELECT m.enterprise_id AS "enterpriseId",m.party_id AS "customerId" FROM "multimodal_customer_members" m
+    const rows = await this.tx.$queryRaw<Array<{ enterpriseId: string; customerId: string }>>(sql`SELECT m.enterprise_id AS "enterpriseId",m.party_id AS "customerId" FROM "multimodal_customer_members" m
       JOIN "multimodal_parties" p ON p.tenant_id=m.tenant_id AND p.enterprise_id=m.enterprise_id AND p.id=m.party_id
       WHERE m.tenant_id=${this.tenantId} AND m.user_id=${userId} AND (m.body #> '{active}') = 'true'::jsonb AND p.kind='customer' AND p.state='active'
-      ORDER BY m.enterprise_id,m.party_id LIMIT 501`;
+      ORDER BY m.enterprise_id,m.party_id LIMIT 501`);
     if (rows.length > 500) throw new MultimodalError("state_conflict", "官网客户关系超出当前有界查询范围");
     return rows;
   }
@@ -88,7 +89,7 @@ export class PostgresPortalRepository implements PortalRepository {
         ${query.serviceType ? sql`AND v.content_kind='service' AND COALESCE((v.body #>> '{data,serviceType}'), jsonb_typeof((v.body #> '{data,serviceType}')))=${query.serviceType}` : empty}
         ${query.enterpriseId && scope.kind === "public" ? sql`AND v.enterprise_id=${query.enterpriseId}` : empty}
         ${query.from ? sql`AND v.publish_at>=${new Date(query.from)}` : empty} ${query.until ? sql`AND v.publish_at<=${new Date(query.until)}` : empty}
-        ${query.year ? sql`AND YEAR(v.publish_at)=${query.year}` : empty} ${query.month ? sql`AND MONTH(v.publish_at)=${query.month}` : empty})
+        ${query.year ? sql`AND EXTRACT(YEAR FROM v.publish_at)=${query.year}` : empty} ${query.month ? sql`AND EXTRACT(MONTH FROM v.publish_at)=${query.month}` : empty})
       SELECT page.*,totals.total FROM (SELECT COUNT(*)::int AS total FROM visible) totals
       LEFT JOIN (SELECT * FROM visible ORDER BY ${order} LIMIT ${query.limit} OFFSET ${query.offset}) page ON TRUE ORDER BY ${order}`);
     if (!rows.length) throw new Error("官网分页缺少总数观察");
@@ -105,16 +106,16 @@ export class PostgresPortalRepository implements PortalRepository {
     const content = value.kind === "content" ? value : null, enterpriseId = content?.enterpriseId ?? null;
     const ownerId = value.kind === "cooperation" ? value.requesterUserId : value.kind === "comment" ? value.authorId : value.kind === "report" ? value.reporterId : value.kind === "preference" ? value.userId : value.createdBy;
     const state = "state" in value ? value.state : "active", title = content?.title ?? (value.kind === "category" ? value.name : value.kind === "cooperation" ? value.companyName : "");
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_portal_records" (tenant_id,id,kind,revision,state,published_revision,publication_floor_revision,availability,preference_user)
-      VALUES (${this.tenantId},${value.id},${value.kind},${value.revision},${state},${content?.publishedRevision ?? null},${content?.publicationFloorRevision ?? 0},${content?.availability ?? null},${value.kind === "preference" ? value.userId : null})`;
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_portal_records" (tenant_id,id,kind,revision,state,published_revision,publication_floor_revision,availability,preference_user)
+      VALUES (${this.tenantId},${value.id},${value.kind},${value.revision},${state},${content?.publishedRevision ?? null},${content?.publicationFloorRevision ?? 0},${content?.availability ?? null},${value.kind === "preference" ? value.userId : null})`);
     else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_portal_records" SET revision=${value.revision},state=${state},published_revision=${content?.publishedRevision ?? null},publication_floor_revision=${content?.publicationFloorRevision ?? 0},availability=${content?.availability ?? null}
-        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${value.kind} AND revision=${expectedRevision}`;
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_portal_records" SET revision=${value.revision},state=${state},published_revision=${content?.publishedRevision ?? null},publication_floor_revision=${content?.publicationFloorRevision ?? 0},availability=${content?.availability ?? null}
+        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${value.kind} AND revision=${expectedRevision}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "官网版本已变化");
     }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_portal_versions" (tenant_id,id,revision,kind,owner_id,enterprise_id,state,title,category_id,content_kind,publish_at,expires_at,priority,updated_at,body)
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_portal_versions" (tenant_id,id,revision,kind,owner_id,enterprise_id,state,title,category_id,content_kind,publish_at,expires_at,priority,updated_at,body)
       VALUES (${this.tenantId},${value.id},${value.revision},${value.kind},${ownerId},${enterpriseId},${state},${title},${content?.categoryId ?? null},${content?.data.kind ?? null},
-        ${content ? new Date(content.state === "published" ? content.publishedAt! : content.publishAt) : null},${content?.expiresAt ? new Date(content.expiresAt) : null},${content?.priority ?? 0},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        ${content ? new Date(content.state === "published" ? content.publishedAt! : content.publishAt) : null},${content?.expiresAt ? new Date(content.expiresAt) : null},${content?.priority ?? 0},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   async preference(userId: string) {
     const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM "multimodal_portal_records" c JOIN "multimodal_portal_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
@@ -128,19 +129,19 @@ export class PostgresPortalRepository implements PortalRepository {
     return rows[0] ? this.decode(rows[0]) as PortalRecordOf<"content"> : undefined;
   }
   async categoryUsed(id: string, at: string) {
-    const rows = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT c.id FROM "multimodal_portal_records" c JOIN "multimodal_portal_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id
+    const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT c.id FROM "multimodal_portal_records" c JOIN "multimodal_portal_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id
       AND (v.revision=c.revision OR v.state='published' AND v.revision>=c.publication_floor_revision AND v.revision<=c.published_revision AND (v.publish_at>${new Date(at)} OR v.revision=(SELECT MAX(pv.revision) FROM "multimodal_portal_versions" pv WHERE pv.tenant_id=c.tenant_id AND pv.id=c.id
         AND pv.state='published' AND pv.revision>=c.publication_floor_revision AND pv.revision<=c.published_revision AND pv.publish_at<=${new Date(at)})))
-      WHERE c.tenant_id=${this.tenantId} AND c.kind='content' AND v.category_id=${id} AND (c.state IN ('draft','in_review','approved','rejected') OR c.availability IN ('live','archived')) LIMIT 1`;
+      WHERE c.tenant_id=${this.tenantId} AND c.kind='content' AND v.category_id=${id} AND (c.state IN ('draft','in_review','approved','rejected') OR c.availability IN ('live','archived')) LIMIT 1`);
     return rows.length > 0;
   }
   async contentUsed(id: string) {
-    const rows = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT c.id FROM "multimodal_portal_records" c JOIN "multimodal_portal_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
-      WHERE c.tenant_id=${this.tenantId} AND (COALESCE((v.body #>> '{contentId}'), jsonb_typeof((v.body #> '{contentId}')))=${id} OR COALESCE((v.body #>> '{opportunity,id}'), jsonb_typeof((v.body #> '{opportunity,id}')))=${id}) LIMIT 1`; return rows.length > 0;
+    const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT c.id FROM "multimodal_portal_records" c JOIN "multimodal_portal_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
+      WHERE c.tenant_id=${this.tenantId} AND (COALESCE((v.body #>> '{contentId}'), jsonb_typeof((v.body #> '{contentId}')))=${id} OR COALESCE((v.body #>> '{opportunity,id}'), jsonb_typeof((v.body #> '{opportunity,id}')))=${id}) LIMIT 1`); return rows.length > 0;
   }
   async currentDownload(os: "android" | "ios", exceptId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT c.id FROM "multimodal_portal_records" c JOIN "multimodal_portal_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.published_revision
-      WHERE c.tenant_id=${this.tenantId} AND c.id<>${exceptId} AND c.availability='live' AND v.content_kind='download' AND COALESCE((v.body #>> '{data,operatingSystem}'), jsonb_typeof((v.body #> '{data,operatingSystem}')))=${os} LIMIT 1`; return rows.length > 0;
+    const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT c.id FROM "multimodal_portal_records" c JOIN "multimodal_portal_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.published_revision
+      WHERE c.tenant_id=${this.tenantId} AND c.id<>${exceptId} AND c.availability='live' AND v.content_kind='download' AND COALESCE((v.body #>> '{data,operatingSystem}'), jsonb_typeof((v.body #> '{data,operatingSystem}')))=${os} LIMIT 1`); return rows.length > 0;
   }
   async comments(contentId: string, userId?: string) {
     const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT ${columns} FROM "multimodal_portal_records" c JOIN "multimodal_portal_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.revision=c.revision
@@ -151,12 +152,12 @@ export class PostgresPortalRepository implements PortalRepository {
   async recordRead(contentId: string, readerKey: string, at: string) {
     this.write();
     // 每日唯一行防重复计数，保留该日最近一次阅读，跨滚动窗口边界的再次阅读仍能计入。
-    const rows = await this.tx.$queryRaw<Array<{ present: number }>>`SELECT 1 AS present FROM "multimodal_portal_reads" WHERE tenant_id=${this.tenantId} AND content_id=${contentId} AND reader_key=${readerKey} AND read_day=${at.slice(0, 10)}`;
+    const rows = await this.tx.$queryRaw<Array<{ present: number }>>(sql`SELECT 1 AS present FROM "multimodal_portal_reads" WHERE tenant_id=${this.tenantId} AND content_id=${contentId} AND reader_key=${readerKey} AND read_day=${at.slice(0, 10)}`);
     if (rows.length) {
-      await this.tx.$executeRaw`UPDATE "multimodal_portal_reads" SET read_at=GREATEST(read_at,${new Date(at)}) WHERE tenant_id=${this.tenantId} AND content_id=${contentId} AND reader_key=${readerKey} AND read_day=${at.slice(0, 10)}`;
+      await this.tx.$executeRaw(sql`UPDATE "multimodal_portal_reads" SET read_at=GREATEST(read_at,${new Date(at)}) WHERE tenant_id=${this.tenantId} AND content_id=${contentId} AND reader_key=${readerKey} AND read_day=${at.slice(0, 10)}`);
       return false;
     }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_portal_reads" (tenant_id,content_id,reader_key,read_day,read_at) VALUES (${this.tenantId},${contentId},${readerKey},${at.slice(0, 10)},${new Date(at)})`; return true;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_portal_reads" (tenant_id,content_id,reader_key,read_day,read_at) VALUES (${this.tenantId},${contentId},${readerKey},${at.slice(0, 10)},${new Date(at)})`); return true;
   }
   async schedules(query: TransportQuery) {
     const order = query.sort === "title_asc" ? sql`title ASC,id ASC` : sql`"startsAt" ASC,id ASC`;
@@ -172,7 +173,7 @@ export class PostgresPortalRepository implements PortalRepository {
     return { total: Number(rows[0].total), rows: rows.filter(r => r.id).map(row => { const value = TransportRecordSchema.parse(row.body); if (value.tenantId !== this.tenantId || value.id !== row.id) throw new Error("班期公开索引不符"); return value; }) };
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<OperationRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,portal_result AS "portalResult" FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    const rows = await this.tx.$queryRaw<OperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,portal_result AS "portalResult" FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
     if (!rows.length) {
       if (await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId)) return { status: "other" } as const;
       return { status: "absent" } as const;
@@ -187,8 +188,8 @@ export class PostgresPortalRepository implements PortalRepository {
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作号已存在");
     await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId,
       actorId, fingerprint, enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
-    try { await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,portal_result)
-      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`; }
+    try { await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,portal_result)
+      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`); }
     catch (error) { const known = error as { code?: string; meta?: { code?: string } }; if (known.code === "P2002" || known.code === "P2010" && known.meta?.code === "23505") throw new MultimodalError("operation_conflict", "原操作号已用于其他请求"); throw error; }
     await this.original.audit(value);
   }

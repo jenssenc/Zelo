@@ -16,6 +16,8 @@ import { createCarrierOutboundClosure } from "./outbound-closure";
 import { createCarrierCommandClosure } from "./command-closure";
 import { OutboundCommandResult } from "../carrier-outbound-results/contracts";
 import { WaybillRecordKind } from "../../waybills/contracts";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 export function createCarrierExchangeClosure<Native extends CarrierSourceNative>(authority: LogisticsAuthority<Native>, options?: CarrierLogisticsOptions<Native>): NonNullable<CarrierLogisticsOptions<Native>["closure"]> {
   const outgoing = options && createCarrierOutboundClosure(options, authority);
   const outgoingCommand = options && createCarrierCommandClosure(options, authority);
@@ -101,8 +103,8 @@ export function createCarrierExchangeClosure<Native extends CarrierSourceNative>
       state = result.status; reasons = [result.reason]; current = result.refs;
       // 后继修复只处理已核出的明确差异；缺原收据、对象或状态不能由新动作补成关闭依据。
       if (state === "different" && original.receipt.business && !["unknown", "unavailable", "pending_approval"].includes(original.receipt.business.state) && original.row.cause.eventId) {
-        const now = await serviceClock(context.native), candidates = await context.native.$queryRaw<Array<{ body: unknown }>>`SELECT body FROM "multimodal_carrier_inbox"
-          WHERE tenant_id=${context.tenantId} AND connection_id=${connection.id} AND received_at>=${new Date(original.row.receivedAt)} AND received_at<=${now} ORDER BY received_at,id LIMIT 1001`;
+        const now = await serviceClock(context.native), candidates = await context.native.$queryRaw<Array<{ body: unknown }>>(mmSql`SELECT body FROM "multimodal_carrier_inbox"
+          WHERE tenant_id=${context.tenantId} AND connection_id=${connection.id} AND received_at>=${new Date(original.row.receivedAt)} AND received_at<=${now} ORDER BY received_at,id LIMIT 1001`);
         if (candidates.length > 1000) { state = "pending_authority"; reasons.push("修复关联超出有界范围，不能判定关闭"); }
         else {
           const linked = candidates.map(value => CarrierInbox.parse(value.body)).filter(value => value.operationId !== original.row.operationId
@@ -135,11 +137,11 @@ export function createCarrierExchangeClosure<Native extends CarrierSourceNative>
         const eventIds = [...new Set([original.row.cause.eventId, repairEventId].filter((value): value is string => Boolean(value)))];
         if (!outgoing || !outgoingCommand || !eventIds.length || repairOperationId && !repairEventId) { state = "pending_authority"; reasons = ["原出站核对来源或交换事件关联缺失"]; }
         else {
-          const now = await serviceClock(context.native), rows = await context.native.$queryRaw<Array<{ body: unknown }>>`SELECT body FROM "multimodal_carrier_outbox"
+          const now = await serviceClock(context.native), rows = await context.native.$queryRaw<Array<{ body: unknown }>>(mmSql`SELECT body FROM "multimodal_carrier_outbox"
             WHERE tenant_id=${context.tenantId} AND connection_id=${connection.id} AND created_at<=${now}
               AND (event_id=${eventIds[0]} OR event_id=${eventIds[1] ?? eventIds[0]}
                 OR COALESCE((body #>> '{causeEventId}'), jsonb_typeof((body #> '{causeEventId}')))=${eventIds[0]} OR COALESCE((body #>> '{causeEventId}'), jsonb_typeof((body #> '{causeEventId}')))=${eventIds[1] ?? eventIds[0]})
-            ORDER BY created_at,id LIMIT 1001`;
+            ORDER BY created_at,id LIMIT 1001`);
           const linked = rows.slice(0, 1000).map(row => CarrierOutbox.parse(row.body)).filter(row => eventIds.includes(row.eventId) || row.causeEventId && eventIds.includes(row.causeEventId));
           const commandRows = new Map<string, OutboundCommandResult>();
           for (const eventId of eventIds) {

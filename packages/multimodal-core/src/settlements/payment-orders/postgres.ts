@@ -1,5 +1,6 @@
 /** 同一原租户写锁内保存总/子单及受益计划；索引只定位原对象，不维护第二资金或操作账。 */
-import { join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { join, type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import type { z } from "zod";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../postgres";
@@ -59,10 +60,10 @@ export class PostgresPaymentOrderRepository implements PaymentOrderRepository {
     return { rows: rows.filter(row => row.id).map(row => ({ order: this.decode(PaymentOrderSchema, row), itemId: row.item_id })), total: Number(rows[0].total) };
   }
   async customerItems(enterpriseId: string, customerId: string, business: import("./contracts").PaymentContract["business"]) {
-    const rows = await this.tx.$queryRaw<Array<Row & { item_id: string }>>`SELECT o.id,o.enterprise_id,o.revision,o.body,i.id AS item_id
+    const rows = await this.tx.$queryRaw<Array<Row & { item_id: string }>>(sql`SELECT o.id,o.enterprise_id,o.revision,o.body,i.id AS item_id
       FROM "multimodal_payment_items" i JOIN "multimodal_payment_orders" o ON o.tenant_id=i.tenant_id AND o.enterprise_id=i.owner_enterprise_id AND o.id=i.order_id
       WHERE i.tenant_id=${this.tenantId} AND i.seller_enterprise_id=${enterpriseId} AND i.customer_id=${customerId} AND i.business_id=${business.id}
-      ORDER BY o.created_at DESC,i.id DESC`;
+      ORDER BY o.created_at DESC,i.id DESC`);
     return rows.map(row => ({ order: this.decode(PaymentOrderSchema, row), itemId: row.item_id }))
       .filter(({ order, itemId }) => order.items.some(item => item.id === itemId && item.contract.business.kind === business.kind));
   }
@@ -77,12 +78,12 @@ export class PostgresPaymentOrderRepository implements PaymentOrderRepository {
     await this.save("order", value, expected, [[sql`state`, value.state], [sql`project_id`, value.projectId], [sql`payer_key`, value.payerKey]]);
     for (const item of value.items) {
       if (!expected) {
-        await this.tx.$executeRaw`INSERT INTO "multimodal_payment_items" (tenant_id,owner_enterprise_id,order_id,id,seller_enterprise_id,customer_id,business_id,receipt_movement_id)
-          VALUES (${this.tenantId},${value.enterpriseId},${value.id},${item.id},${item.enterpriseId},${item.customerId},${item.contract.business.id},${item.receiptMovementId})`;
-        for (const line of item.debts) await this.tx.$executeRaw`INSERT INTO "multimodal_payment_debts" (tenant_id,owner_enterprise_id,order_id,item_id,seller_enterprise_id,business_id,charge_key)
-          VALUES (${this.tenantId},${value.enterpriseId},${value.id},${item.id},${item.enterpriseId},${item.contract.business.id},${line.chargeId ?? "advance"})`;
-      } else await this.tx.$executeRaw`UPDATE "multimodal_payment_items" SET receipt_movement_id=${item.receiptMovementId}
-        WHERE tenant_id=${this.tenantId} AND owner_enterprise_id=${value.enterpriseId} AND order_id=${value.id} AND id=${item.id}`;
+        await this.tx.$executeRaw(sql`INSERT INTO "multimodal_payment_items" (tenant_id,owner_enterprise_id,order_id,id,seller_enterprise_id,customer_id,business_id,receipt_movement_id)
+          VALUES (${this.tenantId},${value.enterpriseId},${value.id},${item.id},${item.enterpriseId},${item.customerId},${item.contract.business.id},${item.receiptMovementId})`);
+        for (const line of item.debts) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_payment_debts" (tenant_id,owner_enterprise_id,order_id,item_id,seller_enterprise_id,business_id,charge_key)
+          VALUES (${this.tenantId},${value.enterpriseId},${value.id},${item.id},${item.enterpriseId},${item.contract.business.id},${line.chargeId ?? "advance"})`);
+      } else await this.tx.$executeRaw(sql`UPDATE "multimodal_payment_items" SET receipt_movement_id=${item.receiptMovementId}
+        WHERE tenant_id=${this.tenantId} AND owner_enterprise_id=${value.enterpriseId} AND order_id=${value.id} AND id=${item.id}`);
     }
   }
   debtOrders(enterpriseId: string, businessId: string, chargeId: string | null) {
@@ -117,12 +118,12 @@ export class PostgresPaymentOrderRepository implements PaymentOrderRepository {
     if (previous && paymentFingerprint(fixed(previous)) !== paymentFingerprint(fixed(value))) throw new MultimodalError("state_conflict", "受益人、原债务、金额及授权不能覆盖");
     await this.save("plan", value, expected, [[sql`source_movement_id`, value.sourceMovementId]]);
     for (const item of value.items) if (!expected) {
-      await this.tx.$executeRaw`INSERT INTO "multimodal_payment_allocation_items" (tenant_id,enterprise_id,plan_id,id,payment_movement_id)
-        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${item.id},${item.paymentMovementId})`;
-      for (const debt of item.debts) await this.tx.$executeRaw`INSERT INTO "multimodal_payment_allocation_debts" (tenant_id,enterprise_id,plan_id,item_id,charge_id)
-        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${item.id},${debt.chargeId})`;
-    } else await this.tx.$executeRaw`UPDATE "multimodal_payment_allocation_items" SET payment_movement_id=${item.paymentMovementId}
-      WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND plan_id=${value.id} AND id=${item.id}`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_payment_allocation_items" (tenant_id,enterprise_id,plan_id,id,payment_movement_id)
+        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${item.id},${item.paymentMovementId})`);
+      for (const debt of item.debts) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_payment_allocation_debts" (tenant_id,enterprise_id,plan_id,item_id,charge_id)
+        VALUES (${this.tenantId},${value.enterpriseId},${value.id},${item.id},${debt.chargeId})`);
+    } else await this.tx.$executeRaw(sql`UPDATE "multimodal_payment_allocation_items" SET payment_movement_id=${item.paymentMovementId}
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND plan_id=${value.id} AND id=${item.id}`);
   }
   async reversal(enterpriseId: string, id: string) { return (await this.list("reversal", AllocationReversalSchema, sql`enterprise_id=${enterpriseId} AND id=${id}`))[0]; }
   planReversals(enterpriseId: string, planId: string) { return this.list("reversal", AllocationReversalSchema, sql`enterprise_id=${enterpriseId} AND plan_id=${planId}`); }

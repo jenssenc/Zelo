@@ -7,6 +7,8 @@ import type { ProcurementReceivableRecord, StoredProcurementReceivableReceipt } 
 import { assertProcurementReceivable } from "./integrity";
 import { createProcurementReceivableOperations, type ProcurementReceivableAudit } from "./operations";
 import type { ProcurementReceivableRepository } from "./ports";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 type Row = { id: string; mappingId: string; commissionId: string; lineId: string; acceptedRevision: number | bigint; version: number | bigint; operationId: string; body: unknown };
 export class PostgresProcurementReceivableRepository implements ProcurementReceivableRepository {
@@ -25,26 +27,26 @@ export class PostgresProcurementReceivableRepository implements ProcurementRecei
   }
   async latest(enterpriseId: string, mappingId: string) {
     SettlementId.parse(enterpriseId); SettlementId.parse(mappingId);
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,mapping_id AS "mappingId",commission_id AS "commissionId",line_id AS "lineId",accepted_revision AS "acceptedRevision",version,operation_id AS "operationId",body
+    const rows = await this.tx.$queryRaw<Row[]>(mmSql`SELECT id,mapping_id AS "mappingId",commission_id AS "commissionId",line_id AS "lineId",accepted_revision AS "acceptedRevision",version,operation_id AS "operationId",body
       FROM "multimodal_procurement_receivable_bases" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND mapping_id=${mappingId}
-      ORDER BY version DESC LIMIT 1`;
+      ORDER BY version DESC LIMIT 1`);
     return rows[0] && this.decode(rows[0], enterpriseId, mappingId);
   }
   async version(enterpriseId: string, mappingId: string, version: number) {
     if (!Number.isSafeInteger(version) || version < 1) settlementConflict("原委托应收依据版本无效");
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,mapping_id AS "mappingId",commission_id AS "commissionId",line_id AS "lineId",accepted_revision AS "acceptedRevision",version,operation_id AS "operationId",body
-      FROM "multimodal_procurement_receivable_bases" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND mapping_id=${mappingId} AND version=${version}`;
+    const rows = await this.tx.$queryRaw<Row[]>(mmSql`SELECT id,mapping_id AS "mappingId",commission_id AS "commissionId",line_id AS "lineId",accepted_revision AS "acceptedRevision",version,operation_id AS "operationId",body
+      FROM "multimodal_procurement_receivable_bases" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND mapping_id=${mappingId} AND version=${version}`);
     if (rows.length > 1) settlementConflict("委托应收财务依据版本重复");
     return rows[0] && this.decode(rows[0], enterpriseId, mappingId);
   }
   async history(enterpriseId: string, mappingId: string, offset: number, limit: number) {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       settlementConflict("原委托应收依据历史分页无效");
-    const rows = await this.tx.$queryRaw<Array<Row & { total: number | bigint }>>`WITH originals AS (
+    const rows = await this.tx.$queryRaw<Array<Row & { total: number | bigint }>>(mmSql`WITH originals AS (
       SELECT * FROM "multimodal_procurement_receivable_bases" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND mapping_id=${mappingId})
       SELECT page.id,page.mapping_id AS "mappingId",page.commission_id AS "commissionId",page.line_id AS "lineId",page.accepted_revision AS "acceptedRevision",page.version,page.operation_id AS "operationId",page.body,totals.total
       FROM (SELECT COUNT(*)::int AS total FROM originals) totals LEFT JOIN
-        (SELECT * FROM originals ORDER BY version DESC LIMIT ${limit} OFFSET ${offset}) page ON TRUE ORDER BY page.version DESC`;
+        (SELECT * FROM originals ORDER BY version DESC LIMIT ${limit} OFFSET ${offset}) page ON TRUE ORDER BY page.version DESC`);
     if (!rows.length) settlementConflict("原委托应收依据历史缺少同范围总数");
     const total = Number(rows[0].total), page = rows.filter(row => row.id !== null);
     if (!Number.isSafeInteger(total) || total < 0 || rows.some(row => Number(row.total) !== total)
@@ -58,10 +60,10 @@ export class PostgresProcurementReceivableRepository implements ProcurementRecei
     const previous = await this.latest(value.enterpriseId, value.mappingId);
     if ((previous?.version ?? 0) !== expectedVersion || value.version !== expectedVersion + 1 || value.replacesId !== (previous?.id ?? null))
       throw new MultimodalError("revision_conflict", "委托应收财务依据已更新，请核对原版本");
-    const count = await this.tx.$executeRaw`INSERT INTO "multimodal_procurement_receivable_bases"
+    const count = await this.tx.$executeRaw(mmSql`INSERT INTO "multimodal_procurement_receivable_bases"
       (tenant_id,enterprise_id,id,mapping_id,commission_id,line_id,accepted_revision,version,replaces_id,operation_id,confirmed_at,body)
       VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.mappingId},${value.basis.source.id},${value.basis.source.lineId},${value.acceptedRevision},${value.version},${value.replacesId},
-        ${value.operationId},${new Date(value.confirmedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        ${value.operationId},${new Date(value.confirmedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
     if (count !== 1) settlementConflict("委托应收财务不可变依据未完整保存");
   }
   operation(operationId: string) { return this.operations.operation(operationId); }

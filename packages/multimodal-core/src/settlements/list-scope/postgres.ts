@@ -1,5 +1,6 @@
 /** 由同事务权威范围生成分页前谓词；原账全文跨业务时必须全部获权，历史金额和正文保持原值。 */
-import { sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { MultimodalError } from "../../contracts";
 import { SettlementReadScope } from "./contracts";
 export type SettlementListKind = "charge" | "movement" | "refund" | "statement" | "cost" | "reconciliation";

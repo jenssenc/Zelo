@@ -1,5 +1,6 @@
 /** 项目事实与版本参加原订单仓储；没有卖方字段或新操作表，不把协同对象变成虚构销售主体。 */
-import { empty, join, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty, join } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { TransportProjectSchema, type TransportProject } from "./project-contracts";
@@ -66,7 +67,7 @@ export class OrderProjectsPostgres {
   }
   async lock(id: string) {
     if (!this.writable) throw new MultimodalError("denied", "当前事务不能锁定成交项目");
-    const rows = await this.tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "multimodal_transport_projects" WHERE tenant_id=${this.tenantId} AND id=${id} FOR UPDATE`;
+    const rows = await this.tx.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM "multimodal_transport_projects" WHERE tenant_id=${this.tenantId} AND id=${id} FOR UPDATE`);
     if (rows.length !== 1) throw new MultimodalError("not_found", "原项目不存在");
   }
   async save(project: TransportProject, expectedRevision: number) {
@@ -74,17 +75,17 @@ export class OrderProjectsPostgres {
     if (!this.writable || project.tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不能保存本项目");
     if (project.revision !== expectedRevision + 1) throw new Error("项目版本必须连续");
     try {
-      if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_transport_projects" (tenant_id,id,demand_id,source_share_id,requester_user_id,mode,configuration_revision,mode_locked_at,state,revision,updated_at)
+      if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_transport_projects" (tenant_id,id,demand_id,source_share_id,requester_user_id,mode,configuration_revision,mode_locked_at,state,revision,updated_at)
         VALUES (${this.tenantId},${project.id},${project.demandId},${project.sourceShareId},${project.requesterUserId},${project.mode},${project.configurationRevision},
-          ${project.modeLockedAt ? new Date(project.modeLockedAt) : null},${project.state},${project.revision},${new Date(project.updatedAt)})`;
+          ${project.modeLockedAt ? new Date(project.modeLockedAt) : null},${project.state},${project.revision},${new Date(project.updatedAt)})`);
       else {
-        const changed = await this.tx.$executeRaw`UPDATE "multimodal_transport_projects" SET mode=${project.mode},configuration_revision=${project.configurationRevision},
+        const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_transport_projects" SET mode=${project.mode},configuration_revision=${project.configurationRevision},
           mode_locked_at=${project.modeLockedAt ? new Date(project.modeLockedAt) : null},state=${project.state},revision=${project.revision},updated_at=${new Date(project.updatedAt)}
           WHERE tenant_id=${this.tenantId} AND id=${project.id} AND demand_id=${project.demandId} AND source_share_id=${project.sourceShareId}
-            AND requester_user_id=${project.requesterUserId} AND revision=${expectedRevision} AND (mode_locked_at IS NULL OR (mode=${project.mode} AND configuration_revision=${project.configurationRevision} AND mode_locked_at=${project.modeLockedAt ? new Date(project.modeLockedAt) : null}))`;
+            AND requester_user_id=${project.requesterUserId} AND revision=${expectedRevision} AND (mode_locked_at IS NULL OR (mode=${project.mode} AND configuration_revision=${project.configurationRevision} AND mode_locked_at=${project.modeLockedAt ? new Date(project.modeLockedAt) : null}))`);
         if (changed !== 1) throw new MultimodalError("revision_conflict", "项目版本变化或已有合同锁定模式和范围");
       }
-      await this.tx.$executeRaw`INSERT INTO "multimodal_transport_project_versions" (tenant_id,id,revision,body) VALUES (${this.tenantId},${project.id},${project.revision},CAST(${JSON.stringify(project)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_transport_project_versions" (tenant_id,id,revision,body) VALUES (${this.tenantId},${project.id},${project.revision},CAST(${JSON.stringify(project)} AS JSONB))`);
     } catch (error) { if (duplicate(error)) throw new MultimodalError("state_conflict", "原货物份额已有项目或版本"); throw error; }
   }
 }

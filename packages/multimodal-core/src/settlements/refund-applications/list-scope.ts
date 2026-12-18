@@ -1,5 +1,6 @@
 /** 营运申请列表同时核当前退款与原草稿，任一历史关联不可见时在COUNT/LIMIT之前排除。 */
-import { sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { MultimodalError } from "../../contracts";
 import { SettlementReadScope } from "../list-scope/contracts";
 

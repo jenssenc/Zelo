@@ -1,5 +1,6 @@
 /** 按完整原业务范围筛选受益计划；同一谓词用于COUNT和分页，任一原债务或付款不可见时不返回整单。 */
-import { sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { MultimodalError } from "../../contracts";
 import { SettlementReadScope } from "../list-scope/contracts";
 

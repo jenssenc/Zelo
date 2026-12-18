@@ -5,6 +5,8 @@ import type { MultimodalSqlTransaction } from "../postgres";
 import { decodeMultimodalOperationIndex, saveMultimodalOperationIndex, type MultimodalOperationIndexRow } from "../operation-index";
 import { BindingReceipt } from "./contracts";
 import type { BindingOperations, StoredBindingReceipt } from "./ports";
+import { multimodalSql as mmSql } from "../postgres-sql";
+
 
 /** 根原号查询沿knowledgeBinding独立别名加入同一LEFT JOIN，不复用其他领域的结果或动作列。 */
 export interface KnowledgeBindingReceiptRow extends MultimodalOperationIndexRow {
@@ -84,7 +86,7 @@ export function createKnowledgeBindingOperations(tx: MultimodalSqlTransaction, t
   return {
     async operation(id) {
       BindingReceipt.shape.operationId.parse(id);
-      const rows = await tx.$queryRaw<KnowledgeBindingReceiptRow[]>`SELECT operation_row.tenant_id AS "operationTenantId",operation_row.operation_id AS "operationId",
+      const rows = await tx.$queryRaw<KnowledgeBindingReceiptRow[]>(mmSql`SELECT operation_row.tenant_id AS "operationTenantId",operation_row.operation_id AS "operationId",
         operation_row.actor_id AS "actorId",operation_row.request_sha256 AS fingerprint,operation_row.enterprise_id AS "enterpriseId",
         operation_row.enterprise_snapshot AS result,operation_row.storage_kind AS "storageKind",
         receipt_row.tenant_id AS "knowledgeBindingTenantId",receipt_row.operation_id AS "knowledgeBindingOperationId",
@@ -96,7 +98,7 @@ export function createKnowledgeBindingOperations(tx: MultimodalSqlTransaction, t
         receipt_row.result_json AS "knowledgeBindingResult" FROM "multimodal_operation_index" operation_row
         LEFT JOIN "multimodal_knowledge_binding_receipts" receipt_row
           ON receipt_row.tenant_id=operation_row.tenant_id AND receipt_row.operation_id=operation_row.operation_id
-        WHERE operation_row.tenant_id=${tenantId} AND operation_row.operation_id=${id}`;
+        WHERE operation_row.tenant_id=${tenantId} AND operation_row.operation_id=${id}`);
       if (rows.length > 1) throw new Error("知识绑定原操作索引重复");
       if (!rows.length) return { status: "absent" };
       const receipt = decodeIndependentKnowledgeBindingReceipt(tenantId, id, rows[0]);
@@ -118,10 +120,10 @@ export function createKnowledgeBindingOperations(tx: MultimodalSqlTransaction, t
       await saveMultimodalOperationIndex(tx, tenantId, "knowledge_binding", {
         operationId: receipt.operationId, actorId, fingerprint, enterpriseId: receipt.enterpriseId, enterprise
       });
-      const saved = await tx.$executeRaw`INSERT INTO "multimodal_knowledge_binding_receipts"
+      const saved = await tx.$executeRaw(mmSql`INSERT INTO "multimodal_knowledge_binding_receipts"
         (tenant_id,operation_id,enterprise_id,actor_id,fingerprint,binding_id,binding_revision,action,state,audience,schema_version,recorded_at,result_json)
         VALUES (${tenantId},${receipt.operationId},${receipt.enterpriseId},${actorId},${fingerprint},${receipt.id},${receipt.revision},
-          ${receipt.action},${receipt.state},${receipt.actorAudience},${1},${new Date()},CAST(${JSON.stringify(receipt)} AS JSONB))`;
+          ${receipt.action},${receipt.state},${receipt.actorAudience},${1},${new Date()},CAST(${JSON.stringify(receipt)} AS JSONB))`);
       if (saved !== 1) throw new Error("知识绑定独立收据未完整保存");
       await original.audit(tx, stored);
     }

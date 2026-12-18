@@ -1,6 +1,7 @@
 /** 项目对象仍存原plan_records/versions；原plans_result与全域操作号索引同事务，不建立第二本货物账。 */
 import { createHash } from "node:crypto";
-import { join, sqltag as sql } from "@prisma/client/runtime/library";
+import { join } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -60,20 +61,20 @@ export class PostgresProjectPlansRepository implements ProjectPlansRepository {
     const sourceKey = kind === "movement" && record.value.movementType === "receive" && record.value.measurement
       ? createHash("sha256").update(JSON.stringify([value.projectId, record.value.to[0]?.lineId, record.value.measurement.source, record.value.measurement.externalReference])).digest("hex") : null;
     try {
-      if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_plan_records"
+      if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_plan_records"
         (tenant_id,id,kind,enterprise_id,order_id,order_kind,project_id,state,revision,updated_at,plan_version,active_plan_project,draft_plan_project,receipt_source_key)
-        VALUES (${this.tenantId},${value.id},${kind},NULL,NULL,NULL,${value.projectId},${value.state},${value.revision},${new Date(value.updatedAt)},${version},${active},${draft},${sourceKey})`;
+        VALUES (${this.tenantId},${value.id},${kind},NULL,NULL,NULL,${value.projectId},${value.state},${value.revision},${new Date(value.updatedAt)},${version},${active},${draft},${sourceKey})`);
       else {
-        const changed = await this.tx.$executeRaw`UPDATE "multimodal_plan_records" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},
-          active_plan_project=${active},draft_plan_project=${draft} WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${kind} AND project_id=${value.projectId} AND revision=${expectedRevision}`;
+        const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_plan_records" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},
+          active_plan_project=${active},draft_plan_project=${draft} WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${kind} AND project_id=${value.projectId} AND revision=${expectedRevision}`);
         if (changed !== 1) throw new MultimodalError("revision_conflict", "项目计划或货物原版本已变化");
       }
-      await this.tx.$executeRaw`INSERT INTO "multimodal_plan_versions" (tenant_id,id,revision,kind,body) VALUES (${this.tenantId},${value.id},${value.revision},${kind},CAST(${JSON.stringify(record)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_plan_versions" (tenant_id,id,revision,kind,body) VALUES (${this.tenantId},${value.id},${value.revision},${kind},CAST(${JSON.stringify(record)} AS JSONB))`);
     } catch (error) { if (duplicate(error)) throw new MultimodalError("state_conflict", "项目已有该计划版本或同来源首接，请读取原结果"); throw error; }
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<PlansOperationRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,plans_result AS "plansResult"
-      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    const rows = await this.tx.$queryRaw<PlansOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,plans_result AS "plansResult"
+      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
     if (!rows.length) return await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? { status: "other" } as const : { status: "absent" } as const;
     await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeProjectPlansReceipt(this.tenantId, operationId, rows[0]); return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
@@ -90,8 +91,8 @@ export class PostgresProjectPlansRepository implements ProjectPlansRepository {
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作号已被其他办理占用");
     await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
       enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
-    try { await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,plans_result)
-      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`; }
+    try { await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,plans_result)
+      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`); }
     catch (error) { if (duplicate(error)) throw new MultimodalError("operation_conflict", "原操作号已被其他办理占用"); throw error; }
     await this.original.audit(value);
   }

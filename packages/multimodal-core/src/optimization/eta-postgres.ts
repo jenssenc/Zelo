@@ -1,6 +1,7 @@
 /** ETA不可变观察、独立收据、全域唯一操作号和原审计共同参加同一个Native事务。 */
 import { saveMultimodalOperationIndex } from "../operation-index";
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, Id, PlatformId, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -53,21 +54,21 @@ export class PostgresPlanEtaRepository implements PlanEtaRepository {
     const value = PlanEtaObservation.parse(input); this.write(value.tenantId);
     this.decode({ id: value.id, enterpriseId: value.enterpriseId, orderId: value.preview.orderId, createdAt: new Date(value.createdAt), body: value });
     try {
-      const count = await this.tx.$executeRaw`INSERT INTO "multimodal_plan_eta_observations" (tenant_id,id,enterprise_id,order_id,created_at,body)
-        VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.preview.orderId},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+      const count = await this.tx.$executeRaw(sql`INSERT INTO "multimodal_plan_eta_observations" (tenant_id,id,enterprise_id,order_id,created_at,body)
+        VALUES (${this.tenantId},${value.id},${value.enterpriseId},${value.preview.orderId},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
       if (count !== 1) throw new MultimodalError("state_conflict", "ETA观察未完整保存");
     } catch (error) { if (duplicate(error)) throw new MultimodalError("revision_conflict", "ETA观察已存在，不能覆盖"); throw error; }
   }
   async operation(operationId: string) {
     Id.parse(operationId);
-    const rows = await this.tx.$queryRaw<PlanEtaReceiptRow[]>`SELECT original.tenant_id AS "operationTenantId",original.operation_id AS "operationId",
+    const rows = await this.tx.$queryRaw<PlanEtaReceiptRow[]>(sql`SELECT original.tenant_id AS "operationTenantId",original.operation_id AS "operationId",
       original.actor_id AS "actorId",original.request_sha256 AS fingerprint,original.enterprise_id AS "enterpriseId",
       original.enterprise_snapshot AS result,original.storage_kind AS "storageKind",
       receipt.tenant_id AS "planEtaTenantId",receipt.operation_id AS "planEtaOperationId",receipt.enterprise_id AS "planEtaEnterpriseId",
       receipt.eta_id AS "planEtaRecordId",receipt.revision AS "planEtaRevision",receipt.schema_version AS "planEtaSchemaVersion",receipt.result_json AS "planEtaResult"
       FROM "multimodal_operation_index" original LEFT JOIN "multimodal_plan_eta_receipts" receipt
         ON receipt.tenant_id=original.tenant_id AND receipt.operation_id=original.operation_id
-      WHERE original.tenant_id=${this.tenantId} AND original.operation_id=${operationId}`;
+      WHERE original.tenant_id=${this.tenantId} AND original.operation_id=${operationId}`);
     if (rows.length > 1) throw new MultimodalError("state_conflict", "原ETA操作号重复");
     if (!rows.length) return { status: "absent" } as const;
     const receipt = decodeIndependentPlanEtaReceipt(this.tenantId, operationId, rows[0]);
@@ -81,8 +82,8 @@ export class PostgresPlanEtaRepository implements PlanEtaRepository {
     // 全域唯一索引承担原子占号；冲突必须回滚观察，不能转成另一个操作号。
     await saveMultimodalOperationIndex(this.tx, this.tenantId, PLAN_ETA_STORAGE, { operationId: receipt.operationId, actorId, fingerprint,
       enterpriseId: receipt.enterpriseId, enterprise });
-    const count = await this.tx.$executeRaw`INSERT INTO "multimodal_plan_eta_receipts" (tenant_id,enterprise_id,operation_id,eta_id,revision,schema_version,result_json)
-      VALUES (${this.tenantId},${receipt.enterpriseId},${receipt.operationId},${receipt.etaId},${receipt.revision},${1},CAST(${JSON.stringify(receipt)} AS JSONB))`;
+    const count = await this.tx.$executeRaw(sql`INSERT INTO "multimodal_plan_eta_receipts" (tenant_id,enterprise_id,operation_id,eta_id,revision,schema_version,result_json)
+      VALUES (${this.tenantId},${receipt.enterpriseId},${receipt.operationId},${receipt.etaId},${receipt.revision},${1},CAST(${JSON.stringify(receipt)} AS JSONB))`);
     if (count !== 1) throw new MultimodalError("state_conflict", "ETA独立收据未完整保存");
     await this.original.audit({ ...receipt, actorId, fingerprint });
   }

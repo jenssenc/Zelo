@@ -1,5 +1,6 @@
 /** 参数化PostgreSQL当前指针/CAS及不可变版本；仅写两张引用表，操作收据由原账参加者维护。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import type { MultimodalSqlTransaction } from "../postgres";
 import { MultimodalError } from "../contracts";
 import { KnowledgeBinding, type BindingQuery } from "./contracts";
@@ -53,17 +54,17 @@ export class PostgresKnowledgeBindingsRepository implements BindingRepository {
     if (!this.writable || value.tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不能保存知识绑定");
     if (value.revision !== expectedRevision + 1) throw new MultimodalError("revision_conflict", "知识绑定修订不连续");
     const body = JSON.stringify(value), { source, document } = value;
-    if (expectedRevision === 0) await this.tx.$executeRaw`INSERT INTO "multimodal_knowledge_bindings"
+    if (expectedRevision === 0) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_knowledge_bindings"
       (tenant_id,id,category_id,content_id,document_id,projection,state,revision,updated_at,body)
-      VALUES (${this.tenantId},${value.id},${source.categoryId},${source.contentId},${document.documentId},${value.projection},${value.state},${value.revision},${new Date(value.updatedAt)},CAST(${body} AS JSONB))`;
+      VALUES (${this.tenantId},${value.id},${source.categoryId},${source.contentId},${document.documentId},${value.projection},${value.state},${value.revision},${new Date(value.updatedAt)},CAST(${body} AS JSONB))`);
     else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_knowledge_bindings" SET category_id=${source.categoryId},document_id=${document.documentId},
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_knowledge_bindings" SET category_id=${source.categoryId},document_id=${document.documentId},
         projection=${value.projection},state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=CAST(${body} AS JSONB)
-        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND content_id=${source.contentId} AND revision=${expectedRevision}`;
+        WHERE tenant_id=${this.tenantId} AND id=${value.id} AND content_id=${source.contentId} AND revision=${expectedRevision}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "知识绑定已变化");
     }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_knowledge_binding_versions"
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_knowledge_binding_versions"
       (tenant_id,id,category_id,content_id,document_id,projection,state,revision,body)
-      VALUES (${this.tenantId},${value.id},${source.categoryId},${source.contentId},${document.documentId},${value.projection},${value.state},${value.revision},CAST(${body} AS JSONB))`;
+      VALUES (${this.tenantId},${value.id},${source.categoryId},${source.contentId},${document.documentId},${value.projection},${value.state},${value.revision},CAST(${body} AS JSONB))`);
   }
 }

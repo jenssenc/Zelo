@@ -7,6 +7,8 @@ import { assertOperationsEnterprises } from "../reporting/operations/access";
 import { Id } from "../enterprise-contracts";
 import { requirePlatformOperations } from "../operations-sources";
 import { OperationsEnterpriseProfile, WorkplaceScope } from "./contracts";
+import { multimodalSql as mmSql } from "../postgres-sql";
+
 
 type Row = { tenantId:string; userId:string; enterpriseId:string; legalName:string; state:string; role:string;
   revision:bigint|number; membershipRevision:bigint|number; organizationId:string|null; createdBy:string };
@@ -42,7 +44,7 @@ export class EnterpriseWorkspaceService {
       const platform = Boolean(access.globalRead || access.supervisionRead || access.operationsRead);
       if (platform && dataScope !== "all") throw denied();
       // 直接从成员关系起查，不读取申请队列，不受上次筛选、页码和客户档案影响。
-      const rows = await this.native(store).$queryRaw<Row[]>`SELECT e.tenant_id AS "tenantId",m.user_id AS "userId",
+      const rows = await this.native(store).$queryRaw<Row[]>(mmSql`SELECT e.tenant_id AS "tenantId",m.user_id AS "userId",
         e.id AS "enterpriseId",e.legal_name AS "legalName",e.state,e.revision,m.revision AS "membershipRevision",
         e.created_by AS "createdBy",e.organization_id AS "organizationId",m.role
         FROM "multimodal_enterprise_members" m JOIN "multimodal_enterprises" e
@@ -50,7 +52,7 @@ export class EnterpriseWorkspaceService {
         WHERE m.tenant_id=${tenantId} AND m.user_id=${userId} AND m.active=TRUE AND e.state IN ('active','suspended')
           AND (${dataScope}='all' OR (${dataScope}='own' AND e.created_by=${userId})
             OR (${dataScope}='organization' AND e.organization_id=${organizationId}))
-        ORDER BY e.legal_name,e.id`;
+        ORDER BY e.legal_name,e.id`);
       if (new Set(rows.map(r=>r.enterpriseId)).size!==rows.length) throw denied();
       const scope = WorkplaceScope.parse({tenantId,userId,platform,rows:rows.map(row=>{
         if (row.tenantId!==tenantId || row.userId!==userId || dataScope==="own" && row.createdBy!==userId

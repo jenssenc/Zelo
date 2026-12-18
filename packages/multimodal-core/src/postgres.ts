@@ -5,7 +5,8 @@ import { decodeIndependentAdditionalChargeReceipt, type AdditionalChargeReceiptR
 import { PostgresPlanEtaRepository } from "./optimization/eta-postgres";
 import { decodeIndependentPlanEtaReceipt, type PlanEtaReceiptRow } from "./optimization/eta-operations";
 import { decodeIndependentProcurementReceivableReceipt, type ProcurementReceivableReceiptRow } from "./settlements/procurement-receivables/operations";
-import { empty, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { empty, type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "./postgres-sql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { decodeMultimodalOperationIndex, saveMultimodalOperationIndex } from "./operation-index";
 import { decodeCarrierConnectionScopeReceipt, type CarrierConnectionScopeReceiptRow } from "./subdomains/carrier-connection-scopes-receipts";
@@ -74,6 +75,8 @@ import { decodeCarrierReceipt, PostgresCarrierRepository } from "./integrations/
 import { decodeMerchantVerificationReceipt } from "./integrations/merchant-verification/postgres";
 import { createMerchantVerificationRepository } from "./merchant-verification-storage";
 import { decodeProjectPlansReceipt } from "./transport-plans/project-postgres";
+
+export { multimodalSql, multimodalSqlArguments } from "./postgres-sql";
 
 export interface MultimodalSqlTransaction {
   $queryRaw<T>(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<T>;
@@ -241,52 +244,52 @@ class PostgresEnterpriseRepository implements MultimodalRepository {
     return rows[0] && decode(rows[0]);
   }
   async hasMembership(enterpriseId: string, userId: string) {
-    const rows = await this.tx.$queryRaw<Array<{ user_id: string }>>`SELECT user_id FROM "multimodal_enterprise_members"
-      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND user_id=${userId} AND active=TRUE`;
+    const rows = await this.tx.$queryRaw<Array<{ user_id: string }>>(sql`SELECT user_id FROM "multimodal_enterprise_members"
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND user_id=${userId} AND active=TRUE`);
     return rows.length === 1;
   }
   async members(enterpriseId: string) {
     const rows = await this.tx.$queryRaw<Array<Omit<EnterpriseMember, "active" | "revision" | "updatedAt"> & {
-      active: boolean | number; revision: number | bigint; updatedAt: Date | null }>>`
+      active: boolean | number; revision: number | bigint; updatedAt: Date | null }>>(sql`
       SELECT enterprise_id AS "enterpriseId",user_id AS "userId",role,active,evidence,revision,updated_at AS "updatedAt"
-      FROM "multimodal_enterprise_members" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} ORDER BY user_id`;
+      FROM "multimodal_enterprise_members" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} ORDER BY user_id`);
     return rows.map(row => EnterpriseMemberSchema.parse({ ...row, active: row.active === true || row.active === 1,
       revision: Number(row.revision), updatedAt: row.updatedAt?.toISOString() ?? null }));
   }
   async setMember(value: EnterpriseMember, expectedRevision: number) {
     this.write();
     if (!expectedRevision) {
-      await this.tx.$executeRaw`INSERT INTO "multimodal_enterprise_members" (tenant_id,enterprise_id,user_id,role,active,evidence,revision,updated_at)
-        VALUES (${this.tenantId},${value.enterpriseId},${value.userId},${value.role},${value.active},${value.evidence},${value.revision},${new Date(value.updatedAt!)})`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_enterprise_members" (tenant_id,enterprise_id,user_id,role,active,evidence,revision,updated_at)
+        VALUES (${this.tenantId},${value.enterpriseId},${value.userId},${value.role},${value.active},${value.evidence},${value.revision},${new Date(value.updatedAt!)})`);
     } else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_enterprise_members" SET role=${value.role},active=${value.active},evidence=${value.evidence},
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_enterprise_members" SET role=${value.role},active=${value.active},evidence=${value.evidence},
         revision=${value.revision},updated_at=${new Date(value.updatedAt!)} WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId}
-        AND user_id=${value.userId} AND revision=${expectedRevision}`;
+        AND user_id=${value.userId} AND revision=${expectedRevision}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "成员关系已变化");
     }
   }
   async insert(value: Enterprise) {
     this.write(); this.own(value);
-    await this.tx.$executeRaw`INSERT INTO "multimodal_enterprises"
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_enterprises"
       (tenant_id,id,legal_name,credit_code,contact_name,contact_phone,evidence,created_by,organization_id,state,revision,
        review_note,reviewed_by,reviewed_at,administrator_id,created_at,updated_at)
       VALUES (${this.tenantId},${value.id},${value.legalName},${value.creditCode},${value.contactName},${value.contactPhone},
         ${value.evidence},${value.createdBy},${value.organizationId},${value.state},${value.revision},NULL,NULL,NULL,NULL,
-        ${new Date(value.createdAt)},${new Date(value.updatedAt)})`;
+        ${new Date(value.createdAt)},${new Date(value.updatedAt)})`);
   }
   async update(value: Enterprise, expectedRevision: number) {
     this.write(); this.own(value);
-    const changed = await this.tx.$executeRaw`UPDATE "multimodal_enterprises" SET state=${value.state},revision=${value.revision},
+    const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_enterprises" SET state=${value.state},revision=${value.revision},
       legal_name=${value.legalName},credit_code=${value.creditCode},contact_name=${value.contactName},contact_phone=${value.contactPhone},evidence=${value.evidence},
       review_note=${value.reviewNote},reviewed_by=${value.reviewedBy},reviewed_at=${value.reviewedAt ? new Date(value.reviewedAt) : null},
       administrator_id=${value.administratorId},updated_at=${new Date(value.updatedAt)}
-      WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision}`;
+      WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision}`);
     if (changed !== 1) throw new MultimodalError("revision_conflict", "企业资料已变化");
   }
   async activateAdministrator(enterpriseId: string, userId: string, evidence: string) {
     this.write();
-    await this.tx.$executeRaw`INSERT INTO "multimodal_enterprise_members" (tenant_id,enterprise_id,user_id,role,active,evidence)
-      VALUES (${this.tenantId},${enterpriseId},${userId},'administrator',TRUE,${evidence})`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_enterprise_members" (tenant_id,enterprise_id,user_id,role,active,evidence)
+      VALUES (${this.tenantId},${enterpriseId},${userId},'administrator',TRUE,${evidence})`);
   }
   async receipt(operationId: string) {
     const receipt = await this.operationReceipt(operationId);
@@ -296,7 +299,7 @@ class PostgresEnterpriseRepository implements MultimodalRepository {
   async operationReceipt(operationId: string): Promise<StoredOperationReceipt | undefined> {
     const rows = await this.tx.$queryRaw<Array<RefundApplicationReceiptRow & Omit<PrepaidReceiptRow, "enterprise"> & SmsReceiptRow & KnowledgeBindingReceiptRow & StatementDisputeReceiptRow & ExceptionOperationRow & ClaimAccountingReceiptRow & TransportEventDraftOperationRow & CarrierConnectionScopeReceiptRow & InvoiceRequestSplitReceiptRow & DirectCostBasisReceiptRow & RefundFollowupReceiptRow & ProcurementReceivableReceiptRow & AdditionalChargeReceiptRow & RefundChangeApprovalReceiptRow & RevenueStageApprovalReceiptRow & QuoteNegotiationReceiptRow & PlanEtaReceiptRow & {
       storageKind: string; legacyOperationId: string | null; legacyActorId: string | null; legacyFingerprint: string | null; legacyEnterpriseId: string | null; legacyResult: unknown;
-      memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown; carrierResult: unknown }>>`
+      memberResult: unknown; partyResult: unknown; qualificationResult: unknown; accountResult: unknown; customerMemberResult: unknown; transportResult: unknown; billingResult: unknown; resourceSafetyResult: unknown; communicationResult: unknown; benefitsResult: unknown; ordersResult: unknown; plansResult: unknown; waybillResult: unknown; settlementResult: unknown; invoiceResult: unknown; reportingResult: unknown; handoverResult: unknown; containerResult: unknown; profileResult: unknown; portalResult: unknown; paymentIntegrationResult: unknown; merchantVerificationResult: unknown; carrierResult: unknown }>>(sql`
       SELECT operation_row.tenant_id AS "operationTenantId",operation_row.operation_id AS "operationId",
       operation_row.actor_id AS "actorId",operation_row.request_sha256 AS fingerprint,operation_row.enterprise_id AS "enterpriseId",
       operation_row.enterprise_snapshot AS result,operation_row.storage_kind AS "storageKind",
@@ -426,7 +429,7 @@ class PostgresEnterpriseRepository implements MultimodalRepository {
         ON plan_eta_row.tenant_id=operation_row.tenant_id AND plan_eta_row.operation_id=operation_row.operation_id
       LEFT JOIN "multimodal_quote_negotiation_receipts" negotiation_row
         ON negotiation_row.tenant_id=operation_row.tenant_id AND negotiation_row.operation_id=operation_row.operation_id
-      WHERE operation_row.tenant_id=${this.tenantId} AND operation_row.operation_id=${operationId}`;
+      WHERE operation_row.tenant_id=${this.tenantId} AND operation_row.operation_id=${operationId}`);
     if (rows.length > 1) throw new Error("原操作索引重复或领域关联不唯一");
     if (!rows[0]) return;
     const index = decodeMultimodalOperationIndex(this.tenantId, operationId, rows[0]);
@@ -594,7 +597,7 @@ class PostgresEnterpriseRepository implements MultimodalRepository {
     this.write(); this.own(receipt.enterprise);
     await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: receipt.operationId, actorId: receipt.actorId,
       fingerprint: receipt.fingerprint, enterpriseId: receipt.enterprise.id, enterprise: receipt.enterprise });
-    await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,member_result,party_result,qualification_result,account_result,customer_member_result,billing_result,benefits_result,settlement_result,invoice_result,reporting_result)
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,member_result,party_result,qualification_result,account_result,customer_member_result,billing_result,benefits_result,settlement_result,invoice_result,reporting_result)
       VALUES (${this.tenantId},${receipt.operationId},${receipt.actorId},${receipt.fingerprint},${receipt.enterprise.id},CAST(${JSON.stringify(receipt.enterprise)} AS JSONB),
         CAST(${receipt.member ? JSON.stringify(receipt.member) : null} AS JSONB),CAST(${receipt.party ? JSON.stringify(receipt.party) : null} AS JSONB),
         CAST(${receipt.qualification ? JSON.stringify(receipt.qualification) : null} AS JSONB),CAST(${receipt.account ? JSON.stringify(receipt.account) : null} AS JSONB),
@@ -602,7 +605,7 @@ class PostgresEnterpriseRepository implements MultimodalRepository {
         CAST(${receipt.benefits ? JSON.stringify(decodeBenefitsResult(receipt.benefits, this.tenantId, receipt.enterprise.id)) : null} AS JSONB),
         CAST(${receipt.settlement ? JSON.stringify(decodeSettlementResult(receipt.settlement, this.tenantId, receipt.enterprise.id)) : null} AS JSONB),
         CAST(${receipt.invoice ? JSON.stringify(decodeInvoiceResult(receipt.invoice, this.tenantId, receipt.enterprise.id)) : null} AS JSONB),
-        CAST(${receipt.reporting ? JSON.stringify(decodeReportingResult(receipt.reporting, this.tenantId, receipt.enterprise.id)) : null} AS JSONB))`;
+        CAST(${receipt.reporting ? JSON.stringify(decodeReportingResult(receipt.reporting, this.tenantId, receipt.enterprise.id)) : null} AS JSONB))`);
     await this.audit(receipt);
   }
 }
@@ -615,11 +618,11 @@ export function createPostgresMultimodalRepository(tx: MultimodalSqlTransaction,
 export async function lockMultimodalTenant(tx: MultimodalSqlTransaction, tenantId: string, write: boolean): Promise<void> {
   if (!tx || "$transaction" in tx) throw new MultimodalError("denied", "业务锁只能加入原Native事务");
   if (write) {
-    await tx.$executeRaw`INSERT INTO "multimodal_tenant_locks" (tenant_id) VALUES (${tenantId}) ON CONFLICT (tenant_id) DO NOTHING`;
-    await tx.$queryRaw`SELECT tenant_id FROM "multimodal_tenant_locks" WHERE tenant_id=${tenantId} FOR UPDATE`;
+    await tx.$executeRaw(sql`INSERT INTO "multimodal_tenant_locks" (tenant_id) VALUES (${tenantId}) ON CONFLICT (tenant_id) DO NOTHING`);
+    await tx.$queryRaw(sql`SELECT tenant_id FROM "multimodal_tenant_locks" WHERE tenant_id=${tenantId} FOR UPDATE`);
   } else {
     // 已有企业必有锁行；空租户读取不制造初始化数据。
-    await tx.$queryRaw`SELECT tenant_id FROM "multimodal_tenant_locks" WHERE tenant_id=${tenantId} FOR SHARE`;
+    await tx.$queryRaw(sql`SELECT tenant_id FROM "multimodal_tenant_locks" WHERE tenant_id=${tenantId} FOR SHARE`);
   }
 }
 export function createPostgresMultimodalExecution<Tx extends MultimodalSqlTransaction>(database: MultimodalSqlClient<Tx>, authority: {

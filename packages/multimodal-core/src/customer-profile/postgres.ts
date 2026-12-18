@@ -1,5 +1,6 @@
 /** 仅用caller Native；地址/默认/版本与唯一multimodal_operations一并提交，未接原审计时拒绝成功。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -39,20 +40,20 @@ export class PostgresCustomerProfileRepository implements CustomerProfileReposit
     return value;
   }
   async book(id: string) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,body FROM "multimodal_address_books" WHERE tenant_id=${this.tenantId} AND id=${id}`;
+    const rows = await this.tx.$queryRaw<Row[]>(sql`SELECT id,revision,body FROM "multimodal_address_books" WHERE tenant_id=${this.tenantId} AND id=${id}`);
     return rows[0] && this.decodeBook(rows[0]);
   }
   async saveBook(input: AddressBook, expectedRevision: number) {
     const value = AddressBook.parse(input); this.write(value.tenantId);
     if (value.id !== bookId(this.tenantId, value.owner) || value.revision !== expectedRevision + 1) throw new Error("地址簿修订或归属不符");
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_address_books" (tenant_id,id,revision,body) VALUES (${this.tenantId},${value.id},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`;
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_address_books" (tenant_id,id,revision,body) VALUES (${this.tenantId},${value.id},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`);
     else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_address_books" SET revision=${value.revision},body=CAST(${JSON.stringify(value)} AS JSONB) WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision}`;
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_address_books" SET revision=${value.revision},body=CAST(${JSON.stringify(value)} AS JSONB) WHERE tenant_id=${this.tenantId} AND id=${value.id} AND revision=${expectedRevision}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "地址簿默认选择已变化");
     }
   }
   async address(book: string, id: string) {
-    const rows = await this.tx.$queryRaw<AddressRow[]>`SELECT id,purpose,state,revision,body FROM "multimodal_addresses" WHERE tenant_id=${this.tenantId} AND book_id=${book} AND id=${id}`;
+    const rows = await this.tx.$queryRaw<AddressRow[]>(sql`SELECT id,purpose,state,revision,body FROM "multimodal_addresses" WHERE tenant_id=${this.tenantId} AND book_id=${book} AND id=${id}`);
     return rows[0] && this.decodeAddress(rows[0], book);
   }
   async page(book: string, query: AddressQuery) {
@@ -63,14 +64,14 @@ export class PostgresCustomerProfileRepository implements CustomerProfileReposit
   }
   async saveAddress(input: Address, expectedRevision: number) {
     const value = Address.parse(input); this.write(value.tenantId); if (value.revision !== expectedRevision + 1) throw new Error("地址版本不连续");
-    if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_addresses" (tenant_id,book_id,id,purpose,state,revision,updated_at,body)
-      VALUES (${this.tenantId},${value.bookId},${value.id},${value.purpose},${value.state},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+    if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_addresses" (tenant_id,book_id,id,purpose,state,revision,updated_at,body)
+      VALUES (${this.tenantId},${value.bookId},${value.id},${value.purpose},${value.state},${value.revision},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
     else {
-      const changed = await this.tx.$executeRaw`UPDATE "multimodal_addresses" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
-        WHERE tenant_id=${this.tenantId} AND book_id=${value.bookId} AND id=${value.id} AND purpose=${value.purpose} AND revision=${expectedRevision}`;
+      const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_addresses" SET state=${value.state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
+        WHERE tenant_id=${this.tenantId} AND book_id=${value.bookId} AND id=${value.id} AND purpose=${value.purpose} AND revision=${expectedRevision}`);
       if (changed !== 1) throw new MultimodalError("revision_conflict", "地址已变化");
     }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_address_versions" (tenant_id,book_id,id,revision,body) VALUES (${this.tenantId},${value.bookId},${value.id},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_address_versions" (tenant_id,book_id,id,revision,body) VALUES (${this.tenantId},${value.bookId},${value.id},${value.revision},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   async customerBookCandidates(userId: string, audience: "client" | "operator", supervisor: boolean) {
     const membership = audience === "client" ? sql`EXISTS (SELECT 1 FROM "multimodal_customer_members" m WHERE m.tenant_id=p.tenant_id AND m.enterprise_id=p.enterprise_id
@@ -83,8 +84,8 @@ export class PostgresCustomerProfileRepository implements CustomerProfileReposit
     return rows.map(row => AddressBookReference.options[1].parse({ kind: "customer", ...row }));
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<ReceiptRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,customer_profile_result AS "profileResult"
-      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    const rows = await this.tx.$queryRaw<ReceiptRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,customer_profile_result AS "profileResult"
+      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
     if (!rows[0]) {
       if (await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId)) return { status: "other" as const };
       return { status: "absent" as const };
@@ -99,8 +100,8 @@ export class PostgresCustomerProfileRepository implements CustomerProfileReposit
     if (value.enterpriseId && (!enterprise || enterprise.tenantId !== this.tenantId || enterprise.id !== value.enterpriseId)) throw new Error("原资料企业快照不可用");
     await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId,
       actorId, fingerprint, enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
-    await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,customer_profile_result)
-      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,customer_profile_result)
+      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${enterprise ? JSON.stringify(enterprise) : null} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`);
     await this.original.audit(value);
   }
 }

@@ -1,5 +1,6 @@
 /** 箱货当前索引和不可变版本沿原SQL事务；全域操作号索引与原收据同次保存，不另建业务操作账。 */
-import { empty, join, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty, join } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { EnterpriseSchema, type Enterprise } from "../../enterprise-contracts";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSqlTransaction } from "../../postgres";
@@ -113,26 +114,26 @@ export class PostgresContainersRepository implements ContainersRepository {
       resourceId = kind === "tracking" && record.value.target.kind === "resource" ? record.value.target.id : null,
       tripId = kind === "tracking" && record.value.target.kind === "trip" ? record.value.target.id : null, unpackingEnterpriseId = kind === "binding" ? record.value.unpackingEnterpriseId : null;
     try {
-      if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_container_records"
+      if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_container_records"
         (tenant_id,id,kind,enterprise_id,operator_enterprise_id,receiver_enterprise_id,unpacking_enterprise_id,order_id,container_id,container_revision,target_kind,target_id,resource_id,trip_id,registry,identifier,
           provider_key,original_event_id,window_from,window_until,state,revision,updated_at)
         VALUES (${this.tenantId},${value.id},${kind},${index.enterpriseId},${index.operatorEnterpriseId},${index.receiverEnterpriseId},${unpackingEnterpriseId},${index.orderId},${index.containerId},${containerRevision},
-          ${index.targetKind},${index.targetId},${resourceId},${tripId},${index.registry},${index.identifier},${index.providerKey},${index.originalEventId},${from ? new Date(from) : null},${until ? new Date(until) : null},${state},${value.revision},${new Date(value.updatedAt)})`;
+          ${index.targetKind},${index.targetId},${resourceId},${tripId},${index.registry},${index.identifier},${index.providerKey},${index.originalEventId},${from ? new Date(from) : null},${until ? new Date(until) : null},${state},${value.revision},${new Date(value.updatedAt)})`);
       else {
-        const changed = await this.tx.$executeRaw`UPDATE "multimodal_container_records" SET state=${state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},
+        const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_container_records" SET state=${state},revision=${value.revision},updated_at=${new Date(value.updatedAt)},
           window_from=${from ? new Date(from) : null},window_until=${until ? new Date(until) : null},unpacking_enterprise_id=${unpackingEnterpriseId}
           WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${kind} AND enterprise_id=${index.enterpriseId} AND operator_enterprise_id=${index.operatorEnterpriseId}
             AND receiver_enterprise_id IS NOT DISTINCT FROM ${index.receiverEnterpriseId} AND order_id IS NOT DISTINCT FROM ${index.orderId} AND container_id IS NOT DISTINCT FROM ${index.containerId} AND container_revision IS NOT DISTINCT FROM ${containerRevision}
             AND target_kind IS NOT DISTINCT FROM ${index.targetKind} AND target_id IS NOT DISTINCT FROM ${index.targetId} AND registry IS NOT DISTINCT FROM ${index.registry} AND identifier IS NOT DISTINCT FROM ${index.identifier}
-            AND provider_key IS NOT DISTINCT FROM ${index.providerKey} AND original_event_id IS NOT DISTINCT FROM ${index.originalEventId} AND revision=${expectedRevision}`;
+            AND provider_key IS NOT DISTINCT FROM ${index.providerKey} AND original_event_id IS NOT DISTINCT FROM ${index.originalEventId} AND revision=${expectedRevision}`);
         if (changed !== 1) throw new MultimodalError("revision_conflict", "原箱货对象版本或身份已变化");
       }
-      await this.tx.$executeRaw`INSERT INTO "multimodal_container_versions" (tenant_id,id,kind,revision,body) VALUES (${this.tenantId},${value.id},${kind},${value.revision},CAST(${JSON.stringify(record)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_container_versions" (tenant_id,id,kind,revision,body) VALUES (${this.tenantId},${value.id},${kind},${value.revision},CAST(${JSON.stringify(record)} AS JSONB))`);
     } catch (error) { if (duplicate(error)) throw new MultimodalError("revision_conflict", "原箱身份、定位事件或对象版本已经登记"); throw error; }
   }
   async operation(operationId: string) {
-    const rows = await this.tx.$queryRaw<ContainerOperationRow[]>`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,container_result AS "containerResult"
-      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`;
+    const rows = await this.tx.$queryRaw<ContainerOperationRow[]>(sql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,container_result AS "containerResult"
+      FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${operationId}`);
     if (!rows.length) return await hasIndependentMultimodalOperation(this.tx, this.tenantId, operationId) ? { status: "other" } as const : { status: "absent" } as const;
     await assertLegacyMultimodalOperation(this.tx, this.tenantId, operationId, rows[0]);
     const receipt = decodeContainerReceipt(this.tenantId, operationId, rows[0]); return receipt ? { status: "recorded", receipt } as const : { status: "other" } as const;
@@ -148,8 +149,8 @@ export class PostgresContainersRepository implements ContainersRepository {
     if ((await this.operation(value.operationId)).status !== "absent") throw new MultimodalError("operation_conflict", "原操作号已被其他办理占用");
     await saveMultimodalOperationIndex(this.tx, this.tenantId, "legacy", { operationId: value.operationId, actorId, fingerprint,
       enterpriseId: value.enterpriseId, enterprise: enterprise ?? null });
-    try { await this.tx.$executeRaw`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,container_result)
-      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`; }
+    try { await this.tx.$executeRaw(sql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result,container_result)
+      VALUES (${this.tenantId},${value.operationId},${actorId},${fingerprint},${value.enterpriseId},CAST(${JSON.stringify(enterprise)} AS JSONB),CAST(${JSON.stringify(receipt)} AS JSONB))`); }
     catch (error) { if (duplicate(error)) throw new MultimodalError("operation_conflict", "原操作号已被其他办理占用"); throw error; }
     await this.original.audit(value);
   }

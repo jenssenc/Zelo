@@ -5,6 +5,8 @@ import type { MultimodalSqlTransaction } from "../../postgres";
 import { PrepaidCarryover, PrepaidEvent, type PrepaidSelection } from "./contracts";
 import type { PrepaidOperations, PrepaidRepository, StoredPrepaidReceipt } from "./ports";
 import { assertPrepaidIntegrity, assertPrepaidTransition, prepaidConflict } from "./integrity";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 type Row = { id: string; revision: number | bigint; customer_id: string; movement_id: string;
   business_kind: string; business_id: string; proposal_fingerprint: string; state: string; body: unknown };
@@ -22,31 +24,31 @@ export class PostgresPrepaidRepository implements PrepaidRepository {
     return value;
   }
   async get(enterpriseId: string, id: string) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,customer_id,movement_id,business_kind,business_id,proposal_fingerprint,state,body
-      FROM "multimodal_prepaid_carryovers" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND id=${id}`;
+    const rows = await this.tx.$queryRaw<Row[]>(mmSql`SELECT id,revision,customer_id,movement_id,business_kind,business_id,proposal_fingerprint,state,body
+      FROM "multimodal_prepaid_carryovers" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND id=${id}`);
     if (rows.length > 1) throw new Error("原预收用途主键重复"); return rows[0] && this.decode(rows[0], enterpriseId);
   }
   async forProposal(enterpriseId: string, movementId: string, proposalFingerprint: string) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,customer_id,movement_id,business_kind,business_id,proposal_fingerprint,state,body
+    const rows = await this.tx.$queryRaw<Row[]>(mmSql`SELECT id,revision,customer_id,movement_id,business_kind,business_id,proposal_fingerprint,state,body
       FROM "multimodal_prepaid_carryovers" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId}
-      AND movement_id=${movementId} AND proposal_fingerprint=${proposalFingerprint}`;
+      AND movement_id=${movementId} AND proposal_fingerprint=${proposalFingerprint}`);
     if (rows.length > 1) throw new Error("原预收同源方案重复"); return rows[0] && this.decode(rows[0], enterpriseId);
   }
   async movementRecords(enterpriseId: string, movementId: string) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,customer_id,movement_id,business_kind,business_id,proposal_fingerprint,state,body
-      FROM "multimodal_prepaid_carryovers" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND movement_id=${movementId} ORDER BY id`;
+    const rows = await this.tx.$queryRaw<Row[]>(mmSql`SELECT id,revision,customer_id,movement_id,business_kind,business_id,proposal_fingerprint,state,body
+      FROM "multimodal_prepaid_carryovers" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND movement_id=${movementId} ORDER BY id`);
     return rows.map(row => this.decode(row, enterpriseId));
   }
   async businessRecords(enterpriseId: string, customerId: string, business: PrepaidSelection["business"]) {
-    const rows = await this.tx.$queryRaw<Row[]>`SELECT id,revision,customer_id,movement_id,business_kind,business_id,proposal_fingerprint,state,body
+    const rows = await this.tx.$queryRaw<Row[]>(mmSql`SELECT id,revision,customer_id,movement_id,business_kind,business_id,proposal_fingerprint,state,body
       FROM "multimodal_prepaid_carryovers" WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId}
-      AND customer_id=${customerId} AND business_kind=${business.kind} AND business_id=${business.id} ORDER BY created_at DESC,id DESC`;
+      AND customer_id=${customerId} AND business_kind=${business.kind} AND business_id=${business.id} ORDER BY created_at DESC,id DESC`);
     return rows.map(row => this.decode(row, enterpriseId));
   }
   async history(enterpriseId: string, id: string) {
-    const rows = await this.tx.$queryRaw<Array<{ carryover_id: string; revision: number | bigint; operation_id: string; action: string; body: unknown }>>`
+    const rows = await this.tx.$queryRaw<Array<{ carryover_id: string; revision: number | bigint; operation_id: string; action: string; body: unknown }>>(mmSql`
       SELECT carryover_id,revision,operation_id,action,body FROM "multimodal_prepaid_events"
-      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND carryover_id=${id} ORDER BY revision`;
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND carryover_id=${id} ORDER BY revision`);
     return rows.map(row => {
       const value = PrepaidEvent.parse(row.body);
       if (value.carryoverId !== id || value.carryoverId !== row.carryover_id || value.revision !== Number(row.revision)
@@ -64,18 +66,18 @@ export class PostgresPrepaidRepository implements PrepaidRepository {
     const previous = await this.get(value.enterpriseId, value.id);
     if ((previous?.revision ?? 0) !== expectedRevision) throw new MultimodalError("revision_conflict", "原预收用途修订已变化");
     assertPrepaidTransition(previous, value, event.action);
-    if (!previous) await this.tx.$executeRaw`INSERT INTO "multimodal_prepaid_carryovers"
+    if (!previous) await this.tx.$executeRaw(mmSql`INSERT INTO "multimodal_prepaid_carryovers"
       (tenant_id,enterprise_id,id,customer_id,movement_id,business_kind,business_id,proposal_fingerprint,state,revision,created_at,updated_at,body)
       VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.customerId},${value.plan.movementId},${value.plan.business.kind},${value.plan.business.id},
-        ${value.proposalFingerprint},${value.state},${value.revision},${new Date(value.createdAt)},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+        ${value.proposalFingerprint},${value.state},${value.revision},${new Date(value.createdAt)},${new Date(value.updatedAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
     else {
-      const count = await this.tx.$executeRaw`UPDATE "multimodal_prepaid_carryovers" SET state=${value.state},revision=${value.revision},
+      const count = await this.tx.$executeRaw(mmSql`UPDATE "multimodal_prepaid_carryovers" SET state=${value.state},revision=${value.revision},
         updated_at=${new Date(value.updatedAt)},body=CAST(${JSON.stringify(value)} AS JSONB)
-        WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND id=${value.id} AND revision=${expectedRevision}`;
+        WHERE tenant_id=${this.tenantId} AND enterprise_id=${value.enterpriseId} AND id=${value.id} AND revision=${expectedRevision}`);
       if (count !== 1) throw new MultimodalError("revision_conflict", "原预收用途并发更新冲突");
     }
-    await this.tx.$executeRaw`INSERT INTO "multimodal_prepaid_events" (tenant_id,enterprise_id,carryover_id,revision,operation_id,action,body)
-      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.revision},${event.operationId},${event.action},CAST(${JSON.stringify(event)} AS JSONB))`;
+    await this.tx.$executeRaw(mmSql`INSERT INTO "multimodal_prepaid_events" (tenant_id,enterprise_id,carryover_id,revision,operation_id,action,body)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.revision},${event.operationId},${event.action},CAST(${JSON.stringify(event)} AS JSONB))`);
   }
   operation(id: string) { return this.original.operation(id); }
   saveReceipt(value: StoredPrepaidReceipt) {

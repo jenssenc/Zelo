@@ -1,5 +1,6 @@
 /** 当前业务、不可变历史及独立异常收据共用原Native；全域操作号冲突不重放，保存和审计共同提交。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import { createHash } from "node:crypto";
 import { EnterpriseSchema, type Enterprise } from "../enterprise-contracts";
 import { decodeExceptionReceipt, readExceptionOperation, saveIndependentExceptionReceipt } from "./operations";
@@ -83,17 +84,17 @@ export class PostgresExceptionsRepository implements ExceptionsRepository {
     const claimKey = record.kind === "claim" && !["rejected", "withdrawn"].includes(record.value.state) ? createHash("sha256").update(JSON.stringify([
       record.value.orderId, record.value.incidentId, record.value.direction, record.value.counterparty.directoryPartyId])).digest("hex") : null;
     try {
-      if (!expectedRevision) await this.tx.$executeRaw`INSERT INTO "multimodal_exception_records"
+      if (!expectedRevision) await this.tx.$executeRaw(sql`INSERT INTO "multimodal_exception_records"
         (tenant_id,id,kind,enterprise_id,operator_enterprise_id,order_id,customer_user_id,waybill_id,incident_id,policy_key,claim_key,state,revision,updated_at)
         VALUES (${this.tenantId},${value.id},${kind},${fields.enterpriseId},${fields.operatorEnterpriseId},${fields.orderId},${fields.customerUserId},
-          ${fields.waybillId},${fields.incidentId},${policyKey},${claimKey},${value.state},${value.revision},${new Date(value.updatedAt)})`;
+          ${fields.waybillId},${fields.incidentId},${policyKey},${claimKey},${value.state},${value.revision},${new Date(value.updatedAt)})`);
       else {
-        const changed = await this.tx.$executeRaw`UPDATE "multimodal_exception_records" SET state=${value.state},policy_key=${policyKey},claim_key=${claimKey},revision=${value.revision},updated_at=${new Date(value.updatedAt)}
+        const changed = await this.tx.$executeRaw(sql`UPDATE "multimodal_exception_records" SET state=${value.state},policy_key=${policyKey},claim_key=${claimKey},revision=${value.revision},updated_at=${new Date(value.updatedAt)}
           WHERE tenant_id=${this.tenantId} AND id=${value.id} AND kind=${kind} AND enterprise_id=${fields.enterpriseId} AND operator_enterprise_id=${fields.operatorEnterpriseId}
-            AND order_id=${fields.orderId} AND customer_user_id=${fields.customerUserId} AND waybill_id IS NOT DISTINCT FROM ${fields.waybillId} AND incident_id IS NOT DISTINCT FROM ${fields.incidentId} AND revision=${expectedRevision}`;
+            AND order_id=${fields.orderId} AND customer_user_id=${fields.customerUserId} AND waybill_id IS NOT DISTINCT FROM ${fields.waybillId} AND incident_id IS NOT DISTINCT FROM ${fields.incidentId} AND revision=${expectedRevision}`);
         if (changed !== 1) throw new MultimodalError("revision_conflict", "原签收异常版本或主体关系已经变化");
       }
-      await this.tx.$executeRaw`INSERT INTO "multimodal_exception_versions" (tenant_id,id,kind,revision,body) VALUES (${this.tenantId},${value.id},${kind},${value.revision},CAST(${JSON.stringify(record)} AS JSONB))`;
+      await this.tx.$executeRaw(sql`INSERT INTO "multimodal_exception_versions" (tenant_id,id,kind,revision,body) VALUES (${this.tenantId},${value.id},${kind},${value.revision},CAST(${JSON.stringify(record)} AS JSONB))`);
     } catch (error) { if (duplicate(error)) throw new MultimodalError("revision_conflict", "原签收异常版本或同范围保单已存在"); throw error; }
   }
   operation(operationId: string) { return readExceptionOperation(this.tx, this.tenantId, operationId); }
@@ -112,9 +113,9 @@ export class PostgresExceptionsRepository implements ExceptionsRepository {
       const result = receipt.contractAdjustment;
       if (result.orderId !== receipt.orderId || receipt.records.length !== 1 || receipt.records[0].kind !== "change_request"
         || receipt.records[0].id !== result.requestId || receipt.records[0].revision !== result.requestRevision + 1) throw new Error("合同调整原收据缺少准确申请结果");
-      const rows = await this.tx.$queryRaw<Array<{ body: unknown }>>`SELECT v.body FROM "multimodal_order_records" c JOIN "multimodal_order_versions" v
+      const rows = await this.tx.$queryRaw<Array<{ body: unknown }>>(sql`SELECT v.body FROM "multimodal_order_records" c JOIN "multimodal_order_versions" v
         ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.kind=c.kind AND v.revision=c.revision
-        WHERE c.tenant_id=${this.tenantId} AND c.kind='order' AND c.id=${result.orderId} AND c.revision=${result.orderRevision}`;
+        WHERE c.tenant_id=${this.tenantId} AND c.kind='order' AND c.id=${result.orderId} AND c.revision=${result.orderRevision}`);
       const document = rows[0] ? OrderDocumentSchema.parse(rows[0].body) : undefined;
       if (!document || document.kind !== "order" || document.value.enterpriseId !== receipt.enterpriseId || document.value.customerUserId !== receipt.requesterUserId)
         throw new Error("合同调整缺少同一原事务的订单结果");
@@ -147,12 +148,12 @@ export class PostgresExceptionsRepository implements ExceptionsRepository {
             throw new Error("原申请缺少本次准确委托取消回链");
           const approved = assertChangeCommissionCancellationReference(saved, cancellation),
             scope = { tenantId: this.tenantId, enterpriseId: receipt.enterpriseId, orderId: receipt.orderId, projectId: saved.projectId },
-            operations = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; body: unknown }>>`SELECT actor_id AS "actorId",fingerprint,plans_result AS body
-              FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${cancellation.operationId}`,
-            versions = await this.tx.$queryRaw<Array<{ body: unknown }>>`SELECT v.body FROM "multimodal_plan_records" c JOIN "multimodal_plan_versions" v
+            operations = await this.tx.$queryRaw<Array<{ actorId: string; fingerprint: string; body: unknown }>>(sql`SELECT actor_id AS "actorId",fingerprint,plans_result AS body
+              FROM "multimodal_operations" WHERE tenant_id=${this.tenantId} AND operation_id=${cancellation.operationId}`),
+            versions = await this.tx.$queryRaw<Array<{ body: unknown }>>(sql`SELECT v.body FROM "multimodal_plan_records" c JOIN "multimodal_plan_versions" v
               ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.kind=c.kind WHERE c.tenant_id=${this.tenantId} AND c.id=${cancellation.commissionId}
               AND c.kind='commission' AND c.enterprise_id=${receipt.enterpriseId} AND c.order_id=${receipt.orderId}
-              AND v.revision IN (${cancellation.sourceRevision},${cancellation.resultRevision})`,
+              AND v.revision IN (${cancellation.sourceRevision},${cancellation.resultRevision})`),
             records = versions.map(row => PlanRecordSchema.parse(row.body)), source = records.find(record => record.value.revision === cancellation.sourceRevision),
             result = records.find(record => record.value.revision === cancellation.resultRevision);
           if (!operations[0] || source?.kind !== "commission" || result?.kind !== "commission") throw new Error("同一原事务缺少委托取消收据或准确历史");

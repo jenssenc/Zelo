@@ -1,6 +1,6 @@
 /** 货主查运的原请求、Task、首次 Run 和历史结果，沿原客户会话及 Core 读权。 */
 import { randomUUID } from "node:crypto";
-import { sqltag as sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "@rental-os/multimodal-core/postgres-sql";
 import { z } from "zod";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";

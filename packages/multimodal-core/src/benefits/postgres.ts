@@ -1,5 +1,6 @@
 /** 原企业租户锁内的权益持久化；发行预算和积分只使用各自精度，所有变化由原事务提交。 */
-import { empty, join, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
+import { empty, join, type Sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../postgres-sql";
 import type { z } from "zod";
 import { MultimodalError } from "../contracts";
 import type { MultimodalSqlTransaction } from "../postgres";
@@ -132,15 +133,15 @@ export class PostgresBenefitsRepository implements BenefitsRepository {
       [sql`valid_until`, value.validUntil ? new Date(value.validUntil) : null]]);
   }
   async awardedPoints(enterpriseId: string, ruleCode: string) {
-    const rows = await this.tx.$queryRaw<Array<{ total: string }>>`SELECT CAST(COALESCE(SUM(granted),0) AS TEXT) AS total FROM "multimodal_points_grants"
-      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND rule_code=${ruleCode}`;
+    const rows = await this.tx.$queryRaw<Array<{ total: string }>>(sql`SELECT CAST(COALESCE(SUM(granted),0) AS TEXT) AS total FROM "multimodal_points_grants"
+      WHERE tenant_id=${this.tenantId} AND enterprise_id=${enterpriseId} AND rule_code=${ruleCode}`);
     if (rows.length !== 1) throw new Error("未取得积分发行观察"); return rows[0].total;
   }
   async appendPoints(value: PointsLedger) {
     PointsLedgerSchema.parse(value);
     if (!this.writable || value.tenantId !== this.tenantId) throw new MultimodalError("denied", "当前事务不能写入积分流水");
-    await this.tx.$executeRaw`INSERT INTO "multimodal_points_ledger" (tenant_id,enterprise_id,id,customer_id,user_id,grant_id,operation_id,kind,created_at,body)
-      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.customerId},${value.userId},${value.grantId},${value.operationId},${value.kind},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`;
+    await this.tx.$executeRaw(sql`INSERT INTO "multimodal_points_ledger" (tenant_id,enterprise_id,id,customer_id,user_id,grant_id,operation_id,kind,created_at,body)
+      VALUES (${this.tenantId},${value.enterpriseId},${value.id},${value.customerId},${value.userId},${value.grantId},${value.operationId},${value.kind},${new Date(value.createdAt)},CAST(${JSON.stringify(value)} AS JSONB))`);
   }
   ledger(enterpriseId: string, query: BenefitsQuery, userId?: string) {
     return this.page("ledger", PointsLedgerSchema, enterpriseId, query, sql`${query.customerId ? sql`AND customer_id=${query.customerId}` : empty}

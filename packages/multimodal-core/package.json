@@ -23,6 +23,9 @@
       "postgres": [
         "dist/postgres.d.ts"
       ],
+      "postgres-sql": [
+        "dist/postgres-sql.d.ts"
+      ],
       "nest": [
         "dist/nest.d.ts"
       ],
@@ -148,6 +151,10 @@
     "./postgres": {
       "types": "./dist/postgres.d.ts",
       "default": "./dist/postgres.js"
+    },
+    "./postgres-sql": {
+      "types": "./dist/postgres-sql.d.ts",
+      "default": "./dist/postgres-sql.js"
     },
     "./nest": {
       "types": "./dist/nest.d.ts",

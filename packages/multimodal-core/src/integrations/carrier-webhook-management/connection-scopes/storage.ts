@@ -6,6 +6,8 @@ import { CARRIER_CONNECTION_SCOPE_STORAGE, CarrierConnectionScopeRecord, Carrier
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { PlatformId } from "../../../enterprise-contracts";
 import type { z } from "zod";
+import { multimodalSql as mmSql } from "../../../postgres-sql";
+
 
 const decode = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 function stored<Output, Input>(schema: z.ZodType<Output, z.ZodTypeDef, Input>, value: unknown): Output {
@@ -41,11 +43,11 @@ export function createCarrierConnectionScopeStorage<Native extends CarrierSource
   return {
     assertWritable: write,
     async current(connectionId: string, targetVersion: number) {
-      const rows = await read(() => native.$queryRaw<Array<{ body: unknown; bodySha256: string; revision: number | bigint; serviceId: string; operationId: string; state: string }>>`
+      const rows = await read(() => native.$queryRaw<Array<{ body: unknown; bodySha256: string; revision: number | bigint; serviceId: string; operationId: string; state: string }>>(mmSql`
         SELECT v.body,v.body_sha256 AS "bodySha256",c.revision,v.service_id AS "serviceId",v.operation_id AS "operationId",v.state FROM "multimodal_carrier_scope_current" c
         LEFT JOIN "multimodal_carrier_scope_versions" v ON v.tenant_id=c.tenant_id AND v.connection_id=c.connection_id
           AND v.target_version=c.target_version AND v.revision=c.revision
-        WHERE c.tenant_id=${tenantId} AND c.connection_id=${connectionId} AND c.target_version=${targetVersion} FOR UPDATE`);
+        WHERE c.tenant_id=${tenantId} AND c.connection_id=${connectionId} AND c.target_version=${targetVersion} FOR UPDATE`));
       if (!rows.length) return undefined;
       if (rows.length !== 1) return fail("state_conflict", "当前企业范围指针重复");
       const value = stored(CarrierConnectionScopeRecord, rows[0].body);
@@ -57,9 +59,9 @@ export function createCarrierConnectionScopeStorage<Native extends CarrierSource
       return value;
     },
     async version(connectionId: string, targetVersion: number, revision: number) {
-      const rows = await read(() => native.$queryRaw<Array<{ body: unknown; bodySha256: string; serviceId: string; operationId: string; state: string }>>`
+      const rows = await read(() => native.$queryRaw<Array<{ body: unknown; bodySha256: string; serviceId: string; operationId: string; state: string }>>(mmSql`
         SELECT body,body_sha256 AS "bodySha256",service_id AS "serviceId",operation_id AS "operationId",state FROM "multimodal_carrier_scope_versions"
-        WHERE tenant_id=${tenantId} AND connection_id=${connectionId} AND target_version=${targetVersion} AND revision=${revision}`);
+        WHERE tenant_id=${tenantId} AND connection_id=${connectionId} AND target_version=${targetVersion} AND revision=${revision}`));
       if (!rows.length) return undefined;
       if (rows.length !== 1) return fail("state_conflict", "原企业范围批准版本重复");
       const value = stored(CarrierConnectionScopeRecord, rows[0].body);
@@ -71,9 +73,9 @@ export function createCarrierConnectionScopeStorage<Native extends CarrierSource
     },
     async operation(operationId: string) {
       const index = await read(() => findMultimodalOperationIndex(native, tenantId, operationId));
-      const rows = await read(() => native.$queryRaw<Array<{ body: unknown; bodySha256: string; connectionId: string; targetVersion: number; revision: number | bigint }>>`
+      const rows = await read(() => native.$queryRaw<Array<{ body: unknown; bodySha256: string; connectionId: string; targetVersion: number; revision: number | bigint }>>(mmSql`
         SELECT body,body_sha256 AS "bodySha256",connection_id AS "connectionId",target_version AS "targetVersion",revision FROM "multimodal_carrier_scope_operations"
-        WHERE tenant_id=${tenantId} AND operation_id=${operationId}`);
+        WHERE tenant_id=${tenantId} AND operation_id=${operationId}`));
       if (!index) {
         if (rows.length) return fail("state_conflict", "企业范围原收据存在但统一索引缺失");
         return { status: "absent" as const };
@@ -99,18 +101,18 @@ export function createCarrierConnectionScopeStorage<Native extends CarrierSource
       await read(() => saveMultimodalOperationIndex(native, tenantId, domain, { operationId: original.operationId, actorId: original.actorId,
         fingerprint: original.fingerprint, enterpriseId: null, enterprise: null }));
       const body = JSON.stringify(value), digest = requestFingerprint(value);
-      const changed = await read(() => native.$executeRaw`INSERT INTO "multimodal_carrier_scope_versions"
+      const changed = await read(() => native.$executeRaw(mmSql`INSERT INTO "multimodal_carrier_scope_versions"
         (tenant_id,connection_id,target_version,revision,service_id,operation_id,state,body,body_sha256)
-        VALUES (${tenantId},${value.connectionId},${value.targetVersion},${value.revision},${value.serviceId},${original.operationId},${value.state},CAST(${body} AS JSONB),${digest})`);
+        VALUES (${tenantId},${value.connectionId},${value.targetVersion},${value.revision},${value.serviceId},${original.operationId},${value.state},CAST(${body} AS JSONB),${digest})`));
       if (changed !== 1) return fail("state_conflict", "企业范围原批准版本未保存");
-      const pointer = expectedRevision === 0 ? await read(() => native.$executeRaw`INSERT INTO "multimodal_carrier_scope_current"
-        (tenant_id,connection_id,target_version,revision) VALUES (${tenantId},${value.connectionId},${value.targetVersion},${value.revision})`)
-        : await read(() => native.$executeRaw`UPDATE "multimodal_carrier_scope_current" SET revision=${value.revision}
-          WHERE tenant_id=${tenantId} AND connection_id=${value.connectionId} AND target_version=${value.targetVersion} AND revision=${expectedRevision}`);
+      const pointer = expectedRevision === 0 ? await read(() => native.$executeRaw(mmSql`INSERT INTO "multimodal_carrier_scope_current"
+        (tenant_id,connection_id,target_version,revision) VALUES (${tenantId},${value.connectionId},${value.targetVersion},${value.revision})`))
+        : await read(() => native.$executeRaw(mmSql`UPDATE "multimodal_carrier_scope_current" SET revision=${value.revision}
+          WHERE tenant_id=${tenantId} AND connection_id=${value.connectionId} AND target_version=${value.targetVersion} AND revision=${expectedRevision}`));
       if (pointer !== 1) return fail("revision_conflict", "企业范围当前版本已经变化");
-      const saved = await read(() => native.$executeRaw`INSERT INTO "multimodal_carrier_scope_operations"
+      const saved = await read(() => native.$executeRaw(mmSql`INSERT INTO "multimodal_carrier_scope_operations"
         (tenant_id,operation_id,connection_id,target_version,revision,body,body_sha256)
-        VALUES (${tenantId},${original.operationId},${value.connectionId},${value.targetVersion},${value.revision},CAST(${JSON.stringify(original)} AS JSONB),${requestFingerprint(original)})`);
+        VALUES (${tenantId},${original.operationId},${value.connectionId},${value.targetVersion},${value.revision},CAST(${JSON.stringify(original)} AS JSONB),${requestFingerprint(original)})`));
       if (saved !== 1) return fail("state_conflict", "企业范围独立原收据未保存");
     }
   };
