@@ -4,6 +4,25 @@ import { BadRequestException } from "@nestjs/common";
 import type { CreateFileUploadSessionRequest, FileAssetQuery, FileAssetSummary } from "@rental-os/platform-contracts/files";
 import type { PlatformJsonValue } from "../platform/platform-auth-data-store";
 import type { FileStorageOwner, FileStorageTransaction, StoredFileAsset } from "./file-storage.store";
+import type { FileActivationTransaction } from "./file-storage.application-store";
+
+/** 平台文件核验窄端口：L1 可由宿主沿原事务委派 readStoredFileAsset，L2/L3 分库由宿主桥接远端平台核验；Core 不得直查 FileAsset 表。 */
+export interface FileAssetVerificationPort<Tx = unknown> {
+  findAsset(transaction: Tx, query: { tenantId: string; id: string; status?: "active" }): Promise<StoredFileAsset | null>;
+}
+
+/** 平台文件单条元数据的唯一受控只读入口；缺租户、缺文件号或事务不含 fileAsset 委托一律拒绝。 */
+export async function readStoredFileAsset(
+  transaction: Pick<FileActivationTransaction, "fileAsset">,
+  query: { tenantId: string; id: string; status?: "active" }
+): Promise<StoredFileAsset | null> {
+  if (!query.tenantId || !query.id) throw new BadRequestException("文件核验缺少当前租户或文件标识");
+  if (!transaction || !transaction.fileAsset || typeof transaction.fileAsset.findFirst !== "function")
+    throw new BadRequestException("当前事务未提供平台文件读取能力，请注入独立 FileAssetVerificationPort");
+  return transaction.fileAsset.findFirst({
+    where: { id: query.id, tenantId: query.tenantId, ...(query.status ? { status: query.status } : {}) }
+  });
+}
 
 export interface FileUploadFacts {
   input: CreateFileUploadSessionRequest;

@@ -64,7 +64,7 @@ import { CrmAgentGoalService } from "./agent-goal-service";
 import { createCrmAgentGoalBoundary } from "./agent-goal-boundary";
 import type { CrmAttachmentScope } from "./attachment-contracts";
 import type { CrmAttachmentPermission, CrmFileAssetReader } from "./attachment-runtime";
-export { createCrmAttachmentRuntime } from "./attachment-runtime";
+export { createCrmAttachmentRuntime, type CrmFileAssetVerificationPort } from "./attachment-runtime";
 import { createCrmTimelineAuthority } from "./timeline-platform";
 import { createPostgresCrmTimelineExecution } from "./timeline-postgres";
 import { CrmTimelineService } from "./timeline-service";

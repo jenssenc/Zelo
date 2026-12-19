@@ -4,7 +4,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import { frozenFileContentHash } from "@rental-os/platform-contracts/file-content-binding";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { FileStorageApplication, FileStoragePrimitives, uploadOriginalFileBuffer, type FileStorageApplicationTransaction,
+import { FileStorageApplication, FileStoragePrimitives, readStoredFileAsset, uploadOriginalFileBuffer, type FileAssetVerificationPort, type FileStorageApplicationTransaction,
   type FileStorageAuthority, type StoredFileAsset } from "@rental-os/platform-server/files";
 import type { FileUploadSessionSummary } from "@rental-os/platform-contracts/files";
 import { ServiceUnavailableException } from "@nestjs/common";
@@ -25,8 +25,10 @@ class ExportBytes extends FileStoragePrimitives {
   }
   read(config: FileConfig, asset: StoredFileAsset) { return this.readObjectContent(config, asset.storageKey, asset.mimeType, asset.sizeBytes); }
 }
-export function createCrmExportRuntime<Tx extends TxWithFiles>(input: { jobs: CrmExportService<Tx>; files?: CrmImportFiles<Tx> }) {
+export function createCrmExportRuntime<Tx extends TxWithFiles>(input: { jobs: CrmExportService<Tx>; files?: CrmImportFiles<Tx>; fileAssets?: FileAssetVerificationPort<Tx> }) {
   const jobs = input.jobs, bytes = new ExportBytes(); let active = 0;
+  const findActiveAsset = (tx: Tx, tenantId: string, id: string) =>
+    input.fileAssets ? input.fileAssets.findAsset(tx, { tenantId, id, status: "active" }) : readStoredFileAsset(tx, { tenantId, id, status: "active" });
   const fileName = (job: CrmStoredExportJob) => `crm-${job.recordType}-${job.id}.csv`;
   const owner = (principal: CorePrincipal, job: CrmStoredExportJob): Owner => {
     if (!job.claimId) throw new CrmError("state_conflict", "导出尚无原生成请求");
@@ -77,7 +79,7 @@ export function createCrmExportRuntime<Tx extends TxWithFiles>(input: { jobs: Cr
     if (job.state !== "ready" || !job.file || !job.dispatch || Date.parse(job.expiresAt) <= jobs.clock().getTime())
       throw new CrmError("state_conflict", "导出文件未生成或已过期，请核原结果或重新准备");
     await jobs.source(tx, principal, job, false);
-    const asset = await tx.fileAsset.findFirst({ where: { id: job.file.fileAssetId, tenantId: job.tenantId, status: "active" } });
+    const asset = await findActiveAsset(tx, job.tenantId, job.file.fileAssetId);
     if (!asset || asset.uploadedBy !== job.ownerId || asset.id !== job.file.fileAssetId || asset.fileName !== job.file.fileName
       || asset.sizeBytes !== job.file.sizeBytes || asset.mimeType !== "text/csv" || frozenFileContentHash(asset) !== job.file.contentHash)
       throw new CrmError("not_found", "原导出文件及冻结依据不可读取");
@@ -143,7 +145,7 @@ export function createCrmExportRuntime<Tx extends TxWithFiles>(input: { jobs: Cr
             || requestFingerprint(job.file) !== requestFingerprint(original.file) || requestFingerprint(job.snapshot) !== requestFingerprint(original.job.snapshot))
             throw new CrmError("revision_conflict", "读取期间原导出已变化或过期");
           await jobs.source(tx, principal, job, false);
-          const current = await tx.fileAsset.findFirst({ where: { id: original.asset.id, tenantId: principal.tenantId, status: "active" } });
+          const current = await findActiveAsset(tx, principal.tenantId, original.asset.id);
           if (!current || current.updatedAt.getTime() !== original.asset.updatedAt.getTime() || current.storageKey !== original.asset.storageKey
             || frozenFileContentHash(current, config) !== original.file.contentHash || current.uploadedBy !== job.ownerId
             || current.mimeType !== "text/csv" || current.fileName !== original.file.fileName || current.sizeBytes !== original.file.sizeBytes)

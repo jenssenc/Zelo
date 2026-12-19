@@ -6,9 +6,9 @@ import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import type { PlatformCoreBusinessAudit, PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import { frozenFileContentHash } from "@rental-os/platform-contracts/file-content-binding";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { FileStorageApplication, FileStoragePrimitives, FileStorageRepository, type FileStorageApplicationParticipants,
+import { FileStorageApplication, FileStoragePrimitives, FileStorageRepository, readStoredFileAsset, type FileAssetVerificationPort, type FileStorageApplicationParticipants,
   readOriginalFileUploadReceipt, assertOriginalFileUploadSnapshot,
-  type FileStorageApplicationTransaction, type FileStorageAuthority, type StoredFileAsset } from "@rental-os/platform-server/files";
+  type FileStorageApplicationTransaction, type FileStorageAuthority, type StoredFileAsset, type StoredFileUploadSession } from "@rental-os/platform-server/files";
 import { ServiceUnavailableException } from "@nestjs/common";
 import {
   BeginCrmAttachmentSchema, CompleteCrmAttachmentSchema, CrmAttachmentSchema, CrmAttachmentScopeSchema, CrmAttachmentSessionSchema,
@@ -35,8 +35,14 @@ class CrmObjectBytes extends FileStoragePrimitives {
   }
 }
 
+/** CRM 公共文件核验窄端口；L2/L3 分库宿主可注入独立桥接实现，严禁在 Core 事务直接读取平台 FileAsset 表。 */
+export interface CrmFileAssetVerificationPort<Tx = unknown> extends FileAssetVerificationPort<Tx> {
+  findUploadSession?: (tx: Tx, tenantId: string, sessionId: string) => Promise<StoredFileUploadSession | null>;
+}
+
 export interface CrmAttachmentRuntimeInput<Tx extends TxWithFiles> {
   files: Omit<FileStorageApplicationParticipants<Tx>, "allowSimulation" | "excludedUploadScene">;
+  fileAssets?: CrmFileAssetVerificationPort<Tx>;
   authorize(tx: Tx, principal: CorePrincipal, scope: CrmAttachmentScope, action: CrmAttachmentPermission): Promise<{
     revalidate(): Promise<void>;
     leadRecordsAvailable?: boolean;
@@ -124,8 +130,18 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
       targetType: "crm-attachment", targetId: fileId, operationId, revision: state === "detached" ? 2 : 1, state,
       fingerprint: requestFingerprint([scope.objectType, scope.objectId, fileId, state, ...(closeId ? [closeId] : [])]) });
 
+  const findAsset = (tx: Tx, query: { tenantId: string; id: string; status?: "active" }) =>
+    input.fileAssets ? input.fileAssets.findAsset(tx, query) : readStoredFileAsset(tx, query);
+  const findUploadSession = (tx: Tx, tenantId: string, sessionId: string) =>
+    input.fileAssets?.findUploadSession ? input.fileAssets.findUploadSession(tx, tenantId, sessionId)
+      : new FileStorageRepository(tx).findUploadSession(tenantId, { id: sessionId });
+  const assetReaderFor = (tx: Tx): CrmFileAssetReader => ({
+    findFirst: query => findAsset(tx, { tenantId: query.where.tenantId, id: query.where.id,
+      ...("status" in query.where && query.where.status === "active" ? { status: "active" as const } : {}) })
+  });
+
   const readAsset = (tx: Tx, principal: CorePrincipal, scope: CrmAttachmentScope, fileId: string, historyHash?: string) =>
-    readCrmFrozenAttachment(tx, tx.fileAsset, principal, scope, fileId, historyHash);
+    readCrmFrozenAttachment(tx, assetReaderFor(tx), principal, scope, fileId, historyHash);
 
   const authorityFor = (objectType: CrmAttachmentScope["objectType"]): FileStorageAuthority<CrmFileOwner, Tx> => ({
     binding: { businessModule: CRM_CORE_ID, businessType: objectType, uploadScene: CRM_ATTACHMENT_SCENES[objectType] },
@@ -171,10 +187,9 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
   // 普通文件应用会核上传资格。已激活的原会话只核冻结结果，不能让已并入客户重新取得上传资格。
   const completedReceipt = (principal: CorePrincipal, scope: CrmAttachmentScope, sessionId: string) =>
     input.files.transaction(async tx => {
-      const records = new FileStorageRepository(tx);
-      const session = await records.findUploadSession(principal.tenantId, { id: sessionId });
+      const session = await findUploadSession(tx, principal.tenantId, sessionId);
       if (!session || session.status !== "completed") return undefined;
-      const asset = await tx.fileAsset.findFirst({ where: { id: session.fileAssetId, tenantId: principal.tenantId } });
+      const asset = await findAsset(tx, { id: session.fileAssetId, tenantId: principal.tenantId });
       if (!asset || asset.status !== "active") return undefined;
       const uploadOwner = owner(principal, scope, true);
       requireOwner(principal.tenantId, uploadOwner, asset);
@@ -186,13 +201,13 @@ export function createCrmAttachmentRuntime<Tx extends TxWithFiles>(input: CrmAtt
         isTenantSharedBinding: () => true,
         assertBusinessReference: () => lease.revalidate(),
         runtimeConfig: async () => { throw Error("Completed CRM receipt cannot request storage configuration"); },
-        readSession: () => records.findUploadSession(principal.tenantId, { id: sessionId }),
-        readAsset: () => tx.fileAsset.findFirst({ where: { id: asset.id, tenantId: principal.tenantId } }),
+        readSession: () => findUploadSession(tx, principal.tenantId, sessionId),
+        readAsset: () => findAsset(tx, { id: asset.id, tenantId: principal.tenantId }),
         signPendingPut: () => { throw Error("Completed CRM receipt cannot sign an upload"); }
       });
       await assertOriginalFileUploadSnapshot({ asset, session }, async () => ({
-        asset: await tx.fileAsset.findFirst({ where: { id: asset.id, tenantId: principal.tenantId } }),
-        session: await records.findUploadSession(principal.tenantId, { id: sessionId })
+        asset: await findAsset(tx, { id: asset.id, tenantId: principal.tenantId }),
+        session: await findUploadSession(tx, principal.tenantId, sessionId)
       }), () => lease.revalidate(), () => new CrmError("state_conflict", "原附件会话在核对期间已变化"));
       await lease.revalidate();
       return projectSession(receipt);

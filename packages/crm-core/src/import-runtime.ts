@@ -5,7 +5,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import { frozenFileContentHash } from "@rental-os/platform-contracts/file-content-binding";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { FileStorageApplication, FileStoragePrimitives, FileStorageRepository, type FileStorageApplicationParticipants,
+import { FileStorageApplication, FileStoragePrimitives, FileStorageRepository, readStoredFileAsset, type FileAssetVerificationPort, type FileStorageApplicationParticipants,
   type FileStorageApplicationTransaction, type FileStorageAuthority, type StoredFileAsset } from "@rental-os/platform-server/files";
 import { ServiceUnavailableException } from "@nestjs/common";
 import { CRM_CORE_ID, CrmError, CrmIdSchema } from "./contracts";
@@ -29,8 +29,10 @@ class ImportBytes extends FileStoragePrimitives {
 }
 export type CrmImportFiles<Tx extends FileTx> = Omit<FileStorageApplicationParticipants<Tx>, "allowSimulation" | "excludedUploadScene">;
 export function createCrmImportRuntime<Tx extends FileTx>(input: { batches: CrmImportBatchService<Tx>; files?: CrmImportFiles<Tx>;
-  execution?: CrmImportExecutionService<Tx>; workerConfigured?: boolean }) {
+  fileAssets?: FileAssetVerificationPort<Tx>; execution?: CrmImportExecutionService<Tx>; workerConfigured?: boolean }) {
   const batches = input.batches;
+  const findActiveAsset = (tx: Tx, tenantId: string, id: string) =>
+    input.fileAssets ? input.fileAssets.findAsset(tx, { tenantId, id, status: "active" }) : readStoredFileAsset(tx, { tenantId, id, status: "active" });
   const revisions = input.execution && new CrmImportRevisionService(batches, input.execution);
   const requireRevisions = () => { if (!revisions) throw new ServiceUnavailableException("当前宿主尚未装配原行修订与结果报告"); return revisions; };
   const owner = (principal: CorePrincipal, batchId: string): FileOwner => {
@@ -56,7 +58,7 @@ export function createCrmImportRuntime<Tx extends FileTx>(input: { batches: CrmI
   const checkedSource = async (tx: Tx, store: PostgresCrmImportRepository<Tx>, batchId: string, fileId: string, currentOnly: boolean) => {
     const batch = await store.batch(batchId), source = await store.source(batch.id, fileId);
     if (currentOnly && requestFingerprint(source) !== requestFingerprint(batch.source)) throw new CrmError("revision_conflict", "批次当前 CSV 已变化，请重新读取");
-    const asset = await tx.fileAsset.findFirst({ where: { id: fileId, tenantId: store.tenantId, status: "active" } });
+    const asset = await findActiveAsset(tx, store.tenantId, fileId);
     if (!asset || asset.id !== fileId || asset.tenantId !== store.tenantId || asset.status !== "active") throw new CrmError("not_found", "原 CSV 文件不可读取");
     requireBoundAsset(store.tenantId, store.userId, batch.id, asset);
     if (asset.mimeType !== source.mimeType || asset.sizeBytes !== source.sizeBytes || asset.fileName !== source.fileName || frozenFileContentHash(asset) !== source.contentHash)

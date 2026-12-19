@@ -87,6 +87,15 @@ export async function readAutomationVersion(transaction: AutomationTransaction, 
   if (rows.length !== 1) throw new Error("automation_rule_version_missing");
   return rows[0];
 }
+/** 平台自动化事件信封唯一只读入口；Core 不得在自身事务直接拼接 automation_events 原始 SQL。 */
+export async function readAutomationEventEnvelope<T = unknown>(transaction: AutomationTransaction, tenantId: string,
+  id: string): Promise<T | null> {
+  assertAutomationTransaction(transaction);
+  const rows = await transaction.$queryRaw<Array<{ envelope: unknown }>>`
+    SELECT "envelope" FROM automation_events WHERE "tenantId" = ${tenantId} AND "id" = ${id}`;
+  if (rows.length !== 1) return null;
+  return parseAutomationJson<T>(rows[0].envelope);
+}
 export async function writeAutomationAudit(transaction: AutomationTransaction, tenantId: string, userId: string | null,
   action: string, id: string, detail: Record<string, string | number | boolean | null>): Promise<void> {
   // 不记录事件payload、动作输入、Token、原错误消息或完整业务正文。
