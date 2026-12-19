@@ -48,17 +48,55 @@ function parseCreatedTables(sql) {
 
 function parseForeignKeys(sql) {
   const fks = [];
-  const regex =
+  const alterRegex =
     /ALTER TABLE\s+"([^"]+)"\s+ADD CONSTRAINT\s+"([^"]+)"\s+FOREIGN KEY\s*\(([^)]+)\)\s*REFERENCES\s+"([^"]+)"\s*\(([^)]+)\)/gu;
-  for (const match of sql.matchAll(regex)) {
+  for (const match of sql.matchAll(alterRegex)) {
     fks.push({
       table: match[1],
       constraint: match[2],
       columns: match[3].trim(),
       refTable: match[4],
       refColumns: match[5].trim(),
+      form: "alter",
     });
   }
+  const createBlockRegex = /CREATE TABLE\s+(?:IF NOT EXISTS\s+)?"([^"]+)"\s*\(([\s\S]*?)\)\s*;/gu;
+  for (const block of sql.matchAll(createBlockRegex)) {
+    const table = block[1];
+    const body = block[2];
+    const inlineFkRegex =
+      /(?:CONSTRAINT\s+"([^"]+)"\s+)?FOREIGN KEY\s*\(([^)]+)\)\s*REFERENCES\s+"([^"]+)"\s*\(([^)]+)\)/gu;
+    for (const match of body.matchAll(inlineFkRegex)) {
+      fks.push({
+        table,
+        constraint: match[1] || "<inline_fk>",
+        columns: match[2].trim(),
+        refTable: match[3],
+        refColumns: match[4].trim(),
+        form: "inline_fk",
+      });
+    }
+    const stripped = body.replace(inlineFkRegex, "");
+    const colRefRegex = /"([^"]+)"[\s\S]*?\bREFERENCES\s+"([^"]+)"\s*\(([^)]+)\)/gu;
+    for (const line of stripped.split(",\n")) {
+      for (const match of line.matchAll(colRefRegex)) {
+        fks.push({
+          table,
+          constraint: "<column_ref>",
+          columns: match[1].trim(),
+          refTable: match[2],
+          refColumns: match[3].trim(),
+          form: "column_ref",
+        });
+      }
+    }
+  }
+  const totalReferencesKeywords = [...sql.matchAll(/\bREFERENCES\s+"/gu)].length;
+  assert.equal(
+    fks.length,
+    totalReferencesKeywords,
+    `SQL 外键解析数量(${fks.length})须覆盖全部 REFERENCES 子句(${totalReferencesKeywords})`
+  );
   return fks;
 }
 
@@ -66,8 +104,8 @@ test("L2/L3 独立 Core 迁移 SQL 保持零跨库物理外键与零外部表 AL
   const independentCores = [
     { id: "crm-core", dir: "packages/crm-core/migrations", minTables: 120, minInternalFks: 150 },
     { id: "multimodal-core", dir: "packages/multimodal-core/migrations", minTables: 160, minInternalFks: 280 },
-    { id: "example-tickets-core", dir: "packages/example-tickets-core/migrations", minTables: 3, minInternalFks: 0 },
-    { id: "example-records-core", dir: "packages/example-records-core/migrations", minTables: 3, minInternalFks: 0 },
+    { id: "example-tickets-core", dir: "packages/example-tickets-core/migrations", minTables: 3, minInternalFks: 3 },
+    { id: "example-records-core", dir: "packages/example-records-core/migrations", minTables: 3, minInternalFks: 1 },
   ];
 
   for (const core of independentCores) {
@@ -98,7 +136,8 @@ test("Rental L1 同库耦合域与 AI 扩展跨模块外键台账同真实 PG 17
   const rentalInboundOnPlatform = rentalFks.filter(
     (fk) => platformTables.has(fk.table) && rentalTables.has(fk.refTable)
   );
-  assert.equal(rentalOutboundToPlatform.length, 106, "Rental 表指向平台表的外键数须为 106");
+  assert.equal(rentalFks.length, 366, "Rental 全部外键子句数须为 366");
+  assert.equal(rentalOutboundToPlatform.length, 107, "Rental 表指向平台表的外键数须为 107");
   assert.equal(rentalInboundOnPlatform.length, 3, "Rental 迁移在平台表追加的反向外键数须为 3");
   assert.deepEqual(
     rentalInboundOnPlatform.map((fk) => fk.constraint).sort(),
