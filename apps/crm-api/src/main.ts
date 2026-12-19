@@ -13,7 +13,7 @@ async function bootstrap() {
     throw new Error("CRM 宿主须配置DATABASE_URL、AUTH_TOKEN_SECRET与固定CORE_DEPLOYMENT_LOCK路径");
   const lock = CoreDeploymentLockSchema.parse(JSON.parse(readFileSync(process.env.CORE_DEPLOYMENT_LOCK, "utf8")));
   requireCrmRuntime(lock);
-  process.env.PLATFORM_DATA_SOURCE = "postgres";
+  process.env.PLATFORM_DATA_SOURCE = "postgresql";
   const { port, trustProxyHops } = crmListenOptions(process.env);
   const app = await NestFactory.create(crmApplicationModule(lock));
   try {

@@ -1,4 +1,4 @@
-/** Rental订单/资产/库存/检查与工单的私有MySQL视图；公共Core合同不携带生成模型或整库写权限。 */
+/** Rental订单/资产/库存/检查与工单的私有PostgreSQL视图；公共Core合同不携带生成模型或整库写权限。 */
 import type { Prisma } from "@prisma/client";
 import type { RentalCategoryWriteTransaction } from "./postgres-category-write";
 import type { RentalFactRequestContext } from "./fact-request-context";

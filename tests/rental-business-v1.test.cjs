@@ -315,7 +315,7 @@ assert.equal(
 // 券状态机（锁定→核销→释放）是业务状态，仍在内存，这里继续断言。
 // 但订单本体已随 RC-01 阶段 3 迁入数据库：core.createOrder 会先查可用量，
 // 而吸收式 stub 没有库存事实，必然判定库存不足。券操作只需要一个订单标识，
-// 因此这里用合成 id 驱动，订单生命周期本身由 E2E 第 9/11/12 节对真实 MySQL 验证。
+// 因此这里用合成 id 驱动，订单生命周期本身由 E2E 第 9/11/12 节对真实 PostgreSQL 验证。
 const orderId = "order_coupon_flow_test";
 let storedQuote = structuredClone(quote);
 business.factStore.findQuote = async (tenant, id) => tenant === tenantId && id === storedQuote.id ? structuredClone(storedQuote) : undefined;

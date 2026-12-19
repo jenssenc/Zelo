@@ -1,4 +1,4 @@
-/** 企业读取与原命令的私有MySQL视图，只描述本链实际使用的表/事务。
+/** 企业读取与原命令的私有PostgreSQL视图，只描述本链实际使用的表/事务。
  * 当前客户签名由原Auth供给，企业动作来自包内数据库资格读取；此处不提供授权兜底。 */
 import type { PrismaClient } from "@prisma/client";
 import type { Sql } from "@prisma/client/runtime/library";

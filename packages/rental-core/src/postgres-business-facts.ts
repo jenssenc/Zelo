@@ -1,4 +1,4 @@
-/** Rental报价、券、奖励/权益与通知的MySQL事实仓储；宿主供给当前空间/可见范围和原事件。
+/** Rental报价、券、奖励/权益与通知的PostgreSQL事实仓储；宿主供给当前空间/可见范围和原事件。
  * 保存历史快照及原操作依据，复用调用方事务和金额精度；外部短信执行与批准由原服务负责。 */
 import { matchesRentalCategoryCode, rentalCategoryStorageCode } from "./category-identity";
 import { validateNewQuoteCapabilitySnapshot, validateQuotedCapabilityRequirements } from "./postgres-quote-capabilities";
@@ -1132,7 +1132,7 @@ export class RentalBusinessFactRepository<TTransaction extends RentalBusinessFac
       } catch (error) {
         // 携带原业务幂等键的P2002沿既有重复通知路径返回duplicate，不覆盖原流水。
         // 其他错误继续抛给调用方，不能把存储失败当作已成功通知。
-        // MySQL 的重复键错误只回滚当前语句、不中止外层事务，因此 tx 路径也安全。
+        // PostgreSQL 冲突探测使用 ON CONFLICT DO NOTHING / 显式查询，避免在事务内触发 25P02 中止态。
         if (
           log.idempotencyKey &&
           error instanceof PrismaClientKnownRequestError &&

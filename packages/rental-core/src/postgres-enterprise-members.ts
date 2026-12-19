@@ -697,7 +697,7 @@ export class EnterpriseMembersService {
     catch { throw new ConflictException("原交接封闭依据无法读取"); }
     if (!value || typeof value.closureOperationKey !== "string" || !enterpriseTransferDecisionResolutionMatches(value, { tenantId: context.tenantId, applicantCustomerId: context.customerId,
         transferId: row.id, originalOperationKey: key, closureOperationKey: value.closureOperationKey }) || value.outcome !== "closed" || value.corporateCustomerId !== row.corporateCustomerId) throw new ConflictException("原交接封闭绑定不一致");
-    // MySQL reorders JSON keys: reconstruct only the named original fields for hashing.
+    // PostgreSQL reorders JSON keys: reconstruct only the named original fields for hashing.
     const sealed = this.transferResolution(context, row, key, value.closureOperationKey, this.transferDecisionValue(row, row.id, value.decision), "closed");
     if (hash !== this.transferSealHash(sealed)) throw new ConflictException("原交接封闭指纹不一致");
     return sealed;

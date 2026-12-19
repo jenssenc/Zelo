@@ -55,7 +55,7 @@ async function readDocument(tx: Transaction, boundary: Boundary, locked: boolean
     ${locked ? prismaRuntime.sql`FOR SHARE` : prismaRuntime.empty}`));
   let source: unknown;
   try {
-    // CAST fixes the MySQL expression's wire type instead of treating an
+    // CAST fixes the PostgreSQL expression's wire type instead of treating an
     // untyped driver buffer as trusted JSON or returning the full stored body.
     if (typeof row.source !== "string" || Buffer.byteLength(row.source, "utf8") > 4096) throw denied();
     source = JSON.parse(row.source);

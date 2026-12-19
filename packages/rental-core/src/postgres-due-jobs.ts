@@ -18,7 +18,7 @@ import type { RentalDueJobTransaction, RentalDueJobStorage, RentalDueJobCore, Re
 
 /**
  * 到期任务注册项：`run` 在已建立租户/空间请求身份的上下文中执行，
- * 且已经持有该 job×tenant×workspace 的 MySQL 命名锁。
+ * 且已经持有该 job×tenant×workspace 的 PostgreSQL 事务级建议锁。
  */
 export interface RentalDueJob {
   name: string;
@@ -32,7 +32,7 @@ export const RENTAL_DUE_JOB_OPERATOR = "due-job-scheduler";
 const LOCK_PREFIX = "rental-os:due:";
 const POSTGRES_LOCK_NAME_MAX = 64;
 
-/** MySQL 命名锁名上限 64 字符；超长时改用哈希，前缀保留便于 `performance_schema.metadata_locks` 排查。 */
+/** PostgreSQL 事务级建议锁使用 `hashtextextended(key, 0)` 64 位整数锁键；超长键名先做哈希归一，前缀保留便于排查。 */
 export function rentalDueJobLockName(job: string, tenantId: string, workspaceId: string): string {
   const plain = `${LOCK_PREFIX}${job}:${tenantId}:${workspaceId}`;
   if (plain.length <= POSTGRES_LOCK_NAME_MAX) return plain;
@@ -58,7 +58,7 @@ export function rentalDueJobIntervalMs(env: NodeJS.ProcessEnv = process.env): nu
  * `pricing-plans/adjustments/run-due`）。这里按固定节拍遍历每个经营空间并执行同一套逻辑；
  * 手动接口保留给运维补偿，两者共用服务层入口与幂等键，重复触发只会回放。
  *
- * 多实例安全不改 schema：每个 job×tenant×workspace 用 MySQL `GET_LOCK` 互斥。
+ * 多实例安全不改 schema：每个 job×tenant×workspace 用 PostgreSQL 事务级建议锁 `pg_try_advisory_xact_lock` 互斥。
  * 命名锁绑定在**连接**上，Prisma 连接池会让两条独立语句落到不同连接，
  * 那样 `RELEASE_LOCK` 会释放不到锁（或永远拿不到锁直到连接回收）。
  * 因此 GET_LOCK / 任务 / RELEASE_LOCK 全部放在同一个交互式 `$transaction` 里，

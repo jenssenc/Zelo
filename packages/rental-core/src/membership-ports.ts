@@ -1,4 +1,4 @@
-/** Rental会员业务的私有MySQL视图与真实参加者。租户共享主档和空间业务分别校验；
+/** Rental会员业务的私有PostgreSQL视图与真实参加者。租户共享主档和空间业务分别校验；
  * 公共Core合同不暴露生成模型，宿主必须供给同一客户、注册及政策实例。 */
 import type { PrismaClient } from "@prisma/client";
 import type { SharedCustomerRepository } from "./postgres-customer-master";

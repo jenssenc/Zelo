@@ -3,7 +3,7 @@ import { BadRequestException } from "@nestjs/common";
 import type { RentalBusinessContext } from "./configuration-basis";
 import type { RentalHttpApplications } from "./http-applications";
 
-/** 原MySQL列宽为191；超长键在请求边界拒绝，不等提交时产生数据库错误。 */
+/** 原PostgreSQL列宽为191；超长键在请求边界拒绝，不等提交时产生数据库错误。 */
 const IDEMPOTENCY_KEY_MAX_LENGTH = 191;
 
 export function rentalHttpIdempotencyKey(req: { headers?: Record<string, unknown> }): string | undefined {

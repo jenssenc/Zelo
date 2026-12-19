@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// Prisma raw MySQL reads return unsigned INT columns as bigint. These schemas
+// Prisma raw PostgreSQL reads return unsigned INT columns as bigint. These schemas
 // normalize only the existing persisted ranges; public DTOs and original hashes
 // remain number-based. Never coerce strings, truncate or advance a revision.
 export const clientSqlInitialRevisionSchema = z.union([z.literal(1), z.literal(1n)])

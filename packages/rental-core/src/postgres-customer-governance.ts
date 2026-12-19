@@ -833,7 +833,7 @@ export class CustomerOperationsService {
 
   /**
    * 添加风险事实必须与订单最终风控检查争用同一客户主档锁。
-   * MySQL 外键只保证关联存在，不保证子表 INSERT 等待这个业务锁；
+   * PostgreSQL 外键只保证关联存在，不保证子表 INSERT 等待这个业务锁；
    * 因此所有受支持的风险写入都必须通过本事务入口。
    */
   async createRiskRecord(

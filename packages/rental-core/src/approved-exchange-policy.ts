@@ -1,4 +1,4 @@
-/** 原换货批准的私有MySQL与企业政策接点；同一事务复验当前依据，不接收客户端批准标志。 */
+/** 原换货批准的私有PostgreSQL与企业政策接点；同一事务复验当前依据，不接收客户端批准标志。 */
 import type { Sql } from "@prisma/client/runtime/library";
 import type { EnterpriseBookingBasis, RentalOrder } from "./index";
 

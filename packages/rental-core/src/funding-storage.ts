@@ -1,4 +1,4 @@
-/** Rental资金事实的私有MySQL视图与宿主接点；保留原事务和授权来源，不派发外部支付。 */
+/** Rental资金事实的私有PostgreSQL视图与宿主接点；保留原事务和授权来源，不派发外部支付。 */
 import type { Prisma } from "@prisma/client";
 import type { RentalFundingEvent } from "./contracts";
 import type { RentalFactIdentity } from "./fact-request-context";

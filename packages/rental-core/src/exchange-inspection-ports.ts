@@ -1,4 +1,4 @@
-/** 换货检查的私有MySQL、当前身份和文件参加者。
+/** 换货检查的私有PostgreSQL、当前身份和文件参加者。
  * 宿主提供原事务及受权依赖；这里只开放本链所需方法，存储凭据留在文件适配内。
  * 原上传计划按TPlan完整传回同一适配，不由Core复制或重建供应商配置。 */
 import type { Sql } from "@prisma/client/runtime/library";

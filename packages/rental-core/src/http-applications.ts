@@ -1,4 +1,4 @@
-/** Rental HTTP的私有应用接点。宿主提供同一实际服务与MySQL事务，不因此取得业务权限。
+/** Rental HTTP的私有应用接点。宿主提供同一实际服务与PostgreSQL事务，不因此取得业务权限。
  * 生成模型只用于该适配，领域根出口与公共Core合同不加载此文件。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { PlatformOperationLogService } from "@rental-os/platform-server/operation-log";

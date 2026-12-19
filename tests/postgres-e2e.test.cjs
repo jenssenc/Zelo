@@ -72,8 +72,8 @@ function requiredCredential(name) {
 const TEST_DB = process.env.E2E_DATABASE_NAME;
 assert.ok(TEST_DB && /^rental_os_e2e_[a-z0-9_]+$/u.test(TEST_DB),
   "E2E_DATABASE_NAME must explicitly name a new rental_os_e2e_* database; no default database is allowed");
-const MYSQL_CONTAINER = process.env.E2E_POSTGRES_CONTAINER || "rental-os-postgres";
-const MYSQL_ROOT_PASSWORD = requiredCredential("MYSQL_ROOT_PASSWORD");
+const POSTGRES_CONTAINER = process.env.E2E_POSTGRES_CONTAINER || "rental-os-postgres";
+const POSTGRES_PASSWORD = requiredCredential("POSTGRES_PASSWORD");
 const DEMO_PASSWORD = requiredCredential("E2E_DEMO_PASSWORD");
 const PLATFORM_PASSWORD = requiredCredential("E2E_PLATFORM_PASSWORD");
 const SOURCE_DATABASE_URL = requiredCredential("DATABASE_URL");
@@ -85,7 +85,7 @@ const API_BASE = `http://localhost:${API_PORT}`;
 assert.match(TEST_DB, /^[a-z][a-z0-9_]{2,62}$/u, "测试库名只允许小写字母、数字和下划线");
 assert.ok(TEST_DB.includes("e2e"), "测试库名必须包含 e2e，防止误操作非专用数据库");
 assert.ok(!["rental_os", "rental_os"].includes(TEST_DB), "禁止将 E2E 指向开发库");
-assert.match(MYSQL_CONTAINER, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u, "容器名格式非法");
+assert.match(POSTGRES_CONTAINER, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u, "容器名格式非法");
 assert.ok(Number.isInteger(API_PORT) && API_PORT >= 1024 && API_PORT <= 65535, "E2E_API_PORT 必须是 1024-65535 的整数");
 
 function deriveTestDatabaseUrl(sourceUrl) {
@@ -115,44 +115,44 @@ function runNode(args, options = {}) {
 const PRISMA_CLI = require.resolve("prisma/build/index.js");
 const TS_NODE_BIN = require.resolve("ts-node/dist/bin.js");
 
-function mysqlRaw(sql) {
+function postgresRaw(sql, database = "postgres") {
   return spawnSync(
     "docker",
-    ["exec", "-e", `MYSQL_PWD=${MYSQL_ROOT_PASSWORD}`, MYSQL_CONTAINER, "mysql", "-uroot", "--default-character-set=utf8mb4", "-e", sql],
+    ["exec", "-e", `PGPASSWORD=${POSTGRES_PASSWORD}`, POSTGRES_CONTAINER, "psql", "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1", "-A", "-F", "\t", "-c", sql],
     { encoding: "utf8" }
   );
 }
 
-function mysqlRootExec(sql) {
-  const result = mysqlRaw(sql);
-  if (result.error) fail(`无法调用 docker（请确认 Docker 与 MySQL 容器已启动）: ${result.error.message}`);
-  if (result.status !== 0) fail(`mysql 命令执行失败: ${`${result.stdout || ""}${result.stderr || ""}`.trim().split(/\r?\n/).slice(-3).join(" | ")}`);
+function postgresExec(sql, database = "postgres") {
+  const result = postgresRaw(sql, database);
+  if (result.error) fail(`无法调用 docker（请确认 Docker 与 PostgreSQL 17 容器已启动）: ${result.error.message}`);
+  if (result.status !== 0) fail(`psql 命令执行失败: ${`${result.stdout || ""}${result.stderr || ""}`.trim().split(/\r?\n/).slice(-3).join(" | ")}`);
   return `${result.stdout || ""}${result.stderr || ""}`
     .split(/\r?\n/)
-    .filter((line) => line.trim() && !/Warning.*password/iu.test(line))
+    .filter((line) => line.trim() && !/^\(\d+ rows?\)$/u.test(line.trim()))
     .join("\n");
 }
 
-function mysqlQuery(sql) {
-  return mysqlRootExec(`USE \`${TEST_DB}\`;\n${sql}`);
+function postgresQuery(sql) {
+  return postgresExec(sql, TEST_DB);
 }
 
 function readCount(sql) {
-  const out = mysqlQuery(sql);
+  const out = postgresQuery(sql);
   const match = out.match(/(\d+)\s*$/u);
   if (!match) fail(`计数查询无数字结果: ${sql}`, out);
   return Number(match[1]);
 }
 
 function readScalar(sql) {
-  const lines = mysqlQuery(sql).split(/\r?\n/u).filter((line) => line.trim());
+  const lines = postgresQuery(sql).split(/\r?\n/u).filter((line) => line.trim());
   if (lines.length < 2) fail(`标量查询无结果: ${sql}`);
   return lines.at(-1).trim();
 }
 
 /** 单行多列查询：返回列名→值的对象。取最后两行为表头与数据行，NULL 原样为字符串 "NULL"。 */
 function readRow(sql) {
-  const lines = mysqlQuery(sql).split(/\r?\n/u).filter((line) => line.trim());
+  const lines = postgresQuery(sql).split(/\r?\n/u).filter((line) => line.trim());
   if (lines.length < 2) fail(`行查询无结果: ${sql}`);
   const header = lines.at(-2).split("\t");
   const values = lines.at(-1).split("\t");
@@ -170,7 +170,7 @@ function readRow(sql) {
  * 用 readRow 会把「多出一行」的错误漏掉。
  */
 function readRows(sql) {
-  const lines = mysqlQuery(sql).split(/\r?\n/u).filter((line) => line.trim());
+  const lines = postgresQuery(sql).split(/\r?\n/u).filter((line) => line.trim());
   if (lines.length < 2) return [];
   const header = lines[0].split("\t");
   return lines.slice(1).map((line) => {
@@ -269,9 +269,9 @@ function startApi() {
     env: {
       ...process.env,
       DATABASE_URL: TEST_DATABASE_URL,
-      PLATFORM_DATA_SOURCE: "mysql",
-      RENTAL_OS_DATA_SOURCE: "mysql",
-      INFRA_DATA_SOURCE: "mysql",
+      PLATFORM_DATA_SOURCE: "postgresql",
+      RENTAL_OS_DATA_SOURCE: "postgresql",
+      INFRA_DATA_SOURCE: "postgresql",
       AUTH_TOKEN_SECRET: randomBytes(32).toString("hex"),
       API_PORT: String(API_PORT),
       DATABASE_CONNECT_ON_START: "false"
@@ -591,8 +591,8 @@ async function verifyFourCategoryRenewals(session, customerId, options = {}) {
         assert.equal(extension.pricingSnapshot.method, "original_version_difference");
       }
       assert.match(extension.id, /^[A-Za-z0-9_-]+$/u);
-      const extensionWhere = `\`tenantId\`='tenant_001' AND \`workspaceId\`='${workspace.id}' AND \`id\`='${extension.id}'`;
-      assert.equal(readCount(`SELECT COUNT(*) FROM \`rental_order_extensions\` WHERE ${extensionWhere} AND \`status\`='pending_payment';`), 1);
+      const extensionWhere = `"tenantId"='tenant_001' AND "workspaceId"='${workspace.id}' AND "id"='${extension.id}'`;
+      assert.equal(readCount(`SELECT COUNT(*) FROM "rental_order_extensions" WHERE ${extensionWhere} AND "status"='pending_payment';`), 1);
       assert.equal(extension.status, "pending_payment"); assert.ok(extension.payableAmount > 0);
       assert.deepEqual(extension.executionBasis, basis);
       assert.equal(requested.body.data.order.effectiveEndAt ?? requested.body.data.order.endAt, endAt);
@@ -609,7 +609,7 @@ async function verifyFourCategoryRenewals(session, customerId, options = {}) {
       assert.equal(blockedPayment.status, 409, `${reason}补款后出现缓冲冲突仍不得生效`);
       assert.match(blockedPayment.body.message, /缓冲/u);
       assert.equal((await get(`orders/${orderId}`)).effectiveEndAt ?? endAt, endAt);
-      assert.equal(readCount(`SELECT COUNT(*) FROM \`rental_order_extensions\` WHERE ${extensionWhere} AND \`status\`='pending_payment';`), 1);
+      assert.equal(readCount(`SELECT COUNT(*) FROM "rental_order_extensions" WHERE ${extensionWhere} AND "status"='pending_payment';`), 1);
       await releasePaymentBlocker();
       const raceStart = new Date(Date.parse(newEndAt) + 75 * 60000).toISOString();
       const raceInput = { ...input, startAt: raceStart, endAt: new Date(Date.parse(raceStart) + 86400000).toISOString(),
@@ -625,19 +625,19 @@ async function verifyFourCategoryRenewals(session, customerId, options = {}) {
       ]);
       assert.deepEqual([racedRenewal.status, racedOrder.status].sort(), [201, 409],
         `${reason}续租与后单竞争只能一方成功: ${JSON.stringify([racedRenewal.body, racedOrder.body]).slice(0, 500)}`);
-      const raceOrderWhere = `\`tenantId\`='tenant_001' AND \`workspaceId\`='${workspace.id}' AND \`quoteId\`='${raceQuote.body.data.id}'`;
+      const raceOrderWhere = `"tenantId"='tenant_001' AND "workspaceId"='${workspace.id}' AND "quoteId"='${raceQuote.body.data.id}'`;
       if (racedOrder.status === 201) {
         inventoryRaceWinners.nextOrder++;
         assert.match(racedRenewal.body.message, /缓冲/u);
         assert.equal((await get(`orders/${orderId}`)).effectiveEndAt ?? endAt, endAt);
-        assert.equal(readCount(`SELECT COUNT(*) FROM \`rental_order_extensions\` WHERE ${extensionWhere} AND \`status\`='pending_payment';`), 1);
-        assert.equal(readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE ${raceOrderWhere};`), 1);
+        assert.equal(readCount(`SELECT COUNT(*) FROM "rental_order_extensions" WHERE ${extensionWhere} AND "status"='pending_payment';`), 1);
+        assert.equal(readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE ${raceOrderWhere};`), 1);
         assert.equal((await request("POST", `/api/rental/v1/orders/${racedOrder.body.data.id}/cancel`, { reason: "竞争验证完成，释放未收款后单" }, token)).status, 201);
       } else {
         inventoryRaceWinners.renewal++;
         assert.equal(racedRenewal.body.data.order.effectiveEndAt, newEndAt);
-        assert.equal(readCount(`SELECT COUNT(*) FROM \`rental_order_extensions\` WHERE ${extensionWhere} AND \`status\`='effective';`), 1);
-        assert.equal(readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE ${raceOrderWhere};`), 0, "败方下单事务不能残留订单");
+        assert.equal(readCount(`SELECT COUNT(*) FROM "rental_order_extensions" WHERE ${extensionWhere} AND "status"='effective';`), 1);
+        assert.equal(readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE ${raceOrderWhere};`), 0, "败方下单事务不能残留订单");
       }
       const releaseTouchingBlocker = await makeBufferBlocker("touching", 90);
       if (racedRenewal.status !== 201) {
@@ -658,12 +658,12 @@ async function verifyFourCategoryRenewals(session, customerId, options = {}) {
       const replay = await request("POST", `/api/rental/v1/orders/${orderId}/extensions/${extension.id}/pay`, {}, token);
       assert.equal(replay.status, 201);
       assert.deepEqual(replay.body.data.extension, paid.body.data.extension, `${reason}重复生效不得重写续租事实`);
-      assert.equal(readCount(`SELECT COUNT(*) FROM \`rental_order_extensions\` WHERE ${extensionWhere} AND \`status\`='effective';`), 1);
-      assert.deepEqual(JSON.parse(readScalar(`SELECT CAST(\`executionBasis\` AS CHAR) FROM \`rental_order_extensions\` WHERE ${extensionWhere};`)), basis);
+      assert.equal(readCount(`SELECT COUNT(*) FROM "rental_order_extensions" WHERE ${extensionWhere} AND "status"='effective';`), 1);
+      assert.deepEqual(JSON.parse(readScalar(`SELECT CAST("executionBasis" AS TEXT) FROM "rental_order_extensions" WHERE ${extensionWhere};`)), basis);
       assert.deepEqual((await get(`orders/${orderId}/extensions`)).find((row) => row.id === extension.id).executionBasis, basis);
       assert.match(orderId, /^[A-Za-z0-9_-]+$/u);
-      const orderWhere = `\`tenantId\`='tenant_001' AND \`workspaceId\`='${workspace.id}' AND \`id\`='${orderId}'`;
-      const storedCharges = JSON.parse(readScalar(`SELECT CAST(\`chargeLines\` AS CHAR) FROM \`rental_orders\` WHERE ${orderWhere};`));
+      const orderWhere = `"tenantId"='tenant_001' AND "workspaceId"='${workspace.id}' AND "id"='${orderId}'`;
+      const storedCharges = JSON.parse(readScalar(`SELECT CAST("chargeLines" AS TEXT) FROM "rental_orders" WHERE ${orderWhere};`));
       const expectedCharges = extension.pricingSnapshot
         ? extension.pricingSnapshot.chargeLines.filter((row) => row.amount !== 0)
           .map((row) => ({ code: `extension:${extension.sequence}:${row.code}`, amount: row.amount })).sort((a, b) => a.code.localeCompare(b.code))
@@ -805,7 +805,7 @@ async function verifyFourCategoryRenewals(session, customerId, options = {}) {
     const quote = await request("GET", `/api/rental/v1/quotes/${item.quote.id}`, null, token);
     assert.equal(quote.status, 200);
     for (const key of ["rateSnapshot", "ruleSnapshot", "priceVersionId", "rentalAmount"]) assert.deepEqual(quote.body.data[key], item.quote[key]);
-    assert.equal(readCount(`SELECT COUNT(*) FROM \`rental_order_extensions\` WHERE \`tenantId\`='tenant_001' AND \`workspaceId\`='${item.workspaceId}' AND \`orderId\`='${item.orderId}';`), 1);
+    assert.equal(readCount(`SELECT COUNT(*) FROM "rental_order_extensions" WHERE "tenantId"='tenant_001' AND "workspaceId"='${item.workspaceId}' AND "orderId"='${item.orderId}';`), 1);
   }
   assert.equal(completedCases.length, 8);
   ok("四品类两模式8条续租重启恢复：已结算订单、完整续租事实和原报价保持一致，无重复续租落表");
@@ -837,7 +837,7 @@ function inspectionEvidence(orderId, scene, tenantId = "tenant_001") {
   const fileId = `e2e_${scene}_${randomBytes(10).toString("hex")}`;
   // 本用例验收订单交接，不重复测对象存储上传；专用库中造一个已归属订单、
   // 已完成上传的图片元数据夹具，仍完整走服务端影像归属及阶段校验。
-  mysqlQuery(`INSERT INTO \`FileAsset\` (\`id\`,\`tenantId\`,\`businessModule\`,\`businessType\`,\`businessId\`,\`fileName\`,\`mimeType\`,\`sizeBytes\`,\`storageKey\`,\`uploadScene\`,\`status\`,\`createdAt\`,\`updatedAt\`) VALUES ('${fileId}','${tenantId}','rental-core','rental_order','${orderId}','${scene}.png','image/png',68,'e2e/${fileId}','${scene}-evidence','active',NOW(3),NOW(3));`);
+  postgresQuery(`INSERT INTO "FileAsset" ("id","tenantId","businessModule","businessType","businessId","fileName","mimeType","sizeBytes","storageKey","uploadScene","status","createdAt","updatedAt") VALUES ('${fileId}','${tenantId}','rental-core','rental_order','${orderId}','${scene}.png','image/png',68,'e2e/${fileId}','${scene}-evidence','active',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3));`);
   return fileId;
 }
 
@@ -877,7 +877,7 @@ async function ensureOfficialSource() {
         region: "CN",
         name: "E2E 国务院办公厅放假通知",
         url: "https://example.invalid/e2e-official-source",
-        notes: "MySQL E2E 用的公共官方来源"
+        notes: "PostgreSQL E2E 用的公共官方来源"
       },
       platformSession.accessToken
     );
@@ -922,11 +922,11 @@ function applyOfficialVersion(year, sourceVersionId, token) {
 async function main() {
   console.log("== 0. 前置校验 ==");
   if (await probePort()) fail(`端口 ${API_PORT} 已被占用，拒绝启动 E2E API`);
-  ok(`配置校验通过（测试库 ${TEST_DB}，容器 ${MYSQL_CONTAINER}，端口 ${API_PORT}）`);
+  ok(`配置校验通过（测试库 ${TEST_DB}，容器 ${POSTGRES_CONTAINER}，端口 ${API_PORT}）`);
 
   console.log("== 1. 准备专用测试库 ==");
-  cleanupOwnedDatabase = createOwnedDatabase(TEST_DB, mysqlRootExec);
-  mysqlRootExec(`GRANT ALL PRIVILEGES ON \`${TEST_DB}\`.* TO 'rental_os'@'%';`);
+  cleanupOwnedDatabase = createOwnedDatabase(TEST_DB, postgresExec);
+  postgresExec(`GRANT ALL PRIVILEGES ON DATABASE "${TEST_DB}" TO rental_os;`);
   ok(`测试库 ${TEST_DB} 已新建（预检查不存在）`);
 
   console.log("== 2. 空库全量迁移与 schema drift 检查 ==");
@@ -935,7 +935,7 @@ async function main() {
     runNode([PRISMA_CLI, "migrate", "deploy", "--schema", SCHEMA_PATH], { env: migrateEnv, ...extra });
   const firstDeploy = deploy();
   if (firstDeploy.status !== 0) fail("空库 migrate deploy 失败", `${firstDeploy.stdout || ""}${firstDeploy.stderr || ""}`);
-  const appliedCount = readCount("SELECT COUNT(*) FROM `_prisma_migrations` WHERE `finished_at` IS NOT NULL AND `rolled_back_at` IS NULL;");
+  const appliedCount = readCount("SELECT COUNT(*) FROM \"_prisma_migrations\" WHERE \"finished_at\" IS NOT NULL AND \"rolled_back_at\" IS NULL;");
   if (appliedCount !== EXPECTED_MIGRATIONS) {
     fail(`迁移数量异常: 实际 ${appliedCount}，迁移目录 ${EXPECTED_MIGRATIONS}`);
   }
@@ -967,13 +967,13 @@ async function main() {
 
   console.log("== 3. 二次部署幂等（已迁移库升级路径） ==");
   const countsBefore = {
-    tenants: readCount("SELECT COUNT(*) FROM `Tenant`;"),
-    orders: readCount("SELECT COUNT(*) FROM `rental_orders`;")
+    tenants: readCount("SELECT COUNT(*) FROM \"Tenant\";"),
+    orders: readCount("SELECT COUNT(*) FROM \"rental_orders\";")
   };
   const secondDeploy = deploy();
   if (secondDeploy.status !== 0) fail("二次 migrate deploy 失败", `${secondDeploy.stdout || ""}${secondDeploy.stderr || ""}`);
   assert.deepEqual(
-    { tenants: readCount("SELECT COUNT(*) FROM `Tenant`;"), orders: readCount("SELECT COUNT(*) FROM `rental_orders`;") },
+    { tenants: readCount("SELECT COUNT(*) FROM \"Tenant\";"), orders: readCount("SELECT COUNT(*) FROM \"rental_orders\";") },
     countsBefore,
     "二次部署不得改变数据"
   );
@@ -997,25 +997,25 @@ async function main() {
     }
   }
   const seedCounts = {
-    tenants: readCount("SELECT COUNT(*) FROM `Tenant`;"),
-    users: readCount("SELECT COUNT(*) FROM `User`;"),
-    orders: readCount("SELECT COUNT(*) FROM `rental_orders`;"),
-    ordersWithCharges: readCount("SELECT COUNT(*) FROM `rental_orders` WHERE JSON_LENGTH(`chargeLines`) > 0;")
+    tenants: readCount("SELECT COUNT(*) FROM \"Tenant\";"),
+    users: readCount("SELECT COUNT(*) FROM \"User\";"),
+    orders: readCount("SELECT COUNT(*) FROM \"rental_orders\";"),
+    ordersWithCharges: readCount("SELECT COUNT(*) FROM \"rental_orders\" WHERE JSON_LENGTH(\"chargeLines\") > 0;")
   };
   assert.equal(seedCounts.tenants, 3, "Seed 后租户数");
   assert.equal(
-    readCount("SELECT COUNT(DISTINCT `categoryCode`) FROM `business_workspaces` WHERE `tenantId`='tenant_001' AND `status`='ACTIVE';"),
+    readCount("SELECT COUNT(DISTINCT \"categoryCode\") FROM \"business_workspaces\" WHERE \"tenantId\"='tenant_001' AND \"status\"='ACTIVE';"),
     4,
     "demo 租户必须具备四个启用品类空间"
   );
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `workspace_members` WHERE `tenantId`='tenant_001';"),
-    readCount("SELECT COUNT(*) FROM `User` WHERE `tenantId`='tenant_001';") * 4,
+    readCount("SELECT COUNT(*) FROM \"workspace_members\" WHERE \"tenantId\"='tenant_001';"),
+    readCount("SELECT COUNT(*) FROM \"User\" WHERE \"tenantId\"='tenant_001';") * 4,
     "demo 的每个账号都必须加入四个测试空间"
   );
   ok(`双 Seed 各执行两次，计数稳定: ${JSON.stringify(seedCounts)}`);
 
-  const sampleTenantId = readScalar("SELECT `id` FROM `Tenant` ORDER BY `id` LIMIT 1;");
+  const sampleTenantId = readScalar("SELECT \"id\" FROM \"Tenant\" ORDER BY \"id\" LIMIT 1;");
   if (!sampleTenantId) fail("无法取 Seed 租户用于存量报价构造");
   const retiredTables = ["StoreRentalOrder", "FeeItem", "OrderNotificationRecord", "OrderOperationRecord"];
   const legacyTablesExist = retiredTables.filter((table) => readCount(
@@ -1035,7 +1035,7 @@ async function main() {
     deposit: 500
   };
   const legacyWorkspaceId = readScalar(
-    `SELECT \`id\` FROM \`business_workspaces\` WHERE \`tenantId\`='${legacyQuoteBase.tenantId}' ORDER BY \`createdAt\` LIMIT 1;`
+    `SELECT "id" FROM "business_workspaces" WHERE "tenantId"='${legacyQuoteBase.tenantId}' ORDER BY "createdAt" LIMIT 1;`
   );
   const legacyRows = [
     { id: "e2e_legacy_q_preauth", mode: "preauthorization" },
@@ -1044,28 +1044,28 @@ async function main() {
   ];
   for (const row of legacyRows) {
     const ruleSnapshot = row.mode
-      ? `JSON_OBJECT('payment', JSON_OBJECT('depositMode', '${row.mode}', 'timing', 'order', 'preauthorizationRequired', false, 'unpaidHoldMinutes', 15))`
-      : `JSON_OBJECT('payment', JSON_OBJECT('timing', 'order'))`;
-    mysqlQuery(`
-      INSERT INTO \`rental_quotes\`
-        (\`id\`, \`tenantId\`, \`workspaceId\`, \`quoteNo\`, \`categoryCode\`, \`request\`, \`chargeLines\`,
-         \`rentalAmount\`, \`discountAmount\`, \`couponAmount\`, \`serviceAmount\`, \`fulfillmentAmount\`,
-         \`depositAmount\`, \`preAuthAmount\`, \`payableAmount\`, \`receivableAmount\`,
-         \`pricingPlanVersion\`, \`ruleVersion\`, \`ruleSnapshot\`, \`appliedDiscountPlanIds\`, \`expiresAt\`, \`createdAt\`)
+      ? `jsonb_build_object('payment', jsonb_build_object('depositMode', '${row.mode}', 'timing', 'order', 'preauthorizationRequired', false, 'unpaidHoldMinutes', 15))`
+      : `jsonb_build_object('payment', jsonb_build_object('timing', 'order'))`;
+    postgresQuery(`
+      INSERT INTO "rental_quotes"
+        ("id", "tenantId", "workspaceId", "quoteNo", "categoryCode", "request", "chargeLines",
+         "rentalAmount", "discountAmount", "couponAmount", "serviceAmount", "fulfillmentAmount",
+         "depositAmount", "preAuthAmount", "payableAmount", "receivableAmount",
+         "pricingPlanVersion", "ruleVersion", "ruleSnapshot", "appliedDiscountPlanIds", "expiresAt", "createdAt")
       VALUES
         ('${row.id}', '${legacyQuoteBase.tenantId}', '${legacyWorkspaceId}', '${row.id}', 'VEHICLE',
-         JSON_OBJECT(), JSON_ARRAY(), ${legacyQuoteBase.payable}, 0, 0, 0, 0,
+         jsonb_build_object(), jsonb_build_array(), ${legacyQuoteBase.payable}, 0, 0, 0, 0,
          ${legacyQuoteBase.deposit}, 0, ${legacyQuoteBase.payable}, ${legacyQuoteBase.payable + legacyQuoteBase.deposit},
-         '1.0', '1.0', ${ruleSnapshot}, JSON_ARRAY(), NOW(3), NOW(3));
+         '1.0', '1.0', ${ruleSnapshot}, jsonb_build_array(), CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3));
     `);
   }
   // 回退两条纠正迁移，再重新 deploy，证明是迁移链做的分类与金额隔离。
-  mysqlQuery("DELETE FROM `_prisma_migrations` WHERE `migration_name` IN ('20260827000900_fix_legacy_deposit_preauth_receivable','20260828000200_preserve_unverified_legacy_security_amount');");
-  mysqlQuery(`
-    ALTER TABLE \`rental_quotes\` DROP COLUMN \`legacyDepositUnverifiedAmount\`;
-    ALTER TABLE \`rental_orders\` DROP COLUMN \`legacyDepositUnverifiedAmount\`;
-    ALTER TABLE \`rental_quotes\` DROP COLUMN \`legacyDepositUnverified\`;
-    ALTER TABLE \`rental_orders\` DROP COLUMN \`legacyDepositUnverified\`;
+  postgresQuery("DELETE FROM \"_prisma_migrations\" WHERE \"migration_name\" IN ('20260827000900_fix_legacy_deposit_preauth_receivable','20260828000200_preserve_unverified_legacy_security_amount');");
+  postgresQuery(`
+    ALTER TABLE "rental_quotes" DROP COLUMN "legacyDepositUnverifiedAmount";
+    ALTER TABLE "rental_orders" DROP COLUMN "legacyDepositUnverifiedAmount";
+    ALTER TABLE "rental_quotes" DROP COLUMN "legacyDepositUnverified";
+    ALTER TABLE "rental_orders" DROP COLUMN "legacyDepositUnverified";
   `);
   const reclassifyDeploy = deploy();
   if (reclassifyDeploy.status !== 0) {
@@ -1073,7 +1073,7 @@ async function main() {
   }
   // ①预授权口径：金额搬到 preAuthAmount，押金归 0，实收回落为应付（冻结不是实收）。
   const preauthRow = readRow(
-    "SELECT `depositAmount`, `preAuthAmount`, `receivableAmount`, `legacyDepositUnverified` FROM `rental_quotes` WHERE `id`='e2e_legacy_q_preauth';"
+    "SELECT \"depositAmount\", \"preAuthAmount\", \"receivableAmount\", \"legacyDepositUnverified\" FROM \"rental_quotes\" WHERE \"id\"='e2e_legacy_q_preauth';"
   );
   assert.equal(Number(preauthRow.depositAmount), 0, `预授权口径的存量押金必须归 0: ${preauthRow.depositAmount}`);
   assert.equal(Number(preauthRow.preAuthAmount), legacyQuoteBase.deposit, `金额必须搬到预授权额度: ${preauthRow.preAuthAmount}`);
@@ -1081,7 +1081,7 @@ async function main() {
   assert.equal(Number(preauthRow.legacyDepositUnverified), 0, "口径明确的记录不应被标为待确认");
   // ②固定押金口径：原值本就正确，不得被改动。
   const fixedRow = readRow(
-    "SELECT `depositAmount`, `preAuthAmount`, `receivableAmount`, `legacyDepositUnverified` FROM `rental_quotes` WHERE `id`='e2e_legacy_q_fixed';"
+    "SELECT \"depositAmount\", \"preAuthAmount\", \"receivableAmount\", \"legacyDepositUnverified\" FROM \"rental_quotes\" WHERE \"id\"='e2e_legacy_q_fixed';"
   );
   assert.equal(Number(fixedRow.depositAmount), legacyQuoteBase.deposit, `固定押金口径的押金不得被搬走: ${fixedRow.depositAmount}`);
   assert.equal(Number(fixedRow.preAuthAmount), 0, `固定押金口径不得凭空产生预授权额度: ${fixedRow.preAuthAmount}`);
@@ -1093,7 +1093,7 @@ async function main() {
   assert.equal(Number(fixedRow.legacyDepositUnverified), 0, "固定押金口径不应被标为待确认");
   // ③无法判定：标记待确认，且该笔不得计入实收。
   const unknownRow = readRow(
-    "SELECT `depositAmount`, `preAuthAmount`, `receivableAmount`, `legacyDepositUnverified`, `legacyDepositUnverifiedAmount` FROM `rental_quotes` WHERE `id`='e2e_legacy_q_unknown';"
+    "SELECT \"depositAmount\", \"preAuthAmount\", \"receivableAmount\", \"legacyDepositUnverified\", \"legacyDepositUnverifiedAmount\" FROM \"rental_quotes\" WHERE \"id\"='e2e_legacy_q_unknown';"
   );
   assert.equal(Number(unknownRow.legacyDepositUnverified), 1, `无法判定归属的记录必须标为待确认: ${unknownRow.legacyDepositUnverified}`);
   assert.equal(
@@ -1106,7 +1106,7 @@ async function main() {
   // 清掉这三条人造存量行：它们会让该经营空间的业务配置快照变成"非空"，
   // 启动时就不再生成样例默认价格，后续第 9 节的报价会因"没有可用定价计划"而失败。
   // 断言已全部完成，删除不影响本节结论。
-  mysqlQuery("DELETE FROM `rental_quotes` WHERE `id` IN ('e2e_legacy_q_preauth','e2e_legacy_q_fixed','e2e_legacy_q_unknown');");
+  postgresQuery("DELETE FROM \"rental_quotes\" WHERE \"id\" IN ('e2e_legacy_q_preauth','e2e_legacy_q_fixed','e2e_legacy_q_unknown');");
   ok("旧库存量押金/预授权混口径经纠正迁移重新分类：预授权搬到额度、固定押金保留、无法判定金额独立隔离");
   await maybeStopAfter("baseline");
 
@@ -1130,7 +1130,7 @@ async function main() {
   );
   ok("旧门市仓储不再被 E2E 依赖，当前 Rental Core 作用域不匹配时 fail-closed");
 
-  console.log("== 7. 启动 API（MySQL 模式） ==");
+  console.log("== 7. 启动 API（PostgreSQL 模式） ==");
   const apiLogs = startApi();
   if (!(await waitHealth())) fail("API 启动超时", apiLogs.join("").slice(-2000));
   ok(`API 已启动: ${API_BASE}`);
@@ -1160,8 +1160,8 @@ async function main() {
     assert.equal(activeWrites.status, 0, activeWrites.stderr || activeWrites.stdout);
     console.log(activeWrites.stdout);
     const governanceAdmin = await login("platform", "admin", PLATFORM_PASSWORD);
-    await require("./category-governance-api.cjs")({ request, token: governanceAdmin.accessToken, tenantToken: demo.accessToken, mysqlQuery });
-    await require("./category-preparation-api.cjs")({ request, platformToken: governanceAdmin.accessToken, tenantToken: demo.accessToken, mysqlQuery });
+    await require("./category-governance-api.cjs")({ request, token: governanceAdmin.accessToken, tenantToken: demo.accessToken, postgresQuery });
+    await require("./category-preparation-api.cjs")({ request, platformToken: governanceAdmin.accessToken, tenantToken: demo.accessToken, postgresQuery });
     ok("品类治理真库 API：分权限、独立保存、冲突、不可变发布、并发幂等、停止新开通与既有经营隔离");
     await maybeStopAfter("category-governance-api");
   }
@@ -1934,33 +1934,33 @@ async function main() {
   );
   assert.equal(atomicOrderResponse.status, 201, `RC-02 正常订单创建失败: ${JSON.stringify(atomicOrderResponse.body)}`);
   const atomicOrderId = atomicOrderResponse.body.data.id;
-  assert.equal(readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`id\`='${atomicOrderId}' AND \`quoteId\`='${atomicQuote.id}';`), 1, "订单必须落库");
-  assert.equal(readCount(`SELECT COUNT(*) FROM \`rental_order_lines\` WHERE \`orderId\`='${atomicOrderId}';`), 1, "订单行必须落库");
-  assert.ok(readCount(`SELECT COUNT(*) FROM \`rental_reservations\` WHERE \`orderId\`='${atomicOrderId}';`) > 0, "库存预占必须落库");
-  assert.equal(readScalar(`SELECT \`consumedOrderId\` FROM \`rental_quotes\` WHERE \`id\`='${atomicQuote.id}';`), atomicOrderId, "报价必须关联消费订单");
-  assert.equal(readScalar(`SELECT \`status\` FROM \`rental_customer_coupons\` WHERE \`id\`='${atomicClaim.body.data.id}';`), "locked", "优惠券必须锁定");
-  assert.equal(readScalar(`SELECT \`lockedOrderId\` FROM \`rental_customer_coupons\` WHERE \`id\`='${atomicClaim.body.data.id}';`), atomicOrderId, "优惠券必须关联订单");
+  assert.equal(readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "id"='${atomicOrderId}' AND "quoteId"='${atomicQuote.id}';`), 1, "订单必须落库");
+  assert.equal(readCount(`SELECT COUNT(*) FROM "rental_order_lines" WHERE "orderId"='${atomicOrderId}';`), 1, "订单行必须落库");
+  assert.ok(readCount(`SELECT COUNT(*) FROM "rental_reservations" WHERE "orderId"='${atomicOrderId}';`) > 0, "库存预占必须落库");
+  assert.equal(readScalar(`SELECT "consumedOrderId" FROM "rental_quotes" WHERE "id"='${atomicQuote.id}';`), atomicOrderId, "报价必须关联消费订单");
+  assert.equal(readScalar(`SELECT "status" FROM "rental_customer_coupons" WHERE "id"='${atomicClaim.body.data.id}';`), "locked", "优惠券必须锁定");
+  assert.equal(readScalar(`SELECT "lockedOrderId" FROM "rental_customer_coupons" WHERE "id"='${atomicClaim.body.data.id}';`), atomicOrderId, "优惠券必须关联订单");
   await prepareMockFunding(atomicOrderResponse.body.data, demo.accessToken, `e2e:${atomicOrderId}`);
   ok("RC-02 正常路径：订单、订单行、库存预占、报价消费和优惠券锁定同时提交");
 
   // 确认前券状态若被后台任务/人工修复改走，核销会更新 0 行。订单必须随核销失败
   // 一起回滚，不能留下“折扣订单已确认、券仍可使用”的资金不一致。
-  const atomicOrderStatusBeforeConfirm = readScalar(`SELECT \`status\` FROM \`rental_orders\` WHERE \`id\`='${atomicOrderId}';`);
-  mysqlQuery(`UPDATE \`rental_customer_coupons\` SET \`status\`='claimed' WHERE \`id\`='${atomicClaim.body.data.id}';`);
+  const atomicOrderStatusBeforeConfirm = readScalar(`SELECT "status" FROM "rental_orders" WHERE "id"='${atomicOrderId}';`);
+  postgresQuery(`UPDATE "rental_customer_coupons" SET "status"='claimed' WHERE "id"='${atomicClaim.body.data.id}';`);
   const invalidRedeemConfirm = await request("POST", `/api/rental/v1/orders/${atomicOrderId}/confirm`, {}, demo.accessToken);
   assert.equal(invalidRedeemConfirm.status, 409, `券已不锁定时必须拒绝确认订单: ${JSON.stringify(invalidRedeemConfirm.body)}`);
   assert.equal(
-    readScalar(`SELECT \`status\` FROM \`rental_orders\` WHERE \`id\`='${atomicOrderId}';`),
+    readScalar(`SELECT "status" FROM "rental_orders" WHERE "id"='${atomicOrderId}';`),
     atomicOrderStatusBeforeConfirm,
     "核销零更新时订单状态必须随事务回滚"
   );
-  mysqlQuery(`UPDATE \`rental_customer_coupons\` SET \`status\`='locked' WHERE \`id\`='${atomicClaim.body.data.id}';`);
+  postgresQuery(`UPDATE "rental_customer_coupons" SET "status"='locked' WHERE "id"='${atomicClaim.body.data.id}';`);
   ok("RC-02 核销零更新：拒绝确认并回滚订单状态");
 
   const factCounts = () => ({
-    orders: readCount("SELECT COUNT(*) FROM `rental_orders`;"),
-    lines: readCount("SELECT COUNT(*) FROM `rental_order_lines`;"),
-    reservations: readCount("SELECT COUNT(*) FROM `rental_reservations`;")
+    orders: readCount("SELECT COUNT(*) FROM \"rental_orders\";"),
+    lines: readCount("SELECT COUNT(*) FROM \"rental_order_lines\";"),
+    reservations: readCount("SELECT COUNT(*) FROM \"rental_reservations\";")
   });
   const couponFailureStart = new Date(Date.now() + 20 * 86400000).toISOString();
   const couponFailureEnd = new Date(Date.now() + 22 * 86400000).toISOString();
@@ -1973,7 +1973,7 @@ async function main() {
   assert.equal(couponFailureQuoteResponse.status, 201, `RC-02 锁券失败用报价创建失败: ${JSON.stringify(couponFailureQuoteResponse.body)}`);
   const couponFailureQuote = couponFailureQuoteResponse.body.data;
   const beforeCouponFailure = factCounts();
-  mysqlQuery(`UPDATE \`rental_customer_coupons\` SET \`status\`='expired' WHERE \`id\`='${claim2.body.data.id}';`);
+  postgresQuery(`UPDATE "rental_customer_coupons" SET "status"='expired' WHERE "id"='${claim2.body.data.id}';`);
   const couponFailure = await request(
     "POST",
     "/api/rental/v1/orders",
@@ -1982,9 +1982,9 @@ async function main() {
   );
   assert.equal(couponFailure.status, 409, `数据库券状态变化后必须拒绝下单: ${JSON.stringify(couponFailure.body)}`);
   assert.deepEqual(factCounts(), beforeCouponFailure, "锁券失败后不得遗留订单、订单行或库存预占");
-  assert.equal(readCount(`SELECT COUNT(*) FROM \`rental_quotes\` WHERE \`id\`='${couponFailureQuote.id}' AND \`consumedAt\` IS NULL AND \`consumedOrderId\` IS NULL;`), 1, "锁券失败后报价不得被消费");
-  assert.equal(readScalar(`SELECT \`status\` FROM \`rental_customer_coupons\` WHERE \`id\`='${claim2.body.data.id}';`), "expired", "失败事务不得把不可用券改成 locked");
-  mysqlQuery(`UPDATE \`rental_customer_coupons\` SET \`status\`='claimed' WHERE \`id\`='${claim2.body.data.id}';`);
+  assert.equal(readCount(`SELECT COUNT(*) FROM "rental_quotes" WHERE "id"='${couponFailureQuote.id}' AND "consumedAt" IS NULL AND "consumedOrderId" IS NULL;`), 1, "锁券失败后报价不得被消费");
+  assert.equal(readScalar(`SELECT "status" FROM "rental_customer_coupons" WHERE "id"='${claim2.body.data.id}';`), "expired", "失败事务不得把不可用券改成 locked");
+  postgresQuery(`UPDATE "rental_customer_coupons" SET "status"='claimed' WHERE "id"='${claim2.body.data.id}';`);
   ok("RC-02 锁券失败：订单、订单行、库存预占和报价消费全部回滚");
 
   const quoteFailureStart = new Date(Date.now() + 140 * 86400000).toISOString();
@@ -1998,7 +1998,7 @@ async function main() {
   assert.equal(quoteFailureQuoteResponse.status, 201, `RC-02 失效用报价创建失败: ${JSON.stringify(quoteFailureQuoteResponse.body)}`);
   const quoteFailureQuote = quoteFailureQuoteResponse.body.data;
   const beforeQuoteFailure = factCounts();
-  mysqlQuery(`UPDATE \`rental_quotes\` SET \`expiresAt\`=DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE \`id\`='${quoteFailureQuote.id}';`);
+  postgresQuery(`UPDATE "rental_quotes" SET "expiresAt"=NOW() - INTERVAL '1 minute' WHERE "id"='${quoteFailureQuote.id}';`);
   const quoteFailure = await request(
     "POST",
     "/api/rental/v1/orders",
@@ -2007,7 +2007,7 @@ async function main() {
   );
   assert.equal(quoteFailure.status, 409, `数据库报价过期后必须拒绝下单: ${JSON.stringify(quoteFailure.body)}`);
   assert.deepEqual(factCounts(), beforeQuoteFailure, "报价消费失败后不得遗留订单、订单行或库存预占");
-  assert.equal(readCount(`SELECT COUNT(*) FROM \`rental_quotes\` WHERE \`id\`='${quoteFailureQuote.id}' AND \`consumedAt\` IS NULL AND \`consumedOrderId\` IS NULL;`), 1, "失败报价不得留下消费标记");
+  assert.equal(readCount(`SELECT COUNT(*) FROM "rental_quotes" WHERE "id"='${quoteFailureQuote.id}' AND "consumedAt" IS NULL AND "consumedOrderId" IS NULL;`), 1, "失败报价不得留下消费标记");
   ok("RC-02 报价失效：订单、订单行和库存预占全部回滚");
 
   await stopApi();
@@ -2076,17 +2076,17 @@ async function main() {
     const winningQuoteId = winners[0].body.data.quoteId;
     const losingQuoteId = winningQuoteId === firstQuote.id ? secondQuote.id : firstQuote.id;
     assert.equal(
-      readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`quoteId\` IN ('${firstQuote.id}','${secondQuote.id}');`),
+      readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "quoteId" IN ('${firstQuote.id}','${secondQuote.id}');`),
       1,
       `${label} 不得生成第二张订单`
     );
     assert.equal(
-      readCount(`SELECT COALESCE(SUM(\`quantity\`),0) FROM \`rental_reservations\` WHERE \`orderId\`='${winningOrderId}' AND \`status\`='SOFT';`),
+      readCount(`SELECT COALESCE(SUM("quantity"),0) FROM "rental_reservations" WHERE "orderId"='${winningOrderId}' AND "status"='SOFT';`),
       persistedQuantity,
       `${label} 只能保留成功订单的预占`
     );
     assert.equal(
-      readCount(`SELECT COUNT(*) FROM \`rental_quotes\` WHERE \`id\`='${losingQuoteId}' AND \`consumedAt\` IS NULL AND \`consumedOrderId\` IS NULL;`),
+      readCount(`SELECT COUNT(*) FROM "rental_quotes" WHERE "id"='${losingQuoteId}' AND "consumedAt" IS NULL AND "consumedOrderId" IS NULL;`),
       1,
       `${label} 被拒订单的报价不得被消费`
     );
@@ -2295,7 +2295,7 @@ async function main() {
   assert.equal(noShowOrderResponse.status, 201, `爽约订单创建失败: ${JSON.stringify(noShowOrderResponse.body).slice(0, 300)}`);
   const noShowOrderId = noShowOrderResponse.body.data.id;
   assert.equal(
-    readScalar(`SELECT \`reservedQuantity\` FROM \`rental_service_capacities\` WHERE \`id\`='${noShowCapacity.body.data.id}';`),
+    readScalar(`SELECT "reservedQuantity" FROM "rental_service_capacities" WHERE "id"='${noShowCapacity.body.data.id}';`),
     "1",
     "爽约订单创建后应预留服务容量"
   );
@@ -2306,7 +2306,7 @@ async function main() {
   const noShowConfirmed = await request("POST", `/api/rental/v1/orders/${noShowOrderId}/confirm`, {}, demo.accessToken);
   assert.equal(noShowConfirmed.status, 201, `爽约订单确认失败: ${JSON.stringify(noShowConfirmed.body).slice(0, 300)}`);
   assert.equal(
-    readScalar(`SELECT \`usedQuantity\` FROM \`rental_service_capacities\` WHERE \`id\`='${noShowCapacity.body.data.id}';`),
+    readScalar(`SELECT "usedQuantity" FROM "rental_service_capacities" WHERE "id"='${noShowCapacity.body.data.id}';`),
     "1",
     "订单确认后服务容量应从预留转为已确认占用"
   );
@@ -2327,17 +2327,17 @@ async function main() {
   assert.equal(noShowAsset.status, "available", "确认爽约必须释放已分配但未领取的序列化资产");
   assert.ok(noShowFinal.body.data.reservations.every((row) => row.status === "cancelled"), "确认爽约必须取消全部资源预占");
   assert.equal(
-    readScalar(`SELECT \`reservedQuantity\` FROM \`rental_service_capacities\` WHERE \`id\`='${noShowCapacity.body.data.id}';`),
+    readScalar(`SELECT "reservedQuantity" FROM "rental_service_capacities" WHERE "id"='${noShowCapacity.body.data.id}';`),
     "0",
     "确认爽约必须释放服务容量预留"
   );
   assert.equal(
-    readScalar(`SELECT \`usedQuantity\` FROM \`rental_service_capacities\` WHERE \`id\`='${noShowCapacity.body.data.id}';`),
+    readScalar(`SELECT "usedQuantity" FROM "rental_service_capacities" WHERE "id"='${noShowCapacity.body.data.id}';`),
     "0",
     "确认爽约必须释放服务已确认占用"
   );
   assert.equal(
-    readScalar(`SELECT \`status\` FROM \`rental_service_reservations\` WHERE \`orderId\`='${noShowOrderId}' AND \`serviceId\`='${noShowService.body.data.id}';`),
+    readScalar(`SELECT "status" FROM "rental_service_reservations" WHERE "orderId"='${noShowOrderId}' AND "serviceId"='${noShowService.body.data.id}';`),
     "released",
     "确认爽约必须把服务容量流水标记为 released"
   );
@@ -2351,7 +2351,7 @@ async function main() {
   console.log("== 13. 车辆租户初始化、经营空间与跨租户隔离 ==");
   const platform = await login("platform", "admin", PLATFORM_PASSWORD);
   const vehicleA = await bootstrapTenant(platform.accessToken, "e2e_vehicle_a", "vehicle");
-  const vehicleTenantId = readScalar("SELECT `id` FROM `Tenant` WHERE `code`='e2e_vehicle_a';");
+  const vehicleTenantId = readScalar("SELECT \"id\" FROM \"Tenant\" WHERE \"code\"='e2e_vehicle_a';");
   const tenantAId = vehicleA.tenant.tenantId;
   const vehicleAProfile = await request("GET", "/api/rental/v1/tenant-profile", null, vehicleA.accessToken);
   assert.equal(vehicleAProfile.status, 200, `车辆租户应能读取当前经营空间档案: ${vehicleAProfile.status}`);
@@ -2568,7 +2568,7 @@ async function main() {
 
   console.log("== 15. 工程设备品类深度用例：班次计价、资质拦截与损坏费 ==");
   const construction = await bootstrapTenant(platform.accessToken, "e2e_construction", "construction");
-  const constructionTenantId = readScalar("SELECT `id` FROM `Tenant` WHERE `code`='e2e_construction';");
+  const constructionTenantId = readScalar("SELECT \"id\" FROM \"Tenant\" WHERE \"code\"='e2e_construction';");
   const constructionProfile = (await request("GET", "/api/rental/v1/tenant-profile", null, construction.accessToken)).body.data;
   assert.equal(constructionProfile.categoryCode, "construction");
   const constructionLocation = await configureRentalTestLocation(construction.accessToken, "warehouse");
@@ -2733,7 +2733,7 @@ async function main() {
   assert.equal(pricePlan.status, 201, `阶梯价格计划创建失败: ${JSON.stringify(pricePlan.body).slice(0, 200)}`);
   // 阶梯与封顶必须真的落库，否则重启后报价无从复算。
   const persistedRates = JSON.parse(
-    readScalar(`SELECT \`rates\` FROM \`rental_pricing_plans\` WHERE \`id\`='${pricePlan.body.data.id}';`)
+    readScalar(`SELECT "rates" FROM "rental_pricing_plans" WHERE "id"='${pricePlan.body.data.id}';`)
   );
   assert.equal(persistedRates[0].tiers.length, 2, "阶梯档位必须落库");
   assert.equal(persistedRates[0].maxAmount, 600, "封顶价必须落库");
@@ -2896,7 +2896,7 @@ async function main() {
     id: lockPlan.body.data.id, ...lockPlanPayload(500, "锁价用例：验证已启用计划不可直接覆盖")
   }, construction.accessToken);
   assert.equal(forbiddenOverwrite.status, 409, "普通保存不能覆盖已启用价格");
-  assert.equal(JSON.parse(readScalar(`SELECT \`rates\` FROM \`rental_pricing_plans\` WHERE \`id\`='${lockPlan.body.data.id}';`))[0].baseAmount, 100, "拒绝覆盖须保留原价格事实");
+  assert.equal(JSON.parse(readScalar(`SELECT "rates" FROM "rental_pricing_plans" WHERE "id"='${lockPlan.body.data.id}';`))[0].baseAmount, 100, "拒绝覆盖须保留原价格事实");
   // 已启用计划不能普通编辑覆盖；用正式调价草稿→确认产生新空间版本。
   const repriceDraft = await request("POST", `/api/rental/v1/pricing-plans/${lockPlan.body.data.id}/adjustments`, {
     code: "E2E-LOCK-REPRICE", name: "E2E 锁价调价",
@@ -2999,7 +2999,7 @@ async function main() {
   const expiredBackfill = await request("POST", "/api/rental/v1/pricing-plans",
     { ...expiredPlanInput, status: "enabled" }, construction.accessToken);
   assert.equal(expiredBackfill.status, 409, "不得经普通接口倒插已启用的历史价格版本");
-  assert.equal(readCount("SELECT COUNT(*) FROM `rental_pricing_plans` WHERE `code`='E2E-PRICE-EXPIRED';"), 0,
+  assert.equal(readCount("SELECT COUNT(*) FROM \"rental_pricing_plans\" WHERE \"code\"='E2E-PRICE-EXPIRED';"), 0,
     "拒绝倒插不能遗留价格计划");
   // 在一次性专用库构造既有历史事实，验证过期过滤；不是生产写入路径或倒插发布成功。
   const expiredPlan = await request(
@@ -3010,7 +3010,7 @@ async function main() {
   );
   assert.equal(expiredPlan.status, 201, `过期计划草稿夹具创建失败: ${JSON.stringify(expiredPlan.body).slice(0, 200)}`);
   assert.match(expiredPlan.body.data.id, /^[A-Za-z0-9_-]+$/u, "历史夹具标识必须可安全用于专用库查询");
-  mysqlQuery(`UPDATE \`rental_pricing_plans\` SET \`status\`='enabled' WHERE \`id\`='${expiredPlan.body.data.id}';`);
+  postgresQuery(`UPDATE "rental_pricing_plans" SET "status"='enabled' WHERE "id"='${expiredPlan.body.data.id}';`);
   const expiredQuote = await request(
     "POST",
     "/api/rental/v1/quotes",
@@ -3207,7 +3207,7 @@ async function main() {
   assert.equal(multiplePlan.status, 201, `倍数押金计划创建失败: ${JSON.stringify(multiplePlan.body).slice(0, 200)}`);
   assert.equal(
     JSON.parse(
-      readScalar(`SELECT \`rates\` FROM \`rental_pricing_plans\` WHERE \`id\`='${multiplePlan.body.data.id}';`)
+      readScalar(`SELECT "rates" FROM "rental_pricing_plans" WHERE "id"='${multiplePlan.body.data.id}';`)
     )[0].depositMultiple,
     1.5,
     "押金倍数必须落库"
@@ -3315,12 +3315,12 @@ async function main() {
   assert.equal(preauthQuote.payableAmount, 200, `应付不应含押金或预授权：实际 ${preauthQuote.payableAmount}`);
   // 落库校验：两个字段都要真的写进 rental_quotes。
   assert.equal(
-    Number(readScalar(`SELECT \`preAuthAmount\` FROM \`rental_quotes\` WHERE \`id\`='${preauthQuote.id}';`)),
+    Number(readScalar(`SELECT "preAuthAmount" FROM "rental_quotes" WHERE "id"='${preauthQuote.id}';`)),
     200,
     "预授权额度必须落库"
   );
   assert.equal(
-    Number(readScalar(`SELECT \`depositAmount\` FROM \`rental_quotes\` WHERE \`id\`='${preauthQuote.id}';`)),
+    Number(readScalar(`SELECT "depositAmount" FROM "rental_quotes" WHERE "id"='${preauthQuote.id}';`)),
     0,
     "预授权模式下库中押金必须为 0"
   );
@@ -3415,12 +3415,12 @@ async function main() {
   assert.equal(dpBoth.chargeLines.filter((r) => r.type === "deposit").length, 1, "应有一条押金明细");
   assert.equal(dpBoth.chargeLines.filter((r) => r.type === "preauthorization").length, 1, "应有一条预授权明细");
   assert.equal(
-    Number(readScalar(`SELECT \`depositAmount\` FROM \`rental_quotes\` WHERE \`id\`='${dpBoth.id}';`)),
+    Number(readScalar(`SELECT "depositAmount" FROM "rental_quotes" WHERE "id"='${dpBoth.id}';`)),
     200,
     "同时存在时押金必须落库"
   );
   assert.equal(
-    Number(readScalar(`SELECT \`preAuthAmount\` FROM \`rental_quotes\` WHERE \`id\`='${dpBoth.id}';`)),
+    Number(readScalar(`SELECT "preAuthAmount" FROM "rental_quotes" WHERE "id"='${dpBoth.id}';`)),
     500,
     "同时存在时预授权必须落库"
   );
@@ -3495,7 +3495,7 @@ async function main() {
   assert.equal(ffPlan.status, 201, `履约费计划创建失败: ${JSON.stringify(ffPlan.body).slice(0, 250)}`);
   assert.equal(
     JSON.parse(
-      readScalar(`SELECT \`fulfillmentFees\` FROM \`rental_pricing_plans\` WHERE \`id\`='${ffPlan.body.data.id}';`)
+      readScalar(`SELECT "fulfillmentFees" FROM "rental_pricing_plans" WHERE "id"='${ffPlan.body.data.id}';`)
     ).length,
     2,
     "履约费配置必须落库，否则重启后报价不可复算"
@@ -3601,7 +3601,7 @@ async function main() {
 
   // ④ 费率快照：报价必须固化命中的费率，复算不能依赖计划仍以该版本存在。
   const snapshotRates = JSON.parse(
-    readScalar(`SELECT \`rateSnapshot\` FROM \`rental_quotes\` WHERE \`id\`='${sameLocation.id}';`)
+    readScalar(`SELECT "rateSnapshot" FROM "rental_quotes" WHERE "id"='${sameLocation.id}';`)
   );
   assert.equal(snapshotRates.length, 1, "报价必须固化命中的费率");
   assert.equal(snapshotRates[0].baseAmount, 100, "费率快照必须含基础价");
@@ -3633,7 +3633,7 @@ async function main() {
     construction.accessToken
   );
   assert.equal(bumped.status, 409, "已启用计划不可通过普通保存覆盖");
-  assert.equal(JSON.parse(readScalar(`SELECT \`rates\` FROM \`rental_pricing_plans\` WHERE \`id\`='${ffPlan.body.data.id}';`))[0].baseAmount, 100, "拒绝覆盖后原计划费率必须不变");
+  assert.equal(JSON.parse(readScalar(`SELECT "rates" FROM "rental_pricing_plans" WHERE "id"='${ffPlan.body.data.id}';`))[0].baseAmount, 100, "拒绝覆盖后原计划费率必须不变");
   const ffAdjustment = await request("POST", `/api/rental/v1/pricing-plans/${ffPlan.body.data.id}/adjustments`, {
     code: "E2E-FF-REPRICE", name: "E2E 履约报价锁价调价",
     changes: [{ itemGroupId: priceGroupId, unit: "calendar_day", op: "set_base", value: 999 }],
@@ -3655,7 +3655,7 @@ async function main() {
   assert.equal(
     Number(
       JSON.parse(
-        readScalar(`SELECT \`rateSnapshot\` FROM \`rental_quotes\` WHERE \`id\`='${sameLocation.id}';`)
+        readScalar(`SELECT "rateSnapshot" FROM "rental_quotes" WHERE "id"='${sameLocation.id}';`)
       )[0].baseAmount
     ),
     100,
@@ -3740,7 +3740,7 @@ async function main() {
   );
   // 落库校验：合计要真的写进 rental_quotes，不能只存在于响应里。
   assert.equal(
-    Number(readScalar(`SELECT \`fulfillmentAmount\` FROM \`rental_quotes\` WHERE \`id\`='${sameLocation.id}';`)),
+    Number(readScalar(`SELECT "fulfillmentAmount" FROM "rental_quotes" WHERE "id"='${sameLocation.id}';`)),
     60,
     "履约费合计必须落库"
   );
@@ -3795,8 +3795,8 @@ async function main() {
   assert.equal(switched.status, 200, `切换营业时区失败: ${JSON.stringify(switched.body).slice(0, 200)}`);
   assert.equal(
     readScalar(
-      "SELECT JSON_UNQUOTE(JSON_EXTRACT(`settings`,'$.calendar.timeZone')) FROM `rental_tenant_business_settings` " +
-        `WHERE \`tenantId\`='${construction.tenant.tenantId}';`
+      "SELECT JSON_UNQUOTE(JSON_EXTRACT(\"settings\",'$.calendar.timeZone')) FROM \"rental_tenant_business_settings\" " +
+        `WHERE "tenantId"='${construction.tenant.tenantId}';`
     ),
     "UTC",
     "营业时区必须落库，否则重启后回退且报价随之改变"
@@ -3864,9 +3864,9 @@ async function main() {
   assert.equal(publishClosed.status, 201, `发布 ${closedYear} 年日历失败: ${JSON.stringify(publishClosed.body).slice(0, 200)}`);
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `rental_business_calendars` WHERE `tenantId`='" +
+      "SELECT COUNT(*) FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
         construction.tenant.tenantId +
-        `' AND \`year\`=${closedYear} AND \`status\`='published';`
+        `' AND "year"=${closedYear} AND "status"='published';`
     ),
     1,
     "停业日所在年度日历必须已发布，否则报价读不到它"
@@ -3949,7 +3949,7 @@ async function main() {
   );
   // 落库校验：只存在响应里不算保存。
   const persistedSnap = JSON.parse(
-    readScalar(`SELECT \`calendarSnapshot\` FROM \`rental_quotes\` WHERE \`id\`='${across.body.data.id}';`)
+    readScalar(`SELECT "calendarSnapshot" FROM "rental_quotes" WHERE "id"='${across.body.data.id}';`)
   );
   assert.equal(persistedSnap.length, snap.length, "逐日依据必须落库，条数应与响应一致");
 
@@ -4140,9 +4140,9 @@ async function main() {
   //     早前是无条件 `dayMap.set()`，于是每次重导都会把运营的调整连同调整原因
   //     一起抹掉，且毫无提示。此处该日期当前是人工覆盖（系数 3）。
   const draftCountBeforeReimport = readCount(
-    "SELECT COUNT(*) FROM `rental_business_calendars` WHERE `tenantId`='" +
+    "SELECT COUNT(*) FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
       construction.tenant.tenantId +
-      `' AND \`year\`=${closedYear} AND \`status\`='draft';`
+      `' AND "year"=${closedYear} AND "status"='draft';`
   );
   // 官方修订形成**新的来源版本**（需求 4.5.2），空间再引用新版本。
   const reimportVersion = await registerOfficialVersion(
@@ -4198,9 +4198,9 @@ async function main() {
   assert.equal(reimportAgain.status, 201, "第三次应用来源版本失败");
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `rental_business_calendars` WHERE `tenantId`='" +
+      "SELECT COUNT(*) FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
         construction.tenant.tenantId +
-        `' AND \`year\`=${closedYear} AND \`status\`='draft';`
+        `' AND "year"=${closedYear} AND "status"='draft';`
     ),
     draftCountBeforeReimport,
     "连续导入只能原地更新同一个草稿，不能每次都新建一个版本"
@@ -4273,17 +4273,17 @@ async function main() {
   // 审计必须落进独立表，不能只在内存里，也不能再塞回年度日历 JSON。
   assert.ok(
     readCount(
-      "SELECT COUNT(*) FROM `rental_calendar_override_audits` WHERE `tenantId`='" +
+      "SELECT COUNT(*) FROM \"rental_calendar_override_audits\" WHERE \"tenantId\"='" +
         construction.tenant.tenantId +
-        `' AND \`year\`=${closedYear};`
+        `' AND "year"=${closedYear};`
     ) >= 2,
     "覆盖审计流水必须落进独立审计表"
   );
   assert.equal(
     readScalar(
-      "SELECT IFNULL(JSON_LENGTH(`overrideAudits`), 'NULL') FROM `rental_business_calendars` WHERE `tenantId`='" +
+      "SELECT IFNULL(JSON_LENGTH(\"overrideAudits\"), 'NULL') FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
         construction.tenant.tenantId +
-        `' AND \`year\`=${closedYear} AND \`status\`='draft';`
+        `' AND "year"=${closedYear} AND "status"='draft';`
     ),
     "NULL",
     "审计不得再双写回年度日历 JSON（那条路径有 500 条截断）"
@@ -4318,15 +4318,15 @@ async function main() {
   //    处于「没有已发布日历」的状态，报价会静默回落到周模板。
   const calRows = (statusFilter) =>
     readCount(
-      "SELECT COUNT(*) FROM `rental_business_calendars` WHERE `tenantId`='" +
+      "SELECT COUNT(*) FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
         construction.tenant.tenantId +
-        `' AND \`year\`=${closedYear}` +
-        (statusFilter ? ` AND \`status\`='${statusFilter}'` : "")
+        `' AND "year"=${closedYear}` +
+        (statusFilter ? ` AND "status"='${statusFilter}'` : "")
     );
   const publishedVersionBefore = readScalar(
-    "SELECT `version` FROM `rental_business_calendars` WHERE `tenantId`='" +
+    "SELECT \"version\" FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
       construction.tenant.tenantId +
-      `' AND \`year\`=${closedYear} AND \`status\`='published';`
+      `' AND "year"=${closedYear} AND "status"='published';`
   );
   assert.ok(publishedVersionBefore, "前置条件：该年度应已有已发布版本");
   assert.equal(calRows("published"), 1, "每个空间每个年度只能有一个已发布版本");
@@ -4352,9 +4352,9 @@ async function main() {
   assert.equal(editAfterPublish.status, 200, `编辑已发布日历失败: ${JSON.stringify(editAfterPublish.body).slice(0, 200)}`);
   assert.equal(
     readScalar(
-      "SELECT `version` FROM `rental_business_calendars` WHERE `tenantId`='" +
+      "SELECT \"version\" FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
         construction.tenant.tenantId +
-        `' AND \`year\`=${closedYear} AND \`status\`='published';`
+        `' AND "year"=${closedYear} AND "status"='published';`
     ),
     publishedVersionBefore,
     "编辑已发布日历不得改动已发布版本本身（需求 4.5.7：已发布版本不可直接修改）"
@@ -4382,27 +4382,27 @@ async function main() {
   );
   assert.notEqual(
     readScalar(
-      "SELECT `version` FROM `rental_business_calendars` WHERE `tenantId`='" +
+      "SELECT \"version\" FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
         construction.tenant.tenantId +
-        `' AND \`year\`=${closedYear} AND \`status\`='published';`
+        `' AND "year"=${closedYear} AND "status"='published';`
     ),
     publishedVersionBefore,
     "发布后当前已发布版本应是新版本"
   );
   assert.equal(
     readScalar(
-      "SELECT `previousVersion` FROM `rental_business_calendars` WHERE `tenantId`='" +
+      "SELECT \"previousVersion\" FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
         construction.tenant.tenantId +
-        `' AND \`year\`=${closedYear} AND \`status\`='published';`
+        `' AND "year"=${closedYear} AND "status"='published';`
     ),
     publishedVersionBefore,
     "发布记录必须能追溯上一版本号（需求 4.5.7）"
   );
   assert.ok(
     readScalar(
-      "SELECT `publishedBy` FROM `rental_business_calendars` WHERE `tenantId`='" +
+      "SELECT \"publishedBy\" FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
         construction.tenant.tenantId +
-        `' AND \`year\`=${closedYear} AND \`status\`='published';`
+        `' AND "year"=${closedYear} AND "status"='published';`
     ),
     "发布记录必须保存发布人"
   );
@@ -4411,9 +4411,9 @@ async function main() {
   // 发布记录必须带变更原因与相对上一版本的日期差异（需求 4.5.7）。
   assert.equal(
     readScalar(
-      "SELECT `changeReason` FROM `rental_business_calendars` WHERE `tenantId`='" +
+      "SELECT \"changeReason\" FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
         construction.tenant.tenantId +
-        `' AND \`year\`=${closedYear} AND \`status\`='published';`
+        `' AND "year"=${closedYear} AND "status"='published';`
     ),
     "E2E 版本历史验证发布",
     "发布记录必须保存变更原因"
@@ -4423,20 +4423,20 @@ async function main() {
   // 而不是让 readCount 抛"无数字结果"——那条报错读不出真正的缺陷。
   assert.ok(
     readCount(
-      "SELECT COALESCE(JSON_LENGTH(JSON_EXTRACT(`publishDiff`, '$.changed')), 0) " +
-        "+ COALESCE(JSON_LENGTH(JSON_EXTRACT(`publishDiff`, '$.added')), 0) " +
-        "FROM `rental_business_calendars` WHERE `tenantId`='" +
+      "SELECT COALESCE(JSON_LENGTH(JSON_EXTRACT(\"publishDiff\", '$.changed')), 0) " +
+        "+ COALESCE(JSON_LENGTH(JSON_EXTRACT(\"publishDiff\", '$.added')), 0) " +
+        "FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
         construction.tenant.tenantId +
-        `' AND \`year\`=${closedYear} AND \`status\`='published';`
+        `' AND "year"=${closedYear} AND "status"='published';`
     ) > 0,
     "发布记录必须保存相对上一版本的日期差异"
   );
   // 被替代的那条必须有替代时间：只改 status 不记时间，无法判断替代发生在哪次发布。
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `rental_business_calendars` WHERE `tenantId`='" +
+      "SELECT COUNT(*) FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
         construction.tenant.tenantId +
-        `' AND \`year\`=${closedYear} AND \`status\`='superseded' AND \`supersededAt\` IS NULL;`
+        `' AND "year"=${closedYear} AND "status"='superseded' AND "supersededAt" IS NULL;`
     ),
     0,
     "所有已被替代的版本都必须记录替代时间"
@@ -4476,15 +4476,15 @@ async function main() {
   );
   assert.equal(probeBase.status, 201, `原子性前置发布失败: ${JSON.stringify(probeBase.body).slice(0, 200)}`);
   const versionBeforeAtomic = readScalar(
-    "SELECT `version` FROM `rental_business_calendars` WHERE `tenantId`='" +
+    "SELECT \"version\" FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
       construction.tenant.tenantId +
-      `' AND \`year\`=${closedYear} AND \`status\`='published';`
+      `' AND "year"=${closedYear} AND "status"='published';`
   );
   const supersededBeforeAtomic = calRows("superseded");
 
-  mysqlQuery(
-    "ALTER TABLE `rental_business_calendars` ADD CONSTRAINT `e2e_block_probe_supersede` " +
-      `CHECK (NOT (\`status\` = 'superseded' AND \`changeReason\` = '${atomicProbeReason}'));`
+  postgresQuery(
+    "ALTER TABLE \"rental_business_calendars\" ADD CONSTRAINT \"e2e_block_probe_supersede\" " +
+      `CHECK (NOT ("status" = 'superseded' AND "changeReason" = '${atomicProbeReason}'));`
   );
   try {
     await editForProbe(`${closedYear}-09-17`, "E2E 原子性触发");
@@ -4500,9 +4500,9 @@ async function main() {
     assert.equal(calRows("published"), 1, "发布第二步失败后仍只能有一个已发布版本");
     assert.equal(
       readScalar(
-        "SELECT `version` FROM `rental_business_calendars` WHERE `tenantId`='" +
+        "SELECT \"version\" FROM \"rental_business_calendars\" WHERE \"tenantId\"='" +
           construction.tenant.tenantId +
-          `' AND \`year\`=${closedYear} AND \`status\`='published';`
+          `' AND "year"=${closedYear} AND "status"='published';`
       ),
       versionBeforeAtomic,
       "发布第二步失败后当前已发布版本必须仍是原版本，新版本不得留在库里"
@@ -4510,7 +4510,7 @@ async function main() {
     assert.equal(calRows("superseded"), supersededBeforeAtomic, "发布失败不得产生新的已被替代版本");
     assert.equal(calRows("draft"), 1, "发布失败后草稿必须原样保留，否则这次编辑就白丢了");
   } finally {
-    mysqlQuery("ALTER TABLE `rental_business_calendars` DROP CONSTRAINT `e2e_block_probe_supersede`;");
+    postgresQuery("ALTER TABLE \"rental_business_calendars\" DROP CONSTRAINT \"e2e_block_probe_supersede\";");
   }
   // 约束移除后重发必须成功，证明失败只是被注入的，服务状态没有被搞坏。
   const recovered = await request(
@@ -4696,7 +4696,7 @@ async function main() {
   );
   // 提示随报价落库：直接查库，证明 upsertQuote 写映射真的带上了它，而不只是创建响应里的临时值。
   const persistedWarnings = readScalar(
-    `SELECT JSON_EXTRACT(\`calendarWarnings\`, '$') FROM \`rental_quotes\` WHERE \`id\`='${futureQuote.body.data.id}';`
+    `SELECT JSON_EXTRACT("calendarWarnings", '$') FROM "rental_quotes" WHERE "id"='${futureQuote.body.data.id}';`
   );
   assert.ok(
     persistedWarnings && persistedWarnings.includes("2028"),
@@ -4749,7 +4749,7 @@ async function main() {
 
   // 已发布版本不得作废：否则该年度回落周模板且没有替代记录，历史报价无从解释。
   const published2027Version = readScalar(
-    `SELECT \`version\` FROM \`rental_business_calendars\` WHERE \`tenantId\`='${construction.tenant.tenantId}' AND \`year\`=${closedYear} AND \`status\`='published' LIMIT 1;`
+    `SELECT "version" FROM "rental_business_calendars" WHERE "tenantId"='${construction.tenant.tenantId}' AND "year"=${closedYear} AND "status"='published' LIMIT 1;`
   );
   assert.ok(published2027Version, `前置：${closedYear} 应存在已发布版本供作废拒绝用例: ${published2027Version}`);
   const voidPublished = await request(
@@ -4786,7 +4786,7 @@ async function main() {
   // 作废状态落库，且作废三要素（原因/操作人/时间）都要落库——只查 status 会放过
   // 「operator 未传 → voidedBy 为 NULL」「写映射漏接 → 重启后原因/时间全空」这类审计丢失。
   const persistedVoid = readRow(
-    `SELECT \`status\`, \`voidReason\`, \`voidedBy\`, \`voidedAt\` FROM \`rental_business_calendars\` WHERE \`tenantId\`='${construction.tenant.tenantId}' AND \`year\`=${voidYear} AND \`version\`='${voidDraftVersion}';`
+    `SELECT "status", "voidReason", "voidedBy", "voidedAt" FROM "rental_business_calendars" WHERE "tenantId"='${construction.tenant.tenantId}' AND "year"=${voidYear} AND "version"='${voidDraftVersion}';`
   );
   assert.equal(persistedVoid.status, "void", `作废状态必须落库: ${persistedVoid.status}`);
   assert.equal(persistedVoid.voidReason, "录错年度，弃用该草稿", `作废原因必须落库: ${persistedVoid.voidReason}`);
@@ -4813,12 +4813,12 @@ async function main() {
   );
   assert.equal(afterVoidEdit.status, 200, `作废后编辑应成功: ${afterVoidEdit.status} ${JSON.stringify(afterVoidEdit.body).slice(0, 200)}`);
   const voidRowStillVoid = readRow(
-    `SELECT \`status\`, \`voidReason\` FROM \`rental_business_calendars\` WHERE \`tenantId\`='${construction.tenant.tenantId}' AND \`year\`=${voidYear} AND \`version\`='${voidDraftVersion}';`
+    `SELECT "status", "voidReason" FROM "rental_business_calendars" WHERE "tenantId"='${construction.tenant.tenantId}' AND "year"=${voidYear} AND "version"='${voidDraftVersion}';`
   );
   assert.equal(voidRowStillVoid.status, "void", `作废行不得被后续编辑复活成草稿: ${voidRowStillVoid.status}`);
   assert.equal(voidRowStillVoid.voidReason, "录错年度，弃用该草稿", `作废行的作废原因不得被抹掉: ${voidRowStillVoid.voidReason}`);
   const voidYearVersions = readScalar(
-    `SELECT COUNT(*) FROM \`rental_business_calendars\` WHERE \`tenantId\`='${construction.tenant.tenantId}' AND \`year\`=${voidYear};`
+    `SELECT COUNT(*) FROM "rental_business_calendars" WHERE "tenantId"='${construction.tenant.tenantId}' AND "year"=${voidYear};`
   );
   assert.ok(Number(voidYearVersions) >= 2, `作废后编辑应新增版本而非复用 void 版本: ${voidYearVersions}`);
 
@@ -4939,7 +4939,7 @@ async function main() {
   }, construction.accessToken);
   assert.equal(raceSeed.status, 200, `建并发基线失败: ${raceSeed.status} ${JSON.stringify(raceSeed.body).slice(0, 200)}`);
   const raceBaseRevision = Number(readScalar(
-    `SELECT \`revision\` FROM \`rental_business_calendars\` WHERE \`tenantId\`='${construction.tenant.tenantId}' AND \`year\`=${raceYear} ORDER BY \`revision\` DESC LIMIT 1;`
+    `SELECT "revision" FROM "rental_business_calendars" WHERE "tenantId"='${construction.tenant.tenantId}' AND "year"=${raceYear} ORDER BY "revision" DESC LIMIT 1;`
   ));
   assert.ok(Number.isFinite(raceBaseRevision) && raceBaseRevision > 0, `revision 必须落库并递增: ${raceBaseRevision}`);
   // 两个并发写落在**不同日期**上：无锁实现下两者都会成功，而库里只留后写者那一天。
@@ -5062,7 +5062,7 @@ async function main() {
   assert.ok(flagged, `覆盖受影响日期的未来订单必须被提示: ${JSON.stringify((pv.futureOrders ?? []).map((o) => o.orderNo))}`);
   assert.ok(flagged.affectedDates.includes(previewDate), `提示必须指出重叠的日期: ${JSON.stringify(flagged.affectedDates)}`);
   const orderAfterPreview = readRow(
-    `SELECT \`status\`, \`startAt\`, \`endAt\` FROM \`rental_orders\` WHERE \`id\`='${previewOrder.body.data.id}';`
+    `SELECT "status", "startAt", "endAt" FROM "rental_orders" WHERE "id"='${previewOrder.body.data.id}';`
   );
   assert.equal(orderAfterPreview.status, previewOrder.body.data.status, `预览不得改变订单状态: ${orderAfterPreview.status}`);
   // 预览是只读的：调用它不得把草稿发布掉。
@@ -5148,7 +5148,7 @@ async function main() {
   assert.ok(okSequences.length >= 1, "并发登记至少要有一路成功");
   assert.equal(new Set(okSequences).size, okSequences.length, `并发成功的序号不得重复: ${JSON.stringify(okSequences)}`);
   const concurrentRows = readCount(
-    `SELECT COUNT(*) FROM \`official_calendar_source_versions\` WHERE \`sourceId\`='${snapSourceId}' AND \`year\`=${concurrentYear};`
+    `SELECT COUNT(*) FROM "official_calendar_source_versions" WHERE "sourceId"='${snapSourceId}' AND "year"=${concurrentYear};`
   );
   assert.equal(concurrentRows, okSequences.length, `落库条数必须与成功次数一致: ${concurrentRows} vs ${okSequences.length}`);
 
@@ -5173,7 +5173,7 @@ async function main() {
   // 引用关系必须**落库**：领域对象有值但仓储漏接线时，重启后追溯不出这一年的官方
   // 安排来自哪一版（本仓库历史上多次踩过「schema 有列、落库永远 NULL」）。
   const persistedSourceRef = readRow(
-    `SELECT \`sourceVersionId\`, \`sourceVersion\` FROM \`rental_business_calendars\` WHERE \`tenantId\`='${construction.tenant.tenantId}' AND \`year\`=${snapYear} ORDER BY \`revision\` DESC LIMIT 1;`
+    `SELECT "sourceVersionId", "sourceVersion" FROM "rental_business_calendars" WHERE "tenantId"='${construction.tenant.tenantId}' AND "year"=${snapYear} ORDER BY "revision" DESC LIMIT 1;`
   );
   assert.equal(
     persistedSourceRef.sourceVersionId,
@@ -5239,7 +5239,7 @@ async function main() {
   assert.equal(restPub3.status, 201, `恢复后的草稿必须能发布: ${restPub3.status} ${JSON.stringify(restPub3.body).slice(0, 200)}`);
   assert.equal(restPub3.body.data.restoredFromVersion, oldVersion, "发布后仍应保留恢复来源，供追溯");
   const persistedRestore = readRow(
-    `SELECT \`restoredFromVersion\`, \`restoreReason\` FROM \`rental_business_calendars\` WHERE \`tenantId\`='${construction.tenant.tenantId}' AND \`year\`=${restYear} AND \`version\`='${restoredDraft.body.data.version}';`
+    `SELECT "restoredFromVersion", "restoreReason" FROM "rental_business_calendars" WHERE "tenantId"='${construction.tenant.tenantId}' AND "year"=${restYear} AND "version"='${restoredDraft.body.data.version}';`
   );
   assert.equal(persistedRestore.restoredFromVersion, oldVersion, `恢复来源必须落库: ${persistedRestore.restoredFromVersion}`);
   assert.equal(persistedRestore.restoreReason, "新版调休有误，回到上一版", `恢复原因必须落库: ${persistedRestore.restoreReason}`);
@@ -5370,7 +5370,7 @@ async function main() {
   // Codex 复审 #5：来源→版本外键必须 RESTRICT，不能 CASCADE——否则删一个来源会级联清空
   // 全部不可变历史版本，与「只追加、旧版本保留」相悖。当前没有删除来源的 API，这是库层兜底。
   const fkRule = readScalar(
-    "SELECT `DELETE_RULE` FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE `CONSTRAINT_SCHEMA`=DATABASE() AND `CONSTRAINT_NAME`='official_calendar_source_versions_sourceId_fkey';"
+    "SELECT \"DELETE_RULE\" FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE \"CONSTRAINT_SCHEMA\"=DATABASE() AND \"CONSTRAINT_NAME\"='official_calendar_source_versions_sourceId_fkey';"
   );
   assert.equal(fkRule, "RESTRICT", `来源→版本外键必须 RESTRICT（不可级联删除不可变历史版本），实际 ${fkRule}`);
   ok("公共官方来源更新提示：空间记录引用的来源版本，登记更新版本后返回 officialSourceUpdateAvailable 与最新版本号、但不自动覆盖空间日历，空间主动应用后提示消失；跨来源不误报（另一来源序号更高不触发更新）；从未引用来源时报「可选择」+ 来源数量而非跨来源「最新 vX」（含双来源用例）；登记过但全部停用报「当前无可用来源」、从未登记两标记皆空；来源→版本外键为 RESTRICT 不可级联删除");
@@ -5407,7 +5407,7 @@ async function main() {
   );
   // 审计基线：本节开始前 2044 年不应有任何覆盖审计。
   const rangeWs = construction.currentWorkspaceId;
-  const auditCountBefore = Number(readScalar(`SELECT COUNT(*) FROM \`rental_calendar_override_audits\` WHERE \`workspaceId\`='${rangeWs}' AND \`year\`=${rangeYear};`));
+  const auditCountBefore = Number(readScalar(`SELECT COUNT(*) FROM "rental_calendar_override_audits" WHERE "workspaceId"='${rangeWs}' AND "year"=${rangeYear};`));
   assert.equal(auditCountBefore, 0, "2044 年不应有历史覆盖审计");
 
   const rangeApply1 = await request("POST", `/api/rental/v1/calendars/${rangeYear}/days/range`, {
@@ -5433,9 +5433,9 @@ async function main() {
     assert.equal(row.overrideScope?.batchId, rangeBatch1, `${date} 应记录批次标识`);
   }
   // 审计：10 行、同一批次、同一操作时间。
-  const batch1Rows = Number(readScalar(`SELECT COUNT(*) FROM \`rental_calendar_override_audits\` WHERE \`workspaceId\`='${rangeWs}' AND \`year\`=${rangeYear} AND \`batchId\`='${rangeBatch1}';`));
+  const batch1Rows = Number(readScalar(`SELECT COUNT(*) FROM "rental_calendar_override_audits" WHERE "workspaceId"='${rangeWs}' AND "year"=${rangeYear} AND "batchId"='${rangeBatch1}';`));
   assert.equal(batch1Rows, 10, "第一批应产生 10 行审计");
-  const batchDistinct = Number(readScalar(`SELECT COUNT(DISTINCT \`batchId\`) FROM \`rental_calendar_override_audits\` WHERE \`workspaceId\`='${rangeWs}' AND \`year\`=${rangeYear};`));
+  const batchDistinct = Number(readScalar(`SELECT COUNT(DISTINCT "batchId") FROM "rental_calendar_override_audits" WHERE "workspaceId"='${rangeWs}' AND "year"=${rangeYear};`));
   assert.equal(batchDistinct, 1, "本节此点应只有一个批次");
 
   // 重叠范围：既有覆盖必须显式确认；只改选择的字段，未选字段保持原值。
@@ -5478,14 +5478,14 @@ async function main() {
   assert.equal(rangeAfter2.days.find((item) => item.date === `${rangeYear}-05-01`).overrideScope?.batchId, rangeBatch1, "范围外的批次 1 日期不得被改动");
 
   // 并发：携带过期 revision 的提交必须 409，且不落任何审计行（无部分写入）。
-  const auditCountMid = Number(readScalar(`SELECT COUNT(*) FROM \`rental_calendar_override_audits\` WHERE \`workspaceId\`='${rangeWs}' AND \`year\`=${rangeYear};`));
+  const auditCountMid = Number(readScalar(`SELECT COUNT(*) FROM "rental_calendar_override_audits" WHERE "workspaceId"='${rangeWs}' AND "year"=${rangeYear};`));
   assert.equal(auditCountMid, 14, "两批共 14 行审计");
   const rangeStale = await request("POST", `/api/rental/v1/calendars/${rangeYear}/days/range`, {
     startDate: `${rangeYear}-05-01`, endDate: `${rangeYear}-05-02`, fields: { pricingOverrideRef: "E2E-STALE" },
     overrideReason: "过期 revision 的提交", expectedRevision: 1, overrideConfirmed: true
   }, construction.accessToken);
   assert.equal(rangeStale.status, 409, `过期 revision 必须 409: ${rangeStale.status}`);
-  const auditCountAfterStale = Number(readScalar(`SELECT COUNT(*) FROM \`rental_calendar_override_audits\` WHERE \`workspaceId\`='${rangeWs}' AND \`year\`=${rangeYear};`));
+  const auditCountAfterStale = Number(readScalar(`SELECT COUNT(*) FROM "rental_calendar_override_audits" WHERE "workspaceId"='${rangeWs}' AND "year"=${rangeYear};`));
   assert.equal(auditCountAfterStale, 14, "被 409 拒绝的提交不得留下任何审计行（无部分保存）");
 
   // 跨年度单次请求必须拒绝（需求 4.5.9：跨年拆成两个年度批次，由前端拆分提交）。
@@ -5519,7 +5519,7 @@ async function main() {
     assert.equal(row.overrideReason, undefined, `${date} 不得残留覆盖原因`);
     assert.ok(row.dayType !== "tenant_special", `${date} 不得残留特殊类型`);
   }
-  const revertRows = Number(readScalar(`SELECT COUNT(*) FROM \`rental_calendar_override_audits\` WHERE \`workspaceId\`='${rangeWs}' AND \`year\`=${rangeYear} AND \`action\`='revert';`));
+  const revertRows = Number(readScalar(`SELECT COUNT(*) FROM "rental_calendar_override_audits" WHERE "workspaceId"='${rangeWs}' AND "year"=${rangeYear} AND "action"='revert';`));
   assert.equal(revertRows, 10, "移除应产生 10 行 revert 审计");
   const removeEmpty = await request("POST", `/api/rental/v1/calendars/${rangeYear}/days/range-remove`, {
     startDate: `${rangeYear}-06-01`, endDate: `${rangeYear}-06-02`, overrideReason: "无覆盖可移除"
@@ -5874,12 +5874,12 @@ async function main() {
   console.log("== 15u. PRICE-03 不可变价格版本与调价计划（立即/定时/重叠拒绝） ==");
   // 需求 4.4.3：价格版本是完整、不可变结果；调价计划只存差异，确认时生成完整新版本；
   // 重叠时段在保存/确认时拒绝；新版本不影响有效报价与历史订单。
-  const adjBeforeVersions = Number(readScalar(`SELECT COUNT(*) FROM \`rental_price_versions\` WHERE \`tenantId\`='${construction.tenant.tenantId}';`));
+  const adjBeforeVersions = Number(readScalar(`SELECT COUNT(*) FROM "rental_price_versions" WHERE "tenantId"='${construction.tenant.tenantId}';`));
   assert.ok(adjBeforeVersions >= 1, "15b 的保存应已生成价格版本行（保存即调价）");
   const adjOriginalQuote = await priceQuoteFor("2046-03-06T09:00:00+08:00", "2046-03-07T09:00:00+08:00");
   const adjOriginalVersionId = adjOriginalQuote.priceVersionId;
   assert.ok(adjOriginalVersionId, "报价必须引用实际空间价格版本");
-  const v1Rates = JSON.parse(readScalar(`SELECT \`rates\` FROM \`rental_price_versions\` WHERE \`id\`='${adjOriginalVersionId}';`));
+  const v1Rates = JSON.parse(readScalar(`SELECT "rates" FROM "rental_price_versions" WHERE "id"='${adjOriginalVersionId}';`));
   const adjRate = (rates) => rates.find((row) => row.itemGroupId === priceGroupId && row.unit === "calendar_day");
   assert.equal(adjRate(v1Rates)?.baseAmount, 100, "调价前版本的目标基础价应为 100");
 
@@ -5905,9 +5905,9 @@ async function main() {
   );
   assert.equal(adjConfirm.status, 201, `确认调价失败: ${adjConfirm.status} ${JSON.stringify(adjConfirm.body).slice(0, 200)}`);
   assert.equal(adjConfirm.body.data.status, "applied", "立即确认应直接生效");
-  const v2Rates = JSON.parse(readScalar(`SELECT \`rates\` FROM \`rental_price_versions\` WHERE \`id\`='${adjConfirm.body.data.versionId}';`));
+  const v2Rates = JSON.parse(readScalar(`SELECT "rates" FROM "rental_price_versions" WHERE "id"='${adjConfirm.body.data.versionId}';`));
   assert.equal(adjRate(v2Rates)?.baseAmount, 110, "新版本的目标基础价应为 110");
-  const v1After = JSON.parse(readScalar(`SELECT \`rates\` FROM \`rental_price_versions\` WHERE \`id\`='${adjOriginalVersionId}';`));
+  const v1After = JSON.parse(readScalar(`SELECT "rates" FROM "rental_price_versions" WHERE "id"='${adjOriginalVersionId}';`));
   assert.deepEqual(v1After, v1Rates, "旧完整空间版本必须原样保留（不可变）");
   const adjOldQuoteAfter = await request("GET", `/api/rental/v1/quotes/${adjOriginalQuote.id}`, null, construction.accessToken);
   assert.equal(adjOldQuoteAfter.status, 200);
@@ -6076,7 +6076,7 @@ async function main() {
   assert.equal(adjRunDue.status, 201, `到期执行失败: ${adjRunDue.status} ${JSON.stringify(adjRunDue.body).slice(0, 200)}`);
   assert.equal(adjRunDue.body.data.ranCount, 1, "到期执行应处理 1 条");
   const schedVersion = JSON.parse(
-    readScalar(`SELECT \`rates\` FROM \`rental_price_versions\` WHERE \`id\`='${adjRunDue.body.data.results[0].versionId}';`)
+    readScalar(`SELECT "rates" FROM "rental_price_versions" WHERE "id"='${adjRunDue.body.data.results[0].versionId}';`)
   );
   assert.equal(schedVersion.find((row) => row.itemGroupId === weekendGroupId && row.unit === "calendar_day")?.baseAmount, 105, "定时执行基于独立周期计划的 100 + 5 = 105");
 
@@ -6118,7 +6118,7 @@ async function main() {
   };
   for (const scope of Object.values(isolationScopes)) {
     assert.ok(scope.workspaceId, "并发隔离必须以真实登录空间为基准");
-    scope.expectedIds = readRows(`SELECT \`id\` FROM \`rental_item_groups\` WHERE \`tenantId\`='${scope.tenantId}' AND \`workspaceId\`='${scope.workspaceId}';`)
+    scope.expectedIds = readRows(`SELECT "id" FROM "rental_item_groups" WHERE "tenantId"='${scope.tenantId}' AND "workspaceId"='${scope.workspaceId}';`)
       .map((row) => row.id).sort();
     assert.ok(scope.expectedIds.length > 0, "隔离基准不能是空集合");
   }
@@ -6147,7 +6147,7 @@ async function main() {
   const restored = ordersAfterRestart.find((item) => item.id === orderId);
   assert.ok(restored, "重启后订单丢失");
   assert.equal(restored.status, "completed");
-  assert.ok(readCount("SELECT COUNT(*) FROM `rental_core_state_snapshots` WHERE `tenantId`='tenant_001';") >= 1, "租户聚合快照缺失");
+  assert.ok(readCount("SELECT COUNT(*) FROM \"rental_core_state_snapshots\" WHERE \"tenantId\"='tenant_001';") >= 1, "租户聚合快照缺失");
   // 报价的「未来年度官方日历尚未确认」提示必须能从库读回（需求 4.5.2/4.5.6）。
   // 重启前的断言都拿的是同一个内存对象，把 toQuote 的读映射写成常量空数组也照样全绿；
   // 只有重启后重新装载才验证得到 DB→内存 这一段。重启会换 AUTH_TOKEN_SECRET，故须重登。
@@ -6169,42 +6169,42 @@ async function main() {
   // 阶段 3 后订单、行、预占、分配和检查记录直接写规范化表，聚合快照不再承载事实，
   // 因此这里不能再拿快照里的 orders 做对账基准（那个键已经不存在了）。
   // 快照 → 表的回填只对阶段 3 之前建立的旧库有意义，其自身幂等由下面的二次重启覆盖。
-  const orderRows = readCount("SELECT COUNT(*) FROM `rental_orders` WHERE `tenantId`='tenant_001';");
+  const orderRows = readCount("SELECT COUNT(*) FROM \"rental_orders\" WHERE \"tenantId\"='tenant_001';");
   assert.ok(orderRows > 0, "订单必须落在 rental_orders 表中");
   const lineRows = readCount(
-    "SELECT COUNT(*) FROM `rental_order_lines` l JOIN `rental_orders` o ON o.`id`=l.`orderId` WHERE o.`tenantId`='tenant_001';"
+    "SELECT COUNT(*) FROM \"rental_order_lines\" l JOIN \"rental_orders\" o ON o.\"id\"=l.\"orderId\" WHERE o.\"tenantId\"='tenant_001';"
   );
   assert.ok(lineRows >= orderRows, "订单行必须随订单落库");
   assert.ok(
-    readCount("SELECT COUNT(*) FROM `rental_reservations` WHERE `tenantId`='tenant_001';") > 0,
+    readCount("SELECT COUNT(*) FROM \"rental_reservations\" WHERE \"tenantId\"='tenant_001';") > 0,
     "预占必须落库"
   );
   assert.ok(
     readCount(
-      "SELECT COUNT(*) FROM `rental_allocations` a JOIN `rental_orders` o ON o.`id`=a.`orderId` WHERE o.`tenantId`='tenant_001';"
+      "SELECT COUNT(*) FROM \"rental_allocations\" a JOIN \"rental_orders\" o ON o.\"id\"=a.\"orderId\" WHERE o.\"tenantId\"='tenant_001';"
     ) > 0,
     "分配必须落库"
   );
   assert.ok(
-    readCount("SELECT COUNT(*) FROM `rental_inspection_records` WHERE `tenantId`='tenant_001';") > 0,
+    readCount("SELECT COUNT(*) FROM \"rental_inspection_records\" WHERE \"tenantId\"='tenant_001';") > 0,
     "检查记录必须落库"
   );
   // 资产状态流转必须落到表上，而不是只存在于进程内。
   assert.ok(
-    readCount("SELECT COUNT(*) FROM `rental_assets` WHERE `tenantId`='tenant_001' AND `status`='available';") > 0,
+    readCount("SELECT COUNT(*) FROM \"rental_assets\" WHERE \"tenantId\"='tenant_001' AND \"status\"='available';") > 0,
     "归还后资产状态必须在表中回到 available"
   );
   // 金额必须按 Decimal 落库，不能因领域对象→列转换丢精度或写成 0。
   assert.ok(
-    readCount("SELECT ROUND(SUM(`finalPayableAmount`)) FROM `rental_orders` WHERE `tenantId`='tenant_001';") > 0,
+    readCount("SELECT ROUND(SUM(\"finalPayableAmount\")) FROM \"rental_orders\" WHERE \"tenantId\"='tenant_001';") > 0,
     "订单最终应付金额不应为 0"
   );
 
-  const beforeRestart = readCount("SELECT COUNT(*) FROM `rental_orders`;");
+  const beforeRestart = readCount("SELECT COUNT(*) FROM \"rental_orders\";");
   await stopApi();
   startApi();
   if (!(await waitHealth())) fail("事实源校验的 API 重启超时");
-  const afterRestart = readCount("SELECT COUNT(*) FROM `rental_orders`;");
+  const afterRestart = readCount("SELECT COUNT(*) FROM \"rental_orders\";");
   assert.equal(afterRestart, beforeRestart, "重启不得重复写入订单");
   // 重启后必须能从表恢复订单，而不是依赖进程内对象。
   const demoAfterFactRestart = await login("demo", "admin", DEMO_PASSWORD);
@@ -6224,7 +6224,7 @@ async function main() {
   // 第 18 节又重启过一次 API，第 17 节取得的会话已不可用，这里重新登录。
   const demoForWriteThrough = await login("demo", "admin", DEMO_PASSWORD);
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_coupon_templates\` WHERE \`code\`='${writeThroughCode}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_coupon_templates" WHERE "code"='${writeThroughCode}';`),
     0,
     "写穿校验用的券模板编码必须尚不存在"
   );
@@ -6248,14 +6248,14 @@ async function main() {
   assert.equal(writeThrough.status, 201, `写穿校验券创建失败: ${JSON.stringify(writeThrough.body)}`);
   // 未经任何重启或回填，该行必须已在库中。
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_coupon_templates\` WHERE \`code\`='${writeThroughCode}' AND \`tenantId\`='tenant_001' AND \`workspaceId\`='${demoForWriteThrough.currentWorkspaceId}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_coupon_templates" WHERE "code"='${writeThroughCode}' AND "tenantId"='tenant_001' AND "workspaceId"='${demoForWriteThrough.currentWorkspaceId}';`),
     1,
     "配置写方法必须同步写穿到数据库，且带正确租户戳"
   );
 
   // 正式空间不能自动注入演示主体/地点。只核对确实完成配置的空间，
   // 同时反向验证尚未配置的车辆B仍为空，不能用其他空间的行掩盖缺项。
-  const profiledTenants = readCount("SELECT COUNT(*) FROM `tenant_rental_profiles`;");
+  const profiledTenants = readCount("SELECT COUNT(*) FROM \"tenant_rental_profiles\";");
   assert.ok(profiledTenants >= 3, `品类档案数异常: ${profiledTenants}`);
   const configuredSpaces = [demoForWriteThrough, demo2, vehicleA, construction, futurePricingTenant];
   for (const [table, label] of [
@@ -6266,17 +6266,17 @@ async function main() {
     for (const session of configuredSpaces) {
       const tenantId = session.tenant.tenantId, workspaceId = session.currentWorkspaceId;
       assert.match(tenantId, /^[A-Za-z0-9_-]+$/u); assert.match(workspaceId, /^[A-Za-z0-9_-]+$/u);
-      assert.ok(readCount(`SELECT COUNT(*) FROM \`${table}\` WHERE \`tenantId\`='${tenantId}' AND \`workspaceId\`='${workspaceId}';`) > 0,
+      assert.ok(readCount(`SELECT COUNT(*) FROM \`${table}\` WHERE "tenantId"='${tenantId}' AND "workspaceId"='${workspaceId}';`) > 0,
         `已配置空间 ${workspaceId} 缺少${label}落库记录`);
     }
   }
   for (const table of ["rental_fulfillment_operators", "rental_fulfillment_locations", "rental_item_groups", "rental_assets"]) {
-    assert.equal(readCount(`SELECT COUNT(*) FROM \`${table}\` WHERE \`tenantId\`='${vehicleB.tenant.tenantId}' AND \`workspaceId\`='${vehicleB.currentWorkspaceId}';`), 0,
+    assert.equal(readCount(`SELECT COUNT(*) FROM \`${table}\` WHERE "tenantId"='${vehicleB.tenant.tenantId}' AND "workspaceId"='${vehicleB.currentWorkspaceId}';`), 0,
       `未配置空间不得注入演示事实 ${table}`);
   }
   // 套装组成是独立表，验证 upsertItemGroup 的整组替换确实写入了组件行。
   assert.ok(
-    readCount("SELECT COUNT(*) FROM `rental_bundle_components`;") > 0,
+    readCount("SELECT COUNT(*) FROM \"rental_bundle_components\";") > 0,
     "套装组成必须随商品组落库"
   );
   // 业务配置（定价、优惠、增值服务、日历、规则版本、通知模板）同样必须落库。
@@ -6287,7 +6287,7 @@ async function main() {
     ["E2E-EXCLUSIVE", "rental_discount_plans"]
   ]) {
     assert.equal(
-      readCount(`SELECT COUNT(*) FROM \`${table}\` WHERE \`code\`='${code}';`),
+      readCount(`SELECT COUNT(*) FROM \`${table}\` WHERE "code"='${code}';`),
       1,
       `经 API 创建的 ${code} 必须落库到 ${table}`
     );
@@ -6303,11 +6303,11 @@ async function main() {
     ["rental_notification_templates", "通知模板"]
   ];
   const unionSql = businessConfigTables
-    .map(([table]) => `SELECT DISTINCT \`tenantId\` FROM \`${table}\``)
+    .map(([table]) => `SELECT DISTINCT "tenantId" FROM \`${table}\``)
     .join(" UNION ");
   for (const [table, label] of businessConfigTables) {
     const partial = readCount(
-      `SELECT COUNT(*) FROM (${unionSql}) tenants WHERE NOT EXISTS (SELECT 1 FROM \`${table}\` t WHERE t.\`tenantId\`=tenants.\`tenantId\`);`
+      `SELECT COUNT(*) FROM (${unionSql}) tenants WHERE NOT EXISTS (SELECT 1 FROM \`${table}\` t WHERE t."tenantId"=tenants."tenantId");`
     );
     assert.equal(partial, 0, `有 ${partial} 个已有业务配置的租户缺少${label}，说明配置只落了一半`);
   }
@@ -6315,7 +6315,7 @@ async function main() {
   for (const tenantId of ["tenant_001", "tenant_002"]) {
     for (const [table, label] of businessConfigTables) {
       assert.ok(
-        readCount(`SELECT COUNT(*) FROM \`${table}\` WHERE \`tenantId\`='${tenantId}';`) > 0,
+        readCount(`SELECT COUNT(*) FROM \`${table}\` WHERE "tenantId"='${tenantId}';`) > 0,
         `${tenantId} 必须有${label}落库记录`
       );
     }
@@ -6333,7 +6333,7 @@ async function main() {
   );
   assert.equal(importedCalendar.status, 201, `应用官方来源失败: ${JSON.stringify(importedCalendar.body)}`);
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_business_calendars\` WHERE \`tenantId\`='tenant_001' AND \`workspaceId\`='${demoForWriteThrough.currentWorkspaceId}' AND \`year\`=${calendarYear} AND \`status\`='draft';`),
+    readCount(`SELECT COUNT(*) FROM "rental_business_calendars" WHERE "tenantId"='tenant_001' AND "workspaceId"='${demoForWriteThrough.currentWorkspaceId}' AND "year"=${calendarYear} AND "status"='draft';`),
     1,
     "应用来源后的日历必须以 draft 落库"
   );
@@ -6345,13 +6345,13 @@ async function main() {
   );
   assert.equal(publishedCalendar.status, 201, `日历发布失败: ${JSON.stringify(publishedCalendar.body)}`);
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_business_calendars\` WHERE \`tenantId\`='tenant_001' AND \`workspaceId\`='${demoForWriteThrough.currentWorkspaceId}' AND \`year\`=${calendarYear} AND \`status\`='published' AND \`sourceName\` IS NOT NULL AND JSON_LENGTH(\`days\`)>0;`),
+    readCount(`SELECT COUNT(*) FROM "rental_business_calendars" WHERE "tenantId"='tenant_001' AND "workspaceId"='${demoForWriteThrough.currentWorkspaceId}' AND "year"=${calendarYear} AND "status"='published' AND "sourceName" IS NOT NULL AND JSON_LENGTH("days")>0;`),
     1,
     "发布后的日历必须在库中为 published，且来源与按日明细都在"
   );
   // JSON 明细列不能写成空：定价方案的 rates 是报价可复算的依据。
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `rental_pricing_plans` WHERE JSON_LENGTH(`rates`) IS NULL OR JSON_LENGTH(`rates`)=0;"),
+    readCount("SELECT COUNT(*) FROM \"rental_pricing_plans\" WHERE JSON_LENGTH(\"rates\") IS NULL OR JSON_LENGTH(\"rates\")=0;"),
     0,
     "定价方案的 rates 明细不得为空"
   );
@@ -6368,8 +6368,8 @@ async function main() {
   // 断言测试不产生的数据没有意义，放宽同样没有意义。
   const rewardMemberId = await registerApprovedRentalMember(demoForWriteThrough.accessToken, "E2E奖励事实会员", "13800000064");
   assert.match(rewardMemberId, /^[A-Za-z0-9_-]+$/u);
-  const rewardScopeSql = `\`tenantId\`='tenant_001' AND \`workspaceId\`='${demoForWriteThrough.currentWorkspaceId}' AND \`customerId\`='${rewardMemberId}'`;
-  assert.equal(readCount(`SELECT COALESCE(SUM(\`pointsBalance\`),0) FROM \`rental_benefit_accounts\` WHERE ${rewardScopeSql};`), 0, "新奖励会员必须在启用奖励前建立，初始积分为0");
+  const rewardScopeSql = `"tenantId"='tenant_001' AND "workspaceId"='${demoForWriteThrough.currentWorkspaceId}' AND "customerId"='${rewardMemberId}'`;
+  assert.equal(readCount(`SELECT COALESCE(SUM("pointsBalance"),0) FROM "rental_benefit_accounts" WHERE ${rewardScopeSql};`), 0, "新奖励会员必须在启用奖励前建立，初始积分为0");
   const settingsBefore = (await request("GET", "/api/rental/v1/business-settings", null, demoForWriteThrough.accessToken)).body.data;
   const enableReward = await request(
     "PUT",
@@ -6397,12 +6397,12 @@ async function main() {
   );
   assert.equal(grantAgain.status, 201, "重复发放应幂等返回既有流水");
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `rental_reward_ledger_entries` WHERE `idempotencyKey`='e2e:reward:once';"),
+    readCount("SELECT COUNT(*) FROM \"rental_reward_ledger_entries\" WHERE \"idempotencyKey\"='e2e:reward:once';"),
     1,
     "同一幂等键在库中只能有一条奖励流水"
   );
   assert.equal(
-    readCount(`SELECT ROUND(\`pointsBalance\`) FROM \`rental_benefit_accounts\` WHERE ${rewardScopeSql};`),
+    readCount(`SELECT ROUND("pointsBalance") FROM "rental_benefit_accounts" WHERE ${rewardScopeSql};`),
     88,
     "奖励入账后权益账户余额必须落库"
   );
@@ -6414,7 +6414,7 @@ async function main() {
   ]);
   assert.ok(parallelRewards.every((response) => response.status === 201), `不同键并行发奖失败: ${JSON.stringify(parallelRewards.map((response) => response.body))}`);
   assert.equal(
-    readCount(`SELECT ROUND(\`pointsBalance\`) FROM \`rental_benefit_accounts\` WHERE ${rewardScopeSql};`),
+    readCount(`SELECT ROUND("pointsBalance") FROM "rental_benefit_accounts" WHERE ${rewardScopeSql};`),
     264,
     "不同幂等键的并行奖励必须原子累加到账户余额"
   );
@@ -6424,11 +6424,11 @@ async function main() {
   assert.equal(parallelBenefitAccount?.pointsBalance, 264, "并发奖励结束后 API 缓存余额必须与数据库一致，不得被旧刷新覆盖");
 
   const factRows = {
-    quotes: readCount("SELECT COUNT(*) FROM `rental_quotes`;"),
-    coupons: readCount("SELECT COUNT(*) FROM `rental_customer_coupons`;"),
-    rewards: readCount("SELECT COUNT(*) FROM `rental_reward_ledger_entries`;"),
-    accounts: readCount("SELECT COUNT(*) FROM `rental_benefit_accounts`;"),
-    logs: readCount("SELECT COUNT(*) FROM `rental_notification_logs`;")
+    quotes: readCount("SELECT COUNT(*) FROM \"rental_quotes\";"),
+    coupons: readCount("SELECT COUNT(*) FROM \"rental_customer_coupons\";"),
+    rewards: readCount("SELECT COUNT(*) FROM \"rental_reward_ledger_entries\";"),
+    accounts: readCount("SELECT COUNT(*) FROM \"rental_benefit_accounts\";"),
+    logs: readCount("SELECT COUNT(*) FROM \"rental_notification_logs\";")
   };
   for (const [key, value] of Object.entries(factRows)) {
     assert.ok(value > 0, `业务事实 ${key} 未落库，实际 ${value} 行`);
@@ -6436,38 +6436,39 @@ async function main() {
   // 报价被订单消费后，consumedOrderId 必须落库并指向真实订单，否则报价一次性使用无法追溯。
   assert.ok(
     readCount(
-      "SELECT COUNT(*) FROM `rental_quotes` q JOIN `rental_orders` o ON o.`id`=q.`consumedOrderId` WHERE q.`consumedAt` IS NOT NULL;"
+      "SELECT COUNT(*) FROM \"rental_quotes\" q JOIN \"rental_orders\" o ON o.\"id\"=q.\"consumedOrderId\" WHERE q.\"consumedAt\" IS NOT NULL;"
     ) > 0,
     "已消费报价的 consumedOrderId 必须落库且指向真实订单"
   );
   // 券状态机：第 12 节走过领取→锁定→核销→取消释放。释放会把状态改回 claimed，
   // 因此终态不能用 status 判断；用 releasedAt 落库来证明整条流转确实持久化过。
   assert.ok(
-    readCount("SELECT COUNT(*) FROM `rental_customer_coupons` WHERE `releasedAt` IS NOT NULL;") > 0,
+    readCount("SELECT COUNT(*) FROM \"rental_customer_coupons\" WHERE \"releasedAt\" IS NOT NULL;") > 0,
     "券的锁定→核销→释放流转必须落库，不能只存在于内存"
   );
   // 领取递增的模板配额也必须落库，否则重启后同一张券可被反复领完。
   assert.ok(
-    readCount("SELECT COUNT(*) FROM `rental_coupon_templates` WHERE `claimedQuantity` > 0;") > 0,
+    readCount("SELECT COUNT(*) FROM \"rental_coupon_templates\" WHERE \"claimedQuantity\" > 0;") > 0,
     "券模板已领数量必须随领取写穿落库"
   );
   // 奖励幂等键在库上有唯一约束，重复键必须被数据库拒绝而不是只靠内存判重。
-  const dupKey = mysqlRaw(
-    `USE \`${TEST_DB}\`;\nINSERT INTO \`rental_reward_ledger_entries\`` +
-      " (`id`,`tenantId`,`workspaceId`,`customerId`,`rewardType`,`amount`,`triggerType`,`idempotencyKey`,`status`,`reason`,`createdAt`)" +
-      " SELECT 'e2e_dup_reward',`tenantId`,`workspaceId`,`customerId`,`rewardType`,`amount`,`triggerType`,`idempotencyKey`,`status`,`reason`,NOW(3)" +
-      " FROM `rental_reward_ledger_entries` LIMIT 1;"
+  const dupKey = postgresRaw(
+    `INSERT INTO "rental_reward_ledger_entries"` +
+      " (\"id\",\"tenantId\",\"workspaceId\",\"customerId\",\"rewardType\",\"amount\",\"triggerType\",\"idempotencyKey\",\"status\",\"reason\",\"createdAt\")" +
+      " SELECT 'e2e_dup_reward',\"tenantId\",\"workspaceId\",\"customerId\",\"rewardType\",\"amount\",\"triggerType\",\"idempotencyKey\",\"status\",\"reason\",CURRENT_TIMESTAMP(3)" +
+      " FROM \"rental_reward_ledger_entries\" LIMIT 1;",
+    TEST_DB
   );
   assert.notEqual(dupKey.status, 0, "重复奖励幂等键必须被数据库唯一约束拒绝");
   assert.match(
     `${dupKey.stdout || ""}${dupKey.stderr || ""}`,
-    /Duplicate entry/u,
-    "重复幂等键应报 Duplicate entry"
+    /duplicate key value violates unique constraint|23505/iu,
+    "重复幂等键应报唯一约束冲突（23505）"
   );
   // 通知记录的外键必须指向真实模板，证明记录不是孤立写入。
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `rental_notification_logs` l WHERE NOT EXISTS (SELECT 1 FROM `rental_notification_templates` t WHERE t.`id`=l.`templateId`);"
+      "SELECT COUNT(*) FROM \"rental_notification_logs\" l WHERE NOT EXISTS (SELECT 1 FROM \"rental_notification_templates\" t WHERE t.\"id\"=l.\"templateId\");"
     ),
     0,
     "通知记录不得引用不存在的模板"
@@ -6481,14 +6482,14 @@ async function main() {
   // 判定方法：直接篡改 JSON 快照里的业务事实，再重启 API。
   // 若快照仍是事实源，重启后读到的就是被篡改的值；正确行为是启动时用库覆盖，
   // 篡改被忽略。这是"快照只作恢复或缓存"唯一能被证伪的检查方式。
-  mysqlQuery(
-    "UPDATE `rental_business_state_snapshots` " +
-      "SET `state` = JSON_SET(`state`, '$.customerCoupons', JSON_ARRAY(), '$.rewardLedger', JSON_ARRAY(), '$.quotes', JSON_ARRAY()) " +
-      "WHERE `tenantId`='tenant_001';"
+  postgresQuery(
+    "UPDATE \"rental_business_state_snapshots\" " +
+      "SET \"state\" = \"state\" || jsonb_build_object('customerCoupons', jsonb_build_array(), 'rewardLedger', jsonb_build_array(), 'quotes', jsonb_build_array()) " +
+      "WHERE \"tenantId\"='tenant_001';"
   );
   assert.equal(
     readCount(
-      "SELECT JSON_LENGTH(`state`->'$.customerCoupons') FROM `rental_business_state_snapshots` WHERE `tenantId`='tenant_001';"
+      "SELECT jsonb_array_length(\"state\" -> 'customerCoupons') FROM \"rental_business_state_snapshots\" WHERE \"tenantId\"='tenant_001';"
     ),
     0,
     "篡改快照未生效，本节无法判定"
@@ -6579,7 +6580,7 @@ async function main() {
   assert.equal(replay.status, 201, `幂等重放应成功返回既有订单: ${JSON.stringify(replay.body).slice(0, 200)}`);
   assert.equal(replay.body.data.id, first.body.data.id, "同幂等键重放必须返回同一张订单");
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`quoteId\`='${q1.id}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "quoteId"='${q1.id}';`),
     1,
     "同幂等键重放不得产生第二张订单"
   );
@@ -6618,7 +6619,7 @@ async function main() {
   const ids = new Set(created.map((res) => res.body.data.id));
   assert.equal(ids.size, 1, "并发同键的成功响应必须指向同一张订单");
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`quoteId\`='${q2.id}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "quoteId"='${q2.id}';`),
     1,
     "并发同键不得产生两张订单"
   );
@@ -6658,19 +6659,19 @@ async function main() {
     `同键不同请求体并发必须恰好一个成功，实际 ${diffBodyResults.map(({ res }) => res.status).join("/")}`
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`quoteId\`='${q2b.id}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "quoteId"='${q2b.id}';`),
     1,
     "同键不同请求体并发不得产生多张订单"
   );
 
   // 4) 幂等记录必须落库且带正确租户戳，否则重启后重放会再次建单。
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_order_idempotency_records\` WHERE \`idempotencyKey\`='${key1}' AND \`tenantId\`='tenant_001';`),
+    readCount(`SELECT COUNT(*) FROM "rental_order_idempotency_records" WHERE "idempotencyKey"='${key1}' AND "tenantId"='tenant_001';`),
     1,
     "幂等记录必须落库并带租户戳"
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_order_idempotency_records\` WHERE \`orderId\`='${first.body.data.id}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_order_idempotency_records" WHERE "orderId"='${first.body.data.id}';`),
     1,
     "幂等记录必须回填 orderId 以便按单追溯"
   );
@@ -6682,12 +6683,12 @@ async function main() {
   const key3 = `e2e-idem-notify-${q3.id}`;
   const notifyBody = { ...idemBody(q3.id), contactPhone: "13900000007" };
   const createdNotifyBefore = readCount(
-    "SELECT COUNT(*) FROM `rental_notification_logs` WHERE `tenantId`='tenant_001' AND `eventCode`='order.created';"
+    "SELECT COUNT(*) FROM \"rental_notification_logs\" WHERE \"tenantId\"='tenant_001' AND \"eventCode\"='order.created';"
   );
   const n1 = await request("POST", "/api/rental/v1/orders", notifyBody, idemDemo.accessToken, { "Idempotency-Key": key3 });
   assert.equal(n1.status, 201, `带手机号下单应成功: ${JSON.stringify(n1.body).slice(0, 200)}`);
   const createdNotifyOnce = readCount(
-    "SELECT COUNT(*) FROM `rental_notification_logs` WHERE `tenantId`='tenant_001' AND `eventCode`='order.created';"
+    "SELECT COUNT(*) FROM \"rental_notification_logs\" WHERE \"tenantId\"='tenant_001' AND \"eventCode\"='order.created';"
   );
   assert.equal(
     createdNotifyOnce,
@@ -6698,7 +6699,7 @@ async function main() {
   assert.equal(n2.status, 201, `同键重放应返回既有订单: ${JSON.stringify(n2.body).slice(0, 200)}`);
   assert.equal(n2.body.data.id, n1.body.data.id, "同键重放必须返回同一张订单");
   const createdNotifyAfter = readCount(
-    "SELECT COUNT(*) FROM `rental_notification_logs` WHERE `tenantId`='tenant_001' AND `eventCode`='order.created';"
+    "SELECT COUNT(*) FROM \"rental_notification_logs\" WHERE \"tenantId\"='tenant_001' AND \"eventCode\"='order.created';"
   );
   assert.equal(
     createdNotifyAfter,
@@ -6712,7 +6713,7 @@ async function main() {
   //    且无 contactPhone，不会占用第 43、44 节需要的可通知样本）。
   const raceConfirmId = first.body.data.id;
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`id\`='${raceConfirmId}' AND \`status\`='draft';`),
+    readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "id"='${raceConfirmId}' AND "status"='draft';`),
     1,
     `前置条件：q1 的订单应仍为 draft: ${raceConfirmId}`
   );
@@ -6732,7 +6733,7 @@ async function main() {
       `${JSON.stringify(cf1.body).slice(0, 120)} | ${JSON.stringify(cf2.body).slice(0, 120)}`
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`id\`='${raceConfirmId}' AND \`status\`='reserved';`),
+    readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "id"='${raceConfirmId}' AND "status"='reserved';`),
     1,
     "同键并发确认后订单必须恰好处于已确认状态"
   );
@@ -6746,12 +6747,12 @@ async function main() {
   // 那测不出真正的风险：若整条快照行丢失，onApplicationBootstrap 曾因"内存里没有该租户
   // 就跳过"而把库中事实读出来又丢弃，随后用空白默认状态继续运行——快照实际仍是事实源。
   // 这一节直接删掉整行，是该结论唯一能被证伪的检查方式。
-  const couponsBeforeDrop = readCount("SELECT COUNT(*) FROM `rental_customer_coupons` WHERE `tenantId`='tenant_001';");
-  const rewardsBeforeDrop = readCount("SELECT COUNT(*) FROM `rental_reward_ledger_entries` WHERE `tenantId`='tenant_001';");
+  const couponsBeforeDrop = readCount("SELECT COUNT(*) FROM \"rental_customer_coupons\" WHERE \"tenantId\"='tenant_001';");
+  const rewardsBeforeDrop = readCount("SELECT COUNT(*) FROM \"rental_reward_ledger_entries\" WHERE \"tenantId\"='tenant_001';");
   assert.ok(couponsBeforeDrop > 0 && rewardsBeforeDrop > 0, "本节需要库中已有券与奖励事实");
-  mysqlQuery("DELETE FROM `rental_business_state_snapshots` WHERE `tenantId`='tenant_001';");
+  postgresQuery("DELETE FROM \"rental_business_state_snapshots\" WHERE \"tenantId\"='tenant_001';");
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `rental_business_state_snapshots` WHERE `tenantId`='tenant_001';"),
+    readCount("SELECT COUNT(*) FROM \"rental_business_state_snapshots\" WHERE \"tenantId\"='tenant_001';"),
     0,
     "业务快照行未删除，本节无法判定"
   );
@@ -6801,36 +6802,36 @@ async function main() {
   console.log("== 23. RC-01 部分规范化数据可自愈补齐 ==");
   // 早期回填用"任一表非空即视为已完成"判定，部分填充的租户会被永久跳过，
   // 全量 upsert 根本执行不到。这里删掉某几类事实后重启，验证其余各类被补齐。
-  const snapshotTenant = mysqlQuery(
-    "SELECT `tenantId` FROM `rental_core_state_snapshots` " +
-      "WHERE JSON_LENGTH(`state`->'$.itemGroups') > 0 " +
-      "AND JSON_LENGTH(`state`->'$.inspectionTemplates') > 0 LIMIT 1;"
+  const snapshotTenant = postgresQuery(
+    "SELECT \"tenantId\" FROM \"rental_core_state_snapshots\" " +
+      "WHERE JSON_LENGTH(\"state\"->'$.itemGroups') > 0 " +
+      "AND JSON_LENGTH(\"state\"->'$.inspectionTemplates') > 0 LIMIT 1;"
   )
     .split(/\r?\n/)
     .filter((line) => line.trim() && line.trim() !== "tenantId")
     .pop()
     .trim();
   const expectedGroups = readCount(
-    `SELECT JSON_LENGTH(\`state\`->'$.itemGroups') FROM \`rental_core_state_snapshots\` WHERE \`tenantId\`='${snapshotTenant}';`
+    `SELECT JSON_LENGTH("state"->'$.itemGroups') FROM "rental_core_state_snapshots" WHERE "tenantId"='${snapshotTenant}';`
   );
   // 删除商品组会连带删掉引用它的资产与订单行，因此改删不被其他表引用的检查模板：
   // 它同样属于"快照里有、库里被清空"的部分填充场景，且不触发外键级联。
   const expectedTemplates = readCount(
-    `SELECT JSON_LENGTH(\`state\`->'$.inspectionTemplates') FROM \`rental_core_state_snapshots\` WHERE \`tenantId\`='${snapshotTenant}';`
+    `SELECT JSON_LENGTH("state"->'$.inspectionTemplates') FROM "rental_core_state_snapshots" WHERE "tenantId"='${snapshotTenant}';`
   );
   assert.ok(expectedTemplates > 0, "本节需要快照中存在检查模板");
-  mysqlQuery(
-    `DELETE r FROM \`rental_inspection_records\` r WHERE r.\`tenantId\`='${snapshotTenant}';\n` +
-      `DELETE FROM \`rental_inspection_templates\` WHERE \`tenantId\`='${snapshotTenant}';`
+  postgresQuery(
+    `DELETE r FROM "rental_inspection_records" r WHERE r."tenantId"='${snapshotTenant}';\n` +
+      `DELETE FROM "rental_inspection_templates" WHERE "tenantId"='${snapshotTenant}';`
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_inspection_templates\` WHERE \`tenantId\`='${snapshotTenant}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_inspection_templates" WHERE "tenantId"='${snapshotTenant}';`),
     0,
     "检查模板未清空，本节无法判定"
   );
   // 商品组仍在（未删），构成"部分已填充"的状态——旧判定会因此整租户跳过。
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_item_groups\` WHERE \`tenantId\`='${snapshotTenant}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_item_groups" WHERE "tenantId"='${snapshotTenant}';`),
     expectedGroups,
     "商品组应保持存在，用于构造部分填充场景"
   );
@@ -6838,7 +6839,7 @@ async function main() {
   startApi();
   if (!(await waitHealth())) fail("部分填充自愈校验的 API 重启超时");
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_inspection_templates\` WHERE \`tenantId\`='${snapshotTenant}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_inspection_templates" WHERE "tenantId"='${snapshotTenant}';`),
     expectedTemplates,
     "部分填充租户的缺失事实必须被回填补齐"
   );
@@ -6849,23 +6850,23 @@ async function main() {
   // 快照期望 A、B 而库里是 A、C 时数量相等，会被误判为已完整、B 永远补不回。
   // 这里把一条检查模板的主键改掉：条数不变，键集合不同。
   const originalTemplateId = readScalar(
-    `SELECT JSON_UNQUOTE(JSON_EXTRACT(\`state\`,'$.inspectionTemplates[0].id')) ` +
-      `FROM \`rental_core_state_snapshots\` WHERE \`tenantId\`='${snapshotTenant}';`
+    `SELECT JSON_UNQUOTE(JSON_EXTRACT("state",'$.inspectionTemplates[0].id')) ` +
+      `FROM "rental_core_state_snapshots" WHERE "tenantId"='${snapshotTenant}';`
   );
   assert.ok(originalTemplateId && originalTemplateId !== "NULL", "业务键冲突测试需要快照模板");
   const countBeforeRekey = readCount(
-    `SELECT COUNT(*) FROM \`rental_inspection_templates\` WHERE \`tenantId\`='${snapshotTenant}';`
+    `SELECT COUNT(*) FROM "rental_inspection_templates" WHERE "tenantId"='${snapshotTenant}';`
   );
-  mysqlQuery(
-    `UPDATE \`rental_inspection_templates\` SET \`id\`='e2e_rekeyed_template' WHERE \`id\`='${originalTemplateId}';`
+  postgresQuery(
+    `UPDATE "rental_inspection_templates" SET "id"='e2e_rekeyed_template' WHERE "id"='${originalTemplateId}';`
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_inspection_templates\` WHERE \`tenantId\`='${snapshotTenant}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_inspection_templates" WHERE "tenantId"='${snapshotTenant}';`),
     countBeforeRekey,
     "改主键不应改变条数，本节要的正是数量相同"
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_inspection_templates\` WHERE \`id\`='${originalTemplateId}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_inspection_templates" WHERE "id"='${originalTemplateId}';`),
     0,
     "原主键应已不存在"
   );
@@ -6876,38 +6877,38 @@ async function main() {
   // 刻意**不**用陈旧快照覆盖库中现存行——那有撤销他人有意删除或修改的风险。
   // 必须保证的是：这一条分歧不会像原实现那样回滚整个租户、连带阻断其余各类补齐。
   const rekeyedStillThere = readCount(
-    `SELECT COUNT(*) FROM \`rental_inspection_templates\` WHERE \`id\`='e2e_rekeyed_template';`
+    `SELECT COUNT(*) FROM "rental_inspection_templates" WHERE "id"='e2e_rekeyed_template';`
   );
   assert.equal(rekeyedStillThere, 1, "业务键冲突的现存行不应被快照覆盖或删除");
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_inspection_templates\` WHERE \`tenantId\`='${snapshotTenant}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_inspection_templates" WHERE "tenantId"='${snapshotTenant}';`),
     countBeforeRekey,
     "业务键冲突不应导致重复行"
   );
   // 关键断言：同租户其余各类事实没有因为这一条分歧而被整体回滚。
   assert.ok(
-    readCount(`SELECT COUNT(*) FROM \`rental_item_groups\` WHERE \`tenantId\`='${snapshotTenant}';`) > 0,
+    readCount(`SELECT COUNT(*) FROM "rental_item_groups" WHERE "tenantId"='${snapshotTenant}';`) > 0,
     "一条业务键分歧不得回滚整个租户的回填"
   );
 
   // 上面那种改主键的情形因唯一约束 (tenantId, code, version) 被占，无法恢复原键。
   // 但 Codex 指出的原始场景是「库里多出一条无关行」——此时数量相同、键集不同，
   // 缺失的那条**必须**被补回。这才是直接证伪"只比数量"的用例，单独构造。
-  const rekeyTemplate = mysqlQuery(
-    `SELECT \`code\`, \`version\`, \`categoryCode\`, \`stage\`, \`name\` FROM \`rental_inspection_templates\`` +
-      ` WHERE \`id\`='e2e_rekeyed_template';`
+  const rekeyTemplate = postgresQuery(
+    `SELECT "code", "version", "categoryCode", "stage", "name" FROM "rental_inspection_templates"` +
+      ` WHERE "id"='e2e_rekeyed_template';`
   );
   assert.match(rekeyTemplate, /\w/u, "取不到改键行的业务字段，无法构造无冲突场景");
   const missingId = originalTemplateId;
   // 释放原键：把改键行的业务编码改成独占值，让 missingId 的 (code, version) 重新可用。
-  mysqlQuery(
-    "UPDATE `rental_inspection_templates` SET `code`=CONCAT(`code`,'_E2E_MOVED') WHERE `id`='e2e_rekeyed_template';"
+  postgresQuery(
+    "UPDATE \"rental_inspection_templates\" SET \"code\"=CONCAT(\"code\",'_E2E_MOVED') WHERE \"id\"='e2e_rekeyed_template';"
   );
   const countBeforeHeal = readCount(
-    `SELECT COUNT(*) FROM \`rental_inspection_templates\` WHERE \`tenantId\`='${snapshotTenant}';`
+    `SELECT COUNT(*) FROM "rental_inspection_templates" WHERE "tenantId"='${snapshotTenant}';`
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_inspection_templates\` WHERE \`id\`='${missingId}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_inspection_templates" WHERE "id"='${missingId}';`),
     0,
     "构造前提：快照中的该主键此刻不在库中"
   );
@@ -6915,12 +6916,12 @@ async function main() {
   startApi();
   if (!(await waitHealth())) fail("无冲突主键自愈校验的 API 重启超时");
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_inspection_templates\` WHERE \`id\`='${missingId}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_inspection_templates" WHERE "id"='${missingId}';`),
     1,
     "数量相同但键集不同时，快照中缺失的主键必须被补回（只比数量会漏掉这种情况）"
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_inspection_templates\` WHERE \`tenantId\`='${snapshotTenant}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_inspection_templates" WHERE "tenantId"='${snapshotTenant}';`),
     countBeforeHeal + 1,
     "补回缺失主键后应恰好多一行，不应重复插入"
   );
@@ -6928,39 +6929,39 @@ async function main() {
 
   console.log("== 25. RC-01 业务键冲突父记录必须映射关联子记录 ==");
   const relationTenant = readScalar(
-    "SELECT `tenantId` FROM `rental_business_state_snapshots` WHERE `tenantId`<>'tenant_001' ORDER BY `tenantId` LIMIT 1;"
+    "SELECT \"tenantId\" FROM \"rental_business_state_snapshots\" WHERE \"tenantId\"<>'tenant_001' ORDER BY \"tenantId\" LIMIT 1;"
   );
   await stopApi();
-  mysqlQuery(
-    `UPDATE \`rental_business_state_snapshots\` SET \`state\`=JSON_SET(\`state\`,` +
-      `'$.notificationTemplates',JSON_ARRAY(JSON_OBJECT(` +
+  postgresQuery(
+    `UPDATE "rental_business_state_snapshots" SET "state"="state" || jsonb_build_object(` +
+      `'notificationTemplates',jsonb_build_array(jsonb_build_object(` +
       `'id','e2e_snapshot_notification_template','tenantId','${relationTenant}',` +
       `'eventCode','e2e.parent.mapping','channel','email','name','映射测试模板',` +
-      `'title','映射测试','body','映射测试','variableSchema',JSON_OBJECT(),` +
+      `'title','映射测试','body','映射测试','variableSchema',jsonb_build_object(),` +
       `'status','enabled','version','1.0','updatedAt','2026-08-18T00:00:00.000Z')),` +
-      `'$.notificationLogs',JSON_ARRAY(JSON_OBJECT(` +
+      `'notificationLogs',jsonb_build_array(jsonb_build_object(` +
       `'id','e2e_mapped_notification_log','tenantId','${relationTenant}',` +
       `'templateId','e2e_snapshot_notification_template','templateVersion','1.0',` +
       `'eventCode','e2e.parent.mapping','channel','email','recipient','e2e@example.com',` +
-      `'renderedTitle','映射测试','renderedBody','映射测试','variables',JSON_OBJECT(),` +
+      `'renderedTitle','映射测试','renderedBody','映射测试','variables',jsonb_build_object(),` +
       `'status','queued','provider','mock','attempts',0,'createdAt','2026-08-18T00:00:00.000Z')))` +
-      ` WHERE \`tenantId\`='${relationTenant}';`
+      ` WHERE "tenantId"='${relationTenant}';`
   );
-  mysqlQuery(
-    `DELETE FROM \`rental_notification_logs\` WHERE \`id\`='e2e_mapped_notification_log';` +
-      `DELETE FROM \`rental_notification_templates\` WHERE \`id\` IN ` +
+  postgresQuery(
+    `DELETE FROM "rental_notification_logs" WHERE "id"='e2e_mapped_notification_log';` +
+      `DELETE FROM "rental_notification_templates" WHERE "id" IN ` +
       `('e2e_snapshot_notification_template','e2e_live_notification_template');` +
-      `INSERT INTO \`rental_notification_templates\` ` +
-      `(\`id\`,\`tenantId\`,\`workspaceId\`,\`eventCode\`,\`channel\`,\`name\`,\`title\`,\`body\`,\`variableSchema\`,\`status\`,\`version\`,\`createdAt\`,\`updatedAt\`) VALUES ` +
+      `INSERT INTO "rental_notification_templates" ` +
+      `("id","tenantId","workspaceId","eventCode","channel","name","title","body","variableSchema","status","version","createdAt","updatedAt") VALUES ` +
       `('e2e_live_notification_template','${relationTenant}',CONCAT('ws_','${relationTenant}'),'e2e.parent.mapping','email',` +
-      `'现存映射模板','映射测试','映射测试',JSON_OBJECT(),'enabled','1.0',NOW(),NOW());`
+      `'现存映射模板','映射测试','映射测试',jsonb_build_object(),'enabled','1.0',NOW(),NOW());`
   );
   startApi();
   if (!(await waitHealth())) fail("业务键冲突父子映射校验的 API 重启超时");
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `rental_notification_logs` WHERE `id`='e2e_mapped_notification_log' " +
-        "AND `templateId`='e2e_live_notification_template';"
+      "SELECT COUNT(*) FROM \"rental_notification_logs\" WHERE \"id\"='e2e_mapped_notification_log' " +
+        "AND \"templateId\"='e2e_live_notification_template';"
     ),
     1,
     "业务键冲突的父模板必须映射到现存主键，关联通知日志不能触发整租户回滚"
@@ -6988,19 +6989,19 @@ async function main() {
   );
   assert.equal(publishRes.status, 201, `发布规则版本失败: ${JSON.stringify(publishRes.body)}`);
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `rental_rule_versions` WHERE `tenantId`='tenant_001' AND `status`='published';"),
+    readCount("SELECT COUNT(*) FROM \"rental_rule_versions\" WHERE \"tenantId\"='tenant_001' AND \"status\"='published';"),
     1,
     "发布后库中只能有一个已生效（published）规则版本"
   );
   assert.ok(
-    readCount("SELECT COUNT(*) FROM `rental_rule_versions` WHERE `tenantId`='tenant_001' AND `status`='superseded';") > 0,
+    readCount("SELECT COUNT(*) FROM \"rental_rule_versions\" WHERE \"tenantId\"='tenant_001' AND \"status\"='superseded';") > 0,
     "旧已生效版本的替代（superseded）必须落库"
   );
   await stopApi();
   startApi();
   if (!(await waitHealth())) fail("规则版本校验的 API 重启超时");
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `rental_rule_versions` WHERE `tenantId`='tenant_001' AND `status`='published';"),
+    readCount("SELECT COUNT(*) FROM \"rental_rule_versions\" WHERE \"tenantId\"='tenant_001' AND \"status\"='published';"),
     1,
     "重启后仍只能有一个已生效（published）规则版本"
   );
@@ -7008,24 +7009,24 @@ async function main() {
 
   console.log("== 27. RC-01 复合键集合不能退化为数量比较 ==");
   const compositeTenant = readScalar(
-    "SELECT `tenantId` FROM `rental_business_state_snapshots` WHERE `tenantId`<>'tenant_001' ORDER BY `tenantId` LIMIT 1;"
+    "SELECT \"tenantId\" FROM \"rental_business_state_snapshots\" WHERE \"tenantId\"<>'tenant_001' ORDER BY \"tenantId\" LIMIT 1;"
   );
   assert.ok(compositeTenant, "复合键回归测试需要另一个业务快照租户");
   await stopApi();
-  mysqlQuery(
-    `UPDATE \`rental_business_state_snapshots\` SET \`state\`=JSON_SET(\`state\`,'$.benefitAccounts',` +
-      `JSON_ARRAY(JSON_OBJECT('tenantId','${compositeTenant}','customerId','e2e_snapshot_customer',` +
+  postgresQuery(
+    `UPDATE "rental_business_state_snapshots" SET "state"=JSON_SET("state",'$.benefitAccounts',` +
+      `jsonb_build_array(jsonb_build_object('tenantId','${compositeTenant}','customerId','e2e_snapshot_customer',` +
       `'pointsBalance',88,'marketingBalance',6,'availableRewardCouponCount',2,` +
-      `'updatedAt','2026-08-18T00:00:00.000Z'))) WHERE \`tenantId\`='${compositeTenant}';`
+      `'updatedAt','2026-08-18T00:00:00.000Z'))) WHERE "tenantId"='${compositeTenant}';`
   );
-  mysqlQuery(
-      `DELETE FROM \`rental_benefit_accounts\` WHERE \`tenantId\`='${compositeTenant}';` +
-      `INSERT INTO \`rental_benefit_accounts\` ` +
-      `(\`tenantId\`,\`workspaceId\`,\`customerId\`,\`pointsBalance\`,\`marketingBalance\`,\`availableRewardCouponCount\`,\`updatedAt\`) VALUES ` +
+  postgresQuery(
+      `DELETE FROM "rental_benefit_accounts" WHERE "tenantId"='${compositeTenant}';` +
+      `INSERT INTO "rental_benefit_accounts" ` +
+      `("tenantId","workspaceId","customerId","pointsBalance","marketingBalance","availableRewardCouponCount","updatedAt") VALUES ` +
       `('${compositeTenant}',CONCAT('ws_','${compositeTenant}'),'e2e_unrelated_customer',1,0,0,NOW());`
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_benefit_accounts\` WHERE \`tenantId\`='${compositeTenant}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_benefit_accounts" WHERE "tenantId"='${compositeTenant}';`),
     1,
     "构造前提：数据库与快照的权益账户数量必须相同"
   );
@@ -7033,8 +7034,8 @@ async function main() {
   if (!(await waitHealth())) fail("复合键集合自愈校验的 API 重启超时");
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`rental_benefit_accounts\` WHERE \`tenantId\`='${compositeTenant}' ` +
-        "AND `customerId`='e2e_snapshot_customer';"
+      `SELECT COUNT(*) FROM "rental_benefit_accounts" WHERE "tenantId"='${compositeTenant}' ` +
+        "AND \"customerId\"='e2e_snapshot_customer';"
     ),
     1,
     "数量相同但 customerId 不同时，快照缺失的复合主键必须被补回"
@@ -7105,11 +7106,11 @@ async function main() {
   // 真正的不变量是"同一台资产不得被两张订单同时占住"，因此直接查库。
   const allocDup = readCount(
     "SELECT COUNT(*) FROM (" +
-      "SELECT a.`assetId` FROM `rental_allocations` a" +
-      " INNER JOIN `rental_orders` o ON o.`id` = a.`orderId`" +
-      " WHERE a.`assetId` IS NOT NULL AND a.`status` IN ('allocated','picked_up')" +
-      "   AND o.`tenantId`='tenant_001'" +
-      " GROUP BY a.`assetId` HAVING COUNT(DISTINCT a.`orderId`) > 1" +
+      "SELECT a.\"assetId\" FROM \"rental_allocations\" a" +
+      " INNER JOIN \"rental_orders\" o ON o.\"id\" = a.\"orderId\"" +
+      " WHERE a.\"assetId\" IS NOT NULL AND a.\"status\" IN ('allocated','picked_up')" +
+      "   AND o.\"tenantId\"='tenant_001'" +
+      " GROUP BY a.\"assetId\" HAVING COUNT(DISTINCT a.\"orderId\") > 1" +
       ") dup;"
   );
   assert.equal(
@@ -7120,11 +7121,11 @@ async function main() {
   );
   // 资产状态也不能被两次覆盖成不一致：每台被分配的资产应恰好对应一条有效分配。
   const allocOrphan = readCount(
-    "SELECT COUNT(*) FROM `rental_assets` s" +
-      " WHERE s.`tenantId`='tenant_001' AND s.`status`='reserved'" +
-      "   AND NOT EXISTS (SELECT 1 FROM `rental_allocations` a" +
-      "     INNER JOIN `rental_orders` o ON o.`id` = a.`orderId`" +
-      "     WHERE a.`assetId` = s.`id` AND a.`status` IN ('allocated','picked_up'));"
+    "SELECT COUNT(*) FROM \"rental_assets\" s" +
+      " WHERE s.\"tenantId\"='tenant_001' AND s.\"status\"='reserved'" +
+      "   AND NOT EXISTS (SELECT 1 FROM \"rental_allocations\" a" +
+      "     INNER JOIN \"rental_orders\" o ON o.\"id\" = a.\"orderId\"" +
+      "     WHERE a.\"assetId\" = s.\"id\" AND a.\"status\" IN ('allocated','picked_up'));"
   );
   assert.equal(allocOrphan, 0, `有 ${allocOrphan} 台资产被标记为 reserved 但没有对应的有效分配`);
   ok(
@@ -7134,19 +7135,19 @@ async function main() {
 
   console.log("== 28. RC-01 品类恢复不依赖定价或规则行存在 ==");
   const couponsBeforeConfigLoss = readCount(
-    "SELECT COUNT(*) FROM `rental_customer_coupons` WHERE `tenantId`='tenant_001';"
+    "SELECT COUNT(*) FROM \"rental_customer_coupons\" WHERE \"tenantId\"='tenant_001';"
   );
   const rewardsBeforeConfigLoss = readCount(
-    "SELECT COUNT(*) FROM `rental_reward_ledger_entries` WHERE `tenantId`='tenant_001';"
+    "SELECT COUNT(*) FROM \"rental_reward_ledger_entries\" WHERE \"tenantId\"='tenant_001';"
   );
   await stopApi();
-  mysqlQuery(
-    "DELETE FROM `rental_business_state_snapshots` WHERE `tenantId`='tenant_001';" +
-      "DELETE FROM `rental_pricing_plans` WHERE `tenantId`='tenant_001';" +
-      "DELETE FROM `rental_rule_versions` WHERE `tenantId`='tenant_001';"
+  postgresQuery(
+    "DELETE FROM \"rental_business_state_snapshots\" WHERE \"tenantId\"='tenant_001';" +
+      "DELETE FROM \"rental_pricing_plans\" WHERE \"tenantId\"='tenant_001';" +
+      "DELETE FROM \"rental_rule_versions\" WHERE \"tenantId\"='tenant_001';"
   );
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `rental_business_state_snapshots` WHERE `tenantId`='tenant_001';"),
+    readCount("SELECT COUNT(*) FROM \"rental_business_state_snapshots\" WHERE \"tenantId\"='tenant_001';"),
     0,
     "构造前提：tenant_001 的业务快照必须仍然缺失"
   );
@@ -7168,30 +7169,30 @@ async function main() {
   // 必须直查库：此前拦截器只放行 /platform 与 /rental-os，
   // /rental/v1 的全部变更动作没有任何审计记录。
   const rentalAudits = readCount(
-    "SELECT COUNT(*) FROM `OperationLog` WHERE `action` LIKE 'http.post.rental.%';"
+    "SELECT COUNT(*) FROM \"OperationLog\" WHERE \"action\" LIKE 'http.post.rental.%';"
   );
   assert.ok(rentalAudits > 0, `通用租赁域的变更动作必须产生审计记录，实际 ${rentalAudits} 条`);
   // 订单动作必须能按订单检索，否则无法回溯单笔订单的操作链。
   const auditsWithOrder = readCount(
-    "SELECT COUNT(*) FROM `OperationLog` o JOIN `rental_orders` r ON r.`id`=o.`rentalOrderId`;"
+    "SELECT COUNT(*) FROM \"OperationLog\" o JOIN \"rental_orders\" r ON r.\"id\"=o.\"rentalOrderId\";"
   );
   assert.ok(auditsWithOrder > 0, `订单动作审计必须关联到真实通用租赁订单，实际 ${auditsWithOrder} 条`);
   // targetType 必须解析成资源名而不是版本段：早前 /rental/v1/... 会被解析成
   // targetType="rental"、targetId="v1"，审计无法按对象检索。
   const badTarget = readCount(
-    "SELECT COUNT(*) FROM `OperationLog` WHERE `action` LIKE 'http.%.rental.%' AND JSON_UNQUOTE(JSON_EXTRACT(`detail`,'$.targetId'))='v1';"
+    "SELECT COUNT(*) FROM \"OperationLog\" WHERE \"action\" LIKE 'http.%.rental.%' AND JSON_UNQUOTE(JSON_EXTRACT(\"detail\",'$.targetId'))='v1';"
   );
   assert.equal(badTarget, 0, "审计的 targetId 不得是版本段 v1");
   // SPACE-03：经营域审计必须带经营空间，且必须落在本租户的空间上。
   const auditWithWs = readCount(
-    "SELECT COUNT(*) FROM `OperationLog` WHERE `action` LIKE 'http.%.rental.%' AND `workspaceId` IS NOT NULL;"
+    "SELECT COUNT(*) FROM \"OperationLog\" WHERE \"action\" LIKE 'http.%.rental.%' AND \"workspaceId\" IS NOT NULL;"
   );
   assert.ok(auditWithWs > 0, "经营域审计必须带 workspaceId");
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `OperationLog` l LEFT JOIN `business_workspaces` w" +
-        " ON w.`id` = l.`workspaceId` AND w.`tenantId` = l.`tenantId`" +
-        " WHERE l.`workspaceId` IS NOT NULL AND w.`id` IS NULL;"
+      "SELECT COUNT(*) FROM \"OperationLog\" l LEFT JOIN \"business_workspaces\" w" +
+        " ON w.\"id\" = l.\"workspaceId\" AND w.\"tenantId\" = l.\"tenantId\"" +
+        " WHERE l.\"workspaceId\" IS NOT NULL AND w.\"id\" IS NULL;"
     ),
     0,
     "审计的 workspaceId 不得跨租户或悬空"
@@ -7200,12 +7201,12 @@ async function main() {
   // 先证明样本存在：否则「没有平台审计带空间」在根本没有平台审计时也成立，
   // 是一条永真的空断言。
   const platformAudits = readCount(
-    "SELECT COUNT(*) FROM `OperationLog` WHERE `action` LIKE 'tenant.%' OR `action` LIKE 'http.%.platform.%';"
+    "SELECT COUNT(*) FROM \"OperationLog\" WHERE \"action\" LIKE 'tenant.%' OR \"action\" LIKE 'http.%.platform.%';"
   );
   assert.ok(platformAudits > 0, `前置条件：应存在平台域审计样本，实际 ${platformAudits} 条`);
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `OperationLog` WHERE (`action` LIKE 'tenant.%' OR `action` LIKE 'http.%.platform.%') AND `workspaceId` IS NOT NULL;"
+      "SELECT COUNT(*) FROM \"OperationLog\" WHERE (\"action\" LIKE 'tenant.%' OR \"action\" LIKE 'http.%.platform.%') AND \"workspaceId\" IS NOT NULL;"
     ),
     0,
     "平台域审计不得被赋予经营空间（那是伪造归属）"
@@ -7223,7 +7224,7 @@ async function main() {
   // 重启会清空内存流水，因此"重启后用同一幂等键再发一次"能直接证伪内存判重：
   // 若仍依赖内存，这里会新增一条流水或直接报错。
   const rewardsBeforeRestart = readCount(
-    "SELECT COUNT(*) FROM `rental_reward_ledger_entries` WHERE `idempotencyKey` LIKE 'e2e:reward:once%';"
+    "SELECT COUNT(*) FROM \"rental_reward_ledger_entries\" WHERE \"idempotencyKey\" LIKE 'e2e:reward:once%';"
   );
   assert.ok(rewardsBeforeRestart > 0, "前置条件：应已存在该幂等键的奖励流水");
   // 余额必须**动态**取当前值，不能硬编码。
@@ -7231,7 +7232,7 @@ async function main() {
   // 硬编码值一旦被上游用例改变就会失败，且失败原因与本节要验证的东西无关。
   // 本节真正的不变量是「重启并用同一键再发一次，余额不变」，因此比对前后值即可。
   const benefitBeforeRestart = readCount(
-    `SELECT ROUND(\`pointsBalance\`) FROM \`rental_benefit_accounts\` WHERE ${rewardScopeSql};`
+    `SELECT ROUND("pointsBalance") FROM "rental_benefit_accounts" WHERE ${rewardScopeSql};`
   );
   assert.ok(benefitBeforeRestart > 0, "前置条件：权益账户应已有余额");
   await stopApi();
@@ -7246,13 +7247,13 @@ async function main() {
   );
   assert.equal(regrant.status, 201, `重启后同键发放应幂等返回既有流水: ${JSON.stringify(regrant.body)}`);
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `rental_reward_ledger_entries` WHERE `idempotencyKey` LIKE 'e2e:reward:once%';"),
+    readCount("SELECT COUNT(*) FROM \"rental_reward_ledger_entries\" WHERE \"idempotencyKey\" LIKE 'e2e:reward:once%';"),
     rewardsBeforeRestart,
     "重启后同键发放不得新增奖励流水（内存判重会在此失败）"
   );
   // 权益账户余额同样不能被二次入账。
   assert.equal(
-    readCount(`SELECT ROUND(\`pointsBalance\`) FROM \`rental_benefit_accounts\` WHERE ${rewardScopeSql};`),
+    readCount(`SELECT ROUND("pointsBalance") FROM "rental_benefit_accounts" WHERE ${rewardScopeSql};`),
     benefitBeforeRestart,
     `重复发放不得重复累加权益余额（重启前 ${benefitBeforeRestart}）`
   );
@@ -7273,22 +7274,22 @@ async function main() {
   // 本节不新造订单：它位于「发布新规则」之后，旧定价计划已退役，再报价会 409。
   const demoNotify = await login("demo", "admin", DEMO_PASSWORD);
   const notifiableDraft =
-    "FROM `rental_orders` WHERE `tenantId`='tenant_001' AND `status`='draft'" +
-    " AND (`contactPhone` IS NOT NULL OR `customerId` IS NOT NULL)";
+    "FROM \"rental_orders\" WHERE \"tenantId\"='tenant_001' AND \"status\"='draft'" +
+    " AND (\"contactPhone\" IS NOT NULL OR \"customerId\" IS NOT NULL)";
   assert.ok(
     readCount(`SELECT COUNT(*) ${notifiableDraft};`) > 0,
     "前置条件：需要一个带 contactPhone 或 customerId 的 draft 订单"
   );
-  const draftOrderId = readScalar(`SELECT \`id\` ${notifiableDraft} ORDER BY \`createdAt\` DESC LIMIT 1;`);
+  const draftOrderId = readScalar(`SELECT "id" ${notifiableDraft} ORDER BY "createdAt" DESC LIMIT 1;`);
   // readScalar 取输出最后一行，查询无结果时可能拿到表头，这里回查确认。
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`id\`='${draftOrderId}' AND \`status\`='draft';`),
+    readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "id"='${draftOrderId}' AND "status"='draft';`),
     1,
     `取到的 id 不是有效 draft 订单: ${draftOrderId}`
   );
   const retryKey = `e2e-confirm-retry-${draftOrderId}`;
   const notifyBefore = readCount(
-    "SELECT COUNT(*) FROM `rental_notification_logs` WHERE `tenantId`='tenant_001' AND `eventCode`='order.confirmed';"
+    "SELECT COUNT(*) FROM \"rental_notification_logs\" WHERE \"tenantId\"='tenant_001' AND \"eventCode\"='order.confirmed';"
   );
   const retryA = await request(
     "POST",
@@ -7310,12 +7311,12 @@ async function main() {
   assert.equal(retryB.body.data.id, retryA.body.data.id, "重试应返回同一订单");
   assert.equal(retryB.body.data.status, "reserved", "重试返回的状态应是已确认");
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`id\`='${draftOrderId}' AND \`status\`='reserved';`),
+    readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "id"='${draftOrderId}' AND "status"='reserved';`),
     1,
     "订单应恰好处于已确认状态，只推进一次"
   );
   const notifyAfter = readCount(
-    "SELECT COUNT(*) FROM `rental_notification_logs` WHERE `tenantId`='tenant_001' AND `eventCode`='order.confirmed';"
+    "SELECT COUNT(*) FROM \"rental_notification_logs\" WHERE \"tenantId\"='tenant_001' AND \"eventCode\"='order.confirmed';"
   );
   assert.equal(
     notifyAfter,
@@ -7332,20 +7333,20 @@ async function main() {
   // 本节同时守住反向要求：兜底键稳定之后，非法状态转移**仍然**必须 409，
   // 不能因为「同一订单永久同键」而把陈旧的成功结果回放出去。
   const keylessDraft =
-    "FROM `rental_orders` WHERE `tenantId`='tenant_001' AND `status`='draft'" +
-    " AND (`contactPhone` IS NOT NULL OR `customerId` IS NOT NULL)";
+    "FROM \"rental_orders\" WHERE \"tenantId\"='tenant_001' AND \"status\"='draft'" +
+    " AND (\"contactPhone\" IS NOT NULL OR \"customerId\" IS NOT NULL)";
   assert.ok(
     readCount(`SELECT COUNT(*) ${keylessDraft};`) > 0,
     "前置条件：需要另一个带 contactPhone 或 customerId 的 draft 订单"
   );
-  const keylessId = readScalar(`SELECT \`id\` ${keylessDraft} ORDER BY \`createdAt\` DESC LIMIT 1;`);
+  const keylessId = readScalar(`SELECT "id" ${keylessDraft} ORDER BY "createdAt" DESC LIMIT 1;`);
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`id\`='${keylessId}' AND \`status\`='draft';`),
+    readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "id"='${keylessId}' AND "status"='draft';`),
     1,
     `取到的 id 不是有效 draft 订单: ${keylessId}`
   );
   const keylessNotifyBefore = readCount(
-    "SELECT COUNT(*) FROM `rental_notification_logs` WHERE `tenantId`='tenant_001' AND `eventCode`='order.confirmed';"
+    "SELECT COUNT(*) FROM \"rental_notification_logs\" WHERE \"tenantId\"='tenant_001' AND \"eventCode\"='order.confirmed';"
   );
   // 刻意不传 Idempotency-Key，走 fallbackKey 路径。
   const keylessA = await request("POST", `/api/rental/v1/orders/${keylessId}/confirm`, {}, demoNotify.accessToken);
@@ -7359,7 +7360,7 @@ async function main() {
   assert.equal(keylessB.body.data.id, keylessA.body.data.id, "无键重试应返回同一订单");
   assert.equal(keylessB.body.data.status, "reserved", "无键重试返回的状态应是已确认");
   const keylessNotifyAfter = readCount(
-    "SELECT COUNT(*) FROM `rental_notification_logs` WHERE `tenantId`='tenant_001' AND `eventCode`='order.confirmed';"
+    "SELECT COUNT(*) FROM \"rental_notification_logs\" WHERE \"tenantId\"='tenant_001' AND \"eventCode\"='order.confirmed';"
   );
   assert.equal(
     keylessNotifyAfter,
@@ -7388,7 +7389,7 @@ async function main() {
   // 复用第 44 节留下的 ready_for_pickup 订单：本节位于「发布新规则」之后，
   // 旧定价计划已退役，无法再报价新建样本。
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`id\`='${keylessId}' AND \`status\`='ready_for_pickup';`),
+    readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "id"='${keylessId}' AND "status"='ready_for_pickup';`),
     1,
     `前置条件：第 44 节应把订单留在 ready_for_pickup: ${keylessId}`
   );
@@ -7411,14 +7412,14 @@ async function main() {
   );
   assert.equal(raceConflict.length, 1, `另一个必须被状态机以 409 拒绝，实际 ${r1.status}/${r2.status}`);
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`id\`='${keylessId}' AND \`status\`='cancelled';`),
+    readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "id"='${keylessId}' AND "status"='cancelled';`),
     1,
     "并发取消后订单必须恰好处于已取消状态，只推进一次"
   );
   // 状态只推进一次的另一面：分配必须全部释放，不能有一次取消的写入被覆盖掉。
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`rental_allocations\` WHERE \`orderId\`='${keylessId}' AND \`status\`<>'released';`
+      `SELECT COUNT(*) FROM "rental_allocations" WHERE "orderId"='${keylessId}' AND "status"<>'released';`
     ),
     0,
     "该订单的分配应全部释放，不应残留未释放行"
@@ -7461,27 +7462,27 @@ async function main() {
   // 两条记录必须各归其主，且同键在库中恰好两行（每租户一行）。
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`rental_order_idempotency_records\` WHERE \`idempotencyKey\`='${sharedKey}' AND \`action\`='notification.send';`
+      `SELECT COUNT(*) FROM "rental_order_idempotency_records" WHERE "idempotencyKey"='${sharedKey}' AND "action"='notification.send';`
     ),
     2,
     "同键应在两个租户下各留一行幂等记录"
   );
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`rental_order_idempotency_records\` WHERE \`idempotencyKey\`='${sharedKey}' AND \`tenantId\`='tenant_001';`
+      `SELECT COUNT(*) FROM "rental_order_idempotency_records" WHERE "idempotencyKey"='${sharedKey}' AND "tenantId"='tenant_001';`
     ),
     1,
     "租户 A 的幂等记录必须带自己的租户戳"
   );
   // 同租户同键重发：必须回放同一条，不得再向渠道发第二次。
   const isoLogsBefore = readCount(
-    "SELECT COUNT(*) FROM `rental_notification_logs` WHERE `tenantId`='tenant_001';"
+    "SELECT COUNT(*) FROM \"rental_notification_logs\" WHERE \"tenantId\"='tenant_001';"
   );
   const isoAReplay = await sendAs(isoDemo.accessToken, isoTplA, "13900001111");
   assert.equal(isoAReplay.status, 201, `同租户同键重发应回放: ${JSON.stringify(isoAReplay.body).slice(0, 200)}`);
   assert.equal(isoAReplay.body.data.id, isoA.body.data.id, "同租户同键重发必须回放同一条发送记录");
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `rental_notification_logs` WHERE `tenantId`='tenant_001';"),
+    readCount("SELECT COUNT(*) FROM \"rental_notification_logs\" WHERE \"tenantId\"='tenant_001';"),
     isoLogsBefore,
     "同键重发不得新增发送记录（通知是外部副作用，重试不该再发一次）"
   );
@@ -7498,10 +7499,10 @@ async function main() {
   // 构造：对一张**已取消**的订单发确认。状态机必然拒绝，事务回滚。
   const rbDemo = await login("demo", "admin", DEMO_PASSWORD);
   const cancelledOrderId = readScalar(
-    "SELECT `id` FROM `rental_orders` WHERE `tenantId`='tenant_001' AND `status`='cancelled' ORDER BY `createdAt` DESC LIMIT 1;"
+    "SELECT \"id\" FROM \"rental_orders\" WHERE \"tenantId\"='tenant_001' AND \"status\"='cancelled' ORDER BY \"createdAt\" DESC LIMIT 1;"
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`id\`='${cancelledOrderId}' AND \`status\`='cancelled';`),
+    readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "id"='${cancelledOrderId}' AND "status"='cancelled';`),
     1,
     `前置条件：需要一张已取消订单，取到的是 ${cancelledOrderId}`
   );
@@ -7516,17 +7517,17 @@ async function main() {
   assert.equal(rbFail.status, 409, `已取消订单确认必须 409，实际 ${rbFail.status}: ${JSON.stringify(rbFail.body).slice(0, 200)}`);
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`rental_order_idempotency_records\` WHERE \`idempotencyKey\`='${rollbackKey}';`
+      `SELECT COUNT(*) FROM "rental_order_idempotency_records" WHERE "idempotencyKey"='${rollbackKey}';`
     ),
     0,
     "业务失败时不得留下幂等记录，否则该键被占住、后续重试永远拿不到真正的执行"
   );
   // 该键仍必须可用：换一张合法的 draft 订单，用同一个键必须能真正执行成功。
   const rbDraftId = readScalar(
-    "SELECT `id` FROM `rental_orders` WHERE `tenantId`='tenant_001' AND `status`='draft' ORDER BY `createdAt` DESC LIMIT 1;"
+    "SELECT \"id\" FROM \"rental_orders\" WHERE \"tenantId\"='tenant_001' AND \"status\"='draft' ORDER BY \"createdAt\" DESC LIMIT 1;"
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_orders\` WHERE \`id\`='${rbDraftId}' AND \`status\`='draft';`),
+    readCount(`SELECT COUNT(*) FROM "rental_orders" WHERE "id"='${rbDraftId}' AND "status"='draft';`),
     1,
     `前置条件：需要一张 draft 订单验证键仍可用，取到的是 ${rbDraftId}`
   );
@@ -7544,7 +7545,7 @@ async function main() {
   );
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`rental_order_idempotency_records\` WHERE \`idempotencyKey\`='${rollbackKey}';`
+      `SELECT COUNT(*) FROM "rental_order_idempotency_records" WHERE "idempotencyKey"='${rollbackKey}';`
     ),
     1,
     "成功执行后才应留下幂等记录"
@@ -7565,7 +7566,7 @@ async function main() {
   assert.ok(clTemplate, "前置条件：需要一个启用且未领完的优惠券模板");
   const clCustomer = `e2e_idem_claim_${Date.now().toString(36)}`;
   const clQuotaBefore = readCount(
-    `SELECT \`claimedQuantity\` FROM \`rental_coupon_templates\` WHERE \`id\`='${clTemplate.id}';`
+    `SELECT "claimedQuantity" FROM "rental_coupon_templates" WHERE "id"='${clTemplate.id}';`
   );
   const clKey = `e2e-claim-race-${clCustomer}`;
   const CLAIM_CONCURRENCY = 4;
@@ -7591,13 +7592,13 @@ async function main() {
   // 库里只能多一张券：多于一张就说明输家的写入独立提交了、没有随事务回滚。
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`rental_customer_coupons\` WHERE \`tenantId\`='tenant_001' AND \`customerId\`='${clCustomer}';`
+      `SELECT COUNT(*) FROM "rental_customer_coupons" WHERE "tenantId"='tenant_001' AND "customerId"='${clCustomer}';`
     ),
     1,
     "同键并发领券只能在库中留下一张客户券（多于一张=业务写入未随事务回滚）"
   );
   assert.equal(
-    readCount(`SELECT \`claimedQuantity\` FROM \`rental_coupon_templates\` WHERE \`id\`='${clTemplate.id}';`),
+    readCount(`SELECT "claimedQuantity" FROM "rental_coupon_templates" WHERE "id"='${clTemplate.id}';`),
     clQuotaBefore + 1,
     "模板已领数量只能加一（加多=回滚后内存/库残留了多余配额）"
   );
@@ -7628,7 +7629,7 @@ async function main() {
   assert.equal(clTamper.status, 409, `领券同键异体必须 409，实际 ${clTamper.status}`);
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`rental_customer_coupons\` WHERE \`tenantId\`='tenant_001' AND \`customerId\`='${clCustomer}_other';`
+      `SELECT COUNT(*) FROM "rental_customer_coupons" WHERE "tenantId"='tenant_001' AND "customerId"='${clCustomer}_other';`
     ),
     0,
     "同键异体被拒后不得留下客户券"
@@ -7647,7 +7648,7 @@ async function main() {
   const snMaskedRecipient = "139****3333";
   const snKey = `e2e-send-race-${Date.now().toString(36)}`;
   const snLogsBefore = readCount(
-    `SELECT COUNT(*) FROM \`rental_notification_logs\` WHERE \`tenantId\`='tenant_001' AND \`recipient\`='${snMaskedRecipient}';`
+    `SELECT COUNT(*) FROM "rental_notification_logs" WHERE "tenantId"='tenant_001' AND "recipient"='${snMaskedRecipient}';`
   );
   const SEND_CONCURRENCY = 4;
   const snResults = await Promise.all(
@@ -7671,7 +7672,7 @@ async function main() {
   assert.equal(snIds.size, 1, `同键并发发送必须回放同一条记录，实际 ${snIds.size} 个不同 id`);
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`rental_notification_logs\` WHERE \`tenantId\`='tenant_001' AND \`recipient\`='${snMaskedRecipient}';`
+      `SELECT COUNT(*) FROM "rental_notification_logs" WHERE "tenantId"='tenant_001' AND "recipient"='${snMaskedRecipient}';`
     ),
     snLogsBefore + 1,
     "同键并发发送只能在库中留下一条通知日志（多于一条=写入未随事务回滚）"
@@ -7690,7 +7691,7 @@ async function main() {
   assert.equal(snTamper.status, 409, `发通知同键异收件人必须 409，实际 ${snTamper.status}`);
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `rental_notification_logs` WHERE `tenantId`='tenant_001' AND `recipient`='13900004444';"
+      "SELECT COUNT(*) FROM \"rental_notification_logs\" WHERE \"tenantId\"='tenant_001' AND \"recipient\"='13900004444';"
     ),
     0,
     "同键异收件人被拒后不得留下通知日志"
@@ -7704,19 +7705,19 @@ async function main() {
   // 空库初始化路径：seed 建的每个「有品类档案」的租户都必须恰好拿到一个默认空间，
   // 且品类与档案一致（回填只从 tenantId + tenant_rental_profiles 推导，不按名称猜）。
   const tenantsWithProfile = readCount(
-    "SELECT COUNT(*) FROM `Tenant` t INNER JOIN `tenant_rental_profiles` p ON p.`tenantId`=t.`id`;"
+    "SELECT COUNT(*) FROM \"Tenant\" t INNER JOIN \"tenant_rental_profiles\" p ON p.\"tenantId\"=t.\"id\";"
   );
   assert.ok(tenantsWithProfile > 0, "前置条件：至少要有一个带品类档案的租户");
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `business_workspaces` WHERE `isDefault`=1;"),
+    readCount("SELECT COUNT(*) FROM \"business_workspaces\" WHERE \"isDefault\"=1;"),
     tenantsWithProfile,
     "每个有品类档案的租户必须恰好一个默认经营空间"
   );
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `Tenant` t INNER JOIN `tenant_rental_profiles` p ON p.`tenantId`=t.`id`" +
-        " INNER JOIN `business_workspaces` w ON w.`tenantId`=t.`id` AND w.`defaultMarker`='default'" +
-        " WHERE w.`categoryCode` <> p.`categoryCode`;"
+      "SELECT COUNT(*) FROM \"Tenant\" t INNER JOIN \"tenant_rental_profiles\" p ON p.\"tenantId\"=t.\"id\"" +
+        " INNER JOIN \"business_workspaces\" w ON w.\"tenantId\"=t.\"id\" AND w.\"defaultMarker\"='default'" +
+        " WHERE w.\"categoryCode\" <> p.\"categoryCode\";"
     ),
     0,
     "默认空间的品类必须与租户品类档案完全一致"
@@ -7724,9 +7725,9 @@ async function main() {
   // 无品类档案的租户（平台管理租户）不得被凭空塞一个品类。
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `business_workspaces` w" +
-        " LEFT JOIN `tenant_rental_profiles` p ON p.`tenantId`=w.`tenantId`" +
-        " WHERE p.`tenantId` IS NULL;"
+      "SELECT COUNT(*) FROM \"business_workspaces\" w" +
+        " LEFT JOIN \"tenant_rental_profiles\" p ON p.\"tenantId\"=w.\"tenantId\"" +
+        " WHERE p.\"tenantId\" IS NULL;"
     ),
     0,
     "没有品类档案的租户不得获得经营空间（不得猜测归属）"
@@ -7734,10 +7735,10 @@ async function main() {
   // 所有账号都必须进入所属租户的默认空间，且沿用原有角色。
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `User` u" +
-        " INNER JOIN `business_workspaces` w ON w.`tenantId`=u.`tenantId` AND w.`defaultMarker`='default'" +
-        " LEFT JOIN `workspace_members` m ON m.`workspaceId`=w.`id` AND m.`userId`=u.`id`" +
-        " WHERE m.`userId` IS NULL;"
+      "SELECT COUNT(*) FROM \"User\" u" +
+        " INNER JOIN \"business_workspaces\" w ON w.\"tenantId\"=u.\"tenantId\" AND w.\"defaultMarker\"='default'" +
+        " LEFT JOIN \"workspace_members\" m ON m.\"workspaceId\"=w.\"id\" AND m.\"userId\"=u.\"id\"" +
+        " WHERE m.\"userId\" IS NULL;"
     ),
     0,
     "拥有默认空间的租户，其所有账号都必须已回填为成员"
@@ -7749,13 +7750,13 @@ async function main() {
   // 一个缺陷：账号的权威角色集是 UserRole ∪ {User.roleId}，写单个 roleId 会让
   // findWorkspaceScopedUser 用它**整体替换**权限，多角色账号升级后权限静默收缩。
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `workspace_members` WHERE `roleId` IS NOT NULL;"),
+    readCount("SELECT COUNT(*) FROM \"workspace_members\" WHERE \"roleId\" IS NOT NULL;"),
     0,
     "成员关系不得写入空间级角色，否则会覆盖账号的租户级角色集（多角色账号权限收缩）"
   );
   // 默认空间 id 必须是确定可重算的 ws_<tenantId>，让空库与升级两条路径同形状。
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `business_workspaces` WHERE `isDefault`=1 AND `id` <> CONCAT('ws_', `tenantId`);"),
+    readCount("SELECT COUNT(*) FROM \"business_workspaces\" WHERE \"isDefault\"=1 AND \"id\" <> CONCAT('ws_', \"tenantId\");"),
     0,
     "默认空间 id 必须等于 CONCAT('ws_', tenantId)"
   );
@@ -7767,29 +7768,29 @@ async function main() {
   console.log("== 51. SPACE-01 空间隔离约束由库层保证 ==");
   // 这些都必须在**数据库**层被拒绝，而不是只靠应用层校验——
   // 应用层可以被绕过（后台脚本、别的服务），空间是安全边界。
-  const wsA = readScalar("SELECT `id` FROM `business_workspaces` WHERE `tenantId`='tenant_001' LIMIT 1;");
-  const userB = readScalar("SELECT `id` FROM `User` WHERE `tenantId`='tenant_002' LIMIT 1;");
+  const wsA = readScalar("SELECT \"id\" FROM \"business_workspaces\" WHERE \"tenantId\"='tenant_001' LIMIT 1;");
+  const userB = readScalar("SELECT \"id\" FROM \"User\" WHERE \"tenantId\"='tenant_002' LIMIT 1;");
   assert.ok(wsA && userB, "前置条件：需要 tenant_001 的空间与 tenant_002 的账号");
-  // 用 mysqlRaw 而不是 mysqlQuery：后者失败时会调 fail()，那会把 process.exitCode
+  // 用 postgresRaw 而不是 postgresQuery：后者失败时会调 fail()，那会把 process.exitCode
   // 置成 1 并抛错——即使我们捕获了异常，整个套件也会以非零码退出。
   // 这里"写入被拒绝"是**期望结果**，必须用不改全局状态的原始执行。
   const rejects = (sql, label) => {
-    const result = mysqlRaw(`USE \`${TEST_DB}\`;\n${sql}`);
+    const result = postgresRaw(sql, TEST_DB);
     if (result.error) fail(`无法调用 docker: ${result.error.message}`);
     return result.status === 0 ? `${label}: 未被拒绝` : null;
   };
   const guardFailures = [
     rejects(
-      `INSERT INTO \`workspace_members\` (\`tenantId\`,\`workspaceId\`,\`userId\`,\`isActive\`,\`createdAt\`,\`updatedAt\`) VALUES ('tenant_001','${wsA}','${userB}',1,NOW(3),NOW(3));`,
+      `INSERT INTO "workspace_members" ("tenantId","workspaceId","userId","isActive","createdAt","updatedAt") VALUES ('tenant_001','${wsA}','${userB}',1,CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3));`,
       "跨租户成员（本租户空间 + 他租户账号）"
     ),
     rejects(
-      `INSERT INTO \`workspace_members\` (\`tenantId\`,\`workspaceId\`,\`userId\`,\`isActive\`,\`createdAt\`,\`updatedAt\`) VALUES ('tenant_002','${wsA}','${userB}',1,NOW(3),NOW(3));`,
+      `INSERT INTO "workspace_members" ("tenantId","workspaceId","userId","isActive","createdAt","updatedAt") VALUES ('tenant_002','${wsA}','${userB}',1,CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3));`,
       "伪造 tenantId 绕过（空间属 A、声称属 B）"
     ),
     rejects(
-      "INSERT INTO `business_workspaces` (`id`,`tenantId`,`code`,`name`,`categoryCode`,`isDefault`,`defaultMarker`,`createdAt`,`updatedAt`)" +
-        " VALUES ('ws_dup_e2e','tenant_001','second-default','重复默认','camera',1,'default',NOW(3),NOW(3));",
+      "INSERT INTO \"business_workspaces\" (\"id\",\"tenantId\",\"code\",\"name\",\"categoryCode\",\"isDefault\",\"defaultMarker\",\"createdAt\",\"updatedAt\")" +
+        " VALUES ('ws_dup_e2e','tenant_001','second-default','重复默认','camera',1,'default',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3));",
       "同租户第二个默认空间"
     )
   ].filter(Boolean);
@@ -7809,7 +7810,7 @@ async function main() {
   // 当前空间必须落到会话行上——它才是权威，令牌里的 wid 只是提示。
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`auth_sessions\` WHERE \`currentWorkspaceId\`='${spDemo.currentWorkspaceId}' AND \`revokedAt\` IS NULL;`
+      `SELECT COUNT(*) FROM "auth_sessions" WHERE "currentWorkspaceId"='${spDemo.currentWorkspaceId}' AND "revokedAt" IS NULL;`
     ) >= 1,
     true,
     "当前空间必须持久化到会话行"
@@ -7860,7 +7861,7 @@ async function main() {
   );
 
   // 跨租户空间不可切换：拿 tenant_002 的空间去切 tenant_001 的会话。
-  const spOtherWs = readScalar("SELECT `id` FROM `business_workspaces` WHERE `tenantId`='tenant_002' LIMIT 1;");
+  const spOtherWs = readScalar("SELECT \"id\" FROM \"business_workspaces\" WHERE \"tenantId\"='tenant_002' LIMIT 1;");
   const spCross = await request(
     "POST",
     "/api/auth/switch-workspace",
@@ -7897,21 +7898,21 @@ async function main() {
   // 平台管理租户没有任何经营空间成员关系（SPACE-01 刻意不猜测归属），
   // 因此它的会话访问经营接口必须被拒绝，而不是回退到某个默认空间。
   const spPlatformWs = readCount(
-    "SELECT COUNT(*) FROM `workspace_members` m INNER JOIN `User` u ON u.`id`=m.`userId` INNER JOIN `Tenant` t ON t.`id`=u.`tenantId` WHERE t.`code`='platform';"
+    "SELECT COUNT(*) FROM \"workspace_members\" m INNER JOIN \"User\" u ON u.\"id\"=m.\"userId\" INNER JOIN \"Tenant\" t ON t.\"id\"=u.\"tenantId\" WHERE t.\"code\"='platform';"
   );
   assert.equal(spPlatformWs, 0, "前置条件：平台管理租户不应有经营空间成员关系");
   // 直接把会话的当前空间清空，模拟"无空间会话"访问经营接口。
   const spSession = readScalar(
-    `SELECT \`id\` FROM \`auth_sessions\` WHERE \`currentWorkspaceId\`='ws_tenant_001' AND \`revokedAt\` IS NULL ORDER BY \`createdAt\` DESC LIMIT 1;`
+    `SELECT "id" FROM "auth_sessions" WHERE "currentWorkspaceId"='ws_tenant_001' AND "revokedAt" IS NULL ORDER BY "createdAt" DESC LIMIT 1;`
   );
   const spProbe = await login("demo", "admin", DEMO_PASSWORD);
   const spProbeSession = readScalar(
-    "SELECT `id` FROM `auth_sessions` WHERE `revokedAt` IS NULL ORDER BY `createdAt` DESC LIMIT 1;"
+    "SELECT \"id\" FROM \"auth_sessions\" WHERE \"revokedAt\" IS NULL ORDER BY \"createdAt\" DESC LIMIT 1;"
   );
   // 先确认带空间时经营接口正常。
   const spBefore = await request("GET", "/api/rental/v1/item-groups", null, spProbe.accessToken);
   assert.equal(spBefore.status, 200, `带空间时经营接口应正常: ${spBefore.status}`);
-  mysqlQuery(`UPDATE \`auth_sessions\` SET \`currentWorkspaceId\`=NULL WHERE \`id\`='${spProbeSession}';`);
+  postgresQuery(`UPDATE "auth_sessions" SET "currentWorkspaceId"=NULL WHERE "id"='${spProbeSession}';`);
   const spAfter = await request("GET", "/api/rental/v1/item-groups", null, spProbe.accessToken);
   assert.equal(
     spAfter.status,
@@ -7958,8 +7959,8 @@ async function main() {
     spacedRows += readCount(`SELECT COUNT(*) FROM \`${table}\`;`);
     // workspaceId 必须指向同租户的空间；跨租户或悬空立即计为问题。
     const bad = readCount(
-      `SELECT COUNT(*) FROM \`${table}\` f LEFT JOIN \`business_workspaces\` w` +
-        " ON w.`id` = f.`workspaceId` AND w.`tenantId` = f.`tenantId` WHERE w.`id` IS NULL;"
+      `SELECT COUNT(*) FROM \`${table}\` f LEFT JOIN "business_workspaces" w` +
+        " ON w.\"id\" = f.\"workspaceId\" AND w.\"tenantId\" = f.\"tenantId\" WHERE w.\"id\" IS NULL;"
     );
     if (bad > 0) spacedProblems.push(`${table}: ${bad} 行未归属本租户空间`);
   }
@@ -7967,10 +7968,11 @@ async function main() {
   assert.ok(spacedRows > 0, "前置条件：应存在经营事实行，否则本节为空转");
 
   // 复合外键必须挡住"把事实挂到别的租户的空间上"。
-  const s3OtherWs = readScalar("SELECT `id` FROM `business_workspaces` WHERE `tenantId`='tenant_002' LIMIT 1;");
-  const s3Group = readScalar("SELECT `id` FROM `rental_item_groups` WHERE `tenantId`='tenant_001' LIMIT 1;");
-  const s3Cross = mysqlRaw(
-    `USE \`${TEST_DB}\`;\nUPDATE \`rental_item_groups\` SET \`workspaceId\`='${s3OtherWs}' WHERE \`id\`='${s3Group}';`
+  const s3OtherWs = readScalar("SELECT \"id\" FROM \"business_workspaces\" WHERE \"tenantId\"='tenant_002' LIMIT 1;");
+  const s3Group = readScalar("SELECT \"id\" FROM \"rental_item_groups\" WHERE \"tenantId\"='tenant_001' LIMIT 1;");
+  const s3Cross = postgresRaw(
+    `UPDATE "rental_item_groups" SET "workspaceId"='${s3OtherWs}' WHERE "id"='${s3Group}';`,
+    TEST_DB
   );
   assert.notEqual(s3Cross.status, 0, "把经营事实改挂到别租户的空间必须被外键拒绝");
 
@@ -8024,13 +8026,13 @@ async function main() {
       `${JSON.stringify(s3ApiDup.body).slice(0, 300)}`
   );
   assert.equal(
-    readScalar(`SELECT \`workspaceId\` FROM \`rental_item_groups\` WHERE \`id\`='${s3ApiDup.body.data.id}';`),
+    readScalar(`SELECT "workspaceId" FROM "rental_item_groups" WHERE "id"='${s3ApiDup.body.data.id}';`),
     s3Second.id,
     "经 API 新建的商品组必须落在当前会话的经营空间，而不是默认空间"
   );
   assert.equal(
     readCount(
-      `SELECT COUNT(DISTINCT \`workspaceId\`) FROM \`rental_item_groups\` WHERE \`tenantId\`='tenant_001' AND \`code\`='${s3Existing.code}';`
+      `SELECT COUNT(DISTINCT "workspaceId") FROM "rental_item_groups" WHERE "tenantId"='tenant_001' AND "code"='${s3Existing.code}';`
     ),
     2,
     "同一编码应在该租户的两个经营空间各有一条"
@@ -8064,7 +8066,7 @@ async function main() {
   const isoOrdersDefault = (await request("GET", "/api/rental/v1/orders", null, isoA2.accessToken)).body.data;
   assert.ok(isoOrdersDefault.length > 0, "前置条件：默认空间应已有订单，否则本节为空转");
   const isoDbDefault = readCount(
-    `SELECT COUNT(*) FROM \`rental_orders\` WHERE \`tenantId\`='tenant_001' AND \`workspaceId\`='${isoDefaultWs}';`
+    `SELECT COUNT(*) FROM "rental_orders" WHERE "tenantId"='tenant_001' AND "workspaceId"='${isoDefaultWs}';`
   );
   assert.equal(
     isoOrdersDefault.length,
@@ -8092,7 +8094,7 @@ async function main() {
   assert.equal(
     isoOrdersSecond.length,
     readCount(
-      `SELECT COUNT(*) FROM \`rental_orders\` WHERE \`tenantId\`='tenant_001' AND \`workspaceId\`='${isoSecondWs.id}';`
+      `SELECT COUNT(*) FROM "rental_orders" WHERE "tenantId"='tenant_001' AND "workspaceId"='${isoSecondWs.id}';`
     ),
     "第二空间的订单数必须等于库中该空间的行数"
   );
@@ -8122,12 +8124,12 @@ async function main() {
   assert.equal(
     isoAssetsSecond.length,
     readCount(
-      `SELECT COUNT(*) FROM \`rental_assets\` WHERE \`tenantId\`='tenant_001' AND \`workspaceId\`='${isoSecondWs.id}';`
+      `SELECT COUNT(*) FROM "rental_assets" WHERE "tenantId"='tenant_001' AND "workspaceId"='${isoSecondWs.id}';`
     ),
     "第二空间的资产数必须等于库中该空间的行数"
   );
   const isoAssetsDefaultCount = readCount(
-    `SELECT COUNT(*) FROM \`rental_assets\` WHERE \`tenantId\`='tenant_001' AND \`workspaceId\`='${isoDefaultWs}';`
+    `SELECT COUNT(*) FROM "rental_assets" WHERE "tenantId"='tenant_001' AND "workspaceId"='${isoDefaultWs}';`
   );
   assert.ok(isoAssetsDefaultCount > 0, "前置条件：默认空间应有资产");
   assert.notEqual(
@@ -8168,7 +8170,7 @@ async function main() {
   );
   assert.equal(isoMadePlan.status, 201, `默认空间创建定价方案失败: ${JSON.stringify(isoMadePlan.body).slice(0, 200)}`);
   assert.equal(
-    readScalar(`SELECT \`workspaceId\` FROM \`rental_pricing_plans\` WHERE \`id\`='${isoMadePlan.body.data.id}';`),
+    readScalar(`SELECT "workspaceId" FROM "rental_pricing_plans" WHERE "id"='${isoMadePlan.body.data.id}';`),
     isoDefaultWs,
     "新建定价方案必须落在默认经营空间"
   );
@@ -8256,8 +8258,8 @@ async function main() {
   assert.equal(isoSecondSaved.status, 200, `第二空间保存业务设置失败: ${JSON.stringify(isoSecondSaved.body).slice(0, 200)}`);
   // 库层同样必须是两行，各归其主。
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `rental_tenant_business_settings` WHERE `tenantId`='tenant_001';"),
-    readCount("SELECT COUNT(DISTINCT `workspaceId`) FROM `rental_tenant_business_settings` WHERE `tenantId`='tenant_001';"),
+    readCount("SELECT COUNT(*) FROM \"rental_tenant_business_settings\" WHERE \"tenantId\"='tenant_001';"),
+    readCount("SELECT COUNT(DISTINCT \"workspaceId\") FROM \"rental_tenant_business_settings\" WHERE \"tenantId\"='tenant_001';"),
     "同租户的业务设置行数必须等于其涉及的经营空间数（不得多个空间共用一行）"
   );
   // 默认空间的改动必须仍在，没被第二空间的读取或写入抹掉。
@@ -8279,7 +8281,7 @@ async function main() {
   // 快照主键原本是 tenantId，同租户只有一份：非默认空间根本没有存档，而 persist
   // 又必须固定写默认空间才不互相覆盖。主键换成空间后，两边都该有自己的快照。
   const isoSnapshotRows = readCount(
-    "SELECT COUNT(*) FROM `rental_business_state_snapshots` WHERE `tenantId`='tenant_001';"
+    "SELECT COUNT(*) FROM \"rental_business_state_snapshots\" WHERE \"tenantId\"='tenant_001';"
   );
   assert.ok(
     isoSnapshotRows >= 2,
@@ -8287,8 +8289,8 @@ async function main() {
   );
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `rental_business_state_snapshots` s LEFT JOIN `business_workspaces` w" +
-        " ON w.`id`=s.`workspaceId` AND w.`tenantId`=s.`tenantId` WHERE w.`id` IS NULL;"
+      "SELECT COUNT(*) FROM \"rental_business_state_snapshots\" s LEFT JOIN \"business_workspaces\" w" +
+        " ON w.\"id\"=s.\"workspaceId\" AND w.\"tenantId\"=s.\"tenantId\" WHERE w.\"id\" IS NULL;"
     ),
     0,
     "快照的 workspaceId 不得跨租户或悬空"
@@ -8345,13 +8347,13 @@ async function main() {
   // 明文证件号绝不落库，只存掩码。
   assert.equal(scCreate.body.data.phoneMasked, `${scPhone.slice(0, 3)}****${scPhone.slice(-4)}`, "手机号必须有掩码");
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`customer_profiles\` WHERE \`tenantId\`='tenant_001' AND \`phone\`='${scPhone}';`),
+    readCount(`SELECT COUNT(*) FROM "customer_profiles" WHERE "tenantId"='tenant_001' AND "phone"='${scPhone}';`),
     1,
     "共享客户主档应恰好一行"
   );
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`customer_workspace_links\` WHERE \`customerId\`='${scCustomerId}' AND \`workspaceId\`='${scDefaultWs}';`
+      `SELECT COUNT(*) FROM "customer_workspace_links" WHERE "customerId"='${scCustomerId}' AND "workspaceId"='${scDefaultWs}';`
     ),
     1,
     "登记时应同时建立默认空间的业务关系"
@@ -8395,12 +8397,12 @@ async function main() {
   );
   assert.equal(scReRegister.body.data.id, scCustomerId, "必须复用同一个共享客户主档，不得新建");
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`customer_profiles\` WHERE \`tenantId\`='tenant_001' AND \`phone\`='${scPhone}';`),
+    readCount(`SELECT COUNT(*) FROM "customer_profiles" WHERE "tenantId"='tenant_001' AND "phone"='${scPhone}';`),
     1,
     "复用后主档仍只有一行（新建了第二行=主档没有真正共享）"
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`customer_workspace_links\` WHERE \`customerId\`='${scCustomerId}';`),
+    readCount(`SELECT COUNT(*) FROM "customer_workspace_links" WHERE "customerId"='${scCustomerId}';`),
     2,
     "两个空间应各有一条业务关系"
   );
@@ -8414,7 +8416,7 @@ async function main() {
   );
   assert.equal(scLinkAgain.status, 201, `重复接入应幂等返回: ${JSON.stringify(scLinkAgain.body).slice(0, 200)}`);
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`customer_workspace_links\` WHERE \`customerId\`='${scCustomerId}';`),
+    readCount(`SELECT COUNT(*) FROM "customer_workspace_links" WHERE "customerId"='${scCustomerId}';`),
     2,
     "重复接入不得新增业务关系"
   );
@@ -8422,7 +8424,7 @@ async function main() {
   // 6) 跨租户必须拒绝：拿别租户的 customerId 接入本空间
   const scDemo2 = await login("demo2", "admin", DEMO_PASSWORD);
   const scOtherTenantCustomer = readScalar(
-    "SELECT `id` FROM `customer_profiles` WHERE `tenantId`='tenant_001' LIMIT 1;"
+    "SELECT \"id\" FROM \"customer_profiles\" WHERE \"tenantId\"='tenant_001' LIMIT 1;"
   );
   assert.ok(scOtherTenantCustomer, "前置条件：tenant_001 应有共享客户可用于跨租户测试");
   const scCross = await request(
@@ -8438,7 +8440,7 @@ async function main() {
   );
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`customer_workspace_links\` WHERE \`customerId\`='${scOtherTenantCustomer}' AND \`tenantId\`='tenant_002';`
+      `SELECT COUNT(*) FROM "customer_workspace_links" WHERE "customerId"='${scOtherTenantCustomer}' AND "tenantId"='tenant_002';`
     ),
     0,
     "跨租户接入被拒后不得留下业务关系"
@@ -8446,8 +8448,8 @@ async function main() {
 
   // 7) 权益账户主键已按空间：同一客户在两空间可各有独立余额
   const scBenefitPk = readScalar(
-    "SELECT GROUP_CONCAT(`COLUMN_NAME` ORDER BY `ORDINAL_POSITION`) FROM `information_schema`.`KEY_COLUMN_USAGE` " +
-      `WHERE \`TABLE_SCHEMA\`='${TEST_DB}' AND \`TABLE_NAME\`='rental_benefit_accounts' AND \`CONSTRAINT_NAME\`='PRIMARY';`
+    "SELECT GROUP_CONCAT(\"COLUMN_NAME\" ORDER BY \"ORDINAL_POSITION\") FROM \"information_schema\".\"KEY_COLUMN_USAGE\" " +
+      `WHERE "TABLE_SCHEMA"='${TEST_DB}' AND "TABLE_NAME"='rental_benefit_accounts' AND "CONSTRAINT_NAME"='PRIMARY';`
   );
   assert.equal(
     scBenefitPk,
@@ -8575,36 +8577,36 @@ async function main() {
   // 注意不能用「新建空间」来复现：新建会连带落配置行，那也是新空间为何天然健康。
   // 开发库里出问题的是历史空间——快照行在、配置行不在。这里如实构造该形态。
   const orphanSnapWs = `ws_e2e_legacy_${Date.now().toString(36)}`;
-  mysqlQuery(
-    "INSERT INTO `business_workspaces` (`id`,`tenantId`,`code`,`name`,`categoryCode`,`status`," +
-      "`isDefault`,`defaultMarker`,`createdAt`,`updatedAt`) VALUES (" +
+  postgresQuery(
+    "INSERT INTO \"business_workspaces\" (\"id\",\"tenantId\",\"code\",\"name\",\"categoryCode\",\"status\"," +
+      "\"isDefault\",\"defaultMarker\",\"createdAt\",\"updatedAt\") VALUES (" +
       `'${orphanSnapWs}','tenant_001','E2E-ORPHAN-${Date.now().toString(36)}','旧版快照孤立空间',` +
-      `'construction','active',0,'${orphanSnapWs}',NOW(3),NOW(3));`
+      `'construction','active',0,'${orphanSnapWs}',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3));`
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_item_groups\` WHERE \`workspaceId\`='${orphanSnapWs}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_item_groups" WHERE "workspaceId"='${orphanSnapWs}';`),
     0,
     "前置条件：该空间不应有配置行，否则重建循环不会跳过它、复现不成立"
   );
   // 让当前账号能进入这个空间，否则切换会被成员校验拒绝（那是另一条正确的规则）。
-  mysqlQuery(
-    "INSERT INTO `workspace_members` (`tenantId`,`workspaceId`,`userId`,`isActive`,`createdAt`,`updatedAt`) " +
-      `SELECT 'tenant_001', '${orphanSnapWs}', u.\`id\`, 1, NOW(3), NOW(3) ` +
-      "FROM `User` u WHERE u.`tenantId`='tenant_001' AND u.`account`='admin' LIMIT 1;"
+  postgresQuery(
+    "INSERT INTO \"workspace_members\" (\"tenantId\",\"workspaceId\",\"userId\",\"isActive\",\"createdAt\",\"updatedAt\") " +
+      `SELECT 'tenant_001', '${orphanSnapWs}', u."id", 1, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3) ` +
+      "FROM \"User\" u WHERE u.\"tenantId\"='tenant_001' AND u.\"account\"='admin' LIMIT 1;"
   );
   // 直接写入一条**旧版形状**的快照：不含 sampleAssets/sampleStockBalances/operators。
   // 这正是升级库里那些老快照的样子。
-  mysqlQuery(
-    "INSERT INTO `rental_core_state_snapshots` (`workspaceId`, `tenantId`, `state`, `updatedAt`) VALUES (" +
+  postgresQuery(
+    "INSERT INTO \"rental_core_state_snapshots\" (\"workspaceId\", \"tenantId\", \"state\", \"updatedAt\") VALUES (" +
       `'${orphanSnapWs}', 'tenant_001', ` +
-      "JSON_OBJECT('profile', JSON_OBJECT('tenantId','tenant_001','categoryCode','construction'), " +
-      "'itemGroups', JSON_ARRAY(), 'locations', JSON_ARRAY(), 'inspectionTemplates', JSON_ARRAY(), " +
-      "'couponTemplates', JSON_ARRAY()), NOW(3));"
+      "jsonb_build_object('profile', jsonb_build_object('tenantId','tenant_001','categoryCode','construction'), " +
+      "'itemGroups', jsonb_build_array(), 'locations', jsonb_build_array(), 'inspectionTemplates', jsonb_build_array(), " +
+      "'couponTemplates', jsonb_build_array()), CURRENT_TIMESTAMP(3));"
   );
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `rental_core_state_snapshots` WHERE " +
-        `\`workspaceId\`='${orphanSnapWs}' AND JSON_CONTAINS_PATH(\`state\`,'one','$.sampleAssets');`
+      "SELECT COUNT(*) FROM \"rental_core_state_snapshots\" WHERE " +
+        `"workspaceId"='${orphanSnapWs}' AND ("state" ? 'sampleAssets');`
     ),
     0,
     "前置条件：快照不应含 sampleAssets，否则本节测的不是旧版快照"
@@ -9027,7 +9029,7 @@ async function main() {
   // saveUser 不建成员关系，所以新建账号天然处于这个状态，无需任何数据库直改。
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`workspace_members\` WHERE \`userId\`='${permUser.body.data.id}';`
+      `SELECT COUNT(*) FROM "workspace_members" WHERE "userId"='${permUser.body.data.id}';`
     ),
     0,
     "前置条件：新建账号不应有任何空间成员关系，否则本节测不到该路径"
@@ -9282,7 +9284,7 @@ async function main() {
   );
   assert.equal(rwEnable.status, 200, `切换为券类奖励失败: ${JSON.stringify(rwEnable.body).slice(0, 250)}`);
   const rwQuotaBefore = readCount(
-    `SELECT \`claimedQuantity\` FROM \`rental_coupon_templates\` WHERE \`id\`='${rwTemplateId}';`
+    `SELECT "claimedQuantity" FROM "rental_coupon_templates" WHERE "id"='${rwTemplateId}';`
   );
   const rwGrant = await request(
     "POST",
@@ -9296,13 +9298,13 @@ async function main() {
   // 关键断言：券必须在库里。只在内存里=重启即丢。
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`rental_customer_coupons\` WHERE \`tenantId\`='tenant_001' AND \`customerId\`='${rwCustomer}';`
+      `SELECT COUNT(*) FROM "rental_customer_coupons" WHERE "tenantId"='tenant_001' AND "customerId"='${rwCustomer}';`
     ),
     2,
     "奖励券必须落库（为 0 说明 applyRewardBenefit 只改了内存，重启后券会凭空消失）"
   );
   assert.equal(
-    readCount(`SELECT \`claimedQuantity\` FROM \`rental_coupon_templates\` WHERE \`id\`='${rwTemplateId}';`),
+    readCount(`SELECT "claimedQuantity" FROM "rental_coupon_templates" WHERE "id"='${rwTemplateId}';`),
     rwQuotaBefore + 2,
     "奖励券应使模板 claimedQuantity 增加 2（未增加说明配额只在内存里递增）"
   );
@@ -9323,7 +9325,7 @@ async function main() {
   const rwRaceCustomer = `e2e_rw_race_${Date.now().toString(36)}`;
   const rwRaceKey = `e2e:rwrace:${rwRaceCustomer}`;
   const rwQuotaBeforeRace = readCount(
-    `SELECT \`claimedQuantity\` FROM \`rental_coupon_templates\` WHERE \`id\`='${rwTemplateId}';`
+    `SELECT "claimedQuantity" FROM "rental_coupon_templates" WHERE "id"='${rwTemplateId}';`
   );
   const rwRace = await Promise.all(
     Array.from({ length: 4 }, () =>
@@ -9343,19 +9345,19 @@ async function main() {
   );
   // 库中只能有一条流水、2 张券、配额只加 2。多出来就说明落败者的兑付也生效了。
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_reward_ledger_entries\` WHERE \`idempotencyKey\`='${rwRaceKey}';`),
+    readCount(`SELECT COUNT(*) FROM "rental_reward_ledger_entries" WHERE "idempotencyKey"='${rwRaceKey}';`),
     1,
     "同键并发只能留下一条奖励流水"
   );
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`rental_customer_coupons\` WHERE \`tenantId\`='tenant_001' AND \`customerId\`='${rwRaceCustomer}';`
+      `SELECT COUNT(*) FROM "rental_customer_coupons" WHERE "tenantId"='tenant_001' AND "customerId"='${rwRaceCustomer}';`
     ),
     2,
     "同键并发只能落 2 张奖励券"
   );
   assert.equal(
-    readCount(`SELECT \`claimedQuantity\` FROM \`rental_coupon_templates\` WHERE \`id\`='${rwTemplateId}';`),
+    readCount(`SELECT "claimedQuantity" FROM "rental_coupon_templates" WHERE "id"='${rwTemplateId}';`),
     rwQuotaBeforeRace + 2,
     "同键并发只能使模板配额加 2（加更多说明落败者的配额递增没有退回）"
   );
@@ -9397,8 +9399,8 @@ async function main() {
   // 这个区分才是原断言真正想守住的东西：没有任何路径会**悄悄**启用能力，
   // 启用只发生在「显式建空间」或「有人点启用」这两种可解释的时机。
   const seedWorkspaceInstances = readCount(
-    "SELECT COUNT(*) FROM `workspace_capability_instances` `i` " +
-      "JOIN `business_workspaces` `w` ON `w`.`id` = `i`.`workspaceId` WHERE `w`.`isDefault` = 1;"
+    "SELECT COUNT(*) FROM \"workspace_capability_instances\" \"i\" " +
+      "JOIN \"business_workspaces\" \"w\" ON \"w\".\"id\" = \"i\".\"workspaceId\" WHERE \"w\".\"isDefault\" = 1;"
   );
   assert.equal(
     seedWorkspaceInstances,
@@ -9407,8 +9409,8 @@ async function main() {
   );
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `workspace_capability_audits` `a` " +
-        "JOIN `business_workspaces` `w` ON `w`.`id` = `a`.`workspaceId` WHERE `w`.`isDefault` = 1;"
+      "SELECT COUNT(*) FROM \"workspace_capability_audits\" \"a\" " +
+        "JOIN \"business_workspaces\" \"w\" ON \"w\".\"id\" = \"a\".\"workspaceId\" WHERE \"w\".\"isDefault\" = 1;"
     ),
     0,
     "默认空间没有任何显式变更时不得有生命周期审计"
@@ -9416,8 +9418,8 @@ async function main() {
   // 经接口新建的空间必然有初始化审计，且**只能**是 system_initialize——
   // 若出现 enable，说明有路径把系统初始化伪装成了人的经营决策。
   const nonDefaultAuditActions = readRows(
-    "SELECT DISTINCT `a`.`action` FROM `workspace_capability_audits` `a` " +
-      "JOIN `business_workspaces` `w` ON `w`.`id` = `a`.`workspaceId` WHERE `w`.`isDefault` = 0;"
+    "SELECT DISTINCT \"a\".\"action\" FROM \"workspace_capability_audits\" \"a\" " +
+      "JOIN \"business_workspaces\" \"w\" ON \"w\".\"id\" = \"a\".\"workspaceId\" WHERE \"w\".\"isDefault\" = 0;"
   ).map((row) => row.action);
   assert.deepEqual(
     nonDefaultAuditActions,
@@ -9427,7 +9429,7 @@ async function main() {
 
   const capPlatform = await login("platform", "admin", PLATFORM_PASSWORD);
   const capTenant = await bootstrapTenant(capPlatform.accessToken, "e2e_cap_camera", "camera");
-  const hookEvidenceTenantId = readScalar("SELECT `id` FROM `Tenant` WHERE `code`='e2e_cap_camera' LIMIT 1;");
+  const hookEvidenceTenantId = readScalar("SELECT \"id\" FROM \"Tenant\" WHERE \"code\"='e2e_cap_camera' LIMIT 1;");
   const capOverview = await request("GET", "/api/rental/v1/capabilities", null, capTenant.accessToken);
   assert.equal(capOverview.status, 200, `读能力总览失败: ${capOverview.status} ${JSON.stringify(capOverview.body).slice(0, 200)}`);
   const capViewOf = (payload, code) => payload.capabilities.find((row) => row.definition.code === code);
@@ -9483,7 +9485,7 @@ async function main() {
   // 该空间是租户初始化建立的默认空间，不会自动初始化（Review P1-3 的对账走显式接口），
   // 因此此刻它必须仍是零实例——被 403 拒绝的请求更不该留下任何行。
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}';`),
+    readCount(`SELECT COUNT(*) FROM "workspace_capability_instances" WHERE "workspaceId"='${capTenant.currentWorkspaceId}';`),
     0,
     "被 403 拒绝的请求不得在本空间留下实例行"
   );
@@ -9514,12 +9516,12 @@ async function main() {
   // 判定范围收窄到**本空间**：其他空间（如经接口新建的空间）会有合法的初始化实例，
   // 用全表计数会把别人的正常数据当成本次被拒请求的副作用。
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}';`),
+    readCount(`SELECT COUNT(*) FROM "workspace_capability_instances" WHERE "workspaceId"='${capTenant.currentWorkspaceId}';`),
     0,
     "以上任何一条被拒的启用请求都不得写出实例行（配置无效时不得启用）"
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`workspace_capability_audits\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}';`),
+    readCount(`SELECT COUNT(*) FROM "workspace_capability_audits" WHERE "workspaceId"='${capTenant.currentWorkspaceId}';`),
     0,
     "被拒的变更不得留下审计"
   );
@@ -9529,10 +9531,10 @@ async function main() {
   const capEnabled = await capSave({ code: "serialized_inventory", status: "enabled", reason: "开通序列化库存" });
   assert.equal(capEnabled.status, 200, `启用序列化库存失败: ${capEnabled.status} ${JSON.stringify(capEnabled.body).slice(0, 200)}`);
   const capRow = readRow(
-    "SELECT `status`, `implementationVersion`, `configVersion`, `revision`, `updatedBy`, " +
-      "CASE WHEN `enabledAt` IS NULL THEN 'null' ELSE 'set' END AS `enabledAtState` " +
-      "FROM `workspace_capability_instances` " +
-      `WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='serialized_inventory';`
+    "SELECT \"status\", \"implementationVersion\", \"configVersion\", \"revision\", \"updatedBy\", " +
+      "CASE WHEN \"enabledAt\" IS NULL THEN 'null' ELSE 'set' END AS \"enabledAtState\" " +
+      "FROM \"workspace_capability_instances\" " +
+      `WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='serialized_inventory';`
   );
   assert.equal(capRow.status, "enabled", "实例状态必须落库");
   assert.equal(capRow.implementationVersion, "core-1.0", "启用时必须锁定注册表当前实现版本");
@@ -9541,12 +9543,12 @@ async function main() {
   assert.equal(capRow.enabledAtState, "set", "启用必须记录时间");
   assert.ok(capRow.updatedBy && capRow.updatedBy !== "NULL", "必须记录操作人");
   const capAuditRow = readRow(
-    "SELECT `action`, IFNULL(`fromStatus`,'null') AS `fromStatus`, `toStatus`, `reason`, `operator` " +
-      "FROM `workspace_capability_audits` " +
+    "SELECT \"action\", IFNULL(\"fromStatus\",'null') AS \"fromStatus\", \"toStatus\", \"reason\", \"operator\" " +
+      "FROM \"workspace_capability_audits\" " +
       // 必须限定到**本空间**：其他空间会有合法的 system_initialize 审计，
       // 不限定则 ORDER BY at ASC LIMIT 1 会读到别人的初始化记录。
-      `WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='serialized_inventory' ` +
-      "ORDER BY `at` ASC LIMIT 1;"
+      `WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='serialized_inventory' ` +
+      "ORDER BY \"at\" ASC LIMIT 1;"
   );
   assert.equal(capAuditRow.action, "enable");
   assert.equal(capAuditRow.fromStatus, "null", "首次启用没有前序状态");
@@ -9562,12 +9564,12 @@ async function main() {
   });
   assert.equal(capAgain.status, 200, `重复启用应更新同一行: ${capAgain.status}`);
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='serialized_inventory';`),
+    readCount(`SELECT COUNT(*) FROM "workspace_capability_instances" WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='serialized_inventory';`),
     1,
     "同一空间同一能力只能有一行实例（唯一约束）"
   );
   assert.equal(
-    readScalar(`SELECT \`revision\` FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='serialized_inventory';`),
+    readScalar(`SELECT "revision" FROM "workspace_capability_instances" WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='serialized_inventory';`),
     "2",
     "每次写入都必须推进 revision"
   );
@@ -9575,7 +9577,7 @@ async function main() {
 
   // 65e. 乐观并发：同一 revision 上的并发写只能有一个赢家，落败者拿 409 而不是 500。
   const capRaceBefore = Number(
-    readScalar(`SELECT \`revision\` FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='serialized_inventory';`)
+    readScalar(`SELECT "revision" FROM "workspace_capability_instances" WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='serialized_inventory';`)
   );
   const capRace = await Promise.all(
     Array.from({ length: 4 }, (_unused, index) =>
@@ -9592,12 +9594,12 @@ async function main() {
   assert.equal(capRaceWon.length, 1, `同 revision 并发只能有一路成功，实际 ${capRace.map((r) => r.status).join("/")}`);
   assert.equal(capRaceLost.length, 3, `落败者必须是 409（不得 500）：${capRace.map((r) => r.status).join("/")}`);
   assert.equal(
-    Number(readScalar(`SELECT \`revision\` FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='serialized_inventory';`)),
+    Number(readScalar(`SELECT "revision" FROM "workspace_capability_instances" WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='serialized_inventory';`)),
     capRaceBefore + 1,
     "并发只应推进一次 revision（推进多次说明落败者也写进去了）"
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`workspace_capability_audits\` WHERE \`code\`='serialized_inventory' AND \`reason\` LIKE '并发第%';`),
+    readCount(`SELECT COUNT(*) FROM "workspace_capability_audits" WHERE "code"='serialized_inventory' AND "reason" LIKE '并发第%';`),
     1,
     "并发只应留下一条审计（多条说明有静默覆盖）"
   );
@@ -9631,20 +9633,20 @@ async function main() {
   );
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `workspace_capability_instances` " +
-        `WHERE \`code\`='serialized_inventory' AND \`workspaceId\` IN ('${capTenant.currentWorkspaceId}','${capWs2.body.data.id}');`
+      "SELECT COUNT(*) FROM \"workspace_capability_instances\" " +
+        `WHERE "code"='serialized_inventory' AND "workspaceId" IN ('${capTenant.currentWorkspaceId}','${capWs2.body.data.id}');`
     ),
     2,
     "两个空间各自持有独立实例行，不共享同一行"
   );
   assert.notEqual(
     readScalar(
-      "SELECT `revision` FROM `workspace_capability_instances` " +
-        `WHERE \`workspaceId\`='${capWs2.body.data.id}' AND \`code\`='serialized_inventory';`
+      "SELECT \"revision\" FROM \"workspace_capability_instances\" " +
+        `WHERE "workspaceId"='${capWs2.body.data.id}' AND "code"='serialized_inventory';`
     ),
     readScalar(
-      "SELECT `revision` FROM `workspace_capability_instances` " +
-        `WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='serialized_inventory';`
+      "SELECT \"revision\" FROM \"workspace_capability_instances\" " +
+        `WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='serialized_inventory';`
     ),
     "ws1 经多次改动后 revision 已推进，ws2 仍是初始化后的首版——证明两行互不影响"
   );
@@ -9658,11 +9660,11 @@ async function main() {
   // 请求体里塞 workspaceId：DTO 未声明该字段，whitelist 会剥离，变更只能落在会话空间。
   // 先记下 ws1 那一行的状态，用于事后证明它没被这次写入动过。
   const capWs1BundleBefore = readRow(
-    "SELECT `revision`, `updatedAt` FROM `workspace_capability_instances` " +
-      `WHERE \`code\`='bundle_inventory' AND \`workspaceId\`='${capTenant.currentWorkspaceId}';`
+    "SELECT \"revision\", \"updatedAt\" FROM \"workspace_capability_instances\" " +
+      `WHERE "code"='bundle_inventory' AND "workspaceId"='${capTenant.currentWorkspaceId}';`
   );
   const capWs2CameraRevision = Number(readScalar(
-    `SELECT \`revision\` FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${capWs2.body.data.id}' AND \`code\`='camera_compatibility';`
+    `SELECT "revision" FROM "workspace_capability_instances" WHERE "workspaceId"='${capWs2.body.data.id}' AND "code"='camera_compatibility';`
   ));
   const capForge = await request("PUT", "/api/rental/v1/capabilities", {
     code: "camera_compatibility", status: "enabled", reason: "尝试用请求体指定空间",
@@ -9673,7 +9675,7 @@ async function main() {
   assert.equal(capForge.status, 200, `第二个空间配置兼容性能力失败: ${capForge.status} ${JSON.stringify(capForge.body).slice(0, 200)}`);
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`workspace_capability_instances\` WHERE \`code\`='camera_compatibility' AND \`workspaceId\`='${capWs2.body.data.id}' AND \`revision\`=${capWs2CameraRevision + 1};`
+      `SELECT COUNT(*) FROM "workspace_capability_instances" WHERE "code"='camera_compatibility' AND "workspaceId"='${capWs2.body.data.id}' AND "revision"=${capWs2CameraRevision + 1};`
     ),
     1,
     "变更必须落在会话空间"
@@ -9682,8 +9684,8 @@ async function main() {
   // 「ws2 的这次变更没有把 ws1 的那行改掉」——ws1 仍是它自己的 revision。
   assert.equal(
     readScalar(
-      "SELECT `revision` FROM `workspace_capability_instances` " +
-        `WHERE \`code\`='camera_compatibility' AND \`workspaceId\`='${capWs2.body.data.id}';`
+      "SELECT \"revision\" FROM \"workspace_capability_instances\" " +
+        `WHERE "code"='camera_compatibility' AND "workspaceId"='${capWs2.body.data.id}';`
     ),
     String(capWs2CameraRevision + 1),
     "ws2 的配置版本必须推进（请求体里的 workspaceId 未生效）"
@@ -9704,15 +9706,15 @@ async function main() {
   assert.deepEqual(
     { revision: capWs1BundleBefore.revision, updatedAt: capWs1BundleBefore.updatedAt },
     readRow(
-      "SELECT `revision`, `updatedAt` FROM `workspace_capability_instances` " +
-        `WHERE \`code\`='bundle_inventory' AND \`workspaceId\`='${capTenant.currentWorkspaceId}';`
+      "SELECT \"revision\", \"updatedAt\" FROM \"workspace_capability_instances\" " +
+        `WHERE "code"='bundle_inventory' AND "workspaceId"='${capTenant.currentWorkspaceId}';`
     ),
     "ws2 的启用不得改写 ws1 那一行（revision 与 updatedAt 都必须原样）"
   );
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `workspace_capability_instances` " +
-        `WHERE \`code\`='bundle_inventory' AND \`workspaceId\` IN ('${capTenant.currentWorkspaceId}','${capWs2.body.data.id}');`
+      "SELECT COUNT(*) FROM \"workspace_capability_instances\" " +
+        `WHERE "code"='bundle_inventory' AND "workspaceId" IN ('${capTenant.currentWorkspaceId}','${capWs2.body.data.id}');`
     ),
     2,
     "两个空间各自一行，不共享"
@@ -9760,27 +9762,27 @@ async function main() {
 
   // 65h. 暂停与停用：paused / disabled 都不是可用状态，且不得清掉历史时间戳。
   const capPauseRevision = Number(
-    readScalar(`SELECT \`revision\` FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='bundle_inventory';`)
+    readScalar(`SELECT "revision" FROM "workspace_capability_instances" WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='bundle_inventory';`)
   );
   const capPaused = await capSave({
     code: "bundle_inventory", status: "paused", reason: "套装临时下架", expectedRevision: capPauseRevision
   }, capWs1Token);
   assert.equal(capPaused.status, 200, `暂停失败: ${capPaused.status} ${JSON.stringify(capPaused.body).slice(0, 200)}`);
   const capPausedRow = readRow(
-    "SELECT `status`, CASE WHEN `enabledAt` IS NULL THEN 'null' ELSE 'set' END AS `enabledAtState`, " +
-      "CASE WHEN `pausedAt` IS NULL THEN 'null' ELSE 'set' END AS `pausedAtState` " +
-      "FROM `workspace_capability_instances` " +
+    "SELECT \"status\", CASE WHEN \"enabledAt\" IS NULL THEN 'null' ELSE 'set' END AS \"enabledAtState\", " +
+      "CASE WHEN \"pausedAt\" IS NULL THEN 'null' ELSE 'set' END AS \"pausedAtState\" " +
+      "FROM \"workspace_capability_instances\" " +
       // 必须限定空间：ws2 也持有 bundle_inventory 的独立行，不限定会读到另一行。
-      `WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='bundle_inventory';`
+      `WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='bundle_inventory';`
   );
   assert.equal(capPausedRow.status, "paused");
   assert.equal(capPausedRow.pausedAtState, "set", "暂停必须记录时间");
   assert.equal(capPausedRow.enabledAtState, "set", "暂停不得清掉原启用时间（历史要能解释）");
   assert.equal(
     readScalar(
-      "SELECT `action` FROM `workspace_capability_audits` " +
-        `WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='bundle_inventory' ` +
-        "ORDER BY `at` DESC, `createdAt` DESC LIMIT 1;"
+      "SELECT \"action\" FROM \"workspace_capability_audits\" " +
+        `WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='bundle_inventory' ` +
+        "ORDER BY \"at\" DESC, \"createdAt\" DESC LIMIT 1;"
     ),
     "pause",
     "暂停应记为 pause 动作"
@@ -9809,8 +9811,8 @@ async function main() {
   assert.equal(capUpgradeLatest.status, 409, `已是最新版本升级应 409，实际 ${capUpgradeLatest.status}`);
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `workspace_capability_audits` " +
-        `WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`action\`='upgrade';`
+      "SELECT COUNT(*) FROM \"workspace_capability_audits\" " +
+        `WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "action"='upgrade';`
     ),
     0,
     "三类被拒的升级都不得留下 upgrade 审计"
@@ -9824,11 +9826,11 @@ async function main() {
   // 65j. 已有数据的库重复部署：能力实例与审计必须原样保留，且仍无 drift。
   // revision 读取按空间限定：同一能力码在多个空间都有行时，不限定会读到不确定的一行。
   const capRevisionSql =
-    `SELECT \`revision\` FROM \`workspace_capability_instances\` ` +
-    `WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='serialized_inventory';`;
+    `SELECT "revision" FROM "workspace_capability_instances" ` +
+    `WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='serialized_inventory';`;
   const capCountsBefore = {
-    instances: readCount("SELECT COUNT(*) FROM `workspace_capability_instances`;"),
-    audits: readCount("SELECT COUNT(*) FROM `workspace_capability_audits`;"),
+    instances: readCount("SELECT COUNT(*) FROM \"workspace_capability_instances\";"),
+    audits: readCount("SELECT COUNT(*) FROM \"workspace_capability_audits\";"),
     serializedRevision: readScalar(capRevisionSql)
   };
   assert.ok(capCountsBefore.instances >= 3, `前置条件：应已有多行实例，实际 ${capCountsBefore.instances}`);
@@ -9836,8 +9838,8 @@ async function main() {
   if (capRedeploy.status !== 0) fail("带能力数据的库重复 migrate deploy 失败", `${capRedeploy.stdout || ""}${capRedeploy.stderr || ""}`.slice(-2000));
   assert.deepEqual(
     {
-      instances: readCount("SELECT COUNT(*) FROM `workspace_capability_instances`;"),
-      audits: readCount("SELECT COUNT(*) FROM `workspace_capability_audits`;"),
+      instances: readCount("SELECT COUNT(*) FROM \"workspace_capability_instances\";"),
+      audits: readCount("SELECT COUNT(*) FROM \"workspace_capability_audits\";"),
       serializedRevision: readScalar(capRevisionSql)
     },
     capCountsBefore,
@@ -9897,7 +9899,7 @@ async function main() {
   const capRestartAudits = await request("GET", "/api/rental/v1/capability-audits", null, capRestartToken);
   assert.equal(
     capRestartAudits.body.data.length,
-    readCount(`SELECT COUNT(*) FROM \`workspace_capability_audits\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}';`),
+    readCount(`SELECT COUNT(*) FROM "workspace_capability_audits" WHERE "workspaceId"='${capTenant.currentWorkspaceId}';`),
     "重启后审计条数必须与库一致"
   );
   ok("重启恢复：启用/暂停/未启用/已声明未实现四种状态与审计条数全部从库中读回");
@@ -9912,7 +9914,7 @@ async function main() {
   // 全都走的是"没有能力可执行"的短路。第 65 节刚刚在 e2e_cap_camera 空间启用了
   // serialized_inventory 等能力，于是这里第一次让运行时真的去遍历已启用实例。
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `capability_hook_audits`;"),
+    readCount("SELECT COUNT(*) FROM \"capability_hook_audits\";"),
     0,
     "尚无任何能力登记 Hook，接入本身不得凭空产生审计行"
   );
@@ -9951,7 +9953,7 @@ async function main() {
     assert.equal(enabled.status, 200, `启用 ${code} 失败: ${enabled.status} ${JSON.stringify(enabled.body).slice(0, 200)}`);
   }
   const hookInstanceCount = readCount(
-    `SELECT COUNT(*) FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`status\`='enabled';`
+    `SELECT COUNT(*) FROM "workspace_capability_instances" WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "status"='enabled';`
   );
   assert.ok(
     hookInstanceCount >= 4,
@@ -10063,7 +10065,7 @@ async function main() {
   // 这条断言的意义是「接入不会凭空造审计」；能力真正执行并落审计的验收依赖
   // CORE-EXT-03 引入的测试专用 capability，本任务未实现。
   assert.equal(
-    readCount("SELECT COUNT(*) FROM `capability_hook_audits`;"),
+    readCount("SELECT COUNT(*) FROM \"capability_hook_audits\";"),
     0,
     "没有能力登记 Hook 时，全流程跑完也不得产生审计行"
   );
@@ -10142,7 +10144,7 @@ async function main() {
   assert.ok(quoteSnap.some((entry) => entry.code === "quantity_inventory"), "当时已启用的 quantity_inventory 必须在快照里");
   // DB 侧确认落库而非仅在响应里。
   assert.equal(
-    readScalar(`SELECT IF(\`capabilitySnapshot\` IS NULL,'null','set') FROM \`rental_quotes\` WHERE \`id\`='${snapQuote.body.data.id}';`),
+    readScalar(`SELECT IF("capabilitySnapshot" IS NULL,'null','set') FROM "rental_quotes" WHERE "id"='${snapQuote.body.data.id}';`),
     "set",
     "报价能力快照必须落库"
   );
@@ -10163,7 +10165,7 @@ async function main() {
     "订单快照必须与报价快照一致（下单时拷贝，且从库读回后仍在）"
   );
   assert.equal(
-    readScalar(`SELECT IF(\`capabilitySnapshot\` IS NULL,'null','set') FROM \`rental_orders\` WHERE \`id\`='${snapOrderId}';`),
+    readScalar(`SELECT IF("capabilitySnapshot" IS NULL,'null','set') FROM "rental_orders" WHERE "id"='${snapOrderId}';`),
     "set",
     "订单能力快照必须落库"
   );
@@ -10171,7 +10173,7 @@ async function main() {
   // 3) 暂停 quantity_inventory。
   const snapPauseRevision = Number(
     readScalar(
-      `SELECT \`revision\` FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='quantity_inventory';`
+      `SELECT "revision" FROM "workspace_capability_instances" WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='quantity_inventory';`
     )
   );
   assert.equal(
@@ -10209,7 +10211,7 @@ async function main() {
   // 6) 恢复启用，保持空间可用（并复验并发升级前置已在第 65 节以四路并发 save 覆盖）。
   const snapResumeRevision = Number(
     readScalar(
-      `SELECT \`revision\` FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='quantity_inventory';`
+      `SELECT "revision" FROM "workspace_capability_instances" WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='quantity_inventory';`
     )
   );
   assert.equal(
@@ -10313,25 +10315,25 @@ async function main() {
   assert.ok(camDecision.id, "判断记录必须有 id 供下单引用");
   // 同一份判断必须能从库里查到（不只是响应里算一遍）。
   const camStoredDecisions = JSON.parse(
-    readScalar(`SELECT \`capabilityDecisions\` FROM \`rental_quotes\` WHERE \`id\`='${camRisky.body.data.id}';`)
+    readScalar(`SELECT "capabilityDecisions" FROM "rental_quotes" WHERE "id"='${camRisky.body.data.id}';`)
   );
   assert.equal(camStoredDecisions.length, 1, "判断记录必须落库");
   assert.equal(camStoredDecisions[0].id, camDecision.id, "库里的判断 id 必须与响应一致");
   assert.equal(camStoredDecisions[0].decision, "warn");
   // 被阻止的报价：不得生成报价，但必须留下只追加的拒绝审计（Review P1-5）。
   const camRejectAudits = readCount(
-    `SELECT COUNT(*) FROM \`capability_hook_audits\` WHERE \`capability\`='camera_compatibility' ` +
-      `AND \`point\`='quote_validation' AND \`decision\`='block';`
+    `SELECT COUNT(*) FROM "capability_hook_audits" WHERE "capability"='camera_compatibility' ` +
+      `AND "point"='quote_validation' AND "decision"='block';`
   );
   assert.ok(camRejectAudits >= 1, `被阻止的报价必须留下拒绝审计，实际 ${camRejectAudits}`);
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`rental_quotes\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`capabilityDecisions\` IS NULL AND \`createdAt\` > NOW() - INTERVAL 5 MINUTE;`),
+    readCount(`SELECT COUNT(*) FROM "rental_quotes" WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "capabilityDecisions" IS NULL AND "createdAt" > NOW() - INTERVAL 5 MINUTE;`),
     0,
     "本节新建的报价都应带判断记录；被阻止的请求不得留下半成品报价"
   );
   const camRejectRow = readRow(
-    `SELECT \`decision\`, \`implementationVersion\`, \`subjectType\` FROM \`capability_hook_audits\` ` +
-      `WHERE \`capability\`='camera_compatibility' AND \`point\`='quote_validation' AND \`decision\`='block' ORDER BY \`at\` DESC LIMIT 1;`
+    `SELECT "decision", "implementationVersion", "subjectType" FROM "capability_hook_audits" ` +
+      `WHERE "capability"='camera_compatibility' AND "point"='quote_validation' AND "decision"='block' ORDER BY "at" DESC LIMIT 1;`
   );
   assert.equal(camRejectRow.subjectType, "quote", "拒绝审计必须按报价可追溯");
   assert.equal(camRejectRow.implementationVersion, "cam-1.0", "拒绝审计必须带实现版本");
@@ -10343,7 +10345,7 @@ async function main() {
     "POST", "/api/rental/v1/quotes", camQuoteBody([camBodyId, camAdapterLensId, camPowerId]), camToken
   );
   assert.equal(camLegacyQuote.status, 201, "构造存量报价失败");
-  mysqlQuery(`UPDATE \`rental_quotes\` SET \`capabilitySnapshot\`=NULL WHERE \`id\`='${camLegacyQuote.body.data.id}';`);
+  postgresQuery(`UPDATE "rental_quotes" SET "capabilitySnapshot"=NULL WHERE "id"='${camLegacyQuote.body.data.id}';`);
   await stopApi();
   startApi();
   if (!(await waitHealth())) fail("存量报价回退语义复验时 API 重启超时");
@@ -10369,7 +10371,7 @@ async function main() {
   assert.equal(camLegacyOrder.body.data.capabilityPolicy, "legacy_empty", "旧报价形成的订单必须明确标记 legacy_empty");
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`capability_hook_audits\` WHERE \`subjectId\`='${camLegacyOrder.body.data.id}' AND \`point\`='order_confirmation';`
+      `SELECT COUNT(*) FROM "capability_hook_audits" WHERE "subjectId"='${camLegacyOrder.body.data.id}' AND "point"='order_confirmation';`
     ),
     0,
     "旧报价按空能力名单下单时不得执行后来新增的 capability"
@@ -10472,11 +10474,11 @@ async function main() {
   assert.equal(camConfirmedReplay.status, 201, `同幂等键重试不得因服务端 confirmedAt 变化而冲突，实际 ${camConfirmedReplay.status}`);
   assert.equal(camConfirmedReplay.body.data.id, camOrderId, "同幂等键重试必须回放同一订单");
   const camOrderAudits = readCount(
-    `SELECT COUNT(*) FROM \`capability_hook_audits\` WHERE \`capability\`='camera_compatibility' AND \`subjectId\`='${camOrderId}' AND \`point\`='order_confirmation';`
+    `SELECT COUNT(*) FROM "capability_hook_audits" WHERE "capability"='camera_compatibility' AND "subjectId"='${camOrderId}' AND "point"='order_confirmation';`
   );
   assert.equal(camOrderAudits, 1, "带风险放行必须留一条订单确认审计");
   const camAuditRow = readRow(
-    `SELECT \`decision\`, IF(\`notices\` IS NULL,'null','set') AS \`noticesState\`, \`implementationVersion\` FROM \`capability_hook_audits\` WHERE \`subjectId\`='${camOrderId}' AND \`point\`='order_confirmation' LIMIT 1;`
+    `SELECT "decision", IF("notices" IS NULL,'null','set') AS "noticesState", "implementationVersion" FROM "capability_hook_audits" WHERE "subjectId"='${camOrderId}' AND "point"='order_confirmation' LIMIT 1;`
   );
   assert.equal(camAuditRow.decision, "warn", "已确认的风险应记为 warn 而不是 allow——风险事实必须留痕");
   assert.equal(camAuditRow.noticesState, "set", "审计必须带上提示内容（含已确认标记）");
@@ -10484,7 +10486,7 @@ async function main() {
 
   // Review P1-6：订单必须保存**完整**例外快照，审计里不能只剩 confirmed: true。
   const camOrderExceptions = JSON.parse(
-    readScalar(`SELECT \`capabilityExceptions\` FROM \`rental_orders\` WHERE \`id\`='${camOrderId}';`)
+    readScalar(`SELECT "capabilityExceptions" FROM "rental_orders" WHERE "id"='${camOrderId}';`)
   );
   assert.equal(camOrderExceptions.length, 1, "订单必须固化例外快照");
   const camException = camOrderExceptions[0];
@@ -10500,15 +10502,15 @@ async function main() {
   assert.ok(camException.equipment?.length >= 3, "例外必须固化当时的器材组合");
   // 判断记录也必须从报价拷进订单（下单侧不得凭空重构）。
   const camOrderDecisions = JSON.parse(
-    readScalar(`SELECT \`capabilityDecisions\` FROM \`rental_orders\` WHERE \`id\`='${camOrderId}';`)
+    readScalar(`SELECT "capabilityDecisions" FROM "rental_orders" WHERE "id"='${camOrderId}';`)
   );
   assert.equal(camOrderDecisions[0].id, camDecision.id, "订单的判断记录必须与报价同一条");
   // `capabilityPolicy` 是**派生**字段（由 capabilitySnapshot 是否为 NULL 推导），刻意不入库。
-  // 判定方式只能查列是否存在——直接 SELECT 一个不存在的列会让 mysql 报 1054 而不是给出 NULL。
+  // 判定方式只能查列是否存在——直接 SELECT 一个不存在的列会让 PostgreSQL 报 42703 而不是给出 NULL。
   assert.equal(
     readCount(
-      "SELECT COUNT(*) FROM `information_schema`.`columns` " +
-        "WHERE `table_schema` = DATABASE() AND `table_name` = 'rental_orders' AND `column_name` = 'capabilityPolicy';"
+      "SELECT COUNT(*) FROM \"information_schema\".\"columns\" " +
+        "WHERE \"table_schema\" = current_schema() AND \"table_name\" = 'rental_orders' AND \"column_name\" = 'capabilityPolicy';"
     ),
     0,
     "capabilityPolicy 是派生字段，不得建列入库"
@@ -10522,15 +10524,15 @@ async function main() {
   const camAllocate = await request("POST", `/api/rental/v1/orders/${camOrderId}/allocate`, {}, camToken);
   assert.equal(camAllocate.status, 201, `配货失败: ${camAllocate.status} ${JSON.stringify(camAllocate.body).slice(0, 300)}`);
   const camAllocAudit = readRow(
-    `SELECT \`decision\`, IF(\`notices\` IS NULL,'null','set') AS \`noticesState\` FROM \`capability_hook_audits\` ` +
-      `WHERE \`subjectId\`='${camOrderId}' AND \`point\`='allocation_dispatch' LIMIT 1;`
+    `SELECT "decision", IF("notices" IS NULL,'null','set') AS "noticesState" FROM "capability_hook_audits" ` +
+      `WHERE "subjectId"='${camOrderId}' AND "point"='allocation_dispatch' LIMIT 1;`
   );
   assert.equal(camAllocAudit.decision, "warn", "配货阶段的风险判定必须留痕为 warn");
   assert.equal(camAllocAudit.noticesState, "set", "配货审计必须带提示内容");
   // Review P1-8：配货判定的是**实际资产**——审计证据里必须出现资产编号，
   // 而不是只有商品组。这条断言在「按商品组判定」的旧实现下必然变红。
   const camAllocNotices = readScalar(
-    `SELECT \`notices\` FROM \`capability_hook_audits\` WHERE \`subjectId\`='${camOrderId}' AND \`point\`='allocation_dispatch' LIMIT 1;`
+    `SELECT "notices" FROM "capability_hook_audits" WHERE "subjectId"='${camOrderId}' AND "point"='allocation_dispatch' LIMIT 1;`
   );
   assert.ok(camAllocNotices && camAllocNotices !== "NULL", "配货审计必须有提示内容可供检查");
 
@@ -10545,11 +10547,11 @@ async function main() {
   // 比较基准必须是**停用前该订单的全部审计条数**（此刻含 order_confirmation 与
   // allocation_dispatch 两个节点），而不是某一个节点的子集计数。
   const camAuditsBeforeDisable = readCount(
-    `SELECT COUNT(*) FROM \`capability_hook_audits\` WHERE \`subjectId\`='${camOrderId}';`
+    `SELECT COUNT(*) FROM "capability_hook_audits" WHERE "subjectId"='${camOrderId}';`
   );
   assert.ok(camAuditsBeforeDisable >= 2, `前置条件：该订单应已有多个节点的审计，实际 ${camAuditsBeforeDisable}`);
   const camPauseRevision = Number(
-    readScalar(`SELECT \`revision\` FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${capTenant.currentWorkspaceId}' AND \`code\`='camera_compatibility';`)
+    readScalar(`SELECT "revision" FROM "workspace_capability_instances" WHERE "workspaceId"='${capTenant.currentWorkspaceId}' AND "code"='camera_compatibility';`)
   );
   assert.equal(
     (await request("PUT", "/api/rental/v1/capabilities", { code: "camera_compatibility", status: "disabled", reason: "第 69 节验证停用后仍可解释", expectedRevision: camPauseRevision }, camToken)).status,
@@ -10557,7 +10559,7 @@ async function main() {
     "停用摄影兼容性失败"
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`capability_hook_audits\` WHERE \`subjectId\`='${camOrderId}';`),
+    readCount(`SELECT COUNT(*) FROM "capability_hook_audits" WHERE "subjectId"='${camOrderId}';`),
     camAuditsBeforeDisable,
     "停用能力不得删除或改写历史 Hook 审计——历史必须仍可解释"
   );
@@ -10612,7 +10614,7 @@ async function main() {
   // 因此此前捕获的一切令牌都已失效（沿用会得到 401，而不是本节要验证的东西）。
   const initSession = await login("e2e_cap_camera", "admin", capTenant.password);
   const productionWorkspaceCountBefore = readCount(
-    `SELECT COUNT(*) FROM \`business_workspaces\` WHERE \`tenantId\`='${capTenant.tenantId}';`
+    `SELECT COUNT(*) FROM "business_workspaces" WHERE "tenantId"='${capTenant.tenantId}';`
   );
   const rejectedProduction = await request("POST", "/api/platform/workspaces", {
     code: "cap-prod-rejected", name: "不可提前转正空间", categoryCode: "camera", runMode: "production"
@@ -10620,7 +10622,7 @@ async function main() {
   assert.equal(rejectedProduction.status, 409, `首期必选能力未全部实现时显式创建 production 必须 409，实际 ${rejectedProduction.status}`);
   assert.match(JSON.stringify(rejectedProduction.body), /camera_kit_handover|usage_reading|inspection_care/u);
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`business_workspaces\` WHERE \`tenantId\`='${capTenant.tenantId}';`),
+    readCount(`SELECT COUNT(*) FROM "business_workspaces" WHERE "tenantId"='${capTenant.tenantId}';`),
     productionWorkspaceCountBefore,
     "被拒的 production 创建必须整体回滚空间与能力实例"
   );
@@ -10632,8 +10634,8 @@ async function main() {
   assert.equal(initWs.body.data.runMode, "development", "首期能力未齐备时新建空间必须默认开发模式");
 
   const initRows = readRows(
-    `SELECT \`code\`, \`status\`, \`configVersion\`, \`implementationVersion\` FROM \`workspace_capability_instances\` ` +
-      `WHERE \`workspaceId\`='${initWsId}' ORDER BY \`code\`;`
+    `SELECT "code", "status", "configVersion", "implementationVersion" FROM "workspace_capability_instances" ` +
+      `WHERE "workspaceId"='${initWsId}' ORDER BY "code";`
   );
   assert.deepEqual(
     initRows.map((row) => row.code),
@@ -10650,43 +10652,43 @@ async function main() {
   // 未实现与真正可选的能力不得被伪装启用；bundle 虽是共享模块，但在摄影品类是必选。
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${initWsId}' ` +
-        `AND \`code\` IN ('delivery','usage_reading','locker','camera_kit_handover','inspection_care');`
+      `SELECT COUNT(*) FROM "workspace_capability_instances" WHERE "workspaceId"='${initWsId}' ` +
+        `AND "code" IN ('delivery','usage_reading','locker','camera_kit_handover','inspection_care');`
     ),
     0,
     "可选/共享能力不得自动启用"
   );
   const initActions = readRows(
-    `SELECT DISTINCT \`action\` FROM \`workspace_capability_audits\` WHERE \`workspaceId\`='${initWsId}';`
+    `SELECT DISTINCT "action" FROM "workspace_capability_audits" WHERE "workspaceId"='${initWsId}';`
   ).map((row) => row.action);
   assert.deepEqual(initActions, ["system_initialize"], `初始化审计动作必须是 system_initialize，实际 ${initActions.join("、")}`);
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`workspace_capability_audits\` WHERE \`workspaceId\`='${initWsId}';`),
+    readCount(`SELECT COUNT(*) FROM "workspace_capability_audits" WHERE "workspaceId"='${initWsId}';`),
     6,
     "六个已实现能力各一条初始化审计"
   );
   assert.equal(
     readCount(
-      `SELECT COUNT(*) FROM \`workspace_capability_audits\` WHERE \`workspaceId\`='${initWsId}' AND (\`reason\` IS NULL OR \`reason\`='');`
+      `SELECT COUNT(*) FROM "workspace_capability_audits" WHERE "workspaceId"='${initWsId}' AND ("reason" IS NULL OR "reason"='');`
     ),
     0,
     "初始化审计必须带原因"
   );
 
   // 事务原子性：空间编码冲突时整体回滚，不留下空间行也不留下能力实例。
-  const wsCountBefore = readCount(`SELECT COUNT(*) FROM \`business_workspaces\` WHERE \`tenantId\`='${capTenant.tenantId}';`);
-  const capCountBefore = readCount(`SELECT COUNT(*) FROM \`workspace_capability_instances\` WHERE \`tenantId\`='${capTenant.tenantId}';`);
+  const wsCountBefore = readCount(`SELECT COUNT(*) FROM "business_workspaces" WHERE "tenantId"='${capTenant.tenantId}';`);
+  const capCountBefore = readCount(`SELECT COUNT(*) FROM "workspace_capability_instances" WHERE "tenantId"='${capTenant.tenantId}';`);
   const dupWs = await request("POST", "/api/platform/workspaces", {
     code: "cap-init", name: "重复编码空间", categoryCode: "camera"
   }, initSession.accessToken);
   assert.equal(dupWs.status, 400, `重复编码建空间应 400，实际 ${dupWs.status}`);
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`business_workspaces\` WHERE \`tenantId\`='${capTenant.tenantId}';`),
+    readCount(`SELECT COUNT(*) FROM "business_workspaces" WHERE "tenantId"='${capTenant.tenantId}';`),
     wsCountBefore,
     "失败的创建不得留下空间行"
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`workspace_capability_instances\` WHERE \`tenantId\`='${capTenant.tenantId}';`),
+    readCount(`SELECT COUNT(*) FROM "workspace_capability_instances" WHERE "tenantId"='${capTenant.tenantId}';`),
     capCountBefore,
     "失败的创建不得留下能力实例"
   );
@@ -10699,10 +10701,10 @@ async function main() {
   const reconcileTenant = await bootstrapTenant(reconcilePlatform.accessToken, "e2e_cap_reconcile", "camera");
   const reconcileWsId = reconcileTenant.currentWorkspaceId;
   const beforeReconcile = readCount(
-    `SELECT COUNT(*) FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${reconcileWsId}' AND \`code\` IN ('pickup','return','quantity_inventory');`
+    `SELECT COUNT(*) FROM "workspace_capability_instances" WHERE "workspaceId"='${reconcileWsId}' AND "code" IN ('pickup','return','quantity_inventory');`
   );
   const initAuditsBeforeConcurrent = readCount(
-    `SELECT COUNT(*) FROM \`workspace_capability_audits\` WHERE \`workspaceId\`='${reconcileWsId}' AND \`action\`='system_initialize';`
+    `SELECT COUNT(*) FROM "workspace_capability_audits" WHERE "workspaceId"='${reconcileWsId}' AND "action"='system_initialize';`
   );
   const [capReconcileA, capReconcileB] = await Promise.all([
     request("POST", "/api/rental/v1/capabilities/initialize-required", {}, reconcileTenant.accessToken),
@@ -10722,29 +10724,29 @@ async function main() {
   );
   assert.ok(
     readCount(
-      `SELECT COUNT(*) FROM \`workspace_capability_audits\` WHERE \`workspaceId\`='${reconcileWsId}' AND \`action\`='system_initialize';`
+      `SELECT COUNT(*) FROM "workspace_capability_audits" WHERE "workspaceId"='${reconcileWsId}' AND "action"='system_initialize';`
     ) > 0,
     "对账必须留 system_initialize 审计"
   );
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`workspace_capability_audits\` WHERE \`workspaceId\`='${reconcileWsId}' AND \`action\`='system_initialize';`) - initAuditsBeforeConcurrent,
+    readCount(`SELECT COUNT(*) FROM "workspace_capability_audits" WHERE "workspaceId"='${reconcileWsId}' AND "action"='system_initialize';`) - initAuditsBeforeConcurrent,
     capReconcileA.body.data.enabled.length + capReconcileB.body.data.enabled.length,
     "并发初始化每个实际插入的必选实例只能有一条 system_initialize 审计"
   );
   assert.ok(
-    readCount(`SELECT COUNT(*) FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${reconcileWsId}';`) > beforeReconcile,
+    readCount(`SELECT COUNT(*) FROM "workspace_capability_instances" WHERE "workspaceId"='${reconcileWsId}';`) > beforeReconcile,
     "对账必须真的新增实例"
   );
   // 幂等：再调一次不新增实例、不追加审计。
   const auditsAfterFirst = readCount(
-    `SELECT COUNT(*) FROM \`workspace_capability_audits\` WHERE \`workspaceId\`='${reconcileWsId}' AND \`action\`='system_initialize';`
+    `SELECT COUNT(*) FROM "workspace_capability_audits" WHERE "workspaceId"='${reconcileWsId}' AND "action"='system_initialize';`
   );
   const secondReconcile = await request("POST", "/api/rental/v1/capabilities/initialize-required", {}, reconcileTenant.accessToken);
   assert.equal(secondReconcile.status, 201);
   assert.deepEqual(secondReconcile.body.data.enabled, [], "重复对账不得新增实例");
   assert.ok(secondReconcile.body.data.skipped.length > 0, "重复对账必须如实报告全部跳过");
   assert.equal(
-    readCount(`SELECT COUNT(*) FROM \`workspace_capability_audits\` WHERE \`workspaceId\`='${reconcileWsId}' AND \`action\`='system_initialize';`),
+    readCount(`SELECT COUNT(*) FROM "workspace_capability_audits" WHERE "workspaceId"='${reconcileWsId}' AND "action"='system_initialize';`),
     auditsAfterFirst,
     "重复对账不得追加审计"
   );
@@ -10879,15 +10881,15 @@ async function main() {
   assert.equal(gateOkQuote.status, 201, `development 空间必须能验证报价: ${gateOkQuote.status} ${JSON.stringify(gateOkQuote.body).slice(0, 200)}`);
 
   // 模拟历史脏数据/旧版本把未就绪空间标为 production：业务写入口仍必须独立 fail-closed。
-  mysqlQuery(`UPDATE \`business_workspaces\` SET \`runMode\`='production' WHERE \`id\`='${initWsId}';`);
+  postgresQuery(`UPDATE "business_workspaces" SET "runMode"='production' WHERE "id"='${initWsId}';`);
   const blockedByUnimplemented = await quoteInProduction();
   assert.equal(blockedByUnimplemented.status, 409, `未实现首期能力的 production 空间报价必须 409，实际 ${blockedByUnimplemented.status}`);
   assert.match(JSON.stringify(blockedByUnimplemented.body), /camera_kit_handover|usage_reading|inspection_care/u);
-  mysqlQuery(`UPDATE \`business_workspaces\` SET \`runMode\`='development' WHERE \`id\`='${initWsId}';`);
+  postgresQuery(`UPDATE "business_workspaces" SET "runMode"='development' WHERE "id"='${initWsId}';`);
 
   // 暂停一个必选能力 → 正式空间的报价必须被服务端拒绝（不是靠前端隐藏按钮）。
   const gateRev = Number(
-    readScalar(`SELECT \`revision\` FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${initWsId}' AND \`code\`='return';`)
+    readScalar(`SELECT "revision" FROM "workspace_capability_instances" WHERE "workspaceId"='${initWsId}' AND "code"='return';`)
   );
   assert.equal(
     (await request("PUT", "/api/rental/v1/capabilities", {
@@ -10921,7 +10923,7 @@ async function main() {
   assert.match(JSON.stringify(prematureProduction.body), /return/u, "转正失败必须列出缺失能力");
   // SaaS 平台的目标租户治理路由必须使用同一道门禁，不能让平台页绕过租户侧校验。
   const modePlatform = await login("platform", "admin", PLATFORM_PASSWORD);
-  const capTenantId = readScalar("SELECT `id` FROM `Tenant` WHERE `code`='e2e_cap_camera' LIMIT 1;");
+  const capTenantId = readScalar("SELECT \"id\" FROM \"Tenant\" WHERE \"code\"='e2e_cap_camera' LIMIT 1;");
   const saasPrematureProduction = await request(
     "PUT",
     `/api/platform/tenants/${capTenantId}/workspaces/${initWsId}`,
@@ -10937,7 +10939,7 @@ async function main() {
 
   // 恢复已实现能力后，尚未实现的首期能力仍必须阻止转正。
   const resumeRev = Number(
-    readScalar(`SELECT \`revision\` FROM \`workspace_capability_instances\` WHERE \`workspaceId\`='${initWsId}' AND \`code\`='return';`)
+    readScalar(`SELECT "revision" FROM "workspace_capability_instances" WHERE "workspaceId"='${initWsId}' AND "code"='return';`)
   );
   await request("PUT", "/api/rental/v1/capabilities", {
     code: "return", status: "enabled", reason: "门禁验证：恢复必选能力", expectedRevision: resumeRev
@@ -10959,20 +10961,20 @@ async function main() {
   }, initToken);
   assert.equal(forgeMode.status, 400, `报价请求体夹带 runMode 应被 whitelist 拒绝，实际 ${forgeMode.status}`);
   assert.equal(
-    readScalar(`SELECT \`runMode\` FROM \`business_workspaces\` WHERE \`id\`='${initWsId}';`),
+    readScalar(`SELECT "runMode" FROM "business_workspaces" WHERE "id"='${initWsId}';`),
     "demo",
     "客户端字段不得改变空间运行模式"
   );
 
   // 存量空间（迁移置为 development）不受门禁影响，且如实标注非生产。
-  const legacyMode = readScalar(`SELECT \`runMode\` FROM \`business_workspaces\` WHERE \`id\`='${capTenant.currentWorkspaceId}';`);
+  const legacyMode = readScalar(`SELECT "runMode" FROM "business_workspaces" WHERE "id"='${capTenant.currentWorkspaceId}';`);
   assert.equal(legacyMode, "development", "租户 bootstrap 的默认空间沿用存量兼容口径，应为 development");
   ok(
     "正式经营门禁：新空间默认 development 且可验证 Core；历史脏 production 在业务入口被拒；" +
       "租户与 SaaS 治理路由都禁止首期能力未齐备时转正；恢复单项仍不能绕过未实现能力；请求体伪造 runMode 被拒"
   );
 
-  console.log(`\nMySQL E2E 全部通过（${passedGroups} 项断言组）`);
+  console.log(`\nPostgreSQL E2E 全部通过（${passedGroups} 项断言组）`);
 }
 
 /**

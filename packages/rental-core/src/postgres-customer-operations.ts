@@ -184,7 +184,7 @@ export class CustomerOperationsRepository {
     }
   }
 
-  /** One InnoDB statement captures all bounded recipients or none. Prisma/MySQL
+  /** One InnoDB statement captures all bounded recipients or none. Prisma/PostgreSQL
    * cannot prepare SAVEPOINT; never emulate one with partial inserts or retries. */
   private async captureCorporateStatusRecipients(tenantId: string, historyId: string, tx: CustomerTx | RentalCustomerOperationsStorage): Promise<void> {
     try {

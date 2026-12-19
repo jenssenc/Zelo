@@ -119,7 +119,7 @@ async function controlledApprovedOrderHarness({ prepare = true, initializeOnly =
   }
   const db = client(null, false), active = new AsyncLocalStorage(); let queue = Promise.resolve();
   db.$transaction = callback => {
-    // Independent authorization read transactions are not nested MySQL locks.
+    // Independent authorization read transactions are not nested PostgreSQL locks.
     if (active.getStore()) return callback(client(null, false));
     const work = queue.then(() => active.run(true, async () => {
       const records = clone(state.records); let committed = false;

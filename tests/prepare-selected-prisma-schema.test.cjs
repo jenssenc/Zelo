@@ -78,8 +78,8 @@ Module._load = function(name, ...rest) {
   const prepared = [];
   const expected = {
     platform: { models: 75, enums: 14, sha256: "031930eb884d81352d211b4c8cdc22f33e24e99a1827788d0b80474b2fc61c9a" },
-    rental: { models: 196, enums: 19, sha256: "e78c24b8d75bb835908c6237d74e28410df3fa93c9a1219897e530ed623bdcbf" },
-    "rental-ai": { models: 282, enums: 35, sha256: "e9bc3478d9d50d6fa63253886990d206f0f5c371d87559b2ac4c4d88ed56f849" },
+    rental: { models: 196, enums: 19, sha256: "e06bf2c10f05ab377b627ba85a533b7169f3f4a623aba1712f759c0afcfc8d4e" },
+    "rental-ai": { models: 282, enums: 35, sha256: "901eead5ad4c515fa82366533cbe84032cfb29d30ede0fd0c877a473f1288f16" },
   };
   const sourceFiles = [
     "packages/core-contracts/src/prisma.ts", "packages/core-contracts/src/manifest.ts",

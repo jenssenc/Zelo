@@ -1,6 +1,6 @@
 /** 企业预约、费用批准与商户委托的私有参加者。
  * 宿主供给原客户API、当前身份和同一业务事务；这些类型不授予读写权限。
- * 仅MySQL适配使用生成模型，公共Core清单与领域根出口不加载本链。 */
+ * 仅PostgreSQL适配使用生成模型，公共Core清单与领域根出口不加载本链。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { ClientRequestContext } from "./client-context";
 import type { ClientCatalogResponse, ClientCreateOrderRequest } from "./client-contracts";

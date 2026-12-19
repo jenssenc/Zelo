@@ -16,7 +16,7 @@ import { MiniProgramChannelService } from "./postgres-mini-program-channel";
 type ClientApiDependencies = ConstructorParameters<typeof ClientApiService>;
 type ClientClosureDependencies = ConstructorParameters<typeof ClientAccountClosureService<Prisma.TransactionClient>>;
 
-/** 仅此 MySQL 应用适配使用生成模型；公共 Core 契约不依赖这些存储类型。 */
+/** 仅此 PostgreSQL 应用适配使用生成模型；公共 Core 契约不依赖这些存储类型。 */
 export type RentalClientApplicationDatabase = ClientApiDependencies[0]
   & ConstructorParameters<typeof ClientAuthService>[0]
   & ConstructorParameters<typeof ClientApiRateLimitService>[0]

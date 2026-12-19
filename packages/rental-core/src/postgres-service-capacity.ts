@@ -1,4 +1,4 @@
-/** Rental服务容量的唯一MySQL实现；保留原占用/收据和事务，当前身份及空间由宿主供给。 */
+/** Rental服务容量的唯一PostgreSQL实现；保留原占用/收据和事务，当前身份及空间由宿主供给。 */
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { sqltag as sql } from "@prisma/client/runtime/library";

@@ -381,7 +381,7 @@ function compareVersions(left: string, right: string): number {
  * 营业时段的规范化签名。
  *
  * 不能直接 `JSON.stringify(hours)`：键顺序与数组顺序都会进签名，于是语义完全相同的时段
- * 会被判成变更。两条真实触发路径——①MySQL 的 JSON 列会按自己的规则重排对象键，
+ * 会被判成变更。两条真实触发路径——①PostgreSQL 的 JSONB 列会按自己的规则重排对象键，
  * 已发布版本重启后读回的键序与进程内新写入的 payload 原序不同；②运营把两个营业时段
  * 前后顺序调换（校验用排序、判定用 some，两者对顺序都不敏感）。
  * 结果是发布差异里多出一堆点开看不出区别的日期。
@@ -1493,7 +1493,7 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
    *
    * 没有覆盖该时刻的版本时**明确拒绝**，不回落计划行现值：计划行是编辑工作区，
    * 用它计费等于「没有发布过的价格也能收钱」，且事后无从复算按哪一版收的。
-   * 内存数据源（非 MySQL）没有版本表，属另一条链路，见下方分支。
+   * 内存数据源（非 PostgreSQL）没有版本表，属另一条链路，见下方分支。
    */
   /**
    * 客户端目录“参考起价”用：返回覆盖 `at` 时点的空间价格版本费率；没有生效版本时返回空数组
@@ -1545,7 +1545,7 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
     const prisma = this.prisma;
     if (!prisma || !["postgres", "postgresql"].includes((process.env.PLATFORM_DATA_SOURCE ?? "postgres").toLowerCase())) {
       // 内存数据源根本没有版本表，不存在「版本没覆盖到」这件事，因此按与版本相同的
-      // 规则从启用计划现值合成空间全集。这不是 MySQL 路径上的回落——那条路径下无版本一律拒绝。
+      // 规则从启用计划现值合成空间全集。这不是 PostgreSQL 路径上的回落——那条路径下无版本一律拒绝。
       return { rates: this.memorySpaceRates(tenantId, context, rentalStartAt) };
     }
     const workspaceId = this.workspaceOf(tenantId);
@@ -2595,7 +2595,7 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
 
   /**
    * 追加一条覆盖审计。上限 500 条：审计随年度日历整行以 JSON 落库，
-   * 无上限时一年内反复调整同一天会把这一行撑到 MySQL 的 JSON 长度上限，
+   * 无上限时一年内反复调整同一天会把这一行撑到 PostgreSQL 的 JSONB 长度上限，
    * 届时整个年度日历都写不进去。超出后丢最早的记录——最近的调整才是运营要查的。
    */
   /**
@@ -4256,7 +4256,7 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
     context: BusinessContext,
     input: GrantRentalRewardRequest,
     tx?: TTransaction,
-    /** MySQL 事务使用隔离副本；提交成功后仅发布该事务确认的触达事实。 */
+    /** PostgreSQL 事务使用隔离副本；提交成功后仅发布该事务确认的触达事实。 */
     workingState?: RentalBusinessState
   ): Promise<RentalRewardLedgerEntry[]> {
     await this.assertCustomerInCurrentWorkspace(tenantId, input.customerId);
@@ -4415,7 +4415,7 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
     // 唯一可靠关口，先过了那一关再写券，避免落败者也写出券来。
     for (const coupon of grantedCoupons) await this.factStore.upsertCustomerCoupon(coupon, tx);
     for (const template of touchedTemplates.values()) await this.coreConfigStore.upsertCouponTemplate(template, tx);
-    // MySQL 事务不能用缓存中的绝对余额 upsert：两个不同幂等键并发时会互相覆盖。
+    // PostgreSQL 事务不能用缓存中的绝对余额 upsert：两个不同幂等键并发时会互相覆盖。
     // 改为库侧原子增量；独立事务在锁内读回触达事实，确认提交后才发布到缓存。
     if (tx) await this.incrementRewardBenefitAccounts(tenantId, rows, tx);
     else await this.flushBenefitAccounts(state, rows.map((row) => row.customerId));
@@ -5168,7 +5168,7 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
     const leaseUntil = new Date(now.getTime() + 10 * 60 * 1000);
     const versionedDispatch = typeof this.factStore.claimNotificationDeliveryForDispatch === "function"
       && typeof this.factStore.beginNotificationDispatch === "function";
-    // 完整 MySQL 装配必须提供原认领版本与运输前门禁；旧内存宿主保留原端口。
+    // 完整 PostgreSQL 装配必须提供原认领版本与运输前门禁；旧内存宿主保留原端口。
     if (!versionedDispatch && this.hasAuthoritativeConfiguration()) {
       throw new ServiceUnavailableException("通知事实仓储缺少当前投递权威接点");
     }
@@ -6015,7 +6015,7 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
     if (original && original.inputHash !== requestFingerprint(input)) throw new ConflictException('报价原操作输入尚未规范化');
     const state = this.state(tenantId, context);
     // 新空间的默认价格是懒加载配置：首个报价不能先因为版本表为空而失败，
-    // 再等一个无关的保存动作来触发持久化。MySQL 路径在报价前补落计划与首版，
+    // 再等一个无关的保存动作来触发持久化。PostgreSQL 路径在报价前补落计划与首版，
     // 仍由 resolveSpaceRates 对所有后续报价执行不可变版本校验。
     if (this.prisma && ["postgres", "postgresql"].includes((process.env.PLATFORM_DATA_SOURCE ?? "postgres").toLowerCase()) && !state.configPersisted) {
       if (mode === "preview") throw new ConflictException("经营配置尚未发布，试算不能初始化价格或配置");
@@ -7088,7 +7088,7 @@ export class RentalBusinessService<TTransaction extends RentalBusinessRuntimeTra
 
   /**
    * 下单选址用：某客户在地址簿里的有效收货地址（脱敏摘要）。tenant + customer 归属，不按空间隔离。
-   * 内存数据源没有地址簿，返回空表——内存模式下配送选址不可用（真实收单本就走 MySQL）。
+   * 内存数据源没有地址簿，返回空表——内存模式下配送选址不可用（真实收单本就走 PostgreSQL）。
    */
   async listCustomerDeliveryAddresses(tenantId: string, customerId: string): Promise<CustomerProfileAddress[]> {
     if (!this.prisma) return [];

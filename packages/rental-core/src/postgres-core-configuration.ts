@@ -1,4 +1,4 @@
-/** Rental商品/地点/档案与规则配置的MySQL实现；数据库是事实源，当前身份和原事件由宿主供给。
+/** Rental商品/地点/档案与规则配置的PostgreSQL实现；数据库是事实源，当前身份和原事件由宿主供给。
  * 复用调用方事务与原绑定/版本/初始化限制，不从缓存或当前模板重建历史事实。 */
 import { readRentalCategoryCode, rentalCategoryStorageCode, rentalDefaultWorkspaceName } from "./category-identity";
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
@@ -1291,7 +1291,7 @@ export class RentalCoreConfigRepository<TTransaction extends RentalCoreConfigura
       return saved.settingsRevision;
     };
     // Scope lookup can happen before waiting for the space lock. READ COMMITTED
-    // prevents that lookup from pinning an old MySQL snapshot for later reads.
+    // prevents that lookup from pinning an old PostgreSQL snapshot for later reads.
     return tx ? write(tx) : this.store.$transaction(write, { isolationLevel: "ReadCommitted" });
   }
 

@@ -123,7 +123,7 @@ export async function readAssetRentalLineage(tx: RentalCoreFactTransaction, tena
     if (records.length > 200) throw invalid();
     const inspections: RentalAssetRentalLineageOrder["inspections"] = []; let unboundInspectionCount = 0;
     for (const record of records) {
-      // MySQL raw UNSIGNED INT is bigint; expose a checked JSON-safe revision.
+      // PostgreSQL raw BIGINT/INT is bigint; expose a checked JSON-safe revision.
       const revision = typeof record.revision === "number" || typeof record.revision === "bigint" ? Number(record.revision) : NaN;
       if (![true, 1, 1n].includes(record.available) || !assetProfileId.safeParse(record.id).success
         || !Number.isSafeInteger(revision) || revision < 1 || revision > 4294967295 || !["pickup", "return"].includes(record.stage)) throw invalid();

@@ -28,7 +28,7 @@ type InspectionPreparationDependencies = ConstructorParameters<typeof RentalExch
 type InspectionConsentDependencies = ConstructorParameters<typeof RentalExchangeInspectionConsentService<Prisma.TransactionClient>>;
 type ApprovedExchangeDependencies = ConstructorParameters<typeof RentalApprovedExchangeService<Prisma.TransactionClient>>;
 
-/** 原企业适配使用固定 MySQL 事务；不会将生成 ORM 类型扩入公共 Core 合同。 */
+/** 原企业适配使用固定 PostgreSQL 事务；不会将生成 ORM 类型扩入公共 Core 合同。 */
 export type RentalEnterpriseApplicationDatabase = ConstructorParameters<typeof EnterpriseApplicationService>[0]
   & ConstructorParameters<typeof EnterpriseMembersService>[0]
   & ApprovalDependencies[0] & ExtensionDependencies[0] & ExchangeDependencies[0]

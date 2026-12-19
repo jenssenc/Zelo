@@ -1,4 +1,4 @@
-/** Rental 打印与 TBox 的私有 MySQL 适配。公共台账复用原数据库，设备更新和绑定先按 tenantId/id 核定归属。 */
+/** Rental 打印与 TBox 的私有 PostgreSQL 适配。公共台账复用原数据库，设备更新和绑定先按 tenantId/id 核定归属。 */
 import { FileStorageRepository, createSimulationFileAsset, type FileLedgerMetadataStore } from "@rental-os/platform-server/files";
 import { JobLedgerRepository, type JobLedgerDataStore } from "@rental-os/platform-server/jobs";
 import { NotificationLedgerRepository, type NotificationLedgerDataStore } from "@rental-os/platform-server/notifications";

@@ -12,7 +12,7 @@ export const RENTAL_DATA_READABLE = { minInclusive: "0.2.0", maxExclusive: "0.3.
 /** 与本版数据计划一起发行；宿主从同一固定包取模型，不回读作者工作区。 */
 export const RENTAL_PRISMA_SCHEMA = {
   file: "prisma/schema.prisma",
-  sha256: "3f701d0ce2c800f975a6c27f7996ff0c5c8cc5f1da158e7ebcabbc66f1476328"
+  sha256: "57464543ab0121bb0ab6b2c508afec4566728c70e260e73ab4839cc51f232e18"
 } as const;
 export const RENTAL_DATA_MIGRATIONS = [{
   id: "rental.20261219000000-pg-initial",

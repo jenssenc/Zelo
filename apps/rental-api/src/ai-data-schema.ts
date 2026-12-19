@@ -130,7 +130,7 @@ export function assertRentalAiDataExtension(extension: RentalAiDataExtension): v
  * Bundle Rental's own models with its AI extension before adding back-references. */
 export function createRentalAiPrismaContribution(rentalSchema: string, extension: RentalAiDataExtension): CorePrismaContribution {
   assertRentalAiDataExtension(extension);
-  if (hash(rentalSchema) !== "3f701d0ce2c800f975a6c27f7996ff0c5c8cc5f1da158e7ebcabbc66f1476328")
+  if (hash(rentalSchema) !== "57464543ab0121bb0ab6b2c508afec4566728c70e260e73ab4839cc51f232e18")
     throw new Error("Rental AI 组合的原 Rental schema 已变化");
   let schema = rentalSchema;
   for (const [name, fields] of Object.entries(rentalRelations)) {

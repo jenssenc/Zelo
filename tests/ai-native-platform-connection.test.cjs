@@ -32,7 +32,7 @@ function harness() {
     }
   });
   // Serialized transaction substitute checks real Prisma predicates and rollback.
-  // It does not demonstrate MySQL locks/isolation or real authentication.
+  // It does not demonstrate PostgreSQL locks/isolation or real authentication.
   let tail = Promise.resolve();
   const db = { ...delegates(state), $transaction: operation => {
     const result = tail.then(async () => {

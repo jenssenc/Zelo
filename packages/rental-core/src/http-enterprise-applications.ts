@@ -1,5 +1,5 @@
 /** 企业HTTP的私有服务接点，保留客户/营运两套鉴权及原附件、事务和收据。
- * 宿主供给同一实际实例；数据库模型留在此MySQL适配，领域根出口不加载它。 */
+ * 宿主供给同一实际实例；数据库模型留在此PostgreSQL适配，领域根出口不加载它。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { CompleteFileUploadRequest, CreateFileUploadSessionRequest, FileAssetSummary, FileUploadSessionSummary } from "@rental-os/platform-contracts/files";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";

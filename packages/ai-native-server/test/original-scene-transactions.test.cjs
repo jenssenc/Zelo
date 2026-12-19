@@ -1,6 +1,6 @@
 'use strict';
 /** 原场景事务定向验证：真实 Auth/Guard、空间主体锁、Core 准入、订单仓储与
- * 原请求/Task 创建仓储；仅持久化运输为可回滚内存夹具，不连接 MySQL 或模型。
+ * 原请求/Task 创建仓储；仅持久化运输为可回滚内存夹具，不连接 PostgreSQL 或模型。
  * node packages/ai-native-server/test/original-scene-transactions.test.cjs --deps <node_modules>
  * 全程内存，无临时目录、生成 Client、默认 Client、后台进程或磁盘输出。
  */

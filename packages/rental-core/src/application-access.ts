@@ -1,6 +1,6 @@
 /** 旧 Rental HTTP 的标准 Core 准入与原业务父锁接点。只消费原 Guard 写入的身份，
  * 在业务原事务复核 Core 授权与部署停新；不替代角色/对象/文件/客户授权，不包裹外部副作用或改写事务。
- * 未经过 mysql-business-fence 的直接写入和独立事务尚未覆盖，宿主须逐条接入后才能开放。
+ * 未经过 postgres-business-fence 的直接写入和独立事务尚未覆盖，宿主须逐条接入后才能开放。
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";

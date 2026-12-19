@@ -13,7 +13,7 @@ const { controlledApprovedOrderHarness } = require('./fixtures/ai-native/approve
 const { PrismaTaskConfirmationCheckpointSource } = require('../apps/api/src/modules/ai-native/runner/prisma-task-confirmation-checkpoint.source');
 const { composePersistedTaskAuthorization } = require('../apps/api/src/modules/ai-native/task-authorization.composition');
 
-// This tests the actual task transaction against a phase-source double, not phase persistence or MySQL locks.
+// This tests the actual task transaction against a phase-source double, not phase persistence or PostgreSQL locks.
 function harness() {
   const now = new Date('2026-10-03T00:01:00Z'), expiresAt = '2026-10-03T01:00:00Z';
   const context = clone(contexts[0]), access = aiTaskAccessFromContext(context, 'task-a', now);

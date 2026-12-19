@@ -14,7 +14,7 @@ export const reprepareRowSchema = z.object({
   replacementRevision: revision, replacementPayloadHash: hash, createdAt: z.date()
 }).strict();
 export type ApprovedOrderReprepareRow = z.infer<typeof reprepareRowSchema>;
-// MySQL raw unsigned INT revisions are bigint, unlike ORM Int fields. Convert
+// PostgreSQL raw BIGINT/INT revisions are bigint, unlike ORM Int fields. Convert
 // only these exact bounded revisions on read; writes/contracts stay numeric,
 // and strings, negative/overflow values or lossy coercion remain invalid.
 const rawRevision = z.union([revision, z.bigint().min(1n).max(4294967294n)]).transform(value => Number(value));

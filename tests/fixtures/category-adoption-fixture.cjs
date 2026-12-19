@@ -12,7 +12,7 @@ const { CapabilityHookRegistrar } = require("../../apps/api/dist/modules/rental-
 const { runWithRequestIdentity } = require("../../apps/api/dist/common/request-identity.js");
 
 /** Declared offline database rows with serial transaction rollback. Exercises
- * production services/repositories; does not simulate MySQL locking or latency. */
+ * production services/repositories; does not simulate PostgreSQL locking or latency. */
 function adoptionFixture({ entityCount = 2, prepared = true } = {}) {
   const at = new Date("2026-11-09T00:00:00.000Z");
   const source = structuredClone(RENTAL_CATEGORY_DEFINITIONS.find(row => row.code === "camera"));

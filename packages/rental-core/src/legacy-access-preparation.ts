@@ -16,7 +16,7 @@ import { RENTAL_CORE_ID, RENTAL_WORKSPACE_CONTAINER_TYPE } from "./core-identity
 import { rentalCorePermissionCodes } from "./permissions";
 import { resolveUserBusinessLocationScope } from "./business-location-scope";
 
-/** 私有 MySQL 读快照；不创建 Client，不借管理读取入口的锁表 upsert。 */
+/** 私有 PostgreSQL 读快照；不创建 Client，不借管理读取入口的锁表 upsert。 */
 export interface RentalLegacyAccessPreparationDatabase {
   $transaction<T>(read: (transaction: Prisma.TransactionClient) => Promise<T>,
     options: { isolationLevel: "RepeatableRead" }): Promise<T>;

@@ -129,7 +129,7 @@ export class EnterpriseExtensionApprovalService {
     if (receipt.actorUserId !== `customer:${context.customerId}` || requireRequestWorkspaceId() !== context.workspaceId) throw new NotFoundException("本人原续租申请不存在");
     if (receipt.target === `extension.request.sealed:${orderId}`) {
       const sealed = this.requestSeal(context, orderId, key), payload = enterpriseJson(receipt.result) as Partial<typeof sealed>;
-      // MySQL JSON normalizes object-key order; compare named bindings, not its
+      // PostgreSQL JSONB normalizes object-key order; compare named bindings, not its
       // serialization order, while the seal hash uses our canonical input only.
       if (receipt.requestHash !== enterpriseHash({ action: "extension.request.sealed", ...sealed }) || !payload || payload.state !== "closed" || payload.retryable !== false
         || payload.orderId !== sealed.orderId || payload.workspaceId !== sealed.workspaceId || payload.workspaceCode !== sealed.workspaceCode

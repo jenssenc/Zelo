@@ -144,7 +144,7 @@ export class RentalWorkspaceManagementApplication {
 
 
   /**
-   * SPACE-01：经营空间主档与成员关系一律以 MySQL 为事实源。
+   * SPACE-01：经营空间主档与成员关系一律以 PostgreSQL 为事实源。
    *
    * 刻意不提供内存模式实现：内存假数据源在本项目造成过 P0-01（跨租户泄露被
    * 演示固件掩盖），四份文档都写明不得把内存数据源当成持久化的证明。

@@ -32,7 +32,7 @@ type PaymentDependencies = ConstructorParameters<typeof PaymentRuntimeService>;
 type StaffPaymentDependencies = ConstructorParameters<typeof StaffOfflinePaymentService<Prisma.TransactionClient>>;
 type DocumentDependencies = ConstructorParameters<typeof RentalDocumentService>;
 
-/** 此存储交集仅属于 MySQL 装配，不进入公共 Core 合同。 */
+/** 此存储交集仅属于 PostgreSQL 装配，不进入公共 Core 合同。 */
 export type RentalIntegrationApplicationDatabase = Pick<PrismaClient,
   "tenantIntegrationConfig" | "externalAdapterLog" | "$queryRaw" | "$transaction">
   & ConstructorParameters<typeof RentalIntegrationBusinessParticipant>[0]

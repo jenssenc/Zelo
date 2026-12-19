@@ -55,7 +55,7 @@ type RentalClientSessionReader = {
   customerMembership: Pick<Prisma.TransactionClient["customerMembership"], "findFirst">;
 };
 
-/** 私有 MySQL 参加者：调用方原 ReadCommitted，或首锁前的 Serializable 事务。
+/** 私有 PostgreSQL 参加者：调用方原 ReadCommitted，或首锁前的 Serializable 事务。
  * 只有当前身份读取和行锁能力，不提供根 client、事务创建或业务写入。 */
 export type RentalClientSessionTransaction = RentalClientSessionReader & {
   $queryRaw<T>(query: Prisma.Sql): PromiseLike<T>;
@@ -662,7 +662,7 @@ export class ClientAuthService {
    * Tenant X 先于原客户 gate，兼容改密/重置的 Customer→Account→Session 顺序。
    * 退出只锁 session，故不能仅靠父锁阻止退出；空间写方先取 Tenant 父锁，这里不锁 Workspace，
    * 避免引入 Workspace→Order。ReadCommitted 不沿旧 RR 快照；原 Serializable 在首锁前
-   * 进入，MySQL 普通读是 locking current read。不能在已建立 RR 快照后补取租约。 */
+   * 进入，PostgreSQL 普通读是 locking current read。不能在已建立 RR 快照后补取租约。 */
   async lockCurrentSession(tx: RentalClientSessionTransaction, context: ClientRequestContext): Promise<RentalClientSessionLease> {
     const evidence = this.#authenticatedSessions.get(context);
     if (!evidence || !tx || "$transaction" in tx || typeof tx.$queryRaw !== "function"

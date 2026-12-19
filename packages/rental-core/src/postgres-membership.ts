@@ -402,7 +402,7 @@ export class MembershipService {
     if (!evidenceRef) return;
     const id = evidenceRefOrUndefined(evidenceRef);
     if (!id || id !== evidenceRef) throw new BadRequestException("资质附件引用无效");
-    // MySQL RR：前面的客户读取已建立快照，不能锁后再用普通SELECT读旧文件状态。
+    // PostgreSQL 事务读：前面的客户读取已建立快照，不能锁后再用普通SELECT读旧文件状态。
     const rows = await tx.$queryRaw<Array<{ id: string; tenantId: string; businessModule: string; businessType: string;
       businessId: string | null; uploadScene: string; status: string; metadata: Prisma.JsonValue }>>(prismaRuntime.sql`
       SELECT \"id\", \"tenantId\", \"businessModule\", \"businessType\", \"businessId\", \"uploadScene\", \"status\", \"metadata\"
@@ -1161,7 +1161,7 @@ export class MembershipService {
       const workspace = (await tx.$queryRaw<Array<{ id: string; status: string }>>(prismaRuntime.sql`
         SELECT id, status FROM business_workspaces WHERE "tenantId" = ${tenantId} AND id = ${workspaceId} FOR UPDATE
       `))[0];
-      // WorkspaceStatus.ACTIVE is mapped to 'active' in MySQL. Raw SQL does
+      // WorkspaceStatus.ACTIVE is mapped to 'active' in PostgreSQL. Raw SQL does
       // not apply Prisma's enum projection; frozen/disabled must still reject.
       if (!workspace || workspace.id !== workspaceId || workspace.status !== 'active') throw new ConflictException("经营空间不可用，不能核定新业务资格");
     }

@@ -115,7 +115,7 @@ function requestContext(method, url, accessToken) {
       ["demo", "camera", "摄影设备"],
       ["demo2", "camping", "露营设备"]
     ],
-    "memory demo tenants must expose the same category profiles as Rental Core and MySQL seed"
+    "memory demo tenants must expose the same category profiles as Rental Core and PostgreSQL seed"
   );
   assert.ok(demoTenants.every((tenant) => Number.isInteger(tenant.userCount)));
   assert.ok(demoTenants.every((tenant) => Number.isInteger(tenant.organizationCount)));

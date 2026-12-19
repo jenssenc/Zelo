@@ -331,7 +331,7 @@ module.exports = async function multiCoreRecoveryCases({ build, memory, load, ro
   const sql = [...source.platform.map(item => Buffer.from(item.sql).toString()),
     ...lock.cores.flatMap(pin => pin.manifest.data.migrations.map(item =>
       Buffer.from(source.cores.get(pin.manifest.id).get(item.file)).toString()))];
-  // The tickets SQL omits actions; information_schema reports MySQL's RESTRICT
+  // The tickets SQL omits actions; information_schema reports PostgreSQL's RESTRICT
   // defaults. Add only this exact fixture spelling for the common row projector.
   const fixtureSql = sql.map(text => text.replace(
     /REFERENCES `example_tickets` \(`tenant_id`, `id`\)(?=\s*\n\))/u,

@@ -1,5 +1,5 @@
 /** Rental客户认证的私有参加者。宿主供给原数据库、短信、限流和客户行锁；
- * 当前用途证明、会员状态和事务由原实现裁定，这些MySQL类型不进入公共Core合同。 */
+ * 当前用途证明、会员状态和事务由原实现裁定，这些PostgreSQL类型不进入公共Core合同。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { TenantIntegrationRuntimeService } from "@rental-os/platform-server/integration-sms";
 import type { ClientApiRateLimitService } from "./postgres-client-rate-limit";

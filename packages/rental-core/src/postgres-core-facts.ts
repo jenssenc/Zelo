@@ -1,4 +1,4 @@
-/** Rental订单、资产、库存、检查、工单及续租事实的唯一MySQL仓储。
+/** Rental订单、资产、库存、检查、工单及续租事实的唯一PostgreSQL仓储。
  * 保留原聚合/锁/事务与历史依据；当前权限及外部执行由原宿主和领域服务裁定。 */
 import { readRentalCategoryCode, rentalCategoryStorageCode } from "./category-identity";
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
@@ -1064,11 +1064,11 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
   }
 
   /**
-   * ORDER-LIST-01：筛选 + 计数 + 分页全部在 MySQL 里做。
+   * ORDER-LIST-01：筛选 + 计数 + 分页全部在 PostgreSQL 里做。
    *
    * 用一条参数化 SQL 取「命中的订单 id 页」与总数，再用 Prisma 按 id 取聚合：
    * 关键词要查会员快照里的企业名、待审费用要查 JSON 数组、分配进度要按
-   * 预占与分配数量求和比较——这些 Prisma 的 where 表达不了（或在 MySQL 上语义不确定），
+   * 预占与分配数量求和比较——这些 Prisma 的 where 表达不了（或在 PostgreSQL 上语义不确定），
    * 而在内存里过滤整张表正是这条改动要去掉的东西。
    * 分配进度的判据必须与共享契约的 `rentalAllocationProgress` 逐字对应，改一处必须改另一处。
    */
@@ -1121,7 +1121,7 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
     if (query.assignment === "issue") {
       conditions.push(sql`(o.\"assignment\" -> 'issue') IS NOT NULL`);
     } else if (query.assignment) {
-      // 派生表先按本租户/本空间收窄再聚合，否则 MySQL 会先对全平台的预占/分配做 GROUP BY 再来 JOIN。
+      // 派生表先按本租户/本空间收窄再聚合，否则 PostgreSQL 会先对全平台的预占/分配做 GROUP BY 再来 JOIN。
       // 预占表自带 tenantId + workspaceId；分配表没有，只能经订单表收窄。
       const scopedOrderIds = sql`SELECT \"id\" FROM \"rental_orders\"
           WHERE \"tenantId\" = ${tenantId} AND \"workspaceId\" = ${workspaceId} AND \"status\" IN ('reserved', 'ready_for_pickup')`;
@@ -1283,7 +1283,7 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
     /**
      * 共享租户锁和这条 FOR UPDATE 必须先于任何普通读；共享锁不建立旧快照。
      *
-     * MySQL 默认是 REPEATABLE READ；如果先调用 resolveScopeWorkspaceId，
+     * 事务隔离下；如果先调用 resolveScopeWorkspaceId，
      * 它的普通 SELECT 会建立旧快照。之后即使 FOR UPDATE 等到了续租事务并
      * 拿到最新行锁，findOrder 的普通查询仍可能读到快照中的旧 effectiveEndAt，
      * 归还就会按旧租期计算逾时费。这里直接把会话空间放进锁查询条件，并从
@@ -2138,7 +2138,7 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
         });
       }, { isolationLevel: "ReadCommitted" });
     } catch (error) {
-      // MySQL 在多个请求同时争抢同一唯一键时可能以死锁/写冲突结束事务，
+      // PostgreSQL 在多个请求同时争抢同一唯一键时可能以死锁/写冲突结束事务，
       // Prisma 映射为 P2034。唯一约束已经保证不会双写，这里只把技术性 500
       // 转成稳定的业务冲突；不自动重试写请求，避免调用方误判副作用次数。
       if (error instanceof PrismaClientKnownRequestError && error.code === "P2034") {
@@ -3487,7 +3487,7 @@ export class RentalCoreFactRepository<TTransaction extends RentalCoreFactTransac
     if (projected.length !== selected.length || new Set(projected.map(row => row.id)).size !== projected.length) throw new ConflictException('检查事实投影不完整');
     const items = selected.map(row => {
       const saved = projected.find(candidate => candidate.id === row.id), count = Number(saved?.exceptionCount);
-      // MySQL raw UNSIGNED INT is bigint while Prisma's scalar read is number.
+      // PostgreSQL raw BIGINT/INT is bigint while Prisma's scalar read is number.
       // Normalize only the original persisted range; never accept strings or
       // truncate a changed revision to make a stale observation appear current.
       const revision = typeof saved?.revision === 'number' || typeof saved?.revision === 'bigint' ? Number(saved.revision) : NaN;

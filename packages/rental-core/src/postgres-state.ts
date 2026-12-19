@@ -32,7 +32,7 @@ const recoveryCollections = {
   }
 } as const;
 
-/** MySQL raw unsigned integers may be bigint while model reads are number.
+/** PostgreSQL raw bigint/integer reads may be bigint while model reads are number.
  * Normalize only bounded positive integers; missing or malformed rows remain
  * unavailable, without parsing strings or assuming an initial revision. */
 export function readRentalConfigurationRevision(value: unknown, source: string): number {
@@ -47,7 +47,7 @@ export function readRentalConfigurationRevision(value: unknown, source: string):
 
 /** Both snapshot writers share this row CAS after the caller's workspace lock.
  * Initial creation stores revision 1; an unchanged observation does not write.
- * Equality is evaluated by MySQL over its JSON representation; a profile edit
+ * Equality is evaluated by PostgreSQL over its JSON representation; a profile edit
  * never loads the aggregate's orders/assets just to compare a bounded facet.
  * Replacement SQL is code-owned, never a request or model expression.
  * The revision covers this stored snapshot, not other normalized config rows. */

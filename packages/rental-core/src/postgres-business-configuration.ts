@@ -1,4 +1,4 @@
-/** Rental业务配置的MySQL实现，保存沿原事务和当前品类绑定；
+/** Rental业务配置的PostgreSQL实现，保存沿原事务和当前品类绑定；
  * 原身份、范围及事件接点由宿主提供，配置快照不裁定业务动作或重算历史事实。 */
 import { rentalCategoryStorageCode } from "./category-identity";
 import { ConflictException, ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
@@ -145,7 +145,7 @@ export type RentalQuoteRateTarget = Pick<RentalPricingRate, 'itemGroupId' | 'pri
 /**
  * 业务配置的库侧接口。库是事实源，服务层内存副本是写穿缓存。
  * 各写入口可复用调用者原事务；范围读取和写入均参加该事务，提交/回滚仍归调用者。
- * 不连库的测试可注入吸收式store，但不能证明MySQL持久化与锁语义。
+ * 不连库的测试可注入吸收式store，但不能证明PostgreSQL持久化与锁语义。
  */
 export interface RentalBusinessConfigStore<TTransaction = RentalBusinessConfigurationTransaction> {
   loadAll(): Promise<TenantBusinessConfigSnapshot[]>;
@@ -1122,7 +1122,7 @@ export class RentalBusinessConfigRepository<TTransaction extends RentalBusinessC
     const data = this.notificationTemplateData(template);
     const write = async (tx: TTransaction) => {
       const workspaceId = await this.contacts.resolveWorkspaceId(tx, template.tenantId);
-      // MySQL 的 Prisma upsert 可能拆成读取和创建；并发首次补落默认配置
+      // PostgreSQL 的 Prisma upsert 可能拆成读取和创建；并发首次补落默认配置
       // 不能同时观察到“模板不存在”。与品类采用共用空间锁，并在锁后检查范围。
       await this.contacts.lockCategoryBinding(tx, template.tenantId, workspaceId);
       const existing = await tx.rentalNotificationTemplate.findUnique({ where: { id: template.id }, select: { tenantId: true, workspaceId: true } });

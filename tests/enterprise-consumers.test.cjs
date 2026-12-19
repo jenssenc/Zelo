@@ -4096,6 +4096,6 @@ check('Handoff order source smoke: original task link, bounded projection, autho
   }
   console.log(`RESULT ${checks.length - failures}/${checks.length} passed; failures=${failures}`);
   console.log('COVERAGE actual TSX event closures + hook + full checkout Page; mini API/storage/cart; ClientApiService reader/private ownership/ALS.');
-  console.log('NOT_COVERED real React DOM/browser/WeChat runtime, actual HTTP/auth adapter refresh, Prisma/MySQL locking, Core writes/inventory/payment, external services, full typecheck/build, existing 35 enterprise combinations, formal acceptance.');
+  console.log('NOT_COVERED real React DOM/browser/WeChat runtime, actual HTTP/auth adapter refresh, Prisma/PostgreSQL locking, Core writes/inventory/payment, external services, full typecheck/build, existing 35 enterprise combinations, formal acceptance.');
   process.exitCode = failures ? 1 : 0;
 })().catch(error => { console.error(error.stack || error); process.exitCode = 1; });

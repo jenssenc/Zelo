@@ -44,7 +44,7 @@ function setup(body = bodies[0]) {
     return f.db.aiPlatformModelConnection.findUnique({ where, select });
   };
   // Original result readers open separate default-isolation transactions inside
-  // the input checkpoint. Model their MySQL repeatable-read snapshots without
+  // the input checkpoint. Model their PostgreSQL repeatable-read snapshots without
   // queuing behind our outer write; the existing fixture rejects snapshot writes.
   // Explicit locking transactions still use the original serialized transport.
   const transaction = f.db.$transaction, transactionScope = new AsyncLocalStorage();

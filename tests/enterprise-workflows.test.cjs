@@ -1,6 +1,6 @@
 'use strict';
 // Behavioral tests execute the real services, command receipts, ALS and repository.
-// The in-memory DB models tenant-lock serialization/rollback, not MySQL or external proof verification.
+// The in-memory DB models tenant-lock serialization/rollback, not PostgreSQL or external proof verification.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -499,7 +499,7 @@ test('handoff request smoke: dedicated request and receipt commit, original repl
     f.input=key=>change(key,0,{confirm:true,materialKey:JSON.stringify(f.material)});return f;
   };
   const f=setup(),input=f.input('handoff-K'),created=await f.as(()=>f.api.create(f.client,'order-1',input));assert.equal(f.state.handoffs.length,1);assert.equal(f.state.receipts.length,1);assert.equal(f.state.relations.length,1);
-  // MySQL JSON reorders properties: canonical projection retains the same key.
+  // PostgreSQL JSON reorders properties: canonical projection retains the same key.
   const row=f.state.handoffs[0],parsed=JSON.parse(row.material);row.material=JSON.stringify(Object.fromEntries(Object.entries(parsed).reverse()));row.material=JSON.stringify({...JSON.parse(row.material),privateField:'must-not-leak'});
   const view=await f.as(()=>f.api.detail(f.client,created.id));assert.equal(view.material.privateField,undefined);assert.deepEqual(plain(view.material),f.material);
   const duplicate=await f.as(()=>f.api.create(f.client,'order-1',f.input('second-K')));assert.equal(duplicate.id,created.id);assert.equal(f.state.handoffs.length,1);
