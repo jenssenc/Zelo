@@ -180,7 +180,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   websiteAppearanceIn?: (tx: Tx, tenantId: string) => Promise<Pick<TenantAppearanceProfile, "brandName" | "brandLogoUrl" | "faviconUrl" | "themeColor">>;
   /** 读取本宿主唯一公共服务身份实例的路由及原租约；缺省不开放连接启用或结果读取。 */
   serviceIdentityHttp?: () => MultimodalServiceIdentityHost<Tx>;
-  integrations?: { service: Pick<TenantIntegrationService, "assertEnabledInTransaction">; transaction(tx: Tx): TenantIntegrationTransaction };
+  integrations?: { service: Pick<TenantIntegrationService, "assertEnabledInTransaction">; transaction(tx: Tx): TenantIntegrationTransaction; reader?: import("@rental-os/platform-server/integration-store").TenantIntegrationReadPort<Tx> };
   communications?: { manifest: CoreManifest; handoff(): Pick<AutomationEventHandoff<Tx>, "append"> };
   files?: MultimodalFileHost;
   prepaid?: PrepaidFinalBasisHost;
@@ -510,6 +510,10 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       tx => recipientContext(tx as Tx, context.access.tenantId, recipient.userId, recipient.audience))
   }, input.integrations ? {
     integration: input.integrations.service, transaction: native => input.integrations!.transaction(native as Tx),
+    ...(input.integrations.reader ? { reader: {
+      findConfig: (native, query) => input.integrations!.reader!.findConfig(native as Tx, query),
+      listConfigs: (native, query) => input.integrations!.reader!.listConfigs(native as Tx, query)
+    } } : {}),
     async auditEvidenceIn(context, evidence) {
       const store = context.store as import("./service").MultimodalRepository, original = await store.operationReceipt(evidence.binding.dispatchOperationId);
       if (!original || !("settlement" in original) || original.settlement?.kind !== "payment_order"

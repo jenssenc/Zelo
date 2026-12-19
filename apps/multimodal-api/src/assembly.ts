@@ -14,6 +14,7 @@ import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan"
 import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-os/platform-api/database";
 import { createMultimodalHttpContribution } from "@rental-os/multimodal-core";
 import { composeMultimodalPlatformHost, createMultimodalFileHost, type MultimodalServiceIdentityHost } from "@rental-os/multimodal-core/platform-host";
+import type { TenantIntegrationReadPort } from "@rental-os/platform-server/integration-store";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { TenantAppearanceProfileService } from "@rental-os/platform-server/tenant-appearance";
 import { readMultimodalPhysicalData } from "@rental-os/multimodal-core/data";
@@ -27,11 +28,19 @@ export interface MultimodalClientAiData extends CorePostgresDataPlan {
   assertSelectedClient(database: object): void;
 }
 
+/** L2/L3 分库宿主可注入的独立平台外观、文件与集成只读端口；缺省沿 L1 同事务兼容。 */
+export interface MultimodalHostPlatformPorts {
+  websiteAppearanceIn?: (tx: PublicDatabaseTransaction, tenantId: string) => Promise<Awaited<ReturnType<TenantAppearanceProfileService["getBranding"]>>>;
+  files?: ReturnType<typeof createMultimodalFileHost>;
+  integrationReader?: TenantIntegrationReadPort<PublicDatabaseTransaction>;
+}
+
 export function composeMultimodalApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
   serviceIdentityHttp?: () => MultimodalServiceIdentityHost<PublicDatabaseTransaction>,
   integrations?: () => TenantIntegrationService,
   webhooks?: () => WebhookHttpRuntime<PublicDatabaseTransaction>,
-  clientAi?: MultimodalClientAiData, clientTaskRoutes: readonly CoreHttpRoute[] = []) {
+  clientAi?: MultimodalClientAiData, clientTaskRoutes: readonly CoreHttpRoute[] = [],
+  platformPorts?: MultimodalHostPlatformPorts) {
   const originalDatabase = database;
   const lock = CoreDeploymentLockSchema.parse(input), pin = lock.cores[0], selected = lock.dataCapabilities?.[0];
   if (lock.cores.length !== 1 || pin.manifest.id !== "multimodal" || !clientAi && clientTaskRoutes.length
@@ -62,9 +71,15 @@ export function composeMultimodalApplication(database: PlatformDatabaseClient, i
   const deploymentForTransaction = (tx: PublicDatabaseTransaction) => catalogueForTransaction(tx).availability;
   let automation: PlatformAutomationRuntime<PublicDatabaseTransaction> | undefined;
   const multimodal = composeMultimodalPlatformHost<PublicDatabaseTransaction>({ ...dependencies, deploymentForTransaction, serviceIdentityHttp,
-    websiteAppearanceIn: (tx, tenantId) => new TenantAppearanceProfileService(tx).getBranding(tenantId),
-    ...(integrations ? { integrations: { service: { assertEnabledInTransaction: (...args) => integrations().assertEnabledInTransaction(...args) }, transaction: (tx: PublicDatabaseTransaction) => tx },
-      files: createMultimodalFileHost<PublicDatabaseTransaction>(database, integrations) } : {}),
+    websiteAppearanceIn: platformPorts?.websiteAppearanceIn ?? ((tx, tenantId) => new TenantAppearanceProfileService(tx).getBranding(tenantId)),
+    ...(integrations ? {
+      integrations: {
+        service: { assertEnabledInTransaction: (...args) => integrations().assertEnabledInTransaction(...args) },
+        transaction: (tx: PublicDatabaseTransaction) => tx,
+        ...(platformPorts?.integrationReader ? { reader: platformPorts.integrationReader } : {})
+      },
+      files: platformPorts?.files ?? createMultimodalFileHost<PublicDatabaseTransaction>(database, integrations)
+    } : {}),
     communications: { manifest, handoff: () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; } }, deployment: {
     requireRegistered: coreId => catalogue.availability.requireRegistered(coreId),
     requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)
