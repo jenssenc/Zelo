@@ -153,6 +153,7 @@ jobs:
           }
           console.log('公开 Git 树的私有材料隔离与三份 AI 源码清单通过');
           NODE
+          node --test tests/pg-v14-cross-boundary-ledger.test.cjs
           if [[ "$CI_PROFILE" == platform ]]; then
             npm ci --workspace @rental-os/core-contracts --include-workspace-root --ignore-scripts \
               --no-audit --no-fund --cache "$task/npm-cache"
@@ -174,7 +175,7 @@ jobs:
             )
           fi
           tar -tzf "$task/platform.tgz" > "$task/archive.list"
-          if grep -Eq '^(\./)?(assets|\.impeccable)(/|$)|(^|/)(docs|node_modules|output|deepseek-harness-clone|deepseek-harness-original|primefold-clone)(/|$)|^(apps/(api|rental-api|rental-admin|crm-api|crm-admin|example-multi-core-api|example-multi-core-admin|tenant-website|enterprise-portal|miniprogram|staff-miniprogram|website|website-next)|packages/(rental-core|rental-mcp-host|rental-ai-adapters|rental-legacy-ai-admin|rental-legacy-ai-data|rental-legacy-ai-server|crm-core|shared|web-client))(/|$)' "$task/archive.list"; then
+          if grep -Eq '^(\./)?(assets|\.impeccable)(/|$)|(^|/)(docs|node_modules|output|deepseek-harness-clone|deepseek-harness-original|primefold-clone)(/|$)|^(apps/(api|rental-api|rental-admin|crm-api|crm-admin|multimodal-api|multimodal-admin|multimodal-web|example-multi-core-api|example-multi-core-admin|tenant-website|enterprise-portal|miniprogram|staff-miniprogram|website|website-next)|packages/(rental-core|rental-mcp-host|rental-ai-adapters|rental-legacy-ai-admin|rental-legacy-ai-data|rental-legacy-ai-server|crm-core|multimodal-core|shared|web-client))(/|$)' "$task/archive.list"; then
             echo '底座归档含私有资料或业务实现' >&2
             exit 1
           fi
@@ -1098,7 +1099,7 @@ jobs:
                 issues: report.runtime.phasedInstallation?.issues, reason: report.runtime.phasedInstallation?.reason });
               assert.equal(checked.status, expected);
               assert.equal(report.database.checked, true); assert.equal(report.database.state, 'ready');
-              assert.equal(report.database.applied, 18); assert.equal(report.database.pending, 0);
+              assert.equal(report.database.applied, Number(process.env.CORE_AI_MIGRATION_COUNT)); assert.equal(report.database.pending, 0);
               assert.equal(report.runtime.phasedInstallation.runtimeIdentityVerified, true);
               assert.equal(report.runtime.phasedInstallation.preparation, 'prepared');
               assert.equal(report.nextSteps.steps.find(item => item.id === 'phased-preparation').state, 'prepared');
@@ -1143,6 +1144,6 @@ jobs:
                 ...item, physical: physical && { version: physical.version, sha256: physical.sha256 } })) });
               assert.deepEqual(dataIdentity(restored.database), dataIdentity(ready.database)); assert.deepEqual(restored.issues, []);
             } finally { await database.$disconnect(); }
-            console.log('固定 Core＋公共 AI：缺项→原准备→18 条原迁移→未初始化观察→显式初始化→同身份 observed/doctor ready；原账、初始化收据和品类在重复执行后保持');
+            console.log(`固定 Core＋公共 AI：缺项→原准备→${process.env.CORE_AI_MIGRATION_COUNT} 条原迁移→未初始化观察→显式初始化→同身份 observed/doctor ready；原账、初始化收据和品类在重复执行后保持`);
           })().catch(error => { console.error(error.name + ': ' + error.message); process.exitCode = 1; });
           OBSERVATION

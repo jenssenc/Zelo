@@ -444,7 +444,7 @@ function projectRentalDevelopmentWorkspace(options, platform, rental, api) {
     throw Error('新装 AI 只接受带宿主的显式组合');
   const freshHost = rental.layout.paths.find(entry => entry.target === 'apps/rental-api' && entry.aiFiles);
   if (options.freshAi && (!['src/ai-fresh-main.ts', 'src/ai-fresh-deployment.ts', 'tsconfig.ai.json']
-    .every(file => freshHost?.aiFiles.includes(file)) || !freshHost.aiFiles.some(file => /^prisma\/ai-extension\/\d{14}-initial\.sql$/u.test(file))))
+    .every(file => freshHost?.aiFiles.includes(file)) || !freshHost.aiFiles.some(file => /^prisma\/ai-extension\/\d{14}-(?:pg-)?initial\.sql$/u.test(file))))
     throw Error('固定独立仓缺少新装 AI 宿主或原扩展 SQL，不能从底座补齐');
   const freshMcp = Boolean(options.freshAi && options.mcp);
   if (freshMcp && !freshHost?.mcpFiles)

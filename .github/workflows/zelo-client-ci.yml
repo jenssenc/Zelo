@@ -314,7 +314,7 @@ jobs:
           const migrations = fs.readdirSync(path.join(root, 'apps/rental-api/prisma-deployment/migrations'), { withFileTypes: true })
             .filter(row => row.isDirectory()).map(row => row.name).sort();
           assert.equal(migrations.length, Number(process.env.PG17_CLIENT_MIGRATION_COUNT));
-          assert.equal(migrations.at(-1), 'post-capability.rental.rental.20261127000000-ai-extension');
+          assert.equal(migrations.at(-1), 'post-capability.rental.rental.20261219000000-pg-ai-extension');
           NODE
       - name: 两个 Web 分别沿单端入口装配固定底座
         working-directory: ${{ env.CI_DIR }}
