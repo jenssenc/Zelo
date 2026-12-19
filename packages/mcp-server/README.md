@@ -263,12 +263,16 @@ Resources 的额度 signal 与 endpoint / 协议信号相交，迟到读取停�
 
 ## 验证入口与证据范围
 
+完整 `--native-stores` 使用 [独立原源码夹具](../../tests/helpers/mcp-native-source.cjs) 的 `prepareMcpNativeSourceFixture`，将返回的 `root` 设为 `MCP_TEST_SOURCE_ROOT`，再运行 `node tests/mcp-isolated-postgres.cjs --native-stores`。夹具目录须是本树 `output/.tmp` 下的新目录；只捕获实际源闭包、原 manifest 和配置，第三方工具链仍用本树依赖。调用者在 `finally` 调用返回的 `cleanup()` 并删除自己创建的外层目录；烟测负责按原 marker 删除其独占 PostgreSQL 库。SQL、身份和原收据证据分别核定，不将测试元数据当作生产授权。
+
 | 现有入口 | 可核内容 | 证据边界 |
 | --- | --- | --- |
 | [data-capability](test/data-capability.test.cjs) | 完整包、正式迁移材料、物理观察与原账数据门禁 | 本次源码的固定摘要材料；内存构建和元数据 / 账本替身，不连接 PostgreSQL 17 或执行 SQL |
 | [mcp-foundation](../../tests/mcp-foundation.test.cjs) | 官方双代 SDK、正式 ESM / NodeNext、运输 / schema / 取消与各原结果候选 | 进程内 Request / Response，发布、计量、字段及身份 / DB 含明确夹具 |
 | [mcp-web-consent](../../tests/mcp-web-consent.test.cjs) | 原 host / Auth、同意 → grant / code / token、目录 / 目标 Web / 采用 | SQL、commit、适用 MFA / 发布 / release 为明确夹具，部分 API 为 transpileOnly |
 | [mcp-postgres-store](../../tests/mcp-postgres-store.test.cjs) | 具体 SQL store、预算 / binding / 结算与正式包声明 | 进程内 SQL 事务替身 |
+| [mcp-isolated-postgres](../../tests/mcp-isolated-postgres.cjs) | PG 17 DDL、事务及 `--native-stores` 原请求保存 / 核对 | 独占临库和真实 PREPARE / Serializable SQL；身份、政策与 goal 为明确测试元数据 |
+| [mcp-traffic-utc](../../tests/mcp-traffic-utc.test.cjs) | `MCP_TRAFFIC_PG_NATIVE=1` 下 UTC / Asia/Shanghai 同一时间桶与回滚 | 真实 Prisma 5.22、本机 PG 17 与自定义 Schema；不证明生产 Auth 或跨机运行 |
 | [mcp-trusted-principal](../../tests/mcp-trusted-principal.test.cjs) | 原 Auth / Guard / Native / Core、当前主体与可选 Core 准入 | 明确 SQL / ORM / commit fixture，真实运行另验 |
 | [Harness 组合](../../tests/harness-plugin.test.cjs) | 原 Loader / Loop / 私有连接与资源选择消费 | 须外部兼容 Harness 和插件源码，真实模型 / GUI / 最终线包另验 |
 
