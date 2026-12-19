@@ -47,12 +47,14 @@ export interface PostgresCoreOutboxKind<Tx extends CoreHostSqlTransaction> {
 export interface PostgresCoreOutboxDatabase<Tx extends CoreHostSqlTransaction> {
   $transaction<T>(work: (tx: Tx) => Promise<T>, options: { isolationLevel: "Serializable"; maxWait: 2500; timeout: 5000 }): Promise<T>;
 }
+export type PostgresCoreOutboxPreflightFailure = { state: "pending" | "rejected" | "unknown"; code: string };
 export interface PostgresCoreOutboxDispatcherBridge<Lease> {
   /** Re-read CURRENT mapping, delegator, binding/version and source read rights
    * through the official bridge. Event mapping references are locators only. */
   prepare(event: Readonly<PostgresCoreOutboxEvent>, signal: AbortSignal): Promise<
-    { state: "ready"; lease: Lease } | { state: "pending" | "rejected" | "unknown"; code: string }>;
-  revalidate(event: Readonly<PostgresCoreOutboxEvent>, lease: Lease, signal: AbortSignal): Promise<void>;
+    { state: "ready"; lease: Lease } | PostgresCoreOutboxPreflightFailure>;
+  /** A known refusal before target execution may be recorded without entering dispatching. */
+  revalidate(event: Readonly<PostgresCoreOutboxEvent>, lease: Lease, signal: AbortSignal): Promise<void | PostgresCoreOutboxPreflightFailure>;
   /** Receiver revalidates this execution lease before its local commit.
    * not_dispatched is trusted proof that no target business bytes were sent. */
   send(event: Readonly<PostgresCoreOutboxEvent>, lease: Lease, signal: AbortSignal): Promise<
@@ -70,6 +72,12 @@ const fail = (code: PostgresCoreOutboxError["code"] = "invalid"): never => { thr
 const OPTIONS = Object.freeze({ isolationLevel: "Serializable" as const, maxWait: 2500 as const, timeout: 5000 as const });
 const STATES = new Set<PostgresCoreOutboxState>(["pending", "leased", "dispatching", "unknown", "delivered", "rejected"]);
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+function isSerializationRollback(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const failure = error as { code?: string; sqlstate?: string; meta?: { code?: string } };
+  return failure.code === "40001" || failure.sqlstate === "40001" || failure.code === "P2034"
+    || failure.code === "P2010" && failure.meta?.code === "40001";
+}
 function text(value: unknown, max: number): string {
   if (typeof value !== "string" || !value.length || value.length > max || /[\x00-\x1f\x7f]/u.test(value)) return fail();
   return value;
@@ -305,7 +313,7 @@ export class PostgresCoreOutbox<Tx extends CoreHostSqlTransaction> {
   delivered(event: PostgresCoreOutboxEvent, value: PostgresCoreOutboxDeliveryReceipt): Promise<PostgresCoreOutboxEvent> {
     const key = this.key(event), original = this.input({ ...key, payload: event.payload, payloadHash: event.payloadHash, causalityChain: event.causalityChain });
     const receipt = this.deliveryReceipt(original, value);
-    return this.database.$transaction(async tx => {
+    const persist = () => this.database.$transaction(async tx => {
       const current = await this.find(tx, key, true); if (!current) return fail("unavailable");
       if (current.payloadHash !== original.payloadHash || JSON.stringify(current.causalityChain) !== JSON.stringify(original.causalityChain)) return fail("conflict");
       if (current.state === "delivered") {
@@ -325,6 +333,12 @@ export class PostgresCoreOutbox<Tx extends CoreHostSqlTransaction> {
       if (count !== 1) return fail("fenced");
       const recorded = await this.find(tx, key); if (!recorded) return fail("unavailable"); return recorded;
     }, OPTIONS);
+    // An observer may advance the fence after this transaction took its snapshot.
+    // Only retry a confirmed rollback, with the same receipt and no target call.
+    return persist().catch(error => {
+      if (!isSerializationRollback(error)) throw error;
+      return persist();
+    });
   }
   private change(event: PostgresCoreOutboxEvent, state: Exclude<PostgresCoreOutboxState, "delivered">, code: string | null): Promise<PostgresCoreOutboxEvent> {
     const key = this.key(event); integer(event.fencingToken); text(event.leaseOwner, 128);
@@ -358,15 +372,20 @@ export function createPostgresCoreOutboxDispatcher<Tx extends CoreHostSqlTransac
   const uncertain = async (event: PostgresCoreOutboxEvent, code: string): Promise<PostgresCoreOutboxEvent> => {
     try { return await outbox.unknown(event, code); } catch { throw new PostgresCoreOutboxError("unknown"); }
   };
+  const recordPreflight = (event: PostgresCoreOutboxEvent, result: PostgresCoreOutboxPreflightFailure) => {
+    if (result.state === "pending") return outbox.defer(event, result.code);
+    if (result.state === "rejected") return outbox.reject(event, result.code);
+    return uncertain(event, result.code);
+  };
   return Object.freeze({
     async deliverOnce(key: PostgresCoreOutboxKey, owner: string, signal: AbortSignal): Promise<PostgresCoreOutboxEvent | null> {
       if (signal.aborted) throw new PostgresCoreOutboxError("unavailable"); let event = await outbox.claim(key, owner);
       if (!event) return outbox.read(key); // Original terminal/unknown receipt, no new send.
       try {
         const prepared = await bridge.prepare(structuredClone(event), signal);
-        if (prepared.state !== "ready") return prepared.state === "pending" ? outbox.defer(event, prepared.code)
-          : prepared.state === "rejected" ? outbox.reject(event, prepared.code) : uncertain(event, prepared.code);
-        await bridge.revalidate(structuredClone(event), prepared.lease, signal);
+        if (prepared.state !== "ready") return recordPreflight(event, prepared);
+        const refusal = await bridge.revalidate(structuredClone(event), prepared.lease, signal);
+        if (refusal) return recordPreflight(event, refusal);
         if (signal.aborted) return outbox.defer(event, "cancelled_before_dispatch");
         event = await outbox.startDispatch(event); // Commit acknowledged before any send.
         const result = await bridge.send(structuredClone(event), prepared.lease, signal);

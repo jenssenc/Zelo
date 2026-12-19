@@ -169,13 +169,19 @@ function orchestration(options = {}) {
 function metadataDispatcher(event, bridge) {
   let current = clone(event); const trace = [];
   const outbox = {
-    async claim(key, _owner, observation) { trace.push(observation ? 'claim.original' : 'claim.delivery'); assert.equal(key.eventId, current.eventId); return clone(current); },
+    async claim(key, _owner, observation) {
+      trace.push(observation ? 'claim.original' : 'claim.delivery');
+      assert.deepEqual([key.eventId, key.operationId, key.itemKey], [current.eventId, current.operationId, current.itemKey]);
+      if (observation ? current.state !== 'unknown' : !['pending', 'leased'].includes(current.state)) return null;
+      if (!observation) current = { ...current, state: 'leased' };
+      return clone(current);
+    },
     async read() { return clone(current); },
     async startDispatch(value) { trace.push('startDispatch'); current = { ...value, state: 'dispatching' }; return clone(current); },
     async delivered(value, receipt) { trace.push('delivered'); current = { ...value, state: 'delivered', deliveryReceipt: receipt }; return clone(current); },
     async unknown(value, code) { trace.push('unknown'); current = { ...value, state: 'unknown', lastErrorCode: code }; return clone(current); },
-    async defer(value, code) { trace.push('pending'); return { ...value, state: 'pending', lastErrorCode: code }; },
-    async reject(value, code) { trace.push('rejected'); return { ...value, state: 'rejected', lastErrorCode: code }; }
+    async defer(value, code) { trace.push('pending'); current = { ...value, state: 'pending', lastErrorCode: code }; return clone(current); },
+    async reject(value, code) { trace.push('rejected'); current = { ...value, state: 'rejected', lastErrorCode: code }; return clone(current); }
   };
   return { dispatcher: createPostgresCoreOutboxDispatcher(outbox, bridge), trace };
 }
@@ -274,7 +280,7 @@ test('prepare 使用当前映射、来源摘要和委托，失配前不签租约
   const disabled = orchestration(); disabled.state.mapping.active = false;
   assert.equal((await disabled.outboxBridge.prepare(disabled.event, signal())).state, 'rejected');
   const revoked = orchestration(); revoked.state.delegate = false;
-  await assert.rejects(revoked.outboxBridge.prepare(revoked.event, signal()), error => error.code === 'denied');
+  assert.deepEqual(await revoked.outboxBridge.prepare(revoked.event, signal()), { state: 'rejected', code: 'denied' });
   assert(!revoked.state.trace.includes('lease.issue'));
 });
 
@@ -291,9 +297,51 @@ test('prepare 后映射或租约变化阻断 send，不进入目标事务', asyn
   for (const change of [f => { f.state.mapping.revision++; }, f => { f.state.sourceSha256 = 'e'.repeat(64); },
     f => { f.state.leaseRevision++; }, f => { f.state.now += 6000; }]) {
     const f = orchestration(), prepared = await f.outboxBridge.prepare(f.event, signal()); change(f);
-    await assert.rejects(f.outboxBridge.send(f.event, prepared.lease, signal()), error => ['version_conflict', 'lease_expired'].includes(error.code));
+    const refused = await f.outboxBridge.send(f.event, prepared.lease, signal());
+    assert.equal(refused.state, 'not_dispatched'); assert(['version_conflict', 'lease_expired'].includes(refused.code));
     assert.equal(f.state.coreTransactions, 0); assert.equal(f.state.writes, 0);
   }
+});
+
+test('投递前明确撤权记为 rejected，版本冲突保留原事件待重试', async () => {
+  const revoked = orchestration(); revoked.state.delegate = false;
+  const refused = metadataDispatcher(revoked.event, revoked.outboxBridge);
+  const denied = await refused.dispatcher.deliverOnce(revoked.event, 'metadata-worker', signal());
+  assert.equal(denied.state, 'rejected'); assert.equal(denied.lastErrorCode, 'denied');
+  assert.deepEqual(refused.trace, ['claim.delivery', 'rejected']);
+  assert(!revoked.state.trace.includes('lease.issue')); assert.equal(revoked.state.coreTransactions, 0);
+
+  for (const stage of ['revalidate', 'send']) {
+    const f = orchestration(), original = f.outboxBridge[stage];
+    const revision = f.state.mapping.revision; let conflicts = true;
+    const delivery = metadataDispatcher(f.event, { ...f.outboxBridge, async [stage](...args) {
+      if (conflicts) { f.state.mapping.revision++; conflicts = false; }
+      try { return await original(...args); }
+      finally { f.state.mapping.revision = revision; }
+    } });
+    const pending = await delivery.dispatcher.deliverOnce(f.event, 'metadata-worker', signal());
+    assert.equal(pending.state, 'pending'); assert.equal(pending.lastErrorCode, 'version_conflict');
+    assert.equal(f.state.coreTransactions, 0);
+    assert.deepEqual(delivery.trace, stage === 'send'
+      ? ['claim.delivery', 'startDispatch', 'pending'] : ['claim.delivery', 'pending']);
+    const delivered = await delivery.dispatcher.deliverOnce(f.event, 'metadata-worker', signal());
+    assert.equal(delivered.state, 'delivered'); assert.equal(f.state.writes, 1);
+    assert.deepEqual([delivered.eventId, delivered.operationId, delivered.itemKey], [f.event.eventId, f.event.operationId, f.event.itemKey]);
+  }
+});
+
+test('目标已提交但投递失应答，只读原收据并收敛 delivered', async () => {
+  const f = orchestration();
+  const { dispatcher, trace } = metadataDispatcher(f.event, { ...f.outboxBridge, async send(...args) {
+    assert.equal((await f.outboxBridge.send(...args)).state, 'delivered');
+    throw new PlatformBridgeError('unknown', 'metadata 目标应答丢失');
+  } });
+  const first = await dispatcher.deliverOnce(f.event, 'metadata-worker', signal());
+  assert.equal(first.state, 'unknown'); assert.equal(f.state.commits, 1);
+  assert.equal((await dispatcher.deliverOnce(f.event, 'metadata-worker', signal())).state, 'unknown');
+  assert.equal((await dispatcher.reconcile(f.event, 'metadata-worker', signal())).state, 'delivered');
+  assert.equal(f.state.writes, 1);
+  assert.deepEqual(trace, ['claim.delivery', 'startDispatch', 'unknown', 'claim.delivery', 'claim.original', 'delivered']);
 });
 
 test('目标写入后本地水位改变仍在提交前拒绝，metadata Tx 不提交', async () => {
@@ -420,4 +468,9 @@ test('delegate/sourceReader 必须明示，缺来源的 dispatcher 保持 unknow
   const { dispatcher } = metadataDispatcher(original.event, bridge);
   const result = await f.withIdentity(() => dispatcher.deliverOnce(original.event, 'metadata-worker', signal()));
   assert.equal(result.state, 'unknown'); assert.equal(original.state.writes, 0); assert.equal(f.state.transactions, 1);
+
+  f.state.mapping.active = false;
+  const disabled = await f.withIdentity(() => bridge.prepare(original.event, signal()));
+  assert.deepEqual(disabled, { state: 'rejected', code: 'current_mapping_disabled' });
+  assert.equal(f.state.sourceReads, 0);
 });

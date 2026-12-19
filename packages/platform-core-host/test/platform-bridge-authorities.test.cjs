@@ -8,7 +8,8 @@ const {ServiceIdentitiesApplication,PlatformServiceIdentityManagement}=require("
 const {createCoreAutomationDelegation}=require("@rental-os/platform-server/automation");
 const {registerCoreAutomationActions}=require("@rental-os/core-contracts/automation");
 const {requestFingerprint}=require("@rental-os/platform-contracts/request-fingerprint");
-const {platformBridgeSha256}=require("@rental-os/core-contracts/platform-bridge");
+const {PlatformBridgeError,platformBridgeSha256}=require("@rental-os/core-contracts/platform-bridge");
+const {createPlatformBridgeDataSource}=require("@rental-os/platform-core-host/platform-bridge");
 const {PlatformCoreAccess}=require("../dist/platform-core-access.js");
 const {createPlatformBridgeClientAuthority,createPlatformBridgeServiceAuthority,createPlatformBridgeAutomationAuthority}=require("../dist/platform-bridge-authorities.js");
 const {withPlatformBridgeAuthorization}=require("../dist/platform-bridge-context.js");
@@ -153,6 +154,40 @@ function automationFixture(){const state={user:user("delegate-1"),binding:1},nat
  const users={findUserById:async()=>({...state.user,permissions:[...state.user.permissions]}),findUserByIdInPostgresTransaction:async()=>({...state.user,permissions:[...state.user.permissions]})};
  const input={delegation,actions,users,readInvocationIn:async(_tx,req)=>structuredClone(stored.get(req.operationId)),bindingRevisionIn:bindingIn};
  return {state,...native,stored,executions,input,originalChecks:()=>originalChecks,request:request("automation",state.user.id,{operationId:"action-key-1"}),adapter:createPlatformBridgeAutomationAuthority(input)};}
+
+test('原主体通过后仍须过操作级审批，service 不能替代原用户', async () => {
+  const client = clientFixture(), automation = automationFixture(), service = serviceFixture();
+  const { privateKey } = crypto.generateKeyPairSync('ed25519');
+  for (const [f, original] of [[client, request('client', client.state.user.id)], [automation, automation.request], [service, service.request]]) {
+    let approvals = 0, issuanceQueries = 0;
+    const query = f.tx.$queryRaw.bind(f.tx);
+    f.tx.$queryRaw = async (first, ...values) => {
+      const sql = sqlText(first);
+      if (sql.includes('FROM "platform_tenant_core_grants"')) {
+        assert.deepEqual(first.values, [original.tenantId, original.coreId]);
+        return [{ state: 'enabled' }];
+      }
+      if (sql.includes('pg_try_advisory_xact_lock') || sql.includes('platform_execution_leases')) issuanceQueries++;
+      return query(first, ...values);
+    };
+    const backend = createPlatformBridgeDataSource({
+      database: { $transaction: async work => work(f.tx) }, users: {},
+      access: { async requireBusinessAdmission(tx, id) { assert.equal(tx, f.tx); assert.equal(id, original.coreId); },
+        async requireNewBusiness(tx, id) { assert.equal(tx, f.tx); assert.equal(id, original.tenantId); } },
+      facts: [], operations: [{ coreId, targetVersion: original.targetVersion, kind, permissionCodes: [permission],
+        async authorizeIn(tx, value, actor) {
+          assert.equal(tx, f.tx); assert.deepEqual(value, original); assert.equal(actor.id, f.state.user.id);
+          assert.equal(actor.tenantId, original.tenantId); approvals++;
+          throw new PlatformBridgeError('denied', '原操作仍需审批');
+        } }],
+      authorities: { [original.principalKind]: f.adapter },
+      leaseKeys: new Map([['approval-test', privateKey]]), signingKeyId: 'approval-test'
+    });
+    await assert.rejects(() => backend.issueLease(original), denied);
+    assert.equal(approvals, original.principalKind === 'service' ? 0 : 1);
+    assert.equal(issuanceQueries, 0);
+  }
+});
 
 test("automation 使用 opaque 原 CoreDelegation 和保存 invocation，无 JWT/人类会话，权限摘要跨原操作稳定",async()=>{
  const f=automationFixture(),first=await f.adapter.withCurrent(f.tx,f.request,[permission],async value=>value);

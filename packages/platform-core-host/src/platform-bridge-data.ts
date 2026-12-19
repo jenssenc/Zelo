@@ -98,7 +98,7 @@ export interface RegisteredPlatformBridgeFact<Tx> {
 }
 export interface RegisteredPlatformBridgeOperation<Tx> {
   coreId: string; targetVersion: string; kind: string; permissionCodes: readonly string[];
-  /** Additional original approval/delegation conditions belong to the registered host participant. */
+  /** Additional approval requires the original human actor from the selected authority. */
   authorizeIn?(transaction: Tx, request: CoreExecutionLeaseRequest, user: SystemUserRow): Promise<void>;
 }
 type LeaseRow = { request: unknown; lease: unknown; requestSha256: string };
@@ -211,11 +211,12 @@ export function createPlatformBridgeDataSource<Tx extends PlatformCoreTransactio
   const withCurrentAuthority = async <T>(tx: Tx, request: CoreExecutionLeaseRequest,
     work: (current: PlatformBridgeAuthoritySnapshot) => Promise<T>): Promise<T> => {
     const operation = operations.get(request.coreId + ':' + request.kind), context = getPlatformBridgePrincipalContext();
+    const authority = input.authorities?.[request.principalKind];
     if (!operation || operation.targetVersion !== request.targetVersion)
       throw new PlatformBridgeError('version_conflict', '原操作或目标版本未登记');
     if (context && (context.principalKind !== request.principalKind || context.audience !== request.audience))
       throw new PlatformBridgeError('denied', '原访问证明与请求分面不符');
-    const validate = async (current: PlatformBridgeAuthoritySnapshot) => {
+    const validate = async (current: PlatformBridgeAuthoritySnapshot, originalUser?: SystemUserRow) => {
       if (current.tenantId !== request.tenantId || current.subjectId !== request.subjectId || current.principalKind !== request.principalKind
         || current.audience !== request.audience || !/^[a-f0-9]{64}$/.test(current.authorityRevision)
         || !Number.isSafeInteger(current.bindingRevision) || current.bindingRevision < 1)
@@ -225,9 +226,17 @@ export function createPlatformBridgeDataSource<Tx extends PlatformCoreTransactio
       if (grants.length !== 1 || grants[0].state !== 'enabled') throw new PlatformBridgeError('denied', '原租户Core开通已失效');
       await input.access.requireBusinessAdmission(tx, request.coreId);
       if (request.startsNewBusiness) await input.access.requireNewBusiness(tx, request.tenantId);
+      // The built-in human path checks this in humanAuthority. Custom authorities
+      // must supply their actual subject rather than substituting a service owner.
+      if (authority && operation.authorizeIn) {
+        if (request.principalKind === 'service' || !originalUser || originalUser.id !== request.subjectId
+          || originalUser.tenantId !== request.tenantId || !originalUser.isActive || originalUser.isSaasAdmin || originalUser.mustChangePassword
+          || operation.permissionCodes.some(code => !hasEffectivePermission(originalUser.permissions, code)))
+          throw new PlatformBridgeError('denied', '操作审批缺少原用户权威');
+        await operation.authorizeIn(tx, request, originalUser);
+      }
       return work(current);
     };
-    const authority = input.authorities?.[request.principalKind];
     if (authority) return authority.withCurrent(tx, request, operation.permissionCodes, validate);
     if (request.principalKind !== 'operator' && request.principalKind !== 'client')
       throw new PlatformBridgeError('denied', '该主体必须装配原服务或自动化权威');

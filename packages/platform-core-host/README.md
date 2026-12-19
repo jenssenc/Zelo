@@ -170,6 +170,8 @@ SaaS 管理员沿原 operator 会话及 `system:tenant:manage` 权限，在“Co
 
 租约请求必须包含 `principalKind`、`audience` 与稳定 `itemKey`，原操作、项目、目标版本、对象范围和 `payloadHash` 都进入 `requestSha256`。单项显式取 `default`；协作沿来源 Outbox 的对象或 `mappingId:stepId` 项目键。平台租约与 Core 原操作水位按同一 `operationId + itemKey` 分项保存，使同操作的多 Mapping 可投向同一目标 Core；重复或恢复仍使用原项目，不换键重做。内部员工沿原 `PlatformPrincipalAuthority`；客户、企业成员和供应商可装配 `createPlatformBridgeClientAuthority`，沿原客户 Auth/Principal 核本人、角色和绑定，不要求员工 assignment。服务身份/Webhook 通过 `createPlatformBridgeServiceAuthority` 使用原 `withCredential` 或显式原持久连接；自动化通过 `createPlatformBridgeAutomationAuthority` 使用原 opaque 委托及已保存 invocation。机器与自动化不会创建 User 或人类会话。缺原凭据、调用、权限、开通、版本或绑定均拒绝；其他认证分面须显式装配原权威，不能降级冒用员工。[主体参加者](src/platform-bridge-authorities.ts)
 
+操作登记了用户审批时，客户和自动化参加者须将当前核定的本人或原委托人交给审批函数。只允许服务主体的操作须由原服务身份权威裁定，要求原用户审批的操作对服务主体拒绝签发。
+
 `createPlatformIsolatedCoreExecution` 在开启 Core 业务事务前签发默认 5 秒、至多 30 秒的 Ed25519 租约，并调用 `PlatformLocalLeaseVerifier.prepare`。Core 事务只执行本地验签、`clock_timestamp()` 有效期、主体 `authorityEpoch`、范围 `bindingRevision` 与原操作 `fencingToken` 水位检查，同时保存本 Core 业务、原 operations 收据与 Outbox。持有 Core 行锁和事务池连接期间不调用同步平台 RPC。撤权后的新请求无法取得租约；已签发的在途请求可在极短窗口内完成或进入 `unknown`，不承诺跨库行锁式即时线性化。[独立执行接点](src/platform-isolated-execution.ts) · [本地水位](src/platform-local-leases.ts)
 
 平台租约与重放表由固定摘要的 [可选迁移材料](migrations/001-platform-bridge.sql) 提供，`readPlatformBridgeMigration` 和 `createPlatformBridgeDataPlan` 核原字节与物理结构。各 Core 使用 `postgresCoreLeaseWatermarkMigration(coreId)` 生成本 Core 的三张控制水位表，随其迁移和部署锁显式安装；这些表没有平台物理外键，标识符有界。请求期不自动建表，不在连接池中使用会话级状态。平台签名私钥只归平台，Core 仅持已配置的验证公钥；材料和水位缺失时拒绝执行。

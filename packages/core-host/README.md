@@ -123,6 +123,8 @@ npm run build -w @rental-os/core-host
 
 领取、dispatch 与失败变更保留原 worker/fencing/租期检查。目标已返回合法不可变 `deliveryReceipt` 时，`delivered` 核原完整键、`payloadHash`、因果链与收据引用，即使租期刚过也单调收敛到 delivered；重复相同收据只读返回，不同收据冲突。目标不可达保持 pending/unknown，不能显示为跨库已完成。[原生 PG 回归](test/postgres-outbox.test.cjs) · [平台宿主桥接](../platform-core-host/README.md#分池平台事实与短时执行租约)
 
+投递前已确认的拒绝保存为 `rejected`，可重试的版本冲突保留原事件为 `pending`，目标执行结果不明时走原收据核对。接收合法收据后，若并发领取使本地确认事务被数据库明确回滚，则沿同一收据重试一次本地写回。
+
 ### 显式历史迁移账
 
 [部署目录](src/deployment.ts)支持互斥的普通 `observations` 与 `historical` 受控来源。后者沿[历史合同](src/historical-deployment.ts)读取完整原账身份、实际追加迁移及每个数据所有者的当前物理证据，分别核所选平台/Core/能力合同；不把历史等价写成新装迁移已执行。只有具体宿主已核定旧来源、全部原账和物理映射时才显式装配，普通宿主不会自动降级。历史观察不属于原v1更新预检输入，旧库宿主必须停用该更新材料来源，直到有对应的旧账升级计划。

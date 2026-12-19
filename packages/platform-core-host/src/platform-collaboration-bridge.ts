@@ -52,7 +52,7 @@ export function createPlatformCollaborationFact<Tx extends PlatformCoreTransacti
     },
     async enrich(_request, nativeValue, user) {
       const current = contextSchema.parse(nativeValue), { mapping, definition } = current;
-      if (!mapping || !definition) return current;
+      if (!mapping?.active || !definition) return current;
       const source = input.sources.get(mapping.source.coreId);
       if (!source || source.coreId !== mapping.source.coreId) throw new PlatformBridgeError('unavailable', '当前来源Core读口不可用');
       const observed = await source.read({ actor: { tenantId: user.tenantId, userId: user.id, audience: 'operator' },
@@ -82,47 +82,69 @@ export interface PlatformCollaborationTarget {
   readOriginal(event: Readonly<PostgresCoreOutboxEvent>, bridge: PlatformExecutionBridge,
     signal: AbortSignal): Promise<PostgresCoreOutboxDeliveryReceipt | undefined>;
 }
+
+function knownRefusalBeforeSend(error: unknown) {
+  if (error instanceof PlatformBridgeError) {
+    if (error.code === 'denied') return { state: 'rejected' as const, code: error.code };
+    if (error.code === 'version_conflict' || error.code === 'lease_expired') return { state: 'pending' as const, code: error.code };
+  }
+  throw error;
+}
+
 export function createPlatformCollaborationOutboxBridge(input: {
   locate(event: Readonly<PostgresCoreOutboxEvent>): PlatformCollaborationLocator;
   bridgeForEvent(event: Readonly<PostgresCoreOutboxEvent>): PlatformExecutionBridge;
   target: PlatformCollaborationTarget;
 }): PostgresCoreOutboxDispatcherBridge<PlatformCollaborationContext> {
-  return {
-    async prepare(event, signal) {
-      if (signal.aborted) return { state: 'pending', code: 'bridge_cancelled_before_dispatch' };
-      const locator = input.locate(event), bridge = input.bridgeForEvent(event);
-      const request = { tenantId: event.tenantId, coreId: locator.targetCoreId,
-        targetVersion: locator.targetImplementationVersion, fact,
-        parameters: [event.tenantId, locator.mappingId, locator.stepId, locator.subjectId] };
-      const observation = assertPlatformFactObservation(request, await bridge.read(request));
-      const current = contextSchema.parse(observation.value), { mapping, definition } = current;
-      if (!mapping || !definition) return { state: 'unknown', code: 'current_mapping_not_observed' };
-      if (!mapping.active) return { state: 'rejected', code: 'current_mapping_disabled' };
-      const step = definition.steps.find(value => value.id === locator.stepId);
-      if (mapping.id !== locator.mappingId || current.subjectId !== locator.subjectId || mapping.tenantId !== event.tenantId
-        || mapping.source.coreId !== event.coreId || coreObjectKey(mapping.source) !== coreObjectKey(locator.sourceObject)
-        || mapping.source.revision !== locator.sourceObject.revision || current.sourceSha256 !== locator.sourceSha256
-        || !step || step.action.coreId !== locator.targetCoreId || definition.target.implementationVersion !== locator.targetImplementationVersion)
-        return { state: 'unknown', code: 'current_mapping_or_source_changed' };
-      const leaseRequest = CoreExecutionLeaseRequestSchema.parse({ tenantId: event.tenantId, subjectId: locator.subjectId,
-        principalKind: locator.principalKind ?? 'operator', audience: locator.audience ?? 'operator',
-        coreId: locator.targetCoreId, operationId: event.operationId, itemKey: event.itemKey, kind: step.action.id,
-        targetVersion: definition.target.implementationVersion, payloadHash: locator.targetPayloadHash,
-        scope: { tenantId: mapping.tenantId, coreId: mapping.target.coreId, ...(mapping.target.container ? { container: mapping.target.container } : {}) },
-        object: mapping.target, authorityReference: { ...locator.authorityReference, sourceKey: observation.sha256,
-          eventId: event.eventId, stepId: locator.stepId }, startsNewBusiness: true });
-      const lease = await bridge.issueLease(leaseRequest);
-      return { state: 'ready', lease: { request, observation, mapping, definition, stepId: locator.stepId, lease, leaseRequest, bridge } };
-    },
-    async revalidate(_event, context, signal) {
-      if (signal.aborted) throw new PlatformBridgeError('unknown', '协作当前来源待核');
+  const prepare: PostgresCoreOutboxDispatcherBridge<PlatformCollaborationContext>['prepare'] = async (event, signal) => {
+    if (signal.aborted) return { state: 'pending', code: 'bridge_cancelled_before_dispatch' };
+    const locator = input.locate(event), bridge = input.bridgeForEvent(event);
+    const request = { tenantId: event.tenantId, coreId: locator.targetCoreId,
+      targetVersion: locator.targetImplementationVersion, fact,
+      parameters: [event.tenantId, locator.mappingId, locator.stepId, locator.subjectId] };
+    const observation = assertPlatformFactObservation(request, await bridge.read(request));
+    const current = contextSchema.parse(observation.value), { mapping, definition } = current;
+    if (!mapping || !definition) return { state: 'unknown', code: 'current_mapping_not_observed' };
+    if (!mapping.active) return { state: 'rejected', code: 'current_mapping_disabled' };
+    const step = definition.steps.find(value => value.id === locator.stepId);
+    if (mapping.id !== locator.mappingId || current.subjectId !== locator.subjectId || mapping.tenantId !== event.tenantId
+      || mapping.source.coreId !== event.coreId || coreObjectKey(mapping.source) !== coreObjectKey(locator.sourceObject)
+      || mapping.source.revision !== locator.sourceObject.revision || current.sourceSha256 !== locator.sourceSha256
+      || !step || step.action.coreId !== locator.targetCoreId || definition.target.implementationVersion !== locator.targetImplementationVersion)
+      return { state: 'unknown', code: 'current_mapping_or_source_changed' };
+    const leaseRequest = CoreExecutionLeaseRequestSchema.parse({ tenantId: event.tenantId, subjectId: locator.subjectId,
+      principalKind: locator.principalKind ?? 'operator', audience: locator.audience ?? 'operator',
+      coreId: locator.targetCoreId, operationId: event.operationId, itemKey: event.itemKey, kind: step.action.id,
+      targetVersion: definition.target.implementationVersion, payloadHash: locator.targetPayloadHash,
+      scope: { tenantId: mapping.tenantId, coreId: mapping.target.coreId, ...(mapping.target.container ? { container: mapping.target.container } : {}) },
+      object: mapping.target, authorityReference: { ...locator.authorityReference, sourceKey: observation.sha256,
+        eventId: event.eventId, stepId: locator.stepId }, startsNewBusiness: true });
+    const lease = await bridge.issueLease(leaseRequest);
+    return { state: 'ready', lease: { request, observation, mapping, definition, stepId: locator.stepId, lease, leaseRequest, bridge } };
+  };
+  async function revalidateBeforeSend(context: PlatformCollaborationContext) {
+    try {
       await context.bridge.revalidate(context.request, context.observation);
       await context.bridge.revalidateLease(context.lease);
+    } catch (error) {
+      return knownRefusalBeforeSend(error);
+    }
+  }
+  return {
+    async prepare(event, signal) {
+      try { return await prepare(event, signal); }
+      catch (error) { return knownRefusalBeforeSend(error); }
+    },
+    async revalidate(_event, context, signal) {
+      if (signal.aborted) return { state: 'pending', code: 'bridge_cancelled_before_dispatch' };
+      return revalidateBeforeSend(context);
     },
     async send(event, context, signal) {
       if (signal.aborted) return { state: 'not_dispatched', code: 'bridge_cancelled_before_send' };
-      await context.bridge.revalidate(context.request, context.observation);
-      await context.bridge.revalidateLease(context.lease);
+      const refusal = await revalidateBeforeSend(context);
+      if (refusal) return { state: refusal.state === 'pending' ? 'not_dispatched' : 'rejected', code: refusal.code };
+      if (signal.aborted) return { state: 'not_dispatched', code: 'bridge_cancelled_before_send' };
+      // Once the target is invoked, its failure must go through original receipt reconciliation.
       const receipt = await input.target.commit(event, context, signal);
       return { state: 'delivered', receipt };
     },
