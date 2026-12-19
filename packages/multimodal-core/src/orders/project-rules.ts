@@ -2,7 +2,10 @@
 import { MultimodalError } from "../contracts";
 import { add, compare, decimal, exact } from "../billing/decimal";
 import type { Demand, DemandShare, Order } from "./contracts";
+import { activeOrderAllocations } from "./contract-obligations";
 import { ContractProjectSnapshot, LegacyProjectView, type ProjectSegment, type ProjectServiceFields, type TransportProject } from "./project-contracts";
+import { assertReleasedProjectShare } from "./project-contract-release";
+import { assertTrunkReleasedShare } from "./trunk-failure-share";
 function conflict(message: string): never { throw new MultimodalError("state_conflict", message); }
 const sameNode = (left: { id: string; version: number }, right: { id: string; version: number }) => left.id === right.id && left.version === right.version;
 export function validateProjectDefinition(demand: Demand, source: DemandShare, mode: TransportProject["mode"], segments: ProjectSegment[], services: ProjectServiceFields[]) {
@@ -59,10 +62,20 @@ export function projectSnapshot(project: TransportProject, share: DemandShare): 
     includedServices: project.scopes.filter(value => value.includedInScopeId === scope!.id).map(pick) });
 }
 /** 各段各有一棵互斥份额树；只在同一范围内求和，不把相邻段的100吨相加。 */
-export function validateProjectShareTree(project: TransportProject, input: readonly DemandShare[]) {
+export function validateProjectShareTree(project: TransportProject, input: readonly DemandShare[], orders: readonly Order[] = []) {
   const shares = input.filter(value => value.projectScope?.configurationRevision === project.configurationRevision);
   if (new Set(shares.map(value => value.id)).size !== shares.length) conflict("项目份额编号重复");
   const visited = new Set<string>();
+  for (const child of shares.filter(value => value.releasedTrunkCondition)) {
+    const parent = shares.find(value => value.id === child.parentShareId);
+    if (!parent) conflict("重订份额的原成交来源缺失");
+    assertTrunkReleasedShare(project, parent!, child, orders);
+  }
+  for (const child of shares.filter(value => value.releasedContract)) {
+    const parent = shares.find(value => value.id === child.parentShareId);
+    if (!parent) conflict("重订份额的原成交来源缺失");
+    assertReleasedProjectShare(project, parent!, child, orders);
+  }
   const sameCargo = (parent: DemandShare["allocations"], children: DemandShare["allocations"][]) => {
     for (const values of [parent, ...children]) if (new Set(values.map(value => value.lineId)).size !== values.length
       || values.some(value => compare(decimal(value.quantity), exact(0n)) <= 0)) conflict("项目份额货物行须唯一且数量大于零");
@@ -84,6 +97,12 @@ export function validateProjectShareTree(project: TransportProject, input: reado
       if (value.state === "split") {
         if (!children.length || value.orderId || value.acceptedQuoteId) conflict("拆分后的原份额不能另行成交");
         sameCargo(value.allocations, children.map(child => child.allocations)); pending.push(...children);
+      } else if (value.state === "accepted" && children.length) {
+        const order = orders.find(candidate => candidate.id === value.orderId);
+        if (!order || !value.acceptedQuoteId || children.some(child => !child.releasedContract && !child.releasedTrunkCondition)
+          || children.length > 1 && children.some(child => child.releasedTrunkCondition))
+          conflict("已成交父份额仅能延续本合同逐次有据的重订份额");
+        sameCargo(value.allocations, [activeOrderAllocations(order!), ...children.map(child => child.allocations)]); pending.push(...children);
       } else if (children.length || (value.state === "accepted") !== Boolean(value.orderId && value.acceptedQuoteId)) conflict("原项目叶份额与成交关系不一致");
     }
   }

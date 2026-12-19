@@ -78,7 +78,7 @@ export class ContainerTracking {
       await workflow.event(context, receipt, "tracking_point_recorded", record, command.evidence); return receipt;
     });
   }
-  async in(context: ContainersContext, input: TrackingQuery, enterpriseId?: string) {
+  private async scopeIn(context: ContainersContext, input: TrackingQuery, enterpriseId?: string) {
     const query = TrackingQuery.parse(input), { workflow } = this;
     if (query.from && query.until && Date.parse(query.from) >= Date.parse(query.until)) planConflict("轨迹查询起止时间不符");
     if (!workflow.dependencies.orders) planConflict("原订单读取权威尚未接通");
@@ -108,11 +108,30 @@ export class ContainerTracking {
       }
     } else intervals.push(...containers);
     if (query.target) intervals = intervals.filter(value => value.target.kind === query.target!.kind && value.target.id === query.target!.id);
+    return { order, query, intervals };
+  }
+  /** 原成果只重新核其原事件当前仍属于本合同；更正记录和新增事件不改写历史快照。 */
+  async authorizeOriginalPointsIn(context: ContainersContext, orderId: string, pointIds: readonly string[]) {
+    if (pointIds.length > 50 || new Set(pointIds).size !== pointIds.length) handoverDenied("原运踪成果范围不符");
+    const { order, intervals } = await this.scopeIn(context, { orderId, offset: 0, limit: 1 });
+    for (const id of pointIds) {
+      const point = await context.store.containers.get("tracking", id);
+      if (!point || point.id !== id || point.tenantId !== order.tenantId || !intervals.some(interval =>
+        interval.target.kind === point.target.kind && interval.target.id === point.target.id
+        && covers(interval.from, interval.until, point.occurredAt)
+        && (interval.source === "container_binding" ? point.bindingReferences : point.custodyReferences)
+          .some(reference => reference.id === interval.sourceId && reference.version <= interval.sourceRevision)))
+        handoverDenied("原运踪事件的本合同承载关系已不可核对");
+    }
+  }
+  async in(context: ContainersContext, input: TrackingQuery, enterpriseId?: string, pointOrder: "chronological" | "latest" = "chronological") {
+    const { order, query, intervals } = await this.scopeIn(context, input, enterpriseId);
     const targets = [...new Map(intervals.map(value => [`${value.target.kind}:${value.target.id}`, value.target])).values()], points: StoredTrackingPoint[] = [];
     for (const target of targets) points.push(...await context.store.containers.points(target));
     const backed = points.filter(value => intervals.some(interval => interval.target.kind === value.target.kind && interval.target.id === value.target.id
       && (interval.source === "container_binding" ? value.bindingReferences : value.custodyReferences).some(reference => reference.id === interval.sourceId && reference.version <= interval.sourceRevision)));
     const result = projectCargoTracking(order.tenantId, order.id, intervals, backed), filtered = result.points.filter(value => (!query.from || Date.parse(value.occurredAt) >= Date.parse(query.from)) && (!query.until || Date.parse(value.occurredAt) < Date.parse(query.until)));
+    if (pointOrder === "latest") filtered.reverse();
     return { ...result, points: filtered.slice(query.offset, query.offset + query.limit), total: filtered.length };
   }
 }

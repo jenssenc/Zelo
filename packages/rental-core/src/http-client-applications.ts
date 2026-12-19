@@ -2,12 +2,12 @@
  * 明确令牌替代行业Controller对宿主源码的反向导入，不创建第二个Auth或数据库。 */
 import type { ExecutionContext } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
-import type { ClientApiService } from "./mysql-client-application";
-import type { ClientAuthService } from "./mysql-client-auth";
-import type { WebsiteAssetService } from "./mysql-client-website-assets";
-import type { ClientDeliveryAddressService } from "./mysql-client-delivery-address";
-import type { ClientAccountClosureService } from "./mysql-client-account-closure";
-import type { EnterpriseAccessService } from "./mysql-enterprise-access";
+import type { ClientApiService } from "./postgres-client-application";
+import type { ClientAuthService } from "./postgres-client-auth";
+import type { WebsiteAssetService } from "./postgres-client-website-assets";
+import type { ClientDeliveryAddressService } from "./postgres-client-delivery-address";
+import type { ClientAccountClosureService } from "./postgres-client-account-closure";
+import type { EnterpriseAccessService } from "./postgres-enterprise-access";
 import type { ClientRequestContext } from "./client-context";
 import type {
   ClientMembershipSessionResponse, ClientWechatBindRequest, ClientWechatBindResponse, ClientWechatPhoneLoginRequest

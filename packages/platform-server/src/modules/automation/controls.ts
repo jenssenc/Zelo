@@ -1,4 +1,5 @@
 /** 显式暂停/原实例恢复/新版本重新处理与有限保留清理。只推进原账，不把人工确认或TTL当作未执行证明。 */
+import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { AutomationRuleDefinitionSchema, type AutomationActor } from "@rental-os/core-contracts/automation";
 import { AutomationEventEnvelopeSchema, automationEventSourceKey, automationTriggerSourceKey,
@@ -38,14 +39,14 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
   state() {
     return this.run(async (transaction, user) => {
       const rows = await transaction.$queryRaw<Array<{ paused: boolean | number }>>`
-        SELECT paused FROM automation_tenants WHERE tenantId=${user.tenantId}`;
+        SELECT "paused" FROM automation_tenants WHERE "tenantId" = ${user.tenantId}`;
       return { worker: this.worker.state, paused: Boolean(rows[0]?.paused), policy: AUTOMATION_POLICY };
     });
   }
   pause(paused: boolean) {
     return this.run(async (transaction, user) => {
       await lockAutomationTenant(transaction, user.tenantId);
-      await transaction.$executeRaw`UPDATE automation_tenants SET paused=${paused} WHERE tenantId=${user.tenantId}`;
+      await transaction.$executeRaw`UPDATE automation_tenants SET "paused" = ${paused} WHERE "tenantId" = ${user.tenantId}`;
       await writeAutomationAudit(transaction, user.tenantId, user.id, "automation.tenant.pause", user.tenantId, { paused });
       return { paused };
     });
@@ -69,11 +70,11 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
         || !["dependency_unavailable", "preparation_changed", "approval_required"].includes(row.reason)
         || row.attempt >= row.maxAttempts) throw new ForbiddenException("只能继续尚未派发的原实例；已派发请核原结果");
       const rules = await transaction.$queryRaw<Array<{ enabled: boolean | number; paused: boolean | number }>>`
-        SELECT r.enabled,t.paused FROM automation_rules r JOIN automation_tenants t ON t.tenantId=r.tenantId
-        WHERE r.tenantId=${user.tenantId} AND r.id=${row.ruleId}`;
+        SELECT r."enabled", t."paused" FROM automation_rules r JOIN automation_tenants t ON t."tenantId" = r."tenantId"
+        WHERE r."tenantId" = ${user.tenantId} AND r."id" = ${row.ruleId}`;
       if (!rules[0].enabled || rules[0].paused) throw new ForbiddenException("规则或租户当前已停派发");
-      await transaction.$executeRaw`UPDATE AsyncJob SET status='queued',scheduledAt=UTC_TIMESTAMP(3),updatedAt=UTC_TIMESTAMP(3)
-        WHERE tenantId=${user.tenantId} AND id=${id}`;
+      await transaction.$executeRaw`UPDATE "AsyncJob" SET "status" = 'queued', "scheduledAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), "updatedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')
+        WHERE "tenantId" = ${user.tenantId} AND "id" = ${id}`;
       await writeAutomationAudit(transaction, user.tenantId, user.id, "automation.execution.resume", id, { ruleVersion: row.ruleVersion });
       return { id, state: "queued" as const, actionKey: row.actionKey };
     });
@@ -88,8 +89,8 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
       if (!["success", "failed", "denied", "cancelled", "skipped"].includes(original.status))
         throw new ConflictException("原实例仍待处理或结果不明，请先核对原动作");
       const rules = await transaction.$queryRaw<Array<{ enabled: boolean | number; publishedVersion: number; paused: boolean | number }>>`
-        SELECT r.enabled,r.publishedVersion,t.paused FROM automation_rules r JOIN automation_tenants t ON t.tenantId=r.tenantId
-        WHERE r.tenantId=${user.tenantId} AND r.id=${original.ruleId}`;
+        SELECT r."enabled", r."publishedVersion", t."paused" FROM automation_rules r JOIN automation_tenants t ON t."tenantId" = r."tenantId"
+        WHERE r."tenantId" = ${user.tenantId} AND r."id" = ${original.ruleId}`;
       if (!rules[0].enabled || rules[0].paused || rules[0].publishedVersion !== input.version || input.version <= original.ruleVersion)
         throw new ConflictException("须明确选择当前启用的新发布版本");
       const version = await readAutomationVersion(transaction, user.tenantId, original.ruleId, input.version);
@@ -97,7 +98,7 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
       const definition = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
       await this.access.assertDefinition(transaction, user, definition);
       const events = await transaction.$queryRaw<StoredAutomationEvent[]>`
-        SELECT * FROM automation_events WHERE tenantId=${user.tenantId} AND id=${original.eventId} AND replayUntil>UTC_TIMESTAMP(3)`;
+        SELECT * FROM automation_events WHERE "tenantId" = ${user.tenantId} AND "id" = ${original.eventId} AND "replayUntil" > (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')`;
       if (events.length !== 1) throw new ForbiddenException("已超出7天重放窗口；只能查询原记录");
       const event = AutomationEventEnvelopeSchema.parse(parseAutomationJson(events[0].envelope));
       await this.eventFields(transaction, { tenantId: user.tenantId, userId: user.id, audience: "operator" }, event);
@@ -106,8 +107,8 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
         throw new ConflictException("原事件顺序或版本不符合新规则");
       const triggerKey = requestFingerprint({ request: "explicit_new_version", requestId: input.requestId });
       const existing = await transaction.$queryRaw<Array<{ id: string; eventId: string }>>`
-        SELECT id,eventId FROM automation_executions WHERE tenantId=${user.tenantId} AND ruleId=${original.ruleId}
-          AND ruleVersion=${input.version} AND triggerKey=${triggerKey}`;
+        SELECT "id", "eventId" FROM automation_executions WHERE "tenantId" = ${user.tenantId} AND "ruleId" = ${original.ruleId}
+          AND "ruleVersion" = ${input.version} AND "triggerKey" = ${triggerKey}`;
       if (existing.length && existing[0].eventId !== event.id) throw new ConflictException("重新处理请求已绑定其他原事件");
       const executionId = await this.queue.enqueue(transaction, version, { eventId: event.id, scheduledFor: null,
         triggerKey, state: "queued", reason: "event_received" });
@@ -126,8 +127,8 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
       if (version.definitionHash !== input.definitionHash) throw new ConflictException("原新版本请求摘要不一致");
       const triggerKey = requestFingerprint({ request: "explicit_new_version", requestId: input.requestId });
       const rows = await transaction.$queryRaw<Array<{ id: string; eventId: string }>>`
-        SELECT id,eventId FROM automation_executions WHERE tenantId=${user.tenantId} AND ruleId=${original.ruleId}
-          AND ruleVersion=${input.version} AND triggerKey=${triggerKey}`;
+        SELECT "id", "eventId" FROM automation_executions WHERE "tenantId" = ${user.tenantId} AND "ruleId" = ${original.ruleId}
+          AND "ruleVersion" = ${input.version} AND "triggerKey" = ${triggerKey}`;
       if (rows.length !== 1) return { state: "unknown" as const, id: null };
       if (rows[0].eventId !== original.eventId) throw new ConflictException("原新版本请求绑定不一致");
       await this.access.assertExecution(transaction, user, rows[0].id);
@@ -142,12 +143,12 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
       // 位置同事务推进，后继调用可越过永久保留的最老50条；扫描到底后从头复核已释放引用。
       const scanning = this.executionRetention.length > 0 || this.retention.length > 0;
       const history = scanning ? await transaction.$queryRaw<Array<{ detail: unknown; createdAt: Date }>>`
-        SELECT detail,createdAt FROM OperationLog WHERE tenantId=${user.tenantId} AND action='automation.retention.prune'
-          AND createdAt=(SELECT MAX(p.createdAt) FROM OperationLog p
-            WHERE p.tenantId=${user.tenantId} AND p.action='automation.retention.prune')
-        ORDER BY CAST(JSON_UNQUOTE(JSON_EXTRACT(detail,'$.scanSequence')) AS UNSIGNED) DESC,id DESC LIMIT 1` : [];
+        SELECT "detail", "createdAt" FROM "OperationLog" WHERE "tenantId" = ${user.tenantId} AND "action" = 'automation.retention.prune'
+          AND "createdAt" = (SELECT MAX(p."createdAt") FROM "OperationLog" p
+            WHERE p."tenantId" = ${user.tenantId} AND p."action" = 'automation.retention.prune')
+        ORDER BY COALESCE(NULLIF("detail"->>'scanSequence', '')::bigint, 0) DESC, "id" DESC LIMIT 1` : [];
       const last = history.length ? parseAutomationJson<Record<string, unknown>>(history[0].detail) : {};
-      const observedAt = scanning ? (await transaction.$queryRaw<Array<{ now: Date }>>`SELECT UTC_TIMESTAMP(3) AS now`)[0].now : null;
+      const observedAt = scanning ? (await transaction.$queryRaw<Array<{ now: Date }>>`SELECT (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') AS "now"`)[0].now : null;
       // 同毫秒的清理用原审计内的序号区分，保持createdAt为实际采样时间，不伪造更晚的业务时钟。
       if (observedAt && history[0] && observedAt < history[0].createdAt) throw new Error("automation_retention_clock_regressed");
       const previousSequence = last.scanSequence ?? 0;
@@ -165,11 +166,11 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
       };
       const executionCursor = this.executionRetention.length ? cursor(last.executionCursor) : cursor(null);
       const jobs = await transaction.$queryRaw<Array<{ id: string; finishedAt: Date }>>`
-        SELECT e.id,j.finishedAt FROM automation_executions e JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id
-        WHERE e.tenantId=${user.tenantId} AND j.status IN ('success','failed','denied','cancelled','skipped')
-          AND j.finishedAt<DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 90 DAY) AND e.claimToken IS NULL
-          AND (${executionCursor.at} IS NULL OR j.finishedAt>${executionCursor.at} OR (j.finishedAt=${executionCursor.at} AND e.id>${executionCursor.id}))
-        ORDER BY j.finishedAt,e.id LIMIT 50`;
+        SELECT e."id", j."finishedAt" FROM automation_executions e JOIN "AsyncJob" j ON j."tenantId" = e."tenantId" AND j."id" = e."id"
+        WHERE e."tenantId" = ${user.tenantId} AND j."status" IN ('success', 'failed', 'denied', 'cancelled', 'skipped')
+          AND j."finishedAt" < ((CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') - INTERVAL '90 days') AND e."claimToken" IS NULL
+          AND (CAST(${executionCursor.at} AS TIMESTAMP(3)) IS NULL OR j."finishedAt" > ${executionCursor.at} OR (j."finishedAt" = ${executionCursor.at} AND e."id" > ${executionCursor.id}))
+        ORDER BY j."finishedAt", e."id" LIMIT 50`;
       let deletedExecutions = 0, retainedExecutions = 0;
       for (const job of jobs) {
         let retained = false;
@@ -179,20 +180,20 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
           if (required) { retained = true; break; }
         }
         if (retained) { retainedExecutions++; continue; }
-        await transaction.$executeRaw`DELETE FROM NotificationSendLog WHERE tenantId=${user.tenantId}
-          AND businessId=${job.id} AND templateCode='automation-in-app-1'`;
-        deletedExecutions += await transaction.$executeRaw`DELETE FROM automation_executions WHERE tenantId=${user.tenantId} AND id=${job.id}`;
-        await transaction.$executeRaw`DELETE FROM AsyncJob WHERE tenantId=${user.tenantId} AND id=${job.id} AND jobType='automation.execute'`;
+        await transaction.$executeRaw`DELETE FROM "NotificationSendLog" WHERE "tenantId" = ${user.tenantId}
+          AND "businessId" = ${job.id} AND "templateCode" = 'automation-in-app-1'`;
+        deletedExecutions += await transaction.$executeRaw`DELETE FROM automation_executions WHERE "tenantId" = ${user.tenantId} AND "id" = ${job.id}`;
+        await transaction.$executeRaw`DELETE FROM "AsyncJob" WHERE "tenantId" = ${user.tenantId} AND "id" = ${job.id} AND "jobType" = 'automation.execute'`;
       }
       const eventCursor = this.retention.length ? cursor(last.eventCursor) : cursor(null);
       const events = await transaction.$queryRaw<Array<{ id: string; recordedAt: Date }>>`
-        SELECT v.id,v.recordedAt FROM automation_events v WHERE v.tenantId=${user.tenantId}
-          AND v.recordedAt<DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 90 DAY) AND v.replayUntil<UTC_TIMESTAMP(3)
-          AND (${eventCursor.at} IS NULL OR v.recordedAt>${eventCursor.at} OR (v.recordedAt=${eventCursor.at} AND v.id>${eventCursor.id}))
-          AND NOT EXISTS (SELECT 1 FROM automation_executions e WHERE e.tenantId=v.tenantId AND e.eventId=v.id)
-          AND NOT EXISTS (SELECT 1 FROM automation_events c WHERE c.tenantId=v.tenantId
-            AND (JSON_UNQUOTE(JSON_EXTRACT(c.envelope,'$.causeEventId'))=v.id OR JSON_UNQUOTE(JSON_EXTRACT(c.envelope,'$.rootEventId'))=v.id) AND c.id<>v.id)
-        ORDER BY v.recordedAt,v.id LIMIT 50`;
+        SELECT v."id", v."recordedAt" FROM automation_events v WHERE v."tenantId" = ${user.tenantId}
+          AND v."recordedAt" < ((CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') - INTERVAL '90 days') AND v."replayUntil" < (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')
+          AND (CAST(${eventCursor.at} AS TIMESTAMP(3)) IS NULL OR v."recordedAt" > ${eventCursor.at} OR (v."recordedAt" = ${eventCursor.at} AND v."id" > ${eventCursor.id}))
+          AND NOT EXISTS (SELECT 1 FROM automation_executions e WHERE e."tenantId" = v."tenantId" AND e."eventId" = v."id")
+          AND NOT EXISTS (SELECT 1 FROM automation_events c WHERE c."tenantId" = v."tenantId"
+            AND (c."envelope"->>'causeEventId' = v."id" OR c."envelope"->>'rootEventId' = v."id") AND c."id" <> v."id")
+        ORDER BY v."recordedAt", v."id" LIMIT 50`;
       let deletedEvents = 0, retainedEvents = 0;
       for (const event of events) {
         let retained = false;
@@ -203,7 +204,7 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
           if (required) { retained = true; break; }
         }
         if (retained) { retainedEvents++; continue; }
-        deletedEvents += await transaction.$executeRaw`DELETE FROM automation_events WHERE tenantId=${user.tenantId} AND id=${event.id}`;
+        deletedEvents += await transaction.$executeRaw`DELETE FROM automation_events WHERE "tenantId" = ${user.tenantId} AND "id" = ${event.id}`;
       }
       const detail = { executions: deletedExecutions, events: deletedEvents,
         ...(this.executionRetention.length ? { retainedExecutions, executionCursor: jobs.length
@@ -212,8 +213,8 @@ export class AutomationControls<Tx extends AutomationTransaction = AutomationTra
           ? JSON.stringify([events.at(-1)!.recordedAt.toISOString(), events.at(-1)!.id]) : null } : {}) };
       if (scanning) {
         const json = JSON.stringify({ targetType: "automation", targetId: user.tenantId, ...detail, scanSequence });
-        await transaction.$executeRaw`INSERT INTO OperationLog (id,tenantId,userId,action,detail,createdAt)
-          VALUES (UUID(),${user.tenantId},${user.id},'automation.retention.prune',${json},${observedAt})`;
+        await transaction.$executeRaw`INSERT INTO "OperationLog" ("id", "tenantId", "userId", "action", "detail", "createdAt")
+          VALUES (${randomUUID()}, ${user.tenantId}, ${user.id}, 'automation.retention.prune', CAST(${json} AS JSONB), ${observedAt})`;
       } else await writeAutomationAudit(transaction, user.tenantId, user.id, "automation.retention.prune", user.tenantId, detail);
       return { executions: deletedExecutions, events: deletedEvents, retentionDays: AUTOMATION_POLICY.retentionDays,
         ...(this.retention.length ? { retainedEvents } : {}), ...(this.executionRetention.length ? { retainedExecutions } : {}) };

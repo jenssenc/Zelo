@@ -11,7 +11,7 @@ const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 const output = path.resolve(process.env.AI_OFFLINE_WRITE_ROOT ?? path.join(root, 'output', '.tmp', 'enterprise-offline-workflows'));
 const preload = path.join(root, 'tests', 'fixtures', 'ai-native', 'prisma-offline-preload.cjs');
-assert.equal(process.env.DATABASE_URL, 'mysql://offline:offline@127.0.0.1:1/rental_os_offline');
+assert.equal(process.env.DATABASE_URL, 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline');
 for (const name of ['AI_OFFLINE_WRITE_ROOT', 'TEMP', 'TMP']) {
   assert.ok(process.env[name] && path.isAbsolute(process.env[name]), `${name} must be absolute`);
   assert.equal(path.resolve(process.env[name]), output, name);
@@ -4096,6 +4096,6 @@ check('Handoff order source smoke: original task link, bounded projection, autho
   }
   console.log(`RESULT ${checks.length - failures}/${checks.length} passed; failures=${failures}`);
   console.log('COVERAGE actual TSX event closures + hook + full checkout Page; mini API/storage/cart; ClientApiService reader/private ownership/ALS.');
-  console.log('NOT_COVERED real React DOM/browser/WeChat runtime, actual HTTP/auth adapter refresh, Prisma/MySQL locking, Core writes/inventory/payment, external services, full typecheck/build, existing 35 enterprise combinations, formal acceptance.');
+  console.log('NOT_COVERED real React DOM/browser/WeChat runtime, actual HTTP/auth adapter refresh, Prisma/PostgreSQL locking, Core writes/inventory/payment, external services, full typecheck/build, existing 35 enterprise combinations, formal acceptance.');
   process.exitCode = failures ? 1 : 0;
 })().catch(error => { console.error(error.stack || error); process.exitCode = 1; });

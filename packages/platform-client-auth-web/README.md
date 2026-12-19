@@ -39,4 +39,4 @@ void view.refreshSession();
 
 本包与包含 `createClientHttpClient`、`platform-contracts/client-session` 及 `password_required` 合同的同一固定 Zelo 来源组合，不能仅凭同为 `0.1.0` 认定旧底座兼容。它是独立选装包：原 `platform-client-web` 和固定 Rental 四端模板没有新增对本包的依赖，旧模板继续消费自己的 Auth。零 Core 不因本包登记 workspace 而启用客户服务。
 
-现有依赖准备完成后，`npm run build -w @rental-os/platform-client-auth-web` 只核源码类型，宿主构建负责浏览器产物。原类型入口、内存 Axios 运输和原算法核对分别提供开发证据；它们不代表真实 Nest、MySQL、浏览器或多式联运官网的完整客户链已验。尚未接入的具体 Core 客户关系及客户 Agent 权威保持不可用，不能用 operator 代替。
+现有依赖准备完成后，`npm run build -w @rental-os/platform-client-auth-web` 只核源码类型，宿主构建负责浏览器产物。原类型入口、内存 Axios 运输和原算法核对分别提供开发证据；它们不代表真实 Nest、PostgreSQL 17、浏览器或多式联运官网的完整客户链已验。尚未接入的具体 Core 客户关系及客户 Agent 权威保持不可用，不能用 operator 代替。

@@ -226,11 +226,11 @@ module.exports.verifyTicketsHostPackage = async function verifyTicketsHostPackag
     }
     assert.deepEqual([...result.files.keys()].filter(file => file.startsWith(deployment) && file.endsWith('/migration.sql')).sort(),
       expectedMigrations.sort());
-    assert.equal([...result.files.keys()].filter(file => file.startsWith('apps/platform-api/prisma/') && file.endsWith('/migration.sql')).length, 13);
+    assert.equal([...result.files.keys()].filter(file => file.startsWith('apps/platform-api/prisma/') && file.endsWith('/migration.sql')).length, 1);
     for (const file of ['apps/platform-api/prisma/schema.prisma', deployment + 'schema.prisma'])
       assert.deepEqual(result.files.get(file), platformFiles.get('apps/platform-api/prisma/schema.prisma'));
     assert.equal(result.receipt.clients[0].schemaSha256, hash(result.files.get(deployment + 'schema.prisma')));
-    assert.match(result.files.get(deployment + 'migrations/migration_lock.toml').toString(), /provider = "mysql"/u);
+    assert.match(result.files.get(deployment + 'migrations/migration_lock.toml').toString(), /provider = "postgresql"/u);
     for (const file of result.files.keys()) {
       if (/^(?:apps|packages)\//u.test(file)) assert(workspaces.some(directory => file.startsWith(directory + '/')), file);
       if (!file.startsWith(core + '/'))

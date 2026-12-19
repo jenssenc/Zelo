@@ -19,6 +19,6 @@
 
 ## 消费者与验证
 
-旧组合后台的[原页面路径](../../../../apps/admin/src/features/ai-native/AiModelSettingsPage.tsx)通过[原宿主](../../../../apps/admin/src/features/ai-native/legacy-host.tsx)转接本模块；页面字段、页签、提示、样式和原恢复算法保持同一来源。[共同样式](../ai-native/AiManagement.module.css)与[中英文词条](../ai-native/management-locale.ts)继续共用。合同由 [shared/ai-admin](../../../shared/src/ai-admin.ts)窄出口再导出原类型与运行值，不在页面复制业务协议。
+旧组合后台的[原页面路径](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/admin/src/features/ai-native/AiModelSettingsPage.tsx)通过[原宿主](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/admin/src/features/ai-native/legacy-host.tsx)转接本模块；页面字段、页签、提示、样式和原恢复算法保持同一来源。[共同样式](../ai-native/AiManagement.module.css)与[中英文词条](../ai-native/management-locale.ts)继续共用。合同由 [shared/ai-admin](../../../shared/src/ai-admin.ts)窄出口再导出原类型与运行值，不在页面复制业务协议。
 
 必要检查复用[原设置字段用例](../../../../tests/ai-native-b14-b-settings.test.cjs)、[原保存生命周期用例](../../../../tests/ai-native-b15-presentation.test.cjs)、[原设置恢复用例](../../../../tests/ai-settings-recovery-review.test.cjs)及[所选类型检查器](../../../../scripts/check-selected-prisma-types.cjs)。原请求映射可用明确的离线运输核对；同版浏览器、供应商元数据、真实检测及部署须分别核收，离线通过不表示执行过模型或实际业务。

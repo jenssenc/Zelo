@@ -1,12 +1,13 @@
-/** 原 createMysqlMultimodalExecution 的同事务参加者；宿主提供身份、来源、C05 与作业连接，缺接点不能产生成功结果。 */
+/** 原 createPostgresMultimodalExecution 的同事务参加者；宿主提供身份、来源、C05 与作业连接，缺接点不能产生成功结果。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
 import type { AiProposalPayloadDraft } from "@rental-os/platform-contracts";
 import type { ExecutionRequest } from "../../service";
+import type { CommunicationAudience } from "../contracts";
 import type { CommunicationAccess, CommunicationStore } from "../ports";
 import type { ReportQuery } from "../../reporting/contracts";
-import type { GeneratedReport, NotificationDraft, NotificationQuery, NotificationRecipient, NotificationSelection, NotificationSource,
-  NotificationSourceSnapshot, PublishingCatalog, PublishingEvent, PublishingPermission, PublishingReceipt, ReportJobBinding, ReportRun, ReportSubscription, ReportSubscriptionCriteria, ReportSubscriptionCatalog, SendNotification, NewsSubscription } from "./contracts";
+import type { GeneratedReport, NotificationDraft, NotificationQuery, NotificationVersionPage, NotificationVersionQuery, NotificationRecipient, NotificationSelection, NotificationSource,
+  NotificationSourceSnapshot, PublishingCatalog, PublishingEvent, PublishingPermission, PublishingReceipt, ReportDeliveryQuery, ReportJobBinding, ReportRun, ReportSubscription, ReportSubscriptionCriteria, ReportSubscriptionCatalog, SendNotification, NewsSubscription } from "./contracts";
 export interface PublishingAccess extends CommunicationAccess { publishingPermissions: readonly PublishingPermission[] }
 export type PublishingStore = CommunicationStore & { publishing: PublishingRepository };
 export interface PublishingContext { store: PublishingStore; access: PublishingAccess; principal: CorePrincipal }
@@ -37,28 +38,50 @@ export interface PublishingApprovedCall {
   context: AiExecutionContext;
   proposal: AiProposalPayloadDraft<string, string>;
   command: SendNotification;
-  /** 仅接受下方 mysql 适配生成的函数；业务层不创建任务事务。 */
-  inTransaction<T>(repository: PublishingRepository, binding: PublishingApprovalBinding, work: () => Promise<{ value: T; resultRef: string }>): Promise<T>;
+  /** 仅沿原 C05 持久批准回读已提交引用，不能准备或执行。 */
+  readCommitted(binding: PublishingApprovalBinding): Promise<string | null>;
+  /** 原结果回读与首次执行分开。结果已提交时，适配只能调用只读入口。 */
+  inTransaction<T>(repository: PublishingRepository, binding: PublishingApprovalBinding, work: {
+    assertCanExecute(): void;
+    readOriginal(): Promise<{ value: T; resultRef: string }>;
+    execute(): Promise<{ value: T; resultRef: string }>;
+  }): Promise<T>;
 }
+type NotificationDeliveryReference = { notificationId: string; enterpriseId: string | null; revision: number; operationId: string };
+export type NotificationDeliveryMatch = { status: "recorded"; reference: NotificationDeliveryReference }
+  | { status: "unconfirmed"; reference?: NotificationDeliveryReference };
+
 export interface PublishingRepository extends PublishingOperationPort {
   notification(id: string): Promise<NotificationDraft | undefined>;
   notificationVersion(id: string, revision: number): Promise<NotificationDraft | undefined>;
+  /** 原版本表按当前修订有界倒序分页；权限及历史来源由同一Publishing服务核对。 */
+  notificationVersions(id: string, query: NotificationVersionQuery): Promise<Pick<NotificationVersionPage, "rows" | "total">>;
+  /** 原不可变版本中的撤回覆盖此前发布；后续更正版不能重新开放已撤回正文。 */
+  notificationWasWithdrawn(id: string, publicationRevision: number): Promise<boolean>;
   notifications(query: NotificationQuery): Promise<NotificationDraft[]>;
   saveNotification(value: NotificationDraft, expectedRevision: number): Promise<void>;
-  /** 原发布版本及唯一操作账查重；同一来源/模板不能因另存草稿再次投给已接收者。 */
-  notificationDeliveryOperation(source: NotificationSourceSnapshot, templateId: string, recipients: readonly NotificationRecipient[]): Promise<string | undefined>;
+  /** 查原发版及收据。发现旧投递证据不全也要阻止新投递，定位须由服务按当前读权投影。 */
+  notificationDeliveryOperation(source: NotificationSourceSnapshot, templateId: string, recipients: readonly NotificationRecipient[]): Promise<NotificationDeliveryMatch | undefined>;
   subscription(id: string): Promise<ReportSubscription | undefined>;
+  /** 原版本表的同Native读取；供原号及投递证明核不可变设置，不以当前订阅替代旧版本。 */
+  subscriptionVersion(id: string, revision: number): Promise<ReportSubscription | undefined>;
+  /** 核原不可变周期规则；生成或回读投递时另核原计划时刻，按需绑定稳定期间操作号。 */
+  assertOriginalReportJob(subscription: ReportSubscription, occurrence?: { scheduledFor: string; operationId?: string }): Promise<void>;
   subscriptions(userId: string, audience: "operator" | "client"): Promise<ReportSubscription[]>;
   saveReportSubscription(value: ReportSubscription, expectedRevision: number): Promise<void>;
   newsSubscription(userId: string, audience: "operator" | "client"): Promise<NewsSubscription | undefined>;
   saveNewsSubscription(userId: string, audience: "operator" | "client", value: NewsSubscription, expectedRevision: number): Promise<void>;
   newsSubscribers(categoryId: string): Promise<NotificationRecipient[]>;
   reportPeriodOperation(subscriptionId: string, from: string, until: string): Promise<string | undefined>;
-  /** 验证原接收行的精确集合；不能拿候选数量当实际投递。 */
+  /** 只从唯一操作账读取本人周期报告候选；原收据、当前报告权和实际收件由同一服务逐份核对。 */
+  reportDeliveryOperations(subscriptionId: string, userId: string, audience: CommunicationAudience, query: ReportDeliveryQuery): Promise<string[]>;
+  /** 在原交接后核持久事件、原操作证明和接收行的精确集合；个人清空不移除原证据。 */
   assertReceived(eventId: string, recipients: readonly NotificationRecipient[]): Promise<void>;
 }
 export interface PublishingSources {
   newsCategories?(context: PublishingContext): Promise<Array<{ id: string; label: string }>>;
+  /** 人工公告候选逐人消费原当前身份与主体范围；候选ID和已存订阅不授予通知正文或发送权。 */
+  noticeRecipient?(context: PublishingContext, recipient: NotificationRecipient, enterpriseId: string | null): Promise<void>;
   catalog?(context: PublishingContext, enterpriseId: string | null): Promise<PublishingCatalog>;
   /** 当前对象和投影；历史版本保留但撤回/权限失效不能继续给出旧正文。 */
   source?(context: PublishingContext, enterpriseId: string | null, source: NotificationSource): Promise<NotificationSourceSnapshot>;
@@ -68,6 +91,8 @@ export interface PublishingSources {
   recipient?(context: PublishingContext, recipient: NotificationRecipient, enterpriseId: string | null, source: NotificationSourceSnapshot): Promise<NotificationSourceSnapshot>;
 }
 export interface ReportingSources {
+  /** 原来源缺省只支持operator。client须显式声明真实客户范围/字段投影；声明本身不授予报告权限。 */
+  audiences?: readonly CommunicationAudience[];
   catalogIn?(context: PublishingContext): Promise<ReportSubscriptionCatalog>;
   authorizeSubscriptionIn(context: PublishingContext, criteria: ReportSubscriptionCriteria): Promise<void>;
   /** 原 MM13 同 Native 生成且核持久对象；不调用会另起事务的 saveReport，不在此重算金额。 */

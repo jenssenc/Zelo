@@ -7,17 +7,17 @@ import { isDeepStrictEqual } from "node:util";
 import * as shared from "@rental-os/shared";
 import { CoreDeploymentLockSchema, compareCoreReleaseVersions, type CoreDataObservation, type CoreDeploymentLock, type CorePlatformDataCapabilityRelease, type CoreRemovalAssessment } from "@rental-os/core-contracts";
 import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues, type CoreDeployedCatalogue } from "@rental-os/core-host";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
-import { createMysqlCoreDeploymentObservationFactory, type CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
-import { createMysqlCoreDeploymentAdmission } from "@rental-os/core-host/mysql-deployment-admission";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
+import { createPostgresCoreDeploymentObservation, type CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
+import { createPostgresCoreDeploymentAdmission } from "@rental-os/core-host/postgres-deployment-admission";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
-import { composePlatformCorePackageAssembly, createPlatformCorePackageAudit, createMysqlPhysicalBatch,
+import { composePlatformCorePackageAssembly, createPlatformCorePackageAudit,
   composePlatformCoreBindings, composePlatformCoreAdmission, composePlatformCoreManagement,
   createPlatformCoreCatalogueReader, composePlatformCoreRemovalReader, composePlatformCoreManagementReads,
   composePlatformCoreScopeReader, composePlatformCoreHttpAccess, composePlatformCoreAiConfiguration, type CoreHostHttpApplication,
   createPlatformCorePackageAssemblyHttpAccess, createPlatformCoreHttpAccess, CoreHostPermissionStartup,
-  type PlatformCorePrincipalObservation, type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
+  type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
 import { readPublicSubscriptionTerm } from "@rental-os/platform-server/subscription-reader";
 import { readBoundedMedia } from "@rental-os/platform-server/media";
 import type { RegisteredCoreHttpAccess } from "@rental-os/platform-server";
@@ -54,7 +54,7 @@ export interface RentalHostAiSetup<Binding> {
   /** Versioned Core declaration from the fixed package and original contracts.
    * This does not enable a template or assign any member. */
   aiContribution?: CoreAiContribution;
-  dataPlan: CoreMysqlDataPlan;
+  dataPlan: CorePostgresDataPlan;
   /** 已选能力的原完整安装包读取器；无 AI 宿主不导入能力实现。 */
   readDataPackages(): readonly { root: string; release: CorePlatformDataCapabilityRelease }[];
   /** 完整 v2 新装/v3 存量启用核原账与后置扩展，不回退普通观察。 */
@@ -164,15 +164,13 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   const readPhasedData = phasedData && ((reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => reader === database
     ? database.$transaction(transaction => phasedData(transaction), { isolationLevel: "RepeatableRead", timeout: 30_000 })
     : phasedData(reader));
-  let bindObservation: ReturnType<typeof createMysqlCoreDeploymentObservationFactory> | undefined;
-  const observation = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => {
-    if (readPhasedData) return { read: () => readPhasedData(reader) };
-    // 旧库桥接在普通请求中只选择自己的观察。新装计划首次用到时才校验并固定。
-    bindObservation ??= createMysqlCoreDeploymentObservationFactory({ platform: platformPlan, cores: coreDataPlans,
-      createPhysicalBatch: createMysqlPhysicalBatch,
-      ...(input.aiMode === "enabled" ? { dataCapabilities: [{ ...input.ai.dataPlan, capabilityId: "ai-native" }] } : {}) });
-    return bindObservation(reader);
-  };
+  const observation = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => readPhasedData
+    ? { read: () => readPhasedData(reader) }
+    : createPostgresCoreDeploymentObservation({
+      database: reader, platform: platformPlan,
+      cores: coreDataPlans,
+      ...(input.aiMode === "enabled" ? { dataCapabilities: [{ ...input.ai.dataPlan, capabilityId: "ai-native" }] } : {})
+    });
   const source = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => legacy
     ? { historical: legacy.observation(reader, { platform: platformPlan, rental: rentalPackage.dataPlan,
       capabilities: input.aiMode === "enabled" ? [{ id: "ai-native", plan: input.ai.dataPlan }] : [] }) }
@@ -184,7 +182,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   const catalogueForTransaction = createCoreTransactionCatalogues((transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
     bindCatalogue(source(transaction)));
   const deploymentForTransaction = (transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) => catalogueForTransaction(transaction).availability;
-  const admissionForTransaction = createMysqlCoreDeploymentAdmission;
+  const admissionForTransaction = createPostgresCoreDeploymentAdmission;
   const rental = createRentalApplication({ database, configuration, aiMode: input.aiMode,
     authSessionExtension: input.authSessionExtension,
     receiptCommitted: input.receiptCommitted,
@@ -195,11 +193,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
       database, term: dependencies.term, configuration: foundation.coreConfiguration, deploymentForTransaction, admissionForTransaction
     })
   });
-  // 联邦会话和本地会话沿同一原认证实例复验，空间成员投影仍由 Rental 单独读取。
-  const principalObservation: PlatformCorePrincipalObservation<RentalDatabaseTransaction> = {
-    read: (tx, request) => rental.authSource.readCurrentIdentityInMysqlTransaction(tx, request)
-  };
-  const platformHost = composeRentalPlatformHost<RentalDatabaseTransaction>({ database, principalObservation,
+  const platformHost = composeRentalPlatformHost<RentalDatabaseTransaction>({ database,
     users: rental.authSource, configuration: rental.foundation.coreConfiguration, term: dependencies.term,
     deploymentForTransaction,
     deployment: {
@@ -207,7 +201,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
       requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)
     }
   });
-  const bound = additional.map(item => ({ item, value: item.bind({ database, users: rental.authSource, principalObservation,
+  const bound = additional.map(item => ({ item, value: item.bind({ database, users: rental.authSource,
     resolveTransaction: (handle, scope) => {
       if (!bindings) throw new Error("Core绑定运行时尚未完成同宿主装配");
       return bindings.resolveTransaction(handle, scope);
@@ -235,7 +229,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
     readAdmission: coreId => database.$transaction(async transaction =>
       (await admissionForTransaction(transaction).readCurrent(coreId)).state, { isolationLevel: "ReadCommitted" }),
     ...(input.aiMode === "enabled" ? { aiDependencies: input.ai.removalDependencies } : {}) });
-  const selected = { ...dependencies, users: rental.authSource, principalObservation, catalogue, deploymentForTransaction };
+  const selected = { ...dependencies, users: rental.authSource, catalogue, deploymentForTransaction };
   const current = { ...selected, deployment: catalogue.availability };
   // 沿公共正式工厂保留唯一绑定实例，额外Core只能解析它实际发出的原事务句柄。
   bindings = composePlatformCoreBindings({ ...current, registrations: catalogue.registrations,
@@ -246,7 +240,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
     admission: composePlatformCoreAdmission(current), management: composePlatformCoreManagement(current), bindings,
     registered: createPlatformCoreCatalogueReader(selected), reads: composePlatformCoreManagementReads(current),
     removal: composePlatformCoreRemovalReader({ ...selected, platform: input.extendRemoval ? input.extendRemoval(originalRemoval) : originalRemoval })
-  }, session: composeRentalCoreSessionReader({ database, authSource: rental.authSource, catalogue, principalObservation }),
+  }, session: composeRentalCoreSessionReader({ database, authSource: rental.authSource, catalogue }),
   scope: composePlatformCoreScopeReader(current), http: catalogue.http, authorizeHttp: composePlatformCoreHttpAccess(selected) };
   const packages = composePlatformCorePackageAssembly({ database, users: rental.authSource, catalogue,
     audit: createPlatformCorePackageAudit<RentalDatabaseTransaction>(),

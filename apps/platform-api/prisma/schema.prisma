@@ -6,7 +6,7 @@ generator client {
 }
 
 datasource db {
-  provider = "mysql"
+  provider = "postgresql"
   url = env("DATABASE_URL")
 }
 
@@ -123,6 +123,7 @@ model OrganizationUnit {
   @@unique([tenantId, id], map: "organization_units_tenant_id_key")
   @@index([tenantId, type, status])
 
+  @@index([parentId], map: "OrganizationUnit_parentId_idx")
 }
 
 model User {
@@ -160,6 +161,8 @@ model User {
   @@unique([tenantId, id], map: "users_tenant_id_key")
   @@index([tenantId, organizationId])
 
+  @@index([organizationId], map: "User_organizationId_idx")
+  @@index([roleId], map: "User_roleId_idx")
 }
 
 model UserAppearancePreference {
@@ -201,9 +204,9 @@ model AuthLoginFailure {
   id           String   @id @default(uuid())
   loginKeyHash String   @unique(map: "auth_login_failures_login_key_hash_key") @db.Char(64)
   failureCount Int      @default(0)
-  firstFailedAt DateTime @db.DateTime(3)
-  lockedUntil  DateTime? @db.DateTime(3)
-  expiresAt    DateTime @db.DateTime(3)
+  firstFailedAt DateTime @db.Timestamp(3)
+  lockedUntil  DateTime? @db.Timestamp(3)
+  expiresAt    DateTime @db.Timestamp(3)
   revision     Int      @default(1)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -271,6 +274,7 @@ model RolePermission {
 
   @@id([roleId, permissionId])
 
+  @@index([permissionId], map: "RolePermission_permissionId_idx")
 }
 
 model TenantAppearanceProfile {
@@ -283,10 +287,10 @@ model TenantAppearanceProfile {
   /// 客户端与管理后台主色（#RRGGBB）。
   themeColor           String?  @db.VarChar(16)
   /// 旧的统一圆角（回退基准，8-40px 或 999px）。
-  adminCornerRadius    Int?     @db.UnsignedSmallInt
-  adminContainerRadius Int?     @db.UnsignedSmallInt
-  adminButtonRadius    Int?     @db.UnsignedSmallInt
-  adminInputRadius     Int?     @db.UnsignedSmallInt
+  adminCornerRadius    Int?     @db.SmallInt
+  adminContainerRadius Int?     @db.SmallInt
+  adminButtonRadius    Int?     @db.SmallInt
+  adminInputRadius     Int?     @db.SmallInt
   adminLoginJson       Json?
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
@@ -367,6 +371,8 @@ model OperationLog {
   @@index([tenantId, rentalOrderId, createdAt])
   @@index([tenantId, workspaceId, createdAt], map: "OperationLog_tenant_workspace_created_idx")
 
+  @@index([userId], map: "OperationLog_userId_idx")
+  @@index([rentalOrderId], map: "OperationLog_rentalOrderId_idx")
 }
 
 model SystemParameterSet {
@@ -419,7 +425,7 @@ model PlatformTenantCoreGrant {
   tenantId    String @map("tenant_id") @db.VarChar(200)
   coreId      String @map("core_id") @db.VarChar(64)
   state       String @db.VarChar(16)
-  revision    BigInt @db.UnsignedBigInt
+  revision    BigInt
   operationId String @map("operation_id") @db.VarChar(200)
   @@id([tenantId, coreId])
   @@map("platform_tenant_core_grants")
@@ -430,7 +436,7 @@ model PlatformMemberCoreAssignment {
   coreId      String @map("core_id") @db.VarChar(64)
   userId      String @map("user_id") @db.VarChar(200)
   state       String @db.VarChar(16)
-  revision    BigInt @db.UnsignedBigInt
+  revision    BigInt
   operationId String @map("operation_id") @db.VarChar(200)
   @@id([tenantId, coreId, userId])
   @@index([tenantId, userId], map: "platform_member_core_lookup")
@@ -457,7 +463,7 @@ model PlatformCoreBinding {
   containerType String? @map("container_type") @db.VarChar(200)
   containerId   String? @map("container_id") @db.VarChar(200)
   bindingId     String @map("binding_id") @db.VarChar(200)
-  revision      BigInt @db.UnsignedBigInt
+  revision      BigInt
   dataVersion   String @map("data_version") @db.VarChar(80)
   @@id([tenantId, coreId, scopeHash])
   @@unique([tenantId, coreId, bindingId], map: "platform_core_binding_identity")
@@ -521,6 +527,7 @@ model TenantSubscription {
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
+  @@index([commercePlanVersionId], map: "tenant_subscription_commerce_plan_idx")
   @@map("tenant_subscriptions")
 }
 
@@ -544,6 +551,7 @@ model TenantSubscriptionSegment {
   createdAt DateTime                  @default(now())
 
   @@index([tenantId, status])
+  @@index([commercePlanVersionId], map: "subscription_segment_commerce_plan_idx")
   @@map("tenant_subscription_segments")
 }
 
@@ -703,8 +711,8 @@ model CommercePlanVersion {
   policy        Json
   policyDigest  String @db.Char(64)
   publishedBy   String @db.VarChar(191)
-  publishedAt   DateTime @default(now()) @db.DateTime(3)
-  retiredAt     DateTime? @db.DateTime(3)
+  publishedAt   DateTime @default(now()) @db.Timestamp(3)
+  retiredAt     DateTime? @db.Timestamp(3)
   subscriptions TenantSubscription[]
   segments      TenantSubscriptionSegment[]
   onboardings   CommerceOnboarding[]
@@ -725,7 +733,7 @@ model CommerceOperatorConfig {
   settings          Json
   sealedCredentials String @db.Text
   createdBy         String @db.VarChar(191)
-  createdAt         DateTime @default(now()) @db.DateTime(3)
+  createdAt         DateTime @default(now()) @db.Timestamp(3)
   onboardings       CommerceOnboarding[]
   payments          CommercePayment[]
   webhookReceipts   CommerceWebhookReceipt[]
@@ -752,16 +760,19 @@ model CommerceOnboarding {
   config            CommerceOperatorConfig @relation(fields: [configId], references: [id], map: "commerce_onboarding_config_fkey")
   state             String @db.VarChar(32)
   delivery          String @db.VarChar(32)
-  expiresAt         DateTime @db.DateTime(3)
-  verifiedAt        DateTime? @db.DateTime(3)
-  completedAt       DateTime? @db.DateTime(3)
+  expiresAt         DateTime @db.Timestamp(3)
+  verifiedAt        DateTime? @db.Timestamp(3)
+  completedAt       DateTime? @db.Timestamp(3)
   tenantId          String? @db.VarChar(191)
   tenant            Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict, map: "commerce_onboarding_tenant_fkey")
   userId            String? @db.VarChar(191)
-  createdAt         DateTime @default(now()) @db.DateTime(3)
+  createdAt         DateTime @default(now()) @db.Timestamp(3)
 
   @@index([state, expiresAt], map: "commerce_onboarding_expiry_idx")
   @@index([tenantCode, state, expiresAt], map: "commerce_onboarding_tenant_code_idx")
+  @@index([planVersionId], map: "commerce_onboarding_plan_idx")
+  @@index([configId], map: "commerce_onboarding_config_idx")
+  @@index([tenantId], map: "commerce_onboarding_tenant_idx")
   @@map("commerce_onboardings")
 }
 
@@ -779,9 +790,9 @@ model CommerceInvoice {
   currency       String @db.Char(3)
   state          String @db.VarChar(32)
   createdBy      String @db.VarChar(191)
-  createdAt      DateTime @default(now()) @db.DateTime(3)
-  paidAt         DateTime? @db.DateTime(3)
-  appliedAt      DateTime? @db.DateTime(3)
+  createdAt      DateTime @default(now()) @db.Timestamp(3)
+  paidAt         DateTime? @db.Timestamp(3)
+  appliedAt      DateTime? @db.Timestamp(3)
   subscriptionEventId String? @db.VarChar(191)
   resolution     Json?
   payments       CommercePayment[]
@@ -789,6 +800,7 @@ model CommerceInvoice {
   @@unique([tenantId, operationKey], map: "commerce_invoice_operation_key")
   @@unique([tenantId, id], map: "commerce_invoice_tenant_id_key")
   @@index([tenantId, createdAt, id], map: "commerce_invoice_tenant_idx")
+  @@index([planVersionId], map: "commerce_invoice_plan_idx")
   @@map("commerce_invoices")
 }
 
@@ -813,9 +825,9 @@ model CommercePayment {
   checkoutUrl      String? @db.VarChar(2048)
   reason           String? @db.VarChar(512)
   createdBy        String @db.VarChar(191)
-  createdAt        DateTime @default(now()) @db.DateTime(3)
-  dispatchedAt     DateTime? @db.DateTime(3)
-  confirmedAt      DateTime? @db.DateTime(3)
+  createdAt        DateTime @default(now()) @db.Timestamp(3)
+  dispatchedAt     DateTime? @db.Timestamp(3)
+  confirmedAt      DateTime? @db.Timestamp(3)
   refunds          CommerceRefund[]
 
   @@unique([tenantId, operationKey], map: "commerce_payment_operation_key")
@@ -843,9 +855,9 @@ model CommerceRefund {
   reason           String @db.VarChar(512)
   policyVersion    String @db.VarChar(64)
   createdBy        String @db.VarChar(191)
-  createdAt        DateTime @default(now()) @db.DateTime(3)
-  dispatchedAt     DateTime? @db.DateTime(3)
-  confirmedAt      DateTime? @db.DateTime(3)
+  createdAt        DateTime @default(now()) @db.Timestamp(3)
+  dispatchedAt     DateTime? @db.Timestamp(3)
+  confirmedAt      DateTime? @db.Timestamp(3)
 
   @@unique([tenantId, operationKey], map: "commerce_refund_operation_key")
   @@index([tenantId, paymentId, createdAt], map: "commerce_refund_payment_idx")
@@ -860,8 +872,8 @@ model CommerceWebhookReceipt {
   bodyDigest String @db.Char(64)
   objectId   String @db.VarChar(191)
   state      String @db.VarChar(32)
-  receivedAt DateTime @default(now()) @db.DateTime(3)
-  processedAt DateTime? @db.DateTime(3)
+  receivedAt DateTime @default(now()) @db.Timestamp(3)
+  processedAt DateTime? @db.Timestamp(3)
 
   @@id([configId, eventId])
   @@map("commerce_webhook_receipts")
@@ -872,14 +884,15 @@ model CommerceUsagePeriod {
   tenantId      String @db.VarChar(191)
   tenant        Tenant @relation(fields: [tenantId], references: [id], map: "commerce_usage_period_tenant_fkey")
   meterCode     String @db.VarChar(96)
-  periodStart   DateTime @db.DateTime(3)
-  periodEnd     DateTime @db.DateTime(3)
+  periodStart   DateTime @db.Timestamp(3)
+  periodEnd     DateTime @db.Timestamp(3)
   planVersionId String @db.VarChar(191)
   planVersion   CommercePlanVersion @relation(fields: [planVersionId], references: [id], map: "commerce_usage_period_plan_fkey")
   used          BigInt @default(0)
-  closedAt      DateTime? @db.DateTime(3)
+  closedAt      DateTime? @db.Timestamp(3)
 
   @@id([tenantId, meterCode, periodStart])
+  @@index([planVersionId], map: "commerce_usage_period_plan_idx")
   @@map("commerce_usage_periods")
 }
 
@@ -895,14 +908,15 @@ model CommerceUsageEntry {
   planVersionId String @db.VarChar(191)
   planVersion   CommercePlanVersion @relation(fields: [planVersionId], references: [id], map: "commerce_usage_entry_plan_fkey")
   reason        String? @db.VarChar(512)
-  occurredAt    DateTime @db.DateTime(3)
-  periodStart   DateTime @db.DateTime(3)
+  occurredAt    DateTime @db.Timestamp(3)
+  periodStart   DateTime @db.Timestamp(3)
   adjustmentOf  String? @db.VarChar(191)
-  recordedAt    DateTime @default(now()) @db.DateTime(3)
+  recordedAt    DateTime @default(now()) @db.Timestamp(3)
 
   @@id([tenantId, meterCode, sourceId])
   @@index([tenantId, meterCode, periodStart], map: "commerce_usage_entry_period_idx")
   @@index([tenantId, meterCode, adjustmentOf], map: "commerce_usage_entry_adjustment_idx")
+  @@index([planVersionId], map: "commerce_usage_entry_plan_idx")
   @@map("commerce_usage_entries")
 }
 
@@ -913,8 +927,8 @@ model CommerceServiceOccupancy {
   source     String @db.VarChar(64)
   subjectId  String @db.VarChar(191)
   active     Boolean @default(true)
-  acquiredAt DateTime @default(now()) @db.DateTime(3)
-  releasedAt DateTime? @db.DateTime(3)
+  acquiredAt DateTime @default(now()) @db.Timestamp(3)
+  releasedAt DateTime? @db.Timestamp(3)
 
   @@id([tenantId, source, subjectId])
   @@index([tenantId, active], map: "commerce_service_occupancy_active_idx")
@@ -1109,9 +1123,9 @@ model AutomationEvent {
   handoff          String   @db.VarChar(32)
   receiptReference String?  @db.VarChar(191)
   state            String   @db.VarChar(32)
-  occurredAt       DateTime @db.DateTime(3)
-  recordedAt       DateTime @default(now()) @db.DateTime(3)
-  replayUntil      DateTime @db.DateTime(3)
+  occurredAt       DateTime @db.Timestamp(3)
+  recordedAt       DateTime @default(now()) @db.Timestamp(3)
+  replayUntil      DateTime @db.Timestamp(3)
   executions       AutomationExecution[]
 
   @@id([tenantId, id])
@@ -1156,12 +1170,12 @@ model AutomationRule {
   draft            Json
   createdBy        String @db.VarChar(191)
   updatedBy        String @db.VarChar(191)
-  scheduleCursor   DateTime? @db.DateTime(3)
-  lastClaimedAt    DateTime @default(now()) @db.DateTime(3)
-  rateWindowStart  DateTime? @db.DateTime(3)
+  scheduleCursor   DateTime? @db.Timestamp(3)
+  lastClaimedAt    DateTime @default(now()) @db.Timestamp(3)
+  rateWindowStart  DateTime? @db.Timestamp(3)
   rateCount        Int @default(0)
-  createdAt        DateTime @default(now()) @db.DateTime(3)
-  updatedAt        DateTime @updatedAt @db.DateTime(3)
+  createdAt        DateTime @default(now()) @db.Timestamp(3)
+  updatedAt        DateTime @updatedAt @db.Timestamp(3)
   versions         AutomationRuleVersion[]
 
   @@id([tenantId, id])
@@ -1179,7 +1193,7 @@ model AutomationRuleVersion {
   definition     Json
   definitionHash String @db.Char(64)
   delegateUserId String @db.VarChar(191)
-  publishedAt    DateTime @default(now()) @db.DateTime(3)
+  publishedAt    DateTime @default(now()) @db.Timestamp(3)
   executions     AutomationExecution[]
 
   @@id([tenantId, ruleId, version])
@@ -1199,11 +1213,11 @@ model AutomationExecution {
   actionKey         String @unique(map: "automation_execution_action_key") @db.VarChar(128)
   eventId           String? @db.VarChar(128)
   event             AutomationEvent? @relation(fields: [tenantId, eventId], references: [tenantId, id], onDelete: Restrict, map: "automation_executions_event_fkey")
-  scheduledFor      DateTime? @db.DateTime(3)
+  scheduledFor      DateTime? @db.Timestamp(3)
   fence             Int @default(0)
   claimToken        String? @db.Char(64)
-  leaseUntil        DateTime? @db.DateTime(3)
-  dispatchedAt      DateTime? @db.DateTime(3)
+  leaseUntil        DateTime? @db.Timestamp(3)
+  dispatchedAt      DateTime? @db.Timestamp(3)
   reason            String @db.VarChar(40)
   preparationHash   String? @db.Char(64)
   approvalReference String? @db.VarChar(191)
@@ -1213,6 +1227,7 @@ model AutomationExecution {
 
   @@unique([tenantId, ruleId, ruleVersion, triggerKey], map: "automation_execution_trigger_key")
   @@index([tenantId, leaseUntil, id], map: "automation_execution_lease_idx")
+  @@index([tenantId, eventId], map: "automation_executions_event_idx")
   @@map("automation_executions")
 }
 
@@ -1229,7 +1244,7 @@ model CollaborationMapping {
   revision Int
   active Boolean
   value Json
-  updatedAt DateTime @db.DateTime(3)
+  updatedAt DateTime @db.Timestamp(3)
   versions CollaborationMappingVersion[]
 
   @@id([tenantId, id])
@@ -1248,7 +1263,7 @@ model CollaborationMappingVersion {
   actorId String @db.VarChar(191)
   fingerprint String @db.Char(64)
   value Json
-  createdAt DateTime @db.DateTime(3)
+  createdAt DateTime @db.Timestamp(3)
 
   @@id([tenantId, mappingId, revision])
   @@unique([tenantId, operationId], map: "collaboration_mapping_operation_key")
@@ -1269,7 +1284,7 @@ model CollaborationRun {
   revision Int
   status String @db.VarChar(32)
   value Json
-  updatedAt DateTime @db.DateTime(3)
+  updatedAt DateTime @db.Timestamp(3)
   steps CollaborationStep[]
 
   @@id([tenantId, id])
@@ -1297,7 +1312,7 @@ model CollaborationStep {
 model AutomationTenant {
   tenantId      String @id @db.VarChar(191)
   tenant        Tenant @relation(fields: [tenantId], references: [id], map: "automation_tenants_tenant_fkey")
-  lastClaimedAt DateTime @db.DateTime(3)
+  lastClaimedAt DateTime @db.Timestamp(3)
   paused        Boolean @default(false)
 
   @@index([paused, lastClaimedAt, tenantId], map: "automation_tenant_fair_idx")
@@ -1318,11 +1333,11 @@ model TenantOperatorInvitation {
   accessSnapshot  Json
   dispatchId      String   @db.VarChar(191)
   status          String   @default("pending") @db.VarChar(20)
-  expiresAt       DateTime @db.DateTime(3)
-  acceptedAt      DateTime? @db.DateTime(3)
+  expiresAt       DateTime @db.Timestamp(3)
+  acceptedAt      DateTime? @db.Timestamp(3)
   acceptedUserId  String?  @db.VarChar(191)
-  createdAt       DateTime @default(now()) @db.DateTime(3)
-  updatedAt       DateTime @updatedAt @db.DateTime(3)
+  createdAt       DateTime @default(now()) @db.Timestamp(3)
+  updatedAt       DateTime @updatedAt @db.Timestamp(3)
 
   @@unique([tenantId, idempotencyKey], map: "tenant_operator_invitations_idempotency_key")
   @@index([tenantId, email, status], map: "tenant_operator_invitations_email_idx")
@@ -1338,12 +1353,12 @@ model TenantSupportMailbox {
   configId           String @db.VarChar(191)
   mailboxFingerprint String @db.Char(64)
   uidValidity        String? @db.VarChar(64)
-  lastUid            BigInt @default(0) @db.UnsignedBigInt
-  lastSyncedAt       DateTime? @db.DateTime(3)
+  lastUid            BigInt @default(0)
+  lastSyncedAt       DateTime? @db.Timestamp(3)
   leaseToken         String? @db.VarChar(64)
-  leaseUntil         DateTime? @db.DateTime(3)
-  createdAt          DateTime @default(now()) @db.DateTime(3)
-  updatedAt          DateTime @updatedAt @db.DateTime(3)
+  leaseUntil         DateTime? @db.Timestamp(3)
+  createdAt          DateTime @default(now()) @db.Timestamp(3)
+  updatedAt          DateTime @updatedAt @db.Timestamp(3)
 
   @@unique([tenantId, configId, mailboxFingerprint], map: "tenant_support_mailbox_source_key")
   @@map("tenant_support_mailboxes")
@@ -1357,16 +1372,16 @@ model TenantSupportEmail {
   configId           String @db.VarChar(191)
   mailboxFingerprint String @db.Char(64)
   uidValidity        String @db.VarChar(64)
-  uid                BigInt @db.UnsignedBigInt
+  uid                BigInt
   senderEmail        String @db.VarChar(320)
   senderName         String @db.VarChar(191)
   recipient          String @db.VarChar(1000)
   subject            String @db.VarChar(500)
-  bodyText           String @db.MediumText
+  bodyText           String @db.Text
   attachments        Json
   messageId          String? @db.VarChar(191)
-  receivedAt         DateTime @db.DateTime(3)
-  createdAt          DateTime @default(now()) @db.DateTime(3)
+  receivedAt         DateTime @db.Timestamp(3)
+  createdAt          DateTime @default(now()) @db.Timestamp(3)
 
   @@unique([tenantId, configId, mailboxFingerprint, uidValidity, uid], map: "tenant_support_email_uid_key")
   @@index([tenantId, receivedAt], map: "tenant_support_email_received_idx")
@@ -1384,7 +1399,7 @@ model DemoRequest {
   company      String   @default("") @db.VarChar(120)
   message      String   @db.Text
   language     String   @db.VarChar(8)
-  createdAt    DateTime @default(now()) @db.DateTime(3)
+  createdAt    DateTime @default(now()) @db.Timestamp(3)
 
   @@index([createdAt, id])
   @@map("platform_demo_requests")
@@ -1412,10 +1427,10 @@ model ServiceIdentity {
   ownerUserId String @db.VarChar(191)
   revision Int
   scopes Json
-  expiresAt DateTime @db.DateTime(3)
-  revokedAt DateTime? @db.DateTime(3)
-  createdAt DateTime @db.DateTime(3)
-  updatedAt DateTime @db.DateTime(3)
+  expiresAt DateTime @db.Timestamp(3)
+  revokedAt DateTime? @db.Timestamp(3)
+  createdAt DateTime @db.Timestamp(3)
+  updatedAt DateTime @db.Timestamp(3)
   @@id([id])
   @@unique([tenantId,id], map: "service_identities_tenant_id")
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, map: "service_identities_tenant_fkey")
@@ -1423,6 +1438,7 @@ model ServiceIdentity {
   credentials ServiceIdentityCredential[]
   webhookConnections WebhookConnection[]
   @@index([tenantId, revokedAt, expiresAt, id], map: "service_identities_expiry_idx")
+  @@index([tenantId, ownerUserId], map: "service_identities_owner_idx")
   @@map("service_identities")
 }
 
@@ -1431,10 +1447,10 @@ model ServiceIdentityCredential {
   tenantId String @db.VarChar(191)
   serviceId String @db.VarChar(36)
   tokenHash String @db.VarChar(64)
-  expiresAt DateTime @db.DateTime(3)
-  revokedAt DateTime? @db.DateTime(3)
-  createdAt DateTime @db.DateTime(3)
-  lastUsedAt DateTime? @db.DateTime(3)
+  expiresAt DateTime @db.Timestamp(3)
+  revokedAt DateTime? @db.Timestamp(3)
+  createdAt DateTime @db.Timestamp(3)
+  lastUsedAt DateTime? @db.Timestamp(3)
   @@id([id])
   @@unique([tokenHash], map: "service_identity_credentials_token_hash")
   @@index([tenantId,serviceId], map: "service_identity_credentials_service_keys")
@@ -1451,8 +1467,8 @@ model FederationProvider {
   enabled Boolean
   revision Int
   version Int
-  createdAt DateTime @db.DateTime(3)
-  updatedAt DateTime @db.DateTime(3)
+  createdAt DateTime @db.Timestamp(3)
+  updatedAt DateTime @db.Timestamp(3)
   @@id([id])
   @@unique([tenantId,id], map: "federation_providers_tenant_id")
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, map: "federation_providers_tenant_fkey")
@@ -1472,8 +1488,8 @@ model FederationProviderVersion {
   configurationHash String @db.VarChar(64)
   credentialsEncrypted String @db.Text
   sessionSeconds Int
-  metadataExpiresAt DateTime @db.DateTime(3)
-  createdAt DateTime @db.DateTime(3)
+  metadataExpiresAt DateTime @db.Timestamp(3)
+  createdAt DateTime @db.Timestamp(3)
   @@id([tenantId,providerId,version])
   provider FederationProvider @relation(fields: [tenantId, providerId], references: [tenantId, id], onDelete: Restrict, map: "federation_versions_provider_fkey")
   flows FederationFlow[]
@@ -1491,8 +1507,8 @@ model FederationBinding {
   userId String @db.VarChar(191)
   revision Int
   enabled Boolean
-  createdAt DateTime @db.DateTime(3)
-  revokedAt DateTime? @db.DateTime(3)
+  createdAt DateTime @db.Timestamp(3)
+  revokedAt DateTime? @db.Timestamp(3)
   @@id([id])
   @@unique([tenantId,providerId,subjectHash], map: "federation_bindings_stable_subject")
   @@index([tenantId,userId], map: "federation_bindings_member")
@@ -1512,14 +1528,14 @@ model FederationFlow {
   browserHash String @db.VarChar(64)
   stateHash String @db.VarChar(64)
   privateEncrypted String @db.Text
-  expiresAt DateTime @db.DateTime(3)
-  consumedAt DateTime? @db.DateTime(3)
+  expiresAt DateTime @db.Timestamp(3)
+  consumedAt DateTime? @db.Timestamp(3)
   ticketHash String? @db.VarChar(64)
-  ticketExpiresAt DateTime? @db.DateTime(3)
-  ticketConsumedAt DateTime? @db.DateTime(3)
+  ticketExpiresAt DateTime? @db.Timestamp(3)
+  ticketConsumedAt DateTime? @db.Timestamp(3)
   bindingId String? @db.VarChar(36)
-  authenticatedAt DateTime? @db.DateTime(3)
-  createdAt DateTime @db.DateTime(3)
+  authenticatedAt DateTime? @db.Timestamp(3)
+  createdAt DateTime @db.Timestamp(3)
   @@id([id])
   @@unique([ticketHash], map: "federation_flows_ticket")
   @@index([expiresAt], map: "federation_flows_expiry")
@@ -1527,6 +1543,8 @@ model FederationFlow {
   provider FederationProviderVersion @relation(fields: [tenantId, providerId, providerVersion], references: [tenantId, providerId, version], onDelete: Restrict, map: "federation_flows_version_fkey")
   binding FederationBinding? @relation(fields: [tenantId, bindingId], references: [tenantId, id], onDelete: Restrict, map: "federation_flows_binding_fkey")
   @@index([tenantId, expiresAt, id], map: "federation_flows_tenant_expiry_idx")
+  @@index([tenantId, providerId, providerVersion], map: "federation_flows_version_idx")
+  @@index([tenantId, bindingId], map: "federation_flows_binding_idx")
   @@map("federation_flows")
 }
 
@@ -1537,7 +1555,7 @@ model FederationSession {
   providerVersion Int
   bindingId String @db.VarChar(36)
   bindingRevision Int
-  expiresAt DateTime @db.DateTime(3)
+  expiresAt DateTime @db.Timestamp(3)
   @@id([sessionId])
   @@index([tenantId,providerId], map: "federation_sessions_provider")
   @@index([tenantId,bindingId], map: "federation_sessions_binding")
@@ -1545,6 +1563,7 @@ model FederationSession {
   provider FederationProviderVersion @relation(fields: [tenantId, providerId, providerVersion], references: [tenantId, providerId, version], onDelete: Restrict, map: "federation_sessions_version_fkey")
   binding FederationBinding @relation(fields: [tenantId, bindingId], references: [tenantId, id], onDelete: Restrict, map: "federation_sessions_binding_fkey")
   @@index([tenantId, expiresAt, sessionId], map: "federation_sessions_expiry_idx")
+  @@index([tenantId, providerId, providerVersion], map: "federation_sessions_version_idx")
   @@map("federation_sessions")
 }
 
@@ -1563,11 +1582,12 @@ model FederationReplay {
   providerId String @db.VarChar(36)
   keyHash String @db.VarChar(64)
   value String @db.VarChar(4096)
-  expiresAt DateTime @db.DateTime(3)
+  expiresAt DateTime @db.Timestamp(3)
   @@id([tenantId,keyHash])
   @@index([expiresAt], map: "federation_replay_expiry")
   provider FederationProvider @relation(fields: [tenantId, providerId], references: [tenantId, id], onDelete: Restrict, map: "federation_replay_provider_fkey")
   @@index([tenantId, expiresAt, keyHash], map: "federation_replay_tenant_expiry_idx")
+  @@index([tenantId, providerId], map: "federation_replay_provider_idx")
   @@map("federation_replay")
 }
 
@@ -1580,13 +1600,14 @@ model WebhookConnection {
   version Int
   enabled Boolean
   direction String @db.VarChar(8)
-  createdAt DateTime @db.DateTime(3)
-  updatedAt DateTime @db.DateTime(3)
+  createdAt DateTime @db.Timestamp(3)
+  updatedAt DateTime @db.Timestamp(3)
   @@id([id])
   @@unique([tenantId,id], map: "webhook_connections_tenant_id")
   service ServiceIdentity @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict, map: "webhook_connections_service_fkey")
   versions WebhookConnectionVersion[]
   @@index([tenantId, enabled, direction, id], map: "webhook_connections_outbound_idx")
+  @@index([tenantId, serviceId], map: "webhook_connections_service_idx")
   @@map("webhook_connections")
 }
 
@@ -1598,8 +1619,8 @@ model WebhookConnectionVersion {
   configurationHash String @db.VarChar(64)
   keyId String @db.VarChar(36)
   keysEncrypted String @db.Text
-  previousKeyUntil DateTime? @db.DateTime(3)
-  createdAt DateTime @db.DateTime(3)
+  previousKeyUntil DateTime? @db.Timestamp(3)
+  createdAt DateTime @db.Timestamp(3)
   @@id([tenantId,connectionId,version])
   connection WebhookConnection @relation(fields: [tenantId, connectionId], references: [tenantId, id], onDelete: Restrict, map: "webhook_versions_connection_fkey")
   deliveries WebhookDelivery[]
@@ -1616,15 +1637,15 @@ model WebhookDelivery {
   state String @db.VarChar(24)
   attempt Int
   claimToken String? @db.VarChar(36)
-  leaseUntil DateTime? @db.DateTime(3)
-  nextAttemptAt DateTime? @db.DateTime(3)
-  expiresAt DateTime @db.DateTime(3)
+  leaseUntil DateTime? @db.Timestamp(3)
+  nextAttemptAt DateTime? @db.Timestamp(3)
+  expiresAt DateTime @db.Timestamp(3)
   payloadHash String? @db.VarChar(64)
   lastStatus Int?
   reason String @db.VarChar(80)
   originalReceiptId String? @db.VarChar(36)
-  finishedAt DateTime? @db.DateTime(3)
-  createdAt DateTime @db.DateTime(3)
+  finishedAt DateTime? @db.Timestamp(3)
+  createdAt DateTime @db.Timestamp(3)
   originalResult Json?
   @@id([id])
   @@unique([tenantId,connectionId,targetVersion,eventId], map: "webhook_deliveries_event_delivery")
@@ -1647,15 +1668,16 @@ model WebhookReceipt {
   envelopeEncrypted String @db.Text
   originalKey String @db.VarChar(191)
   state String @db.VarChar(24)
-  dispatchedAt DateTime? @db.DateTime(3)
+  dispatchedAt DateTime? @db.Timestamp(3)
   result Json?
-  receivedAt DateTime @db.DateTime(3)
-  finishedAt DateTime? @db.DateTime(3)
+  receivedAt DateTime @db.Timestamp(3)
+  finishedAt DateTime? @db.Timestamp(3)
   @@id([id])
   @@unique([tenantId,connectionId,deliveryId], map: "webhook_receipts_delivery")
   @@unique([tenantId,connectionId,eventId], map: "webhook_receipts_event_acceptance")
   @@unique([originalKey], map: "webhook_receipts_original_action")
   connection WebhookConnectionVersion @relation(fields: [tenantId, connectionId, targetVersion], references: [tenantId, connectionId, version], onDelete: Restrict, map: "webhook_receipts_version_fkey")
   @@index([tenantId, finishedAt, id], map: "webhook_receipts_retention_idx")
+  @@index([tenantId, connectionId, targetVersion], map: "webhook_receipts_version_idx")
   @@map("webhook_receipts")
 }

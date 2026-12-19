@@ -95,6 +95,7 @@ export function createOriginalMcpCatalogGoalIntentAuthority(mcp: {
         || required.some(v => !current.scopes.includes(v))) throw fail();
       const p = await identity.current(browser,sql,stop); if (!p || !isDeepStrictEqual(p,located.p) || !own(p,located.g) || stop.aborted) throw fail();
       const result = await withPrincipal(sql,() => binding(current.id,tx,stop),stop,resolve => withCatalog(parsed.data.limit,resolve,async who => {
+        if (who.kind === 'service' || !who.userId) throw fail();
         const read = async (lease?: OriginalMcpCoreLease) => {
         const g = await goals.readOwnerIn(p,sql,stop); if (!g || !isDeepStrictEqual(g,located.g) || stop.aborted) throw fail();
         const authorityHash = originalMcpCatalogGoalAuthorityHash({ ...who,grantId:current.id,grantRevision:current.revision },policyVersion);

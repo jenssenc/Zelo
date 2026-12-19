@@ -118,7 +118,9 @@ export const connection: RentalClientHostConfiguration = {
 
 ## 独立 Web 宿主 CI
 
-[zelo-client-ci.yml](../../.github/workflows/zelo-client-ci.yml) 固定 Node `24.13.0`、原 MySQL `8.4` 镜像摘要及 runner 预装的配套 Chrome/ChromeDriver，直接使用 W3C WebDriver，没有新增测试脚本或框架。独立源码 job 沿上述公开准备入口，对四端逐个执行原锁安装、必要类型和构建，每次输出只含一个端；它使用当前客户端提交所含的底座源码，不启动 API、数据库或浏览器，不能计为目标宿主通过。
+本节保留固定双仓来源的历史 CI 定义与结果，原 MySQL 8.4 已归档。当前 PostgreSQL 17 同仓候选由[现行工作流](../../.github/workflows/zelo-client-ci.yml)另行核收，不能沿用旧库实测或只修改数据库 URL 判定通过。
+
+[历史工作流 2d63de22](https://github.com/JinPen-G/Zelo/blob/2d63de22ac2ddde8f35f5e338e19ea7fec851f17/.github/workflows/zelo-client-ci.yml) 固定 Node `24.13.0`、原 MySQL `8.4` 镜像摘要及 runner 预装的配套 Chrome/ChromeDriver，直接使用 W3C WebDriver，没有新增测试脚本或框架。独立源码 job 沿上述公开准备入口，对四端逐个执行原锁安装、必要类型和构建，每次输出只含一个端；它使用当前客户端提交所含的底座源码，不启动 API、数据库或浏览器，不能计为目标宿主通过。
 
 中文截图使用 [Noto Sans CJK SC](https://github.com/notofonts/noto-cjk/tree/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans) 固定字体，许可证为同源 SIL OFL 1.1；字体和许可证下载后核 SHA-256，只在本 job 的任务字体目录与 Fontconfig 缓存使用，随任务清理，不进入模板发行包。缺字截图不能作为可读的中文界面证据。
 
@@ -153,6 +155,8 @@ API 新装输入是 Zelo `5a6bbbf7593414a122a060018cb1abd87f1c20bf` 与 [Rental 
 该 CI 租户的营业规则是通过原草稿和发布入口保存的明确业务配置，不覆盖现存租户或修改品类。取消费用与资格、确认付款门槛、库存及服务状态均由原服务核定。跨租户对象拒绝、切身份/已验证地点后的在途隔离也须使用这些原对象，不用空页或离线替身替代。
 
 ## 实际验证范围
+
+以下仅为原 MySQL 8.4 已归档环境的固定历史证据，保留本节原完整 SHA 和 CI 结果；它们不证明当前 PostgreSQL 17、微信真机或正式发布已通过。
 
 完整 Web 证据来自 [CI 46144031798](https://github.com/JinPen-G/Zelo/actions/runs/46144031798)：客户端 `8f9ea00e5ef4f318dc1bfd126be923c0b3fb27fd`，实际测试合并提交 `a7c9fdfcd6d23171353d4f10b46de4bb5846f0cb`，底座 `5a6bbbf7593414a122a060018cb1abd87f1c20bf`，Rental `2457a57b26fabe6c5d04bfb58250dabbc9a22195`。四端独立构建、组合前检、真实 Web 三项 job 及清理均成功；同提交零 Core/公共 AI、生成器 CI 也成功。它不覆盖此后提交或微信宿主。
 

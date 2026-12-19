@@ -23,8 +23,47 @@ async function invitations(store: MultimodalRepository, value: OrderDocument) {
 export function createOrderCommunicationSources(service: () => MultimodalOrdersService): Pick<CommunicationSources, "event" | "business"> {
   return {
     async business(context, enterpriseId, customerId, source) {
-      const current = orderContext(context), value = await current.store.orders.get("order", source.id);
-      if (!value || value.tenantId !== current.access.tenantId || value.enterpriseId !== enterpriseId || customerId !== null && value.customerId !== customerId
+      const current = orderContext(context), store = context.store as MultimodalRepository, access = context.access as MultimodalAccess;
+      if (source.kind === "statement") {
+        const statement = await store.settlements.statement(enterpriseId, source.id);
+        if (!statement || statement.id !== source.id || statement.tenantId !== access.tenantId
+          || statement.enterpriseId !== enterpriseId || statement.direction !== "receivable" || !statement.lines.length
+          || customerId !== null && statement.counterpartyId !== customerId) denied();
+        if (current.principal.audience === "client") {
+          if (statement!.state === "draft" || customerId === null || statement!.counterpartyId !== customerId
+            || !access.settlementPermissions?.includes("settlements:self")) denied();
+          const clientCustomerId = customerId!;
+          const party = await store.directory.party(enterpriseId, clientCustomerId);
+          const members = await store.directory.customerMembers(enterpriseId, clientCustomerId);
+          if (!party || party.tenantId !== access.tenantId || party.enterpriseId !== enterpriseId
+            || party.kind !== "customer" || party.state === "deleted"
+            || !members.some(row => row.active && row.userId === access.userId)) denied();
+        }
+        const audience = current.principal.audience === "client" ? "customer" : "enterprise";
+        const seen = new Set<string>();
+        for (const line of statement!.lines) {
+          const charge = await store.settlements.charge(enterpriseId, line.chargeId);
+          if (!charge || charge.id !== line.chargeId || charge.tenantId !== access.tenantId
+            || charge.enterpriseId !== enterpriseId || charge.counterpartyId !== statement!.counterpartyId
+            || charge.direction !== "receivable" || charge.state !== "confirmed") denied();
+          const targets = [charge!.business];
+          const snapshot = statement!.chargeSnapshots.find(row => row.chargeId === line.chargeId);
+          if (snapshot) targets.push(snapshot.business);
+          for (const target of targets) {
+            const key = `${target.kind}:${target.id}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const order = await store.orders.get("order", target.id);
+            if (!order || order.tenantId !== access.tenantId || order.enterpriseId !== enterpriseId
+              || order.customerId !== statement!.counterpartyId
+              || (target.kind === "service") !== (order.kind === "service")) denied();
+            await service().assertReadIn(current, { kind: "order", value: order! }, audience, enterpriseId);
+          }
+        }
+        return;
+      }
+      const value = await store.orders.get("order", source.id);
+      if (!value || value.tenantId !== access.tenantId || value.enterpriseId !== enterpriseId || customerId !== null && value.customerId !== customerId
         || (source.kind === "service") !== (value.kind === "service")) denied();
       await service().assertReadIn(current, { kind: "order", value: value! }, current.principal.audience === "client" ? "customer" : "enterprise", enterpriseId);
     },

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { AiTextCapabilityHttpResponsesDraft } from '@rental-os/shared';
 import { runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskRepositoryError } from './ai-task.repository';
 import { AiTaskCurrentIdentityAuthority } from './task-current-identity.authority';

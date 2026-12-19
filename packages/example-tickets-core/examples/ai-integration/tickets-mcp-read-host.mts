@@ -105,8 +105,8 @@ export function createTicketsMcpReadHost(input: { database: PrismaClient; tenant
     return { ...body, target };
   }
   async function checkBudget(native: Tx, goal: Goal) {
-    const rows = await native.$queryRaw<unknown[]>`SELECT goalId, grantId, bindingHash, recordJson, revision, consumedCalls, consumedActiveMs, reservedActiveMs, concurrentReads
-      FROM mcp_read_goal_budgets WHERE goalId = ${goal.target.goalId} FOR UPDATE`;
+    const rows = await native.$queryRaw<unknown[]>`SELECT "goalId", "grantId", "bindingHash", "recordJson", "revision", "consumedCalls", "consumedActiveMs", "reservedActiveMs", "concurrentReads"
+      FROM mcp_read_goal_budgets WHERE "goalId" = ${goal.target.goalId} FOR UPDATE`;
     if (rows.length > 1) throw new TicketsMcpError("unavailable");
     if (rows.length) {
       const budget = captureOriginalMcpReadBudgetSnapshot(rows[0], goal.target.goalId, goal.target);
@@ -208,15 +208,15 @@ export function createTicketsMcpReadHost(input: { database: PrismaClient; tenant
       const goal = await readGoal(native, keyFor(grant.principal)); live(signal);
       const absent = { goal: null, budget: null, calls: [], retryable: false as const, absence: "not_proof_of_no_commit" as const };
       if (!goal || goal.target.grantId !== grant.id) return absent;
-      const rows = await native.$queryRaw<unknown[]>`SELECT goalId, grantId, bindingHash, recordJson, revision, consumedCalls, consumedActiveMs, reservedActiveMs, concurrentReads
-        FROM mcp_read_goal_budgets WHERE goalId = ${goal.target.goalId} FOR UPDATE`;
+      const rows = await native.$queryRaw<unknown[]>`SELECT "goalId", "grantId", "bindingHash", "recordJson", "revision", "consumedCalls", "consumedActiveMs", "reservedActiveMs", "concurrentReads"
+        FROM mcp_read_goal_budgets WHERE "goalId" = ${goal.target.goalId} FOR UPDATE`;
       live(signal); if (rows.length > 1) throw new TicketsMcpError("unavailable");
       const goalRef = { id: goal.target.goalId, revision: goal.target.goalRevision, grantId: goal.target.grantId };
       if (!rows.length) return { ...absent, goal: goalRef };
       const budget = captureOriginalMcpReadBudgetSnapshot(rows[0], goal.target.goalId, goal.target);
       if (!equal(budget.target, goal.target)) throw new TicketsMcpError("unavailable");
-      const calls = await native.$queryRaw<Array<{ callId: string }>>`SELECT callId, goalId, grantId, callBindingHash, recordJson, state, activeMs
-        FROM mcp_read_calls WHERE goalId = ${goal.target.goalId} ORDER BY callId LIMIT 21 FOR UPDATE`;
+      const calls = await native.$queryRaw<Array<{ callId: string }>>`SELECT "callId", "goalId", "grantId", "callBindingHash", "recordJson", "state", "activeMs"
+        FROM mcp_read_calls WHERE "goalId" = ${goal.target.goalId} ORDER BY "callId" LIMIT 21 FOR UPDATE`;
       live(signal); if (calls.length > 20 || calls.length !== budget.consumedCalls) throw new TicketsMcpError("unavailable");
       return { goal: goalRef, budget: { revision: budget.revision, consumedCalls: budget.consumedCalls, consumedActiveMs: budget.consumedActiveMs,
         reservedActiveMs: budget.reservedActiveMs, concurrentReads: budget.concurrentReads }, calls: calls.map(row => {
@@ -241,7 +241,7 @@ export function createTicketsMcpReadHost(input: { database: PrismaClient; tenant
           originalInputHash: selected.inputHash, policyVersion: `tickets-summary-v1:${grant.policy.revision}` });
         goal = { ownerKey, tenantId: grant.principal.tenantId, userId: grant.principal.subjectId, target, authorityHash: selected.authorityHash };
         if (await native.$executeRaw`INSERT INTO example_tickets_mcp_goals (owner_key, id, tenant_id, user_id, record_json)
-          VALUES (${ownerKey}, ${target.goalId}, ${goal.tenantId}, ${goal.userId}, ${JSON.stringify(goal)})` !== 1) throw new TicketsMcpError("unavailable");
+          VALUES (${ownerKey}, ${target.goalId}, ${goal.tenantId}, ${goal.userId}, CAST(${JSON.stringify(goal)} AS JSONB))` !== 1) throw new TicketsMcpError("unavailable");
       }
       await checkBudget(native, goal); live(signal);
       const key = bindingKey(goal.target.goalId, tool, selected.inputHash), record = { key, goalId: goal.target.goalId,
@@ -250,7 +250,7 @@ export function createTicketsMcpReadHost(input: { database: PrismaClient; tenant
       if (prior.length > 1 || prior.length === 1 && !equal(decode(prior[0].record_json), record)) throw new TicketsMcpError("changed");
       if (!prior.length) {
         if (await native.$executeRaw`INSERT INTO example_tickets_mcp_read_bindings (binding_key, goal_id, record_json)
-          VALUES (${key}, ${goal.target.goalId}, ${JSON.stringify(record)})` !== 1) throw new TicketsMcpError("unavailable");
+          VALUES (${key}, ${goal.target.goalId}, CAST(${JSON.stringify(record)} AS JSONB))` !== 1) throw new TicketsMcpError("unavailable");
         await native.operationLog.create({ data: { id: randomUUID(), tenantId: goal.tenantId, userId: goal.userId, workspaceId: null,
           action: "example-tickets.mcp.read-authorized", detail: { bindingKey: key, goalId: goal.target.goalId, reviewHash: reviewedHash } } });
       }

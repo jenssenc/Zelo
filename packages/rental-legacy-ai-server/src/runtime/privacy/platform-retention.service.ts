@@ -1,7 +1,7 @@
 /** Original Rental and legacy host authority for the same PLATFORM retention. */
 import type { PrismaClient } from '@prisma/client';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { AiTaskRepositoryError } from '../../task-errors';
 import { fingerprint } from '../knowledge/knowledge-validation';
 import { beginPlatformAiManagementTransaction } from '../platform-management-transaction';

@@ -77,8 +77,8 @@ export function createPublicAiKnowledgeSourceReader(input: {
       await documents.load(context, source.documentId, 'snippet');
       // 当前行锁与原版本对照，避免调用方RepeatableRead快照继续读到已撤回的旧发布。
       const locked = await native.$queryRaw<Array<{ revision: number | bigint; status: string }>>`
-        SELECT revision,status FROM ai_knowledge_documents WHERE tenantId=${subject.tenantId}
-        AND workspaceId=${source.scope.workspaceId} AND id=${source.documentId} LOCK IN SHARE MODE`;
+        SELECT "revision", "status" FROM "ai_knowledge_documents" WHERE "tenantId" = ${subject.tenantId}
+        AND "workspaceId" = ${source.scope.workspaceId} AND "id" = ${source.documentId} FOR SHARE`;
       const head = await documents.load(context, source.documentId, 'snippet');
       if (locked.length !== 1 || Number(locked[0].revision) !== head.revision || locked[0].status !== 'published') throw unavailable();
       const chunk = await sources.readChunk(context, source);

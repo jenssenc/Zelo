@@ -1,6 +1,6 @@
-/** 历史快照回填的私有MySQL模型视图；表/原事务保持，当前品类绑定与唯一声明仍由Rental裁定。 */
+/** 历史快照回填的私有PostgreSQL模型视图；表/原事务保持，当前品类绑定与唯一声明仍由Rental裁定。 */
 import type { Prisma } from "@prisma/client";
-import type { RentalCategoryWriteTransaction } from "./mysql-category-write";
+import type { RentalCategoryWriteTransaction } from "./postgres-category-write";
 export type { RentalSnapshotConfig } from "./state-storage";
 
 export type RentalSnapshotBackfillTransaction = Pick<Prisma.TransactionClient,

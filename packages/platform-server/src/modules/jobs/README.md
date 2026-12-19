@@ -1,6 +1,6 @@
 # 公共异步作业台账
 
-[自动化模块](../automation/README.md)对同一 AsyncJob 做持久领取和原结果恢复。通用创建、单条运行和完成拒绝 `automation.execute`、`comment.mention` 和 `business-components.mention-reference`。到期批次跳过这些领域任务，通用列表对它们仅保留运行元数据。输入和结果从所属受权详情读取。
+[自动化模块](../automation/README.md)对同一AsyncJob做持久领取和原结果恢复。通用创建/单条运行/完成拒绝`automation.execute`和`comment.mention`，到期批次跳过两者，通用列表仅保留运行元数据；输入/结果从所属受权详情读取。
 
 `JobLedgerApplication` 与 `JobLedgerRepository` 提供原 AsyncJob 的列表、创建、读取、完成和手动运行编排。当前租户来自公共 ALS，数据由宿主的窄存储端口提供。业务结果、运行日志、批准及原结果恢复由宿主和业务 Core 的正式入口处理。[源码](job-ledger.ts)
 
@@ -23,11 +23,10 @@
 ## 字段与失败语义
 
 - SQL 列表沿原租户条件、状态升序和创建时间降序，最多返回 80 条。nullable 字段、日期、JSON 和历史状态按原投影读取。
-- 持久存储可提供 `listDueJobIds(tenantId, at)`。原 MySQL 仓储先按租户、排队状态、到期时间及领域归属筛选，再按创建时间降序、同时间编号升序取最多 10 个编号。展示列表的 80 条上限只用于列表。旧宿主缺少该读取时继续从原列表选取候选。
 - 内存任务沿原 UUID 短 ID、attempt 0 和 maxAttempts 3。SQL 短 ID 与原数据库默认字段分别保持各自规则。
 - 创建先登记 `queued` 任务，再等待原适配日志。日志失败向调用方传播，已登记任务保留在原台账，后续核对沿原任务 ID 进行。
 - 完成先按原租户与 ID 读取，再更新同一任务，SQL 尝试次数沿原原子增量。运行日志失败向调用方传播，已完成任务及结果保留在原台账。
-- 批次从同一存储来源按 `queued` 与原时间条件选取最多 10 个不同的任务 ID。每项执行前用原读取结果复核状态和批次开始时的到期条件，跳过已经完成、改期到未来或转为领域管理的任务。单项失败立即传播。跨进程领取及未知结果的核对仍由原宿主按原操作和收据处理。
+- 批次按 `queued` 与原时间条件筛选，最多 10 条逐个运行，单项失败立即传播。unknown 的核对与恢复由原宿主的可信操作和收据处理。
 - 入队日志沿原 `mock-job-runner` 与 `externalCallSkipped` 字段表示模拟登记。正式业务执行和 Provider 结果由原执行者记录。
 
 原 `runJob/runDueJobs` 与仓储 `getJob/finishJob` 委托同一公共实现。数据交换模板、文件结果和打印由原宿主供给。独立公共宿主持有 AsyncJob 模型与同字段迁移，Core 执行注册与恢复由宿主沿原权限、操作键和收据接入。[平台数据计划](../../../../../apps/platform-api/src/platform-data.ts)

@@ -15,6 +15,8 @@ export interface FileLedgerAuthority {
 
 export interface FileLedgerStorage {
   listFiles(tenantId: string, query?: FileAssetQuery, excludedScene?: string): PromiseLike<FileAssetSummary[]>;
+  /** 整次读取须保持调用方同一快照/事务；每页按id递增，200条，短页表示全部候选已读取。 */
+  scanFiles?(tenantId: string, query: FileAssetQuery, afterId: string | undefined, excludedScene?: string): PromiseLike<FileAssetSummary[]>;
   createFile(input: CreateFileAssetRequest, tenantId: string): PromiseLike<FileAssetSummary>;
 }
 
@@ -44,18 +46,6 @@ export interface FileLedgerMetadataStore {
   };
 }
 
-function simulationFile(input: CreateFileAssetRequest, tenantId: string, id: string) {
-  const { businessModule, businessType, businessId, fileName, mimeType, uploadScene, uploadedBy } = input;
-  const extension = fileName.lastIndexOf(".");
-  return {
-    id, businessModule, businessType, businessId, fileName,
-    fileExt: extension < 0 ? undefined : fileName.slice(extension + 1),
-    mimeType, sizeBytes: Math.max(0, Math.round(input.sizeBytes ?? 0)),
-    storageProvider: "local_mock", storageKey: `mock/${tenantId}/${id}/${fileName}`,
-    publicUrl: `/api/files/${id}/download`, uploadScene, uploadedBy
-  };
-}
-
 export class FileLedgerApplication {
   private readonly filesByTenant: Map<string, FileAssetSummary[]>;
   private readonly files: readonly FileAssetSummary[];
@@ -79,18 +69,29 @@ export class FileLedgerApplication {
       if (authority.authorityKey(tenantId) !== key) throw new ServiceUnavailableException("文件读取期间授权范围已变化");
       return authority.filterReadable(tenantId, candidates);
     }
-    const limit = Math.trunc(Math.min(Math.max(Number(query.limit ?? 80), 1), 200)) || 0;
-    const candidates: FileAssetSummary[] = [];
-    for (const file of this.memoryFilesForTenant(tenantId)) {
-      if (candidates.length >= limit) break;
-      if (this.participants.excludedScene && file.uploadScene === this.participants.excludedScene) continue;
-      if (query.businessModule && file.businessModule !== query.businessModule) continue;
-      if (query.businessType && file.businessType !== query.businessType) continue;
-      if (query.businessId && file.businessId !== query.businessId) continue;
-      if (query.uploadScene && file.uploadScene !== query.uploadScene) continue;
-      if (query.status && file.status !== query.status) continue;
-      candidates.push(safeFileAssetSummary(file));
-    }
+    const limit = Math.min(Math.max(Number(query.limit ?? 80), 1), 200);
+    const candidates = this.memoryFilesForTenant(tenantId)
+      .filter((file) => {
+        if (this.participants.excludedScene && file.uploadScene === this.participants.excludedScene) return false;
+        if (query.businessModule && file.businessModule !== query.businessModule) {
+          return false;
+        }
+        if (query.businessType && file.businessType !== query.businessType) {
+          return false;
+        }
+        if (query.businessId && file.businessId !== query.businessId) {
+          return false;
+        }
+        if (query.uploadScene && file.uploadScene !== query.uploadScene) {
+          return false;
+        }
+        if (query.status && file.status !== query.status) {
+          return false;
+        }
+        return true;
+      })
+      .slice(0, limit)
+      .map(safeFileAssetSummary);
     return authority.filterReadable(tenantId, candidates);
   }
 
@@ -113,12 +114,57 @@ export class FileLedgerApplication {
     return safeFileAssetSummary(created);
   }
 
+  /** 先逐件核完整范围再计数/分页，不把存储候选总数或单页长度当成获权总数。 */
+  async listFilePage(query: FileAssetQuery, page: { offset: number; limit: number }) {
+    const { authority, storage } = this.participants, { offset, limit } = page;
+    if (!authority || !storage.scanFiles || !this.participants.usePersistentStorage()) throw new ServiceUnavailableException("完整文件读取范围未配置");
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new BadRequestException("文件分页范围无效");
+    const tenantId = this.defaultTenantId, key = authority.authorityKey(tenantId), rows: FileAssetSummary[] = [];
+    let afterId: string | undefined, total = 0, scanned = 0;
+    for (;;) {
+      if (authority.authorityKey(tenantId) !== key) throw new ServiceUnavailableException("文件读取期间授权范围已变化");
+      const candidates = await storage.scanFiles(tenantId, query, afterId, this.participants.excludedScene);
+      if (candidates.length > 200 || (scanned += candidates.length) > 100000) throw new ServiceUnavailableException("文件候选范围过大或分页不完整，请缩小范围");
+      for (const file of candidates) {
+        if (!file.id || afterId && file.id <= afterId) throw new ServiceUnavailableException("文件候选分页未向前推进");
+        afterId = file.id;
+      }
+      const visible = await authority.filterReadable(tenantId, candidates), ids = new Set(candidates.map(file => file.id)), accepted = new Set<string>();
+      for (const file of visible) {
+        if (!ids.has(file.id) || accepted.has(file.id)) throw new ServiceUnavailableException("文件权威返回了范围外或重复结果");
+        accepted.add(file.id);
+      }
+      const byId = new Map(visible.map(file => [file.id, file]));
+      for (const file of candidates) if (byId.has(file.id)) {
+        if (total >= offset && rows.length < limit) rows.push(safeFileAssetSummary(byId.get(file.id)!));
+        total++;
+      }
+      if (authority.authorityKey(tenantId) !== key) throw new ServiceUnavailableException("文件读取期间授权范围已变化");
+      if (candidates.length < 200) return { rows, total, offset, limit };
+    }
+  }
+
   private createMemoryFile(input: CreateFileAssetRequest) {
     const tenantId = this.defaultTenantId;
     const fileId = `file_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const fileExt = input.fileName.includes(".")
+      ? input.fileName.split(".").pop()
+      : undefined;
     const row: FileAssetSummary = {
-      ...simulationFile(input, tenantId, fileId),
+      id: fileId,
+      businessModule: input.businessModule,
+      businessType: input.businessType,
+      businessId: input.businessId,
+      fileName: input.fileName,
+      fileExt,
+      mimeType: input.mimeType,
+      sizeBytes: Math.max(0, Math.round(input.sizeBytes ?? 0)),
+      storageProvider: "local_mock",
+      storageKey: `mock/${tenantId}/${fileId}/${input.fileName}`,
+      publicUrl: `/api/files/${fileId}/download`,
+      uploadScene: input.uploadScene,
       status: "active",
+      uploadedBy: input.uploadedBy,
       createdAt: new Date().toISOString()
     };
     this.memoryFilesForTenant(tenantId).unshift(row);
@@ -150,11 +196,26 @@ export async function createSimulationFileAsset(
 ): Promise<FileAssetSummary> {
   if (!tenantId) throw new BadRequestException("文件登记缺少当前租户");
   const fileId = `file_${Math.random().toString(36).slice(2, 10)}`;
+  const fileExt = input.fileName.includes(".")
+    ? input.fileName.split(".").pop()
+    : undefined;
   const row = await database.fileAsset.create({
     data: {
-      ...simulationFile(input, tenantId, fileId),
+      id: fileId,
       tenantId,
+      businessModule: input.businessModule,
+      businessType: input.businessType,
+      businessId: input.businessId,
+      fileName: input.fileName,
+      fileExt,
+      mimeType: input.mimeType,
+      sizeBytes: Math.max(0, Math.round(input.sizeBytes ?? 0)),
+      storageProvider: "local_mock",
+      storageKey: `mock/${tenantId}/${fileId}/${input.fileName}`,
+      publicUrl: `/api/files/${fileId}/download`,
       checksum: `mock-sha256-${Math.random().toString(36).slice(2, 10)}`,
+      uploadScene: input.uploadScene,
+      uploadedBy: input.uploadedBy,
       metadata: (input.metadata ?? {}) as { [key: string]: PlatformJsonValue | undefined }
     }
   });

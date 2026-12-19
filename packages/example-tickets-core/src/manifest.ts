@@ -4,7 +4,7 @@ import { TICKETS_CORE_ID, TICKETS_CORE_VERSION, TICKETS_DATA_VERSION, TICKETS_DA
 
 export const TICKETS_MCP_DATA_VERSION = "0.2.1";
 export const TICKETS_MCP_MIGRATION = Object.freeze({ id: "tickets.mcp-tenant", file: "migrations/002-tenant-mcp.sql",
-  sha256: "1da1049527b378e94149732f4478d7d07d1b0d7d0af01d533915d0b9fea1f2c5" });
+  sha256: "255869ae15f801c39e5a1ca4e71419d7ce24e54de464404dc0eb0939367e764d" });
 // Prisma按迁移ID生成的目录排序；新ID必须位于既有initial/mcp-tenant之后，不改原账名。
 export const TICKETS_CATEGORY_MIGRATION = Object.freeze({ id: "tickets.schema-003-category", file: "migrations/003-ticket-category.sql",
   sha256: "d33285ad7194af0dcefce2a40a37f0f4b358b5f48d14a63ef37f5f52cac7f5c8" });
@@ -42,14 +42,14 @@ export function createTicketsManifest(source: CoreManifest["source"], options: {
     scope: { kind: "tenant" },
     data: { version: options.mcp ? TICKETS_MCP_DATA_VERSION : TICKETS_DATA_VERSION,
       readable: options.mcp ? { minInclusive: "0.1.1", maxExclusive: "0.3.0" } : TICKETS_DATA_READABLE, migrations: [
-      { id: "tickets.initial", file: "migrations/001-tickets.sql", sha256: "d9abd89fed3f18c3c6c6690062b15bc30de53e04eae6f69cf049d310a24e3330" },
+      { id: "tickets.initial", file: "migrations/001-tickets.sql", sha256: "da45a445e10ef9e7f55768f6b51fe1eecbf908ea46ebf241133afb1e25ae973d" },
       ...(options.mcp ? [TICKETS_MCP_MIGRATION] : []), TICKETS_CATEGORY_MIGRATION
     ] },
     requires: options.mcp ? [{ capability: "mcp", version: { minInclusive: "0.1.3", maxExclusive: "0.2.0" } }] : [],
-    assets: ["package.json", ...["contracts", "service", "server", "manifest", "mysql", "http", "nest", "openapi", "metadata", "package", "platform-host", "ai-status", "ai-http"].map(name => `dist/${name}.js`),
+    assets: ["package.json", ...["contracts", "service", "server", "manifest", "postgres", "http", "nest", "openapi", "metadata", "package", "platform-host", "ai-status", "ai-http"].map(name => `dist/${name}.js`),
       // 闭合浏览器DTO不依赖MCP运行时；同一后台构建可按已核清单决定是否呈现选装页。
       "dist/mcp-http.js", "dist/mcp-http.d.ts",
-      ...["index", "contracts", "service", "server", "manifest", "mysql", "http", "nest", "openapi", "metadata", "package", "platform-host", "ai-status", "ai-http"].map(name => `dist/${name}.d.ts`),
+      ...["index", "contracts", "service", "server", "manifest", "postgres", "http", "nest", "openapi", "metadata", "package", "platform-host", "ai-status", "ai-http"].map(name => `dist/${name}.d.ts`),
       ...(options.ai ? ["index", "tickets-application", "tickets-authority", "tickets-approval", "tickets-publication", "tickets-plan",
         "tickets-runner", "tickets-results", "tickets-evidence", "tickets-start", "tickets-http", "tickets-diagnostics"].flatMap(name =>
         [...(name === "index" ? [] : [`dist-ai/${name}.mjs`]), `dist-ai/${name}.d.mts`]) : []),

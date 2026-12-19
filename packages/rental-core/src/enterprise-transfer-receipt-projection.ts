@@ -4,7 +4,7 @@
 import { ConflictException } from "@nestjs/common";
 import { enterpriseInviteTransferAuditEntrySnapshot, type EnterpriseInviteTransferAuditEntry } from "./enterprise-workflows";
 import { enterpriseTransferDecisionResolutionMatches, type EnterpriseTransferDecisionResolution } from "./enterprise-transfer-decision";
-import { enterpriseHash, enterpriseJson } from "./mysql-enterprise-command";
+import { enterpriseHash, enterpriseJson } from "./postgres-enterprise-command";
 export interface OriginalAdministratorTransferReceiptRow {
   tenantId: string; corporateCustomerId: string | null; auditObjectId: string | null; objectType: string;
   operationKey: string; actorUserId: string; target: string; reason: string; result: unknown; createdAt: Date;
@@ -22,7 +22,7 @@ export function projectOriginalAdministratorTransferReceipt(row: OriginalAdminis
     const value=object(raw);
     if(!reference(value.originalOperationKey) || value.originalOperationKey.length>128 || !reference(value.closureOperationKey) || value.closureOperationKey.length>128
       || !enterpriseTransferDecisionResolutionMatches(value,{tenantId,applicantCustomerId:actor,transferId:id,originalOperationKey:value.originalOperationKey,closureOperationKey:value.closureOperationKey}) || value.corporateCustomerId!==corporateId)throw invalid();
-    // Keep the original canonical field order: MySQL JSON order and private
+    // Keep the original canonical field order: PostgreSQL JSONB order and private
     // extensions cannot change the original seal encoding or become public facts.
     return {version:1,purpose:"administrator_transfer_resolution",outcome:value.outcome,tenantId,corporateCustomerId:corporateId,applicantCustomerId:actor,transferId:id,
       originalOperationKey:value.originalOperationKey,closureOperationKey:value.closureOperationKey,decision:{id:value.decision.id,state:value.decision.state,revision:value.decision.revision},retryable:false};

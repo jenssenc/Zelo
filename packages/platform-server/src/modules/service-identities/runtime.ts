@@ -20,7 +20,7 @@ export function createPlatformServiceIdentities<Tx extends ServiceIdentityTransa
   commerce: PlatformCommerceRuntime; participants: ServiceIdentityParticipants<Tx>;
 }) {
   const principals = new PlatformPrincipalAuthority<Tx>(options.authentication, Date.now,
-    { read: (tx, input) => options.authentication.readCurrentIdentityInMysqlTransaction(tx, input) });
+    { read: (tx, input) => options.authentication.readCurrentIdentityInPostgresTransaction(tx, input) });
   const management = new PlatformServiceIdentityManagement(principals);
   const services = new ServiceIdentitiesApplication(options.database, management, options.participants.cores,
     createCommerceServiceIdentityEntitlements<Tx>(options.commerce), options.participants.platform);

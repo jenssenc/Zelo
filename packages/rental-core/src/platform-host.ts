@@ -3,14 +3,14 @@
  * 此组合不启动服务、创建空间、执行迁移或批准卸载。 */
 import type { CoreReadiness, CoreScopeReference } from "@rental-os/core-contracts";
 import { CoreAccessError, type CoreDeploymentAvailability } from "@rental-os/core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { PlatformCoreAccess, type PlatformCoreTermPolicy, type PlatformCoreTransaction,
-  type PlatformCorePrincipalObservation, type PlatformCoreUsers } from "@rental-os/platform-core-host";
+  type PlatformCoreUsers } from "@rental-os/platform-core-host";
 import type { TenantRentalProfile, TenantRentalBusinessSettings } from "./contracts";
 import { createRentalServer, isRentalCoreScope, RENTAL_CORE_ID } from "./server";
-import { readRentalRemoval } from "./mysql-removal";
+import { readRentalRemoval } from "./postgres-removal";
 
 export interface RentalPlatformUsers<Tx extends PlatformCoreTransaction> extends PlatformCoreUsers<Tx> {
   /** 原空间成员/角色投影；不接受租户级账号权限代替已撤销的空间成员关系。 */
@@ -29,14 +29,13 @@ export interface RentalPlatformConfiguration<Tx extends PlatformCoreTransaction>
 export function composeRentalPlatformHost<Tx extends PlatformCoreTransaction>(input: {
   database: CoreHostSqlClient<Tx>;
   users: RentalPlatformUsers<Tx>;
-  principalObservation?: PlatformCorePrincipalObservation<Tx>;
   configuration: RentalPlatformConfiguration<Tx>;
   term: PlatformCoreTermPolicy<Tx>;
   deployment: CoreDeploymentAvailability;
   /** SQL 宿主用调用方原事务观察部署，避免持主体锁时再等待根连接。 */
   deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
 }) {
-  const principals = new PlatformPrincipalAuthority<Tx>(input.users, Date.now, input.principalObservation);
+  const principals = new PlatformPrincipalAuthority<Tx>(input.users);
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction);
 
   const requireScope = async (transaction: Tx, user: SystemUserRow, scope: CoreScopeReference) => {
@@ -83,11 +82,11 @@ export function composeRentalPlatformHost<Tx extends PlatformCoreTransaction>(in
         // 原 Tenant 排他锁也挡住了空间管理写入；共享父锁须显式保护这两项事实。
         // 首次绑定/业务提交不经本分支，不能把本次只读锁带入写事务。
         const workspaces = await transaction.$queryRaw<Array<{ id: string }>>`
-          SELECT id FROM business_workspaces WHERE tenantId = ${request.scope.tenantId}
-            AND id = ${request.scope.container.id} LOCK IN SHARE MODE`;
+          SELECT id FROM business_workspaces WHERE "tenantId" = ${request.scope.tenantId}
+            AND id = ${request.scope.container.id} FOR SHARE`;
         const members = await transaction.$queryRaw<Array<{ userId: string }>>`
-          SELECT userId FROM workspace_members WHERE tenantId = ${request.scope.tenantId}
-            AND workspaceId = ${request.scope.container.id} AND userId = ${lease.user.id} LOCK IN SHARE MODE`;
+          SELECT "userId" FROM workspace_members WHERE "tenantId" = ${request.scope.tenantId}
+            AND "workspaceId" = ${request.scope.container.id} AND "userId" = ${lease.user.id} FOR SHARE`;
         if (workspaces.length !== 1 || members.length !== 1)
           throw new CoreAccessError("denied", "原经营空间或成员关系不存在");
       }

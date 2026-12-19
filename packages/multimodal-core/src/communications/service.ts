@@ -195,8 +195,24 @@ export class MultimodalCommunicationService {
   message(principal: CorePrincipal, id: string) {
     return this.read(principal, "messages:read", async context => {
       const row = await context.store.communications.message(context.access.userId, this.audience(context), id);
-      if (!row || row.clearedAt) throw new MultimodalError("not_found", "消息不存在或已个人清空");
-      await this.assertMessage(context, row); return this.projection(context, row);
+      if (!row || row.id !== id || row.clearedAt) throw new MultimodalError("not_found", "消息不存在或已个人清空");
+      const store = context.store, access = context.access, originalPrincipal = context.principal;
+      const identity = requestFingerprint({ principal: originalPrincipal, access, event: row.event });
+      await this.assertMessage(context, row);
+      const value = await this.projection(context, row);
+      const locatable = value.source.kind === "invoice_request_split" || value.source.kind === "waybill" && row.event.object.objectType === "waybill";
+      if (originalPrincipal.audience !== "client" || !locatable || !this.sources.messageSource) return value;
+      const located = await this.sources.messageSource(context, row.event);
+      const source = Message.shape.source.parse(located.source);
+      if (located.enterpriseId !== value.enterpriseId || source.kind !== value.source.kind || source.id !== value.source.id
+        || source.revision !== value.source.revision
+        || (source.kind === "invoice_request_split" ? !source.customerId : source.kind === "waybill" ? !source.orderId || source.orderId !== row.event.payload.orderId : true))
+        denied("原消息的企业、对象版本或本人业务定位不一致");
+      // 只给已核原消息加定位；释放前仍走原消息读权，不能借预览、用户ID或回调替换主体。
+      await this.assertMessage(context, row);
+      if (context.store !== store || context.access !== access || context.principal !== originalPrincipal || row.id !== id || row.clearedAt
+        || requestFingerprint({ principal: originalPrincipal, access, event: row.event }) !== identity) denied("原消息读取范围已变化");
+      return Message.parse({ ...value, source });
     });
   }
   changeMessages(principal: CorePrincipal, input: unknown) {

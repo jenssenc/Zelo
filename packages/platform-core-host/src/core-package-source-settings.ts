@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { GitHubCoreRepositorySchema, GitHubPrivateTokenSchema } from "@rental-os/core-contracts/github";
 import { CoreAccessError } from "@rental-os/core-host";
-import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import type { SecretBox } from "@rental-os/platform-server/secret-box";
@@ -62,9 +62,9 @@ export function composeCorePackageSourceSettings<Tx extends PlatformCoreTransact
   }
   async function row(tx: Tx): Promise<StoredTenantIntegration | undefined> {
     const rows = await tx.$queryRaw<StoredTenantIntegration[]>`
-      SELECT id, tenantId, capability, provider, enabled, isDefault, settings, credentialsEncrypted,
-        secretFields, updatedAt FROM tenant_integration_configs
-      WHERE tenantId = ${platformTenant} AND capability = ${capability} AND provider = ${provider} FOR UPDATE`;
+      SELECT "id", "tenantId", "capability", "provider", "enabled", "isDefault", "settings", "credentialsEncrypted",
+        "secretFields", "updatedAt" FROM "tenant_integration_configs"
+      WHERE "tenantId" = ${platformTenant} AND "capability" = ${capability} AND "provider" = ${provider} FOR UPDATE`;
     if (!Array.isArray(rows) || rows.length > 1) throw unavailable();
     const value = rows[0];
     if (!value) return undefined;
@@ -113,21 +113,21 @@ export function composeCorePackageSourceSettings<Tx extends PlatformCoreTransact
           const updatedAt = new Date(Math.max(now(), (current?.updatedAt.getTime() ?? 0) + 1));
           const settings = JSON.stringify({ repositories: request.repositories });
           const fields = JSON.stringify(encrypted ? ["token"] : []);
-          if (current) await tx.$executeRaw`UPDATE tenant_integration_configs SET enabled = ${request.enabled},
-            isDefault = 0, settings = ${settings}, credentialsEncrypted = ${encrypted}, secretFields = ${fields},
-            updatedAt = ${updatedAt}, updatedBy = ${original.userId}, lastTestStatus = 'not_tested', lastTestMode = 'none',
-            lastTestAt = NULL, lastTestError = NULL WHERE id = ${current.id} AND tenantId = ${platformTenant}`;
-          else await tx.$executeRaw`INSERT INTO tenant_integration_configs
-            (id, tenantId, capability, provider, enabled, isDefault, settings, credentialsEncrypted, secretFields,
-             lastTestStatus, lastTestMode, updatedBy, createdAt, updatedAt)
-            VALUES (${randomUUID()}, ${platformTenant}, ${capability}, ${provider}, ${request.enabled}, 0,
-             ${settings}, ${encrypted}, ${fields}, 'not_tested', 'none', ${original.userId}, ${updatedAt}, ${updatedAt})`;
+          if (current) await tx.$executeRaw`UPDATE "tenant_integration_configs" SET "enabled" = ${request.enabled},
+            "isDefault" = FALSE, "settings" = CAST(${settings} AS JSONB), "credentialsEncrypted" = ${encrypted}, "secretFields" = CAST(${fields} AS JSONB),
+            "updatedAt" = ${updatedAt}, "updatedBy" = ${original.userId}, "lastTestStatus" = 'not_tested', "lastTestMode" = 'none',
+            "lastTestAt" = NULL, "lastTestError" = NULL WHERE "id" = ${current.id} AND "tenantId" = ${platformTenant}`;
+          else await tx.$executeRaw`INSERT INTO "tenant_integration_configs"
+            ("id", "tenantId", "capability", "provider", "enabled", "isDefault", "settings", "credentialsEncrypted", "secretFields",
+             "lastTestStatus", "lastTestMode", "updatedBy", "createdAt", "updatedAt")
+            VALUES (${randomUUID()}, ${platformTenant}, ${capability}, ${provider}, ${request.enabled}, FALSE,
+             CAST(${settings} AS JSONB), ${encrypted}, CAST(${fields} AS JSONB), 'not_tested', 'none', ${original.userId}, ${updatedAt}, ${updatedAt})`;
           // 审计仅记状态及修订，不保存仓库列表、密文或明文。
           const detail = JSON.stringify({ targetType: "core-package-source", targetId: provider,
             metadata: { enabled: request.enabled, revision: updatedAt.toISOString(), credentialAction:
               request.revokeToken ? "revoked" : request.token ? "rotated" : "retained" } });
-          await tx.$executeRaw`INSERT INTO OperationLog (id, tenantId, userId, action, detail, createdAt)
-            VALUES (${randomUUID()}, ${platformTenant}, ${original.userId}, ${"core.package.source.saved"}, ${detail}, ${updatedAt})`;
+          await tx.$executeRaw`INSERT INTO "OperationLog" ("id", "tenantId", "userId", "action", "detail", "createdAt")
+            VALUES (${randomUUID()}, ${platformTenant}, ${original.userId}, ${"core.package.source.saved"}, CAST(${detail} AS JSONB), ${updatedAt})`;
           return summary(await row(tx));
         });
       }

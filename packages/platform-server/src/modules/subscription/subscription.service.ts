@@ -84,7 +84,7 @@ export class SubscriptionService {
 
   // The parent row also serializes first provision and requests before a subscription exists.
   private async lockTenant(tx: SubscriptionTransaction, tenantId: string): Promise<void> {
-    const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM Tenant WHERE id = ${tenantId} FOR UPDATE`;
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE`;
     if (!rows.length) throw new NotFoundException("租户不存在");
   }
 
@@ -148,13 +148,13 @@ export class SubscriptionService {
     return this.categoryCommercialContext(tenantId, tx, now, featureCodes);
   }
 
-  private async categoryCommercialContext(tenantId: string, tx: SubscriptionTransaction, now: Date, featureCodes?: readonly string[], nativeMysql = false) {
+  private async categoryCommercialContext(tenantId: string, tx: SubscriptionTransaction, now: Date, featureCodes?: readonly string[], nativePostgres = false) {
     // 单一静态功能的期限、目录和租户授权可由同一语句快照观察，避免三次往返。
     // 多功能继续原有有序目录读取，不做排期×目录的笛卡尔扩张。
-    const snapshot = nativeMysql && featureCodes?.length === 1
-      ? await this.readCommercialTermInMysql(tx, tenantId, now, featureCodes[0]) : undefined;
+    const snapshot = nativePostgres && featureCodes?.length === 1
+      ? await this.readCommercialTermInPostgres(tx, tenantId, now, featureCodes[0]) : undefined;
     const [state, catalog, grants] = snapshot ? [snapshot, snapshot.feature!.catalog, snapshot.feature!.grants] : await Promise.all([
-      nativeMysql ? this.readCommercialTermInMysql(tx, tenantId, now) : this.readState(tx, tenantId, now),
+      nativePostgres ? this.readCommercialTermInPostgres(tx, tenantId, now) : this.readState(tx, tenantId, now),
       tx.subscriptionFeatureCatalog.findMany({ ...(featureCodes ? { where: { code: { in: [...featureCodes] } } } : {}), orderBy: [{ module: "asc" }, { name: "asc" }] }),
       tx.tenantFeatureGrant.findMany({ where: { tenantId, revokedAt: null, effectiveAt: { lte: now } } })
     ]);
@@ -180,21 +180,21 @@ export class SubscriptionService {
     return this.lockedCommercialContext(tenantId, tx, featureCodes, clock, false);
   }
 
-  /** 静态MySQL宿主显式选择；每次重读原期限/排期，不缓存授权或回根兜底。 */
-  async lockCategoryCommercialContextInMysqlTransaction(tenantId: string, tx: SubscriptionTransaction, featureCodes: readonly string[], clock: () => Date = () => new Date()) {
-    if (!tx || "$transaction" in tx) throw new BadRequestException("商业权益读取必须使用原MySQL Native事务");
+  /** 静态PostgreSQL宿主显式选择；每次重读原期限/排期，不缓存授权或回根兜底。 */
+  async lockCategoryCommercialContextInPostgresTransaction(tenantId: string, tx: SubscriptionTransaction, featureCodes: readonly string[], clock: () => Date = () => new Date()) {
+    if (!tx || "$transaction" in tx) throw new BadRequestException("商业权益读取必须使用原PostgreSQL Native事务");
     return this.lockedCommercialContext(tenantId, tx, featureCodes, clock, true);
   }
 
-  private async lockedCommercialContext(tenantId: string, tx: SubscriptionTransaction, featureCodes: readonly string[], clock: () => Date, nativeMysql: boolean) {
+  private async lockedCommercialContext(tenantId: string, tx: SubscriptionTransaction, featureCodes: readonly string[], clock: () => Date, nativePostgres: boolean) {
     if (!Array.isArray(featureCodes) || featureCodes.some((code) => typeof code !== "string" || !code.trim() || code !== code.trim() || code.length > 191)) {
       throw new BadRequestException("品类商业依赖编码无效");
     }
     const codes = [...new Set(featureCodes)].sort();
-    let held = nativeMysql ? this.commercialLocks.get(tx)?.get(tenantId) : undefined;
+    let held = nativePostgres ? this.commercialLocks.get(tx)?.get(tenantId) : undefined;
     if (!held) {
       await this.lockTenant(tx, tenantId);
-      if (nativeMysql) {
+      if (nativePostgres) {
         let tenants = this.commercialLocks.get(tx);
         if (!tenants) { tenants = new Map(); this.commercialLocks.set(tx, tenants); }
         held = new Set(); tenants.set(tenantId, held);
@@ -202,7 +202,7 @@ export class SubscriptionService {
     }
     for (const code of codes) {
       if (held?.has(code)) continue;
-      const rows = await tx.$queryRaw<Array<{ code: string }>>`SELECT code FROM subscription_feature_catalog WHERE code=${code} FOR UPDATE`;
+      const rows = await tx.$queryRaw<Array<{ code: string }>>`SELECT "code" FROM subscription_feature_catalog WHERE "code" = ${code} FOR UPDATE`;
       if (rows.length !== 1 || rows[0].code !== code) throw new ConflictException("品类依赖的商业功能未登记或编码不一致，采用未完成");
       held?.add(code);
     }
@@ -211,10 +211,10 @@ export class SubscriptionService {
     // 调用方可立即采用，不必丢弃后再读一遍；后续复权仍重新进入本方法。
     const now = clock();
     if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new BadRequestException("商业权益观察时间无效");
-    const context = nativeMysql ? await this.categoryCommercialContext(tenantId, tx, now, codes, true)
+    const context = nativePostgres ? await this.categoryCommercialContext(tenantId, tx, now, codes, true)
       : await this.readCategoryCommercialContext(tenantId, tx, now, codes);
     // 行锁不阻止本事务自身删除/修改：每次仍核完整当前目录，缺行不以旧句柄放行。
-    if (nativeMysql && codes.some(code => context.entitlements.filter(row => row.code === code).length !== 1))
+    if (nativePostgres && codes.some(code => context.entitlements.filter(row => row.code === code).length !== 1))
       throw new ConflictException("品类依赖的商业功能未登记或编码不一致，采用未完成");
     return { ...context, checkedAt: now.toISOString(), lockedFeatureCodes: codes,
       scope: "locked_subscription_term_and_required_feature_snapshot_without_capability_mapping" };
@@ -222,25 +222,25 @@ export class SubscriptionService {
 
   /** 权益只需要原plan/期限/修订。LEFT JOIN保留缺订阅与完整排期，沿同一纯投影选取当前期；
    * 不读金额/备注，不激活排期或写账。普通ORM调用保持原路径。 */
-  private async readCommercialTermInMysql(tx: SubscriptionTransaction, tenantId: string, now: Date, featureCode?: string) {
+  private async readCommercialTermInPostgres(tx: SubscriptionTransaction, tenantId: string, now: Date, featureCode?: string) {
     type Row = { tenantId: string; currentId: string | null; revision: number | bigint | null; plan: string | null;
       startAt: Date | null; endAt: Date | null; segmentId: string | null; segmentPlan: string | null;
       segmentStartAt: Date | null; segmentEndAt: Date | null;
       code?: string | null; name?: string; module?: string; categories?: CommercialFeature["categories"];
       defaultOwnership?: DbOwnership; currentOwnership?: DbOwnership; releaseStatus?: DbRelease;
       valueText?: string | null; externalFeeNote?: string | null; granted?: number | bigint | boolean };
-    const featureColumns = featureCode === undefined ? empty : sql`, f.code, f.name, f.module, f.categories,
-      UPPER(f.defaultOwnership) AS defaultOwnership, UPPER(f.currentOwnership) AS currentOwnership,
-      UPPER(f.releaseStatus) AS releaseStatus, f.valueText, f.externalFeeNote,
-      EXISTS(SELECT 1 FROM tenant_feature_grants a WHERE a.tenantId=t.id AND a.featureCode=f.code
-        AND a.revokedAt IS NULL AND a.effectiveAt <= ${now}) AS granted`;
-    const featureJoin = featureCode === undefined ? empty : sql`LEFT JOIN subscription_feature_catalog f ON f.code=${featureCode}`;
-    const rows = await tx.$queryRaw<Row[]>(sql`SELECT t.id AS tenantId, s.id AS currentId, s.revision, UPPER(s.plan) AS plan,
-      s.startAt, s.endAt, g.id AS segmentId, UPPER(g.plan) AS segmentPlan, g.startAt AS segmentStartAt, g.endAt AS segmentEndAt
+    const featureColumns = featureCode === undefined ? empty : sql`, f."code", f."name", f."module", f."categories",
+      UPPER(f."defaultOwnership"::text) AS "defaultOwnership", UPPER(f."currentOwnership"::text) AS "currentOwnership",
+      UPPER(f."releaseStatus"::text) AS "releaseStatus", f."valueText", f."externalFeeNote",
+      EXISTS(SELECT 1 FROM tenant_feature_grants a WHERE a."tenantId" = t."id" AND a."featureCode" = f."code"
+        AND a."revokedAt" IS NULL AND a."effectiveAt" <= ${now}) AS "granted"`;
+    const featureJoin = featureCode === undefined ? empty : sql`LEFT JOIN subscription_feature_catalog f ON f."code" = ${featureCode}`;
+    const rows = await tx.$queryRaw<Row[]>(sql`SELECT t."id" AS "tenantId", s."id" AS "currentId", s."revision", UPPER(s."plan"::text) AS "plan",
+      s."startAt", s."endAt", g."id" AS "segmentId", UPPER(g."plan"::text) AS "segmentPlan", g."startAt" AS "segmentStartAt", g."endAt" AS "segmentEndAt"
       ${featureColumns}
-      FROM Tenant t LEFT JOIN tenant_subscriptions s ON s.tenantId=t.id
-      LEFT JOIN tenant_subscription_segments g ON g.tenantId=t.id AND g.status='scheduled'
-      ${featureJoin} WHERE t.id=${tenantId}`);
+      FROM "Tenant" t LEFT JOIN tenant_subscriptions s ON s."tenantId" = t."id"
+      LEFT JOIN tenant_subscription_segments g ON g."tenantId" = t."id" AND g."status"::text = 'scheduled'
+      ${featureJoin} WHERE t."id" = ${tenantId}`);
     if (!Array.isArray(rows) || !rows.length) throw new NotFoundException("租户不存在");
     const validDate = (value: Date | null) => value === null || value instanceof Date && Number.isFinite(value.getTime());
     const first = rows[0], revision = first.revision === null ? null : Number(first.revision);
@@ -329,19 +329,19 @@ export class SubscriptionService {
     if (filter.dueWithin != null && (!Number.isInteger(filter.dueWithin) || filter.dueWithin < 0 || filter.dueWithin > 36500)) throw new BadRequestException("到期范围无效");
     const now = new Date();
     const expiringAt = new Date(now.getTime() + this.reminderDays().normal * DAY_MS);
-    const start = sql`CASE WHEN sg.id IS NOT NULL THEN sg.startAt ELSE s.startAt END`;
-    const end = sql`CASE WHEN sg.id IS NOT NULL THEN sg.endAt ELSE s.endAt END`;
-    const effectivePlan = sql`CASE WHEN sg.id IS NOT NULL THEN sg.plan ELSE COALESCE(s.plan, 'standard') END`;
+    const start = sql`CASE WHEN sg."id" IS NOT NULL THEN sg."startAt" ELSE s."startAt" END`;
+    const end = sql`CASE WHEN sg."id" IS NOT NULL THEN sg."endAt" ELSE s."endAt" END`;
+    const effectivePlan = sql`CASE WHEN sg."id" IS NOT NULL THEN sg."plan"::text ELSE COALESCE(s."plan"::text, 'standard') END`;
     const serviceStatus = sql`CASE WHEN ${start} IS NULL OR ${end} IS NULL THEN 'unconfigured' WHEN ${start} > ${now} THEN 'pending_activation' WHEN ${end} <= ${now} THEN 'expired' WHEN ${end} <= ${expiringAt} THEN 'expiring' ELSE 'active' END`;
     const clauses: SubscriptionSqlQuery[] = [sql`1=1`];
     if (plan) clauses.push(sql`${effectivePlan} = ${plan}`);
     if (status) clauses.push(sql`${serviceStatus} = ${status}`);
-    if (filter.keyword?.trim()) clauses.push(sql`LOCATE(${filter.keyword.trim().toLowerCase()}, LOWER(CONCAT(t.name, t.code))) > 0`);
+    if (filter.keyword?.trim()) clauses.push(sql`STRPOS(LOWER(CONCAT(t."name", t."code")), ${filter.keyword.trim().toLowerCase()}) > 0`);
     if (filter.dueWithin != null) clauses.push(sql`${end} > ${now} AND ${end} <= ${new Date(now.getTime() + filter.dueWithin * DAY_MS)}`);
-    const from = sql`FROM Tenant t LEFT JOIN tenant_subscriptions s ON s.tenantId=t.id LEFT JOIN tenant_subscription_segments sg ON sg.id=(SELECT ds.id FROM tenant_subscription_segments ds WHERE ds.tenantId=t.id AND ds.status='scheduled' AND ds.startAt <= ${now} AND ds.endAt IS NOT NULL ORDER BY ds.startAt DESC, ds.createdAt DESC, ds.id DESC LIMIT 1) WHERE ${join(clauses, " AND ")}`;
+    const from = sql`FROM "Tenant" t LEFT JOIN tenant_subscriptions s ON s."tenantId" = t."id" LEFT JOIN tenant_subscription_segments sg ON sg."id" = (SELECT ds."id" FROM tenant_subscription_segments ds WHERE ds."tenantId" = t."id" AND ds."status"::text = 'scheduled' AND ds."startAt" <= ${now} AND ds."endAt" IS NOT NULL ORDER BY ds."startAt" DESC, ds."createdAt" DESC, ds."id" DESC LIMIT 1) WHERE ${join(clauses, " AND ")}`;
     return this.prisma.$transaction(async (tx) => {
-      const count = await tx.$queryRaw<Array<{ total: bigint }>>(sql`SELECT COUNT(*) AS total ${from}`);
-      const ids = await tx.$queryRaw<Array<{ id: string }>>(sql`SELECT t.id ${from} ORDER BY t.id LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`);
+      const count = await tx.$queryRaw<Array<{ total: bigint }>>(sql`SELECT COUNT(*) AS "total" ${from}`);
+      const ids = await tx.$queryRaw<Array<{ id: string }>>(sql`SELECT t."id" ${from} ORDER BY t."id" LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`);
       const tenants = await tx.tenant.findMany({ where: { id: { in: ids.map((t) => t.id) } }, include: { subscription: true, subscriptionSegments: { where: { status: "SCHEDULED" } } }, orderBy: { id: "asc" } });
       return { items: tenants.map((t) => this.toOverview(t, this.project(t.subscription, t.subscriptionSegments, now), now)), total: Number(count[0].total), page, pageSize };
     });
@@ -590,7 +590,7 @@ export class SubscriptionService {
     // Formal PRO sales remain outside this framework until the four professional packages are released.
     if (plan === SubscriptionPlan.Pro) throw new BadRequestException("PRO 正式销售尚未开放，仅可按明确范围登记受控试点或历史服务");
     if (input.amount == null || !input.currency || typeof input.taxInclusive !== "boolean" || !input.priceVersion?.trim()) throw new BadRequestException("正常收费办理必须提供金额、币种、税口径和已发布价格版本");
-    const prices = await tx.$queryRaw<Array<{ published: boolean; priceVersion: string | null }>>`SELECT published, priceVersion FROM subscription_standard_prices WHERE plan = ${plan} LOCK IN SHARE MODE`;
+    const prices = await tx.$queryRaw<Array<{ published: boolean; priceVersion: string | null }>>`SELECT "published", "priceVersion" FROM subscription_standard_prices WHERE "plan"::text = ${plan} FOR SHARE`;
     const price = prices[0];
     if (input.priceVersion && (!price?.published || price.priceVersion !== input.priceVersion)) throw new ConflictException("标准价已更新，请重新核对价格版本");
     if (input.amount != null && !input.priceVersion) throw new BadRequestException("收费办理必须核对并提供已发布的价格版本");
@@ -823,7 +823,7 @@ export class SubscriptionService {
     const key = code.trim();
     if (!key) throw new BadRequestException("缺少功能编码");
     const saved = await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT code FROM subscription_feature_catalog WHERE code=${key} FOR UPDATE`;
+      await tx.$queryRaw`SELECT "code" FROM subscription_feature_catalog WHERE "code" = ${key} FOR UPDATE`;
       const existing = await tx.subscriptionFeatureCatalog.findUnique({ where: { code: key } });
       if (existing?.currentOwnership === "STANDARD" && input.currentOwnership === FeatureOwnership.Pro) throw new BadRequestException("公共下放权益不可直接收回，须另行确认租户告知与在途保护范围");
       await this.assertPublishedCategories(tx, input.categories);

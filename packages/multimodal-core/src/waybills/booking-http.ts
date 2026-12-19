@@ -1,14 +1,13 @@
 /** 货主预订专用合同与企业处理入口；本人收据和企业运输收据分开投影，宿主提供原Guard与事务。 */
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { TransportRevision } from "../transport-resources/contracts";
-import { BookingAction, BookingPreview, BookingQuery, CustomerBooking, CustomerBookingReceipt, CustomerBookingReceiptLookup, CustomerBookingsPage,
+import { BookingAction, BookingPreview, BookingPreviewQuery, BookingQuery, CustomerBooking, CustomerBookingReceipt, CustomerBookingReceiptLookup, CustomerBookingsPage,
   OfferBooking, RecordBookingExternal, RequestBooking, RespondBooking } from "./booking-contracts";
 import { WaybillReceiptSchema, type WaybillPermission } from "./contracts";
 import type { MultimodalWaybillsService } from "./service";
 
 const id = z.object({ id: z.string().uuid() }).strict(), owned = id.extend({ enterpriseId: z.string().uuid() });
-const version = z.object({ version: TransportRevision }).strict(), operation = z.object({ operationId: z.string().uuid() }).strict();
+const operation = z.object({ operationId: z.string().uuid() }).strict();
 const read = { method: "GET", permission: "waybills:self", audience: "client", purpose: "business", startsNewBusiness: false } as const;
 const write = { ...read, method: "POST", response: CustomerBookingReceipt } as const;
 const manage = { method: "POST", permission: "waybills:manage", purpose: "business", startsNewBusiness: false, params: owned, response: WaybillReceiptSchema } as const;
@@ -17,7 +16,7 @@ type Endpoint<Response extends z.ZodTypeAny> = { readonly method: "GET" | "POST"
 type ClientWrite<Body extends z.ZodTypeAny> = Endpoint<typeof CustomerBookingReceipt> & { body: Body };
 type Manage<Body extends z.ZodTypeAny> = Endpoint<typeof WaybillReceiptSchema> & { body: Body; params: typeof owned };
 export type BookingHttp = {
-  customerBookingPreview: Endpoint<typeof BookingPreview> & { params: typeof id; query: typeof version };
+  customerBookingPreview: Endpoint<typeof BookingPreview> & { params: typeof id; query: typeof BookingPreviewQuery };
   customerBookingsPage: Endpoint<typeof CustomerBookingsPage> & { query: typeof BookingQuery };
   customerBookingGet: Endpoint<typeof CustomerBooking> & { params: typeof id };
   customerBookingRequest: ClientWrite<typeof RequestBooking>;
@@ -28,7 +27,7 @@ export type BookingHttp = {
   bookingCancel: Manage<typeof BookingAction>; bookingReject: Manage<typeof BookingAction>;
 };
 export const MULTIMODAL_BOOKINGS_HTTP: BookingHttp = {
-  customerBookingPreview: { ...read, path: "my/transport/booking-schedules/:id", params: id, query: version, response: BookingPreview, summary: "读取所选公开班期的原版本和来源" },
+  customerBookingPreview: { ...read, path: "my/transport/booking-schedules/:id", params: id, query: BookingPreviewQuery, response: BookingPreview, summary: "读取所选班期及本人可关联的原干线合同" },
   customerBookingsPage: { ...read, path: "my/transport/bookings", query: BookingQuery, response: CustomerBookingsPage, summary: "读取本人原班期申请" },
   customerBookingGet: { ...read, path: "my/transport/bookings/:id", params: id, response: CustomerBooking, summary: "读取本人申请、企业提议和外部核对结果" },
   customerBookingRequest: { ...write, startsNewBusiness: true, path: "my/transport/bookings", body: RequestBooking, summary: "提交班期申请，不推定已确认或已占容量" },
@@ -43,12 +42,12 @@ export const MULTIMODAL_BOOKINGS_HTTP: BookingHttp = {
 function numbers(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   const value = { ...input } as Record<string, unknown>;
-  for (const key of ["offset", "limit", "version"]) if (typeof value[key] === "string" && /^\d+$/.test(value[key] as string)) value[key] = Number(value[key]); return value;
+  for (const key of ["offset", "limit", "version", "orderRevision"]) if (typeof value[key] === "string" && /^\d+$/.test(value[key] as string)) value[key] = Number(value[key]); return value;
 }
 export function createBookingsHttpHandlers(service: MultimodalWaybillsService) {
   const bookings = service.bookings;
   return {
-    customerBookingPreview: (principal: CorePrincipal, params: unknown, query: unknown) => bookings.preview(principal, { id: id.parse(params).id, version: version.parse(numbers(query)).version }),
+    customerBookingPreview: (principal: CorePrincipal, params: unknown, query: unknown) => { const value = BookingPreviewQuery.parse(numbers(query)); return bookings.preview(principal, { id: id.parse(params).id, version: value.version }, value); },
     customerBookingsPage: (principal: CorePrincipal, query: unknown) => bookings.page(principal, numbers(query)),
     customerBookingGet: (principal: CorePrincipal, params: unknown) => bookings.get(principal, id.parse(params).id),
     customerBookingRequest: async (principal: CorePrincipal, body: unknown) => CustomerBookingReceipt.parse(await bookings.request(principal, body)),

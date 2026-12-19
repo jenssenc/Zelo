@@ -109,7 +109,7 @@ export function createCoreAiConfigurationOpenApi(): CoreOpenApiContribution {
     data: schema(member.response), requestId: { type: "string" } } };
   paths[`/api/${member.path}`] = { post: {
     operationId: "platformCoreAi_memberCapabilities", summary: member.summary, tags: ["Platform Core AI"], security: [{ bearerAuth: [] }],
-    "x-core-member-audience": "operator",
+    "x-core-member-audience": "operator", "x-requiredPermissions": [],
     description: "身份沿原会话。只返回本人当前启用、明确分配、业务权限与Core准入共同允许的模板；配置不代表工具、模型或执行已就绪。",
     requestBody: { required: true, content: json(`${prefix}.Request`) }, responses: {
       200: { description: "本人工作能力配置目录；空集合不代表有执行许可", content: json(`${prefix}.Response`) },

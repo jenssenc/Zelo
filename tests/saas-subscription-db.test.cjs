@@ -22,9 +22,9 @@ function oneConflict(results) {
 async function main() {
   const url = new URL(runtime.loadDatabaseUrl());
   assert.ok(["localhost", "127.0.0.1"].includes(url.hostname), "只允许本机隔离库");
-  assert.equal(url.port || "3306", "3306");
+  assert.equal(url.port || "5432", "5432");
   const admin = runtime.requireAdminTarget({});
-  url.username = admin.user; url.password = admin.password; url.pathname = "/mysql"; url.search = "?connect_timeout=5";
+  url.username = admin.user; url.password = admin.password; url.pathname = "/postgres"; url.search = "?connect_timeout=5";
   const owner = new PrismaClient({ datasources: { db: { url: url.href } } });
   const database = `rental_os_dedicated_subscription_${Date.now()}_${process.pid}`;
   assert.match(database, /^rental_os_dedicated_subscription_\d+_\d+$/);
@@ -32,12 +32,12 @@ async function main() {
   const clients = [];
   const report = [];
   try {
-    await owner.$executeRawUnsafe(`CREATE DATABASE \`${database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    await owner.$executeRawUnsafe(`CREATE DATABASE "${database}" ENCODING 'UTF8'`);
     created = true; url.pathname = `/${database}`;
     const connect = () => { const client = new PrismaClient({ datasources: { db: { url: url.href } } }); clients.push(client); return client; };
     const a = connect(); const b = connect();
     const schema = execFileSync(process.execPath, [path.join(root, "node_modules/prisma/build/index.js"), "migrate", "diff", "--from-empty", "--to-schema-datamodel", path.join(root, "apps/api/prisma/schema.prisma"), "--script"], { cwd: root, encoding: "utf8", env: { ...process.env, DATABASE_URL: url.href }, maxBuffer: 8 * 1024 * 1024 });
-    const tenantTable = schema.replace(/^--.*$/gm, "").split(";").find((sql) => sql.includes("CREATE TABLE `Tenant`"));
+    const tenantTable = schema.replace(/^--.*$/gm, "").split(";").find((sql) => sql.includes('CREATE TABLE "Tenant"'));
     assert.ok(tenantTable); await a.$executeRawUnsafe(tenantTable);
     for (const name of ["20260926060000_saas_subscription_foundation", "20260929130000_subscription_term_consistency"]) {
       const sql = fs.readFileSync(path.join(root, "apps/api/prisma/migrations", name, "migration.sql"), "utf8").replace(/^--.*$/gm, "");
@@ -130,7 +130,7 @@ async function main() {
     throw new Error(redact(error.stack || error.message, [admin.password, decodeURIComponent(url.password)]));
   } finally {
     await Promise.all(clients.map((client) => client.$disconnect()));
-    if (created) await owner.$executeRawUnsafe(`DROP DATABASE \`${database}\``);
+    if (created) await owner.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
     await owner.$disconnect();
   }
 }

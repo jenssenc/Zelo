@@ -7,7 +7,7 @@ import { CommunicationReceipt, SupportCase } from "../../communications/contract
 import { OperationsRow, OperationsSourcePage } from "../operations/contracts";
 import { OperationsCaseContent, OperationsCaseDetail, OperationsCaseDraft, OperationsCaseDraftReceipt, OperationsCasePage, OperationsCasePreview, OperationsCaseQuery,
   OperationsCaseSubmissionResult, PrepareOperationsCaseSubmission, SaveOperationsCaseDraft, SubmitOperationsCase } from "./contracts";
-import { assertOperationsCaseDraft, operationsCaseContentHash } from "./mysql";
+import { assertOperationsCaseDraft, operationsCaseContentHash } from "./postgres";
 import type { OperationsCaseAccess, OperationsCaseContext, OperationsCaseExecution, OperationsCaseSources, OperationsCaseStore, StoredOperationsCaseDraftReceipt } from "./ports";
 import type { z } from "zod";
 const denied = (): never => { throw new MultimodalError("denied", "缺少独立运营治理或当前来源/责任范围授权"); };

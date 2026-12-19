@@ -22,7 +22,7 @@ export class PortalCooperationService {
       if (Date.parse(content.data.deadline) <= Date.parse(this.runtime.now())) conflict("该机会已截止新申请");
       if (new Set(data.materials.map(material => material.name)).size !== data.materials.length) conflict("同一材料名称只保留一项，补充文件请归入该项");
       if (content.data.materials.some(name => !data.materials.some(material => material.name === name))) conflict("请按当前机会要求填写全部必需材料");
-      await this.runtime.files(context, data.materials.flatMap(m => m.files), "cooperation");
+      await this.runtime.files(context, data.materials.flatMap(m => m.files), "cooperation", undefined, { scene: "portal_application", id: content.id });
       const { operationId, ...fields } = data;
       const value = PortalCooperation.parse({ ...fields, ...this.runtime.stamp(context), kind: "cooperation", requesterUserId: context.access.userId,
         opportunitySnapshot: { title: content.title, department: content.data.department, contact: { name: content.data.contact.name, phone: content.data.contact.phone, email: content.data.contact.email, address: content.data.contact.address }, cooperationType: content.data.cooperationType,
@@ -56,7 +56,7 @@ export class PortalCooperationService {
           if (!client || value.state !== "needs_materials") conflict("只有申请人可在原补件申请中补充材料");
           if (new Set(data.materials.map(material => material.name)).size !== data.materials.length) conflict("同一材料名称只保留一项");
           if (value.requestedMaterials.some(name => !data.materials.some(m => m.name === name))) conflict("请补齐本次要求的材料");
-          await this.runtime.files(context, data.materials.flatMap(m => m.files), "cooperation");
+          await this.runtime.files(context, data.materials.flatMap(m => m.files), "cooperation", undefined, { scene: "portal_cooperation", id });
           value.materials = [...new Map([...value.materials, ...data.materials].map(m => [m.name, m])).values()]; value.proposal = data.proposal; value.state = "reviewing"; break;
         case "interview":
           if (!["reviewing", "accepted", "agreement"].includes(value.state)) conflict("当前阶段不能登记合作面谈");
@@ -66,7 +66,7 @@ export class PortalCooperationService {
           if (Date.parse(data.agreement.validUntil) <= Date.parse(data.agreement.validFrom)) conflict("协议有效期无效");
           if (data.agreement.state === "signed" && (!data.agreement.signedAt || Date.parse(data.agreement.signedAt) > Date.parse(this.runtime.now()) || !data.agreement.evidenceNote || !data.agreement.evidence.length)) conflict("签署须有真实签署时间、证据文件和说明");
           if (data.agreement.state === "draft" && data.agreement.signedAt !== null) conflict("草稿协议不能冒用签署时间");
-          await this.runtime.files(context, data.agreement.evidence, "cooperation"); value.agreement = data.agreement; value.state = "agreement"; break;
+          await this.runtime.files(context, data.agreement.evidence, "cooperation", undefined, { scene: "portal_cooperation", id }); value.agreement = data.agreement; value.state = "agreement"; break;
         case "task": {
           if (!value.agreement || value.agreement.state !== "signed" || !["agreement", "implementing"].includes(value.state)) conflict("签署协议后才能安排实施任务");
           if (Date.parse(value.agreement.validUntil) <= Date.parse(this.runtime.now())) conflict("协议已到期，不能新增实施任务");
@@ -83,7 +83,7 @@ export class PortalCooperationService {
           if (task!.state === "completed") conflict("已完成任务不能覆盖原交付记录");
           if (data.state === "completed" && !data.completionEvidence.trim()) conflict("完成任务须填写实施或培训交付依据");
           if (Date.parse(task!.dueAt) < Date.parse(this.runtime.now()) && !data.delayReason.trim()) conflict("逾期任务须填写延期原因");
-          await this.runtime.files(context, data.files, "cooperation"); Object.assign(task!, { state: data.state, completionEvidence: data.completionEvidence, files: data.files, delayReason: data.delayReason, updatedAt: this.runtime.now() }); break;
+          await this.runtime.files(context, data.files, "cooperation", undefined, { scene: "portal_cooperation", id }); Object.assign(task!, { state: data.state, completionEvidence: data.completionEvidence, files: data.files, delayReason: data.delayReason, updatedAt: this.runtime.now() }); break;
         }
         case "feedback":
           if (!["agreement", "implementing", "completed"].includes(value.state)) conflict("实施开始后可登记合作反馈");

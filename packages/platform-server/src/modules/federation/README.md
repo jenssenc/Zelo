@@ -27,7 +27,7 @@ OIDC与SAML是原Auth的显式选装。仅现有tenant成员可登录；外部�
 
 宿主用`withFederationGuard(originalGuard)`只放行已登记协议入口，`withFederationHttpAccess`包原受权HTTP，`createPlatformFederationOpenApi`合并同源文档。公共宿主从`createSelectedPlatformAppModule`的`federation`静态选项装配；未选装没有联邦路由，也不查询联邦表。协议入口仍须原限流表；启用前须完成正式公共数据迁移。选装代码不从HTTP或清单加载，不创建第二JWT、账号或数据库权威。
 
-同根的自动化、协作和维护诊断读取共享原 `PlatformAuthenticationRepository`，包括其联邦会话参加者；显式MySQL身份读口与登录/刷新一样拒绝缺参加者的 `zf1.` 会话，已装配时每次在原事务核当前绑定。身份一致不扩大权限：租户联邦成员仍须各入口原权限，不能读取要求SaaS及 `system:params:manage` 的维护诊断。旧默认主体读法继续核原会话撤销和绝对期限；自定义宿主须传同一个认证仓储，不能另建缺参加者的仓储读取联邦身份。
+同根的自动化、协作和维护诊断读取共享原 `PlatformAuthenticationRepository`，包括其联邦会话参加者；显式PostgreSQL身份读口与登录/刷新一样拒绝缺参加者的 `zf1.` 会话，已装配时每次在原事务核当前绑定。身份一致不扩大权限：租户联邦成员仍须各入口原权限，不能读取要求SaaS及 `system:params:manage` 的维护诊断。旧默认主体读法继续核原会话撤销和绝对期限；自定义宿主须传同一个认证仓储，不能另建缺参加者的仓储读取联邦身份。
 
 生产回调必须是固定HTTPS origin；SAML与Apple的跨站POST使用Secure、HttpOnly、SameSite=None浏览器状态cookie。企业OIDC使用Code＋S256＋state/nonce，SAML为SP发起、签名请求、双签名响应/断言、InResponseTo及持久NameID。企业回调只303到同源`/login`，短票据放HttpOnly cookie；页面随后同源POST`/api/auth/federation/exchange`，由原Auth创建会话。社交回调固定返回原租户专页，使用该租户的exchange入口。所有协议网络等待在数据库事务外，最终身份/配置/绑定再次在原事务复验。
 

@@ -5,7 +5,6 @@ import { CollaborationIdSchema } from "@rental-os/core-contracts/collaboration";
 import { COLLABORATION_HTTP_PATH, COLLABORATION_PERMISSION, COLLABORATION_REQUESTS,
   CollaborationMappingRejectionSchema, collaborationOpenApiSchema } from "@rental-os/core-contracts/collaboration/http";
 import type { RegisteredCoreHttpAccess } from "../../platform-auth.guard";
-import { indexHttpOperations } from "../../common/http-operation-index";
 import { getRequestIdentity } from "../../common/request-identity";
 import { hasEffectivePermission } from "../../permission-match";
 import type { AutomationIdentityTransaction } from "../automation/authority";
@@ -58,11 +57,15 @@ const operations = [
   { method: "POST", path: "/runs/:id/mapping", id: "select", request: "SelectMapping", summary: "为未派发协作明确选择当前唯一映射" },
   { method: "POST", path: "/runs/:id/step", id: "step", request: "Step", summary: "继续未派发原步骤或安排原结果核对" }
 ] as const;
-const policy = indexHttpOperations(operations, COLLABORATION_HTTP_PATH);
+export function platformCollaborationHttpPolicy(method: string, path: string) {
+  const operation = operations.find(operation => operation.method === method
+    && new RegExp(`^${COLLABORATION_HTTP_PATH}${operation.path.replace(":id", "[^/]+")}$`, "u").test(path));
+  return operation && { ...operation, access: "tenant" as const, permission: COLLABORATION_PERMISSION };
+}
 export function withPlatformCollaborationHttpAccess(previous: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess {
-  return { registered: (method, path, audience) => Boolean(policy(method, path)) || previous.registered(method, path, audience),
+  return { registered: (method, path, audience) => Boolean(platformCollaborationHttpPolicy(method, path)) || previous.registered(method, path, audience),
     async authorize(method, path) {
-      if (!policy(method, path)) return previous.authorize(method, path);
+      if (!platformCollaborationHttpPolicy(method, path)) return previous.authorize(method, path);
       const identity = getRequestIdentity();
       if (!identity || identity.audience !== "operator" || identity.isSaasAdmin
         || !hasEffectivePermission(identity.permissions ?? [], COLLABORATION_PERMISSION)) throw new ForbiddenException("需要当前租户协作管理权限");
@@ -84,7 +87,7 @@ export function createPlatformCollaborationOpenApi<T extends { paths: Record<str
     if (result.paths[path][method]) throw new Error("collaboration_openapi_path_conflict");
     const query = "query" in operation ? collaborationOpenApiSchema(COLLABORATION_REQUESTS[operation.query]) : null;
     result.paths[path][method] = { operationId: `collaboration_${operation.id}`, summary: operation.summary,
-      tags: ["Collaboration"], security: [{ bearerAuth: [] }], "x-permissions": [COLLABORATION_PERMISSION],
+      tags: ["Collaboration"], security: [{ bearerAuth: [] }], "x-permissions": [COLLABORATION_PERMISSION], "x-requiredPermissions": [COLLABORATION_PERMISSION],
       parameters: [...(operation.path.includes(":id") ? [{ name: "id", in: "path", required: true,
         schema: collaborationOpenApiSchema(CollaborationIdSchema) }] : []),
         ...Object.entries(query?.properties ?? {}).map(([name, schema]) => ({ name, in: "query", required: false, schema }))],

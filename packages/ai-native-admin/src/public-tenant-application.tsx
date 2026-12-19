@@ -55,7 +55,7 @@ function PublicTenantModelSettingsPage({ preparationOnly, directory }: { prepara
     && Boolean(auth.user?.id) && !auth.user?.isSaasAdmin && auth.hasPermission("system:params:manage");
   const owner = JSON.stringify([identity, currentSessionEpoch()]);
   return <>
-    <PageHeading brandName={resolveAdminBrandName(auth.tenant, auth.user)} icon={<AnimatedIcon name="ai" />} title={t("AI 服务")} />
+    <PageHeading brandName={resolveAdminBrandName(auth.tenant, auth.user)} icon={<AnimatedIcon name="ai" />} title={t("供应商与模型")} />
     {!allowed || !tenantId ? <Alert type="warning" title={t("当前没有管理 AI 设置的权限。")} />
       : directory ? <TenantDirectorySetup key={owner} tenantId={tenantId} owner={owner} />
       : preparationOnly

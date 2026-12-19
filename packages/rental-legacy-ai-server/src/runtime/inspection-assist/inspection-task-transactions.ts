@@ -3,7 +3,7 @@
  * transaction. Original settlement does not call this new-work participant. */
 import { z } from 'zod';
 import { getRequestIdentity, runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
-import { hasRentalBusinessTenantFence, assertRentalBusinessTenantAccessAfterLock } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence, assertRentalBusinessTenantAccessAfterLock } from '@rental-os/rental-core/postgres-business-fence';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskRepositoryError } from '../../task-errors';
 import { holdAiTaskDeploymentAdmission, withAiTaskTransactionAuthority, type AiTaskTransactionReference } from '../task-transaction-authority';

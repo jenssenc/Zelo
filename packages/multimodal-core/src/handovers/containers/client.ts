@@ -2,7 +2,9 @@
 import { z } from "zod";
 import { ClientError, type ClientItem, type ClientRoute } from "@rental-os/platform-client-contracts";
 import type { OrdersClientRequest } from "../../orders/client";
+import { createCustomerProjectTrackingLoad } from "../../orders/customer-transport/project-progress-client";
 import { CargoTrackingPage } from "./contracts";
+export { CUSTOMER_PROJECT_TRACKING_ROUTE } from "../../orders/customer-transport/project-progress-contracts";
 export function createTransportTrackingClientPort(http: OrdersClientRequest) {
   const tracking: ClientRoute["load"] = async (request, scope, lifetime) => {
     lifetime.assertCurrent(); if (scope.principal.audience !== "client") throw new ClientError("denied");
@@ -18,5 +20,5 @@ export function createTransportTrackingClientPort(http: OrdersClientRequest) {
     if (offset + 50 < result.total) items.push({ id: "next", title: "下一页", destination: { routeId: "transport-tracking", params: { ...params, offset: String(offset + 50) } } });
     return { title: "本单货物轨迹", description: "外部定位未接入。仅展示本单真实装拆或承载期间的来源记录；站点事件不连成连续GPS轨迹，到达不代表签收。", items, emptyText: "尚无本单可见的原定位或站点记录。" };
   };
-  return { tracking };
+  return { tracking, projectTracking: createCustomerProjectTrackingLoad(http) };
 }

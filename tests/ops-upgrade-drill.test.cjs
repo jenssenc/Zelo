@@ -27,6 +27,108 @@ const rejects = (fn, pattern, label) => {
 const SOURCE = "rental_os_claude";
 const STAMP = new Date("2026-08-30T01:02:03.000Z");
 
+function verifyPostgresRuntime() {
+  const vm = require("node:vm"), { createRequire } = require("node:module");
+  const runtimeFile = path.join(ROOT, "scripts/ops/runtime.cjs");
+  const runtimeSource = fs.readFileSync(runtimeFile, "utf8"), runtimeRequire = createRequire(runtimeFile);
+  const app = { host: "127.0.0.1", port: 5432, user: "app_user", password: "synthetic-p@ss:/?#%", database: SOURCE };
+  function load(configuration = {}, behavior = {}) {
+    const calls = [], module = { exports: {} };
+    const spawnSync = (command, args, options) => {
+      calls.push({ command, args, options });
+      const binary = command === "docker" ? args[args.indexOf("PGPASSWORD") + 2] : path.basename(command);
+      if (args.includes("--version")) return { status: 0, stdout: `${binary} (PostgreSQL) ${behavior.clients?.[binary] ?? "17.12"}\n` };
+      if (options.input === "SHOW server_version_num;\n") return { status: 0, stdout: `${behavior.server ?? "170012"}\n` };
+      if (options.input === "SELECT current_schema();\n") return { status: 0, stdout: (behavior.schema ?? "public") + "\n" };
+      if (behavior.failure) return { status: 3, stderr: `25P02 transaction aborted ${app.password}` };
+      return { status: 0, stdout: binary === "pg_dump" ? Buffer.from("synthetic-dump") : "1\n" };
+    };
+    const context = vm.createContext({ module, exports: module.exports, __dirname: path.dirname(runtimeFile),
+      process: { env: { ...configuration }, platform: "darwin", execPath: process.execPath,
+        exit: () => assert.fail("纯测试不得退出调用方") }, Buffer, TextDecoder, console,
+      require: name => name === "node:child_process" ? { spawnSync } : name === "../../config/environment.cjs"
+        ? { loadProjectEnvironment: () => assert.fail("纯测试不得加载默认环境"), readEnvironmentFile: () => assert.fail("纯测试不得读取环境文件") }
+        : runtimeRequire(name) });
+    new vm.Script(runtimeSource, { filename: runtimeFile }).runInContext(context);
+    assert.equal(calls.length, 0, "导入 runtime 不读环境或启动子进程");
+    return { runtime: module.exports, calls };
+  }
+  const { runtime, calls } = load();
+  assert.equal(runtime.sql(app, "SELECT 1", { database: "rental_os_claude_upgrade_20260830010203" }), "1");
+  assert.equal(calls.length, 3, "SQL 只在客户端、服务端主版本通过后执行一次");
+  for (const call of calls) {
+    assert.equal(call.command, "docker");
+    assert.equal(call.options.env.PGPASSWORD, app.password);
+    assert.equal(call.args.includes(app.password), false, "口令不得进入 argv");
+    assert.equal(call.args.some(value => value.includes(encodeURIComponent(app.password))), false, "编码后口令也不得进入 argv");
+    assert.deepEqual(Array.from(call.args.slice(0, 6)), ["exec", "-i", "-e", "PGPASSWORD", "rental-os-postgres", "psql"]);
+  }
+  const execution = calls.at(-1);
+  assert.equal(execution.args[execution.args.indexOf("--port") + 1], "5432");
+  assert.equal(execution.args[execution.args.indexOf("--dbname") + 1], "rental_os_claude_upgrade_20260830010203");
+  for (const flag of ["--no-psqlrc", "--set=ON_ERROR_STOP=1", "--set=ON_ERROR_ROLLBACK=off", "--no-align", "--tuples-only"]) assert.ok(execution.args.includes(flag));
+  assert.equal(execution.options.input, "SELECT 1\n");
+  const backup = fs.readFileSync(path.join(ROOT, "scripts/ops/backup.cjs"), "utf8");
+  const flags = ["--format=plain", "--no-owner", "--no-privileges", "--quote-all-identifiers", "--inserts"];
+  for (const flag of flags) assert.ok(backup.includes(JSON.stringify(flag)), "原 dump 必须使用 " + flag);
+  assert.equal(backup.includes('"--create"'), false, "plain dump 不得携带建库动作");
+  assert.match(backup, /assertPostgresDump\(body\)/u, "备份不能只凭退出码接受缺失结束标记的产物");
+  const dumpRun = runtime.runPostgres("pg_dump", app, flags, { capture: true });
+  assert.ok(Buffer.isBuffer(dumpRun.stdout));
+  assert.equal(calls.at(-1).options.encoding, "buffer");
+  assert.equal(calls.at(-1).args.includes(app.password), false);
+  assert.equal(calls.at(-1).options.env.PGPASSWORD, app.password);
+  assert.equal(calls.at(-1).args[5], "pg_dump");
+  const beforeInvalid = calls.length;
+  rejects(() => runtime.runPostgres("other-client", app, []), /psql \/ pg_dump/u, "非受管客户端");
+  rejects(() => runtime.runPostgres("psql", app, ["--dbname=other"]), /覆盖数据库端点或凭据/u, "覆盖库名");
+  assert.equal(calls.length, beforeInvalid, "非法客户端或改连参数须在任何子进程前拒绝");
+  for (const mismatch of [{ clients: { psql: "16.12" } }, { clients: { pg_dump: "18.1" } }, { server: "160012" }, { server: "" }]) {
+    const h = load({}, mismatch);
+    rejects(() => h.runtime.runPostgres("pg_dump", app, ["--format=plain"]), /必须为 PostgreSQL 17/u, "客户端/服务端主版本不符");
+    assert.equal(h.calls.some(call => call.args.includes("--format=plain")), false, "主版本不符不得执行 dump");
+  }
+  const failed = load({}, { failure: true });
+  assert.throws(() => failed.runtime.sql(app, "SELECT 1"), error => {
+    assert.match(error.message, /25P02/u); assert.equal(error.message.includes(app.password), false); return true;
+  }, "事务错误必须失败并脱敏");
+  assert.equal(failed.calls.filter(call => call.options.input === "SELECT 1\n").length, 1, "事务失败不重发原 SQL");
+  const local = load({ POSTGRES_BIN_DIR: "/Applications/Postgres.app/Contents/Versions/17/bin", POSTGRES_HOST_PORT: "55432" });
+  local.runtime.sql({ ...app, port: 55432 }, "SELECT 1");
+  assert.equal(local.calls.at(-1).command, "/Applications/Postgres.app/Contents/Versions/17/bin/psql");
+  assert.equal(local.calls.at(-1).args[local.calls.at(-1).args.indexOf("--port") + 1], "55432");
+  assert.equal(local.calls.at(-1).options.env.PGPASSWORD, app.password);
+  rejects(() => load({ POSTGRES_BIN_DIR: "relative/bin" }).runtime.sql(app, "SELECT 1"), /绝对目录/u, "相对客户端目录");
+  assert.equal(runtime.assertContainerEndpoint(app), app);
+  runtime.assertContainerEndpoint({ ...app, host: "postgres" });
+  runtime.assertContainerEndpoint({ ...app, port: 55432 }, { POSTGRES_HOST_PORT: "55432" });
+  for (const [target, configuration] of [[{ ...app, host: "remote.example" }, {}], [app, { POSTGRES_BIND_HOST: "0.0.0.0" }],
+    [app, { POSTGRES_HOST_PORT: "5432invalid" }], [{ ...app, port: 55432 }, {}]]) {
+    rejects(() => runtime.assertContainerEndpoint(target, configuration), /回环|整数|端点/u, "错误或公开端点");
+  }
+  const adminConfig = { OPS_ADMIN_USER: "admin_user", OPS_ADMIN_PASSWORD: "synthetic-admin-password" };
+  assert.equal(runtime.requireAdminTarget(app, undefined, adminConfig).user, "admin_user");
+  for (const config of [{}, { POSTGRES_PASSWORD: "synthetic-init-password" }, { ...adminConfig, OPS_ADMIN_USER: app.user }]) {
+    rejects(() => runtime.requireAdminTarget(app, undefined, config), /独立管理凭据/u, "缺少独立管理凭据");
+  }
+  assert.equal(runtime.quoteSqlIdentifier('svc"role'), '"svc""role"');
+  rejects(() => runtime.quoteSqlIdentifier("bad\nrole"), /控制字符/u, "角色名控制字符");
+  const grant = load(), admin = { ...app, user: "admin_user", password: "synthetic-admin-password" };
+  const clone = env.buildCloneDatabaseName(SOURCE, "upgrade", STAMP);
+  grant.runtime.isolateClone(admin, clone);
+  grant.runtime.grantCloneAccess(admin, clone, app.user);
+  grant.runtime.revokeCloneAccess(admin, clone, app.user);
+  const statements = grant.calls.map(call => call.options.input).filter(input => input && input !== "SHOW server_version_num;\n");
+  assert.ok(statements.some(value => /REVOKE ALL PRIVILEGES ON DATABASE .* FROM PUBLIC/u.test(value)), "新库须关闭 PUBLIC 连接");
+  assert.ok(statements.some(value => /GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES/u.test(value)), "应用只取得必要数据权限");
+  assert.ok(statements.some(value => /GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES/u.test(value)), "序列权限必须独立授予");
+  assert.ok(statements.some(value => /REVOKE ALL PRIVILEGES ON ALL SEQUENCES/u.test(value)), "保留库也须回收序列权限");
+  assert.ok(statements.findIndex(value => /FROM PUBLIC/u.test(value)) < statements.findIndex(value => /ALLOW_CONNECTIONS true/u.test(value)), "先撤销 PUBLIC 才开放管理连接");
+  assert.equal(statements.some(value => /GRANT ALL PRIVILEGES/u.test(value)), false, "应用不取得 DDL 权限");
+  rejects(() => grant.runtime.grantCloneAccess(admin, SOURCE, app.user), /独占的专用克隆库/u, "禁止授予源库克隆权限");
+  ok("PG 运行时：纯配置、分库连接、环境口令、17 主版本、事务失败、独立管理凭据与分层授权均已核对");
+}
+
 void (() => {
   // ============ 1. 克隆库命名：种类 + 时间戳，且必须是新库 ============
   const upgrade = env.buildCloneDatabaseName(SOURCE, "upgrade", STAMP);
@@ -37,7 +139,7 @@ void (() => {
   assert.notEqual(upgrade, SOURCE, "克隆库不得与源库同名");
   for (const name of [upgrade, rollback]) {
     assert.ok(env.isOwnedCloneDatabase(name), `${name} 应被识别为本工具创建的克隆库`);
-    assert.ok(name.length <= 64, "库名不得超过 MySQL 上限");
+    assert.ok(name.length <= 63, "库名不得超过 PostgreSQL 上限");
   }
   rejects(() => env.buildCloneDatabaseName(SOURCE, "prod"), /未知的克隆库种类/u, "非法种类");
   rejects(() => env.buildCloneDatabaseName("store_rental", "upgrade"), /共享或系统库/u, "为共享库生成克隆库");
@@ -56,7 +158,7 @@ void (() => {
   const longBase = "rental_os_claude_legacy_20260830075826abc";
   assert.equal(longBase.length, 41, "夹具前提：基底 41 字符");
   const longRollback = env.buildCloneDatabaseName(longBase, "rollback", STAMP);
-  assert.ok(longRollback.length <= 64, `生成名不得超过 64，实际 ${longRollback.length}`);
+  assert.ok(longRollback.length <= 63, `生成名不得超过 63，实际 ${longRollback.length}`);
   assert.ok(longRollback.endsWith("_rollback_20260830010203"), "种类与完整时间戳必须原样保留");
   assert.equal(
     /_2026083007582_/u.test(longRollback),
@@ -70,13 +172,14 @@ void (() => {
   assert.ok(env.isOwnedCloneDatabase(longRollback), "截断后的名字仍须被识别为本工具创建");
   ok("超长名：截断基底并补摘要，时间戳完整、不同基底不撞名");
 
-  assert.equal(env.quoteSqlString("rental_os_claude"), "'rental_os_claude'");
-  assert.equal(env.quoteSqlString("svc' OR 1=1 --"), "'svc'' OR 1=1 --'", "账号名必须安全编码后再进入 GRANT/REVOKE");
+  assert.equal(env.quoteSqlString("rental_os_claude"), "E'rental_os_claude'");
+  assert.equal(env.quoteSqlString("svc' OR 1=1 --"), "E'svc'' OR 1=1 --'", "账号名必须安全编码后再进入 GRANT/REVOKE");
+  assert.equal(env.quoteSqlString("svc\\role"), "E'svc\\\\role'", "PG E 字符串中的反斜线须双写");
   rejects(() => env.quoteSqlString("bad\nuser"), /控制字符/u, "账号名控制字符");
   ok("SQL 字符串：账号名不能改变 GRANT/REVOKE 语句结构");
 
   const specialUrl = env.buildDatabaseUrl(
-    "mysql://old:old@127.0.0.1:3306/rental_os_claude",
+    "postgresql://old:old@127.0.0.1:5432/rental_os_claude",
     { user: "svc.user", password: "p@ss:/?#%", database: upgrade }
   );
   const parsedSpecialUrl = new URL(specialUrl);
@@ -98,69 +201,88 @@ void (() => {
   }
   ok("清理判定：源库、共享库、生产标记与形态不符的库都不可自动删除");
 
-  // ============ 3. 备份改写：三处都要改，且拒绝仍指向源库的产物 ============
-  const dump = [
-    "-- MySQL dump 10.13",
-    `-- Host: 127.0.0.1    Database: ${SOURCE}`,
-    "",
-    `-- Current Database: \`${SOURCE}\``,
-    "",
-    `CREATE DATABASE /*!32312 IF NOT EXISTS*/ \`${SOURCE}\` /*!40100 DEFAULT CHARACTER SET utf8mb4 */;`,
-    `USE \`${SOURCE}\`;`,
-    "CREATE TABLE `Tenant` (`id` varchar(191) NOT NULL);",
-    `INSERT INTO \`${SOURCE}\`.\`Tenant\` VALUES ('t1');`,
-    "-- Dump completed"
+  // ============ 3. 原生 PG 备份：保持原字节，拒绝切库/源限定/危险元命令 ============
+  const nativeDump = (statements, key = "TestKey17") => [
+    "-- PostgreSQL database dump", "-- Dumped from database version 17.12", "-- Dumped by pg_dump version 17.12",
+    `\\restrict ${key}`, "SET statement_timeout = 0;", "SET client_encoding = 'UTF8';",
+    "SET standard_conforming_strings = on;", "SELECT pg_catalog.set_config('search_path', '', false);",
+    ...statements, "-- PostgreSQL database dump complete", `\\unrestrict ${key}`, ""
   ].join("\n");
-  const rewritten = core.rewriteBackupForTarget(dump, SOURCE, upgrade);
-  assert.match(rewritten, new RegExp(`USE \`${upgrade}\`;`, "u"), "USE 必须改写到克隆库");
-  assert.equal(/CREATE DATABASE/u.test(rewritten), false, "CREATE DATABASE 整条应被删掉——库由调用方先建好");
-  assert.match(rewritten, new RegExp(`INSERT INTO \`${upgrade}\`\\.`, "u"), "限定名必须改写，否则单条语句仍会落到源库");
-  // 注释里的库名保留下来是对的：它们不会被执行，不该因此拒绝一份好备份。
-  assert.match(rewritten, new RegExp(`-- Current Database: \`${SOURCE}\``, "u"), "注释无需改写");
-  ok("备份改写：USE / CREATE DATABASE / 限定名三处都改，注释保留");
-
-  rejects(
-    () => core.rewriteBackupForTarget(dump, SOURCE, SOURCE),
-    /目标库与源库同名/u,
-    "目标库与源库同名"
-  );
+  const businessText = `literal ${SOURCE}."Tenant"; \\connect ${SOURCE}; CREATE DATABASE example;`;
+  const dump = nativeDump([
+    'CREATE TABLE "Tenant" ("id" text NOT NULL, "detail" text);',
+    `INSERT INTO "Tenant" VALUES ('t1', '${businessText}');`,
+    `INSERT INTO "Tenant" VALUES ('t2', $body$${businessText}$body$);`,
+    `-- source database ${SOURCE} remains a comment`,
+    `/* nested /* ${SOURCE}."Tenant" */ comment */`
+  ]);
+  assert.equal(core.assertPostgresDump(Buffer.from(dump)), dump);
+  assert.equal(core.rewriteBackupForTarget(dump, SOURCE, upgrade), dump, "业务字符串、美元引用、注释和原 dump 必须保持逐字节一致");
+  assert.equal(/CREATE DATABASE/u.test(dump.split("\n")[0]), false);
+  rejects(() => core.rewriteBackupForTarget(dump, SOURCE, SOURCE), /目标库与源库同名/u, "同名恢复目标");
   rejects(() => core.rewriteBackupForTarget(dump, SOURCE, ""), /需要同时给出源库与目标库名/u, "缺目标库名");
-  // 可执行的版本注释里若残留源库限定名，必须被判危险——它会被 MySQL 执行。
-  const sneaky = `/*!40000 INSERT INTO \`${SOURCE}\`.\`Tenant\` VALUES ('x') */;`;
-  rejects(
-    () => core.rewriteBackupForTarget(sneaky.replace(`\`${SOURCE}\`.`, `\`${SOURCE}\` .`), SOURCE, upgrade),
-    /可执行语句/u,
-    "版本注释里残留源库引用"
-  );
-  ok("残留检查：同名目标、缺参数与可执行版本注释里的源库引用都被拒");
+  rejects(() => core.rewriteBackupForTarget(dump, SOURCE, "a".repeat(64)), /63 字符/u, "超长恢复目标");
+  for (const statement of [
+    `CREATE DATABASE "${SOURCE}";`, `CREATE /* nested /* x */ y */ DATABASE "${upgrade}";`,
+    `DROP DATABASE "${SOURCE}";`, `ALTER DATABASE "${upgrade}" SET search_path = public;`,
+    `INSERT INTO "${SOURCE}"."Tenant" VALUES ('x');`,
+    `INSERT INTO "${SOURCE}" . "Tenant" VALUES ('x');`,
+    `INSERT INTO ${SOURCE}."Tenant" VALUES ('x');`,
+    `INSERT INTO "${SOURCE}"."Tenant" VALUES ('x');`,
+    `SELECT pg_catalog.setval('"${SOURCE}"."seq"', 1, false);`,
+    `SELECT '"${SOURCE}"."Tenant"'::regclass;`,
+    `SELECT '  "${SOURCE}"."Tenant"'::regclass;`,
+    `SELECT U&'\\0072ental_os_claude.Tenant'::regclass;`,
+    "SELECT dblink_connect('untrusted-connection');", "DO $$BEGIN EXECUTE 'SELECT 1'; END$$;",
+    "CREATE FUNCTION hidden() RETURNS void AS $$SELECT 1;$$ LANGUAGE sql;",
+    "PREPARE statement AS SELECT 1;", "EXECUTE statement;", "BEGIN;", "COMMIT;", "ROLLBACK;",
+    "SET standard_conforming_strings = off;", "SET ROLE admin;",
+    `SELECT pg_catalog.set_config('search_path', '${SOURCE}', false);`,
+    "COPY \"Tenant\" FROM PROGRAM 'external-command';", "COPY \"Tenant\" FROM '/external-file';"
+  ]) rejects(() => core.rewriteBackupForTarget(nativeDump([statement]), SOURCE, upgrade), /可执行语句/u, "危险 SQL：" + statement);
+  for (const command of ["\\connect other", "\\c other", "\\! external-command", "\\i external.sql", "\\ir external.sql",
+    "\\copy t FROM external", "\\gexec", "\\set ON_ERROR_STOP off", "\\o external", "\\q", "SELECT 1 \\gexec"]) {
+    rejects(() => core.rewriteBackupForTarget(nativeDump([command]), SOURCE, upgrade), /可执行语句/u, "危险 psql 元命令：" + command);
+  }
+  for (const malformed of [dump.replace("\\unrestrict TestKey17", "\\unrestrict WrongKey"),
+    dump.replace("\\unrestrict TestKey17", ""), dump + "\\.\n", nativeDump(["INSERT INTO t VALUES ('unclosed);"]),
+    nativeDump(["/* unclosed"]), nativeDump(["SELECT $body$unclosed;"])]) {
+    rejects(() => core.rewriteBackupForTarget(malformed, SOURCE, upgrade), /可执行语句/u, "不完整原生脚本");
+  }
+  const copyDump = nativeDump(['COPY "Tenant" ("id", "detail") FROM stdin;',
+    `t1\tliteral ${SOURCE}."Tenant"`, "\\connect stays-copy-data", "\\."]);
+  assert.equal(core.rewriteBackupForTarget(copyDump, SOURCE, upgrade), copyDump, "COPY 数据只按原生结束符处理，不改业务字节");
+  rejects(() => core.rewriteBackupForTarget(copyDump.replace("\\.\n", ""), SOURCE, upgrade), /可执行语句/u, "缺 COPY 结束符");
+  for (const invalid of ["", dump.replace("-- PostgreSQL database dump complete", "-- truncated"),
+    dump + "SELECT 1;\n",
+    dump.replace("from database version 17.12", "from database version 16.12"), dump.replace("pg_dump version 17.12", "pg_dump version 18.1")]) {
+    rejects(() => core.assertPostgresDump(invalid), /PostgreSQL 17 原生头尾/u, "空/截断/主版本不符备份");
+  }
+  ok("原生 PG 恢复：保留业务原字节，拒绝建删库、源限定、事务控制、动态 SQL 和危险 psql 元命令");
 
   // ============ 4. 克隆库校验：不一致必须失败，空抽样也必须失败 ============
-  const stub = (counts) => (statement) => {
-    if (/information_schema\.tables WHERE table_schema='([^']+)' AND table_name='([^']+)'/u.test(statement)) {
-      const [, db, table] = statement.match(/table_schema='([^']+)' AND table_name='([^']+)'/u);
-      return String(counts.tablesPresent?.[db]?.includes(table) ? 1 : 0);
+  const stub = counts => (statement, { database }) => {
+    assert.ok([SOURCE, upgrade].includes(database), "每次采样必须明确连接源库或目标库");
+    if (statement === "SELECT current_database()") return database;
+    assert.equal(statement.includes(`"${database}".`), false, "PG 采样不得使用数据库限定名");
+    if (/information_schema\.tables/u.test(statement)) {
+      const table = statement.match(/table_name = '([^']+)'/u)?.[1];
+      return String(table ? counts.tablesPresent?.[database]?.includes(table) ? 1 : 0 : counts.tableCount[database]);
     }
-    if (/information_schema\.tables WHERE table_schema='([^']+)'/u.test(statement)) {
-      const [, db] = statement.match(/table_schema='([^']+)'/u);
-      return String(counts.tableCount[db]);
-    }
-    if (/_prisma_migrations/u.test(statement)) {
-      const [, db] = statement.match(/`([^`]+)`\._prisma_migrations/u);
-      return String(counts.migrations[db]);
-    }
-    const [, db] = statement.match(/`([^`]+)`\.`([^`]+)`/u);
-    return String(counts.rows[db]);
+    if (/_prisma_migrations" WHERE "finished_at"/u.test(statement)) return String(counts.migrations[database]);
+    assert.match(statement, /SELECT COUNT\(\*\) FROM "[A-Za-z0-9_]+"/u);
+    return String(counts.rows[database]);
   };
   const healthy = {
     tableCount: { [SOURCE]: 132, [upgrade]: 132 },
     migrations: { [SOURCE]: 68, [upgrade]: 68 },
-    tablesPresent: { [upgrade]: ["Tenant"] },
+    tablesPresent: { [SOURCE]: core.SAMPLE_TABLES, [upgrade]: core.SAMPLE_TABLES },
     rows: { [SOURCE]: 127, [upgrade]: 127 }
   };
   const verified = core.verifyClone(stub(healthy), SOURCE, upgrade);
   assert.equal(verified.targetTables, 132);
   assert.equal(verified.targetMigrations, 68);
-  assert.deepEqual(verified.sampled, ["Tenant=127"]);
+  assert.deepEqual(verified.sampled, core.SAMPLE_TABLES.map(table => `${table}=127`));
 
   rejects(
     () => core.verifyClone(stub({ ...healthy, tableCount: { [SOURCE]: 132, [upgrade]: 0 } }), SOURCE, upgrade),
@@ -184,7 +306,7 @@ void (() => {
   );
   // 抽样一张都没比上：空抽样下的「行数一致」是空话，必须失败。
   rejects(
-    () => core.verifyClone(stub({ ...healthy, tablesPresent: { [upgrade]: [] } }), SOURCE, upgrade),
+    () => core.verifyClone(stub({ ...healthy, tablesPresent: { [SOURCE]: [], [upgrade]: [] } }), SOURCE, upgrade),
     /抽样表在克隆库中全部不存在/u,
     "抽样表全缺"
   );
@@ -203,16 +325,12 @@ void (() => {
   const postDeploy = {
     tableCount: { [SOURCE]: 118, [upgrade]: 132 },
     migrations: { [SOURCE]: 60, [upgrade]: 71 },
-    tablesPresent: { [upgrade]: ["Tenant", "_prisma_migrations"] },
+    tablesPresent: { [SOURCE]: core.SAMPLE_TABLES, [upgrade]: core.SAMPLE_TABLES },
     rows: { [SOURCE]: 6, [upgrade]: 6 }
   };
-  const migrationRowStub = (statement) => {
-    // 迁移账本按「行数」查询时返回增长后的值，业务表返回一致值。
-    if (/`[^`]+`\.`_prisma_migrations`/u.test(statement)) {
-      const [, db] = statement.match(/`([^`]+)`\.`_prisma_migrations`/u);
-      return String(db === upgrade ? 73 : 62);
-    }
-    return stub(postDeploy)(statement);
+  const migrationRowStub = (statement, options) => {
+    if (/FROM "_prisma_migrations"$/u.test(statement)) return String(options.database === upgrade ? 73 : 62);
+    return stub(postDeploy)(statement, options);
   };
   rejects(
     () => core.verifyClone(migrationRowStub, SOURCE, upgrade, { expectSameMigrations: false }),
@@ -223,7 +341,7 @@ void (() => {
     expectSameMigrations: false,
     sampleTables: core.BUSINESS_SAMPLE_TABLES
   });
-  assert.deepEqual(businessOnly.sampled, ["Tenant=6"], "只比业务表时，成功的升级必须通过");
+  assert.deepEqual(businessOnly.sampled, core.BUSINESS_SAMPLE_TABLES.map(table => `${table}=6`), "只比业务表时，成功的升级必须通过");
   assert.equal(
     core.BUSINESS_SAMPLE_TABLES.includes("_prisma_migrations"),
     false,
@@ -231,19 +349,33 @@ void (() => {
   );
   ok("克隆库校验：表数/迁移/行数不一致与空抽样均失败；升级后只比业务表，迁移账本增长不算失败");
 
+  rejects(() => core.verifyClone(stub({ ...healthy, tablesPresent: { [SOURCE]: core.SAMPLE_TABLES, [upgrade]: ["Tenant"] } }), SOURCE, upgrade),
+    /在克隆库中缺失/u, "源库有样本而目标缺失时不能跳过");
+  for (const value of ["", "NaN", undefined, false, "9007199254740992", "1\n0"]) {
+    rejects(() => core.verifyClone((statement, { database }) => statement === "SELECT current_database()" ? database : value, SOURCE, upgrade), /有效计数/u, "无效采样计数必须失败");
+  }
+  rejects(() => core.verifyClone((statement, options) => stub(healthy)(statement, { database: SOURCE }), SOURCE, upgrade),
+    /采样连接库不符/u, "忽略目标库参数的旧回调不得把源库结果当作克隆库");
+  const barrier = require(path.join(ROOT, "scripts/ops/ai-retention.cjs")).assertRestoreAiBarrier;
+  assert.deepEqual(barrier((statement, { database }) => statement === "SELECT current_database()" ? database : "0", upgrade), { state: "no_ai_task_tables" });
+  assert.throws(() => barrier(() => SOURCE, upgrade), /AI_RETENTION_EVIDENCE_REQUIRED/u, "隐私检查也必须绑定实际恢复库");
+  const transactionError = new OpsTargetError("25P02 transaction aborted");
+  assert.throws(() => core.verifyClone(() => { throw transactionError; }, SOURCE, upgrade), error => error === transactionError,
+    "事务查询错误必须原样失败，不能转换成零或成功");
+
   // ============ 5. 源码契约：源库只读、回滚靠重建、不动别人的服务 ============
   const drill = fs.readFileSync(path.join(ROOT, "scripts/ops/upgrade-drill.cjs"), "utf8");
   // 所有 DDL/DML 都只能落在克隆库上。出现对 target.database 的写入即为越界。
   for (const forbidden of [
-    "DROP DATABASE `${target.database}`",
-    "CREATE DATABASE `${target.database}`",
+    "DROP DATABASE ${quoteSqlIdentifier(target.database)}",
+    "CREATE DATABASE ${quoteSqlIdentifier(target.database)}",
     "migrate reset",
     "db push"
   ]) {
     assert.equal(drill.includes(forbidden), false, `演练不得对源库或 schema 做破坏性操作：命中 ${forbidden}`);
   }
   assert.equal(
-    /DROP DATABASE \\`\$\{target\.database\}/u.test(drill),
+    /DROP DATABASE[^\n]*target\.database/u.test(drill),
     false,
     "演练绝不允许删除源库"
   );
@@ -272,10 +404,12 @@ void (() => {
   }
   assert.match(drill, /if \(!isOwnedCloneDatabase\(db\)\) throw new OpsTargetError/u, "删库前必须校验克隆库形态");
   assert.match(drill, /for \(const db of created\)/u, "只允许删除本次 created 列表内的库");
-  assert.match(drill, /REVOKE ALL PRIVILEGES ON/u, "删库前必须回收授权——DROP DATABASE 不会清 mysql.db 的库级授权");
-  assert.match(drill, /if \(keep\)[\s\S]*REVOKE ALL PRIVILEGES ON/u, "--keep 的人工清理指引也必须先给 REVOKE");
+  assert.match(drill, /revokeCloneAccess\(admin, db, target\.user\)/u, "成功、失败与保留分支均须回收本次应用授权");
+  assert.match(drill, /if \(keep\)[\s\S]*REVOKE ALL PRIVILEGES ON DATABASE/u, "--keep 的人工清理指引也必须先给 REVOKE");
   assert.match(drill, /按设计\*\*保留\*\*供排查/u, "失败时必须保留克隆库并给出精确清理指引");
   assert.match(drill, /const remaining = created\.filter\(db => !dropped\.includes\(db\)\);\s*if \(remaining\.length\)[\s\S]*?\} else \{\s*console\.error\("  本次没有未清理的克隆库。"\)/u, "必须根据本次创建但未删除的剩余集判断无残留");
+  assert.match(drill, /ALLOW_CONNECTIONS false/u, "新库创建时必须关闭连接，先隔离 PUBLIC");
+  assert.match(drill, /createAttempted\.filter\(db => !created\.includes\(db\)\)/u, "创建未确认时按原库名核查，不能声称无残留");
   ok("资源边界：端口占用即失败、不停外部进程、只删本次创建且形态正确的库并先回收授权");
 
   // ============ 7. 报告必须写明演练对象与未覆盖边界 ============
@@ -291,7 +425,7 @@ void (() => {
   const seed = fs.readFileSync(path.join(ROOT, "scripts/ops/restore-source.cjs"), "utf8");
   assert.match(seed, /缺少 \.sha256 旁文件：只接受已验证的备份/u, "必须要求校验和旁文件");
   assert.match(seed, /备份校验和不匹配/u, "校验和不匹配必须失败");
-  assert.match(seed, /quoteSqlString\(target\.user\)/u, "应用账号必须先编码再进入管理权限 SQL");
+  assert.match(seed, /quoteSqlIdentifier\(target\.user\)/u, "应用账号必须先编码再进入管理权限 SQL");
   assert.equal(seed.includes("TO '${target.user}'@'%'"), false, "应用账号不得直接拼入 GRANT");
   assert.match(seed, /buildCloneDatabaseName\(target\.database, "legacy"\)/u, "目标库必须走守卫化的 legacy 命名");
   assert.match(seed, /拒绝复用既有库/u, "必须是新库，不复用既有库");
@@ -300,10 +434,11 @@ void (() => {
   assert.match(seed, /无法从备份头部识别原库名/u, "识别不出原库名时必须要求显式指定，不得猜测");
   // 备份原库可能是共享库；脚本只读文件、只连新建的专用库，绝不连原库。
   assert.match(seed, /备份原库未被连接，也未被修改/u, "必须声明未连接备份原库");
-  for (const forbidden of ["USE `store_rental`", 'sql(admin, "USE', "requireTarget(sourceName"]) {
+  for (const forbidden of ["\\connect store_rental", "database: sourceName", "requireTarget(sourceName"]) {
     assert.equal(seed.includes(forbidden), false, `不得连接备份原库：命中 ${forbidden}`);
   }
   ok("造历史源库：只接受已验证备份、目标必须是新专用库、不连备份原库");
 
+  verifyPostgresRuntime();
   console.log("\nOPS-01C 升级与回滚演练专项：全部通过");
 })();

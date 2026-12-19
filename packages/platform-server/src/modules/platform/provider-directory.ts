@@ -8,7 +8,7 @@ import { modelEgressUrl } from '../../ai-gateway/model-egress-policy';
 import { ModelGatewayError } from '../../ai-gateway/model-gateway.ports';
 import { discoverProviderMetadata } from '../../ai-gateway/provider-discovery.service';
 
-export interface DirectoryRequest { res?: ServerResponse }
+export interface DirectoryRequest { res?: ServerResponse; body?: unknown }
 const command: z.ZodType<AiProviderDirectoryRequest> = z.object({
   protocol: z.enum(AI_PROVIDER_DISCOVERY_PROTOCOLS), baseUrl: z.string().min(1).max(2048),
   confirmedUrl: z.string().min(1).max(2048), apiKey: z.string().min(1).max(8192).regex(/^[\x21-\x7e]+$/u)

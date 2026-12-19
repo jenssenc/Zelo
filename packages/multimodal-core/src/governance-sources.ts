@@ -13,7 +13,7 @@ import type { GovernanceContent } from "./communications/governance-intake/contr
 import type { OperationsSources } from "./reporting/operations/service";
 import type { OperationsCaseContext } from "./reporting/operations-cases/ports";
 import { OperationsCaseDraft, SubmitOperationsCase } from "./reporting/operations-cases/contracts";
-import { assertOperationsCaseDraft } from "./reporting/operations-cases/mysql";
+import { assertOperationsCaseDraft } from "./reporting/operations-cases/postgres";
 import { FINANCE_OPERATIONS_DATASETS } from "./reporting/operations/finance";
 import { platformOperationsAuthority, requirePlatformOperations } from "./operations-sources";
 type Source = GovernanceContent["sources"][number];

@@ -3,10 +3,10 @@
 import type { RentalCoreRuntimeTransaction } from "./core-runtime-ports";
 import type { RentalBusinessRuntimeTransaction } from "./business-runtime-ports";
 import type { RentalAllocationTransaction } from "./allocation-storage";
-import type { RentalCoreService } from "./mysql-core-runtime";
-import type { RentalBusinessService } from "./mysql-business-runtime";
-import type { RentalAllocationService } from "./mysql-allocation";
-import type { RentalServiceCapacityService } from "./mysql-service-capacity";
+import type { RentalCoreService } from "./postgres-core-runtime";
+import type { RentalBusinessService } from "./postgres-business-runtime";
+import type { RentalAllocationService } from "./postgres-allocation";
+import type { RentalServiceCapacityService } from "./postgres-service-capacity";
 import type { ApplyRentalOrderChangeRequest } from "./contracts";
 
 export type RentalExchangeIntent = Pick<ApplyRentalOrderChangeRequest, "orderLineId" | "allocationId" | "replacementItemGroupId" | "replacementAssetId" | "replacementPricingGroupId" | "priceBasis" | "originalDisposition" | "exchangeLocationId" | "inspectionSnapshot" | "cancelServiceOccurrenceIds" | "services">;

@@ -20,7 +20,7 @@
 | [清理事务与占用收据](file-cleanup-transactions.ts) | 核原文件/会话锁与完整日期快照，提交确认后登记本次调用的派发收据；所属主体、Core 和配置锁由宿主按原顺序供给 |
 | [受保护下载](file-download.ts) | 实际业务 ACL、原绑定复核及成功审计完成后释放短时 GET 引用；调用方可缩短默认五分钟的签名窗口 |
 | [原冻结文件内部读取](original-file-content.ts) | 读取同工作空间、同业务绑定、已完成原上传的精确字节；有界读取、摘要和当前证据复验，不返回对象地址 |
-| [文件仓储](file-storage.repository.ts) | 目录查询只取摘要字段，业务权威再核对原对象及可见范围。上传会话、原键读取及文件创建沿原事务处理 |
+| [文件仓储](file-storage.repository.ts) | 原租户内元数据查询、原幂等键/会话 ID 读取、同事务建立文件及上传会话；原运行时与 IntegrationsRepository 委托 |
 | [公共文件台账](file-ledger.ts) | `FileLedgerApplication` 共用原列表过滤、租户模拟元数据和创建日志回调，业务可读范围由实际权威提供；原 IntegrationsService 委托 |
 | [私有存储端口](file-storage.store.ts) | 原 FileAsset 与 FileUploadSession 字段以及本片实际使用的表操作 |
 | [对象存储提供者](../integrations/object-storage.provider.service.ts) | 原 S3/OSS/COS 签名、受控出站请求与连接探针 |
@@ -95,7 +95,7 @@ Rental 的清理事务通过 `createOriginalFileCleanupTransactions` 共用 Sess
 
 ## 数据与装配
 
-独立公共 [schema](../../../../../apps/platform-api/prisma/schema.prisma) 持有原 FileAsset 与 `file_upload_sessions` 两模型及 Tenant 反向关系，当前公共版本与迁移链由 [数据计划](../../../../../apps/platform-api/src/platform-data.ts) 固定。文件字段、默认、原 ID、字符串状态和历史 JSON 保留，`fileAssetId` 唯一、原幂等唯一键、会话状态索引及 FileAsset 两个租户索引均沿原来源。组合 schema 的 AI 检查反向关系仍由其所属模块装配。[公共文件迁移](../../../../../apps/platform-api/prisma/migrations/20261118010000_public_files/migration.sql) 用于独立公共库，原组合链不覆盖。
+独立公共 [schema](../../../../../apps/platform-api/prisma/schema.prisma) 持有原 FileAsset 与 `file_upload_sessions` 两模型及 Tenant 反向关系，当前公共版本与迁移链由 [数据计划](../../../../../apps/platform-api/src/platform-data.ts) 固定。文件字段、默认、原 ID、字符串状态和历史 JSON 保留，`fileAssetId` 唯一、原幂等唯一键、会话状态索引及 FileAsset 两个租户索引均沿原来源。组合 schema 的 AI 检查反向关系仍由其所属模块装配。[公共 PostgreSQL 17 初始迁移](../../../../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql) 用于独立公共库，原组合链不覆盖。
 
 正式包出口 `@rental-os/platform-server/files` 暴露本模块入口。原运行时与仓储使用同一 Prisma 实例，Staff 五组固定场景通过公共应用处理，其他旧合法输入和历史记录由 Rental 的正式 `/file-application-runtime` 选择原兼容分支，并共用公共上传、激活及清理恢复流程。根存储仅要求公共文件能力，业务回调仍接调用方的完整原事务。Staff 的原主体权威由 `RENTAL_FILE_AUTHORITY` 窄 token 提供，组合宿主在实际调用时延迟取得同一 AuthService，避免原 Auth→Platform→Rental→文件构造链回环。缺原 Auth 或文件 ACL 时拒绝受控 Staff 场景。Rental ACL 从 `@rental-os/rental-core/file-access` 消费单源业务规则。组合模块/独立宿主的 Provider、Controller、schema 和迁移由装配负责人统一维护。
 

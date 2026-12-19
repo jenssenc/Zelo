@@ -1,4 +1,5 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Original identity/Guard regression; shared fixture keeps real source methods. */
 const assert = require("node:assert/strict"), { test, after } = require("node:test");
 const fs = require("node:fs"), path = require("node:path");
@@ -71,7 +72,7 @@ test("cross-scope, loss of original rights, cancellation and failed-read revalid
       if (kind === "inactive-role") f.member.role.isActive = false;
       if (kind === "saas") f.user.isSaasAdmin = true;
       if (kind === "password-change") f.user.mustChangePassword = true;
-      if (kind === "memory") f.mysql = false;
+      if (kind === "memory") f.postgres = false;
       await assert.rejects(() => f.run(async () => { f.coreReads++; })); assert.equal(f.coreReads, 0);
     });
   }
@@ -524,12 +525,12 @@ function nativeAvailabilityFixture(mode = 'quantity', lines) {
     // The original Native configuration reader now uses bounded locking pages;
     // retain the separate FOR UPDATE assertions for its workspace/inventory fences.
     if (/^\s*SELECT \* FROM rental_item_groups/.test(sql)) {
-      assert.match(sql.replace(/\s+/g,' ').trim(), /^SELECT \* FROM rental_item_groups WHERE tenantId = \? AND workspaceId = \? AND id = \? ORDER BY id LIMIT \? LOCK IN SHARE MODE$/);
+      assert.match(sql.replace(/\s+/g,' ').trim(), /^SELECT \* FROM rental_item_groups WHERE tenantId = \? AND workspaceId = \? AND id = \? ORDER BY id LIMIT \? FOR SHARE$/);
       assert.equal(query.values.length,4);assert.deepEqual(query.values.slice(0,2),['tenant-a','workspace-a']);assert.equal(query.values[3],2);
       control.trace.push('config');return structuredClone(control.groups.filter(row=>row.id===query.values[2]).slice(0,2));
     }
     if (sql.includes('FROM rental_bundle_components b JOIN rental_item_groups g')) {
-      assert.match(sql.replace(/\s+/g,' ').trim(), /WHERE b.bundleItemGroupId = \? ORDER BY b.componentItemGroupId LIMIT 257 LOCK IN SHARE MODE$/);
+      assert.match(sql.replace(/\s+/g,' ').trim(), /WHERE b.bundleItemGroupId = \? ORDER BY b.componentItemGroupId LIMIT 257 FOR SHARE$/);
       assert.equal(query.values.length,1);control.trace.push('bundle');
       return structuredClone((control.groups.find(row=>row.id===query.values[0])?.bundleComponents ?? []).map(part=>({ ...part,...part.componentItemGroup })));
     }
@@ -632,13 +633,13 @@ test("native catalog resources execute original Guard Core configuration and pro
         assert.deepEqual(values, ['tenant-a', 'workspace-a']); assert.match(sql, /FOR UPDATE$/); return [{ id: 'workspace-a' }];
       }
       if (sql.startsWith('SELECT * FROM rental_item_groups')) {
-        assert.match(sql, /WHERE tenantId = \? AND workspaceId = \?/); assert.match(sql, /ORDER BY id LIMIT \? LOCK IN SHARE MODE$/);
+        assert.match(sql, /WHERE tenantId = \? AND workspaceId = \?/); assert.match(sql, /ORDER BY id LIMIT \? FOR SHARE$/);
         assert.deepEqual(values, ['tenant-a', 'workspace-a', ...(input.itemGroupId ? [input.itemGroupId] : []), ...(input.name ? [input.name] : []), ...(input.cursor ? [input.cursor] : []), input.limit + 1]);
         control.queries.push({ sql, values });
         const rows = structuredClone(control.rows.filter(row => (!input.itemGroupId || row.id === input.itemGroupId) && (!input.name || row.name === input.name) && (!input.cursor || row.id > input.cursor)).slice(0, input.limit + 1));
         await control.afterPage?.(); return rows;
       }
-      assert.match(sql, /FROM rental_bundle_components b JOIN rental_item_groups g/); assert.match(sql, /LIMIT 257 LOCK IN SHARE MODE$/); assert.equal(values.length, 1);
+      assert.match(sql, /FROM rental_bundle_components b JOIN rental_item_groups g/); assert.match(sql, /LIMIT 257 FOR SHARE$/); assert.equal(values.length, 1);
       control.bundleQueries.push({ sql, values });
       return (control.rows.find(row => row.id === values[0])?.bundleComponents ?? []).map(part => ({ ...part, ...part.componentItemGroup }));
     };
@@ -658,7 +659,7 @@ test("native catalog resources execute original Guard Core configuration and pro
   assert.doesNotMatch(JSON.stringify(page), /private|description|attributes|images|token|grantId/);
   for (const item of page.items) assert.deepEqual(Object.keys(item).sort(), ['categoryCode','code','id','name','status','unit'], 'original item projection is closed; tenant/space remain only in its original scope');
   assert.deepEqual(h.control.rows, before); assert.equal(h.control.queries.length, 1); assert.equal(h.control.bundleQueries.length, 2);
-  assert.ok(h.control.bundleQueries.every(query => /LIMIT 257 LOCK IN SHARE MODE$/.test(query.sql)), 'original bundle reads stay bounded in the current native SQL path');
+  assert.ok(h.control.bundleQueries.every(query => /LIMIT 257 FOR SHARE$/.test(query.sql)), 'original bundle reads stay bounded in the current native SQL path');
   assert.equal(h.f.configReads, 0); assert.equal(identity.getRequestIdentity(), undefined);
   await assert.rejects(() => escaped.readIn(h.f.tx, h.input, signal()));
   await assert.rejects(() => escaped.read(h.input, signal())); assert.equal(h.control.queries.length, 1);
@@ -1238,7 +1239,7 @@ test("selected MCP Core fences new work and preserves exact Native request recov
     const sql = statement.sql.replace(/\s+/gu, ' ').trim(), args = statement.values;
     assert.match(sql, /^SELECT /u); state.reads.push(sql);
     if (sql.includes('FROM Tenant WHERE')) {
-      assert.deepEqual(args, ['tenant-a']); assert(sql.endsWith('LOCK IN SHARE MODE'));
+      assert.deepEqual(args, ['tenant-a']); assert(sql.endsWith('FOR SHARE'));
       return [{ id: 'tenant-a', status: 'active' }];
     }
     if (sql.includes('FROM platform_tenant_core_grants')) {
@@ -1256,7 +1257,7 @@ test("selected MCP Core fences new work and preserves exact Native request recov
     }
     if (sql.includes('FROM SystemParameterSet')) {
       assert.deepEqual(args, ['tenant_platform', 'core-deployment-admission:rental']);
-      assert(sql.endsWith('LOCK IN SHARE MODE'));
+      assert(sql.endsWith('FOR SHARE'));
       if (state.admission === 'missing') return [];
       if (state.admission === 'unavailable') throw Error('private driver detail');
       return [{ id: 'canonical-original', tenantId: 'tenant_platform', module: 'core-deployment-admission:rental',
@@ -1408,7 +1409,7 @@ test("selected MCP Core fences new work and preserves exact Native request recov
     return query(parts, ...args);
   };
   f.tx.$executeRaw = async (parts, ...args) => {
-    const sql = parts.join('?').replace(/\s+/gu, ' ').trim();
+    const sql = normalizePostgresFixtureSql(parts).replace(/\s+/gu, ' ').trim();
     if (sql.startsWith('INSERT INTO mcp_catalog_goal_intents')) {
       const fields = ['id','operationKey','ownerKey','userId','tenantId','workspaceId','sessionId','goalId','goalRecordHash','nextInputHash','recordHash','nonceHash','revision','state','decidedAt','recordJson'];
       assert.equal(args.length, fields.length); assert.equal(intentRows.has(args[0]), false);

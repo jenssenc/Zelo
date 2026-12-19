@@ -124,9 +124,9 @@ export class PrismaStructuredMemoryRepository implements MemoryRepositoryPort, M
           await transaction.aiHumanConfirmation.updateMany({ where: {
             tenantId: value.tenantId, workspaceId: value.workspaceId, subjectId: input.memoryId,
             confirmedBy: input.owner.actorId,
-            AND: [{ state: { path: '$.memoryId', equals: input.memoryId } },
-              { state: { path: '$.owner.actorKind', equals: input.owner.actorKind } },
-              { state: { path: '$.owner.actorId', equals: input.owner.actorId } }],
+            AND: [{ state: { path: ['memoryId'], equals: input.memoryId } },
+              { state: { path: ['owner', 'actorKind'], equals: input.owner.actorKind } },
+              { state: { path: ['owner', 'actorId'], equals: input.owner.actorId } }],
           }, data: { status: 'revoked', state: prismaRuntime.DbNull as unknown as Prisma.NullTypes.DbNull } });
         }
         await transaction.aiMemoryOperation.create({ data: { id: randomUUID(), memoryId: input.memoryId, tenantId: value.tenantId, workspaceId: value.workspaceId, operationId: input.operation.id, fingerprint: input.operation.fingerprint } });

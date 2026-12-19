@@ -2,9 +2,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { mysqlStructureFromMigrations } from "@rental-os/platform-core-host/mysql-structure";
-import { readMysqlPhysicalData } from "@rental-os/platform-core-host/mysql-physical";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import { postgresStructureFromMigrations } from "@rental-os/platform-core-host/postgres-structure";
+import { readPostgresPhysicalData } from "@rental-os/platform-core-host/postgres-physical";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { DATA_VERSION } from "./contracts";
 import { MIGRATIONS } from "./manifest";
 
@@ -14,5 +14,5 @@ export function readPhysicalData(database: Pick<CoreHostSqlTransaction, "$queryR
     if (createHash("sha256").update(bytes).digest("hex") !== migration.sha256) throw new Error("Core迁移与当前清单不同");
     return bytes.toString("utf8");
   });
-  return readMysqlPhysicalData(database, mysqlStructureFromMigrations(migrations), DATA_VERSION);
+  return readPostgresPhysicalData(database, postgresStructureFromMigrations(migrations), DATA_VERSION);
 }

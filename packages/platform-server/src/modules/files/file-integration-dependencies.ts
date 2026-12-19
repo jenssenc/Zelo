@@ -21,14 +21,14 @@ export async function assertFileProviderCanDisable(
   requireFileProviderScope(tenantId, provider);
   const [assets, sessions] = await Promise.all([
     transaction.$queryRaw<DependencyRow[]>(sqltag`
-      SELECT id FROM \`FileAsset\`
-       WHERE tenantId = ${tenantId} AND storageProvider = ${provider}
-         AND status IN ('active', 'pending_upload', 'delete_queued', 'delete_pending', 'delete_in_progress')
+      SELECT "id" FROM "FileAsset"
+       WHERE "tenantId" = ${tenantId} AND "storageProvider" = ${provider}
+         AND "status" IN ('active', 'pending_upload', 'delete_queued', 'delete_pending', 'delete_in_progress')
        LIMIT 1`),
     transaction.$queryRaw<DependencyRow[]>(sqltag`
-      SELECT id FROM file_upload_sessions
-       WHERE tenantId = ${tenantId} AND provider = ${provider}
-         AND (status IN ('pending_upload', 'freeze_pending', 'cleanup_in_progress') OR cleanupError IS NOT NULL)
+      SELECT "id" FROM file_upload_sessions
+       WHERE "tenantId" = ${tenantId} AND "provider" = ${provider}
+         AND ("status" IN ('pending_upload', 'freeze_pending', 'cleanup_in_progress') OR "cleanupError" IS NOT NULL)
        LIMIT 1`)
   ]);
   if (assets.length || sessions.length)
@@ -42,15 +42,15 @@ export async function assertFileProviderIdentityChange(
 ): Promise<void> {
   requireFileProviderScope(tenantId, provider);
   const assets = await transaction.$queryRaw<DependencyRow[]>(sqltag`
-    SELECT id FROM \`FileAsset\`
-     WHERE tenantId = ${tenantId} AND storageProvider = ${provider} AND status <> 'deleted'
+    SELECT "id" FROM "FileAsset"
+     WHERE "tenantId" = ${tenantId} AND "storageProvider" = ${provider} AND "status" <> 'deleted'
      LIMIT 1`);
   if (assets.length)
     throw new ConflictException("原文件或上传仍依赖当前存储位置，不能原位更换；请先完成受控迁移/清理");
   const sessions = await transaction.$queryRaw<DependencyRow[]>(sqltag`
-    SELECT id FROM file_upload_sessions
-     WHERE tenantId = ${tenantId} AND provider = ${provider}
-       AND (status IN ('pending_upload', 'freeze_pending', 'cleanup_in_progress') OR cleanupError IS NOT NULL)
+    SELECT "id" FROM file_upload_sessions
+     WHERE "tenantId" = ${tenantId} AND "provider" = ${provider}
+       AND ("status" IN ('pending_upload', 'freeze_pending', 'cleanup_in_progress') OR "cleanupError" IS NOT NULL)
      LIMIT 1`);
   if (sessions.length)
     throw new ConflictException("原文件或上传仍依赖当前存储位置，不能原位更换；请先完成受控迁移/清理");

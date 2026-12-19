@@ -13,7 +13,7 @@ import { aiTaskAccessFromContext, AiTaskRepositoryError, type AiTaskRepositoryAu
 import { aiPersistenceScopeColumns } from "./persistence-scope";
 import { evaluateAiStepTransitionDraft } from "./task-transition-draft";
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { assertOriginalGuiStepDispatchIn } from './task-gui-step-guard';
 
 const id = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);

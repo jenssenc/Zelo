@@ -55,7 +55,8 @@ export const PaymentResultFact = z.object({ tenantId: Ref, orderId: Id, dispatch
 export const PaymentObservationSchema = z.object({ ...stamp, orderId: Id, itemId: Id, sourceKey: z.string().regex(/^[0-9a-f]{64}$/),
   fact: PaymentResultFact, outcome: z.enum(["applied", "discrepancy"]), reason: z.string().max(1000).nullable() }).strict();
 
-export const AllocationState = z.enum(["waiting_conditions", "ready", "processing", "succeeded", "failed", "unknown"]);
+/** cancelled仅表示同原事务核定从未外发；真实失败及unknown仍分别沿原结果办理。 */
+export const AllocationState = z.enum(["waiting_conditions", "ready", "processing", "succeeded", "failed", "unknown", "cancelled"]);
 export const PaymentAllocationItemSchema = z.object({ id: Id, counterpartyId: Id, beneficiary: PaymentAccount,
   beneficiaryEnterpriseId: Id.nullable(), debts: z.array(z.object({ chargeId: Id, amount: BillingMoney, sourceVersion: Ref }).strict()).min(1).max(100),
   amount: BillingMoney, condition: BillingEvidence, notBefore: Time.nullable(), state: AllocationState,
@@ -69,14 +70,14 @@ export const PreparePaymentAllocation = z.object({ operationId: Id, sourceMoveme
   items: z.array(z.object({ counterpartyId: Id, accountId: Id, debts: z.array(z.object({ chargeId: Id, amount: BillingMoney }).strict()).min(1).max(100),
     condition: BillingEvidence, notBefore: Time.nullable() }).strict()).min(1).max(100), evidence: BillingEvidence }).strict();
 export const DecidePaymentAllocation = z.object({ operationId: Id, expectedRevision: Revision, itemId: Id,
-  decision: z.enum(["ready", "start", "unknown", "failed", "succeeded"]), paymentMovementId: Id.nullable(),
+  decision: z.enum(["ready", "start", "unknown", "failed", "succeeded", "cancel_before_start"]), paymentMovementId: Id.nullable(),
   beneficiaryAccountNumber: Ref.nullable().default(null),
   externalReference: Ref.nullable(), occurredAt: Time.nullable(), evidence: BillingEvidence }).strict();
 export const AllocationReversalSchema = z.object({ ...stamp, planId: Id, allocationItemId: Id, sourceMovementId: Id, originalPaymentMovementId: Id,
-  amount: BillingMoney, operationId: Id, state: z.enum(["reserved", "processing", "succeeded", "failed", "unknown"]),
+  amount: BillingMoney, operationId: Id, state: z.enum(["reserved", "processing", "succeeded", "failed", "unknown", "cancelled"]),
   refundId: Id.nullable(), externalReference: Ref.nullable(), resultAt: Time.nullable(), evidence: BillingEvidence }).strict();
 export const PrepareAllocationReversal = z.object({ operationId: Id, planId: Id, expectedPlanRevision: Revision, allocationItemId: Id, amount: BillingMoney, evidence: BillingEvidence }).strict();
-export const DecideAllocationReversal = z.object({ operationId: Id, expectedRevision: Revision, decision: z.enum(["start", "unknown", "failed", "succeeded"]),
+export const DecideAllocationReversal = z.object({ operationId: Id, expectedRevision: Revision, decision: z.enum(["start", "unknown", "failed", "succeeded", "cancel_before_start"]),
   refundId: Id.nullable(), externalReference: Ref.nullable(), occurredAt: Time.nullable(), evidence: BillingEvidence }).strict();
 export const PaymentFundingSchema = z.object({ movementId: Id, distributionHeldAmount: BillingMoney, availableForRefund: BillingMoney,
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/), sourceUpdatedAt: Time.nullable() }).strict();

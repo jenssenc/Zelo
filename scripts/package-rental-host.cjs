@@ -441,8 +441,8 @@ function dockerfile(mode, entry, freshAi = false, freshMcp = false) {
     `RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl && rm -rf /var/lib/apt/lists/*\n` +
     `WORKDIR /app\nFROM base AS clients\nCOPY . .\n` +
     `RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund\n` +
-    `RUN DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline node node_modules/prisma/build/index.js generate --schema apps/platform-api/prisma/schema.prisma && \\\n` +
-    `    DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline node node_modules/prisma/build/index.js generate --schema apps/rental-api/prisma-deployment/schema.prisma\n` +
+    `RUN DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline node node_modules/prisma/build/index.js generate --schema apps/platform-api/prisma/schema.prisma && \\\n` +
+    `    DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline node node_modules/prisma/build/index.js generate --schema apps/rental-api/prisma-deployment/schema.prisma\n` +
     `FROM base AS runtime\nENV NODE_ENV=production RENTAL_AI_MODE=${mode} RENTAL_DEPLOYMENT_LOCK=/app/apps/rental-api/prisma-deployment/core.deployment.lock.json\n` +
     (freshAi ? `ENV RENTAL_PUBLIC_AI_DATA_PACKAGE_DIR=/app/public-ai-data\n` : '') +
     (freshMcp ? `ENV RENTAL_MCP_DATA_PACKAGE_DIR=/app/packages/mcp-server\n` : '') +
@@ -762,7 +762,7 @@ function compilePublicAiData(build, workspace, repo) {
   const data = selected.load(output('public-data'));
   const files = new Map([...data.PUBLIC_AI_DATA_FILES.map(({ file }) => file), 'LICENSE', 'README.public.md']
     .map(file => [file, fixed.files.get(absolute(directory + '/' + file))]));
-  for (const name of ['public-data', 'public-data-package', 'public-mysql-data']) for (const suffix of ['js', 'd.ts'])
+  for (const name of ['public-data', 'public-data-package', 'public-postgres-data']) for (const suffix of ['js', 'd.ts'])
     files.set(`dist/${name}.${suffix}`, Buffer.from(selected.outputs.get(absolute(`${directory}/dist-public/${name}.${suffix}`))));
   const release = selected.load(output('public-data-package')).createPublicAiDataRelease({ files, source: workspace.platform.source });
   build.stages.push(...selected.stages);
@@ -987,7 +987,7 @@ function createRentalHostContext(input) {
   files.set('README.md', Buffer.from('# 独立 Rental 宿主镜像上下文\n\n' +
     (development ? '这是固定双仓开发组合，只用于独立新建的开发/冒烟库。不要用它更新已有安装、覆盖同版本发行或选作服务器候选。\n\n' +
       '使用 Node 24.13.0。在解包根按运行锁执行 `npm ci --include=dev --ignore-scripts`，按 Dockerfile 的两条生成命令生成专属 Client，再运行 `node verify-runtime.cjs`。' +
-      '部署方配置专用 MySQL 的 `DATABASE_URL` 和 `AUTH_TOKEN_SECRET`，以 `apps/rental-api/prisma-deployment/schema.prisma` 执行 Prisma 5.22 迁移；' +
+      '部署方配置专用 PostgreSQL 17 的 `DATABASE_URL` 和 `AUTH_TOKEN_SECRET`，以 `apps/rental-api/prisma-deployment/schema.prisma` 执行 Prisma 5.22 迁移；' +
       '设置初始口令后执行 `node apps/platform-api/dist/initialize.js`。' +
       `设置 \`RENTAL_AI_MODE=${aiMode}\` 和指向随包 \`apps/rental-api/prisma-deployment/core.deployment.lock.json\` 的绝对 \`RENTAL_DEPLOYMENT_LOCK\`，` +
       (phased ? '设置指向随包 `public-ai-data` 的绝对 `RENTAL_PUBLIC_AI_DATA_PACKAGE_DIR`。' +

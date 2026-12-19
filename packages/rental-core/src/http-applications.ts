@@ -1,4 +1,4 @@
-/** Rental HTTP的私有应用接点。宿主提供同一实际服务与MySQL事务，不因此取得业务权限。
+/** Rental HTTP的私有应用接点。宿主提供同一实际服务与PostgreSQL事务，不因此取得业务权限。
  * 生成模型只用于该适配，领域根出口与公共Core合同不加载此文件。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { PlatformOperationLogService } from "@rental-os/platform-server/operation-log";
@@ -6,22 +6,21 @@ import type {
   BookingMemberOption, CustomerMembershipBookingOption
 } from "./contracts";
 import type { OfficialCalendarSourceVersion, OfficialCalendarSourceVersionSummary } from "@rental-os/platform-contracts/official-calendar";
-import type { RentalCoreService } from "./mysql-core-runtime";
-import type { RentalBusinessService } from "./mysql-business-runtime";
-import type { RentalAllocationService } from "./mysql-allocation";
-import type { RentalOrderConfirmationService } from "./mysql-order-confirmation";
-import type { RentalIdempotentActionService } from "./mysql-idempotent-actions";
-import type { RentalWorkspaceReportRepository } from "./mysql-reports";
-import type { RentalServiceCapacityService } from "./mysql-service-capacity";
-import type { RentalFundingService } from "./mysql-funding";
-import type { RentalDocumentService } from "./mysql-documents";
-import type { RentalExchangePreviewService } from "./mysql-exchange-preview";
-import type { RentalExchangeInspectionPreparationService } from "./mysql-exchange-inspection-preparation";
-import type { RentalExchangeInspectionMediaService } from "./mysql-exchange-inspection-media";
+import type { RentalCoreService } from "./postgres-core-runtime";
+import type { RentalBusinessService } from "./postgres-business-runtime";
+import type { RentalAllocationService } from "./postgres-allocation";
+import type { RentalOrderConfirmationService } from "./postgres-order-confirmation";
+import type { RentalIdempotentActionService } from "./postgres-idempotent-actions";
+import type { RentalWorkspaceReportRepository } from "./postgres-reports";
+import type { RentalServiceCapacityService } from "./postgres-service-capacity";
+import type { RentalFundingService } from "./postgres-funding";
+import type { RentalDocumentService } from "./postgres-documents";
+import type { RentalExchangePreviewService } from "./postgres-exchange-preview";
+import type { RentalExchangeInspectionPreparationService } from "./postgres-exchange-inspection-preparation";
+import type { RentalExchangeInspectionMediaService } from "./postgres-exchange-inspection-media";
 import type { RentalWorkspaceCapabilitiesHttpApplication, RentalStaffPaymentsHttpApplication } from "./http-service-ports";
 
 type PublicMethods<T> = Pick<T, keyof T>;
-type OptionalMethods<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
 export type RentalHttpDatabase = Pick<PrismaClient, "fileAsset" | "rentalCarrierShipmentEvent" | "$transaction"
   | "rentalOfflinePaymentRegistration" | "operationLog" | "rentalInspectionRecord" | "businessWorkspace">;
 
@@ -58,7 +57,7 @@ export interface RentalHttpInspectionFailureEvents {
 }
 
 export interface RentalHttpApplications {
-  core: OptionalMethods<RentalCoreService<Prisma.TransactionClient>, "listWorkbenchOrders" | "listWorkbenchWorkOrders">;
+  core: PublicMethods<RentalCoreService<Prisma.TransactionClient>>;
   business: PublicMethods<RentalBusinessService<Prisma.TransactionClient>>;
   allocation: PublicMethods<RentalAllocationService<Prisma.TransactionClient>>;
   orderConfirmation: PublicMethods<RentalOrderConfirmationService<Prisma.TransactionClient>>;
@@ -66,7 +65,7 @@ export interface RentalHttpApplications {
   reports: Pick<RentalWorkspaceReportRepository, "getOperationReport">;
   database: RentalHttpDatabase;
   serviceCapacities: PublicMethods<RentalServiceCapacityService<Prisma.TransactionClient>>;
-  funding: OptionalMethods<RentalFundingService<Prisma.TransactionClient>, "readWorkbenchBalances">;
+  funding: PublicMethods<RentalFundingService<Prisma.TransactionClient>>;
   documents: Pick<RentalDocumentService, "render" | "listSnapshots" | "readSnapshot">;
   operationLogs: Pick<PlatformOperationLogService, "record">;
   corporateSettlement?: RentalHttpCorporateSettlement;

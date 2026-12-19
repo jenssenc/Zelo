@@ -1,4 +1,6 @@
 /** 官网后台贡献；由公共Shell/Router登记，页面的数据和动作都调用MM04正式接口。 */
+import { EnterpriseBusinessEntry } from "../enterprise-workspace";
+import type { Workplace } from "../../src/enterprise-workspace/contracts";
 import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Calendar, FileText, Handshake } from "lucide-react";
@@ -10,8 +12,10 @@ import { CardBadge, CardFacts, CardSection, DatePicker, Tabs, type ListCard } fr
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { PortalPageQuery, PortalContent, PortalComment, PortalReport, PortalCooperation, PortalPage, type PortalRecord } from "../../src/portal/contracts";
 import { audienceName, cooperationNames, destination, kinds, options, permit, recordTitle, states, usePortalNavigation } from "./shared";
+import { ChannelPage } from "./channel";
 import { PortalEditorPage } from "./editor";
 import { PortalDetailPage, PortalCategoryPage } from "./records";
+import { PortalSchedulesPage } from "./schedules";
 import {
   CardDividerRow,
   CardMetaList,
@@ -44,17 +48,25 @@ function portalStateText(row: PortalRecord) {
 }
 
 function PortalHome() {
+  const { can } = usePortalNavigation();
+  if (!can("portal-enterprise:manage")) return <PortalList />;
+  return <EnterpriseBusinessEntry pageId="portal" render={(_, workplace) => <PortalList workplace={workplace} />}>
+    <PortalList />
+  </EnterpriseBusinessEntry>;
+}
+function PortalList({ workplace }: { workplace?: Workplace }) {
   const { can, navigate } = usePortalNavigation(), { request, queryKey } = useCoreRequest();
   const [selected, setKind] = useMultimodalListState(queryKey, "portal-tab", "content");
   const tabs = [{ key: "content", label: "内容与新闻" }, { key: "category", label: "统一分类" },
     ...(can("portal-moderation:manage") ? [{ key: "comment", label: "评论审核" }, { key: "report", label: "举报处理" }] : []),
     ...(can("portal-cooperation:manage") ? [{ key: "cooperation", label: "合作申请" }] : [])];
   const kind = tabs.some(tab => tab.key === selected) ? selected : "content";
-  const [filters, setFilters] = useMultimodalListState([...queryKey, kind], "portal-filters", {
+  const [filters, setFilters] = useMultimodalListState([...queryKey, kind, workplace?.enterpriseId ?? null], "portal-filters", {
     contentKind: undefined as string | undefined, state: undefined as string | undefined,
     enterpriseId: "", search: "", categoryId: "", from: "", until: "", offset: 0, limit: 20
   });
-  const { contentKind, state, enterpriseId, search, categoryId, from, until, offset, limit } = filters;
+  const { contentKind, state, search, categoryId, from, until, offset, limit } = filters;
+  const enterpriseId = kind === "content" ? workplace?.enterpriseId ?? filters.enterpriseId : "";
   const apply = (patch: Partial<typeof filters>) => setFilters({ ...filters, offset: 0, ...patch });
   const schema = kind === "content" ? PortalContent : kind === "comment" ? PortalComment
     : kind === "report" ? PortalReport : kind === "cooperation" ? PortalCooperation : undefined;
@@ -77,18 +89,11 @@ function PortalHome() {
     setInvalid("");
     apply({ [field]: value });
   };
-  const create = kind === "category" ? can("portal:manage") : kind === "content" && (can("portal:manage") || can("portal-enterprise:manage"));
+  const create = kind === "category" ? can("portal:manage") : kind === "content" && (workplace ? workplace.state === "active" && ["administrator", "business"].includes(workplace.role) : can("portal:manage") || can("portal-enterprise:manage"));
   const key = [...queryKey, "portal", kind, contentKind, state, enterpriseId, search, categoryId, from, until, offset, limit];
-  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
-    if (search && (kind === "comment" || kind === "report")) {
-      const page = PortalPage.parse(await request(`/portal/records/${kind}`, { signal, params: { offset: 0, limit: 100, state } }));
-      if (page.total !== page.rows.length) throw new Error("当前结果超过可检索范围，请先选择状态");
-      const matches = page.rows.filter(row => recordTitle(row).toLocaleLowerCase().includes(search.toLocaleLowerCase()));
-      return { rows: matches.slice(offset, offset + limit), total: matches.length };
-    }
-    return PortalPage.parse(await request(`/portal/records/${kind}`, { signal,
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => PortalPage.parse(await request(`/portal/records/${kind}`, { signal,
     params: { offset, limit, search, state, contentKind: kind === "content" ? contentKind : undefined, enterpriseId: kind === "content" && enterpriseId ? enterpriseId : undefined,
-      categoryId: kind === "content" && categoryId ? categoryId : undefined, from: kind === "content" && from ? new Date(from).toISOString() : undefined, until: kind === "content" && until ? new Date(until).toISOString() : undefined } })); } });
+      categoryId: kind === "content" && categoryId ? categoryId : undefined, from: kind === "content" && from ? new Date(from).toISOString() : undefined, until: kind === "content" && until ? new Date(until).toISOString() : undefined } })) });
   const cardView: (ListCard<PortalRecord> & { defaultView: "list" }) | undefined = ["content", "category", "cooperation"].includes(kind) ? {
     defaultView: "list",
     kind: "catalog",
@@ -149,7 +154,7 @@ function PortalHome() {
       pagination={{ offset, limit, onChange: (next, size) => apply({ offset: next, limit: size }) }} controls={<>
       {searchLabel && <AppliedListSearch key={kind} label={searchLabel} placeholder={searchLabel} value={search} onApply={search => apply({ search })} />}
       {kind === "content" && <><Select aria-label="内容类型" value={contentKind} options={options(kinds)} allowClear placeholder="全部内容类型" onChange={value => apply({ contentKind: value })} />
-        <AppliedListSearch label="企业编号" value={enterpriseId} placeholder="企业编号" onEdit={() => setInvalid("")} onApply={value => setCode("enterpriseId", value)} />
+        {!workplace && <AppliedListSearch label="企业编号" value={enterpriseId} placeholder="企业编号" onEdit={() => setInvalid("")} onApply={value => setCode("enterpriseId", value)} />}
         <AppliedListSearch label="分类编号" value={categoryId} placeholder="分类编号" onEdit={() => setInvalid("")} onApply={value => setCode("categoryId", value)} />
         <DatePicker aria-label="发布开始时间" placeholder="发布开始时间" showTime value={from ? dayjs(from) : null} onChange={value => setDate("from", value?.toISOString() ?? "")} /><DatePicker aria-label="发布截止时间" placeholder="发布截止时间" showTime value={until ? dayjs(until) : null} onChange={value => setDate("until", value?.toISOString() ?? "")} /></>}
       {schema && <Select aria-label="办理状态" value={state} options={schema.shape.state.options.map(value => ({ value, label: states[value] }))} allowClear placeholder="全部状态" onChange={value => apply({ state: value })} />}
@@ -186,8 +191,11 @@ function PortalHome() {
   </CorePage>;
 }
 export function portalPages(): CoreAdminContribution<ComponentType>["pages"] {
-  return [{ id: "portal", path: "/portal", title: "官网内容与合作", menu: { order: 4 }, permissions: permit("portal:read"), component: PortalHome },
+  return [{ id: "client-channels", path: "/client-channels", title: "客户端渠道管理", menu: { order: 1 },
+    permissions: [...permit("platform-operations:read"), ...permit("portal:read")], component: ChannelPage },
+    { id: "portal", path: "/portal", title: "官网内容与合作", menu: { order: 4 }, permissions: permit("portal:read"), component: PortalHome },
     { id: "portal-edit", path: "/portal/edit/:id", title: "编辑官网内容", parent: "portal", permissions: permit("portal:read"), component: PortalEditorPage },
     { id: "portal-detail", path: "/portal/records/:kind/:id", title: "官网资料与办理", parent: "portal", permissions: permit("portal:read"), component: PortalDetailPage },
+    { id: "portal-schedules", path: "/portal/content/:id/schedules", title: "定时发布", parent: "portal", permissions: permit("portal:read"), component: PortalSchedulesPage },
     { id: "portal-category", path: "/portal/categories/:id", title: "内容分类", parent: "portal", permissions: permit("portal:manage"), component: PortalCategoryPage }];
 }

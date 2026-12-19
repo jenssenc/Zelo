@@ -71,7 +71,7 @@ function generationEnvironment(temporary, audit, childTemp) {
       if (!fs.existsSync(file)) throw new Error(`Prepare the locked Prisma engine before offline generation: ${path.basename(file)}`);
     }
   }
-  return Object.assign(env, { DATABASE_URL: "mysql://offline:offline@127.0.0.1:1/rental_os_offline", AI_OFFLINE_AUDIT: audit, AI_OFFLINE_WRITE_ROOT: temporary,
+  return Object.assign(env, { DATABASE_URL: "postgresql://offline:offline@127.0.0.1:1/rental_os_offline", AI_OFFLINE_AUDIT: audit, AI_OFFLINE_WRITE_ROOT: temporary,
     HOME: temporary, USERPROFILE: temporary, APPDATA: temporary, LOCALAPPDATA: temporary, TEMP: childTemp, TMP: childTemp, TMPDIR: childTemp,
     XDG_CACHE_HOME: childTemp, npm_config_cache: childTemp, V8_COMPILE_CACHE_CACHE_DIR: childTemp, NODE_COMPILE_CACHE: childTemp,
     TS_NODE_CACHE: "false", NODE_DISABLE_COMPILE_CACHE: "1", DISABLE_V8_COMPILE_CACHE: "1",

@@ -10,7 +10,7 @@ import type { PlatformPrincipal } from "@rental-os/platform-contracts";
 import type { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
 import type { AutomationIdentityTransaction } from "../automation/authority";
 import { CollaborationObjects } from "./objects";
-import { COLLABORATION_MAPPING_PAGE_SIZE, MysqlCollaborationStore } from "./store";
+import { COLLABORATION_MAPPING_PAGE_SIZE, PostgresCollaborationStore } from "./store";
 
 export interface CollaborationMemberSource {
   mapping: { id: string; revision: number; definitionId: string; definitionVersion: number };
@@ -56,7 +56,7 @@ export class CollaborationMemberReads<Tx extends AutomationIdentityTransaction> 
   private actor(principal: PlatformPrincipal) {
     return { tenantId: principal.tenantId, userId: principal.subjectId, audience: "operator" as const };
   }
-  private async observe(tx: Tx, principal: PlatformPrincipal, store: MysqlCollaborationStore<Tx>, mapping: CollaborationMapping) {
+  private async observe(tx: Tx, principal: PlatformPrincipal, store: PostgresCollaborationStore<Tx>, mapping: CollaborationMapping) {
     if (!mapping.active || mapping.tenantId !== principal.tenantId || mapping.definitionId !== this.definition.id
       || mapping.definitionVersion !== this.definition.version) throw denied();
     const unique = await store.uniqueActiveSource({ ...mapping, source: mapping.source });
@@ -74,7 +74,7 @@ export class CollaborationMemberReads<Tx extends AutomationIdentityTransaction> 
     return this.withMember(tx, principal, () => this.objects.withObject(tx, this.projection.target,
       { actor: this.actor(principal), reference: target, purpose: "business", intent: "read", fields: this.projection.target.fields },
       async current => {
-        const store = new MysqlCollaborationStore(tx, principal.tenantId);
+        const store = new PostgresCollaborationStore(tx, principal.tenantId);
         const candidates = await store.byTarget({ definitionId: this.definition.id, definitionVersion: this.definition.version, target });
         const sources: CollaborationMemberSource[] = [];
         let complete = candidates.length <= COLLABORATION_MAPPING_PAGE_SIZE;
@@ -94,7 +94,7 @@ export class CollaborationMemberReads<Tx extends AutomationIdentityTransaction> 
     principal = structuredClone(principal); original = structuredClone(original);
     CollaborationIdSchema.parse(original.mapping.id);
     return this.withMember(tx, principal, async () => {
-      const store = new MysqlCollaborationStore(tx, principal.tenantId), mapping = await store.mapping(original.mapping.id);
+      const store = new PostgresCollaborationStore(tx, principal.tenantId), mapping = await store.mapping(original.mapping.id);
       if (!mapping) throw denied();
       const current = await this.observe(tx, principal, store, mapping);
       if (current.hash !== original.hash || requestFingerprint(current) !== requestFingerprint(original)) throw denied();

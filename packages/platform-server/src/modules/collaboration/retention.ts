@@ -8,15 +8,15 @@ export function createCollaborationRetention<Tx extends AutomationTransaction>()
     execution: { id: "collaboration.executions", async retain(transaction: Tx, tenantId: string, executionId: string): Promise<boolean> {
       if (!tenantId || !executionId || executionId.length > 191) throw new Error("collaboration_retention_reference_invalid");
       const rows = await transaction.$queryRaw<Array<{ present: number }>>`SELECT 1 AS present FROM collaboration_steps
-        WHERE tenantId=${tenantId} AND automationExecutionId=${executionId} LIMIT 1`;
+        WHERE "tenantId" = ${tenantId} AND "automationExecutionId" = ${executionId} LIMIT 1`;
       return rows.length > 0;
     } },
     event: { id: "collaboration.events", async retain(transaction: Tx, tenantId: string, eventId: string): Promise<boolean> {
       if (!tenantId) throw new Error("collaboration_retention_tenant_required");
       CollaborationIdSchema.parse(eventId);
       const rows = await transaction.$queryRaw<Array<{ present: number }>>`SELECT 1 AS present FROM collaboration_runs
-        WHERE tenantId=${tenantId} AND sourceEventId=${eventId}
-        UNION ALL SELECT 1 AS present FROM collaboration_steps WHERE tenantId=${tenantId} AND eventId=${eventId} LIMIT 1`;
+        WHERE "tenantId" = ${tenantId} AND "sourceEventId" = ${eventId}
+        UNION ALL SELECT 1 AS present FROM collaboration_steps WHERE "tenantId" = ${tenantId} AND "eventId" = ${eventId} LIMIT 1`;
       return rows.length > 0;
     } }
   };

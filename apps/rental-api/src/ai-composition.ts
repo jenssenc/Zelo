@@ -24,7 +24,7 @@ import type { RentalApplication, RentalApplicationParticipants } from "@rental-o
 import type { RentalAuthorizationGuard } from "@rental-os/rental-core/http-auth";
 import type { RentalCustomerManagementApplication } from "@rental-os/rental-core/customer-management";
 import type { FileBusinessOwner } from "@rental-os/rental-core/file-application-runtime";
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence, lockRentalBusinessTenant } from "@rental-os/rental-core/mysql-business-fence";
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence, lockRentalBusinessTenant } from "@rental-os/rental-core/postgres-business-fence";
 import { resolveUserBusinessLocationScope } from "@rental-os/rental-core/business-location-scope";
 import { captureRentalInternalAuthority } from "@rental-os/rental-core/application-internal-authority";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
@@ -47,9 +47,9 @@ import { OperationLogService } from "@rental-os/rental-legacy-ai-server/runtime/
 import { ApiAuthGuard } from "@rental-os/rental-legacy-ai-server/runtime/rental-adapters/api-auth.guard";
 import { AuthService } from "@rental-os/rental-legacy-ai-server/runtime/rental-adapters/auth.service";
 import { SubscriptionService } from "@rental-os/platform-server/subscription";
-import { ClientApiService } from "@rental-os/rental-core/mysql-client-application";
-import { ClientAuthService } from "@rental-os/rental-core/mysql-client-auth";
-import { ClientDeliveryAddressService } from "@rental-os/rental-core/mysql-client-delivery-address";
+import { ClientApiService } from "@rental-os/rental-core/postgres-client-application";
+import { ClientAuthService } from "@rental-os/rental-core/postgres-client-auth";
+import { ClientDeliveryAddressService } from "@rental-os/rental-core/postgres-client-delivery-address";
 import { RentalCoreService } from "@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-core.service";
 import { RentalBusinessService } from "@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-business.service";
 import { RentalCoreFactRepository } from "@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-core-fact.repository";
@@ -60,10 +60,10 @@ import { RentalAllocationService } from "@rental-os/rental-legacy-ai-server/runt
 import { RentalFundingService } from "@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-funding.service";
 import { RentalIdempotencyRepository } from "@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-idempotency.repository";
 import { RentalOrderConfirmationService } from "@rental-os/rental-legacy-ai-server/runtime/rental-adapters/rental-order-confirmation.service";
-import { RentalWorkspaceReportRepository } from "@rental-os/rental-core/mysql-reports";
+import { RentalWorkspaceReportRepository } from "@rental-os/rental-core/postgres-reports";
 import { WorkspaceCapabilityService } from "@rental-os/rental-legacy-ai-server/runtime/rental-adapters/workspace-capability.service";
-import { EnterpriseMerchantDelegationService } from "@rental-os/rental-core/mysql-enterprise-merchant-delegation";
-import { MembershipService } from "@rental-os/rental-core/mysql-membership";
+import { EnterpriseMerchantDelegationService } from "@rental-os/rental-core/postgres-enterprise-merchant-delegation";
+import { MembershipService } from "@rental-os/rental-core/postgres-membership";
 import { PlatformService } from "@rental-os/rental-legacy-ai-server/runtime/rental-adapters/platform.service";
 import { PaymentRuntimeService } from "@rental-os/rental-legacy-ai-server/runtime/rental-adapters/payment.runtime.service";
 import { FileStorageRuntimeService } from "@rental-os/rental-legacy-ai-server/runtime/rental-adapters/file-storage.runtime.service";

@@ -6,7 +6,7 @@ import {
   type CoreDataContract, type CoreDeploymentLock, type CoreUpdateIssue, type CoreUpdateResult
 } from "@rental-os/core-contracts";
 import type { CorePackageInspection } from "@rental-os/core-contracts/package";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import type { CorePackageReadFailure } from "../core-package-ports";
 
 export const CorePackageArtifactReferenceSchema = z.string().min(1).max(128)

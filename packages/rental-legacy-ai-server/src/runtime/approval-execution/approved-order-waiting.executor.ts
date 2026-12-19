@@ -142,8 +142,8 @@ export function composeApprovedOrderWaiting(d: ControlledApprovedOrderDependenci
       const decision = waiting.receipt;
       const access = await policy.authorizeRead(input.taskId, transaction), key = { scopeId: access.scopeId, taskId: input.taskId, runId: input.runId, stepId: input.stepId };
       const readWitness = async (tx: Prisma.TransactionClient) => {
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${key.scopeId} AND id = ${key.taskId} FOR UPDATE`);
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${key.scopeId} AND taskId = ${key.taskId} AND id = ${key.runId} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${key.scopeId} AND id = ${key.taskId} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${key.scopeId} AND "taskId" = ${key.taskId} AND id = ${key.runId} FOR UPDATE`);
         const task = await tx.aiTask.findFirst({ where: { id: key.taskId, scopeId: key.scopeId,
           ...(decision.kind === 'absent' || decision.record.decision === 'approved' ? { status: { in: ['CANCEL_REQUESTED', 'CANCELLED'] }, cancelRequestedAt: { not: null } }
             : { status: { in: ['RUNNING', 'WAITING_CONFIRMATION', 'WAITING_EXTERNAL', 'CANCEL_REQUESTED', 'CANCELLED'] } }) } });

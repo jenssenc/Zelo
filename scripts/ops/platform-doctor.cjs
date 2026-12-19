@@ -7,6 +7,7 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 const { isDeepStrictEqual } = require('node:util');
 const files = require('./platform-doctor-files.cjs');
+const { localPlatformCommand, postgresDatabaseUrl } = require('./platform-doctor-runtime.cjs');
 const { installationSteps } = require('./platform-doctor-steps.cjs');
 const { samePrismaSchema } = require('../build-selected-prisma.cjs');
 const toolRoot = path.resolve(__dirname, '../..');
@@ -22,6 +23,7 @@ node scripts/ops/platform-doctor.cjs [--root <源码或解包目录>] [--profile
 
 默认 platform：零 Core。public-ai：零 Core + 公共 AI。selected-core：由锁选择 Core 及可选能力，须提供 --host。
 默认仅检查本地材料和进程配置。--database 须显式 --profile，在工具同树读取所选数据库的原账/结构/账号。
+数据库仅支持 PostgreSQL 17；库名/schema 最多 63 字节，公共本地入口固定回环独立库。
 不读 .env，不下载、安装、迁移、初始化、授权或启服务。selected-core 的数据库观察须由所属宿主提供。
 --service 使用当前 SaaS 会话读取原 catalogue 或完整 v2 安装观察；运行组合须与本地所选锁一致。
 --member 仅用于 selected-core，另用 PLATFORM_DOCTOR_MEMBER_ACCESS_TOKEN 读取本人目录/范围就绪；不输出主体或业务数据。
@@ -187,7 +189,8 @@ function diagnose(options, environment = process.env) {
     '先取得目标环境只读许可，沿原宿主迁移账与物理结构读取器核定；未知旧库停止初始化和迁移。', undefined, false);
   add('runtime', 'not_checked', '未观察服务、账号、当前执行权、Core 准入、租户/成员授权或业务状态。', HOST_GUIDE, undefined, false);
   if (options.steps) report.nextSteps = installationSteps(report, { host,
-    rootCommands: options.profile === 'platform' && /local-dev-preflight\.cjs/u.test(manifest?.scripts?.dev ?? '') });
+    rootCommands: options.profile === 'platform' && Boolean(localPlatformCommand(manifest)),
+    startCommand: localPlatformCommand(manifest) ? 'npm run ' + localPlatformCommand(manifest) : undefined });
   return finish(report);
 }
 
@@ -245,20 +248,16 @@ function inspectDependencies(root, lock, host, add) {
 }
 
 function inspectEnvironment(options, manifest, environment, add) {
-  const rootCommand = options.profile === 'platform' && /local-dev-preflight\.cjs/u.test(manifest?.scripts?.dev ?? '');
+  const rootCommand = options.profile === 'platform' && Boolean(localPlatformCommand(manifest));
   const databaseKey = rootCommand ? 'ZELO_PLATFORM_DATABASE_URL' : 'DATABASE_URL';
   const value = environment[databaseKey];
   let valid = false;
   try {
-    const url = new URL(value);
-    valid = url.protocol === 'mysql:' && Boolean(url.username) && url.pathname.length > 1 && !url.hash;
-    if (rootCommand) valid = valid && url.hostname === '127.0.0.1' && /^\/zelo_platform_[a-z0-9_]{1,50}$/u.test(url.pathname)
-      && [...url.searchParams].every(([key, entry]) => key === 'connection_limit' && /^[1-9]\d*$/u.test(entry))
-      && url.searchParams.getAll('connection_limit').length <= 1;
-    if (url.port) valid = valid && Number(url.port) > 0 && Number(url.port) <= 65535;
+    postgresDatabaseUrl(value, { local: rootCommand });
+    valid = true;
   } catch { /* Never print the URL or parser error. */ }
   add('configuration:database', !value ? 'missing' : valid ? 'pass' : 'invalid',
-    databaseKey + '：' + (!value ? '未配置。' : valid ? '基本格式符合所选入口；未连接。' : '格式不符合所选入口。'), API_GUIDE);
+    databaseKey + '：' + (!value ? '未配置。' : valid ? 'PostgreSQL 格式符合所选入口；未连接，未验证 PG 17。' : 'PostgreSQL 格式不符合所选入口。'), API_GUIDE);
   add('configuration:auth', environment.AUTH_TOKEN_SECRET?.trim() ? 'pass' : 'missing',
     'AUTH_TOKEN_SECRET 仅检查是否提供；密钥强度及生产策略由原宿主校验。', API_GUIDE);
   add('configuration:initialize', 'not_checked', 'SEED_PLATFORM_PASSWORD 只供显式首次初始化；诊断不读取或要求已有账号密码。',
@@ -584,8 +583,11 @@ async function main(args = process.argv.slice(2)) {
         repair: '沿 packages/platform-server/src/diagnostics/README.md 核当前维护权限及各层原来源；未知不执行修复。' });
       finish(report);
     }
-    if (report.nextSteps) report.nextSteps = installationSteps(report, { host: options.host ?? 'apps/platform-api',
-      rootCommands: /local-dev-preflight\.cjs/u.test(files.json(path.join(options.root, 'package.json')).scripts?.dev ?? '') });
+    if (report.nextSteps) {
+      const command = localPlatformCommand(files.json(path.join(options.root, 'package.json')));
+      report.nextSteps = installationSteps(report, { host: options.host ?? 'apps/platform-api',
+        rootCommands: options.profile === 'platform' && Boolean(command), startCommand: command ? 'npm run ' + command : undefined });
+    }
     console.log(options.json ? JSON.stringify(report, null, 2) : formatReport(report));
     return report.exitCode;
   } catch {
@@ -593,5 +595,5 @@ async function main(args = process.argv.slice(2)) {
     console.error('本地诊断未完成：材料读取或正式检查器失败；未执行任何修复。'); return 2;
   }
 }
-if (require.main === module) main().then(code => { process.exitCode = code; });
 module.exports = { parseArguments, diagnose, formatReport, main };
+if (require.main === module) main().then(code => { process.exitCode = code; });

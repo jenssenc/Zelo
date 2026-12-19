@@ -8,7 +8,7 @@ import {
 import { corePrismaMigrationName } from "@rental-os/core-contracts/deployment";
 import { requireCorePackagePin } from "@rental-os/core-contracts/install";
 import { createTicketsHttpContribution } from "@rental-os/example-tickets-core";
-import { readTicketsPhysicalData } from "@rental-os/example-tickets-core/mysql";
+import { readTicketsPhysicalData } from "@rental-os/example-tickets-core/postgres";
 import { composeTicketsPlatformHost } from "@rental-os/example-tickets-core/platform-host";
 import type { TicketsHttpApplication } from "@rental-os/example-tickets-core/nest";
 import type { RentalHostCoreSetup } from "@rental-os/rental-api/additional-cores";

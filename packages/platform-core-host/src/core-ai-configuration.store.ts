@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { join, sqltag as sql } from "@prisma/client/runtime/library";
 import { CoreAccessError } from "@rental-os/core-host";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { CoreAiConfigurationCursorSchema, CoreAiConfigurationListQuerySchema, CoreAiConfigurationSummarySchema,
   CoreAiTenantConfigurationSchema, type CoreAiPresetReference, type CoreAiTenantConfiguration,
@@ -56,9 +56,9 @@ export class CoreAiConfigurationStore {
     const result = new Map<string, CoreAiTenantConfiguration>();
     if (!stores.size) return result;
     const rows = await transaction.$queryRaw<Row[]>(sql`
-      SELECT id,tenantId,module,versionNo,status,content,operator FROM SystemParameterSet
-      WHERE tenantId=${actor.tenantId} AND module IN (${join([...stores.keys()])}) AND versionNo=1
-      ORDER BY module LOCK IN SHARE MODE`);
+      SELECT "id","tenantId","module","versionNo","status","content","operator" FROM "SystemParameterSet"
+      WHERE "tenantId"=${actor.tenantId} AND "module" IN (${join([...stores.keys()])}) AND "versionNo"=1
+      ORDER BY "module" FOR SHARE`);
     if (!Array.isArray(rows) || rows.length > stores.size) throw unavailable();
     for (const row of rows) {
       try {
@@ -77,9 +77,9 @@ export class CoreAiConfigurationStore {
   static async list(transaction: CoreHostSqlTransaction, actor: CorePrincipal, value: unknown) {
     const query = CoreAiConfigurationListQuerySchema.parse(value), after = query.after ?? "", limit = query.limit + 1;
     const rows = await transaction.$queryRaw<Row[]>`
-      SELECT id,tenantId,module,versionNo,status,content,operator FROM SystemParameterSet
-      WHERE tenantId=${actor.tenantId} AND module LIKE 'core-ai-configuration:%' AND versionNo=1
-        AND id>${after} ORDER BY id LIMIT ${limit} LOCK IN SHARE MODE`;
+      SELECT "id","tenantId","module","versionNo","status","content","operator" FROM "SystemParameterSet"
+      WHERE "tenantId"=${actor.tenantId} AND "module" LIKE 'core-ai-configuration:%' AND "versionNo"=1
+        AND "id">${after} ORDER BY "id" LIMIT ${limit} FOR SHARE`;
     if (!Array.isArray(rows) || rows.length > limit) throw unavailable();
     let previous = after;
     const configurations = rows.map(row => {
@@ -100,16 +100,16 @@ export class CoreAiConfigurationStore {
 
   async current(): Promise<CoreAiTenantConfiguration | undefined> {
     const rows = this.shared ? await this.transaction.$queryRaw<Row[]>`
-      SELECT id, tenantId, module, versionNo, status, content, operator FROM SystemParameterSet
-      WHERE tenantId=${this.actor.tenantId} AND module=${this.module} AND versionNo=1 LOCK IN SHARE MODE`
+      SELECT "id", "tenantId", "module", "versionNo", "status", "content", "operator" FROM "SystemParameterSet"
+      WHERE "tenantId"=${this.actor.tenantId} AND "module"=${this.module} AND "versionNo"=1 FOR SHARE`
       : await this.transaction.$queryRaw<Row[]>`
-      SELECT id, tenantId, module, versionNo, status, content, operator FROM SystemParameterSet
-      WHERE tenantId=${this.actor.tenantId} AND module=${this.module} AND versionNo=1 FOR UPDATE`;
+      SELECT "id", "tenantId", "module", "versionNo", "status", "content", "operator" FROM "SystemParameterSet"
+      WHERE "tenantId"=${this.actor.tenantId} AND "module"=${this.module} AND "versionNo"=1 FOR UPDATE`;
     if (!Array.isArray(rows) || rows.length > 1) throw unavailable();
     if (!rows.length) {
       const orphaned = await this.transaction.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM SystemParameterSet WHERE tenantId=${this.actor.tenantId} AND module=${this.module}
-          AND versionNo>1 LIMIT 1 LOCK IN SHARE MODE`;
+        SELECT "id" FROM "SystemParameterSet" WHERE "tenantId"=${this.actor.tenantId} AND "module"=${this.module}
+          AND "versionNo">1 LIMIT 1 FOR SHARE`;
       if (!Array.isArray(orphaned) || orphaned.length) throw unavailable();
       return undefined;
     }
@@ -122,8 +122,8 @@ export class CoreAiConfigurationStore {
   async operation(operationId: string): Promise<Receipt | undefined> {
     const id = this.receiptId(operationId);
     const rows = await this.transaction.$queryRaw<Row[]>`
-      SELECT id, tenantId, module, versionNo, status, content, operator FROM SystemParameterSet
-      WHERE id=${id} AND tenantId=${this.actor.tenantId} AND module=${this.module} LOCK IN SHARE MODE`;
+      SELECT "id", "tenantId", "module", "versionNo", "status", "content", "operator" FROM "SystemParameterSet"
+      WHERE "id"=${id} AND "tenantId"=${this.actor.tenantId} AND "module"=${this.module} FOR SHARE`;
     if (!Array.isArray(rows) || rows.length > 1) throw unavailable();
     if (!rows.length) return undefined;
     try {
@@ -150,26 +150,26 @@ export class CoreAiConfigurationStore {
     const configuration = this.configuration({ ...fields, revision: expectedRevision + 1, templateDigest });
     const receipt: Receipt = { actor: { ...this.actor }, fingerprint: coreAiConfigurationFingerprint(this.actor, input), configuration };
     const changed = current ? await this.transaction.$executeRaw`
-      UPDATE SystemParameterSet SET content=CAST(${JSON.stringify(configuration)} AS JSON), operator=${this.actor.subjectId},
-        effectiveAt=CURRENT_TIMESTAMP(3), updatedAt=CURRENT_TIMESTAMP(3)
-      WHERE id=${this.currentId} AND tenantId=${this.actor.tenantId} AND module=${this.module} AND versionNo=1
-        AND status='effective' AND content=CAST(${JSON.stringify(current)} AS JSON)`
+      UPDATE "SystemParameterSet" SET "content"=CAST(${JSON.stringify(configuration)} AS JSONB), "operator"=${this.actor.subjectId},
+        "effectiveAt"=(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), "updatedAt"=(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')
+      WHERE "id"=${this.currentId} AND "tenantId"=${this.actor.tenantId} AND "module"=${this.module} AND "versionNo"=1
+        AND "status"='effective' AND "content"=CAST(${JSON.stringify(current)} AS JSONB)`
       : await this.transaction.$executeRaw`
-      INSERT INTO SystemParameterSet (id,tenantId,module,versionNo,status,content,operator,effectiveAt,createdAt,updatedAt)
-      VALUES (${this.currentId},${this.actor.tenantId},${this.module},1,'effective',CAST(${JSON.stringify(configuration)} AS JSON),
-        ${this.actor.subjectId},CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3))`;
+      INSERT INTO "SystemParameterSet" ("id","tenantId","module","versionNo","status","content","operator","effectiveAt","createdAt","updatedAt")
+      VALUES (${this.currentId},${this.actor.tenantId},${this.module},1,'effective',CAST(${JSON.stringify(configuration)} AS JSONB),
+        ${this.actor.subjectId},(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'),(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'),(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))`;
     if (changed !== 1) throw new CoreAccessError("revision_conflict", "工作能力配置比较更新失败");
     const recorded = await this.transaction.$executeRaw`
-      INSERT INTO SystemParameterSet (id,tenantId,module,versionNo,status,content,operator,effectiveAt,createdAt,updatedAt)
+      INSERT INTO "SystemParameterSet" ("id","tenantId","module","versionNo","status","content","operator","effectiveAt","createdAt","updatedAt")
       VALUES (${this.receiptId(input.operationId)},${this.actor.tenantId},${this.module},${configuration.revision + 1},'archived',
-        CAST(${JSON.stringify(receipt)} AS JSON),${this.actor.subjectId},CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3))`;
+        CAST(${JSON.stringify(receipt)} AS JSONB),${this.actor.subjectId},(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'),(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'),(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))`;
     if (recorded !== 1) throw new CoreAccessError("operation_conflict", "工作能力配置原收据未唯一保存");
     const detail = JSON.stringify({ operator: this.actor.subjectId, targetType: "core-ai-configuration", targetId: this.currentId,
       metadata: { ...referenceOf(input), operationId: input.operationId, revision: configuration.revision,
         fingerprint: receipt.fingerprint, enabled: input.enabled } });
     const audited = await this.transaction.$executeRaw`
-      INSERT INTO OperationLog (id,tenantId,userId,action,detail,createdAt)
-      VALUES (${randomUUID()},${this.actor.tenantId},${this.actor.subjectId},${"core.ai-configuration.changed"},${detail},CURRENT_TIMESTAMP(3))`;
+      INSERT INTO "OperationLog" ("id","tenantId","userId","action","detail","createdAt")
+      VALUES (${randomUUID()},${this.actor.tenantId},${this.actor.subjectId},${"core.ai-configuration.changed"},CAST(${detail} AS JSONB),(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))`;
     if (audited !== 1) throw unavailable();
     return configuration;
   }

@@ -227,7 +227,7 @@ export class PrismaTaskInputRepository implements AiTaskRunnerInputPort, AiTaskI
     return task;
   }
   private async run(tx: Tx, taskId: string, scopeId: string, runId: string, access: Access, completed = false) {
-    if (!this.receiptOnly) await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${scopeId} AND taskId = ${taskId} AND id = ${runId} FOR UPDATE`);
+    if (!this.receiptOnly) await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${scopeId} AND "taskId" = ${taskId} AND id = ${runId} FOR UPDATE`);
     const run = await tx.aiRun.findFirst({ where: { id: runId, scopeId, taskId } });
     if (!run || run.id !== runId || run.scopeId !== scopeId || run.taskId !== taskId
       || run.actorId !== access.actorId || run.actorKind !== access.actorKind || !['QUEUED', 'RUNNING', ...(completed ? ['SUCCEEDED'] : [])].includes(run.status)
@@ -669,7 +669,7 @@ return withAiTaskTransaction(tx, { kind: 'task', taskId: submission.taskId }, as
       const request = await tx.aiTaskInputRequest.findUnique({ where: { scopeId_taskId_id: { scopeId: task.scopeId, taskId: task.id, id: submission.requestId } } });
       if (!request || request.id !== submission.requestId) throw unavailable();
       const run = await this.run(tx, task.id, task.scopeId, request.runId, before, true);
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_input_requests WHERE scopeId = ${task.scopeId} AND taskId = ${task.id} AND id = ${request.id} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_input_requests WHERE "scopeId" = ${task.scopeId} AND "taskId" = ${task.id} AND id = ${request.id} FOR UPDATE`);
       const facts = await this.facts(tx, task.scopeId, task.id, run.id, request.stepId);
       const contract = this.validateRequest(request, facts.binding, before);
       await verifyQuestionHistory(tx, request);

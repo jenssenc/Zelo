@@ -14,7 +14,7 @@ import { BoundCalendarDraftUnknownError } from '@rental-os/rental-core/bound-cal
 import { BoundRuleDraftUnknownError } from '@rental-os/rental-core/bound-rule-draft';
 import { OriginalDraftRejectedError, OriginalDraftRejectionUnknownError } from './original-draft-rejection.store';
 import type { RentalQuoteRequest, RentalOrderExtensionRequest, PreviewRentalCalendarRangeOverrideRequest, ApplyRentalCalendarRangeOverrideRequest, SystemUserRow } from '@rental-os/shared';
-import type { EnterpriseMerchantDelegationActorAuth } from '@rental-os/rental-core/mysql-enterprise-merchant-delegation';
+import type { EnterpriseMerchantDelegationActorAuth } from '@rental-os/rental-core/postgres-enterprise-merchant-delegation';
 import { z } from 'zod';
 
 export type AiBusinessReadKind = 'catalog' | 'order_candidates' | 'availability' | 'membership_candidates' | 'booking_identity_options' | 'booking_delivery_addresses' | 'opening' | 'rule_versions' | 'rule_version' | 'calendar_version' | 'risk' | 'quote_context' | 'payment_intents' | 'payment_refunds';

@@ -71,7 +71,8 @@ function prepareOriginalB02ScopeProjection(input, normalizeCurrentScope) {
       || columns.workspaceId !== row.workspaceId || typeof columns.scopeKey !== "string"
       || !columns.scopeKey || columns.scopeKey.length > 512) throw new AiLegacyB02BridgeError();
     // ASCII identifiers permit conservative case-fold collision rejection.
-    // The actual target UNIQUE/collation must still be checked in real MySQL.
+    // The actual target UNIQUE/collation must still be checked in PostgreSQL 17.
+    // This historical projection does not authorize applying its old chain to the PG baseline.
     const key = columns.scopeKey.toLowerCase();
     if (targetKeys.has(key)) throw new AiLegacyB02BridgeError();
     ids.add(row.id.toLowerCase()); originalKeys.add(row.scopeKey.toLowerCase()); targetKeys.add(key);

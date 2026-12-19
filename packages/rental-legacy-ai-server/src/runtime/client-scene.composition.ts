@@ -1,5 +1,5 @@
-import type { ClientApiService } from '@rental-os/rental-core/mysql-client-application';
-import type { ClientDeliveryAddressService } from '@rental-os/rental-core/mysql-client-delivery-address';
+import type { ClientApiService } from '@rental-os/rental-core/postgres-client-application';
+import type { ClientDeliveryAddressService } from '@rental-os/rental-core/postgres-client-delivery-address';
 import type { RentalDeliveryAddressSnapshot } from '@rental-os/shared';
 import type { AiBookingSavedAddressEvidence, AiBookingOneTimeAddressEvidence } from '@rental-os/shared';
 import { AiClientEntryError } from './scenes/client-entry-action';

@@ -18,6 +18,7 @@ export interface CrmManualActivityUnit {
   update(value: CrmManualActivity, expectedRevision: number): Promise<void>;
   append(value: CrmManualActivityVersion): Promise<void>;
   original(operationId: string): Promise<CrmOriginalActivity | undefined>;
+  acceptsReceiptScope?(scope: CrmManualActivityScope): Promise<boolean>;
   save(value: CrmOriginalActivity): Promise<void>;
 }
 export interface CrmManualActivityExecution {
@@ -85,7 +86,7 @@ export class CrmManualActivityService {
   receipt(principal: CorePrincipal, target: unknown, operationId: string) {
     return this.run(principal, target, "read", async (unit, scope) => {
       const original = await unit.original(CrmIdSchema.parse(operationId));
-      if (!original || original.actorId !== principal.subjectId || !sameScope(scope, original.receipt.scope)
+      if (!original || original.actorId !== principal.subjectId || !(sameScope(scope, original.receipt.scope) || await unit.acceptsReceiptScope?.(original.receipt.scope))
         || !await unit.read(original.receipt.id)) return { status: "unavailable" as const };
       return { status: "recorded" as const, receipt: original.receipt };
     }, "original_receipt", true);

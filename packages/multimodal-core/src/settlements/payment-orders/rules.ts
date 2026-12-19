@@ -43,17 +43,22 @@ export function paymentDebtHeld(orders: PaymentOrder[], enterpriseId: string, bu
     .filter(item => item.enterpriseId === enterpriseId && item.contract.business.id === businessId && !item.debtApplied && ["pending", "processing", "succeeded", "unknown"].includes(item.state))
     .flatMap(item => item.debts).filter(line => line.chargeId === chargeId).reduce((sum, line) => sum + moneyCents(line.amount), 0n);
 }
+export function allocationDebtHeld(plans: PaymentAllocationPlan[], chargeId: string, excludingPlanId?: string) {
+  return plans.filter(plan => plan.id !== excludingPlanId).flatMap(plan => plan.items)
+    .filter(item => !["succeeded", "failed", "cancelled"].includes(item.state)).flatMap(item => item.debts).filter(debt => debt.chargeId === chargeId)
+    .reduce((sum, debt) => sum + moneyCents(debt.amount), 0n);
+}
 export function allocationHeld(plans: PaymentAllocationPlan[], reversals: AllocationReversal[]) {
   let used = 0n;
   for (const plan of plans) for (const item of plan.items) {
     const returned = reversals.filter(value => value.planId === plan.id && value.allocationItemId === item.id && value.state === "succeeded")
       .reduce((sum, value) => sum + moneyCents(value.amount), 0n);
     if (returned && item.state !== "succeeded" || returned > moneyCents(item.amount)) settlementConflict("回退不能超过原真实成功分配");
-    if (item.state !== "failed") used += moneyCents(item.amount) - returned;
+    if (!["failed", "cancelled"].includes(item.state)) used += moneyCents(item.amount) - returned;
   }
   return used;
 }
 export function allocationReversible(item: PaymentAllocationPlan["items"][number], reversals: AllocationReversal[]) {
-  const used = reversals.filter(value => value.allocationItemId === item.id && value.state !== "failed").reduce((sum, value) => sum + moneyCents(value.amount), 0n);
+  const used = reversals.filter(value => value.allocationItemId === item.id && !["failed", "cancelled"].includes(value.state)).reduce((sum, value) => sum + moneyCents(value.amount), 0n);
   return positiveMoney(moneyCents(item.amount) - used);
 }

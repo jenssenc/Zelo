@@ -4,7 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { FileBarChart2 } from "lucide-react";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import dayjs from "dayjs";
-import { EnterpriseEntry as EnterpriseBusinessEntry, EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
+import { EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
+import { EnterpriseBusinessEntry } from "../enterprise-workspace";
 import { EnterprisePage } from "@rental-os/multimodal-core/contracts";
 import { Alert, CorePage, DataTableText, QueryState, useCoreRequest } from "@rental-os/platform-admin/core";
 import { ListSection, RecordFacts, CardFacts, CardSection, DatePicker, ListFilterItem, RecordDetailLayout, type ListCard } from "@rental-os/platform-admin/ui";
@@ -164,7 +165,7 @@ function ReportDetail() {
 function ReportRecord() {
   const { params, navigate, observer } = useReportingNavigation(), { enterpriseId, recordId } = params, { request, queryKey } = useCoreRequest();
   const lifetime = useRef(new AbortController()); useEffect(() => () => lifetime.current.abort(), []);
-  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "report-snapshot", enterpriseId, recordId], queryFn: async ({ signal }) => ReportSnapshotSchema.parse(await request(reportPath(enterpriseId, `reports/${recordId}`), { signal })) });
+  const query = useQuery({ queryKey: [...queryKey, "report-snapshot", enterpriseId, recordId], queryFn: async ({ signal }) => ReportSnapshotSchema.parse(await request(reportPath(enterpriseId, `reports/${recordId}`), { signal })) });
   return <RecordDetailLayout title="原周期报告" onBack={() => navigate("reporting-records", { enterpriseId, kind: "reports" })} header={<CorePage actions={[
     { id: "back", kind: "navigate", label: "返回周期报告", slot: "navigation", to: destination("reporting-records", { enterpriseId, kind: "reports" }) },
     ...(observer ? [] : [{ id: "export", kind: "command" as const, label: "导出原报告", intent: "review" as const, disabled: !query.data || query.isFetching || Boolean(query.error), execute: async () => {

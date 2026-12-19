@@ -42,6 +42,9 @@ export class MultimodalContainersService {
   }
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = ContainerQuery.parse(input), { workflow } = this;
+    if ((query.targetKind || query.targetId || query.quality || query.occurredFrom || query.occurredUntil) && query.kind !== "tracking"
+      || query.occurredFrom && query.occurredUntil && query.occurredFrom >= query.occurredUntil)
+      planConflict("请核对定位对象和轨迹发生期间");
     return workflow.execution.run({ principal, permission: "handovers:read", purpose: "business" }, async (store, access) => {
       const context = workflow.context(principal, store, access); await workflow.authority.enterprise(context, enterpriseId, "handovers:read");
       const page = await store.containers.page(enterpriseId, query); for (const record of page.rows) await this.assertReadIn(context, record, enterpriseId); return page;

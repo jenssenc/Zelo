@@ -1,4 +1,4 @@
-/** Rental服务容量的私有MySQL视图；只提供本账和原品类锁/空间读取所需能力。 */
+/** Rental服务容量的私有PostgreSQL视图；只提供本账和原品类锁/空间读取所需能力。 */
 import type { Prisma } from "@prisma/client";
 import type { RentalFactIdentity } from "./fact-request-context";
 

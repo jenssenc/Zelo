@@ -7,7 +7,7 @@ import { PlatformManagementService } from "./platform-management.service";
 import { CreatePlatformTenantDto, PlatformTenantStatusDto, PlatformUserStatusDto, SavePlatformRoleDto,
   SavePlatformSelfProfileDto, SavePlatformUserDto, UpdatePlatformTenantDto, SaveOrganizationDto,
   OrganizationStatusInputDto, SaveSecurityBaselineInputDto, SecondConfirmationInputDto,
-  PlatformRolePermissionsDto, PlatformUserPasswordResetDto } from "./platform-management.dto";
+  PlatformRolePermissionsDto, PlatformUserPasswordResetDto, ProviderDirectoryRequestDto } from "./platform-management.dto";
 
 @Controller("platform")
 export class PlatformManagementController {
@@ -21,8 +21,10 @@ export class PlatformManagementController {
   }
 
   @Post('model-directory/models') @Header('Cache-Control', 'no-store')
-  modelDirectory(@Req() request: DirectoryRequest, @Body() body: unknown) {
-    return this.directory.read(request, body, () => this.service.authorizeModelDirectory());
+  modelDirectory(@Req() request: DirectoryRequest, @Body() body: ProviderDirectoryRequestDto) {
+    // 校验原请求，保留未知键拒绝；全局 whitelist 不能先删掉这些证据。
+    const original = Object.hasOwn(request, "body") ? request.body : body;
+    return this.directory.read(request, original, () => this.service.authorizeModelDirectory());
   }
 
   @Get("organizations") organizations(@Query("tenantId") tenantId?: string) { return this.service.listOrganizations(tenantId); }

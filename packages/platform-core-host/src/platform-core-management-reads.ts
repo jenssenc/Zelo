@@ -2,7 +2,7 @@
  * 在原身份和租户管理权限锁下读取当前Core授权、成员分配及绑定修订。
  * 只读当前事实，未创建记录明确缺失，访问仍复核当前会话和管理权。
  */
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { PlatformCoreTransaction, PlatformCoreUsers, PlatformCoreTermPolicy } from "./ports";
 import {
   CoreMemberAccessQuerySchema, CoreScopeBindingQuerySchema, CoreTenantAccessQuerySchema,
@@ -44,7 +44,7 @@ export function composePlatformCoreManagementReads<Tx extends PlatformCoreTransa
       const query = CoreTenantAccessQuerySchema.parse(value);
       return read(true, query.tenantId, undefined, async transaction => {
         const rows = await transaction.$queryRaw<Array<{ state: string; revision: bigint | number; operationId: string }>>`
-          SELECT state, revision, operation_id AS operationId FROM platform_tenant_core_grants
+          SELECT state, revision, operation_id AS "operationId" FROM platform_tenant_core_grants
           WHERE tenant_id = ${query.tenantId} AND core_id = ${query.coreId}`;
         if (!rows[0]) return { status: "unavailable" as const };
         return { status: "recorded" as const, grant: TenantCoreGrantSchema.parse({ ...rows[0], revision: Number(rows[0].revision),
@@ -56,7 +56,7 @@ export function composePlatformCoreManagementReads<Tx extends PlatformCoreTransa
       const actor = principals.current();
       return read(false, actor.tenantId, query.userId, async transaction => {
         const rows = await transaction.$queryRaw<Array<{ state: string; revision: bigint | number; operationId: string }>>`
-          SELECT state, revision, operation_id AS operationId FROM platform_member_core_assignments
+          SELECT state, revision, operation_id AS "operationId" FROM platform_member_core_assignments
           WHERE tenant_id = ${actor.tenantId} AND core_id = ${query.coreId} AND user_id = ${query.userId}`;
         if (!rows[0]) return { status: "unavailable" as const };
         return { status: "recorded" as const, assignment: MemberCoreAssignmentSchema.parse({ ...rows[0], revision: Number(rows[0].revision),

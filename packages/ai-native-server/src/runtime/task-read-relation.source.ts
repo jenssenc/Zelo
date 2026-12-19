@@ -29,11 +29,10 @@ const id = (value: unknown): value is string => typeof value === 'string' && /^[
 const instant = (value: unknown): value is Date => value instanceof Date && Number.isFinite(value.getTime());
 const json = (value: unknown): unknown => typeof value === 'string' ? JSON.parse(value) : value;
 function readRelationRevision(value: unknown): number {
-  // Prisma's raw MySQL path can expose UNSIGNED INT as bigint. Convert only
-  // the original uint32 revision range; JSON/string coercion is not evidence.
+  // Restore positive int32 revision range; JSON/string coercion is not evidence.
   const revision = typeof value === 'bigint'
-    ? value >= 1n && value <= 4294967294n ? Number(value) : undefined : value;
-  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 || revision > 4294967294) throw unavailable();
+    ? value >= 1n && value <= 2147483647n ? Number(value) : undefined : value;
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 || revision > 2147483647) throw unavailable();
   return revision;
 }
 export type TaskReadRelationRow = Omit<AiTaskReadRelationEvidence, 'version' | 'revision' | 'expiresAt' | 'projections' | 'requiredPermissions'> & {
@@ -47,10 +46,10 @@ export function projectTaskReadRelation(row: TaskReadRelationRow): AiTaskReadRel
     return value;
   } catch { throw unavailable(); }
 }
-export const taskReadRelationColumns = sql.sql`r.scope_id AS scopeId, r.task_id AS taskId, s.tenantId AS tenantId,
-  r.subject_id AS subjectId, r.audience, r.relation, r.state, r.revision, r.projections,
-  r.required_permissions AS requiredPermissions, r.expires_at AS expiresAt,
-  r.producer_id AS producerId, r.source_key AS sourceKey, r.source_revision AS sourceRevision`;
+export const taskReadRelationColumns = sql.sql`r.scope_id AS "scopeId", r.task_id AS "taskId", s."tenantId" AS "tenantId",
+  r.subject_id AS "subjectId", r.audience, r.relation, r.state, r.revision, r.projections,
+  r.required_permissions AS "requiredPermissions", r.expires_at AS "expiresAt",
+  r.producer_id AS "producerId", r.source_key AS "sourceKey", r.source_revision AS "sourceRevision"`;
 
 export function createPersistedTaskReadRelationSource(input: { db: TaskReadRelationDatabase; relation: AiTaskReadRelation;
   policy: TaskReadRelationPolicy; clock?: () => Date }): TaskReadRelationSource {
@@ -90,7 +89,7 @@ export function createPersistedTaskReadRelationSource(input: { db: TaskReadRelat
       WHERE r.scope_id = ${value.scopeId} AND r.task_id = ${taskId} AND r.subject_id = ${who.userId}
       AND r.audience = ${value.context.audience} AND r.relation = ${relation} AND r.producer_id = ${producerId}
       AND r.source_revision = ${revision}
-      AND s.tenantId = ${who.tenantId} AND s.scopeKey = ${who.owner.scope.scopeKey} LIMIT 2`);
+      AND s."tenantId" = ${who.tenantId} AND s."scopeKey" = ${who.owner.scope.scopeKey} LIMIT 2`);
     if (!Array.isArray(rows) || rows.length > 1) throw unavailable();
     if (!rows.length) return null;
     const result = projectTaskReadRelation(rows[0]);
@@ -148,24 +147,24 @@ export function createPersistedTaskReadRelationSource(input: { db: TaskReadRelat
       const after = cursorAnchor(query, binding, sourceRevision);
       const clauses = [sql.sql`r.scope_id = ${value.scopeId}`, sql.sql`r.subject_id = ${who.userId}`,
         sql.sql`r.audience = ${value.context.audience}`, sql.sql`r.relation = ${relation}`, sql.sql`r.producer_id = ${producerId}`,
-        sql.sql`r.state = 'active'`, sql.sql`r.expires_at > ${clock()}`, sql.sql`r.source_revision = ${sourceRevision}`, sql.sql`s.tenantId = ${who.tenantId}`,
-        sql.sql`s.scopeKey = ${who.owner.scope.scopeKey}`, sql.sql`t.scopeKind = ${who.owner.scope.kind}`,
-        sql.sql`t.audience = ${who.owner.audience}`, sql.sql`t.archivedAt IS NULL`, sql.sql`t.contractVersion = ${AI_TASK_DRAFT_VERSION}`];
-      if (query.status) clauses.push(sql.sql`t.status = ${query.status.toUpperCase()}`);
-      if (query.statuses) clauses.push(sql.sql`t.status IN (${sql.join(query.statuses.map(status => status.toUpperCase()))})`);
-      if (query.sceneCode) clauses.push(sql.sql`t.sceneCode = ${query.sceneCode}`);
+        sql.sql`r.state = 'active'`, sql.sql`r.expires_at > ${clock()}`, sql.sql`r.source_revision = ${sourceRevision}`, sql.sql`s."tenantId" = ${who.tenantId}`,
+        sql.sql`s."scopeKey" = ${who.owner.scope.scopeKey}`, sql.sql`t."scopeKind"::text = ${who.owner.scope.kind.toLowerCase()}`,
+        sql.sql`t.audience::text = ${who.owner.audience.toLowerCase()}`, sql.sql`t."archivedAt" IS NULL`, sql.sql`t."contractVersion" = ${AI_TASK_DRAFT_VERSION}`];
+      if (query.status) clauses.push(sql.sql`t.status::text = ${query.status.toLowerCase()}`);
+      if (query.statuses) clauses.push(sql.sql`t.status::text IN (${sql.join(query.statuses.map(status => status.toLowerCase()))})`);
+      if (query.sceneCode) clauses.push(sql.sql`t."sceneCode" = ${query.sceneCode}`);
       if (query.taskIds) clauses.push(sql.sql`t.id IN (${sql.join([...query.taskIds])})`);
-      if (query.createdFrom) clauses.push(sql.sql`t.createdAt >= ${new Date(query.createdFrom)}`);
-      if (query.createdBefore) clauses.push(sql.sql`t.createdAt < ${new Date(query.createdBefore)}`);
+      if (query.createdFrom) clauses.push(sql.sql`t."createdAt" >= ${new Date(query.createdFrom)}`);
+      if (query.createdBefore) clauses.push(sql.sql`t."createdAt" < ${new Date(query.createdBefore)}`);
       if (query.query) {
-        const matches = [sql.sql`LOCATE(${query.query}, t.id) > 0`, sql.sql`LOCATE(${query.query}, t.sceneCode) > 0`];
-        if (sceneMatches) matches.push(sql.sql`t.sceneCode IN (${sql.join(sceneMatches)})`);
+        const matches = [sql.sql`STRPOS(t.id, ${query.query}) > 0`, sql.sql`STRPOS(t."sceneCode", ${query.query}) > 0`];
+        if (sceneMatches) matches.push(sql.sql`t."sceneCode" IN (${sql.join(sceneMatches)})`);
         clauses.push(sql.sql`(${sql.join(matches, ' OR ')})`);
       }
-      if (after) clauses.push(sql.sql`(t.updatedAt < ${after.updatedAt} OR (t.updatedAt = ${after.updatedAt} AND t.id < ${after.id}))`);
-      const rawRows = await read<Array<{ id: string; updatedAt: Date; relationRevision: number | bigint }>>(sql.sql`SELECT t.id, t.updatedAt, r.revision AS relationRevision FROM ai_task_read_relations r
-        JOIN ai_tasks t ON t.scopeId = r.scope_id AND t.id = r.task_id JOIN ai_scopes s ON s.id = r.scope_id
-        WHERE ${sql.join(clauses, ' AND ')} ORDER BY t.updatedAt DESC, t.id DESC LIMIT ${limit + 1}`);
+      if (after) clauses.push(sql.sql`(t."updatedAt" < ${after.updatedAt} OR (t."updatedAt" = ${after.updatedAt} AND t.id < ${after.id}))`);
+      const rawRows = await read<Array<{ id: string; updatedAt: Date; relationRevision: number | bigint }>>(sql.sql`SELECT t.id, t."updatedAt", r.revision AS "relationRevision" FROM ai_task_read_relations r
+        JOIN ai_tasks t ON t."scopeId" = r.scope_id AND t.id = r.task_id JOIN ai_scopes s ON s.id = r.scope_id
+        WHERE ${sql.join(clauses, ' AND ')} ORDER BY t."updatedAt" DESC, t.id DESC LIMIT ${limit + 1}`);
       if (!Array.isArray(rawRows) || rawRows.length > limit + 1
         || rawRows.some(row => !row || !id(row.id) || !instant(row.updatedAt))
         || new Set(rawRows.map(row => row.id)).size !== rawRows.length) throw unavailable();

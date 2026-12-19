@@ -8,5 +8,5 @@
     "incremental": false
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["dist"]
+  "exclude": ["dist", "dist-client-ai", "src/client-ai-*.ts", "src/operator-ai-*.ts"]
 }

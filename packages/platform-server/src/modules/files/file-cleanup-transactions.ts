@@ -54,13 +54,13 @@ export function createOriginalFileCleanupTransactions<Transaction extends FileCl
     // 保持原Session→File锁序，所属主体/Core锁由authorize在本段之前取得。
     if (boundary.session) {
       const sessions = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`
-        SELECT id FROM file_upload_sessions WHERE tenantId=${tenantId} AND id=${boundary.session.id}
-        ${write ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.sql`LOCK IN SHARE MODE`}`);
+        SELECT "id" FROM file_upload_sessions WHERE "tenantId" = ${tenantId} AND "id" = ${boundary.session.id}
+        ${write ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.sql`FOR SHARE`}`);
       if (sessions.length !== 1 || sessions[0].id !== boundary.session.id) throw changed();
     }
     const assets = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`
-      SELECT id FROM FileAsset WHERE tenantId=${tenantId} AND id=${boundary.asset.id}
-      ${write ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.sql`LOCK IN SHARE MODE`}`);
+      SELECT "id" FROM "FileAsset" WHERE "tenantId" = ${tenantId} AND "id" = ${boundary.asset.id}
+      ${write ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.sql`FOR SHARE`}`);
     if (assets.length !== 1 || assets[0].id !== boundary.asset.id || stable(await read(tx, boundary)) !== stable(content(boundary))) {
       throw changed();
     }

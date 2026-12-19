@@ -3,21 +3,21 @@
 import type { Prisma } from "@prisma/client";
 import type { RentalCustomerApplications } from "./application-customers";
 import type { RentalClientApplications } from "./application-client";
-import { EnterpriseApplicationService } from "./mysql-enterprise-application";
-import { EnterpriseMembersService } from "./mysql-enterprise-members";
-import { EnterpriseApprovalService } from "./mysql-enterprise-approval";
-import { EnterpriseExtensionApprovalService } from "./mysql-enterprise-extension-approval";
-import { EnterpriseExchangeApprovalService } from "./mysql-enterprise-exchange-approval";
-import { EnterpriseManagementRequestService } from "./mysql-enterprise-management-request";
-import { EnterpriseMerchantDelegationService } from "./mysql-enterprise-merchant-delegation";
-import { EnterpriseMerchantOrderSubmissionService } from "./mysql-enterprise-merchant-order-submission";
-import { EnterpriseRentalHandoffService } from "./mysql-enterprise-rental-handoff";
-import { EnterpriseTaskCenterService } from "./mysql-enterprise-task-center";
-import { EnterpriseOrderReaderService } from "./mysql-enterprise-orders";
-import { EnterpriseMembershipAuditService } from "./mysql-enterprise-membership-audit";
-import { RentalExchangeInspectionPreparationService } from "./mysql-exchange-inspection-preparation";
-import { RentalExchangeInspectionConsentService } from "./mysql-exchange-inspection-consent";
-import { RentalApprovedExchangeService } from "./mysql-approved-exchange-execution";
+import { EnterpriseApplicationService } from "./postgres-enterprise-application";
+import { EnterpriseMembersService } from "./postgres-enterprise-members";
+import { EnterpriseApprovalService } from "./postgres-enterprise-approval";
+import { EnterpriseExtensionApprovalService } from "./postgres-enterprise-extension-approval";
+import { EnterpriseExchangeApprovalService } from "./postgres-enterprise-exchange-approval";
+import { EnterpriseManagementRequestService } from "./postgres-enterprise-management-request";
+import { EnterpriseMerchantDelegationService } from "./postgres-enterprise-merchant-delegation";
+import { EnterpriseMerchantOrderSubmissionService } from "./postgres-enterprise-merchant-order-submission";
+import { EnterpriseRentalHandoffService } from "./postgres-enterprise-rental-handoff";
+import { EnterpriseTaskCenterService } from "./postgres-enterprise-task-center";
+import { EnterpriseOrderReaderService } from "./postgres-enterprise-orders";
+import { EnterpriseMembershipAuditService } from "./postgres-enterprise-membership-audit";
+import { RentalExchangeInspectionPreparationService } from "./postgres-exchange-inspection-preparation";
+import { RentalExchangeInspectionConsentService } from "./postgres-exchange-inspection-consent";
+import { RentalApprovedExchangeService } from "./postgres-approved-exchange-execution";
 
 type ApprovalDependencies = ConstructorParameters<typeof EnterpriseApprovalService>;
 type ExtensionDependencies = ConstructorParameters<typeof EnterpriseExtensionApprovalService>;
@@ -28,7 +28,7 @@ type InspectionPreparationDependencies = ConstructorParameters<typeof RentalExch
 type InspectionConsentDependencies = ConstructorParameters<typeof RentalExchangeInspectionConsentService<Prisma.TransactionClient>>;
 type ApprovedExchangeDependencies = ConstructorParameters<typeof RentalApprovedExchangeService<Prisma.TransactionClient>>;
 
-/** 原企业适配使用固定 MySQL 事务；不会将生成 ORM 类型扩入公共 Core 合同。 */
+/** 原企业适配使用固定 PostgreSQL 事务；不会将生成 ORM 类型扩入公共 Core 合同。 */
 export type RentalEnterpriseApplicationDatabase = ConstructorParameters<typeof EnterpriseApplicationService>[0]
   & ConstructorParameters<typeof EnterpriseMembersService>[0]
   & ApprovalDependencies[0] & ExtensionDependencies[0] & ExchangeDependencies[0]

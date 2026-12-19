@@ -1,13 +1,13 @@
 /** 原平台身份、成员分配、Core准入、绑定及审计接入；没有默认租户或角色授权。 */
 import { isCoreVersionSupported, type CoreScopeRequest } from "@rental-os/core-contracts";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { PlatformCoreAccess, type PlatformCoreTransaction, type PlatformCoreUsers, type PlatformCoreTermPolicy,
   type PlatformCoreBusinessAudit } from "@rental-os/platform-core-host";
 import { CORE_ID, DATA_READABLE, ItemError } from "./contracts";
-import { assessRemoval } from "./mysql";
+import { assessRemoval } from "./postgres";
 import { createServer } from "./server";
 import { BusinessComponentsService, BusinessTransferService } from "@rental-os/platform-server/business-components";
 import { createPlatformBusinessExecution } from "@rental-os/platform-core-host/business-components";

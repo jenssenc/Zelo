@@ -17,7 +17,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { redact, rejectionReason } = require("./dedicated-env.cjs");
-const { ROOT, readEnvFile, loadDatabaseUrl, requireTarget, assertContainerEndpoint, log, hasCommand, runPackageCommand } = require("./runtime.cjs");
+const { ROOT, readEnvFile, loadDatabaseUrl, requireTarget, assertContainerEndpoint, log, hasCommand, runPackageCommand, assertPostgres17 } = require("./runtime.cjs");
 const {
   RELEASE_ENV_VARS,
   HEALTH_ENTRYPOINTS,
@@ -119,6 +119,8 @@ void (async () => {
   try {
     target = assertContainerEndpoint(requireTarget());
     record("目标库通过专用库守卫", true, target.database);
+    versions.postgres = assertPostgres17(target, { binary: "pg_dump" });
+    record("客户端与服务端为 PostgreSQL 17", true, `server ${versions.postgres.serverVersionNum}`);
   } catch (error) {
     record("目标库通过专用库守卫", false, error instanceof Error ? error.message : String(error));
   }
@@ -179,7 +181,7 @@ void (async () => {
     ]
   };
 
-  const secrets = [target?.password, env.AUTH_TOKEN_SECRET, env.DATABASE_URL, env.MYSQL_ROOT_PASSWORD].filter(Boolean);
+  const secrets = [target?.password, env.AUTH_TOKEN_SECRET, env.DATABASE_URL, env.OPS_ADMIN_PASSWORD, env.POSTGRES_PASSWORD].filter(Boolean);
   try {
     assertNoSecrets(manifest, secrets);
   } catch (error) {

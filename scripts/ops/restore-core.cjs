@@ -1,187 +1,225 @@
 "use strict";
 
 /**
- * OPS-01A/01C 共用的恢复内核：备份改写与克隆库校验。
- *
- * 为什么必须只有一份：这两段是数据安全的关键判定——改写不彻底就会把
- * 「验证备份」变成「覆盖源库」，校验放水就会给出一个看起来合格、实际什么都没验的结论。
- * 两处各留一份拷贝时，将来修好一处、另一处照旧漏，而漏的那次才是事故。
- *
- * 本模块只做**纯文本改写**与**基于注入的校验**（SQL 执行器由调用方传入），
- * 因此可以被专项直接断言，不需要真库。
+ * 恢复安全内核：校验原生 PG plain SQL，并分别连接源库与克隆库采样。
+ * 不从备份创建数据库，不修改业务字符串、注释或迁移原字节；实际连接和
+ * 独占新库生命周期由调用方负责。任何切库、外部执行或不完整采样均失败。
  */
-
 const { OpsTargetError } = require("./dedicated-env.cjs");
+const safeName = value => typeof value === "string" && /^[A-Za-z0-9_]{1,63}$/u.test(value);
+const identifier = value => {
+  if (!safeName(value)) throw new OpsTargetError("只接受不超过 63 字符的安全数据库/表标识符");
+  return `"${value}"`;
+};
 
-/**
- * 把 `mysqldump --databases` 产物改写成指向 `targetDatabase`，并拒绝仍指向源库的产物。
- *
- * 改写三处：`CREATE DATABASE`（整条删掉，库由调用方先建好）、`USE`、限定名
- * `` `src`.`table` ``。只改前两处不够——限定名会让单条语句仍然落到源库。
- *
- * 残留检查只看**可执行**语句：mysqldump 的头部与分节注释里也有库名
- * （`-- Current Database: ...`），那些不会被执行，不该因此拒绝一份好备份。
- * 但以 `!` 开头的 MySQL 版本注释是会被执行的，必须保留并一起扫描。
- * 按mysqldump的词法边界扫描；字符串、转义和普通注释原字节保持，不能全局替换库名。
- */
-function rewriteBackupForTarget(sqlText, sourceDatabase, targetDatabase) {
-  if (!sourceDatabase || !targetDatabase) {
-    throw new OpsTargetError("改写备份需要同时给出源库与目标库名");
+/** 退出码之外还须核原生头尾及主版本，不能接受空输出或被截断的备份。 */
+function assertPostgresDump(value) {
+  const text = Buffer.isBuffer(value) ? new TextDecoder("utf-8", { fatal: true }).decode(value) : String(value);
+  if (!text.length || !/^-- PostgreSQL database dump\s*$/mu.test(text)
+    || !/^-- Dumped from database version 17(?:\.\d+)*(?:\s|$)/mu.test(text)
+    || !/^-- Dumped by pg_dump version 17(?:\.\d+)*(?:\s|$)/mu.test(text)
+    || !/(?:^|\n)-- PostgreSQL database dump complete[ \t]*(?:\r?\n--[ \t]*)?[ \t\r\n]*(?:\\unrestrict[ \t]+[A-Za-z0-9]{1,128}[ \t\r\n]*)?$/u.test(text)) {
+    throw new OpsTargetError("备份缺少 PostgreSQL 17 原生头尾标记，或文件为空/被截断");
   }
-  if (sourceDatabase === targetDatabase) {
-    throw new OpsTargetError("目标库与源库同名，拒绝改写——那是覆盖源库，不是恢复到克隆库");
-  }
-  if (![sourceDatabase, targetDatabase].every(value => /^[A-Za-z0-9_]{1,64}$/u.test(value)))
-    throw new OpsTargetError("改写备份只接受安全数据库标识符");
-  const sql = String(sqlText), replacements = new Map();
-  let statement = [], noBackslash = false, ansiQuotes = false, restoredMode = false;
-  const fail = () => { throw new OpsTargetError("备份脚本含无法安全改写的可执行语句，拒绝导入以免写回源库"); };
-  const word = (token, value) => token?.kind === "word" && token.value.toUpperCase() === value;
-  const source = token => token && ["word", "identifier"].includes(token.kind)
-    && token.value.toLowerCase() === sourceDatabase.toLowerCase();
-  const replace = token => {
-    if (token.kind !== "identifier" || token.value !== sourceDatabase) fail();
-    replacements.set(token.start, { end: token.end, text: `\`${targetDatabase}\`` });
-  };
-  const finish = () => {
-    if (!statement.length) return;
-    const tokens = statement; statement = [];
-    // mysqldump结尾恢复会话原模式；此后仅允许继续恢复SET，不在未知词法模式下处理业务SQL。
-    if (restoredMode && !word(tokens[0], "SET")) fail();
-    if (word(tokens[0], "DELIMITER") || ["PREPARE", "EXECUTE"].some(key => word(tokens[0], key))) fail();
-    if (["CREATE", "ALTER", "DROP"].some(key => word(tokens[0], key))
-      && (word(tokens[1], "DATABASE") || word(tokens[1], "SCHEMA"))) {
-      let index = 2;
-      if (word(tokens[index], "IF") && word(tokens[index + 1], "NOT") && word(tokens[index + 2], "EXISTS")) index += 3;
-      else if (word(tokens[index], "IF") && word(tokens[index + 1], "EXISTS")) index += 2;
-      if (source(tokens[index])) {
-        if (!word(tokens[0], "CREATE") || tokens[index].kind !== "identifier" || tokens[index].value !== sourceDatabase) fail();
-        // 只删除可执行token；夹在声明中的普通注释、版本注释边界和空白保持原字节。
-        for (const token of tokens) replacements.set(token.start, { end: token.end, text: "" });
-        return;
-      }
-    }
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i], next = tokens[i + 1];
-      if (source(token) && (word(tokens[i - 1], "USE") || next?.value === ".")) {
-        // 原入口只支持紧邻的反引号限定名；空白/其它形态仍拒绝，不能放宽旧残余引用门禁。
-        if (next?.value === "." && token.end !== next.start) fail();
-        replace(token);
-      } else if (source(token) && (word(tokens[i - 1], "DATABASE") || word(tokens[i - 1], "SCHEMA"))) fail();
-      if (!word(token, "SQL_MODE") || next?.value !== "=" || tokens[i - 1]?.value === "@") continue;
-      const value = tokens[i + 2];
-      if (!word(tokens[0], "SET")) fail();
-      if (value?.kind === "string" && /^[A-Za-z0-9_,]*$/u.test(value.value)) {
-        const modes = new Set(value.value.toUpperCase().split(","));
-        noBackslash = modes.has("NO_BACKSLASH_ESCAPES"); ansiQuotes = modes.has("ANSI_QUOTES") || modes.has("ANSI");
-      } else if (value?.value === "@" && word(tokens[i + 3], "OLD_SQL_MODE")) restoredMode = true;
-      else fail();
-    }
-    // 复核未改写的源引用，包括版本注释里的可执行片段；字符串和普通注释没有进入引用判断。
-    for (let i = 0; i < tokens.length; i++) if (source(tokens[i]) && !replacements.has(tokens[i].start)
-      && (tokens[i + 1]?.value === "." || ["USE", "DATABASE", "SCHEMA"].some(key => word(tokens[i - 1], key)))) fail();
-  };
-  const scan = (start, end, versionBody = false) => {
-    for (let i = start; i < end;) {
-      const char = sql[i];
-      if (/\s/u.test(char)) { i++; continue; }
-      if (char === "#" || sql.startsWith("--", i) && (i + 2 === end || /[\s\x00-\x1f]/u.test(sql[i + 2]))) {
-        const newline = sql.indexOf("\n", i); i = newline < 0 ? end : Math.min(end, newline + 1); continue;
-      }
-      if (sql.startsWith("/*", i)) {
-        const close = sql.indexOf("*/", i + 2);
-        if (close < 0 || close >= end || versionBody) fail();
-        if (sql[i + 2] === "!") {
-          let body = i + 3;
-          while (body < close && /[0-9]/u.test(sql[body])) body++;
-          scan(body, close, true);
-        }
-        i = close + 2; continue;
-      }
-      const begin = i;
-      if (char === "'" || char === '"' || char === "`") {
-        const identifier = char === "`" || char === '"' && ansiQuotes;
-        let value = "", closed = false; i++;
-        while (i < end) {
-          if (sql[i] === char) {
-            if (sql[i + 1] === char) { value += char; i += 2; continue; }
-            i++; closed = true; break;
-          }
-          if (!identifier && !noBackslash && sql[i] === "\\") {
-            if (i + 1 >= end) fail();
-            value += sql.slice(i, i + 2); i += 2;
-          } else value += sql[i++];
-        }
-        if (!closed) fail();
-        statement.push({ start: begin, end: i, kind: identifier ? "identifier" : "string", value }); continue;
-      }
-      if (char === ";") { finish(); i++; continue; }
-      if (/[A-Za-z0-9_$\u0080-\uffff]/u.test(char)) {
-        while (i < end && /[A-Za-z0-9_$\u0080-\uffff]/u.test(sql[i])) i++;
-        statement.push({ start: begin, end: i, kind: "word", value: sql.slice(begin, i) });
-      } else { statement.push({ start: i, end: ++i, kind: "symbol", value: char }); }
-    }
-  };
-  scan(0, sql.length); finish();
-  let output = "", offset = 0;
-  for (const [start, change] of [...replacements].sort(([a], [b]) => a - b)) {
-    output += sql.slice(offset, start) + change.text; offset = change.end;
-  }
-  return output + sql.slice(offset);
+  return text;
 }
 
 /**
- * 业务抽样清单。表名取自实际 schema（Prisma 未 @@map 的模型是 PascalCase）。
- *
- * 与迁移账本分开：升级后 `_prisma_migrations` **必然**增长，把它混进
- * 「行数必须一致」的比对里，会让一次成功的升级被判成失败（实测踩过）。
+ * PG dump 不带 --create，目标由客户端连接参数决定，所以只校验并返回原文。
+ * 按 PG 词法跳过字符串、美元引用、嵌套注释和 COPY 数据；仅接受原生
+ * restrict/unrestrict 与 COPY 结束符，不接受切库、包含文件或执行 shell。
+ * 动态 SQL、事务控制与外部连接不属于该 plain dump 的恢复范围。
  */
-const BUSINESS_SAMPLE_TABLES = ["Tenant", "business_workspaces", "customer_profiles"];
-
-/** 恢复校验（升级前）用的完整抽样：业务表 + 迁移账本，两者都应与源库一致。 */
-const SAMPLE_TABLES = [...BUSINESS_SAMPLE_TABLES, "_prisma_migrations"];
-
-/**
- * 比对克隆库与源库：表数量、已应用迁移条数、抽样表行数。
- *
- * `query` 由调用方注入（`(statement) => string`），因此本函数可在无库环境下被断言。
- * `expectSameMigrations` 为假时跳过表数量与迁移条数的**相等**判定——升级演练会
- * 故意让克隆库多出迁移与表，那时相等才是异常。
- * `sampleTables` 允许升级后只比业务表：迁移账本的增长是升级的结果，不是数据丢失。
- */
-function verifyClone(query, sourceDatabase, targetDatabase, { expectSameMigrations = true, sampleTables = SAMPLE_TABLES } = {}) {
-  const countTables = (db) => Number(query(`SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${db}'`));
-  const sourceTables = countTables(sourceDatabase);
-  const targetTables = countTables(targetDatabase);
-  if (!targetTables) throw new OpsTargetError(`克隆库 ${targetDatabase} 没有任何表，导入未生效`);
-
-  const migrationsOf = (db) => Number(query(`SELECT COUNT(*) FROM \`${db}\`._prisma_migrations WHERE finished_at IS NOT NULL`));
-  const sourceMigrations = migrationsOf(sourceDatabase);
-  const targetMigrations = migrationsOf(targetDatabase);
-  if (expectSameMigrations) {
-    if (sourceTables !== targetTables) {
-      throw new OpsTargetError(`表数量不一致：源库 ${sourceTables}，克隆库 ${targetTables}`);
+function rewriteBackupForTarget(sqlText, sourceDatabase, targetDatabase) {
+  if (!sourceDatabase || !targetDatabase) throw new OpsTargetError("校验备份需要同时给出源库与目标库名");
+  if (!safeName(sourceDatabase) || !safeName(targetDatabase)) throw new OpsTargetError("恢复只接受 63 字符内的安全数据库标识符");
+  if (sourceDatabase.toLowerCase() === targetDatabase.toLowerCase()) throw new OpsTargetError("目标库与源库同名，拒绝恢复到源库");
+  const text = String(sqlText);
+  const fail = () => { throw new OpsTargetError("备份脚本含不安全或不完整的 PostgreSQL 可执行语句，拒绝导入以免写回源库"); };
+  if (!text.trim() || text.includes("\u0000")) fail();
+  let tokens = [], restriction, restrictionSeen = false;
+  const word = (token, value) => token?.kind === "word" && token.value.toUpperCase() === value;
+  const named = token => token && ["word", "identifier"].includes(token.kind);
+  const source = token => named(token) && token.value.toLowerCase() === sourceDatabase.toLowerCase();
+  const sourceInReference = token => token?.escaped
+    || new RegExp(`^\\s*(?:"${sourceDatabase}"|${sourceDatabase})\\s*\\.`, "iu").test(token?.value ?? "");
+  const settings = new Set(["statement_timeout", "lock_timeout", "idle_in_transaction_session_timeout", "transaction_timeout",
+    "client_encoding", "standard_conforming_strings", "check_function_bodies", "xmloption", "client_min_messages",
+    "row_security", "default_tablespace", "default_table_access_method", "search_path"]);
+  const finish = () => {
+    const statement = tokens; tokens = [];
+    if (!statement.length) return false;
+    if (!["SET", "SELECT", "CREATE", "ALTER", "DROP", "COMMENT", "INSERT", "COPY"].some(key => word(statement[0], key))) fail();
+    if (["CREATE", "ALTER", "DROP"].some(key => word(statement[0], key)) && word(statement[1], "DATABASE")) fail();
+    if (word(statement[0], "ALTER") && word(statement[1], "SYSTEM")) fail();
+    if (word(statement[0], "CREATE") && statement.slice(1, 4).some(token =>
+      ["FUNCTION", "PROCEDURE", "TRIGGER", "EXTENSION", "SERVER", "FOREIGN", "USER", "ROLE"].some(key => word(token, key)))) fail();
+    if (word(statement[0], "SET")) {
+      const key = statement[1]?.value.toLowerCase();
+      if (!settings.has(key) || statement[2]?.value !== "=" || statement.length !== 4) fail();
+      if (key === "standard_conforming_strings" && !word(statement[3], "ON")) fail();
+      if (key === "client_encoding" && statement[3]?.value.toUpperCase() !== "UTF8") fail();
+      if (key === "search_path" && statement[3]?.value !== "") fail();
     }
-    if (sourceMigrations !== targetMigrations) {
-      throw new OpsTargetError(`迁移记录不一致：源库 ${sourceMigrations}，克隆库 ${targetMigrations}`);
+    for (let i = 0; i < statement.length; i++) {
+      const token = statement[i], next = statement[i + 1];
+      if (source(token) && next?.value === "." || word(token, "UESCAPE")) fail();
+      // 三段限定名不属于 PG 的库内表访问，禁止把原库当成 schema 绕过隔离。
+      if (named(token) && next?.value === "." && named(statement[i + 2]) && statement[i + 3]?.value === ".") fail();
+      if (named(token) && next?.value === "(" && /^(?:dblink.*|lo_import|lo_export|pg_read_file|pg_read_binary_file|pg_ls_dir|pg_stat_file|pg_terminate_backend|pg_cancel_backend|pg_reload_conf)$/iu.test(token.value)) fail();
+      if (named(token) && token.value.toLowerCase() === "set_config" && next?.value === "(") {
+        if (statement[i + 2]?.value !== "search_path" || statement[i + 3]?.value !== ","
+          || statement[i + 4]?.value !== "" || statement[i + 5]?.value !== "," || !word(statement[i + 6], "FALSE")
+          || statement[i + 7]?.value !== ")") fail();
+      }
+      if (token.kind === "string" && next?.value === ":" && statement[i + 2]?.value === ":"
+        && /^reg(?:class|namespace|type|proc|procedure)$/iu.test(statement[i + 3]?.value ?? "") && sourceInReference(token)) fail();
+      if (named(token) && /^(?:setval|nextval|currval)$/iu.test(token.value) && next?.value === "("
+        && statement[i + 2]?.kind === "string" && sourceInReference(statement[i + 2])) fail();
     }
+    if (!word(statement[0], "COPY")) return false;
+    const from = statement.findIndex(token => word(token, "FROM"));
+    if (from < 0 || !word(statement[from + 1], "STDIN") || from + 2 !== statement.length
+      || statement.some(token => word(token, "TO") || word(token, "PROGRAM"))) fail();
+    return true;
+  };
+  const quoted = (start, quote, kind, escaped = false, tokenStart = start) => {
+    let i = start + 1, value = "", closed = false;
+    for (; i < text.length;) {
+      if (text[i] === quote) {
+        if (text[i + 1] === quote) { value += quote; i += 2; continue; }
+        i++; closed = true; break;
+      }
+      if (escaped && text[i] === "\\") {
+        if (i + 1 >= text.length) fail();
+        value += text.slice(i, i + 2); i += 2;
+      } else value += text[i++];
+    }
+    if (!closed) fail();
+    tokens.push({ kind, value, escaped, start: tokenStart });
+    return i;
+  };
+  for (let i = 0; i < text.length;) {
+    const char = text[i];
+    if (/\s/u.test(char)) { i++; continue; }
+    if (text.startsWith("--", i)) {
+      const end = text.indexOf("\n", i); i = end < 0 ? text.length : end + 1; continue;
+    }
+    if (text.startsWith("/*", i)) {
+      let depth = 1; i += 2;
+      while (i < text.length && depth) {
+        if (text.startsWith("/*", i)) { depth++; i += 2; }
+        else if (text.startsWith("*/", i)) { depth--; i += 2; }
+        else i++;
+      }
+      if (depth) fail();
+      continue;
+    }
+    if (char === "\\") {
+      const begin = text.lastIndexOf("\n", i - 1) + 1;
+      let end = text.indexOf("\n", i); if (end < 0) end = text.length;
+      const command = text.slice(i, end).replace(/\r$/u, "");
+      const match = command.match(/^\\(restrict|unrestrict)[ \t]+([A-Za-z0-9]{1,128})[ \t]*$/u);
+      if (tokens.length || !/^[ \t]*$/u.test(text.slice(begin, i)) || !match) fail();
+      if (match[1] === "restrict") {
+        if (restriction || restrictionSeen) fail();
+        restriction = match[2]; restrictionSeen = true;
+      } else {
+        if (!restriction || restriction !== match[2]) fail();
+        restriction = undefined;
+      }
+      i = end; continue;
+    }
+    if (char === "'" || char === '"') { i = quoted(i, char, char === '"' ? "identifier" : "string"); continue; }
+    if (/[eE]/u.test(char) && text[i + 1] === "'") { i = quoted(i + 1, "'", "string", true, i); continue; }
+    if (/[uU]/u.test(char) && text[i + 1] === "&") {
+      if (text[i + 2] === '"') fail();
+      if (text[i + 2] === "'") { i = quoted(i + 2, "'", "string", true, i); continue; }
+    }
+    if (char === "$") {
+      const match = text.slice(i).match(/^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/u);
+      if (match) {
+        const end = text.indexOf(match[0], i + match[0].length); if (end < 0) fail();
+        tokens.push({ kind: "string", value: text.slice(i + match[0].length, end) });
+        i = end + match[0].length; continue;
+      }
+    }
+    if (char === ";") {
+      const copy = finish(); i++;
+      if (copy) {
+        const begin = text.indexOf("\n", i);
+        if (begin < 0 || !/^[ \t\r]*$/u.test(text.slice(i, begin))) fail();
+        i = begin + 1;
+        let ended = false;
+        while (i < text.length) {
+          let end = text.indexOf("\n", i); if (end < 0) end = text.length;
+          const line = text.slice(i, end).replace(/\r$/u, ""); i = end < text.length ? end + 1 : end;
+          if (line === "\\.") { ended = true; break; }
+        }
+        if (!ended) fail();
+      }
+      continue;
+    }
+    if (/[A-Za-z0-9_$\u0080-\uffff]/u.test(char)) {
+      const begin = i++;
+      while (i < text.length && /[A-Za-z0-9_$\u0080-\uffff]/u.test(text[i])) i++;
+      tokens.push({ kind: "word", value: text.slice(begin, i) });
+    } else { tokens.push({ kind: "symbol", value: char }); i++; }
   }
+  if (tokens.length || restriction) fail();
+  return text;
+}
 
+const BUSINESS_SAMPLE_TABLES = ["Tenant", "business_workspaces", "customer_profiles"];
+const SAMPLE_TABLES = [...BUSINESS_SAMPLE_TABLES, "_prisma_migrations"];
+const TABLE_COUNT_SQL = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'";
+
+/** 空串、布尔、NaN 和超出安全整数的结果不能被当作零或成功。 */
+function readCount(value, label) {
+  const text = String(value ?? "").trim();
+  const number = Number(text);
+  if (!/^[0-9]+$/u.test(text) || !Number.isSafeInteger(number)) throw new OpsTargetError(`${label} 未返回有效计数`);
+  return number;
+}
+
+/** query(statement, { database }) 必须连接指定库，PG 没有跨库表引用。 */
+function verifyClone(query, sourceDatabase, targetDatabase, { expectSameMigrations = true, sampleTables = SAMPLE_TABLES } = {}) {
+  identifier(sourceDatabase); identifier(targetDatabase);
+  if (sourceDatabase.toLowerCase() === targetDatabase.toLowerCase()) throw new OpsTargetError("目标库与源库同名，不能证明恢复隔离");
+  if (!Array.isArray(sampleTables) || !sampleTables.length || new Set(sampleTables).size !== sampleTables.length) throw new OpsTargetError("抽样表清单为空或重复");
+  sampleTables.forEach(identifier);
+  for (const database of [sourceDatabase, targetDatabase]) {
+    const actual = String(query("SELECT current_database()", { database }) ?? "").trim();
+    if (actual !== database) throw new OpsTargetError(`采样连接库不符：要求 ${database}，实际 ${actual || "缺失"}，拒绝把源库结果冒充克隆库`);
+  }
+  const count = (statement, database, label) => readCount(query(statement, { database }), label);
+  const sourceTables = count(TABLE_COUNT_SQL, sourceDatabase, "源库表数量");
+  const targetTables = count(TABLE_COUNT_SQL, targetDatabase, "克隆库表数量");
+  if (!targetTables) throw new OpsTargetError(`克隆库 ${targetDatabase} 没有任何表，导入未生效`);
+  if (!sourceTables) throw new OpsTargetError("源库没有任何表，不能证明恢复一致性");
+  const migrationSql = 'SELECT COUNT(*) FROM "_prisma_migrations" WHERE "finished_at" IS NOT NULL';
+  const sourceMigrations = count(migrationSql, sourceDatabase, "源库迁移记录");
+  const targetMigrations = count(migrationSql, targetDatabase, "克隆库迁移记录");
+  if (expectSameMigrations) {
+    if (sourceTables !== targetTables) throw new OpsTargetError(`表数量不一致：源库 ${sourceTables}，克隆库 ${targetTables}`);
+    if (sourceMigrations !== targetMigrations) throw new OpsTargetError(`迁移记录不一致：源库 ${sourceMigrations}，克隆库 ${targetMigrations}`);
+  }
   const rows = [];
   for (const table of sampleTables) {
-    const exists = query(`SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${targetDatabase}' AND table_name='${table}'`);
-    if (Number(exists) === 0) continue;
-    const a = Number(query(`SELECT COUNT(*) FROM \`${sourceDatabase}\`.\`${table}\``));
-    const b = Number(query(`SELECT COUNT(*) FROM \`${targetDatabase}\`.\`${table}\``));
+    const existsSql = `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name = '${table}'`;
+    const sourceExists = count(existsSql, sourceDatabase, `源库抽样表 ${table}`);
+    const targetExists = count(existsSql, targetDatabase, `克隆库抽样表 ${table}`);
+    if (sourceExists > 1 || targetExists > 1) throw new OpsTargetError("抽样表存在性结果不合法");
+    if (!sourceExists && !targetExists) continue;
+    if (!sourceExists || !targetExists) throw new OpsTargetError(`抽样表 ${table} 在${sourceExists ? "克隆库" : "源库"}中缺失，不能跳过校验`);
+    const statement = `SELECT COUNT(*) FROM ${identifier(table)}`;
+    const a = count(statement, sourceDatabase, `源库 ${table} 行数`);
+    const b = count(statement, targetDatabase, `克隆库 ${table} 行数`);
     if (a !== b) throw new OpsTargetError(`表 ${table} 行数不一致：源库 ${a}，克隆库 ${b}`);
     rows.push(`${table}=${b}`);
   }
-  // 一张都没比上就说明抽样清单和真实 schema 脱节了。此时「行数一致」是空话，
-  // 让它通过等于给出一个看起来合格、实际什么都没验的结论。
-  if (!rows.length) {
-    throw new OpsTargetError(`抽样表在克隆库中全部不存在（清单：${sampleTables.join("、")}），无法证明数据已恢复`);
-  }
+  if (!rows.length) throw new OpsTargetError(`抽样表在克隆库中全部不存在（清单：${sampleTables.join("、")}），无法证明数据已恢复`);
   return { sourceTables, targetTables, sourceMigrations, targetMigrations, sampled: rows };
 }
 
-module.exports = { SAMPLE_TABLES, BUSINESS_SAMPLE_TABLES, rewriteBackupForTarget, verifyClone };
+module.exports = { SAMPLE_TABLES, BUSINESS_SAMPLE_TABLES, TABLE_COUNT_SQL, assertPostgresDump, readCount, rewriteBackupForTarget, verifyClone };

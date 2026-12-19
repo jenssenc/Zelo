@@ -1,6 +1,6 @@
 # 平台 Core 宿主服务
 
-`@rental-os/core-host`维护平台自己的Core授权、成员分配和初始化绑定。当前已有管理/绑定服务、MySQL事务适配及独立迁移源码，原Auth/管理入口、实际部署注册及无Core运行宿主按PCH接线。[公共宿主接线](../platform-core-host/README.md)
+`@rental-os/core-host`维护平台自己的Core授权、成员分配和初始化绑定。当前已有管理/绑定服务、PostgreSQL事务适配及独立迁移源码，原Auth/管理入口、实际部署注册及无Core运行宿主按PCH接线。[公共宿主接线](../platform-core-host/README.md)
 
 ## 授权和成员分配分别办理
 
@@ -10,7 +10,7 @@
 
 两类写入都使用原operationId/expectedRevision。不存在记录的expectedRevision是0，保存后从1递增；同键同输入复核当前管理权限后读原收据，不回写旧状态。同键不同输入拒绝，原收据与当前状态分开。停用重开不会恢复主动撤回的成员权限，也不延长原租户统一订阅期限。
 
-结果未知时使用 `readTenantGrantOperation(actor, { tenantId, coreId, operationId })` 或 `readMemberAssignmentOperation(actor, { coreId, userId, operationId })`。两者只读本人原结果，仍核当前管理权、租户/Core及成员；缺收据返回unavailable，不能视为可重发。已停用的部署不要求先恢复才能核对原结果。MySQL读取只锁已有锁行，零事实/收据/审计写入；取得旧收据后另读当前状态，避免把旧开通结果当当前授权。
+结果未知时使用 `readTenantGrantOperation(actor, { tenantId, coreId, operationId })` 或 `readMemberAssignmentOperation(actor, { coreId, userId, operationId })`。两者只读本人原结果，仍核当前管理权、租户/Core及成员；缺收据返回unavailable，不能视为可重发。已停用的部署不要求先恢复才能核对原结果。PostgreSQL读取只锁已有锁行，零事实/收据/审计写入；取得旧收据后另读当前状态，避免把旧开通结果当当前授权。
 
 ## 当前部署注册
 
@@ -26,13 +26,9 @@ Core有HTTP入口时，组合向 `createCoreDeployedCatalogue`额外传 `http: [
 
 ## 读取原迁移账与实际结构
 
-已有标准安装追加能力时，从 `@rental-os/core-host/mysql-capability-activation` 使用[原账和物理基线读取器](src/mysql-capability-activation.ts)。平台、每个所选 Core 及其后置扩展各提供自己的真实数据计划和物理检查，在调用者的同一事务核完整原账、顺序和结构；返回准备／观察证据，不连接数据库、不执行 SQL、不改变原授权。结果与[公共存量准备合同](../core-contracts/src/capability-activation.ts)配对，未核定的历史或结构保持不可用。
+已有标准安装追加能力时，从 `@rental-os/core-host/postgres-capability-activation` 使用[原账和物理基线读取器](src/postgres-capability-activation.ts)。平台、每个所选 Core 及其后置扩展各提供自己的真实数据计划和物理检查，在调用者的同一事务核完整原账、顺序和结构；返回准备／观察证据，不连接数据库、不执行 SQL、不改变原授权。结果与[公共存量准备合同](../core-contracts/src/capability-activation.ts)配对，未核定的历史或结构保持不可用。
 
-从 `@rental-os/core-host/mysql-deployment`导入 `createMysqlCoreDeploymentObservation({ database, platform, cores, dataCapabilities })`，将返回值直接作为部署目录的 `observations`。每个模块提供自己的正式 `data`合同、与迁移ID逐项对应的原Prisma `migrationNames`，以及读取实际表/列/约束的 `readPhysical`。平台与Core均由原数据所有者提供真实检查；不能用清单版本、文件存在或刚执行过迁移代替检查结果。没有选装平台数据能力时省略 `dataCapabilities`，保持原组合。[只读适配](src/mysql-deployment.ts)
-
-多事务宿主可从同一出口使用 `createMysqlCoreDeploymentObservationFactory({ platform, cores, dataCapabilities })` 固定迁移归属和物理读取方法，再以 `observe(transaction)` 绑定本次数据来源。替换数据计划时重新创建工厂。每次读取都重新取得迁移账、物理结构及执行状态。
-
-如宿主在工厂传入 `createPhysicalBatch`，每次读取原迁移账后都创建独立的结构读取器，供平台与选中 Core 在当前观察内合读。能否取得有效物理证据仍由原模块判断。可选数据能力单独读取。未传选项的宿主继续先核平台再读各 Core。
+从 `@rental-os/core-host/postgres-deployment`导入 `createPostgresCoreDeploymentObservation({ database, platform, cores, dataCapabilities })`，将返回值直接作为部署目录的 `observations`。每个模块提供自己的正式 `data`合同、与迁移ID逐项对应的原Prisma `migrationNames`，以及读取实际表/列/约束的 `readPhysical`。平台与Core均由原数据所有者提供真实检查；不能用清单版本、文件存在或刚执行过迁移代替检查结果。没有选装平台数据能力时省略 `dataCapabilities`，保持原组合。[只读适配](src/postgres-deployment.ts)
 
 部署准入调用 `observations.read(coreId)`，物理检查限于平台、目标Core及显式登记能力；升级预检调用 `read()`检查全组合。读取器每次读取完整 `_prisma_migrations`，保留原完成收据的checksum和执行顺序，不加载logs正文。旧迁移名称按宿主的显式映射归属，正式名称按 `core.<coreId>.` 或 `platform-capability.<capabilityId>.` 精确区分。跨模块重名或冒用别的模块命名空间时拒绝登记。
 
@@ -42,13 +38,13 @@ Core有HTTP入口时，组合向 `createCoreDeployedCatalogue`额外传 `http: [
 
 可选平台能力通过部署锁的 `dataCapabilities` 独立固定版本与包摘要，观察项使用 `capabilityId`，执行状态必需。`catalogue.requireDataCapabilityAvailable(id)` 核所选能力、公共数据及其Core数据前置；缺项或unknown拒绝。Core只有在 `manifest.requires` 明确要求该能力时才增加对应数据门禁，普通Core不会因能力的未知执行自动停新。所需能力依赖另一Core数据时，目录读取全组合；这仍不授予跨Core业务读取或AI权限。[能力合同](../core-contracts/src/data-capability.ts) · [AI数据示例](../ai-native-data/README.md)
 
-工单已提供 `readTicketsPhysicalData`，可以在受控宿主组合中直接传入。示例中的平台数据检查和原迁移名称必须来自目标部署已核定的真实来源；这里只建立只读观察，不登记或执行迁移。[工单检查](../example-tickets-core/src/mysql.ts)
+工单已提供 `readTicketsPhysicalData`，可以在受控宿主组合中直接传入。示例中的平台数据检查和原迁移名称必须来自目标部署已核定的真实来源；这里只建立只读观察，不登记或执行迁移。[工单检查](../example-tickets-core/src/postgres.ts)
 
 ```ts
-import { createMysqlCoreDeploymentObservation } from "@rental-os/core-host/mysql-deployment";
-import { readTicketsPhysicalData } from "@rental-os/example-tickets-core/mysql";
+import { createPostgresCoreDeploymentObservation } from "@rental-os/core-host/postgres-deployment";
+import { readTicketsPhysicalData } from "@rental-os/example-tickets-core/postgres";
 
-const observations = createMysqlCoreDeploymentObservation({
+const observations = createPostgresCoreDeploymentObservation({
   database,
   platform: { data: lock.platform.data, migrationNames: platformMigrationNames, readPhysical: readPlatformPhysicalData },
   cores: [{ coreId: tickets.manifest.id, data: tickets.manifest.data,
@@ -59,17 +55,35 @@ const catalogue = createCoreDeployedCatalogue({ lock, registrations: [tickets], 
 
 公共平台、Rental 和工单宿主分别提供原迁移链与完整物理检查。[原账恢复回归](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/rental-api/test/multi-core-recovery-cases.cjs)覆盖未知结果、未来所属迁移和可选能力读取失败；在同一完整历史检出运行 `node tests/rental-host-package.test.cjs`，用原双 Core 宿主按原准备收据重建底座和单 Core 更新候选，再读取同一份授权、绑定和业务收据。版本候选及 SQL / 身份存储是明确夹具；内存安装和根模块构造不代表真实数据库迁移、服务启动或程序回退已经完成。
 
+### 显式按数据目标观察
+
+`@rental-os/core-host/postgres-deployment` 的 `createPostgresCoreDeploymentObservationByTarget` 接收原 v1 `lock`、与锁中 Core 完整对应的 `coreTargets`，以及 `databases: ReadonlyMap<CoreDataTarget, Pick<CoreHostSqlTransaction, "$queryRaw">>`。目标类型由 `@rental-os/core-contracts/deployment` 提供；宿主明确选择平台或该 Core 自身目标，不从 URL 自动切换。平台、Core 和能力的 `data` 必须与原锁一致，Core／能力迁移名沿原正式格式生成。
+
+```ts
+const observations = createPostgresCoreDeploymentObservationByTarget({
+  lock, coreTargets, databases,
+  platform: platformDataPlan,
+  cores: coreDataPlans,
+  dataCapabilities: capabilityDataPlans,
+});
+const current = await observations.read();
+```
+
+每次调用分别从所需目标读取完整 `_prisma_migrations`；同目标在该次调用内复用一次原账读取，不缓存跨调用的状态。每个 `readPhysical` 只收到自己的目标读取器，独立 Core 的物理检查只核它自己的表／列／约束，平台与公共能力始终使用平台来源。独立 Core 缺源、账读取失败、陌生或跨目标迁移、摘要失配或缺物理观察时省略该 Core，健康且无依赖的其他 Core 保留；平台缺源、坏账或缺物理观察则拒绝整个观察。未结束的原收据保持 `failed/unknown`，缺链或回退标记不会拼成 `ready`。
+
+原单读取器 `createPostgresCoreDeploymentObservation` 的 L1 行为保持。后置及存量安装锁仍由宿主原专用入口核定，不能扁平化传给这个 v1 入口。分目标观察不授予业务权，不建立跨库事务，也不表示 Rental 或任何 Core 已完成 L2/L3 的平台事实桥接、Outbox、移除和恢复核验。[分目标准备](../core-contracts/README.md#显式按数据目标准备迁移)
+
 ## 接原身份与事务
 
 [管理服务](src/access.ts)依赖`CoreManagementExecution`和`CoreDeploymentAvailability`。前者由当前宿主提供原管理权限、目标租户/成员核验和事务；后者读取真实部署/注册，不从本地源码目录推断已经安装。没有实现这两个适配不能将页面开放为可办理状态。
 
-MySQL实现从`@rental-os/core-host/mysql`导入`createMysqlCoreManagement(client, authority)`。`authority.authorize`先按原固定顺序锁租户/人员/角色并确认本次SaaS或租户管理权；返回的lease绑定同一原主体/目标租户/成员，`revalidate()`用于提交前检查会话/期限。`authority.audit`调用原平台同事务审计，失败抛出。MySQL适配只接驱动窄接口，不引入Rental/AI模型。
+PostgreSQL实现从`@rental-os/core-host/postgres`导入`createPostgresCoreManagement(client, authority)`。`authority.authorize`先按原固定顺序锁租户/人员/角色并确认本次SaaS或租户管理权；返回的lease绑定同一原主体/目标租户/成员，`revalidate()`用于提交前检查会话/期限。`authority.audit`调用原平台同事务审计，失败抛出。PostgreSQL适配只接驱动窄接口，不引入Rental/AI模型。
 
 可信管理及绑定lease可供给当前事务的 `deployment` 观察。开通、分配与初始化复用该观察，原结果读取不重新取得新业务准入；未提供此字段的非SQL适配继续使用服务构造时的可用性对象。SQL公共宿主的实际供给由[统一应用](../platform-core-host/src/platform-core-application.ts)维护。
 
 执行顺序是原人员/租户授权锁 → 本tenant/Core锁行 → 检查原操作/当前修订 → 授权或成员事实 → 原收据及审计 → 同一lease期限复核 → 提交。所有SQL参数化并带tenant/Core复合条件。不同Core不共用授权记录，旧原操作返回不覆盖后续停用或撤权。当前实现没有热部署/网络下载/业务初始化或跨库事务。
 
-[迁移](../../apps/platform-api/prisma/migrations/20261115010000_core_access/migration.sql)只创建平台授权/成员/原操作/锁四表，不引用Rental。原迁移源码已单份移入公共宿主的Prisma迁移链，原字节保留。它尚未应用到数据库，进入真实宿主时须固定平台数据版本及迁移账；既有组合只做获准的增量迁移，不重放原历史SQL。租户/账号事实继续由原平台维护，本包不复制用户表或建立另一套登录。
+[公共 PostgreSQL 17 初始迁移](../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql)包含平台授权/成员/原操作/锁四表，不引用Rental。当前公共基线由宿主单源维护。它尚未应用到数据库，进入真实宿主时须固定平台数据版本及迁移账；既有组合只做获准的增量迁移，不重放原历史SQL。租户/账号事实继续由原平台维护，本包不复制用户表或建立另一套登录。
 
 ## 首次绑定与原结果
 
@@ -79,9 +93,9 @@ MySQL实现从`@rental-os/core-host/mysql`导入`createMysqlCoreManagement(clien
 
 `readOperation(actor, input)`专门读取原初始化收据，结果为 `recorded` 或 `unavailable`，仍核当前原身份和必要历史读取权限。停用及结果未知时沿这条读取路径核对，缺收据保持准确缺失状态。
 
-MySQL私有入口 `@rental-os/core-host/mysql-bindings` 导出 `createMysqlCoreBindings(client, authority)`，提供执行器和仅供Core仓储适配使用的事务句柄解析。`authority.lockPrincipal`先锁原身份/成员/会话/角色，返回在tenant/Core锁下复核当前授权和范围的方法。回调中的初始化器可由宿主私有适配将句柄解析为本Core的受限仓储，scope和回调寿命都核验，结束后句柄失效。`authority.audit`将原审计加入相同事务，提交前lease再核同一会话/期限。[MySQL绑定适配](src/mysql-bindings.ts)
+PostgreSQL私有入口 `@rental-os/core-host/postgres-bindings` 导出 `createPostgresCoreBindings(client, authority)`，提供执行器和仅供Core仓储适配使用的事务句柄解析。`authority.lockPrincipal`先锁原身份/成员/会话/角色，返回在tenant/Core锁下复核当前授权和范围的方法。回调中的初始化器可由宿主私有适配将句柄解析为本Core的受限仓储，scope和回调寿命都核验，结束后句柄失效。`authority.audit`将原审计加入相同事务，提交前lease再核同一会话/期限。[PostgreSQL绑定适配](src/postgres-bindings.ts)
 
-迁移按 [001授权锁与事实](../../apps/platform-api/prisma/migrations/20261115010000_core_access/migration.sql) → [002绑定与原操作](../../apps/platform-api/prisma/migrations/20261115020000_core_bindings/migration.sql) 登记，两条独立平台迁移由公共宿主单源维护，当前只提供源码。范围键含Core/租户/容器类型与ID，原绑定和收据保存后持续保留。原收据读取只锁已存在的Core锁行并读事实，实际适配验证为零写入。
+授权锁、事实、绑定与原操作已汇入[公共 PostgreSQL 17 初始迁移](../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql)，由公共宿主单源维护，当前只提供源码。范围键含Core/租户/容器类型与ID，原绑定和收据保存后持续保留。原收据读取只锁已存在的Core锁行并读事实，实际适配验证为零写入。
 
 ## 移除代码前读取依赖
 
@@ -95,11 +109,21 @@ MySQL私有入口 `@rental-os/core-host/mysql-bindings` 导出 `createMysqlCoreB
 npm run build -w @rental-os/core-host
 ```
 
-构建先编译本树core-contracts，再编译本包。已有锁文件中的Prisma5是mysql适配的可选peer，只复用驱动SQL接口，无需生成行业模型。当前源码包不等于已发布npm发行。
+构建先编译本树core-contracts，再编译本包。已有锁文件中的Prisma5是postgres适配的可选peer，只复用驱动SQL接口，无需生成行业模型。当前源码包不等于已发布npm发行。
 
-[正式出口](src/index.ts) → [部署目录](src/deployment.ts) / [授权服务](src/access.ts) / [绑定服务](src/binding.ts) → [原账与结构观察](src/mysql-deployment.ts) / [授权MySQL](src/mysql.ts) / [绑定MySQL](src/mysql-bindings.ts) → [公共宿主迁移](../../apps/platform-api/prisma/migrations)。输入/输出复用[公共生命周期合同](../core-contracts/src/lifecycle.ts)，实际原身份与部署接线由所选宿主提供。
+[正式出口](src/index.ts) → [部署目录](src/deployment.ts) / [授权服务](src/access.ts) / [绑定服务](src/binding.ts) → [原账与结构观察](src/postgres-deployment.ts) / [授权PostgreSQL](src/postgres.ts) / [绑定PostgreSQL](src/postgres-bindings.ts) → [公共宿主迁移](../../apps/platform-api/prisma/migrations)。输入/输出复用[公共生命周期合同](../core-contracts/src/lifecycle.ts)，实际原身份与部署接线由所选宿主提供。
 
 验证输入应使用真实授权生产者、所选部署锁和原迁移名称；离线事务替身仅核参数、调用顺序和拒绝行为。真实数据库锁、HTTP/UI、绑定初始化与缓存通知分别验收，不能以离线授权替身证明生产准入。
+
+## Core 本地持久化 Outbox
+
+`@rental-os/core-host/postgres-outbox` 的 `createPostgresCoreOutbox` 在宿主原 Core 事务中追加受控事件。业务表、`<core>_operations` 原收据与 `<core>_outbox` 同一次本地提交；平台 OperationLog 和公共事件是异步目标。`postgresCoreOutboxMigration(coreId)` 提供固定有界标识符的显式迁移材料，不在请求期间建表，也不使用跨库两阶段提交。[实现](src/postgres-outbox.ts)
+
+事件包含原 `eventId`、租户/Core/操作键、`kind`、`itemKey`、安全 payload 与摘要、因果链和投递状态。唯一键为 `(tenantId, coreId, operationId, kind, itemKey)`：单项可取 `default` 或对象主键，批量/多 Mapping 扇出使用稳定对象或 `mappingId:stepId`，每项沿原键核对。payload 禁止凭据、完整文件正文和未授权跨租户数据，未知结果不能换键重做。
+
+领取、dispatch 与失败变更保留原 worker/fencing/租期检查。目标已返回合法不可变 `deliveryReceipt` 时，`delivered` 核原完整键、`payloadHash`、因果链与收据引用，即使租期刚过也单调收敛到 delivered；重复相同收据只读返回，不同收据冲突。目标不可达保持 pending/unknown，不能显示为跨库已完成。[原生 PG 回归](test/postgres-outbox.test.cjs) · [平台宿主桥接](../platform-core-host/README.md#分池平台事实与短时执行租约)
+
+投递前已确认的拒绝保存为 `rejected`，可重试的版本冲突保留原事件为 `pending`，目标执行结果不明时走原收据核对。接收合法收据后，若并发领取使本地确认事务被数据库明确回滚，则沿同一收据重试一次本地写回。
 
 ### 显式历史迁移账
 

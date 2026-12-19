@@ -59,7 +59,10 @@ export function originalBody(value: AiConversationRequestBodyDraft): AiConversat
 
 /** Keep the existing JSON row and historical bytes. The reserved metadata is
  * stored only for a selected new request; business tools still get input alone. */
-export function originalRequestPayload(body: AiConversationRequestBodyDraft) {
+export function originalRequestPayload(body: AiConversationRequestBodyDraft):
+  AiConversationRequestBodyDraft['input'] | (AiConversationRequestBodyDraft['input'] & {
+    modelSelection: AiGatewayModelSelectionDraft; attachments?: AiConversationRequestBodyDraft['attachments'];
+  }) {
   if (body.modelSelection === undefined && body.attachments === undefined) return body.input;
   if (!isAiGatewayModelSelection(body.modelSelection)
     || body.attachments !== undefined && !isAiTaskAttachmentReferences(body.attachments)) throw new AiTaskRepositoryError('AI_INVALID_INPUT');

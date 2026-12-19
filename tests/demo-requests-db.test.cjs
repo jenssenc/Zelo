@@ -17,12 +17,12 @@ const { ClientApiRateLimitService } = require("../apps/api/src/modules/client/cl
 
 async function main() {
   const url = new URL(runtime.loadDatabaseUrl());
-  assert.ok(["localhost", "127.0.0.1"].includes(url.hostname), "只允许本机 MySQL 专项验证");
-  assert.equal(url.port || "3306", "3306");
+  assert.ok(["localhost", "127.0.0.1"].includes(url.hostname), "只允许本机 PostgreSQL 专项验证");
+  assert.equal(url.port || "5432", "5432");
   const admin = runtime.requireAdminTarget({});
   url.username = admin.user;
   url.password = admin.password;
-  url.pathname = "/mysql";
+  url.pathname = "/postgres";
   url.search = "?connect_timeout=5";
   const owner = new PrismaClient({ datasources: { db: { url: url.href } } });
   const database = `rental_os_dedicated_demo_${Date.now()}_${process.pid}`;
@@ -31,7 +31,7 @@ async function main() {
   let client;
   let second;
   try {
-    await owner.$executeRawUnsafe(`CREATE DATABASE \`${database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    await owner.$executeRawUnsafe(`CREATE DATABASE "${database}" ENCODING 'UTF8'`);
     created = true;
     url.pathname = `/${database}`;
     client = new PrismaClient({ datasources: { db: { url: url.href } } });
@@ -67,12 +67,12 @@ async function main() {
     for (let i = 0; i < 5; i++) await limiters[i % 2].assertAllowed(request);
     await assert.rejects(limiters[1].assertAllowed(request), (error) => error.getStatus?.() === 429);
     await limiters[0].assertAllowed({ ...request, ip: "203.0.113.21" });
-    console.log("PASS real MySQL: migration, cross-connection idempotency, conflict, pagination, receipt privacy and shared rate limit");
+    console.log("PASS real PostgreSQL: migration, cross-connection idempotency, conflict, pagination, receipt privacy and shared rate limit");
   } catch (error) {
     throw new Error(redact(error.message, [admin.password, decodeURIComponent(url.password)]));
   } finally {
     await Promise.all([client?.$disconnect(), second?.$disconnect()]);
-    if (created) await owner.$executeRawUnsafe(`DROP DATABASE \`${database}\``);
+    if (created) await owner.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
     await owner.$disconnect();
   }
 }

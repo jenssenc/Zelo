@@ -1,7 +1,7 @@
 /** 经营HTTP仅调用正式服务；租户来自原ALS，匿名开通只认原验证/恢复凭证，回调核原字节。 */
 import { BadRequestException, Body, Controller, Get, Header, Inject, Param, Post, Put, Req } from "@nestjs/common";
 import { requireRequestTenantId } from "../../common/request-identity";
-import { clientAddress } from "../public-rate-limit/mysql-rate-limit";
+import { clientAddress } from "../public-rate-limit/postgres-rate-limit";
 import { COMMERCE_SCHEMAS } from "./commerce-http-contract";
 import { PLATFORM_COMMERCE, type PlatformCommerceRuntime } from "./commerce-runtime";
 type Request = { ip?: string; socket?: { remoteAddress?: string }; rawBody?: Buffer; headers: Record<string, string | string[] | undefined> };

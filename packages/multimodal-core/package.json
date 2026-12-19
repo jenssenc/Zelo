@@ -20,8 +20,11 @@
       "admin": [
         "admin/index.tsx"
       ],
-      "mysql": [
-        "dist/mysql.d.ts"
+      "postgres": [
+        "dist/postgres.d.ts"
+      ],
+      "postgres-sql": [
+        "dist/postgres-sql.d.ts"
       ],
       "nest": [
         "dist/nest.d.ts"
@@ -35,11 +38,23 @@
       "client-orders": [
         "dist/orders/client.d.ts"
       ],
+      "client-quote-negotiation": [
+        "dist/quote-negotiation/client.d.ts"
+      ],
       "client-bookings": [
         "dist/waybills/client-bookings.d.ts"
       ],
       "client-settlements": [
         "dist/settlements/client.d.ts"
+      ],
+      "client-refund-applications": [
+        "dist/settlements/refund-applications/client.d.ts"
+      ],
+      "client-prepaid-balances": [
+        "dist/settlements/prepaid-balances/client.d.ts"
+      ],
+      "client-statement-disputes": [
+        "dist/settlements/statement-disputes/client.d.ts"
       ],
       "client-benefits": [
         "dist/benefits/client.d.ts"
@@ -47,8 +62,23 @@
       "client-invoices": [
         "dist/invoices/client.d.ts"
       ],
+      "client-invoice-splits": [
+        "dist/invoices/request-splits/client.d.ts"
+      ],
       "client-customer": [
         "dist/customer-center.d.ts"
+      ],
+      "client-transport-progress": [
+        "dist/orders/customer-transport/client.d.ts"
+      ],
+      "client-transport-task": [
+        "dist/orders/customer-transport/task-client.d.ts"
+      ],
+      "ai-transport": [
+        "dist/ai/transport/index.d.ts"
+      ],
+      "agent-transport-progress": [
+        "dist/orders/customer-transport/agent-entry.d.ts"
       ],
       "client-tracking": [
         "dist/handovers/containers/client.d.ts"
@@ -62,11 +92,41 @@
       "portal-contracts": [
         "dist/portal/contracts.d.ts"
       ],
+      "portal-public-contracts": [
+        "dist/portal/public-handler-contracts.d.ts"
+      ],
+      "portal-public-media": [
+        "dist/portal/public-media-source.d.ts"
+      ],
       "client-publishing": [
         "dist/communications/publishing/client.d.ts"
       ],
       "client-communications": [
         "dist/communications/customer/client.d.ts"
+      ],
+      "sms-delivery": [
+        "dist/communications/delivery/index.d.ts"
+      ],
+      "client-attachments": [
+        "dist/attachments/browser.d.ts"
+      ],
+      "admin/attachments": [
+        "admin/attachments/index.ts"
+      ],
+      "knowledge-bindings": [
+        "dist/knowledge-bindings/index.d.ts"
+      ],
+      "event-work-items": [
+        "dist/communications/work-items/contracts.d.ts"
+      ],
+      "knowledge-references": [
+        "dist/knowledge-bindings/reference-types.d.ts"
+      ],
+      "client-benefit-returns": [
+        "dist/benefits/customer-returns/client.d.ts"
+      ],
+      "client-exceptions": [
+        "dist/exceptions/client.d.ts"
       ]
     }
   },
@@ -88,9 +148,13 @@
       "default": "./dist/package.js"
     },
     "./admin": "./admin/index.tsx",
-    "./mysql": {
-      "types": "./dist/mysql.d.ts",
-      "default": "./dist/mysql.js"
+    "./postgres": {
+      "types": "./dist/postgres.d.ts",
+      "default": "./dist/postgres.js"
+    },
+    "./postgres-sql": {
+      "types": "./dist/postgres-sql.d.ts",
+      "default": "./dist/postgres-sql.js"
     },
     "./nest": {
       "types": "./dist/nest.d.ts",
@@ -108,6 +172,10 @@
       "types": "./dist/orders/client.d.ts",
       "default": "./dist/orders/client.js"
     },
+    "./client-quote-negotiation": {
+      "types": "./dist/quote-negotiation/client.d.ts",
+      "default": "./dist/quote-negotiation/client.js"
+    },
     "./client-bookings": {
       "types": "./dist/waybills/client-bookings.d.ts",
       "default": "./dist/waybills/client-bookings.js"
@@ -115,6 +183,18 @@
     "./client-settlements": {
       "types": "./dist/settlements/client.d.ts",
       "default": "./dist/settlements/client.js"
+    },
+    "./client-refund-applications": {
+      "types": "./dist/settlements/refund-applications/client.d.ts",
+      "default": "./dist/settlements/refund-applications/client.js"
+    },
+    "./client-prepaid-balances": {
+      "types": "./dist/settlements/prepaid-balances/client.d.ts",
+      "default": "./dist/settlements/prepaid-balances/client.js"
+    },
+    "./client-statement-disputes": {
+      "types": "./dist/settlements/statement-disputes/client.d.ts",
+      "default": "./dist/settlements/statement-disputes/client.js"
     },
     "./client-benefits": {
       "types": "./dist/benefits/client.d.ts",
@@ -124,9 +204,29 @@
       "types": "./dist/invoices/client.d.ts",
       "default": "./dist/invoices/client.js"
     },
+    "./client-invoice-splits": {
+      "types": "./dist/invoices/request-splits/client.d.ts",
+      "default": "./dist/invoices/request-splits/client.js"
+    },
     "./client-customer": {
       "types": "./dist/customer-center.d.ts",
       "default": "./dist/customer-center.js"
+    },
+    "./client-transport-progress": {
+      "types": "./dist/orders/customer-transport/client.d.ts",
+      "default": "./dist/orders/customer-transport/client.js"
+    },
+    "./client-transport-task": {
+      "types": "./dist/orders/customer-transport/task-client.d.ts",
+      "default": "./dist/orders/customer-transport/task-client.js"
+    },
+    "./ai-transport": {
+      "types": "./dist/ai/transport/index.d.ts",
+      "default": "./dist/ai/transport/index.js"
+    },
+    "./agent-transport-progress": {
+      "types": "./dist/orders/customer-transport/agent-entry.d.ts",
+      "default": "./dist/orders/customer-transport/agent-entry.js"
     },
     "./client-tracking": {
       "types": "./dist/handovers/containers/client.d.ts",
@@ -145,6 +245,14 @@
       "types": "./dist/portal/contracts.d.ts",
       "default": "./dist/portal/contracts.js"
     },
+    "./portal-public-contracts": {
+      "types": "./dist/portal/public-handler-contracts.d.ts",
+      "default": "./dist/portal/public-handler-contracts.js"
+    },
+    "./portal-public-media": {
+      "types": "./dist/portal/public-media-source.d.ts",
+      "default": "./dist/portal/public-media-source.js"
+    },
     "./client-publishing": {
       "types": "./dist/communications/publishing/client.d.ts",
       "default": "./dist/communications/publishing/client.js"
@@ -152,6 +260,35 @@
     "./client-communications": {
       "types": "./dist/communications/customer/client.d.ts",
       "default": "./dist/communications/customer/client.js"
+    },
+    "./sms-delivery": {
+      "types": "./dist/communications/delivery/index.d.ts",
+      "default": "./dist/communications/delivery/index.js"
+    },
+    "./client-attachments": {
+      "types": "./dist/attachments/browser.d.ts",
+      "default": "./dist/attachments/browser.js"
+    },
+    "./admin/attachments": "./admin/attachments/index.ts",
+    "./knowledge-bindings": {
+      "types": "./dist/knowledge-bindings/index.d.ts",
+      "default": "./dist/knowledge-bindings/index.js"
+    },
+    "./event-work-items": {
+      "types": "./dist/communications/work-items/contracts.d.ts",
+      "default": "./dist/communications/work-items/contracts.js"
+    },
+    "./knowledge-references": {
+      "types": "./dist/knowledge-bindings/reference-types.d.ts",
+      "default": "./dist/knowledge-bindings/reference-types.js"
+    },
+    "./client-benefit-returns": {
+      "types": "./dist/benefits/customer-returns/client.d.ts",
+      "default": "./dist/benefits/customer-returns/client.js"
+    },
+    "./client-exceptions": {
+      "types": "./dist/exceptions/client.d.ts",
+      "default": "./dist/exceptions/client.js"
     }
   },
   "scripts": {
@@ -162,7 +299,9 @@
     "prepack:core": "npm run build",
     "pack:core": "node dist/metadata.js package",
     "prelint:admin": "npm run build",
-    "lint:admin": "tsc -p admin/tsconfig.json"
+    "lint:admin": "tsc -p admin/tsconfig.json",
+    "test:postgres": "node --test test/postgres.test.cjs",
+    "test:postgres-package": "node --test test/postgres-package.test.cjs"
   },
   "dependencies": {
     "@rental-os/core-contracts": "0.1.0",
@@ -183,7 +322,8 @@
     "@rental-os/core-host": "0.1.0",
     "@rental-os/platform-admin": "0.1.0",
     "@rental-os/platform-client-contracts": "0.1.0",
-    "dayjs": "1.11.21"
+    "dayjs": "1.11.21",
+    "@rental-os/ai-native-server": "0.2.1"
   },
   "peerDependenciesMeta": {
     "@prisma/client": {
@@ -217,6 +357,9 @@
       "optional": true
     },
     "dayjs": {
+      "optional": true
+    },
+    "@rental-os/ai-native-server": {
       "optional": true
     }
   }

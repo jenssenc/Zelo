@@ -8,7 +8,7 @@ import { getRequestIdentity } from '@rental-os/platform-server/request-identity'
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { resolveUserBusinessLocationScope } from '@rental-os/rental-core/business-location-scope';
 import { createRentalAuthorization } from '@rental-os/rental-core/http-auth';
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import * as contracts from '@rental-os/shared';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskRepositoryError } from '../ai-task.repository';
@@ -104,9 +104,9 @@ export function createOriginalSceneInputTransactions(input: OriginalSceneInputTr
       await resources();
       // A candidate/quote_goal is not an existing quote. The original guarded
       // readers remain responsible for its facts; no candidate ID grants a quote.
-      const spaces = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM business_workspaces WHERE tenantId = ${tenantId} AND id = ${workspaceId} AND status = 'active' FOR UPDATE`);
+      const spaces = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM business_workspaces WHERE "tenantId" = ${tenantId} AND id = ${workspaceId} AND status = 'active' FOR UPDATE`);
       if (spaces.length !== 1 || spaces[0].id !== workspaceId) throw denied();
-      if (target.previous) await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE scopeId = ${target.access.scopeId} AND id = ${target.previous.inputRef} FOR UPDATE`);
+      if (target.previous) await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE "scopeId" = ${target.access.scopeId} AND id = ${target.previous.inputRef} FOR UPDATE`);
       await live();
       return Object.freeze({
         async revalidate() { await live(); await resources(); await current(await lease.revalidate()); },

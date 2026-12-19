@@ -4,7 +4,7 @@
 
 公共宿主注册 `PublicTenantModelSettingsModule` 后，可将 `@rental-os/ai-native-admin/tenant-model-settings/public-application` 的 `createPublicTenantModelSettingsPage(session.runtime)` 接入同时受 `system:params:manage` 和完整租户数据范围保护的设置入口。同一个编辑器支持平台服务／BYOK、供应商目录和原保存收据；租户操作引用与原 Rental 空间引用分别保存。额度、调用记录和模型连接测试由各自的选装宿主提供。
 
-企业使用「系统设置 → 供应商与模型」`/settings/ai`，选择「自带密钥」后管理企业供应商。平台使用「AI 服务 → 平台 AI 配置」`/platform/ai`，查看须有 `system:ai-provider:view`，编辑另须 `system:ai-provider:manage`。两者不互授权限。已有经营空间配置的宿主保留原页面与别名，不重复登记同一路径。
+企业使用「平台管理 → AI 与助手 → 供应商与模型」`/settings/ai`，选择「自带密钥」后管理企业供应商。岗位助手与技能、供应商与模型分别按各自权限显示。平台使用「AI 服务 → 平台 AI 配置」`/platform/ai`，查看须有 `system:ai-provider:view`，编辑另须 `system:ai-provider:manage`。两者不互授权限。已有经营空间配置的宿主保留原页面与别名，不重复登记同一路径。
 
 未选择模型配置服务的组合宿主可在以上两个工厂显式传入 `{ preparationOnly: true }`。此时只显示非敏感参数，离开即清空，不能推断原配置、输入密钥、启用、保存、发现模型或检测连接。该状态由宿主确定，不由 URL 控制；读失败、被拒绝或失去授权不能自动切换到准备模式。正式公共租户编辑器只接受无经营空间的已验证租户身份。
 

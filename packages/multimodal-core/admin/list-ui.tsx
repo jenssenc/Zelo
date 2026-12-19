@@ -6,15 +6,12 @@
 import { useEffect, type ComponentType, type ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import type { CoreListQuery } from "@rental-os/platform-admin/core";
+import * as adminUI from "@rental-os/platform-admin/ui";
 import {
   Button,
   DataTableStatus,
-  DeleteOutlined,
-  FormSection,
   ListFilterBar,
   ListSection,
-  PlusOutlined,
-  PageStack,
   QueryState,
   Table,
   type DataTableStatusTone,
@@ -26,14 +23,15 @@ import styles from "./list-ui.module.css";
 
 const wrappedPageCache = new WeakMap<ComponentType, ComponentType>();
 
-/** Register the shared platform layout without adding another content inset. */
+// 旧宿主只公开了内容栈。两版均由宿主决定正文边距和表单布局。
+const layouts: { PageStack?: typeof adminUI.RecordDetailStack; RecordDetailStack: typeof adminUI.RecordDetailStack } = adminUI;
+const PageStack = layouts.PageStack ?? layouts.RecordDetailStack;
+
 export function withMultimodalPageShell(Page: ComponentType): ComponentType {
   const existing = wrappedPageCache.get(Page);
   if (existing) return existing;
   function MultimodalPageShell() {
-    return (
-      <PageStack><Page /></PageStack>
-    );
+    return <PageStack><Page /></PageStack>;
   }
   MultimodalPageShell.displayName = `MultimodalPageShell(${Page.displayName ?? Page.name ?? "Page"})`;
   wrappedPageCache.set(Page, MultimodalPageShell);
@@ -102,75 +100,9 @@ export function RowActions({ children }: { children: ReactNode }) {
   return <span className={styles.rowActions}>{children}</span>;
 }
 
-/** 紧凑行内控件条，防止列表与表单区块内的选择器与翻页按钮被纵向容器拉成全宽。 */
+/** 紧凑行内控件条，防止列表区块内的选择器与翻页按钮被纵向容器拉成全宽。 */
 export function InlineControls({ children }: { children: ReactNode }) {
-  return <div className={styles.inlineControls} data-inline-controls="">{children}</div>;
-}
-
-/** 详情页内的交互办理区：使用强调边界卡片将“业务办理”与上方只读事实清晰区隔。 */
-export function ActionPanel({
-  title,
-  description,
-  children,
-}: {
-  title: ReactNode;
-  description?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <FormSection title={title} description={description} data-action-panel="">
-      {children}
-    </FormSection>
-  );
-}
-
-/** 动态条目子卡底部操作栏（如移除/排序），靠右对齐不拉满整行。 */
-export function RepeaterFooter({ children }: { children: ReactNode }) {
-  return <div className={styles.repeaterFooter}>{children}</div>;
-}
-
-/** 表单动态列表新增按钮，沿 Rental Core 虚线通栏新增样式。 */
-export function RepeaterAddButton({
-  children,
-  onClick,
-  disabled,
-}: {
-  children: ReactNode;
-  onClick?: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <Button type="dashed" block icon={<PlusOutlined />} disabled={disabled} onClick={onClick}>
-      {children}
-    </Button>
-  );
-}
-
-/** 表单动态列表子卡移除按钮，紧凑无框危险态。 */
-export function RepeaterRemoveButton({
-  children,
-  onClick,
-  disabled,
-}: {
-  children: ReactNode;
-  onClick?: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <Button type="text" danger size="small" icon={<DeleteOutlined />} disabled={disabled} onClick={onClick}>
-      {children}
-    </Button>
-  );
-}
-
-/** 在双列 FormSection 栅格内显式占据整行的辅助容器。 */
-export function FieldSpanFull({ children }: { children: ReactNode }) {
-  return <div className={styles.spanFull}>{children}</div>;
-}
-
-/** 详情页与表单内的次要说明文字。 */
-export function DetailNote({ children }: { children: ReactNode }) {
-  return <p className={styles.detailNote}>{children}</p>;
+  return <div className={styles.inlineControls}>{children}</div>;
 }
 
 export function RowAction({
@@ -249,8 +181,8 @@ export function MultimodalList<Row extends object>({
         transitionKey={JSON.stringify([queryKey, Boolean(query.error && !page)])}
       >
         <Table<Row>
+          {...(initiallyHidden && { initiallyHidden })}
           columns={columns}
-          initiallyHidden={initiallyHidden}
           rowKey={rowKey}
           dataSource={page?.rows}
           sorting={false}

@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 import type { PlatformAuthenticationSource } from "@rental-os/platform-server/auth-session";
 import type { PlatformAuthDataStore } from "@rental-os/platform-server/auth-store";
 import type { TenantSummary } from "./auth-contracts";
-import type { RentalWorkspacePrincipalRepository, RentalWorkspaceAccessTransaction } from "./mysql-workspace-principal";
+import type { RentalWorkspacePrincipalRepository, RentalWorkspaceAccessTransaction } from "./postgres-workspace-principal";
 import type { resolveUserBusinessLocationScope } from "./business-location-scope";
 
 export type RentalAuthenticationSource = Omit<PlatformAuthenticationSource, "findTenantByIdForAuth" | "getAuthSession">

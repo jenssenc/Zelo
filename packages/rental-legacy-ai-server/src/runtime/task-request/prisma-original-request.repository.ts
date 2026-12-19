@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { AI_SCENE_REQUEST_DRAFT_VERSION, AI_SCENE_CODES, type AiSceneCode, type AiSceneTaskReceiptDraft, type AiSceneRequestReceiptDraft, type AiSceneRequestBody } from '@rental-os/shared';
+import type { AiGatewayModelSelectionDraft } from '@rental-os/platform-contracts/ai-gateway';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { aiTaskAccessFromContext, AiTaskRepositoryError } from '../ai-task.repository';
 import { AiTaskCreationRepository, type AiTaskCreationAuthority } from '../ai-task-creation.repository';
@@ -25,7 +26,10 @@ const keyForTask = (inputRef: string) => `scene-request:${inputRef}`;
  * Expiry is not a new-effect grant. Callers must independently authorize the
  * task/resource now and recheck this binding after dependent reads. */
 export async function readOriginalTaskModelProvenance(db: Pick<PrismaClient, 'aiTaskOriginalRequest'>,
-  task: Prisma.AiTaskGetPayload<{}>, options?: { includeModelSelection: true }) {
+  task: Prisma.AiTaskGetPayload<{}>, options?: { includeModelSelection: true }): Promise<Readonly<{
+    inputRef: string; contentHash: string; revision: number; authorizationHash: string;
+    modelSelection?: AiGatewayModelSelectionDraft; hasAttachments?: true; bindingHash: string;
+  }>> {
   if (!task.inputRef || task.ownerKind !== 'USER' || task.scopeKind !== 'WORKSPACE') throw denied();
   const where = { id: task.inputRef, scopeId: task.scopeId, audience: task.audience,
     ownerKind: task.ownerKind, ownerId: task.ownerId };
@@ -197,7 +201,7 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
     const authority = bound ?? this.authority;
     const initial = await authority.current(); live();
     const owner = this.owned(initial), inputRef = parsed.data.inputRef, where = { ...owner, id: inputRef };
-    await this.stored(() => native.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE scopeId = ${owner.scopeId} AND id = ${inputRef} FOR UPDATE`));
+    await this.stored(() => native.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE "scopeId" = ${owner.scopeId} AND id = ${inputRef} FOR UPDATE`));
     live();
     const row = await this.stored(() => native.aiTaskOriginalRequest.findFirst({ where })); live();
     if (!row || row.id !== inputRef) throw unavailable();
@@ -588,7 +592,7 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
    * Task creation, so absence is useful only after this permanent fence commits. */
   async closeUnstartedCreation(tx: Prisma.TransactionClient, inputRef: string, operationKey: string, beforeWrite: () => void) {
     const initial = await this.authority.current(), owner = this.owned(initial);
-    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE scopeId = ${owner.scopeId} AND id = ${inputRef} FOR UPDATE`);
+    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE "scopeId" = ${owner.scopeId} AND id = ${inputRef} FOR UPDATE`);
     const row = await tx.aiTaskOriginalRequest.findFirst({ where: { ...owner, id: inputRef } });
     if (!row) throw unavailable();
     await this.closureMaterial(row, initial);
@@ -614,7 +618,7 @@ export class PrismaOriginalRequestRepository implements AiTaskCreationAuthority 
     const scope = grant.context.scope;
     if (scope.kind !== 'workspace' || grant.context.actor.kind !== 'user' || command.creationKey !== keyForTask(command.inputRef)) throw denied();
     const owner = this.owned({ context: grant.context, scopeId: grant.scopeId });
-    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE scopeId = ${owner.scopeId} AND id = ${command.inputRef} FOR UPDATE`);
+    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE "scopeId" = ${owner.scopeId} AND id = ${command.inputRef} FOR UPDATE`);
     const row = await tx.aiTaskOriginalRequest.findFirst({ where: { ...owner, id: command.inputRef } });
     if (!row || row.sceneCode !== command.sceneCode || row.sceneVersion !== grant.sceneVersion || row.revision !== grant.inputRevision || row.contentHash !== grant.inputHash
       || row.status !== 'STORED' || row.erasedAt || row.creationClosedAt || row.creationCloseKey

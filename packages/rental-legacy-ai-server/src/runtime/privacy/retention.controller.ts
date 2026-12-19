@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { logInterruptedRetention } from './retention-page-observation';
 import type { AiRetentionService } from './retention.service';
 import { AiTaskRepositoryError } from '../ai-task.repository';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { withRequestAbort, type AiRequestAbortSource } from '../scenes/request-abort';
 import { callAiTaskRunnerDependency } from '@rental-os/platform-server/ai-runtime';

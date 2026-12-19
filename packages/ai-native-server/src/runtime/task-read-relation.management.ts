@@ -47,8 +47,8 @@ export async function readStoredTaskReadRelation(tx: Pick<Prisma.TransactionClie
   key: Readonly<TaskReadRelationLocator>, lock = false): Promise<AiTaskReadRelationEvidence | null> {
   const rows = await tx.$queryRaw<TaskReadRelationRow[]>(sql.sql`SELECT ${taskReadRelationColumns}
     FROM ai_task_read_relations r JOIN ai_scopes s ON s.id = r.scope_id WHERE r.scope_id = ${key.scopeId}
-    AND s.tenantId = ${key.tenantId} AND r.task_id = ${key.taskId} AND r.subject_id = ${key.subjectId}
-    AND r.audience = ${key.audience} AND r.relation = ${key.relation} LIMIT 2 ${lock ? sql.sql`FOR UPDATE` : sql.sql``}`);
+    AND s."tenantId" = ${key.tenantId} AND r.task_id = ${key.taskId} AND r.subject_id = ${key.subjectId}
+    AND r.audience = ${key.audience} AND r.relation = ${key.relation} LIMIT 2 ${lock ? sql.sql`FOR UPDATE OF r` : sql.sql``}`);
   if (!Array.isArray(rows) || rows.length > 1) throw unavailable();
   if (!rows.length) return null;
   const relation = projectTaskReadRelation(rows[0]);
@@ -83,16 +83,16 @@ export function createTaskReadRelationManagement(authority: TaskReadRelationMana
       // Parent Task is the stable relation aggregate. This lock follows the host's
       // principal/Core/object locks; no execution ownership is changed here.
       const tasks = await tx.$queryRaw<Array<{ id: string; scopeId: string; tenantId: string }>>(sql.sql`
-        SELECT t.id, t.scopeId, s.tenantId FROM ai_tasks t JOIN ai_scopes s ON s.id = t.scopeId
-        WHERE t.id = ${next.taskId} AND t.scopeId = ${next.scopeId} AND s.tenantId = ${next.tenantId}
-        AND t.contractVersion = ${AI_TASK_DRAFT_VERSION} AND t.audience = ${next.audience.toUpperCase()}
-        AND t.archivedAt IS NULL FOR UPDATE`);
+        SELECT t.id, t."scopeId", s."tenantId" FROM ai_tasks t JOIN ai_scopes s ON s.id = t."scopeId"
+        WHERE t.id = ${next.taskId} AND t."scopeId" = ${next.scopeId} AND s."tenantId" = ${next.tenantId}
+        AND t."contractVersion" = ${AI_TASK_DRAFT_VERSION} AND t.audience::text = ${next.audience.toLowerCase()}
+        AND t."archivedAt" IS NULL FOR UPDATE OF t`);
       if (tasks.length !== 1 || tasks[0].id !== next.taskId || tasks[0].scopeId !== next.scopeId || tasks[0].tenantId !== next.tenantId) throw denied();
       const before = await readStoredTaskReadRelation(tx, next, true);
       if ((before?.revision ?? null) !== command.expectedRevision || before && before.producerId !== next.producerId) throw conflict();
       await revalidate();
       const affected = before ? await tx.$executeRaw(sql.sql`UPDATE ai_task_read_relations SET state = ${next.state}, revision = ${next.revision},
-        projections = ${JSON.stringify(next.projections)}, required_permissions = ${JSON.stringify(next.requiredPermissions)},
+        projections = CAST(${JSON.stringify(next.projections)} AS JSONB), required_permissions = CAST(${JSON.stringify(next.requiredPermissions)} AS JSONB),
         expires_at = ${new Date(next.expiresAt)}, source_key = ${next.sourceKey}, source_revision = ${next.sourceRevision}, updated_at = ${clock()}
         WHERE scope_id = ${next.scopeId} AND task_id = ${next.taskId} AND subject_id = ${next.subjectId}
         AND audience = ${next.audience} AND relation = ${next.relation} AND revision = ${command.expectedRevision}`)
@@ -100,7 +100,7 @@ export function createTaskReadRelationManagement(authority: TaskReadRelationMana
           (scope_id, task_id, subject_id, audience, relation, state, revision, projections, required_permissions,
             expires_at, producer_id, source_key, source_revision, updated_at)
           VALUES (${next.scopeId}, ${next.taskId}, ${next.subjectId}, ${next.audience}, ${next.relation}, ${next.state}, ${next.revision},
-            ${JSON.stringify(next.projections)}, ${JSON.stringify(next.requiredPermissions)}, ${new Date(next.expiresAt)},
+            CAST(${JSON.stringify(next.projections)} AS JSONB), CAST(${JSON.stringify(next.requiredPermissions)} AS JSONB), ${new Date(next.expiresAt)},
             ${next.producerId}, ${next.sourceKey}, ${next.sourceRevision}, ${clock()})`);
       if (affected !== 1) throw conflict();
       await lease.recordChange(before, structuredClone(next));

@@ -13,10 +13,10 @@ import { getRequestIdentity, runWithRequestIdentity, type RequestIdentity } from
 import { prismaRuntime } from "@rental-os/platform-server/prisma-runtime";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { resolveUserBusinessLocationScope } from "./business-location-scope";
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from "./mysql-business-fence";
-import { assertAssetControlAuthority } from "./mysql-asset-controls";
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from "./postgres-business-fence";
+import { assertAssetControlAuthority } from "./postgres-asset-controls";
 import type { RentalFileWorkspaceAuthority } from "./file-application-participant";
-import type { RentalCoreFactRepository } from "./mysql-core-facts";
+import type { RentalCoreFactRepository } from "./postgres-core-facts";
 import { ASSET_CONTROL_EVIDENCE_BINDING as binding, type AssetControlEvidenceFile, type AssetControlEvidenceObservation,
   type CreateAssetControlEvidenceRequest } from "./asset-control-evidence";
 

@@ -1,0 +1,25 @@
+/** MM14运输查询、原结果及历史差异；中心装配同Native来源/HTTP/公共后台，模块不自注册宿主。 */
+export * from "./contracts";
+export * from "./ports";
+export * from "./queries";
+export * from "./source";
+export * from "./management";
+export * from "./participants";
+export * from "./intake";
+export * from "./http";
+export * from "./support-sources";
+export * from "./support-participants";
+export * from "./outbound-contracts";
+export * from "./closure-contracts";
+export * from "./outbound-reads";
+export * from "./closure";
+export * from "./support-closure";
+export * from "./outbound-closure";
+export * from "./outbound-evidence";
+export * from "./command-contracts";
+export * from "./command-reads";
+export * from "./command-closure";
+export * from "./module";
+export * from "./nest";
+export { createCarrierLogisticsServices } from "./services";
+export { createCarrierOutboundOriginalAssembly, type CarrierOutboundOriginalAssembly, type CarrierOutboundOriginalAssemblyOptions } from "./outbound-original-assembly";

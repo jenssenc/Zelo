@@ -1,6 +1,6 @@
 /** Rental HTTP只接收所选宿主的原服务实例。身份、Guard和事务沿原链执行，注册不授予业务权限。 */
 import type { WorkspaceCapabilityService } from "./workspace-capabilities";
-import type { StaffOfflinePaymentService } from "./mysql-staff-payments";
+import type { StaffOfflinePaymentService } from "./postgres-staff-payments";
 
 export type RentalWorkspaceCapabilitiesHttpApplication = Pick<WorkspaceCapabilityService,
   "overview" | "save" | "upgrade" | "listAudits" | "reconcileRequiredCapabilities">;

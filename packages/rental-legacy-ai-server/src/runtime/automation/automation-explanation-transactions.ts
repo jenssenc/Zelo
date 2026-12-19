@@ -2,7 +2,7 @@
  * human resource authority. Only the original automatic Task/Run/Step may be
  * used; this does not grant model execution, create work or retry unknowns. */
 import type { PrismaClient } from '@prisma/client';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AI_TOOL_DRAFT_VERSION } from '@rental-os/shared';
 import { AiTaskRepositoryError } from '../ai-task.repository';

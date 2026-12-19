@@ -1,6 +1,6 @@
 # 可选通用业务构件
 
-本模块通过 `@rental-os/platform-server/business-components` 发布服务、参数化 MySQL 状态仓储、CSV/XLSX编解码、HTTP工厂、原文件应用参加者和站内提及引用适配。模块导入不建表、不连接数据库、不安装 Core、不启动调度。完整非Rental接手例见 [example-records-core](../../../../example-records-core/README.md)。
+本模块通过 `@rental-os/platform-server/business-components` 发布服务、参数化 PostgreSQL 状态仓储、CSV/XLSX编解码、HTTP工厂、原文件应用参加者和站内提及引用适配。模块导入不建表、不连接数据库、不安装 Core、不启动调度。完整非Rental接手例见 [example-records-core](../../../../example-records-core/README.md)。
 
 对象与请求/响应 schema 从 `@rental-os/core-contracts/business-components` 和 `/business-components-http` 导入；后台从 `@rental-os/platform-admin/business-components` 导入。它们不生成角色、身份、业务事实或字段读取权。
 

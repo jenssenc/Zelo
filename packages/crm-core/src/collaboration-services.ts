@@ -1,3 +1,4 @@
+import { crmPlatformData } from "./platform-data-port";
 /** CRM原服务记录的服务身份投影。复用当前成员/客户与原事件事实，不调用人类或自动化写入入口。
  * 只提供出站连接器；服务期限、凭据、占用、不可变连接版本仍由公共原租约核验。 */
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
@@ -15,22 +16,7 @@ import { CRM_CORE_ID, CrmIdSchema } from "./contracts";
 type Member = { tenantId: string; userId: string };
 /** 仅持有原Auth事实的锁；账号/角色解释沿同根身份仓储，不签发或冒充负责人会话。 */
 export async function lockCrmServiceMember<Tx extends PlatformCoreTransaction>(tx: Tx, identities: AutomationIdentityReader<Tx>, member: Member) {
-  if (!tx || "$transaction" in tx) throw new ForbiddenException("服务读取必须在原事务内");
-  const tenants = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM Tenant WHERE id=${member.tenantId} FOR UPDATE`;
-  const users = await tx.$queryRaw<Array<{ roleId: string | null }>>`SELECT roleId FROM User WHERE tenantId=${member.tenantId} AND id=${member.userId} FOR UPDATE`;
-  if (tenants.length !== 1 || tenants[0].status.toLowerCase() !== "active" || users.length !== 1) throw new ForbiddenException("服务负责人租户或账号不可用");
-  const memberships = await tx.$queryRaw<Array<{ roleId: string }>>`SELECT roleId FROM UserRole WHERE userId=${member.userId} ORDER BY roleId FOR UPDATE`;
-  const roles = new Set(memberships.map(row => row.roleId)); if (users[0].roleId) roles.add(users[0].roleId);
-  for (const roleId of [...roles].sort()) {
-    const current = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM Role WHERE tenantId=${member.tenantId} AND id=${roleId} FOR UPDATE`;
-    if (current.length !== 1) throw new ForbiddenException("服务负责人角色已不可用");
-    const permissions = await tx.$queryRaw<Array<{ permissionId: string }>>`SELECT permissionId FROM RolePermission WHERE roleId=${roleId} ORDER BY permissionId FOR UPDATE`;
-    for (const row of permissions) await tx.$queryRaw`SELECT id FROM Permission WHERE id=${row.permissionId} FOR UPDATE`;
-  }
-  const user = await identities.findUserByIdInMysqlTransaction(member.userId, tx);
-  if (!user || user.id !== member.userId || user.tenantId !== member.tenantId || !user.isActive || user.isSaasAdmin || user.mustChangePassword)
-    throw new ForbiddenException("服务负责人当前身份不可用");
-  return user;
+  return crmPlatformData(tx).lockServiceMember(member, id => identities.findUserByIdInPostgresTransaction(id, tx));
 }
 const fields = ["collaborationId", "activityId", "customerRevision"] as const;
 export const CrmServiceRecordedReadSchema = z.object({ eventId: CoreEventIdSchema, objectId: CrmIdSchema,

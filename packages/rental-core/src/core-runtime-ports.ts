@@ -1,5 +1,5 @@
 /** Rental核心服务的宿主接点。只转交实际业务所需能力，不授予HTTP、数据库或跨租户权限。
- * MySQL事务视图仅供私有运行入口；公共Core清单与领域根出口不依赖这些生成模型。
+ * PostgreSQL事务视图仅供私有运行入口；公共Core清单与领域根出口不依赖这些生成模型。
  * 会员、企业支出和授信仍由所属原服务按调用方的同一事务核验。 */
 import type { CreateFileUploadSessionRequest, FileAssetSummary, FileDownloadUrlSummary } from "@rental-os/platform-contracts/files";
 import type { RentalMembershipSnapshot, RentalOrder, RentalOrderExtension, RentalOrderExtensionRequest, RentalRuleConfig } from "./contracts";
@@ -10,7 +10,7 @@ import type { RentalCoreConfigurationTransaction } from "./core-configuration-st
 import type { RentalCoreFactTransaction } from "./core-fact-storage";
 import type { RentalSnapshotTransaction } from "./state-storage";
 import type { RentalCategoryCreationReader } from "./category-runtime";
-import type { RentalQuoteCapabilityTransaction } from "./mysql-quote-capabilities";
+import type { RentalQuoteCapabilityTransaction } from "./postgres-quote-capabilities";
 import type { RentalFundingTransaction } from "./funding-storage";
 import type { RentalServiceCapacityTransaction } from "./service-capacity-storage";
 

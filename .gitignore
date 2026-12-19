@@ -27,6 +27,9 @@ packages/rental-core/CORE_GUIDE.md
 packages/crm-core/core.manifest.json
 packages/crm-core/CORE_GUIDE.md
 packages/crm-core/openapi.json
+packages/multimodal-core/core.manifest.json
+packages/multimodal-core/CORE_GUIDE.md
+packages/multimodal-core/openapi.json
 apps/admin/dist-ai-offline/
 packages/shared/dist-agent-desktop/
 packages/rental-core/dist-clients/
@@ -56,8 +59,13 @@ backups/
 
 # OPS-01B/01C 产物：发布清单与演练报告，随环境而变，不入库
 artifacts/
-# The admin artifact renderers are source files, not deployment artifacts.
+# 后台成果视图是公共组件源码，只有这四份文件随固定版本交付。
 !/packages/platform-admin/src/core/artifacts/
+/packages/platform-admin/src/core/artifacts/*
+!/packages/platform-admin/src/core/artifacts/index.ts
+!/packages/platform-admin/src/core/artifacts/artifact-view-schemas.ts
+!/packages/platform-admin/src/core/artifacts/AgentStructuredArtifactViews.tsx
+!/packages/platform-admin/src/core/artifacts/AgentStructuredArtifactViews.module.css
 
 # OS/editor noise
 .DS_Store

@@ -4,10 +4,11 @@ import { planConflict } from "../../transport-plans/rules";
 import type { Trip, Waybill } from "../../waybills/contracts";
 import type { ContainersContext } from "./ports";
 import type { ContainersWorkflow } from "./context";
+import type { HandoversWorkflow } from "../context";
 import { atNode, bindingCargo } from "./facts";
 
 export class ContainerLoading {
-  constructor(readonly workflow: ContainersWorkflow) {}
+  constructor(readonly workflow: ContainersWorkflow, readonly authority: Pick<HandoversWorkflow, "waybill"> = workflow.authority) {}
   async assertDepartIn(context: ContainersContext, trip: Trip): Promise<void> {
     this.workflow.context(context.principal, context.store, context.access);
     if (trip.tenantId !== context.access.tenantId || trip.state !== "scheduled") planConflict("整箱发运须沿原待发趟次");
@@ -22,20 +23,24 @@ export class ContainerLoading {
   async assertLoadIn(context: ContainersContext, waybill: Waybill, occurredAt: string): Promise<void> {
     this.workflow.context(context.principal, context.store, context.access);
     if (waybill.tenantId !== context.access.tenantId || !waybill.tripId || waybill.state !== "planned" || Date.parse(occurredAt) > this.workflow.clock().getTime()) planConflict("箱装载须沿当前原运单和实际时间");
-    const original = await this.workflow.authority.waybill(context, waybill.id);
+    const original = await this.authority.waybill(context, waybill.id);
     if (original.waybill.revision !== waybill.revision || original.waybill.state !== waybill.state || original.waybill.orderId !== waybill.orderId
-      || original.waybill.operatorEnterpriseId !== waybill.operatorEnterpriseId || JSON.stringify(original.waybill.projectExecution) !== JSON.stringify(waybill.projectExecution)) planConflict("原装载运单及执行依据已变化");
-    const trip = await context.store.waybills.get("trip", waybill.tripId), reservations = original.project
-      ? await context.store.transportPlans.projects.records(original.project.project.id, "reservation") : await context.store.transportPlans.records(waybill.orderId, "reservation");
+      || original.waybill.operatorEnterpriseId !== waybill.operatorEnterpriseId || JSON.stringify(original.waybill.projectExecution) !== JSON.stringify(waybill.projectExecution)
+      || JSON.stringify(original.waybill.reverseExecution) !== JSON.stringify(waybill.reverseExecution)) planConflict("原装载运单及执行依据已变化");
+    // 逆向项目仍沿原已接受委托核预留，不能在投影时丢掉受托依据。
+    const projectScope = original.project ?? (original.reverse?.project ? { ...original.reverse, project: original.reverse.project } : null);
+    const trip = await context.store.waybills.get("trip", waybill.tripId), reservations = projectScope
+      ? await context.store.transportPlans.projects.records(projectScope.project.id, "reservation") : await context.store.transportPlans.records(waybill.orderId, "reservation");
     if (!trip || trip.state !== "scheduled" || trip.enterpriseId !== waybill.operatorEnterpriseId) planConflict("缺少原已安排趟次");
     const selected = reservations.filter(value => waybill.cargoReservationIds.includes(value.id));
     if (!selected.length || selected.length !== waybill.cargoReservationIds.length || new Set(waybill.cargoReservationIds).size !== selected.length
       || selected.some(value => value.state !== "reserved" || value.waybillId !== waybill.id)) planConflict("原装载预留已变化");
-    if (original.project) {
-      const scope = original.project;
+    if (projectScope) {
+      const scope = projectScope;
       if (selected.some(value => !("projectId" in value) || value.projectId !== scope.project.id || value.contractId !== scope.order.id
         || value.executorEnterpriseId !== waybill.operatorEnterpriseId || value.planId !== scope.plan.id || value.flowId !== scope.flow.id
-        || value.segmentId !== scope.segment.id || value.commissionId !== (scope.commission?.id ?? null))) planConflict("项目预留与原装载执行依据不符");
+        || value.segmentId !== scope.segment.id || value.commissionId !== (scope.commission?.id ?? null)
+        || original.reverse && JSON.stringify(value.reverseExecution) !== JSON.stringify(original.reverse.reference))) planConflict("项目预留与原装载执行依据不符");
       if (waybill.cargo.some(value => value.containerIds.length || value.containerType || value.unit === "container")) planConflict("项目箱货关系尚未接入，不能将箱货作为散货装载");
       // 旧箱货表仍是唯一权威；核全项目各合同，不能因当前接收合同没有绑定就漏掉上段仍在箱的货物。
       for (const orderId of scope.project.contractIds) if ((await context.store.containers.bindings({ orderId })).some(value => value.state === "packed"))
@@ -87,4 +92,9 @@ export class ContainerLoading {
       if (compare(total, bound) !== 0 || compare(total, decimal(line.quantity)) !== 0) planConflict("有箱货物行必须完整对应原箱货和装载预留，散货须独立货物行");
     }
   }
+}
+
+/** 中心把真实运单依据接到原箱货装载检查；方法始终消费调用者同一事务，不另建箱货服务或业务账。 */
+export function createContainerLoadingParticipant(containers: { workflow: ContainersWorkflow }, authority: Pick<HandoversWorkflow, "waybill">) {
+  return new ContainerLoading(containers.workflow, authority);
 }

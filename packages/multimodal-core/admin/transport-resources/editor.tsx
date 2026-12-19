@@ -31,12 +31,12 @@ function TransportEditor({ kind }: { kind: TransportKind }) {
   const permission = enterpriseId ? "transport:manage" : "transport-public:manage";
   const query = useQuery({ queryKey: [...queryKey, "transport-editor", recordId], enabled: !isNew, meta: { liveRefresh: false },
     queryFn: async ({ signal }) => {
-      const value = TransportRecordSchema.parse(await request(`/transport-resources/${recordId}`, { signal, responseFormat: "raw-json" }));
+      const value = TransportRecordSchema.parse(await request(`/transport-resources/${recordId}`, { signal }));
       if (value.kind !== kind || value.enterpriseId !== enterpriseId) throw new Error("原资料归属不符，请从列表重新进入"); return value;
     } });
   const subject = useQuery({ queryKey: [...queryKey, "transport-owner", enterpriseId], enabled: Boolean(enterpriseId), meta: { liveRefresh: false },
     queryFn: async ({ signal }) => EnterpriseSchema.parse(await request(`/enterprises/${enterpriseId}`, { signal })) });
-  const operation = useTransportOperation(isNew ? undefined : recordId, enterpriseId), previous = query.data;
+  const operation = useTransportOperation(isNew ? undefined : recordId, enterpriseId), previous = query.data, resourceType = Form.useWatch(["data", "resourceType"], form);
   const unavailable = !isNew && (!previous || query.isFetching || Boolean(query.error)) || Boolean(enterpriseId && (!subject.data || subject.isFetching || subject.error));
   const readOnly = !can(permission) || previous?.state === "in_review" || previous?.state === "deleted" || Boolean(subject.data && subject.data.state !== "active");
   const save = async (values: Values) => {
@@ -84,7 +84,9 @@ function TransportEditor({ kind }: { kind: TransportKind }) {
           <Form.Item name={["data", "pricingRule"]} label="对外销售报价规则" extra="未关联时须另行询价，不显示价格承诺。"><DirectorySelect kind="pricing" enterpriseId={enterpriseId!} disabled={disabled} /></Form.Item>
           {linesField(["data", "additionalServices"], "可选附加服务", disabled)}
         </>}
-        {kind === "resource" && <>{select(["data", "resourceType"], "资源类别", resourceLabels, true, !isNew)}
+        {kind === "resource" && <><Form.Item name={["data", "resourceType"]} label="资源类别" rules={[{ required: true }]}><Select disabled={disabled || !isNew} options={options(resourceLabels)}
+          onChange={next => { if (next !== "rail_wagon") form.setFieldValue(["data", "railWagon"], undefined); }} /></Form.Item>
+          {resourceType === "rail_wagon" && textField(["data", "railWagon", "wagonType"], "责任方已核铁路车种", 160, disabled)}
           {textField(["data", "registry"], "登记体系或发证地区", 80, disabled || !isNew)}{textField(["data", "identifier"], "车号／设备号／资格号／配额编号", 120, disabled || !isNew)}
           {select(["data", "controlBasis"], "经营关系", { owned: "本企业自有", contracted: "合作或签约资源", reported: "外部申报资料" })}
           <Form.Item name={["data", "operatorPartyId"]} label="合作经营主体" extra="本企业自有留空；合作或申报资源关联既有承运商。"><DirectorySelect kind="carrier" enterpriseId={enterpriseId!} disabled={disabled} /></Form.Item>

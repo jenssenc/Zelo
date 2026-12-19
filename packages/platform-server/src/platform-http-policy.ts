@@ -1,5 +1,4 @@
 /** 公共HTTP方法、鉴权及接口资料的同源声明；业务Core另按其注册目录和当前授权接入。 */
-import { indexHttpOperations } from "./common/http-operation-index";
 import { SUBSCRIPTION_HTTP_OPERATIONS } from "./modules/subscription/subscription-http-policy";
 import { INTEGRATION_HTTP_OPERATIONS } from "./modules/integrations/integration-http-policy";
 import { OFFICIAL_CALENDAR_HTTP_OPERATIONS } from "./modules/official-calendars/official-calendar-http-policy";
@@ -62,16 +61,15 @@ export const PLATFORM_HTTP_OPERATIONS = [
   ...COMMERCE_HTTP_OPERATIONS,
 ] as const;
 
-type HttpPolicy = (typeof PLATFORM_HTTP_OPERATIONS)[number];
-const lookup = indexHttpOperations(PLATFORM_HTTP_OPERATIONS);
-
 export function platformHttpPolicy(method: string, path: string) {
-  const verb = method.toUpperCase();
-  return lookup(verb === "HEAD" ? "GET" : verb, path);
+  const verb = method.toUpperCase() === "HEAD" ? "GET" : method.toUpperCase();
+  const segments = path.split("/");
+  return PLATFORM_HTTP_OPERATIONS.find(item => item.method === verb && item.path.split("/").length === segments.length
+    && item.path.split("/").every((segment, index) => segment.startsWith(":") ? Boolean(segments[index]) : segment === segments[index]));
 }
 
 /** 权限列表沿原 Guard 的任一匹配语义；公开与本人入口分别由 access 判定。 */
-export function platformHttpPermissions(policy: HttpPolicy | undefined): readonly string[] {
+export function platformHttpPermissions(policy: (typeof PLATFORM_HTTP_OPERATIONS)[number] | undefined): readonly string[] {
   if (!policy || !("permission" in policy)) return [];
   return typeof policy.permission === "string" ? [policy.permission] : policy.permission;
 }

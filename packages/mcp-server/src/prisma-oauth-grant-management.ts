@@ -88,13 +88,13 @@ export function createPrismaOAuthGrantManagementStore<Native extends OAuthSqlTra
   const currentAdmission = admission?.readIn.bind(admission);
   const admissionState = async (tx: Native, grant: PersistedOriginalOAuthGrant, s: AbortSignal): Promise<OAuthGrantAdmissionState> => {
     live(s); if (!currentAdmission) return captureOAuthGrantAdmissionState({ state: "unavailable" });
-    try { const state = captureOAuthGrantAdmissionState(await currentAdmission(tx, grant, s)); live(s); return state; }
-    catch { live(s); return captureOAuthGrantAdmissionState({ state: "unavailable" }); }
+    // A failed PG statement aborts this transaction; the owner must exit it.
+    const state = captureOAuthGrantAdmissionState(await currentAdmission(tx, grant, s)); live(s); return state;
   };
   const run = async <T>(consume: (tx: Native) => Promise<T>, s: AbortSignal) => { live(s); let entered = false;
     const value = await transact(async tx => { if (entered) throw fail("unavailable"); entered = true; live(s); const result = await consume(tx); live(s); return result; }, { isolationLevel: "Serializable", maxWait: 2500, timeout: 5000 }); live(s); return value; };
   const readIn = async (tx: Native, grantId: string, s: AbortSignal) => {
-    live(s); const rows = await tx.$queryRaw<unknown[]>`SELECT id, subject, userId, clientId, resource, tenantId, workspaceId, recordJson FROM mcp_oauth_grants WHERE id = ${grantId} FOR UPDATE`; live(s);
+    live(s); const rows = await tx.$queryRaw<unknown[]>`SELECT "id", "subject", "userId", "clientId", "resource", "tenantId", "workspaceId", "recordJson" FROM "mcp_oauth_grants" WHERE "id" = ${grantId} FOR UPDATE`; live(s);
     const row = selected(rows, ["id", "subject", "userId", "clientId", "resource", "tenantId", "workspaceId", "recordJson"]); if (!row) return undefined; const g = capturePersistedOAuthGrant(row.recordJson);
     if (g.id !== grantId || g.resource !== resource || ["id", "subject", "userId", "clientId", "resource", "tenantId", "workspaceId"].some(n => row[n] !== (g as unknown as Record<string, unknown>)[n])) throw fail("unavailable"); return g;
   };
@@ -114,7 +114,7 @@ export function createPrismaOAuthGrantManagementStore<Native extends OAuthSqlTra
     if (v.resource !== resource || v.userId !== who.userId || v.tenantId !== who.tenantId || v.workspaceId !== who.workspaceId || !ref(v.afterId)) throw fail("invalid"); return v.afterId;
   };
   const operationRow = async (tx: Native, operationKey: string, s: AbortSignal) => {
-    const rows = await tx.$queryRaw<unknown[]>`SELECT actorId, grantId, resource, tenantId, workspaceId, payloadHash, resultJson FROM mcp_oauth_grant_operations WHERE operationKey = ${operationKey} FOR UPDATE`; live(s);
+    const rows = await tx.$queryRaw<unknown[]>`SELECT "actorId", "grantId", "resource", "tenantId", "workspaceId", "payloadHash", "resultJson" FROM "mcp_oauth_grant_operations" WHERE "operationKey" = ${operationKey} FOR UPDATE`; live(s);
     return selected(rows, ["actorId", "grantId", "resource", "tenantId", "workspaceId", "payloadHash", "resultJson"]);
   };
   const stored = (row: Record<string, unknown>, grant: PersistedOriginalOAuthGrant, operationKey: string) => {
@@ -139,8 +139,8 @@ export function createPrismaOAuthGrantManagementStore<Native extends OAuthSqlTra
       try { return await run(async tx => {
         const who = await owner(tx, s), afterId = cursor === undefined ? undefined : cursorAfter(cursor, who);
         const rows = afterId === undefined
-          ? await tx.$queryRaw<unknown[]>`SELECT id, subject, userId, clientId, resource, tenantId, workspaceId, recordJson FROM mcp_oauth_grants WHERE resource = ${resource} AND userId = ${who.userId} AND tenantId = ${who.tenantId} AND workspaceId = ${who.workspaceId} ORDER BY id ASC LIMIT ${limit + 1} FOR UPDATE`
-          : await tx.$queryRaw<unknown[]>`SELECT id, subject, userId, clientId, resource, tenantId, workspaceId, recordJson FROM mcp_oauth_grants WHERE resource = ${resource} AND userId = ${who.userId} AND tenantId = ${who.tenantId} AND workspaceId = ${who.workspaceId} AND id > ${afterId} ORDER BY id ASC LIMIT ${limit + 1} FOR UPDATE`;
+          ? await tx.$queryRaw<unknown[]>`SELECT "id", "subject", "userId", "clientId", "resource", "tenantId", "workspaceId", "recordJson" FROM "mcp_oauth_grants" WHERE "resource" = ${resource} AND "userId" = ${who.userId} AND "tenantId" = ${who.tenantId} AND "workspaceId" = ${who.workspaceId} ORDER BY "id" ASC LIMIT ${limit + 1} FOR UPDATE`
+          : await tx.$queryRaw<unknown[]>`SELECT "id", "subject", "userId", "clientId", "resource", "tenantId", "workspaceId", "recordJson" FROM "mcp_oauth_grants" WHERE "resource" = ${resource} AND "userId" = ${who.userId} AND "tenantId" = ${who.tenantId} AND "workspaceId" = ${who.workspaceId} AND "id" > ${afterId} ORDER BY "id" ASC LIMIT ${limit + 1} FOR UPDATE`;
         live(s); if (!Array.isArray(rows) || Object.getPrototypeOf(rows) !== Array.prototype || rows.length > limit + 1) throw fail("unavailable");
         const items: OAuthGrantSummary[] = []; let previous = afterId;
         for (let i = 0; i < rows.length; i++) {
@@ -168,9 +168,9 @@ export function createPrismaOAuthGrantManagementStore<Native extends OAuthSqlTra
         if (original) { if (original.actorId !== who.actorId || original.payloadHash !== hash) throw fail("conflict"); const result = stored(original, g, input.operationKey); await check(g); return result; }
         if (!g.enabled || g.revision !== input.expectedRevision) throw fail("conflict"); await check(g);
         const revoked = capturePersistedOAuthGrant({ ...g, enabled: false, revision: g.revision + 1 });
-        const changed = await tx.$executeRaw`UPDATE mcp_oauth_grants SET recordJson = ${JSON.stringify(revoked)} WHERE id = ${g.id} AND resource = ${resource} AND userId = ${g.userId} AND tenantId = ${g.tenantId} AND workspaceId = ${g.workspaceId} AND JSON_UNQUOTE(JSON_EXTRACT(recordJson, '$.revision')) = ${String(input.expectedRevision)} AND JSON_UNQUOTE(JSON_EXTRACT(recordJson, '$.enabled')) = 'true'`;
+        const changed = await tx.$executeRaw`UPDATE "mcp_oauth_grants" SET "recordJson" = CAST(${JSON.stringify(revoked)} AS JSONB) WHERE "id" = ${g.id} AND "resource" = ${resource} AND "userId" = ${g.userId} AND "tenantId" = ${g.tenantId} AND "workspaceId" = ${g.workspaceId} AND ("recordJson" ->> 'revision') = ${String(input.expectedRevision)} AND ("recordJson" ->> 'enabled') = 'true'`;
         live(s); if (changed !== 1) throw fail("conflict"); const result: OAuthGrantRevocationReceipt = Object.freeze({ state: "revoked", operationKey: input.operationKey, grantId: g.id, previousRevision: input.expectedRevision, revision: revoked.revision });
-        const inserted = await tx.$executeRaw`INSERT INTO mcp_oauth_grant_operations (operationKey, actorId, grantId, resource, tenantId, workspaceId, payloadHash, resultJson) VALUES (${input.operationKey}, ${who.actorId}, ${g.id}, ${resource}, ${g.tenantId}, ${g.workspaceId}, ${hash}, ${JSON.stringify(result)})`;
+        const inserted = await tx.$executeRaw`INSERT INTO "mcp_oauth_grant_operations" ("operationKey", "actorId", "grantId", "resource", "tenantId", "workspaceId", "payloadHash", "resultJson") VALUES (${input.operationKey}, ${who.actorId}, ${g.id}, ${resource}, ${g.tenantId}, ${g.workspaceId}, ${hash}, CAST(${JSON.stringify(result)} AS JSONB))`;
         live(s); if (inserted !== 1) throw fail("unavailable"); await audit(tx, { actorId: who.actorId, operationKey: input.operationKey, grantId: g.id, revision: revoked.revision }, s); live(s); await check(revoked);
         if (JSON.stringify(await readIn(tx, g.id, s)) !== JSON.stringify(revoked)) throw fail("unavailable"); const saved = await operationRow(tx, input.operationKey, s);
         if (!saved || saved.actorId !== who.actorId || JSON.stringify(stored(saved, revoked, input.operationKey)) !== JSON.stringify(result)) throw fail("unavailable"); return result;

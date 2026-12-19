@@ -24,7 +24,7 @@ const identity = { stepId: 'step-1', runId: 'run-1', sequence: 1, actionId: 'act
 const resultRef = step => ['succeeded', 'failed', 'unknown'].includes(step.outcome.status);
 const error = step => step.outcome.error?.code ?? null;
 
-// Executes the query predicates; the serialized callback is only a test double, not MySQL.
+// Executes the query predicates; the serialized callback is only a test double, not PostgreSQL.
 function matches(value, rule) {
   if (rule === null || typeof rule !== 'object') return value === rule;
   if (rule instanceof Date) return value instanceof Date && value.getTime() === rule.getTime();

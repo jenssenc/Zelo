@@ -13,7 +13,7 @@ export function readDiagnosticRuntimeSettings(rawDatabaseUrl: string | undefined
       : { state: "manual_only", concurrency: 1, dueBatchLimit: 10, automaticDispatch: false } };
   try {
     const url = new URL(rawDatabaseUrl ?? "");
-    if (url.protocol !== "mysql:") return settings;
+    if (url.protocol !== "postgresql:" && url.protocol !== "postgres:") return settings;
     const read = (name: string, minimum: number) => {
       const values = url.searchParams.getAll(name);
       if (!values.length) return null;

@@ -31,7 +31,7 @@ export function createRentalAiActivationDeployment(input: Omit<Parameters<typeof
   if (mcp && (mcp.release.id !== "mcp" || !isDeepStrictEqual(mcp.release.source, previous.platform.source)))
     throw new Error("MCP 须来自同一固定底座来源");
   const extension = readRentalAiDataExtension(input.extension.files);
-  const { mysql, postCapability } = createRentalAiActivationPlan(ai.contribution, ai.release, extension,
+  const { postgres, postCapability } = createRentalAiActivationPlan(ai.contribution, ai.release, extension,
     input.extension.source, ordinary.rental.manifest.data.version);
   const prepared = createCoreCapabilityActivationDeployment({ previous, originalMigrations: input.originalMigrations,
     observed: input.observed, lock: { ...previous, dataCapabilities: [ai.release, ...(mcp ? [mcp.release] : [])] },
@@ -39,11 +39,11 @@ export function createRentalAiActivationDeployment(input: Omit<Parameters<typeof
     cores: new Map([["rental", input.coreFiles], ...(input.additionalCores ?? []).map(item => [item.pin.manifest.id, item.files] as const)]),
     dataCapabilities: new Map([[ai.release.id, input.publicAi.files], ...(mcp ? [[mcp.release.id, mcp.files] as const] : [])]),
     legacyApiRoutes: { rental: rentalHostLegacyApiRoutes() },
-    postCapability: [{ release: postCapability, sql: Buffer.from(mysql.extension.sql) }]
+    postCapability: [{ release: postCapability, sql: Buffer.from(postgres.extension.sql) }]
   });
   const observedMigrations = prepared.pending.filter(item => item.owner === `capability:${ai.release.id}`
     || item.owner === `post-capability:${postCapability.coreId}`).map(item => item.migrationName);
-  if (!isDeepStrictEqual(observedMigrations, [...mysql.publicAi.migrationNames,
+  if (!isDeepStrictEqual(observedMigrations, [...postgres.publicAi.migrationNames,
     corePostCapabilityPrismaMigrationName(postCapability.coreId, postCapability.migration.id)]))
     throw new Error("存量启用新增目录与宿主物理核验计划不同");
   const schema = composeRentalPublicAiPrismaSchema(input.publicSchema, ai.contribution, ordinary.rental.schema, extension);

@@ -1,20 +1,7 @@
-/** 客服草稿与客户入口显式沿原Guard登记；草稿不发布成Agent工具。 */
-import { SUPPORT_REPLY_DRAFT_HTTP as draft } from "./communications/support-drafts/http";
+/** 客户消息入口显式沿原Guard登记；经营客服草稿由其子域静态贡献。 */
 import { MULTIMODAL_CUSTOMER_COMMUNICATION_HTTP as customer } from "./communications/customer/http";
-type DraftHttp = {
-  supportReplyDraftContext: typeof draft.context;
-  supportReplyDraftPage: typeof draft.page;
-  supportReplyDraftDetail: typeof draft.detail;
-  saveSupportReplyDraft: typeof draft.save;
-  sendSupportReplyDraft: typeof draft.send;
-};
 type CustomerHttp = { [K in keyof typeof customer]: typeof customer[K] & { readonly audience: "client" } };
-export const MULTIMODAL_SUPPORT_HTTP: DraftHttp & CustomerHttp = {
-  supportReplyDraftContext: draft.context,
-  supportReplyDraftPage: draft.page,
-  supportReplyDraftDetail: draft.detail,
-  saveSupportReplyDraft: draft.save,
-  sendSupportReplyDraft: draft.send,
+export const MULTIMODAL_SUPPORT_HTTP: CustomerHttp = {
   customerMessages: { ...customer.customerMessages, audience: "client" },
   customerMessage: { ...customer.customerMessage, audience: "client" },
   customerMessageChange: { ...customer.customerMessageChange, audience: "client" },

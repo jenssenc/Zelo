@@ -8,6 +8,7 @@ const ExpectedRevision = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1
 const stamp = { id: InvoiceId, tenantId: PlatformId, enterpriseId: InvoiceId, revision: Revision, createdBy: PlatformId, updatedBy: PlatformId,
   createdAt: z.string().datetime(), updatedAt: z.string().datetime() };
 export const InvoiceColour = z.enum(["blue", "red"]);
+export const InvoicePriceBasis = z.enum(["exclusive", "inclusive"]);
 export const InvoiceTax = z.object({ category: z.string().trim().min(1).max(160), treatment: z.enum(["standard", "exempt", "external_only"]),
   rate: BillingDecimal.nullable(), rounding: BillingRounding }).strict();
 export const InvoiceParty = z.object({ kind: z.enum(["organization", "individual"]), legalName: z.string().trim().min(1).max(160),
@@ -22,23 +23,24 @@ export const InvoiceBasisSchema = z.object({ tenantId: PlatformId, enterpriseId:
   project: FinancialProjectSnapshot.nullable().optional(),
   business: BusinessReference, counterpartyId: InvoiceId, direction: z.enum(["outgoing", "incoming"]), tradeId: InvoiceId,
   header: InvoiceHeader, serviceName: z.string().trim().min(1).max(160), unit: z.string().trim().min(1).max(80), quantity: BillingDecimal,
-  tax: InvoiceTax, eligible: BillingTotals, authority: z.literal("confirmed"), sourceVersion: z.string().min(1).max(191), evidence: BillingEvidence }).strict();
+  tax: InvoiceTax, priceBasis: InvoicePriceBasis.nullable().optional(), eligible: BillingTotals, authority: z.literal("confirmed"), sourceVersion: z.string().min(1).max(191), evidence: BillingEvidence }).strict();
 export type InvoiceBasis = z.infer<typeof InvoiceBasisSchema>;
 export const ConfirmInvoiceBasis = z.object({ operationId: InvoiceId, chargeId: InvoiceId, expectedChargeRevision: Revision, expectedVersion: ExpectedRevision,
   sourceFingerprint: z.string().regex(/^[0-9a-f]{64}$/), header: InvoiceHeader, serviceName: z.string().trim().min(1).max(160),
-  unit: z.string().trim().min(1).max(80), quantity: BillingDecimal, tax: InvoiceTax, eligible: BillingTotals, evidence: BillingEvidence }).strict();
+  unit: z.string().trim().min(1).max(80), quantity: BillingDecimal, tax: InvoiceTax, priceBasis: InvoicePriceBasis.optional(), eligible: BillingTotals, evidence: BillingEvidence }).strict();
 export const VerifiedInvoiceBasisSchema = z.object({ ...stamp, chargeId: InvoiceId, version: Revision, replacesId: InvoiceId.nullable(),
   state: z.literal("confirmed"), sourceFingerprint: z.string().regex(/^[0-9a-f]{64}$/), basis: InvoiceBasisSchema }).strict();
 export type VerifiedInvoiceBasis = z.infer<typeof VerifiedInvoiceBasisSchema>;
 const InvoiceLegalIdentity = InvoiceParty.pick({ kind: true, legalName: true, taxId: true });
 export const InvoiceBasisPreparationSchema = z.object({ chargeId: InvoiceId, chargeRevision: Revision, sourceFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   latest: VerifiedInvoiceBasisSchema.nullable(), amounts: BillingTotals, seller: InvoiceLegalIdentity, buyer: InvoiceLegalIdentity,
-  serviceName: z.string(), unit: z.string().nullable(), quantity: BillingDecimal.nullable(), tax: InvoiceTax.nullable(), sellerTaxpayerIdentity: z.string().nullable() }).strict();
+  serviceName: z.string(), unit: z.string().nullable(), quantity: BillingDecimal.nullable(), tax: InvoiceTax.nullable(), priceBasis: InvoicePriceBasis.nullable(), sellerTaxpayerIdentity: z.string().nullable() }).strict();
 export const InvoiceBasisHistorySchema = z.array(VerifiedInvoiceBasisSchema);
 export const ExternalInvoiceLine = z.object({ lineId: z.string().trim().min(1).max(80), serviceName: z.string().trim().min(1).max(160),
   unit: z.string().trim().min(1).max(80), quantity: BillingDecimal, tax: InvoiceTax, amounts: BillingTotals,
   originalDocumentId: InvoiceId.nullable(), originalLineId: z.string().trim().min(1).max(80).nullable() }).strict();
-export const InvoiceRawOriginal = z.object({ bookId: InvoiceId, documentId: InvoiceId, line: ExternalInvoiceLine, header: InvoiceHeader }).strict();
+export const InvoiceRawOriginal = z.object({ bookId: InvoiceId, documentId: InvoiceId, line: ExternalInvoiceLine, header: InvoiceHeader,
+  registeredEnterpriseId: InvoiceId.optional() }).strict();
 export const InvoiceRequestSelection = z.object({ chargeId: InvoiceId, amounts: BillingTotals, originalAllocationId: InvoiceId.nullable() }).strict();
 export const InvoiceRequestLine = InvoiceRequestSelection.extend({ basis: InvoiceBasisSchema.nullable(), rawOriginal: InvoiceRawOriginal.nullable().default(null) }).strict();
 export const RedConfirmation = z.object({ required: z.boolean(), state: z.enum(["not_required", "pending", "confirmed"]),
@@ -64,10 +66,13 @@ export const InvoiceAttachment = z.object({ attachmentId: PlatformId, fileName: 
 export const ExternalInvoiceFields = z.object({ identityNumber: z.string().trim().min(1).max(80), colour: InvoiceColour, header: InvoiceHeader,
   issuedAt: z.string().datetime(), lines: z.array(ExternalInvoiceLine).min(1).max(100), amounts: BillingTotals,
   attachments: z.array(InvoiceAttachment).min(1).max(20), evidence: BillingEvidence }).strict();
-export const InvoiceDocumentSchema = ExternalInvoiceFields.extend({ id: InvoiceId, tenantId: PlatformId, identityKey: z.string().regex(/^[0-9a-f]{64}$/),
-  fingerprint: z.string().regex(/^[0-9a-f]{64}$/), registeredBy: PlatformId, registeredAt: z.string().datetime(), channelResult: z.literal("external_manual") }).strict();
-export type InvoiceDocument = z.infer<typeof InvoiceDocumentSchema>;
+const InvoiceDocumentObject = ExternalInvoiceFields.extend({ id: InvoiceId, tenantId: PlatformId, identityKey: z.string().regex(/^[0-9a-f]{64}$/),
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/), registeredBy: PlatformId, registeredAt: z.string().datetime(), registeredEnterpriseId: InvoiceId.optional(), channelResult: z.literal("external_manual") }).strict();
+export type InvoiceDocument = z.infer<typeof InvoiceDocumentObject>;
+// 同一票面会嵌在账簿、历史和原收据；命名类型避免公共收据声明无限展开，运行时仍为原严格对象。
+export const InvoiceDocumentSchema: z.ZodType<InvoiceDocument> = InvoiceDocumentObject;
 export const InvoiceBookSchema = z.object({ ...stamp, documentId: InvoiceId, direction: z.enum(["outgoing", "incoming"]), counterpartyId: InvoiceId,
+  originalDocument: InvoiceDocumentSchema.nullable().optional(),
   requestId: InvoiceId.nullable(), affectedChargeIds: z.array(InvoiceId).min(1).max(100), state: z.enum(["quarantined", "matched", "corrected", "voided"]),
   activeMatchId: InvoiceId.nullable(), activeTranscriptionId: InvoiceId.nullable().default(null), differences: z.array(z.string()).max(200), attachments: z.array(InvoiceAttachment).max(20).default([]), evidence: BillingEvidence }).strict();
 export type InvoiceBook = z.infer<typeof InvoiceBookSchema>;
@@ -100,12 +105,12 @@ const CorrectedInvoiceSelection = InvoiceAllocationFields.omit({ originalAllocat
 export const MatchCorrectedInvoice = z.object({ operationId: InvoiceId, expectedRevision: Revision,
   lines: z.array(CorrectedInvoiceSelection).min(1).max(200),
   reds: z.array(z.object({ bookId: InvoiceId, expectedRevision: Revision, lines: z.array(CorrectedInvoiceSelection).min(1).max(200) }).strict()).min(1).max(100),
-  evidence: BillingEvidence }).strict();
+  discrepancyEvidence: BillingEvidence.nullable().optional(), evidence: BillingEvidence }).strict();
 export const InvoiceCorrectionSchema = z.object({ ...stamp, blueBookId: InvoiceId, redBookId: InvoiceId, blueDocumentId: InvoiceId, redDocumentId: InvoiceId,
   lines: z.array(z.object({ originalLineId: z.string().min(1).max(80), amounts: BillingTotals }).strict()).min(1).max(100), evidence: BillingEvidence }).strict();
 export type InvoiceCorrection = z.infer<typeof InvoiceCorrectionSchema>;
 export const ResolveInvoiceCorrection = z.object({ operationId: InvoiceId, expectedRevision: Revision, redBookId: InvoiceId, expectedRedRevision: Revision,
-  evidence: BillingEvidence }).strict();
+  discrepancyEvidence: BillingEvidence.nullable().optional(), evidence: BillingEvidence }).strict();
 export const InvoiceEventKind = z.enum(["verification", "delivery", "download", "accounting", "tax_use", "deduction", "declaration", "legal_void"]);
 export const InvoiceEventSchema = z.object({ ...stamp, bookId: InvoiceId, documentId: InvoiceId, kind: InvoiceEventKind,
   outcome: z.enum(["confirmed", "failed", "unknown"]), externalReference: z.string().trim().min(1).max(191), occurredAt: z.string().datetime(), evidence: BillingEvidence }).strict();

@@ -42,7 +42,7 @@ export function composePlatformCoreApplication<Tx extends PlatformCoreTransactio
       reads: composePlatformCoreManagementReads(shared)
     },
     session: composePlatformCoreSessionReader(input),
-    scope: composePlatformCoreScopeReader(input),
+    scope: composePlatformCoreScopeReader({ ...shared, catalogue: input.catalogue }),
     http: input.catalogue.http,
     authorizeHttp: composePlatformCoreHttpAccess(input)
   };

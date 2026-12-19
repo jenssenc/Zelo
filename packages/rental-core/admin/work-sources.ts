@@ -11,17 +11,11 @@ export function createRentalWorkSources(): readonly CoreWorkSource[] {
       reads: [{ path: "/v1/workbench/todos", method: "get" }],
       load: async ({ request, signal, offset, limit, canOpen, locale }) => {
         const result = await request<RentalWorkbenchTodos>("/v1/workbench/todos", { signal });
-        const items: CoreWorkItem[] = [];
-        let visible = 0;
-        for (const item of result.items) {
+        const items: CoreWorkItem[] = result.items.flatMap(item => {
           const to = item.workOrderId ? rentalWorkOrderLocation(item.workOrderId) : item.orderId ? rentalOrderLocation(item.orderId) : undefined;
-          if (!to || !canOpen(to)) continue;
-          if (visible++ < offset) continue;
-          if (items.length === limit) return { items, hasMore: true };
-          const description = item.description?.replace(/\bappearance_damage\b/g, locale === "en-US" ? "Appearance damage" : "外观损伤");
-          items.push({ id: item.id, title: item.title, description: [item.orderNo, description].filter(Boolean).join(" · "), to });
-        }
-        return { items, hasMore: false };
+          return to && canOpen(to) ? [{ id: item.id, title: item.title, description: [item.orderNo, item.description?.replace(/\bappearance_damage\b/g, locale === "en-US" ? "Appearance damage" : "外观损伤")].filter(Boolean).join(" · "), to }] : [];
+        });
+        return { items: items.slice(offset, offset + limit), hasMore: offset + limit < items.length };
       } },
     { id: "orders", coreId: "rental", pageId: "orders", kind: "search",
       label: { default: "订单", translations: { "en-US": "Orders" } },

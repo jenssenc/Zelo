@@ -2,7 +2,7 @@
  * 可信代理、HTTP注册、表部署和清理生命周期由宿主管理。 */
 import { HttpException, HttpStatus } from "@nestjs/common";
 import type { DemoRequestRateLimit } from "../demo-requests/demo-request.store";
-import { clientAddress, consumeRateLimitBucket, WEBSITE_DEMO_REQUEST_RATE_LIMIT_RULE } from "./mysql-rate-limit";
+import { clientAddress, consumeRateLimitBucket, WEBSITE_DEMO_REQUEST_RATE_LIMIT_RULE } from "./postgres-rate-limit";
 import { PLATFORM_API_RATE_LIMIT_TABLE, type SqlRateLimitStore } from "./rate-limit.store";
 
 type DemoRequestRateLimitInput = Parameters<DemoRequestRateLimit["assertAllowed"]>[0] & {

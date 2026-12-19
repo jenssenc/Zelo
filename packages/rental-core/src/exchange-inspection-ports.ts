@@ -1,4 +1,4 @@
-/** 换货检查的私有MySQL、当前身份和文件参加者。
+/** 换货检查的私有PostgreSQL、当前身份和文件参加者。
  * 宿主提供原事务及受权依赖；这里只开放本链所需方法，存储凭据留在文件适配内。
  * 原上传计划按TPlan完整传回同一适配，不由Core复制或重建供应商配置。 */
 import type { Sql } from "@prisma/client/runtime/library";
@@ -7,9 +7,9 @@ import type { CreateFileUploadSessionRequest, SystemUserRow } from "@rental-os/p
 import type { OrganizationScopeNode } from "@rental-os/platform-server/organization-location-scope";
 import type { RentalOrder, RentalOrderChangePreview, RentalInspectionTemplate } from "./contracts";
 import type { RentalExchangeInspectionIntent, RentalExchangeInspectionMediaSource } from "./exchange-inspection-preparation";
-import type { RentalBusinessTenantTransaction } from "./mysql-business-fence";
-import type { RentalIdempotentActionService } from "./mysql-idempotent-actions";
-import type { RentalExchangeInspectionPreparationService } from "./mysql-exchange-inspection-preparation";
+import type { RentalBusinessTenantTransaction } from "./postgres-business-fence";
+import type { RentalIdempotentActionService } from "./postgres-idempotent-actions";
+import type { RentalExchangeInspectionPreparationService } from "./postgres-exchange-inspection-preparation";
 
 /** 只读取原文件与会话关联，不取得上传票据、对象字节或其他业务文件。 */
 export interface RentalExchangeInspectionFileAsset {

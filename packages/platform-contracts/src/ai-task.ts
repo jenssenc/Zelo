@@ -1,6 +1,4 @@
 import type { AiExecutionContext, AiExecutionScope } from './ai-context';
-import type { AiLeafSchemaDraft } from './ai-leaf-schema';
-import { buildStepDraftSchemas, buildTaskFactSchema } from './ai-step-draft-schemas';
 
 /** 原 AI Native 任务状态与 Runner 结果的公共单源。
  * 这些状态不授予任务、租约或业务权限；Core 工具和存储仍由受控宿主供给。
@@ -193,7 +191,4 @@ export interface AiTaskEventResetDraft {
   reason: "cursor_expired" | "unsupported_version";
 }
 
-export const AI_TASK_FACT_SCHEMA = buildTaskFactSchema(AI_CORE_FACT_RESOURCE_TYPE_PATTERN);
-export function createAiStepDraftSchemas(toolCode?: AiLeafSchemaDraft) {
-  return buildStepDraftSchemas(AI_ERROR_CODES, toolCode);
-}
+export { AI_TASK_FACT_SCHEMA, createAiStepDraftSchemas } from './ai-step-draft-schemas';

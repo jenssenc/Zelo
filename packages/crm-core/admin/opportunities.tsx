@@ -61,6 +61,7 @@ function Opportunities({ customerId, tenantId, userId, initialOpportunity, initi
   const refreshJournal = () => readSettingsReference(storage(), journalKey, parseReference);
   const [journal, setJournal] = useState(refreshJournal), [busy, setBusy] = useState(false), [error, setError] = useState<string>();
   const [after, setAfter] = useState<string>(), [selected, setSelected] = useState(initialOpportunity);
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [boardMove, setBoardMove] = useState(initialMove);
   const [before, setBefore] = useState<number>(), [draft, setDraft] = useState<Draft>();
   const [move, setMove] = useState<{ detail: Detail; stageId?: string; reason: string }>();
@@ -76,9 +77,9 @@ function Opportunities({ customerId, tenantId, userId, initialOpportunity, initi
   const canSeeStakeholders = host.canAccess(CRM_CORE_ID, stakeholderRead);
   const can = (action: "create" | "update" | "close" | "reopen" | "migrate") => host.canAccess(CRM_CORE_ID, [{ resource: "opportunity", action }]);
   const recordPath = selected ? `${base}/records/${encodeURIComponent(selected)}` : "";
-  const list = useQuery({ queryKey: [...queryKey, "list", after], queryFn: async ({ signal }) =>
-    CrmOpportunityListSchema.parse(await request(`${base}/query`, { method: "post", data: { after }, signal })), retry: false });
-  const options = useQuery({ queryKey: [...queryKey, "options"], enabled: can("create"), queryFn: async ({ signal }) =>
+  const list = useQuery({ queryKey: [...queryKey, "list", after, includeArchived], queryFn: async ({ signal }) =>
+    CrmOpportunityListSchema.parse(await request(`${base}/query`, { method: "post", data: { after, ...(includeArchived ? { includeArchived: true } : {}) }, signal })), retry: false });
+  const options = useQuery({ queryKey: [...queryKey, "options"], enabled: can("create") && list.isSuccess && !list.error && !list.data?.customerArchived, queryFn: async ({ signal }) =>
     CrmOpportunityCreateOptionsSchema.parse(await request(`${base}/options`, { signal })), retry: false });
   const detail = useQuery({ queryKey: [...queryKey, "detail", selected], enabled: Boolean(selected), queryFn: async ({ signal }) => {
     const value = CrmOpportunityDetailSchema.parse(await request(recordPath, { signal }));
@@ -193,7 +194,9 @@ function Opportunities({ customerId, tenantId, userId, initialOpportunity, initi
     {journal.pending && <Alert type="warning" title="商机结果待核对" description={<Button disabled={busy} onClick={() => void reconcile()}>核对原操作</Button>} />}
     {error && <Alert type="error" title={error} />}
     {options.error && <Alert type="error" title="无法读取当前销售流程" />}
-    {createOptions && createOptions.canCreate !== false && can("create") && <Button disabled={disabled || editing || list.isError} onClick={() => beginCreate(createOptions)}>新建商机</Button>}
+    {list.data?.customerArchived && !list.error && <Alert type="info" title="客户已归档，恢复后才能新建或重开商机" />}
+    {list.data?.customerArchived && !list.error && !includeArchived && <Button disabled={disabled || editing} onClick={() => { setIncludeArchived(true); setAfter(undefined); }}>读取原商机历史</Button>}
+    {createOptions && createOptions.canCreate !== false && can("create") && !list.data?.customerArchived && <Button disabled={disabled || editing || list.isError} onClick={() => beginCreate(createOptions)}>新建商机</Button>}
     <QueryState loading={list.isPending} error={list.error} onRetry={async () => { await list.refetch(); }}>
       {list.data?.rows.length ? <ul>{list.data.rows.map(row => <li key={row.id}>
         <Button disabled={disabled || editing} onClick={() => select(row.id)}>{row.title}</Button>

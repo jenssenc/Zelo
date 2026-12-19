@@ -2,7 +2,7 @@
  * 不在无 AI 入口导入原 Runtime，不生成 Client、连接数据库或启动生命周期。 */
 import { dirname, resolve } from "node:path";
 import { requireAiNativeDataPackage } from "@rental-os/rental-legacy-ai-data/data-package";
-import { createAiNativeMysqlDataPlanFromContribution } from "@rental-os/rental-legacy-ai-data/mysql-data";
+import { createAiNativePostgresDataPlanFromContribution } from "@rental-os/rental-legacy-ai-data/postgres-data";
 import { createRentalAiParticipants, requireRentalAiSelection, type RentalAiBinding, type RentalStandardConversations } from "./ai-composition";
 import { composeRentalApplication, type RentalHostAssembly } from "./assembly";
 import { createRentalAiFileCleanupSource } from "./ai-file-cleanup-source";
@@ -40,7 +40,7 @@ export function composeRentalAiApplication<Additional = unknown>(input: RentalAi
   const data = publicSelection?.data() ?? (() => {
     const root = resolve(dirname(require.resolve("@rental-os/rental-legacy-ai-data/data-package")), "..");
     const installed = requireAiNativeDataPackage(root, lock.dataCapabilities![0]);
-    return { dataPlan: createAiNativeMysqlDataPlanFromContribution(installed.contribution),
+    return { dataPlan: createAiNativePostgresDataPlanFromContribution(installed.contribution),
       readDataPackages: () => [requireAiNativeDataPackage(root, lock.dataCapabilities![0])] };
   })();
   const participants = createRentalAiParticipants({ ...input, lock });

@@ -146,7 +146,7 @@ function createMemoryBuild(build) {
     return build.requireDeps.resolve(name);
   };
   const processView = Object.create(process);
-  processView.env = { ...process.env, DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/rental_os_offline',
+  processView.env = { ...process.env, DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline',
     AI_OFFLINE_WRITE_ROOT: task, AI_OFFLINE_AUDIT: path.join(task, 'guard.log'), TEMP: task, TMP: task };
   processView.once = () => processView;
   function load(file) {

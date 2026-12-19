@@ -79,8 +79,13 @@ export function evaluateDriverWork(input: { policy: unknown | null; records: unk
     coveredUntil = Math.max(coveredUntil, millis(record.until));
   }
   if (coveredUntil < from) reasons.push("回溯24小时工作／休息记录不完整，未知时段不能按零工时计算");
-  const rest = [...ordered].reverse().find(record => record.activity === "rest" && record.verified && millis(record.until) === from);
-  if (!rest || millis(rest.until) - millis(rest.from) < policy.minimumRestMinutesBeforeDuty * 60000) reasons.push("任务前缺少满足规则且已核实的连续休息证明");
+  // 原连续休息可分次登记；只接首尾相同的已核实际记录，不跨工作、缺口或未核时段。
+  let restFrom = from;
+  for (const record of [...ordered].reverse()) {
+    if (record.activity !== "rest" || !record.verified || millis(record.until) !== restFrom) break;
+    restFrom = millis(record.from);
+  }
+  if (from - restFrom < policy.minimumRestMinutesBeforeDuty * 60000) reasons.push("任务前缺少满足规则且已核实的连续休息证明");
   let exceeded = false;
   const working = actual.filter(record => record.activity !== "rest");
   const boundaries = [...new Set([from, until, ...working.flatMap(record => [millis(record.from) + 24 * 60 * 60000, millis(record.until) + 24 * 60 * 60000]).filter(value => value > from && value < until)])];

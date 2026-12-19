@@ -3,7 +3,7 @@
  * creates a replacement task nor changes the Gateway's settlement authority. */
 import type { PrismaClient } from '@prisma/client';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AI_TASK_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION } from '@rental-os/shared';
 import { AiTaskRepositoryError } from './ai-task.repository';
@@ -55,9 +55,9 @@ export async function withTextProbeTaskTransactions<T>(input: {
         leases.push(participant);
         const deployment = await holdAiTaskDeploymentAdmission(tx,
           input.purpose === 'creation' || input.purpose === 'execution' ? 'new_work' : 'task_control');
-        const spaces = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM business_workspaces WHERE tenantId = ${context.tenantId} AND id = ${context.workspaceId} AND status = 'active' FOR UPDATE`);
+        const spaces = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM business_workspaces WHERE "tenantId" = ${context.tenantId} AND id = ${context.workspaceId} AND status = 'active' FOR UPDATE`);
         if (spaces.length !== 1 || spaces[0].id !== context.workspaceId) throw denied();
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE scopeId = ${original.owner.scopeId} AND id = ${original.inputRef} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_original_requests WHERE "scopeId" = ${original.owner.scopeId} AND id = ${original.inputRef} FOR UPDATE`);
         const verifyReference = async (key: AiTaskTransactionReference) => {
           const current = await tx.aiTaskOriginalRequest.findFirst({ where: { id: original.inputRef, ...original.owner } });
           if (!current || hash(current) !== originalHash) throw denied();

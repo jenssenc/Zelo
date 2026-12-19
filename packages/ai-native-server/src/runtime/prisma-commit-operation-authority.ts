@@ -119,7 +119,8 @@ export function createPrismaOriginalCommitOperationSource<Output>(
     }
     const wall = now();
     const context = structuredClone(await ports.resolveExecutionContext(reference.taskId, mode, tx));
-    if (context.tenantId !== reference.tenantId) {
+    const contextTenantId = 'tenantId' in context ? context.tenantId : undefined;
+    if (contextTenantId !== reference.tenantId) {
       throw new CapabilityChannelError('AI_ACCESS_DENIED', '原操作租户范围与当前执行主体不一致');
     }
     const access = aiTaskAccessFromContext(context, reference.taskId, wall);
@@ -188,7 +189,7 @@ export function createPrismaOriginalCommitOperationSource<Output>(
     return { context, access, wall, task, run, step, consumption };
   };
 
-  return Object.freeze({
+  const source: OriginalCommitOperationSource<Output> = {
     async read(reference, signal) {
       const reconcileRead = requireReconcileCapability(reference.capability);
       const before = await inspectSnapshot(ports.db, reference, 'read_step_terminal', undefined, signal);
@@ -314,12 +315,13 @@ export function createPrismaOriginalCommitOperationSource<Output>(
         step.effect !== 'NONE' ||
         step.resultRef !== null ||
         consumption?.status === 'UNKNOWN' ||
-        consumption?.status === 'CONSUMED' ||
+        consumption?.status === 'COMMITTED' ||
         (reference.expectedRevision !== undefined && step.revision !== reference.expectedRevision)
       ) {
         throw new CapabilityChannelError('AI_REVISION_CONFLICT', '事务内复核发现步骤状态或批准消费已变化');
       }
       await ports.coreReceipts.assertNotCommittedInTransaction(tx, structuredClone(reference), signal);
     },
-  });
+  };
+  return Object.freeze(source);
 }

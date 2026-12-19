@@ -3,7 +3,7 @@ import type { DynamicModule, FactoryProvider, ModuleMetadata } from "@nestjs/com
 import type { CoreDeploymentLock, CoreServerContribution, coreOpenApiSchema } from "@rental-os/core-contracts";
 import type { AutomationRuleDefinition } from "@rental-os/core-contracts/automation";
 import type { CoreServiceIdentityAuthority } from "@rental-os/core-contracts/service-identities";
-import type { AutomationCoreParticipants, AutomationEventHandoff } from "@rental-os/platform-server/automation";
+import type { AutomationCoreParticipants, AutomationEventHandoff, createPlatformAutomation } from "@rental-os/platform-server/automation";
 import type { PlatformPrincipal } from "@rental-os/platform-contracts";
 import type { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import type { CollaborationMemberReads, CollaborationCoreParticipants } from "@rental-os/platform-server/collaboration";
@@ -27,6 +27,11 @@ export interface CrmHostConnection {
     revalidateOn(tx: Tx, principal: PlatformPrincipal, observation: RenewalObservation): Promise<RenewalObservation>;
   };
   cores: AutomationCoreParticipants<Tx>;
+  automation?: {
+    participants: readonly AutomationCoreParticipants<Tx>[];
+    events: NonNullable<Parameters<typeof createPlatformAutomation<Tx>>[0]["eventRetention"]>;
+    executions: NonNullable<Parameters<typeof createPlatformAutomation<Tx>>[0]["executionRetention"]>;
+  };
   collaboration: CollaborationCoreParticipants<Tx>;
   services: { authority: CoreServiceIdentityAuthority<Tx>; operations: readonly ServiceHttpOperation<Tx>[]; connector: WebhookConnector<Tx> };
   ruleDefinitions(options: { title: string; delayDays: number; limits: AutomationRuleDefinition["limits"] }): AutomationRuleDefinition[];

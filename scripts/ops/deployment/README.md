@@ -37,13 +37,23 @@ node -e "console.log(JSON.stringify(require('@rental-os/platform-api/data-plan')
 
 升级失败先以原 `receipt` / 迁移账核当前状态，保留候选和失败材料；准备成功不等于切换成功。只在旧应用仍可读当前数据时回到原应用/镜像，不能回写迁移账；否则沿[同版独占恢复](../self-host/README.md#备份与恢复边界)办理并重新核账号、文件、SecretBox及原结果。恢复目标保持外发/worker关闭，未知动作不重派。历史 Tag、资产和锁不覆盖，同版本不同字节不当作一次兼容补发。
 
+## PostgreSQL 发布与恢复契约
+
+当前候选只使用 PostgreSQL 17 和干净初始迁移链。prepared 核验除原双 SHA、文件、部署锁及迁移原账外，还要求实际宿主/平台/选装数据包的 Prisma datasource 和 `migration_lock.toml` 都为 `postgresql`；不兼容材料在镜像构建前失败。旧发行和历史部署材料保持原字节，不能套用到 PG 初始库。
+
+[Dockerfile](Dockerfile) 的 psql / pg_dump 来自原生 `postgres:17-bookworm`，Node 24.13.0 与原 API/Web 标签、镜像 ID 和同次 CI 检查保持。宿主运维可用 `POSTGRES_BIN_DIR=/Applications/Postgres.app/Contents/Versions/17/bin` 选择本机客户端；容器内端口固定为 5432，映射用 `POSTGRES_HOST_PORT` / `POSTGRES_BIND_HOST`，口令仅由 `PGPASSWORD` 子进程环境提供。客户端和服务端均核主版本 17。Docker 构建、PG 实库恢复、真实业务与发布需另行核收，离线测试不能替代。
+
+恢复原 dump 为 plain SQL，使用 `pg_dump --no-owner --no-privileges --quote-all-identifiers --inserts` 且不含 `--create`。导入只进已登记的独占新库，使用 psql 单事务并遇错停止；不改业务字符串或历史迁移。原生 restrict/unrestrict、COPY 数据结束符以外的 psql 元命令、建删库和源库引用均拒绝。恢复/升级样本分别连接源库与目标库，先核 `current_database()` 原结果；缺样、接错库或事务中止态失败，不重发未知操作。独立管理凭据、专用/空库守卫、恢复隐私屏障、临时授权回收与原固定镜像流程继续有效。
+
+小时更新器的公共保留模板改为消费 `createRentalAiPostgresPlans`，模板和本次核验器 SHA-256 随脚本固定。宿主产物仍须匹配 `LEGACY_HOST_FILES` 的已核原字节；PG 宿主尚未取得对应正式材料时保持待审，不推断兼容或调整既有授权。
+
 ## 既有 Rental 镜像部署范围
 
 存量 `nativark-demo` 使用已部署的 API 和 Web 镜像。[小时更新器](hourly-update.py) 沿原 cron 和排他锁检查现有健康地址，并发现官方 Zelo `main` 成功的正式配对运行。`--check` 核收候选并报告门禁状态，`--apply` 在本机授权有效、原数据材料完全相同且现场基线核同后成对切换。已有 `rollback.json` 优先进入原恢复入口，健康通过后才清除日志。数据库恢复由获批维护流程执行。
 
 [历史复建 CI](../../../.github/workflows/nativark-release.yml) 按固定历史 Git 提交使用该版本自己的 Dockerfile、锁及迁移材料。新发布使用下文同一次正式双仓 CI 的配对证据。服务器上已经安装的旧脚本仍须在维护窗口按来源及 SHA-256 核准同步，公共主线提交不会自动替换它。
 
-当前主线的 `start-dev.ps1 -Legacy`、Legacy 本地预检、旧 API 环境包装器，以及 `preflight`、`migration-status`、`backup`、`restore-drill`、`release-build`、`release-gate`、`upgrade-drill`、`restore-source` 八个旧 OPS CLI 均在加载旧配置或启动子进程前退出 1。Windows 的 `setup-local-mysql.ps1`、`backup-mysql.ps1`、`restore-mysql.ps1` 同样只返回迁址提示。需要原命令时，显式执行 `git worktree add --detach <独占目录> 46db0945dee92ac916f7265e95948943fc8b641d`，在该目录核对完整 HEAD、锁定依赖、Client 和隔离配置后再使用历史入口。默认公共启动仍按 8 个 workspace 预检；下述配对 `release-verify`、组合检查及库函数导入继续保留。
+当前主线的 `start-dev.ps1 -Legacy`、Legacy 本地预检、旧 API 环境包装器，以及 `preflight`、`migration-status`、`backup`、`restore-drill`、`release-build`、`release-gate`、`upgrade-drill`、`restore-source` 八个旧 OPS CLI 均在加载旧配置或启动子进程前退出 1。原生 Windows 脚本 `setup-local-postgres.ps1` 核客户端主版本；`backup-postgres.ps1` / `restore-postgres.ps1` 通过显式维护停写/隔离参数调用公共 PG 备份入口，密钥与连接只取进程配置。需要上述已停用历史命令时，显式执行 `git worktree add --detach <独占目录> 46db0945dee92ac916f7265e95948943fc8b641d`，在该目录核对完整 HEAD、锁定依赖、Client 和隔离配置后再使用历史入口。默认公共启动仍按 8 个 workspace 预检；下述配对 `release-verify`、组合检查及库函数导入继续保留。
 
 旧 `apply-column-comments.cjs`（含 dry-run/repair 参数）和 `seed-demo-tenant.cjs` 也在环境、Prisma 及业务 HTTP/DB 访问前返回同一提示、退出 1；根 `db:comments*` 和 `db:seed:demo` 可以继续指向这些脚本。两者原本均为自执行 CLI，没有库出口；误用 `require`/`import` 时抛出同一迁址错误，不执行原正文或终止调用方进程。
 
@@ -53,7 +63,7 @@ node -e "console.log(JSON.stringify(require('@rental-os/platform-api/data-plan')
 
 发现来源固定为仓库 ID `1332293015`、工作流 ID `431931928`、`.github/workflows/rental-release-candidate.yml`，要求同仓 `main` 的 `workflow_dispatch` 运行成功。每次读取最新成功候选的当前尝试次数，按同次产物名及 GitHub ZIP 摘要下载 `rental-image-input` 与 `rental-image-pair`。原 API 宿主、Web 文件、两锁、构建证明、双 SHA、稳定 Release、Tag 解引用及两份公开原资产均须核同。缺失或过期产物会阻断当次更新。
 
-服务器先在 `.hourly-update/verifier/scripts/ops/` 安装固定 `f3bfce5800ea971af6148e843f1e63437d5fa94a` 的 `release-verify.cjs`、`release-composition.cjs`、`release-build-evidence.cjs` 三份 Git 原字节。脚本按内置 SHA-256 核对这组工具，使用既有 `/opt/preview/node-v24.13.0-linux-x64/bin/node`，沿原 `paired-review` 读取材料。核验器升级与更新器安装一同审阅。GitHub Actions 下载需要可用的只读访问能力，可在受信调度环境提供 `GH_TOKEN` 或 `GITHUB_TOKEN`，凭据保持私有。下载转向存储域名时移除认证头。
+服务器先在 `.hourly-update/verifier/scripts/ops/` 安装与已核 PG 候选同源的 `release-verify.cjs`、`release-composition.cjs`、`release-build-evidence.cjs` 三份 Git 原字节。更新器以 `VERIFIER_FILES` 的固定 SHA-256 校验整组工具，核验器升级与更新器安装一同审阅；旧工具摘要不能用于本次 PG 核验器。仍使用既有 `/opt/preview/node-v24.13.0-linux-x64/bin/node` 和原 `paired-review`。GitHub Actions 下载需要可用的只读访问能力，可在受信调度环境提供 `GH_TOKEN` 或 `GITHUB_TOKEN`，凭据保持私有。下载转向存储域名时移除认证头。
 
 首次双仓部署核收后，运维在 `.hourly-update/prepared/<运行号>-<尝试号>/` 保留该次 `input` 目录的原内容与同次 `image-pair.json`。`api/` 是迁移比较基线。再登记 `.hourly-update/paired-active.json`，字段如下，摘要、镜像和批准记录均取实际核收结果。
 
@@ -149,9 +159,9 @@ node scripts/ops/release-verify.cjs mcp <本地ZeloGit目录> <基线完整SHA> 
 
 `prepared` 核对 `development.workspace.json` 的 `release` 模式和实际 `host` 或 `full` 选择，复算 API 宿主文件、运行 npm 锁、部署锁、schema、`migration_lock.toml` 和原 SQL 摘要。发布身份包含两仓完整 SHA、装配选择、原 npm 锁、组合投影锁、运行锁、部署锁及宿主收据摘要。比较按所有者和正式迁移身份报告增删、原文或原账变更，并检查次序、schema、数据合同和能力选择。编译产物及所选 Client 的回执随宿主材料核对，镜像内实际生成的 Client 与 Web 产物在后续构建核收。
 
-选择 AI 时，旧数据发行 `0.1.1` 对应 dataVersion `0.1.0`、`./data-package` 和原 `prisma/` 迁移。公共数据发行 `0.2.0`、`0.2.2` 均对应 dataVersion `0.2.0`、`prisma-public/`、原 12 文件集合及 `public-data`、`public-data-package`、`public-mysql-data` 三个出口。各发行分别核锁、包文件、导出和原 SQL。`@rental-os/ai-native-data` 的四出口 SDK `0.2.1`、`0.2.3` 及未知发行被数据发行校验拒绝。公共保留的 `@rental-os/ai-native-server` SDK 按独立包身份和固定构建回执核定，本批版本为 `0.2.1`。两个公共数据发行之间继续使用相同迁移身份，旧混合与公共数据之间的正反向比较均标记 `requiresAiDataBridge`，由原账桥接核收。
+选择 AI 时，必须提供同次已发布并核收的 PostgreSQL 数据包、`prisma-public/` 原迁移及 `public-data`、`public-data-package`、`public-postgres-data` 正式出口。当前 PG 数据发行和数据版本均为 `0.3.0`，只接受 `ai-native.20261219000000-pg-initial` 的固定原文、schema、来源材料及平台数据前置 `[0.2.0, 0.3.0)`；公共数据 SDK 仍按原包 `0.2.25` 核收。版本、原文件集合、摘要、SDK 身份与原账继续按固定映射逐项核定；新 PG 原文改变须另行固定发行，不把旧资产改名当成新发行。历史混合与公共数据的比较仍标记 `requiresAiDataBridge`，未核准的版本或缺少 PG 材料保持拒绝。该接口改名不授权实施 AI 或恢复 MCP 暂停事项。
 
-选择 MCP 的 prepared 材料需同时提供正式宿主入口、部署锁中的 `mcp` `0.1.0` 或 `0.1.1` 发行、dataVersion `0.1.0`、固定包文件及五项按正式 ID 排列的 SQL 和原账标识。未知发行或数据版本会被拒绝。原账名按 `platform-capability.mcp.*` 核对，既有库的历史映射仍由原宿主取得执行证据。`mcp` 模式使用支持 `--no-lazy-fetch` 的 Git 从本地固定对象读取公开贡献清单和原 SQL，仅核顺序、前置和摘要。现有宿主打包入口还需接入 MCP 能力和原账观察。
+选择 MCP 的 prepared 材料需同时提供正式宿主入口、部署锁中的当前 `mcp` `0.1.7` 发行、dataVersion `0.2.0`、平台数据前置 `[0.2.0, 0.3.0)`、固定包文件及五项按正式 ID 排列的 PG SQL 和原账标识。历史发行保留原范围，未知发行或数据版本会被拒绝。原账名按 `platform-capability.mcp.*` 核对，既有库的历史映射仍由原宿主取得执行证据。`mcp` 模式使用支持 `--no-lazy-fetch` 的 Git 从本地固定对象读取公开贡献清单和原 SQL，仅核顺序、前置和摘要。现有宿主打包入口还需接入 MCP 能力和原账观察。
 
 退出 `0` 表示材料核对通过，比较模式还表示材料无数据差异。`2` 表示有数据差异，`1` 表示输入验证失败或缺少必要材料。所有模式的 JSON 都标明 `releaseApproved: false` 和 `databaseChecked: false`。`domain`、旧单 SHA 证明和缺正式 AI 数据包的候选均被拒绝。旧组合基线可用 `prepared legacy-combined` 明确识别，校验会在读取现场材料前要求正式旧库桥接。原迁移门禁和回退继续沿上文入口。
 

@@ -14,8 +14,8 @@ import { hasEffectivePermission } from '@rental-os/platform-server/permission-ma
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { resolveUserBusinessLocationScope } from '@rental-os/rental-core/business-location-scope';
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
-import type { RentalMysqlAuthenticationRepository } from '@rental-os/rental-core/mysql-auth-source';
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
+import type { RentalPostgresAuthenticationRepository } from '@rental-os/rental-core/postgres-auth-source';
 import { AI_TASK_CENTER_ENTRY_PERMISSIONS } from '@rental-os/shared';
 import { z } from 'zod';
 import { AiTaskRepositoryError } from './ai-task.repository';
@@ -30,7 +30,7 @@ export interface RentalTaskParticipantCoreAccess {
 }
 type Database = Pick<PrismaClient, '$transaction' | 'aiTask'>;
 export interface RentalTaskParticipantAuthority {
-  members: Pick<RentalMysqlAuthenticationRepository, 'resolveTrustedWorkspacePrincipal'>;
+  members: Pick<RentalPostgresAuthenticationRepository, 'resolveTrustedWorkspacePrincipal'>;
   core: RentalTaskParticipantCoreAccess;
 }
 export const RENTAL_TASK_PARTICIPANT_AUTHORITY = Symbol('RENTAL_TASK_PARTICIPANT_AUTHORITY');
@@ -223,9 +223,9 @@ export function createRentalTaskParticipants(input: {
         if (command.state === 'active') {
           // Follow the original Tenant/member lock before reading the target's
           // current permissions. A later membership addition cannot grant this call.
-          const lockedMembers = await tx.$queryRaw<Array<{ userId: string }>>(prismaRuntime.sql`SELECT userId FROM workspace_members
-            WHERE tenantId = ${owner.tenantId} AND workspaceId = ${owner.workspaceId} AND userId = ${command.subjectId}
-            AND isActive = TRUE FOR UPDATE`);
+          const lockedMembers = await tx.$queryRaw<Array<{ userId: string }>>(prismaRuntime.sql`SELECT "userId" FROM workspace_members
+            WHERE "tenantId" = ${owner.tenantId} AND "workspaceId" = ${owner.workspaceId} AND "userId" = ${command.subjectId}
+            AND "isActive" = TRUE FOR UPDATE`);
           if (lockedMembers.length !== 1 || lockedMembers[0].userId !== command.subjectId) throw denied();
           const until = Date.parse(command.expiresAt);
           if (!Number.isFinite(until) || until <= clock().getTime() || until > Date.parse(original.policy.expiresAt)) throw denied();

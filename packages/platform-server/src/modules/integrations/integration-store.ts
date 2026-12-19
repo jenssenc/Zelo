@@ -128,6 +128,34 @@ export const PUBLIC_INTEGRATION_RUNTIME_PROVIDERS: IntegrationRuntimeProviders =
 
 export const INTEGRATION_DATA_STORE = Symbol("platform.integration-data-store");
 export const INTEGRATION_BUSINESS_PARTICIPANT = Symbol("platform.integration-business-participant");
+
+/** 平台集成配置只读窄端口：L1 可委派同事务读取，L2/L3 分库由宿主桥接远端平台只读配置；Core 不得直查 TenantIntegrationConfig 表。 */
+export interface TenantIntegrationReadPort<Tx = unknown> {
+  findConfig(transaction: Tx, query: { tenantId: string; capability: string; provider: string }): Promise<StoredTenantIntegration | null>;
+  listConfigs(transaction: Tx, query: { tenantId: string; capability: string }): Promise<StoredTenantIntegration[]>;
+}
+
+/** 平台集成单条配置的受控只读入口；缺事务委托时明确拒绝，避免 L2/L3 分库静默回退。 */
+export async function readTenantIntegrationConfig(
+  transaction: Pick<TenantIntegrationTransaction, "tenantIntegrationConfig">,
+  query: { tenantId: string; capability: string; provider: string }
+): Promise<StoredTenantIntegration | null> {
+  if (!transaction || !transaction.tenantIntegrationConfig || typeof transaction.tenantIntegrationConfig.findUnique !== "function")
+    throw new Error("integration_config_port_unavailable");
+  return transaction.tenantIntegrationConfig.findUnique({
+    where: { tenantId_capability_provider: { tenantId: query.tenantId, capability: query.capability, provider: query.provider } }
+  });
+}
+
+/** 平台集成配置列表的受控只读入口。 */
+export async function listTenantIntegrationConfigs(
+  transaction: Pick<TenantIntegrationTransaction, "tenantIntegrationConfig">,
+  query: { tenantId: string; capability: string }
+): Promise<StoredTenantIntegration[]> {
+  if (!transaction || !transaction.tenantIntegrationConfig || typeof transaction.tenantIntegrationConfig.findMany !== "function")
+    throw new Error("integration_config_port_unavailable");
+  return transaction.tenantIntegrationConfig.findMany({ where: { tenantId: query.tenantId, capability: query.capability } });
+}
 export const INTEGRATION_RUNTIME_PROVIDERS = Symbol("platform.integration-runtime-providers");
 export const TENANT_INTEGRATION_APPLICATION = Symbol("platform.tenant-integration-application");
 export const TENANT_INTEGRATION_CONNECTIVITY = Symbol("platform.tenant-integration-connectivity");

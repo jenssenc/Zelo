@@ -36,10 +36,14 @@ export const SaveBenefitRule = z.discriminatedUnion("kind", [CouponRuleFields.ex
 export const ChangeBenefitRule = z.object({ operationId: Id, expectedRevision: Revision,
   decision: z.enum(["publish", "retire", "delete"]), evidence: BillingEvidence }).strict();
 
+/** 兑换时锁定原积分规则版本及实扣积分；旧券缺失该快照时不能拿当前规则补齐。 */
+export const PointsExchangeSnapshotSchema = z.object({ pointsRuleId: Id, ruleVersion: Revision,
+  pointsSpent: z.string().regex(/^[1-9]\d{0,17}$/) }).strict();
+export type PointsExchangeSnapshot = z.infer<typeof PointsExchangeSnapshotSchema>;
 export const CouponIssueSchema = z.object({ ...stamp, ruleId: Id, ruleCode: fields.code, rule: CouponRuleSchema, customerId: Id,
   recipientId: UserId.nullable(), state: z.enum(["available", "reserved", "consumed", "expired", "revoked"]),
   validUntil: z.string().datetime(), reservationId: Id.nullable(), budgetAmount: BillingMoney, returnBlocked: z.boolean(), source: z.enum(["manual", "claim", "exchange", "suggestion"]),
-  sourceId: Id, evidence: BillingEvidence }).strict();
+  sourceId: Id, pointsExchange: PointsExchangeSnapshotSchema.nullable().optional(), evidence: BillingEvidence }).strict();
 export type CouponIssue = z.infer<typeof CouponIssueSchema>;
 export const IssueCoupon = z.object({ operationId: Id, ruleId: Id, customerId: Id, recipientId: UserId.nullable(), evidence: BillingEvidence }).strict();
 export const ClaimCoupon = z.object({ operationId: Id, ruleId: Id, customerId: Id }).strict();

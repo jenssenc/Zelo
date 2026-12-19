@@ -6,8 +6,8 @@ import { getRequestIdentity } from "@rental-os/platform-server/request-identity"
 import type { RentalAuthService } from "./auth-service";
 import type { RentalBusinessLocationReader } from "./business-location-scope";
 import type { createRentalAuthorization } from "./http-auth";
-import type { RentalBusinessTenantTransaction } from "./mysql-business-fence";
-import type { RentalWorkspaceAccessTransaction } from "./mysql-workspace-principal";
+import type { RentalBusinessTenantTransaction } from "./postgres-business-fence";
+import type { RentalWorkspaceAccessTransaction } from "./postgres-workspace-principal";
 
 const methods = (value: unknown, names: readonly string[]) => value !== null && typeof value === "object"
   && names.every(name => name in value && typeof Reflect.get(value, name) === "function");

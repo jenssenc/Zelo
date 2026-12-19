@@ -13,13 +13,12 @@ export function coreAccessiblePage<T>(pages: ReadonlyMap<string, CoreRegisteredP
 
 export function coreNavigationEntries<T>(pages: ReadonlyMap<string, CoreRegisteredPage<T>>, context: CoreSessionContext, locale: string) {
   return [...pages.values()].flatMap(page => {
-    if (!page.definition.menu || page.path.includes(":")) return [];
     const target = coreAccessiblePage(pages, context, page);
-    return target ? [{
+    return page.definition.menu && !page.path.includes(":") && target ? [{
       key: page.key, coreId: page.coreId, label: corePageText(target.definition.title, locale), path: target.path,
       coreName: context.cores.find(entry => entry.core.id === page.coreId)!.core.name,
-      group: page.definition.menu.group ? corePageText(page.definition.menu.group, locale) : undefined,
-      order: page.definition.menu.order ?? 0
+      group: page.definition.menu?.group ? corePageText(page.definition.menu.group, locale) : undefined,
+      order: page.definition.menu?.order ?? 0
     }] : [];
   }).sort((left, right) => left.coreId.localeCompare(right.coreId) || left.order - right.order || left.key.localeCompare(right.key));
 }

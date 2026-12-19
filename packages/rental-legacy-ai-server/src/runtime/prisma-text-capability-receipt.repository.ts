@@ -3,7 +3,7 @@ import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import type { PrismaClient } from '@prisma/client';
 import { ModelGatewayError, modelReasoningEvidenceSchema, modelEmbeddingEvidenceSchema } from './model-gateway.ports';
 import { PrismaProviderCapabilityEvidenceRepository, type ProviderCapabilityEvidenceTransactions } from './provider-capability.repository';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { withAiTaskTransaction } from './task-transaction-authority';
 import { ProviderCapabilityService } from './provider-capability.service';
 import type { GatewayInvocationObservation } from './unified-ai-gateway.ports';
@@ -33,8 +33,8 @@ export class PrismaTextCapabilityReceiptRepository extends PrismaTextCapabilityE
     const id = randomUUID();
     const insert = async (db: Writer) => {
       await db.$executeRaw(prismaRuntime.sql`INSERT INTO ai_text_capability_receipts
-        (id, scopeId, profileId, operationId, descriptor, descriptorHash, createdAt)
-        VALUES (${id}, ${descriptor.scopeId}, ${descriptor.profileId}, ${descriptor.command.operationId}, ${JSON.stringify(descriptor)}, ${descriptorHash}, CURRENT_TIMESTAMP(3))`);
+        (id, "scopeId", "profileId", "operationId", descriptor, "descriptorHash", "createdAt")
+        VALUES (${id}, ${descriptor.scopeId}, ${descriptor.profileId}, ${descriptor.command.operationId}, CAST(${JSON.stringify(descriptor)} AS JSONB), ${descriptorHash}, LOCALTIMESTAMP(3))`);
       const saved = await this.readFrom(db, id);
       if (!saved || saved.descriptorHash !== descriptorHash) throw new ModelGatewayError('ACCOUNTING_PENDING');
       return { receipt: saved, created: true };
@@ -96,8 +96,8 @@ export class PrismaTextCapabilityReceiptRepository extends PrismaTextCapabilityE
     await this.writer.$transaction(async tx => {
       if (!await this.original(tx, row, observation, false)) throw new ModelGatewayError('ACCOUNTING_PENDING');
       const hash = requestFingerprint(observation);
-      const changed = await tx.$executeRaw(prismaRuntime.sql`UPDATE ai_text_capability_receipts SET observation = ${JSON.stringify(observation)}, observationHash = ${hash}
-        WHERE id = ${row.id} AND descriptorHash = ${row.descriptorHash} AND observationHash IS NULL`);
+      const changed = await tx.$executeRaw(prismaRuntime.sql`UPDATE ai_text_capability_receipts SET observation = CAST(${JSON.stringify(observation)} AS JSONB), "observationHash" = ${hash}
+        WHERE id = ${row.id} AND "descriptorHash" = ${row.descriptorHash} AND "observationHash" IS NULL`);
       if (changed !== 1) throw new ModelGatewayError('ACCOUNTING_PENDING');
     }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
   }

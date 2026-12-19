@@ -197,7 +197,7 @@ async function verifyMaterials(env, web, directory, { publicAi, checkRuntimeSele
     || !isDeepStrictEqual(build.pending, pending))
     throw Error('协作 AI 固定构建来源与材料不同。');
   if (web) {
-    verifyWebBuild(directory, build.web, profile, npmLock, base.cores);
+    verifyWebBuild(directory, build.web, profile, npmLock, corePackages);
     requireWebEntry(directory, build.web, profile);
     const { requireCorePackagePin } = fromRental('@rental-os/core-contracts/install');
     const { rentalHostLegacyApiRoutes } = fromRental(publicAi ? './dist-ai/openapi.js' : './dist/openapi.js');

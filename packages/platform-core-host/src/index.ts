@@ -22,8 +22,8 @@ export * from "./platform-core-http";
 export * from "./empty-catalogue";
 export * from "./platform-core-audit";
 export * from "./platform-core-permissions";
-export * from "./mysql-structure";
-export * from "./mysql-physical";
+export * from "./postgres-structure";
+export * from "./postgres-physical";
 export * from "./core-package-ports";
 export * from "./core-package-http";
 export * from "./platform-core-package-management";
@@ -35,4 +35,4 @@ export * from "./core-package-assembly";
 export * from "./core-package-deployment";
 export * from "./core-packages/openapi";
 
-export { readMysqlHistory, type MysqlHistoryObservation, type MysqlHistoryRow } from "./mysql-history";
+export { readPostgresHistory, type PostgresHistoryObservation, type PostgresHistoryRow } from "./postgres-history";

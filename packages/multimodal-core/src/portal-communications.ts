@@ -101,7 +101,8 @@ export function createPortalEventSource<Tx>(input: { version: string; repository
           ? await store.portal.version("content", value.id, previous.publishedRevision) : undefined;
         if (!published) throw new Error("原撤回发布版本缺失"); basis = published;
       }
-      return store.communications.newsRecipients(basis.categoryId);
+      // 同一 Native 的原订阅参加者核对索引及修订；候选仍须通过原队列逐收件人复权。
+      return store.publishing.newsSubscribers(basis.categoryId);
     }
   };
 }

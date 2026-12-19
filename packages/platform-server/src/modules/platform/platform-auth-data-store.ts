@@ -32,8 +32,8 @@ export interface StoredPlatformUser {
 }
 type UserRolesInclude = {
   organization: true;
-  role: { include: { permissions: { include: { permission: true } } } };
-  roleAssignments: { include: { role: { include: { permissions: { include: { permission: true } } } } } };
+  role: { include: { permissions: { orderBy?: { permissionId: "asc" }; include: { permission: true } } } };
+  roleAssignments: { orderBy?: { roleId: "asc" }; include: { role: { include: { permissions: { orderBy?: { permissionId: "asc" }; include: { permission: true } } } } } };
 };
 type StoredUserWrite = { lastLoginAt?: Date; passwordHash?: string; mustChangePassword?: boolean;
   needsTenantOnboarding?: boolean; passwordChangedAt?: Date; tokenVersion?: { increment: number } };

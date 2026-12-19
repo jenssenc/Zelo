@@ -315,7 +315,7 @@ assert.equal(
 // 券状态机（锁定→核销→释放）是业务状态，仍在内存，这里继续断言。
 // 但订单本体已随 RC-01 阶段 3 迁入数据库：core.createOrder 会先查可用量，
 // 而吸收式 stub 没有库存事实，必然判定库存不足。券操作只需要一个订单标识，
-// 因此这里用合成 id 驱动，订单生命周期本身由 E2E 第 9/11/12 节对真实 MySQL 验证。
+// 因此这里用合成 id 驱动，订单生命周期本身由 E2E 第 9/11/12 节对真实 PostgreSQL 验证。
 const orderId = "order_coupon_flow_test";
 let storedQuote = structuredClone(quote);
 business.factStore.findQuote = async (tenant, id) => tenant === tenantId && id === storedQuote.id ? structuredClone(storedQuote) : undefined;
@@ -345,7 +345,7 @@ assert.equal((await business.listBenefitAccounts(tenantId, (await context()), "m
 // 奖励幂等已改为以数据库为准（RC-04）：判重查 rental_reward_ledger_entries 的
 // (tenantId, idempotencyKey) 唯一约束与派生子键前缀，而这里注入的是吸收式 stub（读返回空）。
 // 在 stub 上断言幂等只会测到"重写了一遍查询逻辑的假实现"，因此该断言迁至
-// tests/mysql-e2e.test.cjs 第 42 节，用"重启清空内存后同键再发"证伪内存判重。
+// tests/postgres-e2e.test.cjs 第 42 节，用"重启清空内存后同键再发"证伪内存判重。
 await business.reverseReward(tenantId, (await context()), reward[0].id, "测试撤销");
 assert.equal((await business.listRewards(tenantId, (await context())))[0].status, "reversed");
 assert.equal((await business.listBenefitAccounts(tenantId, (await context()), "member_001"))[0].pointsBalance, 0, "reversing a reward must reverse the applied benefit");

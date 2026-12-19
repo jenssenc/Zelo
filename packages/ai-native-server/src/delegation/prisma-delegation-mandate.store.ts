@@ -57,8 +57,8 @@ async function locked(tx: Database, key: ReturnType<typeof coordinates>) {
   if ('$transaction' in tx) throw Error('AI_DELEGATION_TRANSACTION_REQUIRED');
   // A current read is required even after earlier snapshot reads in the same transaction.
   const rows = await tx.$queryRaw<Row[]>`
-    SELECT id, tenantId, module, versionNo, status, content FROM SystemParameterSet
-    WHERE id = ${key.id} AND tenantId = ${key.tenantId} FOR UPDATE`;
+    SELECT id, "tenantId", module, "versionNo", status, content FROM "SystemParameterSet"
+    WHERE id = ${key.id} AND "tenantId" = ${key.tenantId} FOR UPDATE`;
   if (!rows.length) return null;
   const row = rows[0];
   if (rows.length !== 1 || row.id !== key.id || row.tenantId !== key.tenantId
@@ -157,13 +157,13 @@ export function createPrismaDelegationMandateStore<Tx extends Database>(input: {
       const rows = await tx.systemParameterSet.findMany({
         where: { tenantId: tenant, status: 'EFFECTIVE', module: { startsWith: 'ai-delegation-head:' },
           id: { gt: anchor }, AND: [
-            { content: { path: '$.schema', equals: 'delegation-head-1' } },
-            { content: { path: '$.mandate.principal.userId', equals: actor.subjectId } },
-            { content: { path: '$.mandate.principal.audience', equals: actor.audience } },
-            { content: { path: '$.mandate.presetRef.coreId', equals: coreId } },
-            { OR: statuses.map(status => ({ content: { path: '$.mandate.status', equals: status } })) },
-            { content: { path: '$.mandate.scope', equals: json(scope) } },
-            ...(preset ? [{ content: { path: '$.mandate.presetRef', equals: json(preset) } }] : [])
+            { content: { path: ['schema'], equals: 'delegation-head-1' } },
+            { content: { path: ['mandate', 'principal', 'userId'], equals: actor.subjectId } },
+            { content: { path: ['mandate', 'principal', 'audience'], equals: actor.audience } },
+            { content: { path: ['mandate', 'presetRef', 'coreId'], equals: coreId } },
+            { OR: statuses.map(status => ({ content: { path: ['mandate', 'status'], equals: status } })) },
+            { content: { path: ['mandate', 'scope'], equals: json(scope) } },
+            ...(preset ? [{ content: { path: ['mandate', 'presetRef'], equals: json(preset) } }] : [])
           ] },
         take: limit, orderBy: { id: 'asc' }, select: { id: true, module: true, content: true, versionNo: true }
       });

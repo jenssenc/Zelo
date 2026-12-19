@@ -8,10 +8,7 @@ import type {
   SendMockNotificationRequest
 } from "@rental-os/platform-contracts/notifications";
 import { requireRequestTenantId } from "../../common/request-identity";
-import type { PlatformAuthTransaction, PlatformJsonValue } from "../platform/platform-auth-data-store";
-
-const automationTemplate = "automation-in-app-1";
-const notificationLogLimit = 80;
+import type { PlatformJsonValue } from "../platform/platform-auth-data-store";
 
 type AdapterLogInput = Omit<AdapterLogSummary, "id" | "createdAt">;
 type NotificationJsonObject = { [key: string]: PlatformJsonValue | undefined };
@@ -104,7 +101,7 @@ export interface NotificationLedgerDataStore {
   };
   notificationSendLog: {
     findMany(query: {
-      where: { tenantId: string; OR?: Array<{ templateCode: null | { not: string } }> };
+      where: { tenantId: string };
       orderBy: { createdAt: "desc" };
       take: number;
     }): PromiseLike<StoredNotificationLog[]>;
@@ -154,8 +151,6 @@ export interface NotificationLedgerDataStore {
 export interface NotificationLedgerRepositoryOptions {
   defaultTemplates(tenantId: string): readonly NotificationTemplateSummary[];
   defaultOperator: string;
-  /** MySQL 采用字节比较，保留编号大小写不同的历史模板。 */
-  mysqlLogReader?: Pick<PlatformAuthTransaction, "$queryRaw">;
 }
 
 const MOCK_NOTIFICATION_MESSAGE = "MVP 阶段未调用真实短信、邮件或 APP 推送。";
@@ -179,11 +174,11 @@ export class NotificationLedgerApplication {
   }
 
   async listNotificationLogs() {
-    const tenantId = requireRequestTenantId();
-    const rows = this.participants.usePersistentStorage()
-      ? await this.participants.storage.listNotificationLogs(tenantId)
-      : this.memoryNotificationLogsForTenant(tenantId);
-    return rows.filter(row => row.templateCode !== automationTemplate);
+    if (this.participants.usePersistentStorage()) {
+      return (await this.participants.storage.listNotificationLogs(requireRequestTenantId()))
+        .filter(row => row.templateCode !== "automation-in-app-1");
+    }
+    return this.memoryNotificationLogsForTenant(requireRequestTenantId()).filter(row => row.templateCode !== "automation-in-app-1");
   }
 
   async sendMockNotification(input: SendMockNotificationRequest) {
@@ -202,13 +197,12 @@ export class NotificationLedgerApplication {
       throw new BadRequestException("业务对象类型不能为空");
     }
 
-    const persistent = this.participants.usePersistentStorage();
-    const log = persistent
+    const log = this.participants.usePersistentStorage()
       ? await this.participants.storage.recordNotification(input, requireRequestTenantId())
       : this.createMemoryNotificationLog(input);
 
     // 原通知登记与适配日志分步写入，日志失败继续传播，已登记的通知事实仍在原台账中。
-    await this.writeAdapterLog({
+    await this.recordAdapterLog({
       provider: "mock-notification-adapter",
       capability: inferNotificationCapability(input.channels),
       operation: "send_notification",
@@ -226,7 +220,7 @@ export class NotificationLedgerApplication {
         notificationLogId: log.id,
         message: MOCK_NOTIFICATION_MESSAGE
       }
-    }, persistent);
+    });
     return log;
   }
 
@@ -238,11 +232,7 @@ export class NotificationLedgerApplication {
   }
 
   async recordAdapterLog(input: AdapterLogInput) {
-    return this.writeAdapterLog(input, this.participants.usePersistentStorage());
-  }
-
-  private async writeAdapterLog(input: AdapterLogInput, persistent: boolean) {
-    if (persistent) {
+    if (this.participants.usePersistentStorage()) {
       return this.participants.storage.recordAdapterLog(input, requireRequestTenantId());
     }
     const row: AdapterLogSummary = {
@@ -259,9 +249,19 @@ export class NotificationLedgerApplication {
     const now = new Date().toISOString();
     const row: NotificationSendLogSummary = {
       id: `notify_${shortId()}`,
-      ...notificationFields(input, this.participants.defaultOperator),
+      templateCode: input.templateCode,
+      businessType: input.businessType,
+      businessId: input.businessId,
+      targetType: input.targetType,
+      targetName: input.targetName,
+      targetMasked: input.targetMasked,
+      channels: input.channels,
+      provider: "mock-notification-adapter",
+      status: "mock_success",
       sentAt: now,
-      createdAt: now
+      createdAt: now,
+      requestJson: notificationRequestJson(input, this.participants.defaultOperator),
+      responseJson: { externalCallSkipped: true, message: MOCK_NOTIFICATION_MESSAGE }
     };
     this.memoryNotificationLogsForTenant(tenantId).unshift(row);
     return row;
@@ -300,14 +300,32 @@ export class NotificationLedgerRepository {
   async ensureDefaultNotificationTemplates(tenantId: string) {
     requireLedgerTenant(tenantId);
     const templates = this.options.defaultTemplates(tenantId);
-    await Promise.all(templates.map(({ id, code, name, category, trigger, channels, content, enabled }) => {
-      const fields = { name, category, trigger, channels, content, enabled };
-      return this.database.notificationTemplate.upsert({
-        where: { tenantId_code: { tenantId, code } },
-        update: fields,
-        create: { id, tenantId, code, ...fields }
-      });
-    }));
+    await Promise.all(
+      templates.map((template) =>
+        this.database.notificationTemplate.upsert({
+          where: { tenantId_code: { tenantId, code: template.code } },
+          update: {
+            name: template.name,
+            category: template.category,
+            trigger: template.trigger,
+            channels: template.channels,
+            content: template.content,
+            enabled: template.enabled
+          },
+          create: {
+            id: template.id,
+            tenantId,
+            code: template.code,
+            name: template.name,
+            category: template.category,
+            trigger: template.trigger,
+            channels: template.channels,
+            content: template.content,
+            enabled: template.enabled
+          }
+        })
+      )
+    );
   }
 
   async listNotificationTemplates(tenantId: string): Promise<NotificationTemplateSummary[]> {
@@ -321,20 +339,13 @@ export class NotificationLedgerRepository {
 
   async listNotificationLogs(tenantId: string): Promise<NotificationSendLogSummary[]> {
     requireLedgerTenant(tenantId);
-    const reader = this.options.mysqlLogReader;
-    const rows = reader ? await reader.$queryRaw<StoredNotificationLog[]>`
-      SELECT id, templateCode, businessType, businessId, targetType, targetName, targetMasked,
-        channels, provider, status, sentAt, createdAt, requestJson, responseJson
-      FROM NotificationSendLog
-      WHERE tenantId = ${tenantId}
-        AND (templateCode IS NULL OR CAST(templateCode AS BINARY) <> CAST(${automationTemplate} AS BINARY))
-      ORDER BY createdAt DESC LIMIT ${notificationLogLimit}`
-      : await this.database.notificationSendLog.findMany({
-        where: { tenantId, OR: [{ templateCode: null }, { templateCode: { not: automationTemplate } }] },
-        orderBy: { createdAt: "desc" }, take: notificationLogLimit
-      });
+    const rows = await this.database.notificationSendLog.findMany({
+      where: { tenantId },
+      orderBy: { createdAt: "desc" },
+      take: 80
+    });
     // 自动化站内内容只从当前收件人和原对象ACL的专用inbox读取。
-    return rows.filter(row => row.templateCode !== automationTemplate).map(toNotificationLogSummary);
+    return rows.filter(row => row.templateCode !== "automation-in-app-1").map(toNotificationLogSummary);
   }
 
   async recordNotification(
@@ -347,7 +358,17 @@ export class NotificationLedgerRepository {
       data: {
         id: `notify_${cryptoRandomId()}`,
         tenantId,
-        ...notificationFields(input, this.options.defaultOperator),
+        templateCode: input.templateCode,
+        businessType: input.businessType,
+        businessId: input.businessId,
+        targetType: input.targetType,
+        targetName: input.targetName,
+        targetMasked: input.targetMasked,
+        channels: input.channels,
+        provider: "mock-notification-adapter",
+        status: "mock_success",
+        requestJson: notificationRequestJson(input, this.options.defaultOperator),
+        responseJson: { externalCallSkipped: true, message: MOCK_NOTIFICATION_MESSAGE },
         sentAt: now
       }
     });
@@ -385,14 +406,14 @@ export class NotificationLedgerRepository {
   }
 }
 
-function notificationFields(input: SendMockNotificationRequest, defaultOperator: string) {
-  const { templateCode, businessType, businessId, targetType, targetName, targetMasked, channels } = input;
+function notificationRequestJson(
+  input: SendMockNotificationRequest,
+  defaultOperator: string
+): NotificationJsonObject {
   return {
-    templateCode, businessType, businessId, targetType, targetName, targetMasked, channels,
-    provider: "mock-notification-adapter",
-    status: "mock_success",
-    requestJson: { templateCode, variables: input.variables ?? {}, operator: input.operator ?? defaultOperator },
-    responseJson: { externalCallSkipped: true, message: MOCK_NOTIFICATION_MESSAGE }
+    templateCode: input.templateCode,
+    variables: input.variables ?? {},
+    operator: input.operator ?? defaultOperator
   };
 }
 

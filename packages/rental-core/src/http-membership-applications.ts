@@ -1,6 +1,6 @@
 /** Rental会员HTTP只消费已装配业务实例；注册别名本身不授予会员或企业访问权限。 */
-import type { MembershipService } from "./mysql-membership";
-import type { EnterprisePortalService } from "./mysql-enterprise-portal";
+import type { MembershipService } from "./postgres-membership";
+import type { EnterprisePortalService } from "./postgres-enterprise-portal";
 
 export type RentalMembershipHttpApplication = Pick<MembershipService, keyof MembershipService>;
 export type RentalEnterprisePortalHttpApplication = Pick<EnterprisePortalService,

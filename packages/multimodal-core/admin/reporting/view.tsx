@@ -1,9 +1,8 @@
 /** 报表显示原Core值、时间口径及可追溯组成行；缺项不会渲染为零或虚构图形。 */
-import { Alert, ListSection, Select, Table, useCoreRequest } from "@rental-os/platform-admin/core";
+import { Alert, Button, ListSection, Select, Table, useCoreRequest } from "@rental-os/platform-admin/core";
 import { useMultimodalListState } from "../transport-resources/shared";
 import { RecordDetailStack, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
 import type { ReportOutput } from "../../src/reporting/contracts";
-import { columnRole, RowAction, RowActions, shortAt, ShortCode, TabularText } from "../list-ui";
 import { reportTime, sourceNames, useReportingNavigation } from "./shared";
 import { ReportingChart } from "./charts";
 const displayTerms = new Map(Object.entries({ road: "公路", rail: "铁路", air: "航空", water: "水运", transfer: "中转", active: "已生效",
@@ -47,61 +46,39 @@ export function ReportingOutput({ value }: { value: ReportOutput }) {
       {metric.missing.length > 0 && <Alert type="warning" title="指标缺项" description={metric.missing.join("；")} />}
       <ReportingChart metric={metric} aggregates={value.aggregates} query={value.query} />
       {value.aggregates.some(row => row.metricId === metric.id) && <Table rowKey="key" dataSource={value.aggregates.filter(row => row.metricId === metric.id)} pagination={{ pageSize: 10 }} columns={[
-        { title: "按业务时区或地区归集", dataIndex: "label", ...columnRole.primary(200) },
-        { title: "汇总值", key: "value", ...columnRole.code(128), render: (_, row) => <TabularText>{row.value === null ? "待核" : `${row.value} ${row.unit}`}</TabularText> },
-        { title: "组成条数", dataIndex: "samples", ...columnRole.compact(88), render: value => <TabularText>{value}</TabularText> },
-        { title: "缺项", dataIndex: "missing", ...columnRole.text(160), render: missing => missing.join("；") || "—" },
-        { title: "原记录", ...columnRole.actions(112), render: (_, row) => row.references.length ? <RowActions>{row.references.map(reference => <RowAction key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`}
-          onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原记录</RowAction>)}</RowActions> : "—" }
+        { title: "按业务时区或地区归集", dataIndex: "label" }, { title: "汇总值", key: "value", render: (_, row) => row.value === null ? "待核" : `${row.value} ${row.unit}` },
+        { title: "组成条数", dataIndex: "samples" }, { title: "缺项", dataIndex: "missing", render: missing => missing.join("；") },
+        { title: "原记录", key: "source", render: (_, row) => row.references.map(reference => <Button key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`}
+          onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原记录</Button>) }
       ]} />}
-      <Table rowKey="key" dataSource={metric.rows} pagination={{ pageSize: 10 }} columns={[
-        { title: "组成记录", dataIndex: "label", ...columnRole.primary(180) },
-        { title: "原值", key: "amount", ...columnRole.code(124), render: (_, row) => <TabularText>{row.value === null ? "待核" : `${row.value} ${row.unit}`}</TabularText> },
-        { title: "时间", dataIndex: "at", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
-        { title: "区域", dataIndex: "region", ...columnRole.compact(96), render: value => value || "—" },
-        { title: "依据", key: "facts", ...columnRole.text(220), render: (_, row) => row.facts.map(item => `${item.label}：${/方式|状态|类型/.test(item.label) ? term(item.value) : item.value ?? "待核"}`).join("；") },
-        { title: "原记录", ...columnRole.actions(112), render: (_, row) => row.references.length ? <RowActions>{row.references.map(reference => <RowAction key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`} onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}),
-          enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看{sourceNames[reference.kind] ?? "记录"}</RowAction>)}</RowActions> : "—" }
+      <Table rowKey="key" dataSource={metric.rows} pagination={{ pageSize: 10 }} columns={[{ title: "组成记录", dataIndex: "label" },
+        { title: "原值", key: "amount", render: (_, row) => row.value === null ? "待核" : `${row.value} ${row.unit}` }, { title: "时间", dataIndex: "at", render: stamp => stamp ? time(stamp) : "—" }, { title: "区域", dataIndex: "region" },
+        { title: "依据", key: "facts", render: (_, row) => row.facts.map(item => `${item.label}：${/方式|状态|类型/.test(item.label) ? term(item.value) : item.value ?? "待核"}`).join("；") },
+        { title: "原记录", key: "source", render: (_, row) => row.references.map(reference => <Button key={`${reference.enterpriseId}:${reference.kind}:${reference.id}:${reference.version}`} onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}),
+          enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看{sourceNames[reference.kind] ?? "记录"}</Button>) }
       ]} /></ListSection>)}
     {display.group === "capacity" && <ListSection title="四方式与中转能力"><Table rowKey={row => `${row.mode}:${row.resourceId}:${row.unit}:${row.window.from}`} dataSource={value.capacities} pagination={{ pageSize: 10 }} columns={[
-      { title: "方式", dataIndex: "mode", ...columnRole.compact(84), render: value => term(value) },
-      { title: "资源", dataIndex: "resourceId", ...columnRole.code(148), render: value => <ShortCode value={value} /> },
-      { title: "单位", dataIndex: "unit", ...columnRole.compact(80) },
-      { title: "扣停用后额定能力", dataIndex: "supply", ...columnRole.compact(128), render: value => <TabularText>{value ?? "待核"}</TabularText> },
-      { title: "确认占用", dataIndex: "occupied", ...columnRole.compact(96), render: value => <TabularText>{value ?? "待核"}</TabularText> },
-      { title: "利用率", dataIndex: "utilization", ...columnRole.compact(88), render: value => <TabularText>{value === null ? "不计算" : `${value}%`}</TabularText> },
-      { title: "缺项", dataIndex: "missing", ...columnRole.primary(180), render: value => value.join("；") || "—" }
+      { title: "方式", dataIndex: "mode", render: value => term(value) }, { title: "资源", dataIndex: "resourceId" }, { title: "单位", dataIndex: "unit" }, { title: "扣停用后额定能力", dataIndex: "supply", render: value => value ?? "待核" },
+      { title: "确认占用", dataIndex: "occupied", render: value => value ?? "待核" }, { title: "利用率", dataIndex: "utilization", render: value => value === null ? "不计算" : `${value}%` },
+      { title: "缺项", dataIndex: "missing", render: value => value.join("；") }
     ]} /></ListSection>}
     {display.group === "trips" && <ListSection title="共享趟次空载与实际消耗"><Table rowKey="mode" dataSource={value.trips} pagination={false} columns={[
-      { title: "运输方式", dataIndex: "mode", ...columnRole.compact(88), render: value => term(value) },
-      { title: "已结束趟次", dataIndex: "finishedTrips", ...columnRole.compact(96), render: value => <TabularText>{value}</TabularText> },
-      { title: "装载可核", dataIndex: "verifiedLoadingTrips", ...columnRole.compact(88), render: value => <TabularText>{value}</TabularText> },
-      { title: "全程空载", dataIndex: "emptyTrips", ...columnRole.compact(88), render: value => <TabularText>{value}</TabularText> },
-      { title: "空载率", dataIndex: "emptyTripRate", ...columnRole.compact(96), render: amount => <TabularText>{amount === null ? "无可比数据" : `${amount}%`}</TabularText> },
-      { title: "装载未齐", dataIndex: "unknownLoadingTrips", ...columnRole.compact(88), render: value => <TabularText>{value}</TabularText> },
-      { title: "空驶里程", dataIndex: "knownEmptyDistanceKm", ...columnRole.compact(96), render: amount => <TabularText>{amount === null ? "待核" : `${amount} km`}</TabularText> },
-      { title: "实际消耗", key: "consumption", ...columnRole.text(140), render: (_, row) => <TabularText>{row.consumption.map(value => `${value.quantity ?? "待核"} ${value.unit}`).join("；") || "—"}</TabularText> },
-      { title: "缺项", dataIndex: "missing", ...columnRole.primary(160), render: missing => missing.join("；") || "—" },
-      { title: "原趟次", ...columnRole.actions(104), render: (_, row) => row.references.length ? <RowActions>{row.references.map(reference => <RowAction key={reference.id} onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原趟次</RowAction>)}</RowActions> : "—" }
+      { title: "运输方式", dataIndex: "mode", render: value => term(value) }, { title: "期间已结束趟次", dataIndex: "finishedTrips" }, { title: "装载可核趟次", dataIndex: "verifiedLoadingTrips" },
+      { title: "全程空载趟次", dataIndex: "emptyTrips" }, { title: "空载趟次率", dataIndex: "emptyTripRate", render: amount => amount === null ? "无可比数据" : `${amount}%` },
+      { title: "装载未齐趟次", dataIndex: "unknownLoadingTrips" }, { title: "可核空驶里程", dataIndex: "knownEmptyDistanceKm", render: amount => amount === null ? "待核" : `${amount}公里` },
+      { title: "原单位实际消耗", key: "consumption", render: (_, row) => row.consumption.map(value => `${value.quantity ?? "待核"} ${value.unit}`).join("；") },
+      { title: "缺项", dataIndex: "missing", render: missing => missing.join("；") },
+      { title: "原趟次", key: "references", render: (_, row) => row.references.map(reference => <Button key={reference.id} onClick={() => navigate(params.recordId ? "reporting-report-source" : "reporting-reference", { ...(params.recordId ? { reportId: params.recordId, reportEnterpriseId: params.enterpriseId } : {}), enterpriseId: reference.enterpriseId, kind: reference.kind, recordId: reference.id, version: reference.version })}>查看原趟次</Button>) }
     ]} /></ListSection>}
     {display.group === "modes" && <ListSection title="分段与中转周期报告"><Table rowKey="key" dataSource={[...value.modeRows, ...value.transferRows]} pagination={{ pageSize: 10 }} columns={[
-      { title: "原任务", dataIndex: "label", render: (label: string) => label.replace(/^(road|rail|water|air|transfer)(?=分段实际运输)/, mode => term(mode)), ...columnRole.primary(180) },
-      { title: "处理量", key: "value", ...columnRole.code(124), render: (_, row) => <TabularText>{row.value === null ? "待核" : `${row.value} ${row.unit}`}</TabularText> },
-      { title: "实际时点", dataIndex: "at", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
-      { title: "时效、容量及消耗", key: "facts", ...columnRole.text(240), render: (_, row) => row.facts.map(item => `${item.label}：${/方式|状态|类型/.test(item.label) ? term(item.value) : item.value ?? "待核"}`).join("；") }
+      { title: "原任务", dataIndex: "label", render: (label: string) => label.replace(/^(road|rail|water|air|transfer)(?=分段实际运输)/, mode => term(mode)) }, { title: "处理量", key: "value", render: (_, row) => row.value === null ? "待核" : `${row.value} ${row.unit}` },
+      { title: "实际时点", dataIndex: "at", render: stamp => stamp ? time(stamp) : "—" }, { title: "时效、容量及消耗", key: "facts", render: (_, row) => row.facts.map(item => `${item.label}：${/方式|状态|类型/.test(item.label) ? term(item.value) : item.value ?? "待核"}`).join("；") }
     ]} /></ListSection>}
     {display.group === "performance" && <ListSection title="司机与承运商绩效"><Table rowKey={row => `${row.enterpriseId}:${row.subjectKind}:${row.subjectId}`} dataSource={value.performance} pagination={{ pageSize: 10 }} columns={[
-      { title: "企业", dataIndex: "enterpriseId", ...columnRole.code(132), render: value => <ShortCode value={value} /> },
-      { title: "对象", dataIndex: "subjectId", ...columnRole.code(132), render: value => <ShortCode value={value} /> },
-      { title: "类型", dataIndex: "subjectKind", ...columnRole.compact(80), render: value => term(value) },
-      { title: "样本", dataIndex: "sampleCount", ...columnRole.compact(72), render: value => <TabularText>{value}</TabularText> },
-      { title: "准时率", dataIndex: "onTimeRate", ...columnRole.compact(84), render: value => <TabularText>{value === null ? "待核" : `${value}%`}</TabularText> },
-      { title: "完成率", dataIndex: "completionRate", ...columnRole.compact(84), render: value => <TabularText>{value === null ? "待核" : `${value}%`}</TabularText> },
-      { title: "安全事件", dataIndex: "confirmedSafetyEvents", ...columnRole.compact(84), render: value => <TabularText>{value}</TabularText> },
-      { title: "货损", dataIndex: "confirmedDamageEvents", ...columnRole.compact(72), render: value => <TabularText>{value}</TabularText> },
-      { title: "均评", dataIndex: "averageRating", ...columnRole.compact(72), render: value => <TabularText>{value ?? "—"}</TabularText> },
-      { title: "综合分", dataIndex: "weightedScore", ...columnRole.compact(84), render: value => <TabularText>{value ?? "待核"}</TabularText> },
-      { title: "权重与缺项", key: "weights", ...columnRole.primary(180), render: (_, row) => `${row.weights ? JSON.stringify(row.weights) : "尚未配置权重"} ${row.missing.join("；")}` }
+      { title: "企业", dataIndex: "enterpriseId" }, { title: "对象", dataIndex: "subjectId" }, { title: "类型", dataIndex: "subjectKind", render: value => term(value) }, { title: "样本数", dataIndex: "sampleCount" },
+      { title: "准时率", dataIndex: "onTimeRate", render: value => value === null ? "待核" : `${value}%` }, { title: "完成率", dataIndex: "completionRate", render: value => value === null ? "待核" : `${value}%` },
+      { title: "已核安全事件", dataIndex: "confirmedSafetyEvents" }, { title: "已核货损", dataIndex: "confirmedDamageEvents" }, { title: "平均评价", dataIndex: "averageRating" },
+      { title: "综合分", dataIndex: "weightedScore", render: value => value ?? "待核" }, { title: "权重与缺项", key: "weights", render: (_, row) => `${row.weights ? JSON.stringify(row.weights) : "尚未配置权重"} ${row.missing.join("；")}` }
     ]} /></ListSection>}
   </RecordDetailStack>;
 }

@@ -1,12 +1,21 @@
 /** 客户需求、互斥份额与获权询价；平台分派仅建立询价对象，不接受报价或替客户拆单。 */
+import { assertOperationsEnterprises } from "../reporting/operations/access";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { AssignInquiry, DemandSchema, DemandShareSchema, InquiryTargetSchema, SaveDemand, SplitDemandShare, SubmitDemand, WithdrawDemand,
-  type Demand, type DemandShare, type InquiryTarget, type OrderDocument } from "./contracts";
+  type Demand, type DemandShare, type InquiryTarget, type OrderDocument, type OrdersReceipt } from "./contracts";
 import type { OrdersContext } from "./ports";
-import { expectedOrderRevision, orderConflict, OrdersWorkflow } from "./context";
+import { expectedOrderRevision, orderConflict, ordersOperationFingerprint, OrdersWorkflow } from "./context";
+import { MultimodalError } from "../contracts";
+import type { DemandAddressSnapshots } from "./address-selection";
 import { validateDemandPayload, validateDemandSplit } from "./rules";
 import { retireShareQuotesIn } from "./quote-retirement";
 import { resolveDemandAddressesIn } from "./addresses";
+
+export interface DemandSubmissionPreparation {
+  demand: Demand; payload: Demand["payload"]; addressSnapshots?: DemandAddressSnapshots;
+  targetEnterprise: { id: string; revision: number; state: "active" } | null;
+  serviceRoute: { id: string; revision: number; publishedVersion: number; state: string; versionRevision: number; enterpriseId: string | null } | null;
+}
 
 export class OrdersDemands {
   constructor(private readonly workflow: OrdersWorkflow) {}
@@ -42,19 +51,39 @@ export class OrdersDemands {
       return workflow.result(context, parsed.operationId, "save_demand", null, value.requesterUserId, [{ kind: "demand", value }]);
     });
   }
+  /** 准备和普通提交共用真实草稿、地址和公开询价对象；只读不建立份额、询价或操作收据。 */
+  async prepareSubmissionIn(context: OrdersContext, id: string, input: unknown): Promise<DemandSubmissionPreparation> {
+    const parsed = SubmitDemand.parse(input), workflow = this.workflow;
+    workflow.context(context.principal, context);
+    const demand = await workflow.get(context, "demand", id); workflow.customer(context, demand.requesterUserId); expectedOrderRevision(demand, parsed.expectedRevision);
+    if (demand.state !== "draft" || (await context.store.orders.shares(id)).length) orderConflict("需求已提交或已有份额，不能重新提交");
+    const resolved = await resolveDemandAddressesIn(workflow, context, demand.payload, undefined, demand.addressSnapshots), payload = validateDemandPayload(resolved.payload);
+    let serviceRoute: DemandSubmissionPreparation["serviceRoute"] = null, targetEnterprise: DemandSubmissionPreparation["targetEnterprise"] = null;
+    if (payload.kind === "transport" && payload.serviceRoute) {
+      const route = await context.store.transportResources.get(payload.serviceRoute.id), version = await context.store.transportResources.version(payload.serviceRoute);
+      if (!route || !version || route.kind !== "service_route" || route.publishedVersion !== payload.serviceRoute.version || version.state !== "published"
+        || !parsed.targetEnterpriseId || route.enterpriseId !== parsed.targetEnterpriseId) orderConflict("企业服务线路须引用当前公开版本并向原提供企业询价");
+      serviceRoute = { id: route!.id, revision: route!.revision, publishedVersion: payload.serviceRoute.version, state: route!.state,
+        versionRevision: version!.revision, enterpriseId: route!.enterpriseId };
+    }
+    if (parsed.targetEnterpriseId) {
+      const target = await context.store.find(parsed.targetEnterpriseId);
+      if (!target || target.tenantId !== context.access.tenantId || target.state !== "active") orderConflict("只能询价当前已开通的真实企业");
+      targetEnterprise = { id: target!.id, revision: target!.revision, state: "active" };
+    }
+    workflow.customer(context, demand.requesterUserId);
+    return { demand, payload, ...(resolved.addressSnapshots ? { addressSnapshots: resolved.addressSnapshots } : {}), targetEnterprise, serviceRoute };
+  }
+  prepareSubmission(principal: CorePrincipal, id: string, input: unknown): Promise<DemandSubmissionPreparation> {
+    return this.workflow.execution.run({ principal, permission: "orders:self", purpose: "business" }, (store, access) =>
+      this.prepareSubmissionIn(this.workflow.context(principal, { store, access }), id, input));
+  }
   submit(principal: CorePrincipal, id: string, input: unknown) {
     const parsed = SubmitDemand.parse(input), workflow = this.workflow;
     return workflow.change(principal, "orders:self", "submit_demand", id, parsed, true, async context => {
-      const previous = await workflow.get(context, "demand", id); workflow.customer(context, previous.requesterUserId); expectedOrderRevision(previous, parsed.expectedRevision);
-      if (previous.state !== "draft" || (await context.store.orders.shares(id)).length) orderConflict("需求已提交或已有份额，不能重新提交");
-      const resolved = await resolveDemandAddressesIn(workflow, context, previous.payload, undefined, previous.addressSnapshots), payload = validateDemandPayload(resolved.payload);
-      if (payload.kind === "transport" && payload.serviceRoute) {
-        const route = await context.store.transportResources.get(payload.serviceRoute.id), version = await context.store.transportResources.version(payload.serviceRoute);
-        if (!route || !version || route.kind !== "service_route" || route.publishedVersion !== payload.serviceRoute.version || version.state !== "published"
-          || !parsed.targetEnterpriseId || route.enterpriseId !== parsed.targetEnterpriseId) orderConflict("企业服务线路须引用当前公开版本并向原提供企业询价");
-      }
+      const { demand: previous, payload, addressSnapshots } = await this.prepareSubmissionIn(context, id, parsed);
       const value = DemandSchema.parse({ ...previous, ...workflow.stamp(context, previous), state: parsed.targetEnterpriseId ? "assigned" : "submitted",
-        payload, ...(resolved.addressSnapshots ? { addressSnapshots: resolved.addressSnapshots } : {}),
+        payload, ...(addressSnapshots ? { addressSnapshots } : {}),
         evidence: parsed.evidence, submittedAt: workflow.clock().toISOString() });
       await context.store.orders.save({ kind: "demand", value }, previous.revision);
       const lines = payload.kind === "transport" ? payload.cargo : payload.services;
@@ -68,10 +97,41 @@ export class OrdersDemands {
       await workflow.event(context, receipt, "demand_submitted", parsed.evidence); return receipt;
     });
   }
+  /** 同号恢复只核原主体、命令和历史份额；不重建询价，不要求仍持有Task批准。 */
+  async observeSubmissionIn(context: OrdersContext, id: string, input: unknown): Promise<{ status: "unknown" } | { status: "recorded"; receipt: OrdersReceipt }> {
+    const command = SubmitDemand.parse(input), workflow = this.workflow, demand = await workflow.get(context, "demand", id);
+    workflow.customer(context, demand.requesterUserId);
+    const prior = await context.store.orders.operation(command.operationId);
+    if (prior.status === "absent") return { status: "unknown" as const };
+    if (prior.status !== "recorded" || prior.receipt.actorId !== context.access.userId
+      || prior.receipt.fingerprint !== ordersOperationFingerprint(context.principal, "orders:self", "submit_demand", id, command))
+      throw new MultimodalError("operation_conflict", "原操作号已用于其他办理");
+    await workflow.assertReceipt(context, prior.receipt);
+    const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = prior.receipt, [submitted, share, inquiry] = receipt.records;
+    if (receipt.action !== "submit_demand" || receipt.enterpriseId !== null || receipt.requesterUserId !== demand.requesterUserId
+      || receipt.records.length !== (command.targetEnterpriseId ? 3 : 2) || (receipt.projects?.length ?? 0) !== 0
+      || submitted.kind !== "demand" || submitted.id !== demand.id || submitted.revision !== command.expectedRevision + 1
+      || submitted.state !== (command.targetEnterpriseId ? "assigned" : "submitted") || share.kind !== "share" || share.state !== "open")
+      orderConflict("原提交收据与需求及首份额不一致");
+    const originalShare = await context.store.orders.version("share", share.id, share.revision);
+    if (!originalShare || originalShare.demandId !== demand.id || originalShare.parentShareId !== null) orderConflict("原提交缺少本需求准确首份额");
+    if (command.targetEnterpriseId) {
+      const originalInquiry = inquiry?.kind === "inquiry" ? await context.store.orders.version("inquiry", inquiry.id, inquiry.revision) : undefined;
+      if (!originalInquiry || originalInquiry.demandId !== demand.id || originalInquiry.shareId !== share.id || originalInquiry.enterpriseId !== command.targetEnterpriseId
+        || inquiry.state !== "invited") orderConflict("原提交缺少准确询价企业与首份额关系");
+    }
+    return { status: "recorded" as const, receipt };
+  }
+  observeSubmission(principal: CorePrincipal, id: string, input: unknown) {
+    return this.workflow.execution.run({ principal, permission: "orders:self", purpose: "business" }, (store, access) =>
+      this.observeSubmissionIn(this.workflow.context(principal, { store, access }), id, input));
+  }
   assign(principal: CorePrincipal, shareId: string, input: unknown) {
     const parsed = AssignInquiry.parse(input), workflow = this.workflow;
     return workflow.change(principal, "inquiries:assign", "assign_inquiry", shareId, parsed, true, async context => {
-      workflow.pool(context); await context.store.orders.lockShare(shareId);
+      workflow.pool(context);
+      assertOperationsEnterprises(context.access, parsed.enterpriseIds);
+      await context.store.orders.lockShare(shareId);
       const share = await workflow.get(context, "share", shareId), demand = await workflow.get(context, "demand", share.demandId); expectedOrderRevision(share, parsed.expectedRevision);
       if (share.state !== "open" || !["submitted", "assigned", "partially_accepted"].includes(demand.state)) orderConflict("只能分派当前待成交需求份额");
       const invitations = await this.invite(context, demand, share, parsed.enterpriseIds, parsed.evidence);

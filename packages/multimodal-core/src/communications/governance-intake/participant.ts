@@ -3,7 +3,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { MultimodalError } from "../../contracts";
 import { CommunicationReceipt, SupportCase } from "../contracts";
 import { OperationsCaseDraft, SubmitOperationsCase } from "../../reporting/operations-cases/contracts";
-import { assertOperationsCaseDraft } from "../../reporting/operations-cases/mysql";
+import { assertOperationsCaseDraft } from "../../reporting/operations-cases/postgres";
 import type { OperationsCaseContext, OperationsCaseSources } from "../../reporting/operations-cases/ports";
 import { assertGovernanceContext, createGovernanceIntakeAuthority, governanceContent } from "./authority";
 import type { GovernanceIntakeAuthority } from "./contracts";

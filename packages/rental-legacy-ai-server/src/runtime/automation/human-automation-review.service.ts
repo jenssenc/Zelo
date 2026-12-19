@@ -13,7 +13,7 @@ import { BusinessFailureReadAuthority, type FailureSource } from '../business-ev
 import { BusinessFailureError } from '../business-events/prisma-business-failure-outbox';
 import { aiPersistenceScopeColumns } from '../persistence-scope';
 import { withHumanAutomationTransaction, type HumanAutomationTransactionParticipant } from './human-automation-transactions';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 
 const uuid = z.string().uuid(), revision = z.number().int().min(1).max(4294967293);
 const fence = z.number().int().min(0).max(4294967293);

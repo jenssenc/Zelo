@@ -84,14 +84,19 @@ function write(file, bytes) {
 }
 const encode = value => JSON.stringify(value, null, 2) + '\n';
 function generated(file, value) { write(file, encode(value)); }
-const offline = { DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/zelo_build', PRISMA_SKIP_POSTINSTALL_GENERATE: 'true' };
+const offline = { DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/zelo_build', PRISMA_SKIP_POSTINSTALL_GENERATE: 'true' };
 
-async function ensureClient(mode) {
+async function ensureClient(mode, options = {}) {
   const host = mode === 'platform' ? 'platform-api' : 'rental-api';
-  const input = path.join(root, 'apps', host, 'prisma-development-schema/schema.prisma');
+  const input = path.join(root, 'apps', host, options.schemaPath ?? 'prisma-development-schema/schema.prisma');
   const { compose } = require('./prepare-selected-prisma-schema.cjs');
-  const expected = compose(mode, path.join(root, 'node_modules'));
-  const client = path.join(root, 'apps', host, 'generated/client');
+  const clientRelative = options.clientDir ?? 'generated/client';
+  const client = path.join(root, 'apps', host, clientRelative);
+  let expected = compose(mode, path.join(root, 'node_modules'));
+  if (options.clientDir) {
+    const outputPath = slash(path.relative(path.dirname(input), client));
+    expected = expected.replace(/(generator\s+\w+\s*\{[\s\S]*?\boutput\s*=\s*)"[^"]+"/u, `$1"${outputPath}"`);
+  }
   const { samePrismaSchema } = require('./build-selected-prisma.cjs');
   const schema = path.join(client, 'schema.prisma');
   write(input, expected);
@@ -155,10 +160,10 @@ function buildStages(publicAi, selection) {
     ['packages/shared', 'tsconfig.agent-desktop.json'], ['packages/rental-legacy-ai-data'],
     ['packages/rental-core', 'tsconfig.json', rentalMode], ['packages/rental-core', 'tsconfig.native-clients.json'],
     ['apps/rental-api', 'tsconfig.json', rentalMode],
-    ...(selection.has('crm') ? [['packages/crm-core']] : []),
+    ...(publicAi || selection.has('crm') ? [['packages/ai-native-data'], ['packages/ai-native-server', 'tsconfig.json', 'rental-ai']] : []),
+    ...(selection.has('crm') ? [['packages/crm-core', 'tsconfig.json', 'rental-ai']] : []),
     ...(selection.has('multimodal') ? [['packages/platform-client-contracts'], ['packages/multimodal-core']] : []),
     ...(publicAi ? [
-      ['packages/ai-native-data'], ['packages/ai-native-server', 'tsconfig.json', rentalMode],
       ['packages/rental-ai-adapters', 'tsconfig.json', rentalMode], ['packages/rental-legacy-ai-server', 'tsconfig.json', rentalMode],
       ['apps/rental-api', 'tsconfig.ai.json', rentalMode], ['apps/crm-api', 'tsconfig.rental-collaboration-ai.json', rentalMode],
     ] : [['apps/crm-api', 'tsconfig.rental-collaboration.json', rentalMode]]),
@@ -260,11 +265,14 @@ async function build() {
   const { signature } = sourceBuildInputs(selection), buildInputSha256 = signature();
   const publicClient = await ensureClient('platform');
   const rentalClient = await ensureClient('rental');
+  const rentalAiClient = selection.has('crm')
+    ? await ensureClient('rental-ai-public', { schemaPath: 'prisma-development-schema/ai/schema.prisma', clientDir: 'generated/client-ai' })
+    : undefined;
   for (const [directory, config = 'tsconfig.json', mode] of buildStages(false, selection)) {
     console.log('[源码构建] ' + directory + '/' + config);
     const project = path.join(directory, config);
     if (mode) {
-      const client = mode === 'platform' ? publicClient : rentalClient;
+      const client = mode === 'platform' ? publicClient : mode === 'rental-ai' ? rentalAiClient : rentalClient;
       const compiler = directory === 'apps/crm-api' ? ['scripts/dev-workspace.cjs', 'compile-collaboration'] : ['scripts/build-selected-prisma.cjs'];
       await run([...compiler, '--project', project, '--mode', mode, '--client', client], offline);
     } else await run(['node_modules/typescript/bin/tsc', '-p', project], offline);
@@ -390,12 +398,12 @@ function preparePackages(expectedBuildInputSha256) {
   return receipt;
 }
 function settings(candidateVerifier, web, directory, publicAi) {
-  const { loadProjectEnvironment } = require('../config/environment.cjs');
-  const env = loadProjectEnvironment({ appDirectory: root, mode: 'development' });
+  const { loadProjectEnvironment, validateApiEnvironment } = require('../config/environment.cjs');
+  const env = validateApiEnvironment({ ...loadProjectEnvironment({ appDirectory: root, mode: 'development' }), NODE_ENV: 'development' });
   let database;
   try { database = new URL(env.DATABASE_URL ?? ''); } catch { throw Error('请在根 .env.development.local 配置本机 DATABASE_URL。'); }
-  if (database.protocol !== 'mysql:' || !['localhost', '127.0.0.1', '[::1]'].includes(database.hostname) || database.pathname.length < 2)
-    throw Error('同仓开发须指定本机 MySQL 及数据库名。');
+  if (!['postgres:', 'postgresql:'].includes(database.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(database.hostname) || database.pathname.length < 2)
+    throw Error('同仓开发须指定本机 PostgreSQL 17 及数据库名。');
   const port = (value, fallback) => { const n = Number(value ?? fallback); if (!Number.isInteger(n) || n < 1 || n > 65535) throw Error('开发端口无效'); return n; };
   const apiPort = port(env.API_PORT, 3000), adminPort = port(env.REACT_ADMIN_PORT, 5175);
   if (candidateVerifier && web && apiPort === adminPort) throw Error('固定候选的 API 与后台须使用不同端口。');

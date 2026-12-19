@@ -7,6 +7,7 @@ import { InvoiceBookSchema, InvoiceCorrectionSchema, InvoiceRequestSchema, Resol
   type InvoiceBook, type InvoiceDocument, type InvoiceRequest } from "./contracts";
 import type { InvoiceContext, InvoiceContextRunner } from "./context";
 import { invoiceBookDocument } from "./documents";
+import { matchingHeader } from "./matching";
 import { amountFields, assertInvoiceQuota, invoiceConflict, invoiceHeld, sameInvoiceAmounts, sumInvoiceAmounts, validateInvoiceAmounts } from "./ledger";
 export class InvoiceCorrectionService {
   constructor(private readonly runner: InvoiceContextRunner) {}
@@ -43,7 +44,7 @@ export class InvoiceCorrectionService {
       const quota = await this.available(context, book, document, selection.documentLineId, excludingRequestId);
       assertInvoiceQuota(selection.amounts, quota); validateInvoiceAmounts(selection.amounts, quota.original.tax, true);
       lines.push({ chargeId: charge.id, amounts: selection.amounts, originalAllocationId: null, basis: null,
-        rawOriginal: { bookId, documentId: document.id, line: quota.original, header: document.header } });
+        rawOriginal: { bookId, documentId: document.id, line: quota.original, header: document.header, registeredEnterpriseId: document.registeredEnterpriseId } });
     }
     return { book, document, lines };
   }
@@ -84,7 +85,8 @@ export class InvoiceCorrectionService {
         value.header.buyer.kind, value.header.buyer.legalName, value.header.buyer.taxId, value.header.currency, value.header.invoiceType, value.header.channel]);
       if (headerKey(original) !== headerKey(document!)) invoiceConflict("更正红票须保留原蓝票销购主体、币种和渠道");
       const request = red!.requestId ? await repository.request(enterpriseId, red!.requestId) : undefined;
-      if (red!.requestId && (!request || request.purpose !== "correction" || !invoiceHeld(request))) invoiceConflict("该红票须核对原纠错申请占用，不能改接普通费用红冲");
+      if (red!.requestId && (!request || request.purpose !== "correction" || request.colour !== "red" || !invoiceHeld(request)
+        || request.documentId !== document!.id || !matchingHeader(request.header, document!.header))) invoiceConflict("该红票须核对同一原纠错申请占用、主体和真实结果，不能转接其他申请");
       const lines: z.infer<typeof InvoiceCorrectionSchema>["lines"] = [];
       for (const originalLine of original.lines) {
         const actual = document!.lines.filter(line => line.originalDocumentId === original.id && line.originalLineId === originalLine.lineId);
@@ -101,20 +103,39 @@ export class InvoiceCorrectionService {
       if (document!.lines.some(line => line.originalDocumentId !== original.id || !original.lines.some(value => value.lineId === line.originalLineId))
         || !sameInvoiceAmounts(sumInvoiceAmounts(lines.map(line => line.amounts)), document!.amounts)
         || !sameInvoiceAmounts(sumInvoiceAmounts(original.lines.map(line => line.amounts)), original.amounts)) invoiceConflict("真实蓝红票原行及票面合计须完整守恒后才能确认更正");
+      if (request) {
+        if (request.lines.some(line => line.basis !== null || line.originalAllocationId !== null || line.rawOriginal?.bookId !== blue.id
+          || line.rawOriginal.documentId !== original.id || !original.lines.some(value => value.lineId === line.rawOriginal!.line.lineId)))
+          invoiceConflict("纠错申请必须保留本张原蓝票的完整行关联，不能借差异依据改接其他原票");
+        const expected = new Map(request.lines.map(line => [line.rawOriginal!.line.lineId, line.amounts]));
+        if (expected.size !== request.lines.length || !sameInvoiceAmounts(sumInvoiceAmounts(request.lines.map(line => line.amounts)), request.amounts))
+          invoiceConflict("原纠错申请的行引用或价税合计不完整");
+        const differs = expected.size !== lines.length || lines.some(line => !expected.has(line.originalLineId)
+          || !sameInvoiceAmounts(line.amounts, expected.get(line.originalLineId)!)) || !sameInvoiceAmounts(request.amounts, document!.amounts);
+        // 真实部分红票已经留存，但不能因此自动释放原申请其余尚未核明的红冲占用。
+        if (differs && !parsed.discrepancyEvidence) invoiceConflict("真实红票与原纠错申请逐行价税不同，须核明原请求完整结果及差异后才转换占用");
+      }
       const value = InvoiceCorrectionSchema.parse({ ...this.runner.stamp(context), blueBookId: blue.id, redBookId: red!.id,
         blueDocumentId: original.id, redDocumentId: document!.id, lines, evidence: parsed.evidence });
       const previous = (await repository.corrections(enterpriseId, blue.id)).filter(item => item.blueBookId === blue.id);
       const fullyReversed = original.lines.every(line => sameInvoiceAmounts(line.amounts, sumInvoiceAmounts([...previous, value].flatMap(item => item.lines)
         .filter(item => item.originalLineId === line.lineId).map(item => item.amounts))))
         && (await repository.documentRedIds(original.id)).every(id => [...previous, value].some(item => item.redDocumentId === id));
+      const blueRequest = fullyReversed && blue.requestId ? await repository.request(enterpriseId, blue.requestId) : undefined;
+      if (fullyReversed && blue.requestId && (!blueRequest || blueRequest.purpose !== "business" || blueRequest.colour !== "blue" || blueRequest.documentId !== original.id))
+        invoiceConflict("完整红冲只能结束本张原蓝票关联的开具请求，原申请与结果关系尚待核实");
+      if (blueRequest && invoiceHeld(blueRequest) && (!matchingHeader(blueRequest.header, original.header)
+        || !sameInvoiceAmounts(blueRequest.amounts, original.amounts)) && !parsed.discrepancyEvidence)
+        invoiceConflict("完整红冲票面与原蓝票申请不一致，须核明原申请完整结果后才结束剩余占用");
       await repository.appendCorrection(value);
       const correctedRed = InvoiceBookSchema.parse({ ...red, ...this.runner.stamp(context, red!), state: "corrected", differences: [], evidence: parsed.evidence });
       const correctedBlue = InvoiceBookSchema.parse({ ...blue, ...this.runner.stamp(context, blue), state: fullyReversed ? "corrected" : "quarantined",
         differences: fullyReversed ? [] : [...blue.differences, "已登记部分真实红冲，原票剩余差异待处理"], evidence: parsed.evidence });
       await repository.saveBook(correctedRed, red!.revision); await repository.saveBook(correctedBlue, blue.revision);
-      for (const candidate of [request, fullyReversed && blue.requestId ? await repository.request(enterpriseId, blue.requestId) : undefined]) {
+      for (const candidate of [request, blueRequest]) {
         if (candidate && invoiceHeld(candidate)) await repository.saveRequest(InvoiceRequestSchema.parse({ ...candidate, ...this.runner.stamp(context, candidate), state: "completed",
-          resultEvidence: parsed.evidence, documentId: candidate === request ? document!.id : original.id }), candidate.revision);
+          resultEvidence: parsed.discrepancyEvidence ?? parsed.evidence,
+          documentId: candidate === request ? document!.id : original.id }), candidate.revision);
       }
       return { kind: "correction", value, blue: correctedBlue, red: correctedRed };
     });

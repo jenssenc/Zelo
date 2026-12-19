@@ -1,3 +1,5 @@
+import { composeSelectedAutomationParticipants } from "./automation-participants";
+import { createCrmPlatformData } from "./crm-platform-data";
 /** 多Core协作的共享静态装配；行业包只在宿主相遇，公共底座不导入行业包。
  * 沿Rental唯一Auth/Guard/Client与绑定实例；构造只核固定包，不连接、迁移或自动发布规则。 */
 import { type ExecutionContext } from "@nestjs/common";
@@ -97,6 +99,10 @@ export function createRentalCrmCollaborationHost<Binding>(driver: RentalCrmHostD
     federation?: { publicOrigin: string; localBrowserOrigin?: string; sessions: FederationSessionAuthority };
   }) {
     const { lock, rental: rentalPin } = selection(input.lock);
+    if (lock.cores.some(pin => pin.manifest.id === "crm")) {
+      const { bindCrmPlatformDataClient }: typeof import("@rental-os/crm-core/platform-host") = require("@rental-os/crm-core/platform-host");
+      input = { ...input, database: bindCrmPlatformDataClient(input.database, createCrmPlatformData<Tx>()) };
+    }
     let source: ReturnType<typeof createRentalServiceCompletion> | undefined;
     let automation: PlatformAutomationRuntime<Tx> | undefined;
     const requireHandoff = () => { if (!automation) throw new Error("原事件交接尚未装配"); return automation.handoff; };
@@ -119,9 +125,9 @@ export function createRentalCrmCollaborationHost<Binding>(driver: RentalCrmHostD
           { kind: "unknown", code: "collaboration_reader_missing", message: "协作依赖观察未装配" }] };
         try {
           const counts = await input.database.$transaction(async tx => {
-            const tenants = await tx.$queryRaw<Array<{ tenantId: string }>>`SELECT DISTINCT tenantId FROM collaboration_runs
-              WHERE sourceCoreId=${coreId} OR targetCoreId=${coreId}
-              UNION SELECT DISTINCT tenantId FROM collaboration_mappings WHERE sourceCoreId=${coreId} OR targetCoreId=${coreId}`;
+            const tenants = await tx.$queryRaw<Array<{ tenantId: string }>>`SELECT DISTINCT "tenantId" FROM "collaboration_runs"
+              WHERE "sourceCoreId"=${coreId} OR "targetCoreId"=${coreId}
+              UNION SELECT DISTINCT "tenantId" FROM "collaboration_mappings" WHERE "sourceCoreId"=${coreId} OR "targetCoreId"=${coreId}`;
             let mappings = 0, runs = 0;
             for (const row of tenants) { const result = await collaboration!.dependencies(tx, row.tenantId, coreId); mappings += result.mappings; runs += result.runs; }
             return { mappings, runs };
@@ -149,7 +155,11 @@ export function createRentalCrmCollaborationHost<Binding>(driver: RentalCrmHostD
     const rentalAutomation = connection?.cores ?? createRentalAutomationParticipants(source);
     const retention = createCollaborationRetention<Tx>();
     automation = createPlatformAutomation<Tx>({ database: input.database, identities: host.rental.authSource,
-      principals: source.principals, cores: multimodal?.communications && multimodalSetup ? multimodalSetup.combineAutomation(rentalAutomation, multimodal.communications.cores) : rentalAutomation,
+      principals: source.principals, cores: connection?.automation ? composeSelectedAutomationParticipants(
+        lock.cores.map(pin => pin.manifest), [multimodal?.communications && multimodalSetup
+          ? multimodalSetup.combineAutomation(rentalAutomation, multimodal.communications.cores) : rentalAutomation,
+          ...connection.automation.participants])
+        : multimodal?.communications && multimodalSetup ? multimodalSetup.combineAutomation(rentalAutomation, multimodal.communications.cores) : rentalAutomation,
       suggestions: connection?.ruleDefinitions({ title: "服务完成后回访", delayDays: 3,
         limits: { maxAttempts: 1, backoffSeconds: 30, maxBackoffSeconds: 3600, concurrency: 1, backlog: 100, maxDepth: 4, perMinute: 10 }
       }).map((definition, index) => ({ id: index === 0 ? "rental-crm.service-record" : "rental-crm.follow-up", version: 1, definition,
@@ -157,7 +167,7 @@ export function createRentalCrmCollaborationHost<Binding>(driver: RentalCrmHostD
           ? "第1步：租赁完成后等待人工关联已有CRM客户，再登记服务记录。请同时配置第2步；选择建议不会自动启用规则。"
           : "第2步：服务记录完成后为原委托人创建跟进任务。先配置第1步，可修改回访标题和间隔天数。" })),
       diagnostics: input.diagnostics, outbound: [...input.outbound ?? [], ...multimodal?.communications ? [multimodal.communications.outbound] : []],
-      executionRetention: [retention.execution], eventRetention: [retention.event, ...input.eventRetention ?? [], ...multimodal?.communications ? [multimodal.communications.retention] : []] });
+      executionRetention: [retention.execution, ...connection?.automation?.executions ?? []], eventRetention: [retention.event, ...connection?.automation?.events ?? [], ...input.eventRetention ?? [], ...multimodal?.communications ? [multimodal.communications.retention] : []] });
     collaboration = createPlatformCollaboration<Tx>({ database: input.database, principals: source.principals,
       automation, cores: connection?.collaboration });
     // 默认worker关闭，用户沿原受权advance推进；不建立第二计时器或后台管理员。
@@ -166,7 +176,7 @@ export function createRentalCrmCollaborationHost<Binding>(driver: RentalCrmHostD
     const clientIdentity = multimodal ? { auth: new PlatformClientAuthService(host.rental.authSource, input.configuration, undefined, undefined, input.database),
       coreHttp: composePlatformClientCoreHttpAccess<Tx>({ database: input.database, users: { findUserById(id, tx) {
         if (!tx) throw new Error("客户准入必须使用原事务读取原账号");
-        return host.rental.authSource.findUserByIdInMysqlTransaction(id, tx);
+        return host.rental.authSource.findUserByIdInPostgresTransaction(id, tx);
       } }, term: host.coreReadSources.term, catalogue: host.catalogue,
         deploymentForTransaction: tx => host.coreReadSources.catalogueForTransaction(tx).availability }) } : undefined;
     return { ...host, crm, multimodal, clientIdentity, automation, collaboration, federation, renewalReads: connection?.renewalReads, ruleDefinitions: connection?.ruleDefinitions,

@@ -94,7 +94,7 @@ export function captureOriginalMcpCatalogGoal(raw: unknown, binding: OriginalCat
     recordHash: value.recordHash, recordJson: { ownerKey: value.ownerKey, target, owner: who, authorityHash: value.authorityHash } }, policy);
 }
 
-/** Requires mysql-catalog-goal-schema.sql and actual original same-Native audit.
+/** Requires postgres-catalog-goal-schema.sql and actual original same-Native audit.
  * Does not open transactions or install tables. Initial admission only: a new
  * legitimate goal/changed policy requires separately implemented trusted adoption;
  * never manufacture it from another call/credential when this frontier is spent. */
@@ -109,12 +109,12 @@ export function createPrismaMcpCatalogGoals<Native extends OAuthSqlTransaction>(
   };
   const readOwner = async (key: string, native: Native, s: AbortSignal) => {
     live(native, s);
-    const value = row(await native.$queryRaw<unknown[]>`SELECT ownerKey, goalId, grantId, grantRevision, userId, tenantId, workspaceId, authorityHash, recordHash, recordJson FROM mcp_read_catalog_goals WHERE ownerKey = ${key} FOR UPDATE NOWAIT`);
+    const value = row(await native.$queryRaw<unknown[]>`SELECT "ownerKey", "goalId", "grantId", "grantRevision", "userId", "tenantId", "workspaceId", "authorityHash", "recordHash", "recordJson" FROM "mcp_read_catalog_goals" WHERE "ownerKey" = ${key} FOR UPDATE NOWAIT`);
     live(native, s); if (value && value.ownerKey !== key) throw fail(); return value;
   };
   const read = async (id: string, native: Native, s: AbortSignal) => {
     live(native, s); if (!uuid(id)) throw fail();
-    const value = row(await native.$queryRaw<unknown[]>`SELECT ownerKey, goalId, grantId, grantRevision, userId, tenantId, workspaceId, authorityHash, recordHash, recordJson FROM mcp_read_catalog_goals WHERE goalId = ${id} FOR UPDATE NOWAIT`);
+    const value = row(await native.$queryRaw<unknown[]>`SELECT "ownerKey", "goalId", "grantId", "grantRevision", "userId", "tenantId", "workspaceId", "authorityHash", "recordHash", "recordJson" FROM "mcp_read_catalog_goals" WHERE "goalId" = ${id} FOR UPDATE NOWAIT`);
     live(native, s); if (value && value.target.goalId !== id) throw fail(); return value;
   };
   return Object.freeze({
@@ -135,7 +135,7 @@ export function createPrismaMcpCatalogGoals<Native extends OAuthSqlTransaction>(
           || !isDeepStrictEqual({ ...prior, goalId: 'template' }, current)) throw fail();
         // Do not grow association/audit metadata after the ORIGINAL goal is spent
         // or full. NOWAIT prevents holding this frontier while waiting on a budget.
-        const rows = snapshotJson(await native.$queryRaw<unknown[]>`SELECT goalId, grantId, bindingHash, recordJson, revision, consumedCalls, consumedActiveMs, reservedActiveMs, concurrentReads FROM mcp_read_goal_budgets WHERE goalId = ${existing.target.goalId} FOR UPDATE NOWAIT`, limits);
+        const rows = snapshotJson(await native.$queryRaw<unknown[]>`SELECT "goalId", "grantId", "bindingHash", "recordJson", "revision", "consumedCalls", "consumedActiveMs", "reservedActiveMs", "concurrentReads" FROM "mcp_read_goal_budgets" WHERE "goalId" = ${existing.target.goalId} FOR UPDATE NOWAIT`, limits);
         live(native, s); if (!Array.isArray(rows) || rows.length > 1) throw fail();
         if (rows.length) {
           const budget = captureOriginalMcpReadBudgetSnapshot(rows[0], existing.target.goalId, existing.target);
@@ -146,20 +146,20 @@ export function createPrismaMcpCatalogGoals<Native extends OAuthSqlTransaction>(
       }
       // Legacy metadata in ANY owned grant forbids bootstrap. These are ORIGINAL
       // writer-only queries under its Auth locks, never a separate budget source.
-      const binding = snapshotJson(await native.$queryRaw<unknown[]>`SELECT bindingKey FROM mcp_read_target_bindings FORCE INDEX (mcp_catalog_goal_binding_owner) WHERE userId = ${who.userId} AND tenantId = ${who.tenantId} AND workspaceId = ${who.workspaceId} LIMIT 1 FOR UPDATE NOWAIT`, limits);
+      const binding = snapshotJson(await native.$queryRaw<unknown[]>`SELECT "bindingKey" FROM "mcp_read_target_bindings"  WHERE "userId" = ${who.userId} AND "tenantId" = ${who.tenantId} AND "workspaceId" = ${who.workspaceId} LIMIT 1 FOR UPDATE NOWAIT`, limits);
       live(native, s); if (!Array.isArray(binding) || binding.length) throw fail();
-      const grants = snapshotJson(await native.$queryRaw<unknown[]>`SELECT id FROM mcp_oauth_grants FORCE INDEX (mcp_catalog_goal_grant_owner) WHERE userId = ${who.userId} AND tenantId = ${who.tenantId} AND workspaceId = ${who.workspaceId} ORDER BY id LIMIT 51 FOR UPDATE NOWAIT`, limits);
+      const grants = snapshotJson(await native.$queryRaw<unknown[]>`SELECT "id" FROM "mcp_oauth_grants"  WHERE "userId" = ${who.userId} AND "tenantId" = ${who.tenantId} AND "workspaceId" = ${who.workspaceId} ORDER BY "id" LIMIT 51 FOR UPDATE NOWAIT`, limits);
       live(native, s); if (!Array.isArray(grants) || grants.length > 50) throw fail();
       const ids = grants.map(v => object(v, ['id']).id);
       if (ids.some(v => typeof v !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(v)) || new Set(ids).size !== ids.length || !ids.includes(who.grantId)) throw fail();
       for (const id of ids) {
-        const budgets = snapshotJson(await native.$queryRaw<unknown[]>`SELECT goalId FROM mcp_read_goal_budgets FORCE INDEX (mcp_catalog_goal_budget_grant) WHERE grantId = ${id} LIMIT 1 FOR UPDATE NOWAIT`, limits);
+        const budgets = snapshotJson(await native.$queryRaw<unknown[]>`SELECT "goalId" FROM "mcp_read_goal_budgets"  WHERE "grantId" = ${id} LIMIT 1 FOR UPDATE NOWAIT`, limits);
         live(native, s); if (!Array.isArray(budgets) || budgets.length) throw fail();
       }
       const target = captureOriginalMcpReadTarget({ ...template, goalId: randomUUID() });
       const value = { ownerKey: key, target, owner: who, authorityHash: d.authorityHash }, captured = captureMcpReadInput(value);
       const text = JSON.stringify(captured.input);
-      const count = await native.$executeRaw`INSERT INTO mcp_read_catalog_goals (ownerKey, goalId, grantId, grantRevision, userId, tenantId, workspaceId, authorityHash, recordHash, recordJson) VALUES (${key}, ${target.goalId}, ${who.grantId}, ${who.grantRevision}, ${who.userId}, ${who.tenantId}, ${who.workspaceId}, ${d.authorityHash}, ${captured.inputHash}, ${text})`;
+      const count = await native.$executeRaw`INSERT INTO "mcp_read_catalog_goals" ("ownerKey", "goalId", "grantId", "grantRevision", "userId", "tenantId", "workspaceId", "authorityHash", "recordHash", "recordJson") VALUES (${key}, ${target.goalId}, ${who.grantId}, ${who.grantRevision}, ${who.userId}, ${who.tenantId}, ${who.workspaceId}, ${d.authorityHash}, ${captured.inputHash}, CAST(${text} AS JSONB))`;
       live(native, s); if (count !== 1) throw fail();
       const saved = await readOwner(key, native, s); if (!saved || saved.recordHash !== captured.inputHash) throw fail();
       await admitted(saved, native, s); live(native, s);

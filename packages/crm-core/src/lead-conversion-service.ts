@@ -8,6 +8,7 @@ import { CommitCrmLeadConversionSchema, CrmLeadConversionPreviewSchema, CrmLeadC
   CrmLeadConversionResultSchema, type CrmLeadConversionPreview, type CrmLeadConversionSelection, type CrmLeadConversionResult } from "./lead-conversion-contracts";
 import type { CrmLeadExecution, CrmLeadUnit } from "./lead-ports";
 import { CrmCustomerQuerySchema, type CrmCustomerQuery, type CrmCustomerPage } from "./customer-contracts";
+import { CrmLeadRecordQuerySchema, CrmLeadRecordCandidatePageSchema, type CrmLeadRecordQuery } from "./lead-record-contracts";
 
 export interface CrmPreparedLeadConversion {
   fingerprint: string;
@@ -18,6 +19,7 @@ export interface CrmStoredLeadConversionPreview {
   fingerprint: string; expiresAt: string; consumed: boolean;
 }
 export interface CrmLeadConversionParticipant {
+  records(lead: CrmLead, query: CrmLeadRecordQuery): Promise<import("zod").z.infer<typeof CrmLeadRecordCandidatePageSchema>>;
   customers(query: CrmCustomerQuery): Promise<CrmCustomerPage>;
   options(): Promise<import("zod").z.infer<typeof import("./lead-conversion-contracts").CrmLeadConversionOptionsSchema>>;
   prepare(lead: CrmLead, selection: CrmLeadConversionSelection): Promise<CrmPreparedLeadConversion>;
@@ -50,6 +52,14 @@ export class CrmLeadConversionService {
   }
   options(principal: CorePrincipal, leadId: string) {
     return this.run(principal, "convert", "business", async (unit, conversion) => { await this.lead(unit, leadId, true); return conversion.options(); });
+  }
+  records(principal: CorePrincipal, leadId: string, input: unknown) {
+    const query = CrmLeadRecordQuerySchema.parse(input);
+    return this.run(principal, "convert", "business", async (unit, conversion) => {
+      const lead = await this.lead(unit, leadId, true);
+      if (lead.ownerId !== principal.subjectId) throw new CrmError("not_found", "原记录不在本人线索范围");
+      return CrmLeadRecordCandidatePageSchema.parse(await conversion.records(lead, query));
+    });
   }
   customers(principal: CorePrincipal, leadId: string, input: unknown) {
     const query = CrmCustomerQuerySchema.parse(input);

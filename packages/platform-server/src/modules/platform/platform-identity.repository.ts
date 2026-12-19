@@ -20,7 +20,7 @@ import type { NewPlatformAuthenticationSession, PlatformAuthenticationSession } 
 import { isFederatedAuthSession, isPlatformClientSession } from "./platform-auth-data-store";
 
 type CurrentPlatformUser = Omit<StoredPlatformUser, "passwordHash" | "needsTenantOnboarding">;
-type MysqlIdentityRow = {
+type PostgresIdentityRow = {
   id: string; tenantId: string; account: string; displayName: string; phone: string | null;
   organizationId: string | null; organizationRowId: string | null; organizationName: string | null; organizationType: string | null;
   isPlatformAdmin: unknown; isSaasAdmin: unknown; isActive: unknown; mustChangePassword: unknown;
@@ -30,24 +30,24 @@ type MysqlIdentityRow = {
   permissionId: string | null; permissionCode: string | null;
 };
 type CurrentPrincipalRead = NonNullable<ConstructorParameters<typeof PlatformPrincipalAuthority>[2]>["read"];
-type MysqlCurrentIdentityRow = Omit<MysqlIdentityRow, "id"> & {
+type PostgresCurrentIdentityRow = Omit<PostgresIdentityRow, "id"> & {
   id: string | null; sessionId: string; sessionUserId: string; sessionAudience: string;
   sessionWorkspaceId: string | null; sessionExpiresAt: Date; sessionRevokedAt: Date | null;
 };
 const invalidIdentity = () => new ForbiddenException("当前公共身份关系不可用");
-const mysqlBoolean = (value: unknown): boolean => {
+const postgresBoolean = (value: unknown): boolean => {
   if (value === true || value === 1 || value === 1n) return true;
   if (value === false || value === 0 || value === 0n) return false;
   throw invalidIdentity();
 };
-const mysqlScope = (value: string | null): StoredPlatformRoleScope => {
+const postgresScope = (value: string | null): StoredPlatformRoleScope => {
   if (value === "operator") return "OPERATOR";
   if (value === "car_shop") return "CAR_SHOP";
   if (value === "store") return "STORE";
   if (value === "station") return "STATION";
   throw invalidIdentity();
 };
-const mysqlDataScope = (value: string | null): StoredPlatformDataScope => {
+const postgresDataScope = (value: string | null): StoredPlatformDataScope => {
   if (value === "all") return "ALL";
   if (value === "organization") return "ORGANIZATION";
   if (value === "store") return "STORE";
@@ -110,87 +110,87 @@ export class PlatformIdentityRepository {
     return user ? this.toUserRow(user) : undefined;
   }
 
-  /** 显式MySQL宿主的当前身份读口。原主体围栏仍负责锁序、会话及逐次复权；
+  /** 显式PostgreSQL宿主的当前身份读口。原主体围栏仍负责锁序、会话及逐次复权；
    * 每次在传入Native执行完整关系查询，不缓存身份，也不改变默认ORM消费者。 */
-  async findUserByIdInMysqlTransaction(id: string, transaction: PlatformAuthTransaction): Promise<SystemUserRow | undefined> {
+  async findUserByIdInPostgresTransaction(id: string, transaction: PlatformAuthTransaction): Promise<SystemUserRow | undefined> {
     if (!transaction || transaction === this.prisma || "$transaction" in transaction
       || typeof transaction.$queryRaw !== "function") throw invalidIdentity();
-    // 平铺关系避免每次复权的多层include往返；不用GROUP_CONCAT/聚合上限截断权限。
+    // 平铺关系避免每次复权的多层include往返；不用聚合上限截断权限。
     // UserRole按原复合主键顺序在前，旧roleId在后，同一toUserRow仍拥有去重/首角色语义。
     // 成员关系直接按原账号键读取，避免UNION重复展开租户/组织关联；外层活跃账号仍是唯一入口。
-    const rows = await transaction.$queryRaw<MysqlIdentityRow[]>`
+    const rows = await transaction.$queryRaw<PostgresIdentityRow[]>`
       WITH selected_user AS (
-        SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
-          u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
-          o.id AS organizationRowId, o.name AS organizationName, o.type AS organizationType
-        FROM \`User\` u INNER JOIN Tenant t ON t.id = u.tenantId
-        LEFT JOIN OrganizationUnit o ON o.id = u.organizationId
-        WHERE u.id = ${id} AND u.isActive = TRUE AND t.status = 'active'
+        SELECT u."id", u."tenantId", u."account", u."displayName", u."phone", u."organizationId",
+          u."isPlatformAdmin", u."isSaasAdmin", u."isActive", u."mustChangePassword",
+          o."id" AS "organizationRowId", o."name" AS "organizationName", o."type"::text AS "organizationType"
+        FROM "User" u INNER JOIN "Tenant" t ON t."id" = u."tenantId"
+        LEFT JOIN "OrganizationUnit" o ON o."id" = u."organizationId"
+        WHERE u."id" = ${id} AND u."isActive" = TRUE AND t."status"::text = 'active'
       ), memberships AS (
-        SELECT userId, roleId, 0 AS source FROM \`UserRole\` WHERE userId = ${id}
+        SELECT "userId", "roleId", 0 AS source FROM "UserRole" WHERE "userId" = ${id}
         UNION ALL
-        SELECT id, roleId, 1 AS source FROM \`User\` WHERE id = ${id} AND roleId IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM \`UserRole\` existing
-            WHERE existing.userId = \`User\`.id AND existing.roleId = \`User\`.roleId)
+        SELECT "id" AS "userId", "roleId", 1 AS source FROM "User" WHERE "id" = ${id} AND "roleId" IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM "UserRole" existing
+            WHERE existing."userId" = "User"."id" AND existing."roleId" = "User"."roleId")
       )
-      SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
-        u.organizationRowId, u.organizationName, u.organizationType,
-        u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
-        m.source AS membershipSource, m.roleId AS membershipRoleId, r.id AS roleId, r.name AS roleName,
-        r.isActive AS roleIsActive, r.fixedAllPermissions AS roleFixedAllPermissions,
-        r.scope AS roleScope, r.dataScope AS roleDataScope, CAST(r.buttonPermissions AS CHAR) AS roleButtonsJson,
-        rp.permissionId, p.code AS permissionCode
-      FROM selected_user u LEFT JOIN memberships m ON m.userId = u.id
-      LEFT JOIN \`Role\` r ON r.id = m.roleId
-      LEFT JOIN \`RolePermission\` rp ON rp.roleId = r.id
-      LEFT JOIN \`Permission\` p ON p.id = rp.permissionId
-      ORDER BY m.source, m.roleId, rp.permissionId`;
-    return this.mysqlUserRow(id, rows);
+      SELECT u."id", u."tenantId", u."account", u."displayName", u."phone", u."organizationId",
+        u."organizationRowId", u."organizationName", u."organizationType",
+        u."isPlatformAdmin", u."isSaasAdmin", u."isActive", u."mustChangePassword",
+        m.source AS "membershipSource", m."roleId" AS "membershipRoleId", r."id" AS "roleId", r."name" AS "roleName",
+        r."isActive" AS "roleIsActive", r."fixedAllPermissions" AS "roleFixedAllPermissions",
+        r."scope"::text AS "roleScope", r."dataScope"::text AS "roleDataScope", CAST(r."buttonPermissions" AS TEXT) AS "roleButtonsJson",
+        rp."permissionId", p."code" AS "permissionCode"
+      FROM selected_user u LEFT JOIN memberships m ON m."userId" = u."id"
+      LEFT JOIN "Role" r ON r."id" = m."roleId"
+      LEFT JOIN "RolePermission" rp ON rp."roleId" = r."id"
+      LEFT JOIN "Permission" p ON p."id" = rp."permissionId"
+      ORDER BY m.source, m."roleId", rp."permissionId"`;
+    return this.postgresUserRow(id, rows);
   }
 
   /** 原主体锁已由调用方按既有顺序取得。每次复验以一条参数化读取观察
    * 当前会话与完整身份；只减少往返，不缓存事实、不读取认证密文。 */
-  async readCurrentIdentityInMysqlTransaction(transaction: PlatformAuthTransaction,
+  async readCurrentIdentityInPostgresTransaction(transaction: PlatformAuthTransaction,
     input: Parameters<CurrentPrincipalRead>[1]): ReturnType<CurrentPrincipalRead> {
     if (!transaction || transaction === this.prisma || "$transaction" in transaction
       || typeof transaction.$queryRaw !== "function" || input.audience !== "operator"
       || !(input.now instanceof Date) || !Number.isFinite(input.now.getTime())) throw invalidIdentity();
     this.requireSessionExtension(input.sessionId);
-    const rows = await transaction.$queryRaw<MysqlCurrentIdentityRow[]>`
+    const rows = await transaction.$queryRaw<PostgresCurrentIdentityRow[]>`
       WITH selected_session AS (
-        SELECT id, userId, audience, currentWorkspaceId, expiresAt, revokedAt
+        SELECT "id", "userId", "audience", "currentWorkspaceId", "expiresAt", "revokedAt"
         FROM auth_sessions
-        WHERE id = ${input.sessionId} AND userId = ${input.userId} AND audience = ${input.audience}
-          AND currentWorkspaceId <=> ${input.workspaceId} AND revokedAt IS NULL AND expiresAt > ${input.now}
+        WHERE "id" = ${input.sessionId} AND "userId" = ${input.userId} AND "audience" = ${input.audience}
+          AND "currentWorkspaceId" IS NOT DISTINCT FROM ${input.workspaceId} AND "revokedAt" IS NULL AND "expiresAt" > ${input.now}
       ), selected_user AS (
-        SELECT u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
-          u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
-          o.id AS organizationRowId, o.name AS organizationName, o.type AS organizationType
-        FROM \`User\` u INNER JOIN Tenant t ON t.id = u.tenantId
-        LEFT JOIN OrganizationUnit o ON o.id = u.organizationId
-        WHERE u.id = ${input.userId} AND u.tenantId = ${input.tenantId} AND u.isActive = TRUE AND t.status = 'active'
+        SELECT u."id", u."tenantId", u."account", u."displayName", u."phone", u."organizationId",
+          u."isPlatformAdmin", u."isSaasAdmin", u."isActive", u."mustChangePassword",
+          o."id" AS "organizationRowId", o."name" AS "organizationName", o."type"::text AS "organizationType"
+        FROM "User" u INNER JOIN "Tenant" t ON t."id" = u."tenantId"
+        LEFT JOIN "OrganizationUnit" o ON o."id" = u."organizationId"
+        WHERE u."id" = ${input.userId} AND u."tenantId" = ${input.tenantId} AND u."isActive" = TRUE AND t."status"::text = 'active'
       ), memberships AS (
-        SELECT userId, roleId, 0 AS source FROM \`UserRole\` WHERE userId = ${input.userId}
+        SELECT "userId", "roleId", 0 AS source FROM "UserRole" WHERE "userId" = ${input.userId}
         UNION ALL
-        SELECT id, roleId, 1 AS source FROM \`User\` WHERE id = ${input.userId} AND roleId IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM \`UserRole\` existing
-            WHERE existing.userId = \`User\`.id AND existing.roleId = \`User\`.roleId)
+        SELECT "id" AS "userId", "roleId", 1 AS source FROM "User" WHERE "id" = ${input.userId} AND "roleId" IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM "UserRole" existing
+            WHERE existing."userId" = "User"."id" AND existing."roleId" = "User"."roleId")
       )
-      SELECT s.id AS sessionId, s.userId AS sessionUserId, s.audience AS sessionAudience,
-        s.currentWorkspaceId AS sessionWorkspaceId, s.expiresAt AS sessionExpiresAt, s.revokedAt AS sessionRevokedAt,
-        u.id, u.tenantId, u.account, u.displayName, u.phone, u.organizationId,
-        u.organizationRowId, u.organizationName, u.organizationType,
-        u.isPlatformAdmin, u.isSaasAdmin, u.isActive, u.mustChangePassword,
-        m.source AS membershipSource, m.roleId AS membershipRoleId, r.id AS roleId, r.name AS roleName,
-        r.isActive AS roleIsActive, r.fixedAllPermissions AS roleFixedAllPermissions,
-        r.scope AS roleScope, r.dataScope AS roleDataScope, CAST(r.buttonPermissions AS CHAR) AS roleButtonsJson,
-        rp.permissionId, p.code AS permissionCode
-      FROM selected_session s LEFT JOIN selected_user u ON u.id = s.userId
-      LEFT JOIN memberships m ON m.userId = u.id
-      LEFT JOIN \`Role\` r ON r.id = m.roleId
-      LEFT JOIN \`RolePermission\` rp ON rp.roleId = r.id
-      LEFT JOIN \`Permission\` p ON p.id = rp.permissionId
-      ORDER BY m.source, m.roleId, rp.permissionId`;
+      SELECT s."id" AS "sessionId", s."userId" AS "sessionUserId", s."audience" AS "sessionAudience",
+        s."currentWorkspaceId" AS "sessionWorkspaceId", s."expiresAt" AS "sessionExpiresAt", s."revokedAt" AS "sessionRevokedAt",
+        u."id", u."tenantId", u."account", u."displayName", u."phone", u."organizationId",
+        u."organizationRowId", u."organizationName", u."organizationType",
+        u."isPlatformAdmin", u."isSaasAdmin", u."isActive", u."mustChangePassword",
+        m.source AS "membershipSource", m."roleId" AS "membershipRoleId", r."id" AS "roleId", r."name" AS "roleName",
+        r."isActive" AS "roleIsActive", r."fixedAllPermissions" AS "roleFixedAllPermissions",
+        r."scope"::text AS "roleScope", r."dataScope"::text AS "roleDataScope", CAST(r."buttonPermissions" AS TEXT) AS "roleButtonsJson",
+        rp."permissionId", p."code" AS "permissionCode"
+      FROM selected_session s LEFT JOIN selected_user u ON u."id" = s."userId"
+      LEFT JOIN memberships m ON m."userId" = u."id"
+      LEFT JOIN "Role" r ON r."id" = m."roleId"
+      LEFT JOIN "RolePermission" rp ON rp."roleId" = r."id"
+      LEFT JOIN "Permission" p ON p."id" = rp."permissionId"
+      ORDER BY m.source, m."roleId", rp."permissionId"`;
     if (!Array.isArray(rows)) throw invalidIdentity();
     if (!rows.length) return { session: null, user: undefined };
     const first = rows[0];
@@ -215,10 +215,10 @@ export class PlatformIdentityRepository {
       if (row.id === null || row.tenantId !== input.tenantId) throw invalidIdentity();
       return { ...row, id: row.id };
     });
-    return { session, user: this.mysqlUserRow(input.userId, identities) };
+    return { session, user: this.postgresUserRow(input.userId, identities) };
   }
 
-  private mysqlUserRow(id: string, rows: MysqlIdentityRow[]): SystemUserRow | undefined {
+  private postgresUserRow(id: string, rows: PostgresIdentityRow[]): SystemUserRow | undefined {
     if (!Array.isArray(rows)) throw invalidIdentity();
     if (!rows.length) return undefined;
     const first = rows[0];
@@ -229,10 +229,10 @@ export class PlatformIdentityRepository {
       id: first.id, tenantId: first.tenantId, account: first.account, displayName: first.displayName,
       phone: first.phone, organizationId: first.organizationId,
       organization: first.organizationRowId === null ? null : {
-        name: first.organizationName!, type: mysqlScope(first.organizationType)
+        name: first.organizationName!, type: postgresScope(first.organizationType)
       },
-      isPlatformAdmin: mysqlBoolean(first.isPlatformAdmin), isSaasAdmin: mysqlBoolean(first.isSaasAdmin),
-      isActive: mysqlBoolean(first.isActive), mustChangePassword: mysqlBoolean(first.mustChangePassword),
+      isPlatformAdmin: postgresBoolean(first.isPlatformAdmin), isSaasAdmin: postgresBoolean(first.isSaasAdmin),
+      isActive: postgresBoolean(first.isActive), mustChangePassword: postgresBoolean(first.mustChangePassword),
       role: null, roleAssignments: []
     };
     if (!user.isActive) throw invalidIdentity();
@@ -254,9 +254,9 @@ export class PlatformIdentityRepository {
         let buttons: unknown;
         try { buttons = row.roleButtonsJson === null ? null : JSON.parse(row.roleButtonsJson); }
         catch { throw invalidIdentity(); }
-        role = { id: row.roleId, name: row.roleName, isActive: mysqlBoolean(row.roleIsActive),
-          fixedAllPermissions: mysqlBoolean(row.roleFixedAllPermissions), scope: mysqlScope(row.roleScope),
-          dataScope: mysqlDataScope(row.roleDataScope), buttonPermissions: buttons, permissions: [] };
+        role = { id: row.roleId, name: row.roleName, isActive: postgresBoolean(row.roleIsActive),
+          fixedAllPermissions: postgresBoolean(row.roleFixedAllPermissions), scope: postgresScope(row.roleScope),
+          dataScope: postgresDataScope(row.roleDataScope), buttonPermissions: buttons, permissions: [] };
         roles.set(key, role);
         if (source === 0) user.roleAssignments.push({ role });
         else {
@@ -315,7 +315,7 @@ export class PlatformIdentityRepository {
       if (this.sessionExtension) await this.sessionExtension.assertPassword(transaction, input.userId, input.audience ?? "operator", passwordMode);
       if (expectedVersion !== undefined) {
         const users = await transaction.$queryRaw<Array<{ tokenVersion: number }>>`
-          SELECT tokenVersion FROM User WHERE id = ${input.userId} FOR UPDATE`;
+          SELECT "tokenVersion" FROM "User" WHERE "id" = ${input.userId} FOR UPDATE`;
         if (users.length !== 1 || users[0].tokenVersion !== expectedVersion) throw new ConflictException("密码已变化，请重新登录");
       }
       return transaction.authSession.create({ data: input });
@@ -328,11 +328,11 @@ export class PlatformIdentityRepository {
       throw new ForbiddenException("当前宿主未装配租户成员联邦登录");
     return this.prisma.$transaction(async tx => {
       const grant = await extension.consumeTicket(tx, ticket);
-      const user = await this.findUserByIdInMysqlTransaction(grant.userId, tx);
+      const user = await this.findUserByIdInPostgresTransaction(grant.userId, tx);
       if (!user || user.tenantId !== grant.tenantId || !user.isActive || user.isSaasAdmin || user.mustChangePassword)
         throw new UnauthorizedException("联邦绑定的租户成员已不可用");
       const tenants = await tx.$queryRaw<Array<StoredPlatformTenant & { status: string }>>`
-        SELECT id,code,name,operatorShortName,status FROM Tenant WHERE id=${grant.tenantId} FOR UPDATE`;
+        SELECT "id", "code", "name", "operatorShortName", "status"::text AS "status" FROM "Tenant" WHERE "id" = ${grant.tenantId} FOR UPDATE`;
       if (tenants.length !== 1 || String(tenants[0].status).toLowerCase() !== "active")
         throw new UnauthorizedException("联邦绑定租户已不可用");
       const expiresAt = new Date(Math.min(input.expiresAt.getTime(), grant.expiresAt.getTime()));
@@ -400,12 +400,12 @@ export class PlatformIdentityRepository {
         throw new ForbiddenException("浏览器身份事务未就绪");
       if (sharedRead) {
         const rows = await transaction.$queryRaw<Array<Omit<PlatformAuthenticationSession, "refreshTokenHash">>>`
-          SELECT id,userId,audience,currentWorkspaceId,expiresAt,revokedAt FROM auth_sessions
-          WHERE id = ${id} LOCK IN SHARE MODE`;
+          SELECT "id", "userId", "audience", "currentWorkspaceId", "expiresAt", "revokedAt" FROM auth_sessions
+          WHERE "id" = ${id} FOR SHARE`;
         locked = rows[0];
         if (rows.length !== 1 || !locked || locked.revokedAt || locked.expiresAt <= new Date()) return null;
       } else {
-        await transaction.$queryRaw`SELECT id FROM auth_sessions WHERE id = ${id} FOR UPDATE`;
+        await transaction.$queryRaw`SELECT "id" FROM auth_sessions WHERE "id" = ${id} FOR UPDATE`;
       }
     }
     const session = await (transaction ?? this.prisma).authSession.findFirst({
@@ -493,15 +493,18 @@ export class PlatformIdentityRepository {
       role: {
         include: {
           permissions: {
+            orderBy: { permissionId: "asc" },
             include: { permission: true },
           },
         },
       },
       roleAssignments: {
+        orderBy: { roleId: "asc" },
         include: {
           role: {
             include: {
               permissions: {
+                orderBy: { permissionId: "asc" },
                 include: { permission: true },
               },
             },

@@ -39,9 +39,9 @@
       "types": "./dist/item-group-validation.d.ts",
       "default": "./dist/item-group-validation.js"
     },
-    "./mysql-state": {
-      "types": "./dist/mysql-state.d.ts",
-      "default": "./dist/mysql-state.js"
+    "./postgres-state": {
+      "types": "./dist/postgres-state.d.ts",
+      "default": "./dist/postgres-state.js"
     },
     "./prisma-schema": {
       "types": "./dist/prisma-schema.d.ts",
@@ -51,17 +51,17 @@
       "types": "./dist/inspection-object-reader.d.ts",
       "default": "./dist/inspection-object-reader.js"
     },
-    "./mysql-idempotency": {
-      "types": "./dist/mysql-idempotency.d.ts",
-      "default": "./dist/mysql-idempotency.js"
+    "./postgres-idempotency": {
+      "types": "./dist/postgres-idempotency.d.ts",
+      "default": "./dist/postgres-idempotency.js"
     },
-    "./mysql-idempotent-actions": {
-      "types": "./dist/mysql-idempotent-actions.d.ts",
-      "default": "./dist/mysql-idempotent-actions.js"
+    "./postgres-idempotent-actions": {
+      "types": "./dist/postgres-idempotent-actions.d.ts",
+      "default": "./dist/postgres-idempotent-actions.js"
     },
-    "./mysql-business-fence": {
-      "types": "./dist/mysql-business-fence.d.ts",
-      "default": "./dist/mysql-business-fence.js"
+    "./postgres-business-fence": {
+      "types": "./dist/postgres-business-fence.d.ts",
+      "default": "./dist/postgres-business-fence.js"
     },
     "./configuration-basis": {
       "types": "./dist/configuration-basis.d.ts",
@@ -71,9 +71,9 @@
       "types": "./dist/rule-version-chain.d.ts",
       "default": "./dist/rule-version-chain.js"
     },
-    "./mysql-business-configuration": {
-      "types": "./dist/mysql-business-configuration.d.ts",
-      "default": "./dist/mysql-business-configuration.js"
+    "./postgres-business-configuration": {
+      "types": "./dist/postgres-business-configuration.d.ts",
+      "default": "./dist/postgres-business-configuration.js"
     },
     "./category-governance": {
       "types": "./dist/category-governance.d.ts",
@@ -139,29 +139,29 @@
       "types": "./dist/category-attributes.d.ts",
       "default": "./dist/category-attributes.js"
     },
-    "./mysql-category-write": {
-      "types": "./dist/mysql-category-write.d.ts",
-      "default": "./dist/mysql-category-write.js"
+    "./postgres-category-write": {
+      "types": "./dist/postgres-category-write.d.ts",
+      "default": "./dist/postgres-category-write.js"
     },
-    "./mysql-category-policy": {
-      "types": "./dist/mysql-category-policy.d.ts",
-      "default": "./dist/mysql-category-policy.js"
+    "./postgres-category-policy": {
+      "types": "./dist/postgres-category-policy.d.ts",
+      "default": "./dist/postgres-category-policy.js"
     },
-    "./mysql-fulfillment-admission": {
-      "types": "./dist/mysql-fulfillment-admission.d.ts",
-      "default": "./dist/mysql-fulfillment-admission.js"
+    "./postgres-fulfillment-admission": {
+      "types": "./dist/postgres-fulfillment-admission.d.ts",
+      "default": "./dist/postgres-fulfillment-admission.js"
     },
-    "./mysql-core-configuration": {
-      "types": "./dist/mysql-core-configuration.d.ts",
-      "default": "./dist/mysql-core-configuration.js"
+    "./postgres-core-configuration": {
+      "types": "./dist/postgres-core-configuration.d.ts",
+      "default": "./dist/postgres-core-configuration.js"
     },
-    "./mysql-business-facts": {
-      "types": "./dist/mysql-business-facts.d.ts",
-      "default": "./dist/mysql-business-facts.js"
+    "./postgres-business-facts": {
+      "types": "./dist/postgres-business-facts.d.ts",
+      "default": "./dist/postgres-business-facts.js"
     },
-    "./mysql-quote-capabilities": {
-      "types": "./dist/mysql-quote-capabilities.d.ts",
-      "default": "./dist/mysql-quote-capabilities.js"
+    "./postgres-quote-capabilities": {
+      "types": "./dist/postgres-quote-capabilities.d.ts",
+      "default": "./dist/postgres-quote-capabilities.js"
     },
     "./quote-inventory-basis": {
       "types": "./dist/quote-inventory-basis.d.ts",
@@ -179,13 +179,13 @@
       "types": "./dist/carrier-shipment.d.ts",
       "default": "./dist/carrier-shipment.js"
     },
-    "./mysql-order-list-sort": {
-      "types": "./dist/mysql-order-list-sort.d.ts",
-      "default": "./dist/mysql-order-list-sort.js"
+    "./postgres-order-list-sort": {
+      "types": "./dist/postgres-order-list-sort.d.ts",
+      "default": "./dist/postgres-order-list-sort.js"
     },
-    "./mysql-order-number": {
-      "types": "./dist/mysql-order-number.d.ts",
-      "default": "./dist/mysql-order-number.js"
+    "./postgres-order-number": {
+      "types": "./dist/postgres-order-number.d.ts",
+      "default": "./dist/postgres-order-number.js"
     },
     "./rule-defaults": {
       "types": "./dist/rule-defaults.d.ts",
@@ -199,17 +199,17 @@
       "types": "./dist/money.d.ts",
       "default": "./dist/money.js"
     },
-    "./mysql-order-inspection-basis": {
-      "types": "./dist/mysql-order-inspection-basis.d.ts",
-      "default": "./dist/mysql-order-inspection-basis.js"
+    "./postgres-order-inspection-basis": {
+      "types": "./dist/postgres-order-inspection-basis.d.ts",
+      "default": "./dist/postgres-order-inspection-basis.js"
     },
-    "./mysql-order-allocation-pickup": {
-      "types": "./dist/mysql-order-allocation-pickup.d.ts",
-      "default": "./dist/mysql-order-allocation-pickup.js"
+    "./postgres-order-allocation-pickup": {
+      "types": "./dist/postgres-order-allocation-pickup.d.ts",
+      "default": "./dist/postgres-order-allocation-pickup.js"
     },
-    "./mysql-core-facts": {
-      "types": "./dist/mysql-core-facts.d.ts",
-      "default": "./dist/mysql-core-facts.js"
+    "./postgres-core-facts": {
+      "types": "./dist/postgres-core-facts.d.ts",
+      "default": "./dist/postgres-core-facts.js"
     },
     "./fact-request-context": {
       "types": "./dist/fact-request-context.d.ts",
@@ -283,9 +283,9 @@
       "types": "./dist/delivery-address-privacy.d.ts",
       "default": "./dist/delivery-address-privacy.js"
     },
-    "./mysql-offline-payment-method": {
-      "types": "./dist/mysql-offline-payment-method.d.ts",
-      "default": "./dist/mysql-offline-payment-method.js"
+    "./postgres-offline-payment-method": {
+      "types": "./dist/postgres-offline-payment-method.d.ts",
+      "default": "./dist/postgres-offline-payment-method.js"
     },
     "./service-occurrence": {
       "types": "./dist/service-occurrence.d.ts",
@@ -339,29 +339,29 @@
       "types": "./dist/security-deposit.d.ts",
       "default": "./dist/security-deposit.js"
     },
-    "./mysql-funding": {
-      "types": "./dist/mysql-funding.d.ts",
-      "default": "./dist/mysql-funding.js"
+    "./postgres-funding": {
+      "types": "./dist/postgres-funding.d.ts",
+      "default": "./dist/postgres-funding.js"
     },
     "./funding-events": {
       "types": "./dist/funding-events.d.ts",
       "default": "./dist/funding-events.js"
     },
-    "./mysql-service-capacity": {
-      "types": "./dist/mysql-service-capacity.d.ts",
-      "default": "./dist/mysql-service-capacity.js"
+    "./postgres-service-capacity": {
+      "types": "./dist/postgres-service-capacity.d.ts",
+      "default": "./dist/postgres-service-capacity.js"
     },
-    "./mysql-order-receivables": {
-      "types": "./dist/mysql-order-receivables.d.ts",
-      "default": "./dist/mysql-order-receivables.js"
+    "./postgres-order-receivables": {
+      "types": "./dist/postgres-order-receivables.d.ts",
+      "default": "./dist/postgres-order-receivables.js"
     },
     "./corporate-settlement-basis": {
       "types": "./dist/corporate-settlement-basis.d.ts",
       "default": "./dist/corporate-settlement-basis.js"
     },
-    "./mysql-corporate-ledger": {
-      "types": "./dist/mysql-corporate-ledger.d.ts",
-      "default": "./dist/mysql-corporate-ledger.js"
+    "./postgres-corporate-ledger": {
+      "types": "./dist/postgres-corporate-ledger.d.ts",
+      "default": "./dist/postgres-corporate-ledger.js"
     },
     "./corporate-payment-receipts": {
       "types": "./dist/corporate-payment-receipts.d.ts",
@@ -383,25 +383,25 @@
       "types": "./dist/exchange-inspection-consent-basis.d.ts",
       "default": "./dist/exchange-inspection-consent-basis.js"
     },
-    "./mysql-approved-exchange": {
-      "types": "./dist/mysql-approved-exchange.d.ts",
-      "default": "./dist/mysql-approved-exchange.js"
+    "./postgres-approved-exchange": {
+      "types": "./dist/postgres-approved-exchange.d.ts",
+      "default": "./dist/postgres-approved-exchange.js"
     },
     "./exchange-inspection-preparation": {
       "types": "./dist/exchange-inspection-preparation.d.ts",
       "default": "./dist/exchange-inspection-preparation.js"
     },
-    "./mysql-primary-application": {
-      "types": "./dist/mysql-primary-application.d.ts",
-      "default": "./dist/mysql-primary-application.js"
+    "./postgres-primary-application": {
+      "types": "./dist/postgres-primary-application.d.ts",
+      "default": "./dist/postgres-primary-application.js"
     },
-    "./mysql-core-runtime": {
-      "types": "./dist/mysql-core-runtime.d.ts",
-      "default": "./dist/mysql-core-runtime.js"
+    "./postgres-core-runtime": {
+      "types": "./dist/postgres-core-runtime.d.ts",
+      "default": "./dist/postgres-core-runtime.js"
     },
-    "./mysql-business-runtime": {
-      "types": "./dist/mysql-business-runtime.d.ts",
-      "default": "./dist/mysql-business-runtime.js"
+    "./postgres-business-runtime": {
+      "types": "./dist/postgres-business-runtime.d.ts",
+      "default": "./dist/postgres-business-runtime.js"
     },
     "./configuration-dto": {
       "types": "./dist/config-request.dto.d.ts",
@@ -411,9 +411,9 @@
       "types": "./dist/approved-order-transaction.ports.d.ts",
       "default": "./dist/approved-order-transaction.ports.js"
     },
-    "./mysql-order-confirmation": {
-      "types": "./dist/mysql-order-confirmation.d.ts",
-      "default": "./dist/mysql-order-confirmation.js"
+    "./postgres-order-confirmation": {
+      "types": "./dist/postgres-order-confirmation.d.ts",
+      "default": "./dist/postgres-order-confirmation.js"
     },
     "./merchant-delegation": {
       "types": "./dist/merchant-delegation.d.ts",
@@ -427,13 +427,13 @@
       "types": "./dist/server-quote-access.d.ts",
       "default": "./dist/server-quote-access.js"
     },
-    "./mysql-allocation": {
-      "types": "./dist/mysql-allocation.d.ts",
-      "default": "./dist/mysql-allocation.js"
+    "./postgres-allocation": {
+      "types": "./dist/postgres-allocation.d.ts",
+      "default": "./dist/postgres-allocation.js"
     },
-    "./mysql-workspace-scope": {
-      "types": "./dist/mysql-workspace-scope.d.ts",
-      "default": "./dist/mysql-workspace-scope.js"
+    "./postgres-workspace-scope": {
+      "types": "./dist/postgres-workspace-scope.d.ts",
+      "default": "./dist/postgres-workspace-scope.js"
     },
     "./core-dto": {
       "types": "./dist/core-request.dto.d.ts",
@@ -455,13 +455,13 @@
       "types": "./dist/report-csv.d.ts",
       "default": "./dist/report-csv.js"
     },
-    "./mysql-reports": {
-      "types": "./dist/mysql-reports.d.ts",
-      "default": "./dist/mysql-reports.js"
+    "./postgres-reports": {
+      "types": "./dist/postgres-reports.d.ts",
+      "default": "./dist/postgres-reports.js"
     },
-    "./mysql-due-jobs": {
-      "types": "./dist/mysql-due-jobs.d.ts",
-      "default": "./dist/mysql-due-jobs.js"
+    "./postgres-due-jobs": {
+      "types": "./dist/postgres-due-jobs.d.ts",
+      "default": "./dist/postgres-due-jobs.js"
     },
     "./exchange-choices": {
       "types": "./dist/exchange-choices.d.ts",
@@ -475,21 +475,21 @@
       "types": "./dist/document-renderer.d.ts",
       "default": "./dist/document-renderer.js"
     },
-    "./mysql-exchange-preview": {
-      "types": "./dist/mysql-exchange-preview.d.ts",
-      "default": "./dist/mysql-exchange-preview.js"
+    "./postgres-exchange-preview": {
+      "types": "./dist/postgres-exchange-preview.d.ts",
+      "default": "./dist/postgres-exchange-preview.js"
     },
-    "./mysql-documents": {
-      "types": "./dist/mysql-documents.d.ts",
-      "default": "./dist/mysql-documents.js"
+    "./postgres-documents": {
+      "types": "./dist/postgres-documents.d.ts",
+      "default": "./dist/postgres-documents.js"
     },
-    "./mysql-exchange-inspection-preparation": {
-      "types": "./dist/mysql-exchange-inspection-preparation.d.ts",
-      "default": "./dist/mysql-exchange-inspection-preparation.js"
+    "./postgres-exchange-inspection-preparation": {
+      "types": "./dist/postgres-exchange-inspection-preparation.d.ts",
+      "default": "./dist/postgres-exchange-inspection-preparation.js"
     },
-    "./mysql-exchange-inspection-media": {
-      "types": "./dist/mysql-exchange-inspection-media.d.ts",
-      "default": "./dist/mysql-exchange-inspection-media.js"
+    "./postgres-exchange-inspection-media": {
+      "types": "./dist/postgres-exchange-inspection-media.d.ts",
+      "default": "./dist/postgres-exchange-inspection-media.js"
     },
     "./exchange-inspection-dto": {
       "types": "./dist/exchange-inspection-preparation.dto.d.ts",
@@ -503,13 +503,13 @@
       "types": "./dist/exchange-inspection-media.read.d.ts",
       "default": "./dist/exchange-inspection-media.read.js"
     },
-    "./mysql-exchange-inspection-consent": {
-      "types": "./dist/mysql-exchange-inspection-consent.d.ts",
-      "default": "./dist/mysql-exchange-inspection-consent.js"
+    "./postgres-exchange-inspection-consent": {
+      "types": "./dist/postgres-exchange-inspection-consent.d.ts",
+      "default": "./dist/postgres-exchange-inspection-consent.js"
     },
-    "./mysql-approved-exchange-execution": {
-      "types": "./dist/mysql-approved-exchange-execution.d.ts",
-      "default": "./dist/mysql-approved-exchange-execution.js"
+    "./postgres-approved-exchange-execution": {
+      "types": "./dist/postgres-approved-exchange-execution.d.ts",
+      "default": "./dist/postgres-approved-exchange-execution.js"
     },
     "./bound-rule-draft": {
       "types": "./dist/bound-rule-draft.d.ts",
@@ -519,17 +519,17 @@
       "types": "./dist/bound-calendar-draft.d.ts",
       "default": "./dist/bound-calendar-draft.js"
     },
-    "./mysql-approved-settings": {
-      "types": "./dist/mysql-approved-settings.d.ts",
-      "default": "./dist/mysql-approved-settings.js"
+    "./postgres-approved-settings": {
+      "types": "./dist/postgres-approved-settings.d.ts",
+      "default": "./dist/postgres-approved-settings.js"
     },
     "./approved-settings-route-authority": {
       "types": "./dist/approved-settings-route-authority.d.ts",
       "default": "./dist/approved-settings-route-authority.js"
     },
-    "./mysql-category-governance": {
-      "types": "./dist/mysql-category-governance.d.ts",
-      "default": "./dist/mysql-category-governance.js"
+    "./postgres-category-governance": {
+      "types": "./dist/postgres-category-governance.d.ts",
+      "default": "./dist/postgres-category-governance.js"
     },
     "./category-definition-diff": {
       "types": "./dist/category-definition-diff.d.ts",
@@ -539,9 +539,9 @@
       "types": "./dist/category-creation-templates.d.ts",
       "default": "./dist/category-creation-templates.js"
     },
-    "./mysql-category-adoption": {
-      "types": "./dist/mysql-category-adoption.d.ts",
-      "default": "./dist/mysql-category-adoption.js"
+    "./postgres-category-adoption": {
+      "types": "./dist/postgres-category-adoption.d.ts",
+      "default": "./dist/postgres-category-adoption.js"
     },
     "./category-adoption-access": {
       "types": "./dist/category-adoption-access.d.ts",
@@ -623,17 +623,17 @@
       "types": "./dist/category-preparation-batches.d.ts",
       "default": "./dist/category-preparation-batches.js"
     },
-    "./mysql-category-preparation": {
-      "types": "./dist/mysql-category-preparation.d.ts",
-      "default": "./dist/mysql-category-preparation.js"
+    "./postgres-category-preparation": {
+      "types": "./dist/postgres-category-preparation.d.ts",
+      "default": "./dist/postgres-category-preparation.js"
     },
     "./category-adoption-ports": {
       "types": "./dist/category-adoption-ports.d.ts",
       "default": "./dist/category-adoption-ports.js"
     },
-    "./mysql-staff-payments": {
-      "types": "./dist/mysql-staff-payments.d.ts",
-      "default": "./dist/mysql-staff-payments.js"
+    "./postgres-staff-payments": {
+      "types": "./dist/postgres-staff-payments.d.ts",
+      "default": "./dist/postgres-staff-payments.js"
     },
     "./http-staff-payment.dto": {
       "types": "./dist/http-staff-payment.dto.d.ts",
@@ -647,9 +647,9 @@
       "types": "./dist/corporate-maturity-receipt.d.ts",
       "default": "./dist/corporate-maturity-receipt.js"
     },
-    "./mysql-snapshot-backfill": {
-      "types": "./dist/mysql-snapshot-backfill.d.ts",
-      "default": "./dist/mysql-snapshot-backfill.js"
+    "./postgres-snapshot-backfill": {
+      "types": "./dist/postgres-snapshot-backfill.d.ts",
+      "default": "./dist/postgres-snapshot-backfill.js"
     },
     "./client-context": {
       "types": "./dist/client-context.d.ts",
@@ -683,13 +683,13 @@
       "types": "./dist/client-order-requests.d.ts",
       "default": "./dist/client-order-requests.js"
     },
-    "./mysql-enterprise-policy": {
-      "types": "./dist/mysql-enterprise-policy.d.ts",
-      "default": "./dist/mysql-enterprise-policy.js"
+    "./postgres-enterprise-policy": {
+      "types": "./dist/postgres-enterprise-policy.d.ts",
+      "default": "./dist/postgres-enterprise-policy.js"
     },
-    "./mysql-enterprise-members": {
-      "types": "./dist/mysql-enterprise-members.d.ts",
-      "default": "./dist/mysql-enterprise-members.js"
+    "./postgres-enterprise-members": {
+      "types": "./dist/postgres-enterprise-members.d.ts",
+      "default": "./dist/postgres-enterprise-members.js"
     },
     "./enterprise-administrator-continuity": {
       "types": "./dist/enterprise-administrator-continuity.d.ts",
@@ -707,53 +707,53 @@
       "types": "./dist/enterprise-read-storage.d.ts",
       "default": "./dist/enterprise-read-storage.js"
     },
-    "./mysql-enterprise-access": {
-      "types": "./dist/mysql-enterprise-access.d.ts",
-      "default": "./dist/mysql-enterprise-access.js"
+    "./postgres-enterprise-access": {
+      "types": "./dist/postgres-enterprise-access.d.ts",
+      "default": "./dist/postgres-enterprise-access.js"
     },
-    "./mysql-enterprise-orders": {
-      "types": "./dist/mysql-enterprise-orders.d.ts",
-      "default": "./dist/mysql-enterprise-orders.js"
+    "./postgres-enterprise-orders": {
+      "types": "./dist/postgres-enterprise-orders.d.ts",
+      "default": "./dist/postgres-enterprise-orders.js"
     },
-    "./mysql-enterprise-reader-audit": {
-      "types": "./dist/mysql-enterprise-reader-audit.d.ts",
-      "default": "./dist/mysql-enterprise-reader-audit.js"
+    "./postgres-enterprise-reader-audit": {
+      "types": "./dist/postgres-enterprise-reader-audit.d.ts",
+      "default": "./dist/postgres-enterprise-reader-audit.js"
     },
-    "./mysql-enterprise-command": {
-      "types": "./dist/mysql-enterprise-command.d.ts",
-      "default": "./dist/mysql-enterprise-command.js"
+    "./postgres-enterprise-command": {
+      "types": "./dist/postgres-enterprise-command.d.ts",
+      "default": "./dist/postgres-enterprise-command.js"
     },
-    "./mysql-enterprise-finance": {
-      "types": "./dist/mysql-enterprise-finance.d.ts",
-      "default": "./dist/mysql-enterprise-finance.js"
+    "./postgres-enterprise-finance": {
+      "types": "./dist/postgres-enterprise-finance.d.ts",
+      "default": "./dist/postgres-enterprise-finance.js"
     },
-    "./mysql-customer-master": {
-      "types": "./dist/mysql-customer-master.d.ts",
-      "default": "./dist/mysql-customer-master.js"
+    "./postgres-customer-master": {
+      "types": "./dist/postgres-customer-master.d.ts",
+      "default": "./dist/postgres-customer-master.js"
     },
     "./customer-master-storage": {
       "types": "./dist/customer-master-storage.d.ts",
       "default": "./dist/customer-master-storage.js"
     },
-    "./mysql-enterprise-application": {
-      "types": "./dist/mysql-enterprise-application.d.ts",
-      "default": "./dist/mysql-enterprise-application.js"
+    "./postgres-enterprise-application": {
+      "types": "./dist/postgres-enterprise-application.d.ts",
+      "default": "./dist/postgres-enterprise-application.js"
     },
-    "./mysql-enterprise-management-request": {
-      "types": "./dist/mysql-enterprise-management-request.d.ts",
-      "default": "./dist/mysql-enterprise-management-request.js"
+    "./postgres-enterprise-management-request": {
+      "types": "./dist/postgres-enterprise-management-request.d.ts",
+      "default": "./dist/postgres-enterprise-management-request.js"
     },
-    "./mysql-enterprise-task-center": {
-      "types": "./dist/mysql-enterprise-task-center.d.ts",
-      "default": "./dist/mysql-enterprise-task-center.js"
+    "./postgres-enterprise-task-center": {
+      "types": "./dist/postgres-enterprise-task-center.d.ts",
+      "default": "./dist/postgres-enterprise-task-center.js"
     },
-    "./mysql-enterprise-rental-handoff": {
-      "types": "./dist/mysql-enterprise-rental-handoff.d.ts",
-      "default": "./dist/mysql-enterprise-rental-handoff.js"
+    "./postgres-enterprise-rental-handoff": {
+      "types": "./dist/postgres-enterprise-rental-handoff.d.ts",
+      "default": "./dist/postgres-enterprise-rental-handoff.js"
     },
-    "./mysql-enterprise-membership-audit": {
-      "types": "./dist/mysql-enterprise-membership-audit.d.ts",
-      "default": "./dist/mysql-enterprise-membership-audit.js"
+    "./postgres-enterprise-membership-audit": {
+      "types": "./dist/postgres-enterprise-membership-audit.d.ts",
+      "default": "./dist/postgres-enterprise-membership-audit.js"
     },
     "./enterprise-payment-proof-source": {
       "types": "./dist/enterprise-payment-proof-source.d.ts",
@@ -791,25 +791,25 @@
       "types": "./dist/notification-snapshot.d.ts",
       "default": "./dist/notification-snapshot.js"
     },
-    "./mysql-enterprise-approval": {
-      "types": "./dist/mysql-enterprise-approval.d.ts",
-      "default": "./dist/mysql-enterprise-approval.js"
+    "./postgres-enterprise-approval": {
+      "types": "./dist/postgres-enterprise-approval.d.ts",
+      "default": "./dist/postgres-enterprise-approval.js"
     },
-    "./mysql-enterprise-extension-approval": {
-      "types": "./dist/mysql-enterprise-extension-approval.d.ts",
-      "default": "./dist/mysql-enterprise-extension-approval.js"
+    "./postgres-enterprise-extension-approval": {
+      "types": "./dist/postgres-enterprise-extension-approval.d.ts",
+      "default": "./dist/postgres-enterprise-extension-approval.js"
     },
-    "./mysql-enterprise-exchange-approval": {
-      "types": "./dist/mysql-enterprise-exchange-approval.d.ts",
-      "default": "./dist/mysql-enterprise-exchange-approval.js"
+    "./postgres-enterprise-exchange-approval": {
+      "types": "./dist/postgres-enterprise-exchange-approval.d.ts",
+      "default": "./dist/postgres-enterprise-exchange-approval.js"
     },
-    "./mysql-enterprise-merchant-delegation": {
-      "types": "./dist/mysql-enterprise-merchant-delegation.d.ts",
-      "default": "./dist/mysql-enterprise-merchant-delegation.js"
+    "./postgres-enterprise-merchant-delegation": {
+      "types": "./dist/postgres-enterprise-merchant-delegation.d.ts",
+      "default": "./dist/postgres-enterprise-merchant-delegation.js"
     },
-    "./mysql-enterprise-merchant-order-submission": {
-      "types": "./dist/mysql-enterprise-merchant-order-submission.d.ts",
-      "default": "./dist/mysql-enterprise-merchant-order-submission.js"
+    "./postgres-enterprise-merchant-order-submission": {
+      "types": "./dist/postgres-enterprise-merchant-order-submission.d.ts",
+      "default": "./dist/postgres-enterprise-merchant-order-submission.js"
     },
     "./enterprise-approval-ports": {
       "types": "./dist/enterprise-approval-ports.d.ts",
@@ -899,13 +899,13 @@
       "types": "./dist/file-access.d.ts",
       "default": "./dist/file-access.js"
     },
-    "./mysql-client-delivery-address": {
-      "types": "./dist/mysql-client-delivery-address.d.ts",
-      "default": "./dist/mysql-client-delivery-address.js"
+    "./postgres-client-delivery-address": {
+      "types": "./dist/postgres-client-delivery-address.d.ts",
+      "default": "./dist/postgres-client-delivery-address.js"
     },
-    "./mysql-client-account-closure": {
-      "types": "./dist/mysql-client-account-closure.d.ts",
-      "default": "./dist/mysql-client-account-closure.js"
+    "./postgres-client-account-closure": {
+      "types": "./dist/postgres-client-account-closure.d.ts",
+      "default": "./dist/postgres-client-account-closure.js"
     },
     "./client-delivery-service-area": {
       "types": "./dist/client-delivery-service-area.d.ts",
@@ -915,9 +915,9 @@
       "types": "./dist/client-lifecycle-ports.d.ts",
       "default": "./dist/client-lifecycle-ports.js"
     },
-    "./mysql-client-application": {
-      "types": "./dist/mysql-client-application.d.ts",
-      "default": "./dist/mysql-client-application.js"
+    "./postgres-client-application": {
+      "types": "./dist/postgres-client-application.d.ts",
+      "default": "./dist/postgres-client-application.js"
     },
     "./client-application-ports": {
       "types": "./dist/client-application-ports.d.ts",
@@ -955,25 +955,25 @@
       "types": "./dist/client-session-ports.d.ts",
       "default": "./dist/client-session-ports.js"
     },
-    "./mysql-client-auth": {
-      "types": "./dist/mysql-client-auth.d.ts",
-      "default": "./dist/mysql-client-auth.js"
+    "./postgres-client-auth": {
+      "types": "./dist/postgres-client-auth.d.ts",
+      "default": "./dist/postgres-client-auth.js"
     },
-    "./mysql-customer-registration": {
-      "types": "./dist/mysql-customer-registration.d.ts",
-      "default": "./dist/mysql-customer-registration.js"
+    "./postgres-customer-registration": {
+      "types": "./dist/postgres-customer-registration.d.ts",
+      "default": "./dist/postgres-customer-registration.js"
     },
-    "./mysql-customer-registration-transaction": {
-      "types": "./dist/mysql-customer-registration-transaction.d.ts",
-      "default": "./dist/mysql-customer-registration-transaction.js"
+    "./postgres-customer-registration-transaction": {
+      "types": "./dist/postgres-customer-registration-transaction.d.ts",
+      "default": "./dist/postgres-customer-registration-transaction.js"
     },
-    "./mysql-client-rate-limit": {
-      "types": "./dist/mysql-client-rate-limit.d.ts",
-      "default": "./dist/mysql-client-rate-limit.js"
+    "./postgres-client-rate-limit": {
+      "types": "./dist/postgres-client-rate-limit.d.ts",
+      "default": "./dist/postgres-client-rate-limit.js"
     },
-    "./mysql-client-website-assets": {
-      "types": "./dist/mysql-client-website-assets.d.ts",
-      "default": "./dist/mysql-client-website-assets.js"
+    "./postgres-client-website-assets": {
+      "types": "./dist/postgres-client-website-assets.d.ts",
+      "default": "./dist/postgres-client-website-assets.js"
     },
     "./http-client-applications": {
       "types": "./dist/http-client-applications.d.ts",
@@ -991,9 +991,9 @@
       "types": "./dist/file-application-staff-observation.d.ts",
       "default": "./dist/file-application-staff-observation.js"
     },
-    "./mysql-client-wechat-auth": {
-      "types": "./dist/mysql-client-wechat-auth.d.ts",
-      "default": "./dist/mysql-client-wechat-auth.js"
+    "./postgres-client-wechat-auth": {
+      "types": "./dist/postgres-client-wechat-auth.d.ts",
+      "default": "./dist/postgres-client-wechat-auth.js"
     },
     "./client-wechat-ports": {
       "types": "./dist/client-wechat-ports.d.ts",
@@ -1063,17 +1063,17 @@
       "types": "./dist/client-channel-ports.d.ts",
       "default": "./dist/client-channel-ports.js"
     },
-    "./mysql-client-channel-profile": {
-      "types": "./dist/mysql-client-channel-profile.d.ts",
-      "default": "./dist/mysql-client-channel-profile.js"
+    "./postgres-client-channel-profile": {
+      "types": "./dist/postgres-client-channel-profile.d.ts",
+      "default": "./dist/postgres-client-channel-profile.js"
     },
-    "./mysql-website-channel-profile": {
-      "types": "./dist/mysql-website-channel-profile.d.ts",
-      "default": "./dist/mysql-website-channel-profile.js"
+    "./postgres-website-channel-profile": {
+      "types": "./dist/postgres-website-channel-profile.d.ts",
+      "default": "./dist/postgres-website-channel-profile.js"
     },
-    "./mysql-mini-program-channel": {
-      "types": "./dist/mysql-mini-program-channel.d.ts",
-      "default": "./dist/mysql-mini-program-channel.js"
+    "./postgres-mini-program-channel": {
+      "types": "./dist/postgres-mini-program-channel.d.ts",
+      "default": "./dist/postgres-mini-program-channel.js"
     },
     "./http-channel-dto": {
       "types": "./dist/http-channel.dto.d.ts",
@@ -1091,9 +1091,9 @@
       "types": "./dist/file-application-runtime.d.ts",
       "default": "./dist/file-application-runtime.js"
     },
-    "./mysql-membership": {
-      "types": "./dist/mysql-membership.d.ts",
-      "default": "./dist/mysql-membership.js"
+    "./postgres-membership": {
+      "types": "./dist/postgres-membership.d.ts",
+      "default": "./dist/postgres-membership.js"
     },
     "./membership-ports": {
       "types": "./dist/membership-ports.d.ts",
@@ -1103,13 +1103,13 @@
       "types": "./dist/customer-operations-ports.d.ts",
       "default": "./dist/customer-operations-ports.js"
     },
-    "./mysql-customer-operations": {
-      "types": "./dist/mysql-customer-operations.d.ts",
-      "default": "./dist/mysql-customer-operations.js"
+    "./postgres-customer-operations": {
+      "types": "./dist/postgres-customer-operations.d.ts",
+      "default": "./dist/postgres-customer-operations.js"
     },
-    "./mysql-enterprise-portal": {
-      "types": "./dist/mysql-enterprise-portal.d.ts",
-      "default": "./dist/mysql-enterprise-portal.js"
+    "./postgres-enterprise-portal": {
+      "types": "./dist/postgres-enterprise-portal.d.ts",
+      "default": "./dist/postgres-enterprise-portal.js"
     },
     "./http-membership": {
       "types": "./dist/http-membership.controller.d.ts",
@@ -1143,21 +1143,21 @@
       "types": "./dist/customer-governance-ports.d.ts",
       "default": "./dist/customer-governance-ports.js"
     },
-    "./mysql-customer-governance": {
-      "types": "./dist/mysql-customer-governance.d.ts",
-      "default": "./dist/mysql-customer-governance.js"
+    "./postgres-customer-governance": {
+      "types": "./dist/postgres-customer-governance.d.ts",
+      "default": "./dist/postgres-customer-governance.js"
     },
-    "./mysql-customer-merge": {
-      "types": "./dist/mysql-customer-merge.d.ts",
-      "default": "./dist/mysql-customer-merge.js"
+    "./postgres-customer-merge": {
+      "types": "./dist/postgres-customer-merge.d.ts",
+      "default": "./dist/postgres-customer-merge.js"
     },
-    "./mysql-customer-insights": {
-      "types": "./dist/mysql-customer-insights.d.ts",
-      "default": "./dist/mysql-customer-insights.js"
+    "./postgres-customer-insights": {
+      "types": "./dist/postgres-customer-insights.d.ts",
+      "default": "./dist/postgres-customer-insights.js"
     },
-    "./mysql-customer-avatar": {
-      "types": "./dist/mysql-customer-avatar.d.ts",
-      "default": "./dist/mysql-customer-avatar.js"
+    "./postgres-customer-avatar": {
+      "types": "./dist/postgres-customer-avatar.d.ts",
+      "default": "./dist/postgres-customer-avatar.js"
     },
     "./http-customer-avatar": {
       "types": "./dist/http-customer-avatar.controller.d.ts",
@@ -1167,13 +1167,13 @@
       "types": "./dist/http-customer-avatar-applications.d.ts",
       "default": "./dist/http-customer-avatar-applications.js"
     },
-    "./mysql-customer-corporate": {
-      "types": "./dist/mysql-customer-corporate.d.ts",
-      "default": "./dist/mysql-customer-corporate.js"
+    "./postgres-customer-corporate": {
+      "types": "./dist/postgres-customer-corporate.d.ts",
+      "default": "./dist/postgres-customer-corporate.js"
     },
-    "./mysql-customer-corporate-settlement": {
-      "types": "./dist/mysql-customer-corporate-settlement.d.ts",
-      "default": "./dist/mysql-customer-corporate-settlement.js"
+    "./postgres-customer-corporate-settlement": {
+      "types": "./dist/postgres-customer-corporate-settlement.d.ts",
+      "default": "./dist/postgres-customer-corporate-settlement.js"
     },
     "./corporate-application-storage": {
       "types": "./dist/corporate-application-storage.d.ts",
@@ -1303,13 +1303,13 @@
       "types": "./admin/membership/customer-client.ts",
       "default": "./admin/membership/customer-client.ts"
     },
-    "./mysql-payment-runtime": {
-      "types": "./dist/mysql-payment-runtime.d.ts",
-      "default": "./dist/mysql-payment-runtime.js"
+    "./postgres-payment-runtime": {
+      "types": "./dist/postgres-payment-runtime.d.ts",
+      "default": "./dist/postgres-payment-runtime.js"
     },
-    "./mysql-payment-reconciliation-file": {
-      "types": "./dist/mysql-payment-reconciliation-file.d.ts",
-      "default": "./dist/mysql-payment-reconciliation-file.js"
+    "./postgres-payment-reconciliation-file": {
+      "types": "./dist/postgres-payment-reconciliation-file.d.ts",
+      "default": "./dist/postgres-payment-reconciliation-file.js"
     },
     "./http-payments": {
       "types": "./dist/http-payments.d.ts",
@@ -1335,9 +1335,9 @@
       "types": "./dist/data.d.ts",
       "default": "./dist/data.js"
     },
-    "./mysql-data": {
-      "types": "./dist/mysql-data.d.ts",
-      "default": "./dist/mysql-data.js"
+    "./postgres-data": {
+      "types": "./dist/postgres-data.d.ts",
+      "default": "./dist/postgres-data.js"
     },
     "./admin/operations": "./admin/operations/index.tsx",
     "./admin/operations/client": "./admin/operations/client.ts",
@@ -1388,9 +1388,9 @@
       "types": "./dist/integration-runtime.d.ts",
       "default": "./dist/integration-runtime.js"
     },
-    "./mysql-integrations": {
-      "types": "./dist/mysql-integrations.d.ts",
-      "default": "./dist/mysql-integrations.js"
+    "./postgres-integrations": {
+      "types": "./dist/postgres-integrations.d.ts",
+      "default": "./dist/postgres-integrations.js"
     },
     "./http-integrations": {
       "types": "./dist/http-integrations.d.ts",
@@ -1442,9 +1442,9 @@
       "types": "./dist/application-repositories.d.ts",
       "default": "./dist/application-repositories.js"
     },
-    "./mysql-workspace-principal": {
-      "types": "./dist/mysql-workspace-principal.d.ts",
-      "default": "./dist/mysql-workspace-principal.js"
+    "./postgres-workspace-principal": {
+      "types": "./dist/postgres-workspace-principal.d.ts",
+      "default": "./dist/postgres-workspace-principal.js"
     },
     "./application-domain": {
       "types": "./dist/application-domain.d.ts",
@@ -1506,9 +1506,9 @@
       "types": "./dist/application-integrations.d.ts",
       "default": "./dist/application-integrations.js"
     },
-    "./mysql-auth-source": {
-      "types": "./dist/mysql-auth-source.d.ts",
-      "default": "./dist/mysql-auth-source.js"
+    "./postgres-auth-source": {
+      "types": "./dist/postgres-auth-source.d.ts",
+      "default": "./dist/postgres-auth-source.js"
     },
     "./http-auth": {
       "types": "./dist/http-auth.d.ts",
@@ -1614,9 +1614,9 @@
       "types": "./dist/tenant-bootstrap-defaults.d.ts",
       "default": "./dist/tenant-bootstrap-defaults.js"
     },
-    "./mysql-workspace-management": {
-      "types": "./dist/mysql-workspace-management.d.ts",
-      "default": "./dist/mysql-workspace-management.js"
+    "./postgres-workspace-management": {
+      "types": "./dist/postgres-workspace-management.d.ts",
+      "default": "./dist/postgres-workspace-management.js"
     },
     "./http-workspace-management-dto": {
       "types": "./dist/http-workspace-management.dto.d.ts",
@@ -2500,8 +2500,8 @@
       "item-group-validation": [
         "dist/item-group-validation.d.ts"
       ],
-      "mysql-state": [
-        "dist/mysql-state.d.ts"
+      "postgres-state": [
+        "dist/postgres-state.d.ts"
       ],
       "prisma-schema": [
         "dist/prisma-schema.d.ts"
@@ -2509,14 +2509,14 @@
       "inspection-object-reader": [
         "dist/inspection-object-reader.d.ts"
       ],
-      "mysql-idempotency": [
-        "dist/mysql-idempotency.d.ts"
+      "postgres-idempotency": [
+        "dist/postgres-idempotency.d.ts"
       ],
-      "mysql-idempotent-actions": [
-        "dist/mysql-idempotent-actions.d.ts"
+      "postgres-idempotent-actions": [
+        "dist/postgres-idempotent-actions.d.ts"
       ],
-      "mysql-business-fence": [
-        "dist/mysql-business-fence.d.ts"
+      "postgres-business-fence": [
+        "dist/postgres-business-fence.d.ts"
       ],
       "configuration-basis": [
         "dist/configuration-basis.d.ts"
@@ -2524,8 +2524,8 @@
       "rule-version-chain": [
         "dist/rule-version-chain.d.ts"
       ],
-      "mysql-business-configuration": [
-        "dist/mysql-business-configuration.d.ts"
+      "postgres-business-configuration": [
+        "dist/postgres-business-configuration.d.ts"
       ],
       "category-governance": [
         "dist/category-governance.d.ts"
@@ -2575,23 +2575,23 @@
       "category-attributes": [
         "dist/category-attributes.d.ts"
       ],
-      "mysql-category-write": [
-        "dist/mysql-category-write.d.ts"
+      "postgres-category-write": [
+        "dist/postgres-category-write.d.ts"
       ],
-      "mysql-category-policy": [
-        "dist/mysql-category-policy.d.ts"
+      "postgres-category-policy": [
+        "dist/postgres-category-policy.d.ts"
       ],
-      "mysql-fulfillment-admission": [
-        "dist/mysql-fulfillment-admission.d.ts"
+      "postgres-fulfillment-admission": [
+        "dist/postgres-fulfillment-admission.d.ts"
       ],
-      "mysql-core-configuration": [
-        "dist/mysql-core-configuration.d.ts"
+      "postgres-core-configuration": [
+        "dist/postgres-core-configuration.d.ts"
       ],
-      "mysql-business-facts": [
-        "dist/mysql-business-facts.d.ts"
+      "postgres-business-facts": [
+        "dist/postgres-business-facts.d.ts"
       ],
-      "mysql-quote-capabilities": [
-        "dist/mysql-quote-capabilities.d.ts"
+      "postgres-quote-capabilities": [
+        "dist/postgres-quote-capabilities.d.ts"
       ],
       "quote-inventory-basis": [
         "dist/quote-inventory-basis.d.ts"
@@ -2605,11 +2605,11 @@
       "carrier-shipment": [
         "dist/carrier-shipment.d.ts"
       ],
-      "mysql-order-list-sort": [
-        "dist/mysql-order-list-sort.d.ts"
+      "postgres-order-list-sort": [
+        "dist/postgres-order-list-sort.d.ts"
       ],
-      "mysql-order-number": [
-        "dist/mysql-order-number.d.ts"
+      "postgres-order-number": [
+        "dist/postgres-order-number.d.ts"
       ],
       "rule-defaults": [
         "dist/rule-defaults.d.ts"
@@ -2620,14 +2620,14 @@
       "money": [
         "dist/money.d.ts"
       ],
-      "mysql-order-inspection-basis": [
-        "dist/mysql-order-inspection-basis.d.ts"
+      "postgres-order-inspection-basis": [
+        "dist/postgres-order-inspection-basis.d.ts"
       ],
-      "mysql-order-allocation-pickup": [
-        "dist/mysql-order-allocation-pickup.d.ts"
+      "postgres-order-allocation-pickup": [
+        "dist/postgres-order-allocation-pickup.d.ts"
       ],
-      "mysql-core-facts": [
-        "dist/mysql-core-facts.d.ts"
+      "postgres-core-facts": [
+        "dist/postgres-core-facts.d.ts"
       ],
       "fact-request-context": [
         "dist/fact-request-context.d.ts"
@@ -2683,8 +2683,8 @@
       "delivery-address-privacy": [
         "dist/delivery-address-privacy.d.ts"
       ],
-      "mysql-offline-payment-method": [
-        "dist/mysql-offline-payment-method.d.ts"
+      "postgres-offline-payment-method": [
+        "dist/postgres-offline-payment-method.d.ts"
       ],
       "service-occurrence": [
         "dist/service-occurrence.d.ts"
@@ -2725,23 +2725,23 @@
       "security-deposit": [
         "dist/security-deposit.d.ts"
       ],
-      "mysql-funding": [
-        "dist/mysql-funding.d.ts"
+      "postgres-funding": [
+        "dist/postgres-funding.d.ts"
       ],
       "funding-events": [
         "dist/funding-events.d.ts"
       ],
-      "mysql-service-capacity": [
-        "dist/mysql-service-capacity.d.ts"
+      "postgres-service-capacity": [
+        "dist/postgres-service-capacity.d.ts"
       ],
-      "mysql-order-receivables": [
-        "dist/mysql-order-receivables.d.ts"
+      "postgres-order-receivables": [
+        "dist/postgres-order-receivables.d.ts"
       ],
       "corporate-settlement-basis": [
         "dist/corporate-settlement-basis.d.ts"
       ],
-      "mysql-corporate-ledger": [
-        "dist/mysql-corporate-ledger.d.ts"
+      "postgres-corporate-ledger": [
+        "dist/postgres-corporate-ledger.d.ts"
       ],
       "corporate-payment-receipts": [
         "dist/corporate-payment-receipts.d.ts"
@@ -2758,20 +2758,20 @@
       "exchange-inspection-consent-basis": [
         "dist/exchange-inspection-consent-basis.d.ts"
       ],
-      "mysql-approved-exchange": [
-        "dist/mysql-approved-exchange.d.ts"
+      "postgres-approved-exchange": [
+        "dist/postgres-approved-exchange.d.ts"
       ],
       "exchange-inspection-preparation": [
         "dist/exchange-inspection-preparation.d.ts"
       ],
-      "mysql-primary-application": [
-        "dist/mysql-primary-application.d.ts"
+      "postgres-primary-application": [
+        "dist/postgres-primary-application.d.ts"
       ],
-      "mysql-core-runtime": [
-        "dist/mysql-core-runtime.d.ts"
+      "postgres-core-runtime": [
+        "dist/postgres-core-runtime.d.ts"
       ],
-      "mysql-business-runtime": [
-        "dist/mysql-business-runtime.d.ts"
+      "postgres-business-runtime": [
+        "dist/postgres-business-runtime.d.ts"
       ],
       "configuration-dto": [
         "dist/config-request.dto.d.ts"
@@ -2779,8 +2779,8 @@
       "approved-order-ports": [
         "dist/approved-order-transaction.ports.d.ts"
       ],
-      "mysql-order-confirmation": [
-        "dist/mysql-order-confirmation.d.ts"
+      "postgres-order-confirmation": [
+        "dist/postgres-order-confirmation.d.ts"
       ],
       "merchant-delegation": [
         "dist/merchant-delegation.d.ts"
@@ -2791,11 +2791,11 @@
       "server-quote-access": [
         "dist/server-quote-access.d.ts"
       ],
-      "mysql-allocation": [
-        "dist/mysql-allocation.d.ts"
+      "postgres-allocation": [
+        "dist/postgres-allocation.d.ts"
       ],
-      "mysql-workspace-scope": [
-        "dist/mysql-workspace-scope.d.ts"
+      "postgres-workspace-scope": [
+        "dist/postgres-workspace-scope.d.ts"
       ],
       "core-dto": [
         "dist/core-request.dto.d.ts"
@@ -2812,11 +2812,11 @@
       "report-csv": [
         "dist/report-csv.d.ts"
       ],
-      "mysql-reports": [
-        "dist/mysql-reports.d.ts"
+      "postgres-reports": [
+        "dist/postgres-reports.d.ts"
       ],
-      "mysql-due-jobs": [
-        "dist/mysql-due-jobs.d.ts"
+      "postgres-due-jobs": [
+        "dist/postgres-due-jobs.d.ts"
       ],
       "exchange-choices": [
         "dist/exchange-choices.d.ts"
@@ -2827,17 +2827,17 @@
       "document-renderer": [
         "dist/document-renderer.d.ts"
       ],
-      "mysql-exchange-preview": [
-        "dist/mysql-exchange-preview.d.ts"
+      "postgres-exchange-preview": [
+        "dist/postgres-exchange-preview.d.ts"
       ],
-      "mysql-documents": [
-        "dist/mysql-documents.d.ts"
+      "postgres-documents": [
+        "dist/postgres-documents.d.ts"
       ],
-      "mysql-exchange-inspection-preparation": [
-        "dist/mysql-exchange-inspection-preparation.d.ts"
+      "postgres-exchange-inspection-preparation": [
+        "dist/postgres-exchange-inspection-preparation.d.ts"
       ],
-      "mysql-exchange-inspection-media": [
-        "dist/mysql-exchange-inspection-media.d.ts"
+      "postgres-exchange-inspection-media": [
+        "dist/postgres-exchange-inspection-media.d.ts"
       ],
       "exchange-inspection-dto": [
         "dist/exchange-inspection-preparation.dto.d.ts"
@@ -2848,11 +2848,11 @@
       "exchange-inspection-media-read": [
         "dist/exchange-inspection-media.read.d.ts"
       ],
-      "mysql-exchange-inspection-consent": [
-        "dist/mysql-exchange-inspection-consent.d.ts"
+      "postgres-exchange-inspection-consent": [
+        "dist/postgres-exchange-inspection-consent.d.ts"
       ],
-      "mysql-approved-exchange-execution": [
-        "dist/mysql-approved-exchange-execution.d.ts"
+      "postgres-approved-exchange-execution": [
+        "dist/postgres-approved-exchange-execution.d.ts"
       ],
       "bound-rule-draft": [
         "dist/bound-rule-draft.d.ts"
@@ -2860,14 +2860,14 @@
       "bound-calendar-draft": [
         "dist/bound-calendar-draft.d.ts"
       ],
-      "mysql-approved-settings": [
-        "dist/mysql-approved-settings.d.ts"
+      "postgres-approved-settings": [
+        "dist/postgres-approved-settings.d.ts"
       ],
       "approved-settings-route-authority": [
         "dist/approved-settings-route-authority.d.ts"
       ],
-      "mysql-category-governance": [
-        "dist/mysql-category-governance.d.ts"
+      "postgres-category-governance": [
+        "dist/postgres-category-governance.d.ts"
       ],
       "category-definition-diff": [
         "dist/category-definition-diff.d.ts"
@@ -2875,8 +2875,8 @@
       "category-creation-templates": [
         "dist/category-creation-templates.d.ts"
       ],
-      "mysql-category-adoption": [
-        "dist/mysql-category-adoption.d.ts"
+      "postgres-category-adoption": [
+        "dist/postgres-category-adoption.d.ts"
       ],
       "category-adoption-access": [
         "dist/category-adoption-access.d.ts"
@@ -2938,14 +2938,14 @@
       "category-preparation-batches": [
         "dist/category-preparation-batches.d.ts"
       ],
-      "mysql-category-preparation": [
-        "dist/mysql-category-preparation.d.ts"
+      "postgres-category-preparation": [
+        "dist/postgres-category-preparation.d.ts"
       ],
       "category-adoption-ports": [
         "dist/category-adoption-ports.d.ts"
       ],
-      "mysql-staff-payments": [
-        "dist/mysql-staff-payments.d.ts"
+      "postgres-staff-payments": [
+        "dist/postgres-staff-payments.d.ts"
       ],
       "http-staff-payment.dto": [
         "dist/http-staff-payment.dto.d.ts"
@@ -2956,8 +2956,8 @@
       "corporate-maturity-receipt": [
         "dist/corporate-maturity-receipt.d.ts"
       ],
-      "mysql-snapshot-backfill": [
-        "dist/mysql-snapshot-backfill.d.ts"
+      "postgres-snapshot-backfill": [
+        "dist/postgres-snapshot-backfill.d.ts"
       ],
       "client-context": [
         "dist/client-context.d.ts"
@@ -2983,11 +2983,11 @@
       "client-order-requests": [
         "dist/client-order-requests.d.ts"
       ],
-      "mysql-enterprise-policy": [
-        "dist/mysql-enterprise-policy.d.ts"
+      "postgres-enterprise-policy": [
+        "dist/postgres-enterprise-policy.d.ts"
       ],
-      "mysql-enterprise-members": [
-        "dist/mysql-enterprise-members.d.ts"
+      "postgres-enterprise-members": [
+        "dist/postgres-enterprise-members.d.ts"
       ],
       "enterprise-administrator-continuity": [
         "dist/enterprise-administrator-continuity.d.ts"
@@ -3001,41 +3001,41 @@
       "enterprise-read-storage": [
         "dist/enterprise-read-storage.d.ts"
       ],
-      "mysql-enterprise-access": [
-        "dist/mysql-enterprise-access.d.ts"
+      "postgres-enterprise-access": [
+        "dist/postgres-enterprise-access.d.ts"
       ],
-      "mysql-enterprise-orders": [
-        "dist/mysql-enterprise-orders.d.ts"
+      "postgres-enterprise-orders": [
+        "dist/postgres-enterprise-orders.d.ts"
       ],
-      "mysql-enterprise-reader-audit": [
-        "dist/mysql-enterprise-reader-audit.d.ts"
+      "postgres-enterprise-reader-audit": [
+        "dist/postgres-enterprise-reader-audit.d.ts"
       ],
-      "mysql-enterprise-command": [
-        "dist/mysql-enterprise-command.d.ts"
+      "postgres-enterprise-command": [
+        "dist/postgres-enterprise-command.d.ts"
       ],
-      "mysql-enterprise-finance": [
-        "dist/mysql-enterprise-finance.d.ts"
+      "postgres-enterprise-finance": [
+        "dist/postgres-enterprise-finance.d.ts"
       ],
-      "mysql-customer-master": [
-        "dist/mysql-customer-master.d.ts"
+      "postgres-customer-master": [
+        "dist/postgres-customer-master.d.ts"
       ],
       "customer-master-storage": [
         "dist/customer-master-storage.d.ts"
       ],
-      "mysql-enterprise-application": [
-        "dist/mysql-enterprise-application.d.ts"
+      "postgres-enterprise-application": [
+        "dist/postgres-enterprise-application.d.ts"
       ],
-      "mysql-enterprise-management-request": [
-        "dist/mysql-enterprise-management-request.d.ts"
+      "postgres-enterprise-management-request": [
+        "dist/postgres-enterprise-management-request.d.ts"
       ],
-      "mysql-enterprise-task-center": [
-        "dist/mysql-enterprise-task-center.d.ts"
+      "postgres-enterprise-task-center": [
+        "dist/postgres-enterprise-task-center.d.ts"
       ],
-      "mysql-enterprise-rental-handoff": [
-        "dist/mysql-enterprise-rental-handoff.d.ts"
+      "postgres-enterprise-rental-handoff": [
+        "dist/postgres-enterprise-rental-handoff.d.ts"
       ],
-      "mysql-enterprise-membership-audit": [
-        "dist/mysql-enterprise-membership-audit.d.ts"
+      "postgres-enterprise-membership-audit": [
+        "dist/postgres-enterprise-membership-audit.d.ts"
       ],
       "enterprise-payment-proof-source": [
         "dist/enterprise-payment-proof-source.d.ts"
@@ -3064,20 +3064,20 @@
       "notification-snapshot": [
         "dist/notification-snapshot.d.ts"
       ],
-      "mysql-enterprise-approval": [
-        "dist/mysql-enterprise-approval.d.ts"
+      "postgres-enterprise-approval": [
+        "dist/postgres-enterprise-approval.d.ts"
       ],
-      "mysql-enterprise-extension-approval": [
-        "dist/mysql-enterprise-extension-approval.d.ts"
+      "postgres-enterprise-extension-approval": [
+        "dist/postgres-enterprise-extension-approval.d.ts"
       ],
-      "mysql-enterprise-exchange-approval": [
-        "dist/mysql-enterprise-exchange-approval.d.ts"
+      "postgres-enterprise-exchange-approval": [
+        "dist/postgres-enterprise-exchange-approval.d.ts"
       ],
-      "mysql-enterprise-merchant-delegation": [
-        "dist/mysql-enterprise-merchant-delegation.d.ts"
+      "postgres-enterprise-merchant-delegation": [
+        "dist/postgres-enterprise-merchant-delegation.d.ts"
       ],
-      "mysql-enterprise-merchant-order-submission": [
-        "dist/mysql-enterprise-merchant-order-submission.d.ts"
+      "postgres-enterprise-merchant-order-submission": [
+        "dist/postgres-enterprise-merchant-order-submission.d.ts"
       ],
       "enterprise-approval-ports": [
         "dist/enterprise-approval-ports.d.ts"
@@ -3145,11 +3145,11 @@
       "file-access": [
         "dist/file-access.d.ts"
       ],
-      "mysql-client-delivery-address": [
-        "dist/mysql-client-delivery-address.d.ts"
+      "postgres-client-delivery-address": [
+        "dist/postgres-client-delivery-address.d.ts"
       ],
-      "mysql-client-account-closure": [
-        "dist/mysql-client-account-closure.d.ts"
+      "postgres-client-account-closure": [
+        "dist/postgres-client-account-closure.d.ts"
       ],
       "client-delivery-service-area": [
         "dist/client-delivery-service-area.d.ts"
@@ -3157,8 +3157,8 @@
       "client-lifecycle-ports": [
         "dist/client-lifecycle-ports.d.ts"
       ],
-      "mysql-client-application": [
-        "dist/mysql-client-application.d.ts"
+      "postgres-client-application": [
+        "dist/postgres-client-application.d.ts"
       ],
       "client-application-ports": [
         "dist/client-application-ports.d.ts"
@@ -3187,20 +3187,20 @@
       "client-session-ports": [
         "dist/client-session-ports.d.ts"
       ],
-      "mysql-client-auth": [
-        "dist/mysql-client-auth.d.ts"
+      "postgres-client-auth": [
+        "dist/postgres-client-auth.d.ts"
       ],
-      "mysql-customer-registration": [
-        "dist/mysql-customer-registration.d.ts"
+      "postgres-customer-registration": [
+        "dist/postgres-customer-registration.d.ts"
       ],
-      "mysql-customer-registration-transaction": [
-        "dist/mysql-customer-registration-transaction.d.ts"
+      "postgres-customer-registration-transaction": [
+        "dist/postgres-customer-registration-transaction.d.ts"
       ],
-      "mysql-client-rate-limit": [
-        "dist/mysql-client-rate-limit.d.ts"
+      "postgres-client-rate-limit": [
+        "dist/postgres-client-rate-limit.d.ts"
       ],
-      "mysql-client-website-assets": [
-        "dist/mysql-client-website-assets.d.ts"
+      "postgres-client-website-assets": [
+        "dist/postgres-client-website-assets.d.ts"
       ],
       "http-client-applications": [
         "dist/http-client-applications.d.ts"
@@ -3214,8 +3214,8 @@
       "file-application-staff-observation": [
         "dist/file-application-staff-observation.d.ts"
       ],
-      "mysql-client-wechat-auth": [
-        "dist/mysql-client-wechat-auth.d.ts"
+      "postgres-client-wechat-auth": [
+        "dist/postgres-client-wechat-auth.d.ts"
       ],
       "client-wechat-ports": [
         "dist/client-wechat-ports.d.ts"
@@ -3259,14 +3259,14 @@
       "client-channel-ports": [
         "dist/client-channel-ports.d.ts"
       ],
-      "mysql-client-channel-profile": [
-        "dist/mysql-client-channel-profile.d.ts"
+      "postgres-client-channel-profile": [
+        "dist/postgres-client-channel-profile.d.ts"
       ],
-      "mysql-website-channel-profile": [
-        "dist/mysql-website-channel-profile.d.ts"
+      "postgres-website-channel-profile": [
+        "dist/postgres-website-channel-profile.d.ts"
       ],
-      "mysql-mini-program-channel": [
-        "dist/mysql-mini-program-channel.d.ts"
+      "postgres-mini-program-channel": [
+        "dist/postgres-mini-program-channel.d.ts"
       ],
       "http-channel-dto": [
         "dist/http-channel.dto.d.ts"
@@ -3280,8 +3280,8 @@
       "file-application-runtime": [
         "dist/file-application-runtime.d.ts"
       ],
-      "mysql-membership": [
-        "dist/mysql-membership.d.ts"
+      "postgres-membership": [
+        "dist/postgres-membership.d.ts"
       ],
       "membership-ports": [
         "dist/membership-ports.d.ts"
@@ -3289,11 +3289,11 @@
       "customer-operations-ports": [
         "dist/customer-operations-ports.d.ts"
       ],
-      "mysql-customer-operations": [
-        "dist/mysql-customer-operations.d.ts"
+      "postgres-customer-operations": [
+        "dist/postgres-customer-operations.d.ts"
       ],
-      "mysql-enterprise-portal": [
-        "dist/mysql-enterprise-portal.d.ts"
+      "postgres-enterprise-portal": [
+        "dist/postgres-enterprise-portal.d.ts"
       ],
       "http-membership": [
         "dist/http-membership.controller.d.ts"
@@ -3319,17 +3319,17 @@
       "customer-governance-ports": [
         "dist/customer-governance-ports.d.ts"
       ],
-      "mysql-customer-governance": [
-        "dist/mysql-customer-governance.d.ts"
+      "postgres-customer-governance": [
+        "dist/postgres-customer-governance.d.ts"
       ],
-      "mysql-customer-merge": [
-        "dist/mysql-customer-merge.d.ts"
+      "postgres-customer-merge": [
+        "dist/postgres-customer-merge.d.ts"
       ],
-      "mysql-customer-insights": [
-        "dist/mysql-customer-insights.d.ts"
+      "postgres-customer-insights": [
+        "dist/postgres-customer-insights.d.ts"
       ],
-      "mysql-customer-avatar": [
-        "dist/mysql-customer-avatar.d.ts"
+      "postgres-customer-avatar": [
+        "dist/postgres-customer-avatar.d.ts"
       ],
       "http-customer-avatar": [
         "dist/http-customer-avatar.controller.d.ts"
@@ -3346,11 +3346,11 @@
       "admin/capabilities/pages": [
         "admin/capabilities/pages.ts"
       ],
-      "mysql-customer-corporate": [
-        "dist/mysql-customer-corporate.d.ts"
+      "postgres-customer-corporate": [
+        "dist/postgres-customer-corporate.d.ts"
       ],
-      "mysql-customer-corporate-settlement": [
-        "dist/mysql-customer-corporate-settlement.d.ts"
+      "postgres-customer-corporate-settlement": [
+        "dist/postgres-customer-corporate-settlement.d.ts"
       ],
       "corporate-application-storage": [
         "dist/corporate-application-storage.d.ts"
@@ -3448,11 +3448,11 @@
       "admin/membership/customer-client": [
         "./admin/membership/customer-client.ts"
       ],
-      "mysql-payment-runtime": [
-        "./dist/mysql-payment-runtime.d.ts"
+      "postgres-payment-runtime": [
+        "./dist/postgres-payment-runtime.d.ts"
       ],
-      "mysql-payment-reconciliation-file": [
-        "./dist/mysql-payment-reconciliation-file.d.ts"
+      "postgres-payment-reconciliation-file": [
+        "./dist/postgres-payment-reconciliation-file.d.ts"
       ],
       "http-payments": [
         "./dist/http-payments.d.ts"
@@ -3490,8 +3490,8 @@
       "data": [
         "./dist/data.d.ts"
       ],
-      "mysql-data": [
-        "./dist/mysql-data.d.ts"
+      "postgres-data": [
+        "./dist/postgres-data.d.ts"
       ],
       "admin/operations": [
         "./admin/operations/index.tsx"
@@ -3586,8 +3586,8 @@
       "integration-runtime": [
         "./dist/integration-runtime.d.ts"
       ],
-      "mysql-integrations": [
-        "./dist/mysql-integrations.d.ts"
+      "postgres-integrations": [
+        "./dist/postgres-integrations.d.ts"
       ],
       "http-integrations": [
         "./dist/http-integrations.d.ts"
@@ -3634,8 +3634,8 @@
       "application-repositories": [
         "./dist/application-repositories.d.ts"
       ],
-      "mysql-workspace-principal": [
-        "./dist/mysql-workspace-principal.d.ts"
+      "postgres-workspace-principal": [
+        "./dist/postgres-workspace-principal.d.ts"
       ],
       "application-domain": [
         "./dist/application-domain.d.ts"
@@ -3682,8 +3682,8 @@
       "application-integrations": [
         "./dist/application-integrations.d.ts"
       ],
-      "mysql-auth-source": [
-        "./dist/mysql-auth-source.d.ts"
+      "postgres-auth-source": [
+        "./dist/postgres-auth-source.d.ts"
       ],
       "http-auth": [
         "./dist/http-auth.d.ts"
@@ -3763,8 +3763,8 @@
       "tenant-bootstrap-defaults": [
         "dist/tenant-bootstrap-defaults.d.ts"
       ],
-      "mysql-workspace-management": [
-        "dist/mysql-workspace-management.d.ts"
+      "postgres-workspace-management": [
+        "dist/postgres-workspace-management.d.ts"
       ],
       "http-workspace-management-dto": [
         "dist/http-workspace-management.dto.d.ts"

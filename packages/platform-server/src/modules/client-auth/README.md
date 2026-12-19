@@ -13,7 +13,7 @@
 自有 Core 宿主供给真实目录、统一期限和同一数据库，将以下部分装配到原应用图：
 
 1. `PlatformClientAuthModule.register({ imports, provider: { inject, useFactory } })`：工厂用原 `PlatformAuthenticationRepository`、`ConfigService` 和同一公共数据库构造 `new PlatformClientAuthService(authentication, config, undefined, undefined, database)`。提供数据库才能复用原持久登录失败保护，不另建仓储或复制实例。
-2. `composePlatformClientCoreHttpAccess({ database, users, term, catalogue, deploymentForTransaction })` 从 `@rental-os/platform-core-host/client-access` 返回登记及准入。`catalogue` 必须是当前固定部署目录，HTTP 明确声明 `client` 受众。MySQL 部署观察通过 `deploymentForTransaction` 复用当前事务，不能持主体锁再申请另一根连接。
+2. `composePlatformClientCoreHttpAccess({ database, users, term, catalogue, deploymentForTransaction })` 从 `@rental-os/platform-core-host/client-access` 返回登记及准入。`catalogue` 必须是当前固定部署目录，HTTP 明确声明 `client` 受众。PostgreSQL 部署观察通过 `deploymentForTransaction` 复用当前事务，不能持主体锁再申请另一根连接。
 3. `withPlatformClientGuard(originalGuard, clientAuth, clientCoreHttp)` 包装原 Guard。客户认证五个固定操作和静态登记的客户业务分别处理，其他请求仍走原 Guard。沿原 ALS 和完整请求生命周期消费结果；通用 Nest Guard 可能返回 Observable，排空包装须等其实际完成。
 4. `createPlatformClientAuthOpenApi(originalDocument)` 增加同源认证合同，重复路径直接拒绝。Core 自己的业务 Controller、OpenAPI、对象授权和事务保持原归属。
 
@@ -43,6 +43,6 @@
 
 客户端必须隔离后台和员工的凭据存储、刷新锁与缓存，在采用登录／刷新结果前复核 `ClientLifetime`，退出先清本机身份，再等原撤销。网络失败、超时、断线或迟到响应不能证明刷新未消费、动作未执行或可换键重发。业务 `unknown` 沿 Core 原键读取，不从当前对象状态猜原结果。
 
-服务端认证、客户主体、Core 粗准入和显式宿主选择配套[公共客户浏览器适配](../../../../platform-client-auth-web/README.md)与原 Web 外壳的强制改密表单。浏览器沿同一公共 HTTP 算法选择固定客户认证路径，不能直接使用后台的 `/auth/refresh`。客户 Agent 通过[显式客户 Task 工厂](../../../../ai-native-server/README.md#公共客户账号-agent)复用原任务及 Gateway，必须装配当前 Core 客户成员、工具权限和数据迁移，不能借后台身份。具体 Core 客户成员接线和真实官网完整链仍须各自核收。源码类型及合成事务／运输下的原算法核对，不代替真实 Nest 宿主、MySQL 并发和浏览器验收。
+服务端认证、客户主体、Core 粗准入和显式宿主选择配套[公共客户浏览器适配](../../../../platform-client-auth-web/README.md)与原 Web 外壳的强制改密表单。浏览器沿同一公共 HTTP 算法选择固定客户认证路径，不能直接使用后台的 `/auth/refresh`。客户 Agent 通过[显式客户 Task 工厂](../../../../ai-native-server/README.md#公共客户账号-agent)复用原任务及 Gateway，必须装配当前 Core 客户成员、工具权限和数据迁移，不能借后台身份。具体 Core 客户成员接线和真实官网完整链仍须各自核收。源码类型及合成事务／运输下的原算法核对，不代替真实 Nest 宿主、PostgreSQL 17 并发和浏览器验收。
 
 本片没有数据模型或迁移变更。回退到未选择客户模块的宿主会关闭客户入口，保留原账号／会话记录；新受众不会被旧运营或员工入口接纳。恢复该入口仍须满足原版本、部署和当前权限条件，不重置数据或自动重做失败操作。

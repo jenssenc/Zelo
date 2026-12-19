@@ -4,11 +4,13 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError, type Enterprise } from "../contracts";
 import { chargeAmounts } from "../settlements/ledger";
 import { InvoiceBasisSchema, type InvoicePermission, type InvoiceResult, type InvoiceDocument } from "./contracts";
-import type { InvoiceAccess, InvoiceEnterpriseReader, InvoiceExecution, InvoiceSources, InvoiceStore, InvoiceStoredReceipt } from "./ports";
+import type { InvoiceAccess, InvoiceAttachmentUse, InvoiceEnterpriseReader, InvoiceExecution, InvoiceSources, InvoiceStore, InvoiceStoredReceipt } from "./ports";
 import { decodeInvoiceResult, InvoiceReceiptSchema } from "./receipts";
 import { invoiceConflict, withinInvoiceAmounts } from "./ledger";
 import { assertOperationsEnterprises } from "../reporting/operations/access";
-export interface InvoiceContext { store: InvoiceStore; access: InvoiceAccess; enterprise: Enterprise }
+import { assertInvoiceRequestOriginalScope } from "./documents";
+import { assertInvoiceReceiptAuthority } from "./read-authority";
+export interface InvoiceContext { store: InvoiceStore; access: InvoiceAccess; enterprise: Enterprise; write?: boolean }
 export class InvoiceContextRunner {
   constructor(readonly execution: InvoiceExecution, private readonly visible: InvoiceEnterpriseReader,
     readonly sources: Partial<InvoiceSources>, readonly clock: () => Date) {}
@@ -31,7 +33,9 @@ export class InvoiceContextRunner {
   read<Result>(principal: CorePrincipal, enterpriseId: string, work: (context: InvoiceContext) => Promise<Result>) {
     if (principal.audience !== "operator") throw new MultimodalError("denied", "此票据入口仅供已授权财务、政府监管或独立运营读取");
     return this.execution.run({ principal, permission: "invoices:read", purpose: "business" }, async (store, access) => {
-      const context = await this.context(store, access, enterpriseId); await this.authorize(context, "invoices:read"); return work(context);
+      const context = await this.context(store, access, enterpriseId); await this.authorize(context, "invoices:read");
+      const result = await work(context);
+      await this.authorize(await this.context(store, access, enterpriseId), "invoices:read"); return result;
     });
   }
   change<Input extends { operationId: string }>(principal: CorePrincipal, enterpriseId: string, permission: InvoicePermission, action: string, input: Input,
@@ -39,17 +43,22 @@ export class InvoiceContextRunner {
     if (principal.audience !== "operator") throw new MultimodalError("denied", "票据财务确认须由当前获权人工入口办理");
     const fingerprint = createHash("sha256").update(JSON.stringify([principal.subjectId, enterpriseId, permission, action, input])).digest("hex");
     return this.execution.run({ principal, permission, purpose: "business", write: true }, async (store, access) => {
-      const context = await this.context(store, access, enterpriseId); await this.authorize(context, permission, true);
+      const context = await this.context(store, access, enterpriseId); context.write = true; await this.authorize(context, permission, true);
       const previous = await store.receipt(input.operationId);
       if (previous) {
         if (previous.actorId !== access.userId || previous.fingerprint !== fingerprint || !previous.invoice) throw new MultimodalError("operation_conflict", "操作号已用于其他请求");
-        await this.assertResultFiles(context, decodeInvoiceResult(previous.invoice, access.tenantId, enterpriseId)!);
+        await this.assertResultAccess(context, decodeInvoiceResult(previous.invoice, access.tenantId, enterpriseId)!);
+        await this.authorize(await this.context(store, access, enterpriseId), permission, true);
         return InvoiceReceiptSchema.parse({ operationId: previous.operationId, enterprise: previous.enterprise, invoice: decodeInvoiceResult(previous.invoice, access.tenantId, enterpriseId) });
       }
       if (!["active", "suspended"].includes(context.enterprise.state)) invoiceConflict("企业尚未开通票据业务");
+      const previousChargeIds = await this.sources.changes?.beforeIn?.(context, { permission, action, input }) ?? [];
       const receipt = InvoiceReceiptSchema.parse({ operationId: input.operationId, enterprise: context.enterprise, invoice: await work(context) });
-      await this.assertResultFiles(context, receipt.invoice);
-      await store.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
+      await this.assertResultAccess(context, receipt.invoice);
+      const stored = { ...receipt, actorId: access.userId, fingerprint };
+      await store.saveReceipt(stored);
+      await this.sources.changes?.afterIn(context, { permission, action, receipt: stored, previousChargeIds });
+      return receipt;
     });
   }
   expected(value: { revision: number } | undefined, expected: number) {
@@ -88,24 +97,33 @@ export class InvoiceContextRunner {
     return { allocations: await repository.chargeAllocations(enterpriseId, chargeId), requests: await repository.chargeRequests(enterpriseId, chargeId), books: await repository.chargeBooks(enterpriseId, chargeId),
       observations: await repository.chargeObservations(enterpriseId, chargeId) };
   }
-  async assertFiles(context: InvoiceContext, attachments: InvoiceDocument["attachments"]) {
+  async assertFiles(context: InvoiceContext, attachments: InvoiceDocument["attachments"], use?: InvoiceAttachmentUse) {
     if (attachments.length && !this.sources.attachment) throw new MultimodalError("denied", "当前票据文件权限尚未接入");
     for (const attachment of attachments) {
-      const current = await this.sources.attachment!(context.store, context.access, context.enterprise.id, attachment.attachmentId);
+      const current = await this.sources.attachment!(context.store, context.access, context.enterprise.id, attachment.attachmentId, use);
       if (!current || current.attachmentId !== attachment.attachmentId || current.sha256 !== attachment.sha256 || current.fileName !== attachment.fileName)
         throw new MultimodalError("denied", "当前身份不可读取原票据文件或文件内容已变化");
     }
   }
-  private async assertResultFiles(context: InvoiceContext, result: InvoiceResult) {
-    const files = result.kind === "book" ? [...result.value.attachments, ...result.document.attachments, ...(result.relatedMatches ?? []).flatMap(item => item.book.attachments)]
-      : result.kind === "observation" ? result.value.registration.attachments : result.kind === "event" ? result.book.attachments
-      : result.kind === "correction" ? [...result.blue.attachments, ...result.red.attachments] : [];
+  async assertResultAccess(context: InvoiceContext, result: InvoiceResult) {
+    await assertInvoiceReceiptAuthority(context, this.sources, result);
+    if (result.kind === "request") assertInvoiceRequestOriginalScope(result.value, context.enterprise.id);
+    if (result.kind === "book" && result.document.registeredEnterpriseId !== context.enterprise.id)
+      throw new MultimodalError("denied", "旧原收据未证明本方票面归属，不能返回租户首录方原文；请沿本企业原账簿核实来源");
+    const originalFiles = (book: import("./contracts").InvoiceBook) => {
+      if (book.originalDocument && book.originalDocument.registeredEnterpriseId !== context.enterprise.id) throw new MultimodalError("denied", "原收据本方票面归属不符");
+      return [...book.attachments, ...(book.originalDocument?.attachments ?? [])];
+    };
+    const files = result.kind === "book" ? [...originalFiles(result.value), ...result.document.attachments, ...(result.relatedMatches ?? []).flatMap(item => originalFiles(item.book))]
+      : result.kind === "observation" ? result.value.registration.attachments : result.kind === "event" ? originalFiles(result.book)
+      : result.kind === "correction" ? [...originalFiles(result.blue), ...originalFiles(result.red)] : [];
     await this.assertFiles(context, files);
   }
   async assertReceipt(store: InvoiceStore, access: InvoiceAccess, receipt: InvoiceStoredReceipt) {
     const result = decodeInvoiceResult(receipt.invoice, access.tenantId, receipt.enterprise.id);
     if (!result) return;
     const context = await this.context(store, access, receipt.enterprise.id);
-    await this.authorize(context, "invoices:read"); await this.assertResultFiles(context, result);
+    await this.authorize(context, "invoices:read"); await this.assertResultAccess(context, result);
+    await this.authorize(await this.context(store, access, receipt.enterprise.id), "invoices:read");
   }
 }

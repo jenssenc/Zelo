@@ -433,7 +433,7 @@ const context = (fn) => runWithRequestIdentity({ tenantId: "tenant_001", workspa
     await db.workspaceMember.create({ data: { tenantId: "tenant_001", userId: phaseActorId, workspaceId, roleId: phaseRoleId } });
     await db.authSession.create({ data: { id: phaseSessionId, userId: phaseActorId, currentWorkspaceId: workspaceId,
       refreshTokenHash: `${fixture}_non-login`, audience: "operator", expiresAt: new Date(Date.now() + 3600000) } });
-    const auth = new AuthService(new PlatformService({ get: key => key === "PLATFORM_DATA_SOURCE" ? "mysql" : undefined }, new PlatformRepository(db)),
+    const auth = new AuthService(new PlatformService({ get: key => key === "PLATFORM_DATA_SOURCE" ? "postgresql" : undefined }, new PlatformRepository(db)),
       { get: key => key === "AUTH_TOKEN_SECRET" ? "dedicated-category-phase-test-secret" : undefined });
     const phaseToken = auth.signAccessToken({ sub: phaseActorId, tid: "tenant_001", sid: phaseSessionId, wid: workspaceId,
       aud: "operator", exp: Math.floor(Date.now() / 1000) + 3600 });

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { RENTAL_FULFILLMENT_MODES, RENTAL_PRICING_UNIT_CODES, aiClientGoalPreparationRequestSchema,
   type ClientCatalogResponse, type ClientPublicDocumentResponse } from '@rental-os/shared';
 import type { ClientRequestContext } from '@rental-os/rental-core/client-context';
-import type { ClientApiService } from '@rental-os/rental-core/mysql-client-application';
+import type { ClientApiService } from '@rental-os/rental-core/postgres-client-application';
 import type { AiClientSceneMaterial } from './prisma-client-scene-material.repository';
 import { AiTaskRepositoryError } from '../ai-task.repository';
 import { freezeOriginalInput } from '../task-request/original-request.validation';

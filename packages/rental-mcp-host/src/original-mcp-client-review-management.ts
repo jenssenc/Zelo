@@ -64,7 +64,7 @@ export function createOriginalMcpClientReviewManagement(
           live(); const v = fields(input, ['operationKey', 'clientId', 'actorId', 'tenantId', 'revision', 'stage']);
           if (typeof v.operationKey !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(v.operationKey) || !ref(v.clientId) || !revision(v.revision) || !['prepared', 'approved', 'denied'].includes(v.stage as string)) throw unavailable();
           const before = await identity.current(transaction, abort); live(); if (!before || before.userId !== v.actorId || before.tenantId !== v.tenantId) throw unavailable();
-          const rows = await transaction.$queryRaw<unknown[]>`SELECT operationKey, clientId, actorId, tenantId, reviewRevision, state FROM mcp_oauth_public_client_review_drafts WHERE operationKey = ${v.operationKey} FOR UPDATE`;
+          const rows = await transaction.$queryRaw<unknown[]>`SELECT "operationKey", "clientId", "actorId", "tenantId", "reviewRevision", state FROM mcp_oauth_public_client_review_drafts WHERE "operationKey" = ${v.operationKey} FOR UPDATE`;
           live(); if (!Array.isArray(rows) || Object.getPrototypeOf(rows) !== Array.prototype || rows.length !== 1) throw unavailable();
           const item = Object.getOwnPropertyDescriptor(rows, '0'); if (!item?.enumerable || !Object.hasOwn(item, 'value')) throw unavailable();
           const saved = fields(item.value, ['operationKey', 'clientId', 'actorId', 'tenantId', 'reviewRevision', 'state'], false);

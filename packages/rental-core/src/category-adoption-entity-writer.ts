@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { createHash } from "node:crypto";
 import type { CategoryEntityPreparationPatch } from "./category-governance";
 import type { RentalCategoryDefinition } from "./contracts";
-import { lockActiveCategoryBinding, type CategoryWriteBinding } from "./mysql-category-write";
+import { lockActiveCategoryBinding, type CategoryWriteBinding } from "./postgres-category-write";
 import { prepareCategoryAdoptionRecords, type CategoryPreparationRecord } from "./category-adoption-records";
 import { normalizedRentalAttributeValue } from "./category-attributes";
 

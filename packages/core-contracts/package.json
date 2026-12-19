@@ -8,6 +8,7 @@
   "types": "dist/index.d.ts",
   "typesVersions": {
     "*": {
+      "platform-bridge": ["dist/platform-bridge.d.ts"],
       "ai": ["dist/ai.d.ts"],
       "ai/http": ["dist/ai-http.d.ts"],
       "external-webhooks": ["dist/external-webhooks.d.ts"],
@@ -80,6 +81,7 @@
     }
   },
   "exports": {
+    "./platform-bridge": { "types": "./dist/platform-bridge.d.ts", "default": "./dist/platform-bridge.js" },
     "./ai": { "types": "./dist/ai.d.ts", "default": "./dist/ai.js" },
     "./ai/http": { "types": "./dist/ai-http.d.ts", "default": "./dist/ai-http.js" },
     "./external-webhooks": { "types": "./dist/external-webhooks.d.ts", "default": "./dist/external-webhooks.js" },

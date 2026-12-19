@@ -1,6 +1,6 @@
 /** 未发送通知草稿与原正文保留读取接点。
  * 草稿不授予发送权限；清理策略、删除账与校验仍由宿主的原维护服务裁定。
- * MySQL行类型仅供此私有适配使用，缺原读取器不能补造正文或删除收据。 */
+ * PostgreSQL行类型仅供此私有适配使用，缺原读取器不能补造正文或删除收据。 */
 import type { Prisma } from "@prisma/client";
 import type { RentalNotificationTemplateV1 } from "./contracts";
 

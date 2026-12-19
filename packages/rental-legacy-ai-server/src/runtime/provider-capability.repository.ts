@@ -7,7 +7,7 @@ import type { ProviderCapabilityEvidenceRepository, RecordCapabilityEvidenceInpu
 import { capabilityProfileFingerprint } from './capability-verification';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { capabilityEvidenceDetails, capabilityEvidenceFields, capabilityEvidenceProfileSchema, listCapabilityEvidence, parseCapabilityEvidenceRow } from '../configuration/provider-capability-evidence';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 
 export interface ProviderCapabilityEvidenceTransactions {
   begin(tx: Prisma.TransactionClient, profile: AiProviderProfileRecord): Promise<{
