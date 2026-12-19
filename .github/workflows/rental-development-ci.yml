@@ -18,7 +18,7 @@ env:
 
 jobs:
   development-evidence:
-    if: github.repository == 'JinPen-G/Zelo'
+    if: github.repository == 'jenssenc/Zelo'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -34,14 +34,14 @@ jobs:
       - name: 检出固定 Zelo 工具和输入
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          repository: JinPen-G/Zelo
+          repository: jenssenc/Zelo
           ref: ${{ env.ZELO_COMMIT }}
           path: ${{ env.BUILD_DIR }}/zelo
           persist-credentials: false
       - name: 检出固定 Rental 输入
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          repository: JinPen-G/Zelo-rental-core
+          repository: jenssenc/Zelo-rental-core
           ref: ${{ env.RENTAL_COMMIT }}
           path: ${{ env.BUILD_DIR }}/rental
           persist-credentials: false

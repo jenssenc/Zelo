@@ -364,7 +364,7 @@ jobs:
           npm run build -w @rental-os/example-tickets-api
           npm run build:ai -w @rental-os/example-tickets-core
           npm run build:ai -w @rental-os/example-tickets-api
-          node packages/example-tickets-core/dist/metadata.js package:ai https://github.com/JinPen-G/Zelo "$GITHUB_SHA" \
+          node packages/example-tickets-core/dist/metadata.js package:ai https://github.com/jenssenc/Zelo "$GITHUB_SHA" \
             "$task/platform-identity.json" "$task/tickets-ai.tgz" > "$task/tickets-ai-package.json"
           node -e 'const fs=require("node:fs"),c=require("@rental-os/core-contracts"); const lock=JSON.parse(fs.readFileSync(process.argv[1])); fs.writeFileSync(process.argv[2],JSON.stringify(c.coreDeploymentHostVersions(lock)),{flag:"wx"});' \
             "$task/public-ai/apps/platform-api/prisma-deployment/core.deployment.lock.json" "$task/ai-host.json"
@@ -1061,7 +1061,7 @@ jobs:
           # workspace打包未继承仓库根许可；完整能力材料显式取同一固定Git对象。
           test ! -e "$task/mcp-data/LICENSE"
           git show "$GITHUB_SHA:LICENSE" > "$task/mcp-data/LICENSE"
-          node packages/example-tickets-core/dist/metadata.js package:mcp https://github.com/JinPen-G/Zelo "$GITHUB_SHA" \
+          node packages/example-tickets-core/dist/metadata.js package:mcp https://github.com/jenssenc/Zelo "$GITHUB_SHA" \
             "$task/platform-identity.json" "$task/tickets-mcp.tgz" > "$task/tickets-mcp-package.json"
           node --input-type=module - "$task" <<'NODE'
           import { readFileSync, writeFileSync } from 'node:fs';
@@ -1071,7 +1071,7 @@ jobs:
           import { readCorePackageOrdinaryFile } from '@rental-os/platform-core-host/core-package-preflight';
           import { createMcpDataRelease } from '@rental-os/mcp-server/data-capability';
           const task = process.argv[2], read = name => JSON.parse(readFileSync(join(task, name)));
-          const source = { repository: 'https://github.com/JinPen-G/Zelo', commit: process.env.GITHUB_SHA };
+          const source = { repository: 'https://github.com/jenssenc/Zelo', commit: process.env.GITHUB_SHA };
           const packed = read('mcp-pack.json'), files = new Map(); let total = 0;
           if (packed.length !== 1 || packed[0].files.length > CORE_ARCHIVE_LIMITS.files) throw Error('MCP打包文件集合无效');
           for (const item of packed[0].files) {

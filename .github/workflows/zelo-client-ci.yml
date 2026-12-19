@@ -41,7 +41,7 @@ jobs:
       - name: 检出固定 Rental
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          repository: JinPen-G/Zelo-rental-core
+          repository: jenssenc/Zelo-rental-core
           ref: ${{ env.RENTAL_COMMIT }}
           path: ${{ env.CI_DIR }}/rental
           persist-credentials: false
@@ -132,7 +132,7 @@ jobs:
       - name: 检出固定 Rental
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          repository: JinPen-G/Zelo-rental-core
+          repository: jenssenc/Zelo-rental-core
           ref: ${{ env.RENTAL_COMMIT }}
           path: ${{ env.CI_DIR }}/rental
           persist-credentials: false
@@ -257,7 +257,7 @@ jobs:
       - name: 检出固定 Rental
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          repository: JinPen-G/Zelo-rental-core
+          repository: jenssenc/Zelo-rental-core
           ref: ${{ env.RENTAL_COMMIT }}
           path: ${{ env.CI_DIR }}/rental
           persist-credentials: false

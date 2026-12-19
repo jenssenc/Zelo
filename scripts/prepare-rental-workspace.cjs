@@ -41,7 +41,7 @@ const freshAiCompatibilityTargets = new Map([
   ['work-center.application.ts', 'work-center/application.ts'],
 ].map(([source, target]) => [freshAiCompatibilityDirectory + '/' + source, 'packages/ai-native-server/src/' + target]));
 const historicalRepository = 'https://github.com/JinPen-G/nativark-rental-core';
-const renamedRepository = 'https://github.com/JinPen-G/Zelo-rental-core';
+const renamedRepositories = ['https://github.com/jenssenc/Zelo-rental-core', 'https://github.com/JinPen-G/Zelo-rental-core'];
 const rootLayout = { format: 'rental-source-layout-1', paths: [{ source: '.', target: coreDirectory,
   roles: ['domain'],
   required: ['package.json', 'LICENSE', 'tsconfig.json', 'tsconfig.contracts.json', 'src/index.ts', 'src/server.ts', 'prisma/schema.prisma'] }] };
@@ -137,7 +137,7 @@ function compatibilitySnapshot(raw, entry) {
   }
   if (entry.source !== 'workspace/' + entry.target || entry.roles.length !== 1 || entry.roles[0] !== 'compatibility'
     || declared?.format !== 'rental-legacy-source-1' || declared.path !== entry.target
-    || !['https://github.com/JinPen-G/Zelo', 'https://github.com/JinPen-G/Nativark'].includes(declared.repository)
+    || !['https://github.com/jenssenc/Zelo', 'https://github.com/JinPen-G/Zelo', 'https://github.com/JinPen-G/Nativark'].includes(declared.repository)
     || !/^[a-f0-9]{40}$/u.test(declared.commit ?? '') || !/^[a-f0-9]{64}$/u.test(declared.sha256 ?? '')
     || !Number.isSafeInteger(declared.files) || declared.files < 1)
     throw Error('旧兼容包须声明完整固定来源：' + entry.target);
@@ -331,7 +331,7 @@ function readIndependentRentalSource(directory, commit, options = {}) {
   const ssh = /^git@github\.com:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/u.exec(origin);
   const checkoutRepository = repositoryUrl(ssh ? 'https://github.com/' + ssh[1] : origin);
   if (checkoutRepository.toLowerCase() !== source.repository.toLowerCase()
-    && !(source.repository === historicalRepository && checkoutRepository.toLowerCase() === renamedRepository.toLowerCase()))
+    && !(source.repository === historicalRepository && renamedRepositories.some(item => checkoutRepository.toLowerCase() === item.toLowerCase())))
     throw Error('独立 Git 来源与固定发行仓库身份不一致');
   return { ...mapped, metadata, mode, tag, source, dependencyLock, layoutKind: declared ? 'declared' : 'legacy-root',
     checkoutRepository, dependencyLockSource };
