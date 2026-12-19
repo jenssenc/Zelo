@@ -31,7 +31,7 @@
     "@rental-os/ai-native-admin": "0.3.0",
     "@rental-os/rental-core": "0.2.3",
     "@rental-os/multimodal-core": "0.1.0",
-    "@rental-os/crm-core": "0.1.26"
+    "@rental-os/crm-core": "0.16.0"
   },
   "peerDependenciesMeta": {
     "@rental-os/ai-native-admin": {
