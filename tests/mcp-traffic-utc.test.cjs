@@ -268,7 +268,8 @@ if (process.env.MCP_TRAFFIC_PG_NATIVE === '1') test('Prisma Native UTC and Asia/
     fs.mkdirSync(path.join(output, 'tmp'));
     execFileSync(process.execPath, [installedFile('prisma', 'build/index.js'), 'generate', '--schema', schema],
       { cwd: output, timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env,
-        NODE_OPTIONS: '--require=' + JSON.stringify(preload), PRISMA_GENERATE_NO_AUTO_INSTALL: 'true',
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' '),
+        PRISMA_GENERATE_NO_AUTO_INSTALL: 'true',
         TMPDIR: path.join(output, 'tmp'), TEMP: path.join(output, 'tmp'), TMP: path.join(output, 'tmp') } });
     const clientDirectory = path.join(output, 'client');
     assert.equal(fs.realpathSync(clientDirectory), clientDirectory);
@@ -284,21 +285,33 @@ if (process.env.MCP_TRAFFIC_PG_NATIVE === '1') test('Prisma Native UTC and Asia/
       url.username = user; url.searchParams.set('schema', schemaName); url.searchParams.set('connection_limit', '1');
       const pair = [new PrismaClient({ datasources: { db: { url: url.href } } }), new PrismaClient({ datasources: { db: { url: url.href } } })];
       pair.forEach(client => clients.add(client));
+      const sessionSql = "SELECT current_setting('TimeZone') AS timezone, current_schema() AS schema, pg_backend_pid() AS pid";
+      const defaults = await Promise.all(pair.map(async client => (await client.$queryRawUnsafe(sessionSql))[0]));
       await pair[0].$executeRawUnsafe('CREATE TABLE "client_api_rate_buckets" ("id" VARCHAR(191) PRIMARY KEY, "scopeKey" CHAR(64) NOT NULL, '
         + '"bucketStart" TIMESTAMP(3) NOT NULL, "count" INTEGER NOT NULL, "createdAt" TIMESTAMP(3) NOT NULL, "updatedAt" TIMESTAMP(3) NOT NULL, '
         + 'UNIQUE ("scopeKey", "bucketStart"))');
-      const consume = (client, timezone) => client.$transaction(async native => {
-        assert.ok(['UTC', 'Asia/Shanghai'].includes(timezone));
-        await native.$executeRawUnsafe("SET LOCAL TIME ZONE '" + timezone + "'");
-        const [session] = await native.$queryRawUnsafe("SELECT current_setting('TimeZone') AS timezone, current_schema() AS schema, pg_backend_pid() AS pid");
-        assert.equal(session.timezone, timezone); assert.equal(session.schema, schemaName);
-        const [wire] = await native.$queryRawUnsafe('SELECT pg_typeof($1)::text AS type', bucketStart);
-        assert.equal(wire.type, 'timestamp with time zone');
-        assert.equal(await engine.write(native, scopeKey, bucketStart), 1);
-        const rows = await engine.read(native, scopeKey, bucketStart);
-        assert.equal(rows.length, 1);
-        return { count: engine.check(rows[0].count, policy, bucketStart, windowMs), pid: session.pid, wireType: wire.type };
-      }, { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 });
+      const consume = async (client, timezone) => {
+        const index = pair.indexOf(client); assert.ok(index >= 0);
+        try {
+          return await client.$transaction(async native => {
+            const [before] = await native.$queryRawUnsafe(sessionSql);
+            assert.deepEqual(before, defaults[index], 'pooled Native begins with its original session defaults');
+            assert.ok(['UTC', 'Asia/Shanghai'].includes(timezone));
+            await native.$executeRawUnsafe("SET LOCAL TIME ZONE '" + timezone + "'");
+            const [session] = await native.$queryRawUnsafe(sessionSql);
+            assert.equal(session.timezone, timezone); assert.equal(session.schema, schemaName);
+            const [wire] = await native.$queryRawUnsafe('SELECT pg_typeof($1)::text AS type', bucketStart);
+            assert.equal(wire.type, 'timestamp with time zone');
+            assert.equal(await engine.write(native, scopeKey, bucketStart), 1);
+            const rows = await engine.read(native, scopeKey, bucketStart);
+            assert.equal(rows.length, 1);
+            return { count: engine.check(rows[0].count, policy, bucketStart, windowMs), pid: session.pid, wireType: wire.type };
+          }, { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 });
+        } finally {
+          const [after] = await client.$queryRawUnsafe(sessionSql);
+          assert.deepEqual(after, defaults[index], 'success and rollback must restore this same pooled Native session');
+        }
+      };
       const accepted = [await consume(pair[0], 'UTC'), await consume(pair[1], 'Asia/Shanghai'), await consume(pair[0], 'UTC')];
       const buckets = () => pair[0].$queryRawUnsafe('SELECT "bucketStart", "count", pg_typeof("bucketStart")::text AS type FROM "client_api_rate_buckets" ORDER BY "bucketStart"');
       const stored = await buckets();
@@ -313,7 +326,7 @@ if (process.env.MCP_TRAFFIC_PG_NATIVE === '1') test('Prisma Native UTC and Asia/
         const after = await buckets();
         assert.equal(after.length, 1); assert.equal(after[0].count, 3, 'rejected increment must roll back in the owner Native transaction');
       }
-      t.diagnostic(schemaName + ': both timezone limit rejections rolled back; one bucket remains at count 3');
+      t.diagnostic(schemaName + ': both timezone limit rejections rolled back; one bucket remains at count 3; same pooled sessions restored their original TimeZone/schema/PID');
       for (const client of pair) { await client.$disconnect(); clients.delete(client); }
     }
     const original = newDatabase();

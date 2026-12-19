@@ -7,7 +7,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const { spawn, execFileSync } = require('node:child_process');
-const { randomBytes, createHash } = require('node:crypto');
+const { randomBytes, randomUUID, createHash } = require('node:crypto');
 const root = fs.realpathSync(path.join(__dirname, '..'));
 // MCP engine sources stay in this tree. MCP_TEST_SOURCE_ROOT selects only the
 // explicitly prepared independent Rental fixture used by the full native mode.
@@ -434,43 +434,91 @@ const { test } = require('node:test');
 assert.ok(process.argv[2] === undefined || ['--decision-types', '--persistence-only', '--native-stores', '--original-request'].includes(process.argv[2]), 'Unknown explicit PostgreSQL smoke mode');
 const mode = process.argv[2] || 'ddl', nativeStores = ['--persistence-only', '--native-stores', '--original-request'].includes(mode);
 test('MCP ' + mode + ' invariants on an owned PostgreSQL 17 database', { timeout: 180000 }, async () => {
-  fs.mkdirSync(output, { recursive: true });
-  for (let current = output; current !== root; current = path.dirname(current))
-    assert.equal(fs.lstatSync(current).isSymbolicLink(), false, 'No redirected temporary environment');
   const directory = path.join(output, 'isolated-postgres-' + process.pid);
-  assert.ok(!fs.existsSync(directory)); fs.mkdirSync(directory);
   const database = 'zelo_pg_pm_ci_mcp_' + process.pid + '_' + randomBytes(8).toString('hex');
   assert.match(database, /^zelo_pg_pm_ci_mcp_[0-9]+_[a-f0-9]{16}$/); assert.ok(Buffer.byteLength(database) <= 63);
   const schema = process.env.MCP_TEST_PGSCHEMA || 'public'; assert.match(schema, /^[a-z_][a-z0-9_]{0,62}$/);
   const receipt = { engine: 'postgresql', mode, database, schema, bindings: 'explicit SQL metadata fixtures; no production identity or goal', checks: [] };
-  const empty = path.join(directory, 'no-user-config'); fs.writeFileSync(empty, '', { mode: 0o600 });
-  const env = { PATH: process.env.PATH, PGCONNECT_TIMEOUT: '5', PGPASSFILE: empty, PGSERVICEFILE: empty, PGTZ: 'UTC' };
+  const empty = path.join(directory, 'no-user-config');
+  const env = { PATH: process.env.PATH, PGCONNECT_TIMEOUT: '5', PGPASSFILE: empty, PGSERVICEFILE: empty,
+    PGOPTIONS: '-c TimeZone=UTC' };
   const args = ['-X', '-q', '-A', '-t', '-h', '127.0.0.1', '-p', '5432', '-U', user, '--set=ON_ERROR_STOP=1', '--set=VERBOSITY=sqlstate'];
   const execute = (source, selected = 'postgres', options = {}) => execFileSync(executable, [...args, '-d', selected],
     { cwd: root, env: { ...env, ...options.env }, input: source, encoding: 'utf8', timeout: options.timeout || 10000, maxBuffer: 1048576 }).trim();
-  let claimed = false;
-  const cleanup = () => {
+  const marker = 'mcp-isolated-postgres:' + randomUUID();
+  let claimed = false, createAttempted = false, ownsDirectory = false, ownsOutput = false;
+  const safeOutput = () => {
+    for (let current = directory; current !== root; current = path.dirname(current))
+      if (fs.existsSync(current)) assert.equal(fs.lstatSync(current).isSymbolicLink(), false, 'No redirected temporary environment');
+  };
+  const readDatabase = () => {
+    const row = execute('SELECT json_build_object(\'oid\',oid::text,\'owner\',pg_get_userbyid(datdba),\'marker\',shobj_description(oid,\'pg_database\'))::text FROM pg_catalog.pg_database WHERE datname=' + literal(database) + ';');
+    return row ? JSON.parse(row) : null;
+  };
+  const ownsDatabase = row => row?.owner === user && row.marker === marker;
+  const createDatabase = () => {
+    createAttempted = true;
+    let reply = '', failure;
     try {
-      if (claimed) {
-        execute('DROP DATABASE IF EXISTS "' + database + '" WITH (FORCE);');
-        assert.equal(execute('SELECT COUNT(*)::int FROM pg_catalog.pg_database WHERE datname = ' + literal(database) + ';'), '0');
-        claimed = false; receipt.databaseRemoved = true;
+      // Separate -c commands commit independently. A duplicate CREATE cannot
+      // overwrite another owner's marker, and an unknown reply is never retried.
+      reply = execFileSync(executable, [...args.filter(value => value !== '-q'), '-d', 'postgres',
+        '-c', 'CREATE DATABASE "' + database + '" WITH TEMPLATE template0 ENCODING \'UTF8\';',
+        '-c', 'COMMENT ON DATABASE "' + database + '" IS ' + literal(marker) + ';'],
+      { cwd: root, env, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) { failure = error; reply = String(error.stdout || ''); }
+    const code = /\b(?:ERROR|FATAL):\s*([A-Z0-9]{5})\b/u.exec(String(failure?.stderr || ''))?.[1];
+    const row = readDatabase();
+    claimed = code !== '42P04' && ownsDatabase(row);
+    receipt.databaseOwnership = { marker, oid: claimed ? row.oid : null,
+      creation: code === '42P04' ? 'duplicate' : /^CREATE DATABASE$/mu.test(reply) ? 'acknowledged' : claimed ? 'original_marker_reconciled' : 'unconfirmed' };
+    if (failure || !claimed) throw new Error('MCP fixture CREATE ' + receipt.databaseOwnership.creation + (code ? ' SQLSTATE ' + code : ''));
+  };
+  const cleanup = () => {
+    const failures = [];
+    try {
+      let before, observed = false;
+      if (createAttempted) {
+        try { before = readDatabase(); observed = true; } catch (error) { failures.push(error); }
+        if (ownsDatabase(before)) claimed = true;
+        if (claimed && observed && before) {
+          if (!ownsDatabase(before)) failures.push(new Error('MCP fixture database ownership marker changed'));
+          else try { execute('DROP DATABASE "' + database + '" WITH (FORCE);'); } catch (error) { failures.push(error); }
+        }
+        // Inspect independently even after DROP fails. Presence and a matching
+        // OS owner alone cannot authorize cleanup of an unconfirmed CREATE.
+        try {
+          const after = readDatabase();
+          receipt.databaseRemoved = after === null;
+          if (claimed && after) failures.push(new Error('MCP fixture database cleanup still observes the original name'));
+          if (!after) claimed = false;
+        } catch (error) { failures.push(error); }
       }
     } finally {
-      if (fs.existsSync(directory)) { assert.equal(fs.realpathSync(directory), directory); fs.rmSync(directory, { recursive: true }); }
-      assert.equal(fs.existsSync(directory), false); receipt.temporaryRemoved = true;
+      if (ownsDirectory) try {
+        safeOutput(); assert.equal(fs.realpathSync(directory), directory); fs.rmSync(directory, { recursive: true });
+        assert.equal(fs.existsSync(directory), false); ownsDirectory = false; receipt.temporaryRemoved = true;
+      } catch (error) { failures.push(error); }
+      if (ownsOutput) try { fs.rmdirSync(output); ownsOutput = false; }
+      catch (error) { if (error.code !== 'ENOTEMPTY' && error.code !== 'ENOENT') failures.push(error); }
     }
+    if (failures.length) throw new AggregateError(failures, 'MCP fixture cleanup failed');
   };
   const shutdown = status => { try { cleanup(); } finally { process.exit(status); } };
   const onExit = () => cleanup(), onInt = () => shutdown(130), onTerm = () => shutdown(143);
   process.once('exit', onExit); process.once('SIGINT', onInt); process.once('SIGTERM', onTerm);
   try {
+    safeOutput(); fs.mkdirSync(path.dirname(output), { recursive: true });
+    try { fs.mkdirSync(output); ownsOutput = true; }
+    catch (error) { if (error.code !== 'EEXIST') throw error; safeOutput(); assert.ok(fs.lstatSync(output).isDirectory()); }
+    assert.ok(!fs.existsSync(directory)); fs.mkdirSync(directory); ownsDirectory = true;
+    fs.writeFileSync(empty, '', { mode: 0o600 });
     const version = Number(execute('SHOW server_version_num;')); assert.ok(version >= 170000 && version < 180000, 'Requires PostgreSQL 17');
     assert.equal(execute('SHOW server_encoding;'), 'UTF8'); assert.equal(execute('SHOW TimeZone;'), 'UTC');
     receipt.serverVersion = execute('SHOW server_version;');
     assert.equal(execute('SELECT COUNT(*)::int FROM pg_catalog.pg_database WHERE datname = ' + literal(database) + ';'), '0');
     writeJson(path.join(directory, 'owner.json'), { creator: 'mcp-isolated-postgres', pid: process.pid, database, schema });
-    claimed = true; execute('CREATE DATABASE "' + database + '" WITH TEMPLATE template0 ENCODING \'UTF8\';');
+    createDatabase();
     if (schema !== 'public') execute('CREATE SCHEMA "' + schema + '";', database);
     env.PGOPTIONS = '-c search_path=' + schema + ',pg_catalog -c TimeZone=UTC';
     const selectedSql = (source, timeout = 10000) => execute(source, database, { timeout });
@@ -491,6 +539,11 @@ test('MCP ' + mode + ' invariants on an owned PostgreSQL 17 database', { timeout
       const api = await compiledStores(directory), { createNativeSqlDatabase } = require('./helpers/mcp-native-sql.cjs');
       const assertOwned = () => { assert.ok(claimed && fs.existsSync(directory)); assert.equal(fs.realpathSync(directory), directory); };
       const databases = [0, 1].map(() => createNativeSqlDatabase({ executable, args: [...args, '-d', database], env, cwd: root, directory, assertOwned }));
+      const context = await databases[0].$queryRaw`SELECT current_database() AS "database", current_schema() AS "schema",
+        current_setting('TimeZone') AS "timezone", current_setting('transaction_isolation') AS "isolation"`;
+      assert.deepEqual(context, [{ database, schema, timezone: 'UTC', isolation: 'serializable' }]);
+      receipt.driverContext = { ...context[0], startup: 'explicit PGOPTIONS', transaction: 'BEGIN Serializable and SET LOCAL',
+        pooling: 'one owned psql connection per transaction; NOT PrismaClient' };
       if (mode === '--original-request') await verifyOriginalRequestParticipant(api, databases, { id: 'original-request-fixture-grant', subject: 'original-request-fixture-subject', revision: 1, clientId: 'fixture-client', resource: 'https://mcp.example.invalid/mcp', scopes: ['catalog:read'] }, receipt);
       else await verifyNativeStores(api, databases, receipt, mode !== '--persistence-only');
       if (mode === '--persistence-only') receipt.identityBoundary = 'not selected: independent Rental original-request/identity participant requires the full --native-stores mode';

@@ -9,8 +9,8 @@ import { composeCorePrismaSchema } from "@rental-os/core-contracts/prisma";
 export const PUBLIC_AI_DATA_VERSION = "0.3.0";
 export const PUBLIC_AI_DATA_OWNER = { kind: "platform-capability", id: "ai-native" } as const;
 export const PUBLIC_AI_DATA_FILES = [
-  { file: "prisma-public/schema.prisma", sha256: "87a7ef003a0034f62e9d27d864d91ca37ebc00c7f2d00883584575b1039f4002" },
-  { file: "prisma-public/20261219000000-pg-initial.sql", sha256: "9807a7f52fd01b746804ad186bb4df179959ec81bb6aef96fc668991f134a66a" },
+  { file: "prisma-public/schema.prisma", sha256: "1774750f20c238d9006adb765a7bada004b34caa4dbb036f1214c48caf37a315" },
+  { file: "prisma-public/20261219000000-pg-initial.sql", sha256: "8df8476420392a40743f679b1e48e6c092e8a62c2b96ab0999653d3658326322" },
   { file: "prisma-public/provenance.json", sha256: "ac205b794d344ca00443431df40a2b6eb96243eaf62d99e974b33d8005cd52fa" }
 ] as const;
 export const PUBLIC_AI_DATA_PREREQUISITES = {

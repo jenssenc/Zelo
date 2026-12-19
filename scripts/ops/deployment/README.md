@@ -159,9 +159,9 @@ node scripts/ops/release-verify.cjs mcp <本地ZeloGit目录> <基线完整SHA> 
 
 `prepared` 核对 `development.workspace.json` 的 `release` 模式和实际 `host` 或 `full` 选择，复算 API 宿主文件、运行 npm 锁、部署锁、schema、`migration_lock.toml` 和原 SQL 摘要。发布身份包含两仓完整 SHA、装配选择、原 npm 锁、组合投影锁、运行锁、部署锁及宿主收据摘要。比较按所有者和正式迁移身份报告增删、原文或原账变更，并检查次序、schema、数据合同和能力选择。编译产物及所选 Client 的回执随宿主材料核对，镜像内实际生成的 Client 与 Web 产物在后续构建核收。
 
-选择 AI 时，必须提供同次已发布并核收的 PostgreSQL 数据包、`prisma-public/` 原迁移及 `public-data`、`public-data-package`、`public-postgres-data` 正式出口。版本、原文件集合、摘要、SDK 身份与原账继续按固定映射逐项核定；新 PG 原文改变须另行固定发行，不把旧资产改名当成新发行。历史混合与公共数据的比较仍标记 `requiresAiDataBridge`，未核准的版本或缺少 PG 材料保持拒绝。该接口改名不授权实施 AI 或恢复 MCP 暂停事项。
+选择 AI 时，必须提供同次已发布并核收的 PostgreSQL 数据包、`prisma-public/` 原迁移及 `public-data`、`public-data-package`、`public-postgres-data` 正式出口。当前 PG 数据发行和数据版本均为 `0.3.0`，只接受 `ai-native.20261219000000-pg-initial` 的固定原文、schema、来源材料及平台数据前置 `[0.2.0, 0.3.0)`；公共数据 SDK 仍按原包 `0.2.25` 核收。版本、原文件集合、摘要、SDK 身份与原账继续按固定映射逐项核定；新 PG 原文改变须另行固定发行，不把旧资产改名当成新发行。历史混合与公共数据的比较仍标记 `requiresAiDataBridge`，未核准的版本或缺少 PG 材料保持拒绝。该接口改名不授权实施 AI 或恢复 MCP 暂停事项。
 
-选择 MCP 的 prepared 材料需同时提供正式宿主入口、部署锁中的 `mcp` `0.1.0` 或 `0.1.1` 发行、dataVersion `0.1.0`、固定包文件及五项按正式 ID 排列的 SQL 和原账标识。未知发行或数据版本会被拒绝。原账名按 `platform-capability.mcp.*` 核对，既有库的历史映射仍由原宿主取得执行证据。`mcp` 模式使用支持 `--no-lazy-fetch` 的 Git 从本地固定对象读取公开贡献清单和原 SQL，仅核顺序、前置和摘要。现有宿主打包入口还需接入 MCP 能力和原账观察。
+选择 MCP 的 prepared 材料需同时提供正式宿主入口、部署锁中的当前 `mcp` `0.1.7` 发行、dataVersion `0.2.0`、平台数据前置 `[0.2.0, 0.3.0)`、固定包文件及五项按正式 ID 排列的 PG SQL 和原账标识。历史发行保留原范围，未知发行或数据版本会被拒绝。原账名按 `platform-capability.mcp.*` 核对，既有库的历史映射仍由原宿主取得执行证据。`mcp` 模式使用支持 `--no-lazy-fetch` 的 Git 从本地固定对象读取公开贡献清单和原 SQL，仅核顺序、前置和摘要。现有宿主打包入口还需接入 MCP 能力和原账观察。
 
 退出 `0` 表示材料核对通过，比较模式还表示材料无数据差异。`2` 表示有数据差异，`1` 表示输入验证失败或缺少必要材料。所有模式的 JSON 都标明 `releaseApproved: false` 和 `databaseChecked: false`。`domain`、旧单 SHA 证明和缺正式 AI 数据包的候选均被拒绝。旧组合基线可用 `prepared legacy-combined` 明确识别，校验会在读取现场材料前要求正式旧库桥接。原迁移门禁和回退继续沿上文入口。
 

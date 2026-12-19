@@ -171,7 +171,7 @@ public-client 登记 / 审查由原当前 SaaS 管理身份办理。通知与准
 
 `@rental-os/mcp-server/data-capability` 的 `createMcpDataRelease({ files, source })` 从同一完整构建包生成 `CorePlatformDataCapabilityRelease`。`files` 是包内相对路径到原字节的 Map，须包含包元数据、README、LICENSE、本版全部 JS / 类型构建文件（含未直接导出的内部模块）、材料清单、schema 和五份 SQL；`source` 是该构建包实际固定的仓库与提交。发行的 `sha256` 是整个包经 `createCoreArchive(files)` 得到的归档摘要，`files[]` 则逐项固定文件摘要，不能用五份 SQL 的指纹代替。`readMcpDataPackage(files, release)` 和 `requireMcpDataPackage(directory, release)` 复用公共完整包及逐文件核验。已解析的数据材料、包和候选锁都不代表已经安装或执行。[能力包入口](src/data-capability.ts) · [公共合同](../core-contracts/src/data-capability.ts)
 
-本版包候选沿现锁保持 `0.1.7`，支持平台 `[0.1.0, 0.4.0)`，Core 合同 `[0.1.1, 0.2.0)`、Node `[22.0.0, 25.0.0)`。原生 PostgreSQL 17 数据基线使用独立版本 `0.2.0`，可读范围为 `[0.2.0, 0.2.1)`；五份 SQL、schema、包出口和完整构建集合各按新原字节固定摘要。公共数据前置仍为 `[0.1.9, 0.1.15)`，公共数据合同与底座发行版本分别核定。
+本版包候选沿现锁保持 `0.1.7`，支持平台 `[0.1.0, 0.4.0)`，Core 合同 `[0.1.1, 0.2.0)`、Node `[22.0.0, 25.0.0)`。原生 PostgreSQL 17 数据基线使用独立版本 `0.2.0`，可读范围为 `[0.2.0, 0.2.1)`；五份 SQL、schema、包出口和完整构建集合各按新原字节固定摘要。当前包的公共数据前置为 `[0.2.0, 0.3.0)`，历史包保留各自原范围；公共数据合同与底座发行版本分别核定。
 
 历史发行材料与原迁移账保留在各自固定版本，不以新 PG 材料重写旧资产或补造已执行记录。此读取器仅接受本版已核完整构建形态；未知版本、缺件、不同元数据或变化的原字节均拒绝。候选包不表示已发 Tag/Release、已迁移或可上线。
 

@@ -9,7 +9,7 @@ import type { CorePostgresDataPlan } from "@rental-os/core-host/postgres-deploym
 
 export const PUBLIC_PLATFORM_DATA_VERSION = "0.2.0";
 const migrations = [
-  { id: "platform.foundation", name: "20261219000000_pg_public_foundation", sha256: "f68434e9e12ac6900e1f22ccea562db654dc0a788471d96e581db9483e2ba947" }
+  { id: "platform.foundation", name: "20261219000000_pg_public_foundation", sha256: "1362dff4b93e839ca460f9a2fe1c4687e046334eaa5b0faf9465782a0d675302" }
 ] as const;
 
 export function createPublicPlatformDataPlan(coreForeignKeys: readonly PostgresForeignKeyExtension[] = []): CorePostgresDataPlan {

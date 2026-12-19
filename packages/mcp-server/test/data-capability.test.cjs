@@ -118,6 +118,9 @@ test('MCP 能力包、原结构和原迁移账共同控制准入', async () => {
     assert.equal(release.id, 'mcp');
     assert.equal(release.version, metadata.version);
     assert.equal(release.data.version, '0.2.0');
+    assert.deepEqual(release.prerequisites, { platform: { minInclusive: '0.2.0', maxExclusive: '0.3.0' }, cores: [] });
+    assert.deepEqual(capability.mcpDataPrerequisites('0.1.6'),
+      { platform: { minInclusive: '0.1.9', maxExclusive: '0.1.14' }, cores: [] }, '历史发行范围不能随当前 PG 包扩大');
     assert.deepEqual(release.data.migrations.map(item => item.id), [
       'mcp.0001-oauth', 'mcp.0002-read-budget', 'mcp.0003-catalog-goal', 'mcp.0004-catalog-intent', 'mcp.0005-catalog-adoption'
     ]);
@@ -165,9 +168,9 @@ test('MCP 能力包、原结构和原迁移账共同控制准入', async () => {
       assert(kind, `unexpected read: ${sql}`);
       return structuredClone(state.physical[kind].filter(row => statement.values.includes(row.tableName)));
     } };
-    const version = { minInclusive: '0.1.9', maxExclusive: '0.1.10' };
-    const platform = { data: { version: '0.1.9', readable: version, migrations: [] }, migrationNames: [],
-      async readPhysical() { return { version: '0.1.9', observedAt: '2026-11-26T00:00:00.000Z', sha256: 'f'.repeat(64) }; } };
+    const version = { minInclusive: '0.2.0', maxExclusive: '0.3.0' };
+    const platform = { data: { version: '0.2.0', readable: version, migrations: [] }, migrationNames: [],
+      async readPhysical() { return { version: '0.2.0', observedAt: '2026-12-19T00:00:00.000Z', sha256: 'f'.repeat(64) }; } };
     const lock = { lockVersion: 1, platform: { versions: { platform: '0.2.0', contract: '0.1.1', node: '24.13.0', capabilities: {} },
       source, sha256: 'b'.repeat(64), data: platform.data }, cores: [], dataCapabilities: [release] };
     const { checkPlatformDataCapabilities } = require('@rental-os/core-contracts');
@@ -187,9 +190,11 @@ test('MCP 能力包、原结构和原迁移账共同控制准入', async () => {
       assert.throws(() => createCoreMigrationDeployment({ lock: outside, platform: [], cores: new Map(),
         dataCapabilities: new Map([['mcp', files]]) }), /compatibility.platform/);
     }
-    const wrongData = structuredClone(lock); wrongData.platform.data.version = '0.1.15';
-    assert(checkPlatformDataCapabilities(wrongData).some(issue => issue.code === 'platform_data_version'),
-      'a supported platform release does not authorize a different data baseline');
+    for (const dataVersion of ['0.1.9', '0.1.15', '0.3.0']) {
+      const wrongData = structuredClone(lock); wrongData.platform.data.version = dataVersion;
+      assert(checkPlatformDataCapabilities(wrongData).some(issue => issue.code === 'platform_data_version'),
+        'a supported platform release does not authorize a different data baseline');
+    }
     const deployment = createCoreMigrationDeployment({ lock, platform: [], cores: new Map(), dataCapabilities: new Map([['mcp', files]]) });
     release.data.migrations.forEach((migration, at) => {
       const output = deployment.get(`migrations/${plan.migrationNames[at]}/migration.sql`);

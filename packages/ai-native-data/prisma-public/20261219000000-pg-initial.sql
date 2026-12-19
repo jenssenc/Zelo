@@ -2045,6 +2045,159 @@ CREATE INDEX "ai_data_erasure_scope_created_idx" ON "ai_data_erasures"("tenantId
 -- CreateIndex
 CREATE INDEX "ai_data_erasure_scope_state_idx" ON "ai_data_erasures"("tenantId", "workspaceId", "state");
 
+-- CreateIndex
+CREATE INDEX "ai_gateway_invocations_scopeId_taskId_actionId_stepFingerp_idx" ON "ai_gateway_invocations" USING BTREE ("scopeId", "taskId", "actionId", "stepFingerprint");
+
+-- CreateIndex
+CREATE INDEX "ai_gateway_accounting_receipts_scopeId_taskId_invocationId_idx" ON "ai_gateway_accounting_receipts" USING BTREE ("scopeId", "taskId", "invocationId");
+
+-- CreateIndex
+CREATE INDEX "ai_gateway_accounting_receipts_scopeId_scopeKind_reservati_idx" ON "ai_gateway_accounting_receipts" USING BTREE ("scopeId", "scopeKind", "reservationId");
+
+-- CreateIndex
+CREATE INDEX "ai_gateway_accounting_receipts_tenantId_workspaceId_admiss_idx" ON "ai_gateway_accounting_receipts" USING BTREE ("tenantId", "workspaceId", "admissionId");
+
+-- CreateIndex
+CREATE INDEX "ai_task_execution_charges_scopeId_taskId_stepId_idx" ON "ai_task_execution_charges" USING BTREE ("scopeId", "taskId", "stepId");
+
+-- CreateIndex
+CREATE INDEX "ai_task_execution_charges_scopeId_taskId_gatewayInvocation_idx" ON "ai_task_execution_charges" USING BTREE ("scopeId", "taskId", "gatewayInvocationId");
+
+-- CreateIndex
+CREATE INDEX "ai_task_run_preparations_scopeId_taskId_chargeId_idx" ON "ai_task_run_preparations" USING BTREE ("scopeId", "taskId", "chargeId");
+
+-- CreateIndex
+CREATE INDEX "ai_task_run_overheads_scopeId_taskId_chargeId_idx" ON "ai_task_run_overheads" USING BTREE ("scopeId", "taskId", "chargeId");
+
+-- CreateIndex
+CREATE INDEX "ai_client_task_input_material_idx" ON "ai_client_task_inputs" USING BTREE ("materialRef", "tenantId", "workspaceId", "channel", "principalKind", "principalHash");
+
+-- CreateIndex
+CREATE INDEX "ai_client_task_input_policy_idx" ON "ai_client_task_inputs" USING BTREE ("policyId", "tenantId", "workspaceId", "channel", "principalKind", "sceneCode", "sceneVersion");
+
+-- CreateIndex
+CREATE INDEX "ai_automation_input_policy_idx" ON "ai_automation_inputs" USING BTREE ("tenantId", "workspaceId", "subjectId", "policyId");
+
+-- CreateIndex
+CREATE INDEX "ai_automation_input_scope_idx" ON "ai_automation_inputs" USING BTREE ("scopeId", "tenantId", "workspaceId");
+
+-- CreateIndex
+CREATE INDEX "ai_automation_input_run_idx" ON "ai_automation_inputs" USING BTREE ("scopeId", "taskId", "runId");
+
+-- CreateIndex
+CREATE INDEX "ai_auto_management_grant_scope_idx" ON "ai_automation_management_grants" USING BTREE ("scopeId", "tenantId", "workspaceId");
+
+-- CreateIndex
+CREATE INDEX "ai_auto_preparation_scope_idx" ON "ai_automation_policy_preparations" USING BTREE ("scopeId", "tenantId", "workspaceId");
+
+-- CreateIndex
+CREATE INDEX "ai_auto_preparation_grant_idx" ON "ai_automation_policy_preparations" USING BTREE ("scopeId", "prepareGrantId");
+
+-- CreateIndex
+CREATE INDEX "ai_auto_management_operation_scope_idx" ON "ai_automation_policy_management_operations" USING BTREE ("scopeId", "tenantId", "workspaceId");
+
+-- CreateIndex
+CREATE INDEX "ai_auto_management_operation_grant_idx" ON "ai_automation_policy_management_operations" USING BTREE ("scopeId", "grantId");
+
+-- CreateIndex
+CREATE INDEX "ai_auto_management_operation_policy_idx" ON "ai_automation_policy_management_operations" USING BTREE ("tenantId", "workspaceId", "subjectId", "policyId");
+
+-- CreateIndex
+CREATE INDEX "ai_automation_review_grant_input_idx" ON "ai_automation_review_grants" USING BTREE ("tenantId", "workspaceId", "scopeId", "inputId", "eventId");
+
+-- CreateIndex
+CREATE INDEX "ai_automation_review_operation_input_idx" ON "ai_automation_review_operations" USING BTREE ("tenantId", "workspaceId", "scopeId", "inputId", "eventId");
+
+-- CreateIndex
+CREATE INDEX "ai_automation_review_operation_grant_idx" ON "ai_automation_review_operations" USING BTREE ("scopeId", "inputId", "grantId");
+
+-- CreateIndex
+CREATE INDEX "ai_automation_review_operation_run_idx" ON "ai_automation_review_operations" USING BTREE ("scopeId", "taskId", "runId");
+
+-- CreateIndex
+CREATE INDEX "ai_kp_target_authority_idx" ON "ai_knowledge_policy_preparation_targets" USING BTREE ("tenantId", "workspaceId", "authorityId");
+
+-- CreateIndex
+CREATE INDEX "ai_kp_preparation_authority_idx" ON "ai_knowledge_policy_preparations" USING BTREE ("tenantId", "workspaceId", "authorityId");
+
+-- CreateIndex
+CREATE INDEX "ai_task_result_artifacts_step_idx" ON "ai_task_result_artifacts" USING BTREE ("scopeId", "taskId", "stepId");
+
+-- CreateIndex
+CREATE INDEX "ai_exec_phase_start_artifact_idx" ON "ai_task_execution_phase_starts" USING BTREE ("scopeId", "taskId", "runId", "stepId", "originalArtifactId");
+
+-- CreateIndex
+CREATE INDEX "ai_exec_phase_start_input_idx" ON "ai_task_execution_phase_starts" USING BTREE ("scopeId", "taskId", "inputRef");
+
+-- CreateIndex
+CREATE INDEX "ai_exec_phase_start_plan_idx" ON "ai_task_execution_phase_starts" USING BTREE ("scopeId", "taskId", "runId", "planHash");
+
+-- CreateIndex
+CREATE INDEX "ai_exec_phase_start_steps_charge_idx" ON "ai_task_execution_phase_starts" USING BTREE ("scopeId", "taskId", "stepsChargeId");
+
+-- CreateIndex
+CREATE INDEX "ai_exec_phase_start_active_charge_idx" ON "ai_task_execution_phase_starts" USING BTREE ("scopeId", "taskId", "activeMsChargeId");
+
+-- CreateIndex
+CREATE INDEX "ai_exec_phase_start_output_charge_idx" ON "ai_task_execution_phase_starts" USING BTREE ("scopeId", "taskId", "outputBytesChargeId");
+
+-- CreateIndex
+CREATE INDEX "ai_exec_phase_start_previous_idx" ON "ai_task_execution_phase_starts" USING BTREE ("scopeId", "taskId", "runId", "stepId", "previousReceiptId");
+
+-- CreateIndex
+CREATE INDEX "ai_exec_phase_start_decision_idx" ON "ai_task_execution_phase_starts" USING BTREE ("scopeId", "taskId", "decisionRef");
+
+-- CreateIndex
+CREATE INDEX "ai_exec_phase_receipt_start_idx" ON "ai_task_execution_phase_receipts" USING BTREE ("scopeId", "taskId", "runId", "stepId", "phaseId");
+
+-- CreateIndex
+CREATE INDEX "ai_exec_phase_receipt_proposal_idx" ON "ai_task_execution_phase_receipts" USING BTREE ("scopeId", "taskId", "proposalId", "proposalRevision", "reviewedPayloadHash");
+
+-- CreateIndex
+CREATE INDEX "ai_exec_phase_receipt_decision_idx" ON "ai_task_execution_phase_receipts" USING BTREE ("scopeId", "taskId", "decisionRef", "proposalId", "proposalRevision");
+
+-- CreateIndex
+CREATE INDEX "ai_task_input_requests_plan_idx" ON "ai_task_input_requests" USING BTREE ("scopeId", "taskId", "runId", "planHash");
+
+-- CreateIndex
+CREATE INDEX "ai_task_input_requests_basis_idx" ON "ai_task_input_requests" USING BTREE ("scopeId", "taskId", "runId", "stepId", "basisResultRef");
+
+-- CreateIndex
+CREATE INDEX "ai_conversation_operations_scopeId_ownerId_conversationId_idx" ON "ai_conversation_operations" USING BTREE ("scopeId", "ownerId", "conversationId");
+
+-- CreateIndex
+CREATE INDEX "ai_task_original_requests_scopeId_previousRequestId_idx" ON "ai_task_original_requests" USING BTREE ("scopeId", "previousRequestId");
+
+-- CreateIndex
+CREATE INDEX "ai_tasks_scopeId_scopeKind_idx" ON "ai_tasks" USING BTREE ("scopeId", "scopeKind");
+
+-- CreateIndex
+CREATE INDEX "ai_runs_scopeId_taskId_actorKind_idx" ON "ai_runs" USING BTREE ("scopeId", "taskId", "actorKind");
+
+-- CreateIndex
+CREATE INDEX "ai_steps_scopeId_taskId_runId_idx" ON "ai_steps" USING BTREE ("scopeId", "taskId", "runId");
+
+-- CreateIndex
+CREATE INDEX "ai_proposals_scopeId_taskId_id_currentRevision_idx" ON "ai_proposals" USING BTREE ("scopeId", "taskId", "id", "currentRevision");
+
+-- CreateIndex
+CREATE INDEX "ai_proposal_actions_scopeId_taskId_actionId_requestFingerp_idx" ON "ai_proposal_actions" USING BTREE ("scopeId", "taskId", "actionId", "requestFingerprint");
+
+-- CreateIndex
+CREATE INDEX "ai_approvals_scopeId_taskId_proposalId_proposalRevision_pa_idx" ON "ai_approvals" USING BTREE ("scopeId", "taskId", "proposalId", "proposalRevision", "payloadHash");
+
+-- CreateIndex
+CREATE INDEX "ai_approval_consumptions_scopeId_taskId_approvalId_proposa_idx" ON "ai_approval_consumptions" USING BTREE ("scopeId", "taskId", "approvalId", "proposalId", "proposalRevision");
+
+-- CreateIndex
+CREATE INDEX "ai_approval_consumptions_scopeId_taskId_proposalId_proposa_idx" ON "ai_approval_consumptions" USING BTREE ("scopeId", "taskId", "proposalId", "proposalRevision", "actionId", "actionFingerprint");
+
+-- CreateIndex
+CREATE INDEX "ai_gateway_input_bound_records_scopeId_priceRecordId_idx" ON "ai_gateway_input_bound_records" USING BTREE ("scopeId", "priceRecordId");
+
+-- CreateIndex
+CREATE INDEX "ai_automation_input_event_idx" ON "ai_automation_inputs" USING BTREE ("tenantId", "workspaceId", "eventId");
+
 -- AddForeignKey
 ALTER TABLE "ai_tenant_model_configurations" ADD CONSTRAINT "ai_tenant_model_configurations_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 

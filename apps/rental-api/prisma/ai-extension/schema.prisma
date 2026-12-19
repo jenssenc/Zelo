@@ -55,6 +55,7 @@ model AiClientBookingDraft {
 
   @@unique([id, tenantId, workspaceId, channel, principalKind, principalHash], map: "ai_booking_draft_binding")
   @@index([tenantId, workspaceId, expiresAt], map: "ai_booking_draft_expiry")
+  @@index([materialRef, tenantId, workspaceId, channel, principalKind, principalHash], map: "ai_booking_draft_material_idx", type: BTree)
   @@map("ai_client_booking_drafts")
 
 }
@@ -77,6 +78,7 @@ model AiClientBookingDraftOperation {
   draft          AiClientBookingDraft @relation(fields: [draftId, tenantId, workspaceId, channel, principalKind, principalHash], references: [id, tenantId, workspaceId, channel, principalKind, principalHash], onDelete: Restrict, onUpdate: Restrict, map: "ai_booking_operation_draft_fk")
 
   @@unique([tenantId, workspaceId, channel, principalHash, operationKey], map: "ai_booking_operation_key")
+  @@index([draftId, tenantId, workspaceId, channel, principalKind, principalHash], map: "ai_booking_operation_draft_idx", type: BTree)
   @@map("ai_client_booking_draft_operations")
 
 }
@@ -97,6 +99,7 @@ model AiClientBookingHandoff {
   draft             AiClientBookingDraft @relation(fields: [draftId, tenantId, workspaceId, channel, principalKind, principalHash], references: [id, tenantId, workspaceId, channel, principalKind, principalHash], onDelete: Restrict, onUpdate: Restrict, map: "ai_booking_handoff_draft_fk")
 
   @@index([tenantId, workspaceId, expiresAt], map: "ai_booking_handoff_expiry")
+  @@index([draftId, tenantId, workspaceId, channel, principalKind, principalHash], map: "ai_booking_handoff_draft_idx", type: BTree)
   @@map("ai_client_booking_handoffs")
 
 }
@@ -158,6 +161,13 @@ model AiBusinessFailureOutbox {
   @@index([tenantId, workspaceId, inspectionId, exceptionId], map: "ai_failure_outbox_inspection_idx")
   @@index([tenantId, workspaceId, fulfillmentOrderId], map: "ai_failure_outbox_fulfillment_idx")
   @@index([tenantId, workspaceId, configurationKind, configurationId, sectionCode], map: "ai_failure_outbox_config_idx")
+  @@index([tenantId, workspaceId, notificationId], map: "ai_failure_outbox_notification_idx", type: BTree)
+  @@index([tenantId, workspaceId, refundId], map: "ai_failure_outbox_refund_idx", type: BTree)
+  @@index([tenantId, workspaceId, inspectionId, orderId], map: "ai_failure_outbox_inspection_idx_9e95ab9e", type: BTree)
+  @@index([tenantId, workspaceId, locationId], map: "ai_failure_outbox_location_idx", type: BTree)
+  @@index([configurationProfileTenantId], map: "ai_failure_outbox_config_profile_idx", type: BTree)
+  @@index([tenantId, configurationSnapshotWorkspaceId], map: "ai_failure_outbox_config_snapshot_idx", type: BTree)
+  @@index([tenantId, configurationSettingsWorkspaceId], map: "ai_failure_outbox_config_settings_idx", type: BTree)
   @@map("ai_business_failure_outbox")
 
 }
@@ -214,6 +224,7 @@ model AiInspectionOperation {
 
   @@unique([tenantId, workspaceId, operationId], map: "ai_inspection_operation_scope_key")
   @@index([draftId, createdAt], map: "ai_inspection_operation_draft_idx")
+  @@index([draftId, tenantId, workspaceId], map: "ai_inspection_operations_draft_idx", type: BTree)
   @@map("ai_inspection_operations")
 
 }
@@ -248,6 +259,7 @@ model AiInspectionEvidenceBinding {
 
   @@unique([tenantId, workspaceId, attachmentId, attachmentRevision], map: "ai_inspection_evidence_revision_key")
   @@index([tenantId, workspaceId, orderId, allocationId], map: "ai_inspection_evidence_target_idx")
+  @@index([attachmentId], map: "ai_inspection_evidence_attachment_idx", type: BTree)
   @@map("ai_inspection_evidence_bindings")
 
 }
@@ -282,6 +294,7 @@ model AiTaskQuoteSelection {
   @@unique([scopeId, audience, ownerKind, ownerId, selectionKey], map: "ai_quote_selection_key")
   @@unique([scopeId, taskId, runId, revision], map: "ai_quote_selection_revision")
   @@index([scopeId, taskId, runId, supersededAt], map: "ai_quote_selection_active")
+  @@index([scopeId, originalRequestId], map: "ai_task_quote_selections_scopeId_originalRequestId_idx", type: BTree)
   @@map("ai_task_quote_selections")
 
 }
@@ -307,6 +320,7 @@ model AiApprovedOrderSnapshot {
 
   @@id([scopeId, recordId, revision])
   @@unique([scopeId, taskId, proposalId, proposalRevision, actionId, kind], map: "ai_approved_order_snapshots_action_kind")
+  @@index([scopeId, taskId, proposalId, proposalRevision, actionId, actionFingerprint], map: "ai_approved_order_snapshots_action_idx", type: BTree)
   @@map("ai_approved_order_snapshots")
 
 }
@@ -347,6 +361,11 @@ model AiApprovalReprepare {
   @@unique([scopeId, operationKey], map: "ai_reprepares_operation_key")
   @@unique([scopeId, originalTaskId, originalProposalId, originalRevision], map: "ai_reprepares_original_key")
   @@unique([scopeId, replacementTaskId, replacementActionId], map: "ai_reprepares_replacement_key")
+  @@index([scopeId, originalTaskId, originalProposalId, originalRevision, originalPayloadHash], map: "ai_reprepares_original_version_idx", type: BTree)
+  @@index([scopeId, originalTaskId, originalProposalId, originalRevision, originalActionId, originalFingerprint], map: "ai_reprepares_original_action_idx", type: BTree)
+  @@index([scopeId, replacementTaskId, replacementRunId], map: "ai_reprepares_replacement_run_idx", type: BTree)
+  @@index([scopeId, replacementTaskId, replacementActionId, replacementFingerprint], map: "ai_reprepares_replacement_step_idx", type: BTree)
+  @@index([scopeId, replacementTaskId, replacementProposalId, replacementRevision, replacementPayloadHash], map: "ai_reprepares_replacement_version_idx", type: BTree)
   @@map("ai_approval_reprepares")
 
 }

@@ -9,9 +9,9 @@ import { composeCorePrismaSchema } from "@rental-os/core-contracts/prisma";
 export const PUBLIC_AI_DATA_VERSION = "0.3.0";
 export const PUBLIC_AI_DATA_OWNER = { kind: "platform-capability", id: "ai-native" } as const;
 export const PUBLIC_AI_DATA_FILES = [
-  { file: "prisma-public/schema.prisma", sha256: "85b854f545bd78db0a5cfbf5f2e668285499c0882ee435ecb3ae176b75b270b7" },
-  { file: "prisma-public/20261219000000-pg-initial.sql", sha256: "9c989adfe7f4d9911a56b4dac9557b90bf0dd52cd8965773c850d6e8cc61cdff" },
-  { file: "prisma-public/provenance.json", sha256: "a53f24d378ab06cc83fe803de4acec03e0b5872ffabe8792afe3dff160b974cc" }
+  { file: "prisma-public/schema.prisma", sha256: "6576f1c843fdef4068fad22adcdb3c59b1b06cad677dc2d5d6274e913c872072" },
+  { file: "prisma-public/20261219000000-pg-initial.sql", sha256: "163ec517537ec038858f1d44f260380010728e097644f14fc9e0cf341572d29c" },
+  { file: "prisma-public/provenance.json", sha256: "d2fde4e4f27ab739b90d2a255fe4dfdce413831af6e081ec3fe3d11b49f5b588" }
 ] as const;
 /** PostgreSQL 17 fresh baseline keeps its exact material list and data version. */
 export function publicAiDataFiles(version = PUBLIC_AI_DATA_VERSION) {
