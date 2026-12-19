@@ -214,9 +214,9 @@ test('诊断原生 PG 上下文核精确库/schema、主版本及 schema 读取�
 });
 
 // 显式选择本地 PG 17 才创建合成临时库；普通运维单测始终离线。
-if (process.env.ZELO_OPS_PG_SMOKE === '1') test('PG 17 原生快照、dump、独立恢复与访问隔离实库冒烟', async () => {
+if (process.env.ZELO_OPS_PG_SMOKE === '1') test('PG 17 原生快照、dump、独立恢复与访问隔离实库冒烟', async t => {
   const { execFileSync } = require('node:child_process');
-  const { randomBytes } = require('node:crypto');
+  const { randomBytes, randomUUID } = require('node:crypto');
   const user = process.env.ZELO_OPS_PG_USER || require('node:os').userInfo().username;
   const directory = process.env.POSTGRES_BIN_DIR || '/Applications/Postgres.app/Contents/Versions/17/bin';
   assert.ok(path.isAbsolute(directory));
@@ -228,6 +228,12 @@ if (process.env.ZELO_OPS_PG_SMOKE === '1') test('PG 17 原生快照、dump、独
     '--set=ON_ERROR_STOP=1', '--host=127.0.0.1', '--port=5432', '--username=' + user, '--dbname=postgres'],
   { env: environment, input: sql, timeout: 15000, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
   const exists = database => administrative("SELECT count(*) FROM pg_catalog.pg_database WHERE datname='" + database + "';");
+  const readDatabase = database => {
+    const value = administrative("SELECT json_build_object('oid',oid::text,'owner',pg_get_userbyid(datdba),"
+      + "'marker',shobj_description(oid,'pg_database'))::text FROM pg_catalog.pg_database WHERE datname='" + database + "';");
+    return value ? JSON.parse(value) : null;
+  };
+  const ownDatabase = (record, row) => row?.owner === user && row.marker === record.marker;
   const native = require(path.join(ROOT, 'scripts/ops/platform-backup-postgres.cjs'));
   const restoration = require(path.join(ROOT, 'scripts/ops/restore-core.cjs'));
   for (const schema of ['public', 'core_ops_verify']) {
@@ -236,8 +242,18 @@ if (process.env.ZELO_OPS_PG_SMOKE === '1') test('PG 17 原生快照、dump、独
   try {
     assert.match(administrative("SHOW server_version_num;"), /^17[0-9]{4}$/u);
     for (const database of [sourceDatabase, targetDatabase]) {
-      assert.equal(exists(database), '0'); attempted.push(database);
-      administrative('CREATE DATABASE "' + database + '" TEMPLATE template0 ENCODING \'UTF8\';');
+      assert.match(database, /^zelo_pg_pm_ops_e2e_[a-f0-9]{12}_(?:base|scoped)_(?:source|restore)$/u);
+      assert.ok(Buffer.byteLength(database) <= 63); assert.equal(exists(database), '0');
+      const record = { database, marker: 'ops-platform-backup:' + randomUUID(), claimed: false }; attempted.push(record);
+      let failure;
+      try {
+        // ON_ERROR_STOP stops a duplicate CREATE before COMMENT. A missing reply
+        // is observed by this same key and marker, never retried or assumed owned.
+        administrative('CREATE DATABASE "' + database + '" TEMPLATE template0 ENCODING \'UTF8\';\n'
+          + 'COMMENT ON DATABASE "' + database + '" IS \'' + record.marker + '\';');
+      } catch (error) { failure = error; }
+      const observed = readDatabase(database); record.claimed = ownDatabase(record, observed);
+      if (failure || !record.claimed) throw Error('PG smoke CREATE 未确认：' + database);
     }
     const url = database => 'postgresql://' + encodeURIComponent(user) + '@127.0.0.1:5432/' + database + '?schema=' + schema;
     const source = native.configuration(url(sourceDatabase)), target = native.configuration(url(targetDatabase));
@@ -270,14 +286,29 @@ if (process.env.ZELO_OPS_PG_SMOKE === '1') test('PG 17 原生快照、dump、独
     assert.equal(isolation.sessions, 'revoked'); assert.equal(isolation.automation, 'paused');
     assert.equal(await native.query(target, 'SELECT COUNT(*) FROM "auth_sessions" WHERE "revokedAt" IS NULL;'), '0');
     assert.equal(await native.migrationFingerprint(target), original.migrations);
+    await assert.rejects(native.requireEmpty(target), /restore_target_not_empty/u);
+    assert.equal(await native.query(source, 'SELECT COUNT(*) FROM "auth_sessions" WHERE "revokedAt" IS NULL;'), '1');
+    assert.equal(await native.dataFingerprint(source), original.data);
+    t.diagnostic(JSON.stringify({ schema, sourceDatabase, targetDatabase, tables: tables.length,
+      dataSha256: original.data, migrationsSha256: original.migrations,
+      restoredDataMatched: true, isolationOnlyOnTarget: true, nonemptyTargetRejected: true }));
   } finally {
     const failures = [];
-    for (const database of attempted.reverse()) {
+    for (const record of attempted.reverse()) {
+      const database = record.database;
       try {
-        if (exists(database) === '0') continue;
-        assert.equal(administrative("SELECT count(*) FROM pg_catalog.pg_database WHERE datname='" + database + "' AND datdba=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=current_user);"), '1');
-        administrative('DROP DATABASE "' + database + '";'); assert.equal(exists(database), '0');
-      } catch { failures.push(Error('临时库清理未确认：' + database)); }
+        const before = readDatabase(database);
+        if (ownDatabase(record, before)) record.claimed = true;
+        if (record.claimed && before) {
+          assert.ok(ownDatabase(record, before), '原临时库身份已变化，不能删除：' + database);
+          administrative('DROP DATABASE "' + database + '";');
+        }
+      } catch { failures.push(Error('临时库 DROP 未确认：' + database)); }
+      // DROP 失败也必须独立复查；无原 marker 的库只观察，不凭 OS 账号删除。
+      try {
+        const remaining = exists(database); assert.equal(remaining, '0', '原临时库仍存在：' + database);
+        t.diagnostic(JSON.stringify({ database, originalMarker: record.marker, claimed: record.claimed, cleanupCount: remaining }));
+      } catch { failures.push(Error('临时库清理复查未确认：' + database)); }
     }
     if (failures.length) throw new AggregateError(failures, 'PG 17 临时库清理受阻');
   }

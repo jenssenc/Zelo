@@ -1686,6 +1686,69 @@ CREATE UNIQUE INDEX "webhook_receipts_event_acceptance" ON "webhook_receipts"("t
 -- CreateIndex
 CREATE UNIQUE INDEX "webhook_receipts_original_action" ON "webhook_receipts"("originalKey");
 
+-- CreateIndex
+CREATE INDEX "OrganizationUnit_parentId_idx" ON "OrganizationUnit" USING BTREE ("parentId");
+
+-- CreateIndex
+CREATE INDEX "User_organizationId_idx" ON "User" USING BTREE ("organizationId");
+
+-- CreateIndex
+CREATE INDEX "User_roleId_idx" ON "User" USING BTREE ("roleId");
+
+-- CreateIndex
+CREATE INDEX "RolePermission_permissionId_idx" ON "RolePermission" USING BTREE ("permissionId");
+
+-- CreateIndex
+CREATE INDEX "OperationLog_userId_idx" ON "OperationLog" USING BTREE ("userId");
+
+-- CreateIndex
+CREATE INDEX "tenant_subscription_commerce_plan_idx" ON "tenant_subscriptions" USING BTREE ("commercePlanVersionId");
+
+-- CreateIndex
+CREATE INDEX "subscription_segment_commerce_plan_idx" ON "tenant_subscription_segments" USING BTREE ("commercePlanVersionId");
+
+-- CreateIndex
+CREATE INDEX "commerce_onboarding_plan_idx" ON "commerce_onboardings" USING BTREE ("planVersionId");
+
+-- CreateIndex
+CREATE INDEX "commerce_onboarding_config_idx" ON "commerce_onboardings" USING BTREE ("configId");
+
+-- CreateIndex
+CREATE INDEX "commerce_onboarding_tenant_idx" ON "commerce_onboardings" USING BTREE ("tenantId");
+
+-- CreateIndex
+CREATE INDEX "commerce_invoice_plan_idx" ON "commerce_invoices" USING BTREE ("planVersionId");
+
+-- CreateIndex
+CREATE INDEX "commerce_usage_period_plan_idx" ON "commerce_usage_periods" USING BTREE ("planVersionId");
+
+-- CreateIndex
+CREATE INDEX "commerce_usage_entry_plan_idx" ON "commerce_usage_entries" USING BTREE ("planVersionId");
+
+-- CreateIndex
+CREATE INDEX "automation_executions_event_idx" ON "automation_executions" USING BTREE ("tenantId", "eventId");
+
+-- CreateIndex
+CREATE INDEX "service_identities_owner_idx" ON "service_identities" USING BTREE ("tenantId", "ownerUserId");
+
+-- CreateIndex
+CREATE INDEX "federation_flows_version_idx" ON "federation_flows" USING BTREE ("tenantId", "providerId", "providerVersion");
+
+-- CreateIndex
+CREATE INDEX "federation_flows_binding_idx" ON "federation_flows" USING BTREE ("tenantId", "bindingId");
+
+-- CreateIndex
+CREATE INDEX "federation_sessions_version_idx" ON "federation_sessions" USING BTREE ("tenantId", "providerId", "providerVersion");
+
+-- CreateIndex
+CREATE INDEX "federation_replay_provider_idx" ON "federation_replay" USING BTREE ("tenantId", "providerId");
+
+-- CreateIndex
+CREATE INDEX "webhook_connections_service_idx" ON "webhook_connections" USING BTREE ("tenantId", "serviceId");
+
+-- CreateIndex
+CREATE INDEX "webhook_receipts_version_idx" ON "webhook_receipts" USING BTREE ("tenantId", "connectionId", "targetVersion");
+
 -- AddForeignKey
 ALTER TABLE "OrganizationUnit" ADD CONSTRAINT "OrganizationUnit_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 

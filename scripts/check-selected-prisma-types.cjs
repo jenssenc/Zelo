@@ -140,9 +140,10 @@ if (mode === 'rental-ai-fresh') {
 }
 function declaration(label, schema, file) {
   // 原官方解析器核定单一 PG datasource；忽略环境变量缺配，不读取真实连接配置。
-  const { datasources } = JSON.parse(wasm.get_config(JSON.stringify({
+  const configResult = JSON.parse(wasm.get_config(JSON.stringify({
     prismaSchema: schema, datasourceOverrides: {}, ignoreEnvVarErrors: true, env: {}
   })));
+  const datasources = configResult.datasources ?? configResult.config?.datasources;
   if (!Array.isArray(datasources) || datasources.length !== 1 || datasources[0].provider !== 'postgresql')
     throw new Error('所选 schema 必须使用单一 PostgreSQL datasource');
   const dmmf = JSON.parse(wasm.get_dmmf(JSON.stringify({ prismaSchema: schema, noColor: true })));

@@ -8,11 +8,11 @@ import { composePublicAiPrismaSchema, type PublicAiDataContribution } from "@ren
 export const RENTAL_AI_EXTENSION_FILES = [
   {
     "file": "prisma/ai-extension/schema.prisma",
-    "sha256": "e6ae3c33cb027c61cee0de0c574789866df37aa0c704bc4d3b8db08bdc234a76"
+    "sha256": "01297bc51241ced53dc1f9932ebf40d9174555c08b669986b8643fe59148f7b4"
   },
   {
     "file": "prisma/ai-extension/20261219000000-pg-initial.sql",
-    "sha256": "fa5d5e398008ec17e1ab7a7151caac3b460b3bdae870730e8645a49e304b3dbf"
+    "sha256": "464c1a8b0e4868b412e4f28d45f039c1aedd2b974aa544cc5080be8d8dfc1cc5"
   },
   {
     "file": "prisma/ai-extension/20261127000000-provenance.json",

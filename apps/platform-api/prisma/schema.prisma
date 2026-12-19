@@ -123,6 +123,7 @@ model OrganizationUnit {
   @@unique([tenantId, id], map: "organization_units_tenant_id_key")
   @@index([tenantId, type, status])
 
+  @@index([parentId], map: "OrganizationUnit_parentId_idx")
 }
 
 model User {
@@ -160,6 +161,8 @@ model User {
   @@unique([tenantId, id], map: "users_tenant_id_key")
   @@index([tenantId, organizationId])
 
+  @@index([organizationId], map: "User_organizationId_idx")
+  @@index([roleId], map: "User_roleId_idx")
 }
 
 model UserAppearancePreference {
@@ -271,6 +274,7 @@ model RolePermission {
 
   @@id([roleId, permissionId])
 
+  @@index([permissionId], map: "RolePermission_permissionId_idx")
 }
 
 model TenantAppearanceProfile {
@@ -367,6 +371,7 @@ model OperationLog {
   @@index([tenantId, rentalOrderId, createdAt])
   @@index([tenantId, workspaceId, createdAt], map: "OperationLog_tenant_workspace_created_idx")
 
+  @@index([userId], map: "OperationLog_userId_idx")
 }
 
 model SystemParameterSet {
@@ -521,6 +526,7 @@ model TenantSubscription {
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
+  @@index([commercePlanVersionId], map: "tenant_subscription_commerce_plan_idx")
   @@map("tenant_subscriptions")
 }
 
@@ -544,6 +550,7 @@ model TenantSubscriptionSegment {
   createdAt DateTime                  @default(now())
 
   @@index([tenantId, status])
+  @@index([commercePlanVersionId], map: "subscription_segment_commerce_plan_idx")
   @@map("tenant_subscription_segments")
 }
 
@@ -762,6 +769,9 @@ model CommerceOnboarding {
 
   @@index([state, expiresAt], map: "commerce_onboarding_expiry_idx")
   @@index([tenantCode, state, expiresAt], map: "commerce_onboarding_tenant_code_idx")
+  @@index([planVersionId], map: "commerce_onboarding_plan_idx")
+  @@index([configId], map: "commerce_onboarding_config_idx")
+  @@index([tenantId], map: "commerce_onboarding_tenant_idx")
   @@map("commerce_onboardings")
 }
 
@@ -789,6 +799,7 @@ model CommerceInvoice {
   @@unique([tenantId, operationKey], map: "commerce_invoice_operation_key")
   @@unique([tenantId, id], map: "commerce_invoice_tenant_id_key")
   @@index([tenantId, createdAt, id], map: "commerce_invoice_tenant_idx")
+  @@index([planVersionId], map: "commerce_invoice_plan_idx")
   @@map("commerce_invoices")
 }
 
@@ -880,6 +891,7 @@ model CommerceUsagePeriod {
   closedAt      DateTime? @db.Timestamp(3)
 
   @@id([tenantId, meterCode, periodStart])
+  @@index([planVersionId], map: "commerce_usage_period_plan_idx")
   @@map("commerce_usage_periods")
 }
 
@@ -903,6 +915,7 @@ model CommerceUsageEntry {
   @@id([tenantId, meterCode, sourceId])
   @@index([tenantId, meterCode, periodStart], map: "commerce_usage_entry_period_idx")
   @@index([tenantId, meterCode, adjustmentOf], map: "commerce_usage_entry_adjustment_idx")
+  @@index([planVersionId], map: "commerce_usage_entry_plan_idx")
   @@map("commerce_usage_entries")
 }
 
@@ -1213,6 +1226,7 @@ model AutomationExecution {
 
   @@unique([tenantId, ruleId, ruleVersion, triggerKey], map: "automation_execution_trigger_key")
   @@index([tenantId, leaseUntil, id], map: "automation_execution_lease_idx")
+  @@index([tenantId, eventId], map: "automation_executions_event_idx")
   @@map("automation_executions")
 }
 
@@ -1423,6 +1437,7 @@ model ServiceIdentity {
   credentials ServiceIdentityCredential[]
   webhookConnections WebhookConnection[]
   @@index([tenantId, revokedAt, expiresAt, id], map: "service_identities_expiry_idx")
+  @@index([tenantId, ownerUserId], map: "service_identities_owner_idx")
   @@map("service_identities")
 }
 
@@ -1527,6 +1542,8 @@ model FederationFlow {
   provider FederationProviderVersion @relation(fields: [tenantId, providerId, providerVersion], references: [tenantId, providerId, version], onDelete: Restrict, map: "federation_flows_version_fkey")
   binding FederationBinding? @relation(fields: [tenantId, bindingId], references: [tenantId, id], onDelete: Restrict, map: "federation_flows_binding_fkey")
   @@index([tenantId, expiresAt, id], map: "federation_flows_tenant_expiry_idx")
+  @@index([tenantId, providerId, providerVersion], map: "federation_flows_version_idx")
+  @@index([tenantId, bindingId], map: "federation_flows_binding_idx")
   @@map("federation_flows")
 }
 
@@ -1545,6 +1562,7 @@ model FederationSession {
   provider FederationProviderVersion @relation(fields: [tenantId, providerId, providerVersion], references: [tenantId, providerId, version], onDelete: Restrict, map: "federation_sessions_version_fkey")
   binding FederationBinding @relation(fields: [tenantId, bindingId], references: [tenantId, id], onDelete: Restrict, map: "federation_sessions_binding_fkey")
   @@index([tenantId, expiresAt, sessionId], map: "federation_sessions_expiry_idx")
+  @@index([tenantId, providerId, providerVersion], map: "federation_sessions_version_idx")
   @@map("federation_sessions")
 }
 
@@ -1568,6 +1586,7 @@ model FederationReplay {
   @@index([expiresAt], map: "federation_replay_expiry")
   provider FederationProvider @relation(fields: [tenantId, providerId], references: [tenantId, id], onDelete: Restrict, map: "federation_replay_provider_fkey")
   @@index([tenantId, expiresAt, keyHash], map: "federation_replay_tenant_expiry_idx")
+  @@index([tenantId, providerId], map: "federation_replay_provider_idx")
   @@map("federation_replay")
 }
 
@@ -1587,6 +1606,7 @@ model WebhookConnection {
   service ServiceIdentity @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict, map: "webhook_connections_service_fkey")
   versions WebhookConnectionVersion[]
   @@index([tenantId, enabled, direction, id], map: "webhook_connections_outbound_idx")
+  @@index([tenantId, serviceId], map: "webhook_connections_service_idx")
   @@map("webhook_connections")
 }
 
@@ -1657,5 +1677,6 @@ model WebhookReceipt {
   @@unique([originalKey], map: "webhook_receipts_original_action")
   connection WebhookConnectionVersion @relation(fields: [tenantId, connectionId, targetVersion], references: [tenantId, connectionId, version], onDelete: Restrict, map: "webhook_receipts_version_fkey")
   @@index([tenantId, finishedAt, id], map: "webhook_receipts_retention_idx")
+  @@index([tenantId, connectionId, targetVersion], map: "webhook_receipts_version_idx")
   @@map("webhook_receipts")
 }

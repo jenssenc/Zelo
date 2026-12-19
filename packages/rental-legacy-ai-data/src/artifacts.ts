@@ -8,7 +8,7 @@ export const AI_NATIVE_DATA_SOURCE = {
 } as const;
 export const AI_NATIVE_PRISMA_SCHEMA = {
   "file": "prisma/schema.prisma",
-  "sha256": "9f6268101e60e67e7b1990c454176070e8b5034b04d59c7817ae331fd18b15b8"
+  "sha256": "251ce122eb1fdfa45c287fcd71229c75d475e6ffe67654aa10b70e4355593710"
 } as const;
 export const AI_NATIVE_DATA_PROVENANCE = {
   "file": "prisma/provenance.json",
@@ -20,6 +20,6 @@ export const AI_NATIVE_DATA_MIGRATIONS = [
     "file": "prisma/migrations/20261219000000_pg_ai_legacy_initial/migration.sql",
     "name": "platform-capability.ai-native.20261219000000-pg-initial",
     "originalName": "20261219000000_pg_ai_legacy_initial",
-    "sha256": "e8059f6f6467fdf975267be768118b394717d12c67c166a7cf80b91f42a6447f"
+    "sha256": "8d3ab1b503d0bf893f5b460edce47f5d56fa8f8d5ebfa12d9e8829ac4637a0da"
   }
 ] as const;

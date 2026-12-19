@@ -366,6 +366,27 @@ CREATE UNIQUE INDEX "ai_reprepares_original_key" ON "ai_approval_reprepares"("sc
 -- CreateIndex
 CREATE UNIQUE INDEX "ai_reprepares_replacement_key" ON "ai_approval_reprepares"("scopeId", "replacementTaskId", "replacementActionId");
 
+-- Foreign-key leading indexes
+CREATE INDEX "ai_booking_draft_material_idx" ON "ai_client_booking_drafts" USING BTREE ("materialRef", "tenantId", "workspaceId", "channel", "principalKind", "principalHash");
+CREATE INDEX "ai_booking_operation_draft_idx" ON "ai_client_booking_draft_operations" USING BTREE ("draftId", "tenantId", "workspaceId", "channel", "principalKind", "principalHash");
+CREATE INDEX "ai_booking_handoff_draft_idx" ON "ai_client_booking_handoffs" USING BTREE ("draftId", "tenantId", "workspaceId", "channel", "principalKind", "principalHash");
+CREATE INDEX "ai_failure_outbox_notification_idx" ON "ai_business_failure_outbox" USING BTREE ("tenantId", "workspaceId", "notificationId");
+CREATE INDEX "ai_failure_outbox_refund_idx" ON "ai_business_failure_outbox" USING BTREE ("tenantId", "workspaceId", "refundId");
+CREATE INDEX "ai_failure_outbox_inspection_idx_9e95ab9e" ON "ai_business_failure_outbox" USING BTREE ("tenantId", "workspaceId", "inspectionId", "orderId");
+CREATE INDEX "ai_failure_outbox_location_idx" ON "ai_business_failure_outbox" USING BTREE ("tenantId", "workspaceId", "locationId");
+CREATE INDEX "ai_failure_outbox_config_profile_idx" ON "ai_business_failure_outbox" USING BTREE ("configurationProfileTenantId");
+CREATE INDEX "ai_failure_outbox_config_snapshot_idx" ON "ai_business_failure_outbox" USING BTREE ("tenantId", "configurationSnapshotWorkspaceId");
+CREATE INDEX "ai_failure_outbox_config_settings_idx" ON "ai_business_failure_outbox" USING BTREE ("tenantId", "configurationSettingsWorkspaceId");
+CREATE INDEX "ai_inspection_operations_draft_idx" ON "ai_inspection_operations" USING BTREE ("draftId", "tenantId", "workspaceId");
+CREATE INDEX "ai_inspection_evidence_attachment_idx" ON "ai_inspection_evidence_bindings" USING BTREE ("attachmentId");
+CREATE INDEX "ai_task_quote_selections_scopeId_originalRequestId_idx" ON "ai_task_quote_selections" USING BTREE ("scopeId", "originalRequestId");
+CREATE INDEX "ai_approved_order_snapshots_action_idx" ON "ai_approved_order_snapshots" USING BTREE ("scopeId", "taskId", "proposalId", "proposalRevision", "actionId", "actionFingerprint");
+CREATE INDEX "ai_reprepares_original_version_idx" ON "ai_approval_reprepares" USING BTREE ("scopeId", "originalTaskId", "originalProposalId", "originalRevision", "originalPayloadHash");
+CREATE INDEX "ai_reprepares_original_action_idx" ON "ai_approval_reprepares" USING BTREE ("scopeId", "originalTaskId", "originalProposalId", "originalRevision", "originalActionId", "originalFingerprint");
+CREATE INDEX "ai_reprepares_replacement_run_idx" ON "ai_approval_reprepares" USING BTREE ("scopeId", "replacementTaskId", "replacementRunId");
+CREATE INDEX "ai_reprepares_replacement_step_idx" ON "ai_approval_reprepares" USING BTREE ("scopeId", "replacementTaskId", "replacementActionId", "replacementFingerprint");
+CREATE INDEX "ai_reprepares_replacement_version_idx" ON "ai_approval_reprepares" USING BTREE ("scopeId", "replacementTaskId", "replacementProposalId", "replacementRevision", "replacementPayloadHash");
+
 -- AddForeignKey
 ALTER TABLE "ai_client_scene_materials" ADD CONSTRAINT "ai_client_materials_workspace_fk" FOREIGN KEY ("tenantId", "workspaceId") REFERENCES "business_workspaces"("tenantId", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
 

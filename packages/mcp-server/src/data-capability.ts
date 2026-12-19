@@ -32,8 +32,10 @@ export const MCP_DATA_CAPABILITY_VERSION = '0.1.7';
 /** 本数据版仅声明已核定的公共数据基线；运行时业务依赖仍由原宿主提供。 */
 export function mcpDataPrerequisites(version = MCP_DATA_CAPABILITY_VERSION): CorePlatformDataCapabilityRelease['prerequisites'] {
   if (!['0.1.1', '0.1.2', '0.1.3', '0.1.4', '0.1.5', '0.1.6', '0.1.7'].includes(version)) throw new Error('MCP 发行版本不受支持');
+  // 当前 PG 包依赖原生平台数据基线；历史包的范围仍按其原发行核对。
+  if (version === MCP_DATA_CAPABILITY_VERSION) return { platform: { minInclusive: '0.2.0', maxExclusive: '0.3.0' }, cores: [] };
   return { platform: { minInclusive: '0.1.9',
-    maxExclusive: version === '0.1.7' ? '0.1.15' : version === '0.1.6' ? '0.1.14' : version === '0.1.5' ? '0.1.13' : version === '0.1.4' ? '0.1.12' : version === '0.1.3' ? '0.1.11' : '0.1.10' }, cores: [] };
+    maxExclusive: version === '0.1.6' ? '0.1.14' : version === '0.1.5' ? '0.1.13' : version === '0.1.4' ? '0.1.12' : version === '0.1.3' ? '0.1.11' : '0.1.10' }, cores: [] };
 }
 
 function releaseMetadata(version = MCP_DATA_CAPABILITY_VERSION): Omit<CorePlatformDataCapabilityRelease, 'source' | 'sha256' | 'files'> {
