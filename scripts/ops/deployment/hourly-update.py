@@ -46,7 +46,7 @@ VERSION_ROLES = ("platform", "rental")
 # 固定核收工具随本更新器安装。不能执行下载候选自行提供的验证代码。
 VERIFIER_FILES = {
     "scripts/ops/release-verify.cjs": "125d958dfb95fbac33a0461eff54aadc5ed82ed2a722fc4f32d65c95b288e7f2",
-    "scripts/ops/release-composition.cjs": "b41a828cb473da96b91886d3cb683196f4b7a2f69c70df1e4be86b7c77a21aa8",
+    "scripts/ops/release-composition.cjs": "6cd1d96258d4872bbd8ac4f325be1de9e055fc9b9f968977fa49e3818ce6b8a9",
     "scripts/ops/release-build-evidence.cjs": "55846235cd96db49a1bcf87d58b742b581be09a4c6ff5bad7def331f1ac922f8",
 }
 
@@ -61,7 +61,7 @@ const host = createRequire("/app/apps/rental-api/dist-ai-public-retention/ai-pub
 const { bootstrapFreshRentalComposition } = host("./bootstrap.js");
 const { readFreshRentalAiSelection } = host("./ai-fresh-main.js");
 const { LegacyRentalDataSelection, createRentalAiHostModule } = host("./ai-app.module.js");
-const { RENTAL_AI_EXTENSION_FILES, readRentalAiDataExtension, createRentalAiMysqlPlans } = host("./ai-data-extension.js");
+const { RENTAL_AI_EXTENSION_FILES, readRentalAiDataExtension, createRentalAiPostgresPlans } = host("./ai-data-extension.js");
 const { requirePublicAiDataPackage } = host("@rental-os/public-ai-data/public-data-package");
 const { readCorePackageOrdinaryFile } = host("@rental-os/platform-core-host/core-package-preflight");
 const { createRentalPlatformRetentionRequests } = host("@rental-os/rental-ai-adapters");
@@ -76,7 +76,7 @@ void bootstrapFreshRentalComposition(async completeLock => {
   const extensionFiles = new Map(await Promise.all(RENTAL_AI_EXTENSION_FILES.map(async ({ file }) =>
     [file, await readCorePackageOrdinaryFile(resolve("/app/apps/rental-api", file), 32 * 1024 * 1024)])));
   const extension = readRentalAiDataExtension(extensionFiles);
-  const plans = createRentalAiMysqlPlans(data.contribution, extension, release);
+  const plans = createRentalAiPostgresPlans(data.contribution, extension, release);
   const legacy = new LegacyRentalDataSelection({
     lock: base,
     platformArchive: await readCorePackageOrdinaryFile("__ZELO_PLATFORM_ARCHIVE__", 128 * 1024 * 1024),
@@ -90,7 +90,7 @@ void bootstrapFreshRentalComposition(async completeLock => {
   process.exitCode = 1;
 });
 '''.lstrip("\n")
-LEGACY_TEMPLATE_SHA256 = "16052646c62dc7bcdc36f218d44c47ad9767fb0b5dad888f90879ddb437daa35"
+LEGACY_TEMPLATE_SHA256 = "3ac8bee8cf4f84386782ab59cb97d3616ef79cc6f2b3044972344dce55d1f022"
 # 这些固定产物共同构成模板调用合同。合同变化须先核收新模板。
 LEGACY_HOST_FILES = {
     "apps/rental-api/dist-ai-public-retention/bootstrap.js": "63677219ecbb476b111269ae3a1821e03f1dc4e8f72fb184715934f8754a2b64",

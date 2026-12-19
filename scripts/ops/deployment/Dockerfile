@@ -1,8 +1,13 @@
 # syntax=docker/dockerfile:1
 # 旧组合发布在隔离 Linux 层编译，供原 CI 和更新器的 api / web 目标使用。
+FROM postgres:17-bookworm AS postgres-client
 FROM node:24.13.0-bookworm-slim AS base
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates libpq5 libreadline8 liblz4-1 libzstd1 zlib1g \
     && rm -rf /var/lib/apt/lists/*
+COPY --from=postgres-client /usr/lib/postgresql/17/bin/psql /usr/lib/postgresql/17/bin/pg_dump /usr/local/bin/
+COPY --from=postgres-client /usr/lib/x86_64-linux-gnu/libpq.so.5* /usr/lib/x86_64-linux-gnu/
+RUN psql --version | grep -Eq '^psql \(PostgreSQL\) 17(\.|$)' \
+    && pg_dump --version | grep -Eq '^pg_dump \(PostgreSQL\) 17(\.|$)'
 WORKDIR /app
 
 FROM base AS manifests
@@ -47,7 +52,7 @@ ENV NODE_ENV=production VITE_API_BASE_URL=/api VITE_SHOW_ACCOUNT_SHORTCUTS=true
 RUN mkdir -p /app/output/.tmp/prisma && \
     sed '/provider = "prisma-client-js"/a\  output = "/app/output/.tmp/prisma/client"' \
       apps/api/prisma/schema.prisma > /app/output/.tmp/prisma/schema.prisma && \
-    DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline \
+    DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline \
     AI_OFFLINE_AUDIT=/app/output/.tmp/prisma/audit.log \
     AI_OFFLINE_WRITE_ROOT=/app/output/.tmp/prisma \
     TEMP=/app/output/.tmp/prisma TMP=/app/output/.tmp/prisma TMPDIR=/app/output/.tmp/prisma \
