@@ -122,11 +122,11 @@ function fixture(audience = "operator", corporateParticipants = false, originalP
       await f.onQuery?.(text, number);
       const original = await f.originalQuery?.(text, query.values);
       if (original !== undefined) return original;
-      if (/FROM Tenant /u.test(text)) return [{ id: "tenant", status: state.tenantStatus }];
-      if (text.includes("FROM `User`")) return [{ id: "user", roleId: null }];
+      if (/FROM "Tenant" /u.test(text)) return [{ id: "tenant", status: state.tenantStatus }];
+      if (text.includes('FROM "User"')) return [{ id: "user", roleId: null }];
       if (text.includes("FROM auth_sessions")) return [{ id: "session" }];
       if (text.includes("FROM workspace_members")) return state.member ? [{ roleId: null }] : [];
-      if (text.includes("FROM `UserRole`")) return [];
+      if (text.includes('FROM "UserRole"')) return [];
       if (text.includes("customer_profiles")) return [{ id: "customer" }];
       if (text.includes("customer_accounts")) return [{ id: "account" }];
       if (text.includes("client_auth_sessions")) return [{ id: "client-session" }];
@@ -135,16 +135,16 @@ function fixture(audience = "operator", corporateParticipants = false, originalP
       if (text.includes("platform_tenant_core_grants")) return state.grant ? [{ state: state.grant, revision: 1, operationId: "grant" }] : [];
       if (text.includes("platform_member_core_assignments")) return [{ state: state.assigned ? "assigned" : "unassigned", revision: 1, operationId: "assignment" }];
       if (text.includes("platform_core_bindings")) return state.binding ? [{ bindingId: "binding", revision: 1,
-        dataVersion: "0.1.0", containerType: "rental-workspace", containerId: "workspace" }] : [];
-      if (text.includes("FROM SystemParameterSet")) {
+        dataVersion: "0.2.0", containerType: "rental-workspace", containerId: "workspace" }] : [];
+      if (text.includes('FROM "SystemParameterSet"')) {
         assert.deepEqual(query.values, ["tenant_platform", "core-deployment-admission:rental"]);
-        assert.match(text, /versionNo = 1 LOCK IN SHARE MODE$/u);
+        assert.match(text, /"versionNo" = 1 FOR SHARE$/u);
         return state.admission === "unknown" ? [] : [{ id: "admission", tenantId: "tenant_platform",
           module: "core-deployment-admission:rental", versionNo: 1, status: "effective",
           content: { coreId: "rental", state: state.admission, revision: 1, operationId: "original-admission" } }];
       }
       if (text.includes("business_workspaces")) return [{ id: "workspace", status: state.workspaceStatus }];
-      if (/FROM `?rental_orders`?/u.test(text)) {
+      if (/FROM ["`]?rental_orders["`]?/u.test(text)) {
         return query.values.includes(state.order.id) && query.values.includes(state.order.workspaceId)
           ? [copy(state.order)] : [];
       }
@@ -229,8 +229,8 @@ test("deployment admission uses the original transaction for operator/client wri
     })).replayed, false);
     assert.equal(f.writes, 1, "a confirmed write is not changed into a post-commit denial");
     const actionTx = f.trace.find(row => row.text.includes("rental_orders")).tx;
-    assert.ok(f.trace.some(row => row.tx === actionTx && row.text.includes("FROM SystemParameterSet")), "same original action transaction holds admission");
-    assert.ok(!f.trace.some(row => row.text.includes("FROM Tenant") && row.values.includes("tenant_platform")));
+    assert.ok(f.trace.some(row => row.tx === actionTx && row.text.includes('FROM "SystemParameterSet"')), "same original action transaction holds admission");
+    assert.ok(!f.trace.some(row => row.text.includes('FROM "Tenant"') && row.values.includes("tenant_platform")));
     for (const state of ["stopped", "unknown"]) {
       f.state.admission = "accepting";
       await assert.rejects(invoke(async () => {
@@ -258,7 +258,7 @@ test("deployment stopped/unknown retains exact history and original refund obser
     await assert.rejects(f.run("refreshPaymentRefund", "POST", "/rental/v1/orders/OrderA/payment-intents/IntentA/refunds/RefundA/refresh",
       async () => { f.dispatches++; }, PaymentOperationsController));
     assert.equal(f.dispatches, 1);
-    assert.ok(f.trace.some(row => row.text.includes("FROM SystemParameterSet")));
+    assert.ok(f.trace.some(row => row.text.includes('FROM "SystemParameterSet"')));
   }
 });
 
@@ -270,7 +270,7 @@ test("deployment continuation uses only the captured server selector and retains
   f.state.grant = "enabled"; f.state.admission = "stopped"; f.state.user.permissions.push("rental-core:asset:view");
   assert.deepEqual(await f.run("assets", "GET", "/API/RENTAL/v1/assets/?page=1", async () => ({ original: "read" })), { original: "read" });
   assert.deepEqual(seen, [["GET", "/rental/v1/assets"]]);
-  assert.equal(f.trace.filter(row => row.text.includes("FROM SystemParameterSet")).length, 2, "both read checks retain the canonical S lock");
+  assert.equal(f.trace.filter(row => row.text.includes('FROM "SystemParameterSet"')).length, 2, "both read checks retain the canonical S lock");
   for (const change of [() => { f.state.grant = "disabled"; }, () => { f.state.assigned = false; }, () => { f.state.available = false; }]) {
     f.state.grant = "enabled"; f.state.assigned = true; f.state.available = true; change();
     const reads = f.reads;
@@ -292,8 +292,8 @@ test("deployment continuation uses only the captured server selector and retains
 test("public deployment admission gates original documents and same-transaction writes, while logout/unknown host stay exact", async () => {
   const f = fixture(); f.state.grant = "enabled";
   f.originalQuery = text => {
-    if (text.includes("SELECT id, code, status FROM Tenant")) return [{ id: "tenant", code: "merchant", status: "active" }];
-    if (text.includes("platform_core_bindings")) return [{ bindingId: "tenant-binding", revision: 1, dataVersion: "0.1.0", containerType: null, containerId: null }];
+    if (text.includes('SELECT id, code, status FROM "Tenant"')) return [{ id: "tenant", code: "merchant", status: "active" }];
+    if (text.includes("platform_core_bindings")) return [{ bindingId: "tenant-binding", revision: 1, dataVersion: "0.2.0", containerType: null, containerId: null }];
   };
   const publicAccess = createRentalPublicApplicationAccess({ database: f.db, authorization,
     admissionForTransaction: createPostgresCoreDeploymentAdmission,
@@ -336,7 +336,7 @@ test("disabled history uses actual original handler and current principal, with 
   assert.deepEqual(await f.run("order", "GET", "/api/rental/v1/orders/OrderA", async () => ({ id: "OrderA" })), { id: "OrderA" });
   for (const tx of new Set(f.trace.map(row => row.tx))) {
     const rows = f.trace.filter(row => row.tx === tx).map(row => row.text);
-    assert.match(rows[0], /FROM Tenant .* FOR UPDATE$/u);
+    assert.match(rows[0], /FROM "Tenant" .* FOR UPDATE$/u);
     assert.ok(rows.findIndex(row => row.includes("auth_sessions")) < rows.findIndex(row => row.includes("platform_core_access_locks")));
     assert.ok(rows.findIndex(row => row.includes("platform_core_access_locks")) < rows.findIndex(row => row.includes("rental_orders")));
     assert.ok(rows.findIndex(row => row.includes("rental_orders")) < rows.findIndex(row => row.includes("business_workspaces")));
@@ -407,7 +407,7 @@ test("frozen tenant/workspace, missing grant/binding and unavailable deployment 
 
 test("revocation while awaiting the original parent is visible before writes", async () => {
   const f = fixture(); let parents = 0;
-  f.onQuery = async text => { if (/FROM Tenant .* FOR UPDATE$/u.test(text) && ++parents === 2) f.state.session.revokedAt = new Date(); };
+  f.onQuery = async text => { if (/FROM "Tenant" .* FOR UPDATE$/u.test(text) && ++parents === 2) f.state.session.revokedAt = new Date(); };
   await assert.rejects(f.run("settle", "POST", "/rental/v1/orders/OrderA/settle", () => f.action()));
   assert.equal(f.writes, 0);
 });
@@ -638,7 +638,7 @@ test("disabled workspace report and CSV consume the original repository and pres
   assert.ok(!f.trace.some(row => /FROM `?rental_orders`?/u.test(row.text)));
   for (const tx of new Set(f.trace.map(row => row.tx))) {
     const rows = f.trace.filter(row => row.tx === tx).map(row => row.text);
-    assert.match(rows[0], /FROM Tenant .* FOR UPDATE$/u);
+    assert.match(rows[0], /FROM "Tenant" .* FOR UPDATE$/u);
     assert.ok(rows.findIndex(row => row.includes("platform_core_access_locks")) < rows.findIndex(row => row.includes("business_workspaces")));
   }
   f.state.user.dataScope = "own";
@@ -756,7 +756,7 @@ function corporateFixture(originalParticipants = false) {
       || row.contractSubjectCustomerId === null && row.payerSubjectCustomerId === null && row.userSubjectCustomerId === null
         && row.customerType === "corporate" && row.customerId === state.corporate.id;
     const basis = membership?.enterpriseBasis;
-    const benefit = text.includes("'$.enterpriseBasis.noticeVersion'") && membership?.bookingIdentity === "enterprise_employee"
+    const benefit = text.includes("'{enterpriseBasis,noticeVersion}'") && membership?.bookingIdentity === "enterprise_employee"
       && membership.corporateCustomerId === state.corporate.id && membership.enterpriseContractAndPayer === false
       && membership.personalCustomerId === row.customerId && row.contractSubjectCustomerId === row.customerId
       && row.payerSubjectCustomerId === row.customerId && typeof basis?.noticeVersion === "string" && basis.noticeVersion.trim()
@@ -766,11 +766,11 @@ function corporateFixture(originalParticipants = false) {
   f.originalQuery = async (text, values) => {
     if (text.includes("FROM customer_corporate_memberships m")) {
       const grant = state.corporate;
-      for (const clause of ["g.membershipUpdatedAt=m.updatedAt", "personalMember.status='active'", "corporateMember.status='active'",
-        "s.revokedAt IS NULL", "s.expiresAt>NOW(3)", "m.effectiveTo>NOW(3)"]) assert.ok(text.includes(clause), clause);
-      if (text.includes("AND s.workspaceId=")) {
+      for (const clause of ['g."membershipUpdatedAt"=m."updatedAt"', `"personalMember".status='active'`, `"corporateMember".status='active'`,
+        's."revokedAt" IS NULL', 's."expiresAt">LOCALTIMESTAMP(3)', 'm."effectiveTo">LOCALTIMESTAMP(3)']) assert.ok(text.includes(clause), clause);
+      if (text.includes('AND s."workspaceId"=')) {
         assert.ok(values.includes("workspace") && values.includes("main"));
-        assert.ok(text.includes("workspace.status='ACTIVE'"));
+        assert.ok(text.includes("workspace.status='active'"));
       }
       assert.ok(values.includes("tenant") && values.includes("customer") && values.includes("client-session"));
       return grant.active && state.account.status === "active" && state.membership.status === "active" && !state.clientSession.revokedAt
@@ -781,7 +781,7 @@ function corporateFixture(originalParticipants = false) {
     }
     if (text.includes("FROM rental_orders o")) {
       assert.ok(values.includes("tenant") && values.includes("workspace"));
-      assert.ok(text.includes("o.contractSubjectCustomerId") && text.includes("o.payerSubjectCustomerId"));
+      assert.ok(text.includes('o."contractSubjectCustomerId"') && text.includes('o."payerSubjectCustomerId"'));
       const visible = subjectMatches(text, values);
       if (text.includes("COUNT(*)")) return [{ total: visible ? 1n : 0n }];
       if (text.includes("SELECT DISTINCT")) return visible ? [{ workspaceId: "workspace", workspaceCode: "main", workspaceName: "space" }] : [];
@@ -849,7 +849,7 @@ test("disabled Core serves all eight original enterprise projections and durable
     }
     for (const tx of new Set(f.trace.filter(row => row.text.includes("platform_core_access_locks")).map(row => row.tx))) {
       const statements = f.trace.filter(row => row.tx === tx).map(row => row.text);
-      assert.match(statements[0], /FROM Tenant .*FOR UPDATE$/u);
+      assert.match(statements[0], /FROM "Tenant" .*FOR UPDATE$/u);
       const core = statements.findIndex(row => row.includes("platform_core_access_locks"));
       const workspace = statements.findIndex(row => row.startsWith("SELECT id, status FROM business_workspaces"));
       const order = statements.findIndex(row => row.startsWith("SELECT id FROM rental_orders"));
@@ -931,7 +931,7 @@ test("enterprise audit rejects a grant revision changed after reading and preser
 
 test("enterprise revocation while awaiting Tenant is current, and the pure history reader rechecks before delivery", async () => {
   const waiting = corporateFixture();
-  waiting.onQuery = async text => { if (/FROM Tenant .*FOR UPDATE$/u.test(text)) waiting.state.corporate.active = false; };
+  waiting.onQuery = async text => { if (/FROM "Tenant" .*FOR UPDATE$/u.test(text)) waiting.state.corporate.active = false; };
   await assert.rejects(waiting.read("listOrders")); assert.equal(waiting.audits.length, 0);
   assert.ok(!waiting.trace.some(row => row.text.includes("SELECT COUNT(*)")));
   const pure = corporateFixture();
@@ -997,8 +997,8 @@ function originalEvidenceFixture(audience = "operator") {
   Object.assign(f.db, { fileAsset, asyncJob, documentPrintJob, rentalItemGroup });
   Object.assign(f.delegates, { fileAsset, asyncJob, documentPrintJob, rentalItemGroup });
   f.originalQuery = async (text, values) => {
-    if (text.includes("FROM FileAsset")) return values.includes(f.state.file.id) && values.includes(f.state.file.tenantId) ? [copy(f.state.file)] : [];
-    if (/FROM (AsyncJob|DocumentPrintJob)/u.test(text)) return f.state.job ? [copy(f.state.job)] : [];
+    if (text.includes('FROM "FileAsset"')) return values.includes(f.state.file.id) && values.includes(f.state.file.tenantId) ? [copy(f.state.file)] : [];
+    if (/FROM "(?:AsyncJob|DocumentPrintJob)"/u.test(text)) return f.state.job ? [copy(f.state.job)] : [];
   };
   const storage = Object.create(RentalFileStorageApplication.prototype);
   Object.assign(storage, { prisma: f.db, fileAccess: f.fileAccess, operationLog: {}, fileReferences: new RentalFileBusinessReferences(f.db) });
@@ -1129,7 +1129,7 @@ test("original quote/key read preserves not_observed, unknown and observed witho
       return copy(f.state.creationReceipt ?? null);
     } };
     const beforeQuery = f.originalQuery;
-    f.originalQuery = async (text, values) => text.includes("SELECT id,quoteId,membershipSnapshot FROM rental_orders")
+    f.originalQuery = async (text, values) => text.includes('SELECT id,"quoteId","membershipSnapshot" FROM rental_orders')
       ? [copy(f.state.order)] : beforeQuery(text, values);
     clientApi.prisma = f.db; clientApi.core = { getOrder: async () => copy(f.state.order) };
     f.originals.approvals.clientApi = clientApi;
@@ -1173,12 +1173,12 @@ async function paymentProofHistoryFixture() {
     if (text.includes("FROM enterprise_workflow_requests")) return values.includes(state.proofRequest.id) ? [copy(state.proofRequest)] : [];
     if (text.includes("FROM customer_profiles p JOIN customer_accounts")) return state.account.status === "active" && !state.clientSession.revokedAt ? [{ id: "customer" }] : [];
     if (text.includes("FROM client_auth_sessions s JOIN business_workspaces")) return !state.clientSession.revokedAt ? [{ id: "client-session" }] : [];
-    if (text.includes("FROM FileAsset f LEFT JOIN file_upload_sessions")) {
+    if (text.includes('FROM "FileAsset" f LEFT JOIN file_upload_sessions')) {
       const { uploadSession: session, ...asset } = copy(state.proofFile);
       return [{ ...asset, historySessionId: session.id, historySessionStatus: session.status, historySessionCompletedAt: session.completedAt,
         historySessionProvider: session.provider, historySessionStorageKey: session.storageKey }];
     }
-    if (text.includes("FROM FileAsset f JOIN file_upload_sessions")) return [{ id: "FileA" }];
+    if (text.includes('FROM "FileAsset" f JOIN file_upload_sessions')) return [{ id: "FileA" }];
     return beforeQuery(text, values);
   };
   const controller = Object.create(EnterpriseWorkflowsController.prototype);
@@ -1206,7 +1206,7 @@ test("payment proof history reuses original applicant, current corporate finance
   assert.equal((await f.readProof()).at(-1), "%PDF-old"); assert.equal(f.writes, 0); assert.equal(f.audits.length, 0);
   for (const tx of new Set(f.trace.map(row => row.tx))) {
     const rows = f.trace.filter(row => row.tx === tx).map(row => row.text);
-    assert.ok(rows[0].includes("FROM Tenant") && rows[0].endsWith("FOR UPDATE"));
+    assert.ok(rows[0].includes('FROM "Tenant"') && rows[0].endsWith("FOR UPDATE"));
     const core = rows.findIndex(text => text.includes("platform_core_access_locks"));
     const order = rows.findIndex(text => /SELECT id FROM rental_orders/u.test(text));
     const workspace = rows.findIndex(text => /SELECT id, status FROM business_workspaces/u.test(text));

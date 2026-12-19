@@ -172,10 +172,10 @@ function fixture() {
         assert(Array.isArray(strings)); const sql = strings.join('?').replace(/\s+/gu, ' ').trim();
         mark('sql', sql);
         if (controls.beforeQuery) await controls.beforeQuery(snapshot, tx, sql, values);
-        if (sql.includes('FROM SystemParameterSet')) {
+        if (sql.includes('FROM "SystemParameterSet"')) {
           assert.equal(options.isolationLevel, 'ReadCommitted');
-          assert.equal(sql, 'SELECT id, tenantId, module, versionNo, status, content, operator FROM SystemParameterSet '
-            + 'WHERE tenantId = ? AND module = ? AND versionNo = 1 LOCK IN SHARE MODE');
+          assert.equal(sql, 'SELECT "id", "tenantId", "module", "versionNo", "status", "content", "operator" FROM "SystemParameterSet" '
+            + 'WHERE "tenantId" = ? AND "module" = ? AND "versionNo" = 1 FOR SHARE');
           assert.equal(values.length, 2); assert.equal(values[0], 'tenant_platform');
           assert(['core-deployment-admission:rental', 'core-deployment-admission:example-tickets'].includes(values[1]));
           const found = snapshot.parameters.filter(row => row.tenantId === values[0] && row.module === values[1] && row.versionNo === 1);
@@ -183,12 +183,12 @@ function fixture() {
           mark('admission', values[1]);
           return copy(found);
         }
-        if (/FROM Tenant /u.test(sql)) {
+        if (/FROM "Tenant" /u.test(sql)) {
           const tenant = snapshot.tenants.find(row => row.id === values[0]);
           if (tenant) held.add('tenant:' + tenant.id);
           return tenant ? [{ id: tenant.id, status: tenant.status.toLowerCase() }] : [];
         }
-        if (sql.includes('FROM `User`')) {
+        if (sql.includes('FROM "User"')) {
           if (sql.includes('NOWAIT')) {
             assert(held.has('tenant:' + values[0])); assert(held.has('core')); mark('source-lock');
             if (controls.userBusy) throw Error('ER_LOCK_NOWAIT');
@@ -208,10 +208,10 @@ function fixture() {
           assert(held.has('tenant:' + values[0]) && held.has('user:' + values[2]));
           return copy(snapshot.members.filter(row => row.tenantId === values[0] && row.workspaceId === values[1] && row.userId === values[2]));
         }
-        if (sql.includes('FROM `UserRole`')) return copy(snapshot.users.find(row => row.id === values[0])?.roleAssignments ?? []);
-        if (sql.includes('FROM `Role`')) return copy(snapshot.roles.filter(row => row.id === values[0] && row.tenantId === values[1]));
-        if (sql.includes('FROM `RolePermission`')) return (role(values[0])?.permissions ?? []).map(row => ({ permissionId: row.permission.id }));
-        if (sql.includes('FROM `Permission`')) return [{ id: values[0] }];
+        if (sql.includes('FROM "UserRole"')) return copy(snapshot.users.find(row => row.id === values[0])?.roleAssignments ?? []);
+        if (sql.includes('FROM "Role"')) return copy(snapshot.roles.filter(row => row.id === values[0] && row.tenantId === values[1]));
+        if (sql.includes('FROM "RolePermission"')) return (role(values[0])?.permissions ?? []).map(row => ({ permissionId: row.permission.id }));
+        if (sql.includes('FROM "Permission"')) return values.map(id => ({ id }));
         if (sql.includes('FROM platform_core_access_locks')) { assert(held.has('tenant:' + values[0])); held.add('core'); return [{ tenant_id: values[0] }]; }
         if (sql.includes('FROM platform_core_management_operations')) {
           mark('receipt:access'); return copy(snapshot.accessReceipts.filter(row => row.tenantId === values[0] && row.coreId === values[1] && row.operationId === values[2]));

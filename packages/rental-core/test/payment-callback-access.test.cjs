@@ -66,10 +66,10 @@ function fixture(provider, mode = "enabled") {
       const tx = { rentalPaymentIntent: paymentTable, rentalPaymentRefund: refundTable, paymentWebhookEvent: eventTable,
         async $queryRaw(query) {
           const text = query.sql;
-          if (text.includes("FROM Tenant")) { trace.push("Tenant"); return [{ id: "tenant", status: mode === "frozen-tenant" ? "FROZEN" : "ACTIVE" }]; }
+          if (text.includes('FROM "Tenant"')) { trace.push("Tenant"); return [{ id: "tenant", status: mode === "frozen-tenant" ? "FROZEN" : "ACTIVE" }]; }
           if (text.includes("platform_core_access_locks")) { trace.push("Core"); return [{ tenantId: "tenant", coreId: "rental" }]; }
           if (text.includes("platform_tenant_core_grants")) return mode === "missing-grant" ? [] : [{ state: mode === "disabled" ? "disabled" : "enabled", revision: 1, operationId: "grant" }];
-          if (text.includes("platform_core_bindings")) return [{ bindingId: "binding", revision: 1, dataVersion: "0.1.0", containerType: "rental-workspace", containerId: "workspace" }];
+          if (text.includes("platform_core_bindings")) return [{ bindingId: "binding", revision: 1, dataVersion: "0.2.0", containerType: "rental-workspace", containerId: "workspace" }];
           if (text.includes("FROM rental_orders")) { trace.push("Order"); return [{ id: "order" }]; }
           if (text.includes("business_workspaces")) { trace.push("Workspace"); return [{ id: "workspace", tenantId: "tenant", status: "ACTIVE" }]; }
           if (text.includes("tenant_integration_configs")) { trace.push("Config"); return [row]; }

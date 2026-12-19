@@ -27,7 +27,7 @@ export { RENTAL_AI_EXTENSION_FILES, RENTAL_AI_EXTENSION_MIGRATION, readRentalAiD
 export const RENTAL_AI_EXTENSION_PREREQUISITES = {
   publicAi: { minInclusive: "0.3.0", maxExclusive: "0.4.0" },
   rental: { minInclusive: "0.2.0", maxExclusive: "0.3.0",
-    initial: { id: "rental.20261219000000-pg-initial", sha256: "12fecd82439ce6f2c18a72a326448046bb571255a753f9a65ef2e6b49368e799" } }
+    initial: { id: "rental.20261219000000-pg-initial", sha256: "ba367a7a49c15b151b0a771a06f51b88f7be0b61b6776370a207b84dee79283d" } }
 } as const;
 /** PostgreSQL 17 baseline compatibility check; full migration hashes and physical plans remain mandatory. */
 export function rentalAiExtensionPrerequisites(release: CorePlatformDataCapabilityRelease, rentalDataVersion = "0.2.0") {

@@ -51,9 +51,9 @@ function fixture(configuration = {}) {
       const tx = { ...database, $transaction: undefined, async $queryRaw(query, ...values) {
         const sql = (Array.isArray(query) ? query.join('?') : query.sql).replace(/\s+/gu, ' ').trim();
         f.queries.push(sql); f.trace.push(sql);
-        if (sql === 'SELECT GET_LOCK(?, 0) AS acquired') {
+        if (sql === 'SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0)) AS acquired') {
           assert.deepEqual(options, { maxWait: 5000, timeout: 600000 });
-          await f.onNamedLock?.(values[0]); return [{ acquired: 0 }];
+          await f.onNamedLock?.(values[0]); return [{ acquired: false }];
         }
         throw Error('unexpected lifecycle SQL: ' + sql);
       } };

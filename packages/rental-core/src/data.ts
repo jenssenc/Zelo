@@ -18,7 +18,7 @@ export const RENTAL_DATA_MIGRATIONS = [{
   id: "rental.20261219000000-pg-initial",
   file: "prisma/migrations/20261219000000_pg_rental_initial/migration.sql",
   name: "20261219000000_pg_rental_initial",
-  sha256: "12fecd82439ce6f2c18a72a326448046bb571255a753f9a65ef2e6b49368e799"
+  sha256: "ba367a7a49c15b151b0a771a06f51b88f7be0b61b6776370a207b84dee79283d"
 }] as const;
 
 export interface RentalMigrationArtifact {
