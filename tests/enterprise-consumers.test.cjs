@@ -11,7 +11,7 @@ const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 const output = path.resolve(process.env.AI_OFFLINE_WRITE_ROOT ?? path.join(root, 'output', '.tmp', 'enterprise-offline-workflows'));
 const preload = path.join(root, 'tests', 'fixtures', 'ai-native', 'prisma-offline-preload.cjs');
-assert.equal(process.env.DATABASE_URL, 'mysql://offline:offline@127.0.0.1:1/rental_os_offline');
+assert.equal(process.env.DATABASE_URL, 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline');
 for (const name of ['AI_OFFLINE_WRITE_ROOT', 'TEMP', 'TMP']) {
   assert.ok(process.env[name] && path.isAbsolute(process.env[name]), `${name} must be absolute`);
   assert.equal(path.resolve(process.env[name]), output, name);

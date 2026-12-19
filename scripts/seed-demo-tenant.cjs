@@ -5,7 +5,7 @@
  * 真实 HTTP 接口，会员与订单也走真实业务链路；仅用 Prisma 补建跨空间的企业
  * 主档关系，因为当前运营端没有“把已有企业加入另一个空间”的写入口。
  *
- * 安全边界：必须是本机 MySQL 的 rental_os 库，且只能操作固定 tenant_001/demo。
+ * 安全边界：必须是本机 PostgreSQL 的 rental_os 库，且只能操作固定 tenant_001/demo。
  */
 // 历史 CLI 无库出口：直调退出 1；误作库导入时抛同一提示，不执行原正文。
 const { LEGACY_CHECKOUT_MESSAGE, stopLegacyCommand } = require("./ops/legacy-checkout.cjs");

@@ -756,7 +756,7 @@ async function knowledgeUploadRenewalBoundaries() {
 /** 普通Controller和原Runtime的同键续签，当前Core权威与仓储使用明确的离线夹具。 */
 async function ordinaryUploadRenewalBoundaries() {
   const { FilesController } = require("@rental-os/rental-core/http-files");
-  const { createRentalBusinessTenantFence } = require("@rental-os/rental-core/mysql-business-fence");
+  const { createRentalBusinessTenantFence } = require("@rental-os/rental-core/postgres-business-fence");
   const { requestFingerprint } = require("@rental-os/platform-contracts/request-fingerprint");
   const { fileStorageLocationHash } = require("@rental-os/platform-contracts/file-content-binding");
   const savedAssets = [...assets], savedSessions = [...sessions];

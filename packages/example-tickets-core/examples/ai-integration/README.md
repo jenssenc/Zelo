@@ -225,6 +225,6 @@ MCP的`/service`、`/persistent-oauth-authorization`、`/persistent-oauth-tokens
 node scripts/check-selected-prisma-types.cjs --mode platform --config packages/mcp-server/tsconfig.json packages/example-tickets-core/examples/ai-integration/tickets-reads.mts
 ```
 
-离线执行按 [原守卫](../../../../tests/fixtures/ai-native/prisma-offline-preload.cjs)设置 `DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline`，audit / TEMP / TMP / 缓存只写本树单一任务目录，结束后清理。这里的类型命令不代替正式包构建。原 [MCP 验证入口](../../../mcp-server/README.md#验证入口与证据范围)可核原注册及协议行为，不为本示例新增测试工程。
+离线执行按 [原守卫](../../../../tests/fixtures/ai-native/prisma-offline-preload.cjs)设置 `DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline`，audit / TEMP / TMP / 缓存只写本树单一任务目录，结束后清理。这里的类型命令不代替正式包构建。原 [MCP 验证入口](../../../mcp-server/README.md#验证入口与证据范围)可核原注册及协议行为，不为本示例新增测试工程。
 
 上述CI不配置或调用真实模型，MCP纯读也不配置平台AI权益。模型或供应商、运行镜像、外网TLS及实际部署仍需各自获准环境的验证；类型检查、进程内替身冒烟和源码说明不能代替这些证据。失败时保留原引用和原账，只核对同键结果，不重放unknown。

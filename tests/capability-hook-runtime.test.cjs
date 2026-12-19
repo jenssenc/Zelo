@@ -12,7 +12,7 @@ const { RENTAL_CAPABILITY_HOOK_POINTS } = require("@rental-os/shared");
  * CORE-EXT-02B：Hook 运行时的判定口径。
  *
  * 不连库：验证「未启用不执行、确定性顺序、必选 fail-closed、能力只能返回意见」。
- * 落库语义（审计、关联任务随事务回滚）在 mysql-e2e 里验证。
+ * 落库语义（审计、关联任务随事务回滚）在 postgres-e2e 里验证。
  */
 
 const TENANT = "tenant_001";

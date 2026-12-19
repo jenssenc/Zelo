@@ -1,5 +1,5 @@
 /**
- * 隔离 MySQL E2E（任务 P0-03，安全整改版）
+ * 隔离 PostgreSQL E2E（任务 P0-03，安全整改版）
  *
  * 在专用测试库上自动执行：配置与标识符严格校验、空库全量迁移、schema drift 检查、
  * 双 Seed 重复执行、真实旧库升级（旧通知表带数据 → 数据保留式迁移）、仓储层 fail-closed、
@@ -72,7 +72,7 @@ function requiredCredential(name) {
 const TEST_DB = process.env.E2E_DATABASE_NAME;
 assert.ok(TEST_DB && /^rental_os_e2e_[a-z0-9_]+$/u.test(TEST_DB),
   "E2E_DATABASE_NAME must explicitly name a new rental_os_e2e_* database; no default database is allowed");
-const MYSQL_CONTAINER = process.env.E2E_MYSQL_CONTAINER || "rental-os-mysql";
+const MYSQL_CONTAINER = process.env.E2E_POSTGRES_CONTAINER || "rental-os-postgres";
 const MYSQL_ROOT_PASSWORD = requiredCredential("MYSQL_ROOT_PASSWORD");
 const DEMO_PASSWORD = requiredCredential("E2E_DEMO_PASSWORD");
 const PLATFORM_PASSWORD = requiredCredential("E2E_PLATFORM_PASSWORD");
@@ -90,10 +90,10 @@ assert.ok(Number.isInteger(API_PORT) && API_PORT >= 1024 && API_PORT <= 65535, "
 
 function deriveTestDatabaseUrl(sourceUrl) {
   const parsed = new URL(sourceUrl);
-  assert.equal(parsed.protocol, "mysql:", "DATABASE_URL 必须是 mysql:// 连接串");
+  assert.equal(parsed.protocol === "postgresql:" || parsed.protocol === "postgres:", true, "DATABASE_URL 必须是 postgresql:// 连接串");
   assert.ok(
     parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1",
-    "E2E 只允许使用本机 MySQL，禁止连接远端数据库"
+    "E2E 只允许使用本机 PostgreSQL，禁止连接远端数据库"
   );
   parsed.pathname = `/${TEST_DB}`;
   return parsed.toString();

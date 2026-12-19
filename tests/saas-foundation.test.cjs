@@ -329,7 +329,7 @@ function requestContext(method, url, accessToken) {
   ].map((file) => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n");
   const integrationsRepositorySource = [
     "../apps/api/src/modules/integrations/integrations.repository.ts",
-    "../packages/rental-core/src/mysql-integrations.ts"
+    "../packages/rental-core/src/postgres-integrations.ts"
   ].map((file) => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n");
   const requestIdentitySource = fs.readFileSync(
     path.join(__dirname, "../apps/api/src/common/request-identity.ts"),

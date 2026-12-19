@@ -30,7 +30,7 @@
 
 - `@rental-os/ai-native-data/public-data` 从 `prisma-public/` 的固定字节读取贡献，给公共 `Tenant` 添加四条关系。`createPublicAiDataPreparation` 返回 `prepared / pending` 的 schema 和迁移材料，使用宿主自己的 Prisma Client。
 - `@rental-os/ai-native-data/public-data-package` 的 `createPublicAiDataRelease` 从同一固定源码构建取得三个公共 JS 和类型入口、七份数据材料、`README.public.md` 与 `LICENSE`，返回完整文件集合、确定性归档和部署锁发行资料。`source` 指向实际构建提交。`readPublicAiDataPackage` 和 `requirePublicAiDataPackage` 分别核固定字节快照和已安装目录，历史包仍按各自原版要求三份、四份或六份数据材料。
-- `@rental-os/ai-native-data/public-mysql-data` 只从固定迁移解析表、列、索引及约束，使用宿主 SQL 连接读取 `information_schema`。宿主须将它与 `platform-capability.ai-native.20261126000000-public-initial` 的原 Prisma 收据一起核对。迁移中的原额度回填不在结构观察时执行。
+- `@rental-os/ai-native-data/public-postgres-data` 只从固定迁移解析表、列、索引及约束，使用宿主 SQL 连接读取 `pg_catalog`。宿主须将它与 `platform-capability.ai-native.20261126000000-public-initial` 的原 Prisma 收据一起核对。迁移中的原额度回填不在结构观察时执行。
 
 公共数据 `0.1.11` 的自动化表和游标属于平台，不进入 AI schema 或 AI 任务账。备份恢复须同时保留原 `AsyncJob`、事件、规则版本、实例/领取、计划游标与去重记录；目标默认关闭自动化 worker 和外部派发，重新启用前核原动作收据、当前委托身份与批准。`unknown`/在途实例只读原结果，不因租约过期或恢复而换键重发。原账与停派发步骤见[自动化运维说明](../platform-server/src/modules/automation/README.md)。
 

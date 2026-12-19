@@ -3,7 +3,7 @@
 import { isAbsolute } from 'node:path';
 import { CorePhasedMigrationLockSchema } from '@rental-os/core-contracts/deployment';
 
-export async function readFreshRentalMcpData(lock: unknown, input: { directory: string; tableCollation: string }) {
+export async function readFreshRentalMcpData(lock: unknown, input: { directory: string; tableCollation?: string }) {
   const { base, postCapability } = CorePhasedMigrationLockSchema.parse(lock);
   const releases = base.dataCapabilities ?? [], mcp = releases.find(release => release.id === 'mcp');
   if (base.cores.length !== 1 || base.cores[0].manifest.id !== 'rental' || postCapability.length !== 1
@@ -11,7 +11,7 @@ export async function readFreshRentalMcpData(lock: unknown, input: { directory: 
     || releases.length !== 2 || !releases.some(release => release.id === 'ai-native') || !mcp
     || typeof input?.directory !== 'string' || !isAbsolute(input.directory))
     throw new Error('Selected Rental MCP requires the full fresh AI/MCP lock and fixed MCP package directory');
-  const { directory, tableCollation } = input;
+  const { directory } = input;
   const [{ requireMcpDataPackage }, { createMcpPostgresDataPlan }] = await Promise.all([
     import('@rental-os/mcp-server/data-capability'), import('@rental-os/mcp-server/postgres-data')
   ]);
@@ -19,6 +19,6 @@ export async function readFreshRentalMcpData(lock: unknown, input: { directory: 
   const { files, release } = readDataPackage();
   // A fresh selection uses canonical names only. A legacy mapping requires a
   // separate verified owner-controlled bridge, not a value supplied here.
-  const plan = createMcpPostgresDataPlan({ files, release, tableCollation });
+  const plan = createMcpPostgresDataPlan({ files, release });
   return Object.freeze({ plan: Object.freeze({ ...plan, capabilityId: 'mcp' as const }), readDataPackage });
 }

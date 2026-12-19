@@ -14,7 +14,7 @@ if (args.length && (args.length !== 2 || args[0] !== '--deps' || !args[1])) thro
 const deps = path.resolve(args[1] || path.join(root, 'node_modules'));
 const temporary = path.join(root, 'output/.tmp/dev2-original-scene-transactions');
 if (fs.existsSync(temporary)) throw Error('任务临时目录应不存在');
-Object.assign(process.env, { DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/rental_os_offline',
+Object.assign(process.env, { DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline',
   AI_OFFLINE_WRITE_ROOT: temporary, AI_OFFLINE_AUDIT: path.join(temporary, 'guard.log'), TEMP: temporary, TMP: temporary });
 require(path.join(root, 'tests/fixtures/ai-native/prisma-offline-preload.cjs'));
 const { createControllerSourceLoader } = require(path.join(root, 'scripts/controller-sources.cjs'));

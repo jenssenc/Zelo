@@ -33,7 +33,7 @@ assert.equal(fs.existsSync(temporary), false, "不接管已有临时工作目录
 fs.mkdirSync(temporary, { recursive: true });
 const originalEnvironment = new Map();
 for (const [key, value] of Object.entries({
-  DATABASE_URL: "mysql://offline:offline@127.0.0.1:1/rental_os_offline",
+  DATABASE_URL: "postgresql://offline:offline@127.0.0.1:1/rental_os_offline",
   AI_OFFLINE_AUDIT: path.join(temporary, "audit.log"), AI_OFFLINE_WRITE_ROOT: temporary,
   TEMP: temporary, TMP: temporary,
 })) {

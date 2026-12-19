@@ -160,7 +160,7 @@ async function attachPrismaRuntime(build, selection = {}) {
     generator: configuration.generators[0], datasources: configuration.datasources,
     dmmf: JSON.parse(build.prismaWasm.get_dmmf(JSON.stringify({ prismaSchema: schema, noColor: true }))),
     clientVersion: '5.22.0', engineVersion: build.requireDeps('@prisma/engines-version').enginesVersion,
-    activeProvider: 'mysql', copyEngine: false, postinstall: false,
+    activeProvider: 'postgresql', copyEngine: false, postinstall: false,
     envPaths: { rootEnvPath: null, schemaEnvPath: undefined } });
   for (const [file, text] of Object.entries(result.fileMap)) if (file.endsWith('.js'))
     build.outputs.set(directory + '/' + file, text);

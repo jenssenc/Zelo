@@ -61,7 +61,7 @@ process.once('SIGTERM', () => {
 fs.mkdirSync(temporary, { recursive: true });
 ownsTemporary = true;
 Object.assign(process.env, {
-  DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/rental_os_offline',
+  DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline',
   AI_OFFLINE_WRITE_ROOT: temporary,
   AI_OFFLINE_AUDIT: path.join(temporary, 'audit.log'),
   TEMP: temporary,
