@@ -230,20 +230,20 @@ function rowDatabase({ rawSql, plans, physical }) {
             : sql.includes('information_schema.KEY_COLUMN_USAGE') ? 'foreignKeys' : undefined;
     if (table) return structuredClone(state.physical[table].filter(row => bindings.includes(row.tableName)));
     assert(sql.endsWith('FOR UPDATE'), 'principal reads keep the original locking statement');
-    if (sql.includes('FROM Tenant WHERE')) return bindings[0] === state.tenant.id
+    if (sql.includes('FROM "Tenant" WHERE')) return bindings[0] === state.tenant.id
       ? [{ id: state.tenant.id, status: state.tenant.status.toLowerCase() }] : [];
-    if (sql.includes('FROM `User` WHERE')) return bindings[0] === state.user.id && bindings[1] === state.user.tenantId
+    if (sql.includes('FROM "User" WHERE')) return bindings[0] === state.user.id && bindings[1] === state.user.tenantId
       ? [{ roleId: state.user.roleId, isActive: state.user.isActive, isSaasAdmin: state.user.isSaasAdmin }] : [];
-    if (sql.includes('FROM auth_sessions WHERE')) return bindings[0] === state.session.id && bindings[1] === state.session.userId
+    if (sql.includes('FROM auth_sessions WHERE') || sql.includes('FROM "auth_sessions" WHERE')) return bindings[0] === state.session.id && bindings[1] === state.session.userId
       ? [{ id: state.session.id }] : [];
-    if (sql.includes('FROM `UserRole` WHERE')) { assert.equal(bindings[0], state.user.id); return []; }
-    if (sql.includes('FROM `Role` WHERE')) return bindings[0] === state.role.id && bindings[1] === state.role.tenantId
+    if (sql.includes('FROM "UserRole" WHERE')) { assert.equal(bindings[0], state.user.id); return []; }
+    if (sql.includes('FROM "Role" WHERE')) return bindings[0] === state.role.id && bindings[1] === state.role.tenantId
       ? [{ id: state.role.id }] : [];
-    if (sql.includes('FROM `RolePermission` WHERE')) {
+    if (sql.includes('FROM "RolePermission" WHERE')) {
       assert.equal(bindings[0], state.role.id);
       return state.role.permissions.map(item => ({ permissionId: item.permission.id }));
     }
-    if (sql.includes('FROM `Permission` WHERE')) return state.role.permissions
+    if (sql.includes('FROM "Permission" WHERE')) return state.role.permissions
       .filter(item => item.permission.id === bindings[0]).map(item => ({ id: item.permission.id }));
     throw Error('unexpected SQL: ' + sql);
   };
@@ -787,32 +787,32 @@ async function verifyOriginalCoreFacts({ load, facts }) {
           const statement = Array.isArray(parts) ? prismaRuntime.sql(parts, ...values) : parts;
           const sql = statement.sql.replace(/\s+/gu, ' ').trim(), args = statement.values;
           const read = (expected, find) => { assert.equal(sql, expected); return structuredClone(find()); };
-          if (sql.includes('FROM Tenant WHERE')) return read('SELECT id, status FROM Tenant WHERE id = ? FOR UPDATE', () => {
+          if (sql.includes('FROM "Tenant" WHERE')) return read('SELECT "id", "status"::text AS "status" FROM "Tenant" WHERE "id" = ? FOR UPDATE', () => {
             assert.equal(args.length, 1); trace.push('Tenant');
             return facts.tenants.filter(row => row.id === args[0]).map(row => ({ id: row.id, status: row.status.toLowerCase() }));
           });
-          if (sql.includes('FROM `User` WHERE')) return read('SELECT roleId, isActive, isSaasAdmin FROM `User` WHERE id = ? AND tenantId = ? FOR UPDATE', () => {
+          if (sql.includes('FROM "User" WHERE')) return read('SELECT "roleId", "isActive", "isSaasAdmin" FROM "User" WHERE "id" = ? AND "tenantId" = ? FOR UPDATE', () => {
             assert.equal(args.length, 2); trace.push('User');
             return facts.auth.filter(row => row.user.id === args[0] && row.user.tenantId === args[1]).map(({ user }) => ({
               roleId: user.roleId, isActive: user.isActive, isSaasAdmin: user.isSaasAdmin
             }));
           });
-          if (sql.includes('FROM auth_sessions WHERE')) return read('SELECT id FROM auth_sessions WHERE id = ? AND userId = ? FOR UPDATE', () => {
+          if (sql.includes('FROM auth_sessions WHERE')) return read('SELECT "id" FROM auth_sessions WHERE "id" = ? AND "userId" = ? FOR UPDATE', () => {
             assert.equal(args.length, 2); trace.push('Session');
             return facts.auth.filter(row => row.session.id === args[0] && row.session.userId === args[1]).map(row => ({ id: row.session.id }));
           });
-          if (sql.includes('FROM `UserRole` WHERE')) return read('SELECT roleId FROM `UserRole` WHERE userId = ? ORDER BY roleId FOR UPDATE', () => {
+          if (sql.includes('FROM "UserRole" WHERE')) return read('SELECT "roleId" FROM "UserRole" WHERE "userId" = ? ORDER BY "roleId" FOR UPDATE', () => {
             assert.equal(args.length, 1); assert(facts.auth.some(row => row.user.id === args[0])); return [];
           });
-          if (sql.includes('FROM `Role` WHERE')) return read('SELECT id FROM `Role` WHERE id = ? AND tenantId = ? FOR UPDATE', () => {
+          if (sql.includes('FROM "Role" WHERE')) return read('SELECT "id" FROM "Role" WHERE "id" = ? AND "tenantId" = ? FOR UPDATE', () => {
             assert.equal(args.length, 2); trace.push('Role');
             return facts.auth.filter(row => row.role.id === args[0] && row.role.tenantId === args[1]).map(row => ({ id: row.role.id }));
           });
-          if (sql.includes('FROM `RolePermission` WHERE')) return read('SELECT permissionId FROM `RolePermission` WHERE roleId = ? ORDER BY permissionId FOR UPDATE', () => {
+          if (sql.includes('FROM "RolePermission" WHERE')) return read('SELECT "permissionId" FROM "RolePermission" WHERE "roleId" = ? ORDER BY "permissionId" FOR UPDATE', () => {
             assert.equal(args.length, 1); return facts.auth.filter(row => row.role.id === args[0])
               .flatMap(row => row.role.permissions.map(item => ({ permissionId: item.permission.id })));
           });
-          if (sql.includes('FROM `Permission` WHERE')) return read('SELECT id FROM `Permission` WHERE id = ? FOR UPDATE', () => {
+          if (sql.includes('FROM "Permission" WHERE')) return read('SELECT "id" FROM "Permission" WHERE "id" = ? FOR UPDATE', () => {
             assert.equal(args.length, 1); return facts.auth.flatMap(row => row.role.permissions)
               .filter(row => row.permission.id === args[0]).map(row => ({ id: row.permission.id }));
           });

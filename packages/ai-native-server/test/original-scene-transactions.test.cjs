@@ -101,7 +101,7 @@ function fixture(body = bodies[0], selectedLocations = false, extraTables = {}) 
     const q = Array.isArray(query) ? runtime.sql(query, ...values) : query;
     const sql = q.sql.replace(/\s+/gu, ' ').trim(), v = q.values;
     state.queries.push(sql); store.trace.push('sql:' + sql);
-    if (sql.includes('FROM SystemParameterSet') && v.includes('core-deployment-admission:rental')) {
+    if (sql.includes('FROM "SystemParameterSet"') && v.includes('core-deployment-admission:rental')) {
       assert(sql.endsWith('FOR SHARE'), '部署准入共享锁须由原事务持有');
       assert.equal(tx, state.currentTx);
       if (state.admission === 'failure') throw Error('offline admission read failure');
@@ -111,20 +111,20 @@ function fixture(body = bodies[0], selectedLocations = false, extraTables = {}) 
           state: state.admission, revision: 1, operationId: 'admission-a' } };
       return state.admission === 'duplicate' ? [row, row] : [row];
     }
-    if (sql.includes('FROM Tenant')) return [{ id: 'tenant-a', status: 'active' }];
-    if (sql.includes('FROM `User`')) return [{ id: user.id, roleId: role.id }];
-    if (sql.includes('FROM auth_sessions')) return [{ id: 'session-a' }];
-    if (sql.includes('FROM workspace_members')) return [{ roleId: role.id }];
-    if (sql.includes('FROM `UserRole`')) return [];
-    if (sql.includes('FROM `Role`')) return [{ id: role.id }];
-    if (sql.includes('FROM `RolePermission`')) return [{ permissionId: 'permission-a' }];
-    if (sql.includes('FROM `Permission`')) return [{ id: 'permission-a' }];
+    if (sql.includes('FROM "Tenant"')) return [{ id: 'tenant-a', status: 'active' }];
+    if (sql.includes('FROM "User"')) return [{ id: user.id, roleId: role.id }];
+    if (sql.includes('FROM auth_sessions') || sql.includes('FROM "auth_sessions"')) return [{ id: 'session-a' }];
+    if (sql.includes('FROM workspace_members') || sql.includes('FROM "workspace_members"')) return [{ roleId: role.id }];
+    if (sql.includes('FROM "UserRole"')) return [];
+    if (sql.includes('FROM "Role"')) return [{ id: role.id }];
+    if (sql.includes('FROM "RolePermission"')) return [{ permissionId: 'permission-a' }];
+    if (sql.includes('FROM "Permission"')) return [{ id: 'permission-a' }];
     if (sql.includes('FROM platform_core_access_locks')) return [{ tenantId: 'tenant-a', coreId: 'rental' }];
     if (sql.includes('FROM platform_tenant_core_grants')) return [{ state: state.grant, revision: 1n, operationId: 'grant-a' }];
     if (sql.includes('FROM platform_member_core_assignments')) return [{ state: state.assignment, revision: 1n, operationId: 'assignment-a' }];
-    if (sql.includes('FROM platform_core_bindings')) return [{ bindingId: 'binding-a', revision: 1n, dataVersion: '0.1.0',
+    if (sql.includes('FROM platform_core_bindings')) return [{ bindingId: 'binding-a', revision: 1n, dataVersion: '0.2.0',
       containerType: 'rental-workspace', containerId: 'workspace-a' }];
-    if (sql.includes('FROM `rental_orders`')) return tx.rentalOrder.findMany({ where: { tenantId: v[0], workspaceId: v[1], id: v[2] } });
+    if (sql.includes('FROM "rental_orders"') || sql.includes('FROM rental_orders')) return tx.rentalOrder.findMany({ where: { tenantId: v[0], workspaceId: v[1], id: v[2] } });
     if (sql.includes('FROM rental_allocations')) return [];
     if (sql.includes('FROM business_workspaces')) {
       assert(sql.includes("status = 'active'"), '原生 SQL 必须使用 schema 映射值 active');
@@ -271,8 +271,8 @@ async function main() {
     });
     assert.equal(f.trace.filter(row => row === 'aiTask.create').length, 1);
     assert.equal(f.trace.filter(row => row === 'aiRun.create').length, 1);
-    const indices = ['FROM Tenant WHERE', 'FROM auth_sessions', 'FROM platform_core_access_locks', 'FROM SystemParameterSet',
-      ...(i === 0 ? ['FROM `rental_orders`'] : []), 'FROM business_workspaces', 'FROM ai_task_original_requests', 'aiTask.create']
+    const indices = ['FROM "Tenant" WHERE', 'FROM auth_sessions', 'FROM platform_core_access_locks', 'FROM "SystemParameterSet"',
+      ...(i === 0 ? ['FROM "rental_orders"'] : []), 'FROM business_workspaces', 'FROM ai_task_original_requests', 'aiTask.create']
       .map(part => f.trace.findIndex((entry, index) => index > f.trace.indexOf('transaction.commit') && entry.includes(part)));
     assert(indices.every(index => index >= 0));
     for (let n = 1; n < indices.length; n++) assert(indices[n] > indices[n - 1], '主体/Core/业务/原请求/Task 锁序');
@@ -405,8 +405,8 @@ async function main() {
     const createAt = f.trace.indexOf('aiTaskOriginalRequest.create');
     const transactionAt = f.trace.lastIndexOf('transaction.begin', createAt), end = f.trace.indexOf('transaction.commit', createAt);
     const entries = f.trace.slice(transactionAt, end);
-    const positions = ['FROM Tenant WHERE', 'FROM auth_sessions', 'FROM platform_core_access_locks', 'FROM SystemParameterSet',
-      ...(i === 0 ? ['FROM `rental_orders`'] : []), 'FROM business_workspaces', 'aiTaskOriginalRequest.read', 'aiTaskOriginalRequest.create']
+    const positions = ['FROM "Tenant" WHERE', 'FROM auth_sessions', 'FROM platform_core_access_locks', 'FROM "SystemParameterSet"',
+      ...(i === 0 ? ['FROM "rental_orders"'] : []), 'FROM business_workspaces', 'aiTaskOriginalRequest.read', 'aiTaskOriginalRequest.create']
       .map(part => entries.findIndex(entry => entry.includes(part)));
     assert(positions.every(index => index >= 0));
     for (let n = 1; n < positions.length; n++) assert(positions[n] > positions[n - 1], '保存沿 Auth/Core/资源/input 锁序');
@@ -519,7 +519,7 @@ async function main() {
     const reissued = await f.requests.save({ ...f.saveCommand('legacy-reissue'), previousInputRef: original.inputRef }, true);
     assert.equal(reissued.revision, 2);
     assert.equal((await f.requests.reconcile(f.saveCommand())).state, 'observed');
-    assert(!f.trace.some(entry => entry.includes('platform_core_access_locks') || entry.includes('FROM Tenant') || entry.includes('FROM SystemParameterSet')));
+    assert(!f.trace.some(entry => entry.includes('platform_core_access_locks') || entry.includes('FROM "Tenant"') || entry.includes('FROM "SystemParameterSet"')));
   });
   await test('INPUT 事务租约退出后失活，不再次读取原事务', async () => {
     const f = fixture(); let lease;

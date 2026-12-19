@@ -257,7 +257,7 @@ module.exports = async function knowledgeSceneCases({ t, knowledgeFixture }) {
       }
       const trace = f.state.knowledgeAuditTrace;
       const write = trace.indexOf('operationLog.create');
-      assert(write > trace.findIndex(sql => sql.includes('FROM Tenant') && sql.includes('FOR UPDATE')));
+      assert(write > trace.findIndex(sql => sql.includes('FROM "Tenant"') && sql.includes('FOR UPDATE')));
       assert(write > trace.findIndex(sql => sql.includes('FROM auth_sessions')));
       assert(write > trace.findIndex(sql => sql.includes('FROM platform_core_access_locks')));
       assert(!JSON.stringify(f.state.committedLogs).includes(f.chunk.text));
@@ -271,7 +271,7 @@ module.exports = async function knowledgeSceneCases({ t, knowledgeFixture }) {
       await f.invoke(req => f.binding.withRequest(req, async () => {
         const api = f.scene(req), snapshot = await f.collect(api), before = f.state.committedLogs.length;
         f.state.knowledgePhase = sql => {
-          if (!sql.includes('FROM Tenant') || !sql.includes('FOR UPDATE')) return;
+          if (!sql.includes('FROM "Tenant"') || !sql.includes('FOR UPDATE')) return;
           if (change === 'core') f.state.grant = 'disabled';
           if (change === 'assignment') f.state.assigned = 'unassigned';
           if (change === 'deployment') f.state.available = false;

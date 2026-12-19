@@ -26,7 +26,7 @@ module.exports = async function modelSettingsCases({ t, knowledgeFixture }) {
     h.rental.authSource.lockWorkspaceSessionUser = async (tx, expected) => {
       assert.equal(state.depth, 1); assert.equal(expected.sessionId, 'session-a');
       await phase('auth-lock');
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM Tenant WHERE id=${expected.tenantId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT "id" FROM "Tenant" WHERE "id"=${expected.tenantId} FOR UPDATE`);
       return h.rental.authSource.readWorkspaceSessionUser(tx, expected);
     };
     h.rental.authSource.readWorkspaceSessionUser = async (_tx, expected) => {
@@ -76,19 +76,19 @@ module.exports = async function modelSettingsCases({ t, knowledgeFixture }) {
       const tx = { ...h.db }; delete tx.$transaction;
       tx.$queryRaw = async value => {
         const sql = value.sql.replace(/\s+/gu, ' ').trim();
-        if (sql.includes('FROM SystemParameterSet')) {
+        if (sql.includes('FROM "SystemParameterSet"')) {
           assert.deepEqual(value.values, ['tenant_platform', 'core-deployment-admission:rental']);
-          assert(sql.endsWith('LOCK IN SHARE MODE')); assert.equal(state.depth, 1);
+          assert(sql.endsWith('FOR SHARE')); assert.equal(state.depth, 1);
           return [{ id: 'admission-rental', tenantId: 'tenant_platform', module: 'core-deployment-admission:rental',
             versionNo: 1, status: 'effective', operator: 'offline-test', content: { coreId: 'rental', state: 'accepting',
               revision: 1, operationId: 'admission-a' } }];
         }
-        if (sql.includes('FROM Tenant')) { await phase('tenant-lock'); return [{ id: 'tenant-a', status: 'active' }]; }
+        if (sql.includes('FROM "Tenant"')) { await phase('tenant-lock'); return [{ id: 'tenant-a', status: 'active' }]; }
         if (sql.includes('FROM platform_core_access_locks')) { await phase('core-lock'); return [{ tenantId: 'tenant-a', coreId: 'rental' }]; }
         if (sql.includes('FROM platform_tenant_core_grants')) return [{ state: state.grant, revision: 1n, operationId: 'grant-a' }];
         if (sql.includes('FROM platform_member_core_assignments')) return [{ state: state.assigned, revision: 1n, operationId: 'assignment-a' }];
         if (sql.includes('FROM platform_core_bindings')) return [{ bindingId: 'binding-a', revision: 1n,
-          dataVersion: '0.1.0', containerType: 'rental-workspace', containerId: 'workspace-a' }];
+          dataVersion: '0.2.0', containerType: 'rental-workspace', containerId: 'workspace-a' }];
         throw Error('Unexpected configuration SQL: ' + sql);
       };
       try {

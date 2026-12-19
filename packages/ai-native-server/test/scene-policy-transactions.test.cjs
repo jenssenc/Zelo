@@ -108,8 +108,8 @@ function originalTransaction(f, table, { audit, order = false, committed = true 
   assert.equal(policyWrites.length, 1);
   assert.strictEqual(policyWrites[0].tx, record.tx);
   const trace = f.trace.slice(record.start, record.end);
-  const sequence = ['FROM Tenant WHERE', 'FROM auth_sessions', 'FROM platform_core_access_locks',
-    ...(order ? ['FROM `rental_orders`', 'FROM business_workspaces'] : ['FROM ai_scopes', 'FROM ai_task_plan_policies'])];
+  const sequence = ['FROM "Tenant" WHERE', 'FROM auth_sessions', 'FROM platform_core_access_locks',
+    ...(order ? ['FROM "rental_orders"', 'FROM business_workspaces'] : ['FROM ai_scopes', 'FROM ai_task_plan_policies'])];
   let last = -1;
   for (const part of sequence) {
     const index = trace.findIndex((entry, i) => i > last && entry.includes(part));
@@ -184,7 +184,7 @@ async function main() {
     const legacy = policyFixture();
     assert.equal((await planRepository(legacy).put(change())).revision, 2);
     assert.equal(await legacy.db.operationLog.count({}), 1);
-    assert(!legacy.trace.some(row => row.includes('FROM Tenant') || row.includes('platform_core_access_locks')));
+    assert(!legacy.trace.some(row => row.includes('FROM "Tenant"') || row.includes('platform_core_access_locks')));
   });
   await test('plan 失 COMMIT 回复保持 unknown，撤权后只核原审计收据不重写', async () => {
     const f = policyFixture(), command = change();

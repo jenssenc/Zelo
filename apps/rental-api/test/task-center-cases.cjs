@@ -126,24 +126,24 @@ module.exports = async function taskCenterCases({ t, knowledgeFixture }) {
       tx.$queryRaw = async (value, ...values) => {
         if (Array.isArray(value)) value = prismaRuntime.sql(value, ...values);
         const sql = value.sql.replace(/\s+/gu, ' ').trim(); await phase(sql);
-        if (sql.includes('FROM SystemParameterSet')) {
+        if (sql.includes('FROM "SystemParameterSet"')) {
           assert.deepEqual(value.values, ['tenant_platform', 'core-deployment-admission:rental']);
-          assert(sql.endsWith('LOCK IN SHARE MODE')); assert.equal(state.depth, 1);
+          assert(sql.endsWith('FOR SHARE')); assert.equal(state.depth, 1);
           return [{ id: 'admission-rental', tenantId: 'tenant_platform', module: 'core-deployment-admission:rental',
             versionNo: 1, status: 'effective', operator: 'offline-test', content: { coreId: 'rental', state: 'accepting',
               revision: 1, operationId: 'admission-a' } }];
         }
-        if (sql.includes('FROM Tenant')) return [{ id: 'tenant-a', status: 'active' }];
-        if (sql.includes('FROM `User`')) return [{ id: state.user.id, roleId: null }];
-        if (sql.includes('FROM auth_sessions')) return state.active ? [{ id: 'session-a' }] : [];
-        if (sql.includes('FROM workspace_members')) return state.active ? [{ roleId: null }] : [];
-        if (sql.includes('FROM `UserRole`')) return [];
+        if (sql.includes('FROM "Tenant"')) return [{ id: 'tenant-a', status: 'active' }];
+        if (sql.includes('FROM "User"')) return [{ id: state.user.id, roleId: null }];
+        if (sql.includes('FROM auth_sessions') || sql.includes('FROM "auth_sessions"')) return state.active ? [{ id: 'session-a' }] : [];
+        if (sql.includes('FROM workspace_members') || sql.includes('FROM "workspace_members"')) return state.active ? [{ roleId: null }] : [];
+        if (sql.includes('FROM "UserRole"')) return [];
         if (sql.includes('FROM platform_core_access_locks')) return [{ tenantId: 'tenant-a', coreId: 'rental' }];
         if (sql.includes('FROM platform_tenant_core_grants')) return [{ state: state.grant, revision: 1n, operationId: 'grant-a' }];
         if (sql.includes('FROM platform_member_core_assignments')) return [{ state: state.assigned, revision: 1n, operationId: 'assignment-a' }];
         if (sql.includes('FROM platform_core_bindings')) return [{ bindingId: 'binding-a', revision: 1n,
-          dataVersion: '0.1.0', containerType: 'rental-workspace', containerId: 'workspace-a' }];
-        if (sql.includes('FROM `rental_orders`')) return value.values.includes(order.id) && value.values.includes(order.workspaceId)
+          dataVersion: '0.2.0', containerType: 'rental-workspace', containerId: 'workspace-a' }];
+        if (sql.includes('FROM "rental_orders"') || sql.includes('FROM rental_orders')) return value.values.includes(order.id) && value.values.includes(order.workspaceId)
           ? [{ id: order.id, workspaceId: order.workspaceId }] : [];
         if (sql.includes('FROM rental_allocations')) return [];
         if (sql.includes('FROM business_workspaces')) {
@@ -190,7 +190,7 @@ module.exports = async function taskCenterCases({ t, knowledgeFixture }) {
 
   function assertLocks(h, write) {
     const trace = h.state.taskTrace, at = token => trace.findIndex(row => row.includes(token));
-    assert(at('FROM Tenant') >= 0); assert(at('FROM Tenant') < at('platform_core_access_locks'));
+    assert(at('FROM "Tenant"') >= 0); assert(at('FROM "Tenant"') < at('platform_core_access_locks'));
     assert(at('platform_core_access_locks') < at('rental_orders'));
     assert(at('rental_orders') < at('business_workspaces')); assert(at('business_workspaces') < at(write));
   }
@@ -212,9 +212,9 @@ module.exports = async function taskCenterCases({ t, knowledgeFixture }) {
   });
   await t.test('等待期间 grant/assignment/角色撤销阻止原 Recovery 写入，最终复验失败原子回滚', async () => {
     for (const [at, revoke] of [
-      ['FROM Tenant', s => { s.grant = 'disabled'; }],
-      ['FROM Tenant', s => { s.assigned = 'unassigned'; }],
-      ['FROM Tenant', s => { s.user.permissions = []; }],
+      ['FROM "Tenant"', s => { s.grant = 'disabled'; }],
+      ['FROM "Tenant"', s => { s.assigned = 'unassigned'; }],
+      ['FROM "Tenant"', s => { s.user.permissions = []; }],
       ['task-event', s => { s.grant = 'disabled'; }],
     ]) {
       const h = fixture(); let fired = false;
@@ -227,7 +227,7 @@ module.exports = async function taskCenterCases({ t, knowledgeFixture }) {
     const h = fixture(); assert.equal((await h.log()).status, 'recorded'); assertLocks(h, 'visible-log');
     assert.equal(h.state.taskRows.logs.length, 1); const writes = h.state.taskWrites;
     assert.equal((await h.log()).status, 'recorded'); assert.equal(h.state.taskWrites, writes);
-    for (const phase of ['FROM Tenant', 'visible-log']) {
+    for (const phase of ['FROM "Tenant"', 'visible-log']) {
       const revoked = fixture(); let fired = false;
       revoked.state.taskPhase = name => { if (!fired && name.includes(phase)) { fired = true; revoked.state.grant = 'disabled'; } };
       await assert.rejects(revoked.log, error => error.code === (phase === 'visible-log'

@@ -25,7 +25,7 @@ module.exports = async function verifyAiHostRoot({ build, memory, rentalFiles, a
     isMulti = Boolean(multi), selected = isPlatform ? platform : isTickets ? tickets : isMulti ? multi : enabled,
     isAi = selected.lock.dataCapabilities?.some(capability => capability.id === 'ai-native') === true,
     context = isPlatform ? platformResult : isTickets ? ticketsResult : isMulti ? multiResult : aiResult,
-    selectedModelCount = isPublic ? 40 : isAi ? 247 : 161,
+    selectedModelCount = isPublic ? 75 : isAi ? 282 : 196,
     output = isAi ? 'dist-ai' : 'dist';
   assert(onPreparedCandidate === undefined || typeof onPreparedCandidate === 'function');
   assert(onInstalledHost === undefined || typeof onInstalledHost === 'function');

@@ -83,32 +83,32 @@ function fixture(channel = 'web', options = {}) {
       customerAccount: sessionReader.customerAccount, customerMembership: sessionReader.customerMembership };
     db.$queryRaw = async (query, ...values) => {
       const q = Array.isArray(query) ? runtime.sql(query, ...values) : query, sql = q.sql.replace(/\s+/gu, ' ').trim();
-      if (readOnly) assert(!/FOR UPDATE|LOCK IN SHARE MODE/u.test(sql), '只读快照不能取行锁');
+      if (readOnly) assert(!/FOR UPDATE|FOR SHARE/u.test(sql), '只读快照不能取行锁');
       state.events.push({ owner, sql, identity: identity.getRequestIdentity() });
       await state.beforeQuery?.(sql, reader, owner);
-      if (sql.includes('FROM SystemParameterSet') && q.values.includes('core-deployment-admission:rental')) {
-        assert(sql.endsWith('LOCK IN SHARE MODE'));
+      if (sql.includes('FROM "SystemParameterSet"') && q.values.includes('core-deployment-admission:rental')) {
+        assert(sql.endsWith('FOR SHARE'));
         assert.notEqual(owner, 'root', '部署准入锁必须参加原事务');
         return [{ id: 'admission-rental', tenantId: 'tenant_platform', module: 'core-deployment-admission:rental',
           versionNo: 1, status: 'effective', operator: 'offline-test', content: { coreId: 'rental',
             state: state.admission, revision: 1, operationId: 'admission-a' } }];
       }
-      if (/FROM (Tenant|customer_profiles|customer_accounts|client_auth_sessions|customer_memberships) /u.test(sql)
+      if (/FROM (?:"Tenant"|customer_profiles|customer_accounts|client_auth_sessions|customer_memberships) /u.test(sql)
         && sql.endsWith('FOR UPDATE')) {
         assert(authReader, '会话行锁必须在原事务中');
         return authReader.$queryRaw(q);
       }
-      if (sql.includes('FROM Tenant')) return [{ id: 'tenant', status: authRows.state.tenant.status.toLowerCase() }];
+      if (sql.includes('FROM "Tenant"')) return [{ id: 'tenant', status: authRows.state.tenant.status.toLowerCase() }];
       if (sql.includes('FROM platform_core_access_locks')) return [{ tenantId: 'tenant', coreId: 'rental' }];
       if (sql.includes('FROM platform_tenant_core_grants')) return [{ state: state.grant, revision: 1n, operationId: 'grant' }];
-      if (sql.includes('FROM platform_core_bindings')) return [{ bindingId: 'binding', revision: 1n, dataVersion: '0.1.0',
+      if (sql.includes('FROM platform_core_bindings')) return [{ bindingId: 'binding', revision: 1n, dataVersion: '0.2.0',
         containerType: 'rental-workspace', containerId: 'workspace' }];
       if (sql.includes('platform_member_core_assignments') || sql.includes('auth_sessions') && !sql.includes('client_auth_sessions'))
         throw Error('客户不能借用营运成员权限');
-      if (sql.includes('FROM `rental_orders`')) return reader.rentalOrder.findMany({ where: { tenantId: q.values[0], workspaceId: q.values[1], id: q.values[2] } });
+      if (sql.includes('FROM "rental_orders"') || sql.includes('FROM rental_orders')) return reader.rentalOrder.findMany({ where: { tenantId: q.values[0], workspaceId: q.values[1], id: q.values[2] } });
       if (sql.includes('FROM ai_client_scene_materials')) {
         const [tenantId, workspaceId, channel, principalHash, reference] = q.values;
-        const field = sql.includes('AND operationKey =') ? 'operationKey' : 'id';
+        const field = sql.includes('AND "operationKey" =') || sql.includes('AND operationKey =') ? 'operationKey' : 'id';
         return reader.aiClientSceneMaterial.findMany({ where: { tenantId, workspaceId, channel, principalHash, [field]: reference } });
       }
       return rawQuery(q);
@@ -341,9 +341,9 @@ async function main() {
       const transactions = [...new Set(f.state.events.filter(event => event.sql?.endsWith('FOR UPDATE')).map(event => event.owner))];
       for (const owner of transactions) {
         const events = f.state.events.filter(event => event.owner === owner && event.sql).map(event => event.sql);
-        assert.match(events[0], /^SELECT id FROM Tenant .*FOR UPDATE$/u);
+        assert.match(events[0], /^SELECT "id" FROM "Tenant" .*FOR UPDATE$/u);
         assert(events.findIndex(sql => sql.includes('platform_core_access_locks')) > events.findIndex(sql => sql.includes('client_auth_sessions')));
-        assert(events.findIndex(sql => sql.includes('FROM `rental_orders`')) > events.findIndex(sql => sql.includes('platform_core_access_locks')));
+        assert(events.findIndex(sql => sql.includes('FROM "rental_orders"') || sql.includes('FROM rental_orders')) > events.findIndex(sql => sql.includes('platform_core_access_locks')));
       }
       assert(!f.state.events.some(event => event.sql?.includes('platform_member_core_assignments')));
     });
@@ -521,7 +521,7 @@ async function main() {
           return result;
         };
         f.state.beforeQuery = async (sql, tx, owner) => {
-          if (revoked || !vault || !sql.startsWith('SELECT id FROM Tenant ')
+          if (revoked || !vault || !sql.startsWith('SELECT "id" FROM "Tenant" ')
             || !f.state.events.some(event => event.owner === owner && event.isolation === 'ReadCommitted')) return;
           revoked = true;
           if (kind === 'core') f.state.grant = 'disabled';
