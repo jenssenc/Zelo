@@ -96,43 +96,129 @@ if (process.env.MCP_TRAFFIC_PG_NATIVE === '1') test('Prisma Native UTC and Asia/
   const output = path.join(outputParent, 'native-' + process.pid);
   noOutputLinks(output);
   assert.equal(fs.existsSync(output), false, 'native output must be exclusively new');
-  const ownedParent = !fs.existsSync(outputParent);
   const user = process.env.MCP_TRAFFIC_PGUSER || os.userInfo().username;
   assert.match(user, /^[A-Za-z_][A-Za-z0-9_-]*$/);
   const executable = process.env.MCP_TRAFFIC_PSQL || (process.platform === 'darwin' ? '/Applications/Postgres.app/Contents/Versions/17/bin/psql' : 'psql');
-  const database = 'zelo_pg_pm_ci_mcp_traffic_' + process.pid + '_' + randomBytes(4).toString('hex');
-  assert.match(database, /^zelo_pg_pm_ci_mcp_traffic_[0-9]+_[a-f0-9]{8}$/);
   const clients = new Set();
-  let ownsOutput = false, ownsDatabase = false, cleanupPromise;
+  let ownsOutput = false, ownsParent = false, cleanupPromise;
+  function prepareParent() {
+    fs.mkdirSync(path.dirname(outputParent), { recursive: true });
+    try { fs.mkdirSync(outputParent); return true; }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      noOutputLinks(outputParent); assert.equal(fs.lstatSync(outputParent).isDirectory(), true);
+      return false;
+    }
+  }
+  function createOutput(directory, beforeMkdir) {
+    noOutputLinks(directory);
+    assert.equal(fs.existsSync(directory), false, 'native output must be exclusively new');
+    beforeMkdir?.(); // Deterministic competing-owner fixture only; absent on the Native path.
+    fs.mkdirSync(directory); // Atomic, nonrecursive creation is the ownership evidence.
+    return true;
+  }
+  const pgEnvironment = { PATH: process.env.PATH, LANG: 'C', LC_ALL: 'C', PGAPPNAME: 'mcp-traffic-utc-fixture',
+    PGPASSFILE: path.join(output, 'no-pgpass'), PGSERVICEFILE: path.join(output, 'no-pgservice') };
+  const psqlArguments = database => ['-X', '-w', '-h', '127.0.0.1', '-p', '5432', '-U', user, '-d', database,
+    '-At', '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=sqlstate'];
+  const psqlOptions = { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'], env: pgEnvironment };
   const psql = (statement, selectedDatabase = 'postgres') => execFileSync(executable,
-    ['-X', '-w', '-h', '127.0.0.1', '-p', '5432', '-U', user, '-d', selectedDatabase, '-At', '-v', 'ON_ERROR_STOP=1', '-c', statement],
-    { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, LANG: 'C', LC_ALL: 'C',
-      PGAPPNAME: 'mcp-traffic-utc-fixture', PGPASSFILE: path.join(output, 'no-pgpass'), PGSERVICEFILE: path.join(output, 'no-pgservice') } }).trim();
+    [...psqlArguments(selectedDatabase), '-c', statement], psqlOptions).trim();
+  const newDatabase = () => ({ name: 'zelo_pg_pm_ci_mcp_traffic_' + process.pid + '_' + randomBytes(4).toString('hex'),
+    marker: 'mcp-traffic-utc:' + randomUUID(), phase: 'not_attempted' });
+  const database = newDatabase();
+  const claimed = state => state.phase === 'created' || state.phase === 'reconciled';
+  function validateDatabaseKey(state) {
+    assert.match(state.name, /^zelo_pg_pm_ci_mcp_traffic_[0-9]+_[a-f0-9]{8}$/);
+    assert.match(state.marker, /^mcp-traffic-utc:[a-f0-9-]{36}$/);
+  }
+  function readDatabase(state) {
+    validateDatabaseKey(state);
+    const value = psql("SELECT json_build_object('oid', oid::text, 'name', datname, 'owner', pg_get_userbyid(datdba), "
+      + "'encoding', pg_encoding_to_char(encoding), 'marker', shobj_description(oid, 'pg_database'))::text "
+      + "FROM pg_database WHERE datname = '" + state.name + "'");
+    return value ? JSON.parse(value) : null;
+  }
+  const matchesMarker = (state, row) => !!row && row.name === state.name && row.owner === user
+    && row.encoding === 'UTF8' && row.marker === state.marker;
+  function runCreate(state) {
+    validateDatabaseKey(state);
+    // Separate -c arguments each commit independently. ON_ERROR_STOP prevents a
+    // duplicate CREATE from annotating somebody else's database with our marker.
+    return execFileSync(executable, [...psqlArguments('postgres'),
+      '-c', 'CREATE DATABASE "' + state.name + '" ENCODING \'UTF8\' TEMPLATE template0',
+      '-c', 'COMMENT ON DATABASE "' + state.name + '" IS \'' + state.marker + '\''],
+    { ...psqlOptions, env: { ...pgEnvironment, PGAPPNAME: 'mcp-traffic-utc-create-' + state.marker.slice(16) } }).trim();
+  }
+  function createDatabase(state, run = runCreate) {
+    state.phase = 'attempted'; // An attempt or an absent catalog row grants no ownership.
+    let reply = '', failure;
+    try { reply = run(state); } catch (error) { failure = error; reply = String(error.stdout || ''); }
+    const sqlstate = /\b(?:ERROR|FATAL):\s*([A-Z0-9]{5})\b/.exec(String(failure?.stderr || ''))?.[1];
+    if (sqlstate === '42P04') state.phase = 'duplicate';
+    else if (/^CREATE DATABASE$/m.test(reply)) state.phase = 'created';
+    else if (sqlstate) state.phase = 'rejected';
+    else {
+      state.phase = 'unknown';
+      // Reconcile only this original key and unique server-side marker. Presence,
+      // the OS role, timeouts and an earlier absence are insufficient evidence.
+      if (matchesMarker(state, readDatabase(state))) state.phase = 'reconciled';
+    }
+    if (failure || !claimed(state)) {
+      const error = new Error('traffic database CREATE ' + state.phase + ' original=' + state.name + ' marker=' + state.marker
+        + (sqlstate ? ' SQLSTATE ' + sqlstate : ''));
+      error.code = sqlstate === '42P04' ? 'MCP_TRAFFIC_CREATE_DUPLICATE' : 'MCP_TRAFFIC_CREATE_UNCONFIRMED';
+      error.sqlstate = sqlstate;
+      throw error; // Never print the underlying psql error body or reissue CREATE.
+    }
+  }
+  function cleanupDatabase(state) {
+    const errors = [];
+    let before, observed = false, dropped = false, after;
+    try { before = readDatabase(state); observed = true; }
+    catch (error) { errors.push(error); }
+    if (state.phase === 'unknown' && matchesMarker(state, before)) state.phase = 'reconciled';
+    if (claimed(state) && observed) {
+      if (!before) state.phase = 'cleaned';
+      else if (!matchesMarker(state, before)) errors.push(new Error('traffic database ownership marker changed: ' + state.name));
+      else {
+        try { psql('DROP DATABASE "' + state.name + '" WITH (FORCE)'); dropped = true; state.phase = 'dropped'; }
+        catch (error) { errors.push(error); }
+      }
+    }
+    // Always inspect separately, including a failed DROP and unclaimed/duplicate
+    // CREATE. A foreign database is observed and preserved, never dropped.
+    try {
+      after = readDatabase(state);
+      if (claimed(state) || state.phase === 'dropped') {
+        if (after) errors.push(new Error('traffic database cleanup still observes the original name: ' + state.name));
+        else state.phase = 'cleaned';
+      }
+    } catch (error) { errors.push(error); }
+    if (errors.length) throw new AggregateError(errors, 'traffic database cleanup failed for ' + state.name);
+    return { database: state.name, expectedMarker: state.marker, dropped, exists: !!after,
+      markerMatches: matchesMarker(state, after), oid: after?.oid, phase: state.phase };
+  }
   async function cleanup() {
     if (cleanupPromise) return cleanupPromise;
     cleanupPromise = (async () => {
       const errors = (await Promise.allSettled([...clients].map(client => client.$disconnect())))
         .filter(result => result.status === 'rejected').map(result => result.reason);
       clients.clear();
-      if (ownsDatabase) {
-        try {
-          psql('DROP DATABASE IF EXISTS "' + database + '" WITH (FORCE)');
-          assert.equal(psql("SELECT count(*) FROM pg_database WHERE datname = '" + database + "'"), '0');
-          ownsDatabase = false;
-          t.diagnostic('owned traffic database dropped and catalog absence verified');
-        } catch (error) { errors.push(error); }
-      }
+      try {
+        const result = cleanupDatabase(database);
+        t.diagnostic('original traffic database cleanup ' + JSON.stringify(result));
+      } catch (error) { errors.push(error); }
       if (ownsOutput) {
         try {
-          noOutputLinks(output);
-          if (fs.existsSync(output)) {
-            assert.equal(fs.realpathSync(output), output);
-            fs.rmSync(output, { recursive: true });
-          }
-          assert.equal(fs.existsSync(output), false);
+          noOutputLinks(output); assert.equal(fs.realpathSync(output), output);
+          fs.rmSync(output, { recursive: true }); assert.equal(fs.existsSync(output), false);
           ownsOutput = false;
-          if (ownedParent && fs.existsSync(outputParent)) fs.rmdirSync(outputParent);
         } catch (error) { errors.push(error); }
+      }
+      if (ownsParent) {
+        try { fs.rmdirSync(outputParent); ownsParent = false; }
+        catch (error) { if (error.code !== 'ENOTEMPTY' && error.code !== 'ENOENT') errors.push(error); }
       }
       if (errors.length) throw new AggregateError(errors, 'traffic fixture cleanup failed');
     })();
@@ -143,7 +229,22 @@ if (process.env.MCP_TRAFFIC_PG_NATIVE === '1') test('Prisma Native UTC and Asia/
     process.once(name, handler); return [name, handler];
   });
   try {
-    ownsOutput = true; fs.mkdirSync(output, { recursive: true });
+    ownsParent = prepareParent(); ownsOutput = createOutput(output);
+    const contested = path.join(output, 'contended-output'), sentinel = path.join(contested, 'owner.txt');
+    let fixtureOwnsContested = false, contenderOwnsOutput = false;
+    try {
+      assert.throws(() => { contenderOwnsOutput = createOutput(contested, () => {
+        fs.mkdirSync(contested); fixtureOwnsContested = true; fs.writeFileSync(sentinel, 'original-fixture-owner');
+      }); }, error => error.code === 'EEXIST');
+      assert.equal(contenderOwnsOutput, false);
+      assert.equal(fs.readFileSync(sentinel, 'utf8'), 'original-fixture-owner');
+      assert.throws(() => createOutput(contested), /exclusively new/);
+      assert.equal(fs.readFileSync(sentinel, 'utf8'), 'original-fixture-owner');
+    } finally {
+      // Only the acknowledged competing fixture owner releases its own directory.
+      if (fixtureOwnsContested) { noOutputLinks(contested); fs.rmSync(contested, { recursive: true }); }
+    }
+    t.diagnostic('atomic mkdir EEXIST and preexist rejection preserved the competing owner; contender claimed no output');
     const prismaPackage = installedFile('prisma', 'package.json'), clientPackage = installedFile('@prisma/client', 'package.json');
     assert.equal(JSON.parse(fs.readFileSync(prismaPackage, 'utf8')).version, '5.22.0');
     assert.equal(JSON.parse(fs.readFileSync(clientPackage, 'utf8')).version, '5.22.0');
@@ -175,14 +276,11 @@ if (process.env.MCP_TRAFFIC_PG_NATIVE === '1') test('Prisma Native UTC and Asia/
     assert.equal(Prisma.prismaVersion.client, '5.22.0');
     const version = psql('SHOW server_version_num');
     assert.equal(Math.floor(Number(version) / 10000), 17);
-    assert.equal(psql("SELECT count(*) FROM pg_database WHERE datname = '" + database + "'"), '0');
-    // Reserve this verified-absent unique name before CREATE, so an unknown
-    // acknowledgement is cleaned without touching an existing database.
-    ownsDatabase = true; psql('CREATE DATABASE "' + database + '" ENCODING \'UTF8\' TEMPLATE template0');
-    psql('CREATE SCHEMA traffic_custom', database);
+    createDatabase(database);
+    psql('CREATE SCHEMA traffic_custom', database.name);
     const sourceSha256 = createHash('sha256').update(sourceText).digest('hex');
     for (const schemaName of ['public', 'traffic_custom']) {
-      const url = new URL('postgresql://127.0.0.1:5432/' + database);
+      const url = new URL('postgresql://127.0.0.1:5432/' + database.name);
       url.username = user; url.searchParams.set('schema', schemaName); url.searchParams.set('connection_limit', '1');
       const pair = [new PrismaClient({ datasources: { db: { url: url.href } } }), new PrismaClient({ datasources: { db: { url: url.href } } })];
       pair.forEach(client => clients.add(client));
@@ -218,6 +316,40 @@ if (process.env.MCP_TRAFFIC_PG_NATIVE === '1') test('Prisma Native UTC and Asia/
       t.diagnostic(schemaName + ': both timezone limit rejections rolled back; one bucket remains at count 3');
       for (const client of pair) { await client.$disconnect(); clients.delete(client); }
     }
+    const original = newDatabase();
+    try {
+      createDatabase(original);
+      const originalRow = readDatabase(original);
+      const contender = { ...original, marker: 'mcp-traffic-utc:' + randomUUID(), phase: 'not_attempted' };
+      assert.throws(() => createDatabase(contender), error => error.sqlstate === '42P04');
+      assert.equal(contender.phase, 'duplicate'); assert.equal(claimed(contender), false);
+      const duplicateCleanup = cleanupDatabase(contender);
+      assert.equal(duplicateCleanup.dropped, false); assert.equal(duplicateCleanup.exists, true);
+      assert.deepEqual(readDatabase(original), originalRow);
+      const uncertain = { ...contender, marker: 'mcp-traffic-utc:' + randomUUID(), phase: 'not_attempted' };
+      assert.throws(() => createDatabase(uncertain, () => { throw new Error('fixture missing CREATE acknowledgement'); }),
+        error => error.code === 'MCP_TRAFFIC_CREATE_UNCONFIRMED');
+      assert.equal(uncertain.phase, 'unknown'); assert.equal(claimed(uncertain), false);
+      const uncertainCleanup = cleanupDatabase(uncertain);
+      assert.equal(uncertainCleanup.dropped, false); assert.equal(uncertainCleanup.exists, true);
+      assert.deepEqual(readDatabase(original), originalRow);
+      t.diagnostic('real 42P04 and injected unknown acknowledgement preserved the original database OID/marker; neither contender issued DROP');
+    } finally {
+      const result = cleanupDatabase(original); assert.equal(result.exists, false);
+    }
+    const uncertainOwned = newDatabase();
+    try {
+      // Only the acknowledgement is substituted. CREATE/COMMENT/catalog/DROP
+      // use actual PostgreSQL, and recovery never reissues CREATE or changes key.
+      assert.throws(() => createDatabase(uncertainOwned, state => {
+        runCreate(state); throw new Error('fixture lost successful CREATE acknowledgement');
+      }), error => error.code === 'MCP_TRAFFIC_CREATE_UNCONFIRMED');
+      assert.equal(uncertainOwned.phase, 'reconciled'); assert.equal(claimed(uncertainOwned), true);
+      assert.equal(matchesMarker(uncertainOwned, readDatabase(uncertainOwned)), true);
+    } finally {
+      const result = cleanupDatabase(uncertainOwned); assert.equal(result.dropped, true); assert.equal(result.exists, false);
+    }
+    t.diagnostic('injected unknown successful acknowledgement reconciled the original unique marker and dropped only its verified database');
   } finally {
     try { await cleanup(); } finally { for (const [name, handler] of signals) process.removeListener(name, handler); }
   }
