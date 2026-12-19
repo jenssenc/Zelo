@@ -189,7 +189,7 @@ jobs:
               --client "$PWD/apps/rental-api/generated/client/index.d.ts"
             node scripts/build-selected-prisma.cjs --project packages/crm-core/tsconfig.json --mode rental-ai \
               --client "$PWD/apps/rental-api/generated/client/index.d.ts"
-            npm --ignore-scripts run build -w @rental-os/crm-api -w @rental-os/multimodal-core
+            npm --ignore-scripts run build -w @rental-os/crm-api -w @rental-os/multimodal-core -w @rental-os/example-records-core
             node scripts/build-selected-prisma.cjs --project apps/multimodal-api/tsconfig.json --mode rental-ai \
               --client "$PWD/apps/rental-api/generated/client/index.d.ts"
             rm -rf -- apps/rental-api/prisma-ci-crm-ai
