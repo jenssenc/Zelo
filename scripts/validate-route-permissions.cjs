@@ -17,7 +17,7 @@ const { controllerSources, createControllerSourceLoader, checkedPath } = require
 const { controllerOperations } = require("./validate-api-contracts.cjs");
 
 async function main() {
-const args = process.argv.slice(2), selection = { controllerRoots: [] };
+const args = process.argv.slice(2), selection = { controllerRoots: [], policies: [] };
 let repoRoot = path.resolve(__dirname, ".."), deps, permissionsFile, permissionExport, authority, offlinePrisma = false;
 const host = {};
 for (let i = 0; i < args.length; i++) {
@@ -28,12 +28,13 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === "--controllers") selection.controllerRoots.push(value);
   else if (args[i] === "--permissions") permissionsFile = value;
   else if (args[i] === "--permission-export") permissionExport = value;
+  else if (args[i] === "--policy") selection.policies.push(value);
   else if (args[i] === "--authority") authority = value;
   else if (args[i] === "--app-module") host.appModule = value;
   else if (args[i] === "--module-export") host.moduleExport = value;
   else if (args[i] === "--schema") selection.schemaPath = value;
   else if (args[i] === "--deps") deps = value;
-  else throw new Error("只接受 --source-root / --controllers 或 --app-module / --module-export / --authority / --permissions / --permission-export / --schema / --offline-prisma / --deps");
+  else throw new Error("只接受 --source-root / --controllers 或 --app-module / --module-export / --authority / --permissions / --permission-export / --policy / --schema / --offline-prisma / --deps");
   i++;
 }
 if ((!selection.controllerRoots.length && !host.appModule)
@@ -41,12 +42,20 @@ if ((!selection.controllerRoots.length && !host.appModule)
   throw new Error("路由权限检查必须显式选择 --authority platform|rental、--controllers 或 --app-module，以及 --permissions");
 if (authority === "platform" && !permissionExport) throw new Error("公共权限目录必须显式选择 --permission-export");
 permissionsFile = checkedPath(repoRoot, permissionsFile);
-const loader = createControllerSourceLoader(repoRoot, deps, selection);
+const loader = createControllerSourceLoader(repoRoot, deps, { controllerRoots: selection.controllerRoots, schemaPath: selection.schemaPath });
 if (offlinePrisma) console.log(JSON.stringify(await loader.prepareOfflinePrisma()));
 const formal = name => loader.load(loader.resolveSource(__filename, name, true));
 // 只装载被选中的真实权威；公共检查不反向加载 Rental / Shared。
 const rules = authority === "platform" ? formal("@rental-os/platform-server")
   : formal("@rental-os/rental-core/http-auth").createRentalAuthorization(formal("@rental-os/shared"));
+if (authority !== "platform" && selection.policies.length) throw new Error("附加政策只用于明确选择的公共宿主");
+const policies = selection.policies.map(entry => {
+  const [source, name, extra] = entry.split("#");
+  if (!source || !name || extra) throw new Error("政策必须为 <正式包或源码>#<原政策出口>");
+  const policy = loader.load(source.startsWith("@") ? loader.resolveSource(__filename, source, true) : checkedPath(repoRoot, source))[name];
+  if (typeof policy !== "function") throw new Error(`所选政策出口不存在：${entry}`);
+  return policy;
+});
 
 /** 控制器前缀 + 方法路由 → 守卫看到的路径（已剥掉全局 /api 前缀）。 */
 function guardPath(prefix, route) {
@@ -128,7 +137,10 @@ for (const route of routes) {
   // 这里跳过的是静态“运营权限码”检查，不代表路由匿名放行；运行时 Guard 仍会
   // 对除登录/注册等公开端点外的客户端路由校验客户令牌。
   if (authority === "rental" && rules.isClientRoute(route.path)) continue;
-  const policy = authority === "platform" ? rules.platformHttpPolicy(route.method, route.path) : undefined;
+  const matching = authority === "platform"
+    ? [rules.platformHttpPolicy(route.method, route.path), ...policies.map(policy => policy(route.method, route.path))].filter(Boolean) : [];
+  if (matching.length > 1) throw new Error(`同一原路由命中多个政策：${route.method} ${route.path}`);
+  const policy = matching[0];
   const permissions = authority === "platform" ? rules.platformHttpPermissions(policy) : rules.requiredPermissions(route.method, route.path);
   const knownAccess = ["anonymous", "self", "tenant", "saas", "authenticated", "tenant_summary", "saas_subscription", "saas_demo_request"];
   if (authority === "platform" ? !policy || !knownAccess.includes(policy.access) : permissions.includes(rules.UNMATCHED_ROUTE_PERMISSION)) {

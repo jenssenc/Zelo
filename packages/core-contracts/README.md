@@ -103,7 +103,7 @@ Rental 与 CRM 的日常开发已迁入同一个 Zelo workspace，分别位于 `
 
 ## 五步快速接入
 
-准备所选宿主支持的 Node、npm 锁定依赖和独立 MySQL 开发库，环境配置见[公共 API 五步](../../apps/platform-api/README.md#默认零-core-的五步)。默认无Core的[API宿主](../../apps/platform-api/README.md)和[后台宿主](../../apps/platform-admin/README.md)提供公共框架。[安全生成命令](#安全生成最小-core)会创建含持久化 API、页面和宿主材料的本人条目 Core；也可[取得固定工单示例](#取得固定工单示例)参考其他业务。运行前置沿各宿主说明准备。
+准备所选宿主支持的 Node、npm 锁定依赖和独立 PostgreSQL 17 开发库，环境配置见[公共 API 五步](../../apps/platform-api/README.md#默认零-core-的五步)。默认无Core的[API宿主](../../apps/platform-api/README.md)和[后台宿主](../../apps/platform-admin/README.md)提供公共框架。[安全生成命令](#安全生成最小-core)会创建含持久化 API、页面和宿主材料的本人条目 Core；也可[取得固定工单示例](#取得固定工单示例)参考其他业务。运行前置沿各宿主说明准备。
 
 1. **从最小Core确定业务和标识。** 以工单包为参考，在自己的Core中实现实体、状态、校验和存储。维护[业务合同](../example-tickets-core/src/contracts.ts)、[清单](../example-tickets-core/src/manifest.ts)及[独立迁移](../example-tickets-core/migrations/001-tickets.sql)，更换Core ID、名称、版本和业务字段。Core自行选择租户或自己的容器范围；会员、库存、金额等领域规则由业务决定。清单使用本文的唯一schema，固定声明来源、兼容范围、权限、入口和数据版本。
 2. **提供同源服务与API。** 参考[服务](../example-tickets-core/src/service.ts)、[HTTP合同](../example-tickets-core/src/http.ts)、[服务端贡献](../example-tickets-core/src/server.ts)和[Nest适配](../example-tickets-core/src/nest.ts)。复用公共当前身份、Core授权与成员范围，业务再校验角色、对象及提交条件；OpenAPI从同一请求/响应schema生成。Core可以省略AI贡献，普通业务仍按原权限工作。
@@ -161,7 +161,7 @@ node packages/core-contracts/dist/create.js --workspace . --target packages/acme
 
 先用 `--plan` 查看目标、全部新文件/摘要、命名空间和副作用。该命令只读，不建立锁或目录；确认后将返回的 `fingerprint` 传给同命令的 `--expect-plan <摘要>`。生成时重新核定来源、文件、目标及同名冲突；摘要变化退出且不写文件。命令不覆盖已有内容、不安装依赖、不执行迁移或授予角色。原不带预览参数的显式生成命令保留兼容。
 
-生成器只在所选工作区的 `packages/<新目录>` 写入模板，目标须不存在或为空的普通目录。目录名使用小写字母、数字和单个连字符；包名采用小写 `name` 或 `@scope/name`，不使用范围/版本后缀。Core ID 沿正式 schema，并限定派生 MySQL 表名及约束名不超过 64 字符（当前模板的 Core ID 最多 44 字符）。目标或其父路径经过链接、存在同名 npm 包/已登记 Core、已有未装配的同 ID 模板时，均拒绝生成。
+生成器只在所选工作区的 `packages/<新目录>` 写入模板，目标须不存在或为空的普通目录。目录名使用小写字母、数字和单个连字符；包名采用小写 `name` 或 `@scope/name`，不使用范围/版本后缀。Core ID 沿正式 schema，并限定派生 PostgreSQL 表名及约束名不超过 63 字符（当前模板的 Core ID 最多 44 字符）。目标或其父路径经过链接、存在同名 npm 包/已登记 Core、已有未装配的同 ID 模板时，均拒绝生成。
 
 | 命名空间 | `acme-notes` 的生成结果 |
 | --- | --- |
@@ -169,11 +169,11 @@ node packages/core-contracts/dist/create.js --workspace . --target packages/acme
 | 精确权限 | `acme-notes:item:read`、`acme-notes:item:create`、`acme-notes:item:update`、`acme-notes:item:archive` |
 | OpenAPI | `acme-notes.list.Response` |
 | 原迁移账名称 | `core.acme-notes.items.initial` |
-| MySQL 表 | `core_acme_notes_items`、`core_acme_notes_locks`、`core_acme_notes_operations` |
+| PostgreSQL 表 | `core_acme_notes_items`、`core_acme_notes_locks`、`core_acme_notes_operations` |
 
 同一工作区的生成操作使用 `packages/.core-scaffold.lock` 独占锁。常规失败只回退本次创建的文件和目录，保留调用方原有空目录；崩溃遗留锁须核定原操作已退出后处理，命令不自动抢占、重命名或覆盖已有成果。冲突检查读取正式 workspace 能力目录以及 `packages/`、`apps/` 的直接子包，未知动态身份须先在所属 Core 的正式清单中明确，不把生成器当作全局 Core 名称注册中心。
 
-产物包含业务 schema、参数化 MySQL 读写与原操作回执、原平台身份/Core/成员/审计接入、同源 Nest HTTP/OpenAPI、四页后台、清单、独立 SQL、标准打包及部署准备命令，以及 API/Web 显式宿主材料。业务只读写本租户当前成员创建的条目，编辑和归档检查修订号。未知写入结果保留原键，页面只查原回执；已确认提交后的刷新错误单独处理。模板没有账号、密钥、业务 Seed、默认角色授权或 AI 工具。
+产物包含业务 schema、参数化 PostgreSQL 读写与原操作回执、原平台身份/Core/成员/审计接入、同源 Nest HTTP/OpenAPI、四页后台、清单、独立 SQL、标准打包及部署准备命令，以及 API/Web 显式宿主材料。业务只读写本租户当前成员创建的条目，编辑和归档检查修订号。未知写入结果保留原键，页面只查原回执；已确认提交后的刷新错误单独处理。模板没有账号、密钥、业务 Seed、默认角色授权或 AI 工具。
 
 `core.scaffold.json` 保存底座完整来源、七个公共 workspace 和外部依赖的精确版本，以及公开手册的 LF 文本摘要。公共包元数据与外部解析版本都核同一根锁；迁移继续核原字节。Core 自己的发行来源在提交实际源码后传给清单/打包入口，生成时不伪造发行 SHA。
 
@@ -199,7 +199,7 @@ node packages/core-contracts/dist/plan.js --before <原公开检出目录> --aft
 
 生成 README 给出开发构建、固定标准包、干净公开宿主准备、组合迁移、初始化、两端启动、显式准入/授权/绑定及停用/重开的步骤，也包含只改 Core 的“说明包含”筛选扩展。API 与 Web 在启动/构建前核同一个标准包和部署锁；实际迁移账/结构通过原观察器读取，权限目录登记不会授予角色，停止时等待原在途事务再断开唯一数据库。生成、编译、静态包检查与注册分别有自己的结果，真实持久化、页面、授权拒绝与生命周期仍须在获准环境核收。
 
-[生成 Core CI](../../.github/workflows/zelo-core-starter-ci.yml)给出可复现的完整命令：从固定公开源码归档生成、按本 Core README 扩展、制作/准备标准包，再用独占 MySQL 和临时身份运行正式 API/后台。它复用镜像预装的 Chrome/ChromeDriver 做必要页面操作，保留 HTTP 权限拒绝及停用/重开和进程重启回读；不连接部署者已有数据库、不携带真实供应商凭据，任务材料退出时清理。生成的临时 Core Git 提交仅用于 CI，不是可下载的公开发行。
+[生成 Core CI](../../.github/workflows/zelo-core-starter-ci.yml)给出可复现的完整命令：从固定公开源码归档生成、按本 Core README 扩展、制作/准备标准包，再用独占 PostgreSQL 17 和临时身份运行正式 API/后台。它复用镜像预装的 Chrome/ChromeDriver 做必要页面操作，保留 HTTP 权限拒绝及停用/重开和进程重启回读；不连接部署者已有数据库、不携带真实供应商凭据，任务材料退出时清理。生成的临时 Core Git 提交仅用于 CI，不是可下载的公开发行。
 
 ## 取得固定工单示例
 
@@ -297,7 +297,7 @@ CSS 转导出在本仓资产存在时登记 `declarationStatus=source-asset`，`
 node packages/core-contracts/dist/capabilities.js --id "api:POST:/api/cores/example-tickets/tickets/{ticketId}/assign"
 ```
 
-结果从 [TicketsController.assign](../example-tickets-core/src/nest.ts) 定位 [TICKETS_HTTP.assign](../example-tickets-core/src/http.ts) 的 params、body 和 response；body 保留 `AssignTicketSchema.omit({ ticketId: true })` 原表达式，并链接 [AssignTicketSchema](../example-tickets-core/src/contracts.ts)。同一合同供 [OpenAPI 生成器](../example-tickets-core/src/openapi.ts) 使用，已登记贡献中的 Request/Response 引用可按 `details.openapi.schemas` 打开。业务调用继续沿 [TicketsService.assign](../example-tickets-core/src/service.ts) → [TicketRepository](../example-tickets-core/src/service.ts) → [MySQL 私有适配](../example-tickets-core/src/mysql.ts)，范围和原操作说明见 [工单模块](../example-tickets-core/README.md)。
+结果从 [TicketsController.assign](../example-tickets-core/src/nest.ts) 定位 [TICKETS_HTTP.assign](../example-tickets-core/src/http.ts) 的 params、body 和 response；body 保留 `AssignTicketSchema.omit({ ticketId: true })` 原表达式，并链接 [AssignTicketSchema](../example-tickets-core/src/contracts.ts)。同一合同供 [OpenAPI 生成器](../example-tickets-core/src/openapi.ts) 使用，已登记贡献中的 Request/Response 引用可按 `details.openapi.schemas` 打开。业务调用继续沿 [TicketsService.assign](../example-tickets-core/src/service.ts) → [TicketRepository](../example-tickets-core/src/service.ts) → [PostgreSQL 私有适配](../example-tickets-core/src/postgres.ts)，范围和原操作说明见 [工单模块](../example-tickets-core/README.md)。
 
 输出固定 `audience=development` 和 `source.snapshot=working-tree`。查询根自身具有 `.git` 且原生 Git 工作树根与查询根一致时，提供当前修订和 `source.workingTreeChanged`。后者表示扫描时是否有未提交修改，当前修订只标识已提交部分。归档或独立子目录省略这两个字段，Git 根不一致则拒绝读取。`coverage` 列出实际扫描的来源，并从 Git 跟踪的 workspace 与独立客户端包清单标明未检出的 `notPresent`；已检出但不属于当前扫描范围的独立包标为 `partial`。静态解析缺口通过 `issues` 表达。源码声明、宿主登记和运行验证分别核定，API 的 `registration` 标记源码或明确宿主登记，UIArc 条目标记为保留源码。用途/约束优先读取准确的源码注释和模块 README，缺少说明的条目保留准确入口供后续整改。
 
@@ -518,11 +518,11 @@ const schema = composeCorePrismaSchema(publicSchema, [
 
 Core 提供自己的 `model` / `enum`。`publicRelations` 按公共模型名列出需要追加的关系字段，例如 `{ Tenant: ["tickets Ticket[]"] }`；关系目标必须属于这个 Core，公共列、默认值、索引及生成器仍由底座维护。字段、模型或 Core 标识重复，覆盖公共声明或包含未知顶层语句时，组合在生成客户端前拒绝。空贡献数组生成公共源码，多个 Core 复用同一入口。
 
-公共表需要追加真实外键时，宿主从已校验的 Core 迁移调用 `mysqlForeignKeyExtension(sql)`，将结果传给 `createPublicPlatformDataPlan(keys)`。结构观察会核对这些约束的原列、目标与删除/更新规则；额外外键或缺少所选约束都不能冒充就绪。[结构接点](../platform-core-host/src/mysql-structure.ts) · [公共数据计划](../../apps/platform-api/src/platform-data.ts)
+公共表需要追加真实外键时，宿主从已校验的 Core 迁移调用 `postgresForeignKeyExtension(sql)`，将结果传给 `createPublicPlatformDataPlan(keys)`。结构观察会核对这些约束的原列、目标与删除/更新规则；额外外键或缺少所选约束都不能冒充就绪。[结构接点](../platform-core-host/src/postgres-structure.ts) · [公共数据计划](../../apps/platform-api/src/platform-data.ts)
 
 组合函数只返回源码。宿主在自己的客户端输出目录执行原 Prisma 校验与生成，部署迁移仍从固定包和版本锁准备；既有组合库继续核原迁移账与历史恢复依据。[源码](src/prisma.ts) · [迁移准备](src/deployment.ts)
 
-Rental 已提供自己的完整业务 schema、关系贡献和 MySQL 数据计划。宿主用 `createRentalPrismaContribution` 组合源码，将 `createRentalMysqlDataPlan().publicForeignKeys` 交给公共计划，再用两份计划观察原迁移账；Core 作者无需将业务模型复制到平台 schema。[Rental三步数据接入](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/prisma/README.md)
+Rental 已提供自己的完整业务 schema、关系贡献和 PostgreSQL 数据计划。宿主用 `createRentalPrismaContribution` 组合源码，将 `createRentalPostgresDataPlan().publicForeignKeys` 交给公共计划，再用两份计划观察原迁移账；Core 作者无需将业务模型复制到平台 schema。[Rental三步数据接入](../rental-core/prisma/README.md)
 
 ## 分别更新底座或一个 Core
 
@@ -555,15 +555,17 @@ Rental 已提供自己的完整业务 schema、关系贡献和 MySQL 数据计�
 
 该入口保持底座、Core 和已装能力的版本、来源、包摘要与 SQL 不变；只追加未选择的能力。历史跨模块顺序按原账保留，每个模块内部顺序仍须准确匹配原合同。新目录必须位于旧目录链之后，不能夹带 Core 升级、移除功能、转换 mixed 库或修补未知账。原账记录的 ID、名称、摘要及起止时间进入固定选择，失败、未完成、重复、回退或未知记录均拒绝准备，不能伪造或 `resolve` 为完成。
 
-生产者使用[原账与物理基线读取器](../core-host/src/mysql-capability-activation.ts)，在同一受控事务取得观察，迁移前重新核对。准备材料不提供执行许可，不替代备份、迁移排他窗口、实际新增 SQL 的批准及同源 Client 构建；读取前后核账不能单独证明没有并发 DDL。新增能力后置扩展仍由其 Core 维护，不将行业表放入公共平台。
+生产者使用[原账与物理基线读取器](../core-host/src/postgres-capability-activation.ts)，在同一受控事务取得观察，迁移前重新核对。准备材料不提供执行许可，不替代备份、迁移排他窗口、实际新增 SQL 的批准及同源 Client 构建；读取前后核账不能单独证明没有并发 DDL。新增能力后置扩展仍由其 Core 维护，不将行业表放入公共平台。
 
 只读安装接口复用 [`phased-installation`](src/phased-installation.ts) 正式出口：`CoreInstallationLockSchema` 保留完整 v2 或 v3，原 v2 封套兼容。v3 的 `database.originalMigrations` 必须来自本次原库读取并与锁内历史身份逐项一致；缺失或冲突不能判定数据就绪。诊断还须逐项核全部实际包、登记、Client、后置物理版本及各 Core 初始化，不把某个行业的成功当作整组成功。`platform-doctor --service` 使用相同合同，不把 `base` 交给普通升级执行器。
 
 `initialization.cores[].scope` 区分安装级 `installation` 与业务绑定级 `binding`，省略时保持旧的安装级语义。范围由可信宿主按所选固定 Core 的实际初始化职责声明，不能由客户端选择或从表存在推断。绑定级在安装观察中必须保持 `state/receipt: not_checked`，不得携带改密结论；它不阻断安装完成，但业务可用性仍须另读当前成员的 Core scope、权限与配置。安装级缺读口或缺选中 Core 仍阻止就绪，平台账号始终须按原主体和审计核验。
 
-同一正式出口的 `createCoreInstallationPreparation({ lock, files })` 供各宿主在原组合器产出完整 schema 后生成通用准备清单，合同为 `CoreInstallationPreparationSchema`。它逐项核完整锁原文、MySQL 迁移锁、全部 SQL 原摘要及 v3 历史身份，拒绝漏项、额外文件、重复目录和越限材料；安装方式从完整锁推导。它只在内存描述实际候选字节，不写库、不生成构建上下文或实际迁移收据，`prepared / pending` 不表示已启用。宿主仍须核 schema 的正式来源、实际 Client、同源运行包、当前授权和原库状态。该准备契约不依赖任何业务 Core。
+同一正式出口的 `createCoreInstallationPreparation({ lock, files })` 供各宿主在原组合器产出完整 schema 后生成通用准备清单，合同为 `CoreInstallationPreparationSchema`。它逐项核完整锁原文、PostgreSQL 迁移锁、全部 SQL 原摘要及 v3 历史身份，拒绝漏项、额外文件、重复目录和越限材料；安装方式从完整锁推导。它只在内存描述实际候选字节，不写库、不生成构建上下文或实际迁移收据，`prepared / pending` 不表示已启用。宿主仍须核 schema 的正式来源、实际 Client、同源运行包、当前授权和原库状态。该准备契约不依赖任何业务 Core。
 
 ### 核对旧 Rental 混合库
+
+以下保留 [46db0945 固定版本的历史预检](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/scripts/check-rental-legacy-migrations.cjs)。原 MySQL 8.4 已归档，命令与结构参照仅用于核查该历史版本；当前 PostgreSQL 17 新装使用自己的空 schema 基线与原迁移账，不套用这组旧库材料。
 
 从与原镜像同版的备份恢复隔离库后，用[旧库预检](../../scripts/check-rental-legacy-migrations.cjs)识别已知的 260 或 263 条原迁移账。使用能够观察完整结构元数据的连接，采集期间停止结构变更。命令只读迁移账及 MySQL 结构；历史 B02 来源只读取数量。
 

@@ -3,6 +3,8 @@
  * Uses only loopback psql, never .env, an existing business DB or server control.
  * --native-stores keeps the original TS stores and a real prepared-SQL driver;
  * identity/grant/goal metadata remain explicit fixtures, not production authority.
+ * tests/helpers/mcp-native-source.cjs can prepare the explicitly selected
+ * independent source fixture from the owning packages in this worktree.
  * Every exit drops only this run's database and removes its own temporary files. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
@@ -346,6 +348,10 @@ async function verifyOriginalRequestParticipant(api, databases, grant, receipt) 
   const f = original.fixture(), now = new Date(), signal = new AbortController().signal;
   const options = { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 };
   await databases[0].$executeRaw`CREATE TABLE ai_task_original_requests ("id" VARCHAR(36) PRIMARY KEY, "scopeId" VARCHAR(36) NOT NULL, "recordJson" JSONB NOT NULL, CONSTRAINT original_fixture_scope UNIQUE ("scopeId", "id"))`;
+  // The current original repository checks the real turn association before
+  // accepting metadata. This unbound TEST input has no turn; query an actual
+  // empty source table rather than manufacture an empty ORM/SQL response.
+  await databases[0].$executeRaw`CREATE TABLE ai_conversation_turns ("conversationId" VARCHAR(36) NOT NULL, "scopeId" VARCHAR(36) NOT NULL, "ownerId" VARCHAR(36) NOT NULL, "originalRequestId" VARCHAR(36) NOT NULL, "capabilityCode" VARCHAR(64) NOT NULL, "capabilityVersion" VARCHAR(64) NOT NULL)`;
   await databases[0].$executeRaw`CREATE TABLE mcp_native_original_request_audit ("goalId" VARCHAR(36) PRIMARY KEY)`;
   await f.run(async current => {
     const context = { contractVersion: original.shared.AI_CONTRACT_DRAFT_VERSION, requestId: 'native-original-request', authorizedAt: now.toISOString(),
@@ -367,7 +373,15 @@ async function verifyOriginalRequestParticipant(api, databases, grant, receipt) 
     const forbidden = () => { throw Error('original request escaped caller-native metadata transaction'); };
     const repository = new PrismaOriginalRequestRepository({ $transaction: forbidden, aiScope: { findFirst: forbidden }, aiTask: { findFirst: forbidden }, aiTaskOriginalRequest: { findFirst: forbidden } }, currentAuthority, () => now);
     const nativeView = tx => ({
-      $queryRaw(query) { return tx.$queryRaw(query.strings, ...query.values); },
+      $queryRaw(query, ...values) {
+        if (Array.isArray(query)) return tx.$queryRaw(query, ...values);
+        // Official Prisma.sql carries ordinary strings, while a tagged call
+        // carries TemplateStringsArray. Preserve both original parameters and
+        // predicates in the same native prepared-statement transaction.
+        assert.ok(Array.isArray(query.strings) && Array.isArray(query.values));
+        const parts = [...query.strings]; Object.defineProperty(parts, 'raw', { value: [...query.strings] });
+        return tx.$queryRaw(parts, ...query.values);
+      },
       aiTaskOriginalRequest: { async findFirst({ where }) {
         const found = await tx.$queryRaw`SELECT "recordJson" FROM ai_task_original_requests WHERE "id" = ${where.id} AND "scopeId" = ${where.scopeId} AND ("recordJson" ->> 'audience') = ${where.audience} AND ("recordJson" ->> 'ownerKind') = ${where.ownerKind} AND ("recordJson" ->> 'ownerId') = ${where.ownerId}`;
         assert.ok(found.length <= 1); if (!found.length) return null;

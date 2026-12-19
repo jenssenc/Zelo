@@ -50,7 +50,7 @@ flowchart TD
 
 ### 核心工程边界
 
-- **零行业入侵与数据主权**：`platform-*` 与 `core-*` 不包含任何行业表（见[公共 schema](apps/platform-api/prisma/schema.prisma)），零 Core 即可独立编译、运行与源码导出。各 Core 独占自身 MySQL 表、SQL 迁移、计价／状态规则与写库事务。
+- **零行业入侵与数据主权**：`platform-*` 与 `core-*` 不包含任何行业表（见[公共 schema](apps/platform-api/prisma/schema.prisma)），零 Core 即可独立编译、运行与源码导出。各 Core 独占自身 PostgreSQL 表、SQL 迁移、计价／状态规则与写库事务。
 - **引用 ≠ 权限（`CoreObjectReference`）**：[`CoreObjectReference`](packages/core-contracts/src/reference.ts) 统一跨 Core 对象寻址，但不隐式放行权限。分析态跨 Core 候选线索只读隔离，确认后才沉淀为正式 `CollaborationMapping`；每次跨 Core 读取或事件交接均实时复核源与目标双侧的成员、对象及字段 ACL。
 - **刚性护栏内的两级规划**：Core 声明关键业务的刚性检查点（如拆单／建单前必经校验与人工审批），Runtime 在企业收紧后的模板策略内生成有界 DAG（`GoalSpec` → `PlanGraph`），异常变更时仅对未执行子图做局部重规划，原位冻结已提交收据。
 - **读写冷热分层与原收据对账**：`read / simulate / draft` 走只读快照与请求级 ACL 投影，保障连续查询与右侧成果区低延迟响应；`Proposal`、Model Gateway 预算单账与 Core `commit` 严格进入 Fencing 租约、CAS、载荷哈希审批绑定与幂等原收据核对（`unknown` 只查原收据，绝不盲目重发）。
@@ -58,7 +58,7 @@ flowchart TD
 
 ## 仓库目录结构
 
-技术栈：**TypeScript 5.9 · NestJS 10 · React 19 · Vite 8 · Tailwind CSS 4 · UIArc · Prisma 5.22 · MySQL 8.4**（npm workspaces）。
+技术栈：**TypeScript 5.9 · NestJS 10 · React 19 · Vite 8 · Tailwind CSS 4 · UIArc · Prisma 5.22 · PostgreSQL 17**（npm workspaces）。
 
 ```text
 apps/
@@ -77,15 +77,17 @@ clients/
   harness-plugin                     # 客户端 MCP / Harness 接入插件
 ```
 
+当前 PostgreSQL 交付采用 L1：公共服务、所选 Core 和可选 AI/MCP 共用宿主数据库及原事务。适用宿主可通过 PostgreSQL URL 选择独立空 schema。L2/L3 的分池与跨机能力归 UB-DND 另行交付；仅修改 URL 不能视为已实现这些隔离。
+
 模块入口：[Core 接入手册](packages/core-contracts/README.md) · [公共服务端](packages/platform-server/README.md) · [公共后台外壳](packages/platform-admin/README.md) · [可靠事件与自动化](packages/platform-server/src/modules/automation/README.md) · [通用业务构件](packages/platform-server/src/modules/business-components/README.md) · [AI Native 服务端](packages/ai-native-server/README.md) · [MCP 服务](packages/mcp-server/README.md)。
 
 ## 快速启动
 
-前置依赖：**Node.js >= 22.12** · **npm** · **MySQL 8.4**。
+前置依赖：**Node.js >= 22.12** · **npm** · **PostgreSQL 17**。
 
 ### 1. 启动零 Core 纯净底座
 
-准备独立空库（库名匹配 `zelo_platform_*`），在终端设置 `ZELO_PLATFORM_DATABASE_URL`、`AUTH_TOKEN_SECRET`（≥32 字节）与 `SEED_PLATFORM_PASSWORD`（≥8 位字母加数字）：
+准备 PostgreSQL 17 独立空库（库名匹配 `zelo_platform_*`），在终端设置 `ZELO_PLATFORM_DATABASE_URL`、`AUTH_TOKEN_SECRET`（≥32 字节）与 `SEED_PLATFORM_PASSWORD`（≥8 位字母加数字）。数据库 URL 使用 `postgresql://`；显式选择的 schema 也须为空：
 
 ```bash
 npm ci
