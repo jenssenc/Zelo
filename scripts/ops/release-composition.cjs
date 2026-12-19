@@ -312,7 +312,7 @@ function verifyDeployment(files, deployment, lock, capabilities, digests, phased
     requireEvidence(rentalRange && (!postgres || lock.cores[0].manifest.data.version === "0.2.0"
       && lock.platform.data.version === "0.2.0"), "v2 后置扩展不支持所选 Rental 或平台数据版本");
     const prerequisites = { core: { version: rentalRange,
-      migration: postgres ? { id: "rental.20261219000000-pg-initial", sha256: "12fecd82439ce6f2c18a72a326448046bb571255a753f9a65ef2e6b49368e799" }
+      migration: postgres ? { id: "rental.20261219000000-pg-initial", sha256: "ba367a7a49c15b151b0a771a06f51b88f7be0b61b6776370a207b84dee79283d" }
         : { id: "rental.20261119030000-initial", sha256: "59e69aadf4db0138561ec9233955941da32a2f27f576583bd7915b9f1a7d05ae" } },
       capability: { id: "ai-native", version: { minInclusive: ai.version, maxExclusive: fresh.extensionMaximum },
       migration: { id: ai.data.migrations[0].id, sha256: ai.data.migrations[0].sha256 } } };

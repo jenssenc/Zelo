@@ -43,7 +43,7 @@ export function aiNativeDataPrerequisites() {
 function releaseMetadata(contribution: AiNativeDataContribution) {
   return {
     id: "ai-native", version: AI_NATIVE_DATA_PACKAGE_VERSION,
-    compatibility: { platform: { minInclusive: "0.1.0", maxExclusive: "0.2.0" },
+    compatibility: { platform: { minInclusive: "0.2.0", maxExclusive: "0.4.0" },
       contract: { minInclusive: "0.1.1", maxExclusive: "0.2.0" } },
     runtime: { node: { minInclusive: "22.0.0", maxExclusive: "25.0.0" } },
     schema: AI_NATIVE_PRISMA_SCHEMA, data: contribution.data,

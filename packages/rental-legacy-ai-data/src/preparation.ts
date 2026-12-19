@@ -10,9 +10,9 @@ export const AI_NATIVE_DATA_PREREQUISITES = {
   database: "fresh-selected-host",
   platform: { models: 40, dataVersion: "0.2.0" },
   rental: { models: 121, dataVersion: "0.2.0",
-    schemaSha256: "0b13c2de791bcff077ad73ee00524cca62af003caa489252b1c284125904b8d6",
+    schemaSha256: "3f701d0ce2c800f975a6c27f7996ff0c5c8cc5f1da158e7ebcabbc66f1476328",
     migrationId: "rental.20261219000000-pg-initial",
-    migrationSha256: "12fecd82439ce6f2c18a72a326448046bb571255a753f9a65ef2e6b49368e799" }
+    migrationSha256: "ba367a7a49c15b151b0a771a06f51b88f7be0b61b6776370a207b84dee79283d" }
 } as const;
 
 export const AI_NATIVE_DATA_PREPARATION_GAPS = [

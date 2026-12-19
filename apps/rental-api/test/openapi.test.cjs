@@ -18,7 +18,7 @@ const { AI_NATIVE_DATA_FILES } = require("@rental-os/rental-legacy-ai-data/data"
 const { createAiNativeDataRelease } = require("@rental-os/rental-legacy-ai-data/data-package");
 const root = path.resolve(__dirname, "../../..");
 const source = { repository: "https://example.invalid/offline/package-fixture", commit: "a".repeat(40) };
-const host = { platform: "0.1.0", contract: "0.1.1", node: "22.12.0", capabilities: {} };
+const host = { platform: "0.2.0", contract: "0.1.1", node: "22.12.0", capabilities: {} };
 const read = file => fs.readFileSync(path.join(root, file));
 const hostContribution = createRentalHostOpenApiContribution();
 const platform = createPublicPlatformDataPlan();
@@ -115,7 +115,7 @@ test("相同清单但包字节被替换仍拒绝，旧路径许可不放宽摘�
 
 function aiFormatFixture() {
   const entries = ["data", "prisma-schema", "preparation", "data-package", "postgres-data"];
-  const metadata = { name: "@rental-os/rental-legacy-ai-data", version: "0.1.0", license: "MIT",
+  const metadata = { name: "@rental-os/rental-legacy-ai-data", version: "0.2.0", license: "MIT",
     exports: Object.fromEntries(entries.map(name => [`./${name}`, { types: `./dist/${name}.d.ts`, default: `./dist/${name}.js` }])) };
   const files = new Map([["package.json", Buffer.from(JSON.stringify(metadata))],
     ["README.md", Buffer.from("仅格式夹具，不代表已构建发行")], ["LICENSE", Buffer.from("MIT")],
@@ -132,16 +132,16 @@ function preparationInput() {
       sql: read(`apps/platform-api/${platform.data.migrations[index].file}`) })) };
 }
 
-test("同一准备入口按完整固定包选择 161/247 模型，58 份原 AI 迁移字节和顺序保持", () => {
+test("同一准备入口按完整固定包选择 196/282 模型，PG 17 单基线原 AI 迁移字节和顺序保持", () => {
   const base = createRentalDeploymentFiles(preparationInput()), ai = aiFormatFixture();
   const enabled = createRentalDeploymentFiles({ ...preparationInput(), ai });
   const schema = value => value.files.get("schema.prisma").toString("utf8");
-  assert.equal((schema(base).match(/^model /gm) || []).length, 161);
-  assert.equal((schema(enabled).match(/^model /gm) || []).length, 247);
+  assert.equal((schema(base).match(/^model /gm) || []).length, 196);
+  assert.equal((schema(enabled).match(/^model /gm) || []).length, 282);
   assert.equal(base.aiMode, "disabled"); assert.equal(base.lock.dataCapabilities, undefined);
   assert.equal(enabled.aiMode, "enabled"); assert.equal(enabled.status, "prepared"); assert.equal(enabled.deployment, "pending");
   assert.deepEqual(enabled.lock.dataCapabilities, [ai.release]);
-  assert.equal(ai.release.data.migrations.length, 58);
+  assert.equal(ai.release.data.migrations.length, 1);
   for (const migration of ai.release.data.migrations)
     assert.deepEqual(enabled.files.get(`migrations/platform-capability.${migration.id}/migration.sql`), ai.files.get(migration.file));
   assert.deepEqual(JSON.parse(enabled.files.get("core.deployment.lock.json")), enabled.lock);
@@ -160,7 +160,7 @@ test("AI 选择不接受仅材料清单、包替换、未知版本或错误前�
   const unknown = structuredClone(ai.release); unknown.id = "unknown-ai";
   assert.throws(() => prepare({ ...ai, release: unknown }));
   const wrongPlatform = preparationInput(); wrongPlatform.release = structuredClone(wrongPlatform.release);
-  wrongPlatform.release.data.version = "0.1.7";
+  wrongPlatform.release.data.version = "0.2.9";
   assert.throws(() => createRentalDeploymentFiles({ ...wrongPlatform, ai }), /底座发行数据/);
   assert.equal(createRentalDeploymentFiles(preparationInput()).deployment, "pending");
 });

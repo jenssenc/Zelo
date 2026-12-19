@@ -24,7 +24,7 @@ const packageFiles = ["package.json", "README.md", "LICENSE", ...PUBLIC_AI_DATA_
 
 function releaseMetadata(contribution: PublicAiDataContribution) {
   return { id: PUBLIC_AI_DATA_OWNER.id, version: PUBLIC_AI_DATA_PACKAGE_VERSION,
-    compatibility: { platform: { minInclusive: "0.1.0", maxExclusive: "0.2.0" },
+    compatibility: { platform: { minInclusive: "0.2.0", maxExclusive: "0.4.0" },
       contract: { minInclusive: "0.1.1", maxExclusive: "0.2.0" } },
     runtime: { node: { minInclusive: "22.0.0", maxExclusive: "25.0.0" } },
     schema: PUBLIC_AI_DATA_FILES[0], data: contribution.data, prerequisites: PUBLIC_AI_DATA_PREREQUISITES };
