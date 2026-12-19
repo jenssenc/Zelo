@@ -16,7 +16,7 @@ const coreId="example-tickets",permission=coreId+":records:read",kind="records.r
 const scope={tenantId:"t1",coreId};
 const scopeKey=crypto.createHash("sha256").update(require("@rental-os/core-host").coreBindingScopeKey(scope)).digest("hex");
 function request(principalKind,subjectId,overrides={}){return {principalKind,audience:principalKind==="client"?"client":principalKind==="service"?"service":"operator",
- tenantId:"t1",subjectId,coreId,operationId:"operation-1",kind,targetVersion:"0.1.0",payloadHash:platformBridgeSha256({input:"saved"}),scope,startsNewBusiness:true,...overrides};}
+ tenantId:"t1",subjectId,coreId,operationId:"operation-1",itemKey:"default",kind,targetVersion:"0.1.0",payloadHash:platformBridgeSha256({input:"saved"}),scope,startsNewBusiness:true,...overrides};}
 function user(id){return {id,tenantId:"t1",account:id,displayName:id,roleIds:["role-1"],scope:"operator",permissions:[permission],dataScope:"own",
  isActive:true,isSaasAdmin:false,isPlatformAdmin:false,mustChangePassword:false};}
 function denied(error){return error?.code==="denied";}

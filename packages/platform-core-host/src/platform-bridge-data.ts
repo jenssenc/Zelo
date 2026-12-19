@@ -29,7 +29,7 @@ import type { PlatformBridgeLeaseAuthority, PlatformBridgeAuthoritySnapshot } fr
 import { getPlatformBridgePrincipalContext, withPlatformBridgeAuthorization } from './platform-bridge-context';
 
 // Updated together with the immutable optional material; drift is refused before observation or deployment.
-const migrationSha256 = '0e16fdb206d5ea4ed725f539a17f63a9ef379f9dea19476f5e7f5c475f030886';
+const migrationSha256 = 'e2fc45cbdebf0def7dbb5725e605fc22351225d2ed48368dbaeec6124de4061f';
 export function readPlatformBridgeMigration() {
   const bytes = readFileSync(resolve(__dirname, '../migrations/001-platform-bridge.sql'));
   if (createHash('sha256').update(bytes).digest('hex') !== migrationSha256) throw new Error('platform_bridge_migration_changed');
@@ -107,10 +107,17 @@ export function createPlatformBridgeDataSource<Tx extends PlatformCoreTransactio
     const kind = (request as Partial<CoreExecutionLeaseRequest>).principalKind ?? getPlatformBridgePrincipalContext()?.principalKind
       ?? (getRequestIdentity()?.audience === 'client' ? 'client' : 'operator');
     if (kind !== 'operator' && kind !== 'client') throw new PlatformBridgeError('denied', '该事实须使用已登记的主体专属读口');
-    const source = kind === 'client' ? clientPrincipals : principals;
-    const actor = source.current();
-    if (actor.tenantId !== request.tenantId) throw new PlatformBridgeError('denied', '平台事实不属于当前经办人租户');
-    const original = writing ? await source.lock(tx, actor, actor.tenantId) : await source.lockRead(tx, actor);
+    // Keep each original audience paired with its own authority and typed principal.
+    const original = await (async () => {
+      if (kind === 'client') {
+        const actor = clientPrincipals.current();
+        if (actor.tenantId !== request.tenantId) throw new PlatformBridgeError('denied', '平台事实不属于当前经办人租户');
+        return writing ? clientPrincipals.lock(tx, actor, actor.tenantId) : clientPrincipals.lockRead(tx, actor);
+      }
+      const actor = principals.current();
+      if (actor.tenantId !== request.tenantId) throw new PlatformBridgeError('denied', '平台事实不属于当前经办人租户');
+      return writing ? principals.lock(tx, actor, actor.tenantId) : principals.lockRead(tx, actor);
+    })();
     if (original.user.isSaasAdmin || permissions.some(code => !hasEffectivePermission(original.user.permissions, code)))
       throw new PlatformBridgeError('denied', '当前经办人缺少登记操作权限');
     if (purpose !== 'original_receipt') {
@@ -194,12 +201,17 @@ export function createPlatformBridgeDataSource<Tx extends PlatformCoreTransactio
   const storedLease = async (tx: Tx, request: CoreExecutionLeaseRequest): Promise<CoreExecutionLease | undefined> => {
     const rows = await tx.$queryRaw<LeaseRow[]>(bound([
       'SELECT request, lease, "requestSha256" FROM "platform_execution_leases" WHERE "tenantId"=', ' AND "subjectId"=',
-      ' AND "principalKind"=', ' AND "audience"=', ' AND "coreId"=', ' AND "operationId"=', ' FOR UPDATE'],
-      request.tenantId, request.subjectId, request.principalKind, request.audience, request.coreId, request.operationId));
+      ' AND "principalKind"=', ' AND "audience"=', ' AND "coreId"=', ' AND "operationId"=', ' AND "itemKey"=', ' FOR UPDATE'],
+      request.tenantId, request.subjectId, request.principalKind, request.audience, request.coreId, request.operationId, request.itemKey));
     if (rows.length > 1) throw new PlatformBridgeError('operation_conflict', '原执行租约不唯一');
     if (!rows[0]) return;
     if (rows[0].requestSha256 !== platformBridgeSha256(request)) throw new PlatformBridgeError('operation_conflict', '原操作不能改变请求材料');
     const lease = CoreExecutionLeaseSchema.parse(rows[0].lease); validateSignature(lease, false);
+    if (lease.requestSha256 !== rows[0].requestSha256 || lease.scopeSha256 !== platformBridgeSha256(request.scope)
+      || ['tenantId','subjectId','principalKind','audience','coreId','operationId','kind','itemKey','targetVersion','payloadHash']
+        .some(key => lease[key as keyof CoreExecutionLease] !== request[key as keyof CoreExecutionLeaseRequest])
+      || platformBridgeSha256(CoreExecutionLeaseRequestSchema.parse(rows[0].request)) !== lease.requestSha256)
+      throw new PlatformBridgeError('operation_conflict', '原租约记录、项目或签名材料不匹配');
     return lease;
   };
   const writeLease = async (tx: Tx, request: CoreExecutionLeaseRequest, current: PlatformBridgeAuthoritySnapshot, previous?: CoreExecutionLease) => {
@@ -216,7 +228,7 @@ export function createPlatformBridgeDataSource<Tx extends PlatformCoreTransactio
     const at = now(), expires = Math.min(at + leaseMs, current.expiresAt ? Date.parse(current.expiresAt) : Infinity);
     if (!Number.isFinite(expires) || expires <= at) throw new PlatformBridgeError('lease_expired', '原主体授权已到期');
     const unsigned = { leaseId: randomUUID(), tenantId: request.tenantId, subjectId: request.subjectId,
-      principalKind: request.principalKind, audience: request.audience, coreId: request.coreId, operationId: request.operationId,
+      principalKind: request.principalKind, audience: request.audience, coreId: request.coreId, operationId: request.operationId, itemKey: request.itemKey,
       kind: request.kind, authorityRevision: current.authorityRevision, authorityEpoch, bindingRevision: current.bindingRevision,
       scopeSha256: platformBridgeSha256(request.scope), targetVersion: request.targetVersion, payloadHash: request.payloadHash,
       requestSha256: platformBridgeSha256(request), issuedAt: new Date(at).toISOString(), expiresAt: new Date(expires).toISOString(),
@@ -229,9 +241,9 @@ export function createPlatformBridgeDataSource<Tx extends PlatformCoreTransactio
         JSON.stringify(lease), new Date(lease.expiresAt), previous.leaseId, lease.requestSha256, previous.fencingToken));
       if (changed !== 1) throw new PlatformBridgeError('operation_conflict', '原租约续签代次变化');
     } else await tx.$executeRaw(bound([
-      'INSERT INTO "platform_execution_leases" ("leaseId","tenantId","subjectId","principalKind","audience","coreId","operationId","requestSha256","fencingToken","request","lease","expiresAt") VALUES (',
-      ',', ',', ',', ',', ',', ',', ',', ',', ',CAST(', ' AS JSONB),CAST(', ' AS JSONB),', ')'], lease.leaseId,
-      request.tenantId, request.subjectId, request.principalKind, request.audience, request.coreId, request.operationId,
+      'INSERT INTO "platform_execution_leases" ("leaseId","tenantId","subjectId","principalKind","audience","coreId","operationId","itemKey","requestSha256","fencingToken","request","lease","expiresAt") VALUES (',
+      ',', ',', ',', ',', ',', ',', ',', ',', ',', ',CAST(', ' AS JSONB),CAST(', ' AS JSONB),', ')'], lease.leaseId,
+      request.tenantId, request.subjectId, request.principalKind, request.audience, request.coreId, request.operationId, request.itemKey,
       lease.requestSha256, fencingToken, JSON.stringify(request), JSON.stringify(lease), new Date(lease.expiresAt)));
     return lease;
   };
@@ -290,7 +302,7 @@ export function createPlatformBridgeDataSource<Tx extends PlatformCoreTransactio
       } catch { throw new PlatformBridgeError('unknown', '原Core收据未核定，保留原操作键'); }
       if (observation.state !== 'not_recorded' || observation.tenantId !== parsed.tenantId || observation.subjectId !== parsed.subjectId
         || observation.principalKind !== parsed.principalKind || observation.audience !== parsed.audience
-        || observation.coreId !== parsed.coreId || observation.operationId !== parsed.operationId
+        || observation.coreId !== parsed.coreId || observation.operationId !== parsed.operationId || observation.itemKey !== parsed.itemKey
         || observation.requestSha256 !== previous.requestSha256 || observation.scopeSha256 !== previous.scopeSha256
         || observation.fencingToken !== previous.fencingToken || Date.parse(observation.observedAt) < Date.parse(previous.expiresAt))
         throw new PlatformBridgeError(observation.state === 'recorded' ? 'operation_conflict' : 'unknown', '原Core操作已记录或负观察不完整，先读取原收据');
@@ -317,6 +329,10 @@ export function createPlatformBridgeDataSource<Tx extends PlatformCoreTransactio
           || platformBridgeSha256(rows[0].lease) !== platformBridgeSha256(lease))
           throw new PlatformBridgeError('denied', '原执行租约收据或代次不匹配');
         const request = CoreExecutionLeaseRequestSchema.parse(rows[0].request);
+        if (platformBridgeSha256(request) !== lease.requestSha256 || platformBridgeSha256(request.scope) !== lease.scopeSha256
+          || ['tenantId','subjectId','principalKind','audience','coreId','operationId','kind','itemKey','targetVersion','payloadHash']
+            .some(key => lease[key as keyof CoreExecutionLease] !== request[key as keyof CoreExecutionLeaseRequest]))
+          throw new PlatformBridgeError('operation_conflict', '原签租约与所存请求材料不匹配');
         await withCurrentAuthority(tx, request, async current => {
           if (current.authorityRevision !== lease.authorityRevision || current.bindingRevision !== lease.bindingRevision)
             throw new PlatformBridgeError('version_conflict', '原权限或绑定代次变化');
@@ -354,8 +370,9 @@ export function createPlatformBridgeAuthorization(input: Pick<PlatformAuthServic
     const auth = principal.principalKind === 'client' ? ('client' in sources ? sources.client : undefined)
       : principal.audience === 'staff' ? ('staff' in sources ? sources.staff : undefined) : sources.operator;
     if (!auth) throw new PlatformBridgeError('denied', '原人类主体权威未装配');
+    const audience = principal.principalKind === 'client' ? 'client' : principal.audience === 'staff' ? 'staff' : 'operator';
     let context;
-    try { context = await auth.resolveAccessContext(authorization, { audience: principal.audience }); }
+    try { context = await auth.resolveAccessContext(authorization, { audience }); }
     catch (error) {
       if (error instanceof HttpException && [401, 403, 409].includes(error.getStatus()))
         throw new PlatformBridgeError('denied', '原Auth访问证明已失效');

@@ -13,11 +13,11 @@ const clone = value => structuredClone(value), sha = platformBridgeSha256;
 
 function signed(options = {}) {
   const request = CoreExecutionLeaseRequestSchema.parse({ tenantId: 'tenant-one', subjectId: 'subject-one', coreId: 'probe',
-    principalKind: 'operator', audience: 'operator', operationId: 'operation-one', kind: 'probe.update', targetVersion: '1.0.0',
+    principalKind: 'operator', audience: 'operator', operationId: 'operation-one', itemKey: 'default', kind: 'probe.update', targetVersion: '1.0.0',
     payloadHash: sha('payload-one'), scope: { tenantId: 'tenant-one', coreId: 'probe' }, startsNewBusiness: true, ...options.request });
   const now = Date.now(), unsigned = { leaseId: `lease-${request.operationId}-${options.fencingToken ?? 1}`,
     tenantId: request.tenantId, subjectId: request.subjectId, principalKind: request.principalKind, audience: request.audience,
-    coreId: request.coreId, operationId: request.operationId, kind: request.kind, targetVersion: request.targetVersion,
+    coreId: request.coreId, operationId: request.operationId, itemKey: request.itemKey, kind: request.kind, targetVersion: request.targetVersion,
     payloadHash: request.payloadHash, requestSha256: sha(request), authorityEpoch: 1,
     authorityRevision: sha({ request: request.operationId }), bindingRevision: 1, scopeSha256: sha(request.scope),
     issuedAt: new Date(now - 1).toISOString(), expiresAt: new Date(now + 20000).toISOString(), fencingToken: options.fencingToken ?? 1,
@@ -50,8 +50,8 @@ function store() {
       const inserting = text.startsWith('INSERT '); let map, id, record;
       if (text.includes('_lease_auth"')) { map = local.authority; id = key(inserting ? value.slice(0, 4) : value.slice(1)); record = { authorityEpoch: value[inserting ? 4 : 0] }; }
       else if (text.includes('_lease_binding"')) { map = local.binding; id = key(inserting ? value.slice(0, 2) : value.slice(1)); record = { bindingRevision: value[inserting ? 2 : 0] }; }
-      else if (text.includes('_lease_ops"')) { map = local.operation; id = key(inserting ? value.slice(0, 5) : value.slice(2));
-        record = inserting ? { requestSha256: value[5], scopeSha256: value[6], fencingToken: value[7], leaseSha256: value[8] }
+      else if (text.includes('_lease_ops"')) { map = local.operation; id = key(inserting ? value.slice(0, 6) : value.slice(2));
+        record = inserting ? { itemKey: value[5], requestSha256: value[6], scopeSha256: value[7], fencingToken: value[8], leaseSha256: value[9] }
           : { ...map.get(id), fencingToken: value[0], leaseSha256: value[1] }; }
       else throw Error('unregistered local metadata write');
       if (inserting && map.has(id)) { assert(text.includes('DO NOTHING')); return 0; }
@@ -70,7 +70,7 @@ function store() {
 function original(value, state, extra = {}) {
   return CoreOriginalLeaseObservationSchema.parse({ state, tenantId: value.request.tenantId, subjectId: value.request.subjectId,
     principalKind: value.request.principalKind, audience: value.request.audience, coreId: value.request.coreId,
-    operationId: value.request.operationId, requestSha256: sha(value.request), scopeSha256: sha(value.request.scope),
+    operationId: value.request.operationId, itemKey: value.request.itemKey, requestSha256: sha(value.request), scopeSha256: sha(value.request.scope),
     fencingToken: value.lease.fencingToken, observedAt: new Date().toISOString(), ...extra });
 }
 function observe(f, value, readOriginalIn) {
@@ -95,7 +95,8 @@ test('未知钥、错误签名与篡改签名字段在任何本地 SQL 前拒绝
 
 test('主体、原操作、版本、payload 与 scope/request 摘要必须匹配原签租约', async () => {
   const f = store(), proof = signed(); await f.verifier.prepare(proof.lease);
-  for (const request of [{ ...proof.request, operationId: 'other-operation' }, { ...proof.request, subjectId: 'other-subject' },
+  for (const request of [{ ...proof.request, operationId: 'other-operation' }, { ...proof.request, itemKey: 'other-item' },
+    { ...proof.request, subjectId: 'other-subject' },
     { ...proof.request, targetVersion: '2.0.0' }, { ...proof.request, payloadHash: sha('other-payload') },
     { ...proof.request, principalKind: 'client', audience: 'client' },
     { ...proof.request, scope: { ...proof.request.scope, container: { type: 'branch', id: 'other-scope' } } }])
@@ -120,6 +121,34 @@ test('同 operation 重签更高 token fence 旧签名，原 requestSha256 不�
   const changed = signed({ fencingToken: 3, request: { payloadHash: sha('changed') } });
   await assert.rejects(f.verifier.prepare(changed.lease), error => error.code === 'operation_conflict');
   await f.check(renewed.request, renewed.lease);
+});
+
+test('同 operation 不同 item 的 requestSHA 与围栏独立，只重签一项不 fence 另一项', async () => {
+  const f = store(), first = signed({ request: { itemKey: 'mapping-one:step.one' } }),
+    second = signed({ request: { itemKey: 'mapping-two:step.one', payloadHash: sha('second-target') }, fencingToken: 2 });
+  assert.equal(first.request.operationId, second.request.operationId); assert.notEqual(first.lease.requestSha256, second.lease.requestSha256);
+  await f.verifier.prepare(first.lease); await f.verifier.prepare(second.lease);
+  await f.check(first.request, first.lease); await f.check(second.request, second.lease);
+  const renewed = signed({ request: { itemKey: first.request.itemKey }, fencingToken: 3 });
+  await f.verifier.prepare(renewed.lease);
+  await assert.rejects(f.check(first.request, first.lease), error => error.code === 'version_conflict');
+  await f.check(renewed.request, renewed.lease); await f.check(second.request, second.lease);
+  const changed = signed({ request: { itemKey: second.request.itemKey, payloadHash: sha('changed-second-target') }, fencingToken: 4 });
+  await assert.rejects(f.verifier.prepare(changed.lease), error => error.code === 'operation_conflict');
+  await f.check(second.request, second.lease); assert.equal(f.state.operation.size, 2);
+});
+
+test('itemKey 无兼容默认：缺项、篡改签名、错item原请求与负观察均拒绝', async () => {
+  const f = store(), value = signed();
+  const { itemKey: requestItem, ...requestWithoutItem } = value.request, { itemKey: leaseItem, ...leaseWithoutItem } = value.lease;
+  assert.equal(requestItem, 'default'); assert.equal(leaseItem, 'default');
+  assert.throws(() => CoreExecutionLeaseRequestSchema.parse(requestWithoutItem));
+  assert.throws(() => CoreExecutionLeaseSchema.parse(leaseWithoutItem));
+  await assert.rejects(f.verifier.prepare({ ...value.lease, itemKey: 'other-item' }), error => error.code === 'denied');
+  await f.verifier.prepare(value.lease);
+  await assert.rejects(f.check({ ...value.request, itemKey: 'other-item' }, value.lease), error => error.code === 'operation_conflict');
+  f.state.clock = Date.parse(value.lease.expiresAt);
+  assert.equal((await observe(f, value, async () => original(value, 'not_recorded', { itemKey: 'other-item' }))).state, 'unknown');
 });
 
 test('更高主体 epoch 或范围 bindingRevision fence 旧租约，低水位不能回退', async () => {
@@ -180,7 +209,7 @@ test('续签负证明以 NOWAIT 锁原水位并核原 operations，时间取数�
   f.state.clock = Date.parse(value.lease.expiresAt);
   const result = await observe(f, value, read); CoreOriginalLeaseObservationSchema.parse(result);
   assert.equal(result.state, 'not_recorded'); assert.equal(result.observedAt, new Date(f.state.clock).toISOString());
-  assert.equal(result.requestSha256, sha(value.request)); assert.equal(result.scopeSha256, sha(value.request.scope));
+  assert.equal(result.itemKey, value.request.itemKey); assert.equal(result.requestSha256, sha(value.request)); assert.equal(result.scopeSha256, sha(value.request.scope));
   assert.equal(f.state.writes, writes); assert(f.state.trace.some(text => text.endsWith('FOR UPDATE NOWAIT')));
 });
 
@@ -191,6 +220,7 @@ test('未 prepare 的旧租约：表可读、DB过期与可信完整负观察共
   await assert.rejects(f.verifier.prepare(value.lease), error => error.code === 'lease_expired');
   await assert.rejects(f.check(value.request, value.lease), error => error.code === 'unknown');
   for (const evidence of [undefined, [], original(value, 'unknown'), original(value, 'not_recorded', { subjectId: 'other-subject' }),
+    original(value, 'not_recorded', { itemKey: 'other-item' }),
     original(value, 'not_recorded', { requestSha256: sha('other-request') }),
     original(value, 'not_recorded', { scopeSha256: sha('other-scope') }),
     original(value, 'not_recorded', { fencingToken: 2 })])
@@ -211,7 +241,7 @@ test('缺表、NOWAIT忙锁或恢复源未就绪均unknown，不能把无行误�
 test('已有原水位必须同时匹配request/scope/fencing/全签租约，冲突时不调用原结果读口', async () => {
   const f = store(), value = signed(); await f.verifier.prepare(value.lease); f.state.clock = Date.parse(value.lease.expiresAt);
   const [key, row] = [...f.state.operation][0]; let reads = 0;
-  for (const changed of [{ requestSha256: sha('other-request') }, { scopeSha256: sha('other-scope') },
+  for (const changed of [{ itemKey: 'other-item' }, { requestSha256: sha('other-request') }, { scopeSha256: sha('other-scope') },
     { fencingToken: 2 }, { leaseSha256: sha('other-signed-lease') }]) {
     f.state.operation.set(key, { ...row, ...changed });
     assert.equal((await observe(f, value, async () => { reads++; return original(value, 'not_recorded'); })).state, 'unknown');
@@ -230,7 +260,7 @@ test('完整可信 recorded 在旧租约到期前后都只返回原观察，不�
 
 test('续签观察先绑定完整原request与lease，scope/subject改变时不发SQL或调用来源', async () => {
   const f = store(), value = signed(); let reads = 0;
-  for (const request of [{ ...value.request, subjectId: 'other-subject' },
+  for (const request of [{ ...value.request, itemKey: 'other-item' }, { ...value.request, subjectId: 'other-subject' },
     { ...value.request, scope: { ...value.request.scope, container: { type: 'branch', id: 'other-scope' } } }]) {
     const result = await observeCoreLeaseOriginalForRenewal({ database: f.database, request, lease: value.lease,
       readOriginalIn: async () => { reads++; return original(value, 'not_recorded'); } });
@@ -244,6 +274,7 @@ test('DDL 仅 Core 控制水位，所有表/约束名称 ASCII<=63 且显式命�
     const ddl = postgresCoreLeaseWatermarkMigration(id), tables = [...ddl.matchAll(/CREATE TABLE "([^"]+)"/gu)];
     assert.equal(tables.length, 3); assert.doesNotMatch(ddl, /CREATE TABLE "(?:User|Tenant|Auth|platform_)/u);
     assert.doesNotMatch(ddl, /REFERENCES|\bpublic\./u);
+    assert.match(ddl, /PRIMARY KEY \("tenantId","subjectId","principalKind","audience","operationId","itemKey"\)/u);
     for (const match of [...tables, ...ddl.matchAll(/CONSTRAINT "([^"]+)"/gu)]) {
       assert.match(match[1], /^[a-z0-9_]+$/u); assert(Buffer.byteLength(match[1]) <= 63);
     }

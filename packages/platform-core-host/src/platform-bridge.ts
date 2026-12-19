@@ -13,7 +13,9 @@ export { createPlatformCollaborationFact, createPlatformCollaborationOutboxBridg
 export type { CoreCollaborationObjectReadPort, PlatformCollaborationLocator, PlatformCollaborationContext, PlatformCollaborationTarget } from './platform-collaboration-bridge';
 export { createPlatformOriginalReceiptFact, createPlatformCoreOriginalReader } from './platform-original-receipt';
 export { createPlatformLocalLeaseVerifier, postgresCoreLeaseWatermarkMigration, observeCoreLeaseOriginalForRenewal } from './platform-local-leases';
-export type { PlatformLocalLeaseVerifier } from './platform-local-leases';
+export type { PlatformLocalLeaseVerifier, CoreLeaseOriginalRenewalProof } from './platform-local-leases';
+export { createPlatformBridgeClientAuthority, createPlatformBridgeServiceAuthority, createPlatformBridgeAutomationAuthority } from './platform-bridge-authorities';
+export type { PlatformBridgeAuthoritySnapshot, PlatformBridgeLeaseAuthority, PlatformBridgeServiceConnection } from './platform-bridge-authorities';
 import {
   PLATFORM_BRIDGE_PROTOCOL, PlatformBridgeError, PlatformFactRequestSchema, CoreExecutionLeaseRequestSchema,
   CoreExecutionLeaseSchema, platformBridgeSha256, assertPlatformFactObservation,
@@ -62,7 +64,7 @@ export function assertCoreExecutionLease(request: CoreExecutionLeaseRequest, val
   const expected = CoreExecutionLeaseRequestSchema.parse(request), lease = CoreExecutionLeaseSchema.parse(value);
   if (lease.requestSha256 !== platformBridgeSha256(expected)
     || lease.scopeSha256 !== platformBridgeSha256(expected.scope)
-    || ['tenantId', 'subjectId', 'principalKind', 'audience', 'coreId', 'operationId', 'kind', 'targetVersion', 'payloadHash'].some(key =>
+    || ['tenantId', 'subjectId', 'principalKind', 'audience', 'coreId', 'operationId', 'kind', 'itemKey', 'targetVersion', 'payloadHash'].some(key =>
       lease[key as keyof typeof lease] !== expected[key as keyof typeof expected]))
     throw new PlatformBridgeError('operation_conflict', '执行租约与原请求不一致');
   return lease;

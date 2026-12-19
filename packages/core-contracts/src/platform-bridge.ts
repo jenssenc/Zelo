@@ -99,6 +99,8 @@ export function assertPlatformFactObservation<T>(request: PlatformFactRequest, v
 export const CoreExecutionLeaseRequestSchema = z.object({
   principalKind: PlatformBridgePrincipalKindSchema, audience: PlatformBridgeAudienceSchema,
   tenantId: identifier, subjectId: identifier, coreId: CoreIdSchema, operationId: identifier, kind: factId,
+  /** Stable original item (default for a single item); fanout never changes operationId or retries under a new item. */
+  itemKey: identifier,
   targetVersion: identifier, payloadHash: digest, scope: CoreScopeReferenceSchema, startsNewBusiness: z.boolean(),
   object: CoreObjectReferenceSchema.optional(),
   /** Original credential/connection/execution locators; the authority re-reads the originals, never trusts this as permission. */
@@ -116,7 +118,7 @@ export const CoreExecutionLeaseRequestSchema = z.object({
 export type CoreExecutionLeaseRequest = z.infer<typeof CoreExecutionLeaseRequestSchema>;
 export const CoreExecutionLeaseSchema = z.object({
   principalKind: PlatformBridgePrincipalKindSchema, audience: PlatformBridgeAudienceSchema,
-  leaseId: identifier, tenantId: identifier, subjectId: identifier, coreId: CoreIdSchema, operationId: identifier, kind: factId,
+  leaseId: identifier, tenantId: identifier, subjectId: identifier, coreId: CoreIdSchema, operationId: identifier, kind: factId, itemKey: identifier,
   authorityRevision: digest, authorityEpoch: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), scopeSha256: digest,
   bindingRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   targetVersion: identifier, payloadHash: digest, requestSha256: digest,
@@ -132,7 +134,7 @@ export type CoreExecutionLease = z.infer<typeof CoreExecutionLeaseSchema>;
 /** A trusted Core receipt reader must fence the previous local writer before proving not_recorded. */
 export const CoreOriginalLeaseObservationSchema = z.object({ state: z.enum(['recorded', 'not_recorded', 'unknown']),
   tenantId: identifier, subjectId: identifier, principalKind: PlatformBridgePrincipalKindSchema, audience: PlatformBridgeAudienceSchema,
-  coreId: CoreIdSchema, operationId: identifier, requestSha256: digest, scopeSha256: digest,
+  coreId: CoreIdSchema, operationId: identifier, itemKey: identifier, requestSha256: digest, scopeSha256: digest,
   fencingToken: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), observedAt: timestamp }).strict();
 export type CoreOriginalLeaseObservation = z.infer<typeof CoreOriginalLeaseObservationSchema>;
 export interface PlatformExecutionBridge extends PlatformFactBridge {

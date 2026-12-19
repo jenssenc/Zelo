@@ -1,4 +1,5 @@
-/** Core 本地的签名租约水位。锁外 prepare 只同步平台已签材料；checkIn 仅验签与本地 SQL。
+/** Core 本地的签名租约水位；原操作按 operationId/itemKey 分项围栏。
+ * 锁外 prepare 只同步平台已签材料；checkIn 仅验签与本地 SQL。
  * 无 RPC、身份表、业务结果账或默认允许；本地水位不是平台当前权限的替代来源。 */
 import { createHash, KeyObject, verify } from 'node:crypto';
 import { sqltag as sql } from '@prisma/client/runtime/library';
@@ -47,9 +48,10 @@ CREATE TABLE "${table.binding}" (
 CREATE TABLE "${table.operation}" (
   "tenantId" VARCHAR(191) NOT NULL, "subjectId" VARCHAR(191) NOT NULL,
   "principalKind" VARCHAR(16) NOT NULL, "audience" VARCHAR(16) NOT NULL, "operationId" VARCHAR(191) NOT NULL,
+  "itemKey" VARCHAR(191) NOT NULL,
   "requestSha256" VARCHAR(64) NOT NULL, "scopeSha256" VARCHAR(64) NOT NULL,
   "fencingToken" BIGINT NOT NULL, "leaseSha256" VARCHAR(64) NOT NULL,
-  CONSTRAINT "${table.stem}_lo_pk" PRIMARY KEY ("tenantId","subjectId","principalKind","audience","operationId"),
+  CONSTRAINT "${table.stem}_lo_pk" PRIMARY KEY ("tenantId","subjectId","principalKind","audience","operationId","itemKey"),
   CONSTRAINT "${table.stem}_lo_principal_ck" CHECK (${principal}),
   CONSTRAINT "${table.stem}_lo_fence_ck" CHECK ("fencingToken" BETWEEN 1 AND 9007199254740991),
   CONSTRAINT "${table.stem}_lo_hash_ck" CHECK ("requestSha256" ~ '^[a-f0-9]{64}$' AND
@@ -59,7 +61,7 @@ CREATE TABLE "${table.operation}" (
 
 type AuthorityRow = { authorityEpoch: bigint | number | string };
 type BindingRow = { bindingRevision: bigint | number | string };
-type OperationRow = { requestSha256: string; scopeSha256: string; fencingToken: bigint | number | string; leaseSha256: string };
+type OperationRow = { itemKey: string; requestSha256: string; scopeSha256: string; fencingToken: bigint | number | string; leaseSha256: string };
 const OPTIONS = { isolationLevel: 'Serializable' as const, maxWait: 2500 as const, timeout: 5000 as const };
 function integer(value: bigint | number | string): number {
   if (!['bigint', 'number', 'string'].includes(typeof value)
@@ -116,9 +118,9 @@ export function createPlatformLocalLeaseVerifier<Tx extends CoreHostSqlTransacti
     Object.assign(['SELECT "bindingRevision" FROM __LEASE_BINDING__ WHERE "tenantId"=', ' AND "scopeSha256"=',
       writing ? ' FOR UPDATE' : ' FOR SHARE'], { raw: [] }), lease.tenantId, lease.scopeSha256));
   const operationIn = async (tx: Tx, lease: CoreExecutionLease, writing: boolean) => one(await query<OperationRow[]>(tx,
-    Object.assign(['SELECT "requestSha256","scopeSha256","fencingToken","leaseSha256" FROM __LEASE_OPS__ WHERE "tenantId"=',
-      ' AND "subjectId"=', ' AND "principalKind"=', ' AND "audience"=', ' AND "operationId"=',
-      writing ? ' FOR UPDATE' : ' FOR SHARE'], { raw: [] }), lease.tenantId, lease.subjectId, lease.principalKind, lease.audience, lease.operationId));
+    Object.assign(['SELECT "itemKey","requestSha256","scopeSha256","fencingToken","leaseSha256" FROM __LEASE_OPS__ WHERE "tenantId"=',
+      ' AND "subjectId"=', ' AND "principalKind"=', ' AND "audience"=', ' AND "operationId"=', ' AND "itemKey"=',
+      writing ? ' FOR UPDATE' : ' FOR SHARE'], { raw: [] }), lease.tenantId, lease.subjectId, lease.principalKind, lease.audience, lease.operationId, lease.itemKey));
   return {
     async prepare(value) {
       const lease = signed(value), leaseSha256 = platformBridgeSha256(lease);
@@ -141,33 +143,33 @@ export function createPlatformLocalLeaseVerifier<Tx extends CoreHostSqlTransacti
         if (binding < lease.bindingRevision) await execute(tx,
           Object.assign(['UPDATE __LEASE_BINDING__ SET "bindingRevision"=', ' WHERE "tenantId"=', ' AND "scopeSha256"=', ''], { raw: [] }),
           lease.bindingRevision, lease.tenantId, lease.scopeSha256);
-        await execute(tx, Object.assign(['INSERT INTO __LEASE_OPS__ ("tenantId","subjectId","principalKind","audience","operationId","requestSha256","scopeSha256","fencingToken","leaseSha256") VALUES (',
-          ',', ',', ',', ',', ',', ',', ',', ',', ') ON CONFLICT ("tenantId","subjectId","principalKind","audience","operationId") DO NOTHING'], { raw: [] }),
-          lease.tenantId, lease.subjectId, lease.principalKind, lease.audience, lease.operationId, lease.requestSha256,
+        await execute(tx, Object.assign(['INSERT INTO __LEASE_OPS__ ("tenantId","subjectId","principalKind","audience","operationId","itemKey","requestSha256","scopeSha256","fencingToken","leaseSha256") VALUES (',
+          ',', ',', ',', ',', ',', ',', ',', ',', ',', ') ON CONFLICT ("tenantId","subjectId","principalKind","audience","operationId","itemKey") DO NOTHING'], { raw: [] }),
+          lease.tenantId, lease.subjectId, lease.principalKind, lease.audience, lease.operationId, lease.itemKey, lease.requestSha256,
           lease.scopeSha256, lease.fencingToken, leaseSha256);
         const original = await operationIn(tx, lease, true), fencing = integer(original.fencingToken);
-        if (original.requestSha256 !== lease.requestSha256 || original.scopeSha256 !== lease.scopeSha256)
-          throw new PlatformBridgeError('operation_conflict', '原 operationId 不能改变请求或范围材料');
+        if (original.itemKey !== lease.itemKey || original.requestSha256 !== lease.requestSha256 || original.scopeSha256 !== lease.scopeSha256)
+          throw new PlatformBridgeError('operation_conflict', '原 operationId/itemKey 不能改变请求或范围材料');
         if (fencing > lease.fencingToken || fencing === lease.fencingToken && original.leaseSha256 !== leaseSha256)
           throw new PlatformBridgeError('version_conflict', '原操作租约早于本地围栏或同代签名材料冲突');
         if (fencing < lease.fencingToken) await execute(tx,
           Object.assign(['UPDATE __LEASE_OPS__ SET "fencingToken"=', ',"leaseSha256"=', ' WHERE "tenantId"=',
-            ' AND "subjectId"=', ' AND "principalKind"=', ' AND "audience"=', ' AND "operationId"=', ''], { raw: [] }),
-          lease.fencingToken, leaseSha256, lease.tenantId, lease.subjectId, lease.principalKind, lease.audience, lease.operationId);
+            ' AND "subjectId"=', ' AND "principalKind"=', ' AND "audience"=', ' AND "operationId"=', ' AND "itemKey"=', ''], { raw: [] }),
+          lease.fencingToken, leaseSha256, lease.tenantId, lease.subjectId, lease.principalKind, lease.audience, lease.operationId, lease.itemKey);
         await liveIn(tx, lease);
       }, OPTIONS);
     },
     async checkIn(tx, value, original) {
       const request = CoreExecutionLeaseRequestSchema.parse(value), lease = signed(original);
       if (lease.requestSha256 !== platformBridgeSha256(request) || lease.scopeSha256 !== platformBridgeSha256(request.scope)
-        || ['tenantId','subjectId','principalKind','audience','coreId','operationId','kind','targetVersion','payloadHash']
+        || ['tenantId','subjectId','principalKind','audience','coreId','operationId','itemKey','kind','targetVersion','payloadHash']
           .some(key => lease[key as keyof CoreExecutionLease] !== request[key as keyof CoreExecutionLeaseRequest]))
         throw new PlatformBridgeError('operation_conflict', '原签租约与本次主体、范围或请求材料不一致');
       const authority = await authorityIn(tx, lease, false), binding = await bindingIn(tx, lease, false), operation = await operationIn(tx, lease, false);
       if (integer(authority.authorityEpoch) !== lease.authorityEpoch
         || integer(binding.bindingRevision) !== lease.bindingRevision || integer(operation.fencingToken) !== lease.fencingToken)
         throw new PlatformBridgeError('version_conflict', '原租约不满足 Core 本地单调水位');
-      if (operation.requestSha256 !== lease.requestSha256 || operation.scopeSha256 !== lease.scopeSha256
+      if (operation.itemKey !== lease.itemKey || operation.requestSha256 !== lease.requestSha256 || operation.scopeSha256 !== lease.scopeSha256
         || operation.leaseSha256 !== platformBridgeSha256(lease))
         throw new PlatformBridgeError('operation_conflict', 'Core 原操作的材料或租约签名已变化');
       await liveIn(tx, lease);
@@ -179,7 +181,7 @@ export type CoreLeaseOriginalRenewalProof = CoreOriginalLeaseObservation;
 
 /** 可信 Core 原结果读口提供明确的负观察，不能把空数组/undefined 或 TTL 当成未执行。
  * readOriginalIn 的 not_recorded 表示原 operations 可读且水位恢复对账已完成；恢复未就绪须返回 unknown。
- * 已有水位以 NOWAIT 排除活跃旧 writer；无行只有在表可读且数据库确认旧租约过期时才可形成负证明。
+ * 已有 operationId/itemKey 水位以 NOWAIT 排除活跃旧 writer；无行只有在表可读且数据库确认旧租约过期时才可形成负证明。
  * 平台仍须另行验原签名、当前权威并决定是否续签；unknown 的节点时间不充当数据库证明。 */
 export async function observeCoreLeaseOriginalForRenewal<Tx extends CoreHostSqlTransaction>(input: {
   database: Pick<PostgresCoreOutboxDatabase<Tx>, '$transaction'>;
@@ -188,23 +190,23 @@ export async function observeCoreLeaseOriginalForRenewal<Tx extends CoreHostSqlT
 }): Promise<CoreOriginalLeaseObservation> {
   const request = CoreExecutionLeaseRequestSchema.parse(input.request), lease = CoreExecutionLeaseSchema.parse(input.lease);
   const identity = { tenantId: request.tenantId, subjectId: request.subjectId, principalKind: request.principalKind,
-    audience: request.audience, coreId: request.coreId, operationId: request.operationId,
+    audience: request.audience, coreId: request.coreId, operationId: request.operationId, itemKey: request.itemKey,
     requestSha256: platformBridgeSha256(request), scopeSha256: platformBridgeSha256(request.scope), fencingToken: lease.fencingToken };
   const unknown = (observedAt = new Date().toISOString()): CoreOriginalLeaseObservation => ({ ...identity, state: 'unknown', observedAt });
   if (lease.requestSha256 !== platformBridgeSha256(request) || lease.scopeSha256 !== platformBridgeSha256(request.scope)
-    || ['tenantId','subjectId','principalKind','audience','coreId','operationId','kind','targetVersion','payloadHash']
+    || ['tenantId','subjectId','principalKind','audience','coreId','operationId','itemKey','kind','targetVersion','payloadHash']
       .some(key => lease[key as keyof CoreExecutionLease] !== request[key as keyof CoreExecutionLeaseRequest])
     || typeof input.readOriginalIn !== 'function') return unknown();
   const operation = '"' + names(request.coreId).operation + '"';
   try {
     return await input.database.$transaction(async tx => {
-      const prefix = `SELECT "requestSha256","scopeSha256","fencingToken","leaseSha256" FROM ${operation} WHERE "tenantId"=`;
+      const prefix = `SELECT "itemKey","requestSha256","scopeSha256","fencingToken","leaseSha256" FROM ${operation} WHERE "tenantId"=`;
       const rows = await tx.$queryRaw<OperationRow[]>(sql(Object.assign([prefix, ' AND "subjectId"=',
-        ' AND "principalKind"=', ' AND "audience"=', ' AND "operationId"=', ' FOR UPDATE NOWAIT'], { raw: [] }),
-        lease.tenantId, lease.subjectId, lease.principalKind, lease.audience, lease.operationId));
+        ' AND "principalKind"=', ' AND "audience"=', ' AND "operationId"=', ' AND "itemKey"=', ' FOR UPDATE NOWAIT'], { raw: [] }),
+        lease.tenantId, lease.subjectId, lease.principalKind, lease.audience, lease.operationId, lease.itemKey));
       if (!Array.isArray(rows) || rows.length > 1) return unknown();
       const watermark = rows[0];
-      if (watermark && (watermark.requestSha256 !== lease.requestSha256 || watermark.scopeSha256 !== lease.scopeSha256
+      if (watermark && (watermark.itemKey !== lease.itemKey || watermark.requestSha256 !== lease.requestSha256 || watermark.scopeSha256 !== lease.scopeSha256
         || integer(watermark.fencingToken) !== lease.fencingToken || watermark.leaseSha256 !== platformBridgeSha256(lease)))
         return unknown();
       // A readable empty watermark set differs from a missing table. An expired lease cannot subsequently

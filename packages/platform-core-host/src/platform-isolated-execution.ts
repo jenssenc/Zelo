@@ -49,7 +49,8 @@ export function createPlatformIsolatedCoreExecution<Tx extends CoreHostSqlTransa
           else { await work(tx, lease); proof = await input.readOriginalIn(tx, parsed); }
           proof = original(parsed, proof);
           const event = input.outboxForOriginal(proof);
-          if (event.tenantId !== parsed.tenantId || event.coreId !== parsed.coreId || event.operationId !== parsed.operationId)
+          if (event.tenantId !== parsed.tenantId || event.coreId !== parsed.coreId || event.operationId !== parsed.operationId
+            || event.itemKey !== parsed.itemKey)
             throw new PlatformBridgeError('operation_conflict', '本地Outbox不属于同一原Core操作');
           const appended = await input.outbox.appendIn(tx, event);
           if (appended.event.operationReceiptReference !== proof.receiptReference)

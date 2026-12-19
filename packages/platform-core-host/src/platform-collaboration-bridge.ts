@@ -106,7 +106,7 @@ export function createPlatformCollaborationOutboxBridge(input: {
         return { state: 'unknown', code: 'current_mapping_or_source_changed' };
       const leaseRequest = CoreExecutionLeaseRequestSchema.parse({ tenantId: event.tenantId, subjectId: locator.subjectId,
         principalKind: locator.principalKind ?? 'operator', audience: locator.audience ?? 'operator',
-        coreId: locator.targetCoreId, operationId: event.operationId, kind: step.action.id,
+        coreId: locator.targetCoreId, operationId: event.operationId, itemKey: event.itemKey, kind: step.action.id,
         targetVersion: definition.target.implementationVersion, payloadHash: locator.targetPayloadHash,
         scope: { tenantId: mapping.tenantId, coreId: mapping.target.coreId, ...(mapping.target.container ? { container: mapping.target.container } : {}) },
         object: mapping.target, authorityReference: { ...locator.authorityReference, sourceKey: observation.sha256,
@@ -133,7 +133,7 @@ export function createPlatformCollaborationOutboxBridge(input: {
   };
 }
 
-/** Target uses its own original local receipt and domain writer; both bridge checks are enforced immediately before commit. */
+/** Target reads remote facts before taking Core locks; its transaction checks only signed local watermarks and original receipts. */
 export function createPlatformCollaborationTarget<Tx extends CoreHostSqlTransaction>(input: {
   coreId: string; database: PostgresCoreOutboxDatabase<Tx>;
   local: PlatformLocalLeaseVerifier<Tx>;
@@ -141,25 +141,53 @@ export function createPlatformCollaborationTarget<Tx extends CoreHostSqlTransact
   writeIn(tx: Tx, event: Readonly<PostgresCoreOutboxEvent>, context: PlatformCollaborationContext): Promise<void>;
   readOriginal(event: Readonly<PostgresCoreOutboxEvent>, bridge: PlatformExecutionBridge, signal: AbortSignal): Promise<PostgresCoreOutboxDeliveryReceipt | undefined>;
 }): PlatformCollaborationTarget {
+  const boundContext = (event: Readonly<PostgresCoreOutboxEvent>, context: PlatformCollaborationContext) => {
+    assertPlatformFactObservation(context.request, context.observation);
+    const current = contextSchema.parse(context.observation.value), request = CoreExecutionLeaseRequestSchema.parse(context.leaseRequest);
+    const step = current.definition?.steps.find(value => value.id === context.stepId);
+    if (!current.mapping?.active || !current.definition || !step
+      || platformBridgeSha256(current.mapping) !== platformBridgeSha256(context.mapping)
+      || platformBridgeSha256(current.definition) !== platformBridgeSha256(context.definition)
+      || current.subjectId !== request.subjectId || current.mapping.tenantId !== event.tenantId
+      || current.mapping.source.coreId !== event.coreId || current.mapping.target.coreId !== input.coreId
+      || step.action.coreId !== input.coreId || request.coreId !== input.coreId || request.tenantId !== event.tenantId
+      || request.operationId !== event.operationId || request.itemKey !== event.itemKey || context.lease.itemKey !== event.itemKey
+      || request.kind !== step.action.id
+      || request.targetVersion !== current.definition.target.implementationVersion
+      || !request.object || platformBridgeSha256(request.object) !== platformBridgeSha256(current.mapping.target)
+      || platformBridgeSha256(request.scope) !== platformBridgeSha256({ tenantId: current.mapping.tenantId, coreId: input.coreId,
+        ...(current.mapping.target.container ? { container: current.mapping.target.container } : {}) })
+      || request.authorityReference?.sourceKey !== context.observation.sha256
+      || request.authorityReference?.eventId !== event.eventId || request.authorityReference?.stepId !== context.stepId
+      || context.request.fact !== fact || context.request.coreId !== input.coreId
+      || context.request.targetVersion !== request.targetVersion
+      || platformBridgeSha256(context.request.parameters) !== platformBridgeSha256([event.tenantId, current.mapping.id, context.stepId, current.subjectId]))
+      throw new PlatformBridgeError('version_conflict', '目标上下文须绑定当前映射、步骤与签名租约材料');
+    return platformBridgeSha256({ request: context.request, observation: context.observation, mapping: context.mapping,
+      definition: context.definition, stepId: context.stepId, lease: context.lease, leaseRequest: context.leaseRequest,
+      event: { eventId: event.eventId, tenantId: event.tenantId, coreId: event.coreId, operationId: event.operationId,
+        kind: event.kind, itemKey: event.itemKey, payloadHash: event.payloadHash } });
+  };
   return { readOriginal: input.readOriginal,
     async commit(event, context, signal) {
       if (context.mapping.target.coreId !== input.coreId || context.lease.coreId !== input.coreId
         || context.lease.operationId !== event.operationId || context.mapping.tenantId !== event.tenantId)
         throw new PlatformBridgeError('denied', '目标Core或原操作不一致');
+      const contextSha256 = boundContext(event, context);
       await context.bridge.revalidate(context.request, context.observation);
       await context.bridge.revalidateLease(context.lease);
       await input.local.prepare(context.lease);
       return input.database.$transaction(async tx => {
         if (signal.aborted) throw new PlatformBridgeError('unknown', '目标消费已中断');
-        assertPlatformFactObservation(context.request, context.observation);
+        if (boundContext(event, context) !== contextSha256) throw new PlatformBridgeError('version_conflict', '目标提交材料在持锁前变化');
         await input.local.checkIn(tx, context.leaseRequest, context.lease);
         let receipt = await input.readOriginalIn(tx, event, context.stepId);
         if (!receipt) { await input.writeIn(tx, event, context); receipt = await input.readOriginalIn(tx, event, context.stepId); }
         if (!receipt || receipt.eventId !== event.eventId || receipt.operationId !== event.operationId
           || receipt.tenantId !== event.tenantId || receipt.coreId !== event.coreId || receipt.kind !== event.kind
-          || receipt.payloadHash !== event.payloadHash || !receipt.receiptReference)
+          || receipt.itemKey !== event.itemKey || receipt.payloadHash !== event.payloadHash || !receipt.receiptReference)
           throw new PlatformBridgeError('unknown', '目标原收据尚未核定');
-        assertPlatformFactObservation(context.request, context.observation);
+        if (boundContext(event, context) !== contextSha256) throw new PlatformBridgeError('version_conflict', '目标提交材料在事务内变化');
         await input.local.checkIn(tx, context.leaseRequest, context.lease);
         return receipt;
       }, { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 });

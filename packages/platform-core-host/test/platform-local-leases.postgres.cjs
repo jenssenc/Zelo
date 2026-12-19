@@ -28,10 +28,10 @@ function execute(sql, database = 'postgres') {
 }
 function proof(extra = {}) {
   const request = CoreExecutionLeaseRequestSchema.parse({ tenantId: 'tenant-one', subjectId: 'subject-one', coreId: 'probe',
-    principalKind: 'operator', audience: 'operator', operationId: 'operation-one', kind: 'probe.update', targetVersion: '1.0.0',
+    principalKind: 'operator', audience: 'operator', operationId: 'operation-one', itemKey: 'default', kind: 'probe.update', targetVersion: '1.0.0',
     payloadHash: sha('payload'), scope: { tenantId: 'tenant-one', coreId: 'probe' }, startsNewBusiness: true, ...extra.request });
   const at = Date.now(), unsigned = { leaseId: randomUUID(), tenantId: request.tenantId, subjectId: request.subjectId,
-    coreId: request.coreId, principalKind: request.principalKind, audience: request.audience, operationId: request.operationId,
+    coreId: request.coreId, principalKind: request.principalKind, audience: request.audience, operationId: request.operationId, itemKey: request.itemKey,
     kind: request.kind, targetVersion: request.targetVersion, payloadHash: request.payloadHash,
     authorityEpoch: 1, authorityRevision: sha({ operationId: request.operationId }), bindingRevision: 1,
     scopeSha256: sha(request.scope), requestSha256: sha(request), issuedAt: new Date(at - 1).toISOString(),
@@ -80,21 +80,21 @@ async function run() {
     const check = (database, verifier, value) => database.$transaction(tx => verifier.checkIn(tx, value.request, value.lease), options);
     execute(`CREATE TABLE "probe_original_operations" (
       "tenantId" TEXT NOT NULL, "subjectId" TEXT NOT NULL, "principalKind" TEXT NOT NULL, "audience" TEXT NOT NULL,
-      "operationId" TEXT NOT NULL, "requestSha256" TEXT NOT NULL, "scopeSha256" TEXT NOT NULL,
+      "operationId" TEXT NOT NULL, "itemKey" TEXT NOT NULL, "requestSha256" TEXT NOT NULL, "scopeSha256" TEXT NOT NULL,
       "fencingToken" BIGINT NOT NULL, "receiptReference" TEXT NOT NULL,
-      CONSTRAINT "probe_original_operations_pkey" PRIMARY KEY ("tenantId","subjectId","principalKind","audience","operationId")
+      CONSTRAINT "probe_original_operations_pkey" PRIMARY KEY ("tenantId","subjectId","principalKind","audience","operationId","itemKey")
     );`, databaseName);
     let sourceReady = true;
     const readOriginalIn = async (tx, request, lease) => {
       const observation = state => CoreOriginalLeaseObservationSchema.parse({ state, tenantId: request.tenantId,
         subjectId: request.subjectId, principalKind: request.principalKind, audience: request.audience,
-        coreId: request.coreId, operationId: request.operationId, requestSha256: sha(request), scopeSha256: sha(request.scope),
+        coreId: request.coreId, operationId: request.operationId, itemKey: request.itemKey, requestSha256: sha(request), scopeSha256: sha(request.scope),
         fencingToken: lease.fencingToken, observedAt: new Date().toISOString() });
       if (!sourceReady) return observation('unknown');
       const rows = await tx.$queryRaw(sql`SELECT "requestSha256","scopeSha256","fencingToken","receiptReference"
         FROM "probe_original_operations" WHERE "tenantId"=${request.tenantId} AND "subjectId"=${request.subjectId}
         AND "principalKind"=${request.principalKind} AND "audience"=${request.audience}
-        AND "operationId"=${request.operationId} FOR SHARE`);
+        AND "operationId"=${request.operationId} AND "itemKey"=${request.itemKey} FOR SHARE`);
       if (!rows.length) return observation('not_recorded');
       if (rows.length !== 1 || rows[0].requestSha256 !== sha(request) || rows[0].scopeSha256 !== sha(request.scope)
         || Number(rows[0].fencingToken) !== lease.fencingToken || !rows[0].receiptReference) return observation('unknown');
@@ -108,6 +108,18 @@ async function run() {
     const renewed = proof({ lease: { fencingToken: 2 } }); await second.prepare(renewed.lease);
     await assert.rejects(check(firstDatabase, first, original), error => error.code === 'version_conflict');
     await check(firstDatabase, first, renewed);
+    const itemOne = proof({ request: { operationId: 'shared-operation', itemKey: 'mapping-one:step.one' }, lease: { fencingToken: 101 } }),
+      itemTwo = proof({ request: { operationId: 'shared-operation', itemKey: 'mapping-two:step.one', payloadHash: sha('second-target') },
+        lease: { fencingToken: 102 } });
+    assert.equal(itemOne.request.operationId, itemTwo.request.operationId); assert.notEqual(itemOne.lease.requestSha256, itemTwo.lease.requestSha256);
+    await first.prepare(itemOne.lease); await second.prepare(itemTwo.lease);
+    await check(secondDatabase, second, itemOne); await check(firstDatabase, first, itemTwo);
+    const renewedItem = proof({ request: { operationId: itemOne.request.operationId, itemKey: itemOne.request.itemKey }, lease: { fencingToken: 103 } });
+    await second.prepare(renewedItem.lease);
+    await assert.rejects(check(firstDatabase, first, itemOne), error => error.code === 'version_conflict');
+    await check(firstDatabase, first, renewedItem); await check(secondDatabase, second, itemTwo);
+    await assert.rejects(check(firstDatabase, first, { request: { ...renewedItem.request, itemKey: itemTwo.request.itemKey },
+      lease: renewedItem.lease }), error => error.code === 'operation_conflict');
     const authority = proof({ request: { operationId: 'authority-change' }, lease: { authorityEpoch: 2 } }); await first.prepare(authority.lease);
     await assert.rejects(check(secondDatabase, second, renewed), error => error.code === 'version_conflict');
     const binding = proof({ request: { operationId: 'binding-change' }, lease: { authorityEpoch: 2, bindingRevision: 2 } }); await first.prepare(binding.lease);
@@ -126,6 +138,8 @@ async function run() {
       await second.checkIn(tx, expiring.request, expiring.lease);
     }, options), error => error.code === 'lease_expired');
     assert.equal((await observe(expiring)).state, 'not_recorded');
+    assert.equal((await observeCoreLeaseOriginalForRenewal({ database: secondDatabase, request: expiring.request, lease: expiring.lease,
+      readOriginalIn: async (tx, request, lease) => ({ ...await readOriginalIn(tx, request, lease), itemKey: 'other-item' }) })).state, 'unknown');
     const at = Date.now(), unprepared = proof({ request: { operationId: 'never-prepared' }, lease: { authorityEpoch: 2, bindingRevision: 2,
       issuedAt: new Date(at - 3000).toISOString(), expiresAt: new Date(at - 1000).toISOString() } });
     assert.equal((await observe(unprepared)).state, 'not_recorded');
@@ -134,16 +148,17 @@ async function run() {
     const operationTable = [...ddl.matchAll(/CREATE TABLE "([^"]+)"/gu)].at(-1)[1];
     await firstDatabase.$transaction(async tx => {
       await tx.$queryRaw(Object.assign([`SELECT "fencingToken" FROM "${operationTable}" WHERE "tenantId"=`,
-        ' AND "subjectId"=', ' AND "principalKind"=', ' AND "audience"=', ' AND "operationId"=', ' FOR SHARE'], { raw: [] }),
-      expiring.lease.tenantId, expiring.lease.subjectId, expiring.lease.principalKind, expiring.lease.audience, expiring.lease.operationId);
+        ' AND "subjectId"=', ' AND "principalKind"=', ' AND "audience"=', ' AND "operationId"=', ' AND "itemKey"=', ' FOR SHARE'], { raw: [] }),
+      expiring.lease.tenantId, expiring.lease.subjectId, expiring.lease.principalKind, expiring.lease.audience, expiring.lease.operationId, expiring.lease.itemKey);
       assert.equal((await observe(expiring)).state, 'unknown');
     }, options);
     await firstDatabase.$transaction(tx => tx.$executeRaw(sql`INSERT INTO "probe_original_operations"
-      ("tenantId","subjectId","principalKind","audience","operationId","requestSha256","scopeSha256","fencingToken","receiptReference")
+      ("tenantId","subjectId","principalKind","audience","operationId","itemKey","requestSha256","scopeSha256","fencingToken","receiptReference")
       VALUES (${expiring.request.tenantId},${expiring.request.subjectId},${expiring.request.principalKind},${expiring.request.audience},
-        ${expiring.request.operationId},${sha(expiring.request)},${sha(expiring.request.scope)},${expiring.lease.fencingToken},${'original-receipt'})`), options);
+        ${expiring.request.operationId},${expiring.request.itemKey},${sha(expiring.request)},${sha(expiring.request.scope)},${expiring.lease.fencingToken},${'original-receipt'})`), options);
     assert.equal((await observe(expiring)).state, 'recorded');
     result = { postgres: version, coreTables: tables, states: ['same-epoch-operations-independent','renewal-fenced',
+      'same-operation-items-independent','renew-one-item-only-fences-it','wrong-item-request-and-negative-proof-rejected',
       'authority-and-binding-monotonic','request-material-immutable','database-clock-expired',
       'expired-unprepared-original-not-recorded','source-not-ready-unknown','busy-local-writer-unknown','original-recorded'],
       transactions: firstDatabase.stats().transactions + secondDatabase.stats().transactions };

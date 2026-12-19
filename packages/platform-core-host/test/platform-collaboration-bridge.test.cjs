@@ -41,20 +41,21 @@ function metadata() {
 
 function orchestration(options = {}) {
   const initial = metadata(), state = { ...initial, sourceSha256: platformBridgeSha256(initial.sourceObservation),
-    now: Date.now(), delegate: true, receiptRead: true, leaseRevision: 1, trace: [], issued: new Map(),
+    now: Date.now(), delegate: true, receiptRead: true, leaseRevision: 1, trace: [], issued: new Map(), issuedItems: new Map(),
+    globalFencing: 0, mappings: new Map(),
     receipts: new Map(), writes: 0, commits: 0, reads: 0, coreTransactions: 0, activeCore: null,
     localEpoch: 0, localBinding: 0, localFencing: new Map(),
     afterWrite: options.afterWrite, receiptTransform: options.receiptTransform };
-  const contextValue = () => ({ mapping: clone(state.mapping), definition: clone(state.definition),
+  const contextValue = request => ({ mapping: clone(state.mappings.get(request.parameters[1]) ?? state.mapping), definition: clone(state.definition),
     subjectId: 'user-one', sourceSha256: state.sourceSha256 });
   const backend = {
     async read(request) {
       assert.equal(state.activeCore, null, 'platform/RPC read must run before the Core transaction');
       state.trace.push('platform.current'); state.reads++;
       assert.equal(request.fact, 'platform.collaboration.current');
-      assert.deepEqual(request.parameters, ['tenant-one', 'mapping-one', 'step.one', 'user-one']);
+      assert.deepEqual(request.parameters, ['tenant-one', state.mappings.has(request.parameters[1]) ? request.parameters[1] : 'mapping-one', 'step.one', 'user-one']);
       if (!state.delegate) throw new PlatformBridgeError('denied', 'metadata 当前委托已撤回');
-      const value = contextValue();
+      const value = contextValue(request);
       return { protocol: PLATFORM_BRIDGE_PROTOCOL, targetVersion: request.targetVersion,
         requestSha256: platformBridgeSha256(request), sha256: platformBridgeSha256(value),
         observedAt: new Date(state.now).toISOString(), value };
@@ -69,17 +70,27 @@ function orchestration(options = {}) {
       assert.equal(state.activeCore, null, 'lease issuance cannot run inside the Core transaction');
       state.trace.push('lease.issue'); const request = CoreExecutionLeaseRequestSchema.parse(value);
       assert.equal(request.operationId, state.event.operationId); assert.equal(request.subjectId, 'user-one');
+      assert.equal(typeof request.itemKey, 'string'); assert(request.itemKey.length);
       assert.equal(request.coreId, 'crm'); assert.equal(request.kind, 'crm.follow-up');
       assert.equal(request.payloadHash, platformBridgeSha256({ task: 'original-target' }));
       if (!state.delegate) throw new PlatformBridgeError('denied', 'metadata 当前委托已撤回');
-      const lease = CoreExecutionLeaseSchema.parse({ leaseId: 'metadata-lease', tenantId: request.tenantId,
+      const originalKey = JSON.stringify([request.tenantId,request.subjectId,request.principalKind,request.audience,request.coreId,request.operationId,request.itemKey]);
+      const existing = state.issuedItems.get(originalKey);
+      if (existing) {
+        if (existing.requestSha256 !== platformBridgeSha256(request)) throw new PlatformBridgeError('operation_conflict', 'metadata 原item不可改变签租约材料');
+        return clone(state.issued.get(existing.leaseId).lease);
+      }
+      const mapping = [...state.mappings.values()].find(value =>
+        value.target.objectId === request.object.objectId) ?? state.mapping;
+      const lease = CoreExecutionLeaseSchema.parse({ leaseId: 'metadata-lease-' + (++state.globalFencing), tenantId: request.tenantId,
         principalKind: request.principalKind, audience: request.audience, authorityEpoch: state.leaseRevision,
-        subjectId: request.subjectId, coreId: request.coreId, operationId: request.operationId, kind: request.kind,
+        subjectId: request.subjectId, coreId: request.coreId, operationId: request.operationId, itemKey: request.itemKey, kind: request.kind,
         authorityRevision: platformBridgeSha256({ delegate: state.delegate, revision: state.leaseRevision }),
-        bindingRevision: state.mapping.revision, targetVersion: request.targetVersion, payloadHash: request.payloadHash,
+        bindingRevision: mapping.revision, targetVersion: request.targetVersion, payloadHash: request.payloadHash,
         requestSha256: platformBridgeSha256(request), scopeSha256: platformBridgeSha256(request.scope), issuedAt: new Date(state.now).toISOString(),
-        expiresAt: new Date(state.now + 5000).toISOString(), fencingToken: 1, keyId: 'metadata-key', signature: 'f'.repeat(128) });
-      state.issued.set(lease.leaseId, { lease: clone(lease), revision: state.leaseRevision }); return lease;
+        expiresAt: new Date(state.now + 5000).toISOString(), fencingToken: state.globalFencing, keyId: 'metadata-key', signature: 'f'.repeat(128) });
+      state.issued.set(lease.leaseId, { lease: clone(lease), revision: state.leaseRevision });
+      state.issuedItems.set(originalKey, { requestSha256: lease.requestSha256, leaseId: lease.leaseId }); return lease;
     },
     async revalidateLease(lease) {
       assert.equal(state.activeCore, null, 'lease RPC cannot run inside the Core transaction');
@@ -91,24 +102,26 @@ function orchestration(options = {}) {
     }
   };
   const bridge = createInProcessPlatformBridge(backend);
+  const localItemKey = lease => JSON.stringify([lease.tenantId,lease.subjectId,lease.principalKind,lease.audience,lease.coreId,lease.operationId,lease.itemKey]);
   const local = {
     async prepare(lease) {
       assert.equal(state.activeCore, null); state.trace.push('local.prepare');
       state.localEpoch = Math.max(state.localEpoch, lease.authorityEpoch);
       state.localBinding = Math.max(state.localBinding, lease.bindingRevision);
-      state.localFencing.set(lease.operationId, Math.max(state.localFencing.get(lease.operationId) ?? 0, lease.fencingToken));
+      state.localFencing.set(localItemKey(lease), Math.max(state.localFencing.get(localItemKey(lease)) ?? 0, lease.fencingToken));
     },
     async checkIn(tx, request, lease) {
       assert.equal(tx, state.activeCore); assert.equal(tx.owner, 'crm'); state.trace.push('local.checkIn');
       assert.equal(lease.requestSha256, platformBridgeSha256(request));
       assert.equal(lease.scopeSha256, platformBridgeSha256(request.scope));
+      assert.equal(lease.itemKey, request.itemKey);
       if (lease.authorityEpoch !== state.localEpoch || lease.bindingRevision !== state.localBinding
-        || lease.fencingToken !== state.localFencing.get(lease.operationId))
+        || lease.fencingToken !== state.localFencing.get(localItemKey(lease)))
         throw new PlatformBridgeError('version_conflict', 'metadata Core 本地单调水位变化');
       if (Date.parse(lease.expiresAt) <= state.now) throw new PlatformBridgeError('lease_expired', 'metadata Core 本地时钟确认已到期');
     }
   };
-  const receiptKey = (event, stepId) => JSON.stringify([event.tenantId, event.eventId, stepId]);
+  const receiptKey = (event, stepId) => JSON.stringify([event.tenantId,event.coreId,event.operationId,event.eventId,event.itemKey,stepId]);
   let stagedReceipts;
   const database = { async $transaction(work, options) {
     assert.deepEqual(options, { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 });
@@ -131,7 +144,7 @@ function orchestration(options = {}) {
       assert.equal(context.mapping.target.coreId, 'crm'); state.writes++; state.trace.push('target.write');
       let receipt = { eventId: event.eventId, tenantId: event.tenantId, coreId: event.coreId,
         operationId: event.operationId, kind: event.kind, itemKey: event.itemKey, payloadHash: event.payloadHash,
-        receiptReference: 'crm.original:' + event.eventId + ':' + context.stepId, committedAt: new Date(state.now).toISOString() };
+        receiptReference: 'crm.original:' + event.eventId + ':' + event.itemKey + ':' + context.stepId, committedAt: new Date(state.now).toISOString() };
       if (state.receiptTransform) receipt = state.receiptTransform(receipt);
       stagedReceipts.set(receiptKey(event, context.stepId), receipt);
       if (state.afterWrite) await state.afterWrite(state);
@@ -169,7 +182,7 @@ function metadataDispatcher(event, bridge) {
 
 function nativeFact(options = {}) {
   const initial = metadata(), state = { ...initial, now: Date.now(), active: null, transactions: 0, trace: [],
-    delegate: true, member: true, sourceReads: 0, mappingReads: 0 };
+    delegate: true, member: true, grant: 'enabled', sourceReads: 0, mappingReads: 0 };
   const user = { id: 'user-one', tenantId: 'tenant-one', account: 'metadata-user', displayName: 'Metadata operator', roleIds: ['role-one'],
     scope: 'tenant', isPlatformAdmin: false, isSaasAdmin: false, isActive: true, mustChangePassword: false,
     permissions: ['crm:collaborate'], dataScope: 'all' };
@@ -190,6 +203,9 @@ function nativeFact(options = {}) {
         if (sql.text.includes('FROM "Role"')) return [{ id: 'role-one' }];
         if (sql.text.includes('FROM "Permission"')) return [{ id: 'permission-one' }];
         if (sql.text.includes('FROM auth_sessions')) return [{ id: 'session-one' }];
+        if (sql.text.includes('FROM "platform_tenant_core_grants"')) {
+          assert.deepEqual(sql.values, ['tenant-one', 'crm']); return [{ state: state.grant }];
+        }
         throw Error('unsupported native metadata query');
       },
       async $executeRaw() { throw Error('fact read must not write metadata'); },
@@ -241,6 +257,7 @@ test('原 Mapping/Definition 严格合同拒绝跨租户或非法结构，旧事
   assert.equal(prepared.lease.lease.bindingRevision, 2); assert(f.state.trace.includes('platform.current'));
   const request = CoreExecutionLeaseRequestSchema.parse(prepared.lease.leaseRequest);
   assert.equal(request.principalKind, 'operator'); assert.equal(request.audience, 'operator');
+  assert.equal(request.itemKey, f.event.itemKey); assert.equal(prepared.lease.lease.itemKey, f.event.itemKey);
   assert.deepEqual(request.object, f.state.mapping.target);
   assert.equal(request.authorityReference.eventId, f.event.eventId); assert.equal(request.authorityReference.stepId, 'step.one');
   assert.equal(request.authorityReference.sourceKey, prepared.lease.observation.sha256);
@@ -303,11 +320,42 @@ test('重复原 event/step 只读已有原收据，不再次调用领域写入',
   assert.equal(f.state.receipts.size, 1); assert.equal(f.state.commits, 2);
 });
 
+test('同 operation 两个 Mapping 到同 targetCore 分项租约与原收据互不冲突，重复只核各自item', async () => {
+  const f = orchestration(), firstMapping = clone(f.state.mapping),
+    secondMapping = CollaborationMappingSchema.parse({ ...firstMapping, id: 'mapping-two',
+      target: { ...firstMapping.target, objectId: 'task-two' } });
+  f.state.mappings.set(firstMapping.id, firstMapping); f.state.mappings.set(secondMapping.id, secondMapping);
+  const firstEvent = clone(f.event), secondPayload = { ...f.event.payload, mappingId: secondMapping.id },
+    secondEvent = { ...clone(f.event), eventId: 'event-two', itemKey: 'mapping-two:step.one',
+      payload: secondPayload, payloadHash: platformBridgeSha256(secondPayload) };
+  assert.equal(firstEvent.operationId, secondEvent.operationId);
+  const first = await f.outboxBridge.prepare(firstEvent, signal()), second = await f.outboxBridge.prepare(secondEvent, signal());
+  assert.equal(first.state, 'ready'); assert.equal(second.state, 'ready');
+  assert.equal(first.lease.lease.coreId, second.lease.lease.coreId);
+  assert.equal(first.lease.lease.operationId, second.lease.lease.operationId);
+  assert.equal(first.lease.leaseRequest.itemKey, firstEvent.itemKey); assert.equal(second.lease.leaseRequest.itemKey, secondEvent.itemKey);
+  assert.notEqual(first.lease.lease.requestSha256, second.lease.lease.requestSha256);
+  assert.notEqual(first.lease.lease.fencingToken, second.lease.lease.fencingToken);
+  const firstReceipt = await f.outboxBridge.send(firstEvent, first.lease, signal()), secondReceipt = await f.outboxBridge.send(secondEvent, second.lease, signal());
+  assert.equal(firstReceipt.state, 'delivered'); assert.equal(secondReceipt.state, 'delivered');
+  assert.equal(firstReceipt.receipt.itemKey, firstEvent.itemKey); assert.equal(secondReceipt.receipt.itemKey, secondEvent.itemKey);
+  assert.notEqual(firstReceipt.receipt.receiptReference, secondReceipt.receipt.receiptReference);
+  const firstAgain = await f.outboxBridge.prepare(firstEvent, signal()), secondAgain = await f.outboxBridge.prepare(secondEvent, signal());
+  assert.equal(firstAgain.lease.lease.leaseId, first.lease.lease.leaseId); assert.equal(secondAgain.lease.lease.leaseId, second.lease.lease.leaseId);
+  assert.deepEqual((await f.outboxBridge.send(firstEvent, firstAgain.lease, signal())).receipt, firstReceipt.receipt);
+  assert.deepEqual((await f.outboxBridge.send(secondEvent, secondAgain.lease, signal())).receipt, secondReceipt.receipt);
+  await assert.rejects(f.target.commit({ ...firstEvent, itemKey: secondEvent.itemKey }, first.lease, signal()),
+    error => error.code === 'version_conflict');
+  assert.equal(f.state.writes, 2); assert.equal(f.state.receipts.size, 2); assert.equal(f.state.issuedItems.size, 2);
+});
+
 test('目标 Core/原操作或原收据失配拒绝消费', async () => {
   const f = orchestration(), prepared = await f.outboxBridge.prepare(f.event, signal());
   for (const context of [{ ...prepared.lease, lease: { ...prepared.lease.lease, coreId: 'other' } },
     { ...prepared.lease, lease: { ...prepared.lease.lease, operationId: 'other-operation' } }])
     await assert.rejects(f.target.commit(f.event, context, signal()), error => error.code === 'denied');
+  await assert.rejects(f.target.commit(f.event, { ...prepared.lease, lease: { ...prepared.lease.lease, itemKey: 'other-item' } }, signal()),
+    error => error.code === 'version_conflict');
   assert.equal(f.state.coreTransactions, 0);
   for (const change of [context => ({ ...context, mapping: { ...context.mapping, revision: context.mapping.revision + 1 } }),
     context => ({ ...context, definition: { ...context.definition, version: context.definition.version + 1 } }),
