@@ -1,12 +1,14 @@
 /** 统一操作号与独立退款后继收据同Native；中心注册storageKind后方可写入，不落旧宽表。 */
 import { MultimodalError } from "../../contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import { decodeMultimodalOperationIndex, MultimodalOperationStorage, saveMultimodalOperationIndex,
   type MultimodalOperationIndexRow } from "../../operation-index";
 import { SettlementId } from "../contracts";
 import { settlementConflict } from "../ledger";
 import { REFUND_FOLLOWUP_STORAGE, RefundFollowupReceipt, RefundFollowupRecord, type StoredRefundFollowupReceipt } from "./contracts";
 import { assertRefundFollowupReceipt } from "./integrity";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 const Body = RefundFollowupReceipt.extend({ value: RefundFollowupRecord }).strict();
 export interface RefundFollowupReceiptRow extends MultimodalOperationIndexRow {
   followupTenantId: string | null; followupOperationId: string | null; followupEnterpriseId: string | null;
@@ -38,15 +40,15 @@ export function createRefundFollowupOperations(tx: MultimodalSqlTransaction, ten
   return {
     async operation(operationId: string) {
       SettlementId.parse(operationId);
-      const rows = await tx.$queryRaw<RefundFollowupReceiptRow[]>`SELECT original.tenant_id AS operationTenantId, original.operation_id AS operationId,
-        original.actor_id AS actorId, original.request_sha256 AS fingerprint, original.enterprise_id AS enterpriseId,
-        original.enterprise_snapshot AS result, original.storage_kind AS storageKind,
-        receipt.tenant_id AS followupTenantId, receipt.operation_id AS followupOperationId, receipt.enterprise_id AS followupEnterpriseId,
-        receipt.record_id AS followupRecordId, receipt.original_refund_id AS followupOriginalId, receipt.successor_refund_id AS followupSuccessorId,
-        receipt.recorded_at AS followupRecordedAt, receipt.schema_version AS followupSchemaVersion, receipt.result_json AS followupResult
-        FROM multimodal_operation_index original LEFT JOIN multimodal_refund_followup_receipts receipt
+      const rows = await tx.$queryRaw<RefundFollowupReceiptRow[]>(mmSql`SELECT original.tenant_id AS "operationTenantId", original.operation_id AS "operationId",
+        original.actor_id AS "actorId", original.request_sha256 AS fingerprint, original.enterprise_id AS "enterpriseId",
+        original.enterprise_snapshot AS result, original.storage_kind AS "storageKind",
+        receipt.tenant_id AS "followupTenantId", receipt.operation_id AS "followupOperationId", receipt.enterprise_id AS "followupEnterpriseId",
+        receipt.record_id AS "followupRecordId", receipt.original_refund_id AS "followupOriginalId", receipt.successor_refund_id AS "followupSuccessorId",
+        receipt.recorded_at AS "followupRecordedAt", receipt.schema_version AS "followupSchemaVersion", receipt.result_json AS "followupResult"
+        FROM "multimodal_operation_index" original LEFT JOIN "multimodal_refund_followup_receipts" receipt
           ON receipt.tenant_id=original.tenant_id AND receipt.operation_id=original.operation_id
-        WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`;
+        WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`);
       if (rows.length > 1) settlementConflict("退款后继原操作号重复");
       if (!rows.length) return { status: "absent" as const };
       const receipt = decodeIndependentRefundFollowupReceipt(tenantId, operationId, rows[0]);
@@ -60,10 +62,10 @@ export function createRefundFollowupOperations(tx: MultimodalSqlTransaction, ten
       await saveMultimodalOperationIndex(tx, tenantId, storage.data, { operationId: value.operationId, actorId: value.actorId,
         fingerprint: value.fingerprint, enterpriseId: value.enterpriseId, enterprise: value.enterprise });
       const body = Body.parse({ operationId: value.operationId, enterpriseId: value.enterpriseId, value: value.value });
-      const count = await tx.$executeRaw`INSERT INTO multimodal_refund_followup_receipts
+      const count = await tx.$executeRaw(mmSql`INSERT INTO "multimodal_refund_followup_receipts"
         (tenant_id,enterprise_id,operation_id,record_id,original_refund_id,successor_refund_id,schema_version,recorded_at,result_json)
         VALUES (${tenantId},${value.enterpriseId},${value.operationId},${value.value.id},${value.value.original.id},${value.value.successor.id},${1},
-          ${new Date(value.value.confirmedAt)},${JSON.stringify(body)})`;
+          ${new Date(value.value.confirmedAt)},CAST(${JSON.stringify(body)} AS JSONB))`);
       if (count !== 1) settlementConflict("退款后继独立收据未完整保存");
       await audit(value);
     }

@@ -13,7 +13,7 @@ import { ExceptionsReceiptSchema, type ExceptionsReceipt } from "./contracts";
 import { ApplyTransportChangeContract, TransportChangeContractPreparation, TransportChangeRequestSchema } from "./change-contracts";
 import { exceptionDenied } from "./context";
 import type { TransportChangeRequests } from "./changes";
-import type { ExceptionsContext } from "./ports";
+import type { ExceptionsContext, StoredExceptionsReceipt } from "./ports";
 import { confirmedTransportChangeBasisIn, confirmedTransportChangeIn } from "./change-confirmation";
 import { projectContractReleaseSourceIn } from "./project-release-source";
 import { assertReverseReturnReceiptIn } from "./reverse-return-receipts";
@@ -170,7 +170,7 @@ export async function assertContractAdjustmentResultIn(context: Pick<OrdersConte
 }
 
 /** 只读同次合同、双方方案以及原货主实际退回的结果；后续合同版本不影响同号恢复。 */
-export async function assertReturnedDeliveryTerminationReceiptIn(context: ExceptionsContext, receipt: ExceptionsReceipt) {
+export async function assertReturnedDeliveryTerminationReceiptIn(context: ExceptionsContext, receipt: StoredExceptionsReceipt) {
   const result = receipt.contractAdjustment, returned = result?.returnedDelivery;
   if (!result || !returned) return;
   const store = context.store, order = await store.orders.version("order", result.orderId, result.orderRevision),

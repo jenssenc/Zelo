@@ -1,8 +1,8 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import type { CategoryCapabilityPreparationPatch, CategoryEntityPreparationPatch } from "./category-governance";
-import { lockActiveCategoryBinding, type CategoryWriteBinding } from "./mysql-category-write";
-import { assertCategoryAdoptionAllowed } from "./mysql-category-policy";
+import { lockActiveCategoryBinding, type CategoryWriteBinding } from "./postgres-category-write";
+import { assertCategoryAdoptionAllowed } from "./postgres-category-policy";
 import { resolveRentalCategoryVersionBody } from "./category-runtime";
 import { readRentalCategoryCode } from "./category-identity";
 import { writePreparedCategoryEntities } from "./category-adoption-entity-writer";

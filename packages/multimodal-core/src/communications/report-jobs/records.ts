@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 只读原规则、不可变版本与AsyncJob；派发/领取/状态更新仍全部归原automation。 */
 import { AutomationRuleDefinitionSchema, type AutomationAuthorityRequest } from "@rental-os/core-contracts/automation";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -7,7 +8,7 @@ import { MultimodalError } from "../../contracts";
 import { confirmationFromDefinition, reportActionInput, reportPeriodOperationId } from "./plan";
 import type { ReportJobPurpose } from "./ports";
 export async function readReportRule(native: AutomationTransaction, tenantId: string, ruleId: string) {
-  const rows = await native.$queryRaw<StoredAutomationRule[]>`SELECT * FROM automation_rules WHERE tenantId=${tenantId} AND id=${ruleId} FOR UPDATE`;
+  const rows = await readMultimodalPlatformFact<StoredAutomationRule[]>(native, "communications.report_jobs.records.1", [tenantId, ruleId]);
   if (rows.length !== 1) throw new MultimodalError("not_found", "原周期规则不可用"); return rows[0];
 }
 export async function readReportExecution(native: AutomationTransaction, invocation: AutomationAuthorityRequest, purpose: ReportJobPurpose) {
@@ -34,7 +35,7 @@ export async function readReportExecution(native: AutomationTransaction, invocat
   if (purpose === "read_original_result") {
     if (!execution.dispatchedAt) throw new MultimodalError("denied", "尚无原持久派发，不能据此回读执行结果");
   } else {
-    const controls = await native.$queryRaw<Array<{ paused: boolean | number }>>`SELECT paused FROM automation_tenants WHERE tenantId=${execution.tenantId}`;
+    const controls = await readMultimodalPlatformFact<Array<{ paused: boolean | number }>>(native, "communications.report_jobs.records.2", [execution.tenantId]);
     const dispatchValid = execution.dispatchedAt ? execution.attempt === 1 : purpose === "prepare" && execution.attempt === 0;
     if (!rule.enabled || rule.publishedVersion !== execution.ruleVersion || controls.length !== 1 || controls[0].paused
       || execution.status !== "running" || !dispatchValid || purpose === "execute" && !execution.dispatchedAt)
@@ -48,18 +49,7 @@ export type ReportExecution = Awaited<ReturnType<typeof readReportExecution>>;
 /** 恢复/修订会产生新规则版，但不能绕过同期间已派发且结果未明的原作业。只查原账，不另记尝试。 */
 export async function hasReportPeriodDispatch(native: AutomationTransaction, original: ReportExecution) {
   // 本域的日/周计划均固定08:00，同一完整期间必有同一scheduledFor；原租户锁阻止并发派发越过核对。
-  const rows = await native.$queryRaw<Array<{ definition: unknown; definitionHash: string }>>`
-    SELECT v.definition,v.definitionHash FROM automation_executions e
-    JOIN automation_rule_versions v ON v.tenantId=e.tenantId AND v.ruleId=e.ruleId AND v.version=e.ruleVersion
-    JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id
-    WHERE e.tenantId=${original.confirmation.tenantId} AND e.id<>${original.execution.id}
-      AND e.scheduledFor=${original.execution.scheduledFor} AND e.dispatchedAt IS NOT NULL AND j.jobType='automation.execute'
-      AND v.delegateUserId=${original.confirmation.userId}
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.coreId'))='multimodal'
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.id'))='report.subscription.generate'
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.input.subscriptionId.value'))=${original.confirmation.id}
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.input.period.value'))=${original.confirmation.criteria.period}
-    ORDER BY e.dispatchedAt,e.id LIMIT 1 FOR UPDATE`;
+  const rows = await readMultimodalPlatformFact<Array<{ definition: unknown; definitionHash: string }>>(native, "communications.report_jobs.records.3", [original.confirmation.tenantId, original.execution.id, original.execution.scheduledFor, original.confirmation.userId, original.confirmation.id, original.confirmation.criteria.period]);
   if (!rows.length) return false;
   const definition = parseAutomationJson(rows[0].definition), confirmation = confirmationFromDefinition(definition);
   if (requestFingerprint(definition) !== rows[0].definitionHash || confirmation.tenantId !== original.confirmation.tenantId

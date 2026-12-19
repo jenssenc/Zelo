@@ -7,7 +7,6 @@ import type { Prisma } from '@prisma/client';
 import type { AiTenantCallRecord } from '@rental-os/shared';
 import { isGatewayConfig } from '../gateway-contract-validation';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import { countTokensSupport } from '../input-counting/count-tokens.protocol';
 import { countTokensDispatchClaimSchema, countTokensDispatchOperationId, countTokensOperationId,
   countTokensCallId, countTokensSceneCode, countTokensReceiptSchema, countTokensReceiptDocumentHash,
   type CountTokensReceipt } from '../input-counting/input-count-tokens.receipt';
@@ -40,18 +39,18 @@ export class CountCallHistoryReader {
   constructor(private readonly tx: Pick<Prisma.TransactionClient, '$queryRaw' | 'aiGatewayInvocation' | 'aiBudgetReservation' | 'operationLog'>) {}
   private async query(input: Query, anchor?: CallHistoryAnchor, id?: string): Promise<ClaimRow[]> {
     const position = id !== undefined ? prismaRuntime.sql`AND c.id = ${id}` : !anchor ? prismaRuntime.empty
-      : anchor.kind === 'model' ? prismaRuntime.sql`AND c.createdAt <= ${anchor.createdAt}`
-        : prismaRuntime.sql`AND (c.createdAt < ${anchor.createdAt} OR (c.createdAt = ${anchor.createdAt} AND c.id < ${anchor.id}))`;
-    const mode = input.mode ? prismaRuntime.sql`AND (g.id IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(g.configuration, '$.serviceMode')) = ${input.mode})` : prismaRuntime.empty;
-    const rows = await this.tx.$queryRaw<ClaimRow[]>(prismaRuntime.sql`SELECT c.id, c.action, c.tenantId, c.workspaceId, c.userId,
-      c.createdAt, c.detail, g.id AS invocationId, g.scopeId
-      FROM OperationLog c JOIN business_workspaces w ON w.tenantId = c.tenantId AND w.id = c.workspaceId
-      JOIN ai_scopes s ON s.tenantId = w.tenantId AND s.workspaceId = w.id AND s.kind = 'WORKSPACE'
-      LEFT JOIN ai_gateway_invocations g ON g.callId = JSON_UNQUOTE(JSON_EXTRACT(c.detail, '$.callId')) AND g.actorId = c.userId AND g.scopeId = s.id
-      WHERE c.action = 'ai.model.count_tokens.dispatch' AND c.tenantId = ${input.tenantId}
+      : anchor.kind === 'model' ? prismaRuntime.sql`AND c."createdAt" <= ${anchor.createdAt}`
+        : prismaRuntime.sql`AND (c."createdAt" < ${anchor.createdAt} OR (c."createdAt" = ${anchor.createdAt} AND c.id < ${anchor.id}))`;
+    const mode = input.mode ? prismaRuntime.sql`AND (g.id IS NULL OR (g.configuration ->> 'serviceMode') = ${input.mode})` : prismaRuntime.empty;
+    const rows = await this.tx.$queryRaw<ClaimRow[]>(prismaRuntime.sql`SELECT c.id, c.action, c."tenantId", c."workspaceId", c."userId",
+      c."createdAt", c.detail, g.id AS "invocationId", g."scopeId"
+      FROM "OperationLog" c JOIN business_workspaces w ON w."tenantId" = c."tenantId" AND w.id = c."workspaceId"
+      JOIN ai_scopes s ON s."tenantId" = w."tenantId" AND s."workspaceId" = w.id AND s.kind = 'workspace'
+      LEFT JOIN ai_gateway_invocations g ON g."callId" = (c.detail ->> 'callId') AND g."actorId" = c."userId" AND g."scopeId" = s.id
+      WHERE c.action = 'ai.model.count_tokens.dispatch' AND c."tenantId" = ${input.tenantId}
       ${input.workspaceId ? prismaRuntime.sql`AND w.id = ${input.workspaceId}` : prismaRuntime.empty}
-      AND c.createdAt >= ${input.since} AND c.createdAt < ${input.until} ${mode} ${position}
-      ORDER BY c.createdAt DESC, c.id DESC LIMIT ${id !== undefined ? 1 : 51}`);
+      AND c."createdAt" >= ${input.since} AND c."createdAt" < ${input.until} ${mode} ${position}
+      ORDER BY c."createdAt" DESC, c.id DESC LIMIT ${id !== undefined ? 1 : 51}`);
     if (rows.length > (id !== undefined ? 1 : 51) || new Set(rows.map(row => row.id)).size !== rows.length) return unavailable();
     return rows;
   }
@@ -121,7 +120,10 @@ export class CountCallHistoryReader {
           || receipt.admission.sceneCode !== countTokensSceneCode(parent.sceneCode)
           || known && (receipt.protocol !== configuration.protocol || receipt.model !== configuration.model)) return unavailable();
       }
-      const responseKnown = !!(known && countTokensSupport(configuration.protocol).supported && reservation && receipt
+      // Historical decoding relies on the immutable receipt. It must not
+      // enable a newly configured counting route while projecting history.
+      const responseKnown = !!(known && receipt
+        && ['anthropic_messages', 'openai_responses'].includes(receipt.protocol) && reservation
         && ['observed', 'failed'].includes(receipt.state) && reservation.status !== 'released'
         && ['dispatched', 'completed', 'unknown'].includes(reservation.dispatchState));
       const settled = responseKnown && this.settled(reservation!, receipt!);

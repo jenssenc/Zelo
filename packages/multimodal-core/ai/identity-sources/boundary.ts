@@ -3,7 +3,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { AI_EXECUTION_CONTEXT_SCHEMAS, validateAiLeafSchemaValue } from "@rental-os/platform-contracts/ai-gateway";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError, type Permission } from "../../src/contracts";
-import { withMultimodalNative, type MultimodalSqlTransaction } from "../../src/mysql";
+import { withMultimodalNative, type MultimodalSqlTransaction } from "../../src/postgres";
 import type { ExecutionRequest, MultimodalAccess, MultimodalRepository } from "../../src/service";
 import type { CommonReadContext } from "../common/ports";
 

@@ -5,17 +5,17 @@ import { ForbiddenException } from "@nestjs/common";
 import type { ConfigService } from "@nestjs/config";
 import { isDeepStrictEqual } from "node:util";
 import * as shared from "@rental-os/shared";
-import { CoreDeploymentLockSchema, type CoreDataObservation, type CoreDeploymentLock, type CorePlatformDataCapabilityRelease, type CoreRemovalAssessment } from "@rental-os/core-contracts";
+import { CoreDeploymentLockSchema, compareCoreReleaseVersions, type CoreDataObservation, type CoreDeploymentLock, type CorePlatformDataCapabilityRelease, type CoreRemovalAssessment } from "@rental-os/core-contracts";
 import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues, type CoreDeployedCatalogue } from "@rental-os/core-host";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
-import { createMysqlCoreDeploymentObservation, type CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
-import { createMysqlCoreDeploymentAdmission } from "@rental-os/core-host/mysql-deployment-admission";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
+import { createPostgresCoreDeploymentObservation, type CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
+import { createPostgresCoreDeploymentAdmission } from "@rental-os/core-host/postgres-deployment-admission";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import { composePlatformCorePackageAssembly, createPlatformCorePackageAudit,
   composePlatformCoreBindings, composePlatformCoreAdmission, composePlatformCoreManagement,
   createPlatformCoreCatalogueReader, composePlatformCoreRemovalReader, composePlatformCoreManagementReads,
-  composePlatformCoreScopeReader, composePlatformCoreHttpAccess, type CoreHostHttpApplication,
+  composePlatformCoreScopeReader, composePlatformCoreHttpAccess, composePlatformCoreAiConfiguration, type CoreHostHttpApplication,
   createPlatformCorePackageAssemblyHttpAccess, createPlatformCoreHttpAccess, CoreHostPermissionStartup,
   type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
 import { readPublicSubscriptionTerm } from "@rental-os/platform-server/subscription-reader";
@@ -31,7 +31,7 @@ import { createRentalPublicApplicationAccess, createRentalPaymentCallbackAccess 
 import { createRentalWorkerAuthority } from "@rental-os/rental-core/application-worker-authority";
 import { createRentalFileCleanupAuthority, type RentalFileCleanupAuthorityDependencies } from "@rental-os/rental-core/application-file-cleanup-authority";
 import { composeRentalPlatformHost } from "@rental-os/rental-core/platform-host";
-import { composeRentalCoreSessionReader } from "@rental-os/rental-core/core-session";
+import { composeRentalCoreSessionReader, createRentalCorePermissionProjection } from "@rental-os/rental-core/core-session";
 import { createRentalAuthorization, type RentalAuthorizationGuard } from "@rental-os/rental-core/http-auth";
 import { createRentalCustomerManagementApplication, type RentalCustomerManagementApplication } from "@rental-os/rental-core/customer-management";
 import { createRentalWorkspaceManagementApplication } from "@rental-os/rental-core/workspace-management";
@@ -47,13 +47,17 @@ import { LegacyRentalDataSelection } from "./legacy-data-selection";
 import { createRentalLegacyAccessManagement } from "./legacy-access-management";
 import { createRentalLegacyHttpAccess } from "./legacy-access-http";
 import { createRentalInstallationHttpAccess, type RentalInstallationStatus } from "./installation-http";
+import type { CoreAiContribution, CoreAiConversationAuthority } from '@rental-os/core-contracts/ai';
 
 /** 仅受控宿主装配可提供；请求、Core 包清单和环境变量不能注入运行参加者。 */
 export interface RentalHostAiSetup<Binding> {
-  dataPlan: CoreMysqlDataPlan;
+  /** Versioned Core declaration from the fixed package and original contracts.
+   * This does not enable a template or assign any member. */
+  aiContribution?: CoreAiContribution;
+  dataPlan: CorePostgresDataPlan;
   /** 已选能力的原完整安装包读取器；无 AI 宿主不导入能力实现。 */
   readDataPackages(): readonly { root: string; release: CorePlatformDataCapabilityRelease }[];
-  /** Fresh v2 admission includes the extension's original receipt on this reader. */
+  /** 完整 v2 新装/v3 存量启用核原账与后置扩展，不回退普通观察。 */
   phasedData?: (database: Pick<CoreHostSqlTransaction, "$queryRaw">) => Promise<CoreDataObservation>;
   verifyDataPackage?(): void;
   installation?(input: { database: RentalDatabaseClient; authentication: RentalApplication["authSource"];
@@ -62,14 +66,17 @@ export interface RentalHostAiSetup<Binding> {
   participants: RentalApplicationParticipants;
   /** 从实际 AI Controller/handler 闭集生成；只保留原结果/控制入口，新工作仍在原事务检查。 */
   deploymentContinuation(method: string, path: string): boolean;
+  /** Audited task history handlers require a known accepting or stopped state. */
+  taskHistoryRead(method: string, path: string): boolean;
   /** 只读原收据闭集；缺省不开放停用Core后的读取。 */
   originalReceiptRead?(method: string, path: string): boolean;
+  taskCenterReceiptRead?(method: string, path: string, body: unknown): 'history' | 'original' | 'invalid' | undefined;
   /** 已审定的平台配置处理器闭集；仍由原SaaS身份权威和所选数据准入复核。 */
   platformManagement?(method: string, path: string): boolean;
   /** 同一已选数据库内读取原 AI 任务及历史依赖；未选择 AI 不证明旧数据不存在。 */
   removalDependencies: { read(coreId: string): Promise<{ complete: boolean; blockers: CoreRemovalAssessment["blockers"] }> };
   bind(input: { rental: RentalApplication; guard: RentalAuthorizationGuard;
-    customers: RentalCustomerManagementApplication }): Binding;
+    customers: RentalCustomerManagementApplication; conversationAuthority?: CoreAiConversationAuthority<RentalDatabaseTransaction> }): Binding;
 }
 
 /** 正式宿主返回契约只引用各包已公开的工厂/应用类型。由消费者继续推断整个
@@ -143,16 +150,25 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   const rentalPackage = requireRentalDeploymentPackage(pin, lock.platform.versions);
   const platformPlan = createPublicPlatformDataPlan(rentalPackage.dataPlan.publicForeignKeys);
   if (!isDeepStrictEqual(lock.platform.data, platformPlan.data)) throw new Error("部署锁公共基线与当前宿主不一致");
+  const coreDataPlans = lock.cores.map(({ manifest }) => {
+    const plan = manifest.id === rentalPackage.manifest.id ? rentalPackage.dataPlan
+      : additional.find(item => item.coreId === manifest.id)?.dataPlan;
+    if (!plan) throw new Error("所选Core缺少原数据观察参加者：" + manifest.id);
+    return { ...plan, coreId: manifest.id };
+  });
   const { database, configuration } = input;
   const dependencies = createPublicCoreDependencies<RentalDatabaseTransaction>(database);
   const phasedData = !legacy && input.aiMode === "enabled" ? input.ai.phasedData : undefined;
   const verifyDataPackage = input.aiMode === "enabled" ? input.ai.verifyDataPackage : undefined;
-  const observation = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => phasedData
-    ? { read: () => phasedData(reader) }
-    : createMysqlCoreDeploymentObservation({
+  // 根启动观察使用同一快照；已有业务事务不能换连接或再开嵌套事务。
+  const readPhasedData = phasedData && ((reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => reader === database
+    ? database.$transaction(transaction => phasedData(transaction), { isolationLevel: "RepeatableRead", timeout: 30_000 })
+    : phasedData(reader));
+  const observation = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => readPhasedData
+    ? { read: () => readPhasedData(reader) }
+    : createPostgresCoreDeploymentObservation({
       database: reader, platform: platformPlan,
-      cores: [{ ...rentalPackage.dataPlan, coreId: rentalPackage.manifest.id },
-        ...additional.map(item => ({ ...item.dataPlan, coreId: item.coreId }))],
+      cores: coreDataPlans,
       ...(input.aiMode === "enabled" ? { dataCapabilities: [{ ...input.ai.dataPlan, capabilityId: "ai-native" }] } : {})
     });
   const source = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => legacy
@@ -166,7 +182,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   const catalogueForTransaction = createCoreTransactionCatalogues((transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
     bindCatalogue(source(transaction)));
   const deploymentForTransaction = (transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) => catalogueForTransaction(transaction).availability;
-  const admissionForTransaction = createMysqlCoreDeploymentAdmission;
+  const admissionForTransaction = createPostgresCoreDeploymentAdmission;
   const rental = createRentalApplication({ database, configuration, aiMode: input.aiMode,
     authSessionExtension: input.authSessionExtension,
     receiptCommitted: input.receiptCommitted,
@@ -186,7 +202,6 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
     }
   });
   const bound = additional.map(item => ({ item, value: item.bind({ database, users: rental.authSource,
-    integrations: { service: rental.integrations.integrations, transaction: tx => tx },
     resolveTransaction: (handle, scope) => {
       if (!bindings) throw new Error("Core绑定运行时尚未完成同宿主装配");
       return bindings.resolveTransaction(handle, scope);
@@ -197,8 +212,14 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
     } }) }));
   const additionalBindings = new Map(bound.map(({ item, value }) => [item.coreId, value.binding]));
   bindCatalogue = createCoreDeployedCatalogueFactory({ lock,
-    registrations: [{ manifest: rentalPackage.manifest, server: platformHost.server },
-      ...bound.map(({ item, value }) => ({ manifest: item.manifest, server: value.server }))],
+    // 沿原锁的 Core 顺序登记；主宿主身份不改变额外 Core 的顺序。
+    registrations: lock.cores.map(({ manifest }) => {
+      if (manifest.id === rentalPackage.manifest.id) return { manifest: rentalPackage.manifest, server: platformHost.server,
+        ...(input.aiMode === 'enabled' && input.ai.aiContribution ? { ai: input.ai.aiContribution } : {}) };
+      const selected = bound.find(({ item }) => item.coreId === manifest.id);
+      if (!selected) throw new Error("所选Core缺少同实例服务绑定：" + manifest.id);
+      return { manifest: selected.item.manifest, server: selected.value.server };
+    }),
     http: additional.map(item => item.http) });
   catalogue = bindCatalogue(source(database));
   const permissionStartup = new CoreHostPermissionStartup({ database,
@@ -213,7 +234,9 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   // 沿公共正式工厂保留唯一绑定实例，额外Core只能解析它实际发出的原事务句柄。
   bindings = composePlatformCoreBindings({ ...current, registrations: catalogue.registrations,
     authorizeContainer: platformHost.authorizeContainer });
-  const core: CoreHostHttpApplication = { management: {
+  const aiConfiguration = composePlatformCoreAiConfiguration({ ...selected,
+    permissionProjection: createRentalCorePermissionProjection<RentalDatabaseTransaction>(rental.authSource) });
+  const core: CoreHostHttpApplication = { aiConfiguration, aiCapabilities: aiConfiguration.members, management: {
     admission: composePlatformCoreAdmission(current), management: composePlatformCoreManagement(current), bindings,
     registered: createPlatformCoreCatalogueReader(selected), reads: composePlatformCoreManagementReads(current),
     removal: composePlatformCoreRemovalReader({ ...selected, platform: input.extendRemoval ? input.extendRemoval(originalRemoval) : originalRemoval })
@@ -260,22 +283,33 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   const access = createRentalApplicationAccess({ ...accessInput, deploymentForTransaction });
   // AI 的数据准入只作用于实际 AI 请求，普通 Rental 不因可选能力未就绪而停业。
   // 两个范围复用同一数据库、Auth/ClientAuth、Guard 和原 Tenant/Core 锁；不能嵌套或相互借用。
-  const aiAccess = input.aiMode === "enabled" ? createRentalApplicationAccess({ ...accessInput,
+  // Original ordinary packages predate this optional read extension. They may
+  // keep serving the GUI, but cannot silently ignore the new history fence.
+  if (input.aiMode === "enabled") {
+    const version = lock.cores.find(({ manifest }) => manifest.id === "rental")?.manifest.version;
+    if (!version || compareCoreReleaseVersions(version, "0.2.3") < 0)
+      throw new Error("AI任务历史读链需要配套的 Rental 0.2.3 或更高版本；普通业务不受影响");
+  }
+  const aiAccessInput = input.aiMode === "enabled" ? { ...accessInput,
     deploymentContinuation: input.ai.deploymentContinuation,
+    taskHistoryRead: input.ai.taskHistoryRead,
     originalReceiptRead: input.ai.originalReceiptRead,
+    taskCenterReceiptRead: input.ai.taskCenterReceiptRead,
     platformManagement: input.ai.platformManagement,
-    deploymentForTransaction: transaction => {
+    deploymentForTransaction: (transaction: RentalDatabaseTransaction) => {
       const current = catalogueForTransaction(transaction);
       return { requireRegistered: current.availability.requireRegistered,
-        async requireAvailable(coreId, tenantId) {
-          await current.availability.requireAvailable(coreId, tenantId);
+        async requireAvailable(...args: Parameters<typeof current.availability.requireAvailable>) {
+          await current.availability.requireAvailable(...args);
           await current.requireDataCapabilityAvailable("ai-native");
         } };
-    } }) : undefined;
+    } } : undefined;
+  const aiAccess = aiAccessInput ? createRentalApplicationAccess(aiAccessInput) : undefined;
   const publicAccess = createRentalPublicApplicationAccess({ database, authorization, deploymentForTransaction, admissionForTransaction });
   const callbackAccess = createRentalPaymentCallbackAccess({ database, deploymentForTransaction });
   const customers = createRentalCustomerManagementApplication(rental);
-  const ai = input.aiMode === "enabled" ? input.ai.bind({ rental, guard, customers }) : undefined;
+  const ai = input.aiMode === "enabled" ? input.ai.bind({ rental, guard, customers,
+    ...(input.ai.aiContribution ? { conversationAuthority: aiConfiguration } : {}) }) : undefined;
   // 新公共AI材料决定新租户默认值；历史观察替换迁移账，不恢复旧占位凭据。
   const workspaces = createRentalWorkspaceManagementApplication(rental, { deploymentForTransaction,
     freshAi: input.aiMode === "enabled" && Boolean(input.ai.phasedData) });
@@ -296,5 +330,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
       configuration.get<string>("DATABASE_CONNECT_ON_START") === "true" ? () => database.$connect() : undefined,
       permissionStartup, legacy ? async () => { verifyDataPackage?.();
         await database.$transaction(async transaction => { await source(transaction).historical!.read(); }, { isolationLevel: "RepeatableRead" });
-      } : phasedData ? async () => { verifyDataPackage?.(); await phasedData(database); } : undefined) });
+      } : readPhasedData ? async () => {
+        verifyDataPackage?.(); await readPhasedData(database); verifyDataPackage?.();
+      } : undefined) });
 }

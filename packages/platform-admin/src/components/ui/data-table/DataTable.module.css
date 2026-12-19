@@ -31,6 +31,9 @@
 .filterSlot { display: flex; align-items: center; flex: 0 0 auto; min-width: 0; max-width: 100%; }
 .filterSlot[data-filter-kind="category"] { flex: 0 0 auto; min-width: calc(var(--rental-control-height-filter) * 2); max-width: 60%; overflow-x: auto; scrollbar-width: thin; }
 .filterSlot[data-filter-kind="category"] > * { flex: 0 0 auto; }
+.filterSlot[data-filter-kind="category"] > :global(.arc-segmented) { width: max-content; max-width: none; }
+.filterSlot[data-filter-kind="category"] :global(.arc-segmented) button[aria-pressed] { padding-inline: 11px; min-width: 0; font-size: 13px; }
+.filterSlot[data-filter-kind="category"] :global(.arc-segmented) > div { height: var(--rental-control-height-filter); }
 .filterSlot[data-filter-kind="category"] :global(.rental-tabs-navigation) { margin: 0; }
 .filterSlot[data-filter-kind="search"] { flex: 0 1 auto; width: var(--rental-control-width-search); min-width: var(--rental-control-width-compact); }
 .filterSlot[data-filter-kind="search"] > :global(.arc-search-field) { width: 100% !important; min-width: 0 !important; }
@@ -113,9 +116,9 @@
 .table tbody tr:hover > td { background: var(--rental-content-hover); }
 .table tbody td { transition: background-color var(--duration-fast) var(--ease-standard); }
 .table tbody { position: relative; }
-.table tbody tr[data-state="selected"] > td { background: color-mix(in oklab, var(--accent) 8%, var(--surface)); }
-.table tbody tr:global(.ant-table-row-selected) > td { background: color-mix(in oklab, var(--accent) 8%, var(--surface)); }
-.table tbody tr[data-state="selected"]:hover > td { background: color-mix(in oklab, var(--accent) 12%, var(--surface)); }
+.table tbody tr[data-state="selected"] > td,
+.table tbody tr:global(.ant-table-row-selected) > td { background: var(--ux-selected); }
+.table tbody tr[data-state="selected"]:hover > td { background: color-mix(in srgb, var(--foreground) 4%, var(--ux-selected)); }
 .table :is(th,td)[data-column-id="select"] { vertical-align: middle; }
 /* Single-value cells center in the actual row, including when another cell expands.
    Do not stretch a motion wrapper or change the internal first-line layout. */
@@ -256,3 +259,34 @@
    may scroll normally so they do not cover the remaining data beside actions. */
 @media (max-width: 767px) { .table th[data-pinned="left"], .table td[data-pinned="left"] { left: auto !important; right: auto !important; } }
 @media (prefers-reduced-motion: reduce) { .menu[data-state], .columnViewMenu[data-state] { animation: none; } .table tbody td { transition: none; } }
+
+.iconLabel { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
+.iconLabel svg {
+  width: 26px; height: 26px; padding: 5px; border-radius: 7px; stroke-width: 1.7;
+  color: var(--label-ink, var(--rental-sidebar-selected-ink));
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.iconLabel[data-tone="violet"] { --label-ink: var(--ux-violet); }
+.iconLabel[data-tone="jade"] { --label-ink: var(--ux-jade); }
+.iconLabel[data-tone="amber"] { --label-ink: var(--ux-amber); }
+:global(.app-frame-stage[data-tenant-console]) .root {
+  --rental-table-row-min-height: 52px;
+  --rental-table-cell-padding-block: 9px;
+  --rental-content-divider: var(--rental-shell-border);
+  --rental-content-primary: var(--rental-shell-secondary);
+  --rental-content-hover: var(--ux-hover);
+  --rental-table-compact-header-height: 40px;
+}
+:global(.app-frame-stage[data-tenant-console]) .root .table thead th {
+  height: 40px; background: var(--ux-head); color: var(--rental-shell-secondary);
+}
+:global(.app-frame-stage[data-tenant-console]) .scroll { border-radius: 12px; border-color: var(--rental-shell-border); }
+:global(.app-frame-stage[data-tenant-console]) .root .table :global([data-rental-arc-button][data-button-kind="link"]:not([data-button-danger]):not(:disabled)) { color: var(--rental-sidebar-selected-ink); }
+:global(.app-frame-stage[data-tenant-console]) .statusPill {
+  color: var(--table-status-color); background: color-mix(in srgb, currentColor 9%, transparent);
+  border: 0; border-radius: 6px; box-shadow: none; height: 22px;
+}
+:global(.app-frame-stage[data-tenant-console]) .statusPill[data-tone="info"] { --table-status-color: var(--rental-sidebar-selected-ink); }
+:global(.app-frame-stage[data-tenant-console]) .statusPill[data-tone="success"] { --table-status-color: var(--ux-jade); }
+:global(.app-frame-stage[data-tenant-console]) .statusPill[data-tone="warning"] { --table-status-color: var(--ux-amber); }
+:global(.app-frame-stage[data-tenant-console]) .statusPill[data-tone="active"] { --table-status-color: var(--ux-violet); }

@@ -207,7 +207,7 @@ test('tenant budget first configuration refuses BYOK money budgets and keeps mis
 });
 
 // These are committed-configuration fixtures, not real rotation, capability or
-// MySQL evidence. Rebinding must retain the original budget and financial rows.
+// PostgreSQL evidence. Rebinding must retain the original budget and financial rows.
 test('tenant budget configuration lifecycle preserves original money, held rows and receipts across modes and revisions', async () => {
   const { tenantModelCredentialReference } = load('@rental-os/ai-native-server/runtime/tenant-model-config.service');
   const money = { state: 'limited', quantity: { unit: 'money', amount: '1.000001', currency: 'USD', scale: 6 } };
@@ -833,7 +833,7 @@ test('credit command snapshots keep original receipt selectors and do not disclo
 });
 
 // Reuse the original service identity harness. This storage double preserves a
-// snapshot while a separate committed view changes; it is not a MySQL proof.
+// snapshot while a separate committed view changes; it is not a PostgreSQL proof.
 function creditSummaryHarness() {
   const h = callHistoryHarness([]), db = h.service.db;
   h.live = { granted: '10.000000', spent: '2.000001', held: '3.000002', allocated: '5.000000', revision: 3 };

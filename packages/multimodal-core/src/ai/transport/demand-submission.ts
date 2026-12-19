@@ -13,7 +13,7 @@ import { DemandAddressSnapshots } from "../../orders/address-selection";
 import type { OrdersContext, OrdersExecution } from "../../orders/ports";
 import { MultimodalOrdersService } from "../../orders/service";
 import type { MultimodalRepository } from "../../service";
-import { withMultimodalNative } from "../../mysql";
+import { withMultimodalNative } from "../../postgres";
 import { DemandSubmitInput } from "./contracts";
 
 export const OriginalDemandSubmission = z.object({ version: z.literal("multimodal-demand-submit-1"), input: DemandSubmitInput,

@@ -1,12 +1,12 @@
 /** Rental到期作业的实际依赖；外层命名锁连接与内部业务短事务分别保留。
  * 只暴露本空间遍历、锁SQL及已使用的Core方法，企业/支付由原正式参加者供给。 */
 import type { Prisma } from "@prisma/client";
-import type { RentalCoreService } from "./mysql-core-runtime";
-import type { RentalBusinessService } from "./mysql-business-runtime";
+import type { RentalCoreService } from "./postgres-core-runtime";
+import type { RentalBusinessService } from "./postgres-business-runtime";
 import type { RentalCoreRuntimeTransaction } from "./core-runtime-ports";
 import type { RentalBusinessRuntimeTransaction } from "./business-runtime-ports";
-import type { RentalIdempotentActionService } from "./mysql-idempotent-actions";
-import type { RentalServiceCapacityService } from "./mysql-service-capacity";
+import type { RentalIdempotentActionService } from "./postgres-idempotent-actions";
+import type { RentalServiceCapacityService } from "./postgres-service-capacity";
 
 export type RentalDueJobTransaction = RentalCoreRuntimeTransaction & RentalBusinessRuntimeTransaction;
 

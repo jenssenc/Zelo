@@ -13,7 +13,7 @@ import type { AiAutomationExplanationObservationDraft, AiAutomationExplanationPr
   AiAutomationExplanationReadDraft, AiAutomationExplanationStartDraft } from '@rental-os/shared';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { createHumanAutomationTransactions, type HumanAutomationTransactionDependencies } from './human-automation-transactions';
 import { withAutomationExplanationTransactions } from './automation-explanation-transactions';
 import { BusinessFailureReadAuthority } from '../business-events/business-failure-read.authority';

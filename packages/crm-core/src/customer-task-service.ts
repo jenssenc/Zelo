@@ -21,6 +21,7 @@ export interface CrmCustomerTaskUnit {
   update(value: CrmCustomerTask, expectedRevision: number): Promise<void>;
   append(value: CrmCustomerTaskVersion): Promise<void>;
   original(operationId: string): Promise<CrmOriginalCustomerTask | undefined>;
+  acceptsReceiptCustomer?(customerId: string): Promise<boolean>;
   save(value: CrmOriginalCustomerTask): Promise<void>;
 }
 export interface CrmCustomerTaskExecution {
@@ -83,6 +84,7 @@ export class CrmCustomerTaskService {
           : { state: command.action === "complete" ? "completed" : "cancelled",
             resolution: { by: principal.subjectId, at: now, note: command.reason } }) };
       if (command.action === "reschedule" && command.remindAt === undefined) delete task.remindAt;
+      if (command.action === "reschedule" && current.scheduleRevision !== undefined) task.scheduleRevision = task.revision;
       await unit.update(task, current.revision);
       return this.record(unit, principal, command.operationId, fingerprint, { task, action, actorId: principal.subjectId, at: now, reason: command.reason });
     });
@@ -91,9 +93,19 @@ export class CrmCustomerTaskService {
   receipt(principal: CorePrincipal, customerId: string, operationId: string) {
     return this.run(principal, customerId, "read", async unit => {
       const original = await unit.original(CrmIdSchema.parse(operationId));
-      if (!original || original.actorId !== principal.subjectId || original.receipt.customerId !== customerId
+      if (!original || original.actorId !== principal.subjectId || !(original.receipt.customerId === customerId || await unit.acceptsReceiptCustomer?.(original.receipt.customerId))
         || !await unit.read(original.receipt.taskId)) return { status: "unavailable" as const };
       return { status: "recorded" as const, receipt: original.receipt };
+    }, "original_receipt", true);
+  }
+
+  /** 核对原创建输入，不要求业务仍启用，也不把未找到收据当成允许重发的证明。 */
+  creationReceipt(principal: CorePrincipal, customerId: string, input: unknown) {
+    const command = CreateCrmCustomerTaskSchema.parse(input);
+    return this.run(principal, customerId, "read", async unit => {
+      const receipt = await this.previous(unit, principal, customerId, command.operationId,
+        this.fingerprint(principal, customerId, "created", command));
+      return receipt ? { status: "recorded" as const, receipt } : { status: "unavailable" as const };
     }, "original_receipt", true);
   }
 

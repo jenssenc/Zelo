@@ -72,8 +72,8 @@ export function createPrismaOAuthConsentPolicyReader<Native extends OAuthSqlTran
     const scope = captureOAuthConsentPolicyTarget(raw);
     try {
       live(signal); const rows = scope.kind === "platform"
-        ? await tx.$queryRaw<unknown[]>`SELECT resource, revision, recordJson FROM mcp_oauth_consent_reviews WHERE resource = ${resource} FOR UPDATE`
-        : await tx.$queryRaw<unknown[]>`SELECT resource, tenantId, workspaceId, revision, recordJson FROM mcp_oauth_workspace_reviews WHERE resource = ${resource} AND tenantId = ${scope.tenantId} AND workspaceId = ${scope.workspaceId} FOR UPDATE`;
+        ? await tx.$queryRaw<unknown[]>`SELECT "resource", "revision", "recordJson" FROM "mcp_oauth_consent_reviews" WHERE "resource" = ${resource} FOR UPDATE`
+        : await tx.$queryRaw<unknown[]>`SELECT "resource", "tenantId", "workspaceId", "revision", "recordJson" FROM "mcp_oauth_workspace_reviews" WHERE "resource" = ${resource} AND "tenantId" = ${scope.tenantId} AND "workspaceId" = ${scope.workspaceId} FOR UPDATE`;
       live(signal); const row = selected(rows, scope.kind === "platform" ? ["resource", "revision", "recordJson"] : ["resource", "tenantId", "workspaceId", "revision", "recordJson"]); if (!row) return undefined;
       const policy = captureOAuthConsentPolicy(row.recordJson, scope.kind === "workspace");
       if (row.resource !== resource || policy.resource !== resource || row.revision !== policy.revision || scope.kind === "workspace"
@@ -101,7 +101,7 @@ export function createPrismaOAuthConsentPolicyStore<Native extends OAuthSqlTrans
   const originalReader = createPrismaOAuthConsentPolicyReader<Native>({ resourceUrl: resource });
   const readIn = originalReader.readIn.bind(originalReader);
   const operationRow = async (tx: Native, operationKey: string, signal: AbortSignal) => {
-    const rows = await tx.$queryRaw<unknown[]>`SELECT actorId, targetKind, resource, tenantId, workspaceId, payloadHash, resultJson FROM mcp_oauth_consent_policy_operations WHERE operationKey = ${operationKey} FOR UPDATE`;
+    const rows = await tx.$queryRaw<unknown[]>`SELECT "actorId", "targetKind", "resource", "tenantId", "workspaceId", "payloadHash", "resultJson" FROM "mcp_oauth_consent_policy_operations" WHERE "operationKey" = ${operationKey} FOR UPDATE`;
     live(signal); return selected(rows, ["actorId", "targetKind", "resource", "tenantId", "workspaceId", "payloadHash", "resultJson"]);
   };
   const stored = (row: Record<string, unknown>, scope: OAuthAdmissionTarget, operationKey: string) => {
@@ -131,13 +131,13 @@ export function createPrismaOAuthConsentPolicyStore<Native extends OAuthSqlTrans
         if (original) { if (original.actorId !== actorId || original.payloadHash !== payloadHash) throw fail("conflict"); const saved = stored(original, scope, receipt.operationKey); await check(); return saved; }
         if ((previous?.revision ?? 0) !== expected) throw fail("conflict"); await check();
         const text = JSON.stringify(receipt.policy), changed = scope.kind === "platform" ? previous
-          ? await tx.$executeRaw`UPDATE mcp_oauth_consent_reviews SET revision = ${receipt.policy.revision}, recordJson = ${text} WHERE resource = ${resource} AND revision = ${expected}`
-          : await tx.$executeRaw`INSERT INTO mcp_oauth_consent_reviews (resource, revision, recordJson) VALUES (${resource}, ${receipt.policy.revision}, ${text})`
-          : previous ? await tx.$executeRaw`UPDATE mcp_oauth_workspace_reviews SET revision = ${receipt.policy.revision}, recordJson = ${text} WHERE resource = ${resource} AND tenantId = ${scope.tenantId} AND workspaceId = ${scope.workspaceId} AND revision = ${expected}`
-          : await tx.$executeRaw`INSERT INTO mcp_oauth_workspace_reviews (resource, tenantId, workspaceId, revision, recordJson) VALUES (${resource}, ${scope.tenantId}, ${scope.workspaceId}, ${receipt.policy.revision}, ${text})`;
+          ? await tx.$executeRaw`UPDATE "mcp_oauth_consent_reviews" SET "revision" = ${receipt.policy.revision}, "recordJson" = CAST(${text} AS JSONB) WHERE "resource" = ${resource} AND "revision" = ${expected}`
+          : await tx.$executeRaw`INSERT INTO "mcp_oauth_consent_reviews" ("resource", "revision", "recordJson") VALUES (${resource}, ${receipt.policy.revision}, CAST(${text} AS JSONB))`
+          : previous ? await tx.$executeRaw`UPDATE "mcp_oauth_workspace_reviews" SET "revision" = ${receipt.policy.revision}, "recordJson" = CAST(${text} AS JSONB) WHERE "resource" = ${resource} AND "tenantId" = ${scope.tenantId} AND "workspaceId" = ${scope.workspaceId} AND "revision" = ${expected}`
+          : await tx.$executeRaw`INSERT INTO "mcp_oauth_workspace_reviews" ("resource", "tenantId", "workspaceId", "revision", "recordJson") VALUES (${resource}, ${scope.tenantId}, ${scope.workspaceId}, ${receipt.policy.revision}, CAST(${text} AS JSONB))`;
         live(signal); if (changed !== 1) throw fail("conflict");
-        const inserted = await tx.$executeRaw`INSERT INTO mcp_oauth_consent_policy_operations (operationKey, actorId, targetKind, resource, tenantId, workspaceId, payloadHash, resultJson)
-          VALUES (${receipt.operationKey}, ${actorId}, ${scope.kind}, ${resource}, ${scope.kind === "workspace" ? scope.tenantId : null}, ${scope.kind === "workspace" ? scope.workspaceId : null}, ${payloadHash}, ${JSON.stringify(receipt)})`;
+        const inserted = await tx.$executeRaw`INSERT INTO "mcp_oauth_consent_policy_operations" ("operationKey", "actorId", "targetKind", "resource", "tenantId", "workspaceId", "payloadHash", "resultJson")
+          VALUES (${receipt.operationKey}, ${actorId}, CAST(${scope.kind} AS "McpOAuthTargetKind"), ${resource}, ${scope.kind === "workspace" ? scope.tenantId : null}, ${scope.kind === "workspace" ? scope.workspaceId : null}, ${payloadHash}, CAST(${JSON.stringify(receipt)} AS JSONB))`;
         live(signal); if (inserted !== 1) throw fail("unavailable"); await audit(tx, { actorId, target: scope, operationKey: receipt.operationKey, resource, revision: receipt.policy.revision }, signal); live(signal); await check();
         if (JSON.stringify(await readIn(tx, scope, signal)) !== JSON.stringify(receipt.policy)) throw fail("unavailable");
         const saved = await operationRow(tx, receipt.operationKey, signal); if (!saved || saved.actorId !== actorId || JSON.stringify(stored(saved, scope, receipt.operationKey)) !== JSON.stringify(receipt)) throw fail("unavailable"); return receipt;

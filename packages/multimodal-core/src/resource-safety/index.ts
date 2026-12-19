@@ -3,7 +3,7 @@ export * from "./contracts";
 export * from "./material-document-contracts";
 export * from "./rules";
 export * from "./ports";
-export * from "./mysql";
+export * from "./postgres";
 export * from "./service";
 export * from "./http";
 export * from "./readiness";

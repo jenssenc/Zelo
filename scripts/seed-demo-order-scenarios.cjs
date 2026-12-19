@@ -18,7 +18,7 @@ function configuration() {
   }
   for (const key of ["E2E_DEMO_PASSWORD", "DATABASE_URL"]) if (process.env[key]) result[key] = process.env[key];
   const db = new URL(result.DATABASE_URL || "invalid:");
-  if (db.protocol !== "mysql:" || !["localhost", "127.0.0.1", "[::1]"].includes(db.hostname) || db.pathname !== "/rental_os") throw new Error("Only the existing local rental_os demo database is allowed");
+  if (!["postgresql:", "postgres:"].includes(db.protocol) || !["localhost", "127.0.0.1", "[::1]"].includes(db.hostname) || db.pathname !== "/rental_os") throw new Error("Only the existing local rental_os demo database is allowed");
   if (!result.E2E_DEMO_PASSWORD) throw new Error("Local demo credential is not configured");
   return result;
 }

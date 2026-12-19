@@ -134,9 +134,9 @@ export const PORTAL_PUBLIC_HANDLER_CONTRACTS = {
 export const PORTAL_PUBLIC_HANDLER_CONTRACT_GAPS = [
   { operations: ["page", "detail", "comments", "schedules"], source: "contracts.ts／transport-resources/contracts.ts 的 datetime",
     gap: "原 datetime 未限定字符串长度；本片只采用 SDK 100000 字符传输上限，不声明时间字段的领域长度或改写精度。" },
-  { operations: ["page", "categories", "schedules"], source: "mysql.ts 的 Number(COUNT(*))",
+  { operations: ["page", "categories", "schedules"], source: "postgres.ts 的 Number(COUNT(*))",
     gap: "总数没有领域上限或源安全整数检查；本片只拒绝超出 JSON 精确整数范围的结果，根须核原计数，不以分页上限替代 total。" },
-  { operations: ["categories", "comments"], source: "public.ts 的全分类循环／commentsIn 与 mysql.ts 的整批评论",
+  { operations: ["categories", "comments"], source: "public.ts 的全分类循环／commentsIn 与 postgres.ts 的整批评论",
     gap: "原接口没有全集合上限或分页；1000 是 SDK 已有数组传输上限，超界整体拒绝，不能静默 slice 或冒称只剩1000条。" },
   { operations: ["target"], source: "PortalSources.targets.readIn",
     gap: "原返回 url／provider 未声明领域长度；100000 仅为 SDK 文本传输上限，不能套用内容稿 provider 160 作为该真实来源的上限。" },

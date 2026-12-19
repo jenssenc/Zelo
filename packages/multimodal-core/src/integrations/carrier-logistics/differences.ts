@@ -1,5 +1,6 @@
 /** 原交换/原业务收据的普通核对。比较不写状态、不重发；MM20受理与差异关闭分别表示。 */
-import { empty, sqltag as sql } from "@prisma/client/runtime/library";
+import { empty } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { serviceClock } from "@rental-os/platform-server/service-identities";
 import { CarrierInbox, type CarrierConnection } from "../carriers/contracts";
@@ -46,7 +47,7 @@ export function createLogisticsDifferences<Native extends CarrierSourceNative>(o
     async pageIn(context: CarrierManagementContext<Native>, connection: CarrierConnection, input: unknown) {
       const query = ExchangeQuery.parse(input), facts = await authority.anchorIn(context, connection, query.anchor), now = await serviceClock(context.native), cutoffAt = query.cutoffAt ? new Date(query.cutoffAt).toISOString() : now.toISOString();
       if (Date.parse(cutoffAt) > now.getTime() || query.after && !query.cutoffAt) return fail("state_conflict", "交换翻页须保留有效原截止");
-      const rows = await context.native.$queryRaw<Array<{ body: unknown }>>(sql`SELECT body FROM multimodal_carrier_inbox WHERE tenant_id=${context.tenantId}
+      const rows = await context.native.$queryRaw<Array<{ body: unknown }>>(sql`SELECT body FROM "multimodal_carrier_inbox" WHERE tenant_id=${context.tenantId}
         AND connection_id=${connection.id} AND received_at<${new Date(cutoffAt)} ${query.after ? sql`AND id>${query.after}` : empty} ORDER BY id LIMIT ${query.limit + 1}`);
       const candidates = rows.slice(0, query.limit).map(row => CarrierInbox.parse(row.body)), visible = [];
       for (const row of candidates) if (await permitted(context, connection, facts, row)) visible.push(summary(row));

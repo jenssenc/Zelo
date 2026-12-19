@@ -136,6 +136,9 @@ export class GatewayPricingRecordManagement {
     const binding = { invocationId: row.id, scopeId: row.scopeId, registrationHash: row.registrationHash, intentHash: row.intentHash,
       configurationHash: row.configurationHash, priceVersion: row.priceVersion, priceHash: price.hash, maxOutputTokens: row.maxOutputTokens };
     const evidence = parse(gatewayInputBoundEvidenceSchema, await source.readInputBound(command.reference, structuredClone(current.context), structuredClone(binding)));
+    // Do not occupy the immutable publication key with a non-admissible estimate.
+    if (price.evidence.billing.unit === 'money' && evidence.method !== 'certified_tokenizer_bound')
+      throw new BudgetError('UNAVAILABLE');
     if (Object.entries(binding).some(([name, expected]) => evidence[name as keyof typeof evidence] !== expected)
       || evidence.provenance.reference !== command.reference) throw new BudgetError('FORBIDDEN');
     this.active(evidence);

@@ -169,7 +169,7 @@ export async function eraseExpiredInspectionDraftBodies(tx: Prisma.TransactionCl
   const locked = await lockRetentionSourceScope(tx, { kind: 'workspace', ...input.owner });
   if (locked.scopeId !== input.scopeId) throw denied();
   const draftLocks = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM ai_inspection_drafts
-    WHERE id = ${input.draftId} AND tenantId = ${input.owner.tenantId} AND workspaceId = ${input.owner.workspaceId} FOR UPDATE`);
+    WHERE id = ${input.draftId} AND "tenantId" = ${input.owner.tenantId} AND "workspaceId" = ${input.owner.workspaceId} FOR UPDATE`);
   if (draftLocks.length !== 1 || draftLocks[0].id !== input.draftId) throw unavailable();
   const row = await tx.aiInspectionDraft.findFirst({ where: { id: input.draftId, ...input.owner } });
   if (!row || row.tenantId !== input.owner.tenantId || row.workspaceId !== input.owner.workspaceId

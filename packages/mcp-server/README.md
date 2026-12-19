@@ -82,7 +82,7 @@ Rental 固定工具码与运输名由 `@rental-os/rental-mcp-host/capability-map
 | code 签发 / 消耗 | 同一已完成同意仅一次随机 code，保存摘要及唯一原关联，commit 确认后交付，交换核该次实际回调与 S256 | [绑定校验](src/authorization-code-binding.ts)、[持久签发](src/persistent-oauth-authorization.ts) |
 | token / refresh | code、family、access、refresh 与原授权同事务，轮换及复用撤销沿数据库 CAS / 唯一约束 | [持久生命周期](src/persistent-oauth-tokens.ts)、[token / 撤销 HTTP](src/oauth-token-endpoint.ts) |
 | 当前 grant | 交集核客户端、平台 / 固定空间准入、当前账号、subject、修订与最短期限，损坏关联为 unavailable | [grant authority](src/prisma-oauth-grant-authority.ts)、[当前准入摘要](src/prisma-oauth-grant-admission.ts) |
-| 原事务 | 参数化 SQL、Serializable、行锁、CAS、审计与提交由同一 owner 保持 | [Prisma store](src/prisma-oauth-store.ts)、[SQL 材料](mysql-oauth-schema.sql) |
+| 原事务 | 参数化 SQL、Serializable、行锁、CAS、审计与提交由同一 owner 保持 | [Prisma store](src/prisma-oauth-store.ts)、[SQL 材料](postgres-oauth-schema.sql) |
 
 HTTPS 回调须完全相等，数字 HTTP loopback 仅授权预检允许临时端口变化，交换仍核该次已保存端口。localhost、通配和自定义 scheme 拒绝。code 最多 600 秒，access 为 32 随机字节且最多 900 秒，两者还受原同意 / grant / family 最短期限限制，refresh family 期限在轮换中保持。凭据只保存摘要。
 
@@ -137,17 +137,17 @@ public-client 登记 / 审查由原当前 SaaS 管理身份办理。通知与准
 
 原预算固定每目标 20 次、300,000 ms 累计活跃、2 并行只读，每次最长 15 秒。reserve 先按 goal → call 持久保存次数与预留，确认 commit 后进入 reader。failed 保留已消费次数，unknown 保留原占用。新 token / client / connection、重建 adapter、TTL 或断线均不能重置额度。已 terminal 但丢结算应答时保留原证据，禁止二次计费。
 
-输入 capture 固定普通 JSON 的原键序及 SHA-256，字符串最多 2,048 字符、数组 50 项、完整输入 32,768 UTF-8 字节。原输入只在该 source 调用内使用，计量行保存摘要。预算事务读取已提交的原关联，准备先提交再进入独立预算，避免持目标锁嵌套预算或重新争抢外围 grant / 身份锁。bindings 的 NOWAIT 与 goal → call 锁序保持，忙锁返回不可用。[输入 capture](src/persistent-read-accounting.ts) · [结构材料](mysql-read-budget-schema.sql)
+输入 capture 固定普通 JSON 的原键序及 SHA-256，字符串最多 2,048 字符、数组 50 项、完整输入 32,768 UTF-8 字节。原输入只在该 source 调用内使用，计量行保存摘要。预算事务读取已提交的原关联，准备先提交再进入独立预算，避免持目标锁嵌套预算或重新争抢外围 grant / 身份锁。bindings 的 NOWAIT 与 goal → call 锁序保持，忙锁返回不可用。[输入 capture](src/persistent-read-accounting.ts) · [结构材料](postgres-read-budget-schema.sql)
 
 旧 provider 直接 withCall 保留 reserve + callback 口径。当前整次包装的截止与占用延续到 settle，但 settle SQL / commit 尾段、SDK 外层包装、Resources 和其他流量的完整活跃口径仍待核定。忽略取消的原工作须等待真实结束，未 await 的原读取保留 unknown 占用。财务 tokens / Gateway calls 与业务目标计量各沿原职责。
 
 ### 初始目标与可信切换
 
-首个目录 frontier 由原 Auth / Guard、目标 SQL、bindings 和 OperationLog 同事务建立。goal UUID 由服务端生成，ownerKey 保持 user / tenant / workspace 范围。查询、token、Host 或 adapter 变化保留原目标，换 grant / client / 范围 / policy 拒绝。旧预算存在、缺行 / 审计或占用满时拒绝 bootstrap。[原目标作者](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-catalog-goals.ts) · [目标 store](src/prisma-mcp-catalog-goals.ts) · [结构](mysql-catalog-goal-schema.sql)
+首个目录 frontier 由原 Auth / Guard、目标 SQL、bindings 和 OperationLog 同事务建立。goal UUID 由服务端生成，ownerKey 保持 user / tenant / workspace 范围。查询、token、Host 或 adapter 变化保留原目标，换 grant / client / 范围 / policy 拒绝。旧预算存在、缺行 / 审计或占用满时拒绝 bootstrap。[原目标作者](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-catalog-goals.ts) · [目标 store](src/prisma-mcp-catalog-goals.ts) · [结构](postgres-catalog-goal-schema.sql)
 
 目标意图先按原键准备下一输入 hash 与 nonce，再由独立当前 Web owner / grant / Guard / 适用验证作一次决定。accepted 只说明该意图已接受。采用需显式 adopt POST、同实例 withTransition 参加者和新鲜完整 settled 证据。reserved / unknown、缺预算或调用、忙锁拒绝采用，GET 和缓存意图不能发起转换。[意图](src/prisma-mcp-catalog-goal-intents.ts) · [Web 控制面](src/catalog-goal-control-plane.ts) · [原目标 authority](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-catalog-goal-intent-authority.ts)
 
-采用在同一原事务保存原键收据、旧目标 history，CAS 更新 frontier，并写 admitted / adopted 日志。旧预算、calls、bindings 和审计完整保留，新 goal 首次读仍须准备原输入关联后进独立预算。settled / adopted 均只描述原计量或 frontier 证据，业务完成与执行批准另沿原链核定。[采用参加者](src/prisma-mcp-catalog-goal-adoptions.ts) · [意图 SQL](mysql-catalog-goal-intent-schema.sql) · [采用 SQL](mysql-catalog-goal-adoption-schema.sql)
+采用在同一原事务保存原键收据、旧目标 history，CAS 更新 frontier，并写 admitted / adopted 日志。旧预算、calls、bindings 和审计完整保留，新 goal 首次读仍须准备原输入关联后进独立预算。settled / adopted 均只描述原计量或 frontier 证据，业务完成与执行批准另沿原链核定。[采用参加者](src/prisma-mcp-catalog-goal-adoptions.ts) · [意图 SQL](postgres-catalog-goal-intent-schema.sql) · [采用 SQL](postgres-catalog-goal-adoption-schema.sql)
 
 宿主为目录目标存储、意图权威、采用及结算提供同一份固定 `OriginalCatalogGoalPolicy`。首次准入核对 `purpose` 和 `initialPolicyVersion`，历史目标与收据核对 `purpose` 并保留原记录的 `policyVersion`。不同用途或新准入版本无法为同一所有者替换原目标。原键、记录 hash、审计与账本沿原契约。[政策端口](src/prisma-mcp-catalog-goals.ts) · [Rental 生产者](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/catalog-goal-policy.ts)
 
@@ -159,11 +159,11 @@ public-client 登记 / 审查由原当前 SaaS 管理身份办理。通知与准
 
 | 顺序 | 材料 | 实际结构与前置 |
 | --- | --- | --- |
-| 1 | [OAuth](mysql-oauth-schema.sql) | 23 张表，覆盖原客户端、同意、准入、凭据族、grant、审查与收据。包括 `mcp_oauth_grant_self_list` |
-| 2 | [只读预算](mysql-read-budget-schema.sql) | 预算、调用与绑定 3 张表。调用通过 `(goalId, grantId)` 关联原预算 |
-| 3 | [目录目标](mysql-catalog-goal-schema.sql) | 1 张当前目标表。在前两份的 grant、预算和绑定表追加 `mcp_catalog_goal_grant_owner`、`mcp_catalog_goal_budget_grant`、`mcp_catalog_goal_binding_owner` |
-| 4 | [目录意图](mysql-catalog-goal-intent-schema.sql) | 1 张意图表。意图与原目标的业务关联由原事务核对 |
-| 5 | [目录采用](mysql-catalog-goal-adoption-schema.sql) | 2 张表，采用依赖原意图，历史依赖原采用收据 |
+| 1 | [OAuth](postgres-oauth-schema.sql) | 23 张表，覆盖原客户端、同意、准入、凭据族、grant、审查与收据。包括 `mcp_oauth_grant_self_list` |
+| 2 | [只读预算](postgres-read-budget-schema.sql) | 预算、调用与绑定 3 张表。调用通过 `(goalId, grantId)` 关联原预算 |
+| 3 | [目录目标](postgres-catalog-goal-schema.sql) | 1 张当前目标表。在前两份的 grant、预算和绑定表追加 `mcp_catalog_goal_grant_owner`、`mcp_catalog_goal_budget_grant`、`mcp_catalog_goal_binding_owner` |
+| 4 | [目录意图](postgres-catalog-goal-intent-schema.sql) | 1 张意图表。意图与原目标的业务关联由原事务核对 |
+| 5 | [目录采用](postgres-catalog-goal-adoption-schema.sql) | 2 张表，采用依赖原意图，历史依赖原采用收据 |
 
 选用 MCP 时，发布工具应将归属、固定源提交、清单和五份原字节一起纳入比较。按数组顺序逐份比较文件及 SHA-256。新增、缺失、改名、重排、字节漂移和能力选择变化均进入数据变更核定。以固定 Git 对象或与其逐字一致的发行文件为准。Windows 检出若转换了换行，应回到固定 Git 字节取材。五份 SQL 的 DDL 依赖均在上表内。运行时原 Auth、审计、Core/AI 读取和宿主提供的持久率桶另有各自前置。原分类器使用 `client_api_rate_buckets`，该表及公共 API 的率桶均由原所属数据链核定。[原分类器](src/original-traffic-meter.ts)
 
@@ -171,9 +171,9 @@ public-client 登记 / 审查由原当前 SaaS 管理身份办理。通知与准
 
 `@rental-os/mcp-server/data-capability` 的 `createMcpDataRelease({ files, source })` 从同一完整构建包生成 `CorePlatformDataCapabilityRelease`。`files` 是包内相对路径到原字节的 Map，须包含包元数据、README、LICENSE、本版全部 JS / 类型构建文件（含未直接导出的内部模块）、材料清单、schema 和五份 SQL；`source` 是该构建包实际固定的仓库与提交。发行的 `sha256` 是整个包经 `createCoreArchive(files)` 得到的归档摘要，`files[]` 则逐项固定文件摘要，不能用五份 SQL 的指纹代替。`readMcpDataPackage(files, release)` 和 `requireMcpDataPackage(directory, release)` 复用公共完整包及逐文件核验。已解析的数据材料、包和候选锁都不代表已经安装或执行。[能力包入口](src/data-capability.ts) · [公共合同](../core-contracts/src/data-capability.ts)
 
-本版包及能力实现候选为 `0.1.7`，支持平台 `[0.1.0, 0.4.0)`，Core 合同 `[0.1.1, 0.2.0)`、Node `[22.0.0, 25.0.0)`。数据版本仍为 `0.1.0`，可读范围仍为 `[0.1.0, 0.1.1)`，schema、五份 SQL、迁移身份和原账不变。新候选公共数据前置为 `[0.1.9, 0.1.15)`，包含公共文件存储键扩容的 `0.1.10`、自动化持久交接的 `0.1.11` 、商业运营的 `0.1.12` 、显式协作的 `0.1.13` 与外部系统接入的 `0.1.14`，拒绝未知 `0.1.15`；公共数据合同版本与底座发行 `0.3.0` 分别核对。
+本版包候选沿现锁保持 `0.1.7`，支持平台 `[0.1.0, 0.4.0)`，Core 合同 `[0.1.1, 0.2.0)`、Node `[22.0.0, 25.0.0)`。原生 PostgreSQL 17 数据基线使用独立版本 `0.2.0`，可读范围为 `[0.2.0, 0.2.1)`；五份 SQL、schema、包出口和完整构建集合各按新原字节固定摘要。当前包的公共数据前置为 `[0.2.0, 0.3.0)`，历史包保留各自原范围；公共数据合同与底座发行版本分别核定。
 
-新读取器按原元数据接受 `0.1.1` 和 `0.1.2`：原平台上界分别为 `<0.3.0`、`<0.4.0`，两者的原公共数据前置仍为 `[0.1.9, 0.1.10)`。历史 `0.1.3` 的平台范围仍为 `[0.1.0, 0.4.0)`，公共数据前置仍为 `[0.1.9, 0.1.11)`。不能修改旧包或原部署锁使其兼容新数据。未知版本和与发行不同的包元数据继续拒绝。历史 `0.1.4` 的公共数据前置仍为 `[0.1.9, 0.1.12)`。历史 `0.1.5` 仍为 `[0.1.9, 0.1.13)`。历史 `0.1.6` 仍为 `[0.1.9, 0.1.14)`。`0.1.7` 须从同次固定源码构建完整包，并重新核来源、实际归档摘要、宿主组合及运行兼容；源码候选不表示已发 Tag/Release 或可上线。旧 `0.1.0` 仍沿原读取器与原发行材料核定，旧资产不重写。
+历史发行材料与原迁移账保留在各自固定版本，不以新 PG 材料重写旧资产或补造已执行记录。此读取器仅接受本版已核完整构建形态；未知版本、缺件、不同元数据或变化的原字节均拒绝。候选包不表示已发 Tag/Release、已迁移或可上线。
 
 需要本候选能力的 Core 可声明 `{ capability: "mcp", version: { minInclusive: "0.1.7", maxExclusive: "0.1.8" } }`。能力与数据准入不授予业务权；Auth、审计、字段释放、率桶与人工同意仍由宿主提供。已安装库核同一迁移账与物理结构，不重跑初始化、不补造成功记录。
 
@@ -181,7 +181,7 @@ public-client 登记 / 审查由原当前 SaaS 管理身份办理。通知与准
 
 公共数据 `0.1.14` 的服务身份、联邦登录和 Webhook 同样由平台保管；它们不授予 MCP grant 或替代人工同意。备份恢复须保留原连接/服务版本、事件/回执、派发标记和 SecretBox 密钥版本，默认关闭外发和协议登录，撤销旧联邦流程/会话后重新认证。参见[服务身份](../platform-server/src/modules/service-identities/README.md)、[联邦恢复](../platform-server/src/modules/federation/README.md#运输数据与恢复)与[Webhook原结果](../platform-server/src/modules/integrations/README.md#可选连接器与-webhook)。
 
-固定 [schema.prisma](prisma/schema.prisma) 只包含说明，不向宿主追加 Prisma 模型或关系；它的原字节 SHA-256 为 `8c3ad36c896693d3d056a9d1b067bf8c26cf222ed5aeadf7a1e367ae30fe7a63`。数据继续由原 SQL store 访问。正式新链的迁移 ID 和 Prisma 账名依次为：
+固定 [schema.prisma](prisma/schema.prisma) 只包含说明，不向宿主追加 Prisma 模型或关系；它的原字节 SHA-256 为 `b487dd9bc76a5c00d8d998c47b1e6d3c3e6696db85962b72bacd395a07ab34dc`。数据继续由原 SQL store 访问。正式新链的迁移 ID 和 Prisma 账名依次为：
 
 | 顺序 | 固定迁移 ID | 正式 Prisma migration_name |
 | --- | --- | --- |
@@ -191,11 +191,11 @@ public-client 登记 / 审查由原当前 SaaS 管理身份办理。通知与准
 | 4 | `mcp.0004-catalog-intent` | `platform-capability.mcp.0004-catalog-intent` |
 | 5 | `mcp.0005-catalog-adoption` | `platform-capability.mcp.0005-catalog-adoption` |
 
-正式发行前从固定提交取清单、schema 和五份原 Git 字节，连同该提交的完整构建产物及许可证形成 `files`，用实际来源调用上述发行入口，再把返回的 release 和同一 Map 交给 `CoreDeploymentLock.dataCapabilities`、包读取器与 `createCoreMigrationDeployment`。宿主用 `createMcpMysqlDataPlan({ files, release, tableCollation })` 构造只读计划，并将 `{ capabilityId: "mcp", ...plan }` 交给 `createMysqlCoreDeploymentObservation` 的 `dataCapabilities`；所选目录使用 `requireDataCapabilityAvailable("mcp")`。这些接点不执行 SQL、写账、注册服务或替代宿主最终装配。[物理计划](src/mysql-data.ts) · [部署组合器](../core-contracts/src/deployment.ts) · [原账观察器](../core-host/src/mysql-deployment.ts)
+正式发行前从固定提交取清单、schema 和五份原 Git 字节，连同该提交的完整构建产物及许可证形成 `files`，用实际来源调用上述发行入口，再把返回的 release 和同一 Map 交给 `CoreDeploymentLock.dataCapabilities`、包读取器与 `createCoreMigrationDeployment`。宿主用 `createMcpPostgresDataPlan({ files, release })` 构造只读计划，并将 `{ capabilityId: "mcp", ...plan }` 交给 `createPostgresCoreDeploymentObservation` 的 `dataCapabilities`；所选目录使用 `requireDataCapabilityAvailable("mcp")`。这些接点不执行 SQL、写账、注册服务或替代宿主最终装配。[物理计划](src/postgres-data.ts) · [部署组合器](../core-contracts/src/deployment.ts) · [原账观察器](../core-host/src/postgres-deployment.ts)
 
-原 SQL 没有指定表默认排序规则，部分 `ENUM` 会继承建表时的规则。`tableCollation` 必须由目标环境的原建表资料核定，并适用于这 30 张表；缺少证据或各表规则不一致时，本计划不可用。物理读取核表、列、类型、空值、排序规则、默认值、主键、唯一键、检查约束、索引列序、外键和动作，并返回实际观察时间及结构摘要。其内部仅将固定 SQL 语法转换为公共结构解析器的输入，转换结果不会作为迁移材料执行。宿主须确保观察期间相关 DDL 不并发变更。
+原 SQL 直接采用 PostgreSQL 17 的双引号标识符、JSONB、原生枚举、BOOLEAN、独立索引和非负约束，不带固定 Schema 前缀。物理读取经公共 `pg_catalog` 观察器以 `current_schema()` 核对表、列、类型、空值、默认值、主键、唯一键、检查约束、索引列序、外键及动作，并返回实际观察时间和结构摘要。所有标识符限制为 63 字节，全部外键子列有显式前导索引。宿主应固定目标 Schema 与 UTC 连接，观察期间保持 DDL 稳定。
 
-物理观察以 MySQL 8.4 的 `information_schema` 元数据及 `@prisma/client` 5.22 的只读查询接口为目标，宿主须具备对应元数据读取权；本入口不提供数据库连接或授权。本次包内夹具不证明其他 MySQL 版本或真实部署环境已经通过。
+结构解释只剥离不属于公共物理合同字段的已知 `COMMENT ON COLUMN`，不剥离任何约束或索引；原注释仍留在 SQL 字节和摘要中，迁移时正常执行。完整原 CHECK 须可被公共解释器核定，缺配或未知表达式保持不可用。物理读取使用宿主原事务的参数化查询，不提供数据库连接、业务授权或第二份数据账。
 
 新链默认使用上表账名。旧 Prisma 账只有在原执行记录可核实时，宿主才可按五份材料的原顺序传 `originalMigrationNames`；真实 checksum 和状态仍由原观察器读取，不从映射推导。人工部署而没有可核实原账的旧库须由原数据所有者处理，不能补造成功记录。已有凭据族、grant、预算、调用、绑定、意图和历史收据沿原键保留。
 
@@ -207,7 +207,7 @@ public-client 登记 / 审查由原当前 SaaS 管理身份办理。通知与准
 | 原账 checksum / 顺序不同，或执行失败、未知 | 原观察保留差异及状态，数据门禁拒绝 |
 | 结构与完整原账一致 | 数据门禁通过；身份、授权和业务运行仍须各自验证 |
 
-`data-capability` 与 `mysql-data` 使用现有 Core 合同、原账和公共物理观察子出口；独立包消费须提供声明的可选 peer 依赖。没有选择数据能力的旧锁和原 MCP 路径继续沿原组合；实际宿主、发布锁及依赖锁需由各自作者接入并核定。
+`data-capability` 与 `postgres-data` 使用现有 Core 合同、原账和公共物理观察子出口；独立包消费须提供声明的可选 peer 依赖。没有选择数据能力的旧锁和原 MCP 路径继续沿原组合；实际宿主、发布锁及依赖锁需由各自作者接入并核定。
 
 ### 原调用键只读核对
 
@@ -227,9 +227,9 @@ public-client 登记 / 审查由原当前 SaaS 管理身份办理。通知与准
 
 | 读取或参加者 | 原入口与领域消费 |
 | --- | --- |
-| 目录 | 同 Native 原目录 GET Guard、Core 配置分页与正式目录 facts，保留 partial / cursor / configurationVersion。[资源](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-catalog-resources.ts) · [Core 运行时](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/src/mysql-core-runtime.ts) |
+| 目录 | 同 Native 原目录 GET Guard、Core 配置分页与正式目录 facts，保留 partial / cursor / configurationVersion。[资源](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-catalog-resources.ts) · [Core 运行时](https://github.com/JinPen-G/Zelo-rental-core/commit/78edf34dea4ca7ee7d20abe318f6f9696413beb2) |
 | 可用性 | 原专属 scope 与 availability POST Guard，复用原履约准入、库存快照及 computeAvailability。[授权](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-availability-read-authority.ts) · [资源](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-availability-resources.ts) |
-| 原订单问题 | status / fees / payments / next_steps 按原请求选择消费历史订单、报价与检查，保留缺项和不可执行候选。[订单资源](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-order-status-resources.ts) · [业务运行时](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/src/mysql-business-runtime.ts) |
+| 原订单问题 | status / fees / payments / next_steps 按原请求选择消费历史订单、报价与检查，保留缺项和不可执行候选。[订单资源](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-order-status-resources.ts) · [业务运行时](https://github.com/JinPen-G/Zelo-rental-core/commit/78edf34dea4ca7ee7d20abe318f6f9696413beb2) |
 | 支付 / 退款事实 | 专用财务 Guard 与原 Native 分页，金额 / 状态来自原 PaymentRuntime，缺记录、缺资金事实保持原 unavailable / not_loaded。[固定 Guard](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/common/api-auth.guard.ts) · [支付兼容入口](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/payment.runtime.service.ts) |
 | 原请求 scope / 政策 | canonical scope 只查已有行，订阅与当前资源 policy 在同 Native 复验。[scope](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-request-scope.ts) · [请求 authority](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-request-authority.ts) |
 | 原请求保存 / 核对 | 必需同 Native association 审计，saveIn 返回 prepared / commit:not_observed，reconcileIn 按原键只读且 Task 为 not_loaded。[统一参加者](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-request-participant.ts) · [保存审计](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/workspace/packages/rental-mcp-host/src/original-mcp-request-save-audit.ts) |
@@ -263,12 +263,16 @@ Resources 的额度 signal 与 endpoint / 协议信号相交，迟到读取停�
 
 ## 验证入口与证据范围
 
+完整 `--native-stores` 使用 [独立原源码夹具](../../tests/helpers/mcp-native-source.cjs) 的 `prepareMcpNativeSourceFixture`，将返回的 `root` 设为 `MCP_TEST_SOURCE_ROOT`，再运行 `node tests/mcp-isolated-postgres.cjs --native-stores`。夹具目录须是本树 `output/.tmp` 下的新目录；只捕获实际源闭包、原 manifest 和配置，第三方工具链仍用本树依赖。调用者在 `finally` 调用返回的 `cleanup()` 并删除自己创建的外层目录；烟测负责按原 marker 删除其独占 PostgreSQL 库。SQL、身份和原收据证据分别核定，不将测试元数据当作生产授权。
+
 | 现有入口 | 可核内容 | 证据边界 |
 | --- | --- | --- |
-| [data-capability](test/data-capability.test.cjs) | 完整包、正式迁移材料、物理观察与原账数据门禁 | 需可读取用例固定的 Git 材料对象；内存构建和元数据 / 账本替身，不连接 MySQL 或执行 SQL |
+| [data-capability](test/data-capability.test.cjs) | 完整包、正式迁移材料、物理观察与原账数据门禁 | 本次源码的固定摘要材料；内存构建和元数据 / 账本替身，不连接 PostgreSQL 17 或执行 SQL |
 | [mcp-foundation](../../tests/mcp-foundation.test.cjs) | 官方双代 SDK、正式 ESM / NodeNext、运输 / schema / 取消与各原结果候选 | 进程内 Request / Response，发布、计量、字段及身份 / DB 含明确夹具 |
 | [mcp-web-consent](../../tests/mcp-web-consent.test.cjs) | 原 host / Auth、同意 → grant / code / token、目录 / 目标 Web / 采用 | SQL、commit、适用 MFA / 发布 / release 为明确夹具，部分 API 为 transpileOnly |
-| [mcp-mysql-store](../../tests/mcp-mysql-store.test.cjs) | 具体 SQL store、预算 / binding / 结算与正式包声明 | 进程内 SQL 事务替身 |
+| [mcp-postgres-store](../../tests/mcp-postgres-store.test.cjs) | 具体 SQL store、预算 / binding / 结算与正式包声明 | 进程内 SQL 事务替身 |
+| [mcp-isolated-postgres](../../tests/mcp-isolated-postgres.cjs) | PG 17 DDL、事务及 `--native-stores` 原请求保存 / 核对 | 独占临库和真实 PREPARE / Serializable SQL；身份、政策与 goal 为明确测试元数据 |
+| [mcp-traffic-utc](../../tests/mcp-traffic-utc.test.cjs) | `MCP_TRAFFIC_PG_NATIVE=1` 下 UTC / Asia/Shanghai 同一时间桶与回滚 | 真实 Prisma 5.22、本机 PG 17 与自定义 Schema；不证明生产 Auth 或跨机运行 |
 | [mcp-trusted-principal](../../tests/mcp-trusted-principal.test.cjs) | 原 Auth / Guard / Native / Core、当前主体与可选 Core 准入 | 明确 SQL / ORM / commit fixture，真实运行另验 |
 | [Harness 组合](../../tests/harness-plugin.test.cjs) | 原 Loader / Loop / 私有连接与资源选择消费 | 须外部兼容 Harness 和插件源码，真实模型 / GUI / 最终线包另验 |
 
@@ -284,22 +288,22 @@ Resources 的额度 signal 与 endpoint / 协议信号相交，迟到读取停�
 
 ```powershell
 $env:MCP_TEST_TOOLCHAIN_ROOT = '包含既有node_modules的仓库根绝对路径'
-node --test --test-name-pattern="^Prisma OAuth SQL store compiles" tests/mcp-mysql-store.test.cjs
+node --test --test-name-pattern="^Prisma OAuth SQL store compiles" tests/mcp-postgres-store.test.cjs
 ```
 
-正式包编译版本以 [package.json](package.json) 和锁文件为准；定向测试记录实际使用的工具链版本。离线守卫及写入目录沿本仓规则核定，以上 SQL 用例使用明确的事务替身，不连接 MySQL。官方 client 已在本包开发依赖及锁中声明；完整 Harness 连接验证另需准备兼容宿主和所选业务 schema，不能借包声明认定已安装或已连通。
+正式包编译版本以 [package.json](package.json) 和锁文件为准；定向测试记录实际使用的工具链版本。离线守卫及写入目录沿本仓规则核定，以上 SQL 用例使用明确的事务替身，不连接 PostgreSQL 17。官方 client 已在本包开发依赖及锁中声明；完整 Harness 连接验证另需准备兼容宿主和所选业务 schema，不能借包声明认定已安装或已连通。
 
 原 Task 输入 schema 被 Harness 校验器以 `UNSUPPORTED_SCHEMA` 拒绝的断言保留在 Harness 组合测试，公共 foundation 继续核原闭合输入约束。已有离线或声明证据只对应其固定版本及注入边界，当前客户端兼容、完整 API-Prisma strict、真实登录 / MFA、持久数据库与发布仍须各自取证。
 
-运行前检查上述脚本实际读写。离线 Node 使用原 Prisma preload 和 `DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline`，audit / TEMP / TMP / 缓存集中本树绝对任务目录。原旧编译 / 隔离入口的 output 路径及退出清理也须满足该写入边界。阶段执行材料由原开发记录保管，公开说明仅链接版本内可读的源码和验证入口。[离线守卫](../../tests/fixtures/ai-native/prisma-offline-preload.cjs) · [验证与清理规则](../../AGENTS.md#修改验证与交付)
+运行前检查上述脚本实际读写。离线 Node 使用原 Prisma preload 和 `DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public`，audit / TEMP / TMP / 缓存集中本树绝对任务目录。原旧编译 / 隔离入口的 output 路径及退出清理也须满足该写入边界。阶段执行材料由原开发记录保管，公开说明仅链接版本内可读的源码和验证入口。[离线守卫](../../tests/fixtures/ai-native/prisma-offline-preload.cjs) · [验证与清理规则](../../AGENTS.md#修改验证与交付)
 
-## 真实隔离MySQL验证入口
+## 真实隔离 PostgreSQL 17 验证入口
 
-`tests/mcp-isolated-mysql.cjs` 是显式授权后的真实 MySQL 入口，依赖本机已安装的 Windows MySQL 8.4。它在本树新 datadir / 空库启动自己的受监督进程，核 PID、loopback 端口、实际 datadir 和库名后才执行固定 SQL，原业务库、系统服务与用户配置仍由其各自所有者管理。[脚本](../../tests/mcp-isolated-mysql.cjs)
+`tests/mcp-isolated-postgres.cjs` 是显式授权后的本地 PG17 入口，使用 loopback psql 和新建的 `zelo_pg_pm_ci_mcp_*` 专用数据库。它核对 PostgreSQL 主版本、UTF8、UTC、库名、`current_schema()`、30 张表和全部外键前导索引，再执行五份固定 SQL。`MCP_TEST_PSQL` 可指定本机 PG17 psql，`MCP_TEST_PGUSER` 默认为 OS 用户，`MCP_TEST_PGSCHEMA` 可选择独立 Schema；脚本不读取环境凭据文件或控制已运行的服务器。[脚本](../../tests/mcp-isolated-postgres.cjs)
 
-DDL 模式核原结构、约束和 SQL 事务。显式 --native-stores 另编译原 TS store 及依赖闭包，经原生 prepared-SQL 测试驱动核独立连接的 Serializable / FOR UPDATE / COMMIT / ROLLBACK。该驱动保留原 WHERE / 锁，未知语句拒绝，实际 PrismaClient / engine、生产身份、目标与 MFA 须另验。[原生测试驱动](../../tests/helpers/mcp-native-sql.cjs)
+DDL 模式核完整额度、持有、结算、非负与外键限制、回滚、SQL NULL/JSON null 和 PG BOOLEAN。`--decision-types` 读取三份真实生产 SELECT，核 safe-integer 边界与溢出拒绝。`--persistence-only` 编译原 TS store 和依赖闭包，经独立真实连接的 PREPARE/Serializable/FOR UPDATE/COMMIT/ROLLBACK 核 OAuth、预算与原 binding 存储；`--native-stores` 在此基础上仍要求完整独立 Rental 原请求/身份参加者，缺少正式 `MCP_TEST_SOURCE_ROOT` 组合时明确失败。原生驱动保留原参数、WHERE 和锁，SQL 失败后不允许回调吞错再提交；它不代表 PrismaClient、生产身份、目标、MFA 或业务发布已通过。[原生驱动](../../tests/helpers/mcp-native-sql.cjs)
 
-这个旧入口会保留实例、日志和收据目录，临时 ASCII junction 仅处理 Windows 编码。执行任务须核定单一写入目录、自己创建的进程和退出清理，固化最小证据后处理其独占产物。历史次数或目录存在只作原阶段材料，当前结构 / 迁移 / 真实宿主结果以本次实际命令和收据为准。
+`MCP_TEST_OUTPUT_ROOT` 必须位于本树 `output/.tmp`；同一任务统一指定其专用目录。成功、失败和正常取消均在退出路径 DROP 本次专用库、复查 `pg_database` 并删除自己的编译/配置目录，只停止本次 psql 子进程。原业务库、系统服务与他人成果保持各自所有者管理。
 
 ## 剩余接入
 

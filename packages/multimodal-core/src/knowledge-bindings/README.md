@@ -7,7 +7,7 @@
 - [service.ts](service.ts) 提供列表、资料、原版本、发布来源、保存草稿、预览、确认启用、撤回及原操作结果。修订立即退回草稿，停止旧绑定参与新检索；撤回保留历史。新建的 `expectedRevision` 为 `0`，后续按当前版本办理。
 - [source.ts](source.ts) 核原 MM04 当前指针、定时发布实际版本、分类、有效期和企业状态。公开、货主、企业、政府监管与平台运营各复用原读权；政府监管与平台运营不取得企业经营身份。
 - [knowledge.ts](knowledge.ts) 通过原 C06 文档服务和授权端口核文档状态、版本、ACL、有效期及来源导入证明。启用预览和提交均复核；缺失或变化保持不可用。
-- [mysql.ts](mysql.ts) 提供同 Native 的参数化仓储、版本 CAS 和有界分页。引用、历史及独立收据已按原候选登记到[038正式迁移](../../migrations/038-knowledge-bindings.sql)，清单数据版本为0.1.37，SQL尚未执行。
+- [postgres.ts](postgres.ts) 提供同 Native 的参数化仓储、版本 CAS 和有界分页。引用、历史及独立收据已按原候选登记到[038正式迁移](../../migrations/001-postgres-baseline.sql)，清单数据版本为0.1.37，SQL尚未执行。
 - [HTTP 合同](http.ts) 提供 7 个管理端点；[后台贡献](../../admin/knowledge-bindings/index.tsx) 提供列表、编辑和详情 3 页，复用原 CorePage、表单、列表及操作恢复。未知结果只读原 `/operations/:id`，不换号重发。
 - [子域贡献](module.ts) 只引用宿主原 `knowledgeBindings` 实例，静态声明原 HTTP、薄控制器、后台入口及源码／JS／声明资产；候选 `schema.sql` 不作为正式迁移资产。服务端不加载 React，也不创建第二份知识服务或 C06。
 - [服务工厂](services.ts) 从原 `MultimodalExecution`、原适配器的 `bindIn` 和必需的原 `clock` 创建一份服务，并提供同Native `receiptIn`。[根装配](assembly.ts)在原portal建立后组合[宿主适配](host.ts)和根原操作账；普通入口、薄模块和统一原号恢复共用同一服务，不再次进入执行器。

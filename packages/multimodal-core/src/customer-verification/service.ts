@@ -4,12 +4,12 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { MultimodalError } from "../contracts";
 import { Id } from "../enterprise-contracts";
 import type { MultimodalAccess, MultimodalExecution, MultimodalRepository } from "../service";
-import type { MultimodalSqlTransaction } from "../mysql";
+import type { MultimodalSqlTransaction } from "../postgres";
 import type { AttachmentFiles } from "../attachments/ports";
 import type { AttachmentSceneAuthority } from "../attachments/authority";
 import { attachmentTarget, currentAttachmentActor, frozenAttachmentProof, inspectAttachmentIn } from "../attachments/shared";
 import { assertOperationsEnterprises } from "../reporting/operations/access";
-import type { VerificationRepository } from "./mysql";
+import type { VerificationRepository } from "./postgres";
 import { Subject, Subjects, Summary, Detail, Verification, Submit, Review, Receipt, Lookup, Queue, requiredMaterials } from "./contracts";
 
 type Native=MultimodalSqlTransaction;

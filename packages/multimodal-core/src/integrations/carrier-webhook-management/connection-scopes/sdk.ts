@@ -40,7 +40,7 @@ export function createCarrierConnectionScopeSdk<Native extends CarrierSourceNati
     const grant = carrierWebhookScope({ ...original, fields: [...selected.fields], objects: { mode: "selected", ids: [...original.objects.ids] } });
     const configurationHash = version.row.configurationHash, serviceScopeHash = requestFingerprint(original);
     const authorityHash = requestFingerprint({ tenantId, connectionId, targetVersion, serviceId: service.id, configurationHash, serviceScopeHash, grant });
-    // 数据库时钟只检查有效期；每次UTC_TIMESTAMP不同不能让同一授权证明永远冲突。
+    // 数据库时钟只检查有效期；每次PostgreSQL UTC 时钟不同不能让同一授权证明永远冲突。
     const proofHash = requestFingerprint({ bindingHash: bound.bindingHash, authorityHash, serviceId: service.id,
       serviceRevision: service.revision, expiresAt: service.expiresAt.toISOString(), revokedAt: service.revokedAt });
     return { ...bound, service, now, grant, configurationHash, serviceScopeHash, authorityHash, proofHash };

@@ -12,7 +12,7 @@ import { CommissionSchema, type PlansReceipt } from "../../transport-plans/contr
 import type { PlansContext, PlansExecution } from "../../transport-plans/ports";
 import { MultimodalTransportPlansService } from "../../transport-plans/service";
 import type { MultimodalRepository } from "../../service";
-import { withMultimodalNative } from "../../mysql";
+import { withMultimodalNative } from "../../postgres";
 import { CommissionIssueInput } from "./contracts";
 
 export const OriginalCommissionIssuance = z.object({ version: z.literal("multimodal-commission-issue-1"), input: CommissionIssueInput,

@@ -14,8 +14,8 @@ export const staffApplicationModule = {
     return service.staffApplications;
   }}],
   adminEntry:"admin/employee-applications.tsx",
-  assets:["admin/employee-applications.tsx","admin/enterprise-accounts.tsx","admin/staff-names.ts","src/employee-applications/README.md","src/employee-applications/schema.sql",
-    ...["contracts","http","module","services","registry","mysql","nest","platform","service","routes","assembly","host","member-change"].flatMap(name => [
+  assets:["admin/employee-applications.tsx","admin/enterprise-accounts.tsx","admin/staff-names.ts","src/employee-applications/README.md",
+    ...["contracts","http","module","services","registry","postgres","nest","platform","service","routes","assembly","host","member-change"].flatMap(name => [
       "src/employee-applications/"+name+".ts","dist/employee-applications/"+name+".js","dist/employee-applications/"+name+".d.ts"
     ])]
 } as const satisfies SubdomainModuleContribution<StaffContext,Services,typeof STAFF_HTTP>;

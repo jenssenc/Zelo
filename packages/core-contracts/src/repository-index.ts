@@ -672,7 +672,7 @@ export function buildRepositoryCapabilityIndex(directory: string): DevelopmentCa
               if (traced && !unresolved.includes("component")) unresolved.push("component");
               if (contributionVersion !== entry.version) unresolved.push("implementationVersion");
               const known: Record<string, NonNullable<DevelopmentCapability["details"]>[string]> = {};
-              for (const name of ["parent", "menu", "purpose"] as const) {
+              for (const name of ["parent", "menu", "purpose", "originalReadPage"] as const) {
                 if (Object.hasOwn(fields, name)) {
                   const parsed = complete(name) ? CorePageDescriptorSchema.shape[name].safeParse(fields[name]) : undefined;
                   if (parsed?.success && parsed.data !== undefined) known[name] = parsed.data;

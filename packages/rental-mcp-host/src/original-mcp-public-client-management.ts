@@ -88,7 +88,7 @@ export function createOriginalMcpPublicClientManagement(
         live(); const v = fields(input, ['actorId', 'clientId', 'operationKey', 'revision']);
         if (!ref(v.actorId) || !ref(v.clientId) || !key(v.operationKey) || !revision(v.revision)) throw unavailable();
         const before = await identity.current(transaction, abort); live(); if (!before || before.userId !== v.actorId) throw unavailable();
-        const rows = await transaction.$queryRaw<unknown[]>`SELECT actorId, clientId, payloadHash, resultJson FROM mcp_oauth_public_client_operations WHERE operationKey = ${v.operationKey} FOR UPDATE`;
+        const rows = await transaction.$queryRaw<unknown[]>`SELECT "actorId", "clientId", "payloadHash", "resultJson" FROM mcp_oauth_public_client_operations WHERE "operationKey" = ${v.operationKey} FOR UPDATE`;
         live(); if (!Array.isArray(rows) || Object.getPrototypeOf(rows) !== Array.prototype || rows.length !== 1) throw unavailable();
         const item = Object.getOwnPropertyDescriptor(rows, '0'); if (!item?.enumerable || !Object.hasOwn(item, 'value')) throw unavailable();
         const original = fields(item.value, ['actorId', 'clientId', 'payloadHash', 'resultJson'], false);

@@ -5,7 +5,7 @@ import { AssignWaybill, LoadWaybill, RegisterCarrierDocument, SaveTrip, SaveWayb
   WaybillDocumentsProjection, WaybillReceiptSchema, WaybillRecordKind, WaybillRecordSchema, WaybillsPage, WaybillsQuery, WaybillTaskSchema, WaybillTasksPage, WaybillTasksQuery, TripCapacityOptions, DirectContractTaskQuery, DirectContractTaskSchema, ReverseWaybillTaskQuery, ReverseWaybillTaskSchema } from "./contracts";
 import type { MultimodalWaybillsService } from "./service";
 
-const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), owned = enterprise.extend({ id: z.string().uuid() });
+const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), owned = enterprise.extend({ id: z.string().uuid() }).strict();
 const common = { purpose: "business", startsNewBusiness: false } as const;
 const read = { ...common, method: "GET", permission: "waybills:read" } as const, write = { ...common, method: "POST", response: WaybillReceiptSchema } as const;
 export const MULTIMODAL_WAYBILLS_HTTP = {

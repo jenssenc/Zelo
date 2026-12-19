@@ -6,7 +6,7 @@
 
 [纯零版判定](zero.ts)供原成本历史算法核内部完整性，[原历史与操作读取](history.ts)再核同Native原归零收据及指纹。它们不借保存时的actor代当前读者核权，不按当前费率／价格重算历史。归零只把原成本改为明确零额，原税票／退款义务继续独立处理。
 
-[048前进迁移](../../../migrations/048-direct-cost-basis-and-reversals.sql)将[原013](../../../migrations/013-settlements.sql)的正金额约束扩展为正金额或有前版引用的零额，旧迁移不改写。[ledger](../ledger.ts)、[核准费用源](../direct-cost-basis/service.ts)与[报告](../../reporting/finance.ts)共同读取受控归零及零份额；[约束差异](schema-delta.sql)保留领域来源。服务在写前以原`activeDirectCosts`核完整拟议历史，缺支持时拒绝且不写入。
+[048前进迁移](../../../migrations/001-postgres-baseline.sql)将[原013](../../../migrations/001-postgres-baseline.sql)的正金额约束扩展为正金额或有前版引用的零额，旧迁移不改写。[ledger](../ledger.ts)、[核准费用源](../direct-cost-basis/service.ts)与[报告](../../reporting/finance.ts)共同读取受控归零及零份额；[约束差异](../../../migrations/001-postgres-baseline.sql)保留领域来源。服务在写前以原`activeDirectCosts`核完整拟议历史，缺支持时拒绝且不写入。
 
 后台导出`costReversalPages`与`costReversalAction`。原成本列表只从已读真实行生成动作；路由ID仍须服务端重新核权。页面先读取原成本、准备完整历史指纹，再由财务填写依据并确认。撤销写权后保留当前读权的原办理人可继续GET原号；读取暂停、刷新、占位或未知结果不能重发。原号无记录保持待核，不生成新号重做。
 

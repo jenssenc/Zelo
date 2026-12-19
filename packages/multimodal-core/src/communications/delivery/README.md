@@ -8,8 +8,8 @@
 | --- | --- |
 | [contracts.ts](contracts.ts)、[rules.ts](rules.ts) | 固定有限投递引用、模板/配置/许可版本、原结果及摘要；`smsDeliveryId` 由租户、原事件、接收人及 audience 生成，换操作号或模板不产生第二份短信 |
 | [service.ts](service.ts) | `prepareIn` 同事务准备；普通 `prepareSms/dispatchSms/querySms/page/originalReceipt`；`recordAcceptanceIn/recordDeliveryIn` 供原真实回执参加者。实际短信运输不置于持锁数据库事务内 |
-| [mysql.ts](mysql.ts) | `MysqlSmsRepository` 在中心提供的同一 Native 查询原 `automation_events`、`NotificationTemplate`、`multimodal_message_recipients`，写原 `NotificationSendLog`；原日志结构保持。`decodeSmsReceipt` 保留旧操作行结果投影兼容，新增收据走独立参加者 |
-| [operations.ts](operations.ts)、[schema.sql](schema.sql) | `createSmsOperations` 参加原操作索引、独立脱敏收据及原审计；`decodeIndependentSmsReceipt` 供原号恢复同源解码。schema仅声明一张新收据表，正式迁移及根登记由中心处理 |
+| [postgres.ts](postgres.ts) | `PostgresSmsRepository` 在中心提供的同一 Native 查询原 `automation_events`、`NotificationTemplate`、`multimodal_message_recipients`，写原 `NotificationSendLog`；原日志结构保持。`decodeSmsReceipt` 保留旧操作行结果投影兼容，新增收据走独立参加者 |
+| [operations.ts](operations.ts)、[schema.sql](../../../migrations/001-postgres-baseline.sql) | `createSmsOperations` 参加原操作索引、独立脱敏收据及原审计；`decodeIndependentSmsReceipt` 供原号恢复同源解码。schema仅声明一张新收据表，正式迁移及根登记由中心处理 |
 | [ports.ts](ports.ts)、[sources.ts](sources.ts) | 当前对象与岗位、客户/operator 身份、原手机号、SMS许可/黑名单、逐主体配置、批准模板、原限频窄口；`createMessageSmsSources` 只从已存在的原站内收件关系给出候选，不因此授予短信许可 |
 | [platform.ts](platform.ts) | `createPublicSmsTransport` 直接调用正式短信运行；`createSmsAutomationParticipant` 贡献原 handoff/retention；`assertSmsCanDisableProvider` 合并到原配置依赖参加者 |
 | [http.ts](http.ts)、[index.ts](index.ts) | `SMS_DELIVERY_HTTP`、`createSmsDeliveryHttpHandlers` 及原领域导出；增量控制器与模块声明见下文，中心负责静态登记 |
@@ -22,7 +22,7 @@
 - `/tenant-integration`、`/integration-store` → [原配置应用](../../../../platform-server/src/modules/integrations/tenant-integration.service.ts)及[同事务依赖参加者](../../../../platform-server/src/modules/integrations/integration-store.ts)。凭据、测试、Provider选择及限频能力保持原归属。
 - `/automation` → [AutomationOutboundHandoff / AutomationEventRetention](../../../../platform-server/src/modules/automation/events.ts)。原 handoff 已核原事件和同事务事实；重复事件不再调用下游，`late/sequence_gap` 不生成自动短信。
 - `/notifications` → [NotificationLedgerRepository](../../../../platform-server/src/modules/notifications/notification-ledger.ts) 和公共 [NotificationTemplate / NotificationSendLog](../../../../../apps/platform-api/prisma/schema.prisma)。原日志的 requestJson 可被管理页投影，因此手机号和变量只用原 `/secret-box` 加密保存，页面只取脱敏投影。没有短信正文或完整号码的公开读取接口。
-- 实际消费者 [RentalBusinessNotifications](../../../../rental-core/src/business-runtime-ports.ts)、[Rental 原派发/查回执](../../../../rental-core/src/mysql-business-runtime.ts) 已使用同一短信运行。其业务 outbox、限频和认领属于 Rental；本Core不复制或调用其租赁业务状态机。
+- 实际消费者 [RentalBusinessNotifications](../../../../rental-core/src/business-runtime-ports.ts)、[Rental 原派发/查回执](../../../../platform-server/src/modules/public-rate-limit/README.md) 已使用同一短信运行。其业务 outbox、限频和认领属于 Rental；本Core不复制或调用其租赁业务状态机。
 
 ## 薄子域贡献
 
@@ -43,7 +43,7 @@
 
 ## 独立领域收据参加者
 
-`createSmsOperations(native, tenantId, writable, original)` 满足原 `SmsOperations`，直接交给 `MysqlSmsRepository` 的 `original` 参数。`SmsOperationsSources.enterprise(native, tenantId, enterpriseId)`须沿传入同一Native查真实企业；`audit(native, stored)`须参加原审计。没有默认企业、缺失审计后备或新事务。根PrismaClient被拒绝，原只读事务只可查询，保存在任何查询或写入前拒绝只读及错租户输入。
+`createSmsOperations(native, tenantId, writable, original)` 满足原 `SmsOperations`，直接交给 `PostgresSmsRepository` 的 `original` 参数。`SmsOperationsSources.enterprise(native, tenantId, enterpriseId)`须沿传入同一Native查真实企业；`audit(native, stored)`须参加原审计。没有默认企业、缺失审计后备或新事务。根PrismaClient被拒绝，原只读事务只可查询，保存在任何查询或写入前拒绝只读及错租户输入。
 
 保存先用原 `SmsReceipt` 强校验完整脱敏正文、原办理人／指纹和operator受众。prepare的对象是原eventId，包含1～100条不重复投递；dispatch/query只包含与对象相同的一条投递。每条原版本须可安全表示，状态、原因、preparedHash和原查询状态保留；不读当前日志补造历史结果。企业范围从同Native依赖读取并核原tenant／id后，只将原企业快照交[统一操作索引](../../operation-index.ts)保存为 `enterprise_snapshot`；公共范围保持企业与快照为SQL NULL，不调用企业查找或伪造主体。
 
@@ -51,26 +51,26 @@
 
 `operation(id)`从 `multimodal_operation_index` 按原tenant／operation唯一号LEFT JOIN独立表，以request_sha256 AS fingerprint、enterprise_snapshot AS result保留原解码别名，并带storage_kind。`decodeIndependentSmsReceipt`先消费原统一索引解码，再核完整独立sms列、企业快照及JSON投递行。已登记storage_kind=sms_delivery却无正文拒绝；legacy历史登记行仅有相符本域正文才能recorded，其他领域定位无本域关联且所有sms列均NULL时为other。局部空值、混域、错tenant／操作／办理人／指纹、错动作／事件／对象／数量／完整摘要、结构版本或无效保存时间均拒绝，不降为成功。缺索引为absent，不能据此重发。JSON可为原驱动对象或字符串；公共企业值必须为SQL NULL。历史正文不调用当前企业查找，当前对象／岗位复权仍由原 `receiptIn` 负责。
 
-[schema.sql](schema.sql)及[037首次迁移](../../../migrations/037-sms-delivery-receipts.sql)保留原14列、索引及首次创建时指向operations的外键，不改历史SQL或[030旧CHECK](../../../migrations/030-canonical-checks.sql)。统一索引创建、旧键回填及独立表FK改接由中心039前进迁移处理；未安装对应数据版本的宿主须由根拒绝准入，不能仅凭源码或参数冒烟宣称公共范围已经持久可办。不得写旧communications_result或伪造企业。
+[schema.sql](../../../migrations/001-postgres-baseline.sql)及[037首次迁移](../../../migrations/001-postgres-baseline.sql)保留原14列、索引及首次创建时指向operations的外键，不改历史SQL或[030旧CHECK](../../../migrations/001-postgres-baseline.sql)。统一索引创建、旧键回填及独立表FK改接由中心039前进迁移处理；未安装对应数据版本的宿主须由根拒绝准入，不能仅凭源码或参数冒烟宣称公共范围已经持久可办。不得写旧communications_result或伪造企业。
 
-本目录[index.ts](index.ts)导出两个运行时接点及 `SmsOperationsSources`／`SmsReceiptRow` 类型，并公开原薄模块与服务／仓储工厂。根清单已登记operations源码／JS／声明、[037正式迁移](../../../migrations/037-sms-delivery-receipts.sql)、原operationReceipt的sms JOIN及同一根smsDelivery；037的CREATE TABLE与本目录schema候选同字节，未执行SQL。旧公共投影解码器不作为新收据写入参加者。
+本目录[index.ts](index.ts)导出两个运行时接点及 `SmsOperationsSources`／`SmsReceiptRow` 类型，并公开原薄模块与服务／仓储工厂。根清单已登记operations源码／JS／声明、[037正式迁移](../../../migrations/001-postgres-baseline.sql)、原operationReceipt的sms JOIN及同一根smsDelivery；037的CREATE TABLE与本目录schema候选同字节，未执行SQL。旧公共投影解码器不作为新收据写入参加者。
 
 ## 已有结构与候选边界
 
-[mysql.ts](mysql.ts)消费以下四张存量表；新的独立收据候选见上节，不复制公共DDL或另建事件／收件／发送日志：
+[postgres.ts](postgres.ts)消费以下四张存量表；新的独立收据候选见上节，不复制公共DDL或另建事件／收件／发送日志：
 
 | 原表及正式来源 | 仓储使用的键与关系 |
 | --- | --- |
-| `NotificationTemplate`，[公共通知迁移](../../../../../apps/platform-api/prisma/migrations/20261118020000_public_notifications/migration.sql) | 以 `(tenantId,code)` 唯一键读取原模板；id为原主键，tenant外键使用公共 `RESTRICT/CASCADE` |
+| `NotificationTemplate`，[公共通知迁移](../../../../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql) | 以 `(tenantId,code)` 唯一键读取原模板；id为原主键，tenant外键使用公共 `RESTRICT/CASCADE` |
 | `NotificationSendLog`，同上 | 原id主键保存稳定短信投递ID；`(tenantId,businessType,businessId)` 是普通查询索引，不能冒充唯一键。原templateCode没有模板外键，模板／配置版本仍由固化binding及当前来源核对 |
-| `automation_events`，[公共自动化迁移](../../../../../apps/platform-api/prisma/migrations/20261129010000_public_automation/migration.sql) | 原 `(tenantId,id)` 主键读取同Core事件及其信封／状态／收据；公共事件继续由原生命周期参加者保留 |
-| `multimodal_message_recipients`，[008消息迁移](../../../migrations/008-communications.sql) | 原 `(tenant_id,event_id,user_id,audience)` 唯一键确定已存在站内接收；它不授予SMS许可，且没有跨公共字符排序的事件外键 |
+| `automation_events`，[公共自动化迁移](../../../../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql) | 原 `(tenantId,id)` 主键读取同Core事件及其信封／状态／收据；公共事件继续由原生命周期参加者保留 |
+| `multimodal_message_recipients`，[008消息迁移](../../../migrations/001-postgres-baseline.sql) | 原 `(tenant_id,event_id,user_id,audience)` 唯一键确定已存在站内接收；它不授予SMS许可，且没有跨公共字符排序的事件外键 |
 
-公共表沿 `utf8mb4_unicode_ci`，本Core收件表沿 `utf8mb4_bin`；本域只按原字段查询，不创建跨排序外键。日志 `requestJson/responseJson` 存原binding／outcome，SQL CAS仍核preparedHash与outcome修订，JSON字段不是新增结果列。结构核对复用[原解析器](../../../../platform-core-host/src/mysql-structure.ts)及已提交公共迁移；短信领域收据的同Native参加者仍由中心登记，不能因这四张存量表齐备就声称已持久发送或实际送达。
+公共表沿 `utf8mb4_unicode_ci`，本Core收件表沿 `utf8mb4_bin`；本域只按原字段查询，不创建跨排序外键。日志 `requestJson/responseJson` 存原binding／outcome，SQL CAS仍核preparedHash与outcome修订，JSON字段不是新增结果列。结构核对复用[原解析器](../../../../platform-core-host/src/postgres-structure.ts)及已提交公共迁移；短信领域收据的同Native参加者仍由中心登记，不能因这四张存量表齐备就声称已持久发送或实际送达。
 
 ## 同事务准备与当前授权
 
-根仓储通过[storage.ts](storage.ts)把 `store.smsDelivery` 挂到原 `createMysqlMultimodalExecution`，原Native的企业查询、`createSmsOperations`和审计交同一 `MysqlSmsRepository`。原 `smsAuditProjection`、`receiptIn` 继续使用；新增原号解码走 `decodeIndependentSmsReceipt`。旧 `decodeSmsReceipt` 保留 `communicationResult` 投影兼容，新增参加者不写communications_result或旧operations。本包装移除公共NULL特设拒绝，仍保留原只读／租户／Native围栏；统一原号、039安装与宿主数据版本准入由根处理，不追加宽表结果列、不改历史迁移，也不以本包装可调用证明真实公共发送已通过。
+根仓储通过[storage.ts](storage.ts)把 `store.smsDelivery` 挂到原 `createPostgresMultimodalExecution`，原Native的企业查询、`createSmsOperations`和审计交同一 `PostgresSmsRepository`。原 `smsAuditProjection`、`receiptIn` 继续使用；新增原号解码走 `decodeIndependentSmsReceipt`。旧 `decodeSmsReceipt` 保留 `communicationResult` 投影兼容，新增参加者不写communications_result或旧operations。本包装移除公共NULL特设拒绝，仍保留原只读／租户／Native围栏；统一原号、039安装与宿主数据版本准入由根处理，不追加宽表结果列、不改历史迁移，也不以本包装可调用证明真实公共发送已通过。
 
 普通准备先核 `messages:manage`、原事件/对象读权和 `SmsSources.assertSenderIn`。企业是租户内业务主体，必须来自原事件及当前成员岗位；监管全量读不取得企业发送权。`assertObserverIn` 单独处理获权监管/业务查看，`recipientIn` 必须取得真实 client/operator 当前身份，不能转换受众或从用户ID自授权。根审计适配按独立收据中的每条投递ID及真实修订逐条写入原业务审计，并共用保存收据的Native事务；准备批次不取最大修订或伪造一个事件版本，任一审计失败由原事务整体回滚。
 

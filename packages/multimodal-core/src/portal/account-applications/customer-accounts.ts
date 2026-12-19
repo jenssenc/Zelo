@@ -1,14 +1,15 @@
 /** 先按客户业务关系定位，再批量向宿主核对同租户原身份。搜索词只参与已获权集合内的筛选。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
-import { join, sqltag as sql } from "@prisma/client/runtime/library";
+import { join } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { Id, MultimodalError } from "../../contracts";
 import { PartySchema, CustomerMemberSchema, type CustomerMember } from "../../directory-contracts";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import { assertOperationsEnterprises } from "../../reporting/operations/access";
 import { CustomerAccountQuery, CustomerAccountPage } from "./customer-contracts";
-import { verificationRepository } from "../../customer-verification/mysql";
+import { verificationRepository } from "../../customer-verification/postgres";
 import { verificationStatusIn } from "../../customer-verification/service";
 
 export type ClientDirectoryIdentity = {
@@ -143,12 +144,12 @@ export function customerAccountSources(tx:MultimodalSqlTransaction,tenant:string
       if(!ids.includes(enterpriseId) || access.tenantId!==tenant)throw denied();
       return verificationStatusIn(store,access,tx,verificationRepository(tx,tenant),{enterpriseId,partyId});
     },
-    rows:cursor=>tx.$queryRaw<Source[]>(sql`SELECT p.enterprise_id AS enterpriseId,e.legal_name AS enterpriseName,
-      p.id,p.body AS party,p.revision,m.user_id AS userId,m.body AS member,m.revision AS memberRevision,
-      EXISTS (SELECT 1 FROM multimodal_customer_registrations r WHERE r.tenant_id=p.tenant_id
+    rows:cursor=>tx.$queryRaw<Source[]>(sql`SELECT p.enterprise_id AS "enterpriseId",e.legal_name AS "enterpriseName",
+      p.id,p.body AS party,p.revision,m.user_id AS "userId",m.body AS member,m.revision AS "memberRevision",
+      EXISTS (SELECT 1 FROM "multimodal_customer_registrations" r WHERE r.tenant_id=p.tenant_id
         AND r.enterprise_id=p.enterprise_id AND r.party_id=p.id) AS registration
-      FROM multimodal_parties p JOIN multimodal_enterprises e ON e.tenant_id=p.tenant_id AND e.id=p.enterprise_id
-      LEFT JOIN multimodal_customer_members m
+      FROM "multimodal_parties" p JOIN "multimodal_enterprises" e ON e.tenant_id=p.tenant_id AND e.id=p.enterprise_id
+      LEFT JOIN "multimodal_customer_members" m
         ON m.tenant_id=p.tenant_id AND m.enterprise_id=p.enterprise_id AND m.party_id=p.id
       WHERE p.tenant_id=${tenant} AND p.enterprise_id IN (${join([...ids])}) AND e.state IN ('active','suspended')
         AND p.kind='customer' AND p.state<>'deleted'
@@ -157,11 +158,11 @@ export function customerAccountSources(tx:MultimodalSqlTransaction,tenant:string
     async first(m) {
       const enterprise=m.enterpriseId;
       if(!ids.includes(enterprise))throw denied();
-      const rows=await tx.$queryRaw<{body:unknown}[]>`SELECT customer_member_result AS body FROM multimodal_operations
+      const rows=await tx.$queryRaw<{body:unknown}[]>(sql`SELECT customer_member_result AS body FROM "multimodal_operations"
         WHERE tenant_id=${tenant} AND enterprise_id=${enterprise}
-          AND JSON_UNQUOTE(JSON_EXTRACT(customer_member_result,'$.partyId'))=${m.partyId}
-          AND JSON_UNQUOTE(JSON_EXTRACT(customer_member_result,'$.userId'))=${m.userId}
-          AND JSON_EXTRACT(customer_member_result,'$.revision')=1 LIMIT 2`;
+          AND COALESCE(customer_member_result #>> '{partyId}', jsonb_typeof(customer_member_result #> '{partyId}'))=${m.partyId}
+          AND COALESCE(customer_member_result #>> '{userId}', jsonb_typeof(customer_member_result #> '{userId}'))=${m.userId}
+          AND (customer_member_result #> '{revision}')=to_jsonb(1) LIMIT 2`);
       if(!rows.length)return null;
       const original=CustomerMemberSchema.parse(rows[0].body);
       if(rows.length!==1 || original.enterpriseId!==enterprise || original.partyId!==m.partyId

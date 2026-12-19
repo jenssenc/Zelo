@@ -24,8 +24,8 @@
       "admin": [
         "admin/index.tsx"
       ],
-      "mysql": [
-        "dist/mysql.d.ts"
+      "postgres": [
+        "dist/postgres.d.ts"
       ],
       "nest": [
         "dist/nest.d.ts"
@@ -64,9 +64,9 @@
       "default": "./dist/package.js"
     },
     "./admin": "./admin/index.tsx",
-    "./mysql": {
-      "types": "./dist/mysql.d.ts",
-      "default": "./dist/mysql.js"
+    "./postgres": {
+      "types": "./dist/postgres.d.ts",
+      "default": "./dist/postgres.js"
     },
     "./nest": {
       "types": "./dist/nest.d.ts",

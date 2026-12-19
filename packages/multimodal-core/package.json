@@ -20,8 +20,11 @@
       "admin": [
         "admin/index.tsx"
       ],
-      "mysql": [
-        "dist/mysql.d.ts"
+      "postgres": [
+        "dist/postgres.d.ts"
+      ],
+      "postgres-sql": [
+        "dist/postgres-sql.d.ts"
       ],
       "nest": [
         "dist/nest.d.ts"
@@ -101,6 +104,9 @@
       "client-communications": [
         "dist/communications/customer/client.d.ts"
       ],
+      "client-service-evaluations": [
+        "dist/communications/customer/evaluation-client.d.ts"
+      ],
       "sms-delivery": [
         "dist/communications/delivery/index.d.ts"
       ],
@@ -145,9 +151,13 @@
       "default": "./dist/package.js"
     },
     "./admin": "./admin/index.tsx",
-    "./mysql": {
-      "types": "./dist/mysql.d.ts",
-      "default": "./dist/mysql.js"
+    "./postgres": {
+      "types": "./dist/postgres.d.ts",
+      "default": "./dist/postgres.js"
+    },
+    "./postgres-sql": {
+      "types": "./dist/postgres-sql.d.ts",
+      "default": "./dist/postgres-sql.js"
     },
     "./nest": {
       "types": "./dist/nest.d.ts",
@@ -254,6 +264,10 @@
       "types": "./dist/communications/customer/client.d.ts",
       "default": "./dist/communications/customer/client.js"
     },
+    "./client-service-evaluations": {
+      "types": "./dist/communications/customer/evaluation-client.d.ts",
+      "default": "./dist/communications/customer/evaluation-client.js"
+    },
     "./sms-delivery": {
       "types": "./dist/communications/delivery/index.d.ts",
       "default": "./dist/communications/delivery/index.js"
@@ -292,7 +306,9 @@
     "prepack:core": "npm run build",
     "pack:core": "node dist/metadata.js package",
     "prelint:admin": "npm run build",
-    "lint:admin": "tsc -p admin/tsconfig.json"
+    "lint:admin": "tsc -p admin/tsconfig.json",
+    "test:postgres": "node --test test/postgres.test.cjs",
+    "test:postgres-package": "node --test test/postgres-package.test.cjs"
   },
   "dependencies": {
     "@rental-os/core-contracts": "0.1.0",

@@ -59,7 +59,8 @@ export function createMerchantAttachmentParticipants<Native>(contexts: Attachmen
   // 不连接缺失的原子持有口。普通公共上传/原号回读/下载权威仍可独立注册。
   let source: MerchantVerificationFileSource<Native> | undefined;
   if (files.holdActiveFileVersionIn) {
-    const held = createMerchantVerificationFiles({ transaction: files.transaction, authority,
+    const held = createMerchantVerificationFiles({ transaction: files.transaction,
+      ...(files.readFileAssetIn ? { readFileAssetIn: files.readFileAssetIn } : {}), authority,
       holdIn: (context, asset) => files.holdActiveFileVersionIn!(context.native, context.tenantId, asset) });
     source = held;
   }

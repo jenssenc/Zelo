@@ -12,7 +12,7 @@ import { PolicySchema, PolicyPauseImpact, PolicyPauseOutcome, type PolicyReceipt
 import type { PolicyContext, PolicyExecution } from "../../optimization/policy-ports";
 import { MultimodalCarrierPolicyService } from "../../optimization/policy-service";
 import type { MultimodalRepository } from "../../service";
-import { withMultimodalNative } from "../../mysql";
+import { withMultimodalNative } from "../../postgres";
 import { PolicyPauseInput } from "./contracts";
 
 export const OriginalPolicyPause = z.object({ version: z.literal("multimodal-policy-pause-1"), input: PolicyPauseInput,

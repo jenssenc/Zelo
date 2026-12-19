@@ -92,14 +92,14 @@ export function createRentalFileCleanupAuthority(input: RentalFileCleanupAuthori
         source = "rentalAsset"; row = await tx.rentalAsset.findFirst({ where, select: workspace }); break;
       case "rental_asset_acquisition": {
         source = "rentalAssetAcquisition";
-        const rows = await tx.$queryRaw<SourceRow[]>(prismaRuntime.sql`SELECT id,tenantId,workspaceId
-          FROM rental_asset_acquisitions WHERE tenantId=${tenantId} AND id=${id}`);
+        const rows = await tx.$queryRaw<SourceRow[]>(prismaRuntime.sql`SELECT id,"tenantId","workspaceId"
+          FROM rental_asset_acquisitions WHERE "tenantId"=${tenantId} AND id=${id}`);
         row = rows.length === 1 ? rows[0] : null; break;
       }
       case "rental_asset_control": {
         source = "rentalAssetControl";
-        const rows = await tx.$queryRaw<SourceRow[]>(prismaRuntime.sql`SELECT id,tenantId,workspaceId,assetId
-          FROM rental_asset_controls WHERE tenantId=${tenantId} AND id=${id}`);
+        const rows = await tx.$queryRaw<SourceRow[]>(prismaRuntime.sql`SELECT id,"tenantId","workspaceId","assetId"
+          FROM rental_asset_controls WHERE "tenantId"=${tenantId} AND id=${id}`);
         row = rows.length === 1 ? rows[0] : null;
         if (!row?.assetId || await locate(tx, tenantId, "rental_asset", row.assetId, seen, evidence) !== row.workspaceId) throw denied();
         break;
@@ -176,15 +176,15 @@ export function createRentalFileCleanupAuthority(input: RentalFileCleanupAuthori
       || boundary.operation === "completed_staging" && (!session || session.status !== "completed" || !session.completedAt
         || !["active", "delete_queued", "delete_pending", "delete_in_progress", "deleted"].includes(asset.status))) throw denied();
     const tenants = await tx.$queryRaw<Array<{ id: string; status: string }>>(prismaRuntime.sql`
-      SELECT id, status FROM Tenant WHERE id=${tenantId} LOCK IN SHARE MODE`);
+      SELECT id, status FROM "Tenant" WHERE id=${tenantId} FOR SHARE`);
     if (tenants.length !== 1 || tenants[0].id !== tenantId || !active(tenants[0].status)) throw denied();
     const gates = await tx.$queryRaw<Array<{ tenantId: string; coreId: string }>>(prismaRuntime.sql`
-      SELECT tenant_id AS tenantId, core_id AS coreId FROM platform_core_access_locks
-      WHERE tenant_id=${tenantId} AND core_id=${RENTAL_CORE_ID} LOCK IN SHARE MODE`);
+      SELECT tenant_id AS "tenantId", core_id AS "coreId" FROM platform_core_access_locks
+      WHERE tenant_id=${tenantId} AND core_id=${RENTAL_CORE_ID} FOR SHARE`);
     if (gates.length !== 1 || gates[0].tenantId !== tenantId || gates[0].coreId !== RENTAL_CORE_ID) throw denied();
     const grants = await tx.$queryRaw<Array<{ state: string; revision: bigint | number; operationId: string }>>(prismaRuntime.sql`
-      SELECT state, revision, operation_id AS operationId FROM platform_tenant_core_grants
-      WHERE tenant_id=${tenantId} AND core_id=${RENTAL_CORE_ID} LOCK IN SHARE MODE`);
+      SELECT state, revision, operation_id AS "operationId" FROM platform_tenant_core_grants
+      WHERE tenant_id=${tenantId} AND core_id=${RENTAL_CORE_ID} FOR SHARE`);
     const grant = grants.length === 1 ? TenantCoreGrantSchema.safeParse({ ...grants[0], tenantId, coreId: RENTAL_CORE_ID,
       revision: Number(grants[0].revision) }) : undefined;
     if (!grant?.success || !["enabled", "disabled"].includes(grant.data.state)) throw denied();
@@ -202,8 +202,8 @@ export function createRentalFileCleanupAuthority(input: RentalFileCleanupAuthori
     const scopeKey = coreBindingScopeKey(scope), hash = createHash("sha256").update(scopeKey).digest("hex");
     const bindings = await tx.$queryRaw<Array<{ bindingId: string; revision: bigint | number; dataVersion: string;
       containerType: string | null; containerId: string | null }>>(prismaRuntime.sql`
-      SELECT binding_id AS bindingId, revision, data_version AS dataVersion, container_type AS containerType, container_id AS containerId
-      FROM platform_core_bindings WHERE tenant_id=${tenantId} AND core_id=${RENTAL_CORE_ID} AND scope_hash=${hash} LOCK IN SHARE MODE`);
+      SELECT binding_id AS "bindingId", revision, data_version AS "dataVersion", container_type AS "containerType", container_id AS "containerId"
+      FROM platform_core_bindings WHERE tenant_id=${tenantId} AND core_id=${RENTAL_CORE_ID} AND scope_hash=${hash} FOR SHARE`);
     const row = bindings.length === 1 ? bindings[0] : undefined;
     const binding = row && CoreBindingSchema.safeParse({ coreId: RENTAL_CORE_ID, tenantId, bindingId: row.bindingId,
       revision: Number(row.revision), dataVersion: row.dataVersion,
@@ -216,21 +216,21 @@ export function createRentalFileCleanupAuthority(input: RentalFileCleanupAuthori
           || left.source.localeCompare(right.source) || left.row.id.localeCompare(right.row.id));
       for (const { source, row } of rows) {
         const locked = await tx.$queryRaw<Array<{ id: string; tenantId: string }>>(prismaRuntime.sql`
-          SELECT id, tenantId FROM ${prismaRuntime.raw(sourceTables[source].table)}
-          WHERE tenantId=${tenantId} AND id=${row.id} LOCK IN SHARE MODE`);
+          SELECT id, "tenantId" FROM ${prismaRuntime.raw(sourceTables[source].table)}
+          WHERE "tenantId"=${tenantId} AND id=${row.id} FOR SHARE`);
         if (locked.length !== 1 || locked[0].id !== row.id || locked[0].tenantId !== tenantId) throw denied();
       }
     };
     await lockRows(true);
     if (workspaceId) {
       const rows = await tx.$queryRaw<Array<{ id: string; tenantId: string; status: string }>>(prismaRuntime.sql`
-        SELECT id, tenantId, status FROM business_workspaces WHERE tenantId=${tenantId} AND id=${workspaceId} LOCK IN SHARE MODE`);
+        SELECT id, "tenantId", status FROM business_workspaces WHERE "tenantId"=${tenantId} AND id=${workspaceId} FOR SHARE`);
       if (rows.length !== 1 || rows[0].id !== workspaceId || rows[0].tenantId !== tenantId || !active(rows[0].status)) throw denied();
     }
     if (evidence.sourceWorkspaceId) {
       const rows = await tx.$queryRaw<Array<{ id: string; tenantId: string }>>(prismaRuntime.sql`
-        SELECT id, tenantId FROM business_workspaces
-        WHERE tenantId=${tenantId} AND id=${evidence.sourceWorkspaceId} LOCK IN SHARE MODE`);
+        SELECT id, "tenantId" FROM business_workspaces
+        WHERE "tenantId"=${tenantId} AND id=${evidence.sourceWorkspaceId} FOR SHARE`);
       if (rows.length !== 1 || rows[0].id !== evidence.sourceWorkspaceId || rows[0].tenantId !== tenantId) throw denied();
     }
     await lockRows(false);

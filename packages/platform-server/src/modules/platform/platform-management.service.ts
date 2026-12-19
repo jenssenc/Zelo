@@ -15,6 +15,7 @@ import { PlatformPrincipalAuthority } from "./platform-principal.authority";
 import { managesPlatformTenants, managesTenant, TENANT_ROLE_READ_PERMISSIONS } from "./platform-permissions";
 import { normalizeSecurityBaseline, PLATFORM_SECURITY_TENANT_ID, readPlatformSecurityBaseline, validateSecurityBaseline } from "./platform-security-baseline";
 import { COMMERCE_MEMBER_SEATS, type CommerceMemberSeats } from "../commerce/commerce-seats";
+import { AI_PROVIDER_DIRECTORY } from '@rental-os/platform-contracts/ai-provider-discovery';
 
 interface ManagementRunOptions {
   memberId?: string;
@@ -113,6 +114,18 @@ export class PlatformManagementService {
         detail: `${status === "enabled" ? "启用" : "停用"}组织 ${organization.name}` });
       return organization;
     }, false, user => this.canManageOrganizations(user));
+  }
+
+  /** Each check ends its short read transaction before DNS or supplier I/O. */
+  async authorizeModelDirectory() {
+    const actor = this.principals.current(), identity = getRequestIdentity();
+    if (!identity || identity.staffApi || identity.workspaceId !== undefined || identity.isSaasAdmin !== false)
+      throw new ForbiddenException('需要企业管理身份');
+    return this.database.$transaction(async tx => {
+      const lease = await this.principals.lockRead(tx, actor);
+      if (!managesTenant(lease.user, AI_PROVIDER_DIRECTORY.permission)) throw new ForbiddenException('缺少本企业模型配置权限');
+      return actor.tenantId;
+    }, { isolationLevel: 'ReadCommitted' });
   }
 
   readSecurityBaseline() {

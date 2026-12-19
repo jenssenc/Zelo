@@ -134,7 +134,6 @@ export class FileLedgerApplication {
         if (!ids.has(file.id) || accepted.has(file.id)) throw new ServiceUnavailableException("文件权威返回了范围外或重复结果");
         accepted.add(file.id);
       }
-      // 按原候选顺序分页，权威过滤不能改变稳定排序。
       const byId = new Map(visible.map(file => [file.id, file]));
       for (const file of candidates) if (byId.has(file.id)) {
         if (total >= offset && rows.length < limit) rows.push(safeFileAssetSummary(byId.get(file.id)!));

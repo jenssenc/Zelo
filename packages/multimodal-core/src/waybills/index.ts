@@ -9,5 +9,5 @@ export type { WaybillExecutionScope, WaybillsWorkflow } from "./context";
 export * from "./booking-contracts";
 export * from "./booking-http";
 export * from "./trunk-failure-release";
-export { MysqlWaybillsRepository, decodeWaybillReceipt, type WaybillOperationRow } from "./mysql";
+export { PostgresWaybillsRepository, decodeWaybillReceipt, type WaybillOperationRow } from "./postgres";
 export * from "./rail-requests/index";

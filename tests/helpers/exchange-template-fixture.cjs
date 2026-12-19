@@ -1,5 +1,5 @@
 "use strict";
-// Isolated MySQL E2E fixture only. Parent always drops the dedicated database in finally.
+// Isolated PostgreSQL E2E fixture only. Parent always drops the dedicated database in finally.
 const { PrismaClient, RentalOrderV1Status } = require("@prisma/client");
 const { resolveDedicatedTarget } = require("../../scripts/ops/dedicated-env.cjs");
 resolveDedicatedTarget(process.env.DATABASE_URL);

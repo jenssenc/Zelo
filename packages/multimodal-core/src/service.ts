@@ -15,12 +15,12 @@ import type { AttachmentContexts, AttachmentFileApplication, AttachmentFiles, At
 import type { FinanceAttachmentDependencies } from "./attachments/finance";
 import type { PortalAttachmentDependencies } from "./attachments/portal";
 import type { FileStorageAuthority, FileContentReadResult } from "@rental-os/platform-server/files";
-import { multimodalNative, type MultimodalSqlTransaction } from "./mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "./postgres";
 import type { CarrierManagementHost } from "./carrier-management";
 import type { CarrierSourceNative } from "./integrations/carrier-sources/ports";
 import { createCarrierCommunicationSources } from "./integrations/carrier-communications";
 import { createMultimodalSubdomainServices, type MultimodalSubdomainServices, createBenefitCustomerReadServices, type BenefitCustomerReadServices, createProjectBatchesServices, type ProjectBatchesServices } from "./subdomains/services";
-import { createMysqlEventConsumerServices } from "./communications/work-items/services";
+import { createPostgresEventConsumerServices } from "./communications/work-items/services";
 import type { MultimodalEventConsumerService } from "./communications/work-items/service";
 import type { CarrierPermission } from "./integrations/carriers/contracts";
 import type { CarrierRepository, StoredCarrierReceipt } from "./integrations/carriers/ports";
@@ -180,7 +180,7 @@ import { createSupplierRevenuePerformanceSource } from "./settlements/supplier-r
 import { StoredRevenueStageApprovalReceipt as RevenueStageApprovalStoredSchema, type StoredRevenueStageApprovalReceipt } from "./settlements/revenue-stage-approvals/contracts";
 import type { RevenueStageApprovalRepository } from "./settlements/revenue-stage-approvals/operations";
 import { createRevenueStageApprovalServices, type RevenueStageApprovalModuleServices } from "./settlements/revenue-stage-approvals/services";
-import type { QuoteNegotiationRepository } from "./quote-negotiation/mysql";
+import type { QuoteNegotiationRepository } from "./quote-negotiation/postgres";
 import type { StoredQuoteNegotiationReceipt } from "./quote-negotiation/contracts";
 import { QuoteNegotiationService } from "./quote-negotiation/service";
 import { StoredRefundFollowupReceipt as RefundFollowupStoredSchema, type StoredRefundFollowupReceipt } from "./settlements/refund-followups/contracts";
@@ -758,7 +758,7 @@ export class MultimodalService {
     });
     this.smsDeliveryService = createSmsDeliveryServices({ execution, authority: this.communications, host: smsHost, clock }).smsDelivery;
     this.knowledgeBindingParticipants = createKnowledgeBindingAssembly({ execution, portal: this.portal, host: knowledgeHost, clock });
-    this.eventConsumers = createMysqlEventConsumerServices({ execution, core: this, clock }).eventConsumers;
+    this.eventConsumers = createPostgresEventConsumerServices({ execution, core: this, clock }).eventConsumers;
   }
   /** 人工范围沿本服务的原execution装配一次；真实服务租约的范围来源由同一参加者提供。 */
   connectCarrierConnectionScopes<Native extends CarrierSourceNative>(host: CarrierConnectionScopeAssemblyHost<Native>) {
@@ -989,7 +989,7 @@ export class MultimodalService {
       return { status: "recorded", receipt } as const;
     });
   }
-  submit(principal: CorePrincipal, input: unknown) {
+  submit(principal: CorePrincipal, input: unknown): Promise<Receipt> {
     const parsed = SubmitEnterprise.parse(input);
     return this.change(principal, "enterprise:submit", parsed, undefined, async (store, access) => {
       if (await store.findByCreditCode(parsed.creditCode)) throw new MultimodalError("state_conflict", "该主体已登记，请联系开通人员核对原申请");
@@ -1000,7 +1000,7 @@ export class MultimodalService {
       await store.insert(enterprise); return enterprise;
     });
   }
-  review(principal: CorePrincipal, id: string, input: unknown) {
+  review(principal: CorePrincipal, id: string, input: unknown): Promise<Receipt> {
     Id.parse(id); const parsed = ReviewEnterprise.parse(input);
     return this.change(principal, "onboarding:review", parsed, id, async (store, access) => {
       const enterprise = await this.visible(store, await store.find(id), access);
@@ -1011,7 +1011,7 @@ export class MultimodalService {
       await store.update(updated, parsed.expectedRevision); return updated;
     });
   }
-  resubmit(principal: CorePrincipal, id: string, input: unknown) {
+  resubmit(principal: CorePrincipal, id: string, input: unknown): Promise<Receipt> {
     Id.parse(id); const parsed = ResubmitEnterprise.parse(input);
     return this.change(principal, "enterprise:submit", parsed, id, async (store, access) => {
       const enterprise = await this.visible(store, await store.find(id), access);
@@ -1026,7 +1026,7 @@ export class MultimodalService {
       await store.update(updated, parsed.expectedRevision); return updated;
     });
   }
-  activate(principal: CorePrincipal, id: string, input: unknown) {
+  activate(principal: CorePrincipal, id: string, input: unknown): Promise<Receipt> {
     Id.parse(id); const parsed = ActivateEnterprise.parse(input);
     return this.change(principal, "onboarding:activate", parsed, id, async (store, access) => {
       const enterprise = await this.visible(store, await store.find(id), access);
@@ -1042,7 +1042,7 @@ export class MultimodalService {
       await store.update(updated, parsed.expectedRevision); return updated;
     }, parsed.administratorId);
   }
-  setAvailability(principal: CorePrincipal, id: string, input: unknown) {
+  setAvailability(principal: CorePrincipal, id: string, input: unknown): Promise<Receipt> {
     Id.parse(id); const parsed = SetEnterpriseAvailability.parse(input);
     return this.change(principal, "onboarding:suspend", parsed, id, async (store, access) => {
       const enterprise = await this.visible(store, await store.find(id), access);

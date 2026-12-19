@@ -86,7 +86,7 @@ export function createOriginalMcpNoticeReviewManagement(
             || typeof v.revision !== 'number' || !Number.isSafeInteger(v.revision) || v.revision < 1 || v.revision > 2147483647) throw unavailable();
           const target = captureTarget(v.target), before = await currentIdentity(tx, target, abort); live();
           if (before.userId !== v.actorId || before.tenantId !== v.tenantId || before.workspaceId !== v.workspaceId) throw unavailable();
-          const rows = await tx.$queryRaw<unknown[]>`SELECT operationKey, scopeKey, actorId, actorTenantId, actorWorkspaceId, reviewRevision, state FROM mcp_oauth_notice_review_drafts WHERE operationKey = ${v.operationKey} FOR UPDATE`;
+          const rows = await tx.$queryRaw<unknown[]>`SELECT "operationKey", "scopeKey", "actorId", "actorTenantId", "actorWorkspaceId", "reviewRevision", state FROM mcp_oauth_notice_review_drafts WHERE "operationKey" = ${v.operationKey} FOR UPDATE`;
           live(); if (!Array.isArray(rows) || Object.getPrototypeOf(rows) !== Array.prototype || rows.length !== 1) throw unavailable();
           const item = Object.getOwnPropertyDescriptor(rows, '0'); if (!item?.enumerable || !Object.hasOwn(item, 'value')) throw unavailable();
           const r = fields(item.value, ['operationKey', 'scopeKey', 'actorId', 'actorTenantId', 'actorWorkspaceId', 'reviewRevision', 'state'], false);

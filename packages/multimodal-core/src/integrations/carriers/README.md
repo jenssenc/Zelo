@@ -4,7 +4,7 @@
 
 ## 源码入口与消费者
 
-总入口为 [index.ts](index.ts)，普通后台贡献为 [carrierPages](../../../admin/integrations/carriers/index.tsx)。当前由 [carrier-management](../../carrier-management.ts)、[原执行器](../../mysql.ts)、[宿主权限](../../platform-host.ts) 和 [HTTP装配](../../nest.ts) 接入管理保存、目录、映射及原号恢复；同一事务保存唯一操作账和公共审计。服务凭据HTTP、厂商出站和原领域命令尚未挂载，启用保持 not_connected，不能把管理草稿当成业务已接通。
+总入口为 [index.ts](index.ts)，普通后台贡献为 [carrierPages](../../../admin/integrations/carriers/index.tsx)。当前由 [carrier-management](../../carrier-management.ts)、[原执行器](../../postgres.ts)、[宿主权限](../../platform-host.ts) 和 [HTTP装配](../../nest.ts) 接入管理保存、目录、映射及原号恢复；同一事务保存唯一操作账和公共审计。服务凭据HTTP、厂商出站和原领域命令尚未挂载，启用保持 not_connected，不能把管理草稿当成业务已接通。
 
 实际企业成员、公共服务身份、原合同/项目读取、原结果和在途来源已由 [carrier-sources](../carrier-sources/README.md) 提供首组参加者，连同两项普通对象选择目录交中心装配。`createCarrierSources` 返回 `sources/operations`，保存时新增可选 `assertDraftIn` 核已填写引用；`assertCarrierOutcomeFields` 同时核历史和当前连接字段。该来源不启用新命令或厂商网络能力，详细签名、未接边界及必要验证以该模块说明为准。下文旧固定签名是上一组冻结证据，不作为修改后字节签名。
 
@@ -17,12 +17,12 @@
 | [authority.ts](authority.ts) | 原领域页面投影及服务共用主办限制；只收窄既有授权，不授业务权 |
 | [domain.ts](domain.ts) | 原领域双交易模式范围与当前连接范围交集、服务结果字段释放；命令/查询/原结果同源使用 |
 | [exchange.ts](exchange.ts) | 服务身份命令/查询/原收据；复权、去重、冲突/乱序/防循环、同事务原业务调用 |
-| [mysql.ts](mysql.ts) | 版本仓储、收发引用、唯一 operations 的 carrier_result 投影及审计参加者 |
+| [postgres.ts](postgres.ts) | 版本仓储、收发引用、唯一 operations 的 carrier_result 投影及审计参加者 |
 | [http.ts](http.ts) | 11 个 operator 路由定义及明确处理器，供中心 Guard/ALS/OpenAPI 注册 |
 | [participants.ts](participants.ts) | 原 service-identities 3 项静态操作、事件发件/保留参加者与服务 HTTP schema |
 | [events.ts](events.ts) | 原 automation 事件 append 同事务记录目标/字段/因果链及原作业引用 |
 | [outbound.ts](outbound.ts) | 静态厂商端口、规范化事件/结果、原 CoreAutomationActionParticipant；无内置厂商、worker、重试器 |
-| [032正式迁移](../../../migrations/032-carrier-connections.sql) | 6 张版本/交换表和原 operations 扩列；由正式链登记，未执行 |
+| [032正式迁移](../../../migrations/001-postgres-baseline.sql) | 6 张版本/交换表和原 operations 扩列；由正式链登记，未执行 |
 
 ## 连接治理与恢复规则
 
@@ -42,8 +42,8 @@
 
 ## 中心装配与后继接点
 
-1. 原 [createMysqlMultimodalExecution](../../mysql.ts) 回调需传出同一 Native、原仓储及当前授权，满足 `CarrierExecution.run`。给原仓储增加 `carriers: MysqlCarrierRepository`；所有写调用仍锁原 Core 租户、同事务审计/提交前复权。不能另起 `$transaction` 或新运行器。
-2. 仓储使用 `new MysqlCarrierRepository(native, tenantId, writable, original)`。`original.enterprise/audit/assertDomainReceipt` 接原事实与审计：service 审计保留 serviceId/credentialId，userId 不冒充 owner。`joinOriginal=true` 只 UPDATE 原领域同一 operations 行，保持原领域 fingerprint/result/actor；原领域必须以真实 serviceId 保存原收据。本模块不能让现有仅接受 operator 的原服务直接接受伪造主体。
+1. 原 [createPostgresMultimodalExecution](../../postgres.ts) 回调需传出同一 Native、原仓储及当前授权，满足 `CarrierExecution.run`。给原仓储增加 `carriers: PostgresCarrierRepository`；所有写调用仍锁原 Core 租户、同事务审计/提交前复权。不能另起 `$transaction` 或新运行器。
+2. 仓储使用 `new PostgresCarrierRepository(native, tenantId, writable, original)`。`original.enterprise/audit/assertDomainReceipt` 接原事实与审计：service 审计保留 serviceId/credentialId，userId 不冒充 owner。`joinOriginal=true` 只 UPDATE 原领域同一 operations 行，保持原领域 fingerprint/result/actor；原领域必须以真实 serviceId 保存原收据。本模块不能让现有仅接受 operator 的原服务直接接受伪造主体。
 3. 中心原 `GET /operations/:operationId` 已联合 `CarrierReceipt`/`decodeCarrierReceipt` 并调用 `assertReceiptIn` 做当前管理读权核验。管理原收据仅本人；业务原结果通过 `exchangeOriginal` 及 `readBusinessResultIn` 做领域投影。不可另建恢复账。审计内容只沿原审计端口，不写私有消息表。
 4. 已注册 [11项管理定义](http.ts)、[2项目录定义](../carrier-sources/http.ts)、3 项 `CARRIER_PERMISSIONS`、原 OpenAPI 与 [5个后台页面](../../../admin/integrations/carriers/README.md)；源码和后台资产随标准包声明。原服务主体调用仍须下述独立正式接点。
 5. `CarrierSources` 必接当前账号/企业关系、原服务身份授权/复权、回调策略/时间窗/限流。静态目录 `catalogIn` 只返回本企业可用引用；`assertConnectionIn` 核目标/凭据/版本及正式权益。没有来源时可以管理草稿，不能启用。`switchingIn` 必须回读全部原作业及原领域未决，超过当前100项投影时 `complete=false`，不能把截断列表标完整。

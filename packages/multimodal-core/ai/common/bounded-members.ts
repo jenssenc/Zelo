@@ -2,7 +2,7 @@
 import { EnterpriseMemberSchema, MultimodalError, type EnterpriseMember } from "../../src/contracts";
 import { CustomerMemberSchema } from "../../src/directory-contracts";
 import type { MultimodalRepository } from "../../src/service";
-import type { MultimodalSqlTransaction } from "../../src/mysql";
+import type { MultimodalSqlTransaction } from "../../src/postgres";
 const denied = (): never => { throw new MultimodalError("denied", "当前成员资料无法作为有限工具来源，请到原成员页面办理"); };
 /** 只能在withCommonCoreSourcesIn核定的原Native内使用。超限拒绝，不用截断集合判定最后一名管理员。 */
 export function boundedMemberReadsIn(store: MultimodalRepository, native: MultimodalSqlTransaction, tenantId: string, maxRows: number): MultimodalRepository {

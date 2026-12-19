@@ -9,7 +9,7 @@ import type { CarrierContext } from "../carriers/ports";
 import { fail } from "../carriers/rules";
 import { OutboundCommandResult, OutboundResultSnapshot, PersistedOutboundResult, PreparedOutboundEvent, type OutboundCommandWindow, type OutboundResultBinding } from "./contracts";
 import type { OutboundResultReadOptions } from "./ports";
-import { MysqlCarrierOutboundResultRepository } from "./mysql";
+import { PostgresCarrierOutboundResultRepository } from "./postgres";
 import { originalReceiptIndexIn } from "./receipts";
 import { createPreparedOutboundReader } from "./requests";
 import { createCommandRelations } from "./relations";
@@ -18,7 +18,7 @@ const originalReference = z.object({ type: z.literal("carrier-operation"), id: I
 export function createCarrierOutboundResultReader<Native extends AutomationTransaction>(options: OutboundResultReadOptions<Native> = {}) {
   const repository = (context: CarrierContext<Native>, write: boolean) => {
     if (write) return fail("denied", "原出站查询不能写入请求或结果");
-    const result = options.repositoryIn?.(context, false) ?? new MysqlCarrierOutboundResultRepository(context.native, context.tenantId, false);
+    const result = options.repositoryIn?.(context, false) ?? new PostgresCarrierOutboundResultRepository(context.native, context.tenantId, false);
     if (result.native !== context.native || result.tenantId !== context.tenantId || "$transaction" in context.native)
       return fail("denied", "出站结果仓储必须属于同一原Native");
     return result;

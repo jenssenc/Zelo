@@ -28,6 +28,7 @@ export const AI_PUBLIC_WORK_CENTER_OPERATIONS = Object.freeze({
   start: ['task-center', 'start', 'AiPublicTaskStart', 'AiPublicTaskExecution', true],
   reconcile: ['task-center', 'reconcile', 'AiPublicTaskStart', 'AiPublicTaskExecution', true],
   result: ['task-center', 'result', 'AiPublicTaskResultRef', 'AiPublicTaskResult', false],
+  preparation: ['task-center', 'textPreparation', 'AiPublicTextPreparationRead', 'AiPublicTextPreparation', false],
   policy: ['task-center', 'textPolicy', 'AiPublicTextPolicyRead', 'AiPublicTextPolicy', false],
   savePolicy: ['task-center', 'saveTextPolicy', 'AiPublicTextPolicySave', 'AiPublicTextPolicyOperation', true],
   policyOperation: ['task-center', 'textPolicyOperation', 'AiPublicTextPolicyOperationRef', 'AiPublicTextPolicyOperation', false],
@@ -52,6 +53,14 @@ const hash = { type: 'string', pattern: '^[a-f0-9]{64}$' }, decimal = { type: 's
 const revision = int(1, 4294967294), observedRevision = int(1, 4294967295), bool = { type: 'boolean' };
 const scope = { draftVersion: choice(AI_CONVERSATION_DRAFT_VERSION) }, scene = choice(AI_PUBLIC_TEXT_SCENE);
 const status = choice('active', 'archived'), meta = { conversationId: id(), capabilityCode: scene, revision: observedRevision, status, createdAt: time, updatedAt: time };
+// Older servers may omit the binding observation. A client must not interpret
+// absence as permission to append a turn under the current capability version.
+const conversationObservation = (properties: Record<string, AiLeafSchemaDraft>): AiLeafSchemaDraft => ({ oneOf: [
+  obj(properties),
+  obj({ ...properties, capabilityVersion: nil, newTurnAvailability: choice('version_unbound') }),
+  ...(['current_version', 'version_unavailable'] as const).map(availability => obj({ ...properties,
+    capabilityVersion: { ...id(), maxLength: 64 }, newTurnAvailability: choice(availability) })),
+] });
 const conversation = { ...scope, conversationId: id() }, kind = choice(...AI_TASK_STATUSES_DRAFT);
 const task = obj({ taskId: id(), runId: id(), status: kind, revision: observedRevision });
 const optional = (value: AiLeafSchemaDraft) => ({ oneOf: [value, nil] });
@@ -73,7 +82,7 @@ export const AI_PUBLIC_WORK_CENTER_SCHEMAS: Readonly<Record<string, AiLeafSchema
   AiPublicConversationCreate: obj({ ...scope, operationKey: key, capabilityCode: scene }),
   AiPublicConversationRef: obj(conversation),
   AiPublicConversationList: obj({ ...scope, status, limit: int(1, 20), beforeId: id(), capabilityCode: scene }, ['draftVersion', 'status', 'limit']),
-  AiPublicConversationPage: obj({ ...scope, items: list(obj(meta), 20), nextBeforeId: optional(id()), coverage: choice('page_not_total') }),
+  AiPublicConversationPage: obj({ ...scope, items: list(conversationObservation(meta), 20), nextBeforeId: optional(id()), coverage: choice('page_not_total') }),
   AiPublicConversationMutation: obj({ ...conversation, operationKey: key, expectedRevision: revision }),
   AiPublicConversationOperationRef: obj({ ...scope, operationKey: key }),
   AiPublicConversationOperation: { oneOf: [obj({ ...scope, operationKey: key, retryable: no, status: choice('observed'),
@@ -81,7 +90,7 @@ export const AI_PUBLIC_WORK_CENTER_SCHEMAS: Readonly<Record<string, AiLeafSchema
     taskCancellation: choice('not_requested'), businessRecords: choice('not_modified') }),
   obj({ ...scope, operationKey: key, retryable: no, status: choice('not_observed'), nextAction: choice('read_original_operation'),
     absence: choice('not_proof_of_no_commit') })] },
-  AiPublicConversationRead: obj({ ...scope, ...meta, currentTurn: optional(ref('AiPublicConversationTurn')),
+  AiPublicConversationRead: conversationObservation({ ...scope, ...meta, currentTurn: optional(ref('AiPublicConversationTurn')),
     taskCancellation: choice('separate_original_operation'), businessRecords: choice('not_modified') }),
   AiPublicConversationAdmit: obj({ ...conversation, expectedRevision: revision, admissionKey: key,
     request: obj({ sceneCode: scene, input: obj({ capability: choice('text') }) }) }),
@@ -113,6 +122,8 @@ export const AI_PUBLIC_WORK_CENTER_SCHEMAS: Readonly<Record<string, AiLeafSchema
     ['contractVersion', 'taskId', 'runId', 'resultId', 'status', 'diagnostic', 'contentHash', 'activeMs', 'outputBytes', 'observedAt', 'execution', 'businessExecution']),
   AiPublicConversationResult: obj({ ...conversation, admissionKey: key, result: optional(ref('AiPublicTaskResult')),
     status: choice('observed', 'not_observed'), execution: choice('read_only_no_start_no_dispatch') }),
+  AiPublicTextPreparationRead: obj({}),
+  AiPublicTextPreparation: obj({ state: choice('available', 'unavailable'), execution: choice('not_granted') }),
   AiPublicTextPolicyRead: obj({}),
   AiPublicTextPolicySave: obj({ operationKey: key, expectedRevision: optional(revision), enabled: bool, expiresAt: time, limits: runtimeLimits }),
   AiPublicTextPolicyOperationRef: obj({ operationKey: key }),

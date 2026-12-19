@@ -6,7 +6,7 @@ import { sqltag as sql } from "@prisma/client/runtime/library";
 import { getRequestIdentity, getRequestLocationIds } from "@rental-os/platform-server/request-identity";
 import type { RentalHttpApplications } from "./http-applications";
 import { ACQUISITION_ACTIONS, acquisitionActionSchema, type AcquisitionAction, type AcquisitionReceipt } from "./asset-acquisitions";
-import { assertAcquisitionAuthority } from "./mysql-asset-acquisitions";
+import { assertAcquisitionAuthority } from "./postgres-asset-acquisitions";
 interface Original { tenantId: string; workspaceId: string; actorId: string; id: string; receipt: Exclude<AcquisitionReceipt, { status: "unknown" }> }
 export class RentalAssetAcquisitionApplication {
   constructor(private readonly core: RentalHttpApplications["core"], private readonly idempotent: RentalHttpApplications["idempotent"]) {}

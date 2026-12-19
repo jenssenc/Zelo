@@ -3,7 +3,7 @@ import { MultimodalService } from "../../src/service";
 import { MultimodalError } from "../../src/contracts";
 import { commonCoreSources, withCommonCoreSourcesIn } from "../common/core-sources";
 import type { PermissionChangeInput } from "../common/contracts";
-import type { MultimodalSqlTransaction } from "../../src/mysql";
+import type { MultimodalSqlTransaction } from "../../src/postgres";
 import type { IdentitySourceBinding } from "./boundary";
 import { denied } from "./boundary";
 

@@ -8,10 +8,10 @@ import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import type { RentalExchangeInspectionAuthority } from "./exchange-inspection-ports";
 import type { ClientRequestContext } from "./client-context";
-import type { EnterpriseAccessService } from "./mysql-enterprise-access";
+import type { EnterpriseAccessService } from "./postgres-enterprise-access";
 import type { RentalEnterpriseReadStorage } from "./enterprise-read-storage";
-import { EnterpriseOrderReaderService } from "./mysql-enterprise-orders";
-import { EnterpriseCommandService, enterpriseHash } from "./mysql-enterprise-command";
+import { EnterpriseOrderReaderService } from "./postgres-enterprise-orders";
+import { EnterpriseCommandService, enterpriseHash } from "./postgres-enterprise-command";
 
 export { ENTERPRISE_PAYMENT_PROOF_SCENE } from "./enterprise-workflows";
 export interface PaymentProofReceipt {
@@ -48,9 +48,9 @@ export class EnterprisePaymentProofSource {
       throw new ForbiddenException("回款核对须当前申请、订单和财务权限");
     }
     const sessions = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`
-      SELECT s.id FROM client_auth_sessions s JOIN business_workspaces w ON w.id=s.workspaceId AND w.tenantId=s.tenantId AND w.status='ACTIVE'
-      WHERE s.tenantId=${context.tenantId} AND s.customerId=${context.customerId} AND s.id=${context.sessionId}
-        AND s.workspaceId=${context.workspaceId} AND w.code=${context.workspaceCode} AND s.revokedAt IS NULL AND s.expiresAt>NOW(3)
+      SELECT s.id FROM client_auth_sessions s JOIN business_workspaces w ON w.id=s."workspaceId" AND w."tenantId"=s."tenantId" AND w.status='active'
+      WHERE s."tenantId"=${context.tenantId} AND s."customerId"=${context.customerId} AND s.id=${context.sessionId}
+        AND s."workspaceId"=${context.workspaceId} AND w.code=${context.workspaceCode} AND s."revokedAt" IS NULL AND s."expiresAt">LOCALTIMESTAMP(3)
       ${tx === this.prisma as unknown as Prisma.TransactionClient ? prismaRuntime.empty : prismaRuntime.sql`FOR UPDATE`}`);
     const after = getRequestIdentity();
     if (sessions.length !== 1 || sessions[0].id !== context.sessionId || !after || after.workspaceId !== context.workspaceId || after.tenantId !== context.tenantId
@@ -91,8 +91,8 @@ export class EnterprisePaymentProofSource {
   async files(tenantId: string, applicant: string, source: Pick<PaymentProofReceipt, "corporateCustomerId" | "orderId" | "workspaceId" | "objectRevision">,
     ids: string[], tx: Prisma.TransactionClient) {
     if (ids.length && tx !== this.prisma as unknown as Prisma.TransactionClient) {
-      await tx.$queryRaw(prismaRuntime.sql`SELECT f.id FROM FileAsset f JOIN file_upload_sessions s ON s.tenantId=f.tenantId AND s.fileAssetId=f.id
-        WHERE f.tenantId=${tenantId} AND f.id IN (${prismaRuntime.join(ids)}) ORDER BY f.id FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT f.id FROM "FileAsset" f JOIN file_upload_sessions s ON s."tenantId"=f."tenantId" AND s."fileAssetId"=f.id
+        WHERE f."tenantId"=${tenantId} AND f.id IN (${prismaRuntime.join(ids)}) ORDER BY f.id FOR UPDATE`);
     }
     const rows = await tx.fileAsset.findMany({ where: { tenantId, id: { in: ids }, businessModule: "enterprise", businessType: "rental_order", businessId: source.orderId,
       uploadedBy: applicant, uploadScene: ENTERPRISE_PAYMENT_PROOF_SCENE, status: "active", storageProvider: { not: "local_mock" } }, include: { uploadSession: true } });

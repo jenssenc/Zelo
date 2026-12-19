@@ -1,6 +1,6 @@
 /** 原站点和后台服务共享收件仓储，访客范围仅由受控宿主提供。 */
 import { z } from "zod";
-import { createMysqlMultimodalRepository, lockMultimodalTenant, multimodalNative, type MultimodalSqlTransaction } from "../../mysql";
+import { createPostgresMultimodalRepository, lockMultimodalTenant, multimodalNative, type MultimodalSqlTransaction } from "../../postgres";
 import type { MultimodalExecution } from "../../service";
 import { Id, PlatformId, Revision } from "../../enterprise-contracts";
 import type { MultimodalDirectoryService } from "../../directory";
@@ -10,7 +10,7 @@ import { ApplicantAccess } from "./contracts";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { AccountProgress, ApplicantProgress, ApplicantVersion, ExistingApplication, MyApplications, SubmitAccountApplication } from "./contracts";
 import { carrierOpeningIn } from "./opening";
-import { accountRepository } from "./mysql";
+import { accountRepository } from "./postgres";
 import { MemberLinkService } from "./member-links";
 import { linkStore } from "./link-store";
 import { customerRegistrationQueue, registrationStore } from "./registration";
@@ -77,7 +77,7 @@ export function createApplicationServices(ctx:ApplicationContext) {
       async progressIn(scope:VerifiedSite,params:unknown){
         const context=await site(scope,"read");
         return readApplicationIn(context,SITE_APPLICATIONS.progress.params.parse(params).operationId,
-          v=>carrierOpeningIn(createMysqlMultimodalRepository(scope.tx,context.tenantId),v));
+          v=>carrierOpeningIn(createPostgresMultimodalRepository(scope.tx,context.tenantId),v));
       }
     }
   };

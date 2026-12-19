@@ -6,7 +6,7 @@
 
 标准计税和已明确免税按原发布规则计算并核对显式价税。`external_only` 只接已发布固定赔付规则：财务提供净额、税额、含税额及明确原外部引用，服务核守恒、原确认总额、原计价额及计价口径。特殊计税不推定税率或免税。原金额、计税版本、原引用、财务确认人和时间一起追加保存；已有原费用引用时停止新增替代依据，后继更正沿原费用调整。读取历史只用记录自己的计费快照和精确索赔版本复权。
 
-[MySQL 仓储](mysql.ts)仅在原租户锁中追加两表候选并读取准确分页；[独立收据适配](operations.ts)使用原全域操作索引和本域收据，连同原审计同 Native 保存，不写旧 operations 宽表。解码重构当次来源及原请求指纹，并核前驱、原办理人与不可变正文。`receiptIn` 供根原号入口在已有事务内回读，无新执行器或事务。历史页允许当前获权财务读取；原操作收据只返原办理人。
+[PostgreSQL 仓储](postgres.ts)仅在原租户锁中追加两表候选并读取准确分页；[独立收据适配](operations.ts)使用原全域操作索引和本域收据，连同原审计同 Native 保存，不写旧 operations 宽表。解码重构当次来源及原请求指纹，并核前驱、原办理人与不可变正文。`receiptIn` 供根原号入口在已有事务内回读，无新执行器或事务。历史页允许当前获权财务读取；原操作收据只返原办理人。
 
 [路由](http.ts)、[薄控制器](nest.ts)及[子域资产贡献](module.ts)提供四个静态入口：
 
@@ -25,11 +25,11 @@
 
 中心装配依赖：
 
-- 原 Native 仓储注册 `MysqlClaimAccountingRepository` 为 `store.claimAccounting`，提供真实审计和写围栏；`services.ts` 不创建或替代原事务。
+- 原 Native 仓储注册 `PostgresClaimAccountingRepository` 为 `store.claimAccounting`，提供真实审计和写围栏；`services.ts` 不创建或替代原事务。
 - 原 `operation-index` 注册唯一 `claim_accounting` storageKind；根 LEFT JOIN 复用 `ClaimAccountingReceiptRow`、`decodeIndependentClaimAccountingReceipt`，根复权调用 `receiptIn`。
 - 将 `claimAccountingIn` 传给已固定的理赔工厂，再接 `claimFinance`、`claimBasis` 与原 fee 分派；按原原子流程处理循环构造，`claimBasis` 本身不读取 accountingIn。
 - 登记子域、四项 HTTP、资产及 `claimAccountingPages`；从已获权原理赔详情用 `claimAccountingAction(enterpriseId, claimId)` 进入，不能从筛选文字拼授权。
-- [schema.sql](schema.sql)只有两表候选，正式迁移及统一索引登记由 PM 处理；新表保存依据与收据，无新资金账。当前根枚举未注册时保存明确报缺装配，不能借旧域 storageKind 写入。
+- [schema.sql](../../../migrations/001-postgres-baseline.sql)只有两表候选，正式迁移及统一索引登记由 PM 处理；新表保存依据与收据，无新资金账。当前根枚举未注册时保存明确报缺装配，不能借旧域 storageKind 写入。
 
 必要验证覆盖原 billing 与本服务的非零价税、两种债务、未知结果原号回读、当前撤权和规则停用后的历史；独立收据适配覆盖原索引、损坏正文、只读围栏及原事务回滚，注册新操作域的根增量仅作为内存候选。后台组件检查覆盖实际保存体、查询失败停办、输入保留及未知结果动作；公共 hooks 和布局是明确夹具。沿原源码类型入口和公共 AI 数据声明检查通过，没有生成共享产物。
 

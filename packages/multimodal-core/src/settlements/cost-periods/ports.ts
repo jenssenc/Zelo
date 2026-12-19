@@ -1,5 +1,5 @@
 /** 只参加原Native；业务版本、独立原号收据和审计由同一事务提交。 */
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementExecution } from "../ports";
 import type { CostPeriodApproval, StoredCostPeriodReceipt } from "./contracts";

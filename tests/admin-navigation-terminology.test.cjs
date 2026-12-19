@@ -259,9 +259,9 @@ void (() => {
   }
   assert.equal(rentalLocationTitle(), "履约地点", "缺品类档案时保留原固定回落");
   const coreServiceAdapter = read("apps/api/src/modules/rental-core/rental-core.service.ts");
-  assert.match(coreServiceAdapter, /RentalCoreService as CoreRentalCoreService[\s\S]*?from "@rental-os\/rental-core\/mysql-core-runtime"[\s\S]*?class RentalCoreService extends CoreRentalCoreService/u,
+  assert.match(coreServiceAdapter, /RentalCoreService as CoreRentalCoreService[\s\S]*?from "@rental-os\/rental-core\/postgres-core-runtime"[\s\S]*?class RentalCoreService extends CoreRentalCoreService/u,
     "原服务必须继承 Rental 包的同源档案实现");
-  const coreService = read("packages/rental-core/src/mysql-core-runtime.ts");
+  const coreService = read("packages/rental-core/src/postgres-core-runtime.ts");
   assert.match(coreService, /navigationLabels:[\s\S]{0,180}defaults\.navigationLabels[\s\S]{0,180}profile\.terminology\.navigationLabels/u,
     "旧空间读取档案时必须补入品类定义的导航配置，不能只让新空间生效");
   ok("页面标题：资产、目录与地点页标题均由当前品类术语驱动");

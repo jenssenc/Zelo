@@ -24,7 +24,7 @@ const emptyBody = (value: unknown) => value === null || value === undefined || v
 
 /** Retention marks are exact, non-body values. Extra fields must not use this
  * exemption to leave copied prompts or human answers in plaintext. */
-function erasureMark(value: unknown) {
+export function isAiBodyErasureMark(value: unknown) {
   return isAiBodyRecord(value) && value.retention === 'erased'
     && Object.keys(value).length === 3 && typeof value.receiptId === 'string'
     && /^[a-f0-9]{64}$/u.test(value.receiptId) && typeof value.policyVersion === 'string';
@@ -48,7 +48,7 @@ export class AiBodyStorageCodec {
   }
 
   encode(model: string, path: string, binding: readonly unknown[], value: unknown, text = false): unknown {
-    if (emptyBody(value) || erasureMark(value)) return value;
+    if (emptyBody(value) || isAiBodyErasureMark(value)) return value;
     if (text && typeof value !== 'string') throw unavailable();
     try {
       const payload = JSON.stringify(value);

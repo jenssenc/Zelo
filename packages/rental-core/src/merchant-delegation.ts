@@ -9,7 +9,7 @@ import { getRequestIdentity, requireRequestTenantId, requireRequestUserId, requi
 import type { RentalBusinessContext as BusinessContext } from "./configuration-basis";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { RentalOrderConfirmationTransaction } from "./order-confirmation-ports";
-import type { RentalOrderConfirmationService } from "./mysql-order-confirmation";
+import type { RentalOrderConfirmationService } from "./postgres-order-confirmation";
 import type { ApprovedOrderBinding, ApprovedOrderMerchantDelegation, ApprovedOrderTransaction } from "./approved-order-transaction.ports";
 
 type ActorAuth = { authorization?: string; user: SystemUserRow };

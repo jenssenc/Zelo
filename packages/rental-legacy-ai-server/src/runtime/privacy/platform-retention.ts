@@ -101,8 +101,8 @@ export class PlatformRetentionOperations {
   }
   private async locked(tx: Prisma.TransactionClient, before: Session, check: () => Promise<void>) {
     const rows = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM ai_scopes
-      WHERE id = ${before.scopeId} AND kind = 'platform' AND scopeKey = 'platform'
-        AND tenantId IS NULL AND workspaceId IS NULL FOR UPDATE`);
+      WHERE id = ${before.scopeId} AND kind = 'platform' AND "scopeKey" = 'platform'
+        AND "tenantId" IS NULL AND "workspaceId" IS NULL FOR UPDATE`);
     if (!Array.isArray(rows) || rows.length !== 1 || rows[0].id !== before.scopeId) throw unavailable();
     await check();
   }
@@ -145,7 +145,7 @@ export class PlatformRetentionOperations {
   }
   private async journal(before: Session, limit: number, beforeTime?: string) {
     const rows = await this.db.operationLog.findMany({ where: { action: journalAction, workspaceId: null,
-      detail: { path: '$.scopeId', equals: before.scopeId }, ...(beforeTime ? { createdAt: { lt: new Date(beforeTime) } } : {}) },
+      detail: { path: ["scopeId"], equals: before.scopeId }, ...(beforeTime ? { createdAt: { lt: new Date(beforeTime) } } : {}) },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit });
     if (rows.length > limit) throw unavailable();
     return rows.map(row => this.checked(row, before.scopeId));
@@ -280,7 +280,7 @@ export class PlatformRetentionOperations {
       let after: string | undefined;
       do {
         const page = await tx.operationLog.findMany({ where: { action: journalAction, workspaceId: null,
-          detail: { path: '$.scopeId', equals: before.scopeId }, ...(after ? { id: { gt: after } } : {}) }, orderBy: { id: 'asc' }, take: 250 });
+          detail: { path: ["scopeId"], equals: before.scopeId }, ...(after ? { id: { gt: after } } : {}) }, orderBy: { id: 'asc' }, take: 250 });
         result.push(...page.map(row => this.checked(row, before.scopeId)));
         after = page.length === 250 ? page[249].id : undefined;
       } while (after);

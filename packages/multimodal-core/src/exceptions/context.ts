@@ -8,10 +8,10 @@ import type { TransportProject } from "../orders/project-contracts";
 import { doorDeliveryEndpointIssue, evaluateDeliveryPayment, hasDeliveryPaymentCondition } from "../orders/rules";
 import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict } from "../transport-plans/rules";
-import { arrivalRoute } from "../waybills/context";
 import type { TransportReference } from "../transport-resources/contracts";
+import { arrivalRoute } from "../waybills/context";
 import { ExceptionsReceiptSchema, type Delivery, type DeliverySignature, type ExceptionPermission, type ExceptionRecord, type ExceptionRecordKind, type ExceptionRecordOf, type ExceptionsReceipt } from "./contracts";
-import type { ExceptionEvent, ExceptionsContext, ExceptionsDependencies, ExceptionsExecution } from "./ports";
+import type { ExceptionEvent, ExceptionsContext, ExceptionsDependencies, ExceptionsExecution, StoredExceptionsReceipt } from "./ports";
 import { assertContractAdjustmentResultIn, assertReturnedDeliveryTerminationReceiptIn } from "./change-contract-execution";
 import { assertChangeCommissionCancellationIn } from "./change-commission-results";
 import { assertReverseReturnReceiptIn } from "./reverse-return-receipts";
@@ -225,7 +225,7 @@ export class ExceptionsWorkflow {
       actorEnterpriseId, orderId: order.id, requesterUserId: order.customerUserId, ...(source && "incidentId" in source.value ? { incidentId: source.value.incidentId } : {}),
       records: records.map(record => ({ kind: record.kind, id: record.value.id, revision: record.value.revision, state: record.value.state })) });
   }
-  async assertReceipt(context: ExceptionsContext, receipt: ExceptionsReceipt) {
+  async assertReceipt(context: ExceptionsContext, receipt: StoredExceptionsReceipt) {
     await this.assertReceiptFactsIn(context, receipt);
     if (receipt.action === "respond_reverse_custody") {
       if (!receipt.actorEnterpriseId || context.access.supervisionRead) exceptionDenied("原保管答复只供当前获权办理企业核对");
@@ -250,7 +250,7 @@ export class ExceptionsWorkflow {
     }
   }
   /** 原同事务参加者核已持有收据的历史事实；不返回业务材料或授读取权，公开恢复仍逐项走assertReceipt。 */
-  async assertReceiptFactsIn(context: ExceptionsContext, receipt: ExceptionsReceipt) {
+  async assertReceiptFactsIn(context: ExceptionsContext, receipt: StoredExceptionsReceipt) {
     this.context(context.principal, context);
     if (receipt.tenantId !== context.access.tenantId) exceptionDenied("原操作收据不属于本租户");
     const order = await this.order(context, receipt.orderId);
@@ -260,6 +260,18 @@ export class ExceptionsWorkflow {
     await assertReverseReturnReceiptIn(context, receipt);
     await assertReverseCustodyReceiptIn(context, receipt);
     await assertNonCollectionSupervisionReceiptIn(context, receipt);
+    if (receipt.action === "report_incident" && receipt.records.length > 1) {
+      const [report, close] = receipt.records, repo = context.store.exceptions;
+      if (receipt.records.length !== 2 || report.kind !== "incident" || report.revision !== 1 || close.kind !== "delivery")
+        exceptionDenied("原未提货收据须同时关联首次报告与结束的待签批次");
+      const incident = await repo.version("incident", report.id, report.revision), delivery = await repo.version("delivery", close.id, close.revision);
+      if (!incident?.nonCollection || incident.state !== "open" || incident.deliveryId !== close.id || !delivery || delivery.state !== "cancelled"
+        || delivery.nonCollectionIncidentId !== report.id || delivery.revision !== incident.nonCollection.offerRevision + 1
+        || (incident.nonCollection.reportOperationId && incident.nonCollection.reportOperationId !== receipt.operationId)
+        || delivery.waybillId !== incident.waybillId || delivery.operatorEnterpriseId !== incident.operatorEnterpriseId
+        || ![order.enterpriseId, delivery.operatorEnterpriseId].some(id => id === receipt.actorEnterpriseId))
+        exceptionDenied("原未提货报告与准确结束批次的历史不符");
+    }
     if (receipt.action === "issue_delivery_release") {
       const reference = receipt.records[0];
       if (receipt.records.length !== 1 || reference.kind !== "delivery") return planConflict("原放货指令须只关联本次签发批次");
@@ -276,18 +288,6 @@ export class ExceptionsWorkflow {
         return planConflict("现场人车收据缺少同号批次修订");
       await this.assertIssuedReleaseIn(context, order, delivery);
       await this.assertPickupCheckIn(context, order, delivery);
-    }
-    if (receipt.action === "report_incident" && receipt.records.length > 1) {
-      const [report, close] = receipt.records, repo = context.store.exceptions;
-      if (receipt.records.length !== 2 || report.kind !== "incident" || report.revision !== 1 || close.kind !== "delivery")
-        exceptionDenied("原未提货收据须同时关联首次报告与结束的待签批次");
-      const incident = await repo.version("incident", report.id, report.revision), delivery = await repo.version("delivery", close.id, close.revision);
-      if (!incident?.nonCollection || incident.state !== "open" || incident.deliveryId !== close.id || !delivery || delivery.state !== "cancelled"
-        || delivery.nonCollectionIncidentId !== report.id || delivery.revision !== incident.nonCollection.offerRevision + 1
-        || (incident.nonCollection.reportOperationId && incident.nonCollection.reportOperationId !== receipt.operationId)
-        || delivery.waybillId !== incident.waybillId || delivery.operatorEnterpriseId !== incident.operatorEnterpriseId
-        || ![order.enterpriseId, delivery.operatorEnterpriseId].some(id => id === receipt.actorEnterpriseId))
-        exceptionDenied("原未提货报告与准确结束批次的历史不符");
     }
     if (receipt.action === "apply_change_contract") {
       const result = receipt.contractAdjustment;

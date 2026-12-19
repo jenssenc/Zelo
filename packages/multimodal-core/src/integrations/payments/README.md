@@ -2,7 +2,7 @@
 
 [入口](index.ts)提供 MM14 单企业、单原子单的商户管理、原支付运输映射、已验结果持久化和原号恢复参加者。[后台贡献](../../../admin/integrations/payments/README.md)提供普通管理页。此模块不拥有债务、金额、待付占额、资金到账、退款、分配或财务操作账；这些仍由[原付款服务](../../settlements/payment-orders/service.ts)及[财务账](../../settlements/README.md)决定。
 
-当前是可接线的源码切片，**没有接通生产支付**。中心已接原事务仓储、真实人工商户核验来源、四项权限、18个普通HTTP及后台贡献，正式迁移见 [031](../../../migrations/031-payment-merchant-management.sql)。原付款结果同事务入口、作业、回调和安全发送围栏仍待接。特别是当前公开底座没有安全发送配置版本围栏，新收款就绪必须返回 `not_connected`。普通人工账务路径仍沿原财务入口。
+当前是可接线的源码切片，**没有接通生产支付**。中心已接原事务仓储、真实人工商户核验来源、四项权限、18个普通HTTP及后台贡献，正式迁移见 [031](../../../migrations/001-postgres-baseline.sql)。原付款结果同事务入口、作业、回调和安全发送围栏仍待接。特别是当前公开底座没有安全发送配置版本围栏，新收款就绪必须返回 `not_connected`。普通人工账务路径仍沿原财务入口。
 
 ## 源码入口与消费者
 
@@ -18,16 +18,16 @@
 | [dispatch.ts](dispatch.ts) | 原start收据后同事务交接、原Automation创建/查询动作，unknown只查原号 |
 | [callbacks.ts](callbacks.ts) | 公共限流、验签、跨候选唯一原号定位、commit后技术应答 |
 | [participants.ts](participants.ts) | 原配置停用/身份变更的业务依赖参加者，不替换其他Core参加者 |
-| [mysql.ts](mysql.ts) | 原Native中的商户归属/版本、入站证据、唯一operations管理投影 |
+| [postgres.ts](postgres.ts) | 原Native中的商户归属/版本、入站证据、唯一operations管理投影 |
 | [http.ts](http.ts) | 八条operator路由和两个独立公开回调的固定定义 |
 | [rules.ts](rules.ts) | 原号、绑定身份、摘要与错误边界 |
-| [正式迁移031](../../../migrations/031-payment-merchant-management.sql) | 六表及唯一operations两类结果，完整保留原主体/版本/FK和收据互斥约束 |
+| [正式迁移031](../../../migrations/001-postgres-baseline.sql) | 六表及唯一operations两类结果，完整保留原主体/版本/FK和收据互斥约束 |
 
 ## 中心构造与同事务接法
 
-1. `new MysqlPaymentIntegrationRepository(native, tenantId, writable, { enterprise, audit })`。`enterprise/audit` 使用原企业仓储及平台审计，同一个Native；写入时商户绑定行锁、唯一商户归属行和版本一起提交。`PaymentIntegrationContext.store` 同时传原 `find/members/directory/settlements/receipt` 与新增 `paymentIntegrations`，不新开数据库事务。
+1. `new PostgresPaymentIntegrationRepository(native, tenantId, writable, { enterprise, audit })`。`enterprise/audit` 使用原企业仓储及平台审计，同一个Native；写入时商户绑定行锁、唯一商户归属行和版本一起提交。`PaymentIntegrationContext.store` 同时传原 `find/members/directory/settlements/receipt` 与新增 `paymentIntegrations`，不新开数据库事务。
 2. `new PaymentConfigurations(tenantIntegrationService, { transaction(native) })`。`transaction`只映射原底座 `TenantIntegrationTransaction`。公开配置版本取原 `updatedAt.toISOString()`；完整私有CAS只在内存中交原 `assertEnabledInTransaction`，不写Core JSON或日志。
-3. `new MultimodalPaymentIntegrationService(execution, configurations, sources, clock?, dispatchFence?)`。`execution.run(request, work)` 必须沿 `createMysqlMultimodalExecution` 的原 Guard/ALS、tenant/workspace/location/dataScope/audience和Native。不能以派发任务拥有者替代当前财务身份。政府只读，不允许经营写入。
+3. `new MultimodalPaymentIntegrationService(execution, configurations, sources, clock?, dispatchFence?)`。`execution.run(request, work)` 必须沿 `createPostgresMultimodalExecution` 的原 Guard/ALS、tenant/workspace/location/dataScope/audience和Native。不能以派发任务拥有者替代当前财务身份。政府只读，不允许经营写入。
 4. `createPaymentOrderIntegrationSources(service, { contextIn(store, access) })`返回四个实际来源，与[中心既有来源](../../finance-payment-sources.ts)组合；保留原合同、付款人确认、订单授权、分配及回退来源。`contextIn`从同一execution闭包取Native，不cast客户端对象、不在来源内运行HTTP。
 5. `createPaymentIntegrationHttpHandlers(service)` 与 `MULTIMODAL_PAYMENT_INTEGRATIONS_HTTP`交原HTTP/Nest/OpenAPI注册。`PAYMENT_INTEGRATION_PERMISSIONS`还须进入原权限合同和清单；本目录不自授权限。原 `/operations/:operationId` 解码增加 `decodePaymentIntegrationReceipt`，复权后调用 `service.original`，公开形状为 `PaymentIntegrationReceiptLookup`。
 

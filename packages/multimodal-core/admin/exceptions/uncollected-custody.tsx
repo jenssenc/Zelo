@@ -33,12 +33,12 @@ export function UncollectedCustodyPage() {
       { title: "原处置方案", key: "plan", ...columnRole.primary(168), render: (_, row) => <ShortCode value={row.id} /> },
       { title: "方案版本", dataIndex: "revision", ...columnRole.compact(92) },
       { title: "货物与数量", key: "lines", ...columnRole.text(238), render: (_, row) => row.lines.map(line => `${line.title} ${line.quantity} ${planUnit(line.unit)}`).join("、") },
-      { title: "办理", key: "actions", ...columnRole.actions(147), render: (_, row) => <Button disabled={!ready || !can("exceptions:confirm")} onClick={() => navigate("exceptions-uncollected-unload", { enterpriseId, deliveryId, recordId: row.id })}>登记原站卸货</Button> }
+      { title: "办理", ...columnRole.actions(147), render: (_, row) => <Button disabled={!ready || !can("exceptions:confirm")} onClick={() => navigate("exceptions-uncollected-unload", { enterpriseId, deliveryId, recordId: row.id })}>登记原站卸货</Button> }
     ]} /></ListSection>
     <ListSection title="已接受委托的节点交出"><Table<Work["handoffs"][number]> rowKey="commissionId" pagination={false} dataSource={query.data?.handoffs ?? []} columns={[
       { title: "原退运委托", key: "commission", ...columnRole.primary(183), render: (_, row) => <ShortCode value={row.commissionId} /> },
       { title: "接收企业编号", key: "supplier", ...columnRole.code(180), render: (_, row) => <ShortCode value={row.supplierEnterpriseId} /> },
-      { title: "办理", key: "actions", ...columnRole.actions(147), render: (_, row) => <Button disabled={!ready || !can("handovers:manage") || !can("handovers:read")} onClick={() => navigate("handovers-prepare", { enterpriseId, kind: "pickup_handover", sourceId: row.commissionId })}>准备节点交出</Button> }
+      { title: "办理", ...columnRole.actions(147), render: (_, row) => <Button disabled={!ready || !can("handovers:manage") || !can("handovers:read")} onClick={() => navigate("handovers-prepare", { enterpriseId, kind: "pickup_handover", sourceId: row.commissionId })}>准备节点交出</Button> }
     ]} /></ListSection>
   </QueryState></CorePage>;
 }

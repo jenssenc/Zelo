@@ -5,7 +5,7 @@ import type { AutomationAuthorityRequest } from "@rental-os/core-contracts/autom
 import { AUTOMATION_TRANSACTION_OPTIONS, assertAutomationTransaction, withAutomationDelegate, type AutomationDatabase, type AutomationIdentityReader,
   type AutomationIdentityTransaction, type CoreAutomationDelegation } from "@rental-os/platform-server/automation";
 import { MultimodalError } from "../../contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { PublishingContext } from "../publishing/ports";
 import type { ReportJobAuthority, ReportJobPurpose } from "./ports";
 import { REPORT_SUBSCRIPTION_ACTION } from "./plan";

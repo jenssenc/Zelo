@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { CoreAccessError } from "@rental-os/core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import {
   GitHubCoreReadError, GitHubCoreReleasePinSchema, gitHubCoreReleaseMatchesSelection, type GitHubCoreReleaseSelection
 } from "@rental-os/core-contracts/github";

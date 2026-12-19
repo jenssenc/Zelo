@@ -123,7 +123,7 @@ export function createCustomerEvaluationClientPort(http: CustomerCommunicationCl
           { id: "deliveredAt", title: "原交付时间", detail: value.deliveredAt },
           { id: "history", title: "查看本次交付的原评价", destination: customerEvaluationHistoryDestination(value) }] };
     }, actions: [{ id: CUSTOMER_EVALUATION_ACTION, label: label("提交本次评价"), prepare, readReceipt,
-      fields: [...Object.entries(customerEvaluationScoreLabels).map(([name, title]) => ({ name, label: label(`${title}（1～10，或不适用）`), kind: "text" as const, required: true, maxLength: 3 }),
+      fields: [...Object.entries(customerEvaluationScoreLabels).map(([name, title]) => ({ name, label: label(`${title}（1～10，或不适用）`), kind: "text" as const, required: true, maxLength: 3 })),
         { name: "explanation", label: label("评价说明"), kind: "textarea", required: true, maxLength: 2000 }] }] },
     { id: CUSTOMER_EVALUATION_ROUTES.record, label: label("原服务评价"), async load(request, scope, life) {
       const id = CustomerEvaluation.shape.id.parse(request.params.id), value = CustomerEvaluation.parse(await read(`/my/service-evaluations/${id}`, scope, life));

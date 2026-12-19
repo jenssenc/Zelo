@@ -1,3 +1,4 @@
+import { rethrowMultimodalPostgresFailure } from "../../postgres-errors";
 /** 客户办理门面：写入全部委托原CommunicationService；读取采用客户投影及原操作复权，不新增消息或工单账。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -91,7 +92,7 @@ export class MultimodalCustomerCommunicationService {
     try {
       rewards = CustomerSuggestionRewards.parse(await this.sources.suggestionRewardsIn(context,
         { enterpriseId: value.enterpriseId, customerId: value.customerId, suggestionId: value.id }));
-    } catch (error) {
+    } catch (error) { rethrowMultimodalPostgresFailure(error);
       if (error instanceof MultimodalError && error.code === "revision_conflict") throw error;
       // 奖励缺源或无权只标明无法核对；原建议最后仍须完整复权，不能以空奖励冒充已查全。
       return { rewardStatus: "unavailable" };

@@ -33,7 +33,7 @@
 - [shared.tsx](shared.tsx)复用原 `useMultimodalOriginalOperation`、公共 HTTP／缓存／会话／请求寿命。一个收据按全部 `records` 展示，匹配当前 `kind/id`，不假定只有交接对象；确认及反向更正同时回显 `handover + stay`。unknown 保存原操作定位，只读 `/operations/:operationId`，不换号重做。核到收据后才解除未知，后续办理先读取当前版本。切企业／对象／会话／授权范围会隔离旧表单；后台版本变化不会自动把旧输入套到新版本。实际命令只经公共确认，表单回车不会绕过确认。
 - [choices.tsx](choices.tsx)只查询当前企业原列表；失败或刷新时不启用旧选项。没有跨企业获取整单库存的替代请求。证据与照片引用作为普通文本呈现，不执行 HTML，不导航任意 URL。
 
-生产者为 [交接合同](../../src/handovers/contracts.ts)、[场站合同](../../src/handovers/station-contracts.ts)、[14项交接HTTP](../../src/handovers/http.ts)及[15项场站HTTP](../../src/handovers/station-http.ts)，另消费中心已有[项目交出准备HTTP](../../src/project-handover-contracts.ts)。原28项普通路由保留，增加的两个读取是接收选择与交出准备；写命令不增加、不替换。消费者通过原 `useCoreRequest` 到中心 Guard／ALS，再到 [MultimodalHandoversService](../../src/handovers/service.ts)、[交接与检验](../../src/handovers/README.md)、[场站经营](../../src/handovers/stations.ts)、[实际作业](../../src/handovers/station-tasks.ts)及[同事务仓储](../../src/handovers/mysql.ts)。货物位置、冻结及移动仍归原计划账；所有写入与审计、MM20事件、唯一 `multimodal_operations` 同事务。本页面不启动任何独立账或运行器。
+生产者为 [交接合同](../../src/handovers/contracts.ts)、[场站合同](../../src/handovers/station-contracts.ts)、[14项交接HTTP](../../src/handovers/http.ts)及[15项场站HTTP](../../src/handovers/station-http.ts)，另消费中心已有[项目交出准备HTTP](../../src/project-handover-contracts.ts)。原28项普通路由保留，增加的两个读取是接收选择与交出准备；写命令不增加、不替换。消费者通过原 `useCoreRequest` 到中心 Guard／ALS，再到 [MultimodalHandoversService](../../src/handovers/service.ts)、[交接与检验](../../src/handovers/README.md)、[场站经营](../../src/handovers/stations.ts)、[实际作业](../../src/handovers/station-tasks.ts)及[同事务仓储](../../src/handovers/postgres.ts)。货物位置、冻结及移动仍归原计划账；所有写入与审计、MM20事件、唯一 `multimodal_operations` 同事务。本页面不启动任何独立账或运行器。
 
 ## 两种交易模式的项目交接
 
@@ -83,9 +83,3 @@ node scripts/check-selected-prisma-types.cjs --deps D:/工作文件/Zelo/node_mo
 本组是可供中心接入的普通页面改动，不等于 MM-A05/MM-A24 或全部交接／质检验收完成。两种模式的真实100吨5→1→3、部分交接继续履约、逆向更正、撤权、同事务数量守恒及实页交互仍须正式环境核收；上节尚未接通的来源继续保留。
 
 中心已将本组页面列入标准包，并在[原交接读取](../../src/project-handover-sources.ts)补齐按存储任务复权的位置入口，经[同源合同](../../src/project-handover-contracts.ts)、原 Guard/Nest/OpenAPI 和本页消费。必要固定索引类型检查5入口、2165源码、0诊断，4份变更服务端声明在内存生成；原成员读权、授权后分页、卸货实存及旧版本/他企/撤权拒绝冒烟通过。该窄口不增加表、不移动数量、不产生业务收据；普通保存/排程继续沿原持久动作，尚未作实库或页面核收。
-
-## 原检验材料与待核字段
-
-[货物检验详情](facts.tsx)沿原样本追加置信及原文件页码／样本位置，复用[原材料事实](../resource-safety/inspection-materials.tsx)显示文件号、版本和模板。当前及原版本沿同一已获权记录展示；字段只读，不触发保存、检验登记或隔离释放。无材料标记保持原行为，提取置信不等于专业结论或已人工复核。
-
-检验材料文件用途与原件读取尚未接入，当前仅展示已保存的原材料定位，不能借纸签／双磅场景或拼URL补读权。真实文件、页面与完整T14入口仍未验。

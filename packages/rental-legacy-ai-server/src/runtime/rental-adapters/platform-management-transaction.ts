@@ -3,7 +3,7 @@
 import type { Prisma } from '@prisma/client';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { hasRentalBusinessTenantFence, lockRentalBusinessTenant,
-  assertRentalBusinessTenantAccessAfterLock } from '@rental-os/rental-core/mysql-business-fence';
+  assertRentalBusinessTenantAccessAfterLock } from '@rental-os/rental-core/postgres-business-fence';
 import { beginPlatformAiManagementTransaction as beginPublicTransaction } from '../../platform-transactions';
 
 export async function beginPlatformAiManagementTransaction(transaction: Prisma.TransactionClient, actorId: string) {

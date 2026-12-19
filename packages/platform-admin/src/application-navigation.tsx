@@ -14,6 +14,7 @@ import { hasSubscriptionPermission } from "./features/subscription";
 import { hasTenantIntegrationPermission } from "./features/integrations";
 import { hasTenantMessagingPermission } from "./features/messaging";
 import { canReadSecurityBaseline } from "./features/platform-settings/platformSettingsAccess";
+import { AGENT_CAPABILITIES_PATH } from "./features/agent-capabilities/client";
 
 /** 兼容旧链接，页面实现和请求仍使用同一公共应用实例。 */
 export const PUBLIC_ADMIN_ROUTE_ALIASES = {
@@ -25,6 +26,7 @@ export const PUBLIC_ADMIN_ROUTE_ALIASES = {
 
 export const TENANT_AI_SETTINGS_PATH = "/settings/ai";
 export const TENANT_AI_SETTINGS_PERMISSION = "system:params:manage";
+export const PLATFORM_AI_SETTINGS_PATH = "/platform/ai";
 
 /** 原深链接只定位同一已登记公共页面，不作为侧栏菜单的反向别名。 */
 export const LEGACY_PUBLIC_ADMIN_ROUTE_ALIASES = {
@@ -41,14 +43,15 @@ export const LEGACY_PUBLIC_ADMIN_ROUTE_ALIASES = {
 } as const;
 
 const groupIcons: Record<string, AnimatedIconName> = {
-  overview: "dashboard", "operations-foundation": "rules", "account-access": "access",
+  overview: "dashboard", "my-work": "dashboard", "operations-foundation": "rules", "account-access": "access",
   "service-channels": "plugins", "platform-management": "rules",
 };
 const groupDisplayLabels: Record<string, string> = {
-  "account-access": "账号权限", "service-channels": "服务渠道",
+  "account-access": "账号权限", "service-channels": "服务管理",
+  "operations-foundation": "订阅管理", "my-work": "业务工作台",
 };
 const routeDisplayLabels: Record<string, string> = {
-  "/settings/subscription": "版本订阅", "/settings/appearance": "外观音效",
+  "/settings/subscription": "版本订阅", "/settings/appearance": "外观音效", "/work": "业务工作台",
   "/platform/tools": "平台治理", "/platform/official-calendars": "公共日历",
   "/platform/subscription-catalog": "功能定价",
 };
@@ -68,6 +71,7 @@ export function publicAdminNavigation(user: AuthUser, showOverview: boolean, pla
     { key: "account-access", label: "账号与权限", icon: <TeamOutlined />, routes: [
       ...(tenant("system:user:manage") ? [{ path: "/tenant/accounts", label: "运营账号", icon: <TeamOutlined /> }] : []),
       ...(tenant("system:role:manage") ? [{ path: "/tenant/roles", label: "角色权限", icon: <SafetyCertificateOutlined /> }] : []),
+      ...(tenant("system:user:manage") ? [{ path: AGENT_CAPABILITIES_PATH, label: "工作能力管理", icon: <AnimatedIcon name="automation" /> }] : []),
     ] },
     { key: "service-channels", label: "服务与渠道", icon: <ApiOutlined />, routes: [
       ...(hasTenantIntegrationPermission(user)
@@ -76,8 +80,6 @@ export function publicAdminNavigation(user: AuthUser, showOverview: boolean, pla
         { path: "/tenant/dispatch", label: "寄件中心", icon: <SendOutlined /> },
         { path: "/tenant/support", label: "客服中心", icon: <CustomerServiceOutlined /> },
       ] : []),
-      ...(tenantAiAvailable && tenant(TENANT_AI_SETTINGS_PERMISSION)
-        ? [{ path: TENANT_AI_SETTINGS_PATH, label: "AI 服务设置", icon: <SettingOutlined /> }] : []),
       ...(!user.isSaasAdmin
         ? [{ path: "/settings/appearance", label: "外观与音效", icon: <BgColorsOutlined /> }] : []),
     ] },
@@ -90,8 +92,6 @@ export function publicAdminNavigation(user: AuthUser, showOverview: boolean, pla
       ] : []),
       ...(saas("system:calendar-source:manage") ? [{ path: "/platform/official-calendars", label: "公共官方日历", icon: <CalendarOutlined /> }] : []),
       ...(saas("system:user:manage") ? [{ path: "/platform/users", label: "组织与权限", icon: <TeamOutlined /> }] : []),
-      ...(platformAiAvailable && saas("system:ai-provider:view")
-        ? [{ path: "/platform/ai", label: "平台 AI 配置", icon: <ApiOutlined /> }] : []),
       ...(user.isSaasAdmin && canReadSecurityBaseline(user)
         ? [{ path: "/platform/system", label: "平台参数", icon: <SettingOutlined /> }] : []),
       ...(saas("system:params:manage")
@@ -104,6 +104,15 @@ export function publicAdminNavigation(user: AuthUser, showOverview: boolean, pla
       ] : []),
     ] },
   ];
+  // The operator console and tenant settings use separate audiences and guards.
+  if (platformAiAvailable && saas("system:ai-provider:view")) sections.push({
+    key: "model-settings", label: "AI 服务", icon: <AnimatedIcon name="ai" />,
+    routes: [{ path: PLATFORM_AI_SETTINGS_PATH, label: "平台 AI 配置", icon: <AnimatedIcon name="ai" /> }],
+  });
+  if (tenantAiAvailable && tenant(TENANT_AI_SETTINGS_PERMISSION)) sections.push({
+    key: "agent-administration", label: "AI 与助手", icon: <AnimatedIcon name="ai" />,
+    routes: [{ path: TENANT_AI_SETTINGS_PATH, label: "供应商与模型", icon: <AnimatedIcon name="ai" /> }],
+  });
   const extensionSections = new Map<string, ShellNavigationSection>();
   for (const page of saasPages) if (saas(page.permission)) {
     const section = extensionSections.get(page.section.key) ?? { ...page.section, routes: [] };

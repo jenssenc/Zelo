@@ -16,7 +16,7 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 - [public.ts](public.ts)：公开／本人受众投影、筛选排序、详情、媒体和目标重新核权；读取 MM03 实际发布的班期版本。
 - [community.ts](community.ts)：本人阅读、兴趣、评论／回复／举报及审核。
 - [cooperation.ts](cooperation.ts)：原申请补件、面谈、协议、任务／培训、反馈及进展汇总。
-- [mysql.ts](mysql.ts) → [正式迁移](../../migrations/020-portal.sql)：原 Native MySQL 事务内追加版本及当前指针；收据写唯一 `multimodal_operations.portal_result`。迁移只由原数据管理入口执行。
+- [postgres.ts](postgres.ts) → [正式迁移](../../migrations/001-postgres-baseline.sql)：原 Native PostgreSQL 事务内追加版本及当前指针；收据写唯一 `multimodal_operations.portal_result`。迁移只由原数据管理入口执行。
 - [http.ts](http.ts)：请求、响应、权限及处理器；由原 Nest/Guard/OpenAPI 注册。
 - [后台贡献](../../admin/portal/index.tsx) → 公共 CorePage/CoreList/useCoreForm/RecordDetailLayout 和原操作恢复；[客户适配](client.ts) → [官网贡献](../../../../apps/multimodal-web/src/portal/index.ts) → 原 CustomerWebsite / ClientSessionPort / ClientAccessPort。
 
@@ -34,7 +34,7 @@ MM04 使用一份内容库及不可变版本，服务于公共官网、本人客
 
 ## 宿主装配接点
 
-1. 根 `MultimodalRepository` 加入 `portal: PortalRepository`，根 Access 从原权限观察投影 `portalPermissions`，根 Permission 加入 [PORTAL_PERMISSIONS](contracts.ts)。在现有 `createMysqlMultimodalExecution` 的 tenant lock / Native tx 内实例化 `MysqlPortalRepository`，复用真实企业回读和审计回调。禁止另开事务。
+1. 根 `MultimodalRepository` 加入 `portal: PortalRepository`，根 Access 从原权限观察投影 `portalPermissions`，根 Permission 加入 [PORTAL_PERMISSIONS](contracts.ts)。在现有 `createPostgresMultimodalExecution` 的 tenant lock / Native tx 内实例化 `PostgresPortalRepository`，复用真实企业回读和审计回调。禁止另开事务。
 2. 原操作表新增 `portal_result`，根原收据联合、解码、HTTP/OpenAPI和 `assertReceipt` 分派识别 `domain: "portal"`。不能根据同名 `records` 字段把它当订单。事件只暂存本次事务，`saveReceipt` 后经既有 `flushCommunications` 确认原收据并提交；审计、版本、收据、事件一起成功或回滚。
 3. 原后台页面数组加入 `portalPages()`。根路由详情 `/operations/:operationId` 需能回读 PortalReceipt，页面继续使用原公共原操作 Hook，unknown 只查原号。
 4. 正式包出口为 `./client-portal` → `dist/portal/client.js` / `.d.ts`，`./portal-contracts` → `dist/portal/contracts.js` / `.d.ts`。官网只导入这两个出口，不以跨包源码深导入或临时 paths 补齐。客户总贡献合并 `portalClientRoutes(createPortalClientPort(http))`。

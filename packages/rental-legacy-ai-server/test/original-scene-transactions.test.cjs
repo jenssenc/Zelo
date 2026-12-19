@@ -1,6 +1,6 @@
 'use strict';
 /** 原场景事务定向验证：真实 Auth/Guard、空间主体锁、Core 准入、订单仓储与
- * 原请求/Task 创建仓储；仅持久化运输为可回滚内存夹具，不连接 MySQL 或模型。
+ * 原请求/Task 创建仓储；仅持久化运输为可回滚内存夹具，不连接 PostgreSQL 或模型。
  * node packages/rental-legacy-ai-server/test/original-scene-transactions.test.cjs --deps <node_modules>
  * 全程内存，无临时目录、生成 Client、默认 Client、后台进程或磁盘输出。
  */
@@ -14,7 +14,7 @@ if (args.length && (args.length !== 2 || args[0] !== '--deps' || !args[1])) thro
 const deps = path.resolve(args[1] || path.join(root, 'node_modules'));
 const temporary = path.join(root, 'output/.tmp/dev2-original-scene-transactions');
 if (fs.existsSync(temporary)) throw Error('任务临时目录应不存在');
-Object.assign(process.env, { DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/rental_os_offline',
+Object.assign(process.env, { DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline',
   AI_OFFLINE_WRITE_ROOT: temporary, AI_OFFLINE_AUDIT: path.join(temporary, 'guard.log'), TEMP: temporary, TMP: temporary });
 require(path.join(root, 'tests/fixtures/ai-native/prisma-offline-preload.cjs'));
 const { createControllerSourceLoader } = require(path.join(root, 'scripts/controller-sources.cjs'));
@@ -25,19 +25,19 @@ const identity = loader.load(loader.resolveSource(__filename, '@rental-os/platfo
 const shared = load('packages/shared/src/index.ts');
 const { ConfigService } = loader.requireDependency('@nestjs/config');
 const { RentalAuthService } = load('packages/rental-core/src/auth-service.ts');
-const { RentalWorkspacePrincipalRepository } = load('packages/rental-core/src/mysql-workspace-principal.ts');
+const { RentalWorkspacePrincipalRepository } = load('packages/rental-core/src/postgres-workspace-principal.ts');
 const { createRentalAuthorization } = load('packages/rental-core/src/http-auth.ts');
 const { createRentalApplicationAccess } = load('packages/rental-core/src/application-access.ts');
 const { createRentalMemberAuthority } = load('packages/rental-core/src/application-member-authority.ts');
-const { createMysqlCoreDeploymentAdmission } = load('packages/core-host/src/mysql-deployment-admission.ts');
+const { createPostgresCoreDeploymentAdmission } = load('packages/core-host/src/postgres-deployment-admission.ts');
 const { createRentalAiHttpPolicy, rentalAiDeploymentContinuationSelector } = load('apps/rental-api/src/ai-http-policy.ts');
 const httpPolicy = createRentalAiHttpPolicy(), deploymentContinuation = rentalAiDeploymentContinuationSelector(httpPolicy);
 const stopRoute = httpPolicy.routes.find(route => route.controller.name === 'AiTaskCenterController' && route.handlerName === 'stop');
 assert(stopRoute);
 const recoveryRoute = httpPolicy.routes.find(route => route.controller.name === 'AiOriginalQuoteModelExecutionController' && route.handlerName === 'recover');
 assert(recoveryRoute);
-const { RentalCoreFactRepository } = load('packages/rental-core/src/mysql-core-facts.ts');
-const { RentalBusinessFactRepository } = load('packages/rental-core/src/mysql-business-facts.ts');
+const { RentalCoreFactRepository } = load('packages/rental-core/src/postgres-core-facts.ts');
+const { RentalBusinessFactRepository } = load('packages/rental-core/src/postgres-business-facts.ts');
 const { AiTaskCurrentIdentityAuthority } = load('packages/rental-legacy-ai-server/src/runtime/task-current-identity.authority.ts');
 const { PrismaOriginalRequestRepository } = load('packages/rental-legacy-ai-server/src/runtime/task-request/prisma-original-request.repository.ts');
 const { originalIdentityHash } = load('packages/rental-legacy-ai-server/src/runtime/task-request/original-request.authority.ts');
@@ -101,8 +101,8 @@ function fixture(body = bodies[0], selectedLocations = false, extraTables = {}) 
     const q = Array.isArray(query) ? runtime.sql(query, ...values) : query;
     const sql = q.sql.replace(/\s+/gu, ' ').trim(), v = q.values;
     state.queries.push(sql); store.trace.push('sql:' + sql);
-    if (sql.includes('FROM SystemParameterSet') && v.includes('core-deployment-admission:rental')) {
-      assert(sql.endsWith('LOCK IN SHARE MODE'), '部署准入共享锁须由原事务持有');
+    if (sql.includes('FROM "SystemParameterSet"') && v.includes('core-deployment-admission:rental')) {
+      assert(sql.endsWith('FOR SHARE'), '部署准入共享锁须由原事务持有');
       assert.equal(tx, state.currentTx);
       if (state.admission === 'failure') throw Error('offline admission read failure');
       if (state.admission === 'missing') return [];
@@ -111,20 +111,20 @@ function fixture(body = bodies[0], selectedLocations = false, extraTables = {}) 
           state: state.admission, revision: 1, operationId: 'admission-a' } };
       return state.admission === 'duplicate' ? [row, row] : [row];
     }
-    if (sql.includes('FROM Tenant')) return [{ id: 'tenant-a', status: 'active' }];
-    if (sql.includes('FROM `User`')) return [{ id: user.id, roleId: role.id }];
-    if (sql.includes('FROM auth_sessions')) return [{ id: 'session-a' }];
-    if (sql.includes('FROM workspace_members')) return [{ roleId: role.id }];
-    if (sql.includes('FROM `UserRole`')) return [];
-    if (sql.includes('FROM `Role`')) return [{ id: role.id }];
-    if (sql.includes('FROM `RolePermission`')) return [{ permissionId: 'permission-a' }];
-    if (sql.includes('FROM `Permission`')) return [{ id: 'permission-a' }];
+    if (sql.includes('FROM "Tenant"')) return [{ id: 'tenant-a', status: 'active' }];
+    if (sql.includes('FROM "User"')) return [{ id: user.id, roleId: role.id }];
+    if (sql.includes('FROM auth_sessions') || sql.includes('FROM "auth_sessions"')) return [{ id: 'session-a' }];
+    if (sql.includes('FROM workspace_members') || sql.includes('FROM "workspace_members"')) return [{ roleId: role.id }];
+    if (sql.includes('FROM "UserRole"')) return [];
+    if (sql.includes('FROM "Role"')) return [{ id: role.id }];
+    if (sql.includes('FROM "RolePermission"')) return [{ permissionId: 'permission-a' }];
+    if (sql.includes('FROM "Permission"')) return [{ id: 'permission-a' }];
     if (sql.includes('FROM platform_core_access_locks')) return [{ tenantId: 'tenant-a', coreId: 'rental' }];
     if (sql.includes('FROM platform_tenant_core_grants')) return [{ state: state.grant, revision: 1n, operationId: 'grant-a' }];
     if (sql.includes('FROM platform_member_core_assignments')) return [{ state: state.assignment, revision: 1n, operationId: 'assignment-a' }];
-    if (sql.includes('FROM platform_core_bindings')) return [{ bindingId: 'binding-a', revision: 1n, dataVersion: '0.1.0',
+    if (sql.includes('FROM platform_core_bindings')) return [{ bindingId: 'binding-a', revision: 1n, dataVersion: '0.2.0',
       containerType: 'rental-workspace', containerId: 'workspace-a' }];
-    if (sql.includes('FROM `rental_orders`')) return tx.rentalOrder.findMany({ where: { tenantId: v[0], workspaceId: v[1], id: v[2] } });
+    if (sql.includes('FROM "rental_orders"') || sql.includes('FROM rental_orders')) return tx.rentalOrder.findMany({ where: { tenantId: v[0], workspaceId: v[1], id: v[2] } });
     if (sql.includes('FROM rental_allocations')) return [];
     if (sql.includes('FROM business_workspaces')) {
       assert(sql.includes("status = 'active'"), '原生 SQL 必须使用 schema 映射值 active');
@@ -174,7 +174,7 @@ function fixture(body = bodies[0], selectedLocations = false, extraTables = {}) 
   const access = createRentalApplicationAccess({ database: store.db, authorization,
     memberAuthority: createRentalMemberAuthority({ auth, authorization }),
     term: { requireNewBusiness: async () => { throw Error('三场景 Task 元数据不是租赁新业务'); } },
-    admissionForTransaction: createMysqlCoreDeploymentAdmission,
+    admissionForTransaction: createPostgresCoreDeploymentAdmission,
     deploymentContinuation: (method, url) => deploymentContinuation.isRoute({ method, url }),
     deploymentForTransaction: tx => ({ requireAvailable: async () => { assert(tx.$queryRaw); if (!state.available) throw Error('deployment unavailable'); } }) });
   const orders = new RentalCoreFactRepository(store.db, { ...identity,
@@ -271,8 +271,8 @@ async function main() {
     });
     assert.equal(f.trace.filter(row => row === 'aiTask.create').length, 1);
     assert.equal(f.trace.filter(row => row === 'aiRun.create').length, 1);
-    const indices = ['FROM Tenant WHERE', 'FROM auth_sessions', 'FROM platform_core_access_locks', 'FROM SystemParameterSet',
-      ...(i === 0 ? ['FROM `rental_orders`'] : []), 'FROM business_workspaces', 'FROM ai_task_original_requests', 'aiTask.create']
+    const indices = ['FROM "Tenant" WHERE', 'FROM auth_sessions', 'FROM platform_core_access_locks', 'FROM "SystemParameterSet"',
+      ...(i === 0 ? ['FROM "rental_orders"'] : []), 'FROM business_workspaces', 'FROM ai_task_original_requests', 'aiTask.create']
       .map(part => f.trace.findIndex((entry, index) => index > f.trace.indexOf('transaction.commit') && entry.includes(part)));
     assert(indices.every(index => index >= 0));
     for (let n = 1; n < indices.length; n++) assert(indices[n] > indices[n - 1], '主体/Core/业务/原请求/Task 锁序');
@@ -405,8 +405,8 @@ async function main() {
     const createAt = f.trace.indexOf('aiTaskOriginalRequest.create');
     const transactionAt = f.trace.lastIndexOf('transaction.begin', createAt), end = f.trace.indexOf('transaction.commit', createAt);
     const entries = f.trace.slice(transactionAt, end);
-    const positions = ['FROM Tenant WHERE', 'FROM auth_sessions', 'FROM platform_core_access_locks', 'FROM SystemParameterSet',
-      ...(i === 0 ? ['FROM `rental_orders`'] : []), 'FROM business_workspaces', 'aiTaskOriginalRequest.read', 'aiTaskOriginalRequest.create']
+    const positions = ['FROM "Tenant" WHERE', 'FROM auth_sessions', 'FROM platform_core_access_locks', 'FROM "SystemParameterSet"',
+      ...(i === 0 ? ['FROM "rental_orders"'] : []), 'FROM business_workspaces', 'aiTaskOriginalRequest.read', 'aiTaskOriginalRequest.create']
       .map(part => entries.findIndex(entry => entry.includes(part)));
     assert(positions.every(index => index >= 0));
     for (let n = 1; n < positions.length; n++) assert(positions[n] > positions[n - 1], '保存沿 Auth/Core/资源/input 锁序');
@@ -519,7 +519,7 @@ async function main() {
     const reissued = await f.requests.save({ ...f.saveCommand('legacy-reissue'), previousInputRef: original.inputRef }, true);
     assert.equal(reissued.revision, 2);
     assert.equal((await f.requests.reconcile(f.saveCommand())).state, 'observed');
-    assert(!f.trace.some(entry => entry.includes('platform_core_access_locks') || entry.includes('FROM Tenant') || entry.includes('FROM SystemParameterSet')));
+    assert(!f.trace.some(entry => entry.includes('platform_core_access_locks') || entry.includes('FROM "Tenant"') || entry.includes('FROM "SystemParameterSet"')));
   });
   await test('INPUT 事务租约退出后失活，不再次读取原事务', async () => {
     const f = fixture(); let lease;

@@ -77,8 +77,8 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
     const status = { active: "ACTIVE", frozen: "FROZEN", disabled: "DISABLED" } as const;
     await tx.tenant.update({ where: { id }, data: { status: status[input.status], statusReason: input.reason.trim(),
       statusChangedAt: new Date(), statusChangedBy: operator } });
-    if (input.status !== "active") await tx.$executeRaw`UPDATE auth_sessions s JOIN \`User\` u ON u.id=s.userId
-      SET s.revokedAt=${new Date()} WHERE u.tenantId=${id} AND s.revokedAt IS NULL`;
+    if (input.status !== "active") await tx.$executeRaw`UPDATE auth_sessions s
+      SET "revokedAt" = ${new Date()} FROM "User" u WHERE u."id" = s."userId" AND u."tenantId" = ${id} AND s."revokedAt" IS NULL`;
     return { before: current.status, after: input.status, reason: input.reason.trim() };
   }
 
@@ -170,7 +170,7 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
       include: this.userInclude(), orderBy: { createdAt: "asc" }
     });
     if (!row) throw new NotFoundException("租户管理员账号不存在");
-    await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${row.id} AND tenantId = ${tenantId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${row.id} AND "tenantId" = ${tenantId} FOR UPDATE`;
     return this.toUserRow(row);
   }
 
@@ -208,7 +208,7 @@ export class PlatformManagementRepository extends PlatformIdentityRepository {
 
   private async lockRole(tx: PlatformManagementTransaction, id: string, tenantId: string, allowMissing = false) {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM \`Role\` WHERE id = ${id} AND tenantId = ${tenantId} FOR UPDATE`;
+      SELECT "id" FROM "Role" WHERE "id" = ${id} AND "tenantId" = ${tenantId} FOR UPDATE`;
     if (rows.length === 1) return;
     // 原 PUT 兼容创建尚不存在的指定 ID，已有其他租户角色仍须明确拒绝。
     const existing = allowMissing && await tx.role.findUnique({

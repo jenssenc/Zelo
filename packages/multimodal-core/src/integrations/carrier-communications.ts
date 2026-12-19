@@ -1,6 +1,6 @@
 /** 原Core上下文到承运客服的窄桥接；复用同一仓储、Native及完整授权投影，不另开事务。 */
 import { MultimodalError } from "../contracts";
-import { multimodalNative } from "../mysql";
+import { multimodalNative } from "../postgres";
 import type { MultimodalAccess, MultimodalRepository } from "../service";
 import type { createCarrierManagement, CarrierManagementHost } from "../carrier-management";
 import type { CommunicationContext, CommunicationSources } from "../communications/ports";

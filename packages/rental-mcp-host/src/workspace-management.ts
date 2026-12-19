@@ -34,7 +34,7 @@ export interface OriginalMcpManagedWorkspaceRepository {
 }
 
 export interface OriginalMcpWorkspaceManagementSource {
-  useMysqlDataSource(): boolean;
+  usePostgresDataSource(): boolean;
   repository: OriginalMcpManagedWorkspaceRepository;
 }
 
@@ -42,13 +42,13 @@ export interface OriginalMcpWorkspaceManagementSource {
 export async function assertOriginalMcpManagedWorkspace(
   source: OriginalMcpWorkspaceManagementSource, binding: Binding, transaction: Prisma.TransactionClient,
 ): Promise<SystemUserRow> {
-  if (!source.useMysqlDataSource()) throw new ForbiddenException("可信空间集成管理需要原持久身份系统");
+  if (!source.usePostgresDataSource()) throw new ForbiddenException("可信空间集成管理需要原持久身份系统");
   return source.repository.assertTrustedWorkspaceIntegrationManagement(binding, transaction);
 }
 
 export async function assertOriginalMcpManagedSubject(source: OriginalMcpWorkspaceManagementSource,
   binding: Binding, targetUserId: string, transaction: Prisma.TransactionClient) {
-  if (!source.useMysqlDataSource() || !transaction?.user || typeof targetUserId !== "string"
+  if (!source.usePostgresDataSource() || !transaction?.user || typeof targetUserId !== "string"
     || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,35}$/.test(targetUserId)) throw new ForbiddenException("可信主体管理需要原持久身份系统");
   const actor = await assertOriginalMcpManagedWorkspace(source, binding, transaction);
   const user = await source.repository.findUserById(targetUserId, transaction);

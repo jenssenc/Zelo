@@ -1,6 +1,6 @@
 /** 原Native内的独立分票收据与关系；不创建申请账、执行税务或升级外部只读事务。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { InvoiceAccess, InvoiceExecution, InvoiceStore } from "../ports";
 import type { InvoiceContext, InvoiceContextRunner } from "../context";
 import type { InvoiceRequestService } from "../requests";

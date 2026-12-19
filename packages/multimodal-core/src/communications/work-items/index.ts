@@ -3,6 +3,6 @@ export * from "./contracts";
 export * from "./identifiers";
 export * from "./ports";
 export * from "./service";
-export * from "./mysql";
+export * from "./postgres";
 export * from "./natives";
 export * from "./services";

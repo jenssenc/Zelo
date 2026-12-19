@@ -95,7 +95,7 @@ export class PrismaTaskConfirmationHistoryReader {
         || payload.presentedLease.holderId !== first.leaseOwnerId || payload.presentedLease.fencingToken !== first.fencingToken
         || payload.presentedLease.revision !== first.runRevision)) throw denied();
       const events = first ? structuredClone(await tx.aiTaskEvent.findMany({ where: { scopeId: key.scopeId, taskId: task.id, type: 'task.transition',
-        payload: { path: '$.confirmation.phaseId', equals: first.id } }, orderBy: { cursor: 'asc' }, take: 3 })) : [];
+        payload: { path: ["confirmation", "phaseId"], equals: first.id } }, orderBy: { cursor: 'asc' }, take: 3 })) : [];
       if (events.length > 2 || !checkpoint && events.length) throw unavailable();
       const transitions: AiTaskConfirmationHistoryDraft['transitions'] = [];
       const approvals = [];

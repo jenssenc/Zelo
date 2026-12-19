@@ -2,7 +2,7 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
 import type { KnowledgeModulePorts } from "@rental-os/ai-native-server/knowledge-persistence";
-import type { MultimodalSqlTransaction } from "../mysql";
+import type { MultimodalSqlTransaction } from "../postgres";
 import type { ExecutionRequest, MultimodalAccess, MultimodalRepository } from "../service";
 import type { MultimodalPortalService } from "../portal/service";
 import type { BindingDocument, BindingQuery, BindingReceipt, BindingSource, KnowledgeBinding } from "./contracts";
@@ -33,6 +33,6 @@ export interface BindingContext {
   revalidate(): Promise<void>;
 }
 export interface BindingExecution {
-  /** 原createMysqlMultimodalExecution的适配；宿主仍持主体/Core锁和最终复权。 */
+  /** 原createPostgresMultimodalExecution的适配；宿主仍持主体/Core锁和最终复权。 */
   run<T>(request: ExecutionRequest, work: (context: BindingContext) => Promise<T>): Promise<T>;
 }

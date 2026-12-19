@@ -3,7 +3,7 @@ import { z } from "zod";
 import { CoreEventIdSchema } from "@rental-os/core-contracts/events";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { Id } from "../../enterprise-contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { CommissionSchema, RespondCommission, type Commission } from "../../transport-plans/contracts";
 import { plansOperationFingerprint } from "../../transport-plans/context";
 import type { CarrierSourceNative } from "../carrier-sources/ports";

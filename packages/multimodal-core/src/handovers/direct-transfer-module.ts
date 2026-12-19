@@ -11,6 +11,6 @@ export const directTransferModule: SubdomainModuleContribution<DirectTransferMod
   id: "direct-transfer", createServices: createDirectTransferServices, http: MULTIMODAL_DIRECT_TRANSFER_HTTP, serviceHttp: {}, permissions: [], openApiSchema: () => undefined,
   controllers: [DirectTransferController], providers: [{ provide: DIRECT_TRANSFER_SERVICE, inject: [MULTIMODAL_HTTP_SERVICE],
     useFactory(service: DirectTransferModuleContext) { return createDirectTransferServices(service).directTransfers; } }], adminEntry: "admin/handovers/index.tsx",
-  assets: ["src/handovers/direct-transfer-schema.sql", "src/handovers/direct-box-transfer-schema.sql", "admin/handovers/direct-transfer.tsx",
+  assets: ["admin/handovers/direct-transfer.tsx",
     ...assets.flatMap(name => [`src/handovers/${name}.ts`, `dist/handovers/${name}.js`, `dist/handovers/${name}.d.ts`])]
 };

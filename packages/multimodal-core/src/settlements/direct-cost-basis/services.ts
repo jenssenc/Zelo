@@ -1,7 +1,7 @@
 /** 只组合原执行器、已注册仓储与Native；写帧仅本次调用存活，原成本消费者使用同事务只读来源。 */
 import { MultimodalError } from "../../contracts";
 import { financeContext } from "../../finance-sources";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
 import type { SettlementContextRunner } from "../context";
 import type { SettlementExecution, SettlementSources } from "../ports";

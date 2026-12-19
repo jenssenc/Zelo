@@ -115,12 +115,12 @@ export function createPrismaMcpReadReceiptStore<Native extends OAuthSqlTransacti
     await meter.consumeIn('original.web.receipt.read', who, tx, signal);
   };
   const budgetIn = async (tx: Native, key: string, g: PersistedOriginalOAuthGrant, signal: AbortSignal) => {
-    const row = selected(await tx.$queryRaw<unknown[]>`SELECT goalId, grantId, bindingHash, recordJson, revision, consumedCalls, consumedActiveMs, reservedActiveMs, concurrentReads FROM mcp_read_goal_budgets WHERE goalId = ${key} FOR UPDATE`); live(signal);
+    const row = selected(await tx.$queryRaw<unknown[]>`SELECT "goalId", "grantId", "bindingHash", "recordJson", "revision", "consumedCalls", "consumedActiveMs", "reservedActiveMs", "concurrentReads" FROM "mcp_read_goal_budgets" WHERE "goalId" = ${key} FOR UPDATE`); live(signal);
     if (!row) throw fail(); const budget = captureOriginalMcpReadBudgetSnapshot(row, key, g);
     if (budget.target.grantId !== g.id) throw fail("denied"); return budget;
   };
   const callIn = async (tx: Native, key: string, budget: OriginalMcpReadBudgetSnapshot, signal: AbortSignal) => {
-    const row = selected(await tx.$queryRaw<unknown[]>`SELECT callId, goalId, grantId, callBindingHash, recordJson, state, activeMs FROM mcp_read_calls WHERE callId = ${key} FOR UPDATE`); live(signal);
+    const row = selected(await tx.$queryRaw<unknown[]>`SELECT "callId", "goalId", "grantId", "callBindingHash", "recordJson", "state", "activeMs" FROM "mcp_read_calls" WHERE "callId" = ${key} FOR UPDATE`); live(signal);
     if (!row) throw fail(); return captureOriginalMcpReadCallSnapshot(row, key, budget);
   };
   const cursorAfter = (cursor: string, g: PersistedOriginalOAuthGrant): string => {
@@ -145,7 +145,7 @@ export function createPrismaMcpReadReceiptStore<Native extends OAuthSqlTransacti
       const located = await within(async tx => {
         const g = await grant(tx, grantId, signal), who = await owner(tx, g, signal);
         await rateIn(tx, g, 'exact_call', { callId }, signal);
-        const row = selected(await tx.$queryRaw<unknown[]>`SELECT goalId FROM mcp_read_calls WHERE callId = ${callId} FOR UPDATE`); live(signal);
+        const row = selected(await tx.$queryRaw<unknown[]>`SELECT "goalId" FROM "mcp_read_calls" WHERE "callId" = ${callId} FOR UPDATE`); live(signal);
         await recheck(tx, g, who, signal); if (row === undefined) return undefined;
         const key = snapshotJsonFields(row, ["goalId"], { stringCharacters: 200, arrayItems: 1 }).goalId;
         if (!callKey(key)) throw fail(); return key;
@@ -177,8 +177,8 @@ export function createPrismaMcpReadReceiptStore<Native extends OAuthSqlTransacti
         try { after = cursor === undefined ? undefined : cursorAfter(cursor, g); } catch { throw fail("invalid"); }
         await rateIn(tx, g, 'call_index', { limit, after: after ?? null }, signal);
         const rows = after === undefined
-          ? await tx.$queryRaw<unknown[]>`SELECT callId, goalId, grantId FROM mcp_read_calls WHERE grantId = ${grantId} ORDER BY callId ASC LIMIT ${limit + 1} FOR UPDATE`
-          : await tx.$queryRaw<unknown[]>`SELECT callId, goalId, grantId FROM mcp_read_calls WHERE grantId = ${grantId} AND callId > ${after} ORDER BY callId ASC LIMIT ${limit + 1} FOR UPDATE`;
+          ? await tx.$queryRaw<unknown[]>`SELECT "callId", "goalId", "grantId" FROM "mcp_read_calls" WHERE "grantId" = ${grantId} ORDER BY "callId" ASC LIMIT ${limit + 1} FOR UPDATE`
+          : await tx.$queryRaw<unknown[]>`SELECT "callId", "goalId", "grantId" FROM "mcp_read_calls" WHERE "grantId" = ${grantId} AND "callId" > ${after} ORDER BY "callId" ASC LIMIT ${limit + 1} FOR UPDATE`;
         live(signal); if (!Array.isArray(rows) || Object.getPrototypeOf(rows) !== Array.prototype || rows.length > limit + 1) throw fail();
         const result: { callId: string; goalId: string }[] = []; let previous = after;
         for (let i = 0; i < rows.length; i++) {

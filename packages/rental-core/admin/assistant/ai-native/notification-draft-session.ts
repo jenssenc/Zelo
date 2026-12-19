@@ -1,9 +1,42 @@
 /** Notification draft UI lifecycle. Only the original operation key is stored;
  * customer content and variables remain memory-only. An uncertain save permits
- * original receipt reads, never another key, replay or implicit sending. */
+ * original receipt reads, never another key, replay or implicit sending. A saved
+ * receipt keeps that locator until the user explicitly starts another draft. */
 import { aiEntryNotificationDraftPrepareSchema, aiEntryNotificationDraftResponseSchema,
   type AiEntryNotificationDraftPrepare, type AiEntryNotificationDraftResponse } from '@rental-os/shared';
 import type { AiNotificationDraftsApi } from "../api/aiNotificationDrafts";
+
+export type NotificationDraftInput = Pick<AiEntryNotificationDraftPrepare,
+  'operationKey' | 'templateId' | 'templateVersion'> & { templateUpdatedAt: string; variables: Record<string, string> };
+const humanInputs = new WeakMap<AbortSignal, Map<string, NotificationDraftInput>>();
+const clearHumanInputs = (event: Event) => {
+  if (event.target instanceof AbortSignal) humanInputs.delete(event.target);
+};
+
+/** Only the human's unsaved fields survive a GUI return. The template list,
+ * preview, recipient and save confirmation must be read and reviewed again. */
+export function notificationDraftInputMemory(signal: AbortSignal, owner: string) {
+  return {
+    read(): NotificationDraftInput | null {
+      if (signal.aborted) return null;
+      return structuredClone(humanInputs.get(signal)?.get(owner) ?? null);
+    },
+    write(value: NotificationDraftInput): void {
+      if (signal.aborted) return;
+      let inputs = humanInputs.get(signal);
+      if (!inputs) {
+        inputs = new Map(); humanInputs.set(signal, inputs);
+        signal.addEventListener('abort', clearHumanInputs, { once: true });
+      }
+      inputs.set(owner, structuredClone(value));
+    },
+    clear(operationKey?: string): void {
+      const inputs = humanInputs.get(signal);
+      if (!operationKey || inputs?.get(owner)?.operationKey === operationKey) inputs?.delete(owner);
+    },
+  };
+}
+
 const KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 export interface NotificationDraftStore {
   read(): string | null;
@@ -26,6 +59,7 @@ export function notificationDraftStore(name: string, storage?: Pick<Storage, 'ge
 }
 export function createNotificationDraftSession(d: { current(): boolean; changed(): void; customerId: string;
   scope: { tenantId: string; workspaceId: string }; api: AiNotificationDraftsApi; store: NotificationDraftStore;
+  onOriginalOperation?(operationKey: string): void;
   clock?(): number }) {
   type Prepared = Extract<AiEntryNotificationDraftResponse, { state: 'prepared' }>;
   let active = true, request: AbortController | null = null, preparedInput: AiEntryNotificationDraftPrepare | null = null;
@@ -34,9 +68,13 @@ export function createNotificationDraftSession(d: { current(): boolean; changed(
       frame: null, operationKey: null, pending: false, damaged: false, busy: null, error: null };
   try { view.operationKey = d.store.read(); view.pending = view.operationKey !== null; }
   catch (error) { view.damaged = true; view.error = error; }
+  if (view.operationKey) d.onOriginalOperation?.(view.operationKey);
   const now = d.clock ?? Date.now;
   const check = () => { if (!active || !d.current() || request?.signal.aborted) throw Error('AI_SCOPE_CHANGED'); };
-  const update = (change: Partial<typeof view>) => { if (active && d.current()) { view = { ...view, ...change }; d.changed(); } };
+  const update = (change: Partial<typeof view>) => {
+    if (change.operationKey) d.onOriginalOperation?.(change.operationKey);
+    if (active && d.current()) { view = { ...view, ...change }; d.changed(); }
+  };
   const validate = (value: unknown, key: string) => {
     const response = aiEntryNotificationDraftResponseSchema.parse(value);
     const material = response.state === 'prepared' ? response.material : response.state === 'saved' ? response.draft : null;
@@ -51,17 +89,22 @@ export function createNotificationDraftSession(d: { current(): boolean; changed(
       if (stored === key) d.store.clear(key);
     } catch (error) { update({ damaged: true }); throw error; }
   };
-  const run = async <T>(name: string, work: (signal: AbortSignal) => Promise<T>) => {
+  const run = async <T>(name: string, work: (signal: AbortSignal, check: () => void) => Promise<T>) => {
     check(); if (request) throw Error('AI_OPERATION_BUSY');
     const controller = new AbortController(); request = controller; update({ busy: name, error: null });
-    try { const result = await work(controller.signal); check(); return result; }
-    catch (error) { preparedInput = null; update({ frame: null, error }); throw error; }
+    const checkRequest = () => {
+      check(); if (request !== controller || controller.signal.aborted) throw Error('AI_SCOPE_CHANGED');
+    };
+    try { const result = await work(controller.signal, checkRequest); checkRequest(); return result; }
+    catch (error) {
+      if (request === controller) { preparedInput = null; update({ frame: null, error }); }
+      throw error;
+    }
     finally { if (request === controller) { request = null; update({ busy: null }); } }
   };
-  const receipt = async (key: string, signal: AbortSignal) => {
+  const receipt = async (key: string, signal: AbortSignal, check: () => void) => {
     const result = validate(await d.api.read(key, signal), key); check();
     if (result.state === 'prepared') throw Error('AI_RESOURCE_UNAVAILABLE');
-    if (result.state === 'saved') releaseResolved(key);
     preparedInput = null; update({ frame: result, operationKey: key, pending: result.state === 'unknown' }); return result;
   };
   return Object.freeze({ get view() { return view; }, current: () => active && d.current(),
@@ -69,11 +112,11 @@ export function createNotificationDraftSession(d: { current(): boolean; changed(
       if (active) return;
       active = true;
       try { const key = d.store.read(); view = { ...view, operationKey: key, pending: key !== null,
-        frame: null, busy: null, error: null, damaged: false }; }
+        frame: null, busy: null, error: null, damaged: false }; if (key) d.onOriginalOperation?.(key); }
       catch (error) { view = { ...view, frame: null, busy: null, damaged: true, error }; }
     },
     prepare(value: AiEntryNotificationDraftPrepare) {
-      return run('prepare', async signal => {
+      return run('prepare', async (signal, check) => {
         if (view.damaged || view.pending || view.operationKey) throw Error('AI_RESULT_UNKNOWN');
         const input = aiEntryNotificationDraftPrepareSchema.parse(structuredClone(value));
         if (input.customerId !== d.customerId) throw Error('AI_SCOPE_CHANGED');
@@ -82,12 +125,20 @@ export function createNotificationDraftSession(d: { current(): boolean; changed(
         if (result.state === 'prepared') {
           if (Date.parse(result.expiresAt) <= now()) throw Error('AI_RESOURCE_UNAVAILABLE');
           preparedInput = structuredClone(input); update({ frame: result });
-        } else { update({ frame: result, operationKey: input.operationKey, pending: result.state === 'unknown' }); }
+        } else {
+          // An original response can find a prior save even from prepare. Keep
+          // that exact locator before dropping the unsaved human-input copy.
+          try {
+            const stored = d.store.read();
+            if (stored !== input.operationKey) d.store.write(input.operationKey, null);
+          } catch (error) { update({ damaged: true }); throw error; }
+          update({ frame: result, operationKey: input.operationKey, pending: result.state === 'unknown' });
+        }
         return result;
       });
     },
     save() {
-      return run('save', async signal => {
+      return run('save', async (signal, check) => {
         const frame = view.frame?.state === 'prepared' ? structuredClone(view.frame) as Prepared : null;
         const input = preparedInput && structuredClone(preparedInput);
         if (!frame || !input || view.pending || view.damaged || view.operationKey || Date.parse(frame.expiresAt) <= now()) throw Error('AI_RESULT_UNKNOWN');
@@ -95,7 +146,7 @@ export function createNotificationDraftSession(d: { current(): boolean; changed(
         try { d.store.write(input.operationKey, null); } catch (error) { update({ damaged: true }); throw error; }
         check();
         update({ operationKey: input.operationKey, pending: true, frame: null }); preparedInput = null;
-        const existing = await receipt(input.operationKey, signal);
+        const existing = await receipt(input.operationKey, signal, check);
         if (existing.state === 'saved') return existing;
         // This read was before the first dispatch, not evidence permitting a
         // retry of a prior unknown operation. There is only one save call here.
@@ -106,14 +157,13 @@ export function createNotificationDraftSession(d: { current(): boolean; changed(
         const result = validate(await d.api.save({ action: frame.action, command: { ...input,
           reviewHash: frame.reviewHash, expiresAt: frame.expiresAt, decision: 'save_unsent_notification_draft' } }, signal), input.operationKey);
         check(); if (result.state === 'prepared') throw Error('AI_RESOURCE_UNAVAILABLE');
-        if (result.state === 'saved') releaseResolved(input.operationKey);
         update({ frame: result, pending: result.state === 'unknown' }); return result;
       });
     },
-    read() { return run('read', async signal => {
+    read() { return run('read', async (signal, check) => {
       if (view.damaged) throw Error('AI_ORIGINAL_LOCATOR_DAMAGED');
       const key = view.operationKey ?? d.store.read(); if (!key) throw Error('AI_INVALID_INPUT');
-      update({ frame: null }); return receipt(key, signal);
+      update({ frame: null }); return receipt(key, signal, check);
     }); },
     newDraft() {
       check(); if (request || view.pending || view.damaged) throw Error('AI_RESULT_UNKNOWN');

@@ -92,7 +92,7 @@ export function createTicketsAiPublication(input: { database: PrismaClient;
         if (prior.receipt) { if (prior.receipt.commandHash !== hash(command)) throw conflict(); return prior.receipt; }
         const scope = await tx.aiScope.upsert({ where: { scopeKey: who.access.scope.scopeKey }, create: who.access.scope, update: {} });
         if (Object.entries(who.access.scope).some(([key, value]) => scope[key as keyof typeof scope] !== value)) throw unavailable();
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${scope.id} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT "id" FROM ai_scopes WHERE "id" = ${scope.id} FOR UPDATE`);
         const key = policyKey(scope.id), old = await readRow(tx, scope.id);
         if ((old?.revision ?? null) !== command.expectedRevision || deadline <= clock()) throw conflict();
         const policy = policySchema.parse({ revision: (old?.revision ?? 0) + 1, enabled: command.enabled,

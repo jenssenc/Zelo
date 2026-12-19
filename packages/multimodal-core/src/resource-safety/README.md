@@ -4,16 +4,16 @@
 
 ## 原Core接入
 
-- [同源合同](contracts.ts)、[确定性规则](rules.ts)、[业务服务](service.ts)和[MySQL仓储](mysql.ts)从[index.ts](index.ts)导出。
+- [同源合同](contracts.ts)、[确定性规则](rules.ts)、[业务服务](service.ts)和[PostgreSQL仓储](postgres.ts)从[index.ts](index.ts)导出。
 - [ResourceSafetyExecution](ports.ts)沿原`ExecutionRequest`仅扩展permission，回调为原`TransportRepository`加`resourceSafety`，原`TransportAccess`加`resourceSafetyPermissions`。中心提供当前原授权、租户锁、提交前复权，不另建Runtime或权限来源。
-- 中心构造`MysqlResourceSafetyRepository(tx,tenantId,writable,{enterprise,audit})`及`MultimodalResourceSafetyService(execution,clock)`。企业读取和审计回调均参加同一事务。`safetyAuditProjection`供原审计统一映射。
+- 中心构造`PostgresResourceSafetyRepository(tx,tenantId,writable,{enterprise,audit})`及`MultimodalResourceSafetyService(execution,clock)`。企业读取和审计回调均参加同一事务。`safetyAuditProjection`供原审计统一映射。
 - `RESOURCE_SAFETY_PERMISSIONS`为read/manage/review；企业办理另核原administrator/dispatch/operations成员角色及原dataScope。公共资料写入同时要求all和transport-public:manage；监管读权不能办理企业安全经营动作。企业暂停新运输不阻止维护既有安全责任。
 - [HTTP定义](http.ts)的`MULTIMODAL_RESOURCE_SAFETY_HTTP`及`createResourceSafetyHttpHandlers`交给原Guard、Nest和OpenAPI。安全核对是只读POST，不生成调度动作。
 - [公共后台贡献](../../admin/resource-safety/index.tsx)的`resourceSafetyPages()`并入原admin/index及菜单清单。表单和详情消费同一合同，原收据恢复复用运输模块的公共HTTP／缓存钩子。
 
 ## 持久化与原收据
 
-[007-resource-safety.sql](../../migrations/007-resource-safety.sql)由专项负责人制备为正式迁移，原模块草稿已核同正文后移除。它追加当前／不可变版本／引用表，并为唯一`multimodal_operations`追加`resource_safety_result`。公共安全记录不伪造企业，同步扩展004的公共结果CHECK，保留原企业必填结果和复合外键。没有新操作表；制备迁移不表示已经执行。
+[007-resource-safety.sql](../../migrations/001-postgres-baseline.sql)由专项负责人制备为正式迁移，原模块草稿已核同正文后移除。它追加当前／不可变版本／引用表，并为唯一`multimodal_operations`追加`resource_safety_result`。公共安全记录不伪造企业，同步扩展004的公共结果CHECK，保留原企业必填结果和复合外键。没有新操作表；制备迁移不表示已经执行。
 
 中心统一原收据入口须在解析企业JSON前按`resource_safety_result`分派。`decodeSafetyReceipt(tenantId,operationId,row)`需要`actorId/fingerprint/enterpriseId/result/resourceSafetyResult`；核本人actor后调用`service.assertReceipt({store,access},receipt)`当前复权，再只返回`operationId/action/safety`。原企业合同不变，统一Lookup增加`SafetyReceiptLookup`。其他办理方遇到此操作类型必须返回operation_conflict，不能按absent重试插入。
 

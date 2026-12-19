@@ -1,6 +1,6 @@
 /** 旧 Rental HTTP 的标准 Core 准入与原业务父锁接点。只消费原 Guard 写入的身份，
  * 在业务原事务复核 Core 授权与部署停新；不替代角色/对象/文件/客户授权，不包裹外部副作用或改写事务。
- * 未经过 mysql-business-fence 的直接写入和独立事务尚未覆盖，宿主须逐条接入后才能开放。
+ * 未经过 postgres-business-fence 的直接写入和独立事务尚未覆盖，宿主须逐条接入后才能开放。
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
@@ -11,7 +11,7 @@ import { sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { CoreBindingSchema, CoreScopeReferenceSchema, MemberCoreAssignmentSchema, TenantCoreGrantSchema,
   isCoreVersionSupported } from "@rental-os/core-contracts";
 import { CoreAccessError, coreBindingScopeKey, type CoreDeploymentAvailability, type CoreDeploymentAdmission } from "@rental-os/core-host";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { matchableRequestPath, normalizeRequestPath } from "@rental-os/platform-server/request-path";
@@ -20,7 +20,7 @@ import type { PlatformPrincipalAuthority, PlatformPrincipalLease } from "@rental
 import type { PlatformAuthTransaction } from "@rental-os/platform-server/auth-store";
 import type { ClientRequestContext } from "./client-context";
 import type { createRentalAuthorization } from "./http-auth";
-import { createRentalBusinessTenantFence, hasRentalBusinessTenantFence, type RentalBusinessTenantTransaction } from "./mysql-business-fence";
+import { createRentalBusinessTenantFence, hasRentalBusinessTenantFence, type RentalBusinessTenantTransaction } from "./postgres-business-fence";
 import { RENTAL_CORE_ID, RENTAL_WORKSPACE_CONTAINER_TYPE } from "./core-identity";
 import { RENTAL_DATA_READABLE } from "./data";
 import { createRentalInternalAuthorityScope } from "./application-internal-authority";
@@ -34,7 +34,7 @@ export { createRentalMemberAuthority } from "./application-member-authority";
  * not a DTO to populate from body/query parameters. Staff routing must run first. */
 export interface RentalApplicationAccessRequest {
   headers?: Record<string, unknown>;
-  /** 只用于封闭原收据读取的同请求内容绑定，不提供授权。 */
+  /** 只用于封闭收据读取的请求分类和内容绑定，不提供授权。 */
   body?: unknown;
   method: string;
   url: string;
@@ -86,9 +86,14 @@ export interface RentalApplicationAccessDependencies {
    * original uppercase method and matchableRequestPath, never request flags.
    * This waives accepting only; it grants no disabled tenant-Core or object access. */
   deploymentContinuation?(method: string, path: string): boolean;
+  /** Exact audited history handlers of the selected host, without receipt exemptions. */
+  taskHistoryRead?(method: string, path: string): boolean;
   /** 受控宿主从实际只读处理器闭集产生；仅准入原操作/回答/结果核对。
    * 原读取器仍复验Task/Run/操作键和对象归属，不准创建任务、批准或模型调用。 */
   originalReceiptRead?(method: string, path: string): boolean;
+  /** Only mixed receipt handlers use a body-sensitive selector. It validates
+   * the complete request variant; a view flag alone cannot select a policy. */
+  taskCenterReceiptRead?(method: string, path: string, body: unknown): "history" | "original" | "invalid" | undefined;
   /** Trusted host's reviewed global-management handlers. Uses the original SaaS
    * principal and selected data availability, never a tenant/member grant. */
   platformManagement?(method: string, path: string): boolean;
@@ -123,6 +128,8 @@ type RequestEvidence = {
   newBusiness: boolean;
   bufferedRead: boolean;
   deploymentContinuation: boolean;
+  taskHistoryRead: boolean;
+  taskHistoryBodyFingerprint?: string;
   originalReceiptFingerprint?: string;
   management?: "catalog" | "tenant";
   leases: WeakMap<object, PlatformPrincipalLease>;
@@ -159,9 +166,9 @@ async function requireCurrentBinding(transaction: RentalBusinessTenantTransactio
   const scopeKey = coreBindingScopeKey(scope), scopeHash = createHash("sha256").update(scopeKey).digest("hex");
   const bindings = await transaction.$queryRaw<Array<{ bindingId: string; revision: bigint | number; dataVersion: string;
     containerType: string | null; containerId: string | null }>>(sql`
-    SELECT binding_id AS bindingId, revision, data_version AS dataVersion,
-      container_type AS containerType, container_id AS containerId FROM platform_core_bindings
-    WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} AND scope_hash = ${scopeHash} LOCK IN SHARE MODE`);
+    SELECT binding_id AS "bindingId", revision, data_version AS "dataVersion",
+      container_type AS "containerType", container_id AS "containerId" FROM platform_core_bindings
+    WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} AND scope_hash = ${scopeHash} FOR SHARE`);
   const row = bindings.length === 1 ? bindings[0] : undefined;
   const binding = row ? CoreBindingSchema.safeParse({ coreId: RENTAL_CORE_ID, tenantId, bindingId: row.bindingId,
     revision: Number(row.revision), dataVersion: row.dataVersion,
@@ -254,11 +261,11 @@ function currentSubscriptionReader(transaction: RentalBusinessTenantTransaction,
   return { tenant: { async findUnique(query) {
     if (query.where.id !== tenantId) throw new CoreAccessError("denied", "Rental 订阅政策不能切换原事务租户");
     const subscriptions = await transaction.$queryRaw<Array<NonNullable<State["subscription"]>>>(sql`
-      SELECT revision, startAt, endAt FROM tenant_subscriptions WHERE tenantId = ${tenantId} LOCK IN SHARE MODE`);
+      SELECT revision, "startAt", "endAt" FROM tenant_subscriptions WHERE "tenantId" = ${tenantId} FOR SHARE`);
     if (subscriptions.length > 1) throw new CoreAccessError("core_unavailable", "原租户统一期限记录不唯一");
     const subscriptionSegments = await transaction.$queryRaw<State["subscriptionSegments"]>(sql`
-      SELECT id, status, startAt, endAt FROM tenant_subscription_segments
-      WHERE tenantId = ${tenantId} AND status = 'SCHEDULED' ORDER BY id LOCK IN SHARE MODE`);
+      SELECT id, status, "startAt", "endAt" FROM tenant_subscription_segments
+      WHERE "tenantId" = ${tenantId} AND status = 'SCHEDULED' ORDER BY id FOR SHARE`);
     return { subscription: subscriptions[0] ?? null, subscriptionSegments };
   } } };
 }
@@ -279,6 +286,10 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
   }
   if (input.deploymentContinuation !== undefined && typeof input.deploymentContinuation !== "function")
     throw new CoreAccessError("core_unavailable", "Rental 部署续程必须由宿主提供固定路由选择器");
+  if (input.taskHistoryRead !== undefined && typeof input.taskHistoryRead !== "function")
+    throw new CoreAccessError("core_unavailable", "Rental 任务历史必须由宿主提供固定读取选择器");
+  if (input.taskCenterReceiptRead !== undefined && typeof input.taskCenterReceiptRead !== "function")
+    throw new CoreAccessError("core_unavailable", "Rental 任务中心收据必须由宿主核定准确读取类型");
   if (input.platformManagement !== undefined && typeof input.platformManagement !== "function")
     throw new CoreAccessError("core_unavailable", "Rental 平台管理必须由宿主提供固定处理器选择器");
   const deploymentContinuation = input.deploymentContinuation;
@@ -347,19 +358,20 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
       audience, workspaceId, sessionId, expiresAt, selectedLocationId: rentalClientLocationId(request), identity: identityFingerprint(),
       sourceIdentity: identity, actor: actorFingerprint(request, audience), tenantScope,
       newBusiness: policy.isNewBusinessRoute(method, path), bufferedRead: false, deploymentContinuation: deploymentContinuation?.(method, path) === true,
+      taskHistoryRead: input.taskHistoryRead?.(method, path) === true,
       management: management?.kind, leases: new WeakMap(), memberLeases: new WeakMap(), recoveryLeases: new WeakMap() };
   };
 
   const assertEvidence = (evidence: RequestEvidence) => {
     fence.assertBound();
+    const receiptBody = evidence.originalReceiptFingerprint ?? evidence.taskHistoryBodyFingerprint;
     if (!evidence.active || requests.getStore()?.evidence !== evidence
       || getRequestIdentity() !== evidence.sourceIdentity
       || identityFingerprint() !== evidence.identity || actorFingerprint(evidence.request, evidence.audience) !== evidence.actor
       || evidence.request.method.toUpperCase() !== evidence.method || matchableRequestPath(evidence.request.url) !== evidence.path
       || normalizeRequestPath(evidence.request.url) !== evidence.objectPath
       || rentalClientLocationId(evidence.request) !== evidence.selectedLocationId
-      || evidence.originalReceiptFingerprint !== undefined
-        && requestFingerprint(evidence.request.body) !== evidence.originalReceiptFingerprint
+      || receiptBody !== undefined && requestFingerprint(evidence.request.body) !== receiptBody
       || evidence.expiresAt !== undefined && evidence.expiresAt <= Date.now() / 1000) {
       throw new CoreAccessError("denied", "Rental 请求已结束，或原主体、会话、动作和空间已变化");
     }
@@ -442,7 +454,7 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
     // reads preserve that order and never upgrade the existing business parent lock.
     // No workspace/config/principal lock is introduced ahead of an original order lock.
     const tenants = await transaction.$queryRaw<Array<{ id: string; status: string }>>(sql`
-      SELECT id, status FROM Tenant WHERE id = ${tenantId} LOCK IN SHARE MODE`);
+      SELECT id, status FROM "Tenant" WHERE id = ${tenantId} FOR SHARE`);
     if (tenants.length !== 1 || tenants[0].id !== tenantId || tenants[0].status?.toLowerCase() !== "active") {
       throw new CoreAccessError("denied", "Rental 租户当前不可用；尚无停用后的专项善后授权");
     }
@@ -453,20 +465,20 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
         throw new CoreAccessError("denied", "所选门店已不在当前员工范围内");
       }
       const locations = await transaction.$queryRaw<Array<{ id: string }>>(sql`
-        SELECT id FROM rental_fulfillment_locations WHERE tenantId = ${tenantId}
-          AND workspaceId = ${evidence.workspaceId} AND id = ${evidence.selectedLocationId} AND status = 'enabled' LOCK IN SHARE MODE`);
+        SELECT id FROM rental_fulfillment_locations WHERE "tenantId" = ${tenantId}
+          AND "workspaceId" = ${evidence.workspaceId} AND id = ${evidence.selectedLocationId} AND status = 'enabled' FOR SHARE`);
       if (locations.length !== 1 || locations[0].id !== evidence.selectedLocationId) throw new CoreAccessError("denied", "所选门店已不可用");
     }
     const gates = await transaction.$queryRaw<Array<{ tenantId: string; coreId: string }>>(sql`
-      SELECT tenant_id AS tenantId, core_id AS coreId FROM platform_core_access_locks
-      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} LOCK IN SHARE MODE`);
+      SELECT tenant_id AS "tenantId", core_id AS "coreId" FROM platform_core_access_locks
+      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} FOR SHARE`);
     if (gates.length !== 1 || gates[0].tenantId !== tenantId || gates[0].coreId !== RENTAL_CORE_ID) {
       throw new CoreAccessError("denied", "Rental 缺少已登记的租户 Core 门禁");
     }
     type AccessRow = { state: string; revision: bigint | number; operationId: string };
     const grants = await transaction.$queryRaw<AccessRow[]>(sql`
-      SELECT state, revision, operation_id AS operationId FROM platform_tenant_core_grants
-      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} LOCK IN SHARE MODE`);
+      SELECT state, revision, operation_id AS "operationId" FROM platform_tenant_core_grants
+      WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} FOR SHARE`);
     const grant = grants.length === 1 ? TenantCoreGrantSchema.safeParse({ ...grants[0],
       revision: Number(grants[0].revision), tenantId, coreId: RENTAL_CORE_ID }) : undefined;
     if (!grant?.success || grant.data.state !== "enabled" && !((evidence.recovery || evidence.originalReceiptFingerprint !== undefined) && grant.data.state === "disabled")) {
@@ -474,8 +486,8 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
     }
     if (evidence.audience !== "client" && !evidence.management) {
       const assignments = await transaction.$queryRaw<AccessRow[]>(sql`
-        SELECT state, revision, operation_id AS operationId FROM platform_member_core_assignments
-        WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} AND user_id = ${evidence.userId} LOCK IN SHARE MODE`);
+        SELECT state, revision, operation_id AS "operationId" FROM platform_member_core_assignments
+        WHERE tenant_id = ${tenantId} AND core_id = ${RENTAL_CORE_ID} AND user_id = ${evidence.userId} FOR SHARE`);
       const assignment = assignments.length === 1 ? MemberCoreAssignmentSchema.safeParse({ ...assignments[0],
         revision: Number(assignments[0].revision), tenantId, coreId: RENTAL_CORE_ID, userId: evidence.userId }) : undefined;
       if (!assignment?.success || assignment.data.state !== "assigned") {
@@ -488,13 +500,15 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
       const admission = input.admissionForTransaction(reader);
       if (typeof admission?.requireAccepting !== "function" || typeof admission.readCurrent !== "function")
         throw new CoreAccessError("core_unavailable", "Rental 缺少同事务的部署停新读取器");
-      if (evidence.recovery || evidence.originalReceiptFingerprint !== undefined || evidence.deploymentContinuation) {
+      if (evidence.taskHistoryRead || evidence.recovery || evidence.originalReceiptFingerprint !== undefined || evidence.deploymentContinuation) {
         // Exact history/closeout or a server-registered continuation still reads
         // the canonical S lock. Disabled tenant grants allow only registered
         // recovery or original-receipt readers, never new work.
         const current = await admission.readCurrent(RENTAL_CORE_ID);
         if (!current || current.coreId !== RENTAL_CORE_ID)
           throw new CoreAccessError("core_unavailable", "Rental 部署停新记录与当前 Core 不符");
+        if (evidence.taskHistoryRead && current.state !== "accepting" && current.state !== "stopped")
+          throw new CoreAccessError("core_unavailable", "暂无法核定 Rental 部署状态，任务历史不可用");
         admissionClosed = current.state !== "accepting";
       } else {
         // All ordinary handlers, including reads, require admission. Subscription
@@ -524,8 +538,8 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
     if (evidence?.selectedLocationId && orderId && selectedOrderLocked) {
       // 原对象锁及同事务内检查所选门店；选择只收窄，不替换原成员/地点/dataScope复验。
       const rows = await transaction.$queryRaw<Array<Pick<RentalOrder, "fulfillmentLocationId" | "returnLocationId"> & { serviceSnapshots: unknown }>>(sql`
-        SELECT fulfillmentLocationId, returnLocationId, serviceSnapshots FROM rental_orders
-        WHERE tenantId = ${tenantId} AND workspaceId = ${workspaceId} AND id = ${orderId}`);
+        SELECT "fulfillmentLocationId", "returnLocationId", "serviceSnapshots" FROM rental_orders
+        WHERE "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId} AND id = ${orderId}`);
       if (rows.length !== 1) throw new CoreAccessError("denied", "所选门店的原订单不可用");
       const row = rows[0], services = typeof row.serviceSnapshots === "string" ? JSON.parse(row.serviceSnapshots) : row.serviceSnapshots;
       const occurrence = evidence.objectPath.match(/^\/rental\/v1\/orders\/[^/]+\/services\/([^/]+)\/(?:execution|execution-receipt)$/iu)?.[1];
@@ -594,8 +608,19 @@ export function createRentalApplicationAccess(input: RentalApplicationAccessDepe
         || !readMethod && isRead && (maintained || evidence.method !== "POST")) {
         throw new CoreAccessError("denied", "Rental 读取须明确登记缓冲或独立事务审计；POST 仅允许已审定读取，不允许派生维护");
       }
-      // 仅原处理器的已核缓冲声明选择共享身份锁；请求字段和 GET 方法本身不赋予此模式。
-      if (input.originalReceiptRead?.(evidence.method, evidence.path)) {
+      const mixedReceipt = input.taskCenterReceiptRead?.(evidence.method, evidence.path, request.body);
+      const originalReceipt = input.originalReceiptRead?.(evidence.method, evidence.path) === true;
+      if ((evidence.taskHistoryRead || mixedReceipt !== undefined) && (!(buffered || audited) || evidence.method !== "POST"
+        || evidence.newBusiness || evidence.management || recovery || originalReceipt))
+        throw new CoreAccessError("denied", "Rental 任务历史只允许分开登记的原只读处理器");
+      if (mixedReceipt !== undefined) {
+        // The mixed handler cannot inherit path-only continuation. A malformed
+        // form gets ordinary admission and the handler's invalid-input response.
+        evidence.deploymentContinuation = false;
+        evidence.taskHistoryRead = mixedReceipt === "history";
+        if (evidence.taskHistoryRead) evidence.taskHistoryBodyFingerprint = requestFingerprint(request.body);
+      }
+      if (originalReceipt || mixedReceipt === "original") {
         if (!(buffered || audited) || evidence.method !== "POST" || evidence.newBusiness || evidence.management
           || evidence.tenantScope || !request.body || typeof request.body !== "object" || Array.isArray(request.body))
           throw new CoreAccessError("denied", "原收据恢复只允许已登记的当前空间读取");

@@ -6,7 +6,7 @@ import { AI_EXECUTION_CONTEXT_SCHEMAS, validateAiLeafSchemaValue, type AiExecuti
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { createPublicAiApprovalPersistence, ApprovalEffectSource, HeldApprovalConsumptionInput } from "@rental-os/ai-native-server/approval-persistence";
 import { MultimodalError } from "../../src/contracts";
-import { withMultimodalNative } from "../../src/mysql";
+import { withMultimodalNative } from "../../src/postgres";
 import type { MultimodalRepository } from "../../src/service";
 import { PreparedSupervisionSubmission, type SubmitSupervision, type SupervisionSubmissionService } from "../../src/reporting/supervision-submissions";
 export const OriginalSupervisionSubmission = PreparedSupervisionSubmission.extend({ version: z.literal("multimodal-supervision-submit-1") }).strict();

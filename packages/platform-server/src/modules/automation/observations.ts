@@ -21,7 +21,7 @@ export class AutomationObservations<Tx extends AutomationTransaction = Automatio
   events(cursor = "") {
     return this.run(async (transaction, user) => {
       const scanned = await transaction.$queryRaw<StoredAutomationEvent[]>`
-        SELECT * FROM automation_events WHERE tenantId=${user.tenantId} AND id>${cursor} ORDER BY id LIMIT 51`;
+        SELECT * FROM automation_events WHERE "tenantId" = ${user.tenantId} AND "id" > ${cursor} ORDER BY "id" LIMIT 51`;
       const rows: PlatformEventSummary[] = [];
       for (const row of scanned.slice(0, 50)) {
         const event = AutomationEventEnvelopeSchema.parse(parseAutomationJson(row.envelope));
@@ -39,10 +39,10 @@ export class AutomationObservations<Tx extends AutomationTransaction = Automatio
   executions(cursor = "", ruleId: string | null = null) {
     return this.run(async (transaction, user) => {
       const scanned = await transaction.$queryRaw<StoredAutomationExecution[]>`
-        SELECT e.*,j.status,j.attempt,j.maxAttempts,j.createdAt FROM automation_executions e
-        JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id
-        WHERE e.tenantId=${user.tenantId} AND e.id>${cursor} AND (${ruleId} IS NULL OR e.ruleId=${ruleId})
-        ORDER BY e.id LIMIT 51`;
+        SELECT e.*, j."status", j."attempt", j."maxAttempts", j."createdAt" FROM automation_executions e
+        JOIN "AsyncJob" j ON j."tenantId" = e."tenantId" AND j."id" = e."id"
+        WHERE e."tenantId" = ${user.tenantId} AND e."id" > ${cursor} AND (CAST(${ruleId} AS TEXT) IS NULL OR e."ruleId" = ${ruleId})
+        ORDER BY e."id" LIMIT 51`;
       const rows = [];
       for (const row of scanned.slice(0, 50)) {
         try { await this.rules.assertExecution(transaction, user, row.id); }
@@ -56,9 +56,9 @@ export class AutomationObservations<Tx extends AutomationTransaction = Automatio
   inbox(cursor = "") {
     return this.run(async (transaction, user) => {
       const scanned = await transaction.$queryRaw<Array<{ id: string; businessId: string; requestJson: unknown; sentAt: Date }>>`
-        SELECT id,businessId,requestJson,sentAt FROM NotificationSendLog WHERE tenantId=${user.tenantId}
-          AND targetType='user' AND targetName=${user.id} AND templateCode='automation-in-app-1' AND status='delivered'
-          AND id>${cursor} ORDER BY id LIMIT 51`;
+        SELECT "id", "businessId", "requestJson", "sentAt" FROM "NotificationSendLog" WHERE "tenantId" = ${user.tenantId}
+          AND "targetType" = 'user' AND "targetName" = ${user.id} AND "templateCode" = 'automation-in-app-1' AND "status" = 'delivered'
+          AND "id" > ${cursor} ORDER BY "id" LIMIT 51`;
       const rows = [];
       for (const row of scanned.slice(0, 50)) {
         try { await this.rules.assertExecution(transaction, user, row.businessId); }

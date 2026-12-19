@@ -73,7 +73,7 @@ function EnterpriseExceptions({ direct }: { direct?: string }) {
             secondary={row.value.enterpriseId !== enterpriseId ? "受托执行" : row.value.operatorEnterpriseId === enterpriseId ? "本方自营" : "委托承运"} /> },
         { title: "进度 / 实际到达", key: "progress", ...columnRole.dateTime(155), render: (_, row) => row.kind === "waybill" &&
           <DataTableText primary={executionStatus(row.value.state, summary(row)?.arrivalRoute)} secondary={shortAt(row.value.arrivedAt, "—")} /> },
-        { title: "操作", key: "actions", ...columnRole.actions(208), render: (_, row) => {
+        { title: "操作", ...columnRole.actions(208), render: (_, row) => {
           if (row.kind !== "waybill") return null;
           const bill = row.value, side = bill.enterpriseId === enterpriseId ? "owner" : "supplier", route = summary(row)?.arrivalRoute;
           return <RowActions>

@@ -9,7 +9,7 @@ import { normalizeEmail, SmtpDeliveryUnknownError, runSmtp, type SmtpConnection,
 import { PlatformManagementRepository } from "../platform/platform-management.repository";
 import { readPlatformSecurityBaseline } from "../platform/platform-security-baseline";
 import type { SubscriptionService } from "../subscription/subscription.service";
-import { consumeRateLimitBucket, hashRateLimitScope } from "../public-rate-limit/mysql-rate-limit";
+import { consumeRateLimitBucket, hashRateLimitScope } from "../public-rate-limit/postgres-rate-limit";
 import { PLATFORM_API_RATE_LIMIT_TABLE, type SqlRateLimitStore } from "../public-rate-limit/rate-limit.store";
 import { CommerceConfigService } from "./commerce-config.service";
 import { commerceOperationKey } from "./commerce-policy";
@@ -39,7 +39,7 @@ export class CommerceOnboardingService {
   }
 
   private async original(tx: Pick<CommerceSql, "$queryRaw">, key: string) {
-    const rows = await tx.$queryRaw<StoredCommerceOnboarding[]>`SELECT * FROM commerce_onboardings WHERE operationKey = ${key}`;
+    const rows = await tx.$queryRaw<StoredCommerceOnboarding[]>`SELECT * FROM commerce_onboardings WHERE "operationKey" = ${key}`;
     return rows[0] ?? null;
   }
   private view(row: StoredCommerceOnboarding): CommerceOnboardingResult {
@@ -65,7 +65,7 @@ export class CommerceOnboardingService {
       const security = await readPlatformSecurityBaseline(tx), minPasswordLength = Math.max(8, security.passwordPolicy.minLength);
       const enabled = this.configs.deployment.allowSelfService && !!config?.selfService;
       if (!enabled) return { enabled: false, plans: [], minPasswordLength };
-      const plans = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM commerce_plan_versions WHERE retiredAt IS NULL ORDER BY planCode, version DESC LIMIT 100`;
+      const plans = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM commerce_plan_versions WHERE "retiredAt" IS NULL ORDER BY "planCode", "version" DESC LIMIT 100`;
       return { enabled: true, plans: await Promise.all(plans.map(row => readCommercePlan(tx, row.id))), minPasswordLength };
     });
   }
@@ -81,7 +81,7 @@ export class CommerceOnboardingService {
     const fingerprint = requestFingerprint(clean), token = randomBytes(32).toString("base64url"), id = randomUUID();
     const prepared = await this.database.$transaction(async tx => {
       // 平台保留Tenant父锁同时串行经营配置发布与自助入口关闭。
-      const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM Tenant WHERE code = 'platform' FOR UPDATE`;
+      const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Tenant" WHERE "code" = 'platform' FOR UPDATE`;
       if (parent.length !== 1) throw new ServiceUnavailableException("原平台主体不可用，申请未取得确定结果");
       const prior = await this.original(tx, input.operationKey);
       if (prior) {
@@ -102,13 +102,13 @@ export class CommerceOnboardingService {
       if (!plan || plan.retiredAt || plan.policy.trialDays <= 0) return reject(409, "所选目录没有开放试用，请选择当前目录或联系经营者办理");
       if (!this.configs.runtime(config).mail) throw new ServiceUnavailableException("经营者邮件未配置");
       if (await tx.tenant.findUnique({ where: { code: tenantCode } })) return reject(409, "该租户编码已被使用，请修改编码或登录原租户");
-      const reserved = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM commerce_onboardings
-        WHERE tenantCode = ${tenantCode} AND state <> 'completed' AND expiresAt > NOW(3) LIMIT 1`;
+      const reserved = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM commerce_onboardings
+        WHERE "tenantCode" = ${tenantCode} AND "state" <> 'completed' AND "expiresAt" > (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') LIMIT 1`;
       if (reserved.length) return reject(409, "该租户编码已有有效原申请，请修改编码或恢复原申请；到期前不重复占用");
-      await tx.$executeRaw`INSERT INTO commerce_onboardings (id, operationKey, requestHash, recoveryHash, tokenHash, verificationCiphertext, email,
-        tenantCode, tenantName, displayName, planVersionId, configId, state, delivery, expiresAt, createdAt)
+      await tx.$executeRaw`INSERT INTO commerce_onboardings ("id", "operationKey", "requestHash", "recoveryHash", "tokenHash", "verificationCiphertext", "email",
+        "tenantCode", "tenantName", "displayName", "planVersionId", "configId", "state", "delivery", "expiresAt", "createdAt")
         VALUES (${id}, ${input.operationKey}, ${fingerprint}, ${hash(input.recoverySecret)}, ${hash(token)}, ${this.configs.sealVerification(token)}, ${email}, ${tenantCode},
-        ${clean.tenantName}, ${clean.displayName}, ${plan.id}, ${config.id}, 'awaiting_email', 'queued', ${new Date(Date.now() + 24 * 3600000)}, NOW(3))`;
+        ${clean.tenantName}, ${clean.displayName}, ${plan.id}, ${config.id}, 'awaiting_email', 'queued', ${new Date(Date.now() + 24 * 3600000)}, (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))`;
       return { row: (await this.original(tx, input.operationKey))!, created: true };
     }, { isolationLevel: "Serializable" });
     if ("rejection" in prepared) throw new HttpException({ code: "commerce_onboarding_not_created", operationKey: input.operationKey,
@@ -124,7 +124,7 @@ export class CommerceOnboardingService {
     try {
     // 提交不明时本次执行不会到这里；queued保持可核对，绝不在重试start时派第二封。
     const prepared = await this.database.$transaction(async tx => {
-      await tx.$queryRaw`SELECT id FROM Tenant WHERE code = 'platform' FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "Tenant" WHERE "code" = 'platform' FOR UPDATE`;
       const row = await this.original(tx, operationKey);
       if (!row) throw new NotFoundException("尚未读到原申请");
       proof(recoverySecret, row.recoveryHash);
@@ -135,8 +135,8 @@ export class CommerceOnboardingService {
       const token = this.configs.openVerification(row.verificationCiphertext);
       proof(token, row.tokenHash);
       claimed = true;
-      const changed = await tx.$executeRaw`UPDATE commerce_onboardings SET delivery = 'unknown'
-        WHERE id = ${row.id} AND delivery = 'queued' AND state = 'awaiting_email' AND expiresAt > NOW(3)`;
+      const changed = await tx.$executeRaw`UPDATE commerce_onboardings SET "delivery" = 'unknown'
+        WHERE "id" = ${row.id} AND "delivery" = 'queued' AND "state" = 'awaiting_email' AND "expiresAt" > (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')`;
       if (changed !== 1) throw new ConflictException("原邮件状态已变化，不能重派");
       return { runtime: this.configs.runtime(current), row, token };
     });
@@ -151,7 +151,7 @@ export class CommerceOnboardingService {
       delivery = "sent";
     } catch (error) { delivery = error instanceof SmtpDeliveryUnknownError ? "unknown" : "failed"; }
     try {
-      await this.database.$transaction(tx => Promise.resolve(tx.$executeRaw`UPDATE commerce_onboardings SET delivery = ${delivery} WHERE id = ${id} AND delivery = 'unknown'`));
+      await this.database.$transaction(tx => Promise.resolve(tx.$executeRaw`UPDATE commerce_onboardings SET "delivery" = ${delivery} WHERE "id" = ${id} AND "delivery" = 'unknown'`));
     } catch { throw commerceUnknown(); }
     return await this.read(operationKey, recoverySecret);
     } catch (error) { if (claimed) throw commerceUnknown(); throw error; }
@@ -160,10 +160,10 @@ export class CommerceOnboardingService {
   async verify(token: string) {
     if (!validSecret(token)) throw new NotFoundException("验证凭证无效");
     return this.database.$transaction(async tx => {
-      const rows = await tx.$queryRaw<StoredCommerceOnboarding[]>`SELECT * FROM commerce_onboardings WHERE tokenHash = ${hash(token)} FOR UPDATE`;
+      const rows = await tx.$queryRaw<StoredCommerceOnboarding[]>`SELECT * FROM commerce_onboardings WHERE "tokenHash" = ${hash(token)} FOR UPDATE`;
       const row = rows[0];
       if (!row || row.state !== "completed" && row.expiresAt <= new Date()) throw new NotFoundException("验证凭证无效或已到期");
-      if (row.state === "awaiting_email") await tx.$executeRaw`UPDATE commerce_onboardings SET state = 'verified', verifiedAt = NOW(3) WHERE id = ${row.id} AND state = 'awaiting_email'`;
+      if (row.state === "awaiting_email") await tx.$executeRaw`UPDATE commerce_onboardings SET "state" = 'verified', "verifiedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') WHERE "id" = ${row.id} AND "state" = 'awaiting_email'`;
       return { verified: true, completed: row.state === "completed" };
     });
   }
@@ -182,9 +182,9 @@ export class CommerceOnboardingService {
     let wrote = false;
     try {
       return await this.database.$transaction(async tx => {
-        const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM Tenant WHERE code = 'platform' FOR UPDATE`;
+        const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Tenant" WHERE "code" = 'platform' FOR UPDATE`;
         if (parent.length !== 1) throw new ServiceUnavailableException("原平台主体不可用，开通未取得确定结果");
-        const row = (await tx.$queryRaw<StoredCommerceOnboarding[]>`SELECT * FROM commerce_onboardings WHERE operationKey = ${input.operationKey} FOR UPDATE`)[0];
+        const row = (await tx.$queryRaw<StoredCommerceOnboarding[]>`SELECT * FROM commerce_onboardings WHERE "operationKey" = ${input.operationKey} FOR UPDATE`)[0];
         if (!row) throw new NotFoundException("原申请不存在");
         proof(input.recoverySecret, row.recoveryHash);
         // 申请者持有恢复凭证不等于控制邮箱；最终设密仍须提交只发往邮箱的原凭证。
@@ -209,7 +209,7 @@ export class CommerceOnboardingService {
           quotedAt: at.toISOString(), expiresAt: end.toISOString(), overLimit: [], pendingItems: [], digest: "" };
         quote.digest = requestFingerprint({ ...quote, digest: undefined });
         const subscriptionEventId = await this.subscriptions.applyCommerceInTransaction(tx, created.tenantId, { quote, plan, originalId: row.id, operator: created.adminId, trial: true });
-        await tx.$executeRaw`UPDATE commerce_onboardings SET state = 'completed', verificationCiphertext = NULL, tenantId = ${created.tenantId}, userId = ${created.adminId}, completedAt = NOW(3) WHERE id = ${row.id} AND state = 'verified'`;
+        await tx.$executeRaw`UPDATE commerce_onboardings SET "state" = 'completed', "verificationCiphertext" = NULL, "tenantId" = ${created.tenantId}, "userId" = ${created.adminId}, "completedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') WHERE "id" = ${row.id} AND "state" = 'verified'`;
         await tx.operationLog.create({ data: { tenantId: created.tenantId, userId: created.adminId, action: "commerce.onboarding.completed",
           detail: { originalId: row.id, planVersionId: plan.id, emailVerified: true } } });
         await this.events?.append(tx, created.tenantId, "commerce.subscription.changed", subscriptionEventId);

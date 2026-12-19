@@ -2,10 +2,10 @@
 import { assertAutomationTransaction } from "@rental-os/platform-server/automation";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
-import { multimodalNative, withMultimodalNative } from "../../mysql";
+import { multimodalNative, withMultimodalNative } from "../../postgres";
 import type { EventNatives } from "./ports";
 
-export function createMysqlEventNatives(): EventNatives {
+export function createPostgresEventNatives(): EventNatives {
   return { withNative(context, work) {
     if (!context?.store || !context.access || !context.principal)
       throw new MultimodalError("denied", "原待办缺少当前Core上下文");

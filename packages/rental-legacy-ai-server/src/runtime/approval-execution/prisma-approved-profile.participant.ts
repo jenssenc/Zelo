@@ -11,6 +11,7 @@ import { ApprovedProfileResultUnknownError, type ApprovedProfileBinding, type Ap
   type ApprovedProfileParticipant } from '../profile/approved-profile-change.ports';
 import { ApprovedProfileTaskAuthority, PROFILE_NAME_TOOL_CODE, profileConflict, profileDenied,
   type ProfileExecutionLease } from './approved-profile-task.authority';
+import { assertOriginalGuiStepDispatchIn } from '../task-gui-step-guard';
 
 export interface ProfileProposalReference { taskId: string; proposalId: string; proposalRevision: number; payloadHash: string; }
 export class PrismaApprovedProfileParticipant implements ApprovedProfileParticipant {
@@ -95,6 +96,8 @@ export class PrismaApprovedProfileParticipant implements ApprovedProfileParticip
     await this.guarded(async () => {
       const current = await this.verify(binding, 'execute', tx), { scopeId, taskId, actionId } = current.consumption;
       if (await tx.aiApprovalConsumption.findUnique({ where: { scopeId_taskId_actionId: { scopeId, taskId, actionId } } })) throw new ApprovedProfileResultUnknownError();
+      const { task, actor } = current.grant;
+      await assertOriginalGuiStepDispatchIn(tx, task, actor.tenantId, actor.actorId);
     });
   }
   private receipt(row: CustomerApprovedProfileOperation): ApprovedProfileOperationReceipt {

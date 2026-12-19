@@ -5,6 +5,12 @@ import { employeeHandoffModule } from "../employee-handoffs/module";
 import { staffApplicationModule } from "./module";
 import { customerVerificationModule } from "../customer-verification/module";
 
-export const enterpriseAccountModules=[
+export const enterpriseAccountModules: readonly [
+  typeof staffApplicationModule,
+  typeof enterpriseOrganizationModule,
+  typeof employeeHandoffModule,
+  typeof accountApplicationModule,
+  typeof customerVerificationModule
+] = [
   staffApplicationModule,enterpriseOrganizationModule,employeeHandoffModule,accountApplicationModule,customerVerificationModule
-] as const;
+];

@@ -58,6 +58,9 @@ export interface PlatformConnectionAuthority {
 /** Persistent platform resolver for the existing RoutedModelTransport. No
  * tenant fallback, new provider dispatcher or automatic module activation.
  */
+export function platformModelCredentialReference(profileId: string, revision: number) {
+  return `platform-model:${createHash('sha256').update(profileId).digest('hex')}:${revision}`;
+}
 export class PrismaPlatformModelConnection implements GatewayConnectionResolver {
   constructor(private readonly db: Db, private readonly scopes: Scopes,
     private readonly authority: PlatformConnectionAuthority, private readonly secrets: SecretBox,
@@ -69,7 +72,7 @@ export class PrismaPlatformModelConnection implements GatewayConnectionResolver 
   }
 
   private reference(profileId: string, nextRevision: number) {
-    return `platform-model:${createHash('sha256').update(profileId).digest('hex')}:${nextRevision}`;
+    return platformModelCredentialReference(profileId, nextRevision);
   }
   private decrypt(row: Connection, profile: Pick<AiProviderProfileRecord, 'id' | 'scopeId' | 'protocol' | 'model' | 'configRevision'>) {
     try {

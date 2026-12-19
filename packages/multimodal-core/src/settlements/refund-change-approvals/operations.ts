@@ -1,12 +1,14 @@
 /** 原退款核准的独立收据与全域唯一号；业务记录、收据和审计在同一 Native 提交。 */
 import { MultimodalError } from "../../contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import { decodeMultimodalOperationIndex, saveMultimodalOperationIndex, type MultimodalOperationIndexRow } from "../../operation-index";
 import { SettlementId } from "../contracts";
 import { moneyCents, settlementConflict } from "../ledger";
 import { RefundChangeApprovalReceipt, StoredRefundChangeApprovalReceipt } from "./contracts";
-import { MysqlRefundChangeApprovalRecords } from "./mysql";
+import { PostgresRefundChangeApprovalRecords } from "./postgres";
 import type { RefundChangeApprovalOperations, RefundChangeApprovalRecords } from "./ports";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 export const REFUND_CHANGE_APPROVAL_STORAGE = "refund_change_approval" as const;
 export interface RefundChangeApprovalReceiptRow extends MultimodalOperationIndexRow {
@@ -45,18 +47,18 @@ export function createRefundChangeApprovalRepository(tx: MultimodalSqlTransactio
   audit: (receipt: StoredRefundChangeApprovalReceipt) => Promise<void>): RefundChangeApprovalRepository {
   if (!tx || "$transaction" in tx || typeof tx.$queryRaw !== "function" || typeof tx.$executeRaw !== "function")
     throw new MultimodalError("denied", "退款核准只能参加原Native事务");
-  return { records: new MysqlRefundChangeApprovalRecords(tx, tenantId, writable), operations: {
+  return { records: new PostgresRefundChangeApprovalRecords(tx, tenantId, writable), operations: {
     async operation(operationId) {
       SettlementId.parse(operationId);
-      const rows = await tx.$queryRaw<RefundChangeApprovalReceiptRow[]>`SELECT original.tenant_id AS operationTenantId, original.operation_id AS operationId,
-        original.actor_id AS actorId, original.request_sha256 AS fingerprint, original.enterprise_id AS enterpriseId,
-        original.enterprise_snapshot AS result, original.storage_kind AS storageKind,
-        receipt.tenant_id AS refundApprovalTenantId, receipt.operation_id AS refundApprovalOperationId, receipt.enterprise_id AS refundApprovalEnterpriseId,
-        receipt.record_id AS refundApprovalRecordId, receipt.movement_id AS refundApprovalMovementId,
-        receipt.recorded_at AS refundApprovalRecordedAt, receipt.schema_version AS refundApprovalSchemaVersion, receipt.result_json AS refundApprovalResult
-        FROM multimodal_operation_index original LEFT JOIN multimodal_refund_change_approval_receipts receipt
+      const rows = await tx.$queryRaw<RefundChangeApprovalReceiptRow[]>(mmSql`SELECT original.tenant_id AS "operationTenantId", original.operation_id AS "operationId",
+        original.actor_id AS "actorId", original.request_sha256 AS fingerprint, original.enterprise_id AS "enterpriseId",
+        original.enterprise_snapshot AS result, original.storage_kind AS "storageKind",
+        receipt.tenant_id AS "refundApprovalTenantId", receipt.operation_id AS "refundApprovalOperationId", receipt.enterprise_id AS "refundApprovalEnterpriseId",
+        receipt.record_id AS "refundApprovalRecordId", receipt.movement_id AS "refundApprovalMovementId",
+        receipt.recorded_at AS "refundApprovalRecordedAt", receipt.schema_version AS "refundApprovalSchemaVersion", receipt.result_json AS "refundApprovalResult"
+        FROM "multimodal_operation_index" original LEFT JOIN "multimodal_refund_change_approval_receipts" receipt
           ON receipt.tenant_id=original.tenant_id AND receipt.operation_id=original.operation_id
-        WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`;
+        WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`);
       if (rows.length > 1) settlementConflict("退款核准原操作号重复");
       if (!rows.length) return { status: "absent" };
       const receipt = decodeIndependentRefundChangeApprovalReceipt(tenantId, operationId, rows[0]);
@@ -67,9 +69,9 @@ export function createRefundChangeApprovalRepository(tx: MultimodalSqlTransactio
       await saveMultimodalOperationIndex(tx, tenantId, REFUND_CHANGE_APPROVAL_STORAGE, { operationId: receipt.operationId, actorId: receipt.actorId,
         fingerprint: receipt.fingerprint, enterpriseId: receipt.enterpriseId, enterprise: receipt.enterprise });
       const body = RefundChangeApprovalReceipt.parse({ operationId: receipt.operationId, tenantId, enterpriseId: receipt.enterpriseId, value });
-      const count = await tx.$executeRaw`INSERT INTO multimodal_refund_change_approval_receipts
+      const count = await tx.$executeRaw(mmSql`INSERT INTO "multimodal_refund_change_approval_receipts"
         (tenant_id,enterprise_id,operation_id,record_id,movement_id,schema_version,recorded_at,result_json)
-        VALUES (${tenantId},${receipt.enterpriseId},${receipt.operationId},${value.id},${value.movementId},${1},${new Date(value.approvedAt)},${JSON.stringify(body)})`;
+        VALUES (${tenantId},${receipt.enterpriseId},${receipt.operationId},${value.id},${value.movementId},${1},${new Date(value.approvedAt)},CAST(${JSON.stringify(body)} AS JSONB))`);
       if (count !== 1) settlementConflict("退款核准独立收据未完整保存");
       await audit(receipt);
     }

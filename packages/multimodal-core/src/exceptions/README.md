@@ -42,12 +42,12 @@
 
 [module.ts](module.ts)是本域`SubdomainModuleContribution`，[services.ts](services.ts)接原执行器和真实参加者创建唯一实例；[nest.ts](nest.ts)及[execution-nest.ts](execution-nest.ts)只转交同源handler和当前主体。根只静态聚合路由、控制器、provider及资产；[execution-http.ts](execution-http.ts)提供原计划／运单／交接七个已有同企业逆向接点，另加原委托完整命令只读观察；源服务须提供`transportPlans.commissions.observe`。不能同时再收三个旧HTTP活动文件中的重复增量。原读取、保存、批准与执行权限仍各自由原服务核对。
 
-独立收据适配使用原`MysqlExceptionsRepository.saveReceipt/operation`及真实操作索引helper完成必要内存冒烟：保存与原号只读恢复、同号／跨域冲突、缺结果拒绝、只读围栏、收据／审计失败整体回滚。SQL与外层事务为明确夹具，不证明真实数据库锁或宿主通过。公开模块的118项路由保持显式受众、权限、原号purpose及同源schema；MM09全量、OTP/H5、跨企业逆向及真实索赔收付仍未完成。
+独立收据适配使用原`PostgresExceptionsRepository.saveReceipt/operation`及真实操作索引helper完成必要内存冒烟：保存与原号只读恢复、同号／跨域冲突、缺结果拒绝、只读围栏、收据／审计失败整体回滚。SQL与外层事务为明确夹具，不证明真实数据库锁或宿主通过。公开模块的118项路由保持显式受众、权限、原号purpose及同源schema；MM09全量、OTP/H5、跨企业逆向及真实索赔收付仍未完成。
 
 
 `MultimodalExceptionsService(execution, dependencies, clock?)`使用[ports.ts](ports.ts)的`ExceptionsExecution.run`：原`HandoversStore & { exceptions: ExceptionsRepository }`，原`HandoversAccess & { exceptionPermissions: readonly ExceptionPermission[] }`。新增企业权限为`exceptions:read/manage/confirm`，客户沿原`orders:self`；写入拒绝监管身份，企业须当前成员、岗位和数据范围，客户继续原`orders.assertReadIn`及`workflow.customerParty`。`confirm`岗位为administrator/business，`manage`另允许dispatch/operations。中心负责根权限、当前授权投影和Guard装配。
 
-`MysqlExceptionsRepository(tx, tenantId, writable, { enterprise, audit })`只接受宿主同事务对象。当前业务索引及不可变历史使用本模块两表；[operations.ts](operations.ts)把原结果写入独立`multimodal_exception_receipts`，与039全域操作号索引和审计参加同一Native。[schema.sql](schema.sql)是待PM定序的三表草稿，不再向旧operations添加结果列或CHECK。正式迁移不得直接读取模块草稿；未执行SQL。
+`PostgresExceptionsRepository(tx, tenantId, writable, { enterprise, audit })`只接受宿主同事务对象。当前业务索引及不可变历史使用本模块两表；[operations.ts](operations.ts)把原结果写入独立`multimodal_exception_receipts`，与039全域操作号索引和审计参加同一Native。[schema.sql](../../migrations/001-postgres-baseline.sql)是待PM定序的三表草稿，不再向旧operations添加结果列或CHECK。正式迁移不得直接读取模块草稿；未执行SQL。
 
 中心原操作分派须登记`exceptions`存储类型并LEFT JOIN独立异常收据，使用`decodeIndependentExceptionReceipt`、`ExceptionsReceiptSchema`和`ExceptionsReceiptLookup`，随后调用`assertReceipt(context, receipt)`重核当前权。缺独立结果、索引领域或原企业／租户不一致均拒绝，不能降为可重发。`operation`遇其他领域结果返回`other`，写动作原子返回`operation_conflict`。客户原结果只读`my/transport/exception-operations/:operationId`，同时核原actorId、client入口与本人合同；不开放operator全领域原收据。
 
@@ -66,7 +66,7 @@
 
 `deliveries.previewConfirmation/previewConfirmationIn(context, id, command)`只面向本人已获权收货入口，沿原合同、末段实到、授权、逐行真实计量与数量守恒校验返回`DeliveryConfirmationPreview`；不保存签收、批准或额外冻结。准确原合同/计划/运单、收货授权、位置和冻结修订与逐行货名、单位、实收/拒收/短少/破损进入预览。`cargo.confirmationLinesIn`与普通`cargo.confirmIn`共用这些原数量/计量断言，正式确认仍在原位置锁后重核。
 
-`deliveries.confirmIn(context, enterpriseId: string | null, id, command)`与普通confirm共用原动作，`observeConfirmationIn(context, id, command)`只读客户原收据。[T51批准参加者](../../ai/transport/delivery-submission.ts)只传null客户入口，不能让operator代平台客户签收。企业旧`confirm-external`入口转为纸签代录待核，不再直接结转交付；原已确认历史不重写。T51沿原C05消费与Core数量移动、异常差异、消息、审计/收据同Native提交，中心仍负责原Task/来源复权及Runner注册。
+`deliveries.confirmIn(context, enterpriseId: string | null, id, command)`与普通confirm共用原动作，`observeConfirmationIn(context, id, command)`只读客户原收据。[T51批准参加者](../ai/transport/delivery-submission.ts)只传null客户入口，不能让operator代平台客户签收。企业旧`confirm-external`入口转为纸签代录待核，不再直接结转交付；原已确认历史不重写。T51沿原C05消费与Core数量移动、异常差异、消息、审计/收据同Native提交，中心仍负责原Task/来源复权及Runner注册。
 
 `GET enterprises/:enterpriseId/transport-incidents/:id/disposition-options`是新增第28个路由。它先核本合同企业的`exceptions:read`，再从正确合同/项目账返回本异常的最小位置、货名/单位、数量和本异常冻结；不要求页面另调旧`transport-orders/:id/cargo`，不返回其他企业货物。提交仍重核当前位置版本、异常范围和客户决定。
 
@@ -80,7 +80,7 @@
 
 [client.ts](client.ts)导出`createExceptionsClientPort(http: OrdersClientRequest): ExceptionsClientPort`，仅消费宿主原HTTP和`ClientLifetime`；中心需提供正式`./client-exceptions`包出口。客户动作在prepare时固定原版本、原操作号和完整输入，execute不重分号、不自动重试认证；未知结果仅从`my/transport/exception-operations/:operationId`复权核对，不开放operator的全领域收据。
 
-[官网贡献](../../../../apps/multimodal-web/src/transport/exceptions.ts)导出`exceptionsClientRoutes(port)`。宿主沿同一已认证client贡献登记下列路由，Core权限均为原`orders:self`，不得以operator权限代接：
+[官网贡献](https://github.com/jenssenc/Zelo/blob/c1452a95f987e3eebc37f1a35a3ebbff4e88ee74/apps/multimodal-web/src/transport/exceptions.ts)导出`exceptionsClientRoutes(port)`。宿主沿同一已认证client贡献登记下列路由，Core权限均为原`orders:self`，不得以operator权限代接：
 
 | 路由ID | 用途及原动作 |
 | --- | --- |
@@ -115,7 +115,7 @@
 
 ## 客户自提与现场核验
 
-[原销售报价](../orders/contracts.ts)可明确约定站点交付、客户自提或门到门送达；仅约定自提时校验原合同的自提节点和人车。历史未约定交付方式的合同仍沿原签收流程。货主可在[原收货授权页面](../../../../apps/multimodal-web/src/transport/exceptions.ts)指定提货人姓名、证件类型和末四位、车辆号牌；线下客户授权沿[后台原件登记](../../admin/exceptions/create.tsx)。不另授代理整单读取权限。
+[原销售报价](../orders/contracts.ts)可明确约定站点交付、客户自提或门到门送达；仅约定自提时校验原合同的自提节点和人车。历史未约定交付方式的合同仍沿原签收流程。货主可在[原收货授权页面](https://github.com/jenssenc/Zelo/blob/c1452a95f987e3eebc37f1a35a3ebbff4e88ee74/apps/multimodal-web/src/transport/exceptions.ts)指定提货人姓名、证件类型和末四位、车辆号牌；线下客户授权沿[后台原件登记](../../admin/exceptions/create.tsx)。不另授代理整单读取权限。
 
 合同责任企业签发后，由实际保管企业从[本批详情](../../admin/exceptions/detail.tsx)如实填写所见人车。原[现场核对](deliveries.ts)按放货指定的有效授权、末段到达及本批冻结核验，保留同号收据和准确批次修订；受托保管方不读取授权证件尾号。核对只记录结果，正式签收或纸签代录须在核对后，实际交接仍沿原本人签收或异体核验结转货量。监管凭据、H5 验证码和独立末端配送不由本环节提供。
 
@@ -132,12 +132,6 @@
 <a id="delivery-waybill-completion"></a>
 
 本人签收与已核纸签共用[原签收提交点](delivery-confirmation.ts)：数量移动后重读原运单全部实物余量，同事务保存运单结果版本。余量为零才变为`completed`，部分交付、拒收、短少及其他待签批次仍为`arrived`；随后原`trips.finish`继续核实际保管量并释放资源。签收保存`resultWaybillRevision`供原号恢复核对准确历史，同号只读；旧签收缺该字段仍可读取，不补造结束版本。运输结束不表示合同费用或理赔结清。
-
-### 普通合同的未开箱签收
-
-[末段整箱来源](sealed-delivery.ts)按同一普通合同、本次实到运单、当前原装箱区间和封志读取可完整交付的箱及清单。企业在[提出本批交付](../../admin/exceptions/create.tsx)选择实际所见整箱，原服务按完整位置生成待签量并冻结；仍在箱的部分货物不能通过逐行计量入口单独提出交付。
-
-原已授权本人在[官网签收字段](../../../../apps/multimodal-web/src/transport/delivery-actual-field.tsx)逐箱独立核对实见封志、外观及完整收货，服务在原签收事务重核箱版本、封志、位置、原授权与冻结。本批签收按完整清单保存，箱内逐件实测为空；原收据、交付位置、运单状态及消息同事务。签收与趟次结束不改变箱的装箱历史，不登记开箱、还箱或费用结清。有封志或箱体外观异议时先记录实际异常；异议整箱、跨票同箱、项目箱货以及未入驻收货人的整箱纸签／H5仍需沿各自真实来源接续。
 
 必要内存核对已沿真实计划保存/确认、首接100吨、自营委托签发接受、趟次排程、运单建立/分配/装载、发运到达、交付与本人签收走到趟次结束；原账最终实收100、交付100、保管0，资源释放。另核60吨交付、20吨拒收和20吨短少仍保留到达/冻结并阻止趟次结束，原收据失败会回滚数量、运单、签收及消息，同号恢复与结束后观察无新增写入。合同、目录、资源资格及计量为明确历史样本，原安全/资源/数量规则真实执行；固定候选3入口1447源码完整0诊断、noEmit。未运行真实SQL、HTTP/Guard、浏览器、项目全链或纸签附件实页；这些不由本次内存证据替代。
 
@@ -191,7 +185,7 @@
 
 [reverse-return-http.ts](reverse-return-http.ts)及[薄控制器](reverse-return-nest.ts)提供企业列表、固定准备、交出和原完整命令观察，以及本人准备和确认六条静态路由。[普通交出页](../../admin/exceptions/reverse-return-handover.tsx)有固定办理地址，unknown时先恢复原完整命令，只读核原号；当前准备已不能加载也不换号重发。客户`transport-reverse-return-confirm`消费`reverseReturn/prepareReverseReturn`和原五列实收输入。官网路由、动作和表单贡献仍待宿主接入。原普通签收保留`confirm-receipt`路径，避免与旧独立服务回执冲突。
 
-[原异常消息参加者](../exception-communications.ts)已将`handover_reverse_return`映射为已接受方案的`reverse_return_handed_over`，将`confirm_reverse_return`映射为已实际执行的`disposition_executed`。真实消息宿主和送达须另验。确认方式`customer_platform`只表示原登录货主本人核实；无账号收货人的移动H5仍需公共宿主签发仅限本批的手机核验凭据。实物退回不自动解除合同、核费用或产生退款成功。
+生产消息参加者尚须为`reverse_return_handed_over`及`handover_reverse_return`接准确accepted历史和真实接收方，并将`confirm_reverse_return`接既有`disposition_executed`。缺映射时提交拒绝并回滚。本模块未改公共消息、根Guard/装配或正式SQL；确认方式`customer_platform`只表示原登录货主本人核实，不代表手机OTP/H5或外部收货人鉴权已交付。实物退回不自动解除合同、核费用或产生退款成功。
 
 固定源码必要证据：五入口及十一份后台声明noEmit，2506源码、完整0诊断；118条声明method/path无重复，新增六条与handler/薄控制器对应，十六个接口schema经正式转换器通过。原服务内存链保留首接10吨、净交付4吨；受托企业交出6吨时returned仍0，货主真实计量确认后returned为6、保管为0。原号只读恢复及当前成员/客户撤权核对通过，事件或收据保存失败整体回滚。仓储、串行Native、原计划/委托/运单readBasis及资格关系为明确夹具；未验真实SQL锁、HTTP/Guard、浏览器、公共消息来源、OTP/H5或完整跨企业端到端。未新增落盘测试脚本、编译物或后台服务。
 
@@ -201,9 +195,7 @@
 
 [reverse-plan-sources.ts](reverse-plan-sources.ts)的`planChangeIn/assertContinuationIn`在原Native核企业提案、货主接受及各自唯一收据。草稿确认重新核当前来源、占用和保管前置；已确认执行核不可变双方决定、准确父链和新路径，不因后续合法领用要求原确认人重做。缺历史、未释放占用、异企保管接续未落实均保持拒绝，不能用正向委托或确认字段替代真实接受和实收。
 
-[最终退回](reverse-return.ts)及[实际交出](reverse-return-execution.ts)沿当前已确认后继的末段、节点和双方新接收人核原货主实收；原接回安排快照保留。早期内存样本已核原5吨未执行运单撤配、双方后继确认、原30吨已装运单发到、跨版本双签和两批30吨后继运输，最终100吨首接与100吨退回守恒。资格、资源、装卸材料和串行Native为明确夹具，未验真实SQL及宿主。
-
-换承运与场站装载合入后，另用同一原服务样本续核第四版逆向计划：第三家实际保管企业发运、到达并交出30吨时，累计退回仍为40吨；原货主核实指定接收人实收后累计退回70吨，另30吨仍在节点。原运单与趟次结束、占用资源释放，前承运方不能代交出。最终收据保存失败整体回滚，同号重查不重做。该次为内存原方法核对，未执行真实SQL、认证HTTP、宿主营运消息或页面验收。
+[最终退回](reverse-return.ts)及[实际交出](reverse-return-execution.ts)沿当前已确认后继的末段、节点和双方新接收人核原货主实收；原接回安排快照保留。原5吨未执行运单撤配、双方后继确认、原30吨已装运单发到、跨版本双签和两批30吨后继运输的原服务内存链已核，最终100吨首接与100吨退回守恒，原号恢复无第二次写入，收据/事件失败整体回滚。资格、资源、装卸材料和串行Native为明确夹具；SQL方法未通过离线加载，普通完整提案及后继准备入口、异企保管接续和真实宿主验收仍未完成。
 
 ## 末段到达后未提货
 
@@ -237,7 +229,7 @@
 
 [incident-draft-http.ts](incident-draft-http.ts)随父HTTP贡献导出10条路由：企业`enterprises/:enterpriseId/transport-incident-drafts`与客户`my/transport/incident-drafts`的GET source、POST根保存、GET `/:id/preview`、POST `/:id/submit|withdraw`。后台沿[普通草稿页](../../admin/exceptions/incident-drafts.tsx)编辑与确认；客户贡献追加`transport-incident-draft`、`transport-incident-draft-edit`、`transport-incident-draft-submit`、`transport-incident-draft-withdraw`，沿公共表单与原收据恢复。普通人工直报保留原入口。
 
-`incidentDrafts.submitIn(context, enterpriseId, id, command)`及`observeIn`供[原批准参加者](../../ai/transport/incident-submission.ts)使用；普通submit转调同一方法。`workflow.changeIn`与普通change共用原指纹、CAS、复权、事件和唯一收据，不另开事务；中心须将同一根store/access视图供给。`observeIn`只核当前原作者与原收据，不消费批准或重发。
+`incidentDrafts.submitIn(context, enterpriseId, id, command)`及`observeIn`供[原批准参加者](../ai/transport/incident-submission.ts)使用；普通submit转调同一方法。`workflow.changeIn`与普通change共用原指纹、CAS、复权、事件和唯一收据，不另开事务；中心须将同一根store/access视图供给。`observeIn`只核当前原作者与原收据，不消费批准或重发。
 
 ## 普通变更申请与影响观察
 
@@ -397,9 +389,3 @@
 从原运单提出交付时，[交付选择](./http.ts)按合同和运单 ID 读取该运单的可交付保管量。合同入口只列正向最终段，逆向运单仍沿原退回处置核收。
 
 [原签收详情](../../admin/exceptions/detail.tsx)向当前获权合同方或实际执行企业提供原交付运单入口。它只定位当前Delivery的waybillId，由原运单服务重新核读取权；货主签收结果不会由导航改写。实际执行方可从原运单返回趟次，核齐其他运单和保管量后结束趟次；分页或单批签收不代替整趟核收。
-
-## 索赔所引保单的历史修订
-
-[索赔读口](claim-http.ts)按本人索赔及其当前修订定位已存保单引用。读取时同时复核索赔合同和原保单合同的本人权限，再返回原引用的已核历史修订。跨合同共享的覆盖摘要继续只给覆盖信息。缺少历史时该读口报错。
-
-官网从索赔详情进入所引修订，展示当时的原登记与核验材料，并提供独立的当前保单链接。保险人的后续撤保继续显示于当前版本，索赔的实际赔付另沿原费用读口核对。

@@ -1,6 +1,6 @@
 /** 普通读入口沿原当前主体和票据范围；HTTP只转换数字分页，不新增红冲或资金动作。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { InvoiceRedCorrectionTaskService } from "./service";
 import { INVOICE_RED_CORRECTION_TASK_HTTP as HTTP } from "./http";
 

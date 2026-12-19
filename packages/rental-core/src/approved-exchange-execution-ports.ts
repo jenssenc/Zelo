@@ -1,10 +1,10 @@
 /** 批准换货应用的私有参加者，仅开放原检查、Core、企业政策和授信所需方法。
  * 宿主供给同一事务；企业回调可消费批准，但不能替代Core核验或制造价格/同意。 */
 import type { ApplyRentalOrderChangeRequest, RentalOrderChange, RentalOrderChangePreview } from "./contracts";
-import type { ApprovedExchangeAuthority } from "./mysql-approved-exchange";
+import type { ApprovedExchangeAuthority } from "./postgres-approved-exchange";
 import type { RentalExchangeIntent } from "./exchange-preview-ports";
 import type { RentalExchangeInspectionTransaction } from "./exchange-inspection-ports";
-import type { RentalExchangeInspectionPreparationService } from "./mysql-exchange-inspection-preparation";
+import type { RentalExchangeInspectionPreparationService } from "./postgres-exchange-inspection-preparation";
 
 export interface RentalApprovedExchangeExecutionStorage<TTransaction> {
   $transaction<TResult>(

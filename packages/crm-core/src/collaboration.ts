@@ -1,3 +1,4 @@
+import { crmPlatformData } from "./platform-data-port";
 /** 来源Core通过窄参加者提供原完成事实；CRM沿原Activity/Task服务提交，不导入来源行业实现。
  * 协作只保留显式关系与步骤定位，调度/unknown/领取仍归同一个公共Automation运行器。 */
 import { createHash } from "node:crypto";
@@ -20,10 +21,13 @@ import { CRM_CORE_ID, CRM_CORE_VERSION, CrmError } from "./contracts";
 import { CrmActivitySchema, CrmCreateFollowUpSchema, CrmRecordServiceSchema, type CrmServiceSource } from "./timeline-contracts";
 import type { CrmTimelineService, CrmTimelineRequest, CrmTimelineContext } from "./timeline-service";
 import type { createCrmTimelineAuthority } from "./timeline-platform";
-import { MysqlCrmTimelineStore } from "./timeline-mysql";
+import { PostgresCrmTimelineStore } from "./timeline-postgres";
 import type { ServicePrincipal } from "@rental-os/core-contracts/service-identities";
 import { createCrmCollaborationServices } from "./collaboration-services";
 export { CrmServiceRecordedReadSchema } from "./collaboration-services";
+export { createCrmMemberCustomerReader, CRM_MEMBER_CUSTOMER_PROJECTION_V1 } from "./customer-collaboration";
+export { createCrmRenewalMappingReader } from "./renewal-reads";
+export { createCrmRenewalTaskParticipant, type CrmRenewalTaskApproval } from "./renewal-task";
 
 export interface CrmServiceSourceParticipant<Tx extends PlatformCoreTransaction> {
   manifest: CoreManifest; events: CoreEventRegistry; authority: AutomationEventCommitAuthority<Tx>;
@@ -83,7 +87,7 @@ export function createCrmServiceCollaboration<Tx extends PlatformCoreTransaction
   const registry = registerCoreCollaborations({ manifests: [source.manifest, input.manifest], events, actions, definitions: [definition] });
   const objects = new CollaborationObjects([source.object, input.object]), runs = new CollaborationRuns(registry, objects);
   const active = new WeakMap<Tx, { invocation: AutomationActionInvocation; action: Action; run: CollaborationRun; executing: boolean }>();
-  const store = (tx: Tx, tenantId: string) => new MysqlCrmTimelineStore(tx, tenantId, async () => { throw new Error("crm_receipt_read_only"); });
+  const store = (tx: Tx, tenantId: string) => new PostgresCrmTimelineStore(tx, tenantId, async () => { throw new Error("crm_receipt_read_only"); });
   const denied = (error: unknown): never => {
     if (error instanceof CrmError && ["denied", "not_found"].includes(error.code)) throw new ForbiddenException("CRM当前对象或字段不可读");
     throw error;
@@ -92,7 +96,7 @@ export function createCrmServiceCollaboration<Tx extends PlatformCoreTransaction
     work: (context: CrmTimelineContext) => Promise<T>): Promise<T> =>
     input.timeline.execution.join(tx, { principal: principal(actor), action, purpose, authentication: "automation" }, work).catch(denied);
   async function event(tx: Tx, tenantId: string, id: string): Promise<CoreEventEnvelope> {
-    const rows = await tx.$queryRaw<Array<{ envelope: unknown }>>`SELECT envelope FROM automation_events WHERE tenantId=${tenantId} AND id=${id}`;
+    const rows = await crmPlatformData(tx).readAutomationEvent2<Array<{ envelope: unknown }>>([tenantId, id]);
     if (rows.length !== 1) throw new ForbiddenException("协作原事件不可用");
     const value = CoreEventEnvelopeSchema.parse(parseAutomationJson(rows[0].envelope));
     if (value.tenantId !== tenantId) throw new ForbiddenException("协作原事件不属于当前租户");
@@ -171,8 +175,7 @@ export function createCrmServiceCollaboration<Tx extends PlatformCoreTransaction
         });
       },
       async readOriginalResult(tx, invocation) {
-        const links = await tx.$queryRaw<Array<{ runId: string }>>`SELECT runId FROM collaboration_steps
-          WHERE tenantId=${invocation.actor.tenantId} AND automationExecutionId=${invocation.executionId}`;
+        const links = await crmPlatformData(tx).readCollaborationSteps<Array<{ runId: string }>>([invocation.actor.tenantId, invocation.executionId]);
         const run = links[0] && await runs.read(tx, invocation.actor.tenantId, links[0].runId);
         if (!run) throw new ForbiddenException("原执行没有同源协作定位");
         return runs.withReady(tx, run, invocation, "original_receipt", async () => {
@@ -262,7 +265,7 @@ export function createCrmServiceCollaboration<Tx extends PlatformCoreTransaction
       const actor: AutomationActor = { tenantId: user.tenantId, userId: user.id, audience: "operator" };
       await assertAccess(tx, actor, purpose);
       await eventFields(tx, actor, await event(tx, user.tenantId, execution.eventId), purpose);
-      const links = await tx.$queryRaw<Array<{ runId: string }>>`SELECT runId FROM collaboration_steps WHERE tenantId=${user.tenantId} AND automationExecutionId=${id}`;
+      const links = await crmPlatformData(tx).readCollaborationSteps<Array<{ runId: string }>>([user.tenantId, id]);
       const run = links[0] && await runs.read(tx, user.tenantId, links[0].runId);
       if (run?.mapping) await objects.withPair(tx, definition, actor, { source: run.source, target: run.mapping.target }, purpose, "read", async () => undefined);
     }
@@ -279,8 +282,7 @@ export function createCrmServiceCollaboration<Tx extends PlatformCoreTransaction
       const value = await event(tx, principal.tenantId, id);
       if (value.coreId !== CRM_CORE_ID || value.type !== "service.recorded" || value.version !== 1)
         throw new ForbiddenException("不是原CRM服务记录事件");
-      const originals = await tx.$queryRaw<Array<{ fingerprint: string; receiptReference: string | null }>>`
-        SELECT fingerprint,receiptReference FROM automation_events WHERE tenantId=${principal.tenantId} AND id=${id}`;
+      const originals = await crmPlatformData(tx).readAutomationEvent3<Array<{ fingerprint: string; receiptReference: string | null }>>([principal.tenantId, id]);
       if (originals.length !== 1 || requestFingerprint(value) !== originals[0].fingerprint) throw new ForbiddenException("CRM原事件已不一致");
       await ownAuthority.confirm(tx, value, originals[0].receiptReference);
       return input.serviceReads!.withCustomer(tx, { tenantId: principal.tenantId, userId: principal.ownerUserId }, value.object.objectId, purpose, async () => {

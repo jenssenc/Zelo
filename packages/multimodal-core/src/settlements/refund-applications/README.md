@@ -16,7 +16,7 @@
 
 申请人只能撤回本人同受众的submitted/returned申请，且原退款仍须是draft。撤回不取消原退款草稿、不释放原占额；如需结束原退款意图，企业沿原财务草稿取消方法据实办理。已占用或unknown退款不能用申请撤回绕过原核实。
 
-[客户消费者](client.ts)及[官网贡献](../../../../../apps/multimodal-web/src/finance/refund-applications.ts)沿原ClientLifetime、HTTP和原号恢复：`finance-refund-applications`提交/列示，`finance-refund-application`读取单个申请并撤回本人申请。端口新增`loadApplication/prepareWithdrawal/readWithdrawalReceipt`；撤回仍使用原`withdrawCustomerRefundApplication`路由，没有新增资金接口。成功与恢复均核申请ID、原款项、企业、客户及原操作号；unknown只查询原号。申请handling展示的是当次关联快照，当前资金结果沿原款项入口读取。
+[客户消费者](client.ts)及[官网贡献](https://github.com/jenssenc/Zelo/blob/c1452a95f987e3eebc37f1a35a3ebbff4e88ee74/apps/multimodal-web/src/finance/refund-applications.ts)沿原ClientLifetime、HTTP和原号恢复：`finance-refund-applications`提交/列示，`finance-refund-application`读取单个申请并撤回本人申请。端口新增`loadApplication/prepareWithdrawal/readWithdrawalReceipt`；撤回仍使用原`withdrawCustomerRefundApplication`路由，没有新增资金接口。成功与恢复均核申请ID、原款项、企业、客户及原操作号；unknown只查询原号。申请handling展示的是当次关联快照，当前资金结果沿原款项入口读取。
 
 申请投影保留原申请依据及退回／办理说明，前后台读取同一原记录。历史列表可在同一路由以`mode=submit`核对修订后的退款草稿；已有旧版申请不遮住新版本入口，同一原草稿版本仍只有一次申请，不能换操作号绕开。新申请不覆盖旧版待处理事项，也不把退回说明当已退款证据。
 
@@ -46,4 +46,4 @@
 
 [operations.ts](operations.ts)在原Native中将唯一操作号、办理人、请求指纹及企业快照保存到原 `multimodal_operations`，申请结果单独进入 `multimodal_refund_application_receipts`；不写 `settlement_result` 或新增宽表结果列。原申请业务行、索引、独立收据与审计同事务，错误原样传回原执行边界。回读核操作、企业、申请、动作、修订、结构版本和来源时间；同号含其他领域结果拒绝。统一原号入口通过 `receiptIn` 加入同一事务，输出安全申请投影，仍核本人、当前申请及历史草稿。
 
-正式结构只取[034迁移](../../../migrations/034-refund-applications.sql)，数据版本 `0.1.33`、可读范围 `[0.1.33,0.1.34)`；旧绑定不能放行新增表查询。原 `schema.sql` 仅保留申请业务表候选原文，不是运行入口。缺列表计数／分页不一致报错，不把来源缺失当空队列。客服关闭同时核原争议与 `RefundApplicationClosureReader`；其 `complete=false` 或 `refundPending=null` 保持关闭阻断。`handled`只关联原退款当次状态，到账、取消、失败及unknown继续由原资金域和原收据判定。
+正式结构只取[034迁移](../../../migrations/001-postgres-baseline.sql)，数据版本 `0.1.33`、可读范围 `[0.1.33,0.1.34)`；旧绑定不能放行新增表查询。原 `schema.sql` 仅保留申请业务表候选原文，不是运行入口。缺列表计数／分页不一致报错，不把来源缺失当空队列。客服关闭同时核原争议与 `RefundApplicationClosureReader`；其 `complete=false` 或 `refundPending=null` 保持关闭阻断。`handled`只关联原退款当次状态，到账、取消、失败及unknown继续由原资金域和原收据判定。

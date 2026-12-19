@@ -6,7 +6,7 @@ import { Id, PlatformId } from "./enterprise-contracts";
 import { CommunicationEvent, type CommunicationAudience } from "./communications/contracts";
 import { communicationEnvelope } from "./communications/events";
 import type { CommunicationContext, CommunicationSources, CommunicationStore } from "./communications/ports";
-import type { MultimodalSqlTransaction } from "./mysql";
+import type { MultimodalSqlTransaction } from "./postgres";
 import { InvoiceRequestSchema, type InvoiceRequest } from "./invoices/contracts";
 import type { InvoiceStore } from "./invoices/ports";
 import { assertStoredInvoiceRequestSplit } from "./invoices/request-splits/integrity";

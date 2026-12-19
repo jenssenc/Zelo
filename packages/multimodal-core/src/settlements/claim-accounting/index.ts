@@ -2,7 +2,7 @@
 export * from "./contracts";
 export { ClaimAccountingService } from "./service";
 export { createClaimAccountingServices, type ClaimAccountingModuleContext, type ClaimAccountingModuleServices } from "./services";
-export { MysqlClaimAccountingRepository } from "./mysql";
+export { PostgresClaimAccountingRepository } from "./postgres";
 export { decodeIndependentClaimAccountingReceipt, createClaimAccountingOperations, type ClaimAccountingReceiptRow, type ClaimAccountingAudit } from "./operations";
 export { CLAIM_ACCOUNTING_HTTP, createClaimAccountingHttpHandlers } from "./http";
 export { claimAccountingModule } from "./module";

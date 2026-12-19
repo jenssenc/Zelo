@@ -28,7 +28,7 @@ for (const relative of ['', 'output', 'output/.tmp']) {
 process.once('exit', cleanup);
 for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.once(signal, () => { process.exitCode = code; cleanup(); process.exit(); });
 fs.mkdirSync(temporary, { recursive: true }); ownsTemporary = true;
-Object.assign(process.env, { DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/rental_os_offline',
+Object.assign(process.env, { DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline',
   AI_OFFLINE_WRITE_ROOT: temporary, AI_OFFLINE_AUDIT: path.join(temporary, 'audit.log'), TEMP: temporary, TMP: temporary });
 require(path.join(root, 'tests/fixtures/ai-native/prisma-offline-preload.cjs'));
 const rd = Module.createRequire(path.join(deps, 'offline.cjs')), ts = rd('typescript'), aliases = new Map(), loaded = new Map();
@@ -59,7 +59,7 @@ function load(file) {
   return module.exports;
 }
 const { createRentalLegacyAccessPreparation } = load(path.join(root, 'packages/rental-core/src/legacy-access-preparation.ts'));
-const { RentalMysqlAuthenticationRepository } = load(path.join(root, 'packages/rental-core/src/mysql-auth-source.ts'));
+const { RentalPostgresAuthenticationRepository } = load(path.join(root, 'packages/rental-core/src/postgres-auth-source.ts'));
 const { coreBindingScopeKey } = load(aliases.get('@rental-os/core-host'));
 const { CORE_MANAGEMENT_HTTP } = load(aliases.get('@rental-os/core-contracts'));
 const copy = value => structuredClone(value), date = new Date('2026-01-02T00:00:00Z');
@@ -143,7 +143,7 @@ function fixture() {
     try { return await read(tx); } finally { activeTransaction = undefined; }
   } };
   // 原仓储只能消费显式事务；漏传会触发缺委托而失败，不能读到 root 或另一快照。
-  const authentication = new RentalMysqlAuthenticationRepository({});
+  const authentication = new RentalPostgresAuthenticationRepository({});
   const preparation = createRentalLegacyAccessPreparation({ database, authentication });
   const grant = (stateValue = 'enabled', revision = 3) => ({ tenantId: 'tenant', coreId: 'rental', state: stateValue, revision, operationId: 'grant-original' });
   const assignment = (stateValue = 'assigned', revision = 8) => ({ tenantId: 'tenant', coreId: 'rental', userId: 'user', state: stateValue, revision, operationId: 'assignment-original' });

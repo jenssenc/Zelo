@@ -1,5 +1,5 @@
 /** 短信服务只消费根已创建的消息权威与真实宿主窄口；全部业务来源取得同一Native，缺运行或固定围栏不发送。 */
-import { multimodalNative, type MultimodalSqlTransaction } from "../../mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../../postgres";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
 import { createPublicSmsTransport } from "./platform";
 import type { PublicSmsRuntime, SmsAuthority, SmsConfigurationFence, SmsContext, SmsSecrets, SmsSources } from "./ports";

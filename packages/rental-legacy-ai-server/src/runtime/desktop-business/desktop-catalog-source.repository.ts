@@ -61,7 +61,7 @@ export class PrismaDesktopCatalogSourceRepository {
     const binding = structuredClone(value), now = new Date(time);
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(requestId) || !/^[a-f0-9]{64}$/u.test(hash)) throw unavailable();
     const rows = structuredClone(await this.db.operationLog.findMany({ where: { ...bounds(binding, now),
-      detail: { path: '$.targetId', equals: requestId } }, select, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 2 }));
+      detail: { path: ["targetId"], equals: requestId } }, select, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 2 }));
     if (rows.length !== 1) throw unavailable();
     const source = read(rows[0]!, binding, hash, now);
     if (source.state !== 'reference' || source.requestId !== requestId || now.getTime() >= Date.parse(source.observedAt) + 30000) throw unavailable();

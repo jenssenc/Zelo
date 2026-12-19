@@ -7,7 +7,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import type { createPublicAiApprovalPersistence, ApprovalEffectSource, HeldApprovalConsumptionInput } from "@rental-os/ai-native-server/approval-persistence";
 import { MultimodalError } from "../../src/contracts";
 import type { MultimodalRepository } from "../../src/service";
-import { withMultimodalNative } from "../../src/mysql";
+import { withMultimodalNative } from "../../src/postgres";
 import { compare, decimal } from "../../src/billing/decimal";
 import { positive, quantity, sumQuantity } from "../../src/transport-plans/rules";
 import { DirectLoadTargetQuery, TripSchema, WaybillCargoOptions, WaybillSchema, type Trip, type Waybill, type WaybillReceipt } from "../../src/waybills/contracts";

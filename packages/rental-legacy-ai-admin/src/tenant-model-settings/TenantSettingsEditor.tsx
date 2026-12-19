@@ -75,9 +75,8 @@ export function TenantSettingsEditor({ tenantId, identity, scope = 'workspace', 
         legacySource={!state.summary && legacy && reviewLegacy ? legacy.source : undefined}
         onModeChange={onModeChange}
         onDiscover={aiModelSettingsApi.discover}
+        renderConnection={renderConnection}
         onSave={input => session.save(input)} />}
-      {state.summary?.mode === 'tenant_managed' && renderConnection?.({ identity,
-        configurationRevision: state.summary.configRevision, disabled: state.busy || !!state.pending || !state.summary.enabled })}
     </QueryState>
   </section>;
 }

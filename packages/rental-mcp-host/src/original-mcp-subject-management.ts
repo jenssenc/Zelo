@@ -67,11 +67,11 @@ export function createOriginalMcpSubjectManagement(
         const target = Object.freeze({ userId: t.userId as string, tenantId: t.tenantId as string });
         const before = await authorize(transaction, { action: 'save', target }, abort); live();
         if (!before || before.actorId !== v.actorId || before.workspaceId !== v.workspaceId) throw unavailable();
-        const bindings = await transaction.$queryRaw<unknown[]>`SELECT subject, revision FROM mcp_oauth_subject_bindings WHERE resource = ${resource} AND userId = ${target.userId} AND tenantId = ${target.tenantId} FOR UPDATE`;
+        const bindings = await transaction.$queryRaw<unknown[]>`SELECT subject, revision FROM mcp_oauth_subject_bindings WHERE resource = ${resource} AND "userId" = ${target.userId} AND "tenantId" = ${target.tenantId} FOR UPDATE`;
         live(); if (!Array.isArray(bindings) || Object.getPrototypeOf(bindings) !== Array.prototype || bindings.length !== 1) throw unavailable();
         const bindingItem = Object.getOwnPropertyDescriptor(bindings, '0'); if (!bindingItem?.enumerable || !Object.hasOwn(bindingItem, 'value')) throw unavailable();
         const current = fields(bindingItem.value, ['subject', 'revision'], false);
-        const rows = await transaction.$queryRaw<unknown[]>`SELECT actorId, workspaceId, resource, userId, tenantId, payloadHash, resultJson FROM mcp_oauth_subject_operations WHERE operationKey = ${v.operationKey} FOR UPDATE`;
+        const rows = await transaction.$queryRaw<unknown[]>`SELECT "actorId", "workspaceId", resource, "userId", "tenantId", "payloadHash", "resultJson" FROM mcp_oauth_subject_operations WHERE "operationKey" = ${v.operationKey} FOR UPDATE`;
         live(); if (!Array.isArray(rows) || Object.getPrototypeOf(rows) !== Array.prototype || rows.length !== 1) throw unavailable();
         const item = Object.getOwnPropertyDescriptor(rows, '0'); if (!item?.enumerable || !Object.hasOwn(item, 'value')) throw unavailable();
         const row = fields(item.value, ['actorId', 'workspaceId', 'resource', 'userId', 'tenantId', 'payloadHash', 'resultJson'], false);

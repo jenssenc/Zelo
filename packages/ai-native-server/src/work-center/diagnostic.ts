@@ -38,25 +38,46 @@ export class WorkCenterDiagnostic extends PrismaTextCapabilityEvidenceReader {
   constructor(private readonly store: Db, private readonly authority: BoundAuthority, private readonly selection: Selection,
     private readonly transport: 'node_https' | 'mock', clock: () => Date) { super(store, clock); }
 
-  async choose(operationId: string): Promise<{ phase: Awaited<ReturnType<AiScopeRepository['resolveRoutingScopes']>>;
-    profile: AiProviderProfileRecord; command: SceneInput['command']; configuration: SceneInput['configuration'];
-    selection: Awaited<ReturnType<Selection['selectionForInvocation']>> }> {
+  private async readTextProfile() {
     const context = await this.authority.identities.resolve(), { tenantId, ownerId: actorId } = tenant(context);
     const selection = await this.selection.selectionForInvocation({ tenantId, actorId });
     // Platform-priced calls require an independently reviewed price and a bound
     // for this invocation. The public host currently publishes only BYOK calls.
-    if (selection.mode !== 'tenant_managed') throw unavailable();
+    if (selection.mode !== 'tenant_managed') return null;
     const scopes = await new AiScopeRepository(this.store, this.authority.identities, this.clock).resolveRoutingScopes(selection.mode);
     if (scopes.consumerScope.kind !== 'TENANT' || scopes.consumerScope.tenantId !== tenantId) throw denied();
     const profile = await new PrismaProviderProfileRepository(this.store).get(scopes.configurationScope, 'default');
-    if (!profile || profile.serviceMode !== selection.mode || profile.configRevision !== selection.revision)
-      throw unavailable();
-    checked(profile, scopes.configurationScope.id);
+    if (!profile) return null;
+    if (profile.serviceMode !== selection.mode || profile.configRevision !== selection.revision) throw unavailable();
+    return { tenantId, phase: scopes, profile, selection };
+  }
+
+  /** An observation for login navigation. It neither resolves a connection nor prepares a challenge. */
+  async preparationAvailable(tenantId: string) {
+    if (tenant(await this.authority.identities.resolve()).tenantId !== tenantId) throw denied();
+    const stored = await readStoredTenantModelConfiguration(this.store, tenantId);
+    if (!stored || !tenantModelServiceEnabled(stored) || tenantModelMode(stored) !== 'tenant_managed' || !stored.credentialsEncrypted)
+      return false;
+    const selected = await this.readTextProfile();
+    if (!selected) return false;
+    const { profile, selection } = selected;
+    if (selected.tenantId !== tenantId) throw denied();
+    if (selection.revision !== stored.revision || profile.role !== 'DEFAULT') throw unavailable();
+    return profile.enabled && profile.disabledAt === null && profile.allowedCapabilities.includes('text');
+  }
+
+  async choose(operationId: string): Promise<{ phase: Awaited<ReturnType<AiScopeRepository['resolveRoutingScopes']>>;
+    profile: AiProviderProfileRecord; command: SceneInput['command']; configuration: SceneInput['configuration'];
+    selection: Awaited<ReturnType<Selection['selectionForInvocation']>> }> {
+    const selected = await this.readTextProfile();
+    if (!selected) throw unavailable();
+    const { tenantId, phase, profile, selection } = selected;
+    checked(profile, phase.configurationScope.id);
     const command = { ...textProbeCommandSchema.parse({ operationId, profileKey: profile.profileKey,
       profileFingerprint: capabilityProfileFingerprint(profile), capability: 'text' }), capability: 'text' as const };
     const configuration = textProbeConfiguration(profile, { kind: 'tenant', tenantId });
     if (configuration.serviceMode !== 'tenant_managed') throw unavailable();
-    return { phase: scopes, profile, command, configuration, selection };
+    return { phase, profile, command, configuration, selection };
   }
 
   async verifyNative(tx: Tx, tenantId: string, value: SceneInput) {

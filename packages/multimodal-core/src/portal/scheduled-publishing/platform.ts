@@ -5,7 +5,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { AUTOMATION_TRANSACTION_OPTIONS, assertAutomationTransaction, assertCoreAutomationDelegation,
   type AutomationDatabase, type AutomationIdentityReader, type AutomationIdentityTransaction, type CoreAutomationDelegation } from "@rental-os/platform-server/automation";
 import { MultimodalError } from "../../contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { PortalContext } from "../ports";
 import { PORTAL_SCHEDULED_PUBLISH_ACTION } from "./plan";
 import type { ScheduledPublishingAuthority, ScheduledPublishingPurpose } from "./ports";

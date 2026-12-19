@@ -9,11 +9,11 @@ export function createRentalWorkSources(): readonly CoreWorkSource[] {
     { id: "pending-work", coreId: "rental", pageId: "workbench", kind: "tasks",
       label: { default: "待处理事项", translations: { "en-US": "Pending work" } },
       reads: [{ path: "/v1/workbench/todos", method: "get" }],
-      load: async ({ request, signal, offset, limit, canOpen }) => {
+      load: async ({ request, signal, offset, limit, canOpen, locale }) => {
         const result = await request<RentalWorkbenchTodos>("/v1/workbench/todos", { signal });
         const items: CoreWorkItem[] = result.items.flatMap(item => {
           const to = item.workOrderId ? rentalWorkOrderLocation(item.workOrderId) : item.orderId ? rentalOrderLocation(item.orderId) : undefined;
-          return to && canOpen(to) ? [{ id: item.id, title: item.title, description: [item.orderNo, item.description].filter(Boolean).join(" · "), to }] : [];
+          return to && canOpen(to) ? [{ id: item.id, title: item.title, description: [item.orderNo, item.description?.replace(/\bappearance_damage\b/g, locale === "en-US" ? "Appearance damage" : "外观损伤")].filter(Boolean).join(" · "), to }] : [];
         });
         return { items: items.slice(offset, offset + limit), hasMore: offset + limit < items.length };
       } },

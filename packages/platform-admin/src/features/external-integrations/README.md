@@ -2,7 +2,7 @@
 
 ## 租户第三方登录
 
-宿主选装 `FederationSettingsPage`、`FederationLoginPage`、`EnterpriseAccountPage`，并给唯一浏览器会话启用 `federation`。将前者传入原应用的 `federationSettingsPage`，在 `/settings/social-login` 提供独立管理入口；另外两项沿下方示例传入。设置页在原租户集成管理权限下提供Google、Apple、微信网站登录及GitHub参数和启停；最多启用三种，每种一个应用。企业OIDC/SAML单独管理。普通成员通过“登录账号绑定”证明已有本地账号，不需要管理配置的权限。
+宿主选装 `FederationSettingsPage`、`FederationLoginPage`、`EnterpriseAccountPage`，并给唯一浏览器会话启用 `federation`。将前者传入原应用的 `federationSettingsPage`，在“账号权限 → 登录设置”（`/settings/social-login`）提供管理员入口；另外两项沿下方示例传入。设置页在原租户集成管理权限下提供Google、Apple、微信网站登录及GitHub参数和启停；最多启用三种，每种一个应用。企业OIDC/SAML单独管理。普通成员通过“账号菜单 → 个人中心 → 登录方式”证明已有本地账号，不需要管理配置的权限；该个人入口只在实际装配 `enterpriseAccountPage` 且当前为已验证租户成员时显示，不再占用业务导航。
 
 只有带租户编码的URL显示该租户实际启用的社交按钮；通用登录页保留密码登录，不显示预览占位按钮。回调返回固定租户登录页，显式完成一次票据交换；失败不清除另一现有会话，不自动重试。延迟返回、取消、切账号和宿主销毁均不能接纳旧身份；已获得的孤儿回执沿原注销撤销。配置表单、按钮状态、错误提示和容器均使用底座UI/token。
 

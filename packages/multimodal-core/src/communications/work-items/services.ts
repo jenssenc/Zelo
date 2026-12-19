@@ -3,8 +3,8 @@ import { MultimodalError } from "../../contracts";
 import { MultimodalService, type MultimodalExecution } from "../../service";
 import { createMultimodalReportingSources } from "../../finance-reporting-sources";
 import { readReportingReferenceIn } from "../../reporting/references";
-import { createMysqlEventNatives } from "./natives";
-import { createMysqlEventRecords } from "./mysql";
+import { createPostgresEventNatives } from "./natives";
+import { createPostgresEventRecords } from "./postgres";
 import { MultimodalEventConsumerService } from "./service";
 import type { EventNatives, EventServices } from "./ports";
 
@@ -17,8 +17,8 @@ export function createEventConsumerSources(core: MultimodalService, natives: Eve
   }) } };
 }
 
-export function createMysqlEventConsumerServices(input: { execution: MultimodalExecution; core: MultimodalService; clock?: () => Date }) {
-  const natives = createMysqlEventNatives(), records = createMysqlEventRecords(natives);
+export function createPostgresEventConsumerServices(input: { execution: MultimodalExecution; core: MultimodalService; clock?: () => Date }) {
+  const natives = createPostgresEventNatives(), records = createPostgresEventRecords(natives);
   const sources = createEventConsumerSources(input.core, natives);
   return { eventConsumers: new MultimodalEventConsumerService(input.execution, records, sources, input.clock), natives };
 }

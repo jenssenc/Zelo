@@ -135,9 +135,9 @@ export function composeCategoryModelHost(input: {
     const access = await originals.access(), taskAccess = aiTaskAccessFromContext(access.context, ref.taskId, clock());
     let attempted = false;
     try { await input.db.$transaction(async tx => {
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${access.owner.scopeId} AND id = ${ref.taskId} FOR UPDATE`);
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${access.owner.scopeId} AND taskId = ${ref.taskId} AND id = ${ref.runId} FOR UPDATE`);
-      await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE scopeId = ${access.owner.scopeId} AND sceneCode = ${CATEGORY_PROPOSAL_SCENE} AND sceneVersion = ${initial.sceneVersion} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${access.owner.scopeId} AND id = ${ref.taskId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${access.owner.scopeId} AND "taskId" = ${ref.taskId} AND id = ${ref.runId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE "scopeId" = ${access.owner.scopeId} AND "sceneCode" = ${CATEGORY_PROPOSAL_SCENE} AND "sceneVersion" = ${initial.sceneVersion} FOR UPDATE`);
       const task = await tx.aiTask.findFirst({ where: taskAccess.where }), run = await tx.aiRun.findFirst({ where: { scopeId: access.owner.scopeId, taskId: ref.taskId, id: ref.runId } });
       if (!task || !run || task.scopeId !== access.owner.scopeId || task.inputRef !== stored.row.id || task.inputHash !== stored.row.contentHash
         || task.scopeKind !== 'PLATFORM' || task.ownerKind !== 'SAAS_ADMIN' || task.ownerId !== access.owner.ownerId || task.audience !== 'OPERATOR'

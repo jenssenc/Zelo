@@ -1,17 +1,17 @@
 /** 报告、内容作业及原Task共用Native登记；业务权限由原上下文独立核验，不创建作业或授权。 */
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { assertAutomationTransaction, type AutomationDatabase, type AutomationIdentityReader,
   type AutomationIdentityTransaction } from "@rental-os/platform-server/automation";
 import { MultimodalError } from "./contracts";
-import { createMysqlMultimodalRepository, createMysqlMultimodalExecution, lockMultimodalTenant,
-  type MultimodalSqlTransaction } from "./mysql";
+import { createPostgresMultimodalRepository, createPostgresMultimodalExecution, lockMultimodalTenant,
+  type MultimodalSqlTransaction } from "./postgres";
 import type { MultimodalAccess } from "./service";
 import type { PublishingContext } from "./communications/publishing/ports";
-import { createMysqlReportJobNatives } from "./communications/report-jobs/natives";
+import { createPostgresReportJobNatives } from "./communications/report-jobs/natives";
 import type { ReportJobPurpose } from "./communications/report-jobs/ports";
 
 /** 窄仓储只保留SQL合同；本表仅在原数据库回调存活时把同一引用收窄回宿主的实际Native类型。 */
@@ -49,7 +49,7 @@ export function createReportJobNativeSource<Native extends MultimodalSqlTransact
       finally { binding.active = false; }
     });
   };
-  const natives = createMysqlReportJobNatives<Native>({ nativeIn: async native => current.get(native) });
+  const natives = createPostgresReportJobNatives<Native>({ nativeIn: async native => current.get(native) });
   return { database, natives, nativeIn: async (native: MultimodalSqlTransaction) => current.get(native), withNativeIn };
 }
 
@@ -58,7 +58,7 @@ export function createReportCoreContext<Native extends MultimodalSqlTransaction 
   identities: AutomationIdentityReader<Native>;
   accessForUser(native: Native, user: SystemUserRow, purpose: "business" | "original_receipt",
     audience: "operator", permission: "messages:read" | "messages:manage"): Promise<ReportCoreCurrentAccess>;
-  original: Pick<Parameters<typeof createMysqlMultimodalExecution<Native>>[1], "audit" | "event" | "publishingEvent">;
+  original: Pick<Parameters<typeof createPostgresMultimodalExecution<Native>>[1], "audit" | "event" | "publishingEvent">;
 }) {
   return async function withContextIn<T>(native: Native, user: SystemUserRow, purpose: ReportJobPurpose,
     work: (context: PublishingContext) => Promise<T>): Promise<T> {
@@ -68,7 +68,7 @@ export function createReportCoreContext<Native extends MultimodalSqlTransaction 
     const actor = { tenantId: user.tenantId, userId: user.id }, writable = purpose === "execute";
     const permission = purpose === "read_original_result" ? "messages:read" : "messages:manage";
     const currentAccess = async () => {
-      const currentUser = await input.identities.findUserByIdInMysqlTransaction(actor.userId, native);
+      const currentUser = await input.identities.findUserByIdInPostgresTransaction(actor.userId, native);
       if (!currentUser || currentUser.id !== actor.userId || currentUser.tenantId !== actor.tenantId
         || user.id !== actor.userId || user.tenantId !== actor.tenantId)
         throw new MultimodalError("denied", "报告原委托账号或租户已变化");
@@ -81,7 +81,7 @@ export function createReportCoreContext<Native extends MultimodalSqlTransaction 
     };
     const access = await currentAccess(), principal = access.principal, fingerprint = requestFingerprint(access);
     await lockMultimodalTenant(native, actor.tenantId, writable);
-    const store = createMysqlMultimodalRepository(native, actor.tenantId, writable, {
+    const store = createPostgresMultimodalRepository(native, actor.tenantId, writable, {
       audit: receipt => input.original.audit(native, receipt),
       append: event => {
         if (!input.original.event) throw new MultimodalError("state_conflict", "报告原消息事件参加者未装配");

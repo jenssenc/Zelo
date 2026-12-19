@@ -34,7 +34,7 @@ export function createFinanceNotificationParticipant(publishing: Pick<Multimodal
       const original = OriginalNotificationInput.parse({ version: "multimodal-notification-send-1", command, preview: view.preview });
       return { original, fingerprint: requestFingerprint(original), manualEntry: financeManualEntry("multimodal.notification.send", principal, command, original) };
     },
-    /** call只能由原createMysqlPublishingApprovedCall与真实attachEffect构造，不接受HTTP或模型approved字段。 */
+    /** call只能由原createPostgresPublishingApprovedCall与真实attachEffect构造，不接受HTTP或模型approved字段。 */
     async execute(principal: CorePrincipal, call: PublishingApprovedCall) {
       operator(principal); const context = call.context;
       if (!validateAiLeafSchemaValue(AI_EXECUTION_CONTEXT_SCHEMAS.AiExecutionContext, context, AI_EXECUTION_CONTEXT_SCHEMAS)

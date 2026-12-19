@@ -88,8 +88,8 @@ export async function lockRetentionSourceScope(tx: Prisma.TransactionClient,
   if (!row || !retentionId(row.id) || row.kind !== 'WORKSPACE'
     || row.tenantId !== owner.tenantId || row.workspaceId !== owner.workspaceId) throw unavailable();
   const locks = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM ai_scopes
-    WHERE id = ${row.id} AND kind = 'workspace' AND tenantId = ${owner.tenantId}
-    AND workspaceId = ${owner.workspaceId} FOR UPDATE`);
+    WHERE id = ${row.id} AND kind = 'workspace' AND "tenantId" = ${owner.tenantId}
+    AND "workspaceId" = ${owner.workspaceId} FOR UPDATE`);
   if (!Array.isArray(locks) || locks.length !== 1 || locks[0].id !== row.id) throw unavailable();
   return { scopeId: row.id, owner };
 }
@@ -181,7 +181,7 @@ export async function inspectRetentionSource(tx: Prisma.TransactionClient, scope
     let attachmentDocument: string | null = null;
     if (kind === 'attachment') {
       const asset = await tx.fileAsset.findFirst({ where: { id: resourceId, tenantId: owner.tenantId,
-        businessModule: 'ai-native', businessType: 'ai_knowledge_document', metadata: { path: '$.workspaceId', equals: owner.workspaceId } }, select: { businessId: true } });
+        businessModule: 'ai-native', businessType: 'ai_knowledge_document', metadata: { path: ["workspaceId"], equals: owner.workspaceId } }, select: { businessId: true } });
       attachmentDocument = asset?.businessId ?? null;
     }
     let held = false;

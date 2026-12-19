@@ -2,10 +2,12 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { EnterpriseSchema, PlatformId, type Enterprise } from "../../enterprise-contracts";
 import { MultimodalError } from "../../contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import { decodeMultimodalOperationIndex, saveMultimodalOperationIndex, type MultimodalOperationIndexRow } from "../../operation-index";
 import { SmsReceipt } from "./contracts";
 import type { SmsOperations, StoredSmsReceipt } from "./ports";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 /** 根原操作查询可按这些独立别名加入同一LEFT JOIN，不能复用其他领域的action/result别名。 */
 export interface SmsReceiptRow extends MultimodalOperationIndexRow {
@@ -78,17 +80,17 @@ export function createSmsOperations(tx: MultimodalSqlTransaction, tenantId: stri
   return {
     async operation(id) {
       SmsReceipt.shape.operationId.parse(id);
-      const rows = await tx.$queryRaw<SmsReceiptRow[]>`SELECT operation_row.tenant_id AS operationTenantId,operation_row.operation_id AS operationId,
-        operation_row.actor_id AS actorId,operation_row.request_sha256 AS fingerprint,operation_row.enterprise_id AS enterpriseId,
-        operation_row.enterprise_snapshot AS result,operation_row.storage_kind AS storageKind,
-        receipt_row.tenant_id AS smsTenantId,receipt_row.operation_id AS smsOperationId,receipt_row.enterprise_id AS smsEnterpriseId,
-        receipt_row.actor_id AS smsActorId,receipt_row.fingerprint AS smsFingerprint,receipt_row.target_id AS smsTargetId,
-        receipt_row.event_id AS smsEventId,receipt_row.action AS smsAction,receipt_row.audience AS smsAudience,
-        receipt_row.delivery_count AS smsDeliveryCount,receipt_row.deliveries_sha256 AS smsDeliveriesHash,
-        receipt_row.schema_version AS smsSchemaVersion,receipt_row.recorded_at AS smsRecordedAt,receipt_row.result_json AS smsResult
-        FROM multimodal_operation_index operation_row LEFT JOIN multimodal_sms_delivery_receipts receipt_row
+      const rows = await tx.$queryRaw<SmsReceiptRow[]>(mmSql`SELECT operation_row.tenant_id AS "operationTenantId",operation_row.operation_id AS "operationId",
+        operation_row.actor_id AS "actorId",operation_row.request_sha256 AS fingerprint,operation_row.enterprise_id AS "enterpriseId",
+        operation_row.enterprise_snapshot AS result,operation_row.storage_kind AS "storageKind",
+        receipt_row.tenant_id AS "smsTenantId",receipt_row.operation_id AS "smsOperationId",receipt_row.enterprise_id AS "smsEnterpriseId",
+        receipt_row.actor_id AS "smsActorId",receipt_row.fingerprint AS "smsFingerprint",receipt_row.target_id AS "smsTargetId",
+        receipt_row.event_id AS "smsEventId",receipt_row.action AS "smsAction",receipt_row.audience AS "smsAudience",
+        receipt_row.delivery_count AS "smsDeliveryCount",receipt_row.deliveries_sha256 AS "smsDeliveriesHash",
+        receipt_row.schema_version AS "smsSchemaVersion",receipt_row.recorded_at AS "smsRecordedAt",receipt_row.result_json AS "smsResult"
+        FROM "multimodal_operation_index" operation_row LEFT JOIN "multimodal_sms_delivery_receipts" receipt_row
           ON receipt_row.tenant_id=operation_row.tenant_id AND receipt_row.operation_id=operation_row.operation_id
-        WHERE operation_row.tenant_id=${tenantId} AND operation_row.operation_id=${id}`;
+        WHERE operation_row.tenant_id=${tenantId} AND operation_row.operation_id=${id}`);
       if (rows.length > 1) throw new Error("短信原操作索引重复");
       if (!rows.length) return { status: "absent" };
       const receipt = decodeIndependentSmsReceipt(tenantId, id, rows[0]);
@@ -109,11 +111,11 @@ export function createSmsOperations(tx: MultimodalSqlTransaction, tenantId: stri
       await saveMultimodalOperationIndex(tx, tenantId, "sms_delivery", {
         operationId: receipt.operationId, actorId, fingerprint, enterpriseId: receipt.enterpriseId, enterprise
       });
-      const saved = await tx.$executeRaw`INSERT INTO multimodal_sms_delivery_receipts
+      const saved = await tx.$executeRaw(mmSql`INSERT INTO "multimodal_sms_delivery_receipts"
         (tenant_id,operation_id,enterprise_id,actor_id,fingerprint,target_id,event_id,action,audience,delivery_count,deliveries_sha256,schema_version,recorded_at,result_json)
         VALUES (${tenantId},${receipt.operationId},${receipt.enterpriseId},${actorId},${fingerprint},${receipt.communications.id},${receipt.communications.eventId},
           ${receipt.communications.action},${receipt.communications.actorAudience},${receipt.communications.deliveries.length},
-          ${requestFingerprint(receipt.communications.deliveries)},${1},${new Date()},${JSON.stringify(receipt)})`;
+          ${requestFingerprint(receipt.communications.deliveries)},${1},${new Date()},CAST(${JSON.stringify(receipt)} AS JSONB))`);
       if (saved !== 1) throw new Error("短信独立收据未完整保存");
       await original.audit(tx, stored);
     }

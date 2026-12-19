@@ -1,17 +1,32 @@
 /** T22只消费原saveDraft窄口；核同次输入、主体及未发送收据后返回原引用，不发送或新开事务。 */
-import type { z } from "zod";
+import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { ContentDraftInput, FinanceDraftReference } from "../../../ai/finance-supervision/contracts";
-import { MultimodalError } from "../../contracts";
+import { Id, MultimodalError, Revision } from "../../contracts";
 import type { MultimodalSupportReplyDraftService } from "./service";
 import { SupportReplyDraftReceipt } from "./contracts";
 import { supportReplyContentHash } from "./rules";
-// 按 FinanceSupportReplyDrafts 的原输入/返回 schema 推导，避免 Core 反向依赖 TaskRegisteredExecutor 实现。
-type SupportReplyInput = Extract<z.infer<typeof ContentDraftInput>, { category: "support_reply" }>;
+const SupportReplyInputSchema = z.object({
+  operationId: Id,
+  category: z.literal("support_reply"),
+  enterpriseId: Id.nullable(),
+  source: z.object({ kind: z.literal("support"), id: Id, revision: Revision }).strict(),
+  text: z.string().trim().min(1).max(2000),
+  evidence: z.string().trim().min(1).max(1000),
+  visibility: z.enum(["shared", "internal"])
+}).strict();
+const SupportReplyDraftReferenceSchema = z.object({
+  operationId: Id,
+  recordId: Id,
+  revision: Revision,
+  state: z.literal("draft"),
+  sourceVersion: z.string().min(1).max(128),
+  receiptReference: z.string().min(1).max(191)
+}).strict();
+type SupportReplyInput = z.infer<typeof SupportReplyInputSchema>;
 export function createFinanceSupportReplyDrafts(service: Pick<MultimodalSupportReplyDraftService, "saveDraft">) {
   return {
-    async saveDraft(principal: CorePrincipal, input: SupportReplyInput): Promise<z.infer<typeof FinanceDraftReference>> {
-      const value = ContentDraftInput.parse(input);
+    async saveDraft(principal: CorePrincipal, input: SupportReplyInput): Promise<z.infer<typeof SupportReplyDraftReferenceSchema>> {
+      const value = SupportReplyInputSchema.parse(input);
       if (principal.audience !== "operator" || value.category !== "support_reply") throw new MultimodalError("denied", "仅原客服权限可准备答复草稿");
       const { tenantId, subjectId, audience } = principal;
       const command = { operationId: value.operationId, expectedRevision: 0,
@@ -29,7 +44,7 @@ export function createFinanceSupportReplyDrafts(service: Pick<MultimodalSupportR
         || result.actorAudience !== audience || result.caseId !== value.source.id || result.caseRevision !== value.source.revision
         || result.action !== "save" || result.revision !== expectedRevision || result.contentHash !== contentHash)
         throw new MultimodalError("state_conflict", "原客服草稿收据与本次来源、内容或版本不一致，请按原操作号核对");
-      return FinanceDraftReference.parse({ operationId: receipt.operationId, recordId: result.id,
+      return SupportReplyDraftReferenceSchema.parse({ operationId: receipt.operationId, recordId: result.id,
         revision: result.revision, state: result.state, sourceVersion: result.sourceVersion,
         receiptReference: `multimodal:operation:${receipt.operationId}` });
     }

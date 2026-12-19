@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { Body, Controller, Header, HttpCode, Inject, Post, Req } from '@nestjs/common';
 import type { IncomingMessage } from 'node:http';
-import { AI_CONVERSATION_HTTP_DRAFT } from '@rental-os/shared';
+import { AI_CONVERSATION_HTTP_DRAFT, type AiTaskModelObservationQueryDraft } from '@rental-os/shared';
 import { runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { captureRentalInternalAuthority } from '@rental-os/rental-core/application-internal-authority';
 import { AiTaskRepositoryError } from './ai-task.repository';
@@ -18,6 +18,9 @@ import type { composeRequestBoundOriginalTaskRecoveryReaders } from './scenes/re
 import type { composeAiWorkbenchDisplayRequests } from './workbench-display.application';
 import type { composeWorkbenchModelControlRequests } from './workbench-model-control.application';
 import { readConversationTaskResult } from './conversation-task-result.reader';
+import type { TenantIntegrationService } from '@rental-os/platform-server/tenant-integration';
+import type { AiConversationFileObservationDraft } from '@rental-os/platform-contracts/ai-original-result';
+import type { ConversationFileDownloadAudit } from './conversation-draft-files';
 
 type Request = { headers: { authorization?: unknown } } & Partial<Pick<IncomingMessage, 'aborted' | 'once' | 'removeListener'>>;
 type Action = keyof typeof AI_CONVERSATION_HTTP_DRAFT.operations;
@@ -26,8 +29,13 @@ export function composeAiConversationRequests(dependencies: Omit<AiOriginalScene
   observations?: Pick<ReturnType<typeof composeRequestBoundOriginalTaskRecoveryReaders>, 'readModelResult'>,
   display?: ReturnType<typeof composeAiWorkbenchDisplayRequests>,
   modelControls?: ReturnType<typeof composeWorkbenchModelControlRequests>,
-  taskResults?: { read(request: Request, value: { taskId: string; resultId: string }, signal?: AbortSignal): Promise<unknown> }) {
-  return { async consume(request: Request, action: Action, value: unknown, signal?: AbortSignal) {
+  taskResults?: { read(request: Request, value: AiTaskModelObservationQueryDraft, signal?: AbortSignal): Promise<unknown> },
+  draftFiles?: () => Pick<TenantIntegrationService, 'runtimeConfig' | 'assertEnabledInTransaction'>,
+  downloadAudit?: ConversationFileDownloadAudit) {
+  const filesPublished = enabled && typeof draftFiles === 'function';
+  const fileDownloads = filesPublished && typeof downloadAudit === 'function';
+  const browserFilePorts = Object.freeze({ draftFiles: filesPublished, fileDownloads, originalFiles: fileDownloads });
+  async function consume(request: Request, action: Action, value: unknown, signal?: AbortSignal) {
     if ((!enabled && action !== 'model-control-read') || 'credentials' in dependencies) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
     if (!Object.hasOwn(AI_CONVERSATION_HTTP_DRAFT.operations, action)) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
     const contract = AI_CONVERSATION_HTTP_DRAFT.operations[action], header = request?.headers?.authorization;
@@ -56,12 +64,45 @@ export function composeAiConversationRequests(dependencies: Omit<AiOriginalScene
           return { authorization: header, audience: 'operator' as const, requestId };
         } } };
         const root = composeAiOriginalScenes(input), app = new AiConversationRepository(input, root.requests), supplied = structuredClone(command);
+        if (action === 'file-history') {
+          if (!active || !selected || !draftFiles) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+          const query = conversationCommand('AiConversationOriginalFilesReadDraft', supplied);
+          const result = await app.originalFiles(query);
+          if (!active) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+          return conversationResponse(action, result, query);
+        }
+        if (action === 'file-download') {
+          if (!active || !selected || !draftFiles || !downloadAudit) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+          const query = conversationCommand('AiConversationFileDownloadDraft', supplied), integrations = draftFiles();
+          if (!integrations) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+          const receipt = await app.downloadAttachment(query, integrations, downloadAudit);
+          if (!active) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+          return conversationResponse(action, receipt, query);
+        }
+        if (action === 'file-begin' || action === 'file-read' || action === 'file-complete') {
+          if (!active || !selected || !draftFiles) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+          const integrations = draftFiles();
+          if (!integrations) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+          const query = conversationCommand(AI_CONVERSATION_HTTP_DRAFT.operations[action].request, supplied);
+          const receipt = action === 'file-read'
+            ? await app.readDraftFileReceipt(query as Parameters<typeof app.readDraftFileReceipt>[0], integrations)
+            : await (async () => {
+              const files = await app.filesForDraft(query, integrations);
+              return 'fileName' in query ? files.begin(query)
+                : files.complete(query as Parameters<typeof files.complete>[0]);
+            })();
+          if (!active) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+          return conversationResponse(action, { draftVersion: query.draftVersion, conversationId: query.conversationId,
+            admissionKey: query.admissionKey, expectedRevision: query.expectedRevision, receipt } satisfies AiConversationFileObservationDraft, query);
+        }
         if (action === 'task-result') {
           if (!taskResults || !modelControls) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
-          const result = await readConversationTaskResult(input, conversationCommand('AiConversationTurnReferenceDraft', supplied), {
+          const query = conversationCommand('AiConversationTaskResultReadDraft', supplied);
+          const reference = { draftVersion: query.draftVersion, conversationId: query.conversationId, admissionKey: query.admissionKey };
+          const result = await readConversationTaskResult(input, reference, {
             result: query => taskResults.read(request, query, signal),
             lineage: query => modelControls.readLineage(request, query, signal),
-          });
+          }, { includeModel: query.includeModel, includeLiveText: query.includeLiveText });
           return conversationResponse(action, result, command);
         }
         const result = action === 'archive' || action === 'delete' ? await app.mutate(supplied, action)
@@ -79,20 +120,27 @@ export function composeAiConversationRequests(dependencies: Omit<AiOriginalScene
       };
       // Selected requests already carry the original HTTP Guard's owning store.
       // Resource guards retain their one-use return bridge; legacy hosts keep isolation.
+      // Platform file completion owns its short storage and freeze calls. The
+      // HTTP abort window still bounds the wait and closes future authority.
+      if (action === 'file-complete') return await consume();
       return await waitForTaskApplicationDependency(() => selected ? consume() : runWithRequestIdentity({}, consume), contract.write, signal);
     } finally { close(); signal?.removeEventListener('abort', close); }
-  } };
+  }
+  return { consume, browserFilePorts };
 }
 @Controller(AI_CONVERSATION_HTTP_DRAFT.basePath)
 export class AiConversationController {
   constructor(@Inject(AI_CONVERSATION_REQUESTS) private readonly requests: ReturnType<typeof composeAiConversationRequests>) {}
   private call(request: Request, action: Action, value: unknown) {
     return respondAiScene(() => withRequestAbort(request, signal => this.requests.consume(request, action, value, signal),
-      { maxWaitMs: action === 'model-control' ? 120000 : 15000 }),
-      action === 'admit' ? 'read_original_admission' : 'read_original_operation');
+      { maxWaitMs: action === 'model-control' ? 120000 : action === 'file-complete' ? 60000 : 15000 }),
+      action === 'admit' ? 'read_original_admission' : action === 'file-begin' || action === 'file-complete'
+        ? 'read_original_file_receipt' : 'read_original_operation');
   }
   @Post('create') @HttpCode(200) @Header('Cache-Control', 'no-store')
   create(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'create', value); }
+  @Post('models') @HttpCode(200) @Header('Cache-Control', 'no-store')
+  models(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'models', value); }
   @Post('read') @HttpCode(200) @Header('Cache-Control', 'no-store')
   read(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'read', value); }
   @Post('list') @HttpCode(200) @Header('Cache-Control', 'no-store')
@@ -107,6 +155,16 @@ export class AiConversationController {
   admit(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'admit', value); }
   @Post('admission') @HttpCode(200) @Header('Cache-Control', 'no-store')
   admission(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'admission', value); }
+  @Post('file-begin') @HttpCode(200) @Header('Cache-Control', 'no-store')
+  fileBegin(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'file-begin', value); }
+  @Post('file-read') @HttpCode(200) @Header('Cache-Control', 'no-store')
+  fileRead(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'file-read', value); }
+  @Post('file-complete') @HttpCode(200) @Header('Cache-Control', 'no-store')
+  fileComplete(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'file-complete', value); }
+  @Post('file-history') @HttpCode(200) @Header('Cache-Control', 'no-store')
+  fileHistory(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'file-history', value); }
+  @Post('file-download') @HttpCode(200) @Header('Cache-Control', 'no-store')
+  fileDownload(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'file-download', value); }
   @Post('turns') @HttpCode(200) @Header('Cache-Control', 'no-store')
   turns(@Req() request: Request, @Body() value: unknown) { return this.call(request, 'turns', value); }
   @Post('release') @HttpCode(200) @Header('Cache-Control', 'no-store')

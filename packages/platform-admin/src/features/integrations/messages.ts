@@ -1,5 +1,9 @@
 /** 公共集成目录与原配置表单文案；仅翻译展示，不改供应商标识或租户数据。 */
 export const integrationMessages: Readonly<Record<string, string>> = {
+  "存在未保存的配置，请先保存再测试连接。": "Save your configuration changes before testing the connection.",
+  "此服务配置不在当前可用目录中。": "This service configuration is not available in the current catalogue.",
+  "返回服务目录": "Return to the service catalogue",
+  "正在处理，请稍后再试": "An operation is in progress. Please wait.",
   "短信": "SMS",
   "支付": "Payment",
   "服务端配置已变更，请重新打开本页核对后再保存": "The saved configuration changed. Reopen this page and review it before saving.",

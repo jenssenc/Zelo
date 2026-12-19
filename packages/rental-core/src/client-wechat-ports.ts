@@ -3,9 +3,9 @@ import type { PrismaClient } from "@prisma/client";
 import type { SecretBox } from "@rental-os/platform-server/secret-box";
 import type { PlatformOperationLogService } from "@rental-os/platform-server/operation-log";
 import type { WechatMiniProgramAdapter } from "@rental-os/platform-server/integration-wechat";
-import type { CustomerRegistrationService } from "./mysql-customer-registration";
-import type { SharedCustomerRepository } from "./mysql-customer-master";
-import type { ClientAuthService } from "./mysql-client-auth";
+import type { CustomerRegistrationService } from "./postgres-customer-registration";
+import type { SharedCustomerRepository } from "./postgres-customer-master";
+import type { ClientAuthService } from "./postgres-client-auth";
 export type { RentalCustomerBusinessGate } from "./client-session-ports";
 
 export type RentalClientWechatStorage = Pick<PrismaClient,

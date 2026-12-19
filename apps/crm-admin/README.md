@@ -1,24 +1,28 @@
 # CRM 管理端宿主
 
+普通同仓开发预览按当前可用的客户页和运输计划页提供销售续租、延误跟进的目标示例。进入岗位助手的「持续委托」可填写或清除本人会话内的条件草稿。范例不代表已有客户与订单关联、模型授权或事件订阅，不能自动创建客户待办或更改运输安排。
+
 同仓开发从 Zelo 根运行 `npm run dev:prepare`、`npm run dev`；5175 为当前源码 HMR。原 `rental-collaboration` 模式继续服务完整固定包，新增 `monorepo` 只接受显式本机 serve 和本树开发回执。底座统一 Shell/token，Core 仅贡献获权页面。
 
 开发热更新复用同一浏览器会话与 React root，并释放旧 Router 的监听，页面工厂更新传到入口时不会再创建第二份会话或挂载根。会话工厂或配置变化才释放旧本地会话实例并重新创建，仍通过原服务端核权；移除入口时清理 root、Router 和会话。普通页面组件沿 React Fast Refresh，宿主／页面工厂重建可能重置局部表单状态，不会自动提交业务。生产构建没有 HMR 状态。
 
 本应用默认选择独立 CRM Core。登录、公共设置、侧栏、面包屑、主题、会话、HTTP 客户端和查询缓存由 `@rental-os/platform-admin` 提供，CRM 配置、客户、服务记录和跟进页从 `@rental-os/crm-core/admin` 装配。业务规则与授权仍由 CRM API 和公共身份服务裁定。
 
-显式 `build:collaboration` / `dev:collaboration` 选择 `rental-collaboration` 模式，核同一次 Rental＋CRM 完整包和部署锁，挂载原自动化页与跨Core关联/步骤页。此模式只读进程配置、不读取环境文件；必须显式提供 `API_PROXY_TARGET` 指向[原双Core宿主](../crm-api/README.md#可选-rental-服务协作)，缺失即拒绝启动，不回落默认API端口。它不安装模型、不自动启用规则，也不把单CRM页面证据当作双Core业务通过。
+显式 `build:collaboration` / `dev:collaboration` 选择 `rental-collaboration` 模式，按同一部署锁选择 Rental＋CRM、Rental＋多式联运或三 Core 的完整包，挂载原自动化页与业务协作页。Web 必须与[组合 API 宿主](../crm-api/README.md#可选-rental-服务协作)支持并选用的组合一致，单独通过 Web 构建不开放服务端组合。此模式只读进程配置、不读取环境文件；必须显式提供 `API_PROXY_TARGET` 指向同一 API，缺失即拒绝启动，不回落默认API端口。它不安装模型、不自动启用规则，也不把单 CRM 页面证据当作组合业务通过。
 
-协作模式可在同一部署锁中显式加入`multimodal`。Vite核对正式后台出口，通过虚拟清单模块导入其页面贡献，使用当前唯一Shell、会话、请求和查询缓存；未选中不导入多式联运页面。源码模式沿原`dev:prepare`回执和同树出口，监听其合同、后端及迁移输入。页面可见性仍来自当前租户授权、成员分配及服务端目录，装配不能代替开通。
+组合模式中的 CRM 和多式联运都按实际部署锁加载。Vite 对每个选中 Core 核完整包及正式后台出口，通过虚拟模块导入其页面贡献，并按锁中顺序登记；未选中 CRM 时不解析 CRM 包、不导入其页面／工作来源，也不预构建其合同。源码模式的别名和扫描同样按原 `dev:prepare` 回执选择，回执必须与锁的 Core 集合和版本一致。宿主使用唯一 Shell、会话、请求和查询缓存；页面可见性仍来自当前租户授权、成员分配及服务端目录，装配不能代替开通。依赖声明中的 CRM 改为与 Rental、多式联运相同的可选 peer；选择独立 CRM 或含 CRM 的组合时仍须安装锁定的正式 CRM 包。
 
 ## 装配入口
 
+- [组合后台](src/rental-collaboration-main.tsx)使用同版本 `@rental-os/ai-native-admin`。企业管理员从「平台管理 → AI 与助手 → 供应商与模型」进入 `/settings/ai`，SaaS 管理员从「AI 服务 → 平台 AI 配置」进入 `/platform/ai`。入口独立于当前展开的业务菜单。普通组合的企业页可经[单次模型目录读取](../../packages/ai-native-admin/README.md#directory-only)检查供应商返回的候选。平台侧仅准备非敏感参数。两者均不读取旧连接、不保存、不启用模型或发起推理。
+- 组合后台使用同一监督器提供的 `RENTAL_AI_MODE=enabled` 和已核包的 `entries.ai` 共同选择正式入口。普通升级中即使包已含该入口，仍保留目录读取页。实际 AI 组合不提供演示聊天。企业链接沿原经营空间的登记页、权限、当前容器与接口复核，平台侧沿原配置与财务服务。服务未安装、无法读取和未配置是三种不同状态。普通组合不能通过改 URL 或手工改清单切换成正式服务。独立 CRM 不加载这组页面。
 - [main.tsx](src/main.tsx)：注册 CRM 页面贡献，并创建唯一公共浏览器会话与后台应用。当前 Core 提供客户、企业联系人、联系偏好、共享、商机、活动、待办、线索、本人线索联系点及转化预览、配置页面；宿主不复制页面或业务实现。
-- [vite.config.ts](vite.config.ts)：读取显式部署锁，经 `requireCorePackagePin` 核对实际安装标准包的身份、版本、源码来源及完整摘要，再把清单交给前端。默认只接受单 `crm`；显式 `rental-collaboration` 模式接受固定 Rental＋CRM 双 Core，仍拒绝未接入的数据能力。同时确认 npm 的后台正式出口就是清单声明入口。
+- [vite.config.ts](vite.config.ts)：读取显式部署锁，经 `requireCorePackagePin` 核对每个所选标准包的身份、版本、源码来源及完整摘要，再把清单交给前端。默认只接受单 `crm`；显式 `rental-collaboration` 模式接受 Rental 与 CRM／多式联运的固定组合，仍拒绝未接入的数据能力。同时确认各包的后台正式出口就是清单声明入口。
 - [CRM 页面](../../packages/crm-core/admin/index.tsx)：登记首次绑定、日常设置与业务页面；各动作沿原操作核对。公共页面接入和会话约束见[平台 SDK](https://github.com/JinPen-G/Zelo/blob/bfaa1bfe752ec2e0f10ad4a0086251dae751d524/packages/platform-admin/src/core/README.md)。
 
 ## 构建与运行
 
-先按 [CRM API](../crm-api/README.md) 准备同一标准包、部署锁及实际数据库和授权。npm 解析的 `@rental-os/crm-core` 必须是该固定完整包，含 `core.manifest.json`、编译产物、后台入口、资料及迁移；只构建源码或仅有相同版本号不满足完整包校验。不要覆盖正在使用的源码目录来补齐包材料。
+先按 [API 宿主](../crm-api/README.md) 准备所选标准包、同一部署锁及实际数据库和授权。选择 CRM 时，npm 解析的 `@rental-os/crm-core` 必须是该固定完整包，含 `core.manifest.json`、编译产物、后台入口、资料及迁移；其他所选 Core 同样核完整包。只构建源码或仅有相同版本号不满足完整包校验。不要覆盖正在使用的源码目录来补齐包材料。
 
 在已准备依赖和固定材料的宿主中，使用当前进程变量选择与 API 相同的锁和地址：
 

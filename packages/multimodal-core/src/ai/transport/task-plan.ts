@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
 import type { PublicAccountTaskAuthority } from "@rental-os/ai-native-server/public-tenant-task-authority";
-import { aiTaskRunnerLimitsSchema, aiTaskRunPlanSchema, type createPublicAiTaskRunnerResources, type TaskRunPlanAuthority } from "@rental-os/ai-native-server/task-runner-resources";
+import { aiTaskRunnerLimitsSchema, aiTaskRunPlanSchema, type createPublicAiTaskRunnerResources } from "@rental-os/ai-native-server/task-runner-resources";
 import type { AiStepRegistrationAuthority, AiStepRegistrationCommand } from "@rental-os/ai-native-server/task-steps";
 import { withAiTaskHeldPreparationDefinition, type AiTaskHeldPreparation, type AiTaskPreparationDefinition } from "@rental-os/platform-server/ai-runtime";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -23,6 +23,7 @@ type Context = Parameters<OperatorTransportTaskSource["authorizePublishedIn"]>[1
 type ReadModel = { findFirst(query: object): Promise<unknown> };
 type WriteModel = { create(query: object): Promise<unknown> };
 type Plans = Pick<ReturnType<typeof createPublicAiTaskRunnerResources>["plans"], "savePlan">;
+type PlanAuthority = Parameters<typeof createPublicAiTaskRunnerResources>[0]["planAuthority"];
 const taskShape = { id: Id, scopeId: Id, scopeKind: z.literal("TENANT"), audience: z.literal("OPERATOR"), ownerKind: z.literal("USER"),
   ownerId: z.string().min(1), sceneCode: z.literal(scene.code), sceneVersion: z.literal(scene.version), inputRef: Id,
   inputRevision: revision, inputHash: digest, archivedAt: z.date().nullable(), cancelRequestedAt: z.date().nullable() };
@@ -114,7 +115,7 @@ export async function readOperatorTransportTaskPublication(input: OperatorTransp
 }
 export interface OperatorTransportTaskPreparation {
   prepare(taskId: string, runId: string, plans: Plans): Promise<AiTaskHeldPreparation>;
-  planAuthority: Required<TaskRunPlanAuthority>; registration: Required<AiStepRegistrationAuthority>;
+  planAuthority: PlanAuthority; registration: Required<AiStepRegistrationAuthority>;
   authorizePublishedIn: OperatorTransportTaskSource["authorizePublishedIn"];
 }
 
@@ -154,7 +155,7 @@ export function createOperatorTransportTaskPreparation(input: OperatorTransportT
     return { definition, authorityHash: bindingHash, policyVersion: "multimodal-carrier:" + policy.policyRevision, policyRevision: policy.policyRevision,
       expiresAt, capabilities: policy.capabilities };
   };
-  const planAuthority: Required<TaskRunPlanAuthority> = {
+  const planAuthority: PlanAuthority = {
     async authorizePreparation(definition, lease, tx) {
       const proof = await live(await sourceFor(lease.taskId, "transition_task", tx), lease.runId);
       if (requestFingerprint(proof.definition) !== requestFingerprint(definition)) return denied();

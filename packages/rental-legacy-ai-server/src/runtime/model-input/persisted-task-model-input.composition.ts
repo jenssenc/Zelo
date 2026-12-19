@@ -31,6 +31,10 @@ type TaskModelCompositionInput = Pick<PersistedTaskAuthorizationDependencies, 'd
   runtime: PublicGatewayRuntime;
   /** Server-selected tool policy; never an Agent-controlled feature switch. */
   kind?: TaskModelKind;
+  /** Only a server-owned plain-text scene can opt in for new publications. */
+  preferPlainTextStream?: true;
+  /** Expose the current text only for a host that has audited its input sources. */
+  publishLiveText?: true;
   revalidateMaterial?: TaskModelMaterialRevalidation;
   originalProvenance?: TaskModelOriginalProvenance;
   /** Explicit server scene assembly; policy management still requires its Guard and CAS. */
@@ -72,7 +76,7 @@ export function composeCurrentAuthorizedTaskModelInput(input: TaskModelCompositi
   const plans = new PrismaTaskRunEvidenceRepository(input.db, scopes, source, clock);
   const registrations = new AiStepRegistrationRepository(input.db, source, clock);
   const inputs = new TaskModelGatewayInputSource(input.db, source, authorization.execution, input.runtime,
-    input.gatewayScene, input.priceVersion, clock, input.kind, input.revalidateMaterial);
+    input.gatewayScene, input.priceVersion, clock, input.kind, input.revalidateMaterial, input.preferPlainTextStream, input.publishLiveText);
   const bindings = new PrismaGatewayInvocationBindings(input.db, authorization.scopes, clock, modelPolicy);
   const plainInvocations = new PrismaTaskGatewayInvocationPreparation(bindings, inputs);
   const countedInvocations = input.inputCounting?.preparation(plainInvocations, inputs, modelPolicy, input.nativeCounting);

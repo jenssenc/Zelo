@@ -2,7 +2,7 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../contracts";
-import { multimodalNative } from "../mysql";
+import { multimodalNative } from "../postgres";
 import type { MultimodalAccess, MultimodalExecution, MultimodalRepository } from "../service";
 import type { CarrierSourceNative } from "../integrations/carrier-sources/ports";
 import type { CarrierWebhookOperatorContext } from "../integrations/carrier-webhook-management/ports";
@@ -55,13 +55,13 @@ export function createCarrierConnectionScopeAssembly<Native extends CarrierSourc
     } finally { frames.delete(native); }
   };
   const options: CarrierConnectionScopeOptions<Native> = { principals: input.principals,
-    authentication: { async findUserByIdInMysqlTransaction(id, native) {
+    authentication: { async findUserByIdInPostgresTransaction(id, native) {
       // 公共身份端口只声明Auth事务；读取前先从本次已登记Native确认真实人类，不能借其他事务或owner。
       const frame = frames.get(native as Native);
       if (!frame || id !== frame.context.principal.subjectId)
         throw new MultimodalError("denied", "企业范围身份读取离开本次原人工主体");
       frameIn(frame.context.native, frame.context.principal);
-      const user = await input.authentication.findUserByIdInMysqlTransaction(id, native);
+      const user = await input.authentication.findUserByIdInPostgresTransaction(id, native);
       frameIn(frame.context.native, frame.context.principal);
       return user;
     } },

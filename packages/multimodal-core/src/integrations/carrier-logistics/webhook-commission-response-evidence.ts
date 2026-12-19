@@ -1,6 +1,6 @@
 /** 将真实Webhook签发与原受托企业首次应答配对，供历史核对内部消费。签发、投递接收、原领域应答及工单关闭各自独立。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { TransportRevision } from "../../transport-resources/contracts";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import type { CarrierWebhookOperatorContext } from "../carrier-webhook-management/ports";

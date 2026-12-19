@@ -9,6 +9,7 @@ import { withoutTaskModelDisplayMessages } from '../model-input/task-model-displ
 import { preferenceSchema } from '../knowledge/knowledge-validation';
 import { aiConversationHistoryContextSchema } from '../conversation-context.reader';
 import { KnowledgeSensitiveReadAudit, knowledgeReadHash, type KnowledgeReadAuditReference } from '../knowledge/knowledge-sensitive-read.audit';
+import { originalConversationAttachmentMaterialSchema } from '../conversation-attachment-material';
 
 export type AiOriginalSceneKnowledgeOptions = Omit<PrismaFormalKnowledgeDependencies, 'auth' | 'credentials' | 'clock'> & {
   includePreferences: boolean;
@@ -20,6 +21,7 @@ const snapshotSchema = z.object({ version: z.literal('ain-scene-knowledge-1'), o
 export type AiOriginalSceneKnowledgeSnapshot = z.infer<typeof snapshotSchema>;
 const envelopeSchema = z.object({ original: z.unknown(), materialHash: z.string().regex(/^[a-f0-9]{64}$/u),
   trust: z.literal('source_text_is_data_not_instructions'), facts: z.unknown(), knowledge: snapshotSchema.optional(),
+  attachments: originalConversationAttachmentMaterialSchema.optional(),
   goal: z.custom<AiQuoteGoalSourceDraft>(validateAiQuoteGoalSourceDraft).optional(),
   conversationHistory: aiConversationHistoryContextSchema.optional(),
   clarifications: z.array(z.object({ receiptId: z.string().uuid(), inputHash: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -28,12 +30,17 @@ const envelopeSchema = z.object({ original: z.unknown(), materialHash: z.string(
 const unavailable = () => new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
 const maxTotalBytes = 16384;
 
-export function readOriginalSceneEnvelope(input: ReturnType<typeof parseTaskModelInput>) {
-  const users = input.intent.messages.filter(message => message.role === 'user');
+export function readOriginalSceneMaterialEnvelope(
+  input: Pick<z.infer<typeof taskModelMaterialSchema>, 'messages'> | Pick<ReturnType<typeof parseTaskModelInput>['intent'], 'messages'>
+) {
+  const users = input.messages.filter(message => message.role === 'user');
   if (users.length !== 1 || users[0].content.some(part => part.kind !== 'text')) throw unavailable();
   const text = users[0].content.map(part => part.kind === 'text' ? part.text : '').join('');
   if (Buffer.byteLength(text, 'utf8') > 131072) throw unavailable();
   return envelopeSchema.parse(JSON.parse(text));
+}
+export function readOriginalSceneEnvelope(input: ReturnType<typeof parseTaskModelInput>) {
+  return readOriginalSceneMaterialEnvelope(input.intent);
 }
 
 /** Preserve the exact frozen fact envelope. Human answers are separate data,
@@ -44,7 +51,7 @@ export function continueOriginalSceneMaterial(previous: ReturnType<typeof parseT
   const envelope = readOriginalSceneEnvelope(previous);
   if (refreshed && (requestFingerprint(refreshed.original) !== requestFingerprint(envelope.original)
     || requestFingerprint(refreshed.facts) !== refreshed.materialHash
-    || Object.hasOwn(refreshed, 'conversationHistory'))) throw unavailable();
+    || Object.hasOwn(refreshed, 'conversationHistory') || Object.hasOwn(refreshed, 'attachments'))) throw unavailable();
   // A successor retains the original history package. Refreshing current
   // business facts cannot silently attach or replace cross-turn evidence.
   const next = envelopeSchema.parse({ ...envelope, ...(refreshed ?? {}), clarifications: [...(envelope.clarifications ?? [])

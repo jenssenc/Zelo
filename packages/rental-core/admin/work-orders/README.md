@@ -1,6 +1,6 @@
 # Rental 养护工单页面
 
-本模块提供养护工单列表、看板、详情、历史、归还处置及原操作表单。页面通过公共 `CorePage` 声明主操作，表单通过 `useCoreForm` 共用确认与原生提交。HTTP、权限和经营空间来自宿主当前会话。前端入口的同伴依赖按原宿主版本声明为可选，领域总出口不会加载 React、后台或 MySQL 适配。
+本模块提供养护工单列表、看板、详情、历史、归还处置及原操作表单。页面通过公共 `CorePage` 声明主操作，表单通过 `useCoreForm` 共用确认与原生提交。HTTP、权限和经营空间来自宿主当前会话。前端入口的同伴依赖按原宿主版本声明为可选，领域总出口不会加载 React、后台或 PostgreSQL 适配。
 
 ## 接入
 
@@ -30,7 +30,7 @@
 | [MaintenanceWorkOrdersPage.tsx](<MaintenanceWorkOrdersPage.tsx>) | 原列表、详情、归还处置及六类表单，供标准贡献和原宿主共同消费 |
 | [WorkOrderBoard.tsx](<WorkOrderBoard.tsx>)、[看板策略](<workOrderBoardPolicy.ts>) | 将受权工单映射到公共看板，手势请求原派工、开始、提交、验收或取消动作 |
 | [client.ts](<client.ts>) | 工单及关联库存处置的十二个原 HTTP 方法，原 [rentalCoreApi](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/admin/src/api/rentalCore.ts>) 转接同一工厂 |
-| [HTTP 入口](<../../src/http-core.controller.ts>) → [应用接点](<../../src/http-applications.ts>) → [原核心服务](<../../src/mysql-core-runtime.ts>) → [事实仓储](<../../src/mysql-core-facts.ts>) | 原 Guard/ALS 身份、租户/空间/地点与资料范围、工单状态和库存事务 |
+| [HTTP 入口](<../../src/http-core.controller.ts>) → [应用接点](<../../src/http-applications.ts>) → [原核心服务](<../../src/postgres-core-runtime.ts>) → [事实仓储](<../../src/postgres-core-facts.ts>) | 原 Guard/ALS 身份、租户/空间/地点与资料范围、工单状态和库存事务 |
 
 公共 [UI 出口](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/packages/platform-admin/src/components/ui/index.ts>) 提供原列表、详情栈、表单、浮层及看板。[CorePage](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/packages/platform-admin/src/core/CorePage.tsx>)负责当前页操作，[useCoreForm](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/packages/platform-admin/src/core/useCoreForm.ts>)负责真实提交、等待、失败及草稿快照。看板素材与构建适配的来源见[公共看板说明](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/packages/platform-admin/src/components/kanban-board/SOURCE.md>)。
 

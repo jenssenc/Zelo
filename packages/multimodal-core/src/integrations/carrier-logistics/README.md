@@ -8,8 +8,8 @@
 | --- | --- |
 | [createCarrierLogisticsSources](source.ts) | 原 [createCarrierManagement](../../carrier-management.ts) 使用此组合，合并原订单三项查询与 `logistics.current.read`、`logistics.history.read`、`logistics.result.read`。保留原企业账号、成员、服务身份与连接来源。 |
 | [createCarrierLogisticsManagement](management.ts) | 由同一 `createCarrierManagement` 返回 `logistics`，使用原 `CarrierExecution` 和同一 `prepared` 来源，供普通 operator 办理。 |
-| [createCarrierLogisticsHttpHandlers](http.ts) | 沿原 Guard / ALS 接入十二项 `MULTIMODAL_CARRIER_LOGISTICS_HTTP` 定义。参数、请求和响应使用同文件引用的 Zod 契约。 |
-| [carrierLogisticsModule](module.ts) / [CarrierLogisticsController](nest.ts) / [createCarrierLogisticsServices](services.ts) | 静态贡献原服务工厂、十二项路由、两项原服务身份 HTTP 说明、必要 OpenAPI 投影和已有后台入口。业务工厂独立于声明聚合；控制器经公共服务／principal token 调用同一物流服务，所有响应禁用缓存，不自建身份、Guard 或业务实例。 |
+| [createCarrierLogisticsHttpHandlers](http.ts) | 沿原 Guard / ALS 接入十一项 `MULTIMODAL_CARRIER_LOGISTICS_HTTP` 定义。参数、请求和响应使用同文件引用的 Zod 契约。 |
+| [carrierLogisticsModule](module.ts) / [CarrierLogisticsController](nest.ts) / [createCarrierLogisticsServices](services.ts) | 静态贡献原服务工厂、十一项路由、两项原服务身份 HTTP 说明、必要 OpenAPI 投影和已有后台入口。业务工厂独立于声明聚合；控制器经公共服务／principal token 调用同一物流服务，所有响应禁用缓存，不自建身份、Guard 或业务实例。 |
 | [createCarrierLogisticsParticipants](participants.ts) | 供原 service-identities 宿主装配，返回一个 `multimodal` authority 及 `carrier.query`、`carrier.logistics.original`；传入 `logistics` 时增加 `carrier.logistics.outbound` 只读操作。 |
 | [createCarrierExchangeIntake](intake.ts) | 在中心原事务内调用 MM20 `createSupport`，由其保存工单、原事件和唯一操作收据。 |
 | [createCarrierDelegatedSupportSource](support-sources.ts) | 组合原 `CommunicationSources.business`，只按有效原委托、供应商企业、计划段及合同确认受托方客服来源。卖方和客户继续原来源。 |
@@ -20,7 +20,7 @@
 | [createCarrierCommandClosure](command-closure.ts) | 将原命令、原作业及双方结果交同一原领域对象集合检查；未决命令不能被事件成功掩盖。 |
 | [carrierLogisticsPages](../../../admin/integrations/carriers/logistics/index.tsx) | 两个公共后台页面及两个可嵌入面板，接线见[后台说明](../../../admin/integrations/carriers/logistics/README.md)。 |
 
-来源依次为 [authority.ts](authority.ts) 的当前企业与销售合同／真实委托 → [reads.ts](reads.ts)、[results.ts](results.ts)、[differences.ts](differences.ts) → [mysql.ts](mysql.ts) 的原版本表与原领域仓储 → [projections.ts](projections.ts) 的获权字段。
+来源依次为 [authority.ts](authority.ts) 的当前企业与销售合同／真实委托 → [reads.ts](reads.ts)、[results.ts](results.ts)、[differences.ts](differences.ts) → [postgres.ts](postgres.ts) 的原版本表与原领域仓储 → [projections.ts](projections.ts) 的获权字段。
 
 ### 委托应答与原 Webhook 签发
 
@@ -34,7 +34,7 @@
 
 原号查询页的“转客服核对”调用[独立受理入口](../../subdomains/carrier-webhook-reads-http.ts)。[根受理服务](../../subdomains/carrier-webhook-support-services.ts) 持有原人工写事务，把获权签发与历史委托交 [webhook-support-intake.ts](webhook-support-intake.ts)，复用最终同一 MM20 的来源、工单创建、事件、审计与原收据。受理要求当前承运读取、客服读取和创建权限，并保留原受托客服业务关系；查询本身不会创建工单。
 
-[不可变材料仓储](webhook-support-materials.ts) 仅在原创建收据保存后绑定四投递引用、合同／委托、原签发号与修订。正式[049迁移](../../../migrations/049-carrier-webhook-support-materials.sql) 以原操作索引和工单首版为外键，创建号和工单均唯一；没有更新或历史回填入口，材料写入失败由原事务回滚。相同创建号与材料恢复原结果，旧普通工单不补挂。未知提交沿原 `/operations/:operationId` 只读恢复，不自动重发；撤销写权后仍须按原收据读权核定。
+[不可变材料仓储](webhook-support-materials.ts) 仅在原创建收据保存后绑定四投递引用、合同／委托、原签发号与修订。正式[049迁移](../../../migrations/001-postgres-baseline.sql) 以原操作索引和工单首版为外键，创建号和工单均唯一；没有更新或历史回填入口，材料写入失败由原事务回滚。相同创建号与材料恢复原结果，旧普通工单不补挂。未知提交沿原 `/operations/:operationId` 只读恢复，不自动重发；撤销写权后仍须按原收据读权核定。
 
 该材料仅证明受理来源，不证明外部业务完成。待核保护继续交原 MM20 关闭来源；真实接收端决定、修复因果及受托财务齐备前仍不能关闭。迁移登记不代表真实SQL或页面已验收。
 
@@ -96,7 +96,7 @@ Booking 原版本通过 `family: waybills` 的原操作号及内部准确版本�
 3. 原争议客服来源先经 `createCarrierDelegatedSupportSource({ logistics: options, sources: originalCommunicationSources, joinIn })` 组合。此处 `joinIn` 从原 `CommunicationContext` 返回同一仓储／事务和真实 `CarrierManagementContext`，不得重建权限或更换企业号。返回的 `assertBasisIn` 同时供受理与关闭使用，准确核本次委托；普通 MM20 的 `business` 则在至多 1000 条原委托中确认当前合同确有本企业有效受托关系。
 4. `createCarrierManagement` 使用 `createCarrierExchangeClosure(prepared.logisticsAuthority, options)` 构造 `options.closure`，返回同一个 `exchangeClosure` 给中心组合；`options.outboundResultIn` 只能读取原出站权威已经持久的结果。再用 `createCarrierSupportClosure({ sources: delegated.sources, authority: prepared.logisticsAuthority, closure, logistics: options, joinIn, assertDelegatedBasisIn: delegated.assertBasisIn, delegatedBusinessClosure })` 组合 MM20 来源。`delegatedBusinessClosure` 只能来自受托责任方原争议／退款权威；未提供时关闭保持不完整。普通 MM20 和受理实例都消费同一组合，不能只给查询页装关闭检查。
 5. 差异受理使用 `createCarrierExchangeIntake({ joinIn, sources, closure: sources.closure, assertDelegatedBasisIn })` 作为 `options.discrepancy`。这里的 `joinIn` 反向返回原执行器核定的 `CommunicationAccess`、同一 `store`、同一 `native` 和原人工 principal。原业务、附件、消息与受理／读取权限继续生效。缺关闭参加者时 `withCarrierExchangeClosure` 保留待核，不由普通订单关闭事实绕过交换依据。
-6. 工厂返回的 `logistics` 使用同一 options、`closure` 和原 `prepared` 构造 `createCarrierLogisticsManagement`。中心 HTTP/Nest、OpenAPI、包出口和后台注册消费相应静态贡献。路径相对原 Core 前缀，均从 `enterprises/:enterpriseId/carrier-connections/:connectionId/logistics` 开始：`catalog`、`choices`、`anchor`、`query`、`original`、`exchanges`、`review`、`outbound`、`outbound-original`、`outbound-commands`、`outbound-command-original`、`intake`。前十一项需要 `carrier-integrations:read`；受理需要 `carrier-integrations:operate` 及原客服权限。`anchor` 仅按准确原号回读一个当前合同或已签发委托，在同一 Native 前后核当前成员、连接修订及原 `anchorIn`；修订和范围由原仓储生成。该读取不扫描目录、不扩大原1000来源上限，不接受请求自报主体或对象修订，也不办理运输。
+6. 工厂返回的 `logistics` 使用同一 options、`closure` 和原 `prepared` 构造 `createCarrierLogisticsManagement`。中心 HTTP/Nest、OpenAPI、包出口和后台注册消费相应静态贡献。路径相对原 Core 前缀，均从 `enterprises/:enterpriseId/carrier-connections/:connectionId/logistics` 开始：`catalog`、`choices`、`query`、`original`、`exchanges`、`review`、`outbound`、`outbound-original`、`outbound-commands`、`outbound-command-original`、`intake`。前十项需要 `carrier-integrations:read`；受理需要 `carrier-integrations:operate` 及原客服权限。
 7. 原服务身份宿主优先消费工厂返回的 `serviceIdentityParticipants<Tx>(assertBoundIn)`，由其将 `createCarrierLogisticsParticipants` 装到同一个 `multimodal` authority。此入口只发布 `carrier.query`、`carrier.logistics.original`、`carrier.logistics.outbound`，保留原错误转换、绑定检查、租户锁及读取前后租约复核。原两参数 `createCarrierServiceIdentityParticipants` 继续兼容只读订单查询；其可选第三参数须是同一物流来源与权威。中心显式组合 `CARRIER_LOGISTICS_SERVICE_HTTP` 和 `CARRIER_LOGISTICS_OUTBOUND_SERVICE_HTTP`，后者使用 `/api/integrations/services/multimodal/carrier.logistics.outbound/v1`，只允许 `result` 字段，输入区分 `history/original` 事件及 `command_history/command_original` 命令。
 8. 新建工单后由原 `communications_result` 经公共 `/operations/:operationId` 返回 `CommunicationReceiptLookup`。中心原收据分派继续调用 MM20 `assertReceipt` 复权。工厂保留原承运商 `receiptIn`，并提供 `exchangeReceiptIn(current, operationId)` 转交同一 `discrepancy.originalIn`，复核原 MM20 操作号、租户及工单收据；未装配 MM20 参加者时拒绝读取，原号无收据时返回缺失。
 
@@ -160,7 +160,7 @@ Booking 原版本通过 `family: waybills` 的原操作号及内部准确版本�
 
 ## 文件与验证入口
 
-基础读取、授权和投影见 [authority.ts](authority.ts)、[contracts.ts](contracts.ts)、[queries.ts](queries.ts)、[reads.ts](reads.ts)、[mysql.ts](mysql.ts)、[records.ts](records.ts)、[results.ts](results.ts)、[projections.ts](projections.ts)、[tracking.ts](tracking.ts)、[record-access.ts](record-access.ts)。受理、关闭、出站和中心参加者见以上入口表及装配接点；后台实现见[后台说明](../../../admin/integrations/carriers/logistics/README.md)。
+基础读取、授权和投影见 [authority.ts](authority.ts)、[contracts.ts](contracts.ts)、[queries.ts](queries.ts)、[reads.ts](reads.ts)、[postgres.ts](postgres.ts)、[records.ts](records.ts)、[results.ts](results.ts)、[projections.ts](projections.ts)、[tracking.ts](tracking.ts)、[record-access.ts](record-access.ts)。受理、关闭、出站和中心参加者见以上入口表及装配接点；后台实现见[后台说明](../../../admin/integrations/carriers/logistics/README.md)。
 
 从仓库根执行既有内存检查器，`<deps>` 为已核定的只读依赖目录。
 

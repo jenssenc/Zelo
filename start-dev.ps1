@@ -10,7 +10,8 @@ param(
 # 在命令发现、配置读取和任何子进程之前处理旧入口。
 if ($Legacy) {
   [Console]::Error.WriteLine(@'
-此旧 Rental 入口须从固定历史完整检出运行。
+当前主线使用 PostgreSQL 17，此旧 Rental 入口不在本树恢复。
+下方固定历史版本早于 PostgreSQL 切换，须从该历史完整检出运行。
 请显式创建独立工作树并核对 HEAD 为 46db0945dee92ac916f7265e95948943fc8b641d。
 git worktree add --detach <独占目录> 46db0945dee92ac916f7265e95948943fc8b641d
 进入该目录核对锁定依赖、Client 和隔离开发配置，再显式运行原命令。
@@ -324,11 +325,11 @@ try {
     $null = Require-Command 'docker' '请启动 Docker Desktop，或用 -SkipDocker 复用已配置的本地数据库。'
     $composeArgs = @('compose', '--project-name', $composeProjectName)
     if ($env:RENTAL_ENV_FILE) { $composeArgs += @('--env-file', $env:RENTAL_ENV_FILE) }
-    $composeArgs += @('up', '-d', 'mysql', 'redis')
+    $composeArgs += @('up', '-d', 'postgres', 'redis')
     & docker @composeArgs
     if ($LASTEXITCODE -ne 0) { throw 'Docker 本地依赖启动失败。' }
   }
-  if (-not $SkipDatabaseChecks -and -not $apiHealthy) { Wait-ForLocalDatabase ([int]$settings.mysqlPort) }
+  if (-not $SkipDatabaseChecks -and -not $apiHealthy) { Wait-ForLocalDatabase ([int]$settings.postgresPort) }
   if ($ApplyMigrations) {
     Assert-ApiNotRunning $apiPort
     if (-not $Legacy) { Invoke-Npm 'build:platform-api' }

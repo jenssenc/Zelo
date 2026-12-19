@@ -3,7 +3,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { ServiceIdentitiesApplication } from "@rental-os/platform-server/service-identities";
 import { MultimodalError } from "../contracts";
-import { multimodalNative } from "../mysql";
+import { multimodalNative } from "../postgres";
 import type { MultimodalAccess, MultimodalExecution, MultimodalRepository } from "../service";
 import type { CarrierSourceNative } from "../integrations/carrier-sources/ports";
 import type { CarrierWebhookOperatorContext } from "../integrations/carrier-webhook-management/ports";
@@ -60,11 +60,11 @@ export function createCarrierWebhookReadAssembly<Native extends CarrierSourceNat
     };
     assert();
     const parts: CarrierWebhookReadParticipantOptions<Native> = { ...input,
-      authentication: { async findUserByIdInMysqlTransaction(id, transaction) {
+      authentication: { async findUserByIdInPostgresTransaction(id, transaction) {
         assert();
         if (transaction !== native || id !== principal.subjectId)
           throw new MultimodalError("denied", "Webhook人工读取不能借其他主体或事务");
-        const user = await input.authentication.findUserByIdInMysqlTransaction(id, transaction);
+        const user = await input.authentication.findUserByIdInPostgresTransaction(id, transaction);
         assert(); return user;
       } }, async contextIn(transaction, current) {
         assert();

@@ -62,7 +62,7 @@ function createStore({ alwaysConflict = false, alwaysLoseCas = false } = {}) {
   };
 }
 
-function makeService(prisma, dataSource = "mysql") {
+function makeService(prisma, dataSource = "postgresql") {
   const config = { get: (key) => key === "AUTH_TOKEN_SECRET" ? "lockout-unit-test-secret" : key === "PLATFORM_DATA_SOURCE" ? dataSource : undefined };
   return new PlatformAuthService({}, config, undefined, undefined, prisma);
 }

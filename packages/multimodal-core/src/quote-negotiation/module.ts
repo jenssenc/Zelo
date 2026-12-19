@@ -12,7 +12,7 @@ type Services = { quoteNegotiation: QuoteNegotiationService };
 export function createQuoteNegotiationServices(context: Context): Services {
   return { quoteNegotiation: new QuoteNegotiationService(context.execution, context.orders) };
 }
-const files = ["client", "contracts", "http", "module", "mysql", "nest", "service"];
+const files = ["client", "contracts", "http", "module", "postgres", "nest", "service"];
 export const quoteNegotiationModule = {
   id: "quote-negotiation", createServices: createQuoteNegotiationServices, http: QUOTE_NEGOTIATION_HTTP,
   permissions: [], openApiSchema: () => undefined,

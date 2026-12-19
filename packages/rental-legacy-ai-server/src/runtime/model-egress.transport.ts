@@ -66,11 +66,13 @@ export class ModelEgressTransport implements ModelJsonTransport {
     const result = await this.performPost({ ...input, body: '', redirects: 'error' }, undefined,
       bytes => chunks.push(Buffer.from(bytes)), response => {
       const names = response.rawHeaders.filter((_value, index) => index % 2 === 0).map(name => name.toLowerCase());
-      if (['content-type', 'content-length'].some(name => names.filter(value => value === name).length !== 1))
+      if (['content-type', 'content-length'].some(name => names.filter(value => value === name).length !== 1)
+        || names.includes('content-range') || names.filter(value => value === 'content-encoding').length > 1)
         throw new ModelGatewayError('INVALID_RESPONSE');
-      const type = response.headers['content-type'], length = response.headers['content-length'];
+      const type = response.headers['content-type'], length = response.headers['content-length'], encoding = response.headers['content-encoding'];
       if (typeof type !== 'string' || typeof length !== 'string' || !/^[0-9]+$/u.test(length)
-        || !Number.isSafeInteger(Number(length)) || Number(length) > input.maxResponseBytes)
+        || !Number.isSafeInteger(Number(length)) || Number(length) > input.maxResponseBytes
+        || encoding !== undefined && (typeof encoding !== 'string' || encoding.trim().toLowerCase() !== 'identity'))
         throw new ModelGatewayError('INVALID_RESPONSE');
       responseHeaders = { 'content-type': type, 'content-length': length };
     }, undefined, 'GET');

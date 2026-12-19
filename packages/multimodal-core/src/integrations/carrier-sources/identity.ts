@@ -13,7 +13,7 @@ export const carrierPermission = (user: SystemUserRow, permission: string) => ha
 export function createCarrierIdentitySource<Native extends CarrierSourceNative>(options: CarrierSourceOptions<Native>) {
   const userIn = async (context: CarrierContext<Native>, id: string) => {
     if (!context.native || "$transaction" in context.native) return fail("denied", "须参加原Native身份复权");
-    const user = await options.authentication.findUserByIdInMysqlTransaction(id, context.native);
+    const user = await options.authentication.findUserByIdInPostgresTransaction(id, context.native);
     if (!user || user.id !== id || user.tenantId !== context.tenantId || !user.isActive || user.isSaasAdmin || user.mustChangePassword
       || user.dataScope === "store" || user.locationScope?.mode === "selected") return fail("denied", "当前账号或范围不能委托承运商业务");
     return user;

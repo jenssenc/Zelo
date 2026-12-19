@@ -1,6 +1,6 @@
 /** 子域复用原请求保存／审批实现和同Native来源；没有第二执行器，写围栏只接受本次真实人工分票。 */
 import { MultimodalError } from "../../contracts";
-import { multimodalNative, type MultimodalSqlTransaction } from "../../mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../../postgres";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
 import { InvoiceContextRunner, type InvoiceContext } from "../context";

@@ -1,4 +1,4 @@
-/** Rental核心配置的私有MySQL视图。只包含本仓储使用的表方法；生成模型不进入公共Core合同。 */
+/** Rental核心配置的私有PostgreSQL视图。只包含本仓储使用的表方法；生成模型不进入公共Core合同。 */
 import type { Prisma } from "@prisma/client";
 
 export interface RentalCoreConfigurationTransaction {

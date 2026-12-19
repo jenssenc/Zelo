@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { CoreBindingSchema, CoreScopeReferenceSchema, TenantCoreGrantSchema, isCoreVersionSupported } from "@rental-os/core-contracts";
 import { CoreAccessError, coreBindingScopeKey, type CoreDeploymentAvailability, type CoreDeploymentAdmission } from "@rental-os/core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { PlatformCoreTermPolicy, PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import { RENTAL_APPLICATION_JOB_DESCRIPTORS, type RentalApplicationJobRequest,
   type RentalApplicationWorkerAuthority } from "./application-participants";
@@ -81,20 +81,20 @@ export function createRentalWorkerAuthority<Tx extends PlatformCoreTransaction>(
         // 原幂等执行器已持 Tenant 共享父锁，不能在这里升级为排他锁造成两个作业互相等待。
         // Core 授权/订阅写入者持同一父行的排他锁；缺行时只拒绝，不创建准入或绑定事实。
         const tenants = await tx.$queryRaw<Array<{ id: string; status: string }>>`
-          SELECT id, status FROM Tenant WHERE id = ${tenantId} LOCK IN SHARE MODE`;
+          SELECT id, status FROM "Tenant" WHERE id = ${tenantId} FOR SHARE`;
         if (tenants.length !== 1 || tenants[0].id !== tenantId || typeof tenants[0].status !== "string"
           || tenants[0].status.toLowerCase() !== "active") {
           throw new CoreAccessError("denied", "Rental 作业所属租户已不可用；未登记冻结或停用后的作业善后权限");
         }
         const gates = await tx.$queryRaw<Array<{ tenantId: string; coreId: string }>>`
-          SELECT tenant_id AS tenantId, core_id AS coreId FROM platform_core_access_locks
-          WHERE tenant_id = ${tenantId} AND core_id = ${coreId} LOCK IN SHARE MODE`;
+          SELECT tenant_id AS "tenantId", core_id AS "coreId" FROM platform_core_access_locks
+          WHERE tenant_id = ${tenantId} AND core_id = ${coreId} FOR SHARE`;
         if (gates.length !== 1 || gates[0].tenantId !== tenantId || gates[0].coreId !== coreId) {
           throw new CoreAccessError("denied", "Rental 作业缺少已登记的租户 Core 门禁");
         }
         const grants = await tx.$queryRaw<Array<{ state: string; revision: bigint | number; operationId: string }>>`
-          SELECT state, revision, operation_id AS operationId FROM platform_tenant_core_grants
-          WHERE tenant_id = ${tenantId} AND core_id = ${coreId} LOCK IN SHARE MODE`;
+          SELECT state, revision, operation_id AS "operationId" FROM platform_tenant_core_grants
+          WHERE tenant_id = ${tenantId} AND core_id = ${coreId} FOR SHARE`;
         const grant = grants.length === 1 ? TenantCoreGrantSchema.safeParse({ ...grants[0],
           revision: Number(grants[0].revision), tenantId, coreId }) : undefined;
         if (!grant?.success || (grant.data.state !== "enabled"
@@ -104,10 +104,10 @@ export function createRentalWorkerAuthority<Tx extends PlatformCoreTransaction>(
         // 使用公共绑定键和 schema，锁定读取不受调用方较早的可重复读快照影响。
         const bindings = await tx.$queryRaw<Array<{ bindingId: string; revision: bigint | number; dataVersion: string;
           containerType: string | null; containerId: string | null }>>`
-          SELECT binding_id AS bindingId, revision, data_version AS dataVersion,
-            container_type AS containerType, container_id AS containerId
+          SELECT binding_id AS "bindingId", revision, data_version AS "dataVersion",
+            container_type AS "containerType", container_id AS "containerId"
           FROM platform_core_bindings WHERE tenant_id = ${tenantId} AND core_id = ${coreId}
-            AND scope_hash = ${scopeHash} LOCK IN SHARE MODE`;
+            AND scope_hash = ${scopeHash} FOR SHARE`;
         const binding = bindings.length === 1 ? CoreBindingSchema.safeParse({ coreId, tenantId,
           bindingId: bindings[0].bindingId, revision: Number(bindings[0].revision), dataVersion: bindings[0].dataVersion,
           container: { type: bindings[0].containerType, id: bindings[0].containerId } }) : undefined;
@@ -126,8 +126,8 @@ export function createRentalWorkerAuthority<Tx extends PlatformCoreTransaction>(
           // 禁止先 Workspace 后 Order，亦不能仅凭作业名称把别的空间/不存在的订单当收尾对象。
           if (orderId !== undefined) {
             const orders = await tx.$queryRaw<Array<{ id: string; tenantId: string; workspaceId: string }>>`
-              SELECT id, tenantId, workspaceId FROM rental_orders
-              WHERE tenantId = ${tenantId} AND workspaceId = ${workspaceId} AND id = ${orderId} FOR UPDATE`;
+              SELECT id, "tenantId", "workspaceId" FROM rental_orders
+              WHERE "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId} AND id = ${orderId} FOR UPDATE`;
             if (orders.length !== 1 || orders[0].id !== orderId || orders[0].tenantId !== tenantId
               || orders[0].workspaceId !== workspaceId) {
               throw new CoreAccessError("denied", "Rental 收尾作业缺少同租户同空间的原订单事实");
@@ -135,8 +135,8 @@ export function createRentalWorkerAuthority<Tx extends PlatformCoreTransaction>(
           }
           // 与原配置写入及品类采用保持同一空间锁。批次只读准入没有后续订单锁。
           const workspaces = await tx.$queryRaw<Array<{ id: string; tenantId: string; status: string }>>`
-            SELECT id, tenantId, status FROM business_workspaces
-            WHERE tenantId = ${tenantId} AND id = ${workspaceId} FOR UPDATE`;
+            SELECT id, "tenantId", status FROM business_workspaces
+            WHERE "tenantId" = ${tenantId} AND id = ${workspaceId} FOR UPDATE`;
           if (workspaces.length !== 1 || workspaces[0].id !== workspaceId || workspaces[0].tenantId !== tenantId
             || typeof workspaces[0].status !== "string" || workspaces[0].status.toLowerCase() !== "active") {
             throw new CoreAccessError("denied", "Rental 作业经营空间已不可用或不属于原租户");

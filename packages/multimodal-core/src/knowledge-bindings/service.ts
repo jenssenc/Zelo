@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
-import { multimodalNative } from "../mysql";
+import { multimodalNative } from "../postgres";
 import { Id } from "../enterprise-contracts";
 import { BindingDecision, BindingPage, BindingPreview, BindingQuery, BindingReceipt, BindingReceiptLookup,
   KnowledgeBinding, SaveKnowledgeBinding } from "./contracts";

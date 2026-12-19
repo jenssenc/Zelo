@@ -1,6 +1,6 @@
 /** 员工线下收款的请求、公开登记和确认收据。字段沿原 DTO、服务投影和资金事件，当前准入由原服务裁定。 */
 import type { CreateStaffOfflinePaymentRequest } from "./contracts";
-import type { StaffOfflinePaymentService } from "./mysql-staff-payments";
+import type { StaffOfflinePaymentService } from "./postgres-staff-payments";
 import { objectOf, ref, stringSchema, type SchemaObject } from "./http-openapi-contract";
 
 type StaffPaymentRegistration = Awaited<ReturnType<StaffOfflinePaymentService["register"]>>;

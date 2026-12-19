@@ -5,7 +5,7 @@ import { COST_PERIOD_HTTP } from "./http";
 import { COST_PERIOD_SERVICE, CostPeriodController } from "./nest";
 import { createCostPeriodServices, type CostPeriodModuleContext, type CostPeriodModuleServices } from "./services";
 
-const files = ["contracts", "http", "integrity", "module", "mysql", "nest", "operations", "ports", "reporting", "service", "services"];
+const files = ["contracts", "http", "integrity", "module", "postgres", "nest", "operations", "ports", "reporting", "service", "services"];
 export const costPeriodModule = {
   id: "finance-cost-periods",
   createServices: createCostPeriodServices,
@@ -16,6 +16,6 @@ export const costPeriodModule = {
   providers: [{ provide: COST_PERIOD_SERVICE, inject: [MULTIMODAL_HTTP_SERVICE],
     useFactory(service: CostPeriodModuleServices) { return service.costPeriods; } }],
   adminEntry: "admin/settlements/cost-periods.tsx",
-  assets: ["admin/settlements/cost-periods.tsx", "src/settlements/cost-periods/schema.sql", "src/settlements/cost-periods/README.md",
+  assets: ["admin/settlements/cost-periods.tsx", "src/settlements/cost-periods/README.md",
     ...files.flatMap(name => [`src/settlements/cost-periods/${name}.ts`, `dist/settlements/cost-periods/${name}.js`, `dist/settlements/cost-periods/${name}.d.ts`])]
 } as const satisfies SubdomainModuleContribution<CostPeriodModuleContext, CostPeriodModuleServices, typeof COST_PERIOD_HTTP>;

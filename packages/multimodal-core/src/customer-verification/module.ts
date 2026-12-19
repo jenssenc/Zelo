@@ -102,7 +102,7 @@ export const customerVerificationModule={
   permissions:[{resource:"customer-verification",action:"review",name:"审核货主实名及组织证照"}],
   openApiSchema:()=>undefined,controllers:[CustomerVerificationController],providers:[],
   adminEntry:"admin/customer-verification.tsx",
-  assets:["admin/customer-verification.tsx","src/customer-verification/schema.sql","src/customer-verification/README.md",
-    ...["contracts","http","service","services","mysql","module","client"].flatMap(name=>[
+  assets:["admin/customer-verification.tsx","src/customer-verification/README.md",
+    ...["contracts","http","service","services","postgres","module","client"].flatMap(name=>[
       "src/customer-verification/"+name+".ts","dist/customer-verification/"+name+".js","dist/customer-verification/"+name+".d.ts"])]
 } as const satisfies SubdomainModuleContribution<VerificationContext,Services,typeof routes>;

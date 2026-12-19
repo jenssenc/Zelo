@@ -1,4 +1,10 @@
-# AI chat implementation
+# 租赁聊天适配
+
+当前入口 [AiChat](AiChat.tsx) 只绑定原有 Markdown、工具展示和品牌图形。对话、分支、编辑、恢复、流式响应和样式由[公共聊天组件](../../../../../../platform-admin/src/features/workbench/chat/AgentChat.tsx)统一提供。原 chat-state 仅转发公共出口。演示文件保留为历史材料，正式入口不加载示例回答或示例模型。新 Core 按[公共接入规范](../../../../../../platform-admin/README.md#agent-contributions-v1)接入。
+
+## 原始参考说明
+
+以下保留来源、依赖及许可信息，原画廊的复制、验证与自动演示方式仅适用于当时的独立版本。
 
 Entry: `AiChat.tsx` (named and default export). Runtime dependencies: React, lucide-react, react-markdown. Copy this directory and `../shared/` together. The gallery exposes eight implementation/source files including `ToolCall.tsx` and the two shared mark files. Styles are imported by the entry; the archived CSS is not imported.
 

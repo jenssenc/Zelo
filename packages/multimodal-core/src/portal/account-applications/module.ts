@@ -198,9 +198,9 @@ export const accountApplicationModule = {
     if(!s.accountApplications) throw new Error("尚未接入官网申请审核");
     return s.accountApplications;
   }}],
-  adminEntry:"admin/account-applications.tsx",assets:["admin/account-applications.tsx","admin/account-registration.tsx","src/portal/account-applications/schema.sql",
-    "admin/customer-accounts.tsx","admin/customer-applications.tsx","src/portal/account-applications/README.md","src/portal/account-applications/link-schema.sql",
-    ...["service","mysql","contracts","http","module","services","site","applicant","customer-accounts","customer-contracts",
+  adminEntry:"admin/account-applications.tsx",assets:["admin/account-applications.tsx","admin/account-registration.tsx",
+    "admin/customer-accounts.tsx","admin/customer-applications.tsx","src/portal/account-applications/README.md",
+    ...["service","postgres","contracts","http","module","services","site","applicant","customer-accounts","customer-contracts",
       "link-contracts","link-store","member-links","link-client","organization-contracts","organization-members","organization-client",
       "registration","site-http","site-access","opening"].flatMap(n=>[
       "src/portal/account-applications/"+n+".ts","dist/portal/account-applications/"+n+".js","dist/portal/account-applications/"+n+".d.ts"

@@ -93,6 +93,8 @@ export function createCarrierTaskPublication(input: { database: Pick<PrismaClien
     const who = assertCarrierTaskPublicationManager();
     try {
       return await input.database.$transaction(async tx => {
+        // 集中式 AI 策略面必须常驻主平台数据源；若误接 Core-only 分库连接池，立即 fail closed。
+        if (!tx?.aiScope || !tx?.aiTaskPlanPolicy || !tx?.operationLog) throw unavailable();
         const lease = await beginTenantConfigurationTransaction(tx, who, management);
         try { const value = await work(tx, who); await lease.revalidate(); return value; }
         finally { lease.close(); }

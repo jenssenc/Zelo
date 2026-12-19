@@ -3,7 +3,7 @@ export { createPrepaidBalanceService } from "./service";
 export type { PrepaidBalanceServicePort } from "./service";
 export * from "./contracts";
 export type * from "./ports";
-export { MysqlPrepaidRepository } from "./mysql";
+export { PostgresPrepaidRepository } from "./postgres";
 export { createPrepaidOperations, decodeIndependentPrepaidReceipt } from "./operations";
 export { PREPAID_BALANCE_HTTP, bindPrepaidHttpHandlers } from "./http";
 export * from "./customer-contracts";

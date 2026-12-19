@@ -5,13 +5,15 @@ import { AI_EXECUTION_CONTEXT_SCHEMAS, validateAiLeafSchemaValue, type AiExecuti
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
 import { assertLegacyMultimodalOperation } from "../../operation-index";
-import type { MultimodalSqlTransaction } from "../../mysql";
-import type { CommunicationOperationRow } from "../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
+import type { CommunicationOperationRow } from "../postgres";
 import { NotificationPreview, NotificationRecipient, SendNotification } from "./contracts";
 import { matchNotificationPublicationVersions, publishingEventId } from "./events";
-import { createMysqlPublishingApprovedCall, decodePublishingNotification, decodePublishingReceipt } from "./mysql";
+import { createPostgresPublishingApprovedCall, decodePublishingNotification, decodePublishingReceipt } from "./postgres";
 import type { PublishingApprovalBinding, PublishingApprovalEffect, PublishingApprovedCall } from "./ports";
 import { publishingReceiptReference } from "./service";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 type Proposal = AiProposalPayloadDraft<string, string>;
 /** 领域只读取所需定位字段；泛型保持完整原held及lease，不复制C05 DTO，也不把可选AI模型带入普通Core编译。 */
@@ -97,8 +99,8 @@ export function createPublishingApprovalEffectSource<Reference extends Publishin
       assertBinding(original, binding);
       const { principal, command, preview, proposal } = original;
       if (resultRef !== publishingReceiptReference(command.operationId)) conflict("通知C05消费没有返回唯一原操作引用");
-      const rows = await native.$queryRaw<CommunicationOperationRow[]>`SELECT actor_id AS actorId,fingerprint,enterprise_id AS enterpriseId,result,communications_result AS communicationResult
-        FROM multimodal_operations WHERE tenant_id=${principal.tenantId} AND operation_id=${command.operationId} LIMIT 2`;
+      const rows = await native.$queryRaw<CommunicationOperationRow[]>(mmSql`SELECT actor_id AS "actorId",fingerprint,enterprise_id AS "enterpriseId",result,communications_result AS "communicationResult"
+        FROM "multimodal_operations" WHERE tenant_id=${principal.tenantId} AND operation_id=${command.operationId} LIMIT 2`);
       if (rows.length !== 1) conflict("原通知操作尚未持久成立");
       // 旧收据正文不能代替全域唯一号；提交证明与原operation读取共用同一Native索引围栏。
       await assertLegacyMultimodalOperation(native, principal.tenantId, command.operationId, rows[0]);
@@ -112,9 +114,9 @@ export function createPublishingApprovalEffectSource<Reference extends Publishin
         || receipt.communications.channel !== "in_app" || receipt.communications.sourceVersion !== preview.sourceVersion
         || receipt.communications.recipients !== preview.recipientIds.length || !receipt.communications.eventId)
         return conflict("原通知收据与批准的版本、摘要或实际站内状态不符");
-      const versions = await native.$queryRaw<Array<{ id: string; revision: number | bigint; body: unknown }>>`SELECT id,revision,body
-        FROM multimodal_notification_versions WHERE tenant_id=${principal.tenantId} AND id=${command.draftId}
-          AND revision IN (${command.expectedRevision},${command.expectedRevision + 1}) ORDER BY revision`;
+      const versions = await native.$queryRaw<Array<{ id: string; revision: number | bigint; body: unknown }>>(mmSql`SELECT id,revision,body
+        FROM "multimodal_notification_versions" WHERE tenant_id=${principal.tenantId} AND id=${command.draftId}
+          AND revision IN (${command.expectedRevision},${command.expectedRevision + 1}) ORDER BY revision`);
       if (versions.length !== 2) conflict("原通知的审核及发布版本尚未持久成立");
       const [reviewed, published] = versions.map(row => {
         const value = decodePublishingNotification(principal.tenantId, row);
@@ -129,8 +131,8 @@ export function createPublishingApprovalEffectSource<Reference extends Publishin
         type: "notification_published", record: { kind: "notification", id: command.draftId, revision: published.revision, state: "published" },
         occurredAt: publicationProof.publication.publishedAt });
       if (receipt.communications.eventId !== eventId) conflict("通知C05原收据与唯一发布事件不符");
-      const received = await native.$queryRaw<Array<{ userId: string; audience: string }>>`SELECT user_id AS userId,audience FROM multimodal_message_recipients
-        WHERE tenant_id=${principal.tenantId} AND event_id=${eventId} ORDER BY user_id,audience LIMIT 51`;
+      const received = await native.$queryRaw<Array<{ userId: string; audience: string }>>(mmSql`SELECT user_id AS "userId",audience FROM "multimodal_message_recipients"
+        WHERE tenant_id=${principal.tenantId} AND event_id=${eventId} ORDER BY user_id,audience LIMIT 51`);
       const keys = (values: readonly NotificationRecipient[]) => values.map(value => JSON.stringify([value.userId, value.audience])).sort();
       const expectedRecipients = publicationProof.review.recipients.map(value => NotificationRecipient.parse(value));
       const actualRecipients = received.map(value => NotificationRecipient.parse(value));
@@ -149,5 +151,5 @@ export function createPublishingC05ApprovedCall<Reference extends PublishingAppr
   if (typeof input.persistence?.attachEffect !== "function") denied("通知原C05持久消费未接入");
   const source = createPublishingApprovalEffectSource({ ...original, current: input.current });
   const effect = input.persistence.attachEffect(original.held, "multimodal.notification.send", source);
-  return createMysqlPublishingApprovedCall<Native>({ context: original.held.context, proposal: original.proposal, command: original.command, effect });
+  return createPostgresPublishingApprovedCall<Native>({ context: original.held.context, proposal: original.proposal, command: original.command, effect });
 }

@@ -1,4 +1,4 @@
-/** Rental企业治理和结算的私有MySQL视图；只暴露所属应用实际使用的模型。
+/** Rental企业治理和结算的私有PostgreSQL视图；只暴露所属应用实际使用的模型。
  * 宿主供给原客户、实收和当前主体读取，公共Core合同不包含ORM或业务账务方法。 */
 import type { Prisma } from "@prisma/client";
 import type { SystemUserRow } from "@rental-os/platform-contracts";

@@ -11,7 +11,7 @@ import { composeCorePrismaSchema } from "@rental-os/core-contracts/prisma";
 import { packCoreDirectory } from "@rental-os/core-contracts/install";
 import { corePackageFiles, inspectCorePackageFiles, readCorePackageFiles } from "@rental-os/core-contracts/package";
 import { readPlatformDataCapabilityPackage } from "@rental-os/core-contracts/platform-data-package";
-import { CORE_ARCHIVE_LIMITS, createCoreArchive } from "@rental-os/core-contracts/archive";
+import { CORE_ARCHIVE_LIMITS, createCoreArchive, matchesInstalledCoreArchive } from "@rental-os/core-contracts/archive";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import { readRentalDataPackage } from "@rental-os/rental-core/data-package";
 import { readAiNativeDataPackage } from "@rental-os/rental-legacy-ai-data/data-package";
@@ -30,6 +30,8 @@ export function createRentalDeploymentFiles(input: {
   /** 本期额外 Core 仅支持 tenant/raw SQL；完整包顺序由调用方固定，不从目录或环境发现。
    * CLI 显式读取每个 --additional-core 完整目录；薄宿主也可直接传入固定包。 */
   additionalCores?: readonly { pin: CoreDeploymentLock["cores"][number]; files: ReadonlyMap<string, Uint8Array> }[];
+  /** 存量宿主传入原锁顺序；必须恰好包含本次全部 Core，不能借排序省略或替换包。 */
+  coreOrder?: readonly string[];
 }) {
   const release = CorePlatformReleaseSchema.parse(input.release);
   const legacyApiRoutes = rentalHostLegacyApiRoutes();
@@ -47,7 +49,14 @@ export function createRentalDeploymentFiles(input: {
     throw new Error("公共迁移目录名与宿主原账顺序不一致");
   const ai = input.ai && readAiNativeDataPackage(input.ai.files, input.ai.release);
   const additional = (input.additionalCores ?? []).map(value => ({ pin: CorePackagePinSchema.parse(value.pin), files: value.files }));
-  const lock: CoreDeploymentLock = { lockVersion: 1, platform: release, cores: [input.pin, ...additional.map(value => value.pin)],
+  const pins = [input.pin, ...additional.map(value => value.pin)];
+  const byId = new Map(pins.map(pin => [pin.manifest.id, pin]));
+  if (byId.size !== pins.length) throw new Error("额外 Core 不能重复选择或替换 Rental");
+  const coreOrder = input.coreOrder === undefined ? pins.map(pin => pin.manifest.id) : input.coreOrder;
+  if (!Array.isArray(coreOrder) || coreOrder.length !== pins.length || new Set(coreOrder).size !== pins.length
+    || coreOrder.some(id => !byId.has(id)))
+    throw new Error("Core 顺序须恰好包含本次全部固定包，不能缺少、重复或引入未知 Core");
+  const lock: CoreDeploymentLock = { lockVersion: 1, platform: release, cores: coreOrder.map(id => byId.get(id)!),
     ...(ai ? { dataCapabilities: [ai.release] } : {}) };
   const host = coreDeploymentHostVersions(lock), selected = new Map([[rental.manifest.id, input.coreFiles]]);
   for (const { pin, files: source } of additional) {
@@ -55,7 +64,7 @@ export function createRentalDeploymentFiles(input: {
     if (pin.manifest.scope.kind !== "tenant") throw new Error("本期额外 Core 只支持 tenant 范围");
     const inspected = inspectCorePackageFiles(source, host);
     if (!inspected.ok || !inspected.manifest || !isDeepStrictEqual(inspected.manifest, pin.manifest)
-      || createCoreArchive(source).sha256 !== pin.sha256)
+      || !matchesInstalledCoreArchive(source, pin.sha256))
       throw new Error(`额外 Core 完整包与固定来源、清单、摘要或宿主合同不一致：${pin.manifest.id}`);
     const declared = new Set(corePackageFiles(inspected.manifest));
     if (source.size !== declared.size || [...source.keys()].some(file => !declared.has(file)))

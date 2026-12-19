@@ -12,45 +12,45 @@ export class AutomationScheduler<Tx extends AutomationTransaction = AutomationTr
     (transaction: Tx, tenantId: string, definition: AutomationRuleDefinition) => Promise<number>) {}
   async runOnce(tenantId: string | null = null): Promise<{ examined: number; created: number; collected: number }> {
     const candidates = await this.queue.database.$transaction(async transaction => await transaction.$queryRaw<Array<{ tenantId: string; id: string }>>`
-      SELECT r.tenantId,r.id FROM automation_rules r JOIN automation_tenants t ON t.tenantId=r.tenantId
-      JOIN Tenant tenant ON tenant.id=r.tenantId AND tenant.status='active'
-      JOIN automation_rule_versions v ON v.tenantId=r.tenantId AND v.ruleId=r.id AND v.version=r.publishedVersion
-      WHERE r.enabled=TRUE AND t.paused=FALSE AND (${tenantId} IS NULL OR r.tenantId=${tenantId})
-        AND (JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.trigger.kind'))='schedule'
-          OR (${!!this.collectPlatform} AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.trigger.kind'))='platform_event'))
-        AND (r.scheduleCursor IS NULL OR r.scheduleCursor<DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 5 SECOND))
-      ORDER BY r.scheduleCursor,r.tenantId,r.id LIMIT 20`, AUTOMATION_TRANSACTION_OPTIONS);
+      SELECT r."tenantId", r."id" FROM automation_rules r JOIN automation_tenants t ON t."tenantId" = r."tenantId"
+      JOIN "Tenant" tenant ON tenant."id" = r."tenantId" AND tenant."status"::text = 'active'
+      JOIN automation_rule_versions v ON v."tenantId" = r."tenantId" AND v."ruleId" = r."id" AND v."version" = r."publishedVersion"
+      WHERE r."enabled" = TRUE AND t."paused" = FALSE AND (CAST(${tenantId} AS TEXT) IS NULL OR r."tenantId" = ${tenantId})
+        AND (v."definition"->'trigger'->>'kind' = 'schedule'
+          OR (${!!this.collectPlatform} AND v."definition"->'trigger'->>'kind' = 'platform_event'))
+        AND (r."scheduleCursor" IS NULL OR r."scheduleCursor" < ((CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') - INTERVAL '5 seconds'))
+      ORDER BY r."scheduleCursor", r."tenantId", r."id" LIMIT 20`, AUTOMATION_TRANSACTION_OPTIONS);
     let created = 0, collected = 0, unavailable = false;
     for (const candidate of candidates) {
       try {
         const result = await this.queue.database.$transaction(async transaction => {
           await lockAutomationTenant(transaction, candidate.tenantId);
           const controls = await transaction.$queryRaw<Array<{ paused: boolean | number }>>`
-            SELECT paused FROM automation_tenants WHERE tenantId=${candidate.tenantId} FOR UPDATE`;
+            SELECT "paused" FROM automation_tenants WHERE "tenantId" = ${candidate.tenantId} FOR UPDATE`;
           if (controls.length !== 1) throw new Error("automation_tenant_controls_missing");
           if (controls[0].paused) return { created: 0, collected: 0 };
           const rows = await transaction.$queryRaw<StoredAutomationRule[]>`
-            SELECT * FROM automation_rules WHERE tenantId=${candidate.tenantId} AND id=${candidate.id} FOR UPDATE`;
+            SELECT * FROM automation_rules WHERE "tenantId" = ${candidate.tenantId} AND "id" = ${candidate.id} FOR UPDATE`;
           const rule = rows[0];
           if (!rule?.enabled || rule.publishedVersion === null) return { created: 0, collected: 0 };
           const version = await readAutomationVersion(transaction, rule.tenantId, rule.id, rule.publishedVersion);
           const definition = AutomationRuleDefinitionSchema.parse(parseAutomationJson(version.definition));
           if (definition.trigger.kind === "platform_event" && this.collectPlatform) {
             const count = await this.collectPlatform(transaction, rule.tenantId, definition);
-            await transaction.$executeRaw`UPDATE automation_rules SET scheduleCursor=UTC_TIMESTAMP(3) WHERE tenantId=${rule.tenantId} AND id=${rule.id}`;
+            await transaction.$executeRaw`UPDATE automation_rules SET "scheduleCursor" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') WHERE "tenantId" = ${rule.tenantId} AND "id" = ${rule.id}`;
             return { created: 0, collected: count };
           }
           if (definition.trigger.kind !== "schedule") return { created: 0, collected: 0 };
-          const clocks = await transaction.$queryRaw<Array<{ now: Date }>>`SELECT UTC_TIMESTAMP(3) AS now`;
+          const clocks = await transaction.$queryRaw<Array<{ now: Date }>>`SELECT (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') AS "now"`;
           const now = clocks[0].now;
           const due = dueAutomationSchedule(definition.trigger.schedule, (rule.scheduleCursor ?? version.publishedAt).toISOString(), now.toISOString());
           let count = 0;
           for (const occurrence of due.occurrences) {
             const busy = await transaction.$queryRaw<Array<{ active: bigint | number; waiting: bigint | number }>>`
-              SELECT COALESCE(SUM(j.status IN ('running','unknown','cancel_requested')),0) AS active,
-                COALESCE(SUM(j.status IN ('queued','retry_wait','waiting_approval','manual')),0) AS waiting
-              FROM automation_executions e JOIN AsyncJob j ON j.id=e.id AND j.tenantId=e.tenantId
-              WHERE e.tenantId=${rule.tenantId} AND e.ruleId=${rule.id}`;
+              SELECT COUNT(*) FILTER (WHERE j."status" IN ('running', 'unknown', 'cancel_requested')) AS "active",
+                COUNT(*) FILTER (WHERE j."status" IN ('queued', 'retry_wait', 'waiting_approval', 'manual')) AS "waiting"
+              FROM automation_executions e JOIN "AsyncJob" j ON j."id" = e."id" AND j."tenantId" = e."tenantId"
+              WHERE e."tenantId" = ${rule.tenantId} AND e."ruleId" = ${rule.id}`;
             const overlaps = Number(busy[0].active) + Number(busy[0].waiting) > 0;
             const skip = overlaps && (definition.trigger.schedule.overlap === "skip" || Number(busy[0].waiting) > 0);
             await this.queue.enqueue(transaction, version, { eventId: null, scheduledFor: new Date(occurrence.at),
@@ -58,7 +58,7 @@ export class AutomationScheduler<Tx extends AutomationTransaction = AutomationTr
               state: skip ? "skipped" : "queued", reason: skip ? "overlap_skipped" : "scheduled" });
             count++;
           }
-          await transaction.$executeRaw`UPDATE automation_rules SET scheduleCursor=${now} WHERE tenantId=${rule.tenantId} AND id=${rule.id}`;
+          await transaction.$executeRaw`UPDATE automation_rules SET "scheduleCursor" = ${now} WHERE "tenantId" = ${rule.tenantId} AND "id" = ${rule.id}`;
           return { created: count, collected: 0 };
         }, AUTOMATION_TRANSACTION_OPTIONS);
         created += result.created; collected += result.collected;

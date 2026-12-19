@@ -1,7 +1,7 @@
 /** Rental品类HTTP的应用接点。宿主提供当前服务实例，HTTP不授予权限或创建业务事务。 */
-import type { CategoryGovernanceService } from "./mysql-category-governance";
-import type { CategoryAdoptionPreparationService } from "./mysql-category-preparation";
-import type { CategoryAdoptionApplication } from "./mysql-category-adoption";
+import type { CategoryGovernanceService } from "./postgres-category-governance";
+import type { CategoryAdoptionPreparationService } from "./postgres-category-preparation";
+import type { CategoryAdoptionApplication } from "./postgres-category-adoption";
 
 type PublicMethods<T> = Pick<T, keyof T>;
 

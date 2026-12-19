@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { Id } from "../../enterprise-contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import type { CarrierWebhookOperatorContext } from "../carrier-webhook-management/ports";
 import { CarrierWebhookManagementRequest } from "../carrier-webhook-management/contracts";

@@ -11,12 +11,14 @@ import { AI_MEMBER_NAME_HTTP, AI_MEMBER_NAME_VERSION, aiMemberNameAvailabilityIn
   aiMemberNameSelection, aiMemberNamePrepareInput, aiMemberNameReadInput, aiMemberNameExecuteInput, aiMemberNameResponse,
   aiMemberNameReconfirmationInspectInput, aiMemberNameReconfirmationPrepareInput, aiMemberNameStartReviewInput,
   type AiMemberNameLocator, type AiMemberNameResponse } from '@rental-os/shared';
-import type { MembershipService } from '@rental-os/rental-core/mysql-membership';
+import type { MembershipService } from '@rental-os/rental-core/postgres-membership';
 import { ApprovedProfileRouteAuthority, type ApprovedProfileActor } from './profile/approved-profile-route.authority';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { composeMemberProfileChangeFlow } from './scenes/member-profile-change-flow';
 import { composeRequestBoundProfileWorkflow, type AiSceneHttpRequest } from './scenes/request-bound-scenes.application';
 import type { ApprovedProfileApplicationDependencies } from './approval-execution/approved-profile-task.authority';
+import type { AiTaskCredentialSource } from './task-current-action.authority';
+import { composeTaskCenterProfileHistory } from './task-center-profile.reader';
 import { AiTaskRepositoryError } from './ai-task.repository';
 import { AiTaskRunnerError } from '@rental-os/platform-server/ai-runtime';
 import { waitForTaskApplicationDependency, type AiTaskApplicationHost } from './runner/prisma-task-application';
@@ -262,7 +264,9 @@ export function composeMemberNameRequests(d: MemberNameDependencies, configurati
       } catch { throw new AiTaskRunnerError('AI_RESULT_UNKNOWN'); }
     }, ['prepare', 'execute', 'prepareReconfirmation', 'startReview'].includes(action), signal).finally(() => { active = false; });
   };
-  return Object.freeze({ availability: (r: AiSceneHttpRequest, v: unknown, s?: AbortSignal) => call(r, v, 'availability', s),
+  return Object.freeze({
+    taskHistory: (credentials: AiTaskCredentialSource) => composeTaskCenterProfileHistory({ ...d, credentials }),
+    availability: (r: AiSceneHttpRequest, v: unknown, s?: AbortSignal) => call(r, v, 'availability', s),
     discover: (r: AiSceneHttpRequest, v: unknown, s?: AbortSignal) => call(r, v, 'discover', s),
     inspect: (r: AiSceneHttpRequest, v: unknown, s?: AbortSignal) => call(r, v, 'inspect', s),
     prepare: (r: AiSceneHttpRequest, v: unknown, s?: AbortSignal) => call(r, v, 'prepare', s),

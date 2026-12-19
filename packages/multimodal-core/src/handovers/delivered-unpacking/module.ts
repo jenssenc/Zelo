@@ -6,7 +6,7 @@ import { DELIVERED_UNPACKING_SERVICE, DeliveredUnpackingController } from "./nes
 import { createDeliveredUnpackingServices, type DeliveredUnpackingModuleContext, type DeliveredUnpackingModuleServices } from "./services";
 
 const source = "handovers/delivered-unpacking/";
-const files = ["contracts", "ports", "facts", "service", "mysql", "http", "services", "nest", "module", "client"];
+const files = ["contracts", "ports", "facts", "service", "postgres", "http", "services", "nest", "module", "client"];
 export const deliveredUnpackingModule: SubdomainModuleContribution<DeliveredUnpackingModuleContext, DeliveredUnpackingModuleServices, typeof DELIVERED_UNPACKING_HTTP> = {
   id: "delivered-unpacking", createServices: createDeliveredUnpackingServices, http: DELIVERED_UNPACKING_HTTP, permissions: [], openApiSchema: () => undefined,
   controllers: [DeliveredUnpackingController], providers: [{ provide: DELIVERED_UNPACKING_SERVICE, inject: [MULTIMODAL_HTTP_SERVICE],

@@ -18,7 +18,7 @@
 
 ## 已有存储与候选边界
 
-本目录没有 `schema.sql` 或独立Mysql仓储。[records.ts](records.ts)只读原公共规则／版本／执行／租户控制及AsyncJob；[rule-commands.ts](rule-commands.ts)经正式 `AutomationRulesApplication` 在caller Native写原规则，作业派发仍归原scheduler／engine。结构来自[公共自动化迁移](../../../../../apps/platform-api/prisma/migrations/20261129010000_public_automation/migration.sql)、[公共AsyncJob迁移](../../../../../apps/platform-api/prisma/migrations/20261118030000_public_async_jobs/migration.sql)及[原执行租户唯一键](../../../../../apps/platform-api/prisma/migrations/20261129030000_public_collaboration/migration.sql)，不是本域新表：
+本目录没有 `schema.sql` 或独立Postgres仓储。[records.ts](records.ts)只读原公共规则／版本／执行／租户控制及AsyncJob；[rule-commands.ts](rule-commands.ts)经正式 `AutomationRulesApplication` 在caller Native写原规则，作业派发仍归原scheduler／engine。结构来自[公共自动化迁移](../../../../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql)、[公共AsyncJob迁移](../../../../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql)及[原执行租户唯一键](../../../../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql)，不是本域新表：
 
 | 原表 | 原键与引用 |
 | --- | --- |
@@ -28,7 +28,7 @@
 | `automation_tenants` | tenantId主键读取原paused控制；外键引用原Tenant |
 | `AsyncJob` | 原id主键与tenant外键；执行读取必须同时核j.id=e.id、j.tenantId=e.tenantId及jobType，不以jobId代替租户或当前授权 |
 
-这些公共外键保持原 `ON DELETE RESTRICT / ON UPDATE CASCADE` 和 `utf8mb4_unicode_ci`。报告订阅及版本继续使用[021发布迁移](../../../migrations/021-publishing.sql)，金额／报告快照仍由[MM13原仓储](../../reporting/mysql.ts)负责；已登记的 `report_subscription` 收据保留原 `communications_result`。本目录没有需另建的调度／尝试／结果表或物理列增量；033+新领域收据仍由中心按独立表登记，不追加操作结果宽列或重写全局CHECK。只用[原结构解析器](../../../../platform-core-host/src/mysql-structure.ts)离线核对，不执行DDL、复制公共表或修改原作业账。
+这些公共外键保持原 `ON DELETE RESTRICT / ON UPDATE CASCADE` 和 `utf8mb4_unicode_ci`。报告订阅及版本继续使用[021发布迁移](../../../migrations/001-postgres-baseline.sql)，金额／报告快照仍由[MM13原仓储](../../reporting/postgres.ts)负责；已登记的 `report_subscription` 收据保留原 `communications_result`。本目录没有需另建的调度／尝试／结果表或物理列增量；033+新领域收据仍由中心按独立表登记，不追加操作结果宽列或重写全局CHECK。只用[原结构解析器](../../../../platform-core-host/src/postgres-structure.ts)离线核对，不执行DDL、复制公共表或修改原作业账。
 
 原执行读取的status／attempt／maxAttempts来自同一AsyncJob连接，不是 `automation_executions` 新列；当前确认及运行的版本、修订和授权仍分别来自原规则／版本／订阅。物理键存在不证明普通用户已获作业委托或客户报告投影。
 
@@ -48,24 +48,24 @@
 | `REPORT_SUBSCRIPTION_ACTION`／`REPORT_JOBS_AUTOMATION_ACTIONS` | 已加入同一个 `CoreAutomationContribution`，动作 `report.subscription.generate@1`；权限为 messages read/manage、reporting read/reports，`original_authority`，`retry: never`。本模块不登记第二贡献；registry与原自动化参加者由根静态组合。 |
 | `MultimodalReportJobs(natives, commands, reporting)` | 实现原 [ReportJobs](../publishing/ports.ts) 三个方法，传给 `MultimodalService` 的 `publishingHost.jobs`。`reporting` 必须来自现有 MM13 `createReportingSubscriptionSources`，不能传始终允许或空成功的实现。 |
 | `createReportRuleCommands({authority, events, actions, access})` | `authority` 用原 `PlatformAutomationManagementAuthority`及原工厂签发的本Core动作范围；registry 与宿主同一版本；`access` 由[access.ts](access.ts)实现原 `AutomationRuleAccess`。确认时核原草稿／暂停版，通用规则入口只核已持久确认的活动版，保留当前Core／对象／字段检查，不读取公共实例的私有属性。 |
-| `createMysqlReportJobNatives()`／`ReportJobNatives.withNative(context, work)` | [natives.ts](natives.ts)消费原 [withMultimodalNative／multimodalNative](../../mysql.ts) 的 repository→Native 登记，核当前tenant／user／principal。相同 `context.store` 必须映射回 participant 正在使用的那个 Native 对象；不得从输入字段构造事务或重开连接。 |
+| `createPostgresReportJobNatives()`／`ReportJobNatives.withNative(context, work)` | [natives.ts](natives.ts)消费原 [withMultimodalNative／multimodalNative](../../postgres.ts) 的 repository→Native 登记，核当前tenant／user／principal。相同 `context.store` 必须映射回 participant 正在使用的那个 Native 对象；不得从输入字段构造事务或重开连接。 |
 | `createReportJobAuthority({database, identities, core, delegation})` | 原数据库、原用户读取器和 `ReportCoreNativeAuthority.withCurrentIn`。根传入正式 `createCoreAutomationDelegation` 签发的本人报告动作范围，核当前真实operator与原执行／不可变版；未选范围时仍走原 `withAutomationDelegate`，不制造会话或系统管理员。 |
 | `ReportCoreNativeAuthority.withCurrentIn(native, user, invocation, purpose, work)` | 中心在所给 Native 内接原 Core 当前准入/可读数据版本、租户锁、仓储、审计及消息 handoff，回调后 flushCommunications 和末次复权。prepare/execute 用业务授权；read_original_result 用原结果读取授权。 |
 | `createReportJobParticipant({jobs, authority, clock?})` | 加入原 `createPlatformAutomation(...cores.participants)`；不得另外建 engine、scheduler、worker。clock 与原 Core 时钟一致，正式运行使用真实时钟。 |
 
 原 [service.ts](../../service.ts) 构造 `this.reporting` 后调用一次 `createReportingSubscriptionSources`，再经根提供的 `createReportJobs` 将同一报告端口交给Publishing和jobs。`jobs`与`createReportJobs`同时提供会拒绝，不为解构造顺序创建第二份报表运行器。`ReportJobAuthority` 的回调交还 Native 而非包装对象，因为原 engine 在它上面复核委托和派发 fence。
 
-原 [createMysqlMultimodalExecution](../../mysql.ts) 拥有 authorize → Core 租户锁 → repository → flush → revalidate 的完整事务边界。根[report-jobs-host.ts](../../report-jobs-host.ts)把原数据库回调中的真实Native登记到仅在该回调存活的WeakMap，普通Core执行和报告参加者共用这个数据库桥。作业的 `createReportCoreContext` 复用当前用户／Core绑定投影、原租户锁、仓储、审计／事件和flush／末次复权，不调用会另开根事务的普通 `execution.run`。
+原 [createPostgresMultimodalExecution](../../postgres.ts) 拥有 authorize → Core 租户锁 → repository → flush → revalidate 的完整事务边界。根[report-jobs-host.ts](../../report-jobs-host.ts)把原数据库回调中的真实Native登记到仅在该回调存活的WeakMap，普通Core执行和报告参加者共用这个数据库桥。作业的 `createReportCoreContext` 复用当前用户／Core绑定投影、原租户锁、仓储、审计／事件和flush／末次复权，不调用会另开根事务的普通 `execution.run`。
 
 原规则管理、worker执行和结果读取仍分别核当前权限。普通报告用户经本Core窄入口确认计划，要求messages read/manage与reporting read/reports，不取得通用自动化HTTP的system管理权。暂停本人原规则只要求messages read/manage及当前Core准入；只有原 `AutomationRulesApplication.disable` 使用这个减权入口，不能借它保存、发布或执行。已派发结果经原确认、不可变规则版、原期间业务号和MM13当前读取权核对，失去新报告保存权不自动失去原结果读权。
 
 ## 原 Native 映射
 
-[createMysqlReportJobNatives](natives.ts)的无参数入口准确返回 `ReportJobNatives<MultimodalSqlTransaction>`。原SQL Native的 `$queryRaw`／`$executeRaw` 可兼容正式 `AutomationTransaction`，仍是同一个对象；映射不新建仓储、连接、事务或计时器。Publishing的窄store只作为原WeakMap的查询键，未登记对象及复制的仓储对象拒绝；不会因字段同形而取得Native。
+[createPostgresReportJobNatives](natives.ts)的无参数入口准确返回 `ReportJobNatives<MultimodalSqlTransaction>`。原SQL Native的 `$queryRaw`／`$executeRaw` 可兼容正式 `AutomationTransaction`，仍是同一个对象；映射不新建仓储、连接、事务或计时器。Publishing的窄store只作为原WeakMap的查询键，未登记对象及复制的仓储对象拒绝；不会因字段同形而取得Native。
 
 映射要求原 `access.principal` 存在，并与 `context.principal` 的tenantId／subjectId／audience、access的tenantId／userId对齐。回调前后核原store／access／principal引用、字段及Native登记；宿主额外来源返回之后也先复核，再交业务回调。主体、仓储或登记变化拒绝。原 [jobs.inInvocation](jobs.ts) 的 `actual === native` 核对继续保留，本映射不替换participant收到的原Native。
 
-需要保留更强的宿主Native类型时，显式传 `MysqlReportJobNativeSource<Native>` 给 `createMysqlReportJobNatives(original)`；`Native` 同时兼容原SQL及AutomationTransaction。`original.nativeIn(current, context)`只能从原宿主的当前真实事务取得已核类型的同一引用，返回undefined时明确未接，返回另一对象拒绝。无参数入口不承诺 `AutomationIdentityTransaction` 的身份数据方法；本模块不补造这些方法、不用Native泛型断言或unknown双重断言。真实身份型Native、当前委托及原Core复权仍由根提供，原登记本身不代替事务寿命、权限或业务写入围栏。
+需要保留更强的宿主Native类型时，显式传 `PostgresReportJobNativeSource<Native>` 给 `createPostgresReportJobNatives(original)`；`Native` 同时兼容原SQL及AutomationTransaction。`original.nativeIn(current, context)`只能从原宿主的当前真实事务取得已核类型的同一引用，返回undefined时明确未接，返回另一对象拒绝。无参数入口不承诺 `AutomationIdentityTransaction` 的身份数据方法；本模块不补造这些方法、不用Native泛型断言或unknown双重断言。真实身份型Native、当前委托及原Core复权仍由根提供，原登记本身不代替事务寿命、权限或业务写入围栏。
 
 ## 原调用绑定
 
@@ -95,7 +95,7 @@
 
 原Native映射的本片检查显式覆盖natives.ts／index.ts／module.ts，沿原服务端配置和上述检查器，在stdin／内存供给[正式公共AI数据出口](../../../../ai-native-data/src/public-data.ts)的 `PUBLIC_AI_DATA_FILES → createPublicAiDataContribution → composePublicAiPrismaSchema`。2026-12-07实际退出0：TypeScript5.9.3／Prisma5.22.0、3入口／1183源码／0诊断／0落盘；公共脚本、生成声明入口及原noEmit保持。
 
-一次最小stdin通过原createMysqlMultimodalRepository创建并登记只读fixture仓储，核默认和宿主收窄端口均返回同一原Native，复制／未登记仓储、错用户／缺主体／错受众、回调中主体变化、额外源未接或返回另一对象均拒绝；原jobs.inInvocation继续拒绝actual与participant Native不一致。具名出口及34项唯一静态资产通过。SQL／另开事务／规则命令／报告调用／HTTP／落盘均0；fixture仅核原登记与引用，不证明真实Auth、身份型Native或报告生成。本片未重跑此前原作业行为及模块构造的已绿冒烟。
+一次最小stdin通过原createPostgresMultimodalRepository创建并登记只读fixture仓储，核默认和宿主收窄端口均返回同一原Native，复制／未登记仓储、错用户／缺主体／错受众、回调中主体变化、额外源未接或返回另一对象均拒绝；原jobs.inInvocation继续拒绝actual与participant Native不一致。具名出口及34项唯一静态资产通过。SQL／另开事务／规则命令／报告调用／HTTP／落盘均0；fixture仅核原登记与引用，不证明真实Auth、身份型Native或报告生成。本片未重跑此前原作业行为及模块构造的已绿冒烟。
 
 非HTTP模块与原导出入口的此前检查使用现有服务端配置：
 

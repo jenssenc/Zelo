@@ -1,3 +1,4 @@
+import { rethrowMultimodalPostgresFailure } from "../../postgres-errors";
 /** 通知草稿/审核/人工确认/C05投递共用当前对象与有限受众校验；报告由原作业及MM13参加，不创建调度或操作账。 */
 import { randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
@@ -453,7 +454,7 @@ export class MultimodalPublishingService {
         const current = await this.load(context, reference.notificationId, false);
         if (current.enterpriseId === enterpriseId && current.revision >= reference.revision)
           location = `请在通知发布中查找通知 ${reference.notificationId}，核对第 ${reference.revision} 版的原操作 ${reference.operationId}。`;
-      } catch { /* 旧通知未通过当前状态读取时，只说明本次被拒。 */ }
+      } catch (error) { rethrowMultimodalPostgresFailure(error); /* 旧通知未通过当前状态读取时，只说明本次被拒。 */ }
     }
     return conflict(message + location);
   }
@@ -516,7 +517,7 @@ export class MultimodalPublishingService {
         throw new Error("原订阅版本或主体不符");
       if (result.action !== "report.generated") parseReportSubscriptionOriginalReceipt(original, { status: "recorded", receipt });
       return original;
-    } catch {
+    } catch (error) { rethrowMultimodalPostgresFailure(error);
       throw new MultimodalError("operation_conflict", "原订阅收据与不可变设置、主体或周期尚不能完整核对，请保留原操作号");
     }
   }
@@ -595,7 +596,7 @@ export class MultimodalPublishingService {
         || current.channels.length !== (enabled ? 1 : 0)
         || sourceVersion !== null && sourceVersion !== newsSubscriptionVersion(context, receipt.operationId, current)))
         throw new Error("原新闻订阅设置与收据不符");
-    } catch { throw new MultimodalError("operation_conflict", "原新闻订阅尚不能完整核对，请保留原操作号"); }
+    } catch (error) { rethrowMultimodalPostgresFailure(error); throw new MultimodalError("operation_conflict", "原新闻订阅尚不能完整核对，请保留原操作号"); }
   }
   reportSubscriptions(principal: CorePrincipal) {
     return this.read(principal, "messages:read", async context => {
@@ -800,7 +801,7 @@ export class MultimodalPublishingService {
         await this.reportAuthority(context, historical.criteria);
       if (value.communications.action === "report.confirmed") {
         try { await context.store.publishing.assertOriginalReportJob(historical); }
-        catch { throw new MultimodalError("operation_conflict", "原报告确认缺少可核对的周期规则，请保留原操作号"); }
+        catch (error) { rethrowMultimodalPostgresFailure(error); throw new MultimodalError("operation_conflict", "原报告确认缺少可核对的周期规则，请保留原操作号"); }
       }
     } else await this.assertNewsSubscriptionReceipt(context, value);
     if (value.communications.report) await this.reportProjection(context, value.communications.report);

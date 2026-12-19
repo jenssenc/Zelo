@@ -205,7 +205,7 @@ function createControllerSourceLoader(repoRoot, dependencyDirectory, selection =
     const result = await buildClient({ schemaPath, runtimeBase: "@prisma/client/runtime", datamodel: schema,
       binaryPaths: {}, outputDir: directory, generator: configuration.config.generators[0],
       datasources: configuration.config.datasources, dmmf, clientVersion: "5.22.0",
-      engineVersion: installed("@prisma/engines-version").enginesVersion, activeProvider: "mysql",
+      engineVersion: installed("@prisma/engines-version").enginesVersion, activeProvider: "postgresql",
       copyEngine: false, postinstall: false, envPaths: { rootEnvPath: null, schemaEnvPath: undefined } });
     const clients = new Map();
     function client(file) {

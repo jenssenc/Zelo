@@ -14,6 +14,8 @@ import { composeAiOriginalSceneModel, composeOriginalSceneClarificationSource, c
 import { prepareOriginalInputContinuation, type OriginalInputContinuationConfiguration } from '../task-input-admission.composition';
 import { prepareOriginalQuoteApprovalAdmission, prepareTaskCenterQuoteApprovalAdmission,
   type OriginalQuoteApprovalAdmissionConfiguration, type TaskCenterQuoteApprovalIntent } from '../task-approval-admission.composition';
+import { composeTaskApprovalAdmission } from '../task-approval-admission.application';
+import type { RentalQuoteResumeVerifier } from '../task-center-control-fence';
 import { prepareOriginalSettingsApprovalAdmission, prepareTaskCenterSettingsApprovalAdmission,
   type OriginalSettingsApprovalAdmissionConfiguration } from '../approval-execution/settings-approval-admission.composition';
 import { prepareOriginalSettingsStartAdmission,
@@ -74,12 +76,14 @@ import { composeOriginalSceneKnowledge, type AiOriginalSceneKnowledgeOptions } f
 import { gatewayTextIntentBindingSchema } from '../gateway-intent';
 import { composePersistedReadonlyBusinessTaskHost } from '../runner/persisted-catalog-runner.composition';
 import { composeProfileWorkflow } from './profile-workflow.composition';
+import { withProfileTaskTransactions } from './profile-task-transactions';
 import { composeOpeningProposalWorkflow } from './opening-proposal-workflow.composition';
 import { composeOpeningRuleDraftSave } from './opening-rule-draft.composition';
 import type { ApprovedProfileApplicationDependencies } from '../approval-execution/approved-profile-task.authority';
 import { snapshotTaskCenterRecoveryFence, type TaskCenterRecoveryFence } from '../task-center-recovery-target.reader';
 import { bindOriginalSettingsRead } from './settings-original-read.authority';
 import { withOriginalSceneTaskTransactions } from './original-scene-transactions';
+import { readSavedQuoteCompletion } from './saved-quote-completion';
 import { createTenantModelConfigurationTransactions } from '../tenant-model-config-transactions';
 
 export type AiSceneHttpRequest = { headers: { authorization?: unknown } };
@@ -244,7 +248,7 @@ export function composeRequestBoundProfileWorkflow(
   const host = Object.freeze(structuredClone(options.host));
   const taskPolicyConfiguration = Object.freeze(structuredClone(options.taskPolicyConfiguration ?? { executionEnabled: false, ttlMs: 120000 }));
   const call = bindRequests(dependencies, { enabled: options.enabled, audience: options.audience },
-    input => composeProfileWorkflow(input, host, taskPolicyConfiguration));
+    input => composeProfileWorkflow(input, host, taskPolicyConfiguration), undefined, withProfileTaskTransactions);
   return Object.freeze({
     configureTaskActions: (request: AiSceneHttpRequest, value: unknown, signal?: AbortSignal) => call(request, value,
       (app, command) => app.configureTaskActions(command), { write: true, signal }),
@@ -1117,6 +1121,8 @@ export function composeRequestBoundOriginalTaskRecoveryReaders(
     readInput: (request: AiSceneHttpRequest, value: unknown) =>
       call(request, value, async (root, command) => (await root.center.readInput({ original: command })).input),
     readAnswer: async (request: AiSceneHttpRequest, value: unknown) => (await readAnswer(request, value, false)).receipt,
+    readQuoteReceipt: (request: AiSceneHttpRequest, value: unknown) =>
+      call(request, value, (root, command) => root.scenes.readQuoteReceipt(command)),
     /** Original answer/quote receipts do not require an enabled model host.
      * The saved answer and Run lineage locate this exact Core operation; an
      * absent receipt never authorizes another quote or a replacement key. */
@@ -1135,6 +1141,9 @@ export function composeRequestBoundOriginalTaskRecoveryReaders(
         if (receipt.taskId !== task.taskId) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
         const result = await root.scenes.tools.quote.recoverOriginal(`scene-answer:${original.inputRef}:${receipt.receiptId}`,
           originalIdentityHash(before.context));
+        const quoteOnly = before.request.input.deliverable === 'saved_quote';
+        const completed = quoteOnly && result.quotePersistence === 'saved' && result.quote
+          ? await readSavedQuoteCompletion(root.db, root.tasks, { original: before.receipt, answer: receipt, quoteId: result.quote.id }) : false;
         const latestAnswer = await readAnswer(currentRequest, supplied, false);
         const after = await root.scenes.requests.readHistorical(original), latestTask = await root.scenes.readTaskReceipt(original.inputRef);
         if (requestFingerprint(latestAnswer.receipt) !== requestFingerprint(receipt) || after.receipt.state === 'revoked'
@@ -1143,7 +1152,8 @@ export function composeRequestBoundOriginalTaskRecoveryReaders(
           || latestTask.taskId !== task.taskId || latestTask.runId !== task.runId) throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
         return freezeOriginalInput({ original: before.receipt, receipt, result,
           observation: 'original_clarified_quote_operation_only' as const, orderApproval: 'not_granted' as const,
-          inventoryReservation: 'not_attempted' as const });
+          inventoryReservation: 'not_attempted' as const, ...(quoteOnly ? { taskOutcome: completed
+            ? 'saved_quote_completed' as const : 'saved_quote_completion_not_observed' as const } : {}) });
       });
     },
     /** Server-internal material for explicit continuation; not an HTTP reader. */
@@ -1422,6 +1432,7 @@ export function composeRequestBoundPersistedOriginalSceneModel(
     /** Server configuration only. Absence preserves the original single model. */
     orderReadChain?: { enabled: true; inputSource?: AiTaskInputSource; answerRoundTrip?: true } }) {
   if (!dependencies.gateway || dependencies.gateway.routeScene !== dependencies.gatewayScene.routeScene
+    || Reflect.get(dependencies.gateway, 'modelSelection') !== undefined
     || 'runtime' in dependencies || 'priceVersion' in dependencies || 'kind' in dependencies || 'inputCounting' in dependencies
     || 'runServices' in options) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
   const { host, clock, monotonic, orderReadChain, inputContinuation, ...requestOptions } = options;
@@ -2217,6 +2228,11 @@ export function composeRequestBoundHumanQuoteOrder(dependencies: RequestBoundQuo
     // Existing history readers do not acquire new Core preparation dependencies.
     const linked = () => composeQuoteRequestReissue({ ...input, originals, source: human.readRequestReissueSource }, reissue);
     return Object.freeze({ ...human,
+      verifyTaskCenterQuoteResume: (value: unknown, tx: Parameters<RentalQuoteResumeVerifier>[2], signal?: AbortSignal) => {
+        if (!approvalAdmission || !Object.is(input.db, approvalAdmission.db)) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
+        return composeTaskApprovalAdmission({ ...input, originals,
+          currentRuntimeEnabled: approvalAdmission.currentRuntimeEnabled }).verifyGuiResume(value, tx, signal);
+      },
       prepareTaskCenterApproval: async (value: unknown, intent: TaskCenterQuoteApprovalIntent, signal?: AbortSignal) => {
         if (!approvalAdmission) throw new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
         await prepareTaskCenterQuoteApprovalAdmission({ ...input, originals }, value, intent, approvalAdmission, signal);
@@ -2239,8 +2255,11 @@ export function composeRequestBoundHumanQuoteOrder(dependencies: RequestBoundQuo
       readReissuedSelectionOperation: (value: unknown) => linked().readReissuedSelectionOperation(value),
       readSelectedAvailability: composeSelectedQuoteStockReview({ ...input, originals }) });
   });
+  const verifyTaskCenterQuoteResume: RentalQuoteResumeVerifier = (request, target, tx, signal) => call(request, target,
+    (app, command) => app.verifyTaskCenterQuoteResume(command, tx, signal), { write: false, signal });
   return Object.freeze({
     // Internal task-center bridge only. No Controller/OpenAPI route is added.
+    verifyTaskCenterQuoteResume,
     prepareTaskCenterApproval: (request: AiSceneHttpRequest, value: unknown, intent: TaskCenterQuoteApprovalIntent, signal?: AbortSignal) =>
       call(request, value, (app, command) => callAiTaskRunnerDependency(
         () => app.prepareTaskCenterApproval(command, intent, signal), 15000, 'task_center_approval_admission', signal),

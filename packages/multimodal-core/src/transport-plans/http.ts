@@ -7,7 +7,7 @@ import { CancelCommission, CargoLedger, ConfirmTransportPlan, EndCargoReservatio
 import { SupplierCommission, SupplierCommissionPage } from "./projections";
 import type { MultimodalTransportPlansService } from "./service";
 
-const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), owned = enterprise.extend({ id: z.string().uuid() }), business = { purpose: "business", startsNewBusiness: false } as const;
+const enterprise = z.object({ enterpriseId: z.string().uuid() }).strict(), owned = enterprise.extend({ id: z.string().uuid() }).strict(), business = { purpose: "business", startsNewBusiness: false } as const;
 const read = { ...business, method: "GET", permission: "plans:read" } as const, write = { ...business, method: "POST", response: PlansReceiptSchema } as const;
 const semantic = "原事务和当前授权逐对象核验；节点版本、合同余量、货物守恒、双方接受和原事件须同时成立。计划草稿不预留资源，单证草稿不等于签发。";
 export const MULTIMODAL_PLANS_HTTP = {

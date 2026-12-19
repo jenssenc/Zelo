@@ -9,7 +9,7 @@ import { PartySchema } from "../../src/directory-contracts";
 import { MultimodalDirectoryService } from "../../src/directory";
 import { OrderSchema } from "../../src/orders/contracts";
 import { MultimodalOrdersService } from "../../src/orders/service";
-import { withMultimodalNative } from "../../src/mysql";
+import { withMultimodalNative } from "../../src/postgres";
 import { KnowledgeBinding } from "../../src/knowledge-bindings/contracts";
 import type { BindingContext } from "../../src/knowledge-bindings/ports";
 import { denied, publishedSourceIn, readableSourceIn, same, unavailable } from "../../src/knowledge-bindings/source";

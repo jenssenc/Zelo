@@ -2,14 +2,21 @@
 
 薄装配只选择 `@rental-os/multimodal-core`。原公共 API 提供 Auth、Guard、ALS、数据库、账号、租户、Core 授权／成员分配／绑定；行业服务由本 Core 提供。零 Core 的原宿主和其他 Core 不受影响。
 
+当前 Core 数据版本为 `0.2.0`，使用 PostgreSQL 17 的单一初始基线。宿主通过[平台事实适配](src/platform-facts.ts)提供当前租户、原事件、通知和 Webhook 的固定接点，Core 只查询自己的表。默认来源参加同一 Native；独立来源仅开放读取，跨池写入须由正式 Outbox 宿主承担，缺装配保持拒绝。
+
+`withMultimodalPlatformFacts(database, source)` 的来源工厂兼容原 Native，也可返回固定版本的 `{ targetVersion, bridge, tenantId? }`。平台节点登记 `createMultimodalPlatformFactHandlers` 的原固定目录；日期参数先成为 ISO UTC 文本，返回的 SQL 日期字段恢复为原 DTO，并复读版本和摘要。按 code 查询租户的 `platform_host.2` 须由原绑定提供准确 tenantId；缺来源、断线、错误摘要或未登记 fact 明确拒绝，不返回空数组。当前三个通知写口在独立来源下仍拒绝，须接入正式 Outbox；签名、实时复权及提交租约由实际平台宿主提供。[读口与写入边界回归](test/platform-facts-bridge.test.cjs)保留原 Native 和独立平台池的断言。
+
 先在已授权环境准备原公共数据与本 Core 标准包；[制备入口](src/prepare-deployment.ts)只生成固定部署锁和原 Prisma 迁移组合，不执行迁移。标准包内 `core.manifest.json`、`openapi.json`、迁移和编译资产须与 API 和后台选用的相同固定版本一致。
 
 ```sh
 npm run build -w @rental-os/multimodal-api
+MM_POSTGRES_PLATFORM_SOURCE="$PLATFORM_SOURCE_COMMIT" npm run test:postgres-services -w @rental-os/multimodal-api
 node apps/multimodal-api/dist/prepare-deployment.js <固定底座发行JSON> <已准备Core包目录> <新部署目录>
 ```
 
 实际启动另行明确授权及环境后，以进程环境提供 `DATABASE_URL`、`AUTH_TOKEN_SECRET`、`CORE_DEPLOYMENT_LOCK`，运行 `npm run start -w @rental-os/multimodal-api`。不读取 `.env`。启动会通过原入口登记本 Core 权限定义，但不会授予角色、执行迁移、创建租户、企业或成员。生命周期沿原示范等待权限登记及在途请求，之后断开唯一数据库池。
+
+[原服务回归](test/postgres-services.test.cjs)须显式选择已核平台源码提交 `PLATFORM_SOURCE_COMMIT`，使用本树已提交、已构建的 Core 与真实公共依赖。测试在独占 `zelo_pg_pm_mm_service_*` 临库落原迁移账，分别核对默认 schema 与 `core_multimodal` 的非 UTC 身份、准入、绑定、客户项目及合同、共同计划和运单草稿、拒绝与原收据；库和安装临目录经 finally 清理。人工测试输入不代表实物收货、调度、支付、保险或外部签署已完成，测试不执行生产发布。
 
 接口根路径 `/api/cores/multimodal`；标准 Core 管理及范围接口沿公共宿主。业务页面先通过租户授权→成员分配→绑定，使用显式 `multimodal:*` 权限。停用部署后原操作收据仍按当前身份、原绑定和企业对象权限读取。
 

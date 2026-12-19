@@ -6,6 +6,6 @@ export * from "./configuration";
 export * from "./files";
 export * from "./identity";
 export * from "./service";
-export * from "./mysql";
+export * from "./postgres";
 export * from "./payments";
 export * from "./http";

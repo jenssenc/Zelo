@@ -6,13 +6,15 @@
   "description": "平台 Core 授权、成员分配和生命周期的应用服务",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "typesVersions": { "*": { "mysql": ["dist/mysql.d.ts"], "mysql-bindings": ["dist/mysql-bindings.d.ts"], "mysql-deployment": ["dist/mysql-deployment.d.ts"], "mysql-deployment-admission": ["dist/mysql-deployment-admission.d.ts"] } },
+  "typesVersions": { "*": { "postgres-outbox": ["dist/postgres-outbox.d.ts"], "postgres": ["dist/postgres.d.ts"], "postgres-bindings": ["dist/postgres-bindings.d.ts"], "postgres-deployment": ["dist/postgres-deployment.d.ts"], "postgres-deployment-admission": ["dist/postgres-deployment-admission.d.ts"], "postgres-capability-activation": ["dist/postgres-capability-activation.d.ts"] } },
   "exports": {
+    "./postgres-outbox": { "types": "./dist/postgres-outbox.d.ts", "default": "./dist/postgres-outbox.js" },
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-    "./mysql": { "types": "./dist/mysql.d.ts", "default": "./dist/mysql.js" },
-    "./mysql-bindings": { "types": "./dist/mysql-bindings.d.ts", "default": "./dist/mysql-bindings.js" },
-    "./mysql-deployment": { "types": "./dist/mysql-deployment.d.ts", "default": "./dist/mysql-deployment.js" },
-    "./mysql-deployment-admission": { "types": "./dist/mysql-deployment-admission.d.ts", "default": "./dist/mysql-deployment-admission.js" }
+    "./postgres": { "types": "./dist/postgres.d.ts", "default": "./dist/postgres.js" },
+    "./postgres-bindings": { "types": "./dist/postgres-bindings.d.ts", "default": "./dist/postgres-bindings.js" },
+    "./postgres-deployment": { "types": "./dist/postgres-deployment.d.ts", "default": "./dist/postgres-deployment.js" },
+    "./postgres-capability-activation": { "types": "./dist/postgres-capability-activation.d.ts", "default": "./dist/postgres-capability-activation.js" },
+    "./postgres-deployment-admission": { "types": "./dist/postgres-deployment-admission.d.ts", "default": "./dist/postgres-deployment-admission.js" }
   },
   "scripts": {
     "prebuild": "npm run build -w @rental-os/core-contracts",

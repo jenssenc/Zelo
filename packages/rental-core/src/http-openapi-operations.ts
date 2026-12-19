@@ -787,6 +787,7 @@ export const RENTAL_HTTP_OPERATIONS: ContractOperation[] = [
       queryParam("from", { type: "string", description: "原 DTO 接收 ISO8601 日期或时间，筛选当前归还时点晚于 from 的订单。" }),
       queryParam("to", { type: "string", description: "原 DTO 接收 ISO8601 日期或时间，筛选起租时点早于 to 的订单。" }),
       queryParam("assignment", { type: "string", enum: ["pending", "partial", "unlocked", "locked", "issue"] }),
+      queryParam("shipment", { type: "string", enum: ["all", "outbound", "return"], description: "只查有对应承运记录的订单，分页响应含本页寄送记录。" }),
       queryParam("pendingFeeOnly", { oneOf: [{ type: "boolean" }, { type: "string" }], description: "原 DTO 将 true、字符串 true 或 1 转为 true，其余请求值转为 false。" }),
       queryParam("sort", { type: "string", maxLength: 256, description: "Ordered unique field.asc/field.desc priorities, comma-separated, max 8. Fields: createdAt, orderNo, customerName, startAt, endAt, payableAmount, quoteNo, status. Applied before pagination with an id tie-breaker." })
     ]

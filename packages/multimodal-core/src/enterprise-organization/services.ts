@@ -1,7 +1,7 @@
 /** 与员工申请复用公共人员管理、原账号租约和当前事务。组织和人员查找不另建用户目录。 */
 import type { SystemUserRow } from "@rental-os/platform-contracts";
-import { multimodalNative, type MultimodalSqlTransaction } from "../mysql";
-import { organizationRepository } from "./mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../postgres";
+import { organizationRepository } from "./postgres";
 import { EnterpriseOrganizationService, type OrganizationSources } from "./service";
 
 type Unit={id:string;tenantId:string;code:string;name:string;status:string};

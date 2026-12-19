@@ -5,7 +5,7 @@ import { MultimodalError } from "../../contracts";
 import { Id, PlatformId, Revision } from "../../enterprise-contracts";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
 import { ApplicantAccess, ApplicantSubmission, SubmitAccountApplication } from "./contracts";
-import type { IntakeRepository } from "./mysql";
+import type { IntakeRepository } from "./postgres";
 import { carrierOpeningIn,customerOpeningIn } from "./opening";
 import { InvalidApplicationInput, myApplicationsIn, readApplicationIn, readApplicantVersionIn, submitApplicationIn, type SiteIntake } from "./service";
 

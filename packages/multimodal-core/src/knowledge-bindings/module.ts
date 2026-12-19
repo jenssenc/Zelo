@@ -6,7 +6,7 @@ import { MULTIMODAL_KNOWLEDGE_BINDING_HTTP } from "./module-http";
 import { KnowledgeBindingsController } from "./nest";
 
 export interface KnowledgeBindingsModuleContext { readonly knowledgeBindings: MultimodalKnowledgeBindingsService }
-const modules = ["assembly", "contracts", "execution", "host", "http", "index", "knowledge", "module-http", "module", "mysql", "nest", "operations", "ports", "reference-contracts", "reference-types", "service", "services", "source", "storage"];
+const modules = ["assembly", "contracts", "execution", "host", "http", "index", "knowledge", "module-http", "module", "postgres", "nest", "operations", "ports", "reference-contracts", "reference-types", "service", "services", "source", "storage"];
 export const knowledgeBindingsModule = {
   id: "knowledge-bindings",
   createServices: (context: KnowledgeBindingsModuleContext): KnowledgeBindingsModuleContext => ({ knowledgeBindings: context.knowledgeBindings }),

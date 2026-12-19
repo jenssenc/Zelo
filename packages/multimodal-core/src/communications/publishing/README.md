@@ -26,24 +26,24 @@
 
 `NotificationSelection.recipients` 可为 `recipientIds` 中的用户明确指定原 `NotificationRecipient` 身份；每个用户至多一个身份，不能指定未选用户。未显式指定的用户继续要求唯一当前候选，双身份不自动选择。`parseSaveNotificationDraft`／`parseNotificationSelection` 共用这个边界，原 `.extend()` 合同仍供 HTTP 和 T23 消费。审核及发送仍逐人复核当前对象、身份与订阅，选定身份进入原预览摘要；仓储读写核草稿／审核快照与显式身份一致，旧发布快照保留其当时身份。旧输入及历史 JSON 不补身份字段、不改旧摘要，也不新增迁移或操作账。
 
-入口是 [index.ts](index.ts) → [service.ts](service.ts) → [mysql.ts](mysql.ts)。[contracts.ts](contracts.ts) 供 HTTP、后台及客户端共用；[http.ts](http.ts) 只声明固定普通动作和 client 别名，不暴露批准消费或 worker 执行。后台通过 [publishingPages](../../../admin/communications/publishing/index.tsx) 合并到原贡献，官网通过 [client.ts](client.ts) 和 [messages 贡献](../../../../../apps/multimodal-web/src/messages/index.ts) 消费原 CustomerWebsite、SessionPort 和 AccessPort。原普通消息列表、客服及个人已读状态仍由上层消息域维护。
+入口是 [index.ts](index.ts) → [service.ts](service.ts) → [postgres.ts](postgres.ts)。[contracts.ts](contracts.ts) 供 HTTP、后台及客户端共用；[http.ts](http.ts) 只声明固定普通动作和 client 别名，不暴露批准消费或 worker 执行。后台通过 [publishingPages](../../../admin/communications/publishing/index.tsx) 合并到原贡献，官网通过 [client.ts](client.ts) 和 [messages 贡献](../../../../../apps/multimodal-web/src/messages/index.ts) 消费原 CustomerWebsite、SessionPort 和 AccessPort。原普通消息列表、客服及个人已读状态仍由上层消息域维护。
 
 ## 原事务装配
 
-- 在原 `createMysqlMultimodalExecution` 所建 repository 上增加 `publishing: MysqlPublishingRepository`，传相同 native tx、tenantId 和 writable。它不建连接、不另开业务事务。
+- 在原 `createPostgresMultimodalExecution` 所建 repository 上增加 `publishing: PostgresPublishingRepository`，传相同 native tx、tenantId 和 writable。它不建连接、不另开业务事务。
 - `PublishingOperationPort.operation/saveReceipt` 接唯一 `multimodal_operations.communications_result` 及原审计。原收据联合、读取分派和 `assertReceipt` 已接 `PublishingReceipt`；`decodePublishingReceipt` 提供索引/租户/原企业快照核验。结果类别为 `notification`、`report_subscription`、`news_subscription`，不是新操作账。
 - `append` 接原同步 handoff。保存原结果后，服务才追加原事件，再用同一 Native 从 `automation_events` 和 `multimodal_message_recipients` 核已记录事件、原操作引用和精确接收集合。新投递、原号／历史回查及作业恢复使用同一核对；个人清空不移除原接收证据。首次投递任一环节失败由原事务回滚，已记录原号的证据不符则保留待核。
 - 投递前在原租户写锁下从不可变发布版本查找同来源、同模板的重叠接收人。用同一 Native 核原操作收据、发布事件及完整站内接收行。收据缺失、错类或收件不全时，待核的是此前投递。本次在写入前明确拒绝，后台可解除本次操作号的等待。只有核出同主体下仍有当前读取权限的旧通知时，才提示该通知、发布版和原操作号。没有重叠收件身份时可继续原投递。
 - `PublishingExecution.run` 的新权限为 `notifications:read/manage/publish/public`；本人订阅仍用 `messages:read/manage`。宿主用原 Auth/Guard/ALS 权限投影构造 `PublishingAccess`。企业发布同时核成员、岗位、dataScope 和企业状态；政府监管身份不能代企业写。公共发布另须 `notifications:public` 及完整范围。
-- [schema.sql](schema.sql) 与[正式021迁移](../../../migrations/021-publishing.sql)已登记的四张表保持同一结构，只用于仓储核对，不作为新的迁移执行。标识列为原 `VARCHAR(36)`，字符排序为 `utf8mb4_bin`；当前草稿／订阅的主键是 `(tenant_id,id)`，版本主键增加 `revision`。两份当前表保留同租户企业外键，两份版本表保留当前对象外键，均为原 `RESTRICT`；索引仍为 `notification_scope`／`report_subscription_owner`。
+- [schema.sql](../../../migrations/001-postgres-baseline.sql) 与[正式021迁移](../../../migrations/001-postgres-baseline.sql)已登记的四张表保持同一结构，只用于仓储核对，不作为新的迁移执行。标识列为原 `VARCHAR(36)`，字符排序为 `utf8mb4_bin`；当前草稿／订阅的主键是 `(tenant_id,id)`，版本主键增加 `revision`。两份当前表保留同租户企业外键，两份版本表保留当前对象外键，均为原 `RESTRICT`；索引仍为 `notification_scope`／`report_subscription_owner`。
 
-当前分类、有限受众排除、报告筛选与作业绑定仍存原 `body` JSON，经同源合同读写校验，不形成新物理列。news偏好仍用[008消息迁移](../../../migrations/008-communications.sql)的 `(tenant_id,user_id,audience,topic)` 主键；站内接收仍由 `(tenant_id,event_id,user_id,audience)` 唯一键防重，原事件表没有新增跨排序外键。存量发布收据保留原 `communications_result`，033+的新领域收据遵守独立收据表约束，不追加结果宽列或重写全局CHECK。本目录没有新的结构增量；必要离线比对复用[原结构解析器](../../../../platform-core-host/src/mysql-structure.ts)的 `mysqlStructureFromMigrations`，不执行SQL或把候选建表与既有迁移重复合并。
+当前分类、有限受众排除、报告筛选与作业绑定仍存原 `body` JSON，经同源合同读写校验，不形成新物理列。news偏好仍用[008消息迁移](../../../migrations/001-postgres-baseline.sql)的 `(tenant_id,user_id,audience,topic)` 主键；站内接收仍由 `(tenant_id,event_id,user_id,audience)` 唯一键防重，原事件表没有新增跨排序外键。存量发布收据保留原 `communications_result`，033+的新领域收据遵守独立收据表约束，不追加结果宽列或重写全局CHECK。本目录没有新的结构增量；必要离线比对复用[原结构解析器](../../../../platform-core-host/src/postgres-structure.ts)的 `postgresStructureFromMigrations`，不执行SQL或把候选建表与既有迁移重复合并。
 
 当前通知单项与列表读取原表的企业、状态、标题和更新时间列，与正文的租户／ID／修订及对应字段一并核对。标题沿原写入时的同一取值规则，更新时间须为原SQL返回的有效Date并与正文毫秒时间相同；搜索、日期筛选及排序不能采用与正文不符的列。坏行或索引不一致整次拒绝，不过滤为空列表。服务单项读取还核请求通知ID。历史版本及C05提交证明继续复用原不可变版本解码，不用当前列替换旧发布事实。
 
 保存、审核通过、撤回及删除的原号读取使用 `parseNotificationStateReceipt` 绑定当时不可变通知版本及原操作者。保存核对应固化草稿和来源摘要，审核核原审核人，停止动作核当时撤回／删除状态；后来的更正或再发布不替换旧操作依据。缺版本或不一致保留原号待核，不以当前主体仍可读就确认旧结果，也不新增停止动作的来源在线前置。原审核申请／退回和站内投递继续使用各自原收据参加者，HTTP、操作号及表结构不变。
 
-新闻分类候选与本人设置读取在 [mysql.ts](mysql.ts) 共用原 `multimodal_message_subscriptions` 行解码，核租户、准确用户／受众、主题及正文与索引修订；坏行或重复原身份拒绝整次读取，不过滤为空候选。旧行省略分类仍沿原合同表示全部分类，合法停用、关闭站内渠道及其他分类继续按原规则筛选。原500人单次上限不变；候选只供 [portal.ts](portal.ts) 的发布／撤回参加者逐收件人复权，不由订阅授予内容读取或发送权。
+新闻分类候选与本人设置读取在 [postgres.ts](postgres.ts) 共用原 `multimodal_message_subscriptions` 行解码，核租户、准确用户／受众、主题及正文与索引修订；坏行或重复原身份拒绝整次读取，不过滤为空候选。旧行省略分类仍沿原合同表示全部分类，合法停用、关闭站内渠道及其他分类继续按原规则筛选。原500人单次上限不变；候选只供 [portal.ts](portal.ts) 的发布／撤回参加者逐收件人复权，不由订阅授予内容读取或发送权。
 
 保存本人新闻设置须更新准确一行，并在同一 Native 复读本人、受众及修订，核启停、渠道和分类一致后才写原收据。新收据沿既有 `sourceVersion` 保存与原号和身份绑定的设置摘要；原号回查遇同一修订时复核摘要，旧无摘要收据仍核启停和渠道。设置缺失、修订倒退或同版不符保留待核；之后合法修改只改变当前设置，原号仍返回当时收据，不从当前分类推测历史。停用和回查不依赖分类目录，不增加表或原号。
 
@@ -127,15 +127,15 @@
 
 ## MM23 与公共批准
 
-T23 的现行消费者为 [createFinanceNotificationDraftPort](../../../ai/finance-supervision/drafts.ts)，调用同一个 `saveNotificationDraft/readNotificationPreview`，支持企业／公共范围及原草稿修订，并核原收据与完整预览。`createPublishingNotificationConsumers(service).saveDraft` 保留企业首稿的旧窄口，不代替完整 T23 合同。模板允许值由合同限定，正文来自原来源；不存在模型指定 URL 或任意正文执行。
+T23 的完整财务助手消费者尚须以其正式固定来源接入；普通服务继续保存通知草稿与预览，核原收据与完整预览。`createPublishingNotificationConsumers(service).saveDraft` 保留企业首稿的旧窄口，不代替完整 T23 合同。模板允许值由合同限定，正文来自原来源；不存在模型指定 URL 或任意正文执行。
 
 [发布域适配](consumers.ts) 也提供与原 T23 输入、输出相容的 `saveDraftWithPreview`，供宿主复用同一发布服务。它核对草稿收据、预览版本、摘要、模板、渠道及原接收／排除范围，发生并发更正或读取失败时应按保存的原操作号核对。`sendApproved` 交还原 held-effect 的站内结果前核对操作号、对象、版本、接收事实和来源摘要，批准消费仍由原 C05 和同一 Native 事务完成。
 
-T30 的 [createFinanceNotificationParticipant](../../../ai/finance-supervision/notifications.ts) 使用原已审核预览，核固定版本、摘要、渠道、原操作和实际站内结果；旧窄口 `readPreview` 同样要求真实状态已审核。普通 `readNotificationPreview` 返回 `lifecycle` 区分草稿准备与已审核。`NotificationPreview` 的字段与现行 MM23 `OriginalNotificationPreview` 一致。类别、有效期、实际 audience 和接收人、来源修订都纳入 `sourceVersion` 摘要，再由 `previewHash` 绑定整个预览。草稿准备快照与审核记录分开，读到预览不代表已批准。
+T30 的完整助手参加者尚须以其正式固定来源接入。[通知批准调用](approved-call.ts)使用原已审核预览，核固定版本、摘要、渠道、原操作和实际站内结果；旧窄口 `readPreview` 同样要求真实状态已审核。普通 `readNotificationPreview` 返回 `lifecycle` 区分草稿准备与已审核。`NotificationPreview` 的字段与现行 MM23 `OriginalNotificationPreview` 一致。类别、有效期、实际 audience 和接收人、来源修订都纳入 `sourceVersion` 摘要，再由 `previewHash` 绑定整个预览。草稿准备快照与审核记录分开，读到预览不代表已批准。
 
 `parseNotificationPreviewView` 由原服务及后台 [notifications.tsx](../../../admin/communications/publishing/notifications.tsx) 共用，逐项核预览与当前通知固化的 `prepared`／`review` 材料。通知、企业、修订、lifecycle、完整正文、模板与渠道、实际接收人及排除原因、类别、重要性和有效期均须相同；不能只因字段结构合法就展示其他通知或旧版预览。两份材料经同一schema规范化后比较，兼容原排除列表缺省为空，但不排序或删改接收人来迁就响应。页面缓存键包含原摘要，重新读取通知或预览期间隐藏旧预览并停用审核／投递。T23/T30继续调用同一 `readNotificationPreview`，没有新批准入口或HTTP合同；原服务的当前来源、对象及订阅权限检查仍在该核对之前执行。原 OpenAPI 仍使用字段schema，不新增未经登记的ZodEffects。
 
-宿主将原 `@rental-os/ai-native-server/approval-persistence` 的 `createPublicAiApprovalPersistence().attachEffect` 结果传给 `createMysqlPublishingApprovedCall`，再调用 `sendApprovedNotification` 或消费者 `sendApproved`。固定实现来源是 `packages/ai-native-server/src/approval-persistence.ts` 与 `src/runtime/approval-consumption-persistence.repository.ts` 的 `effectTransaction`；本目录的窄口逐项对应其 authorize/recover/replay/prepare/commit。公共 Proposal 从 platform-contracts 根出口、上下文从 `/ai-gateway` 导入。
+宿主将原 `@rental-os/ai-native-server/approval-persistence` 的 `createPublicAiApprovalPersistence().attachEffect` 结果传给 `createPostgresPublishingApprovedCall`，再调用 `sendApprovedNotification` 或消费者 `sendApproved`。固定实现来源是 `packages/ai-native-server/src/approval-persistence.ts` 与 `src/runtime/approval-consumption-persistence.repository.ts` 的 `effectTransaction`；本目录的窄口逐项对应其 authorize/recover/replay/prepare/commit。公共 Proposal 从 platform-contracts 根出口、上下文从 `/ai-gateway` 导入。
 
 原 `ApprovalEffectSource.resolve` 须核 Task/Run/Step/action/inputRef/lease 和 `PublishingApprovalBinding`，包括 `inputHash`、当前主体与原业务操作号；`assertCommitted` 须在同一 native 读取原 publishing 结果及接收行。prepare、Core 草稿状态/原结果、原站内投递、commit 使用同一 native；不存在 `approved:true` 入口。unknown 只用原 operation/task/action 读取，不能换号。普通人工确认不依赖 AI。这里只交付消费者，公共工具注册、TaskRegisteredExecutor 装配仍由原宿主维护。
 
@@ -143,9 +143,9 @@ T30 的 [createFinanceNotificationParticipant](../../../ai/finance-supervision/n
 
 MM23 的 T30 只读恢复可接 `createPublishingNotificationConsumers(...).observeApproved`，从原任务记录重建同一份已登记的 C05 调用。此入口沿原收据读取权限核不可变审核版本、原消费提交、批准专属指纹和实际站内收件。没有已提交的 C05 消费时仍为 `unavailable`。普通 `readOriginal` 继续用于原号核对，其结果单独不能证明 C05 已提交。宿主仍负责把 T30 确认参加者接到此只读入口。
 
-原事务工厂从 [approved-call.ts](approved-call.ts) 登记进程内调用身份，`sendApprovedNotification` 在进入写事务前只接受该工厂的原返回对象。手工拼装或spread复制的调用、替换回调、改变context／Proposal／命令均拒绝；创建时的私有材料另作副本，等待期间不能被外部改写。工厂同时固定原 `attachEffect` 的 authorize／recover／replay／prepare／commit 方法，不能在创建后换成空回调。该WeakMap只保护原适配身份，不持久化批准或操作，也不证明已获批准；原C05、当前resolve、唯一Native及原收件核验继续执行。登记函数不从本域公共index导出，外部宿主应把 `createMysqlPublishingApprovedCall` 或 `createPublishingC05ApprovedCall` 的返回值直接交给原服务／T30参加者，不自行复制或序列化函数调用。恢复仍从原held和持久批准重建调用，不沿内存登记恢复授权。
+原事务工厂从 [approved-call.ts](approved-call.ts) 登记进程内调用身份，`sendApprovedNotification` 在进入写事务前只接受该工厂的原返回对象。手工拼装或spread复制的调用、替换回调、改变context／Proposal／命令均拒绝；创建时的私有材料另作副本，等待期间不能被外部改写。工厂同时固定原 `attachEffect` 的 authorize／recover／replay／prepare／commit 方法，不能在创建后换成空回调。该WeakMap只保护原适配身份，不持久化批准或操作，也不证明已获批准；原C05、当前resolve、唯一Native及原收件核验继续执行。登记函数不从本域公共index导出，外部宿主应把 `createPostgresPublishingApprovedCall` 或 `createPublishingC05ApprovedCall` 的返回值直接交给原服务／T30参加者，不自行复制或序列化函数调用。恢复仍从原held和持久批准重建调用，不沿内存登记恢复授权。
 
-[approval.ts](approval.ts) 提供 `createPublishingC05ApprovedCall`，接原 `createPublicAiApprovalPersistence` 的 `attachEffect`、完整原 held、公共 Proposal、原审核 `command/preview` 及当前 `resolve` 权威，返回原 `createMysqlPublishingApprovedCall`。它核同一个 Task/action/proposal/operation 及持久材料摘要，再由公共 C05 复核 Run/Step/lease 和原批准消费；不自行派发 Task 或登记工具。
+[approval.ts](approval.ts) 提供 `createPublishingC05ApprovedCall`，接原 `createPublicAiApprovalPersistence` 的 `attachEffect`、完整原 held、公共 Proposal、原审核 `command/preview` 及当前 `resolve` 权威，返回原 `createPostgresPublishingApprovedCall`。它核同一个 Task/action/proposal/operation 及持久材料摘要，再由公共 C05 复核 Run/Step/lease 和原批准消费；不自行派发 Task 或登记工具。
 
 `createPublishingApprovalEffectSource` 保留完整 held 泛型及原 Native 类型，只读取本域所需定位字段，不复制 C05 DTO，也不把可选 AI Prisma 模型引入普通 Core 编译。原公共 `ApprovalEffectSource<PublishingApprovalBinding>` 与 `createPublicAiApprovalPersistence().attachEffect` 可直接供给此结构端口。`current.resolve` 必须来自原宿主当前 Task、Core、对象及字段权威；缺失则拒绝，不能用恒真上下文替代。公共 C05 在提交前后仍调用该权威，新的适配不缩减原检查。
 
@@ -187,7 +187,7 @@ MM23 的 T30 只读恢复可接 `createPublishingNotificationConsumers(...).obse
 
 普通控制描述为 `MULTIMODAL_PUBLISHING_HTTP.reportSubscriptionControls`／`reportSubscriptionControl`，分别是 `GET report-subscription-controls` 和 `GET report-subscription-controls/:recordId`，均为原 `messages:read`、`startsNewBusiness=false`。客户新增两份别名单独从 `MULTIMODAL_PUBLISHING_CLIENT_CONTROL_HTTP` 导出，处理器是 `createPublishingClientControlHttpHandlers`。[增量控制器](nest.ts)已提供普通及 `selfReportSubscriptionControls`／`selfReportSubscriptionControl` 方法和原参数；中心须静态登记本子域，再给 [customer-center.ts](../../customer-center.ts) 的 `isMultimodalCustomerPath` 加入这两个固定 GET，原 [浏览器入口](../../../../../apps/multimodal-web/src/browser.tsx) 消费同一允许表。原8份客户别名保持原样，暂停 POST 仍复用已有 `report-subscriptions/:recordId/actions`。未完成中心登记时新控制页保持未接／拒绝，不以空列表声称可办理。
 
-后台 [plan.tsx](../../../admin/communications/publishing/plan.tsx) 和官网 [report-plan.ts](../../../../../apps/multimodal-web/src/messages/report-plan.ts) 只展示原计划说明：日/周报告在 `Asia/Shanghai 08:00` 生成上一完整期间，月报对应当地每月1日08:00；原 `latest` 补跑只取 168 小时内最近一次，不暗示补齐每个漏期。月份计算继续交原公共日历。官网装配和准入共用同一增强路由，原动作、字段、寿命及操作恢复均保留。
+后台 [plan.tsx](../../../admin/communications/publishing/plan.tsx) 和官网 [report-plan.ts](https://github.com/jenssenc/Zelo/blob/c1452a95f987e3eebc37f1a35a3ebbff4e88ee74/apps/multimodal-web/src/messages/report-plan.ts) 只展示原计划说明：日/周报告在 `Asia/Shanghai 08:00` 生成上一完整期间，月报对应当地每月1日08:00；原 `latest` 补跑只取 168 小时内最近一次，不暗示补齐每个漏期。月份计算继续交原公共日历。官网装配和准入共用同一增强路由，原动作、字段、寿命及操作恢复均保留。
 
 后台 [receipt.tsx](../../../admin/communications/publishing/receipt.tsx) 在本人原订阅详情明确核对 `subscription.operationId`，使用已有 `/publishing-operations/:recordId` 读口。收据必须匹配已读订阅的租户、企业、身份、版本、动作及实际状态；无收据保持待核，错误或字段矛盾不显示成功。核对只读原结果，不重发保存/确认/暂停，不新建 HTTP 或业务账。
 
@@ -256,7 +256,7 @@ MM23 的 T30 只读恢复可接 `createPublishingNotificationConsumers(...).obse
 
 [纯HTTP聚合](../../subdomains/http.ts)登记十三项描述，[子域注册](../../subdomains/registry.ts)消费本模块控制器／资产。[中心路由](../../publishing-http.ts)从同一读口声明排除本片9个普通键，保留原16项普通入口及8项客户别名，避免重复路由与OpenAPI；[原Nest](../../nest.ts)旧方法保持原入口。本模块 `assets` 包含本README和三个模块的源码／JS／声明，已有后台及身份／批准直接依赖由[标准包清单](../../manifest.ts)静态声明。登记不证明实际身份、HTTP、SQL或页面验收。
 
-[统一仓储](../../publishing-storage.ts)把原发布域收据写入既有 `communications_result`，原 `/operations/:operationId` 与客户恢复入口均读取同一账。[当前来源](../../publishing-sources.ts)复用原订单、客服、报告、门户及每位接收人的当前身份，保存后由原同步handoff核精确收件集合；公告候选使用同源 `noticeRecipient`，不能从已存偏好生成身份。[正式021迁移](../../../migrations/021-publishing.sql)保存发布版本与订阅，不读取本目录schema说明，不因新模块重写原CHECK或追加宽表结果。
+[统一仓储](../../publishing-storage.ts)把原发布域收据写入既有 `communications_result`，原 `/operations/:operationId` 与客户恢复入口均读取同一账。[当前来源](../../publishing-sources.ts)复用原订单、客服、报告、门户及每位接收人的当前身份，保存后由原同步handoff核精确收件集合；公告候选使用同源 `noticeRecipient`，不能从已存偏好生成身份。[正式021迁移](../../../migrations/001-postgres-baseline.sql)保存发布版本与订阅，不读取本目录schema说明，不因新模块重写原CHECK或追加宽表结果。
 
 官网宿主已合并固定 `/my/messages/` 允许表、`createMessagesPublishingAccess` 及正式 `./client-publishing` 出口，继续使用同一个会话和操作存储。后台 `publishingPages` 与原消息详情展示相同服务投影；撤回、失效或撤权不继续释放历史正文。
 

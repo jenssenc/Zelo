@@ -25,8 +25,9 @@ export function createCollaborationApi(request: AdminRuntime["request"]) {
     catalog: (signal?: AbortSignal) => read<{ definitions: CollaborationDefinition[] }>("/catalog", undefined, signal),
     runs: (cursor?: string, signal?: AbortSignal) => read<{ rows: CollaborationRun[]; nextCursor: string | null }>("/runs", { cursor }, signal),
     detail: (id: string, signal?: AbortSignal) => read<CollaborationDetail>(`/runs/${encodeURIComponent(id)}`, undefined, signal),
-    mappings: (input: MappingQuery) =>
-      write<{ rows: CollaborationMapping[]; nextCursor: string | null; conflict: boolean }>("/mappings/query", input),
+    mappings: (input: MappingQuery, signal?: AbortSignal) =>
+      request<{ rows: CollaborationMapping[]; nextCursor: string | null; conflict: boolean }>(COLLABORATION_HTTP_PATH + "/mappings/query",
+        { method: "post", data: input, signal, retryAuthentication: false }),
     mapping: (id: string, signal?: AbortSignal) => read<{ mapping: CollaborationMapping; observations: unknown }>(`/mappings/${encodeURIComponent(id)}`, undefined, signal),
     save: async (input: SaveCollaborationMapping): Promise<MappingSaveResult> => {
       try { return { state: "recorded", operationId: input.operationId, mapping: await write<CollaborationMapping>("/mappings", input) }; }

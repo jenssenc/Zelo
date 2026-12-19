@@ -18,7 +18,7 @@
 
 官网请求工厂保留配置读取、保存及图片上传。上传使用原 `FormData` 的 `scene`、`file` 字段和取消信号，图片控件将返回的公开 URL 写入当前表单。草稿预览读取 Form 值，正式配置通过原保存接口提交。[官网请求](<website-client.ts>) · [草稿预览](<ClientBrandPreview.tsx>)
 
-三个原 Controller 通过渠道应用接点调用同一业务服务。品牌和登录配置沿原渠道服务同步公共外观档案，发布空间、协议版本、微信身份绑定与官网内容由 Rental 维护。AppID 身份绑定锁、密钥加密与留空保持、连接测试结果继续由服务端裁定。[HTTP 入口](<../../src/http-channels.controller.ts>) · [渠道应用](<../../src/http-channel-applications.ts>) · [渠道数据接点](<../../src/client-channel-ports.ts>) · [客户端服务](<../../src/mysql-client-channel-profile.ts>) · [微信服务](<../../src/mysql-mini-program-channel.ts>) · [官网服务](<../../src/mysql-website-channel-profile.ts>)
+三个原 Controller 通过渠道应用接点调用同一业务服务。品牌和登录配置沿原渠道服务同步公共外观档案，发布空间、协议版本、微信身份绑定与官网内容由 Rental 维护。AppID 身份绑定锁、密钥加密与留空保持、连接测试结果继续由服务端裁定。[HTTP 入口](<../../src/http-channels.controller.ts>) · [渠道应用](<../../src/http-channel-applications.ts>) · [渠道数据接点](<../../src/client-channel-ports.ts>) · [客户端服务](<../../src/postgres-client-channel-profile.ts>) · [微信服务](<../../src/postgres-mini-program-channel.ts>) · [官网服务](<../../src/postgres-website-channel-profile.ts>)
 
 ## 原宿主与验证入口
 

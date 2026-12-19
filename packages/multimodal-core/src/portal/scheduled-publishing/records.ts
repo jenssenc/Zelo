@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 只核原规则、AsyncJob及Portal收据；缺原号正文保持unknown，不写另一份预约/执行状态。 */
 import type { AutomationAuthorityRequest } from "@rental-os/core-contracts/automation";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -12,7 +13,7 @@ import type { ScheduledPublishingPurpose } from "./ports";
 
 export async function readScheduledRule(native: AutomationTransaction, tenantId: string, ruleId: string) {
   assertAutomationTransaction(native);
-  const rows = await native.$queryRaw<StoredAutomationRule[]>`SELECT * FROM automation_rules WHERE tenantId=${tenantId} AND id=${ruleId} FOR UPDATE`;
+  const rows = await readMultimodalPlatformFact<StoredAutomationRule[]>(native, "portal.scheduled_publishing.records.1", [tenantId, ruleId]);
   if (rows.length !== 1 || rows[0].tenantId !== tenantId || rows[0].id !== ruleId)
     throw new MultimodalError("not_found", "原定时发布规则不存在");
   return rows[0];
@@ -32,12 +33,7 @@ export async function readScheduledBinding(native: AutomationTransaction, tenant
 type BindingRow = { ruleId: string; version: number; definitionHash: string };
 export async function findScheduledPublication(native: AutomationTransaction, tenantId: string, scheduleOperationId: string) {
   assertAutomationTransaction(native);
-  const rows = await native.$queryRaw<BindingRow[]>`SELECT v.ruleId,v.version,v.definitionHash FROM automation_rule_versions v
-    WHERE v.tenantId=${tenantId}
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.coreId'))='multimodal'
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.id'))='portal.content.publish'
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.input.scheduleOperationId.value'))=${scheduleOperationId}
-    ORDER BY v.ruleId,v.version LIMIT 2 FOR UPDATE`;
+  const rows = await readMultimodalPlatformFact<BindingRow[]>(native, "portal.scheduled_publishing.records.2", [tenantId, scheduleOperationId]);
   if (rows.length > 1) throw new MultimodalError("state_conflict", "原预约号关联了多份规则，须核原记录");
   if (!rows.length) return undefined;
   const value = await readScheduledBinding(native, tenantId, ScheduledPublicationBinding.parse({ kind: "automation", ...rows[0] }), false);
@@ -47,13 +43,7 @@ export async function findScheduledPublication(native: AutomationTransaction, te
 /** 全租户仅作同版本发布围栏，不释放其他发布者的正文或规则；超界整体拒绝。 */
 export async function scheduledPublicationsForContent(native: AutomationTransaction, tenantId: string, id: string, revision: number) {
   assertAutomationTransaction(native);
-  const rows = await native.$queryRaw<BindingRow[]>`SELECT v.ruleId,v.version,v.definitionHash FROM automation_rule_versions v
-    WHERE v.tenantId=${tenantId}
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.coreId'))='multimodal'
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.id'))='portal.content.publish'
-      AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.input.id.value'))=${id}
-      AND JSON_EXTRACT(v.definition,'$.action.input.revision.value')=${revision}
-    ORDER BY v.ruleId,v.version LIMIT 101 FOR UPDATE`;
+  const rows = await readMultimodalPlatformFact<BindingRow[]>(native, "portal.scheduled_publishing.records.3", [tenantId, id, revision]);
   if (rows.length > 100) throw new MultimodalError("state_conflict", "原内容定时规则超出公共有界范围，须核原规则");
   const values: Awaited<ReturnType<typeof readScheduledBinding>>[] = [];
   for (const row of rows) {
@@ -101,7 +91,7 @@ export async function readScheduledExecution(native: AutomationTransaction, invo
   if (purpose === "read_original_result") {
     if (!execution.dispatchedAt) throw new MultimodalError("denied", "尚无原持久派发，不从缺结果推断可重发");
   } else {
-    const controls = await native.$queryRaw<Array<{ paused: boolean | number }>>`SELECT paused FROM automation_tenants WHERE tenantId=${execution.tenantId}`;
+    const controls = await readMultimodalPlatformFact<Array<{ paused: boolean | number }>>(native, "portal.scheduled_publishing.records.4", [execution.tenantId]);
     const dispatchValid = execution.dispatchedAt ? execution.attempt === 1 : purpose === "prepare" && execution.attempt === 0;
     if (!rule.enabled || controls.length !== 1 || controls[0].paused || execution.status !== "running" || !dispatchValid
       || purpose === "execute" && !execution.dispatchedAt) throw new MultimodalError("denied", "原定时规则已取消、替换或不在首次合法派发内");
@@ -110,11 +100,7 @@ export async function readScheduledExecution(native: AutomationTransaction, invo
 }
 export async function hasScheduledDispatch(native: AutomationTransaction, value: Awaited<ReturnType<typeof readScheduledBinding>>, exceptId: string | null = null) {
   assertAutomationTransaction(native);
-  const rows = await native.$queryRaw<Array<{ id: string; actionKey: string; attempt: number }>>`SELECT e.id,e.actionKey,j.attempt
-    FROM automation_executions e JOIN AsyncJob j ON j.tenantId=e.tenantId AND j.id=e.id
-    WHERE e.tenantId=${value.confirmation.tenantId} AND e.ruleId=${value.binding.ruleId} AND e.ruleVersion=${value.binding.version}
-      AND e.dispatchedAt IS NOT NULL AND j.jobType='automation.execute' AND (${exceptId} IS NULL OR e.id<>${exceptId})
-    ORDER BY e.dispatchedAt,e.id LIMIT 2 FOR UPDATE`;
+  const rows = await readMultimodalPlatformFact<Array<{ id: string; actionKey: string; attempt: number }>>(native, "portal.scheduled_publishing.records.5", [value.confirmation.tenantId, value.binding.ruleId, value.binding.version, exceptId, exceptId]);
   if (rows.length > 1) throw new MultimodalError("state_conflict", "原单次发布出现多个派发，须核原号");
   if (!rows.length) return false;
   await readScheduledExecution(native, { actor: { tenantId: value.confirmation.tenantId, userId: value.confirmation.publisherId, audience: "operator" },

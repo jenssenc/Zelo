@@ -1,7 +1,7 @@
 /** 子域工厂沿原执行器、已登记仓储及Native提供办理和accountingIn；不代中心注册存储或新增授权。 */
 import { MultimodalError } from "../../contracts";
 import { financeContext } from "../../finance-sources";
-import { multimodalNative, type MultimodalSqlTransaction } from "../../mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../../postgres";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
 import type { BillingStore } from "../../billing/ports";
 import type { MultimodalBillingService } from "../../billing/service";

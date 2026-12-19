@@ -2,7 +2,7 @@
  * 发布/事务失应答保留原 ID，只观察原结果，不把回调返回或文件存在推导为部署成功。 */
 import { isDeepStrictEqual } from "node:util";
 import { CoreAccessError } from "@rental-os/core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";

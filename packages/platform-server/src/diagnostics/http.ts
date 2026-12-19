@@ -32,12 +32,15 @@ export class PlatformDiagnosticsModule {
       providers: [{ ...options.provider, provide: PLATFORM_DIAGNOSTICS_APPLICATION }] };
   }
 }
+export function platformDiagnosticsHttpPolicy(method: string, path: string) {
+  return method === "GET" && path === PLATFORM_DIAGNOSTICS_PATH
+    ? { access: "saas" as const, permission: PLATFORM_DIAGNOSTICS_PERMISSION } : undefined;
+}
 export function withPlatformDiagnosticsHttpAccess(previous: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess {
-  const match = (method: string, path: string) => method === "GET" && path === PLATFORM_DIAGNOSTICS_PATH;
   return {
-    registered: (method, path, audience) => match(method, path) || previous.registered(method, path, audience),
+    registered: (method, path, audience) => Boolean(platformDiagnosticsHttpPolicy(method, path)) || previous.registered(method, path, audience),
     async authorize(method, path) {
-      if (!match(method, path)) return previous.authorize(method, path);
+      if (!platformDiagnosticsHttpPolicy(method, path)) return previous.authorize(method, path);
       const identity = getRequestIdentity();
       if (!identity?.isSaasAdmin || !hasEffectivePermission(identity.permissions ?? [], PLATFORM_DIAGNOSTICS_PERMISSION))
         throw new ForbiddenException("诊断需要当前 SaaS 维护权限");
@@ -65,7 +68,7 @@ export function createPlatformDiagnosticsOpenApi<T extends { paths: Record<strin
     result.components.schemas[key] = toOpenApi(schema) as Record<string, unknown>;
   }
   result.paths[path] = { get: { operationId: "readPlatformDiagnostics", summary: "读取当前维护权限下的脱敏分层状态和有界采样",
-    tags: ["Diagnostics"], security: [{ bearerAuth: [] }], "x-permissions": [PLATFORM_DIAGNOSTICS_PERMISSION],
+    tags: ["Diagnostics"], security: [{ bearerAuth: [] }], "x-permissions": [PLATFORM_DIAGNOSTICS_PERMISSION], "x-requiredPermissions": [PLATFORM_DIAGNOSTICS_PERMISSION],
     parameters: [{ name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 200, default: 100 } }],
     responses: { "200": { description: "原信封；未知不证明未执行，关联不授予历史读取或执行权",
       content: { "application/json": { schema: { type: "object", required: ["data", "requestId"], properties: {

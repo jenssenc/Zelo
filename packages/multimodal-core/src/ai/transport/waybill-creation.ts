@@ -12,7 +12,7 @@ import type { WaybillReceipt } from "../../waybills/contracts";
 import type { WaybillsContext, WaybillsExecution } from "../../waybills/ports";
 import { MultimodalWaybillsService } from "../../waybills/service";
 import type { MultimodalRepository } from "../../service";
-import { withMultimodalNative } from "../../mysql";
+import { withMultimodalNative } from "../../postgres";
 import { WaybillCreateInput } from "./contracts";
 
 export const OriginalWaybillCreation = z.object({ version: z.literal("multimodal-waybill-create-1"), input: WaybillCreateInput,

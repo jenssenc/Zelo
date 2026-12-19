@@ -34,6 +34,8 @@ export interface AttachmentContexts<Native> {
 }
 export interface AttachmentFiles<Native> {
   transaction(native: Native): Pick<FileActivationTransaction, "fileAsset">;
+  /** 独立平台文件只读窄端口；L2/L3 分库宿主可注入远端桥接实现，避免 Core 事务直查平台 FileAsset 表。 */
+  readFileAssetIn?(native: Native, tenantId: string, fileId: string): Promise<StoredFileAsset | null>;
   scanFilesIn?(native: Native, tenantId: string, query: FileAssetQuery, afterId?: string): Promise<FileAssetSummary[]>;
   /** 公共拥有者须实现准确active版本原锁序持有，直至原Native提交；禁止传无操作或同值UPDATE。 */
   holdActiveFileVersionIn?(native: Native, tenantId: string, expected: StoredFileAsset): Promise<void>;

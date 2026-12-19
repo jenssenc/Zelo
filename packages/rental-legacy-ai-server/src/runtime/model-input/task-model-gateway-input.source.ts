@@ -1,18 +1,23 @@
 import type { PrismaClient } from '@prisma/client';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { AI_TOOL_DRAFT_VERSION, type AiExecutionContext } from '@rental-os/shared';
 import { AiTaskRepositoryError, aiTaskAccessFromContext } from '../ai-task.repository';
 import { gatewayTextIntentBindingSchema, prepareGatewayIntent, type GatewayTextIntentBinding } from '../gateway-intent';
 import { gatewayRoutingBinding, type GatewayRoutingResolution } from '../gateway-routing.service';
 import { PublicAiGatewayService, type PublicGatewayRuntime } from '../public-ai-gateway.service';
+import { ModelGatewayError } from '../model-gateway.ports';
 import type { AiTaskExecutionAuthorization, AiTaskRegisteredExecutor } from '../runner/prisma-task-measured-effects';
 import type { AiTaskGatewayInputSource } from '../runner/prisma-task-gateway-invocation.preparation';
 import type { AiTaskRunnerLease, AiTaskRunnerStepRef } from '@rental-os/platform-server/ai-runtime';
 import type { PrismaTaskPlanInputSource } from '../runner/prisma-task-plan-input.source';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { readModelNonDispatchEvidence } from './prisma-model-nondispatch.evidence';
+import { openTaskModelLiveText } from './task-model-live-text';
 import { TASK_TEXT_MODEL_TOOL, TASK_IMAGE_MODEL_TOOL, TASK_AUDIO_MODEL_TOOL, taskModelConfiguration, taskModelIdentity, taskModelIntent,
-  parseTaskModelInput, taskModelMaterialSchema, taskImageMaterialSchema, taskAudioMaterialSchema, taskModelMediaSchema, taskModelFingerprint, taskModelPolicy, taskModelCapabilities, type TaskModelInput, type TaskModelKind } from './task-model-input';
+  parseTaskModelInput, taskModelMaterialSchema, taskImageMaterialSchema, taskAudioMaterialSchema, taskModelMediaSchema, taskModelFingerprint,
+  taskModelPolicy, taskModelCapabilities, allowsTaskModelTextStream, taskModelStreamOwner,
+  type TaskModelInput, type TaskModelKind, type TaskModelMode } from './task-model-input';
 
 const id = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);
 const revision = z.number().int().min(1).max(4294967294);
@@ -25,8 +30,10 @@ const unavailable = () => new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 /** Optional stricter current-source check owned by the composing text host.
  * It cannot replace the original input, identity, model or financial gates. */
+export type TaskModelMaterialUse = { context: AiExecutionContext; configuration: TaskModelInput['configuration'];
+  phase: 'publication' | 'counting' | 'execution' };
 export type TaskModelMaterialRevalidation = (key: { taskId: string; runId: string },
-  material: z.infer<typeof taskModelMaterialSchema>) => Promise<void>;
+  material: z.infer<typeof taskModelMaterialSchema>, use: TaskModelMaterialUse) => Promise<void>;
 
 export class TaskModelGatewayInputSource implements AiTaskGatewayInputSource {
   private readonly scene: GatewayTextIntentBinding & { nativeToolResults?: boolean };
@@ -37,7 +44,8 @@ export class TaskModelGatewayInputSource implements AiTaskGatewayInputSource {
     private readonly inputs: PrismaTaskPlanInputSource, private readonly execution: AiTaskExecutionAuthorization,
     runtime: PublicGatewayRuntime, scene: GatewayTextIntentBinding & { nativeToolResults?: boolean }, priceVersion: string,
   private readonly clock: () => Date = () => new Date(), private readonly kind?: TaskModelKind,
-    private readonly revalidateMaterial?: TaskModelMaterialRevalidation) {
+    private readonly revalidateMaterial?: TaskModelMaterialRevalidation, private readonly preferPlainTextStream?: true,
+    private readonly publishLiveText?: true) {
     this.scene = gatewayTextIntentBindingSchema.extend({ nativeToolResults: z.boolean().optional() }).parse(structuredClone(scene));
     taskModelPolicy(this.policy);
     this.priceVersion = id.max(64).parse(priceVersion);
@@ -90,27 +98,60 @@ export class TaskModelGatewayInputSource implements AiTaskGatewayInputSource {
     if (!actorId) throw denied();
     return { tenantId: context.scope.tenantId, workspaceId: context.scope.workspaceId, actorId };
   }
-  private async route(context: AiExecutionContext) {
-    const route = structuredClone(await this.runtime.ports.routing.resolve(this.narrow(context), taskModelCapabilities(this.policy)));
-    await this.verifyRoute(context, route);
+  private async route(context: AiExecutionContext, mode: TaskModelMode) {
+    if (mode === 'stream' && !taskModelStreamOwner(context)) throw denied();
+    const route = structuredClone(await this.runtime.ports.routing.resolve(this.narrow(context), taskModelCapabilities(this.policy, mode)));
+    await this.verifyRoute(context, route, mode);
     return route;
   }
-  private async verifyRoute(context: AiExecutionContext, route: GatewayRoutingResolution) {
-    if (taskModelIdentity(route.context) !== taskModelIdentity(context) || route.scene !== this.scene.routeScene
-      || requestFingerprint(route.requiredCapabilities) !== requestFingerprint(taskModelCapabilities(this.policy))
+  private async verifyRoute(context: AiExecutionContext, route: GatewayRoutingResolution, mode: TaskModelMode) {
+    if (mode === 'stream' && !taskModelStreamOwner(context)
+      || taskModelIdentity(route.context) !== taskModelIdentity(context) || route.scene !== this.scene.routeScene
+      || requestFingerprint(route.requiredCapabilities) !== requestFingerprint(taskModelCapabilities(this.policy, mode))
       || await this.runtime.verifyEvidence(structuredClone(route), this.runtime.evidence) !== true) throw denied();
     taskModelConfiguration(route);
+  }
+
+  private async publicationRoute(context: AiExecutionContext, command: {
+    taskId: string; registrationRef: string; lease: { runId: string };
+    material: Parameters<typeof allowsTaskModelTextStream>[1];
+  }): Promise<{ mode: TaskModelMode; route: GatewayRoutingResolution }> {
+    if (this.preferPlainTextStream !== true || !taskModelStreamOwner(context)
+      || !allowsTaskModelTextStream(this.policy, command.material)) return { mode: 'invoke', route: await this.route(context, 'invoke') };
+    const existing = await this.inputs.readModelInputReceipt({ taskId: command.taskId, runId: command.lease.runId,
+      registrationRef: command.registrationRef });
+    if (existing.state === 'published') {
+      if (taskModelIdentity(existing.context) !== taskModelIdentity(context)) throw denied();
+      const input = parseTaskModelInput(existing.payload, this.policy), route = await this.route(context, input.mode);
+      this.frozen(context, input, route);
+      return { mode: input.mode, route };
+    }
+    const original = await this.route(context, 'invoke');
+    if (original.route.profile.allowedCapabilities.includes('streaming')) {
+      try {
+        const stream = await this.route(context, 'stream');
+        // Output transport may vary only before publication, with the exact
+        // model the original route selected. Never route to a different model.
+        if (requestFingerprint(taskModelConfiguration(stream)) === requestFingerprint(taskModelConfiguration(original))
+          && requestFingerprint(stream.selection) === requestFingerprint(original.selection)) return { mode: 'stream', route: stream };
+      } catch (error) {
+        if (!(error instanceof ModelGatewayError) || !['CAPABILITY_UNSUPPORTED', 'MODEL_NOT_ALLOWED'].includes(error.code)) throw error;
+      }
+    }
+    return { mode: 'invoke', route: original };
   }
   private frozen(context: AiExecutionContext, input: TaskModelInput, route: GatewayRoutingResolution) {
     if (input.identityHash !== taskModelIdentity(context) || input.routingHash !== gatewayRoutingBinding(route)
       || input.priceVersion !== this.priceVersion || requestFingerprint(input.configuration) !== requestFingerprint(taskModelConfiguration(route))) throw denied();
   }
-  private async currentMaterial(key: { taskId: string; runId: string }, input: TaskModelInput) {
+  private async currentMaterial(key: { taskId: string; runId: string }, input: TaskModelInput,
+    context: AiExecutionContext, phase: TaskModelMaterialUse['phase']) {
     if (!this.revalidateMaterial) return;
     if (this.kind) throw denied();
     await this.revalidateMaterial(structuredClone(key), taskModelMaterialSchema.parse({
       messages: structuredClone(input.intent.messages), maxOutputTokens: input.intent.maxOutputTokens,
-      ...(input.displayWitness ? { displayWitness: structuredClone(input.displayWitness) } : {}) }));
+      ...(input.displayWitness ? { displayWitness: structuredClone(input.displayWitness) } : {}) }),
+      { context: structuredClone(context), configuration: structuredClone(input.configuration), phase });
   }
 
   async publish(value: unknown) {
@@ -120,10 +161,11 @@ export class TaskModelGatewayInputSource implements AiTaskGatewayInputSource {
     if (!parsed.success) throw new AiTaskRepositoryError('AI_INVALID_INPUT');
     const command = parsed.data;
     const context = structuredClone(await this.execution.authorize(command.taskId));
-    const route = await this.route(context);
-    const input: TaskModelInput = { mode: 'invoke',
-      intent: taskModelIntent(command.taskId, command.lease.runId, command.registrationRef, this.scene.sceneCode, command.material, this.kind,
-        this.scene.orderExplainTool === true, this.scene.structuredOutput === true),
+    const { mode, route } = await this.publicationRoute(context, command);
+    const intent = taskModelIntent(command.taskId, command.lease.runId, command.registrationRef, this.scene.sceneCode, command.material, this.kind,
+      this.scene.orderExplainTool === true, this.scene.structuredOutput === true);
+    const input: TaskModelInput = { mode,
+      intent: mode === 'stream' ? { ...intent, requiredFeatures: ['text', 'streaming'] } : intent,
       configuration: taskModelConfiguration(route), priceVersion: this.priceVersion,
       ...(this.scene.structuredSchemaHash ? { structuredSchemaHash: this.scene.structuredSchemaHash } : {}),
       ...(command.material.displayWitness ? { displayWitness: command.material.displayWitness } : {}),
@@ -137,12 +179,12 @@ export class TaskModelGatewayInputSource implements AiTaskGatewayInputSource {
       && requestFingerprint(command.expectedMedia) !== requestFingerprint(input.media)) throw denied();
     taskModelFingerprint(input, this.policy);
     await this.runtime.ports.routing.assertCurrent(this.narrow(context), route);
-    await this.currentMaterial({ taskId: command.taskId, runId: command.lease.runId }, input);
+    await this.currentMaterial({ taskId: command.taskId, runId: command.lease.runId }, input, context, 'publication');
     const result = await this.inputs.publishModelInput({ taskId: command.taskId, registrationRef: command.registrationRef,
       expectedTaskRevision: command.expectedTaskRevision, lease: command.lease, input });
-    this.frozen(await this.execution.authorize(command.taskId), input, await this.route(context));
+    this.frozen(await this.execution.authorize(command.taskId), input, await this.route(context, input.mode));
     await this.verifyMedia(context, input);
-    await this.currentMaterial({ taskId: command.taskId, runId: command.lease.runId }, input);
+    await this.currentMaterial({ taskId: command.taskId, runId: command.lease.runId }, input, context, 'publication');
     return result;
   }
   /** Revalidate an original frozen publication without regenerating messages,
@@ -156,9 +198,9 @@ export class TaskModelGatewayInputSource implements AiTaskGatewayInputSource {
     const input = parseTaskModelInput(receipt.payload, this.policy);
     if (taskModelFingerprint(input, this.policy) !== receipt.fingerprint
       || taskModelIdentity(receipt.context) !== taskModelIdentity(context)) throw denied();
-    this.frozen(context, input, await this.route(context));
+    this.frozen(context, input, await this.route(context, input.mode));
     await this.verifyMedia(context, input);
-    await this.currentMaterial({ taskId: command.taskId, runId: command.runId }, input);
+    await this.currentMaterial({ taskId: command.taskId, runId: command.runId }, input, context, 'publication');
     const latest = await this.inputs.readModelInputReceipt(command);
     if (latest.state !== 'published' || latest.id !== receipt.id || latest.fingerprint !== receipt.fingerprint
       || requestFingerprint(latest.payload) !== requestFingerprint(receipt.payload)
@@ -184,7 +226,7 @@ export class TaskModelGatewayInputSource implements AiTaskGatewayInputSource {
     if (!invocation || invocation.scopeId !== parsed.data.scopeId
       || parsed.data.callId !== undefined && invocation.callId !== parsed.data.callId
       || parsed.data.invocationId !== undefined && invocation.id !== parsed.data.invocationId
-      || invocation.sceneCode !== this.scene.sceneCode || invocation.mode !== 'invoke') throw denied();
+      || invocation.sceneCode !== this.scene.sceneCode) throw denied();
     const context = structuredClone(await this.execution.authorize(invocation.taskId));
     const actorId = this.narrow(context).actorId;
     if (actorId !== parsed.data.actorId || invocation.actorId !== actorId) throw denied();
@@ -201,13 +243,25 @@ export class TaskModelGatewayInputSource implements AiTaskGatewayInputSource {
     if (!saved || saved.id !== step.inputRef || saved.fingerprint !== step.requestFingerprint
       || !(saved.expiresAt instanceof Date) || saved.expiresAt <= this.clock()) throw unavailable();
     const frozen = parseTaskModelInput(saved.payload, this.policy);
-    if (taskModelFingerprint(frozen, this.policy) !== invocation.intentHash
+    if (frozen.mode !== invocation.mode || frozen.mode === 'stream' && !taskModelStreamOwner(context)
+      || taskModelFingerprint(frozen, this.policy) !== invocation.intentHash
       || frozen.identityHash !== taskModelIdentity(context)
       || frozen.priceVersion !== invocation.priceVersion
       || requestFingerprint(frozen.configuration) !== invocation.configurationHash
       || frozen.intent.requestId !== invocation.callId
       || frozen.intent.maxOutputTokens !== invocation.maxOutputTokens
       || frozen.intent.sceneCode !== invocation.sceneCode) throw denied();
+    // Counting can send the same private text to a provider. It must use the
+    // composing host's source/transfer checks, just like model generation.
+    this.frozen(context, frozen, await this.route(context, frozen.mode));
+    await this.currentMaterial({ taskId: invocation.taskId, runId: invocation.runId }, frozen, context, 'counting');
+    const latestSaved = await this.db.aiTaskActionInput!.findFirst({ where: { id: saved.id, scopeId: task.scopeId,
+      taskId: invocation.taskId, runId: invocation.runId, toolCode: this.tool,
+      toolVersion: AI_TOOL_DRAFT_VERSION, fingerprint: step.requestFingerprint } });
+    const latestStep = await this.db.aiStep.findFirst({ where: { scopeId: task.scopeId, taskId: invocation.taskId,
+      runId: invocation.runId, id: invocation.stepId } });
+    if (!latestSaved || !latestStep || !isDeepStrictEqual(latestSaved, saved)
+      || !isDeepStrictEqual(latestStep, step) || latestSaved.expiresAt <= this.clock()) throw denied();
     const latest = await this.db.aiGatewayInvocation.findUnique({ where: {
       scopeId_callId: { scopeId: task.scopeId, callId: invocation.callId } } });
     if (!latest || latest.id !== invocation.id || latest.registrationHash !== invocation.registrationHash
@@ -236,8 +290,9 @@ export class TaskModelGatewayInputSource implements AiTaskGatewayInputSource {
     const stored = await this.inputs.readModelForExecution({ taskId: lease.taskId, runId: lease.runId, stepId: row.id,
       actionId: row.actionId, inputRef: row.inputRef, fingerprint: row.requestFingerprint, lease });
     if (stored.registrationRef !== ref.plan.registrationRef || taskModelIdentity(stored.context) !== taskModelIdentity(context)) throw denied();
-    this.frozen(stored.context, stored.input, await this.route(stored.context));
+    this.frozen(stored.context, stored.input, await this.route(stored.context, stored.input.mode));
     await this.verifyMedia(stored.context, stored.input);
+    await this.currentMaterial({ taskId: lease.taskId, runId: lease.runId }, stored.input, stored.context, 'execution');
     return { stepId: row.id, mode: stored.input.mode, lease: { runId: lease.runId, holderId: lease.holderId,
       fencingToken: lease.fencingToken }, intent: stored.input.intent, configuration: stored.input.configuration,
       priceVersion: stored.input.priceVersion, expiresAt: new Date(Math.min(Date.parse(lease.expiresAt), Date.parse(stored.expiresAt))) };
@@ -282,9 +337,9 @@ export class TaskModelGatewayInputSource implements AiTaskGatewayInputSource {
     } : originalMedia;
     const assertCurrent = async (route: GatewayRoutingResolution) => {
       await ports.routing.assertCurrent(narrow, route);
-      await this.verifyRoute(context, route);
+      await this.verifyRoute(context, route, input.mode);
       this.frozen(await this.execution.authorize(binding.taskId), input, route);
-      await this.currentMaterial({ taskId: binding.taskId, runId: binding.runId }, input);
+      await this.currentMaterial({ taskId: binding.taskId, runId: binding.runId }, input, context, 'execution');
     };
     const gateway = new PublicAiGatewayService({ ...this.runtime, ports: { ...ports, media: frozenMedia, routing: {
       resolve: async (caller, required) => {
@@ -294,7 +349,12 @@ export class TaskModelGatewayInputSource implements AiTaskGatewayInputSource {
       },
       assertCurrent: async (_caller, route) => assertCurrent(route)
     } } }, [this.scene]);
-    const result = await gateway.invoke(context, input.intent, signal);
+    const result = input.mode === 'invoke' ? await gateway.invoke(context, input.intent, signal)
+      : await readStreamTerminal(gateway, context, input, signal,
+        this.publishLiveText === true && taskModelStreamOwner(context) ? openTaskModelLiveText({
+          scopeId: task.scopeId, actorId: narrow.actorId, taskId: binding.taskId, runId: binding.runId,
+          stepId: binding.stepId, fingerprint: binding.fingerprint, holderId: binding.lease.holderId, fence: binding.lease.fencingToken
+        }, invocation.expiresAt, signal) : undefined);
     if (result.requestId !== input.intent.requestId || requestFingerprint(result.actual) !== requestFingerprint(input.configuration)) throw denied();
     const payload = JSON.parse(JSON.stringify(result));
     if (result.status === 'completed' && result.usage.kind === 'reported') return { kind: 'succeeded' as const, payload };
@@ -320,4 +380,21 @@ export class TaskModelGatewayInputSource implements AiTaskGatewayInputSource {
     }
     return { kind: 'unknown' as const, payload };
   }
+}
+
+/** Journal only the original terminal result. Preview fragments are offered
+ * after the Gateway's current authorization and exact route check. */
+async function readStreamTerminal(gateway: PublicAiGatewayService, context: AiExecutionContext,
+  input: TaskModelInput, signal: AbortSignal, preview?: ReturnType<typeof openTaskModelLiveText>) {
+  let sameRoute = false;
+  try {
+    for await (const event of gateway.stream(context, input.intent, signal)) {
+      if (event.kind === 'terminal') return event.result;
+      if (!preview || event.requestId !== input.intent.requestId) continue;
+      if (event.kind === 'started') sameRoute = event.evidence === 'live'
+        && requestFingerprint(event.actual) === requestFingerprint(input.configuration);
+      else if (event.kind === 'text_delta' && sameRoute && !signal.aborted) preview.append(event.delta);
+    }
+    throw unavailable();
+  } finally { preview?.close(); }
 }

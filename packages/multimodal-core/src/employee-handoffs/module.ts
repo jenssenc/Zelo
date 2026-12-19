@@ -7,7 +7,8 @@ import { EMPLOYEE_HANDOFF_HTTP as HTTP } from "./http";
 import { createEmployeeHandoffServices, type Setup } from "./services";
 export { createEmployeeHandoffServices } from "./services";
 
-const SERVICE=Symbol("multimodal.employee-handoff");
+export const EMPLOYEE_HANDOFF_SERVICE=Symbol("multimodal.employee-handoff");
+const SERVICE=EMPLOYEE_HANDOFF_SERVICE;
 @Controller("cores/multimodal")
 export class EmployeeHandoffController {
   constructor(@Inject(SERVICE) private readonly service:Services["employeeHandoffs"],

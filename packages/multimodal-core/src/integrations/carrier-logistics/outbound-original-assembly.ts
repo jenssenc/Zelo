@@ -1,6 +1,6 @@
 /** 同一原委托组合出站准备、原领域收据及持久结果参加者；宿主仍提供真实写入权威和静态适配器。 */
 import type { AutomationIdentityTransaction } from "@rental-os/platform-server/automation";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import { createCarrierOutboundAssembly, type CarrierOutboundAssembly, type CarrierOutboundAssemblyOptions } from "../carrier-outbound-results/assembly";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import { fail } from "../carriers/rules";

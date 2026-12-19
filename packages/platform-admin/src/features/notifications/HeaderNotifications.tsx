@@ -18,6 +18,8 @@ export interface ShellNotice {
 export interface ShellNotifications {
   /** 未接入来源与读取成功但没有消息分别呈现；省略兼容已接入的原宿主。 */
   available?: boolean;
+  /** 把同一份未读数绑定到宿主已登记的消息页，不能授权打开该页。 */
+  center?: { coreId: string; pageId: string };
   messages: readonly ShellNotice[];
   loading: boolean;
   error: boolean;

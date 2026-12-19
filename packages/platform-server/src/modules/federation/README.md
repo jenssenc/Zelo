@@ -1,5 +1,7 @@
 # 租户第三方与企业联邦登录
 
+登录发起和成功换票响应中的 `data.loginFlowRef` 由同一个流程 ID 派生，仅供后台匹配当前页签的原任务定位。服务端不接收浏览器提供的返回地址或流程标识。回调仍只跳转至固定登录入口，换票仍须同源、原 HttpOnly 票据及原 Auth 验证。账号绑定不返回此字段。
+
 ## 四种第三方登录
 
 Google、Apple、微信网站登录和 GitHub 复用本模块的配置版本、SecretBox、一次性流程、成员绑定及原 Auth 会话。仅 `/login/<租户编码>`（及既有 `/<租户编码>` 别名）展示并允许开始社交登录；通用 `/login` 手输租户不会开放它。发现、发起及票据交换使用 `/api/auth/federation/tenant/<租户编码>/{discover,start,exchange}`，服务端核同源与对应租户登录页，不能在通用企业入口兑换社交票据。
@@ -25,7 +27,7 @@ OIDC与SAML是原Auth的显式选装。仅现有tenant成员可登录；外部�
 
 宿主用`withFederationGuard(originalGuard)`只放行已登记协议入口，`withFederationHttpAccess`包原受权HTTP，`createPlatformFederationOpenApi`合并同源文档。公共宿主从`createSelectedPlatformAppModule`的`federation`静态选项装配；未选装没有联邦路由，也不查询联邦表。协议入口仍须原限流表；启用前须完成正式公共数据迁移。选装代码不从HTTP或清单加载，不创建第二JWT、账号或数据库权威。
 
-同根的自动化、协作和维护诊断读取共享原 `PlatformAuthenticationRepository`，包括其联邦会话参加者；显式MySQL身份读口与登录/刷新一样拒绝缺参加者的 `zf1.` 会话，已装配时每次在原事务核当前绑定。身份一致不扩大权限：租户联邦成员仍须各入口原权限，不能读取要求SaaS及 `system:params:manage` 的维护诊断。旧默认主体读法继续核原会话撤销和绝对期限；自定义宿主须传同一个认证仓储，不能另建缺参加者的仓储读取联邦身份。
+同根的自动化、协作和维护诊断读取共享原 `PlatformAuthenticationRepository`，包括其联邦会话参加者；显式PostgreSQL身份读口与登录/刷新一样拒绝缺参加者的 `zf1.` 会话，已装配时每次在原事务核当前绑定。身份一致不扩大权限：租户联邦成员仍须各入口原权限，不能读取要求SaaS及 `system:params:manage` 的维护诊断。旧默认主体读法继续核原会话撤销和绝对期限；自定义宿主须传同一个认证仓储，不能另建缺参加者的仓储读取联邦身份。
 
 生产回调必须是固定HTTPS origin；SAML与Apple的跨站POST使用Secure、HttpOnly、SameSite=None浏览器状态cookie。企业OIDC使用Code＋S256＋state/nonce，SAML为SP发起、签名请求、双签名响应/断言、InResponseTo及持久NameID。企业回调只303到同源`/login`，短票据放HttpOnly cookie；页面随后同源POST`/api/auth/federation/exchange`，由原Auth创建会话。社交回调固定返回原租户专页，使用该租户的exchange入口。所有协议网络等待在数据库事务外，最终身份/配置/绑定再次在原事务复验。
 

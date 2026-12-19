@@ -73,7 +73,7 @@ function offlinePrismaSchema(schema, before) {
   if (before === undefined) return { validation, diff: undefined, violations: "" };
   wasm.validate(JSON.stringify({ prismaSchema: before, noColor: true }));
   assert.equal(require("@prisma/engines/package.json").version, "5.22.0");
-  const env = { DATABASE_URL: "mysql://offline:offline@127.0.0.1:1/rental_os_offline" };
+  const env = { DATABASE_URL: "postgresql://offline:offline@127.0.0.1:1/rental_os_offline" };
   for (const key of ["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "AI_OFFLINE_WRITE_ROOT"])
     if (process.env[key]) env[key] = process.env[key];
   const preload = path.join(__dirname, "prisma-offline-preload.cjs");
@@ -105,7 +105,7 @@ async function schemaDiff(schema, before) {
   const binary = path.join(path.dirname(require.resolve("@prisma/engines/package.json")),
     `schema-engine-${target}${target === "windows" ? ".exe" : ""}`);
   if (!fs.statSync(binary).isFile()) throw new Error("The installed Schema Engine must exist; downloads are not permitted");
-  const env = { DATABASE_URL: "mysql://offline:offline@127.0.0.1:1/rental_os_offline" };
+  const env = { DATABASE_URL: "postgresql://offline:offline@127.0.0.1:1/rental_os_offline" };
   for (const key of ["PATH", "SystemRoot", "WINDIR"]) if (process.env[key]) env[key] = process.env[key];
   return new Promise((resolve, reject) => {
     const child = spawn(binary, [], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env });

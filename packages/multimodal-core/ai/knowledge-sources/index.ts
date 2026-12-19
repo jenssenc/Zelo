@@ -2,7 +2,7 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { KnowledgeSearchInput, KnowledgeSelection } from "../common/contracts";
 import type { CommonKnowledgeSources, CommonReadContext } from "../common/ports";
-import { withMultimodalNative } from "../../src/mysql";
+import { withMultimodalNative } from "../../src/postgres";
 import { BindingProjection, type KnowledgeBinding } from "../../src/knowledge-bindings/contracts";
 import type { BindingContext } from "../../src/knowledge-bindings/ports";
 import { bindingEvidenceIn } from "../../src/knowledge-bindings/knowledge";

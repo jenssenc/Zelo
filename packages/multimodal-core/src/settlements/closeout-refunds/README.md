@@ -1,6 +1,6 @@
 # 结单原退款与申请读取
 
-唯一工厂为 [createCloseoutRefundParticipant](service.ts)，[合同](ports.ts)只加入原财务 Native，不开执行器、不写业务表、资金或原操作。中心以原 `financeContext` 提供 `principalIn`，以原 `multimodalNative` 提供 `nativeIn`，`repositoriesIn` 返回同一 Native、store、tenant、原退款申请仓储及 [MysqlCloseoutRefundCandidates](mysql.ts)。后者只查询既有款项、费用核销、退款和退款申请表，无新迁移。
+唯一工厂为 [createCloseoutRefundParticipant](service.ts)，[合同](ports.ts)只加入原财务 Native，不开执行器、不写业务表、资金或原操作。中心以原 `financeContext` 提供 `principalIn`，以原 `multimodalNative` 提供 `nativeIn`，`repositoriesIn` 返回同一 Native、store、tenant、原退款申请仓储及 [PostgresCloseoutRefundCandidates](postgres.ts)。后者只查询既有款项、费用核销、退款和退款申请表，无新迁移。
 
 `wrapCloseoutSource(original)`组合到原 `SettlementSources.closeout`，不得绕开完整采购／履约义务生产者。它保留原完整性、履约、单证和票据状态，只追加退款阻断与来源版本；没有记录时保持原版本，不能据空账把不完整来源改为完整。`readIn(context,business)`供相同财务事务读取，不借客服权限；当前原财务岗位、政府监管或独立运营读权仍由原 runner 决定，并在结束时重核全部原业务关联。
 

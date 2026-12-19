@@ -6,7 +6,7 @@ import { MultimodalError } from "../../contracts";
 import { BusinessReference, RefundSchema, SettlementId, type Refund } from "../contracts";
 import type { SettlementAccess, SettlementSources } from "../ports";
 import { RefundApplication } from "./contracts";
-import { assertRefundApplication } from "./mysql";
+import { assertRefundApplication } from "./postgres";
 import type { RefundApplicationStore } from "./ports";
 
 export const RefundClosureScope = z.object({ enterpriseId: SettlementId, customerId: SettlementId, business: BusinessReference }).strict();

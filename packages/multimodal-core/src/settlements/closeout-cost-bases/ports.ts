@@ -1,6 +1,6 @@
 /** 结单发现已核准但未入账的原成本；范围来自既有依据表，金额和历史由原成本服务核定。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { BusinessReference } from "../contracts";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { DirectCostBasisRepository } from "../direct-cost-basis/ports";

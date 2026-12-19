@@ -45,7 +45,7 @@ execute在同一登记Native消费C05并调用原stop(..., false)一次，原政
 
 observe只核原暂停指纹和前后政策／批准历史，仍须当前本方读权；暂停写权或Task撤回不授恢复／重发权。当前观察时点可能变化，不改写原暂停收据。中心须提供真实ApprovalEffectSource<PolicyPauseBinding>、原TaskRegisteredExecutor及当前发布／成果门禁后装入confirmations["multimodal.automation.pause"]，默认无R2普通invoke。
 
-必要2015源码完整0诊断，四份声明仅内存；可读／缺源／受限在途、等待新增、两类整体回滚、当前撤权和原号恢复已核，846份运行源码。原政策／占额／授权和Native为明确快照夹具，真实SQL／HTTP／页面／完整Runner及自动主办执行未验。carrierPolicies正式独立收据仓储及根装配尚待，未冻结policy-mysql草稿不作为已交付持久化。
+必要2015源码完整0诊断，四份声明仅内存；可读／缺源／受限在途、等待新增、两类整体回滚、当前撤权和原号恢复已核，846份运行源码。原政策／占额／授权和Native为明确快照夹具，真实SQL／HTTP／页面／完整Runner及自动主办执行未验。carrierPolicies正式独立收据仓储及根装配尚待，未冻结policy-postgres草稿不作为已交付持久化。
 
 ## 客户原报价接受批准参加者
 
@@ -205,7 +205,7 @@ prepare读取当前受托企业的原pending委托，核准确版本、已发出
 
 execute从原`withMultimodalNative`取得当前仓储登记的Native，在同事务内重核本人、企业范围、草稿及整趟来源，消费原C05批准，调用原`WaybillTrips.depart/arrive`并保存草稿提交关联。原资源、安全、箱货、货物阶段、消息及唯一WaybillReceipt继续由原服务负责。中心提供真实`ApprovalEffectSource<TransportEventSubmissionBinding>`，其assertCommitted须核原运单收据及匹配的草稿关联；缺来源或执行器不开放R2。原号恢复同时核批准消费、草稿关联、全部运单和趟次的准确历史发生证据；unknown只保留原号观察。
 
-原Runner须先在这一个Native上持有Task授权及Run租约，再将已授权的同一principal/store/access交给`participant.executeIn(context, call)`；该入口不新开业务事务或取得Task租约，原`execute(principal, call)`仍沿既有业务执行器。C05的`withHeldAiTaskTransaction`在prepare/commit前核已有持有关系，普通`createMysqlMultimodalExecution.run`另开的事务不会自动取得该关系。Runner沿原严格Task事务边界进入并保持租约；ApprovalEffectSource.resolve只重新核当前Context，业务结果证明由assertCommitted核原收据和材料关联。这个原Runner接点尚未完成真实宿主装配／实测，不改原Native登记或租约门槛。
+原Runner须先在这一个Native上持有Task授权及Run租约，再将已授权的同一principal/store/access交给`participant.executeIn(context, call)`；该入口不新开业务事务或取得Task租约，原`execute(principal, call)`仍沿既有业务执行器。C05的`withHeldAiTaskTransaction`在prepare/commit前核已有持有关系，普通`createPostgresMultimodalExecution.run`另开的事务不会自动取得该关系。Runner沿原严格Task事务边界进入并保持租约；ApprovalEffectSource.resolve只重新核当前Context，业务结果证明由assertCommitted核原收据和材料关联。这个原Runner接点尚未完成真实宿主装配／实测，不改原Native登记或租约门槛。
 
 当前新增工具尚未在MM21及普通宿主完成核收。T29/T50/T51已有本模块批准参加者，真实来源与Runner仍待中心；其他R2继续保留明确依赖。不以定义、类型检查或拒绝路径称工具通过。真实SQL、认证HTTP、页面和业务验收仍须由实际宿主核收。
 

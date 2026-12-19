@@ -12,8 +12,8 @@ import type { VerifiedPersistentOAuthAccess } from '@rental-os/mcp-server/persis
 import type { OriginalMcpCoreAccess, OriginalMcpCoreLease } from './original-mcp-core-access';
 
 export type OriginalMcpReadSubject = Readonly<Pick<RequestIdentity,
-  'tenantId' | 'userId' | 'workspaceId' | 'audience' | 'permissions' | 'dataScope' | 'organizationId' | 'locationScope'>>
-  & { readonly grantId: string; readonly grantRevision: number };
+  'tenantId' | 'workspaceId' | 'audience' | 'permissions' | 'dataScope' | 'organizationId' | 'locationScope'>>
+  & { readonly userId: string; readonly grantId: string; readonly grantRevision: number };
 type VerifiedGrant = Pick<VerifiedPersistentOAuthAccess, 'grantId' | 'grantRevision'>;
 type EnterReadContext = <T>(grant: VerifiedGrant, identity: RequestIdentity, signal: AbortSignal,
   consume: () => Promise<T>, native?: Prisma.TransactionClient) => Promise<T>;
@@ -86,7 +86,8 @@ function createReadContext(core: OriginalMcpCoreAccess | undefined,
     bind(authorization: McpReadAuthorization, toolName: string, inputHash: string): EnterReadContext {
       const fingerprint = authorizationHash(authorization);
       return async <T>(grant: VerifiedGrant, identity: RequestIdentity, signal: AbortSignal, consume: () => Promise<T>, native?: Prisma.TransactionClient): Promise<T> => {
-        if (signal.aborted || native !== undefined && (!native || typeof native !== 'object' || '$transaction' in native)) throw fail();
+        if (signal.aborted || typeof identity.userId !== 'string' || !identity.userId
+          || native !== undefined && (!native || typeof native !== 'object' || '$transaction' in native)) throw fail();
         // Project only actual Guard fields. Do not clone/freeze the owner's SQL
         // client or copy it, credentials or operationToken into public metadata.
         const subject: OriginalMcpReadSubject = structuredClone({ grantId: grant.grantId, grantRevision: grant.grantRevision,

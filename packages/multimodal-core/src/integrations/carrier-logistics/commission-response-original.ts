@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 回读委托应答的原操作、全域索引、准确前后版本与持久事件。调用方提供本次真实复权；不授权、代录或释放新字段。 */
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
@@ -6,7 +7,7 @@ import { CoreEventEnvelopeSchema, type CoreEventEnvelope } from "@rental-os/core
 import { parseAutomationJson, type StoredAutomationEvent } from "@rental-os/platform-server/automation";
 import { serviceClock } from "@rental-os/platform-server/service-identities";
 import { Id, PlatformId } from "../../enterprise-contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { MultimodalRepository } from "../../service";
 import { CommissionSchema, PlansReceiptSchema, RespondCommission, type Commission } from "../../transport-plans/contracts";
 import { plansOperationFingerprint } from "../../transport-plans/context";
@@ -108,8 +109,7 @@ export async function readOriginalCommissionResponseIn<Native extends CarrierSou
   // 所选企业须同时可读原前后版本；同一个人另有销售方权限也不能扩成本次受托范围。
   await read(() => authorizeVersionsIn(previous, historical));
   const type = communicationEventName("commission_responded");
-  const eventsIn = () => native.$queryRaw<StoredAutomationEvent[]>`SELECT * FROM automation_events WHERE tenantId=${tenantId}
-    AND coreId=${"multimodal"} AND receiptReference=${receipt.operationId} AND eventType=${type} AND eventVersion=1 LIMIT 2`;
+  const eventsIn = () => readMultimodalPlatformFact<StoredAutomationEvent[]>(native, "integrations.carrier_logistics.commission_response_original.1", [tenantId, "multimodal", receipt.operationId, type]);
   const events = observe(await read(eventsIn));
   if (!events.length) return pending("response_event_missing");
   if (events.length !== 1) return fail("state_conflict", "原应答关联事件重复");

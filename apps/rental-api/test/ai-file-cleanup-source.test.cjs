@@ -30,7 +30,7 @@ for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.once(s
   process.exitCode = code; cleanup(); process.exit();
 });
 fs.mkdirSync(temporary, { recursive: true }); ownsTemporary = true;
-Object.assign(process.env, { DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/rental_os_offline',
+Object.assign(process.env, { DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline',
   AI_OFFLINE_WRITE_ROOT: temporary, AI_OFFLINE_AUDIT: path.join(temporary, 'audit.log'), TEMP: temporary, TMP: temporary });
 require(path.join(root, 'tests/fixtures/ai-native/prisma-offline-preload.cjs'));
 const originalLoad = Module._load;
@@ -53,7 +53,7 @@ const date = new Date('2026-01-01T00:00:00Z'), digest = 'a'.repeat(64);
 const packageSource = { repository: 'https://github.com/example/offline-fixture', commit: 'a'.repeat(40) };
 const manifest = createRentalManifest({ source: packageSource, assets: ['dist/server.js', 'admin/index.tsx'] });
 const lock = { lockVersion: 1, platform: { source: packageSource, sha256: 'b'.repeat(64),
-  versions: { platform: '0.1.0', contract: '0.1.1', node: '22.16.0', capabilities: {} },
+  versions: { platform: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, contract: '0.1.1', node: '22.16.0', capabilities: {} },
   data: { version: '0.1.0', readable: { minInclusive: '0.1.0', maxExclusive: '0.2.0' }, migrations: [] } },
   cores: [{ manifest, sha256: 'c'.repeat(64) }] };
 const forbidden = () => { throw Error('不得调用新业务、运输或另起事务'); };
@@ -92,12 +92,12 @@ function fixture() {
     assert.equal(this, tx); assert(active);
     const sql = query.sql.replace(/\s+/gu, ' ').trim();
     assert.match(sql, /^SELECT /u); assert.doesNotMatch(sql, /\b(?:INSERT|DELETE|UPDATE SET)\b/u);
-    const locked = /LOCK IN SHARE MODE|FOR UPDATE/u.test(sql);
+    const locked = /FOR (?:SHARE|UPDATE)/u.test(sql);
     const kind = sql.includes('FROM ' + documentTable) ? 'document' : sql.includes('FROM ' + sessionTable) ? 'session' : null;
     if (!kind) {
       // Real Core authority below consumes original parent/grant/binding facts.
       assert(locked);
-      if (sql.includes('FROM Tenant ')) { calls.push('Tenant'); assert.deepEqual(query.values, ['tenant']); return [{ id: 'tenant', status: 'active' }]; }
+      if (sql.includes('FROM "Tenant" ')) { calls.push('Tenant'); assert.deepEqual(query.values, ['tenant']); return [{ id: 'tenant', status: 'active' }]; }
       if (sql.includes('FROM platform_core_access_locks ')) { calls.push('Core'); assert.deepEqual(query.values, ['tenant', 'rental']); return [{ tenantId: 'tenant', coreId: 'rental' }]; }
       if (sql.includes('FROM platform_tenant_core_grants ')) { calls.push('grant'); return [{ state: 'disabled', revision: 1, operationId: 'original-grant' }]; }
       if (sql.includes('FROM platform_core_bindings ')) {
@@ -117,7 +117,7 @@ function fixture() {
     if (kind === 'document') {
       assert.deepEqual(query.values, ['tenant', 'document']);
       assert.doesNotMatch(sql, /\$\.document\.title|SELECT \*|\btitle\b/u);
-      if (locked) assert.match(sql, /LOCK IN SHARE MODE$/u);
+      if (locked) assert.match(sql, /FOR SHARE$/u);
       if (!db.document) return [];
       const { state: stored, ...row } = db.document, d = stored.document;
       return [{ ...copy(row), source: JSON.stringify({ draftVersion: d.draftVersion, documentId: d.documentId,

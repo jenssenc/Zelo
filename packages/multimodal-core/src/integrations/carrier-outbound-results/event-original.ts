@@ -1,10 +1,11 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 同Native回读Webhook源事件的完整领域结果；保留源号/办理人/企业，不执行源业务或生成出站成功收据。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CoreEventEnvelopeSchema, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import type { AutomationActionInvocation } from "@rental-os/core-contracts/automation";
 import { parseAutomationJson, type AutomationTransaction, type StoredAutomationEvent } from "@rental-os/platform-server/automation";
 import { serviceClock } from "@rental-os/platform-server/service-identities";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { MultimodalRepository } from "../../service";
 import { createPlanEventSource } from "../../plan-communications";
 import { createProjectEventSource } from "../../project-communications";
@@ -109,7 +110,7 @@ export function createCarrierOutboundEventOriginalReader<Native extends CarrierS
     await read(() => authority.memberIn(context, connection.enterpriseId, access.userId, target.kind, target.family));
     const facts = await read(() => authority.anchorIn(context, current, anchor));
     assertConnectionScope(historical, facts.scope);
-    const events = await read(() => native.$queryRaw<StoredAutomationEvent[]>`SELECT * FROM automation_events WHERE tenantId=${context.tenantId} AND id=${message.event.id}`);
+    const events = await read(() => readMultimodalPlatformFact<StoredAutomationEvent[]>(native, "integrations.carrier_outbound_results.event_original.1", [context.tenantId, message.event.id]));
     if (events.length > 1) return fail("state_conflict", "原源事件重复");
     if (!events.length) return undefined;
     const saved = events[0], event = CoreEventEnvelopeSchema.parse(parseAutomationJson(saved.envelope));
@@ -169,7 +170,7 @@ export function createCarrierOutboundEventOriginalReader<Native extends CarrierS
     await read(() => authority.memberIn(context, connection.enterpriseId, access.userId, target.kind, target.family));
     const refreshed = await read(() => store.carriers.connection(connection.id)), savedOperation = await read<OriginalOperation>(() => repository.operation(sourceId.data));
     const refreshedIndex = await read(() => originalReceiptIndexIn(native, context.tenantId, sourceId.data));
-    const refreshedEvents = await read(() => native.$queryRaw<StoredAutomationEvent[]>`SELECT * FROM automation_events WHERE tenantId=${context.tenantId} AND id=${event.id}`);
+    const refreshedEvents = await read(() => readMultimodalPlatformFact<StoredAutomationEvent[]>(native, "integrations.carrier_outbound_results.event_original.2", [context.tenantId, event.id]));
     if (!refreshed || requestFingerprint(refreshed) !== currentHash || requestFingerprint(current) !== currentHash || savedOperation.status !== "recorded"
       || requestFingerprint(savedOperation.receipt) !== receiptHash || requestFingerprint(receipt) !== receiptHash || !refreshedIndex
       || requestFingerprint(refreshedIndex) !== requestFingerprint(sourceReceipt) || refreshedEvents.length !== 1

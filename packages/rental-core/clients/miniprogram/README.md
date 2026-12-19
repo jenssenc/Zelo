@@ -21,8 +21,8 @@ const orders = createRentalMiniProgramOrdersApi({ request });
 
 | 工厂 | 原请求范围 | 服务端入口与直接消费者 |
 | --- | --- | --- |
-| [addresses](<addresses.ts>) | 本人地址列表、保存、删除，沿 `scope: tenant` | [客户 Controller](<../../src/http-client.controller.ts>) → [客户地址仓储](<../../src/mysql-client-delivery-address.ts>)；地址页与结算页 |
-| [catalog](<catalog.ts>) | 登录／游客目录、可用性、报价、原报价与优惠券 | 客户 Controller → [客户应用](<../../src/mysql-client-application.ts>)；[原目录缓存](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/miniprogram/src/core/catalogStore.ts>)与结算页 |
+| [addresses](<addresses.ts>) | 本人地址列表、保存、删除，沿 `scope: tenant` | [客户 Controller](<../../src/http-client.controller.ts>) → [客户地址仓储](<../../src/postgres-client-delivery-address.ts>)；地址页与结算页 |
+| [catalog](<catalog.ts>) | 登录／游客目录、可用性、报价、原报价与优惠券 | 客户 Controller → [客户应用](<../../src/postgres-client-application.ts>)；[原目录缓存](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/miniprogram/src/core/catalogStore.ts>)与结算页 |
 | [enterprise](<enterprise.ts>) | 政策、批准、费用确认、续租／换货、委托、原操作与结果读取 | [企业工作流 Controller](<../../src/http-enterprise-workflows.controller.ts>)及客户 Controller；[续租协调器](<enterprise-extension-operation.ts>)、[换货申请](<enterprise-exchange-request.ts>)、[费用确认](<enterprise-exchange-confirmation.ts>)与原结算页 |
 | [merchant](<merchant.ts>) | 公开服务、微信小程序渠道启动、公开文档与登录后的配置 | 客户 Controller → 原渠道与公开投影；[原商户缓存](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/miniprogram/src/core/merchant.ts>)与文档页 |
 | [orders](<orders.ts>) | 建单、统一本人索引、订单／履约／资金、取消、续租、检查费用响应及六个原 AI 预约请求 | 客户 Controller → 客户应用及原 Core；[原预约宿主](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/miniprogram/src/components/ai-native/booking-host.factory.ts>)、结算、订单与续租页 |

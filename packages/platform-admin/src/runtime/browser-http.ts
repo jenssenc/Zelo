@@ -129,7 +129,9 @@ function createBrowserHttpClient<T extends BrowserSessionCredentials>({ baseURL,
   });
 
   async function request<Output>(path: string, options: AdminRequestOptions = {}): Promise<Output> {
-    const { retryAuthentication, ...requestOptions } = options;
+    const { retryAuthentication, responseFormat, ...requestOptions } = options;
+    if (responseFormat === "raw-json" && (options.method ?? "get") !== "get")
+      throw new Error("原始JSON文档只支持读取");
     const epoch = session.currentSessionEpoch(), originalSignal = session.currentSessionSignal();
     const signals = options.signal ? [options.signal, originalSignal] : [];
     const controller = options.signal ? new AbortController() : undefined;
@@ -137,11 +139,11 @@ function createBrowserHttpClient<T extends BrowserSessionCredentials>({ baseURL,
     for (const signal of signals) signal.addEventListener("abort", abort, { once: true });
     if (signals.some(signal => signal.aborted)) abort();
     try {
-      const response = await http.request<ApiResult<Output>>({ url: path, method: requestOptions.method ?? "get", ...requestOptions,
+      const response = await http.request<ApiResult<Output> | Output>({ url: path, method: requestOptions.method ?? "get", ...requestOptions,
         ...(retryAuthentication === false ? { _authRetry: true } : {}), signal: controller?.signal ?? originalSignal });
       if (originalSignal.aborted || controller?.signal.aborted || session.currentSessionEpoch() !== epoch)
         throw new DOMException("原响应不能写入已变化的会话", "AbortError");
-      return response.data.data;
+      return responseFormat === "raw-json" ? response.data as Output : (response.data as ApiResult<Output>).data;
     } finally {
       for (const signal of signals) signal.removeEventListener("abort", abort);
     }

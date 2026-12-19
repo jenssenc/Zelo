@@ -1,7 +1,7 @@
 /** 将原承运读取与委托事件组合为唯一服务权威；仅参加宿主原事务，不创建身份或发送器。 */
 import type { ServiceIdentityParticipants } from "@rental-os/platform-server/service-identities";
 import { MultimodalError } from "./contracts";
-import { createMysqlMultimodalRepository, lockMultimodalTenant, type MultimodalSqlTransaction } from "./mysql";
+import { createPostgresMultimodalRepository, lockMultimodalTenant, type MultimodalSqlTransaction } from "./postgres";
 import { createCarrierWebhooks, type CarrierWebhookOptions } from "./integrations/carrier-webhooks";
 import { createCarrierWebhookResultReader } from "./integrations/carrier-webhook-results/service";
 import type { CarrierWebhookResultOptions } from "./integrations/carrier-webhook-results/ports";
@@ -20,7 +20,7 @@ export function composeCarrierWebhookHost<Tx extends CarrierSourceNative & Multi
     if ("$transaction" in native) throw new MultimodalError("denied", "委托Webhook必须参加原事务");
     await input.assertBoundIn(native, tenantId);
     await lockMultimodalTenant(native, tenantId, false);
-    return { native, tenantId, store: createMysqlMultimodalRepository(native, tenantId) };
+    return { native, tenantId, store: createPostgresMultimodalRepository(native, tenantId) };
   };
   const webhooks = createCarrierWebhooks<Tx>({ authentication: input.authentication, joinIn });
   const source: CarrierWebhookResultOptions<Tx> = { connector: webhooks.connector, joinIn };

@@ -12,16 +12,16 @@
 
 项目结单只按需读取当前企业有权查看的销售合同，每页至多三份原报告。履约、单证、财务结清和票据分列。多直接合同不展示相邻企业账款，不相互抵扣。未读到报告或只看到部分合同时不推算整票已结。
 
-本模块承担MM06。入口为[service.ts](service.ts)，[plans.ts](plans.ts)管理计划版本及单证草稿，[cargo.ts](cargo.ts)管理合同余量、真实首接、同节点拆合、出库预留和隔离，[commissions.ts](commissions.ts)管理自营与双边外委。[mysql.ts](mysql.ts)参加原SQL事务，业务修订保存到当前索引和不可变历史，原收据仍只写`multimodal_operations`。[HTTP定义](http.ts)和[后台工作台](../../admin/transport-plans/index.tsx)是直接消费者。
+本模块承担MM06。入口为[service.ts](service.ts)，[plans.ts](plans.ts)管理计划版本及单证草稿，[cargo.ts](cargo.ts)管理合同余量、真实首接、同节点拆合、出库预留和隔离，[commissions.ts](commissions.ts)管理自营与双边外委。[postgres.ts](postgres.ts)参加原SQL事务，业务修订保存到当前索引和不可变历史，原收据仍只写`multimodal_operations`。[HTTP定义](http.ts)和[后台工作台](../../admin/transport-plans/index.tsx)是直接消费者。
 
 ## 业务边界
 
 - 运输主合同直接消费MM05原订单、接受报价、当前客户与真实签署／收款门槛。企业不是租户；独立服务不生成运输计划。修改客户地点或交货承诺须先完成原合同变更，不能用计划编辑覆盖。
 - 计划有连续版本、稳定段和有向批次流。每个下游批次保存来自前序批次的逐货物行数量，前序转出与下游转入分别守恒。100吨公铁公可表达5个20吨首发批次、1个100吨铁路批次、40／30／30吨末端批次，仍是一个100吨合同、三个段；计划本身不创建9张运单。不同货物行和单位不直接相加，路径不能成环，时间与节点版本须衔接。
 - 保存草稿不占资源或实物。确认计划要求原合同生效、当前节点及经营资格，并参加原业务事件。替换已有计划须MM07真实执行观察；已执行段、已发委托、预留和其来源批次不可覆盖。缺观察不假定未执行。
-- 首接用真实计量凭证保存不可变移动，受合同尚未首接余量限制；旧合同从[原订单有效义务](../orders/contract-obligations.ts)核调整后的限量，不拿未覆盖的原签约量继续超接。重量单位须匹配原净重，毛皮净重独立于合同申报和计费快照。同一计量来源／凭证／货物行不能重复首接。同节点拆合保留逐来源数量，不改变累计首接。
+- 首接用真实计量凭证保存不可变移动，受合同尚未首接余量限制；重量单位须匹配原净重，毛皮净重独立于合同申报和计费快照。同一计量来源／凭证／货物行不能重复首接。同节点拆合保留逐来源数量，不改变累计首接。
 - 货物位置互斥：节点、运单保管、交付、退回、损失。当前已实现首接与节点拆合写入；MM07/08/09的装载、发运、到达、双边交接、逆向及确认损失仍须由后续真实参与者接入，不能由通用移动HTTP伪造。节点可用量等于实存减有效预留减冻结；冻结前须显式解除重叠计划预留，已转运单部分必须经原运单处置。
-- 账投影分别显示有效合同义务、首接、未接、在库、保管、净交付、退回及损失。未调整的合同100吨只实收50吨时仍有50吨未接；原签约100吨、实收40吨且正式减至50吨后只剩10吨未接。原位置和移动不因合同减量改变。`quantitySettled`只表示数量位置是否已处置，不能充当整单履约、异常或财务完成。
+- 账投影分别显示合同、首接、未接、在库、保管、净交付、退回及损失。合同100吨只实收50吨时仍有50吨未接。`quantitySettled`只表示数量位置是否已处置，不能充当整单履约、异常或财务完成。
 - 自营段不建立对自己的采购应付。外委引用MM02原合作方和真实企业关联，采购价格沿MM16 `calculateIn`。发出后由受托企业独立接受／拒绝／建议变更。平台内不允许整单方代接受；未入驻方必须登记真实外部签署人与时间，保持`not_connected`，不伪造平台双签。取消已接受委托先核原运单执行／预留，再取得相应双方确认。
 - 受托列表与详情只投影本份双边服务、数量、约定价格、时限和责任，不暴露客户报价、其他段利润或采购规则内部配置；取消后保留合法历史读权，不继续授予新执行权。MM07仍需在每次执行时重新核原委托状态。
 - 联运单证只形成草稿，关联已确认计划和实际首接证据。尚未收货时实收列表为空，不能用合同总量冒充已收；正式签发和原始承运单证关联留后续履约接续。
@@ -60,7 +60,7 @@
 
 `MultimodalTransportPlansService(execution, dependencies, clock?)`沿`PlansExecution.run`：请求是`Omit<ExecutionRequest,'permission'> & {permission: PlanPermission}`，工作回调接`PlansStore`和`PlansAccess`。前者扩展当前原`OrdersStore`并增加`transportPlans`，后者扩展`OrdersAccess`并增加`planPermissions`。原Guard、ALS、tenant/workspace/location/dataScope/audience和提交前复权仍由中心供给，不另建Runtime。
 
-权限为`plans:read`、`plans:manage`、`plans:confirm`、`commissions:respond`。政府监管仅以当前完整范围读取；写动作还须真实企业成员及经营／调度／运营岗位。`MysqlTransportPlansRepository(tx,tenantId,writable,{enterprise,audit})`必须接同一原事务，保留租户写锁并按稳定ID锁货物位置；原业务CAS与唯一计划、后继委托、首接来源约束同时生效。
+权限为`plans:read`、`plans:manage`、`plans:confirm`、`commissions:respond`。政府监管仅以当前完整范围读取；写动作还须真实企业成员及经营／调度／运营岗位。`PostgresTransportPlansRepository(tx,tenantId,writable,{enterprise,audit})`必须接同一原事务，保留租户写锁并按稳定ID锁货物位置；原业务CAS与唯一计划、后继委托、首接来源约束同时生效。
 
 原`operations`查询须在企业Receipt解析前按`plans_result`分派，调用`decodePlansReceipt`和`PlansReceiptSchema`，再用当前真实principal/store/access调用`service.assertReceipt`。受托应答收据的`enterpriseId`是本次受托企业，原业务记录仍属于整单企业；只按真实共享委托关系复权。原审计调用`plansAuditProjection`。跨模块操作号冲突返回`operation_conflict`，不会把其他模块收据当未找到。
 
@@ -74,49 +74,11 @@
 
 逆向委托申请取消和对方确认取消均在[原服务](commissions.ts)取得与受托接收、场站预留、装载相同的项目锁，再调用[运单及保管观察](../waybills/commission-custody-facts.ts)。观察绑定本份委托的原接受修订、操作号、同次接回及确认计划；实际实收、保管和未释放承诺须先沿各原动作处置。原号恢复继续只读既成收据及准确历史，不重新取得锁或执行解除。
 
-[正式011](../../migrations/011-transport-plans.sql)是原计划、货物、委托的索引／版本表及`plans_result`来源，中心已登记，未执行。项目后继使用[正式027](../../migrations/027-project-plans.sql)，已登记未执行；模块旧schema不作为正式运行来源，不复制或覆盖历史迁移。
+[正式011](../../migrations/001-postgres-baseline.sql)是原计划、货物、委托的索引／版本表及`plans_result`来源，中心已登记，未执行。项目后继使用[正式027](../../migrations/001-postgres-baseline.sql)，已登记未执行；模块旧schema不作为正式运行来源，不复制或覆盖历史迁移。
 
 ## 验证与后续
 
-模块验证沿现有TypeScript源noEmit、原OpenAPI转换和`mysqlStructureFromMigrations`，不新增测试脚本、依赖或框架。离线合同、类型和结构检查不代替真实SQL并发、事务回滚、宿主接线、当前撤权、事件收件和浏览器验收。
-
-### 原实际接回的逆向计划
-
-[reverse-plans.ts](reverse-plans.ts)经`service.reversePlans`提供`prepare/save/confirm/observe`。来源是MM09原客户已接受、已真实接回的处置，按[原来源生产者](../exceptions/reverse-plan-sources.ts)重核客户决定、接回唯一收据、原交付收据和逐位置历史。路径、承运企业、费用承担和最终接收人只取双方确认的原安排；不借用正向报价或修改正向合同端点。原实际接回仍由本合同责任企业负责；项目后继段可经真实采购接受和双边实收由受托企业执行。
-
-`reverse_plan`使用同一计划索引、不可变版本及`PlansReceipt`，确认事件为`reverse_plan_confirmed`。正向`plan_version`及订单/项目当前键保持原义，逆向版本、当前草稿和确认计划按实际接回处置分别唯一。新增[reverse-schema.sql](reverse-schema.sql)仅是前进草稿，依赖原合同/项目计划和MM09异常表，正式编号、迁移及中心核收归PM；没有执行SQL，也没有第二操作账。旧计划查询不读取这些新列，逆向查询和保存必须在新结构就绪后开放。
-
-`PlansDependencies.reverseTransport`由中心供给`sourceIn/availabilityIn`及内部`assertExecutionSourceIn`。原来源读取保持本人或责任企业权限；内部assert只在同事务重核已授权执行的准确来源，不返回客户材料或授予异常整单读取权。`createReverseTransportPlanSource`要求中心将同一principal、store和access转换为Exceptions视图，三个原Native对象不得替换。原MM09当前读取权、原项目/合同权和原计划权限都须成立；缺来源保持拒绝。可用量沿原合同或唯一项目位置账读取，准备/保存不预留或移动量，确认先锁原位置再复核当前合同/项目修订及可用量。不带原双方确认变更的后继仍须真实`executionFacts.reversePlanIn`，已有执行、预留或结果待核时不能覆盖。
-
-四个[受控HTTP入口](http.ts)是原接回来源准备、逆向草稿保存、确认及完整原命令观察。观察使用`purpose: original_receipt`、`plans:read`和`write:false`，核原指纹、办理人、准确历史及当前来源读取权；缺结果保持`unavailable`，同号不同命令拒绝。已撤销新增确认权时，仍可在当前原读取权下查既成结果，不据超时或当前可用量变化换号重做。
-
-[普通后台](../../admin/transport-plans/reverse.tsx)从企业合同运输及原实际接回处置进入，提供列表、来源/可用量核对、草稿编辑、人工确认及同号恢复。复用公共表单、详情、确认和未保存保护；回车不提交，未知结果锁完整原命令。项目合同也可从本合同进入，不能借逆向组织另建合同库存。
-
-逆向计划切片的服务、原来源、后台和客户异常入口定向noEmit为2420源文件、全图0诊断、0产物。原服务内存冒烟核两种货物账的实际接回来源、草稿保存/确认不改量、正向当前计划保留、完整命令恢复、撤权拒绝与确认收据失败整体回滚。合同、历史交付、当前成员/资格/节点和Native仓储为明确夹具；没有真实SQL、HTTP/Guard、页面或全Core验收。中心仍须接原Native来源桥接、迁移、逆向确认事件及其准确历史/当前收件权威；计划确认不代表已发运或退回完成。
-
-[reverse-plan-basis.ts](reverse-plan-basis.ts)统一核原逆向确认版本、唯一收据指纹及接回来源摘要，只供同事务内部参加者读取事实；调用域仍须核当前权限和真实任务关系。[执行范围](reverse-execution-scope.ts)核原责任企业或准确已接受采购委托、当前实际执行企业及原接回来源；受托引用必须绑定原委托版本、接受修订和唯一接受操作。旧单合同沿[原逆向保管快照](contract-reverse-custody.ts)在同一位置账保存实际企业、来源批次、接收flow和本份委托；缺旧字段仅归原合同企业，不能按接受委托推定实收。
-
-旧合同逆向位置、预留、移动与隔离保留原合同企业索引，另存真实保管／执行归属，不改合同主体或首接量。原双签后继与装载均核目标位置创建历史，普通拆合、预留和交接不能抹掉已形成的逆向保管来源。原JSON增加字段后，旧严格读取器不兼容，须由中心核数据版本、资产和[042后继结构草稿](../waybills/contract-reverse-custody-schema.sql)后再开放；没有执行SQL。旧合同双段跨企原服务内存冒烟已核实装发到、双边实收、最终货主收回及原号恢复；真实SQL、HTTP及页面尚未验。
-
-[reverse-execution.ts](reverse-execution.ts)与[reverse-cargo.ts](reverse-cargo.ts)沿同次接回的原合同或项目数量账执行。原实装后继必须有准确运单历史及load收据；原双签后继必须有交接历史、confirm/reverse收据及独立逆向引用。项目位置来源携receiverFlowId与receivingCommissionId传递，防止同节点其他下段或同一受托方的另一份委托误领，不把更正过的移动继续当实收。缺handovers仓储拒绝后继来源证明，准确多来源合并仍未实现。
-
-[确认计划页面](../../admin/transport-plans/reverse.tsx)按真实下段flow提供[中转接收](../handovers/README.md#同次接回的逆向中转)入口；原运单、场站实卸/装、双签及[最终退回](../exceptions/reverse-return.ts)分别使用原服务和收据。单段及双段内存正向证据见[异常模块](../exceptions/README.md#当前验证与后续)。逆向改版接续、跨企业最终退回、完整客户运输进度及真实迁移/HTTP/宿主仍待完成。
-
-### 逆向后继确认与保管接续
-
-[后继合同](reverse-continuation-contracts.ts)只引用原MM09双方确认的变更、准确父计划及同次实际接回；新路径、节点起运位置、原在途去向和最终接收人由该方案确定。[reverse-plans.ts](reverse-plans.ts)的保存与确认重新读取`planChangeIn`及`assertContinuationIn`，缺参加者、未释放承诺或尚未落实的异企保管接续均拒绝确认。方案确认、计划确认、实际交接和最终退回分别保留原结果，不能靠新计划扩大首接量或改变原签收。
-
-[父链核验](reverse-plan-basis.ts)逐代核原确认和同次归档收据。历史计划不能新增预留；只有每代后继都明确保留的准确原已装运单可继续发运，随后仍沿原运单实到和双边交接转保管。新根批次只领用双方批准的准确位置，累计领用受逐位置批准量约束；在途量不能先作为节点库存领用。[reverse-cargo.ts](reverse-cargo.ts)沿父链核装载、交接和实物退回原收据，退回量须有原末段运单、货主实际收回及`confirm_reverse_return`收据。
-
-当前逆向计划键即时唯一，确认后继在同一Native先归档父行再保存新confirmed行；收据仍先引用新计划，收据或事件失败整体回滚。已完成的原号恢复只读原历史，不按后来领用重核当时可用量或重新发运。跨版本中转新根的原场站任务、带旧接受委托的异企保管、多来源合并及多合同完整正向链仍须接齐，不能以本片放宽这些门槛。
-
-本片最终定向检查覆盖1377份源码及26份本片内存声明，均0诊断、0落盘。原服务内存链核100吨同次接回，40吨由原货主真实收回，撤掉原5吨未执行预留后双方确认60吨后继；保留的原30吨运单继续发到，双边交接后两批各30吨沿原方法装发到并由货主收回，最终首接100、退回100、在库和运单保管均0。仓储、Native、成员、规则/资源及装卸完成材料是明确夹具；实际SQL方法加载被离线守卫拒绝，未验SQL、HTTP/Guard、浏览器、场站或整Core原验收。
-
-原[MM09合同减量参加者](../exceptions/change-contract-execution.ts)消费双方已确认来源；本模块的货物余额、货物行和新计划范围沿同一有效义务读取，旧计划、已发委托及已发生批次保留，后继仍须原执行观察。一次定向原`PlansCargo.receive`内存冒烟核100吨原签约、40吨实收减至有效50吨后，11吨补接被拒且无写入，10吨补接成功，余额为实收50/未接0。合同材料、确认计划、仓储和事务均为明确夹具，没有验证真实SQL、原计价/费用或HTTP。项目整份未开始合同解除只释放原服务范围的重订份额；项目部分减量仍缺跨合同规则，不能单独改变项目首接量。
-
-[MM09原委托取消参加者](../exceptions/change-commission-execution.ts)在外层同一Native调用本模块原`PlansCommissions.cancel`，保留`plans:confirm`、执行/预留观察、原事件和唯一计划收据。父方案保存逐份原结果；已接受外委只进入`cancel_pending`，仍由原受托方决定。双方读取将原办理状态与当前准确历史分开，不用后来的`cancelled`重写旧待确认结果。内存冒烟已核未接受委托撤回、已接受外委待确认后原受托确认、父/子收据失败整体回滚及原号恢复；仓储、成员、合同/采购材料仍为明确夹具，外部释放、费用、HTTP和SQL未验。
-
-[货物行编辑器](../../admin/transport-plans/shared.tsx)的合同选择沿`activeOrderAllocations`显示当前有效量，保持原货名/单位，并用原`CargoLine`核运输单位；合同原签约100吨正式减至50吨后选择器显示50吨，不继续拿需求总量提示新分配。显式项目货物来源仍由原共同计划提供，输入量、历史批次和价格不自动改写。[后继委托页](../../admin/transport-plans/commission-editor.tsx)重核母委托状态，`cancel_pending`仍不可准备后继，保存继续由原服务核当前确认计划、有效合同量、唯一后继和采购规则。取消/运输计划两个后台入口noEmit为2363源文件、0诊断、0产物。取消页只提供原导航，没有验证本片重订价格、外部预订或实页链。
+模块验证沿现有TypeScript源noEmit、原OpenAPI转换和`postgresStructureFromMigrations`，不新增测试脚本、依赖或框架。离线合同、类型和结构检查不代替真实SQL并发、事务回滚、宿主接线、当前撤权、事件收件和浏览器验收。
 
 下一接点是MM07四类运单及同事务货物装载／保管阶段转换，MM08的交接入库／交付和箱分配，MM09的更正、返程、损失及合同变更，再由MM17消费同一货物／容量来源。MM06本模块还需实际库存计量调整与逆向更正、正式迁移和中心接线；当前不得标为原MM06验收通过。
 # 同事务货物执行
@@ -129,16 +91,12 @@
 
 `projects.plans.save/confirm`维护唯一草稿及确认计划。主承运或当前获授权且已确认接受的协调企业可以准备/编辑；[project-context.ts](project-context.ts)在同一事务核原货主授权、企业接受收据和准确项目历史，缺接受或已退出/撤权/过期不能新增协调。企业只能确认自己的真实合同；完整确认前再次观察所有已确认合同的生效/资质。项目原段、货物源头、末端交付、已接受时限和每一合同的份额都须一致，逐批次拆合分别守恒。后继计划必须有真实执行观察，保留已执行/预留的段、绑定及前序来源。项目协调视图没有合同价格；本方合同视图仅列自己的段、确认和保管量，政府监管只能读。
 
-[project-preparation.ts](project-preparation.ts)按当前有效合同量准备首版或原confirmed计划后继。同段先延续未变合同的原批次/来源，再分配新合同，避免新合同抢占原承诺；来源不能延续时只形成待核建议，保存/确认仍由原执行、预留、委托和交接事实拒绝覆盖。整份未开始合同解除后的新成交只替换该段绑定，不重新首接原货物。普通项目页保留有效量零的历史合同，新增委托只选合同依据仍成立的当前confirmed计划。
-
-原服务内存冒烟已走同一MULTI_DIRECT项目：首段100吨合同实收40吨，后段100吨未开始合同解除，原份额重询价、受理并经本人接受新报价，协调方保存后继且两家企业分别确认。原首段flow及40吨实收保持，原计划superseded，后继confirmed，余额仍实收40/未收60。报价消费原计算函数生成的明确快照夹具；真实计价发布、SQL、Guard/HTTP、签约和普通宿主未验，不能据此判整条运输线完成。
-
 `projects.cargo.receive/reserve/release/ledgerIn`沿原数量算法和同事务存储。仅项目根flow的实际承接企业可以首接，同时受唯一项目未接量和本合同首段额度限制。中段没有新货源；须由真正双边交接改变保管关系。原净重、来源凭证、不可变批次和移动均保留。未交运单的预留可由本合同释放；已绑定运单或已装载必须回原运单办理。新项目合同在旧合同货物路径会拒绝，避免每个段各首接100吨，该拒绝是过渡围栏，不能代表项目执行闭环完成。
 
 ### 中心准确接点
 
 - `PlansDependencies.projects.orders`注入原`orders.projects`，唯一使用`contractScopeIn(context,order)`核当前项目/份额/合同。`projects.events.appendIn`保存`project_plan_confirmed`，字段见[project-ports.ts](project-ports.ts)：真实tenant、project、办理enterprise、operation、record、occurredAt、evidence。时间取本次已存同revision的plan.updatedAt；没有虚构orderId或客户身份。后续事件读取`store.transportPlans.projects.version(kind,id,revision)`准确重建。
-- `MysqlTransportPlansRepository`的原`original`参数新增可选`projectAudit(receipt)`，由原审计接`projectPlansAuditProjection`；缺审计拒绝提交。仓储自动提供`.projects`，不另开事务。
+- `PostgresTransportPlansRepository`的原`original`参数新增可选`projectAudit(receipt)`，由原审计接`projectPlansAuditProjection`；缺审计拒绝提交。仓储自动提供`.projects`，不另开事务。
 - 原操作结果仍只写`plans_result`。中心必须在旧`decodePlansReceipt`之前用`isProjectPlansReceipt/decodeProjectPlansReceipt`分派，并扩展根Lookup为`ProjectPlansReceiptSchema`；当前复权走`transportPlans.projects.assertReceipt(context,receipt)`。原企业收据仍非空；跨模块或旧计划共用一个operationId会返回operation_conflict，不插第二条。
 - `projects.executionFacts.planIn(context,plan)`仅观察原执行事实，返回同tenant/project/plan的known或not_connected和实际已执行段；缺件不能替换计划。已有旧`dependencies.executionFacts`仍用于历史合同，不拿它的orderId冒充projectId。
 - 将[project-http.ts](project-http.ts)的`MULTIMODAL_PROJECT_PLANS_HTTP`与`createProjectPlansHttpHandlers(transportPlans.projects)`合入原Guard/HTTP。当前十路由：企业项目目录、项目overview、完整plan、ledger、prepare、save、confirm、receive、reserve、release；原plans权限未扩大。全部schema可由原公共转换器转换。
@@ -177,7 +135,7 @@
 - `confirmIn(context, actorEnterpriseId, handover, acceptedLines, operationId, receivedAt, evidence)`返回`{movementId,destinationPositionIds,holdIds}`。原MM08先完成接收方或合法外部签署复权；actorEnterpriseId必须为本次真实办理企业，不把外部签署提交人伪装接收企业。实收位置保存真实接收合同/保管企业，保留sourceFlowId并记录receivingFlowId；后继只能领用真正移交给自己的批次。短少留在上段并冻结，破损实收在接收方冻结，不凭交接扩大项目首接或计作最终交付。
 - `reverseIn(context, actorEnterpriseId, handover, operationId, evidence): Promise<string>`只处理原correction_requested和未逆转移动；下游领用/预留/其他冻结阻止直接改小。反向移动恢复原上段保管，释放本交接冻结，不删除历史事实。
 
-原[父交接模块](../handovers/README.md)已存项目执行引用并沿原签名、场站容量、事件与handovers_result提交；该参加者不替代这些门槛。上段交接/存储仍保留来源orderId，实收位置切换真实下段contractId/custodianEnterpriseId；原仓储按project_id读取跨合同事实，后继结构已登记[正式029](../../migrations/029-project-handovers.sql)，未执行。待确认交接及未逆转的实际移交同时约束共同计划后继，避免改掉已承诺接收批次；原已提交直接合同交接可在逐版保留成立后确认，不因计划版本更替丢失原办理依据。
+原[父交接模块](../handovers/README.md)已存项目执行引用并沿原签名、场站容量、事件与handovers_result提交；该参加者不替代这些门槛。上段交接/存储仍保留来源orderId，实收位置切换真实下段contractId/custodianEnterpriseId；原仓储按project_id读取跨合同事实，后继结构已登记[正式029](../../migrations/001-postgres-baseline.sql)，未执行。待确认交接及未逆转的实际移交同时约束共同计划后继，避免改掉已承诺接收批次；原已提交直接合同交接可在逐版保留成立后确认，不因计划版本更替丢失原办理依据。
 
 ### 成团合同参加者
 
@@ -187,14 +145,14 @@
 
 项目结构已在MM05项目表之后登记正式027。原仓储get/version已按project_id分流，运行前必须按原迁移机制完成整组结构，不能仅更新代码运行旧表。该组未执行迁移、未连真实库、未开浏览器。已做内存源类型/声明/客户端bundle、原schema转换与结构解释。领域冒烟在同一原仓储参加者中走100吨、3合同、9张运单的预留、装载、未发卸回、发到、跨合同实收及40/30/30末段拆分，首接仍100吨，末端签收尚未执行、交付量0吨；短少冻结、更正、后继预留阻止逆向和误领批次均核过。另核两次计划后继保留旧委托及原合同版本。内存证据不证明原SQL并发、真实双边签约、普通HTTP接通或全Core验收。
 
-尚缺客户选择无销售合同协调方的普通确认入口、分期定约/暂存确认、独立服务合同关联、项目检验/完整箱货，以及MM09跨合同部分改约、正式改线、逆向版本接续及费用/索赔后继。MM07/08/09散货消费代码与准确接点已留原模块说明，中心已接原项目参加者、收据分派、准确版本消息和十项HTTP；真实普通入口仍待核收；不能据参加者存在声明这些场景已验收。箱货只在获准的loading.ts窗口补项目散货校验，其余冻结内容保留；不能复制合同级库存或用协调授权代企业经营。
+尚缺客户选择无销售合同协调方的普通确认入口、分期定约/暂存确认、独立服务合同关联、项目检验/完整箱货，以及MM09正式改线、逆向计划、保险索赔等后继。MM07/08/09散货消费代码与准确接点已留原模块说明，中心已接原项目参加者、收据分派、准确版本消息和十项HTTP；真实普通入口仍待核收；不能据参加者存在声明这些场景已验收。箱货只在获准的loading.ts窗口补项目散货校验，其余冻结内容保留；不能复制合同级库存或用协调授权代企业经营。
 
 
 ### 逆向批次的双边采购委托
 
 [commissions.ts](commissions.ts)复用原保存、发出、受托应答及双方取消。`reverseExecution`绑定原实际接回、确认计划、批次和原确认操作；[reverse-commissions.ts](reverse-commissions.ts)在同一事务核准确历史与采购双方关系。受托方只取[原双边投影](projections.ts)，不取得责任企业成员权、客户销售价或完整逆向来源。客户原确认的责任企业保持原承运责任，本片委托不转移实际保管。
 
-已发待接受、已接受、取消待确认委托与原自营预留／装载共同占本批次承诺量。原责任企业停用、来源变化、资格或真实采购价缺失均拒绝新增承诺；有未解除委托时阻断逆向计划后继确认。正向委托与逆向委托分开核量，原[运单任务分页](mysql.ts)在SQL计数前限定正向执行，普通双边委托列表仍可读逆向记录。
+已发待接受、已接受、取消待确认委托与原自营预留／装载共同占本批次承诺量。原责任企业停用、来源变化、资格或真实采购价缺失均拒绝新增承诺；有未解除委托时阻断逆向计划后继确认。正向委托与逆向委托分开核量，原[运单任务分页](postgres.ts)在SQL计数前限定正向执行，普通双边委托列表仍可读逆向记录。
 
 受托接受保存原操作号及准确修订，后续读取沿原历史与唯一收据核对；拒绝、取消及之后的状态不覆盖原接受结果。委托保存不移动货物、不生成应付。未知结果沿[子域只读观察](../exceptions/execution-http.ts)核完整原命令，不换号重发。普通[委托编辑页](../../admin/transport-plans/commission-editor.tsx)从[逆向计划详情](../../admin/transport-plans/reverse.tsx)选择原批次，复用采购规则和原双边应答页；[保存恢复](../../admin/transport-plans/commission-operation.ts)保留同会话原命令。
 
@@ -202,13 +160,30 @@
 
 项目逆向受托执行沿原接受收据及实际保管办理。仅接受委托不能领用责任企业货物；原上段到达、实际卸货和双方确认后，项目位置才写入真实接收企业与本份委托。下段预留、装载及历史来源核全部原运单、交接和收据；整flow与单份委托分别限量，委托承诺及其下预留只占一次容量。普通受托详情进入本份逆向运单及接收准备，原交出方仍独立办理交接。
 
-本片原服务内存冒烟已核10吨批次中6吨采购、原双边实收、受托预留与装载、同号恢复、撤权和错误接受引用拒绝；交接收据或事件失败整体回滚，另一份委托不能借用本份实收。外层事务、仓储、原历史与资格、接回来源assert及场站作业前置是明确夹具，未代替真实SQL、HTTP/Guard、页面或全资源发运验收。中心须接真实来源assert、原MM09子域读口与源资产，并在原041之后核收[逆向委托运单结构草稿](../waybills/reverse-commission-schema.sql)。首段由接回地点直接交外部受托方及逆向版本接续继续待完成。
+本片原服务内存冒烟已核10吨批次中6吨采购、原双边实收、受托预留与装载、同号恢复、撤权和错误接受引用拒绝；交接收据或事件失败整体回滚，另一份委托不能借用本份实收。外层事务、仓储、原历史与资格、接回来源assert及场站作业前置是明确夹具，未代替真实SQL、HTTP/Guard、页面或全资源发运验收。中心须接真实来源assert、原MM09子域读口与源资产，并在原041之后核收[逆向委托运单结构草稿](../../migrations/001-postgres-baseline.sql)。首段由接回地点直接交外部受托方及逆向版本接续继续待完成。
+
+`PlansDependencies.reverseTransport`由中心供给`sourceIn/availabilityIn`及内部`assertExecutionSourceIn`。原来源读取保持本人或责任企业权限；内部assert只在同事务重核已授权执行的准确来源，不返回客户材料或授予异常整单读取权。`createReverseTransportPlanSource`必须保留原principal/store/access。项目位置保存receiverFlowId、实际保管企业与receivingCommissionId，沿原不可变运单/交接历史和唯一收据复核来源；不把采购接受当实际接收。
 
 ### 旧合同逆向保管
 
 [原保管快照](contract-reverse-custody.ts)在同一合同数量账内区分合同主体、实际保管和本份接受委托；缺旧字段只归原合同企业。[逆向后继](reverse-cargo.ts)核目标创建历史、原运单和双签收据，[普通数量入口](cargo.ts)拒绝抹掉已经形成的逆向来源。接受采购不产生实收，预留与实际装载仍沿原参加者。
 
-原服务内存冒烟已核5吨两段返程：原企业上段发到、受托企业实卸和双签、下段领用及实装发到、货主最终收回；净交付15吨、退回5吨，未增加首接。交接和最终收据失败整体回滚，原号恢复与当前成员撤权通过。原合同／已发布采购价资、原仓储／Native及资源安全事实为明确夹具，价格由原计费函数核100／9／109，不是实际SQL、HTTP或宿主验收。新JSON字段的读取围栏、[042后继草稿](../waybills/contract-reverse-custody-schema.sql)及资产由中心核收，未执行迁移；首段从接回地点直接交外部受托方、后继版本与多来源物理合并仍待完成。
+原服务内存冒烟已核5吨两段返程：原企业上段发到、受托企业实卸和双签、下段领用及实装发到、货主最终收回；净交付15吨、退回5吨，未增加首接。交接和最终收据失败整体回滚，原号恢复与当前成员撤权通过。原合同／已发布采购价资、原仓储／Native及资源安全事实为明确夹具，价格由原计费函数核100／9／109，不是实际SQL、HTTP或宿主验收。新JSON字段的读取围栏、[042后继草稿](../../migrations/001-postgres-baseline.sql)及资产由中心核收，未执行迁移；首段从接回地点直接交外部受托方、后继版本与多来源物理合并仍待完成。
+
+### 逆向后继确认与保管接续
+
+[后继合同](reverse-continuation-contracts.ts)只引用原MM09双方确认的变更、准确父计划及同次实际接回；新路径、节点起运位置、原在途去向和最终接收人由该方案确定。[reverse-plans.ts](reverse-plans.ts)的保存与确认重新读取`planChangeIn`及`assertContinuationIn`，缺参加者、未释放承诺或尚未落实的异企保管接续均拒绝确认。方案确认、计划确认、实际交接和最终退回分别保留原结果，不能靠新计划扩大首接量或改变原签收。
+
+[父链核验](reverse-plan-basis.ts)逐代核原确认和同次归档收据。历史计划不能新增预留；只有每代后继都明确保留的准确原已装运单可继续发运，随后仍沿原运单实到和双边交接转保管。新根批次只领用双方批准的准确位置，累计领用受逐位置批准量约束；在途量不能先作为节点库存领用。[reverse-cargo.ts](reverse-cargo.ts)沿父链核装载、交接和实物退回原收据，退回量须有原末段运单、货主实际收回及`confirm_reverse_return`收据。
+
+当前逆向计划键即时唯一，确认后继在同一Native先归档父行再保存新confirmed行；收据仍先引用新计划，收据或事件失败整体回滚。已完成的原号恢复只读原历史，不按后来领用重核当时可用量或重新发运。跨版本中转新根的原场站任务、带旧接受委托的异企保管、多来源合并及多合同完整正向链仍须接齐，不能以本片放宽这些门槛。
+
+本片最终定向检查覆盖1377份源码及26份本片内存声明，均0诊断、0落盘。原服务内存链核100吨同次接回，40吨由原货主真实收回，撤掉原5吨未执行预留后双方确认60吨后继；保留的原30吨运单继续发到，双边交接后两批各30吨沿原方法装发到并由货主收回，最终首接100、退回100、在库和运单保管均0。仓储、Native、成员、规则/资源及装卸完成材料是明确夹具；实际SQL方法加载被离线守卫拒绝，未验SQL、HTTP/Guard、浏览器、场站或整Core原验收。
+
+
+### 原实际接回的逆向计划
+
+[reverse-plans.ts](reverse-plans.ts)经`reversePlans`提供原实际接回的准备、草稿、确认与原命令观察；路径、承运责任、费用和最终接收人取MM09双方原安排，原数量不重首接。中心以[原来源桥接](../exceptions/reverse-plan-sources.ts)转换同一Native视图，真实来源和当前权限必须成立，缺参加者不能保存或确认。后继按下述原双方变更办理。
 
 ### 已确认逆向变更的普通后继办理
 
@@ -226,25 +201,11 @@
 
 ### 后继委托承接本企业原保管货物
 
-[原保管承接](reverse-commission-custody.ts)在新后继计划的根批次上绑定原位置修订、实际保管企业、原接受委托、双方方案和本方保管答复。同一原保管企业可完整承接该根批次；改由其他入驻企业运输时，另存下述待交接范围。新委托仍须保存、发出和由供应商明确接受运输价格与责任。原委托、原费用、实物位置与原实收引用保留，接受新运输不表示再次收货或原责任已经解除。
+[原保管承接](reverse-commission-custody.ts)在新后继计划的根批次上绑定原位置修订、实际保管企业、原接受委托、双方方案和本方保管答复。仅同一原保管企业能完整承接该根批次；新委托仍须保存、发出和由供应商明确接受运输价格与责任。原委托、原费用、实物位置与原实收引用保留，接受新运输不表示再次收货或原责任已经解除。
 
 [原执行范围](reverse-execution-scope.ts)核原历史与唯一收据后，[货物参加者](reverse-cargo.ts)才允许本份新委托选择准确旧位置。预留不改旧保管引用，实际装载将本次货量移入新运单并关联新委托；部分领用后的执行仍核原承接历史，逐次可用量及计划总量由原数量账控制。普通[双边委托详情](../../admin/transport-plans/detail.tsx)展示[原保管承接范围](../../admin/transport-plans/reverse-commission-custody.tsx)，未知结果沿原操作只读观察。保管答复历史在后继计划确认后仍可按原决定和收据读取。
 
-原服务内存冒烟已走双方方案、本方保管接受、后继计划保存确认、新委托保存发出及接受，并经真实趟次新建／安排、运单保存／分派、场站作业、装载与离库继续执行。合同级场景已完成实际发到、货主确认最终退还与趟次释放；项目场景经原成交份额、合同范围、接回历史及唯一收据核验后装载40吨，首接仍100吨、节点30吨、运单保管70吨。消息或收据失败整体回滚，原号恢复不重复预留或移动。
-
-项目场景的旧计划已装30吨由后继逐代明确保留，沿原趟次真实发到、普通接收／交出准备、原场站新建启用、预留、实卸和不同经办人双签进入新计划后段。交接后首接仍100吨、节点60吨、运单保管40吨，未结清整单；交接收据失败回滚，原号恢复不重复实收。
-
-以上运行调用真实业务方法和当前守卫，外层Native／仓储、初始成交／接回／双签历史、资源安全／资格及采购价资是明确内存样本；没有实际SQL、HTTP/Guard、页面、OTP或整Core验收。首段从接回地点直接交外部受托方、多来源精确合并、原委托与费用收尾仍须沿原任务完成。
-
-### 后继根批次委托其他企业与待交接
-
-[原委托合同](reverse-commission-custody-contracts.ts)的可选 `reverseCustodyHandover` 只在同一原受托保管方的完整后继根批次改委托给另一入驻企业时产生，沿[原来源核对](reverse-commission-custody.ts)保存已确认方案、原保管答复、逐位置修订及量、原委托接受和新接收企业。旧同方承接仍用 `reverseCustodyContinuation`；混合保管批次仍须拆清，不能从同一节点推定共同所有权。
-
-保存、发出和接受沿原[双边委托服务](commissions.ts)、采购规则、当前资格／成员、原承诺容量与唯一收据；发出和接受重核当前实际保管量，历史读取核原确认及接受依据。新企业接受运输后只取得自己的运输承诺，待交接字段不进入同方保管领用映射；原企业的40吨位置、旧委托和费用均保留，未经实际双方交接，新企业可领位置为空，拒绝与原号恢复也不改变货量。普通[委托双方详情](../../admin/transport-plans/reverse-commission-custody.tsx)展示准确待交范围；受托投影继续剔除原采购计算与配置。
-
-本片在固定源码候选上进行完整noEmit，2个源码／后台入口及11份原平台声明共2621份源码，0诊断、0落盘。原服务内存冒烟分别走合同账与项目账的双方方案、保管答复、后继确认及新委托保存／发出／接受；消息或收据失败整体回滚，缺原保管或接受收据、当前成员撤权均拒绝，同号读回不重发。两账首接仍100吨、节点70吨、运单保管30吨；新承运方接受后领用仍被拒，未完成整单。原Native／仓储、初始成交／实际接回／旧双签历史、资格和价资是明确样本，采购单行金额由原计费函数计算；没有真实SQL、HTTP/Guard、实页、OTP或整Core验收。
-
-本片没有新增路由、权限、表、结果列、消息类型或独立操作账，公开出口及OpenAPI沿原委托合同派生；中心须核新JSON字段的读写版本兼容。后继实际跨企交接、原场站出入库与原位置分配追溯仍需接通；接受本委托不能替代这些未完门槛。
+原服务内存冒烟已走双方方案、本方保管接受、后继计划保存确认、新委托保存发出及接受；事件或收据失败整体回滚，同号只读恢复、当前成员撤权、缺原保管收据或承接引用拒绝。原货物参加者预留并装载40吨后，首接仍100吨、节点30吨、运单保管70吨；该装载核对直接调用参加者，未保存完整新运单及装载收据，不代表整张运单端到端通过。仓储、Native、原双签/委托和资格为明确内存夹具；真实SQL、HTTP/Guard、页面、完整资源发运及整Core验收未验。混合保管方、其他企业实物转交、原场站作业接续与旧委托收尾继续按原任务办理。
 
 <a id="confirmed-plan-continuation"></a>
 

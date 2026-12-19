@@ -26,7 +26,7 @@ import type { AiProviderProfileRecord } from '../provider-profile.ports';
 import { capabilityProfileFingerprint } from '../capability-verification';
 import { BudgetError, type BudgetAuthorizationSource, type BudgetServiceLike } from './input-count-tokens.ports';
 import { PrismaGatewayPricingRecords, GatewayInputBoundNotFoundError, type GatewayPricingRecordDb } from '../budget/prisma-gateway-pricing-records';
-import { countTokensSupport, prepareCountTokensMaterial, prepareNativeCountTokensMaterial, countTokensMaterialHash, anthropicCountTokensRequest,
+import { countTokensSupport, prepareCountTokensMaterial, prepareNativeCountTokensMaterial, countTokensMaterialHash, anthropicCountTokensRequest, responsesCountTokensRequest,
   parseCountTokensResponse, postCountTokens, type CountTokensMaterial } from './count-tokens.protocol';
 import { countTokensCallId, countTokensSceneCode } from './input-count-tokens.admission';
 import { PrismaCountTokensReceipts, countTokensOperationId, countTokensReference,
@@ -64,6 +64,9 @@ export interface CountTokensFrozenInputSource {
 export type CountTokensServiceDb = CountTokensReceiptDb & GatewayPricingRecordDb & Pick<PrismaClient, 'aiScope' | 'aiProviderProfile'>
   & Partial<Pick<PrismaClient, 'aiBudgetReservation'>>;
 export interface InputCountTokensDependencies {
+  /** Reviewed server composition only. No client option may enable a new destination. */
+  responsesCounting?: boolean;
+  certifiedBounds?: Pick<import('../budget/prisma-gateway-price-store').GatewayPricingEvidenceSource, 'readInputBound'>;
   db: CountTokensServiceDb;
   scopes: Pick<AiScopeRepository, 'resolveCurrent'>;
   authorization: BudgetAuthorizationSource & { authorizeObservation?(taskId: string): Promise<AiExecutionContext> };
@@ -140,6 +143,8 @@ export class InputCountTokensService {
       || input.resolvers !== undefined && (typeof input.resolvers.platform?.resolve !== 'function'
         || typeof input.resolvers.tenant?.resolve !== 'function')
       || input.transport !== undefined && typeof input.transport.post !== 'function'
+      || input.responsesCounting !== undefined && typeof input.responsesCounting !== 'boolean'
+      || input.certifiedBounds !== undefined && typeof input.certifiedBounds?.readInputBound !== 'function'
       || input.capacity !== undefined && typeof input.capacity?.acquire !== 'function'
       || input.policyOptions !== undefined && (typeof input.policyOptions !== 'object' || Array.isArray(input.policyOptions))
       || input.nativeToolResults !== undefined && (typeof input.nativeToolResults.resolve !== 'function'
@@ -316,6 +321,32 @@ export class InputCountTokensService {
     return this.runCounting(parsed.data, signal, () => this.taskGate(parsed.data), false);
   }
 
+  /** Reject known unsupported inputs before the runner charges the counting
+   * step. This preflight does not open a credential or reserve any resource. */
+  async preflightTaskCount(invocationId: string, signal?: AbortSignal) {
+    const life = new GatewayDeadline(this.timeoutMs, signal);
+    try {
+      const { frozen, resolvers, transport, countingPriceVersion } = this.dependencies;
+      if (!frozen || !resolvers || !transport || !countingPriceVersion || !this.policy) throw new BudgetError('UNAVAILABLE');
+      const gate = await life.wait(() => this.taskGate({ invocationId }));
+      const input = structuredClone(await life.wait(() => frozen.readFrozenCountingInput({
+        invocationId, scopeId: gate.scopeId, actorId: gate.actorId
+      })));
+      if (input.invocation.id !== invocationId || input.actorId !== gate.actorId || input.scopeId !== gate.scopeId
+        || input.context.scope.kind !== 'workspace' || input.context.actor.kind !== 'user'
+        || input.context.actor.userId !== gate.actorId) throw new BudgetError('FORBIDDEN');
+      if (!countTokensSupport(input.configuration.protocol, this.dependencies.responsesCounting).supported)
+        throw new BudgetError('UNAVAILABLE');
+      const price = await life.wait(() => this.records.price(input.scopeId, input.invocation.configurationHash, input.invocation.priceVersion));
+      const now = this.clock().getTime();
+      if (!Number.isFinite(now) || !(Date.parse(price.evidence.validFrom) <= now && now < Date.parse(price.evidence.expiresAt))
+        || price.evidence.billing.unit === 'money' && !this.dependencies.certifiedBounds) throw new BudgetError('UNAVAILABLE');
+      const material = await life.wait(() => this.countMaterial(input, life.controller.signal));
+      if (material.assertCurrent) await life.wait(material.assertCurrent);
+      await life.wait(() => gate.recheck());
+    } finally { life.close(); }
+  }
+
   private async runCounting(command: { callId?: string; invocationId?: string }, signal: AbortSignal | undefined,
     gate: () => Promise<CountingGate>, requireManagementScene: boolean): Promise<CountTokensResult> {
     const life = new GatewayDeadline(this.timeoutMs, signal);
@@ -340,20 +371,27 @@ export class InputCountTokensService {
       const frozen = structuredClone(await life.wait(() => frozenSource.readFrozenCountingInput(
         { ...command, scopeId: opened.scopeId, actorId: opened.actorId })));
       if (frozen.scopeId !== opened.scopeId || frozen.actorId !== opened.actorId
+        || command.invocationId !== undefined && frozen.invocation.id !== command.invocationId
+        || command.callId !== undefined && frozen.invocation.callId !== command.callId
         || requireManagementScene && frozen.invocation.sceneCode !== this.dependencies.sceneCode
         || frozen.context.actor.kind !== 'user' || frozen.context.actor.userId !== opened.actorId
         || frozen.context.scope.kind !== 'workspace') throw new BudgetError('FORBIDDEN');
-      const support = countTokensSupport(frozen.configuration.protocol);
+      const support = countTokensSupport(frozen.configuration.protocol, this.dependencies.responsesCounting);
       if (!support.supported) throw new BudgetError('UNAVAILABLE');
       const price = await life.wait(() => this.records.price(frozen.scopeId, frozen.invocation.configurationHash, frozen.invocation.priceVersion));
       const now = this.clock().getTime();
-      if (Date.parse(price.evidence.validFrom) > now || Date.parse(price.evidence.expiresAt) <= now) throw new BudgetError('UNAVAILABLE');
+      if (!Number.isFinite(now) || !(Date.parse(price.evidence.validFrom) <= now && now < Date.parse(price.evidence.expiresAt)))
+        throw new BudgetError('UNAVAILABLE');
       const replay = await this.readReplay(frozen, life, () => { originalMayExist = true; });
       if (replay) {
         await life.wait(() => opened.recheck());
         return this.summary(replay.receipt, replay.admission);
       }
       const countCallId = countTokensCallId(frozen.invocation.callId);
+      // The automatic chain must not transmit data to collect an estimate
+      // that the monetary admission gate cannot use. Historical reads above stay open.
+      if (!requireManagementScene && price.evidence.billing.unit === 'money' && !this.dependencies.certifiedBounds)
+        throw new BudgetError('UNAVAILABLE');
       const association = this.association(frozen, countCallId);
       const admissionScene = countTokensSceneCode(frozen.invocation.sceneCode);
       // Serialize the count material BEFORE reserving/dispatching admission:
@@ -659,7 +697,8 @@ export class InputCountTokensService {
           if (part.kind !== 'text') throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
           return part.text;
         }).join('') })),
-      maxOutputTokens: frozen.invocation.maxOutputTokens, features }, this.policy) };
+      maxOutputTokens: frozen.invocation.maxOutputTokens, features }, this.policy,
+      frozen.configuration.protocol === 'openai_responses' ? 'openai_responses' : 'anthropic_messages') };
   }
 
   /** Reopen the exact original payload, not just its saved hash columns. A
@@ -697,7 +736,11 @@ export class InputCountTokensService {
       if (connection.profileFingerprint !== capabilityProfileFingerprint(profile)) throw new BudgetError('FORBIDDEN');
       const assertCurrent = resolver.assertCurrent?.bind(resolver);
       if (assertCurrent) await life.wait(() => assertCurrent(context, profile));
-      const request = anthropicCountTokensRequest(material, connection.baseUrl);
+      const protocol = configuration.protocol;
+      if (protocol !== 'anthropic_messages' && (protocol !== 'openai_responses' || this.dependencies.responsesCounting !== true))
+        throw new BudgetError('UNAVAILABLE');
+      const request = protocol === 'openai_responses' ? responsesCountTokensRequest(material, connection.baseUrl)
+        : anthropicCountTokensRequest(material, connection.baseUrl);
       // Resolve the connection first; then re-authorize the original task/run/
       // step and lease through the existing dispatch boundary immediately before
       // POST. A cancellation while credentials resolve cannot inherit an old grant.
@@ -737,12 +780,11 @@ export class InputCountTokensService {
         if (requestFingerprint(finalProfile) !== requestFingerprint(profile)) throw new BudgetError('FORBIDDEN');
         await life.wait(() => gate.recheck());
       };
-      if (capacityLease) await recheckAfterWait();
+      await recheckAfterWait();
       await life.wait(dispatch);
       // Accounting may itself await storage. A changed original Core result after
       // that wait cannot be sent, nor does it prove the claimed count was harmless.
-      if (capacityLease) await recheckAfterWait();
-      else if (nativeCurrent) await life.wait(nativeCurrent);
+      await recheckAfterWait();
       // The counting key is separate, but this invocation and task are the
       // original frozen model input. The provider POST stays outside this tx.
       await life.wait(() => createTaskProviderDispatchCheck(this.dependencies.db, frozen.invocation.taskId)(
@@ -761,7 +803,7 @@ export class InputCountTokensService {
             : response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429
               ? { state: 'failed', failureCode: 'PROVIDER_REJECTED', requestHash: request.requestHash }
               : response.status !== 200 ? { state: 'unknown', requestHash: request.requestHash }
-                : { state: 'observed', inputTokens: parseCountTokensResponse(response.body, connection.credential), requestHash: request.requestHash };
+                : { state: 'observed', inputTokens: parseCountTokensResponse(response.body, connection.credential, protocol), requestHash: request.requestHash };
           // This original response can arrive after caller cancellation. Retain
           // only its count/association before current delivery checks; this does
           // not settle admission, publish a bound or authorize new generation.

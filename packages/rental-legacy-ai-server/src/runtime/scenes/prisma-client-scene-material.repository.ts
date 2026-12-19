@@ -76,17 +76,17 @@ export class PrismaClientSceneMaterialRepository {
   }
 
   async findOperation(scope: AiClientMaterialScope, operationKey: string, reader: Reader = this.db, locked = false) {
-    const row = await this.load(reader, prismaRuntime.sql`SELECT * FROM ai_client_scene_materials WHERE tenantId = ${scope.tenantId}
-      AND workspaceId = ${scope.workspaceId} AND channel = ${scope.channel} AND principalHash = ${scope.principalHash}
-      AND operationKey = ${operationKey} LIMIT 1 ${locked ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.empty}`, scope);
+    const row = await this.load(reader, prismaRuntime.sql`SELECT * FROM ai_client_scene_materials WHERE "tenantId" = ${scope.tenantId}
+      AND "workspaceId" = ${scope.workspaceId} AND channel = ${scope.channel} AND "principalHash" = ${scope.principalHash}
+      AND "operationKey" = ${operationKey} LIMIT 1 ${locked ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.empty}`, scope);
     if (!row) return null;
     if (row.operationKey !== operationKey) throw new AiClientMaterialError('AI_CLIENT_STORAGE_UNAVAILABLE');
     return row;
   }
 
   async findSource(scope: AiClientMaterialScope, materialRef: string, reader: Reader = this.db) {
-    const row = await this.load(reader, prismaRuntime.sql`SELECT * FROM ai_client_scene_materials WHERE tenantId = ${scope.tenantId}
-      AND workspaceId = ${scope.workspaceId} AND channel = ${scope.channel} AND principalHash = ${scope.principalHash}
+    const row = await this.load(reader, prismaRuntime.sql`SELECT * FROM ai_client_scene_materials WHERE "tenantId" = ${scope.tenantId}
+      AND "workspaceId" = ${scope.workspaceId} AND channel = ${scope.channel} AND "principalHash" = ${scope.principalHash}
       AND id = ${materialRef} LIMIT 1`, scope);
     if (!row) return null;
     if (row.id !== materialRef) throw new AiClientMaterialError('AI_CLIENT_STORAGE_UNAVAILABLE');
@@ -108,12 +108,9 @@ export class PrismaClientSceneMaterialRepository {
         const protectedBodies = encodeAiClientMaterialBodies(this.db, row);
         attempted = true;
         await tx.$executeRaw(prismaRuntime.sql`INSERT INTO ai_client_scene_materials
-          (id, tenantId, workspaceId, channel, principalKind, principalHash, bindingHash, publicationHash, operationKey,
-           inputHash, materialHash, command, material, publication, revision, createdAt, expiresAt)
-          VALUES (${row.id}, ${row.tenantId}, ${row.workspaceId}, ${row.channel}, ${row.principalKind}, ${row.principalHash},
-            ${row.bindingHash}, ${row.publicationHash}, ${row.operationKey}, ${row.inputHash}, ${row.materialHash},
-            ${JSON.stringify(protectedBodies.command)}, ${JSON.stringify(protectedBodies.material)}, ${JSON.stringify(protectedBodies.publication)},
-            ${row.revision}, ${row.createdAt}, ${row.expiresAt})`);
+          (id, "tenantId", "workspaceId", channel, "principalKind", "principalHash", "bindingHash", "publicationHash", "operationKey",
+           "inputHash", "materialHash", command, material, publication, revision, "createdAt", "expiresAt")
+          VALUES (${row.id}, ${row.tenantId}, ${row.workspaceId}, ${row.channel}, ${row.principalKind}, ${row.principalHash}, ${row.bindingHash}, ${row.publicationHash}, ${row.operationKey}, ${row.inputHash}, ${row.materialHash}, CAST(${JSON.stringify(protectedBodies.command)} AS JSONB), CAST(${JSON.stringify(protectedBodies.material)} AS JSONB), CAST(${JSON.stringify(protectedBodies.publication)} AS JSONB), ${row.revision}, ${row.createdAt}, ${row.expiresAt})`);
         return { row, replayed: false };
       }, transaction !== undefined);
       return transaction ? await persist(transaction) : await this.db.$transaction(persist,

@@ -13,7 +13,7 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 import { modelUsageSchema } from '../model-gateway.ports';
 import { CountCallHistoryReader, type CallHistoryAnchor } from './count-call-history.reader';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { createTenantModelConfigurationTransactions } from '../tenant-model-config-transactions';
 import { beginPlatformAiManagementTransaction } from '../platform-management-transaction';
 import { id, key, currency, amount, decisionSchema, digest, fail, iso, requestInclude, present, snapshotCommand,
@@ -194,7 +194,7 @@ export class AiCreditService {
         // parents in the public principal's order before any identity/credit row.
         for (const tenantId of [...new Set([owner!.actor.tenantId, owner!.target.tenantId])].sort()) {
           const rows = await tx.$queryRaw<Array<{ id: string; status: string }>>(prismaRuntime.sql`
-            SELECT id, status FROM Tenant WHERE id = ${tenantId} FOR UPDATE`);
+            SELECT id, status::text AS status FROM "Tenant" WHERE id = ${tenantId} FOR UPDATE`);
           const status = rows.length === 1 && rows[0].id === tenantId ? rows[0].status.toLowerCase() : '';
           if (!['active', 'frozen', 'disabled'].includes(status)
             || (tenantId === owner!.actor.tenantId || owner!.target.enabling) && status !== 'active') fail('AI_ACCESS_DENIED', 403);
@@ -289,7 +289,7 @@ export class AiCreditService {
             || receipt.data.commandHash !== commandHash) fail('AI_REVISION_CONFLICT');
           await recheck(); return receipt.data.result;
         }
-        await tx.$queryRaw(prismaRuntime.sql`SELECT tenantId FROM ai_tenant_ai_allowances WHERE tenantId = ${actor.tenantId} AND currency = ${input.currency} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT "tenantId" FROM ai_tenant_ai_allowances WHERE "tenantId" = ${actor.tenantId} AND currency = ${input.currency} FOR UPDATE`);
         const where = { tenantId_currency: { tenantId: actor.tenantId, currency: input.currency } };
         const account = await tx.aiTenantAiAllowance.findUnique({ where });
         if (!account || account.revision !== input.expectedRevision) fail('AI_REVISION_CONFLICT');
@@ -352,7 +352,7 @@ export class AiCreditService {
         if (input.workspaceId && !await tx.businessWorkspace.findFirst({ where: { tenantId: actor.tenantId, id: input.workspaceId }, select: { id: true } })) fail('AI_ACCESS_DENIED', 403);
         const scopeFilter = { kind: 'WORKSPACE' as const, tenantId: actor.tenantId, workspace: { tenantId: actor.tenantId, ...(input.workspaceId ? { id: input.workspaceId } : {}) } };
         const where: Prisma.AiGatewayInvocationWhereInput = { run: { task: { scope: scopeFilter } },
-          createdAt: { gte: since, lt: until }, ...(input.mode ? { configuration: { path: '$.serviceMode', equals: input.mode } } : {}) };
+          createdAt: { gte: since, lt: until }, ...(input.mode ? { configuration: { path: ["serviceMode"], equals: input.mode } } : {}) };
         const counts = new CountCallHistoryReader(tx), countQuery = { tenantId: actor.tenantId, workspaceId: input.workspaceId, since, until,
           ...(input.mode ? { mode: input.mode } : {}) };
         // Check the anchor within the same tenant/space/time/source filter, then

@@ -1,19 +1,86 @@
 /* Supplied source geometry/motion is retained; only host tokens and integration slots differ. */
-.notification-page { min-width: 0; }
+/* Resolve host roles outside the triage scope, which remaps these same variables. */
+.notification-page {
+  min-width: 0;
+  --triage-accent: var(--accent-strong);
+  --triage-border: var(--border);
+  --triage-border-strong: var(--border-strong);
+  --triage-border-subtle: var(--border-subtle);
+  --triage-foreground: var(--foreground);
+  --triage-surface: var(--surface);
+  --triage-surface-muted: var(--ux-head);
+  --triage-text-muted: var(--text-muted);
+  --triage-text-secondary: var(--text-secondary);
+}
 .notification-page .rental-inbox.triage-local {
-  width: 100%;
-  --triage-accent: var(--rental-color-primary);
-  --triage-border: var(--rental-color-border-secondary);
-  --triage-border-strong: var(--rental-color-border);
-  --triage-border-subtle: var(--rental-color-border-secondary);
-  --triage-foreground: var(--rental-color-text);
-  --triage-surface: var(--rental-color-bg-container);
-  --triage-surface-muted: var(--rental-color-fill-tertiary);
-  --triage-text-muted: var(--rental-color-text-secondary);
-  --triage-text-secondary: var(--rental-color-text-secondary);
+  width: 100%; border: 0; border-radius: 0; overflow: visible;
+  --triage-accent: inherit; --triage-border: inherit; --triage-border-strong: inherit; --triage-border-subtle: inherit;
+  --triage-foreground: inherit; --triage-surface: inherit; --triage-surface-muted: inherit;
+  --triage-text-muted: inherit; --triage-text-secondary: inherit;
   --font-body: inherit;
-  border-radius: var(--rental-ui-radius-container);
   font-family: inherit;
+}
+.inbox-toolbar, .inbox-commands, .inbox-filterbar, .inbox-filterbar label, .inbox-reader header,
+.inbox-reader > footer, .inbox-record header { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.inbox-toolbar { justify-content: space-between; border-bottom: 1px solid var(--border); margin-bottom: var(--space-4); }
+.inbox-toolbar .inbox-triage_tabs__fJaJq { margin-top: 0; gap: 26px; }
+.inbox-toolbar .inbox-triage_tab__N7_ZW { height: 40px; font-size: 14px; }
+.inbox-toolbar .inbox-triage_tab__N7_ZW[aria-selected=true] { font-weight: 600; }
+.inbox-toolbar .triage-indicator { bottom: 0; background: var(--accent-strong); }
+.inbox-toolbar .inbox-triage_tabCount__6s5wi, .inbox-commands kbd { display: none; }
+.notification-page .inbox-commands .triage-action, .notification-page .inbox-filterbar .triage-action { border: 0; background: transparent; color: var(--text-secondary); font-size: 13px; min-height: 32px; padding: 0 var(--space-2); box-shadow: none; }
+.notification-page .triage-action:is(:hover,[aria-pressed=true]):not(:disabled) { background: var(--ux-hover); color: var(--foreground); }
+.inbox-panes { display: grid; grid-template-columns: minmax(0,1fr); overflow: clip; border-radius: var(--rental-ui-radius-container); border: 1px solid var(--border); }
+.rental-inbox[data-split=true] .inbox-panes:has(.inbox-reader) { grid-template-columns: clamp(324px,33%,408px) minmax(0,1fr); height: max(440px,calc(100dvh - 198px)); }
+.inbox-browser { display: flex; flex-direction: column; min-height: 0; }
+.inbox-filterbar { flex: none; justify-content: space-between; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); min-height: 56px; }
+.inbox-filterbar label { font-size: var(--rental-list-secondary-size); color: var(--text-secondary); }
+.inbox-scroller { min-height: 0; overflow-y: auto; padding: var(--space-2); scrollbar-width: thin; }
+.inbox-panel .inbox-triage_empty__Zf5al {
+  position: static; min-height: clamp(282px, 49dvh, 520px);
+  padding: var(--space-4) var(--space-2);
+}
+.inbox-filterbar .inbox-category { min-width: 8.5em; }
+.inbox-panel .inbox-triage_message__PUpc_ { border: 0; }
+.inbox-panel > div + div:not(:has(.inbox-trigger[aria-expanded=true])) > .inbox-triage_message__PUpc_ { border-block-start: 1px solid var(--border-subtle); }
+.inbox-trigger { display: grid; width: 100%; grid-template-columns: auto minmax(0,1fr) auto; gap: var(--space-3); align-items: center; padding: 12px 14px; text-align: start; border: 0; background: transparent; color: var(--foreground); font: inherit; cursor: pointer; min-height: 68px; margin-block: 3px; border-radius: var(--rental-ui-radius-button); }
+.inbox-trigger:hover, .inbox-trigger[aria-expanded=true] { background: var(--ux-hover); }
+.inbox-trigger:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
+.inbox-subject { display: grid; min-width: 0; gap: var(--space-1); }
+.inbox-subject > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inbox-subject strong { font-size: 14px; font-weight: 500; }
+.inbox-trigger[aria-expanded=true] strong, .inbox-triage_unread__Yi9cW .inbox-subject strong { font-weight: 600; }
+.inbox-subject span, .inbox-date, .inbox-reader header small { font-size: var(--rental-list-secondary-size); color: var(--text-muted); }
+.inbox-date { display: flex; min-height: 36px; flex-direction: column; align-items: flex-end; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.inbox-date span { width: 6px; height: 6px; background: var(--accent-strong); border-radius: 50%; }
+.inbox-reader { display: flex; flex-direction: column; min-width: 0; overflow: auto; padding: var(--space-5) var(--space-6); border-inline-start: 1px solid var(--border); overflow-wrap: anywhere; }
+.inbox-reader > * { flex-shrink: 0; }
+.inbox-reader > header { padding-bottom: var(--space-4); border-bottom: 1px solid var(--border); gap: var(--space-3); }
+.inbox-reader header small { display: block; margin-top: var(--space-1); }
+.inbox-reader .inbox-commands { margin-inline-start: auto; }
+.inbox-reader > h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); color: var(--foreground); margin: var(--space-6) 0 var(--space-4); font-size: 20px; font-weight: 600; }
+.inbox-reader > h2 small { font-size: 12px; font-weight: 500; padding: 3px 8px; background: var(--rental-status-warning-surface); color: var(--rental-status-warning-ink); border-radius: 6px; }
+.inbox-reader > p { color: var(--text-secondary); line-height: 1.7; margin: 0 0 var(--space-5); white-space: pre-line; }
+.inbox-reader > footer { margin-top: auto; padding-top: var(--space-4); border-top: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 12px; }
+.inbox-panes .notification-business--inbox { max-width: none; margin-block: 0 var(--space-5); padding: 0; border: 0; }
+.inbox-record { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; margin-bottom: var(--space-3); border-radius: var(--rental-ui-radius-container); overflow: clip; border: 1px solid var(--border); }
+.inbox-record > header { padding: var(--space-4); background: var(--ux-head); color: var(--text-secondary); border-bottom: 1px solid var(--border); }
+.inbox-record strong { color: var(--foreground); margin-inline-end: var(--space-2); }
+.notification-business--inbox .inbox-record .notification-facts { padding: var(--space-5); grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space-5); }
+.notification-business--inbox .inbox-record .notification-facts > div { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--space-2); }
+.inbox-record .notification-facts dd { text-align: start; font-size: 14px; font-weight: 500; }
+.inbox-panes .notification-inline-form { width: 100%; }
+.inbox-assignee { display: flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); font-size: var(--rental-list-primary-size); padding-block: var(--space-2); overflow-wrap: anywhere; }
+.inbox-assignee > svg { flex: none; margin-inline-start: var(--space-3); }
+.inbox-reader .inbox-record { margin-bottom: var(--space-5); }
+.inbox-reader .notification-business-buttons, .inbox-reader .notification-business-links { vertical-align: middle; }
+.rental-inbox .inbox-triage_footer__RZvfS { border: none; background: transparent; padding-inline: var(--space-1); }
+@container triage (max-width: 540px) {
+  .notification-business--inbox .inbox-record .notification-facts { padding: var(--space-3); gap: var(--space-3); }
+  .inbox-toolbar { gap: 0; }
+  .inbox-toolbar .inbox-commands { margin-inline-start: auto; }
+  .inbox-trigger { padding: 10px 6px; gap: var(--space-2); }
+  .inbox-date { max-width: 8em; font-size: 11px; }
 }
 .rental-inbox .inbox-triage_avatar___u3PF { display: grid; place-items: center; border-radius: var(--rental-ui-radius-button); color: var(--rental-color-text-secondary); }
 .rental-inbox .inbox-triage_detailInner__5RrOP p { white-space: pre-line; overflow-wrap: anywhere; }

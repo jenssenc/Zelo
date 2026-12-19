@@ -11,7 +11,7 @@ import { TicketsStartOriginalSchema, TicketsTaskDiagnosticsSchema, TICKETS_TASK_
 import { aiLeafToOpenApi30 } from '@rental-os/platform-contracts/ai-gateway';
 import { TICKETS_AI_INPUTS, type TicketsAiAction, type TicketsAiRequests, type TicketsAiRequest } from "./tickets-application.mjs";
 import { TicketsAiPolicySchema, TicketsAiPublicationReceiptSchema } from "./tickets-publication.mjs";
-import { TicketsAiUnknownError } from "./tickets-authority.mjs";
+import { TicketsAiSceneError, TicketsAiUnknownError } from "./tickets-authority.mjs";
 import { AiTaskRunnerError } from "@rental-os/platform-server/ai-runtime";
 import { validateAiDevelopmentInput } from "@rental-os/core-contracts/development-ai";
 
@@ -27,10 +27,14 @@ const responses: typeof TICKETS_AI_TASK_RESPONSES & typeof publicationResponses 
   ...TICKETS_AI_TASK_RESPONSES, ...publicationResponses
 } satisfies Record<TicketsAiAction, ZodTypeAny>;
 const writes = new Set<TicketsAiAction>(["publish", "prepareInput", "createTask", "prepareApproval", "decide", "execute", "observeInterrupted"]);
-const historical = new Set<TicketsAiAction>(["originalInput", "originalTask", "result", "observeInterrupted", "taskList", "taskEvents", "taskDiagnostics"]);
+const historical = new Set<TicketsAiAction>(["originalInput", "originalTask", "result", "observeInterrupted", "taskList", "taskAttention",
+  "taskDeliveries", "taskDeliveryPreview", "taskEvents", "taskDiagnostics"]);
 const descriptions: Record<TicketsAiAction, string> = { status: "读取工单内置任务当前可用性", publication: "读取精确工具发布及累计限额",
   readFacts: "只读当前受权工单依据，不保存输入、不准备批准或执行",
-  taskList: "按当前本人范围和创建时间读取原工单Task列表", taskEvents: "受权读取同一原Task事件，不暴露正文或自动恢复执行",
+  taskList: "在当前本人范围按原任务编号、状态和创建时间筛选，复用同一原游标和工单对象读权", taskEvents: "受权读取同一原Task事件，不暴露正文或自动恢复执行",
+  taskAttention: "按原任务筛选和游标或准确编号，只读复核本人待确认的原提案或结果待核的原步骤，不返回正文或操作权",
+  taskDeliveries: "按当前本人任务只读核对有限的业务原收据和结果待核摘要，不返回正文或操作权",
+  taskDeliveryPreview: "同一次原交付摘要核对附准确原收据定位，不返回收据正文或操作权",
   taskDiagnostics: "沿原Task与工单ACL读取本对象有限脱敏诊断，不返回全局状态或执行权",
   publish: "显式发布或停用唯一工单工具", publicationOperation: "读取原发布操作结果", prepareInput: "保存原受权工单事实",
   originalInput: "读取原操作键对应输入", createTask: "从同一原输入创建任务元数据", originalTask: "读取原输入的任务创建结果",
@@ -121,9 +125,11 @@ class TicketsAiController {
     const selected = Object.entries(TICKETS_AI_HTTP).find(([, route]) => route.path === `ai/${name}`);
     if (!selected) throw new HttpException({ code: "AI_INVALID_INPUT", retryable: false }, 400);
     const action = selected[0] as TicketsAiAction, route = selected[1];
-    let called = false, phase: "input" | "request" | "response" = "input";
+    let called = false, taskContinuation = false, phase: "input" | "request" | "response" = "input";
     try {
       const command = route.body.parse(body); called = true; phase = "request";
+      taskContinuation = (action === "taskList" || action === "taskAttention") && typeof command === "object" && command !== null
+        && "cursor" in command && typeof command.cursor === "string" && command.cursor.length > 0;
       return await withTicketsAiRequest(request, async signal => {
         const result = await this.requests.consume(action, request, command, signal);
         phase = "response"; return route.response.parse(result);
@@ -154,12 +160,20 @@ class TicketsAiController {
           ...(error instanceof TicketsAiUnknownError && error.timing ? error.timing : {}) }));
       }
       const code = error instanceof Error && "code" in error ? error.code : null;
-      const safe = error instanceof TicketError ? error.code === "denied" || error.code === "not_found" ? "AI_ACCESS_DENIED" : "AI_PROPOSAL_STALE"
+      // This original reader can reject a continuation whose criteria or
+      // scope changed. Preserve that outcome without turning outages into
+      // cursor errors or changing any write/approval status.
+      const continuationRead = taskContinuation && phase === "request";
+      const attentionBasisChanged = action === "taskAttention" && continuationRead && (code === "AI_REVISION_CONFLICT"
+        || code === "TICKETS_AI_BASIS_CHANGED" || error instanceof TicketsAiSceneError && error.reason === "basis_changed");
+      const safe = continuationRead && code === "AI_INVALID_INPUT" ? "AI_INVALID_INPUT"
+        : attentionBasisChanged ? "AI_REVISION_CONFLICT"
+        : error instanceof TicketError ? error.code === "denied" || error.code === "not_found" ? "AI_ACCESS_DENIED" : "AI_PROPOSAL_STALE"
         : code === "AI_ACCESS_DENIED" || code === "FORBIDDEN" ? "AI_ACCESS_DENIED"
         : code === "TICKETS_AI_BASIS_CHANGED" || code === "AI_REVISION_CONFLICT" ? "AI_PROPOSAL_STALE"
         : code === "AI_RUN_LIMIT" ? "AI_RUN_LIMIT" : route.write ? "AI_RESULT_UNKNOWN" : "AI_RESOURCE_UNAVAILABLE";
       throw new HttpException({ code: safe, retryable: false, ...(safe === "AI_RESULT_UNKNOWN" ? { nextAction: "read_original_result" } : {}) },
-        safe === "AI_ACCESS_DENIED" ? 403 : safe === "AI_RESOURCE_UNAVAILABLE" ? 503 : 409);
+        safe === "AI_ACCESS_DENIED" ? 403 : safe === "AI_INVALID_INPUT" ? 400 : safe === "AI_RESOURCE_UNAVAILABLE" ? 503 : 409);
     }
   }
 }

@@ -1,12 +1,14 @@
 /** Different human conditions -> linked original request -> original Core quote
- * selection. The request marker is stored with reissue in one transaction.
+ * selection. Model choice, original conversation/turn and request marker share
+ * the original save transaction; the predecessor and old approvals stay.
  * Receipt reads never recreate a task, quote, selection, plan or approval. */
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { z } from 'zod';
-import { AI_SCENE_REQUEST_DRAFT_VERSION, AI_QUOTE_SELECTION_DRAFT_VERSION,
+import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
+import { AI_SCENE_REQUEST_DRAFT_VERSION, AI_QUOTE_SELECTION_DRAFT_VERSION, AI_CONVERSATION_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION,
   type AiSceneRequestReadDraft, type AiExecutionContext, type AiQuoteRequestReissueReferenceDraft,
   type AiQuoteRequestReissuePreparationInputDraft, type AiQuoteRequestReissueCreateDraft,
-  type AiQuoteRequestReissueSelectDraft } from '@rental-os/shared';
+  type AiQuoteRequestReissueSelectDraft, type AiSceneRequestReceiptDraft } from '@rental-os/shared';
 import { composeAiOriginalScenes, type AiOriginalSceneDependencies } from './original-scenes.composition';
 import type { composeHumanQuoteOrder, HumanQuoteOrderDependencies } from './human-quote-order.composition';
 import { AiOriginalSceneFactsService } from './original-scene-facts.service';
@@ -20,6 +22,9 @@ import { AiTaskRepositoryError } from '../ai-task.repository';
 import { AiTaskRunnerError } from '@rental-os/platform-server/ai-runtime';
 import { freezeOriginalInput } from '../task-request/original-request.validation';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
+import { AiConversationRepository } from '../conversation.repository';
+import { beginConversationTransaction } from '../conversation-transactions';
+import { requireOriginalConversationBindingIn } from '../core-conversation-bindings';
 
 export interface QuoteRequestReissueConfiguration {
   /** Existing current-owner CAS participant. Construction and reads do not
@@ -33,13 +38,18 @@ type Dependencies = AiOriginalSceneDependencies & HumanQuoteOrderDependencies & 
 const denied = () => new AiTaskRepositoryError('AI_ACCESS_DENIED');
 const unavailable = () => new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
 const conflict = () => new AiTaskRepositoryError('AI_REVISION_CONFLICT');
-const marker = z.object({ kind: z.literal('quote-linked-request-1'), reference: z.unknown(), commandHash: z.string().regex(/^[a-f0-9]{64}$/u),
+const legacyMarker = z.object({ kind: z.literal('quote-linked-request-1'), reference: z.unknown(), commandHash: z.string().regex(/^[a-f0-9]{64}$/u),
   originalHash: z.string().regex(/^[a-f0-9]{64}$/u), candidateHash: z.string().regex(/^[a-f0-9]{64}$/u), inputRef: z.string().uuid() }).strict();
+const marker = z.union([legacyMarker, legacyMarker.extend({ kind: z.literal('quote-linked-request-2'), association: z.object({
+  draftVersion: z.literal(AI_CONVERSATION_DRAFT_VERSION), conversationId: z.string().uuid(),
+  admissionKey: z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u),
+}).strict().nullable() }).strict()]);
 const requiredPolicies = ['read_metadata', 'read_events', 'read_step_terminal', 'claim_run', 'claim_recovery_run',
   'release_run', 'transition_task', 'takeover_run', 'decide_approval'];
 
 export function composeQuoteRequestReissue(d: Dependencies, configuration: QuoteRequestReissueConfiguration = {}) {
   const scenes = composeAiOriginalScenes(d), facts = new AiOriginalSceneFactsService(d.originals, scenes.tools);
+  const conversations = new AiConversationRepository(d, scenes.requests);
   const selections = new PrismaQuoteSelectionRepository(d), routes = new AiBusinessReadRouteAuthority(d.guard, d.credentials, d.clock);
   const now = () => { const value = (d.clock ?? (() => new Date()))(); if (!(value instanceof Date) || !Number.isFinite(value.getTime())) throw unavailable(); return value; };
   const source = async (value: AiQuoteRequestReissuePreparationInputDraft, eligible: boolean) => {
@@ -57,17 +67,47 @@ export function composeQuoteRequestReissue(d: Dependencies, configuration: Quote
   };
   const sourceHash = (root: Source, candidate: AiQuoteRequestReissuePreparationInputDraft['candidate']) =>
     requestFingerprint({ kind: 'quote-linked-request-1', source: root.sourceHash, intent: root.intent, candidate });
-  const currentPolicies = async (root: Source, taskId: string) => {
+  const currentPolicies = async (root: Source, taskId: string, receipt: AiSceneRequestReceiptDraft) => {
     const rows = await d.db.aiTaskActionPolicy.findMany({ where: { scopeId: root.scopeId, taskId, operation: { in: requiredPolicies } }, take: 20 });
     const permissions = 'access' in root.context ? root.context.access.permissions : [];
-    return requiredPolicies.every(operation => rows.some(row => row.operation === operation && row.scopeId === root.scopeId && row.taskId === taskId
+    const policiesAvailable = requiredPolicies.every(operation => rows.some(row => row.operation === operation && row.scopeId === root.scopeId && row.taskId === taskId
       && Number.isInteger(row.revision) && row.revision > 0 && row.expiresAt instanceof Date && row.expiresAt > now()
       && Array.isArray(row.requiredPermissions) && row.requiredPermissions.includes('rental-os:order:create')
       && row.requiredPermissions.every(permission => typeof permission === 'string' && hasEffectivePermission(permissions, permission))));
+    if (!policiesAvailable || receipt.state !== 'stored' || root.context.actor.kind !== 'user'
+      || root.context.scope.kind !== 'workspace') return false;
+    const owner = { scopeId: root.scopeId, ownerId: root.context.actor.userId,
+      tenantId: root.context.scope.tenantId, workspaceId: root.context.scope.workspaceId };
+    try {
+      return await d.db.$transaction(async native => {
+        const lease = await beginConversationTransaction(d, native, owner, 'new_work');
+        try {
+          const original = { ...owner, originalRequestId: receipt.inputRef, sceneCode: receipt.sceneCode, sceneVersion: receipt.sceneVersion };
+          const bindings = d.transactions?.coreConversationBindings;
+          if (!bindings) {
+            await requireOriginalConversationBindingIn(native, original);
+            await lease?.revalidate();
+            return true;
+          }
+          if (typeof bindings.readOriginalSelectionIn !== 'function') return false;
+          const selected = await bindings.readOriginalSelectionIn(native, original);
+          // Original action policies alone cannot claim a read/analysis
+          // template permits preparing the order-confirmation workflow.
+          const capable = selected.capabilities.some(capability => capability.tool.code === 'rental.order.commit'
+            && capability.tool.version === AI_TOOL_DRAFT_VERSION && selected.limits.capabilities.some(allowed =>
+              allowed.id === capability.id && allowed.version === capability.version));
+          await lease?.revalidate();
+          return capable;
+        } finally { lease?.close(); }
+      }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
+    } catch {
+      // New preparation can be unavailable while its authorized original
+      // request/Task receipts remain readable. Never repair or seed policies.
+      return false;
+    }
   };
-  const load = async (value: AiQuoteRequestReissueReferenceDraft, root: Source) => {
-    const row = await d.db.operationLog.findUnique({ where: { id: operationId(root.context, value) } });
-    if (!row) return null;
+  const readMarker = (row: NonNullable<Awaited<ReturnType<typeof d.db.operationLog.findUnique>>>,
+    value: AiQuoteRequestReissueReferenceDraft, root: Source) => {
     const context = root.context;
     if (context.scope.kind !== 'workspace' || context.actor.kind !== 'user' || row.id !== operationId(context, value)
       || row.action !== 'ai-native.quote.request.reissue' || row.tenantId !== context.scope.tenantId
@@ -75,22 +115,37 @@ export function composeQuoteRequestReissue(d: Dependencies, configuration: Quote
     const proof = marker.safeParse(row.detail); if (!proof.success) throw unavailable();
     const saved = reference(proof.data.reference);
     if (requestFingerprint(saved) !== requestFingerprint(value) || proof.data.originalHash !== root.originalHash) throw denied();
-    const original = { draftVersion: AI_SCENE_REQUEST_DRAFT_VERSION, inputRef: proof.data.inputRef };
+    return proof.data;
+  };
+  const originalSource = (root: Source) => ({ receipt: root.originalReceipt, request: root.originalRequest });
+  const load = async (value: AiQuoteRequestReissueReferenceDraft, root: Source) => {
+    const row = await d.db.operationLog.findUnique({ where: { id: operationId(root.context, value) } });
+    if (!row) return null;
+    const proof = readMarker(row, value, root);
+    const original = { draftVersion: AI_SCENE_REQUEST_DRAFT_VERSION, inputRef: proof.inputRef };
     const linked = await d.originals.readHistorical(original), task = await d.originals.readTaskReceipt(original.inputRef);
     if (linked.receipt.state === 'revoked' || linked.receipt.inputRef !== original.inputRef
       || linked.receipt.previousInputRef !== root.originalInput.inputRef || linked.receipt.requestKey !== `quote-reissue:${value.operationKey}`
-      || linked.request.sceneCode !== 'quote_clarification' || requestFingerprint(linked.request.input.candidate) !== proof.data.candidateHash) throw denied();
+      || linked.request.sceneCode !== 'quote_clarification' || requestFingerprint(linked.request.input.candidate) !== proof.candidateHash
+      || linked.request.input.deliverable !== root.originalRequest.input.deliverable
+      || requestFingerprint(linked.request.modelSelection ?? null) !== requestFingerprint(root.originalRequest.modelSelection ?? null)) throw denied();
     assertAiReadContextBinding(linked.context, root.context);
-    return { row, proof: proof.data, original, task };
+    // Old markers keep their historical shape. New ones attest the exact atomic
+    // original association without depending on current model availability.
+    if (proof.kind === 'quote-linked-request-2') await conversations.requireReissuedRequestAssociation(d.db,
+      originalSource(root), linked.request, linked.receipt, value.operationKey, proof.association);
+    return { row, proof, original, task, receipt: linked.receipt };
   };
   const observe = async (value: AiQuoteRequestReissueReferenceDraft) => {
     const root = await source(common(value), false), saved = await load(value, root);
     const base = { reference: value, scope: root.context.scope, retryable: false as const,
       quotation: 'not_attempted_by_request' as const, approval: 'not_granted' as const, order: 'not_created_by_request' as const };
+    const admission = saved?.task.state === 'observed' && await currentPolicies(root, saved.task.taskId, saved.receipt)
+      ? 'current_policies_available' as const : 'unavailable' as const;
     await source(common(value), false);
     return validateQuoteSelectionResponse('AiQuoteRequestReissueOperationDraft', !saved ? { ...base, status: 'not_observed' }
       : { ...base, status: 'linked_request_recorded', original: saved.original, task: saved.task,
-        admission: saved.task.state === 'observed' && await currentPolicies(root, saved.task.taskId) ? 'current_policies_available' : 'unavailable' });
+        admission });
   };
   const prepare = async (value: unknown) => {
     const input = validateQuoteSelectionHttpRequest('AiQuoteRequestReissuePreparationInputDraft', value) as AiQuoteRequestReissuePreparationInputDraft;
@@ -157,12 +212,29 @@ export function composeQuoteRequestReissue(d: Dependencies, configuration: Quote
       if (signal?.aborted) throw denied();
       const context = root.context; if (context.scope.kind !== 'workspace' || context.actor.kind !== 'user') throw denied();
       const tenantId = context.scope.tenantId, workspaceId = context.scope.workspaceId, userId = context.actor.userId;
+      const request = freezeOriginalInput({ sceneCode: 'quote_clarification' as const, input: { candidate: input.candidate,
+        ...(root.originalRequest.input.deliverable === undefined ? {} : { deliverable: root.originalRequest.input.deliverable }) },
+        ...(root.originalRequest.modelSelection ? { modelSelection: root.originalRequest.modelSelection } : {}) });
       const receipt = await scenes.requests.save({ draftVersion: AI_SCENE_REQUEST_DRAFT_VERSION, requestKey: `quote-reissue:${input.operationKey}`,
-        previousInputRef: root.originalInput.inputRef, sceneCode: 'quote_clarification', input: { candidate: input.candidate } }, true,
-      async (tx, saved) => { await tx.operationLog.create({ data: { id: operationId(context, ref), tenantId,
-        workspaceId, userId, action: 'ai-native.quote.request.reissue',
-        detail: { kind: 'quote-linked-request-1', reference: JSON.parse(JSON.stringify(ref)), commandHash: requestFingerprint(input),
-          originalHash: root.originalHash, candidateHash: requestFingerprint(input.candidate), inputRef: saved.inputRef } } }); });
+        previousInputRef: root.originalInput.inputRef, ...request }, true,
+      async (tx, saved, originalState) => {
+        if (originalState === 'existing') {
+          const row = await tx.operationLog.findUnique({ where: { id: operationId(context, ref) } });
+          // A historical raw input without its marker is never backfilled.
+          if (!row) throw conflict();
+          const proof = readMarker(row, ref, root);
+          if (proof.commandHash !== requestFingerprint(input) || proof.inputRef !== saved.inputRef
+            || proof.candidateHash !== requestFingerprint(input.candidate)) throw conflict();
+          if (proof.kind === 'quote-linked-request-2') await conversations.requireReissuedRequestAssociation(tx,
+            originalSource(root), request, saved, input.operationKey, proof.association);
+          return;
+        }
+        const association = await conversations.associateReissuedRequestIn(tx, originalSource(root), request, saved, input.operationKey);
+        await tx.operationLog.create({ data: { id: operationId(context, ref), tenantId,
+          workspaceId, userId, action: 'ai-native.quote.request.reissue',
+          detail: { kind: 'quote-linked-request-2', reference: JSON.parse(JSON.stringify(ref)), commandHash: requestFingerprint(input),
+            originalHash: root.originalHash, candidateHash: requestFingerprint(input.candidate), inputRef: saved.inputRef,
+            association: association ? JSON.parse(JSON.stringify(association)) : null } } }); });
       if (receipt.replayed) return observe(ref);
       const original = { draftVersion: AI_SCENE_REQUEST_DRAFT_VERSION, inputRef: receipt.inputRef };
       try {

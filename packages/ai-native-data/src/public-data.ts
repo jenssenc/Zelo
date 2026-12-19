@@ -6,36 +6,29 @@ import { isDeepStrictEqual } from "node:util";
 import { CoreDataContractSchema, type CoreDataContract } from "@rental-os/core-contracts";
 import { composeCorePrismaSchema } from "@rental-os/core-contracts/prisma";
 
-export const PUBLIC_AI_DATA_VERSION = "0.2.1";
+export const PUBLIC_AI_DATA_VERSION = "0.3.0";
 export const PUBLIC_AI_DATA_OWNER = { kind: "platform-capability", id: "ai-native" } as const;
-const legacyFiles = [
-  { file: "prisma-public/schema.prisma", sha256: "c83f610971f4a99247af9c2c4d16c28605b72af2794ab70bd8752ea85a3ec874" },
-  { file: "prisma-public/20261126000000-initial.sql", sha256: "2309b03cab4c9bfd8c70d59c221990a8c0ff93e547e75b09f6d087b0aac3b111" },
-  { file: "prisma-public/provenance.json", sha256: "a53f24d378ab06cc83fe803de4acec03e0b5872ffabe8792afe3dff160b974cc" }
+export const PUBLIC_AI_DATA_FILES = [
+  { file: "prisma-public/schema.prisma", sha256: "6576f1c843fdef4068fad22adcdb3c59b1b06cad677dc2d5d6274e913c872072" },
+  { file: "prisma-public/20261219000000-pg-initial.sql", sha256: "163ec517537ec038858f1d44f260380010728e097644f14fc9e0cf341572d29c" },
+  { file: "prisma-public/provenance.json", sha256: "d2fde4e4f27ab739b90d2a255fe4dfdce413831af6e081ec3fe3d11b49f5b588" }
 ] as const;
-export const PUBLIC_AI_DATA_FILES = [...legacyFiles,
-  { file: "prisma-public/20261205000000-client-accounts.sql", sha256: "c351dca9d57224329e30d69b4b0d2cccb146962981c7c8fcd45ce1f43200679a" }
-] as const;
-/** Historical releases keep their exact material list and data version. */
+/** PostgreSQL 17 fresh baseline keeps its exact material list and data version. */
 export function publicAiDataFiles(version = PUBLIC_AI_DATA_VERSION) {
-  if (version !== "0.2.0" && version !== PUBLIC_AI_DATA_VERSION) throw new Error("不支持的公共 AI 数据版本");
-  return version === "0.2.0" ? legacyFiles : PUBLIC_AI_DATA_FILES;
+  if (version !== PUBLIC_AI_DATA_VERSION) throw new Error("不支持的公共 AI 数据版本");
+  return PUBLIC_AI_DATA_FILES;
 }
 export const PUBLIC_AI_DATA_PREREQUISITES = {
-  platform: { minInclusive: "0.1.8", maxExclusive: "0.1.15" }, cores: []
+  platform: { minInclusive: "0.2.0", maxExclusive: "0.3.0" }, cores: []
 } as const;
 const hash = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const initialMigration = {
-  id: "ai-native.20261126000000-public-initial", ...PUBLIC_AI_DATA_FILES[1],
-  name: "platform-capability.ai-native.20261126000000-public-initial"
+  id: "ai-native.20261219000000-pg-initial", ...PUBLIC_AI_DATA_FILES[1],
+  name: "platform-capability.ai-native.20261219000000-pg-initial"
 } as const;
-const clientMigration = {
-  id: "ai-native.20261205000000-client-accounts", ...PUBLIC_AI_DATA_FILES[3],
-  name: "platform-capability.ai-native.20261205000000-client-accounts"
-} as const;
-const migrations = (version: string) => version === "0.2.0" ? [initialMigration] : [initialMigration, clientMigration];
+const migrations = (_version: string) => [initialMigration];
 const contract = (version: string) => CoreDataContractSchema.parse({
-  version, readable: { minInclusive: "0.2.0", maxExclusive: "0.3.0" },
+  version, readable: { minInclusive: "0.3.0", maxExclusive: "0.4.0" },
   migrations: migrations(version).map(({ id, file, sha256 }) => ({ id, file, sha256 }))
 });
 
@@ -81,7 +74,21 @@ export function assertPublicAiDataContribution(value: PublicAiDataContribution):
  * readable but cannot admit a User/client Task without the appended migration. */
 export function assertPublicAiClientAccountData(value: PublicAiDataContribution): void {
   assertPublicAiDataContribution(value);
-  if (value.data.version !== PUBLIC_AI_DATA_VERSION) throw new Error("公共客户 Agent 缺少客户账号数据迁移");
+  if (!["0.2.1", "0.2.2", PUBLIC_AI_DATA_VERSION].includes(value.data.version)) throw new Error("公共客户 Agent 缺少客户账号数据迁移");
+}
+
+/** The current conversation producer needs the appended head binding column.
+ * Older packages remain readable, but cannot be selected for this producer. */
+export function assertPublicAiConversationVersionData(value: PublicAiDataContribution): void {
+  assertPublicAiDataContribution(value);
+  if (!["0.2.2", PUBLIC_AI_DATA_VERSION].includes(value.data.version)) throw new Error("原会话版本绑定需要追加迁移，不能将旧包识别为当前运行数据");
+}
+
+/** Relationship readers remain unavailable until the selected data actually
+ * contains the additive relation table. Existing owner reads keep their contract. */
+export function assertPublicAiTaskReadRelationData(value: PublicAiDataContribution): void {
+  assertPublicAiDataContribution(value);
+  if (value.data.version !== PUBLIC_AI_DATA_VERSION) throw new Error("任务参与读取需要追加关系数据迁移");
 }
 
 /** The host contributes its own generator, public models and existing Tenant key. */

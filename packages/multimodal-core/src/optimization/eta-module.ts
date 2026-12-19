@@ -4,7 +4,7 @@ import type { SubdomainModuleContribution } from "../subdomains/contracts";
 import { MULTIMODAL_PLAN_ETA_HTTP } from "./eta-http";
 import { PLAN_ETA_SERVICE, PlanEtaController } from "./eta-nest";
 import { createPlanEtaServices, type PlanEtaModuleContext, type PlanEtaModuleServices } from "./eta-services";
-const files = ["authority", "eta-http", "eta-module", "eta-mysql", "eta-nest", "eta-operations", "eta-services"];
+const files = ["authority", "eta-http", "eta-module", "eta-postgres", "eta-nest", "eta-operations", "eta-services"];
 export const planEtaModule = {
   id: "plan-eta", createServices: createPlanEtaServices, http: MULTIMODAL_PLAN_ETA_HTTP,
   serviceHttp: {}, permissions: [
@@ -17,6 +17,6 @@ export const planEtaModule = {
     } }],
   adminEntry: "admin/optimization/eta-pages.tsx",
   assets: ["admin/optimization/eta-pages.tsx", "admin/optimization/eta-editor.tsx", "admin/optimization/eta-shared.tsx",
-    "src/optimization/README.md", "src/optimization/eta-schema.sql",
+    "src/optimization/README.md",
     ...files.flatMap(name => [`src/optimization/${name}.ts`, `dist/optimization/${name}.js`, `dist/optimization/${name}.d.ts`])]
 } as const satisfies SubdomainModuleContribution<PlanEtaModuleContext, PlanEtaModuleServices, typeof MULTIMODAL_PLAN_ETA_HTTP>;

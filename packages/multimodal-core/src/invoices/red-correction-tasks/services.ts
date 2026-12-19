@@ -1,7 +1,7 @@
 /** 中心只绑定原Native、获权新动作和同一红冲服务；原收据不是再次观察或金融执行许可。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
-import { multimodalNative, type MultimodalSqlTransaction } from "../../mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../../postgres";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
 import type { Charge } from "../../settlements/contracts";
 import type { SettlementContextRunner, SettlementContext } from "../../settlements/context";

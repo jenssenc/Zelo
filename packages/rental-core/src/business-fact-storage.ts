@@ -1,8 +1,8 @@
-/** Rental报价、券、奖励及通知的私有MySQL视图；当前范围和原事件由宿主提供，公共Core合同不携带生成模型。 */
+/** Rental报价、券、奖励及通知的私有PostgreSQL视图；当前范围和原事件由宿主提供，公共Core合同不携带生成模型。 */
 import type { Prisma } from "@prisma/client";
 import type { RentalQuoteInventoryReader } from "./quote-inventory-basis";
 import type { RentalQuoteConfigurationReader } from "./quote-configuration";
-import type { RentalQuoteCapabilityTransaction } from "./mysql-quote-capabilities";
+import type { RentalQuoteCapabilityTransaction } from "./postgres-quote-capabilities";
 
 export interface RentalBusinessFactTransaction extends RentalQuoteCapabilityTransaction {
   $queryRaw: Prisma.TransactionClient["$queryRaw"];

@@ -78,7 +78,7 @@ export function createPrismaMcpCatalogGoalAdoptions<Native extends OAuthSqlTrans
   const live = (sql: Native, signal: AbortSignal) => { if (!sql || '$transaction' in sql || typeof sql.$queryRaw !== 'function' || signal.aborted) throw fail(); };
   const history = async (goalId: string, sql: Native, signal: AbortSignal) => {
     live(sql,signal); if (!uuid(goalId)) throw fail();
-    const rows = snapshotJson(await sql.$queryRaw<unknown[]>`SELECT goalId, ownerKey, recordHash, adoptionId, adoptionHash, recordJson FROM mcp_catalog_goal_history WHERE goalId = ${goalId} FOR UPDATE NOWAIT`,limits);
+    const rows = snapshotJson(await sql.$queryRaw<unknown[]>`SELECT "goalId", "ownerKey", "recordHash", "adoptionId", "adoptionHash", "recordJson" FROM "mcp_catalog_goal_history" WHERE "goalId" = ${goalId} FOR UPDATE NOWAIT`,limits);
     live(sql,signal); if (!Array.isArray(rows) || rows.length > 1) throw fail(); if (!rows.length) return undefined;
     const r = object(rows[0],['goalId','ownerKey','recordHash','adoptionId','adoptionHash','recordJson']), g = captureOriginalMcpCatalogGoal(typeof r.recordJson === 'string' ? JSON.parse(r.recordJson) : r.recordJson, policy);
     if (r.goalId !== goalId || g.target.goalId !== goalId || g.ownerKey !== r.ownerKey || g.recordHash !== r.recordHash || !digest(r.adoptionId) || !digest(r.adoptionHash)) throw fail();
@@ -86,7 +86,7 @@ export function createPrismaMcpCatalogGoalAdoptions<Native extends OAuthSqlTrans
   };
   const read = async (id: string, sql: Native, signal: AbortSignal) => {
     live(sql,signal); if (!digest(id)) throw fail();
-    const rows = snapshotJson(await sql.$queryRaw<unknown[]>`SELECT id, ownerKey, operationKey, userId, tenantId, workspaceId, oldGoalId, newGoalId, intentRecordHash, recordHash, recordJson FROM mcp_catalog_goal_adoptions WHERE id = ${id} FOR UPDATE NOWAIT`,limits);
+    const rows = snapshotJson(await sql.$queryRaw<unknown[]>`SELECT "id", "ownerKey", "operationKey", "userId", "tenantId", "workspaceId", "oldGoalId", "newGoalId", "intentRecordHash", "recordHash", "recordJson" FROM "mcp_catalog_goal_adoptions" WHERE "id" = ${id} FOR UPDATE NOWAIT`,limits);
     live(sql,signal); if (!Array.isArray(rows) || rows.length > 1) throw fail(); if (!rows.length) return undefined;
     const r = object(rows[0],['id','ownerKey','operationKey','userId','tenantId','workspaceId','oldGoalId','newGoalId','intentRecordHash','recordHash','recordJson']);
     const a = captureOriginalCatalogGoalAdoption(r.recordJson, policy);
@@ -101,7 +101,7 @@ export function createPrismaMcpCatalogGoalAdoptions<Native extends OAuthSqlTrans
   } };
   const settlement = createPrismaMcpReadGoalSettlement(oldReader, policy);
   const intentRow = async (intent: OriginalAcceptedCatalogGoalIntent, goal: OriginalCatalogGoal, sql: Native, signal: AbortSignal) => {
-    live(sql,signal); const rows = snapshotJson(await sql.$queryRaw<unknown[]>`SELECT id, operationKey, ownerKey, userId, tenantId, workspaceId, sessionId, goalId, goalRecordHash, nextInputHash, recordHash, nonceHash, revision, state, CAST(decidedAt AS DOUBLE) AS decidedAt, recordJson FROM mcp_catalog_goal_intents WHERE id = ${intent.id} FOR UPDATE NOWAIT`,limits);
+    live(sql,signal); const rows = snapshotJson(await sql.$queryRaw<unknown[]>`SELECT "id", "operationKey", "ownerKey", "userId", "tenantId", "workspaceId", "sessionId", "goalId", "goalRecordHash", "nextInputHash", "recordHash", "nonceHash", "revision", "state", CAST("decidedAt" AS DOUBLE PRECISION) AS "decidedAt", "recordJson" FROM "mcp_catalog_goal_intents" WHERE "id" = ${intent.id} FOR UPDATE NOWAIT`,limits);
     live(sql,signal); if (!Array.isArray(rows) || rows.length !== 1) throw fail();
     const r = snapshotJsonFields(rows[0],['id','operationKey','ownerKey','userId','tenantId','workspaceId','goalId','goalRecordHash','nextInputHash','recordHash','revision','state','recordJson'],limits);
     const body = object(r.recordJson,['operationKey','owner','goal','nextInputHash','policyHash','expiresAt']);
@@ -141,11 +141,11 @@ export function createPrismaMcpCatalogGoalAdoptions<Native extends OAuthSqlTrans
       const newGoal = captureOriginalMcpCatalogGoal({ ...body,recordHash:captureMcpReadInput(body).inputHash }, policy);
       const draft = { version:'catalog-goal-adoption-1' as const,id:intent.id,operationKey:intent.operationKey,intentRecordHash:intent.recordHash,oldGoal:goal,newGoal,settlement:completed,adoptedAt:Math.floor(Date.now()/1000) };
       const a = captureOriginalCatalogGoalAdoption({ ...draft,recordHash:captureMcpReadInput(draft).inputHash }, policy);
-      const receiptCount = await sql.$executeRaw`INSERT INTO mcp_catalog_goal_adoptions (id, ownerKey, operationKey, userId, tenantId, workspaceId, oldGoalId, newGoalId, intentRecordHash, recordHash, recordJson) VALUES (${a.id}, ${goal.ownerKey}, ${a.operationKey}, ${goal.owner.userId}, ${goal.owner.tenantId}, ${goal.owner.workspaceId}, ${goal.target.goalId}, ${newGoal.target.goalId}, ${a.intentRecordHash}, ${a.recordHash}, ${JSON.stringify(a)})`;
+      const receiptCount = await sql.$executeRaw`INSERT INTO "mcp_catalog_goal_adoptions" ("id", "ownerKey", "operationKey", "userId", "tenantId", "workspaceId", "oldGoalId", "newGoalId", "intentRecordHash", "recordHash", "recordJson") VALUES (${a.id}, ${goal.ownerKey}, ${a.operationKey}, ${goal.owner.userId}, ${goal.owner.tenantId}, ${goal.owner.workspaceId}, ${goal.target.goalId}, ${newGoal.target.goalId}, ${a.intentRecordHash}, ${a.recordHash}, CAST(${JSON.stringify(a)} AS JSONB))`;
       live(sql,signal); if (receiptCount !== 1) throw fail();
-      const historyCount = await sql.$executeRaw`INSERT INTO mcp_catalog_goal_history (goalId, ownerKey, recordHash, adoptionId, adoptionHash, recordJson) VALUES (${goal.target.goalId}, ${goal.ownerKey}, ${goal.recordHash}, ${a.id}, ${a.recordHash}, ${JSON.stringify(goal)})`;
+      const historyCount = await sql.$executeRaw`INSERT INTO "mcp_catalog_goal_history" ("goalId", "ownerKey", "recordHash", "adoptionId", "adoptionHash", "recordJson") VALUES (${goal.target.goalId}, ${goal.ownerKey}, ${goal.recordHash}, ${a.id}, ${a.recordHash}, CAST(${JSON.stringify(goal)} AS JSONB))`;
       live(sql,signal); if (historyCount !== 1) throw fail();
-      const currentCount = await sql.$executeRaw`UPDATE mcp_read_catalog_goals SET goalId = ${newGoal.target.goalId}, recordHash = ${newGoal.recordHash}, recordJson = ${JSON.stringify(body)} WHERE ownerKey = ${goal.ownerKey} AND goalId = ${goal.target.goalId} AND recordHash = ${goal.recordHash}`;
+      const currentCount = await sql.$executeRaw`UPDATE "mcp_read_catalog_goals" SET "goalId" = ${newGoal.target.goalId}, "recordHash" = ${newGoal.recordHash}, "recordJson" = CAST(${JSON.stringify(body)} AS JSONB) WHERE "ownerKey" = ${goal.ownerKey} AND "goalId" = ${goal.target.goalId} AND "recordHash" = ${goal.recordHash}`;
       live(sql,signal); if (currentCount !== 1) throw fail();
       await admitted(newGoal,sql,signal); live(sql,signal); await adopted(a,sql,signal); live(sql,signal);
       if (intent.expiresAt <= Date.now()/1000 || !isDeepStrictEqual(originalRows,await intentRow(intent,goal,sql,signal))) throw fail();

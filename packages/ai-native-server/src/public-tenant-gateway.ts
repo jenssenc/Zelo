@@ -22,12 +22,12 @@ import { listCapabilityEvidence } from './configuration/provider-capability-evid
 import { GatewayInvocationStore } from './runtime/budget/prisma-gateway-invocation.store';
 import { gatewayPreparationReceipt } from './runtime/gateway-preparation-audit';
 import { gatewayTenantBudgetPrincipal } from './runtime/budget/gateway-budget-principal';
-import { createTenantGatewayAccounting, type TenantGatewayBudgetGrant } from './runtime/budget/public-tenant-gateway-accounting';
+import { createTenantGatewayAccounting, type TenantGatewayBudgetGrant, type TenantGatewayInputBoundSource } from './runtime/budget/public-tenant-gateway-accounting';
 import { readPublicTenantModelInput, tenantModelStepCode, tenantRouteConfiguration, type TenantModelInput } from './runtime/model-input/public-tenant-model-invocation';
 import { taskModelIdentity } from './runtime/model-input/task-model-input-binding';
 import { readModelNonDispatchEvidence } from './runtime/model-input/prisma-model-nondispatch.evidence';
 import type { TaskRegisteredExecutor } from './runtime/runner/task-measured-effects';
-export type { TenantGatewayBudgetGrant } from './runtime/budget/public-tenant-gateway-accounting';
+export type { TenantGatewayBudgetGrant, TenantGatewayInputBoundSource } from './runtime/budget/public-tenant-gateway-accounting';
 
 type Tx = Prisma.TransactionClient;
 type BoundTenant = PublicAccountTaskAuthority;
@@ -57,6 +57,7 @@ export function createPublicTenantTaskGateway(input: {
   evidence: 'mock' | 'live';
   capacity: GatewayCapacityPort;
   budgetGrant: TenantGatewayBudgetGrant;
+  readCertifiedInputBound?: TenantGatewayInputBoundSource;
   /** Optional telemetry sink. The original preparation receipt is persisted separately. */
   audit?: Pick<UnifiedGatewayAudit, 'append'>;
   clock?: () => Date;
@@ -68,6 +69,7 @@ export function createPublicTenantTaskGateway(input: {
     || typeof input.authority?.principalOn !== 'function' || typeof input.authority.assertCurrent !== 'function'
     || typeof input.selection?.selectionForInvocation !== 'function'
     || typeof input.budgetGrant !== 'function' || typeof input.capacity?.acquire !== 'function'
+    || input.readCertifiedInputBound !== undefined && typeof input.readCertifiedInputBound !== 'function'
     || typeof input.db?.operationLog?.findUnique !== 'function' || typeof input.db.operationLog.create !== 'function'
     || input.audit !== undefined && typeof input.audit.append !== 'function' || !Array.isArray(input.adapters) || !input.adapters.length
     || !['mock', 'live'].includes(input.evidence) || input.adapters.some(adapter => adapter?.evidenceMode !== input.evidence))
@@ -111,6 +113,7 @@ export function createPublicTenantTaskGateway(input: {
     }
   }, 'tenant');
   const accounting = createTenantGatewayAccounting({ db, scopes, bindings, transactions, clock, grant: input.budgetGrant,
+    readCertifiedInputBound: input.readCertifiedInputBound,
     context: tx => tx ? authority.principalOn(tx) : authority.identities.resolve() });
   const once = <T>(work: () => Promise<T>) => transactions.withAiTaskTransactionAuthority(authority.transaction, work);
   const ownership = createPublicTenantGatewayAdmission({ db, identities: authority.identities, transactions, clock });
@@ -206,13 +209,24 @@ export function createPublicTenantTaskGateway(input: {
         return source;
       };
       let profileHash: string | undefined, preparedInvocation: Awaited<ReturnType<typeof finalNative>> | undefined;
-      const transport = new RoutedModelTransport(input.connections, adapters, diagnostic, async (caller, request, providerSignal) => {
+      const routed = new RoutedModelTransport(input.connections, adapters, diagnostic, async (caller, request, providerSignal) => {
         current(caller);
         if (!profileHash || request.callId !== stored.intent.requestId || request.model !== stored.configuration.model
           || request.maxOutputTokens !== stored.intent.maxOutputTokens) throw denied();
         await finalNative(profileHash, 'dispatch', providerSignal);
         authority.assertCurrent();
       });
+      // Reject an unbindable platform-credit input before a dispatch claim
+      // or capacity lease. BYOK uses the original call-based meter.
+      const transport: UnifiedGatewayPorts['transport'] = {
+        inputBoundHash(request, route, streaming) {
+          const digest = routed.inputBoundHash(request, route, streaming);
+          if (stored.configuration.serviceMode === 'platform_managed' && digest === undefined)
+            throw new ModelGatewayError('BUDGET_UNAVAILABLE');
+          return digest;
+        },
+        invoke: routed.invoke.bind(routed), stream: routed.stream.bind(routed)
+      };
       const gateway = new PublicAiGatewayService({ evidence, async verifyEvidence(route) {
         await checkRoute(stored, principal, route);
         return true;

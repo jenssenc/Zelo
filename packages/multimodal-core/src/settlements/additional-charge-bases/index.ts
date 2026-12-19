@@ -2,7 +2,7 @@
 export * from "./contracts";
 export { AdditionalChargeBasisService } from "./service";
 export { createAdditionalChargeServices, type AdditionalChargeModuleContext, type AdditionalChargeModuleServices } from "./services";
-export { MysqlAdditionalChargeRepository } from "./mysql";
+export { PostgresAdditionalChargeRepository } from "./postgres";
 export { decodeIndependentAdditionalChargeReceipt, createAdditionalChargeOperations, type AdditionalChargeReceiptRow, type AdditionalChargeAudit } from "./operations";
 export { ADDITIONAL_CHARGE_HTTP, createAdditionalChargeHttpHandlers } from "./http";
 export { additionalChargeModule } from "./module";

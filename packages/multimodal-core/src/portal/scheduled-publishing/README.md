@@ -18,7 +18,7 @@ HTTP和浏览器输入/确认/绑定只消费 [contracts.ts](contracts.ts) 的�
 2. 把返回的同一 `publishGuard` 安装为原 `PortalSources.scheduledPublishing`，与动作参加者一起收取；未安装此围栏时预约／执行明确拒绝。原人工发布也会核原预约和派发，不能借HTTP更换操作号。停用自动化不卸载已持久预约的围栏。取消预约不修改内容，不等于撤回已经实际发布；已派发未知即使停用仍显示 `unknown`。
 3. 将 `PORTAL_SCHEDULED_PUBLISHING_ACTIONS` 合入原唯一 `multimodal` 自动化贡献，交原 `AutomationEngine` 使用返回的 `participant`；不另登记第二个Core或启动worker。原根未来事件拒绝保持，实际发布事件只使用原 `PortalSources.events.appendIn` 和同事务flush。
 4. 发布者范围必须由原 `createCoreAutomationDelegation` 签发当前 `portal:read`／`portal:publish`，原结果权限只用 `portal:read`；本人取消可用该原工厂的 `disablePermissionCodes`。规则命令消费其 `management` 及真正 `AutomationRuleAccess`，仍核原账号/角色锁、Core grant/deploy/数据版本及当前已审核对象。`createScheduledPublishingAuthority` 拒绝未签发或错动作范围，不回退管理员、补权限或规则字面量身份。
-5. `ScheduledPublishingCoreAuthority.withCurrentIn` 由根提供真实Portal主体、当前原对象/文件/受众权限和已登记仓储，持有原Core租户锁到事件flush、末次复权和提交。`createMysqlScheduledPublishingNatives` 只取原仓储WeakMap中的同一Native；宿主更强类型须返回原检查后的同一引用。
+5. `ScheduledPublishingCoreAuthority.withCurrentIn` 由根提供真实Portal主体、当前原对象/文件/受众权限和已登记仓储，持有原Core租户锁到事件flush、末次复权和提交。`createPostgresScheduledPublishingNatives` 只取原仓储WeakMap中的同一Native；宿主更强类型须返回原检查后的同一引用。
 6. `scheduledPublishing.confirm/cancel/read/forContent` 供原HTTP／后台后续挂载；当前模块不新增路由或页面。`forContent(principal,id)` 返回 `{rows}`，在一次原事务内按当前内容读权与真实本人委托查询该内容各批准版预约，逐项复用与 `read` 相同的原确认／派发／结果投影；空集也结束复权，不返回其他发布者的预约号或正文，不另开逐项事务。`state` 是原收据、派发、规则和当前批准版事实派生；原版已发布与 `current` 的现行状态分开，已改变的未派发计划显示 `changed`。`due` 只表示原时间已到，不证明worker已运行。取消已实际发布内容会指向原撤回入口。
 
 没有新增SQL表、预约账、授权账、事务、连接或定时器。本域只使用原自动化规则／AsyncJob与原Portal操作收据；包、manifest、根HTTP／Nest、数据版本及真实worker由根接入。

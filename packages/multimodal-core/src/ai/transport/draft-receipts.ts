@@ -7,7 +7,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { z } from "zod";
 import { MultimodalError } from "../../contracts";
 import { Id } from "../../enterprise-contracts";
-import { withMultimodalNative } from "../../mysql";
+import { withMultimodalNative } from "../../postgres";
 import type { MultimodalAccess, MultimodalRepository } from "../../service";
 import { ordersOperationFingerprint } from "../../orders/context";
 import { SaveQuote } from "../../orders/contracts";

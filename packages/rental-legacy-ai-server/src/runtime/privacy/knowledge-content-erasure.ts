@@ -45,8 +45,8 @@ export class HumanKnowledgeContentErasure {
           // Same canonical scope lock for every purge; no reverse resource lock
           // order and no unbounded transaction retry on deadlock/COMMIT loss.
           const locks = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM ai_scopes
-            WHERE id = ${owner.id} AND kind = 'workspace' AND tenantId = ${scope.tenantId}
-            AND workspaceId = ${scope.workspaceId} FOR UPDATE`);
+            WHERE id = ${owner.id} AND kind = 'workspace' AND "tenantId" = ${scope.tenantId}
+            AND "workspaceId" = ${scope.workspaceId} FOR UPDATE`);
           if (!Array.isArray(locks) || locks.length !== 1 || locks[0].id !== owner.id) throw new KnowledgeError('unavailable');
           const operationWhere = { tenantId: scope.tenantId, workspaceId: scope.workspaceId,
             documentId: input.documentId, operationId: jobId };

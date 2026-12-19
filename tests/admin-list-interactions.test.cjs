@@ -768,8 +768,9 @@ test('restored message center preserves shared inbox state, original folders, un
   const { createRentalMessageCenterPage } = compile('packages/rental-core/admin/browser-notifications/MessageCenterPage.tsx', {
     react: pageHooks.runtime, 'react/jsx-runtime': require('react/jsx-runtime'), 'lucide-react': icons,
     '@rental-os/platform-admin/locale': { useLocale: () => ({ locale: 'en-US' }) },
-    '@rental-os/platform-admin/shell': { resolveAdminBrandName: () => 'Original brand' },
-    '@rental-os/platform-admin/ui': { EmptyScene: stub('empty') }, './archive/inbox-triage/InboxTriage': { InboxTriage },
+    '@rental-os/platform-admin/shell': { resolveAdminBrandName: () => 'Original brand',
+      usePageDocumentTitle: (title, brand) => { document.title = `${title} · ${brand}`; } },
+    '@rental-os/platform-admin/ui': { EmptyScene: stub('empty'), Select: stub('select'), Switch: stub('switch') }, './archive/inbox-triage/InboxTriage': { InboxTriage },
     '@rental-os/platform-admin/notifications': notificationLocale,
     '@rental-os/platform-admin/source/features/notifications/HeaderNotifications': { formatNoticeTime: (at, locale) => at + ':' + locale },
     '@rental-os/platform-admin/source/features/notifications/notifications.css': {},
@@ -795,7 +796,7 @@ test('restored message center preserves shared inbox state, original folders, un
   button('Undo').props.onClick(); refresh(); assert.equal(restores.length, 1); assert.equal(restores[0].entry, originalEntry);
   assert.equal(inbox.messages[0].folder, 'Inbox'); assert.equal(inbox.messages[0].read, false);
   button('Pending').props.onClick(); await listHooks.settle(); assert.equal(nodes(node => node.props['aria-keyshortcuts']).length, 1);
-  button('Unread only').props.onClick(); await listHooks.settle(); assert.equal(nodes(node => node.props['aria-keyshortcuts']).length, 1);
+  nodes(node => node.props['aria-label'] === 'Unread only')[0].props.onChange(true); await listHooks.settle(); assert.equal(nodes(node => node.props['aria-keyshortcuts']).length, 1);
   first = nodes(node => node.props['aria-keyshortcuts'])[0]; first.props.onKeyDown({ key: 's', preventDefault() {} }); refresh();
   assert.equal(inbox.messages[0].folder, 'Snoozed');
   button('Snoozed').props.onClick(); await listHooks.settle();

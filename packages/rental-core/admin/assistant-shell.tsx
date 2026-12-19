@@ -27,10 +27,14 @@ export function createRentalAssistantShell({ assistant, ...options }: RentalAssi
     const context = useRentalAssistantContext();
     if (context.session !== options.session) throw new Error("Agent 与 Web 主壳必须使用同一 Rental 会话");
     const auth = options.session.useAuthStore();
+    const location = useLocation();
     const identity = JSON.stringify([auth.tenant?.tenantId, auth.user?.id, auth.currentWorkspaceId,
       options.session.currentSessionEpoch()]);
-    // 原状态 Provider 各挂一次；已绑定的 assistant 组件不再另包 Host Provider。
-    return <CopilotProvider><OperatorProvider><ShellContents key={identity} {...props} /></OperatorProvider></CopilotProvider>;
+    // Shared /agent supplies its exact-capability OperatorProvider in the chat
+    // consumer. Keep the GUI Copilot state, without a second legacy conversation.
+    return <CopilotProvider>{props.agentAvailable && location.pathname === '/agent'
+      ? <RentalShell key={identity} {...props} />
+      : <OperatorProvider><ShellContents key={identity} {...props} /></OperatorProvider>}</CopilotProvider>;
   }
 
   function ShellContents(props: PlatformShellProps) {
@@ -40,6 +44,7 @@ export function createRentalAssistantShell({ assistant, ...options }: RentalAssi
     const currentNavigation = useRef(navigation);
     currentNavigation.current = navigation;
     const location = useLocation();
+    const sharedAgent = Boolean(props.agentAvailable && location.pathname === '/agent');
     const { t } = useLocale();
     const operatorRoute = navigation.routes.aiOperator;
     const originalPath = navigation.originalPath(location.pathname);
@@ -62,10 +67,11 @@ export function createRentalAssistantShell({ assistant, ...options }: RentalAssi
       { title: <WorkspaceBreadcrumbCurrent>{t("对话")}</WorkspaceBreadcrumbCurrent> },
     ];
 
-    return <RentalShell {...props} layout={{
+    return <RentalShell {...props} layout={sharedAgent ? props.layout : {
       ...props.layout,
       navigation: aiMode ? ({ query }) => <AiOperatorNavigation query={query} /> : props.layout?.navigation,
-      sidebarExtra: canUseOperator ? ({ resetSearch, onNavigate }) => <OperatorModeSwitch ai={aiMode} onChange={next => {
+      sidebarExtra: props.layout?.sidebarExtra,
+      sidebarFooter: props.agentAvailable ? props.layout?.sidebarFooter : canUseOperator ? ({ resetSearch, onNavigate }) => <OperatorModeSwitch ai={aiMode} onChange={next => {
         const current = currentNavigation.current;
         const agent = current.routes.aiOperator;
         const agentTarget = agent && resolveAllowed(agent.path);

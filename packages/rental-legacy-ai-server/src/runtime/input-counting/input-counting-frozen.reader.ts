@@ -11,7 +11,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { AI_TOOL_DRAFT_VERSION, type AiExecutionContext } from '@rental-os/shared';
 import { aiTaskAccessFromContext, AiTaskRepositoryError } from '../ai-task.repository';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import { parseTaskModelInput, taskModelFingerprint, taskModelIdentity, taskModelPolicy,
+import { parseTaskModelInput, taskModelFingerprint, taskModelIdentity, taskModelPolicy, taskModelStreamOwner,
   TASK_TEXT_MODEL_TOOL, type TaskModelPolicy } from '../model-input/task-model-input';
 import type { CountTokensFrozenInvocation } from './input-count-tokens.service';
 
@@ -64,7 +64,7 @@ export class InputCountingFrozenInputReader {
     const invocation = structuredClone(await this.dependencies.db.aiGatewayInvocation.findUnique({ where: {
       scopeId_callId: { scopeId: parsed.data.scopeId, callId: parsed.data.callId } }, select: invocationSelect }));
     if (!invocation || invocation.callId !== parsed.data.callId || invocation.scopeId !== parsed.data.scopeId
-      || invocation.mode !== 'invoke' || invocation.stepFingerprint !== invocation.intentHash) throw denied();
+      || invocation.stepFingerprint !== invocation.intentHash) throw denied();
     const context = this.context(await this.dependencies.execution.authorize(invocation.taskId));
     const actorId = (context as { actor: { userId: string } }).actor.userId;
     if (actorId !== parsed.data.actorId || invocation.actorId !== actorId) throw denied();
@@ -82,7 +82,8 @@ export class InputCountingFrozenInputReader {
     if (!saved || saved.id !== step.inputRef || saved.fingerprint !== step.requestFingerprint
       || !(saved.expiresAt instanceof Date) || saved.expiresAt <= this.clock()) throw unavailable();
     const frozen = parseTaskModelInput(saved.payload, this.policy);
-    if (taskModelFingerprint(frozen, this.policy) !== invocation.intentHash
+    if (frozen.mode !== invocation.mode || frozen.mode === 'stream' && !taskModelStreamOwner(context)
+      || taskModelFingerprint(frozen, this.policy) !== invocation.intentHash
       || frozen.identityHash !== taskModelIdentity(context)
       || frozen.priceVersion !== invocation.priceVersion
       || requestFingerprint(frozen.configuration) !== invocation.configurationHash

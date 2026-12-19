@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "./contracts";
-import { multimodalNative } from "./mysql";
+import { multimodalNative } from "./postgres";
 import type { MultimodalRepository } from "./service";
 import { CommunicationEvent } from "./communications/contracts";
 import { communicationEvents } from "./communications/event-declarations";

@@ -16,7 +16,7 @@
 | [HTTP 政策](platform-tools-http-policy.ts) | 两个原权限、五个原路径及租户 audience 边界 |
 | [OpenAPI 字段](platform-tools-openapi.ts) | 宿主组合需要的请求与响应 schema |
 
-原 [PlatformService](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/platform/platform.service.ts) 的 MySQL 分支委托五个同名公共方法。`listDictionaries(defaults?)` 与 `listNumberRules(defaults?)` 允许可信 Rental 适配传入原默认资料，其他方法的原请求及结果保持。原 [Controller](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/platform/platform.controller.ts) 保留窄入口，独立公共宿主注册本模块 Controller，各组合按实际装配选择唯一 HTTP 执行者。宿主通过原 `PLATFORM_AUTH_DATA_STORE` 注入相同数据库。[公共页面](../../../../platform-admin/src/features/platform-tools/README.md)
+历史 `46db0945` 的 [PlatformService](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/platform/platform.service.ts) 的 MySQL 8.4 分支（已归档）委托五个同名公共方法。`listDictionaries(defaults?)` 与 `listNumberRules(defaults?)` 允许可信 Rental 适配传入原默认资料，其他方法的原请求及结果保持。原 [Controller](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/platform/platform.controller.ts) 保留窄入口，独立公共宿主注册本模块 Controller，各组合按实际装配选择唯一 HTTP 执行者。宿主通过原 `PLATFORM_AUTH_DATA_STORE` 注入相同数据库。[公共页面](../../../../platform-admin/src/features/platform-tools/README.md)
 
 原三个默认字典和五条默认编号含租赁业务语义，继续留在 Rental 适配及初始化来源。零 Core 公共缺省为空。仓库搜索中，五个方法的业务入口均经原平台 Controller，未发现 Rental 订单或合同服务调用此取号器。现有业务自己的编号算法继续由原领域负责。[原默认资料](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/platform/platform.service.ts) · [原初始化](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/prisma/seed.ts)
 
@@ -34,7 +34,7 @@
 
 定向验证复用原离线守卫、类型检查器和主体/事务 fixture，通过短 stdin 执行，临时目录集中到本树 `output/.tmp` 并由退出清理释放。正常与拒绝范围覆盖当前租户、原格式、正规化、并发递增、规则保存、历史生效行/草稿/JSON、审计与撤权回滚、DTO 及 HTTP 声明。[项目验证规则](../../../../../AGENTS.md#修改验证与交付)
 
-fixture 中的事务与锁用于验证参加者调用及提交边界。真实 MySQL 锁竞争、HTTP、浏览器和完整组合运行由专项原验收入口接续。[公开 Core 接入指南](../../../../core-contracts/README.md)
+fixture 中的事务与锁用于验证参加者调用及提交边界。真实 PostgreSQL 17 锁竞争、HTTP、浏览器和完整组合运行由专项原验收入口接续。[公开 Core 接入指南](../../../../core-contracts/README.md)
 
 ## 筛选预设
 
@@ -56,7 +56,7 @@ fixture 中的事务与锁用于验证参加者调用及提交边界。真实 My
 
 ### 宿主接入
 
-宿主将 `PlatformFilterPresetDatabase` 合入同一公共数据库端口，沿已有 `PLATFORM_AUTH_DATA_STORE` 注入实例，并注册 `PlatformFilterPresetService` 与 `PlatformFilterPresetController`。原组合的 `PlatformService` MySQL 分支经 `PlatformRepository` 将四个同名方法委托给该实例，原演示内存适配继续由原宿主管理。原根模块登记唯一公共服务，使用同一 `PrismaService`，各组合选择一个实际 HTTP Controller，保留原客户端入口。[公共装配](../../platform-server.module.ts) · [原根装配](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/application-services.module.ts) · [原平台服务](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/platform/platform.service.ts) · [实际客户端](../../../../platform-admin/src/features/platform-tools/client.ts)
+宿主将 `PlatformFilterPresetDatabase` 合入同一公共数据库端口，沿已有 `PLATFORM_AUTH_DATA_STORE` 注入实例，并注册 `PlatformFilterPresetService` 与 `PlatformFilterPresetController`。历史 `46db0945` 组合的 `PlatformService` MySQL 8.4 分支（已归档）经 `PlatformRepository` 将四个同名方法委托给该实例，原演示内存适配继续由原宿主管理。原根模块登记唯一公共服务，使用同一 `PrismaService`，各组合选择一个实际 HTTP Controller，保留原客户端入口。[公共装配](../../platform-server.module.ts) · [原根装配](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/application-services.module.ts) · [原平台服务](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/platform/platform.service.ts) · [实际客户端](../../../../platform-admin/src/features/platform-tools/client.ts)
 
 公共政策聚合合入 `PLATFORM_FILTER_PRESET_HTTP_OPERATIONS`，正式 tools 出口暴露服务、Controller、DTO、存储类型、受控登记和 OpenAPI 工厂。四个原操作和新增范围目录都使用原自助 `self`，服务继续核当前 operator 会话并拒绝 SaaS 身份。公共 Guard 的默认拒绝要求方法和路径准确登记。原组合保留 filter-presets 的已登录自助白名单，独立宿主经同一 Guard/ALS 与公共主体围栏进入。[公共政策](../../platform-http-policy.ts) · [公共 Guard](../../platform-auth.guard.ts) · [现有模块出口](index.ts)
 
@@ -67,8 +67,8 @@ fixture 中的事务与锁用于验证参加者调用及提交边界。真实 My
 
 [工单声明](../../../../example-tickets-core/src/server.ts)与[实际工单宿主](../../../../../apps/example-tickets-api/src/app.module.ts)提供完整装配例子。登记只提供租户内共享 UI 偏好，不注册业务路由、不授予 Core/成员权限，也不能读取业务数据；业务页面的实际查询仍走各自原授权。停用或移除贡献不会删除历史预设；无 scope 的列表、按原 ID 设默认和删除继续保留历史处理语义。
 
-GET `/platform/filter-presets` 的 tenantId/scopeKey 在 query。POST 同路径使用保存 DTO。PUT `/platform/filter-presets/:id/default` 的可选 operator 在 body。DELETE `/platform/filter-presets/:id` 的可选 operator 在 query，返回原 id/deleted。公共与原组合均消费同一服务；原 MySQL 适配缺少该服务时明确拒绝，不回退到演示内存。
+GET `/platform/filter-presets` 的 tenantId/scopeKey 在 query。POST 同路径使用保存 DTO。PUT `/platform/filter-presets/:id/default` 的可选 operator 在 body。DELETE `/platform/filter-presets/:id` 的可选 operator 在 query，返回原 id/deleted。公共与原组合均消费同一服务；SQL 适配缺少该服务时明确拒绝，不回退到演示内存。
 
 实际后台客户端复用这四条路径，默认和删除对原 ID 编码，operator 分别进入 body 与 query。三个写方法均沿原客户端设置 `retryAuthentication: false`，读取继续支持原会话刷新。工具页的预设管理沿已登录租户身份，页面导航继续沿原工具可见条件。[页面](../../../../platform-admin/src/features/platform-tools/PlatformToolsPage.tsx) · [可见条件](../../../../platform-admin/src/features/platform-tools/platformToolsAccess.ts)
 
-定向验证使用原源码加载器、公共主体/事务的明确内存 fixture 和短 stdin，核原算法、当前租户、真实 DTO/Controller 元数据与失败回滚。必要类型沿所选公共 40 模型的原检查器，同时核真实 PrismaClient/TransactionClient 对存储端口的赋值。真实 MySQL 锁竞争、已部署 HTTP 与原页面交互分别沿实际宿主验收。[源码加载器](../../../../../scripts/controller-sources.cjs) · [所选类型检查器](../../../../../scripts/check-selected-prisma-types.cjs)
+定向验证使用原源码加载器、公共主体/事务的明确内存 fixture 和短 stdin，核原算法、当前租户、真实 DTO/Controller 元数据与失败回滚。必要类型沿所选公共 40 模型的原检查器，同时核真实 PrismaClient/TransactionClient 对存储端口的赋值。真实 PostgreSQL 17 锁竞争、已部署 HTTP 与原页面交互分别沿实际宿主验收。[源码加载器](../../../../../scripts/controller-sources.cjs) · [所选类型检查器](../../../../../scripts/check-selected-prisma-types.cjs)

@@ -15,11 +15,11 @@ export const CrmCustomerHistoryQuerySchema = z.object({
 export type CrmCustomerHistoryQuery = z.infer<typeof CrmCustomerHistoryQuerySchema>;
 export const CrmCustomerHistoryEntrySchema = z.object({
   key: z.string().min(1).max(240), category: CrmHistoryCategorySchema,
-  action: z.enum(["created", "corrected", "revoked", "rescheduled", "completed", "cancelled", "moved", "migrated", "reopened", "won", "lost", "transferred"]),
+  action: z.enum(["created", "corrected", "revoked", "rescheduled", "completed", "cancelled", "moved", "migrated", "reopened", "won", "lost", "transferred", "merged", "archived", "unarchived"]),
   at: instant, recordedAt: instant, recordId: CrmIdSchema, revision: CrmRevisionSchema,
   subject: z.object({ type: z.enum(["customer", "opportunity"]), id: CrmIdSchema }).strict(),
   title: z.string().max(160).optional(), summary: z.string().max(1000).optional(),
-  dueAt: z.string().datetime().optional(), stageName: z.string().max(80).optional()
+  dueAt: z.string().datetime().optional(), stageName: z.string().max(80).optional(), leadConversionId: CrmIdSchema.optional()
 }).strict();
 export type CrmCustomerHistoryEntry = z.infer<typeof CrmCustomerHistoryEntrySchema>;
 export const CrmCustomerHistoryPageSchema = z.object({

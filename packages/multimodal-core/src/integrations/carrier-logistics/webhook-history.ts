@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 同一获权服务连接内的原合同Webhook历史；完整性只说明原引用集合，不说明业务完成。
  * 普通后台另须核原人工及企业连接范围；本文件不建身份/队列/收据，不重投或释放目标配置。 */
 import { z } from "zod";
@@ -54,12 +55,7 @@ export function createCarrierWebhookHistoryReader<Native extends CarrierSourceNa
       from: from.toISOString(), cutoffAt: cutoff.toISOString() }, principal: { ...principal, expiresAt: undefined }, grant });
     let currentProof: string | undefined, windowProof: string | undefined;
     // 不按合同JSON联表过滤：缺源事件必须保留为窗口缺口，不能被JOIN消掉而冒称完整空集合。
-    const windowIn = () => native.$queryRaw<unknown[]>`SELECT d.id,d.tenantId,d.connectionId,d.targetVersion,d.eventId,d.state,d.attempt,
-      d.nextAttemptAt,d.expiresAt,d.payloadHash,d.lastStatus,d.originalReceiptId,d.originalResult,d.finishedAt,d.createdAt,
-      e.fingerprint AS eventFingerprint,e.receiptReference AS sourceReceiptReference,e.state AS sourceState
-      FROM webhook_deliveries d LEFT JOIN automation_events e ON e.tenantId=d.tenantId AND e.id=d.eventId
-      WHERE d.tenantId=${principal.tenantId} AND d.connectionId=${request.connectionId} AND d.createdAt>=${from} AND d.createdAt<${cutoff}
-      ORDER BY d.createdAt,d.id LIMIT 1001`;
+    const windowIn = () => readMultimodalPlatformFact<unknown[]>(native, "integrations.carrier_logistics.webhook_history.1", [principal.tenantId, request.connectionId, from, cutoff]);
     try {
       const current = observe(await read(() => storage.connection(request.connectionId)));
       if (current.serviceId !== principal.serviceId || principal.authentication.kind === "connection"

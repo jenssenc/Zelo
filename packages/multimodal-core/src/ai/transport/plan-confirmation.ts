@@ -13,7 +13,7 @@ import { ProjectPlanSchema, type ProjectPlansReceipt } from "../../transport-pla
 import type { PlansContext, PlansExecution } from "../../transport-plans/ports";
 import { MultimodalTransportPlansService } from "../../transport-plans/service";
 import type { MultimodalRepository } from "../../service";
-import { withMultimodalNative } from "../../mysql";
+import { withMultimodalNative } from "../../postgres";
 import { PlanConfirmInput } from "./contracts";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);

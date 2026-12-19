@@ -11,7 +11,7 @@ import { AI_TASK_TERMINAL_STATUSES_DRAFT } from "@rental-os/platform-contracts/a
 import { AI_PUBLIC_TEXT_SCENE, AI_PUBLIC_WORK_CENTER_PERMISSION } from "@rental-os/platform-contracts/ai-work-center";
 import { createAiAdminHost, type AiAdminHost } from "./host";
 import { PublicWorkCenterSession, type WorkCenterFeedback } from "./work-center/session";
-import { record, records, text, type WorkCenterRecord as Row } from "./work-center/client";
+import { createPublicWorkCenterClient, record, records, text, type WorkCenterRecord as Row } from "./work-center/client";
 import styles from "./work-center/WorkCenter.module.css";
 
 const identity = (runtime: AdminRuntime) => JSON.stringify([runtime.getSession(), runtime.currentSessionEpoch()]);
@@ -57,6 +57,7 @@ function WorkCenter({ host, ...navigation }: PlatformAgentPageProps & { host: Ai
 
   const blocked = state.busy || !!state.pending || state.feedback === "reference_unavailable";
   const conversation = state.conversation, turn = record(conversation?.currentTurn), taskRef = record(turn?.task), task = state.task;
+  const versionCurrent = conversation?.newTurnAvailability === "current_version" && !!text(conversation.capabilityVersion);
   const currentTask = taskRef && task?.taskId === taskRef.taskId && task?.runId === taskRef.runId ? task : null;
   const policy = state.policy, published = policy?.enabled === true && Date.parse(text(policy.expiresAt)) > Date.now();
   const modelReady = state.model?.enabled && state.model.mode === "tenant_managed" && state.model.credentialState === "configured";
@@ -103,6 +104,9 @@ function WorkCenter({ host, ...navigation }: PlatformAgentPageProps & { host: Ai
           {!conversation ? <Empty description={say("选择已有对话，或创建一个新对话", "Select a conversation or create a new one")} /> : <>
             <div className={styles.toolbar}><h2>{say("文本能力校验", "Text verification")}</h2>
               <span className={styles.help}>{time(conversation.createdAt)}</span></div>
+            {!versionCurrent && <Alert type="warning" title={say("请新建对话继续", "Create a new conversation to continue")}
+              description={say("本对话没有当前可用的版本绑定。原请求和结果仍按原权限读取，新请求请在新对话中准备。",
+                "This conversation has no currently available version binding. Existing requests and results remain subject to their original access rules; prepare new requests in a new conversation.")} />}
             {!published && <Alert type="info" title={say(state.policyRead ? "校验能力未发布或已过期" : "发布状态无法读取",
               state.policyRead ? "Verification is unpublished or expired" : "Publication is unavailable")}
               description={say("在下方明确发布本租户的校验政策后，才可准备请求。", "Publish the tenant verification policy below before preparing a request.")} />}
@@ -133,7 +137,7 @@ function WorkCenter({ host, ...navigation }: PlatformAgentPageProps & { host: Ai
               </> : <p>{say("尚未创建任务", "No task created yet")}</p>}
             </div> : <p>{say("本对话尚未准备请求。", "This conversation has no prepared request.")}</p>}
             <div className={styles.toolbar}>
-              {!turn && <ActionButton label={say("准备校验", "Prepare verification")} intent="create" disabled={blocked || !published || !modelReady || conversation.status !== "active"}
+              {!turn && <ActionButton label={say("准备校验", "Prepare verification")} intent="create" disabled={blocked || !versionCurrent || !published || !modelReady || conversation.status !== "active"}
                 successLabel={say("已准备，尚未调用模型", "Prepared; no model call")} onAction={() => write("admit", { ...reference,
                   expectedRevision: conversation.revision, admissionKey: id(), request: { sceneCode: AI_PUBLIC_TEXT_SCENE, input: { capability: "text" } } })} />}
               {turn && !taskRef && turn.creation === "available_for_review" && <ActionButton label={say("创建任务", "Create task")} intent="create" disabled={blocked}
@@ -193,11 +197,34 @@ function OriginalUsage({ result }: { result: Row }) {
   </section>;
 }
 
-export function createPublicAiWorkCenterPage(runtime: AdminRuntime) {
-  const host = createAiAdminHost({ runtime, getSession: () => {
+function publicWorkCenterHost(runtime: AdminRuntime) {
+  return createAiAdminHost({ runtime, getSession: () => {
     const state = runtime.getSession();
     return { ...state, authenticated: state.sessionVerified && Boolean(state.user),
       hasPermission: permission => canManagePublicResource(state.user, "tenant", permission) };
   } });
+}
+
+/** Login navigation observes original records or current preparation settings.
+ * Both branches reuse the verified session; neither starts a task or authorizes execution. */
+export function createPublicAiWorkCenterLanding(runtime: AdminRuntime) {
+  const client = createPublicWorkCenterClient(publicWorkCenterHost(runtime));
+  return Object.freeze({
+    async history(signal: AbortSignal) {
+      const page = await client.consume("list", { draftVersion: version, status: "active", limit: 1, capabilityCode: AI_PUBLIC_TEXT_SCENE }, signal);
+      const items = records(page.items);
+      if (items.length > 1 || items.some(row => row.status !== "active" || row.capabilityCode !== AI_PUBLIC_TEXT_SCENE))
+        throw Error("AI_INVALID_RESPONSE");
+      return items.length === 1;
+    },
+    async preparation(signal: AbortSignal) {
+      const observed = await client.consume("preparation", {}, signal);
+      return observed.state === "available";
+    },
+  });
+}
+
+export function createPublicAiWorkCenterPage(runtime: AdminRuntime) {
+  const host = publicWorkCenterHost(runtime);
   return function PublicAiWorkCenterPage(props: PlatformAgentPageProps) { return <WorkCenter {...props} host={host} />; };
 }

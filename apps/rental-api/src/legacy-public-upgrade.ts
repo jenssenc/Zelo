@@ -2,10 +2,10 @@
  * 260历史须先完成原三DDL；部分追加/失应答只报告原态，不自动重试或补写Prisma账。
  */
 import { createHash } from "node:crypto";
-import { readMysqlHistory, type MysqlHistoryObservation, type MysqlHistoryRow } from "@rental-os/platform-core-host";
-import { mysqlStructureFromMigrations } from "@rental-os/platform-core-host/mysql-structure";
-import { readMysqlPhysicalData } from "@rental-os/platform-core-host/mysql-physical";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import { readPostgresHistory, type PostgresHistoryObservation, type PostgresHistoryRow } from "@rental-os/platform-core-host";
+import { postgresStructureFromMigrations } from "@rental-os/platform-core-host/postgres-structure";
+import { readPostgresPhysicalData } from "@rental-os/platform-core-host/postgres-physical";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 
 const histories = [
   { commit: "b6f25ce9b694c54bc596379f351ff02c8972260c", count: 260,
@@ -36,13 +36,13 @@ const timestamp = (value: unknown): value is string => typeof value === "string"
 const hash = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
 
 /** 输入来自固定采集字段；所有未知/未完成账仍保留为拒绝，不能用数组截断过滤。 */
-export function inspectLegacyRentalHistory(observation: MysqlHistoryObservation) {
+export function inspectLegacyRentalHistory(observation: PostgresHistoryObservation) {
   const p = observation.profile;
-  if (p.length !== 6 || p[0] !== "mysql-history-1" || typeof p[1] !== "string" || !/^8\.4\.\d+(?:[-+][\w.+-]+)?$/u.test(p[1])
-    || p[2] !== 0 || p[3] !== "utf8mb4_unicode_ci" || !["REPEATABLE-READ", "SERIALIZABLE", "READ-COMMITTED"].includes(String(p[4])) || p[5] !== 1)
-    refuse("mysql_profile_changed");
-  const ids = new Set<string>(), originals = new Map<string, MysqlHistoryRow>(), extra = new Map<string, MysqlHistoryRow>();
-  let rollback: MysqlHistoryRow | undefined;
+  if (p.length !== 6 || p[0] !== "postgres-history-1" || typeof p[1] !== "string" || !/^17(?:\.\d+)?(?:[-+][\w.+-]+)?$/u.test(p[1])
+    || p[2] !== 0 || p[3] !== "UTF8" || !["REPEATABLE-READ", "SERIALIZABLE", "READ-COMMITTED"].includes(String(p[4])) || p[5] !== 1)
+    refuse("postgres_profile_changed");
+  const ids = new Set<string>(), originals = new Map<string, PostgresHistoryRow>(), extra = new Map<string, PostgresHistoryRow>();
+  let rollback: PostgresHistoryRow | undefined;
   for (const row of observation.receipts) {
     const [kind, id, name, checksum, started, finished, rolledBack, steps, logs] = row;
     if (row.length !== 9 || kind !== "receipt" || typeof id !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(id)
@@ -103,17 +103,17 @@ export function createLegacyRentalPublicUpgrade(publicFiles: ReadonlyMap<string,
     files.set(`migrations/${item.name}/migration.sql`, Buffer.from(bytes));
     statements.push(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   }
-  const expected = mysqlStructureFromMigrations(statements);
+  const expected = postgresStructureFromMigrations(statements);
   if (expected.length !== seven.size || expected.some(table => !seven.has(table.name))) refuse("public_table_scope_changed");
-  files.set("migrations/migration_lock.toml", Buffer.from('provider = "mysql"\n'));
+  files.set("migrations/migration_lock.toml", Buffer.from('provider = "postgresql"\n'));
   return {
     /** 只给原迁移文件；调用方须另获DDL批准。旧完整initial不进入此Map。 */
     files: () => new Map([...files].map(([file, bytes]) => [file, Buffer.from(bytes)])),
     async read(database: Pick<CoreHostSqlTransaction, "$queryRaw">) {
-      const observation = await readMysqlHistory(database), result = inspectLegacyRentalHistory(observation);
+      const observation = await readPostgresHistory(database), result = inspectLegacyRentalHistory(observation);
       const scopes = await database.$queryRaw<Array<{ count: bigint | number }>>`SELECT COUNT(*) AS count FROM ai_legacy_b02_scopes`;
       if (scopes.length !== 1 || Number(scopes[0].count) !== 0) refuse("unsupported_b02_provenance");
-      if (result.status === "seven_tables_recorded" && !await readMysqlPhysicalData(database, expected, "0.1.0"))
+      if (result.status === "seven_tables_recorded" && !await readPostgresPhysicalData(database, expected, "0.1.0"))
         refuse("public_additions_physical_drift");
       return result;
     }

@@ -2,11 +2,13 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
 import { EnterpriseSchema, PlatformId } from "../../enterprise-contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import { decodeMultimodalOperationIndex, saveMultimodalOperationIndex, type MultimodalOperationIndexRow } from "../../operation-index";
 import { SettlementId } from "../contracts";
 import { StatementDisputeReceipt, StoredStatementDisputeReceipt, type StatementDisputeRecord } from "./contracts";
 import { assertStatementDisputeReceipt, disputeConflict } from "./integrity";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 /** 根原号查询使用本域独立别名，避免与其他LEFT JOIN的收据列混合。 */
 export interface StatementDisputeReceiptRow extends MultimodalOperationIndexRow {
@@ -54,16 +56,16 @@ export function createStatementDisputeOperations(tx: MultimodalSqlTransaction, t
   return {
     async operation(operationId: string): Promise<{ status: "absent" | "other" } | { status: "recorded"; receipt: StoredStatementDisputeReceipt }> {
       SettlementId.parse(operationId);
-      const rows = await tx.$queryRaw<StatementDisputeReceiptRow[]>`SELECT original.tenant_id AS operationTenantId,original.operation_id AS operationId,
-        original.actor_id AS actorId,original.request_sha256 AS fingerprint,original.enterprise_id AS enterpriseId,
-        original.enterprise_snapshot AS result,original.storage_kind AS storageKind,
-        receipt.tenant_id AS statementDisputeTenantId,receipt.operation_id AS statementDisputeOperationId,
-        receipt.enterprise_id AS statementDisputeEnterpriseId,receipt.statement_id AS statementDisputeStatementId,
-        receipt.revision AS statementDisputeRevision,receipt.action AS statementDisputeAction,receipt.audience AS statementDisputeAudience,
-        receipt.recorded_at AS statementDisputeRecordedAt,receipt.schema_version AS statementDisputeSchemaVersion,receipt.result_json AS statementDisputeResult
-        FROM multimodal_operation_index original LEFT JOIN multimodal_statement_review_receipts receipt
+      const rows = await tx.$queryRaw<StatementDisputeReceiptRow[]>(mmSql`SELECT original.tenant_id AS "operationTenantId",original.operation_id AS "operationId",
+        original.actor_id AS "actorId",original.request_sha256 AS fingerprint,original.enterprise_id AS "enterpriseId",
+        original.enterprise_snapshot AS result,original.storage_kind AS "storageKind",
+        receipt.tenant_id AS "statementDisputeTenantId",receipt.operation_id AS "statementDisputeOperationId",
+        receipt.enterprise_id AS "statementDisputeEnterpriseId",receipt.statement_id AS "statementDisputeStatementId",
+        receipt.revision AS "statementDisputeRevision",receipt.action AS "statementDisputeAction",receipt.audience AS "statementDisputeAudience",
+        receipt.recorded_at AS "statementDisputeRecordedAt",receipt.schema_version AS "statementDisputeSchemaVersion",receipt.result_json AS "statementDisputeResult"
+        FROM "multimodal_operation_index" original LEFT JOIN "multimodal_statement_review_receipts" receipt
           ON receipt.tenant_id=original.tenant_id AND receipt.operation_id=original.operation_id
-        WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`;
+        WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`);
       if (rows.length > 1) disputeConflict("原逐行对账操作号重复");
       if (!rows.length) return { status: "absent" };
       const receipt = decodeIndependentStatementDisputeReceipt(tenantId, operationId, rows[0]);
@@ -77,10 +79,10 @@ export function createStatementDisputeOperations(tx: MultimodalSqlTransaction, t
       if (requestFingerprint(record) !== requestFingerprint(receipt.record)) disputeConflict("原逐行对账收据内容不一致");
       await saveMultimodalOperationIndex(tx, tenantId, "statement_dispute", { operationId: stored.operationId, actorId: stored.actorId,
         fingerprint: stored.fingerprint, enterpriseId: stored.enterpriseId, enterprise });
-      const saved = await tx.$executeRaw`INSERT INTO multimodal_statement_review_receipts
+      const saved = await tx.$executeRaw(mmSql`INSERT INTO "multimodal_statement_review_receipts"
         (tenant_id,enterprise_id,operation_id,statement_id,revision,action,audience,schema_version,recorded_at,result_json)
         VALUES (${tenantId},${stored.enterpriseId},${stored.operationId},${record.id},${record.revision},${stored.action},${stored.audience},${1},
-          ${new Date(record.updatedAt)},${JSON.stringify(receipt)})`;
+          ${new Date(record.updatedAt)},CAST(${JSON.stringify(receipt)} AS JSONB))`);
       if (saved !== 1) disputeConflict("逐行对账独立收据未完整保存");
       await audit(stored);
     }

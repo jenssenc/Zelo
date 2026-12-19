@@ -5,16 +5,14 @@ import { motionTokens } from "@/lib/motion-tokens";
 import { usePrefersReducedMotion } from "../../lib/usePrefersReducedMotion";
 import classes from "./roles-source/classes.json";
 
-export function PermissionToggle({ state, label, locked, disabled, dirty, delay = 0, onToggle, ...navigation }: {
+export function PermissionToggle({ state, label, locked, disabled, dirty, delay = 0, reduced, onToggle, ...navigation }: {
+  reduced: boolean;
   state: "on" | "off" | "mixed"; label: string; locked?: boolean; disabled?: boolean; dirty?: boolean; delay?: number; onToggle: () => void;
 } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick" | "aria-label" | "disabled">) {
-  const reduced = usePrefersReducedMotion();
   const [box, animate] = useAnimate();
   const wait = reduced ? 0 : delay;
-  const markTransition = reduced ? { duration: 0 } : {
-    pathLength: { duration: motionTokens.duration.fast, ease: motionTokens.ease.enter, delay: wait },
-    opacity: { duration: motionTokens.duration.instant, delay: wait },
-  };
+  // Native SVG dash transitions keep the same paths and stagger, without
+  // mounting two independent motion controllers for every read-only cell.
   // The source's locked-owner style implies a grant. A temporarily disabled
   // peer role must keep its actual checked, unchecked or mixed appearance.
   return <button {...navigation} type="button" role={navigation.role ?? "switch"} aria-checked={state === "mixed" ? "mixed" : state === "on"}
@@ -28,8 +26,8 @@ export function PermissionToggle({ state, label, locked, disabled, dirty, delay 
       onToggle();
     }}>
     <span ref={box} className={classes.box}><svg className={classes.mark} viewBox="0 0 16 16" aria-hidden="true">
-      <motion.path d="M4.25 8.4 6.9 10.9 11.75 5.4" initial={false} animate={{ pathLength: Number(state === "on"), opacity: Number(state === "on") }} transition={markTransition} />
-      <motion.path d="M5 8h6" initial={false} animate={{ pathLength: Number(state === "mixed"), opacity: Number(state === "mixed") }} transition={markTransition} />
+      <path d="M4.25 8.4 6.9 10.9 11.75 5.4" pathLength={1} strokeDasharray="1" strokeDashoffset={state === "on" ? 0 : 1} opacity={Number(state === "on")} />
+      <path d="M5 8h6" pathLength={1} strokeDasharray="1" strokeDashoffset={state === "mixed" ? 0 : 1} opacity={Number(state === "mixed")} />
     </svg></span>
     <AnimatePresence initial={false}>{dirty && <motion.span className={classes.dirty} aria-hidden="true"
       initial={{ opacity: 0, scale: .3 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: .3 }}

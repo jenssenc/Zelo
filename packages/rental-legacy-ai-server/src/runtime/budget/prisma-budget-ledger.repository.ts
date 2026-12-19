@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { AiUsageSettingsDraft } from '@rental-os/platform-contracts/ai-usage';
 import { BudgetError, type BudgetPolicy, type BudgetPolicyKey, type BudgetQuote, type BudgetRecord, type BudgetReserveCommand, type BudgetRevalidate, type BudgetTransactionRepository, type BudgetUsageEvidence } from './budget.ports';
@@ -12,6 +13,8 @@ import { assertBudgetSettingsPermit, validateBudgetSettings } from './budget-set
 import { assertTaskMoneyLimit } from './task-money-limit';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { aiPersistenceScopeColumns } from '../persistence-scope';
+import { assertOriginalGuiStepDispatchIn } from '../task-gui-step-guard';
+import { AiTaskRepositoryError } from '../task-persistence.repository';
 import type { BudgetSettingsOperation } from './budget.ports';
 import { checkedSettingsOperation, budgetSettingsReceiptSchema, settingsOperationId,
   platformBudgetOperationWhere, platformBudgetReceiptSchema } from './budget-settings-operation';
@@ -270,7 +273,7 @@ export class PrismaBudgetLedgerRepository implements BudgetTransactionRepository
       await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${scopeId} FOR UPDATE`);
     } else {
       const { scopeKey } = aiPersistenceScopeColumns({ kind: 'tenant', tenantId });
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE scopeKey = ${scopeKey} AND kind = 'TENANT' FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE "scopeKey" = ${scopeKey} AND kind = 'tenant' FOR UPDATE`);
     }
   }
 
@@ -286,7 +289,7 @@ export class PrismaBudgetLedgerRepository implements BudgetTransactionRepository
     for (const key of ordered) {
       const supplemental = optional.includes(key);
       if (supplemental) await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_budget_policies
-        WHERE scopeId = ${key.scopeId} AND scopeKind = ${key.scopeKind} AND sceneCode = ${key.sceneCode} FOR UPDATE`);
+        WHERE "scopeId" = ${key.scopeId} AND "scopeKind"::text = ${key.scopeKind.toLowerCase()} AND "sceneCode" = ${key.sceneCode} FOR UPDATE`);
       const found = structuredClone(await tx.aiBudgetPolicy.findUnique({ where: { scopeId_scopeKind_sceneCode: policyWhere(key) }, select: { id: true, scopeId: true, scopeKind: true, sceneCode: true, configRevision: true, settingsJson: true } }));
       if (!found && supplemental) continue;
       if (!found) throw new BudgetError('UNAVAILABLE');
@@ -595,6 +598,24 @@ const originalWork = async () => {
         const now = this.clock();
         if (!(now instanceof Date) || !Number.isFinite(now.getTime()) || current.status !== 'reserved' || current.dispatched
           || current.expiresAt <= now) throw new BudgetError('UNAVAILABLE');
+        const { scope, stepId, runId } = current.association;
+        if (hasRentalBusinessTenantFence() && scope.kind === 'workspace') {
+          const step = await tx.aiStep.findFirst({ where: { id: stepId, runId, scopeId: current.scopeId }, select: { taskId: true } });
+          const task = step && await tx.aiTask.findFirst({ where: { id: step.taskId, scopeId: current.scopeId, ownerId: current.actorId,
+            scopeKind: 'WORKSPACE', scope: { is: { kind: 'WORKSPACE', tenantId: scope.tenantId, workspaceId: scope.workspaceId } } },
+            select: { id: true, scopeId: true, ownerKind: true, audience: true } });
+          if (!task) throw new BudgetError('FORBIDDEN');
+          if (task.ownerKind === 'USER' && task.audience === 'OPERATOR') {
+            // The original ledger's dispatch stamp is the handoff to the
+            // provider. Compare control before committing that stamp, while
+            // the same Task lock also excludes a concurrent control change.
+            try { await assertOriginalGuiStepDispatchIn(tx, task, scope.tenantId, current.actorId); }
+            catch (error) {
+              if (error instanceof AiTaskRepositoryError && error.code === 'AI_ACCESS_DENIED') throw new BudgetError('FORBIDDEN');
+              throw error;
+            }
+          }
+        }
         if (current.reserved.unit === 'money') await assertTaskMoneyLimit(tx, {
           association: current.association, actorId: current.actorId, sceneCode: current.sceneCode,
           consumerScope: { scopeId: current.scopeId, scopeKind: current.scopeKind, sceneCode: current.sceneCode },

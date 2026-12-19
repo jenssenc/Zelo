@@ -1,3 +1,4 @@
+import { rethrowMultimodalPostgresFailure } from "../../postgres-errors";
 /** 普通企业商户管理参加原Core事务；核验来自原权威，保存依据字符串不能把草稿自授为真实商户。 */
 import { randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
@@ -46,7 +47,7 @@ export class MultimodalPaymentIntegrationService<Native> {
       if (requestFingerprint(value.verification) !== requestFingerprint(verified.verification)) reasons.push("商户核验版本已变化");
       const settings = await this.configurations.currentIn(context, value);
       if (!this.sources.assertCallbackRouteIn) reasons.push("本Core支付回调注册尚未接入"); else await this.sources.assertCallbackRouteIn(context, value, settings);
-    } catch { reasons.push("当前主体、账户、商户依据或底座配置未通过核验"); }
+    } catch (error) { rethrowMultimodalPostgresFailure(error); reasons.push("当前主体、账户、商户依据或底座配置未通过核验"); }
     if (!this.sources.applyObservationIn) reasons.push("原付款结果同事务参加者尚未接入");
     if (!this.dispatchFence || this.dispatchFence.contract !== "payment-configuration-dispatch-fence-v1") reasons.push("底座安全发送配置版本围栏尚未接入");
     if (!this.sources.dispatchReadinessIn) reasons.push("原作业提交接点尚未接入");

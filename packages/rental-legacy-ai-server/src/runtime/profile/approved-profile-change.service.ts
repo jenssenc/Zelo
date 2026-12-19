@@ -4,12 +4,14 @@
  * phone, enterprise relation, notification update or approval is synthesized. */
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
+import { hasRentalBusinessTenantFence, lockRentalBusinessTenant } from '@rental-os/rental-core/postgres-business-fence';
+import { holdAiTaskDeploymentAdmission } from '../task-transaction-authority';
 import type { Prisma, CustomerApprovedProfileChange, CustomerApprovedProfileOperation } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { PrismaService } from '../rental-adapters/prisma.service';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import { SharedCustomerRepository } from '@rental-os/rental-core/mysql-customer-master';
+import { SharedCustomerRepository } from '@rental-os/rental-core/postgres-customer-master';
 import { ApprovedProfileRouteAuthority, type ApprovedProfileActor } from './approved-profile-route.authority';
 import { ApprovedProfileResultUnknownError, type ApprovedProfileBinding, type ApprovedProfileParticipant,
   type ApprovedProfileOperationReceipt } from './approved-profile-change.ports';
@@ -58,9 +60,13 @@ export class ApprovedProfileChangeService {
     return row;
   }
   private async lock(actor: ApprovedProfileActor, customerId: string, tx: Prisma.TransactionClient) {
+    if (hasRentalBusinessTenantFence()) {
+      await lockRentalBusinessTenant(tx, actor.tenantId);
+      await holdAiTaskDeploymentAdmission(tx, 'new_work');
+    }
     // All ordinary writers use the same customer row. The name CAS still
     // checks its real revision; this mutex is not an authorization substitute.
-    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM customer_profiles WHERE tenantId = ${actor.tenantId} AND id = ${customerId} FOR UPDATE`);
+    await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM customer_profiles WHERE "tenantId" = ${actor.tenantId} AND id = ${customerId} FOR UPDATE`);
   }
   private verifyChange(row: CustomerApprovedProfileChange, actor: ApprovedProfileActor, customerId: string) {
     if (row.tenantId !== actor.tenantId || row.workspaceId !== actor.workspaceId || row.actorId !== actor.actorId

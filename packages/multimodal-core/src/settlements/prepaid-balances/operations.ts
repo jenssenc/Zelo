@@ -1,12 +1,14 @@
 /** 原operations唯一号及独立预收收据同事务保存；原结果回读不重做结转或重算历史余额。 */
 import { EnterpriseSchema, PlatformId } from "../../enterprise-contracts";
 import { MultimodalError } from "../../contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import { assertLegacyMultimodalOperation, hasIndependentMultimodalOperation, saveMultimodalOperationIndex } from "../../operation-index";
 import { PrepaidReceipt, PrepaidAction } from "./contracts";
 import type { PrepaidOperations, StoredPrepaidReceipt } from "./ports";
 import { assertPrepaidIntegrity, prepaidConflict } from "./integrity";
 import { moneyCents } from "../ledger";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 export interface PrepaidReceiptRow {
   actorId: string; fingerprint: string; enterpriseId: string | null; enterprise: unknown;
@@ -48,13 +50,13 @@ export function createPrepaidOperations(tx: MultimodalSqlTransaction, tenantId: 
   if (!tx || "$transaction" in tx) throw new MultimodalError("denied", "预收收据只能参加原Native事务");
   return {
     async operation(id) {
-      const rows = await tx.$queryRaw<PrepaidReceiptRow[]>`SELECT operation_row.actor_id AS actorId,operation_row.fingerprint,
-        operation_row.enterprise_id AS enterpriseId,operation_row.result AS enterprise,
-        receipt_row.operation_id AS receiptOperationId,receipt_row.enterprise_id AS receiptEnterpriseId,receipt_row.carryover_id AS carryoverId,
-        receipt_row.carryover_revision AS carryoverRevision,receipt_row.action,receipt_row.audience,receipt_row.schema_version AS schemaVersion,
-        receipt_row.recorded_at AS recordedAt,receipt_row.result_json AS receipt FROM multimodal_operations operation_row
-        LEFT JOIN multimodal_prepaid_receipts receipt_row ON receipt_row.tenant_id=operation_row.tenant_id AND receipt_row.operation_id=operation_row.operation_id
-        WHERE operation_row.tenant_id=${tenantId} AND operation_row.operation_id=${id}`;
+      const rows = await tx.$queryRaw<PrepaidReceiptRow[]>(mmSql`SELECT operation_row.actor_id AS "actorId",operation_row.fingerprint,
+        operation_row.enterprise_id AS "enterpriseId",operation_row.result AS enterprise,
+        receipt_row.operation_id AS "receiptOperationId",receipt_row.enterprise_id AS "receiptEnterpriseId",receipt_row.carryover_id AS "carryoverId",
+        receipt_row.carryover_revision AS "carryoverRevision",receipt_row.action,receipt_row.audience,receipt_row.schema_version AS "schemaVersion",
+        receipt_row.recorded_at AS "recordedAt",receipt_row.result_json AS receipt FROM "multimodal_operations" operation_row
+        LEFT JOIN "multimodal_prepaid_receipts" receipt_row ON receipt_row.tenant_id=operation_row.tenant_id AND receipt_row.operation_id=operation_row.operation_id
+        WHERE operation_row.tenant_id=${tenantId} AND operation_row.operation_id=${id}`);
       if (rows.length > 1) throw new Error("原预收操作索引重复");
       if (!rows.length) return { status: await hasIndependentMultimodalOperation(tx, tenantId, id) ? "other" : "absent" };
       await assertLegacyMultimodalOperation(tx, tenantId, id, { actorId: rows[0].actorId, fingerprint: rows[0].fingerprint,
@@ -67,12 +69,12 @@ export function createPrepaidOperations(tx: MultimodalSqlTransaction, tenantId: 
       PrepaidAction.parse(receipt.prepaid.action);
       await saveMultimodalOperationIndex(tx, tenantId, "legacy", { operationId: stored.operationId, actorId: stored.actorId,
         fingerprint: stored.fingerprint, enterpriseId: stored.enterpriseId, enterprise });
-      await tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result)
-        VALUES (${tenantId},${stored.operationId},${stored.actorId},${stored.fingerprint},${enterprise.id},${JSON.stringify(enterprise)})`;
-      await tx.$executeRaw`INSERT INTO multimodal_prepaid_receipts
+      await tx.$executeRaw(mmSql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result)
+        VALUES (${tenantId},${stored.operationId},${stored.actorId},${stored.fingerprint},${enterprise.id},CAST(${JSON.stringify(enterprise)} AS JSONB))`);
+      await tx.$executeRaw(mmSql`INSERT INTO "multimodal_prepaid_receipts"
         (tenant_id,enterprise_id,operation_id,carryover_id,carryover_revision,action,audience,schema_version,recorded_at,result_json)
         VALUES (${tenantId},${enterprise.id},${stored.operationId},${record.id},${record.revision},${receipt.prepaid.action},${stored.audience},${1},
-          ${new Date(record.updatedAt)},${JSON.stringify(receipt)})`;
+          ${new Date(record.updatedAt)},CAST(${JSON.stringify(receipt)} AS JSONB))`);
       await audit(stored);
     }
   };

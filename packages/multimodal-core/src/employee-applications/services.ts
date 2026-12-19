@@ -1,9 +1,9 @@
 /** 员工申请复用原执行器、同事务企业成员和平台人员服务，无单独账号库。 */
-import { multimodalNative, type MultimodalSqlTransaction } from "../mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../postgres";
 import type { MultimodalExecution } from "../service";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { OrganizationContext } from "../enterprise-organization/services";
-import { staffRepository } from "./mysql";
+import { staffRepository } from "./postgres";
 import { StaffPlatformAccess, type StaffPlatform } from "./platform";
 import { StaffApplicationService } from "./service";
 

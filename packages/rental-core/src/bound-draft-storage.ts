@@ -1,9 +1,9 @@
-/** 绑定规则/日历草稿和批准设置的私有MySQL视图。
+/** 绑定规则/日历草稿和批准设置的私有PostgreSQL视图。
  * 只描述本链读取和同一事务；生成模型类型留在该适配层，通用Core合同不依赖ORM。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
-import type { RentalCategoryBindingTransaction } from "./mysql-category-write";
-import type { RentalBusinessService } from "./mysql-business-runtime";
-import type { RentalCoreService } from "./mysql-core-runtime";
+import type { RentalCategoryBindingTransaction } from "./postgres-category-write";
+import type { RentalBusinessService } from "./postgres-business-runtime";
+import type { RentalCoreService } from "./postgres-core-runtime";
 import type { ApprovedSettingsParticipant } from "./approved-settings-ports";
 
 export interface RentalBoundDraftTransactionOptions {

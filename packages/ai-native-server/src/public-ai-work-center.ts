@@ -110,6 +110,8 @@ export class PublicAiTaskCenterController {
   reconcile(@Req() req: Request, @Body() body: unknown) { return respond(this.requests, 'reconcile', req, body); }
   @Post(operations.result[1]) @HttpCode(200) @Header('Cache-Control', 'no-store')
   result(@Req() req: Request, @Body() body: unknown) { return respond(this.requests, 'result', req, body); }
+  @Post(operations.preparation[1]) @HttpCode(200) @Header('Cache-Control', 'no-store')
+  textPreparation(@Req() req: Request, @Body() body: unknown) { return respond(this.requests, 'preparation', req, body); }
   @Post(operations.policy[1]) @HttpCode(200) @Header('Cache-Control', 'no-store')
   textPolicy(@Req() req: Request, @Body() body: unknown) { return respond(this.requests, 'policy', req, body); }
   @Post(operations.savePolicy[1]) @HttpCode(200) @Header('Cache-Control', 'no-store')

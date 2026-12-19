@@ -14,7 +14,7 @@ import { aiTaskRunnerLimitsSchema } from './prisma-task-run-evidence.repository'
 import { aiPersistedPlanToolsSchema, PERSISTED_READONLY_TOOLS, type PersistedTaskInputTool } from './prisma-task-plan-input.source';
 import { TASK_TEXT_MODEL_TOOL, TASK_IMAGE_MODEL_TOOL, TASK_AUDIO_MODEL_TOOL } from '../model-input/task-model-input';
 import { TEXT_CAPABILITY_PROBE_TOOL } from '../text-capability-probe';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { ModelGatewayError } from '../model-gateway.ports';
 import { beginTenantModelConfigurationTransaction, type TenantModelConfigurationTransactionParticipant } from '../tenant-model-config-transactions';
 
@@ -127,7 +127,7 @@ export class PrismaTaskPlanPolicyRepository {
     if (!this.audit || typeof this.db.operationLog?.findMany !== 'function') throw unavailable();
     const before = await this.access();
     const read = () => this.db.operationLog!.findMany({ where: { ...before.manager, action: 'ai_task_plan_policy_changed',
-      detail: { path: '$.scopeId', equals: before.key.scopeId } }, orderBy: { createdAt: 'desc' }, take: 101 });
+      detail: { path: ["scopeId"], equals: before.key.scopeId } }, orderBy: { createdAt: 'desc' }, take: 101 });
     const rows = await read();
     if (rows.length > 100) throw unavailable();
     const candidates = rows.filter(row => {
@@ -173,7 +173,7 @@ export class PrismaTaskPlanPolicyRepository {
         // Scope exists even on first create, so absent policy rows still have a
         // stable lock owner. Existing input publication locks policy afterwards.
         await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${before.key.scopeId} FOR UPDATE`);
-        await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE scopeId = ${before.key.scopeId} AND sceneCode = ${before.key.sceneCode} AND sceneVersion = ${before.key.sceneVersion} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE "scopeId" = ${before.key.scopeId} AND "sceneCode" = ${before.key.sceneCode} AND "sceneVersion" = ${before.key.sceneVersion} FOR UPDATE`);
         if ((await this.access()).binding !== before.binding) throw denied();
         const current = await tx.aiTaskPlanPolicy.findFirst({ where: before.key });
         if (current && Object.entries(before.key).some(([key, value]) => current[key as keyof typeof current] !== value)) throw denied();

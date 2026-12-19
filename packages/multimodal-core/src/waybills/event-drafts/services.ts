@@ -1,7 +1,7 @@
 /** 子域只创建原物流材料与提交服务；仓储、权限、Native及原发到参加者由中心供给。 */
 import type { MultimodalWaybillsService } from "../service";
 import type { TransportEventDraftExecution } from "./ports";
-import { transportEventDraftOperationStorage } from "./mysql";
+import { transportEventDraftOperationStorage } from "./postgres";
 import { MultimodalTransportEventDraftService } from "./service";
 import { TransportEventDraftSubmissions } from "./submission";
 

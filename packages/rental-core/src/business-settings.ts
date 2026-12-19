@@ -1,7 +1,7 @@
 /** 当前经营设置的既有品类兼容投影；不补造持久配置，不用于历史重算。
  * 报价提交复核与Core读取复用同一投影，避免R0与营运端的旧字段语义分叉。 */
 import type { RentalCategoryDefinition, TenantRentalBusinessSettings } from './contracts';
-import type { RentalOpeningConfigurationFacts } from './mysql-core-configuration';
+import type { RentalOpeningConfigurationFacts } from './postgres-core-configuration';
 
 export function normalizeBusinessOptionsForCategory(
   settings: RentalOpeningConfigurationFacts['settings'], definition: RentalCategoryDefinition

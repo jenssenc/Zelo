@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 
 module.exports = function registerCases({ test, fixture, sourceModule, loadPackage, lock, source }) {
   const { composeRentalCoreSessionReader } = sourceModule('core-session');
-  const { RentalWorkspaceUnavailableError } = sourceModule('mysql-workspace-principal');
+  const { RentalWorkspaceUnavailableError } = sourceModule('postgres-workspace-principal');
   const { composePlatformCoreSessionReader } = loadPackage('@rental-os/platform-core-host');
   const { createCoreDeployedCatalogue } = loadPackage('@rental-os/core-host');
   const { createTicketsManifest } = loadPackage('@rental-os/example-tickets-core');

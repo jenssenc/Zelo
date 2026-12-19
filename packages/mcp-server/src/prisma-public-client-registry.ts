@@ -133,7 +133,7 @@ export function createPrismaPublicClientRegistry<Native extends OAuthSqlTransact
     try {
       live(signal); if (!identifier(clientId)) throw fail("invalid");
       const rows = await tx.$queryRaw<{ clientId: string; revision: number; recordJson: unknown }[]>`
-        SELECT clientId, revision, recordJson FROM mcp_oauth_public_clients WHERE clientId = ${clientId} FOR UPDATE`;
+        SELECT "clientId", "revision", "recordJson" FROM "mcp_oauth_public_clients" WHERE "clientId" = ${clientId} FOR UPDATE`;
       live(signal); const selected = selectedRow(rows, ["clientId", "revision", "recordJson"]); if (!selected) return undefined;
       const row = registration(json(selected.recordJson));
       if (row.clientId !== clientId || selected.clientId !== clientId || row.revision !== selected.revision) throw fail("unavailable");
@@ -148,7 +148,7 @@ export function createPrismaPublicClientRegistry<Native extends OAuthSqlTransact
   };
   const operationRow = async (tx: Native, key: string, signal: AbortSignal) => {
     const rows = await tx.$queryRaw<ClientOperationRow[]>`
-      SELECT actorId, clientId, payloadHash, resultJson FROM mcp_oauth_public_client_operations WHERE operationKey = ${key} FOR UPDATE`;
+      SELECT "actorId", "clientId", "payloadHash", "resultJson" FROM "mcp_oauth_public_client_operations" WHERE "operationKey" = ${key} FOR UPDATE`;
     live(signal); return selectedRow(rows, ["actorId", "clientId", "payloadHash", "resultJson"]) as ClientOperationRow | undefined;
   };
   return Object.freeze({
@@ -189,11 +189,11 @@ export function createPrismaPublicClientRegistry<Native extends OAuthSqlTransact
           if ((previous?.revision ?? 0) !== command.expectedRevision) throw fail("conflict");
           await check();
           const changed = previous
-            ? await tx.$executeRaw`UPDATE mcp_oauth_public_clients SET revision = ${candidate.revision}, recordJson = ${JSON.stringify(candidate)} WHERE clientId = ${candidate.clientId} AND revision = ${command.expectedRevision}`
-            : await tx.$executeRaw`INSERT INTO mcp_oauth_public_clients (clientId, revision, recordJson) VALUES (${candidate.clientId}, ${candidate.revision}, ${JSON.stringify(candidate)})`;
+            ? await tx.$executeRaw`UPDATE "mcp_oauth_public_clients" SET "revision" = ${candidate.revision}, "recordJson" = CAST(${JSON.stringify(candidate)} AS JSONB) WHERE "clientId" = ${candidate.clientId} AND "revision" = ${command.expectedRevision}`
+            : await tx.$executeRaw`INSERT INTO "mcp_oauth_public_clients" ("clientId", "revision", "recordJson") VALUES (${candidate.clientId}, ${candidate.revision}, CAST(${JSON.stringify(candidate)} AS JSONB))`;
           live(signal); if (changed !== 1) throw fail("conflict");
           const saved: PublicClientRegistrationReceipt = { state: "saved", operationKey: command.operationKey, registration: candidate };
-          const inserted = await tx.$executeRaw`INSERT INTO mcp_oauth_public_client_operations (operationKey, actorId, clientId, payloadHash, resultJson) VALUES (${command.operationKey}, ${actorId}, ${candidate.clientId}, ${payloadHash}, ${JSON.stringify(saved)})`;
+          const inserted = await tx.$executeRaw`INSERT INTO "mcp_oauth_public_client_operations" ("operationKey", "actorId", "clientId", "payloadHash", "resultJson") VALUES (${command.operationKey}, ${actorId}, ${candidate.clientId}, ${payloadHash}, CAST(${JSON.stringify(saved)} AS JSONB))`;
           live(signal); if (inserted !== 1) throw fail("unavailable");
           await audit!(tx, { actorId, clientId: candidate.clientId, operationKey: command.operationKey, revision: candidate.revision }, signal);
           live(signal); await check(); return saved;

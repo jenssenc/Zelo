@@ -6,7 +6,7 @@ import { AI_EXECUTION_CONTEXT_SCHEMAS, validateAiLeafSchemaValue, type AiExecuti
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { createPublicAiApprovalPersistence, ApprovalEffectSource, HeldApprovalConsumptionInput } from "@rental-os/ai-native-server/approval-persistence";
 import { MultimodalError } from "../../src/contracts";
-import { withMultimodalNative } from "../../src/mysql";
+import { withMultimodalNative } from "../../src/postgres";
 import type { MultimodalRepository } from "../../src/service";
 import { OperationsCasePreview, type OperationsCaseService, type SubmitOperationsCase } from "../../src/reporting/operations-cases";
 export const OriginalOperationsCaseSubmission = OperationsCasePreview.extend({ version: z.literal("multimodal-operations-case-submit-1") }).strict();

@@ -2,7 +2,16 @@
 import { RoleScope, TenantStatus, type CreatePlatformTenantRequest, type SavePlatformSelfProfileRequest,
   type SaveOrganizationRequest, type SaveSystemRoleRequest, type SaveSystemUserRequest, type SystemSecurityBaselineConfig,
   type UpdateTenantRequest, type UpdateTenantStatusRequest, type ResetUserPasswordRequest, type SaveRolePermissionsRequest } from "@rental-os/platform-contracts";
-import { IsArray, IsBoolean, IsEnum, IsIn, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength } from "class-validator";
+import type { AiProviderDirectoryRequest } from "@rental-os/platform-contracts/ai-provider-discovery";
+import { Allow, IsArray, IsBoolean, IsEnum, IsIn, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength } from "class-validator";
+
+/** 保留临时密钥字段；原目录 parser 继续严格校验并返回不含字段值的错误。 */
+export class ProviderDirectoryRequestDto implements AiProviderDirectoryRequest {
+  @Allow() protocol!: AiProviderDirectoryRequest["protocol"];
+  @Allow() baseUrl!: string;
+  @Allow() confirmedUrl!: string;
+  @Allow() apiKey!: string;
+}
 
 export class SaveOrganizationDto implements SaveOrganizationRequest {
   @IsOptional() @IsString() @IsNotEmpty() id?: string;

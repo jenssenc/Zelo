@@ -1,4 +1,5 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Actual original Web Auth + tenant integration permission + admission CAS/audit.
  * SQL/session/role rows and native OperationLog/commit are offline substitutes;
  * no platform/SaaS management, UI/CSRF/API boot or true DB/type proof. */
@@ -47,12 +48,12 @@ function fixture(api) {
     const tx = { ...f.tx, operationLog: { create: async ({ data, select }) => { assert.deepEqual(select, { id: true });
         if (f.failAudit) throw new Error('private audit write failure'); auditRows.push(structuredClone(data));
         audit.push({ actorId: data.userId, revision: data.detail.metadata.revision }); f.afterAudit?.(); return { id: 'original-management-audit-' + (f.auditRows.length + auditRows.length) }; } },
-      async $queryRaw(parts, ...values) { const sql = parts.join('?').replace(/\s+/g, ' ').trim(); f.queries.push({ sql, values }); assert.match(sql, /FOR UPDATE$/);
+      async $queryRaw(parts, ...values) { const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(); f.queries.push({ sql, values }); assert.match(sql, /FOR UPDATE$/);
         if (sql.includes('FROM auth_sessions')) { assert.deepEqual(values, [session.id]); return [{ id: session.id }]; }
         const table = sql.includes('FROM mcp_oauth_admission_operations') ? 'operations' : 'workspaces', key = table === 'operations' ? values[0] : values.join('|');
         return working[table][key] ? [structuredClone(working[table][key])] : [];
       },
-      async $executeRaw(parts, ...values) { const sql = parts.join('?').replace(/\s+/g, ' ').trim();
+      async $executeRaw(parts, ...values) { const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim();
         if (sql.includes('INTO mcp_oauth_workspace_admissions')) { const key = values.slice(0, 3).join('|'); assert.ok(!working.workspaces[key]); working.workspaces[key] = { resource: values[0], tenantId: values[1], workspaceId: values[2], revision: values[3], recordJson: values[4] }; return 1; }
         if (sql.includes('INTO mcp_oauth_admission_operations')) { assert.ok(!working.operations[values[0]]); working.operations[values[0]] = Object.fromEntries(['actorId', 'targetKind', 'resource', 'tenantId', 'workspaceId', 'payloadHash', 'resultJson'].map((k, i) => [k, values[i + 1]])); return 1; }
         throw new Error('Unexpected management fixture write');
@@ -123,7 +124,7 @@ test('SaaS/platform, another space, staff, expired/revoked Web sessions and memo
   assert.equal(await f.readManagement({ action: 'read', target: { ...target, workspaceId: 'other-space' } }), undefined);
   for (const kind of ['saas', 'staff', 'revoked', 'expired', 'password', 'memory', 'mcp-bearer']) {
     const item = fixture(api); item.enableManagement();
-    if (kind === 'saas') item.user.isSaasAdmin = true; if (kind === 'revoked') item.session.revokedAt = new Date(); if (kind === 'password') item.user.mustChangePassword = true; if (kind === 'memory') item.mysql = false;
+    if (kind === 'saas') item.user.isSaasAdmin = true; if (kind === 'revoked') item.session.revokedAt = new Date(); if (kind === 'password') item.user.mustChangePassword = true; if (kind === 'memory') item.postgres = false;
     if (kind === 'expired') item.session.expiresAt = new Date(1);
     if (kind === 'staff') item.payload.aud = 'staff';
     if (['staff', 'mcp-bearer'].includes(kind)) { const browser = kind === 'staff' ? item.browser() : new Request('https://admin.example.invalid/mcp', { headers: { authorization: 'Bearer opaque-mcp-token' } }); item.authorizer = createOriginalMcpWorkspaceManagement(item.auth, item.platform, browser); }

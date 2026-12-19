@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { modelResponseContainsSecret } from './model-response-secret';
 import { normalizeTenantModelBaseUrl } from "./tenant-model-config.service";
 import { ModelAdapterError, ModelGatewayError, modelProtocolRequestSchema, type AdapterStreamEvent, type ModelAdapter, type ModelFeature, type ModelProtocolRequest, type ModelProtocolInvocation } from '@rental-os/platform-server/ai-gateway';
@@ -71,14 +72,34 @@ export class ChatCompletionsProtocolAdapter<Tool = never> implements ModelAdapte
     if (Buffer.byteLength(encoded) > MODEL_REQUEST_BYTES) throw new ModelGatewayError('INVALID_REQUEST');
     return encoded;
   }
+  private generationBody(input: ModelProtocolRequest, selected: ModelProtocolPolicy<Tool>, stream: boolean) {
+    return this.body({ model: input.model, messages: this.messages(input), stream,
+      ...(stream ? { stream_options: { include_usage: true } } : {}), max_completion_tokens: input.maxOutputTokens,
+      ...selected.body(input.features ?? []) });
+  }
+  // A local wire fingerprint is not a count endpoint or a token estimate.
+  // Only a separately certified text bound can use this material for pricing.
+  private wireHash(body: string) {
+    return requestFingerprint({ methodVersion: 'chat-completions-wire-1', protocol: this.provider, body });
+  }
+  inputBoundHash(input: Readonly<ModelProtocolRequest>, stream: boolean) {
+    const request = modelProtocolRequestSchema.parse(structuredClone(input));
+    if (request.features?.some(feature => feature === 'image' || feature === 'audio'))
+      throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
+    return this.wireHash(this.generationBody(request, this.policy.selected(request.features ?? []), stream));
+  }
 
   async *stream(input: ModelProtocolInvocation, credential: string,
     connection?: Readonly<{ baseUrl: string }>): AsyncIterable<AdapterStreamEvent<Tool>> {
     if (!this.transport.postStream) throw new ModelGatewayError("CAPABILITY_UNSUPPORTED");
+    const expectedInputBoundHash = input.expectedInputBoundHash;
     input = this.request(input);
     if (!connection || typeof credential !== 'string' || !/^[\x21-\x7e]{1,8192}$/.test(credential)) throw new ModelGatewayError("CONFIG_INVALID");
     const features = input.features ?? [], selected = this.policy.selected(features);
     if (features.includes('audio')) throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
+    const body = this.generationBody(input, selected, true);
+    if (expectedInputBoundHash !== undefined && this.wireHash(body) !== expectedInputBoundHash)
+      throw new ModelGatewayError('CONFIG_INVALID');
     const baseUrl = normalizeTenantModelBaseUrl(connection.baseUrl), decoder = new ChatCompletionsStream(credential, 1_048_576, selected);
     let headers = false, recorded = false;
     const recordKnownUsage = async () => {
@@ -92,7 +113,7 @@ export class ChatCompletionsProtocolAdapter<Tool = never> implements ModelAdapte
     if (input.signal.aborted) throw new ModelGatewayError("CANCELLED");
     for await (const event of this.transport.postStream({ url: `${baseUrl}/chat/completions`,
       headers: { Authorization: `Bearer ${credential}`, "Content-Type": "application/json" },
-      body: this.body({ model: input.model, messages: this.messages(input), stream: true, stream_options: { include_usage: true }, max_completion_tokens: input.maxOutputTokens, ...selected.body(features) }),
+      body,
       signal: input.signal, maxResponseBytes: 1_048_576, redirects: "error" })) {
       if (event.kind === "headers") {
         if (headers) throw new ModelGatewayError("INVALID_RESPONSE"); headers = true;
@@ -141,9 +162,8 @@ export class ChatCompletionsProtocolAdapter<Tool = never> implements ModelAdapte
     if (features.includes('streaming')) throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
     const selected = this.policy.selected(features);
     const baseUrl = normalizeTenantModelBaseUrl(connection.baseUrl);
-    const body = native ? this.nativeBody(input, native) : this.body({ model: input.model,
-      messages: this.messages(input), stream: false, max_completion_tokens: input.maxOutputTokens, ...selected.body(features) });
-    if (native && expectedInputBoundHash !== undefined && nativeToolResultInputHash(this.provider, body) !== expectedInputBoundHash)
+    const body = native ? this.nativeBody(input, native) : this.generationBody(input, selected, false);
+    if (expectedInputBoundHash !== undefined && (native ? nativeToolResultInputHash(this.provider, body) : this.wireHash(body)) !== expectedInputBoundHash)
       throw new ModelGatewayError('CONFIG_INVALID');
     if (input.signal.aborted) throw new ModelGatewayError("CANCELLED");
     const result = await this.transport.post({ url: `${baseUrl}/chat/completions`,

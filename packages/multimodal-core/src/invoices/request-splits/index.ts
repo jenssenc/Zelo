@@ -2,7 +2,7 @@
 export * from "./contracts";
 export { createInvoiceRequestSplitServices, type InvoiceRequestSplitModuleContext, type InvoiceRequestSplitModuleServices } from "./services";
 export { InvoiceRequestSplitService } from "./service";
-export { MysqlInvoiceRequestSplitRepository } from "./mysql";
+export { PostgresInvoiceRequestSplitRepository } from "./postgres";
 export { createInvoiceRequestSplitOperations, decodeIndependentInvoiceRequestSplitReceipt, type InvoiceRequestSplitReceiptRow } from "./operations";
 export { INVOICE_REQUEST_SPLIT_HTTP, createInvoiceRequestSplitHttpHandlers } from "./http";
 export { invoiceRequestSplitModule } from "./module";

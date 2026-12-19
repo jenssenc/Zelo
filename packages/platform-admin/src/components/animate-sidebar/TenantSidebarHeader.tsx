@@ -3,9 +3,9 @@ import { PanelLeft, Search } from "lucide-react";
 import { useLocale } from "../../app/locale";
 import { SidebarInput, SidebarTrigger, useSidebar } from "./runtime/sidebar";
 
-/** The same logo slot restores the rail; workspace switching stays in its original child. */
-export function TenantSidebarHeader({ workspace, query, onQueryChange }: {
-  workspace: ReactNode; query: string; onQueryChange: (value: string) => void;
+/** The logo slot restores the rail. Only the separate administrative shell keeps menu search. */
+export function TenantSidebarHeader({ workspace, showSearch, query, onQueryChange }: {
+  workspace: ReactNode; showSearch: boolean; query: string; onQueryChange: (value: string) => void;
 }) {
   const { state, isMobile, openMobile, toggleSidebar } = useSidebar(), { t } = useLocale();
   const expanded = isMobile ? openMobile : state === "expanded";
@@ -27,13 +27,13 @@ export function TenantSidebarHeader({ workspace, query, onQueryChange }: {
         <PanelLeft size={16} strokeWidth={1.75} aria-hidden="true" />
       </button>
     </div>
-    <div className="rental-sidebar-search-row">
+    {showSearch && <div className="rental-sidebar-search-row">
       <SidebarInput ref={search} className="rental-sidebar-search-input" type="search" aria-label={t("搜索菜单")}
         inert={collapsed || undefined} aria-hidden={collapsed || undefined} tabIndex={collapsed ? -1 : undefined}
         placeholder={t("搜索菜单")} value={query} onChange={event => onQueryChange(event.target.value)} />
       <button type="button" className="rental-sidebar-search-trigger" aria-label={t("搜索菜单")}
         inert={!collapsed || undefined} aria-hidden={!collapsed || undefined} tabIndex={collapsed ? 0 : -1}
         data-sound="press" onClick={() => { focusSearch.current = true; toggleSidebar(); }}><Search size={16} strokeWidth={1.75} aria-hidden="true" /></button>
-    </div>
+    </div>}
   </>;
 }

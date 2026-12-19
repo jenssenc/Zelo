@@ -2,7 +2,10 @@ import { useRentalTaskCenter } from "./runtime";
 /** Explicit original-ledger, runtime and fault-evidence consumption. Quantities
  * keep their original units/currencies; observations never authorize execution. */
 import { useEffect, useRef, useState } from "react";
-import { AI_TASK_STATUSES_DRAFT, validateAiTaskLifecycleObservationDraft, validateAiTaskFaultObservationDraft,
+import Ajv from 'ajv';
+import addFormats from 'ajv-formats';
+import { AI_TASK_STATUSES_DRAFT, AI_SCENE_REQUEST_DRAFT_SCHEMAS, AI_USAGE_DRAFT_SCHEMAS,
+  validateAiTaskLifecycleObservationDraft, validateAiTaskFaultObservationDraft,
   type AiTaskBudgetUsagePageDraft, type AiTaskBudgetUsageSummaryDraft,
   type AiTaskPerformanceObservationDraft } from "@rental-os/shared";
 import { ActionButton, Alert } from "@rental-os/platform-admin/ui";
@@ -13,6 +16,12 @@ import { TaskOutcomeObservation } from './TaskOutcomeObservation';
 import { TaskFaultObservation } from './TaskFaultObservation';
 
 import { formatUsageQuantity as quantity } from '@rental-os/rental-legacy-ai-admin/source/tenant-model-settings/usage-quantity';
+
+const usageSchema = new Ajv({ strict: true, coerceTypes: false, useDefaults: false, removeAdditional: false });
+addFormats(usageSchema);
+usageSchema.addSchema(AI_USAGE_DRAFT_SCHEMAS.AiUsageQuantityDraft, '#/components/schemas/AiUsageQuantityDraft');
+const validUsagePage = usageSchema.compile<AiTaskBudgetUsagePageDraft>(AI_SCENE_REQUEST_DRAFT_SCHEMAS.AiTaskBudgetUsagePageDraft);
+const usageRowKey = (row: { invocationId: string; callId: string }) => JSON.stringify([row.invocationId, row.callId]);
 
 export function validateTaskUsageSummary(value: AiTaskBudgetUsageSummaryDraft, taskId: string) {
   if (!value || value.taskId !== taskId || value.invocationLimit !== 50 || !Number.isFinite(Date.parse(value.observedAt))
@@ -158,13 +167,12 @@ export function TaskUsageObservation({ taskId, current, onAccessDenied }: { task
       }
       const result = await aiTaskCenterApi.usage(taskId, controller.signal, after);
       if (!same()) return;
-      if (result.taskId !== taskId || !Array.isArray(result.items) || result.items.length > 20
-        || result.coverage !== "page_not_total" || result.totals !== "not_computed"
-        || result.businessExecution !== "not_inferred_from_usage" || result.admission !== "not_granted"
-        || result.nextAfter !== null && (typeof result.nextAfter !== "string" || result.nextAfter.length > 36)
-        || new Set(result.items.map(row => row.invocationId)).size !== result.items.length
-        || result.items.some(row => row.accounting !== "not_recorded" && (row.accounting !== "recorded"
-          || !["reserved", "settled", "released", "pending_reconciliation"].includes(row.status)))) throw Error("AI_RESOURCE_UNAVAILABLE");
+      // One generation invocation may contain its original token-count and
+      // generation reservations. The contract pages 20 invocations / 40 rows;
+      // collapsing both by invocation ID would hide a legitimate ledger entry.
+      if (new TextEncoder().encode(JSON.stringify(result)).length > 131072 || !validUsagePage(result) || result.taskId !== taskId
+        || new Set(result.items.map(row => row.invocationId)).size > 20
+        || new Set(result.items.map(usageRowKey)).size !== result.items.length) throw Error("AI_RESOURCE_UNAVAILABLE");
       setPage({ binding, value: result });
     } catch (failure) {
       if (same()) {
@@ -252,10 +260,11 @@ export function TaskUsageObservation({ taskId, current, onAccessDenied }: { task
     {shownPage && <div aria-live="polite">
       <p>{t("观察时间")}: {formatTimestamp(shownPage.observedAt).value}</p>
       {!shownPage.items.length && <p>{t("本页未观察到调用记录，不能据此判定未派发或费用为零。")}</p>}
-      <dl>{shownPage.items.map(row => <div key={row.invocationId}>
+      <dl>{shownPage.items.map(row => <div key={usageRowKey(row)}>
         <dt>{safeDisplayText(row.callId, 128)}</dt>
         <dd style={{ overflowWrap: "anywhere" }}>{row.accounting === "not_recorded" ? t("账务记录未确认，需按原操作核对。") : <>
           {t(row.status === "settled" ? "已结算" : row.status === "released" ? "原占用已释放" : row.status === "pending_reconciliation" ? "待核对，保留占用" : "已预留，尚未结算")}
+          {" · "}{t('原模型策略')}: {row.modelPolicy.mode === 'tenant_managed' ? safeDisplayText(row.modelPolicy.model, 256) : t('组织托管服务')}
           {" · "}{t("预留")}: {quantity(row.reserved)}{" · "}{t("实耗")}: {quantity(row.actual)}
         </>}</dd>
       </div>)}</dl>

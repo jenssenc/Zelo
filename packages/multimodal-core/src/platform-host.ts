@@ -1,3 +1,5 @@
+export { bindMultimodalPlatformFacts, type MultimodalPlatformFact, type MultimodalPlatformFacts } from "./platform-facts";
+import { readMultimodalPlatformFact } from "./platform-facts";
 import { planEtaAuditProjection } from "./optimization/eta-ports";
 import { isPlanEtaOperationReceipt, isRefundChangeApprovalOperationReceipt, isProcurementReceivableOperationReceipt, isAdditionalChargeOperationReceipt, isDirectCostBasisOperationReceipt, isRefundFollowupOperationReceipt, isRevenueStageApprovalOperationReceipt } from "./service";
 /** 原Auth/ALS、主体锁、Core授权/绑定的正式消费。政府开通只写本Core关系，不创建公共账号或授予平台角色。 */
@@ -21,7 +23,7 @@ import type { CarrierSourceOptions } from "./integrations/carrier-sources/ports"
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import type { TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
 import { PAYMENT_INTEGRATION_PERMISSIONS } from "./integrations/payments/contracts";
-import { merchantVerificationAuditProjection } from "./integrations/merchant-verification/mysql";
+import { merchantVerificationAuditProjection } from "./integrations/merchant-verification/postgres";
 import { isRefundApplicationOperationReceipt } from "./settlements/refund-applications/operations";
 import { refundApplicationAuditProjection } from "./settlements/refund-applications/receipts";
 import { statementDisputeAuditProjection } from "./settlements/statement-disputes/operations";
@@ -30,7 +32,7 @@ export type { PrepaidFinalBasisHost } from "./settlements/prepaid-balances/servi
 import { isCoreVersionSupported, type CoreManifest, type CoreScopeRequest } from "@rental-os/core-contracts";
 import { ForbiddenException } from "@nestjs/common";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import { PlatformCoreAccess, type PlatformCoreBusinessAudit, type PlatformCoreTransaction,
   type PlatformCoreUsers, type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
@@ -39,9 +41,9 @@ import { getRequestIdentity } from "@rental-os/platform-server/request-identity"
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
 import type { SystemUserRow, TenantAppearanceProfile } from "@rental-os/platform-contracts";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError, type Permission } from "./contracts";
-import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, multimodalNative, withMultimodalNative, lockMultimodalTenant, type MultimodalSqlTransaction } from "./mysql";
+import { createPostgresMultimodalExecution, createPostgresMultimodalRepository, multimodalNative, withMultimodalNative, lockMultimodalTenant, type MultimodalSqlTransaction } from "./postgres";
 import { MultimodalService, isOperationsCaseReceipt, isSupportDraftOperationReceipt, isPublishingOperationReceipt, isWaybillOperationReceipt, isHandoverOperationReceipt, isPortalOperationReceipt, isContainerOperationReceipt, isPrepaidOperationReceipt, isStatementDisputeOperationReceipt, isClaimAccountingOperationReceipt, isTransportEventDraftOperationReceipt, isCarrierConnectionScopeOperationReceipt, isInvoiceRequestSplitOperationReceipt, type MultimodalAccess } from "./service";
-import { transportEventDraftAuditProjection } from "./waybills/event-drafts/mysql";
+import { transportEventDraftAuditProjection } from "./waybills/event-drafts/postgres";
 import { createMultimodalServer } from "./server";
 import { PUBLISHING_PERMISSIONS } from "./communications/publishing/contracts";
 import { confirmPublishingEvent, readPublishingEvent } from "./communications/publishing/events";
@@ -178,7 +180,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   websiteAppearanceIn?: (tx: Tx, tenantId: string) => Promise<Pick<TenantAppearanceProfile, "brandName" | "brandLogoUrl" | "faviconUrl" | "themeColor">>;
   /** 读取本宿主唯一公共服务身份实例的路由及原租约；缺省不开放连接启用或结果读取。 */
   serviceIdentityHttp?: () => MultimodalServiceIdentityHost<Tx>;
-  integrations?: { service: Pick<TenantIntegrationService, "assertEnabledInTransaction">; transaction(tx: Tx): TenantIntegrationTransaction };
+  integrations?: { service: Pick<TenantIntegrationService, "assertEnabledInTransaction">; transaction(tx: Tx): TenantIntegrationTransaction; reader?: import("@rental-os/platform-server/integration-store").TenantIntegrationReadPort<Tx> };
   communications?: { manifest: CoreManifest; handoff(): Pick<AutomationEventHandoff<Tx>, "append"> };
   files?: MultimodalFileHost;
   prepaid?: PrepaidFinalBasisHost;
@@ -195,9 +197,9 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     [...REPORT_JOBS_AUTOMATION_ACTIONS, ...PORTAL_SCHEDULED_PUBLISHING_ACTIONS]) : undefined;
   const identities: AutomationIdentityReader<Tx> = {
     findUserById: (id, native) => input.users.findUserById(id, native),
-    findUserByIdInMysqlTransaction: (id, native) => input.users.findUserById(id, native)
+    findUserByIdInPostgresTransaction: (id, native) => input.users.findUserById(id, native)
   };
-  const executionAuthority: Parameters<typeof createMysqlMultimodalExecution<Tx>>[1] = {
+  const executionAuthority: Parameters<typeof createPostgresMultimodalExecution<Tx>>[1] = {
     async authorize(tx, request) {
       const client = request.principal.audience === "client";
       if (client && (!clientPermissions.includes(request.permission) || request.administratorId))
@@ -395,7 +397,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         state: detail && "state" in detail ? detail.state : detail && "active" in detail ? detail.active ? "member_active" : "member_revoked" : receipt.enterprise.state });
     }
   };
-  const execution = createMysqlMultimodalExecution<Tx>(reportNativeSource.database, executionAuthority);
+  const execution = createPostgresMultimodalExecution<Tx>(reportNativeSource.database, executionAuthority);
   const resolveAuthorizedBinding = (request: CoreScopeRequest) => input.database.$transaction(async tx => {
     const lease = await (request.principal.audience === "client" ? clientPrincipals : principals).lock(tx, request.principal, request.scope.tenantId);
     requireTenantScope(lease.user);
@@ -415,7 +417,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   const recipientContext = async (tx: Tx, tenantId: string, userId: string, audience: "operator" | "client") => {
     const user = await input.users.findUserById(userId, tx); if (!user || user.tenantId !== tenantId) return undefined;
     try { const current = await accessForUser(tx, user, "business", audience);
-      return { store: createMysqlMultimodalRepository(tx, tenantId), access: current, principal: { tenantId, subjectId: userId, audience } }; }
+      return { store: createPostgresMultimodalRepository(tx, tenantId), access: current, principal: { tenantId, subjectId: userId, audience } }; }
     catch (error) { if (error instanceof ForbiddenException) return undefined; throw error; }
   };
   const withReportContextIn = createReportCoreContext({ identities, accessForUser, original: executionAuthority });
@@ -430,7 +432,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
       throw new MultimodalError("denied", "当前服务身份业务绑定不可读");
   };
-  const carrierAuthentication: CarrierSourceOptions<Tx>["authentication"] = { async findUserByIdInMysqlTransaction(id, native) {
+  const carrierAuthentication: CarrierSourceOptions<Tx>["authentication"] = { async findUserByIdInPostgresTransaction(id, native) {
     const tx = native as Tx, user = await input.users.findUserById(id, tx);
     if (!user) return undefined;
     // 企业成员关系不能代替负责人当前Core成员授权和已安装数据绑定。
@@ -458,7 +460,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     })
   }, {
     websiteBrandIn: readAppearance && (({ tenantId, store }) => withMultimodalNative(store as import("./service").MultimodalRepository, async native => {
-      const rows = await native.$queryRaw<Array<{ code: string }>>`SELECT code FROM Tenant WHERE id = ${tenantId} AND status = 'ACTIVE'`;
+      const rows = await readMultimodalPlatformFact<Array<{ code: string }>>(native, "platform_host.1", [tenantId]);
       if (rows.length !== 1) throw new MultimodalError("denied", "当前租户不可用");
       return { tenantCode: rows[0].code, appearance: await readAppearance(native as Tx, tenantId) };
     })),
@@ -508,6 +510,10 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       tx => recipientContext(tx as Tx, context.access.tenantId, recipient.userId, recipient.audience))
   }, input.integrations ? {
     integration: input.integrations.service, transaction: native => input.integrations!.transaction(native as Tx),
+    ...(input.integrations.reader ? { reader: {
+      findConfig: (native, query) => input.integrations!.reader!.findConfig(native as Tx, query),
+      listConfigs: (native, query) => input.integrations!.reader!.listConfigs(native as Tx, query)
+    } } : {}),
     async auditEvidenceIn(context, evidence) {
       const store = context.store as import("./service").MultimodalRepository, original = await store.operationReceipt(evidence.binding.dispatchOperationId);
       if (!original || !("settlement" in original) || original.settlement?.kind !== "payment_order"
@@ -528,7 +534,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     }
   }, input.prepaid, input.sms, input.knowledge);
   const carrierConnectionScopes = service.connectCarrierConnectionScopes<Tx>({ principals,
-    authentication: { findUserByIdInMysqlTransaction: (id, native) => input.users.findUserById(id, native as Tx) },
+    authentication: { findUserByIdInPostgresTransaction: (id, native) => input.users.findUserById(id, native as Tx) },
     nativeForStore: store => multimodalNative(store) as Tx,
     auditIn: (native, receipt) => executionAuthority.audit(native, receipt) });
   const carrierWebhooks = composeCarrierWebhookHost<Tx>({ authentication: carrierAuthentication, assertBoundIn: assertCarrierBoundIn,
@@ -539,10 +545,10 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
     connectionScopes: carrierConnectionScopes.connectionScopes, communication: service.communications, plans: service.transportPlans });
   const carrierServiceIdentities = carrierWebhooks.participants;
   if (input.communications) {
-    const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createMysqlMultimodalRepository(tx, tenantId) };
+    const sourceInput = { version: input.communications.manifest.version, repository: (tx: Tx, tenantId: string) => createPostgresMultimodalRepository(tx, tenantId) };
     const ordersSource = createOrderEventSource(sourceInput), plansSource = createPlanEventSource(sourceInput), projectSource = createProjectEventSource(sourceInput), waybillsSource = createWaybillEventSource(sourceInput), handoversSource = createHandoverEventSource(sourceInput), containersSource = createContainerEventSource(sourceInput), portalSource = createPortalEventSource(sourceInput), exceptionSource = createExceptionEventSource(sourceInput);
     const invoiceSplitSource = createInvoiceSplitEventSource<Tx>({ version: sourceInput.version,
-      repository: (tx, tenantId) => createMysqlMultimodalRepository(tx, tenantId, false),
+      repository: (tx, tenantId) => createPostgresMultimodalRepository(tx, tenantId, false),
       nativeIn: store => multimodalNative(store as import("./service").MultimodalRepository) as Tx,
       ...createInvoiceSplitFamilyReadPort(service.invoiceRequestSplits) });
     const eventSource = (kind: string) => ["notification", "report-subscription"].includes(kind) ? {
@@ -558,12 +564,12 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         recipients: (tx, event) => eventSource(event.object.objectType).recipients(tx, event)
       },
       identities,
-      repository: (tx, tenantId, writable) => createMysqlMultimodalRepository(tx, tenantId, writable), accessForUser,
+      repository: (tx, tenantId, writable) => createPostgresMultimodalRepository(tx, tenantId, writable), accessForUser,
       async recipient(tx, tenantId, userId, audience) {
         if (audience !== "operator" && audience !== "client") return undefined;
         const user = await input.users.findUserById(userId, tx); if (!user || user.tenantId !== tenantId) return undefined;
         try { const current = await accessForUser(tx, user, "business", audience);
-          return { store: createMysqlMultimodalRepository(tx, tenantId), access: current, principal: { tenantId, subjectId: userId, audience } }; }
+          return { store: createPostgresMultimodalRepository(tx, tenantId), access: current, principal: { tenantId, subjectId: userId, audience } }; }
         catch (error) { if (error instanceof ForbiddenException) return undefined; throw error; }
       }, handoff: input.communications.handoff });
   }
@@ -590,7 +596,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
         };
         const user = await revalidate();
         await lockMultimodalTenant(tx, principal.tenantId, write);
-        const store = createMysqlMultimodalRepository(tx, principal.tenantId, write);
+        const store = createPostgresMultimodalRepository(tx, principal.tenantId, write);
         const current = { ...projectUser(user, principal.audience === "client" ? "client" : "operator"), principal };
         const operationsEnterpriseIds = current.operationsRead ? (await platformOperationsAuthority(store, current)).enterpriseIds : undefined;
         const result = await work({ native: tx, tenantId: principal.tenantId, write, principal, store, access: { ...current, operationsEnterpriseIds } });
@@ -610,7 +616,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       throw new MultimodalError("denied", "货主任务与原客户会话不一致");
     const context = await executionAuthority.authorize(tx, { principal, permission: "orders:self", purpose, write: false });
     await lockMultimodalTenant(tx, principal.tenantId, false);
-    const store = createMysqlMultimodalRepository(tx, principal.tenantId);
+    const store = createPostgresMultimodalRepository(tx, principal.tenantId);
     const result = await work({ principal, store, access: { ...context, principal } });
     await context.revalidate();
     return result;
@@ -683,7 +689,7 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
       const native = tx as unknown as Tx;
       const context = await executionAuthority.authorize(native, { principal, permission, purpose: "original_receipt", write: false });
       await lockMultimodalTenant(native, principal.tenantId, false);
-      const store = createMysqlMultimodalRepository(native, principal.tenantId, false);
+      const store = createPostgresMultimodalRepository(native, principal.tenantId, false);
       const revalidate = async () => { await current(); await context.revalidate(); await current(); };
       await revalidate();
       const result = await work({ principal, store, access: { ...context, principal },
@@ -697,20 +703,18 @@ export function composeMultimodalPlatformHost<Tx extends PlatformCoreTransaction
   // 单站绑定来自宿主，公开读取不构造后台成员或客户身份。
   const readChannel = (tenantCode: string) => input.database.$transaction(async tx => {
     if (!/^[a-zA-Z0-9_-]{1,100}$/u.test(tenantCode)) throw new MultimodalError("denied", "官网未绑定");
-    const tenants = await tx.$queryRaw<Array<{ id: string; code: string; status: string }>>`SELECT id, code, status FROM Tenant
-      WHERE code = ${tenantCode} LOCK IN SHARE MODE`;
+    const tenants = await readMultimodalPlatformFact<Array<{ id: string; code: string; status: string }>>(tx, "platform_host.2", [tenantCode]);
     if (tenants.length !== 1 || tenants[0].code.toLowerCase() !== tenantCode.toLowerCase() || tenants[0].status.toLowerCase() !== "active")
       throw new MultimodalError("denied", "官网站点未启用");
     const tenantId = tenants[0].id, coreId = MULTIMODAL_CORE_ID;
-    const grants = await tx.$queryRaw<Array<{ state: string }>>`SELECT state FROM platform_tenant_core_grants
-      WHERE tenant_id = ${tenantId} AND core_id = ${coreId} LOCK IN SHARE MODE`;
+    const grants = await readMultimodalPlatformFact<Array<{ state: string }>>(tx, "platform_host.3", [tenantId, coreId]);
     if (grants.length !== 1 || grants[0].state !== "enabled") throw new MultimodalError("denied", "官网渠道未授权");
     await input.deploymentForTransaction(tx).requireAvailable(coreId, tenantId);
     await access.requireBusinessAdmission(tx, coreId);
     const binding = await access.binding(tx, { tenantId, coreId });
     if (!binding || !isCoreVersionSupported(binding.dataVersion, MULTIMODAL_DATA_READABLE))
       throw new MultimodalError("denied", "官网渠道版本不可用");
-    return publishedWebsiteIn({ tenantId, store: createMysqlMultimodalRepository(tx, tenantId, false) },
+    return publishedWebsiteIn({ tenantId, store: createPostgresMultimodalRepository(tx, tenantId, false) },
       readAppearance && (async () => ({ tenantCode: tenants[0].code, appearance: await readAppearance(tx, tenantId) })));
   }, { isolationLevel: "ReadCommitted" });
   const websiteChannel = async (tenantCode: string, address: string) => {

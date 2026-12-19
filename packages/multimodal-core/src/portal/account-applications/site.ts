@@ -4,7 +4,7 @@ import { CoreBindingSchema, TenantCoreGrantSchema, isCoreVersionSupported } from
 import { consumeRateLimitBucket, clientAddress, hashRateLimitScope } from "@rental-os/platform-server/public-rate-limit";
 import { MULTIMODAL_CORE_ID, MULTIMODAL_DATA_READABLE, MultimodalError } from "../../contracts";
 import { PlatformId, Revision } from "../../enterprise-contracts";
-import type { MultimodalSqlClient, MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlClient, MultimodalSqlTransaction } from "../../postgres";
 import { SITE_APPLICATIONS, type createApplicationServices } from "./services";
 import { InvalidApplicationInput } from "./service";
 import { applicantPartition } from "./applicant";

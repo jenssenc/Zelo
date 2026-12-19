@@ -1,9 +1,9 @@
 /** 商户管理与原财务来源共用当前Native；只接原配置和已存证据，不运行支付网络或新作业。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
+import type { TenantIntegrationReadPort, TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { MultimodalError } from "./contracts";
-import { multimodalNative, type MultimodalSqlTransaction } from "./mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "./postgres";
 import type { MultimodalAccess, MultimodalExecution, MultimodalRepository, MultimodalService } from "./service";
 import { PaymentConfigurations } from "./integrations/payments/configuration";
 import { MultimodalPaymentIntegrationService } from "./integrations/payments/service";
@@ -16,6 +16,8 @@ import type { MerchantVerificationExecution, StoredMerchantVerificationReceipt }
 export interface PaymentManagementHost {
   integration: Pick<TenantIntegrationService, "assertEnabledInTransaction">;
   transaction(native: MultimodalSqlTransaction): TenantIntegrationTransaction;
+  /** 可选独立平台集成只读窄端口；L2/L3 分库宿主可注入远端桥接实现，避免在 Core 连接池读取平台集成配置。 */
+  reader?: TenantIntegrationReadPort<MultimodalSqlTransaction>;
   auditEvidenceIn: PaymentIntegrationSources<MultimodalSqlTransaction>["auditEvidenceIn"];
 }
 export function createPaymentManagement(execution: MultimodalExecution, services: () => MultimodalService,
@@ -27,7 +29,7 @@ export function createPaymentManagement(execution: MultimodalExecution, services
     run: (request, work) => execution.run(request, (store, access) => work(context(store, access, request.principal)))
   };
   let merchants = new MerchantVerificationService(participant,
-    new MerchantVerificationConfigurations(host.integration, native => host.transaction(native)), undefined, clock);
+    new MerchantVerificationConfigurations(host.integration, native => host.transaction(native), host.reader), undefined, clock);
   const identity = { contextIn: (current: Parameters<PaymentIntegrationSources<MultimodalSqlTransaction>["verifiedMerchantIn"]>[0]) => {
     const store = current.store as MultimodalRepository;
     if (multimodalNative(store) !== current.native) throw new MultimodalError("denied", "商户身份必须参加原支付事务");
@@ -53,7 +55,13 @@ export function createPaymentManagement(execution: MultimodalExecution, services
     async usageIn() { throw new MultimodalError("state_conflict", "原支付作业及未决依赖权威尚未接通，不能核定配置可变更"); }
   };
   const payments = new MultimodalPaymentIntegrationService(participant,
-    new PaymentConfigurations(host.integration, { transaction: native => host.transaction(native) }), sources, clock);
+    new PaymentConfigurations(host.integration, {
+      transaction: native => host.transaction(native),
+      ...(host.reader ? {
+        readConfigIn: (native, tenantId, provider) => host.reader!.findConfig(native, { tenantId, capability: "payment", provider }),
+        listConfigsIn: (native, tenantId) => host.reader!.listConfigs(native, { tenantId, capability: "payment" })
+      } : {})
+    }), sources, clock);
   const paymentSources = createPaymentOrderIntegrationSources(payments, { contextIn(store, access) {
     const repository = store as MultimodalRepository;
     return { native: multimodalNative(repository), tenantId: access.tenantId, store: repository };

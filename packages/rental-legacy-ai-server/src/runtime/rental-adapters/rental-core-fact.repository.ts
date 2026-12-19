@@ -1,16 +1,17 @@
 /** 原Nest核心事实接线：供给当前Auth/ALS、空间/组织范围、检查事件及同一数据库事务。 */
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
-import { RentalCoreFactRepository as RentalMysqlCoreFactRepository,
+import { RentalCoreFactRepository as RentalPostgresCoreFactRepository,
   requestRentalOrderVisibilityWhere as rentalOrderVisibilityWhere,
-  type RentalCoreFactStore as CoreFactStore } from "@rental-os/rental-core/mysql-core-facts";
+  type RentalCoreFactStore as CoreFactStore } from "@rental-os/rental-core/postgres-core-facts";
 import { PrismaService } from "./prisma.service";
 import { BUSINESS_FAILURE_OUTBOX, type BusinessFailureOutboxParticipant } from "../business-events/prisma-business-failure-outbox";
-import { resolveScopeWorkspaceId } from "@rental-os/rental-core/mysql-workspace-scope";
+import { resolveScopeWorkspaceId } from "@rental-os/rental-core/postgres-workspace-scope";
 import { enabledOrganizationSubtreeIds } from "@rental-os/platform-server/organization-location-scope";
-import { getRequestDataScope, getRequestIdentity, getRequestLocationIds, getRequestUserId, getRequestWorkspaceId } from "@rental-os/platform-server/request-identity";
+import { getRequestDataScope, getRequestLocationIds, getRequestUserId, getRequestWorkspaceId } from "@rental-os/platform-server/request-identity";
+import { getRentalHumanRequestIdentity as getRequestIdentity } from "@rental-os/rental-core/server-fact-context";
 
-export * from "@rental-os/rental-core/mysql-core-facts";
+export * from "@rental-os/rental-core/postgres-core-facts";
 export type RentalFactTx = Prisma.TransactionClient;
 export type RentalCoreFactStore = CoreFactStore<Prisma.TransactionClient>;
 
@@ -20,7 +21,7 @@ export function requestRentalOrderVisibilityWhere() {
 }
 
 @Injectable()
-export class RentalCoreFactRepository extends RentalMysqlCoreFactRepository<Prisma.TransactionClient> {
+export class RentalCoreFactRepository extends RentalPostgresCoreFactRepository<Prisma.TransactionClient> {
   constructor(prisma: PrismaService, @Optional() @Inject(BUSINESS_FAILURE_OUTBOX) failureEvents?: BusinessFailureOutboxParticipant) {
     super(prisma, { getRequestDataScope, getRequestIdentity, getRequestLocationIds, getRequestUserId, getRequestWorkspaceId,
       resolveWorkspaceId: resolveScopeWorkspaceId, enabledOrganizationSubtreeIds, events: failureEvents });

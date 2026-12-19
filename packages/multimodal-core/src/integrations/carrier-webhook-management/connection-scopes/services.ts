@@ -1,7 +1,7 @@
 /** 原execution的薄入口；登记与撤销同Native提交，读取不创建服务主体或修改公共连接。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { multimodalNative } from "../../../mysql";
+import { multimodalNative } from "../../../postgres";
 import { fail } from "../../carriers/rules";
 import type { CarrierSourceNative } from "../../carrier-sources/ports";
 import type { CarrierConnectionScopeServicesContext } from "./ports";

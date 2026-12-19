@@ -36,6 +36,34 @@ export interface RegisterGatewayInvocation {
   intent: AiGatewayIntentDraft; configuration: AiGatewayConfigReferenceDraft; priceVersion: string; expiresAt: Date;
 }
 
+/** Same current profile check for Invocation registration and template model
+ * restrictions. Internal server result only; no credential read or dispatch. */
+export async function readGatewayConfigurationProfile(db: Pick<GatewayInvocationReader, 'aiScope' | 'aiProviderProfile'>,
+  configuration: AiGatewayConfigReferenceDraft, owner: 'platform' | { tenantId: string }) {
+  if (!isGatewayConfig(configuration)) throw new BudgetError('FORBIDDEN');
+  if ('consumerScope' in configuration && configuration.consumerScope?.kind === 'platform') {
+    if (owner !== 'platform') throw new BudgetError('FORBIDDEN');
+    if (configuration.serviceMode !== 'platform_managed' || configuration.configurationScope.kind !== 'platform') throw new BudgetError('FORBIDDEN');
+    const scopeRow = await db.aiScope.findFirst({ where: aiPersistenceScopeColumns({ kind: 'platform' }) });
+    const profile = await db.aiProviderProfile.findFirst({ where: { id: configuration.configId, enabled: true, disabledAt: null } });
+    if (!scopeRow || !profile || profile.scopeId !== scopeRow.id || profile.scopeKind !== scopeRow.kind
+      || profile.configRevision !== configuration.configRevision || profile.credentialRef !== configuration.credentialRef
+      || profile.protocol !== configuration.protocol || profile.provider !== configuration.provider || profile.model !== configuration.model
+      || profile.serviceMode !== 'platform_managed') throw new BudgetError('FORBIDDEN');
+    return profile;
+  }
+  if (!('tenantId' in configuration) || typeof owner === 'string' || configuration.tenantId !== owner.tenantId) throw new BudgetError('FORBIDDEN');
+  const scopeRow = await db.aiScope.findFirst({ where: aiPersistenceScopeColumns(configuration.configurationScope) });
+  const profile = await db.aiProviderProfile.findFirst({ where: { id: configuration.configId, enabled: true, disabledAt: null } });
+  if (!scopeRow || !profile || profile.id !== configuration.configId || profile.scopeId !== scopeRow.id || profile.scopeKind !== scopeRow.kind
+    || profile.configRevision !== configuration.configRevision || profile.credentialRef !== configuration.credentialRef
+    || profile.protocol !== configuration.protocol || profile.provider !== configuration.provider || profile.model !== configuration.model
+    || profile.serviceMode !== configuration.serviceMode
+    || (profile.serviceMode === 'platform_managed' ? scopeRow.kind !== 'PLATFORM'
+      : scopeRow.kind !== 'TENANT' || scopeRow.tenantId !== owner.tenantId)) throw new BudgetError('FORBIDDEN');
+  return profile;
+}
+
 export class GatewayInvocationStore implements BudgetGatewayBindingSource {
   constructor(private readonly db: Db, private readonly scopes: Pick<AiScopeRepository, 'resolveCurrent'>,
     private readonly clock: () => Date, private readonly transactions: Pick<AiTaskTransactionBoundary<Prisma.TransactionClient>, 'withAiTaskTransaction'>,
@@ -73,28 +101,7 @@ export class GatewayInvocationStore implements BudgetGatewayBindingSource {
     return structuredClone(row.configuration);
   }
   private async profile(db: Reader, configuration: AiGatewayConfigReferenceDraft, owner: 'platform' | { tenantId: string }) {
-    if ('consumerScope' in configuration && configuration.consumerScope?.kind === 'platform') {
-      if (owner !== 'platform') throw new BudgetError('FORBIDDEN');
-      // Explicit SaaS/platform consumer config; no tenant attribution exists to borrow.
-      if (configuration.serviceMode !== 'platform_managed' || configuration.configurationScope.kind !== 'platform') throw new BudgetError('FORBIDDEN');
-      const scopeRow = await db.aiScope.findFirst({ where: aiPersistenceScopeColumns({ kind: 'platform' }) });
-      const profile = await db.aiProviderProfile.findFirst({ where: { id: configuration.configId, enabled: true, disabledAt: null } });
-      if (!scopeRow || !profile || profile.scopeId !== scopeRow.id || profile.scopeKind !== scopeRow.kind
-        || profile.configRevision !== configuration.configRevision || profile.credentialRef !== configuration.credentialRef
-        || profile.protocol !== configuration.protocol || profile.provider !== configuration.provider || profile.model !== configuration.model
-        || profile.serviceMode !== 'platform_managed') throw new BudgetError('FORBIDDEN');
-      return profile;
-    }
-    if (!('tenantId' in configuration) || typeof owner === 'string' || configuration.tenantId !== owner.tenantId) throw new BudgetError('FORBIDDEN');
-    const scopeRow = await db.aiScope.findFirst({ where: aiPersistenceScopeColumns(configuration.configurationScope) });
-    const profile = await db.aiProviderProfile.findFirst({ where: { id: configuration.configId, enabled: true, disabledAt: null } });
-    if (!scopeRow || !profile || profile.id !== configuration.configId || profile.scopeId !== scopeRow.id || profile.scopeKind !== scopeRow.kind
-      || profile.configRevision !== configuration.configRevision || profile.credentialRef !== configuration.credentialRef
-      || profile.protocol !== configuration.protocol || profile.provider !== configuration.provider || profile.model !== configuration.model
-      || profile.serviceMode !== configuration.serviceMode
-      || (profile.serviceMode === 'platform_managed' ? scopeRow.kind !== 'PLATFORM'
-        : scopeRow.kind !== 'TENANT' || scopeRow.tenantId !== owner.tenantId)) throw new BudgetError('FORBIDDEN');
-    return profile;
+    return readGatewayConfigurationProfile(db, configuration, owner);
   }
   private async task(db: Reader, scopeId: string, taskId: string, actorId: string, audience: string, ownerKind: 'USER' | 'CUSTOMER' | 'SAAS_ADMIN' | 'AUTOMATION') {
     const task = await db.aiTask.findFirst({ where: { id: taskId, scopeId, ownerId: actorId, ownerKind } });

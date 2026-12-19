@@ -14,7 +14,7 @@ import { readPermissionRelation } from "./permission-relations";
 export interface PermissionIdentityBinding<Tx extends PlatformCoreTransaction> extends IdentitySourceBinding<Tx> {
   maxMemberRows: number;
   /** 必须是原公共实例；目标只读用显式MySQL正式出口，不带根连接或调用listUsers。 */
-  identities: Pick<PlatformIdentityRepository, "findUserByIdInMysqlTransaction" | "assertTenantManagementPermission">;
+  identities: Pick<PlatformIdentityRepository, "findUserByIdInPostgresTransaction" | "assertTenantManagementPermission">;
   principals: Pick<PlatformPrincipalAuthority<Tx>, "current" | "lockRead">;
 }
 type Snapshot = ReturnType<typeof PermissionIdentitySnapshot.parse>;
@@ -49,7 +49,7 @@ export async function withPermissionIdentitySourceIn<Tx extends PlatformCoreTran
             SELECT id FROM \`User\` WHERE tenantId=${actor.tenantId} AND id=${query.targetUserId} AND isSaasAdmin=FALSE LIMIT 1`;
           if (!matches.length) return null;
           if (matches.length !== 1 || matches[0].id !== query.targetUserId) denied();
-          const target = await input.identities.findUserByIdInMysqlTransaction(query.targetUserId, scope.native);
+          const target = await input.identities.findUserByIdInPostgresTransaction(query.targetUserId, scope.native);
           if (!target) return null; // 原公开读取不返回已停用账号，不能据此伪报其权限为空。
           if (target.id !== query.targetUserId || target.tenantId !== actor.tenantId || target.isSaasAdmin || !target.isActive
             || target.roleIds.length > 20 || new Set(target.roleIds).size !== target.roleIds.length) denied();

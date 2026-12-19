@@ -5,7 +5,7 @@ import type { SecretBox } from "../../common/secret-box";
 import type { PlatformAuthenticationRepository } from "../platform/platform-authentication.source";
 import { PlatformPrincipalAuthority } from "../platform/platform-principal.authority";
 import { PlatformServiceIdentityManagement } from "../service-identities/authority";
-import { clientAddress, consumeRateLimitBucket } from "../public-rate-limit/mysql-rate-limit";
+import { clientAddress, consumeRateLimitBucket } from "../public-rate-limit/postgres-rate-limit";
 import { PLATFORM_API_RATE_LIMIT_TABLE, type SqlRateLimitStore } from "../public-rate-limit/rate-limit.store";
 import { IntegrationHttpTransport, type StaticIntegrationNetworkPolicy } from "../integrations/system-outbound";
 import { FederationApplication } from "./application";
@@ -38,7 +38,7 @@ export function createPlatformFederation(options: {
 }): FederationHttpRuntime {
   const transport = new IntegrationHttpTransport(options.network);
   const principals = new PlatformPrincipalAuthority<FederationTransaction>(options.authentication, Date.now,
-    { read: (tx, input) => options.authentication.readCurrentIdentityInMysqlTransaction(tx, input) });
+    { read: (tx, input) => options.authentication.readCurrentIdentityInPostgresTransaction(tx, input) });
   const protocols = new FederationProtocols(options.database, options.secrets, transport, options.publicOrigin, options.localBrowserOrigin);
   const application = new FederationApplication(options.database, new PlatformServiceIdentityManagement(principals),
     principals, options.secrets, protocols, options.sessions);

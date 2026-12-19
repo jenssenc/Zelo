@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 服务主体沿当前负责人资格和原委托/合同读取事件字段；不转换为人工Actor，不办理业务或写投递账。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CoreEventEnvelopeSchema, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
@@ -6,7 +7,7 @@ import { WebhookCoreEventSchema } from "@rental-os/core-contracts/external-webho
 import { parseAutomationJson, type StoredAutomationEvent } from "@rental-os/platform-server/automation";
 import { MultimodalError } from "../../contracts";
 import { Id, PlatformId } from "../../enterprise-contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { CommissionSchema, TransportPlanSchema, type Commission } from "../../transport-plans/contracts";
 import { ProjectPlanSchema } from "../../transport-plans/project-contracts";
 import { contractFlowIds } from "../../transport-plans/project-rules";
@@ -18,6 +19,8 @@ import { originalReceiptIndexIn } from "../carrier-outbound-results/receipts";
 import { fail } from "../carriers/rules";
 import { CARRIER_WEBHOOK_OPERATION, carrierWebhookFields, carrierWebhookScope, carrierWebhookTarget } from "./contracts";
 import type { CarrierWebhookContext, CarrierWebhookOptions } from "./ports";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 const deniedMembership = (error: unknown) => error instanceof MultimodalError && ["denied", "not_found"].includes(error.code);
 type Read = <T>(work: () => PromiseLike<T>) => Promise<T>;
@@ -98,10 +101,10 @@ export function createCarrierWebhookSource<Native extends CarrierSourceNative>(o
     try { await memberIn(bound, facts.order.enterpriseId, ownerUserId, business, managerUserId); return; }
     catch (error) { if (!deniedMembership(error)) throw error; }
     // 受托方只凭本合同真实已签发委托取得范围；原索引有界读取后仍回原仓储核版本和关系。
-    const rows = await bound.read(() => bound.context.native.$queryRaw<Array<{ id: string; supplierEnterpriseId: string }>>`
-      SELECT id,supplier_enterprise_id AS supplierEnterpriseId FROM multimodal_plan_records
+    const rows = await bound.read(() => bound.context.native.$queryRaw<Array<{ id: string; supplierEnterpriseId: string }>>(mmSql`
+      SELECT id,supplier_enterprise_id AS "supplierEnterpriseId" FROM "multimodal_plan_records"
       WHERE tenant_id=${bound.context.tenantId} AND order_id=${contractId} AND kind='commission'
-        AND issued_at IS NOT NULL AND supplier_enterprise_id IS NOT NULL ORDER BY id LIMIT 1001`);
+        AND issued_at IS NOT NULL AND supplier_enterprise_id IS NOT NULL ORDER BY id LIMIT 1001`));
     if (rows.length > 1000 || new Set(rows.map(value => value.id)).size !== rows.length) return fail("state_conflict", "原受托合同范围超出完整有界核验");
     for (const row of rows) {
       const { commission } = await commissionIn(bound, Id.parse(row.id));
@@ -145,7 +148,7 @@ export function createCarrierWebhookSource<Native extends CarrierSourceNative>(o
     const { commission } = await commissionIn(bound, Id.parse(event.object.objectId));
     if (commission.orderId !== target.objectId) return fail("denied", "委托事件不是当前获权合同");
     await partiesIn(bound, commission, principal.ownerUserId, false);
-    const rows = await bound.read(() => native.$queryRaw<StoredAutomationEvent[]>`SELECT * FROM automation_events WHERE tenantId=${principal.tenantId} AND id=${event.id}`);
+    const rows = await bound.read(() => readMultimodalPlatformFact<StoredAutomationEvent[]>(native, "integrations.carrier_webhooks.source.1", [principal.tenantId, event.id]));
     if (rows.length !== 1) return fail("state_conflict", "原委托事件缺失或重复");
     const row = rows[0], savedEvent = CoreEventEnvelopeSchema.parse(parseAutomationJson(row.envelope)), eventHash = requestFingerprint(row);
     if (row.tenantId !== principal.tenantId || row.coreId !== "multimodal" || row.id !== event.id || row.eventType !== CARRIER_WEBHOOK_OPERATION.id
@@ -168,7 +171,7 @@ export function createCarrierWebhookSource<Native extends CarrierSourceNative>(o
     } }).confirm(native, event, sourceId));
     await principalIn(bound, principal, scope, target); const current = await commissionIn(bound, commission.id);
     await partiesIn(bound, current.commission, principal.ownerUserId, false); await bound.read(revalidate);
-    const freshEvent = await bound.read(() => native.$queryRaw<StoredAutomationEvent[]>`SELECT * FROM automation_events WHERE tenantId=${principal.tenantId} AND id=${event.id}`);
+    const freshEvent = await bound.read(() => readMultimodalPlatformFact<StoredAutomationEvent[]>(native, "integrations.carrier_webhooks.source.2", [principal.tenantId, event.id]));
     const freshOperation = await bound.read(() => bound.store.transportPlans.operation(sourceId)), freshIndex = await bound.read(() => originalReceiptIndexIn(native, principal.tenantId, sourceId));
     if (lease.principal !== principal || freshEvent.length !== 1 || requestFingerprint(freshEvent[0]) !== eventHash || requestFingerprint(row) !== eventHash
       || freshOperation.status !== "recorded" || requestFingerprint(freshOperation.receipt) !== receiptHash || requestFingerprint(receipt) !== receiptHash

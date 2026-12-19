@@ -148,6 +148,18 @@ export function createPublicAiWorkCenterRequests(dependencies: Dependencies): Wo
         start: () => start(false),
         reconcile: () => start(true),
         result: () => results.result({ taskId: command.taskId, resultId: command.resultId }),
+        preparation: async () => {
+          const before = await publication.read();
+          const policyOpen = () => before.policy?.enabled === true && Date.parse(before.policy.expiresAt) > clock().getTime();
+          let ready = false;
+          if (policyOpen()) {
+            const entitlement = await taskAuthority.observeEntitlement(initial.tenantId);
+            ready = entitlement.available && await diagnostic.preparationAvailable(initial.tenantId);
+            if (hash(before) !== hash(await publication.read())) throw conflict();
+          }
+          await conversations.same(initial);
+          return { state: ready && policyOpen() ? 'available' : 'unavailable', execution: 'not_granted' };
+        },
         policy: () => publication.read(),
         savePolicy: () => publication.save(command),
         policyOperation: () => publication.operation(command.operationKey),

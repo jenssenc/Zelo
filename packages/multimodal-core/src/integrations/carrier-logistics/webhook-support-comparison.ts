@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { WebhookReceiptSchema } from "@rental-os/core-contracts/external-webhooks";
 import { Id, PlatformId, Revision } from "../../enterprise-contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { CommissionSchema } from "../../transport-plans/contracts";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import type { CarrierWebhookOperatorContext } from "../carrier-webhook-management/ports";

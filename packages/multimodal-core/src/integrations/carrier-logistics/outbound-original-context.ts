@@ -5,7 +5,7 @@ import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { assertAutomationTransaction, assertCoreAutomationDelegation, readAutomationExecution, type AutomationIdentityReader,
   type AutomationIdentityTransaction, type CoreAutomationDelegation } from "@rental-os/platform-server/automation";
-import { createMysqlMultimodalRepository, lockMultimodalTenant, multimodalNative, type MultimodalSqlTransaction } from "../../mysql";
+import { createPostgresMultimodalRepository, lockMultimodalTenant, multimodalNative, type MultimodalSqlTransaction } from "../../postgres";
 import type { MultimodalAccess } from "../../service";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import { fail } from "../carriers/rules";
@@ -29,7 +29,7 @@ export function createCarrierOriginalReceiptContext<Native extends OriginalNativ
   assertCoreAutomationDelegation(delegation, options.actions);
   if (delegation.coreId !== "multimodal") return fail("denied", "承运原结果须使用本 Core 已登记的自动化委托");
   const action = Object.freeze({ coreId: delegation.coreId, id: delegation.actionId, version: delegation.version });
-  const project = options.accessForUser.bind(options), currentUser = identities.findUserByIdInMysqlTransaction.bind(identities);
+  const project = options.accessForUser.bind(options), currentUser = identities.findUserByIdInPostgresTransaction.bind(identities);
   const frames = new WeakMap<Native, { request: AutomationAuthorityRequest; stage: ReceiptStage; context: CarrierOriginalReadContext<Native>; assert(): void }>();
 
   async function inReceiptStage<T>(native: Native, request: AutomationAuthorityRequest, stage: ReceiptStage,
@@ -69,7 +69,7 @@ export function createCarrierOriginalReceiptContext<Native extends OriginalNativ
       // 原执行宿主自行持原 Core 写锁；只读取件不先取共享锁再升级。
       if (stage === "read_original_result") await lockMultimodalTenant(native, tenantId, false);
       assertRequest();
-      const store = createMysqlMultimodalRepository(native, tenantId, false);
+      const store = createPostgresMultimodalRepository(native, tenantId, false);
       const revalidate = async () => {
         frame.assert();
         const latest = await currentUser(userId, native);

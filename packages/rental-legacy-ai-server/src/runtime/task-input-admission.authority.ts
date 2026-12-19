@@ -61,13 +61,13 @@ export class TaskInputAdmissionAuthority implements AiTaskActionPolicyMutationAu
     const transaction = (work: (tx: Prisma.TransactionClient) => Promise<AiTaskActionPolicyMutationResult>, options?: object) =>
       this.d.db.$transaction(tx => withAiTaskTransaction(tx, { kind: 'task', taskId: reference.task.taskId }, async () => {
         await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${reference.task.scopeId} FOR UPDATE`);
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${reference.task.scopeId} AND id = ${reference.task.taskId} FOR UPDATE`);
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${reference.task.scopeId}
-          AND taskId = ${reference.task.taskId} AND id = ${reference.wait.runId} FOR UPDATE`);
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_input_requests WHERE scopeId = ${reference.task.scopeId}
-          AND taskId = ${reference.task.taskId} AND id = ${reference.wait.requestId} FOR UPDATE`);
-        await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE scopeId = ${reference.task.scopeId}
-          AND sceneCode = ${reference.task.sceneCode} AND sceneVersion = ${reference.task.sceneVersion} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${reference.task.scopeId} AND id = ${reference.task.taskId} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${reference.task.scopeId}
+          AND "taskId" = ${reference.task.taskId} AND id = ${reference.wait.runId} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_task_input_requests WHERE "scopeId" = ${reference.task.scopeId}
+          AND "taskId" = ${reference.task.taskId} AND id = ${reference.wait.requestId} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE "scopeId" = ${reference.task.scopeId}
+          AND "sceneCode" = ${reference.task.sceneCode} AND "sceneVersion" = ${reference.task.sceneVersion} FOR UPDATE`);
         return this.transactions.run(tx, async () => {
           await this.resolve(reference.task.taskId, 'configure_action_policy');
           const result = structuredClone(await work(tx));

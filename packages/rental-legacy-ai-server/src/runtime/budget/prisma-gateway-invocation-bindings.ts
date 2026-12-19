@@ -3,7 +3,8 @@
 import { withAiTaskTransaction } from '../task-transaction-authority';
 import { AI_TOOL_DRAFT_VERSION } from '@rental-os/platform-contracts/ai-task';
 import { prepareGatewayTextIntent } from '../gateway-intent';
-import { TASK_TEXT_MODEL_TOOL, TASK_IMAGE_MODEL_TOOL, TASK_AUDIO_MODEL_TOOL, parseTaskModelInput, taskModelFingerprint, taskModelIdentity, taskModelPolicy, type TaskModelPolicy } from '../model-input/task-model-input';
+import { TASK_TEXT_MODEL_TOOL, TASK_IMAGE_MODEL_TOOL, TASK_AUDIO_MODEL_TOOL, parseTaskModelInput, taskModelFingerprint,
+  taskModelIdentity, taskModelPolicy, taskModelStreamOwner, type TaskModelPolicy } from '../model-input/task-model-input';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { BudgetError } from './budget.ports';
 import { textProbeCommandSchema, textProbeIntent, textProbeCapability, textProbeMode, TEXT_CAPABILITY_PROBE_TOOL, TEXT_PROBE_SCENE } from '../text-capability-probe';
@@ -45,7 +46,7 @@ function checks(clock: () => Date, modelPolicy?: TaskModelPolicy): GatewayInvoca
         // parser below validates its frozen selector contract and features;
         // even a native policy cannot admit images/audio on this text step.
         if (hasMedia && policy.nativeToolResults !== true
-          || !step.inputRef || input.mode !== 'invoke' || !tx.aiTaskActionInput) throw new BudgetError('FORBIDDEN');
+          || !step.inputRef || !tx.aiTaskActionInput) throw new BudgetError('FORBIDDEN');
         const saved = await tx.aiTaskActionInput.findFirst({ where: { id: step.inputRef, scopeId: step.scopeId,
           taskId: step.taskId, runId: step.runId, toolCode: step.toolCode, toolVersion: step.toolVersion,
           fingerprint: step.requestFingerprint } });
@@ -59,7 +60,8 @@ function checks(clock: () => Date, modelPolicy?: TaskModelPolicy): GatewayInvoca
           if (part.kind === 'tool_result_reference' && (part.reference.taskId !== step.taskId
             || part.reference.runId !== step.runId)) throw new BudgetError('FORBIDDEN');
         }
-        if (frozen.identityHash !== taskModelIdentity(context)
+        if (frozen.mode !== input.mode || frozen.mode === 'stream' && !taskModelStreamOwner(context)
+          || frozen.identityHash !== taskModelIdentity(context)
           || requestFingerprint(frozen.intent) !== requestFingerprint(input.intent)
           || requestFingerprint(frozen.configuration) !== requestFingerprint(input.configuration)
           || frozen.priceVersion !== input.priceVersion) throw new BudgetError('FORBIDDEN');

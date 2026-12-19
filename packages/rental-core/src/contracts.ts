@@ -6409,6 +6409,8 @@ export type RentalOrderSortField = (typeof RENTAL_ORDER_SORT_FIELDS)[number];
  * （兼容既有调用方），给了任一分页参数才返回 `RentalOrderPage` 信封。
  */
 export interface RentalOrderListQuery {
+  /** 仅筛选有对应承运事件的寄送订单，按订单分页。 */
+  shipment?: "all" | "outbound" | "return";
   /** 宿主已校验的门店筛选，仅与原地点/dataScope范围求交，不授予访问权。 */
   locationId?: string;
   page?: number;
@@ -6432,6 +6434,8 @@ export interface RentalOrderListQuery {
 }
 
 export interface RentalOrderPage {
+  /** Only for paged shipment reads. No evidence files or operator identity. */
+  shipments?: Pick<RentalCarrierShipmentEvent, "orderId" | "type" | "occurredAt" | "trackingNumber" | "carrierName">[];
   items: RentalOrder[];
   page: number;
   pageSize: number;

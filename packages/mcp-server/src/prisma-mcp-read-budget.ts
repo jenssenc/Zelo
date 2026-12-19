@@ -112,7 +112,7 @@ export function captureOriginalMcpReadCallSnapshot(raw: unknown, key: string, bu
   return Object.freeze({ reservation, callBindingHash: r.callBindingHash, state: r.state as CallRow["state"], activeMs: r.activeMs as number | null });
 }
 
-/** Requires provisioned mysql-read-budget-schema.sql and a real target source.
+/** Requires provisioned postgres-read-budget-schema.sql and a real target source.
  * One globally unique ORIGINAL goal key owns its counters: no client/token/Run
  * suffix, revision reset or grant replacement. Different binding under the same
  * key rejects. This creates metering metadata only, never the original goal.
@@ -140,12 +140,12 @@ export function createPrismaMcpReadBudget<Native extends OAuthSqlTransaction = O
   };
   const changed = async (count: Promise<number>, signal: AbortSignal) => { if (await count !== 1) throw fail(); live(signal); };
   const readBudget = async (sql: Native, key: string, call: OriginalMcpReadCallRef, signal: AbortSignal): Promise<Budget | undefined> => {
-    const found = rows(await sql.$queryRaw<unknown[]>`SELECT goalId, grantId, bindingHash, recordJson, revision, consumedCalls, consumedActiveMs, reservedActiveMs, concurrentReads FROM mcp_read_goal_budgets WHERE goalId = ${key} FOR UPDATE`);
+    const found = rows(await sql.$queryRaw<unknown[]>`SELECT "goalId", "grantId", "bindingHash", "recordJson", "revision", "consumedCalls", "consumedActiveMs", "reservedActiveMs", "concurrentReads" FROM "mcp_read_goal_budgets" WHERE "goalId" = ${key} FOR UPDATE`);
     live(signal); if (!found.length) return undefined;
     return captureOriginalMcpReadBudgetSnapshot(found[0], key, call.authorization);
   };
   const readCall = async (sql: Native, call: OriginalMcpReadCallRef, budget: Budget, signal: AbortSignal): Promise<CallRow | undefined> => {
-    const found = rows(await sql.$queryRaw<unknown[]>`SELECT callId, goalId, grantId, callBindingHash, recordJson, state, activeMs FROM mcp_read_calls WHERE callId = ${call.callId} FOR UPDATE`);
+    const found = rows(await sql.$queryRaw<unknown[]>`SELECT "callId", "goalId", "grantId", "callBindingHash", "recordJson", "state", "activeMs" FROM "mcp_read_calls" WHERE "callId" = ${call.callId} FOR UPDATE`);
     live(signal); if (!found.length) return undefined;
     const result = captureOriginalMcpReadCallSnapshot(found[0], call.callId, budget);
     if (result.callBindingHash !== callHash(call) || result.reservation.inputHash !== call.inputHash) throw fail();
@@ -153,13 +153,12 @@ export function createPrismaMcpReadBudget<Native extends OAuthSqlTransaction = O
   };
   const updateBudget = async (sql: Native, old: Budget, next: Pick<Budget, "consumedCalls" | "consumedActiveMs" | "reservedActiveMs" | "concurrentReads">, signal: AbortSignal) => {
     if (old.revision >= 2147483647) throw fail();
-    await changed(sql.$executeRaw`UPDATE mcp_read_goal_budgets SET revision = ${old.revision + 1}, consumedCalls = ${next.consumedCalls}, consumedActiveMs = ${next.consumedActiveMs}, reservedActiveMs = ${next.reservedActiveMs}, concurrentReads = ${next.concurrentReads} WHERE goalId = ${old.goalId} AND revision = ${old.revision} AND bindingHash = ${old.bindingHash}`, signal);
+    await changed(sql.$executeRaw`UPDATE "mcp_read_goal_budgets" SET "revision" = ${old.revision + 1}, "consumedCalls" = ${next.consumedCalls}, "consumedActiveMs" = ${next.consumedActiveMs}, "reservedActiveMs" = ${next.reservedActiveMs}, "concurrentReads" = ${next.concurrentReads} WHERE "goalId" = ${old.goalId} AND "revision" = ${old.revision} AND "bindingHash" = ${old.bindingHash}`, signal);
   };
   const locateGoal = async (call: OriginalMcpReadCallRef, signal: AbortSignal): Promise<string> => within(async sql => {
-    // Even a plain SELECT can take a shared lock under MySQL Serializable.
-    // Finish this short locator transaction before any goal lock; otherwise
-    // call -> goal would invert reserve/settle's goal -> call lock order.
-    const found = rows(await sql.$queryRaw<unknown[]>`SELECT goalId FROM mcp_read_calls WHERE callId = ${call.callId}`);
+    // Finish the independent locator transaction before taking the goal lock.
+    // The exact original call is rechecked in reserve/settle's goal -> call order.
+    const found = rows(await sql.$queryRaw<unknown[]>`SELECT "goalId" FROM "mcp_read_calls" WHERE "callId" = ${call.callId}`);
     live(signal); if (!found.length) throw fail();
     const key = object(found[0], ["goalId"]).goalId; if (!id(key)) throw fail();
     return key;
@@ -189,8 +188,8 @@ export function createPrismaMcpReadBudget<Native extends OAuthSqlTransaction = O
           goalRevision: target.goalRevision, grantId: target.grantId, goalBindingHash: bindingHash, inputHash: call.inputHash,
           subject: target.subject, clientId: target.clientId, resource: target.resource, scopes: target.scopes, ...next, callAllowanceMs: allowance }, call);
         if (old) await updateBudget(sql, old, next, signal);
-        else await changed(sql.$executeRaw`INSERT INTO mcp_read_goal_budgets (goalId, grantId, bindingHash, recordJson, revision, consumedCalls, consumedActiveMs, reservedActiveMs, concurrentReads) VALUES (${target.goalId}, ${target.grantId}, ${bindingHash}, ${encoded(target)}, 1, ${next.consumedCalls}, ${next.consumedActiveMs}, ${next.reservedActiveMs}, ${next.concurrentReads})`, signal);
-        await changed(sql.$executeRaw`INSERT INTO mcp_read_calls (callId, goalId, grantId, callBindingHash, recordJson, state, activeMs) VALUES (${call.callId}, ${target.goalId}, ${target.grantId}, ${callHash(call)}, ${encoded(reservation)}, 'reserved', NULL)`, signal);
+        else await changed(sql.$executeRaw`INSERT INTO "mcp_read_goal_budgets" ("goalId", "grantId", "bindingHash", "recordJson", "revision", "consumedCalls", "consumedActiveMs", "reservedActiveMs", "concurrentReads") VALUES (${target.goalId}, ${target.grantId}, ${bindingHash}, CAST(${encoded(target)} AS JSONB), 1, ${next.consumedCalls}, ${next.consumedActiveMs}, ${next.reservedActiveMs}, ${next.concurrentReads})`, signal);
+        await changed(sql.$executeRaw`INSERT INTO "mcp_read_calls" ("callId", "goalId", "grantId", "callBindingHash", "recordJson", "state", "activeMs") VALUES (${call.callId}, ${target.goalId}, ${target.grantId}, ${callHash(call)}, CAST(${encoded(reservation)} AS JSONB), 'reserved', NULL)`, signal);
         // Original goal fences/recheck, not a fresh authorization or an idempotent
         // target creator. Different late binding rolls this transaction back.
         if (!isDeepStrictEqual(captureOriginalMcpReadTarget(await resolve(call, sql, signal), call), target)) throw fail();
@@ -216,7 +215,7 @@ export function createPrismaMcpReadBudget<Native extends OAuthSqlTransaction = O
         if (row.state !== "reserved" || budget.concurrentReads < 1 || budget.reservedActiveMs < reservation.callAllowanceMs) throw fail();
         await updateBudget(sql, budget, { consumedCalls: budget.consumedCalls, consumedActiveMs: budget.consumedActiveMs + activeMs,
           reservedActiveMs: budget.reservedActiveMs - reservation.callAllowanceMs, concurrentReads: budget.concurrentReads - 1 }, signal);
-        await changed(sql.$executeRaw`UPDATE mcp_read_calls SET state = ${outcome}, activeMs = ${activeMs} WHERE callId = ${call.callId} AND state = 'reserved' AND callBindingHash = ${callHash(call)}`, signal);
+        await changed(sql.$executeRaw`UPDATE "mcp_read_calls" SET "state" = ${outcome}, "activeMs" = ${activeMs} WHERE "callId" = ${call.callId} AND "state" = 'reserved' AND "callBindingHash" = ${callHash(call)}`, signal);
       }, signal);
     },
     async markUnknown(raw: OriginalMcpReadCallRef, signal: AbortSignal): Promise<void> {
@@ -226,7 +225,7 @@ export function createPrismaMcpReadBudget<Native extends OAuthSqlTransaction = O
         // A lost settlement acknowledgement may follow a proven durable terminal
         // row. Preserve that evidence/counters; never undo it to synthesize a hold.
         if (row.state !== "reserved") return;
-        await changed(sql.$executeRaw`UPDATE mcp_read_calls SET state = 'unknown' WHERE callId = ${call.callId} AND state = 'reserved' AND callBindingHash = ${callHash(call)}`, signal);
+        await changed(sql.$executeRaw`UPDATE "mcp_read_calls" SET "state" = 'unknown' WHERE "callId" = ${call.callId} AND "state" = 'reserved' AND "callBindingHash" = ${callHash(call)}`, signal);
         // Counters stay unchanged. No TTL/abort cleanup or unknown -> settled path.
       }, signal);
     },

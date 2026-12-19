@@ -1,12 +1,102 @@
 'use strict';
 /** 显式安装命令的本树适配。只在调用时加载 Client；目标配置、生成物、原迁移均先核同。
- * 默认 doctor 不引用数据库。此模块不读取 .env、不下载引擎、不借用其他工作树。 */
+ * 默认 doctor 不连接数据库。此模块不读取 .env、不下载引擎、不借用其他工作树。 */
 const path = require('node:path');
 const fs = require('node:fs');
 const { createRequire } = require('node:module');
 const { spawn } = require('node:child_process');
 const { isDeepStrictEqual } = require('node:util');
 const files = require('./platform-doctor-files.cjs');
+/** 本地预检与 doctor 共用的 PostgreSQL 17 配置和只读目录探测。
+ * 只使用调用方提供的 URL/连接；不发现环境、不迁移、不授权，也不替代正式物理校验器。 */
+const identifier = value => typeof value === 'string' && value.length > 0
+  && Buffer.byteLength(value, 'utf8') <= 63 && !/[\x00-\x1f\x7f]/u.test(value);
+
+function localPlatformCommand(manifest) {
+  return ['dev', 'dev:platform'].find(name => /local-dev-preflight\.cjs/u.test(manifest?.scripts?.[name] ?? ''));
+}
+
+function postgresDatabaseUrl(value, { local = false } = {}) {
+  try {
+    if (typeof value !== 'string' || !value || value !== value.trim()) throw Error();
+    const url = new URL(value);
+    const database = decodeURIComponent(url.pathname.slice(1));
+    const schema = url.searchParams.get('schema');
+    const port = Number(url.port || 5432);
+    if (!['postgresql:', 'postgres:'].includes(url.protocol) || !url.hostname || !url.username || url.hash
+      || !url.pathname.startsWith('/') || /[/\\]/u.test(database) || !identifier(database)
+      || !Number.isInteger(port) || port < 1 || port > 65535
+      || url.searchParams.getAll('schema').length > 1 || schema !== null && !identifier(schema)) throw Error();
+    if (local && (url.hostname !== '127.0.0.1' || !/^zelo_platform_[a-z0-9_]+$/u.test(database)
+      || [...url.searchParams].some(([key, entry]) => key !== 'connection_limit' || !/^[1-9]\d*$/u.test(entry))
+      || url.searchParams.getAll('connection_limit').length > 1)) throw Error();
+    // 两种协议拼写指向同一引擎；给 Prisma 及目标摘要统一原生标识。
+    url.protocol = 'postgresql:';
+    return url;
+  } catch { throw Error('database_configuration'); }
+}
+
+function assertPostgresDatabaseContext(rows, url) {
+  if (!Array.isArray(rows) || rows.length !== 1) throw Error('postgres_context');
+  const row = rows[0];
+  if (!Number.isInteger(row.serverVersion) || row.serverVersion < 170000 || row.serverVersion >= 180000)
+    throw Error('postgres_version');
+  if (row.database !== decodeURIComponent(url.pathname.slice(1))
+    || row.schema !== (url.searchParams.get('schema') ?? 'public')) throw Error('postgres_context');
+  if (row.schemaUsage !== true) throw Error('postgres_schema_permission');
+  return { engine: 'postgresql', majorVersion: 17 };
+}
+
+async function readPostgresDatabaseContext(database, url) {
+  const rows = await database.$queryRaw`
+    SELECT pg_catalog.current_database() AS "database", pg_catalog.current_schema() AS "schema",
+      pg_catalog.has_schema_privilege(pg_catalog.current_schema(), 'USAGE') AS "schemaUsage",
+      CAST(pg_catalog.current_setting('server_version_num') AS INTEGER) AS "serverVersion"`;
+  return assertPostgresDatabaseContext(rows, url);
+}
+
+async function readPostgresSchemaObjects(database) {
+  // 表拥有的序列、行类型及列使用的类型由正式物理读取器核验；独立对象不能冒充空 schema。
+  // 不依赖按账号权限过滤的表视图，避免把不可见的既有表误判为不存在。
+  return database.$queryRaw`
+    SELECT c.relname AS "name",
+      CASE c.relkind WHEN 'r' THEN 'BASE TABLE' WHEN 'p' THEN 'BASE TABLE'
+        WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
+        WHEN 'f' THEN 'FOREIGN TABLE' WHEN 'S' THEN 'SEQUENCE' ELSE c.relkind::text END AS "kind"
+    FROM pg_catalog.pg_class AS c
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+    WHERE n.nspname = pg_catalog.current_schema() AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+      AND (c.relkind <> 'S' OR NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_depend AS d
+        JOIN pg_catalog.pg_class AS owner ON owner.oid = d.refobjid
+        WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid
+          AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjsubid > 0
+          AND d.deptype IN ('a', 'i') AND owner.relnamespace = n.oid AND owner.relkind IN ('r', 'p')))
+    UNION ALL
+    SELECT p.proname AS "name", 'ROUTINE' AS "kind" FROM pg_catalog.pg_proc AS p
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+    WHERE n.nspname = pg_catalog.current_schema()
+    UNION ALL
+    SELECT t.tgname AS "name", 'TRIGGER' AS "kind" FROM pg_catalog.pg_trigger AS t
+    JOIN pg_catalog.pg_class AS c ON c.oid = t.tgrelid
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+    WHERE n.nspname = pg_catalog.current_schema() AND NOT t.tgisinternal
+    UNION ALL
+    SELECT t.typname AS "name", 'TYPE' AS "kind" FROM pg_catalog.pg_type AS t
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = t.typnamespace
+    WHERE n.nspname = pg_catalog.current_schema() AND t.typelem = 0
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class AS c
+        WHERE c.oid = t.typrelid AND c.relkind IN ('r', 'p', 'v', 'm', 'f'))
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute AS a
+        JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid
+        WHERE c.relnamespace = n.oid AND a.attnum > 0 AND NOT a.attisdropped
+          AND a.atttypid IN (t.oid, t.typarray))
+    UNION ALL
+    SELECT r.rulename AS "name", 'RULE' AS "kind" FROM pg_catalog.pg_rewrite AS r
+    JOIN pg_catalog.pg_class AS c ON c.oid = r.ev_class
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+    WHERE n.nspname = pg_catalog.current_schema() AND r.rulename <> '_RETURN'`;
+}
 const root = path.resolve(__dirname, '../..');
 const host = path.join(root, 'apps/platform-api');
 const requireHost = createRequire(path.join(host, 'package.json'));
@@ -18,19 +108,13 @@ function assertNoEnvironmentFiles(schema) {
     if (files.exists(path.join(directory, '.env'))) throw Error('environment_file');
 }
 
-function databaseTarget(environment) {
+function databaseTarget(environment, profile = 'platform') {
   const manifest = files.json(path.join(root, 'package.json'));
-  const development = /local-dev-preflight\.cjs/u.test(manifest.scripts?.dev ?? '');
+  const development = profile === 'platform' && Boolean(localPlatformCommand(manifest));
   const key = development ? 'ZELO_PLATFORM_DATABASE_URL' : 'DATABASE_URL';
   const value = environment[key];
-  let target;
-  try { target = new URL(value); } catch { throw Error('database_configuration'); }
-  if (target.protocol !== 'mysql:' || !target.username || target.pathname.length < 2 || target.hash
-    || target.port && (Number(target.port) < 1 || Number(target.port) > 65535)) throw Error('database_configuration');
-  if (development && (target.hostname !== '127.0.0.1' || !/^\/zelo_platform_[a-z0-9_]{1,50}$/u.test(target.pathname)
-    || [...target.searchParams].some(([key, value]) => key !== 'connection_limit' || !/^[1-9]\d*$/u.test(value))
-    || target.searchParams.getAll('connection_limit').length > 1)) throw Error('database_configuration');
-  return { key, value, identity: files.hash(JSON.stringify({ host: target.hostname, port: target.port || '3306',
+  const target = postgresDatabaseUrl(value, { local: development });
+  return { key, value: target.href, identity: files.hash(JSON.stringify({ host: target.hostname, port: target.port || '5432',
     database: target.pathname, user: target.username, options: [...target.searchParams] })) };
 }
 
@@ -60,7 +144,7 @@ async function openInstallation(options, environment = process.env) {
       && ['invalid', 'missing'].includes(check.state)).map(({ id, state }) => ({ id, state }));
   for (const id of required) if (!report.checks.some(check => check.id === id)) localIssues.push({ id, state: 'not_checked' });
   if (localIssues.length) throw Object.assign(Error('local_prerequisites'), { localIssues });
-  const target = databaseTarget(environment);
+  const target = databaseTarget(environment, options.profile);
   const entry = files.localDependency(root, path.join(host, 'dist/installation.js'));
   files.ordinary(entry);
   const api = require(entry);
@@ -77,7 +161,7 @@ async function openInstallation(options, environment = process.env) {
     for (const item of release.files) files.ordinary(files.relativeFile(directory, item.file));
     const { files: content } = load('@rental-os/core-contracts/platform-data-package').readPlatformDataCapabilityPackage(directory, release);
     const { contribution } = load('@rental-os/ai-native-data/public-data-package').readPublicAiDataPackage(content, release);
-    capability = load('@rental-os/ai-native-data/public-mysql-data').createPublicAiMysqlDataPlan(contribution);
+    capability = load('@rental-os/ai-native-data/public-postgres-data').createPublicAiPostgresDataPlan(contribution);
   }
   const selection = api.selectInstallation({ profile: options.profile, lock, capability });
   if (options.cores.size || [...options.capabilities.keys()].some(id => options.profile !== 'public-ai' || id !== 'ai-native'))
@@ -87,7 +171,10 @@ async function openInstallation(options, environment = process.env) {
   const database = new PrismaClient({ datasourceUrl: target.value });
   const approval = files.hash(JSON.stringify({ selection: selection.sha256, target: target.identity }));
   return { api, database, selection, approval, target,
-    read: () => api.observeInstallation(database, selection), close: () => database.$disconnect() };
+    read: async () => {
+      await readPostgresDatabaseContext(database, new URL(target.value));
+      return api.observeInstallation(database, selection);
+    }, close: () => database.$disconnect() };
 }
 
 async function readInstallation(options, environment = process.env) {
@@ -101,7 +188,10 @@ async function readInstallation(options, environment = process.env) {
       host_observer_unavailable: '在工具同树办理；selected-core 须由所属固定宿主提供数据观察。',
       environment_file: '此入口只用进程配置；将会被 Prisma 发现的 .env 移出后重跑，不由工具读取或改动它。',
       local_prerequisites: '先运行默认 doctor 定位依赖、所选 Client 和来源缺项，再按原入口构建。',
-      database_configuration: '核对本组合的进程数据库配置；完整仓库使用 ZELO_PLATFORM_DATABASE_URL，发行使用 DATABASE_URL。',
+      database_configuration: '仅接受 PostgreSQL 17 URL，库名/schema 最多 63 字节；公共本地入口使用 ZELO_PLATFORM_DATABASE_URL，发行使用 DATABASE_URL。',
+      postgres_version: '仅支持 PostgreSQL 17；已停止原账观察和后续办理。',
+      postgres_context: '当前数据库/schema 与显式 URL 不一致；停止观察，不改连接或搜索路径。',
+      postgres_schema_permission: '缺少当前 schema 的 USAGE 权限；不授予权限或推断为空库。',
       migration_inventory: '重新核同版本 schema、原迁移目录和文件类型；不覆盖历史 SQL。',
       ai_selection: '提供零 Core 公共 AI 的固定锁与数据包，使用对应组合生成的 Client。',
       installation_selection: '固定锁须与本树 Node、正式合同和公共数据计划一致。',
@@ -177,7 +267,7 @@ async function migrate(context, environment = process.env) {
   const queryEngine = files.localDependency(root, path.join(directory, platform.getNodeAPIName(target, 'fs')));
   const env = { ...environment };
   for (const key of Object.keys(env)) if (/^(?:PRISMA_|RENTAL_PRISMA_)/iu.test(key)) delete env[key];
-  Object.assign(env, { DATABASE_URL: context.target.value, PRISMA_SCHEMA_ENGINE_BINARY: schemaEngine,
+  Object.assign(env, { DATABASE_URL: context.target.value, PLATFORM_DATA_SOURCE: 'postgresql', PRISMA_SCHEMA_ENGINE_BINARY: schemaEngine,
     PRISMA_QUERY_ENGINE_LIBRARY: queryEngine, PRISMA_GENERATE_SKIP_AUTOINSTALL: '1',
     PRISMA_DISABLE_TELEMETRY: '1', CHECKPOINT_DISABLE: '1' });
   return new Promise(resolve => {
@@ -191,4 +281,4 @@ async function migrate(context, environment = process.env) {
     child.once('error', () => done(null)); child.once('exit', code => done(code));
   });
 }
-module.exports = { openInstallation, readInstallation, inspectBridge, migrate };
+module.exports = { localPlatformCommand, postgresDatabaseUrl, assertPostgresDatabaseContext, readPostgresDatabaseContext, readPostgresSchemaObjects, databaseTarget, openInstallation, readInstallation, inspectBridge, migrate };

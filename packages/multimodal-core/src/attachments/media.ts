@@ -1,8 +1,8 @@
 /** 门户原媒体的实际传输：每个请求重新复权，读取前后新开短事务，公共文件内核处理受控字节与审计。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { FileContentReader } from "@rental-os/platform-server/files";
+import { FileContentReader, readStoredFileAsset } from "@rental-os/platform-server/files";
 import type { MultimodalFileHost } from "../attachment-platform";
-import type { MultimodalSqlTransaction } from "../mysql";
+import type { MultimodalSqlTransaction } from "../postgres";
 import type { PortalPublicService } from "../portal/public";
 import type { PortalAttachmentDelivery, createPortalAttachmentSources } from "./portal";
 import type { AttachmentContexts } from "./ports";
@@ -37,8 +37,10 @@ export function createPortalMediaTransport(input: {
         if (content.revision !== request.revision || !media) return attachmentDenied();
         const proof = await input.currentMediaIn({ native: context.native, read }, content, media);
         const tx = input.host.transaction(context.native);
-        if (tx !== context.native) return attachmentDenied("文件读取必须沿原Native");
-        const asset = await tx.fileAsset.findFirst({ where: { tenantId: context.tenantId, id: proof.fileId } });
+        if (!input.host.readFileAssetIn && tx !== context.native) return attachmentDenied("文件读取必须沿原Native");
+        const asset = input.host.readFileAssetIn
+          ? await input.host.readFileAssetIn(context.native, context.tenantId, proof.fileId)
+          : await readStoredFileAsset(tx, { tenantId: context.tenantId, id: proof.fileId });
         if (!asset || asset.id !== proof.fileId || asset.tenantId !== context.tenantId) return attachmentDenied();
         const config = await input.host.runtimeConfig(context.tenantId, asset.storageProvider, { requireLiveTest: false });
         if (!config) return attachmentUnavailable("原文件当前配置");

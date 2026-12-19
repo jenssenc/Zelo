@@ -1,9 +1,10 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 从同一工单的正式修复关联定位原签发投递及应答。定位不是修复完成；接收方原决定和财务仍由原关单参加者核对。 */
 import { z } from "zod";
 import { CoreEventIdSchema } from "@rental-os/core-contracts/events";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { Id, PlatformId } from "../../enterprise-contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { TransportRevision } from "../../transport-resources/contracts";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import { CarrierWebhookManagementRequest } from "../carrier-webhook-management/contracts";
@@ -64,9 +65,7 @@ export function createCarrierWebhookRepairLocator<Native extends CarrierSourceNa
     const linkHash = snapshot(link), supportHash = snapshot(support);
 
     // 公共表的事件投递唯一键含目标版；从已记录的准确版本定点查，不选当前版或时间最近的投递。
-    const deliveryIn = () => read(() => native.$queryRaw<unknown[]>`SELECT tenantId,id AS deliveryId,eventId,connectionId,targetVersion
-      FROM webhook_deliveries WHERE tenantId=${tenantId} AND connectionId=${connectionId}
-        AND targetVersion=${repair.targetVersion} AND eventId=${repair.issueEventId} LIMIT 2`);
+    const deliveryIn = () => read(() => readMultimodalPlatformFact<unknown[]>(native, "integrations.carrier_logistics.webhook_repair_locator.1", [tenantId, connectionId, repair.targetVersion, repair.issueEventId]));
     const rows = await deliveryIn(), rowsHash = snapshot(rows), located = Delivery.safeParse(rows[0]);
     if (rows.length !== 1 || !located.success) return;
     const { tenantId: actualTenant, ...delivery } = located.data;

@@ -4,10 +4,10 @@
 
 ## 入口与原存储
 
-- [service.ts](service.ts) 的 `MultimodalCustomerCommunicationService(original, execution, sources)` 是客户门面。`original` 必须是同一个 Core 的 communications 实例，`execution` 必须是原 `createMysqlMultimodalExecution` 参加者。原服务已有 client `targetAudience`；门面另外拒绝非 client 和不一致的 tenant/user。
+- [service.ts](service.ts) 的 `MultimodalCustomerCommunicationService(original, execution, sources)` 是客户门面。`original` 必须是同一个 Core 的 communications 实例，`execution` 必须是原 `createPostgresMultimodalExecution` 参加者。原服务已有 client `targetAudience`；门面另外拒绝非 client 和不一致的 tenant/user。
 - 建议详情通过 `sources.suggestionRewardsIn(context, target)` 调用根已有的 [`customerSuggestionRewards.getIn`](../../benefits/customer-rewards/service.ts)。传入原 `context.store/access`，与当前建议核对和最后复权共用同一 Native。返回当前建议、原实发券与积分批次、原规则版本、到期及撤回状态；普通投诉不调用奖励读口。
 - [http.ts](http.ts) 提供 `MULTIMODAL_CUSTOMER_COMMUNICATION_HTTP` 和 `createCustomerCommunicationHttpHandlers`，供原 Guard/Nest/OpenAPI 装配。`principal` 取原认证会话，不接受请求体传受众、用户或租户。
-- `changeMessages` / `subscribe` / `createSupport` / `respond` 直接委托原服务；仍写 [mysql.ts](../mysql.ts) 的原个人收件状态、原订阅、原客服及共享事件，结果进入唯一 `multimodal_operations.communications_result`。本片不需要 SQL 或迁移。
+- `changeMessages` / `subscribe` / `createSupport` / `respond` 直接委托原服务；仍写 [postgres.ts](../postgres.ts) 的原个人收件状态、原订阅、原客服及共享事件，结果进入唯一 `multimodal_operations.communications_result`。本片不需要 SQL 或迁移。
 - `receipt(principal, operationId, kind)` 只读原 communications 操作仓储，使用 `purpose: original_receipt`、`targetAudience: client` 和原 `assertReceipt`。不存在、其他领域或未得到确证的结果保持 unavailable，浏览器按 unknown 处理，不换号重做。
 
 ## 当前客户关系与对象来源
@@ -51,7 +51,7 @@ const customerCommunications = new MultimodalCustomerCommunicationService(core.c
 
 ## 中心装配边界
 
-1. 根 service/mysql 执行装配：实例化门面、装入原 orders 源与同事务组织候选。无需修改原通讯结果结构或新增业务账。
+1. 根 service/postgres 执行装配：实例化门面、装入原 orders 源与同事务组织候选。无需修改原通讯结果结构或新增业务账。
 2. [http.ts](http.ts) 的 14 个显式 endpoint 纳入原 http/nest/OpenAPI；GET 详情与 POST 状态的路径由 HTTP method 区分，静态 `inbox/state` 须按原路由规范登记。权限全部沿已有 `messages:read/manage`、`support:read/create`，无新增管理权限。
 3. 正式包出口 `@rental-os/multimodal-core/client-communications` → `dist/communications/customer/client`，typesVersions 和浏览器构建映射由中心一起登记。服务器出口从本目录 [index.ts](index.ts) 引入。中心统一登记包、typesVersions及浏览器构建映射。
 4. [customer-center.ts](../../customer-center.ts) 的 `isMultimodalCustomerPath` 加入这些固定路径；[application.tsx](../../../../../apps/multimodal-web/src/application.tsx) 合并 contribution.routes，[access.ts](../../../../../apps/multimodal-web/src/access.ts) 委托 access。根 messages/index.ts 保持中心所有。原 `transport-order` 详情是消息业务链接的实际消费者。

@@ -15,7 +15,7 @@ export async function deliverAutomationNotification(transaction: AutomationTrans
   if (!input.title || input.title.length > 100 || !input.text || input.text.length > 1000) throw new Error("automation_notification_invalid");
   const id = idFor(actor.tenantId, actionKey), fingerprint = requestFingerprint({ actor, actionKey, input });
   const rows = await transaction.$queryRaw<Array<{ requestJson: unknown; status: string }>>`
-    SELECT requestJson,status FROM NotificationSendLog WHERE tenantId=${actor.tenantId} AND id=${id} FOR UPDATE`;
+    SELECT "requestJson", "status" FROM "NotificationSendLog" WHERE "tenantId" = ${actor.tenantId} AND "id" = ${id} FOR UPDATE`;
   if (rows.length) {
     const original = parseAutomationJson<{ fingerprint: string }>(rows[0].requestJson);
     if (original.fingerprint !== fingerprint || rows[0].status !== "delivered") throw new Error("automation_notification_original_conflict");
@@ -23,17 +23,17 @@ export async function deliverAutomationNotification(transaction: AutomationTrans
   }
   const request = JSON.stringify({ format: "zelo-automation-notification-1", fingerprint, ...input });
   const response = JSON.stringify({ delivery: "in_app", executionId: input.executionId });
-  await transaction.$executeRaw`INSERT INTO NotificationSendLog
-    (id,tenantId,templateCode,businessType,businessId,targetType,targetName,channels,provider,status,requestJson,responseJson,sentAt,createdAt)
-    VALUES (${id},${actor.tenantId},'automation-in-app-1','automation',${input.executionId},'user',${actor.userId},
-      '["IN_APP"]','platform','delivered',${request},${response},UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))`;
+  await transaction.$executeRaw`INSERT INTO "NotificationSendLog"
+    ("id", "tenantId", "templateCode", "businessType", "businessId", "targetType", "targetName", "channels", "provider", "status", "requestJson", "responseJson", "sentAt", "createdAt")
+    VALUES (${id}, ${actor.tenantId}, 'automation-in-app-1', 'automation', ${input.executionId}, 'user', ${actor.userId},
+      CAST('["IN_APP"]' AS JSONB), 'platform', 'delivered', CAST(${request} AS JSONB), CAST(${response} AS JSONB), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))`;
   return { type: "platform.notification", id };
 }
 export async function readAutomationNotificationResult(transaction: AutomationTransaction, actor: AutomationActor,
   actionKey: string): Promise<AutomationOriginalReference | null> {
   const id = idFor(actor.tenantId, actionKey);
   const rows = await transaction.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM NotificationSendLog WHERE tenantId=${actor.tenantId} AND id=${id} AND targetType='user'
-      AND targetName=${actor.userId} AND templateCode='automation-in-app-1' AND status='delivered'`;
+    SELECT "id" FROM "NotificationSendLog" WHERE "tenantId" = ${actor.tenantId} AND "id" = ${id} AND "targetType" = 'user'
+      AND "targetName" = ${actor.userId} AND "templateCode" = 'automation-in-app-1' AND "status" = 'delivered'`;
   return rows.length === 1 ? { type: "platform.notification", id } : null;
 }

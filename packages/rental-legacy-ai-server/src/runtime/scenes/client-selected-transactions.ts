@@ -3,12 +3,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { AI_TASK_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION } from '@rental-os/shared';
-import type { ClientAuthService } from '@rental-os/rental-core/mysql-client-auth';
+import type { ClientAuthService } from '@rental-os/rental-core/postgres-client-auth';
 import type { ClientRequestContext } from '@rental-os/rental-core/client-context';
-import type { RentalOrderCreationBinding, RentalOrderCreationParticipant } from '@rental-os/rental-core/mysql-order-confirmation';
-import type { RentalCoreFactRepository } from '@rental-os/rental-core/mysql-core-facts';
+import type { RentalOrderCreationBinding, RentalOrderCreationParticipant } from '@rental-os/rental-core/postgres-order-confirmation';
+import type { RentalCoreFactRepository } from '@rental-os/rental-core/postgres-core-facts';
 import { clientOwnsRentalOrder } from '@rental-os/rental-core/client-order-ownership';
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { AiTaskRepositoryError } from '../ai-task.repository';
 import { holdAiTaskDeploymentAdmission, withAiTaskTransactionAuthority, type AiTaskTransactionReference } from '../task-transaction-authority';

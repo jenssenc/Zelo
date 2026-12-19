@@ -6,7 +6,7 @@ import { sqltag as sql } from "@prisma/client/runtime/library";
 import { getRequestIdentity, getRequestLocationIds } from "@rental-os/platform-server/request-identity";
 import type { RentalHttpApplications } from "./http-applications";
 import { RECEIPT_COST_ACTIONS, receiptCostCommandSchema, type ReceiptCostAction, type ReceiptCostReceipt } from "./receipt-costs";
-import { assertReceiptCostAuthority } from "./mysql-receipt-costs";
+import { assertReceiptCostAuthority } from "./postgres-receipt-costs";
 interface Original { tenantId: string; workspaceId: string; actorId: string; id: string; receipt: Exclude<ReceiptCostReceipt, { status: "unknown" }> }
 export class RentalReceiptCostApplication {
   constructor(private readonly core: RentalHttpApplications["core"], private readonly idempotent: RentalHttpApplications["idempotent"]) {}

@@ -2,7 +2,7 @@
 import { EnterpriseSchema } from "../../enterprise-contracts";
 import { RefundApplicationReceipt } from "./contracts";
 import type { StoredRefundApplicationReceipt } from "./ports";
-import { assertRefundApplication } from "./mysql";
+import { assertRefundApplication } from "./postgres";
 export function decodeRefundApplicationReceipt(input: unknown, tenantId: string, enterpriseId: string) {
   const receipt = RefundApplicationReceipt.parse(input), value = receipt.settlement.value;
   assertRefundApplication(value);

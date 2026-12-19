@@ -1,7 +1,7 @@
 export * from "./contracts";
 export type * from "./ports";
 export { RevenueStageApprovalService } from "./service";
-export { MysqlRevenueStageApprovalRecords } from "./mysql";
+export { PostgresRevenueStageApprovalRecords } from "./postgres";
 export { createRevenueStageApprovalRepository, decodeIndependentRevenueStageApprovalReceipt, REVENUE_STAGE_APPROVAL_STORAGE } from "./operations";
 export type { RevenueStageApprovalReceiptRow, RevenueStageApprovalRepository } from "./operations";
 export { createRevenueStageApprovalServices } from "./services";

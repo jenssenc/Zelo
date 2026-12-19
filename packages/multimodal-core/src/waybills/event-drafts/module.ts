@@ -6,7 +6,7 @@ import { transportEventDraftOpenApiSchema } from "./openapi";
 import { TRANSPORT_EVENT_DRAFT_SERVICE, TransportEventDraftController } from "./nest";
 import { createTransportEventDraftServices, type TransportEventDraftModuleContext, type TransportEventDraftModuleServices } from "./services";
 
-const files = ["contracts", "http", "http-contracts", "index", "module", "mysql", "nest", "openapi", "ports", "rules", "service", "services", "submission"];
+const files = ["contracts", "http", "http-contracts", "index", "module", "postgres", "nest", "openapi", "ports", "rules", "service", "services", "submission"];
 export const transportEventDraftModule: SubdomainModuleContribution<TransportEventDraftModuleContext, TransportEventDraftModuleServices,
   typeof MULTIMODAL_TRANSPORT_EVENT_DRAFT_HTTP> = {
   id: "transport-event-drafts", createServices: createTransportEventDraftServices,
@@ -18,6 +18,6 @@ export const transportEventDraftModule: SubdomainModuleContribution<TransportEve
       return service.transportEventDrafts;
     } }],
   adminEntry: "admin/waybills/index.tsx",
-  assets: ["src/waybills/event-drafts/schema.sql", "admin/waybills/event-drafts.tsx", "admin/waybills/event-draft-facts.tsx", "admin/waybills/event-operations.ts",
+  assets: ["admin/waybills/event-drafts.tsx", "admin/waybills/event-draft-facts.tsx", "admin/waybills/event-operations.ts",
     ...files.flatMap(name => [`src/waybills/event-drafts/${name}.ts`, `dist/waybills/event-drafts/${name}.js`, `dist/waybills/event-drafts/${name}.d.ts`])]
 };

@@ -7,11 +7,15 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import type { PlatformAuthService, PlatformPrincipalAuthority, SecretBox, SubscriptionService } from "@rental-os/platform-server";
 import type { PlatformDiagnosticRecorder } from '@rental-os/platform-server/diagnostics';
 import { TicketError, type TicketAiRouteState } from "@rental-os/example-tickets-core";
-import { TICKETS_AI_TASK_INPUTS } from "@rental-os/example-tickets-core/ai-http";
+import { TICKETS_AI_TASK_ATTENTION, TICKETS_AI_TASK_INPUTS, TICKETS_AI_TASK_RESPONSES,
+  ticketsOriginalReceiptReference } from "@rental-os/example-tickets-core/ai-http";
+import { AI_TASK_ATTENTION_PAGE_SIZE, AI_TASK_DELIVERY_WINDOW, isAiTaskAttentionPage, isAiTaskDeliveryPage, projectAiTaskPreviewMetadata,
+  type AiTaskAttentionItem, type AiTaskDeliveryItem, type AiTaskDeliveryKind,
+  type AiTaskMetadataPageDraft, type AiTaskMetadataQueryDraft } from "@rental-os/platform-contracts";
 import { requestFingerprint as hash } from "@rental-os/platform-contracts/request-fingerprint";
 import { createAiBodyStorageDatabase } from "@rental-os/ai-native-server/runtime/public-rental-adapter-ports";
 import { createPublicTenantTaskAuthority } from "@rental-os/ai-native-server/public-tenant-task-authority";
-import { createPublicAiTaskPersistence } from "@rental-os/ai-native-server/task-persistence";
+import { createPublicAiTaskPersistence, type AiTaskRepositoryOperation } from "@rental-os/ai-native-server/task-persistence";
 import { createAiTaskTransactionBoundary } from "@rental-os/ai-native-server/task-transactions";
 import { createTenantConfigurationTransactions } from "@rental-os/ai-native-server/tenant-configuration-transactions";
 import { aiTaskAccessFromContext, createPublicTaskObservation } from "@rental-os/ai-native-server/task-observation";
@@ -40,7 +44,7 @@ export type TicketsAiRequest = { headers: { authorization?: unknown } };
 export function createTicketsAiRequests(input: {
   database: PrismaClient; tickets: TicketsTransactionHost; secrets: Pick<SecretBox, "encrypt" | "decrypt">;
   auth: Pick<PlatformAuthService, "resolveAccessContext">; principals: Pick<PlatformPrincipalAuthority<Tx>, "lock">;
-  subscriptions: Pick<SubscriptionService, "lockCategoryCommercialContextInMysqlTransaction">;
+  subscriptions: Pick<SubscriptionService, "lockCategoryCommercialContextInPostgresTransaction">;
   assertDataAvailable(database: Pick<Tx, "$queryRaw">): Promise<void>;
   clock?: () => Date;
   runnerDiagnostic?: Parameters<typeof createTicketsAiRunner>[0]["diagnostic"];
@@ -85,31 +89,170 @@ export function createTicketsAiRequests(input: {
           requiredPermission: "system:params:manage", assertDataAvailable: input.assertDataAvailable }) });
       const approvals = createTicketsAiApprovals({ database: db, scene, bound, transactions });
       const results = createTicketsAiResultReaders({ database: db, scene, bound, tasks });
+      const originalListPrincipal = () => db.$transaction(async tx => {
+        const before = await bound.principalOn(tx), principal = ticketsAiPrincipal(before);
+        // Even an empty page must prove current original-task read authority.
+        await input.tickets.withTransaction(tx, service => service.assertOriginalTaskRead(principal));
+        const after = await bound.principalOn(tx);
+        if (aiTaskAccessFromContext(after, "tickets-list", clock()).bindingKey !== aiTaskAccessFromContext(before, "tickets-list", clock()).bindingKey)
+          throw new TicketsAiSceneError("permission_denied");
+        return after;
+      }, TICKETS_AI_TRANSACTION);
       // Task 所有权不等于业务对象可见权。观察入口在每次原 action 前后都核当前
       // 工单 ACL；不改变 Runner 的读口，也不把历史已持有的权限作为当前授权。
-      const observation = createPublicTaskObservation({ db, clock, actions: { resolve: (taskId, operation) =>
+      const observeTaskAction = (taskId: string, operation: AiTaskRepositoryOperation, expected?: AiTaskAttentionItem['task']) =>
         transactions.withAiTaskTransactionAuthority(bound.transaction, () => db.$transaction(tx =>
           transactions.withAiTaskTransaction(tx, { kind: "task_control", taskId }, async () => {
             const before = await bound.actionOn(tx, taskId, operation), task = await scene.task(tx, before, taskId);
+            const checkRevision = (row: typeof task.row) => {
+              if (expected && (row.id !== expected.taskId || row.revision !== expected.revision || row.status.toLowerCase() !== expected.status))
+                throw new TicketsAiSceneError("basis_changed");
+            };
+            checkRevision(task.row);
             const source = await scene.source(tx, task.who, task.row.inputRef!);
             if (task.row.inputHash !== source.row.contentHash) throw new TicketsAiSceneError("original_evidence_unavailable");
-            await input.tickets.withTransaction(tx, service => service.get(task.who.principal, source.binding.original.command.ticketId),
-              { principal: task.who.principal, permission: "read", readOnly: true });
+            await input.tickets.withTransaction(tx, service => service.assertOriginalTaskRead(task.who.principal, source.binding.original.command.ticketId));
             const after = await bound.actionOn(tx, taskId, operation);
             if (aiTaskAccessFromContext(after, taskId, clock()).bindingKey !== task.who.binding)
               throw new TicketsAiSceneError("permission_denied");
+            if (expected) checkRevision((await scene.task(tx, after, taskId)).row);
             return after;
-          }), TICKETS_AI_TRANSACTION)) },
-        list: () => db.$transaction(async tx => {
-          const before = await bound.principalOn(tx), principal = ticketsAiPrincipal(before);
-          // 空页也必须现场核真实 Core 读权。仅取有界一项并丢弃正文，不能以恒真list authority补缺件。
-          await input.tickets.withTransaction(tx, service => service.list(principal, { limit: 1 }),
-            { principal, permission: "read", readOnly: true });
-          const after = await bound.principalOn(tx);
-          if (aiTaskAccessFromContext(after, "tickets-list", clock()).bindingKey !== aiTaskAccessFromContext(before, "tickets-list", clock()).bindingKey)
-            throw new TicketsAiSceneError("permission_denied");
-          return after;
-        }, TICKETS_AI_TRANSACTION), resultKind: code => code === TICKETS_START_TOOL.code ? "confirmation" : undefined });
+          }), TICKETS_AI_TRANSACTION));
+      const observation = createPublicTaskObservation({ db, clock, actions: { resolve: observeTaskAction }, list: originalListPrincipal,
+        resultKind: code => code === TICKETS_START_TOOL.code ? "confirmation" : undefined });
+      const listOriginalTasks = (query: AiTaskMetadataQueryDraft) => observation.list(query, { observePersistedMetadataPolicy: true });
+
+      async function currentResult(task: AiTaskAttentionItem['task']) {
+        const current = await results.read({ taskId: task.taskId });
+        if (current.taskId !== task.taskId || current.taskRevision !== task.revision || current.taskStatus !== task.status)
+          throw new TicketsAiSceneError("basis_changed");
+        return current;
+      }
+
+      async function stepException(task: AiTaskAttentionItem['task']): Promise<AiTaskAttentionItem['original'] | null> {
+        const current = await currentResult(task);
+        // A running Step, an unsettled budget, or a Task waiting for an
+        // external result does not identify an unknown original Step.
+        if (current.step?.status !== "unknown") return null;
+        if (current.step.effect !== "possible" || !current.taskReconciliationRequired)
+          throw new TicketsAiSceneError("original_evidence_unavailable");
+        // A missing receipt does not check object visibility. The locator
+        // still needs the exact original Task and ticket ACL at delivery.
+        await observeTaskAction(task.taskId, "read_step_terminal", task);
+        return { kind: "exception", id: current.step.stepId, revision: current.step.revision, expiresAt: null };
+      }
+
+      // Both previews have a fixed candidate limit. Optional material can fail
+      // independently, but a valid page and its cursor still need the original
+      // Task and ticket ACLs for the same window on delivery.
+      async function confirmOriginalPage(query: AiTaskMetadataQueryDraft, before: AiTaskMetadataPageDraft) {
+        if (!before.items.length) await originalListPrincipal();
+        const after = before.items.length ? await listOriginalTasks(query) : before;
+        bound.assertCurrent(); scene.active();
+        if (hash([after.items, after.nextCursor]) !== hash([before.items, before.nextCursor]))
+          throw new TicketsAiSceneError("basis_changed");
+        return after;
+      }
+
+      async function readOriginalCandidates<T, U>(candidates: readonly T[], read: (candidate: T) => Promise<U | null>) {
+        const items: U[] = [];
+        let incomplete = false;
+        // The original principal reader takes exclusive locks. One request
+        // must not contend with itself for this tenant in parallel transactions.
+        for (const candidate of candidates) {
+          bound.assertCurrent(); scene.active();
+          try {
+            const item = await read(candidate);
+            if (item !== null) items.push(item);
+          } catch {
+            bound.assertCurrent(); scene.active();
+            incomplete = true;
+          }
+        }
+        return { items, incomplete };
+      }
+
+      async function taskAttention(raw: unknown) {
+        const selected = TICKETS_AI_INPUTS.taskAttention.parse(raw);
+        const taskId = "taskId" in selected ? selected.taskId : undefined;
+        const selection: Pick<AiTaskMetadataQueryDraft, "cursor" | "sceneCode" | "status" | "query"
+          | "searchSceneCodes" | "createdFrom" | "createdBefore"> = "taskId" in selected ? {} : selected;
+        const { sceneCode, status, cursor, ...filters } = selection;
+        const statuses: NonNullable<AiTaskMetadataQueryDraft["statuses"]> = ["running", "waiting_external", "cancel_requested"];
+        const outside = sceneCode !== undefined && sceneCode !== TICKETS_START_TOOL.scene || status !== undefined && !statuses.includes(status);
+        if (outside && cursor) throw new TicketsAiSceneError("basis_changed");
+        const query: AiTaskMetadataQueryDraft = { ...filters, sceneCode: TICKETS_START_TOOL.scene,
+          ...(status !== undefined ? { status } : { statuses }), ...(cursor ? { cursor } : {}),
+          ...(taskId ? { taskIds: [taskId] } : {}), limit: taskId || outside ? 1 : AI_TASK_ATTENTION_PAGE_SIZE };
+        const page = await listOriginalTasks(query);
+        // An out-of-scope predicate does not match this producer's registered
+        // scene/states. It is empty only after the original read reauthorizes.
+        if (outside) { bound.assertCurrent(); scene.active(); return { items: [], nextCursor: null, incomplete: false }; }
+        let approvalUnavailable = false;
+        const candidates = await readOriginalCandidates(page.items, async task => {
+          // This scene has one Step. A proven open proposal needs it pending;
+          // otherwise independently check the original Step's result state.
+          const pending = task.status === "running" ? await approvals.attention(task).catch(() => {
+            scene.active(); approvalUnavailable = true; return null;
+          }) : null;
+          const original = pending ?? await stepException(task);
+          return original ? { task, original } : null;
+        });
+        const confirmed = await readOriginalCandidates(candidates.items, async candidate => {
+          // A proposal can close and a Step can change without the Task
+          // revision moving. Never substitute a different original on recheck.
+          const current = candidate.original.kind === "approval" ? await approvals.attention(candidate.task) : await stepException(candidate.task);
+          if (!current) return null;
+          if (hash(current) !== hash(candidate.original)) throw new TicketsAiSceneError("basis_changed");
+          return candidate;
+        });
+        const fresh = await confirmOriginalPage(query, page);
+        const now = clock().getTime();
+        const projected = projectAiTaskPreviewMetadata(confirmed.items.filter(({ original }) =>
+          original.expiresAt === null || Date.parse(original.expiresAt) > now), page, fresh);
+        const result = { ...projected, incomplete: approvalUnavailable || candidates.incomplete || confirmed.incomplete || projected.incomplete };
+        if (!isAiTaskAttentionPage(result, { taskId, cursor }, TICKETS_AI_TASK_ATTENTION.attentionKinds, TICKETS_AI_TASK_ATTENTION))
+          throw new TicketsAiSceneError("original_evidence_unavailable");
+        return result;
+      }
+
+      async function observeDelivery(task: AiTaskDeliveryItem['task']) {
+        const result = await currentResult(task), kinds: AiTaskDeliveryKind[] = [];
+        const receipt = result.originalReceipt;
+        const reference = ticketsOriginalReceiptReference(TICKETS_AI_TASK_RESPONSES.result.parse(result));
+        if (result.business === "committed") {
+          if (!reference) throw new TicketsAiSceneError("original_evidence_unavailable");
+          kinds.push("original_core_receipt");
+        }
+        // A receipt and an unresolved original Step or approval outcome can
+        // coexist. A normal reservation is not a result observation.
+        if (result.step?.status === "unknown" || result.result?.status === "unknown" || result.approvalConsumption === "unknown")
+          kinds.push("unresolved");
+        if (!kinds.length) return null;
+        await observeTaskAction(task.taskId, "read_step_terminal", task);
+        const observedAt = clock().toISOString();
+        return { item: { task, observations: kinds.map(kind => ({ kind, observedAt })) }, reference,
+          evidence: hash([kinds, result.runId, result.operationId, result.ticketId, result.step, result.result, result.approvalConsumption,
+            result.business, receipt && [receipt.operationId, receipt.ticket.id, receipt.ticket.revision, receipt.ticket.state]]) };
+      }
+
+      async function taskDeliveryPreview() {
+        const query: AiTaskMetadataQueryDraft = { sceneCode: TICKETS_START_TOOL.scene, limit: AI_TASK_DELIVERY_WINDOW,
+          statuses: ["succeeded", "partially_succeeded", "failed", "waiting_external", "cancel_requested"] };
+        const page = await listOriginalTasks(query);
+        const candidates = await readOriginalCandidates(page.items, observeDelivery);
+        const confirmed = await readOriginalCandidates(candidates.items, async candidate => {
+          const fresh = await observeDelivery(candidate.item.task);
+          if (!fresh || fresh.evidence !== candidate.evidence) throw new TicketsAiSceneError("basis_changed");
+          return fresh;
+        });
+        const fresh = await confirmOriginalPage(query, page);
+        const { nextCursor, ...projected } = projectAiTaskPreviewMetadata(confirmed.items.map(({ item }) => item), page, fresh);
+        const result = { ...projected, incomplete: candidates.incomplete || confirmed.incomplete || projected.incomplete, hasMore: nextCursor !== null };
+        if (!isAiTaskDeliveryPage(result)) throw new TicketsAiSceneError("original_evidence_unavailable");
+        return { page: result, receiptReferences: confirmed.items.flatMap(({ reference }) =>
+          reference && result.items.some(item => item.task.taskId === reference.taskId) ? [reference] : []) };
+      }
       const transition = createTicketsAiStepEvidence({ database: db, scene, bound, transactions });
       const run = () => createTicketsAiRunner({ database: db, scene, bound, tasks, transactions, approvals, transition,
         diagnostic: input.runnerDiagnostic });
@@ -200,7 +343,10 @@ export function createTicketsAiRequests(input: {
       let result: unknown;
       switch (action) {
         case "status": result = await status(command); break;
-        case "taskList": result = await observation.list({ ...TICKETS_AI_INPUTS.taskList.parse(command), sceneCode: TICKETS_START_TOOL.scene }); break;
+        case "taskList": result = await listOriginalTasks({ ...TICKETS_AI_INPUTS.taskList.parse(command), sceneCode: TICKETS_START_TOOL.scene }); break;
+        case "taskAttention": result = await taskAttention(command); break;
+        case "taskDeliveries": result = (await taskDeliveryPreview()).page; break;
+        case "taskDeliveryPreview": result = await taskDeliveryPreview(); break;
         case "taskEvents": result = await observation.events(TICKETS_AI_INPUTS.taskEvents.parse(command)); break;
         case "taskDiagnostics":
           if (!recorder) throw new TicketsAiSceneError("authority_unavailable");

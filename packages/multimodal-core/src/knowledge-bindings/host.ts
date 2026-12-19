@@ -1,7 +1,7 @@
 /** 原执行器内的知识宿主适配；只传原Native与主体，不创建事务、AI上下文或C06授权。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../contracts";
-import { multimodalNative } from "../mysql";
+import { multimodalNative } from "../postgres";
 import type { BindingContext, BindingKnowledge } from "./ports";
 
 export type KnowledgeBindingHostContext = Readonly<Pick<BindingContext, "principal" | "store" | "access" | "native">>;

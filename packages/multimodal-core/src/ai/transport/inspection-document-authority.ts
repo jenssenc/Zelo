@@ -2,7 +2,7 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
-import { withMultimodalNative, type MultimodalSqlTransaction } from "../../mysql";
+import { withMultimodalNative, type MultimodalSqlTransaction } from "../../postgres";
 import type { MultimodalAccess, MultimodalRepository } from "../../service";
 import type { MultimodalResourceSafetyService } from "../../resource-safety/service";
 import type { MultimodalHandoversService } from "../../handovers/service";

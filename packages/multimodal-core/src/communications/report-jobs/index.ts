@@ -9,5 +9,5 @@ export * from "./participant";
 export * from "./platform";
 export * from "./access";
 export * from "./module";
-export { createMysqlReportJobNatives } from "./natives";
-export type { MysqlReportJobNativeSource } from "./natives";
+export { createPostgresReportJobNatives } from "./natives";
+export type { PostgresReportJobNativeSource } from "./natives";

@@ -7,10 +7,10 @@ import { Button } from "./Button";
 import { ArcLocale } from "./ArcLocale";
 import { useInputRadiusClip } from "./useInputRadiusClip";
 
-/** 对齐 UIArc 官方 foundation.css 预设色板（默认 neutral 首位，适配 7 格色板宽度）。 */
+/** 默认蓝与账号自选颜色共用七格色板，保留中性色。 */
 const PRESET_THEME_SWATCHES = [
+  { id: "blue", color: ADMIN_DEFAULT_PRIMARY_COLOR },
   { id: "neutral", color: "#353535" },
-  { id: "blue", color: "#0562EF" },
   { id: "violet", color: "#7747FF" },
   { id: "green", color: "#0DB879" },
   { id: "amber", color: "#F3AD20" },
