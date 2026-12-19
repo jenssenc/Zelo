@@ -6,8 +6,9 @@
   "description": "平台 Core 授权、成员分配和生命周期的应用服务",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "typesVersions": { "*": { "postgres": ["dist/postgres.d.ts"], "postgres-bindings": ["dist/postgres-bindings.d.ts"], "postgres-deployment": ["dist/postgres-deployment.d.ts"], "postgres-deployment-admission": ["dist/postgres-deployment-admission.d.ts"], "postgres-capability-activation": ["dist/postgres-capability-activation.d.ts"] } },
+  "typesVersions": { "*": { "postgres-outbox": ["dist/postgres-outbox.d.ts"], "postgres": ["dist/postgres.d.ts"], "postgres-bindings": ["dist/postgres-bindings.d.ts"], "postgres-deployment": ["dist/postgres-deployment.d.ts"], "postgres-deployment-admission": ["dist/postgres-deployment-admission.d.ts"], "postgres-capability-activation": ["dist/postgres-capability-activation.d.ts"] } },
   "exports": {
+    "./postgres-outbox": { "types": "./dist/postgres-outbox.d.ts", "default": "./dist/postgres-outbox.js" },
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./postgres": { "types": "./dist/postgres.d.ts", "default": "./dist/postgres.js" },
     "./postgres-bindings": { "types": "./dist/postgres-bindings.d.ts", "default": "./dist/postgres-bindings.js" },

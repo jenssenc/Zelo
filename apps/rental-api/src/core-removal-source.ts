@@ -1,4 +1,4 @@
-/** 同宿主读取目标 Core 的平台台账和原部署准入，不停止、排空或删除对象。
+/** 分别读取平台台账与 Core 本地归属，再核原部署准入；不停止、排空或删除对象。
  * 公共表没有 Core 外键：只认原 Rental 命名或同租户业务引用，其他归属明确留缺口。
  * 终态记录仍需原历史读取；TTL、归档和租约到期均不证明原执行/回调已结束。 */
 import { join, raw, sqltag as sql, type Sql } from "@prisma/client/runtime/library";
@@ -6,6 +6,9 @@ import { CorePlatformRemovalObservationSchema, CoreRemovalAssessmentSchema, Core
   type CorePlatformRemovalObservation, type CoreRemovalAssessment } from "@rental-os/core-contracts";
 import type { CorePlatformRemovalSource } from "@rental-os/core-host";
 import type { CoreHostSqlClient, CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
+
+import { assertPlatformFactObservation, PlatformBridgeError, PlatformFactRequestSchema, platformBridgeSha256,
+  type PlatformFactBridge, type PlatformFactRequest } from "@rental-os/core-contracts/platform-bridge";
 
 type Reader = Pick<CoreHostSqlTransaction, "$queryRaw">;
 type Blocker = CoreRemovalAssessment["blockers"][number];
@@ -34,22 +37,92 @@ async function observe(reader: Reader, query: Sql, code: string, message: string
 // 通用别名须命中同租户原对象；不读取 payload.coreId 或按租户拥有Rental推定归属。
 const rentalTypes = ["rental_order", "rental_quote", "rental_item_group", "rental_asset", "rental_work_order", "order_contract",
   "data_exchange_stations", "data_exchange_vehicles", "data_exchange_members", "data_exchange_corporates", "data_exchange_orders", "data_exchange_import_report"];
-function rentalReference(): Sql {
+const localReferenceTables: Readonly<Record<string, string>> = {
+  order: "rental_orders", quote: "rental_quotes", customer: "customer_profiles", customer_profile: "customer_profiles",
+  work_order: "rental_work_orders", item_group: "rental_item_groups", asset: "rental_assets",
+  customer_contract: "customer_corporate_contracts", corporate_contract: "customer_corporate_contracts",
+  customer_invoice_profile: "customer_corporate_invoice_profiles", invoice_profile: "customer_corporate_invoice_profiles",
+  customer_credit: "customer_corporate_credits", credit: "customer_corporate_credits", membership_review: "customer_membership_reviews",
+  document_print_job: "DocumentPrintJob", tbox_device: "TBoxDevice"
+};
+/** 平台侧只认固定种类及平台原对象；行业通用别名由 Core 本地另核同租户对象。 */
+function platformReference(): Sql {
   return sql`(r."businessType" IN (${join(rentalTypes)})
-    OR (r."businessType" = 'order' AND EXISTS(SELECT 1 FROM rental_orders o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
-    OR (r."businessType" = 'quote' AND EXISTS(SELECT 1 FROM rental_quotes o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
-    OR (r."businessType" IN ('customer', 'customer_profile') AND EXISTS(SELECT 1 FROM customer_profiles o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
-    OR (r."businessType" = 'work_order' AND EXISTS(SELECT 1 FROM rental_work_orders o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
-    OR (r."businessType" = 'item_group' AND EXISTS(SELECT 1 FROM rental_item_groups o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
-    OR (r."businessType" = 'asset' AND EXISTS(SELECT 1 FROM rental_assets o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
-    OR (r."businessType" IN ('customer_contract','corporate_contract') AND EXISTS(SELECT 1 FROM customer_corporate_contracts o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
-    OR (r."businessType" IN ('customer_invoice_profile','invoice_profile') AND EXISTS(SELECT 1 FROM customer_corporate_invoice_profiles o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
-    OR (r."businessType" IN ('customer_credit','credit') AND EXISTS(SELECT 1 FROM customer_corporate_credits o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
-    OR (r."businessType" = 'membership_review' AND EXISTS(SELECT 1 FROM customer_membership_reviews o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
-    OR (r."businessType" = 'document_print_job' AND EXISTS(SELECT 1 FROM "DocumentPrintJob" o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"))
     OR (r."businessType" = 'async_job' AND EXISTS(SELECT 1 FROM "AsyncJob" o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId"
       AND o."businessType" IN (${join(rentalTypes)})))
-    OR (r."businessType" = 'tbox_device' AND EXISTS(SELECT 1 FROM "TBoxDevice" o WHERE o.id = r."businessId" AND o."tenantId" = r."tenantId")))`;
+    )`;
+}
+const sources = [
+  { table: "AsyncJob", code: "platform_async_jobs", label: "公共异步任务", kind: "job" as const },
+  { table: "FileAsset", code: "platform_files", label: "公共文件及上传/清理", kind: "job" as const },
+  { table: "ExternalAdapterLog", code: "platform_adapter_receipts", label: "原外部适配调用收据", kind: "callback" as const },
+  { table: "NotificationSendLog", code: "platform_notification_receipts", label: "公共通知投递收据", kind: "callback" as const }
+] as const;
+interface PlatformRecord {
+  id: string; tenantId: string | null; businessType: string | null; businessId: string | null; platformOwned: unknown; active: unknown;
+}
+const unavailable = () => new PlatformBridgeError("unavailable", "Rental平台移除事实来源不可用");
+const conflict = () => new PlatformBridgeError("version_conflict", "Rental平台或本地归属在移除观察期间变化");
+export interface RentalRemovalPlatformSource {
+  /** 全平台移除观察必须使用原 SaaS 管理绑定，不能猜测某个业务租户。 */
+  tenantId: string; targetVersion: string; bridge: PlatformFactBridge;
+}
+function platformSql(reader: Reader, fact: string, coreId: string, parameters: readonly unknown[]): Promise<unknown> {
+  if (fact === "rental.removal.bindings") {
+    if (parameters.length) throw unavailable();
+    return reader.$queryRaw(sql`SELECT EXISTS(SELECT 1 FROM platform_core_bindings WHERE core_id=${coreId}) AS bindings`);
+  }
+  if (fact === "rental.removal.upload-orphans") {
+    if (parameters.length) throw unavailable();
+    return reader.$queryRaw(sql`SELECT EXISTS(SELECT 1 FROM file_upload_sessions u LEFT JOIN "FileAsset" f
+      ON f.id=u."fileAssetId" AND f."tenantId"=u."tenantId" WHERE f.id IS NULL) AS orphan`);
+  }
+  const source = sources.find(source => fact === `rental.removal.${source.table}`);
+  if (!source || parameters.length !== 1 || typeof parameters[0] !== "string") throw unavailable();
+  const owned = platformReference();
+  const owner = source.table === "FileAsset" ? sql`(${owned} OR r."businessModule" IN ('rental-core','rental-os')
+    OR (r."businessModule"='ai-native' AND r."businessType"='ai_knowledge_document'))` : owned;
+  const active = source.table === "FileAsset" ? sql`(r.status IN ('pending_upload','delete_queued','delete_pending','delete_in_progress')
+    OR EXISTS(SELECT 1 FROM file_upload_sessions u WHERE u."fileAssetId"=r.id AND u."tenantId"=r."tenantId"
+      AND (u.status NOT IN ('completed','failed') OR u."cleanupError" IS NOT NULL)))`
+    : source.table === "AsyncJob" ? sql`r.status NOT IN ('success','failed','skipped')`
+    : source.table === "ExternalAdapterLog" ? sql`r.status NOT IN ('success','mock_success','failed')`
+    : sql`r.status NOT IN ('sent','success','mock_success','failed')`;
+  return reader.$queryRaw(sql`SELECT r.id,r."tenantId",r."businessType",r."businessId",
+    COALESCE(${owner},FALSE) AS "platformOwned",COALESCE(${active},FALSE) AS active
+    FROM ${raw('"' + source.table + '"')} r WHERE r.id>${parameters[0]} ORDER BY r.id LIMIT 257`);
+}
+/** 平台 Bridge 的固定移除目录；全局权限仍由原 Auth/签名绑定逐次核验。 */
+export function createRentalRemovalPlatformFactHandlers(reader: Reader): Record<string, (request: PlatformFactRequest) => Promise<unknown>> {
+  const facts = ["rental.removal.bindings", "rental.removal.upload-orphans", ...sources.map(source => `rental.removal.${source.table}`)];
+  return Object.fromEntries(facts.map(fact => [fact, async (value: PlatformFactRequest) => {
+    const request = PlatformFactRequestSchema.parse(value);
+    if (request.fact !== fact || request.tenantId !== "tenant_platform") throw unavailable();
+    return platformSql(reader, fact, request.coreId, request.parameters);
+  }]));
+}
+function platformRecords(value: unknown): PlatformRecord[] {
+  if (!Array.isArray(value) || value.length > 257 || value.some(row => !row || typeof row !== "object" || Array.isArray(row)
+    || typeof row.id !== "string" || !row.id || !["tenantId", "businessType", "businessId"].every(key => row[key] === null || typeof row[key] === "string")
+    || !existence(row.platformOwned) || !existence(row.active)) || new Set(value.map(row => row.id)).size !== value.length) throw unavailable();
+  return value;
+}
+async function localOwnership(reader: Reader, records: readonly PlatformRecord[]): Promise<Map<string, boolean>> {
+  const result = new Map<string, boolean>();
+  for (const table of new Set(Object.values(localReferenceTables))) {
+    const references = records.filter(row => !present(row.platformOwned) && row.businessType && localReferenceTables[row.businessType] === table)
+      .map(row => ({ recordId: row.id, tenantId: row.tenantId, businessId: row.businessId }));
+    if (!references.length) continue;
+    const rows = await reader.$queryRaw<Array<{ recordId: string; owned: unknown }>>(sql`SELECT r."recordId",
+      EXISTS(SELECT 1 FROM ${raw('"' + table + '"')} o WHERE o.id=r."businessId" AND o."tenantId"=r."tenantId") AS owned
+      FROM jsonb_to_recordset(CAST(${JSON.stringify(references)} AS JSONB)) AS r("recordId" TEXT,"tenantId" TEXT,"businessId" TEXT)
+      ORDER BY r."recordId"`);
+    if (!Array.isArray(rows) || rows.length !== references.length || new Set(rows.map(row => row?.recordId)).size !== rows.length
+      || rows.some(row => !row || !existence(row.owned)
+      || !references.some(reference => reference.recordId === row.recordId) || result.has(row.recordId))) throw unavailable();
+    for (const row of rows) result.set(row.recordId, present(row.owned));
+  }
+  return result;
 }
 
 export function createRentalCoreRemovalSource<Tx extends CoreHostSqlTransaction>(input: {
@@ -57,49 +130,70 @@ export function createRentalCoreRemovalSource<Tx extends CoreHostSqlTransaction>
   readAdmission?(coreId: string): Promise<CorePlatformRemovalObservation["admission"]>;
   /** 由固定 AI 数据宿主装配；未装运行时不等于没有旧 AI 数据。 */
   aiDependencies?: RentalAiRemovalDependencies;
+  /** 独立平台池或 RemotePlatformBridge 由宿主提供；显式缺源一律 unknown。 */
+  platformFacts?: (coreTx: Tx) => RentalRemovalPlatformSource | undefined;
 }): CorePlatformRemovalSource {
   return { async read(value) {
     const { coreId } = CoreRemovalQuerySchema.parse({ coreId: value });
-    const blockers: Blocker[] = [];
-    let complete = true;
+    const blockers: Blocker[] = []; let complete = true;
     try {
       await input.database.$transaction(async transaction => {
-        complete = await observe(transaction, sql`SELECT EXISTS(SELECT 1 FROM platform_core_bindings WHERE core_id = ${coreId}) AS bindings`,
-          "platform_core_bindings_read_unavailable", "目标 Core 的原业务绑定结构或存在性不可核定", {
-            bindings: { kind: "history", code: "platform_core_bindings_retained", message: "存在目标 Core 原业务绑定，须保留范围解析和当前受权历史读取" }
-          }, blockers) && complete;
-        const owned = rentalReference();
-        for (const source of [
-          { table: "AsyncJob", code: "platform_async_jobs", label: "公共异步任务", owner: owned,
-            active: sql`r.status NOT IN ('success', 'failed', 'skipped')`, kind: "job" as const },
-          { table: "FileAsset", code: "platform_files", label: "公共文件及上传/清理", owner: sql`(${owned} OR r."businessModule" IN ('rental-core', 'rental-os')
-              OR (r."businessModule" = 'ai-native' AND r."businessType" = 'ai_knowledge_document'))`,
-            active: sql`(r.status IN ('pending_upload', 'delete_queued', 'delete_pending', 'delete_in_progress') OR EXISTS(SELECT 1 FROM file_upload_sessions u
-              WHERE u."fileAssetId" = r.id AND u."tenantId" = r."tenantId"
-                AND (u.status NOT IN ('completed', 'failed') OR u."cleanupError" IS NOT NULL)))`, kind: "job" as const },
-          { table: "ExternalAdapterLog", code: "platform_adapter_receipts", label: "原外部适配调用收据", owner: owned,
-            active: sql`r.status NOT IN ('success', 'mock_success', 'failed')`, kind: "callback" as const },
-          { table: "NotificationSendLog", code: "platform_notification_receipts", label: "公共通知投递收据", owner: owned,
-            active: sql`r.status NOT IN ('sent', 'success', 'mock_success', 'failed')`, kind: "callback" as const }
-        ]) {
-          // 标识符全部来自源码闭集；目标Core及客户端值不拼接SQL。
-          const table = raw(source.table), target = coreId === "rental", before = blockers.length;
-          const known = await observe(transaction, sql`SELECT
-            EXISTS(SELECT 1 FROM ${table} r WHERE ${target} AND ${source.owner}) AS history,
-            EXISTS(SELECT 1 FROM ${table} r WHERE ${target} AND ${source.owner} AND ${source.active}) AS active,
-            EXISTS(SELECT 1 FROM ${table} r WHERE NOT COALESCE(${source.owner}, FALSE)) AS unowned`,
-          source.code + "_read_unavailable", source.label + "的原表/关联或存在性不可核定", {
-            history: { kind: "history", code: source.code + "_retained", message: source.label + "仍需 Rental 原业务归属及历史结果读取" },
-            active: { kind: source.kind, code: source.code + "_unresolved", message: source.label + "仍有非确定终态，不能按TTL、尝试次数或空进程推定完成" },
-            unowned: { kind: "unknown", code: source.code + "_ownership_missing", message: source.label + "缺可信 Core 归属；仅有业务种类/JSON或无法命中原对象不能证明与目标Core无关" }
-          }, blockers);
-          complete = known && !blockers.slice(before).some(item => item.code === source.code + "_ownership_missing") && complete;
+        const selected = input.platformFacts?.(transaction);
+        const source = selected && Object.freeze({ tenantId: selected.tenantId, targetVersion: selected.targetVersion, bridge: selected.bridge });
+        const readPlatform = async (fact: string, parameters: readonly unknown[] = []) => {
+          if (!input.platformFacts) return { value: await platformSql(transaction, fact, coreId, parameters), revalidate: async () => {} };
+          if (!source || source.tenantId !== "tenant_platform" || !source.targetVersion || !source.bridge
+            || typeof source.bridge.read !== "function" || typeof source.bridge.revalidate !== "function") throw unavailable();
+          const request = PlatformFactRequestSchema.parse({ tenantId: source.tenantId, coreId, targetVersion: source.targetVersion, fact, parameters });
+          const observation = assertPlatformFactObservation(request, await source.bridge.read<unknown>(request));
+          return { value: observation.value, revalidate: () => source.bridge.revalidate(request, observation) };
+        };
+        const observePlatform = async (fact: string, code: string, message: string, facts: Record<string, Blocker>) => {
+          try {
+            const observed = await readPlatform(fact), rows = observed.value;
+            if (!Array.isArray(rows) || rows.length !== 1 || !rows[0] || Object.keys(facts).some(key => !existence(rows[0][key]))) throw unavailable();
+            for (const [key, blocker] of Object.entries(facts)) if (present(rows[0][key])) blockers.push(blocker);
+            await observed.revalidate(); return true;
+          } catch { blockers.push({ kind: "unknown", code, message }); return false; }
+        };
+        complete = await observePlatform("rental.removal.bindings", "platform_core_bindings_read_unavailable", "目标 Core 的原业务绑定结构或存在性不可核定", {
+          bindings: { kind: "history", code: "platform_core_bindings_retained", message: "存在目标 Core 原业务绑定，须保留范围解析和当前受权历史读取" }
+        }) && complete;
+        for (const table of sources) {
+          const found = new Set<string>(), checks: Array<() => Promise<void>> = []; let after = "";
+          const add = (key: "history" | "active" | "unowned") => {
+            if (found.has(key)) return; found.add(key);
+            const facts = {
+              history: { kind: "history", code: table.code + "_retained", message: table.label + "仍需 Rental 原业务归属及历史结果读取" },
+              active: { kind: table.kind, code: table.code + "_unresolved", message: table.label + "仍有非确定终态，不能按TTL、尝试次数或空进程推定完成" },
+              unowned: { kind: "unknown", code: table.code + "_ownership_missing", message: table.label + "缺可信 Core 归属；仅有业务种类/JSON或无法命中原对象不能证明与目标Core无关" }
+            } satisfies Record<string, Blocker>;
+            blockers.push(facts[key]);
+          };
+          try {
+            for (;;) {
+              const observed = await readPlatform(`rental.removal.${table.table}`, [after]), page = platformRecords(observed.value);
+              const records = page.slice(0, 256), ownership = await localOwnership(transaction, records);
+              const digest = input.platformFacts ? platformBridgeSha256([...ownership]) : undefined;
+              checks.push(async () => { if (digest && digest !== platformBridgeSha256([...await localOwnership(transaction, records)])) throw conflict(); }, observed.revalidate);
+              for (const row of records) {
+                const owned = present(row.platformOwned) || ownership.get(row.id) === true;
+                if (!owned) add("unowned");
+                if (owned && coreId === "rental") { add("history"); if (present(row.active)) add("active"); }
+              }
+              if (page.length <= 256) break;
+              const last = records.at(-1)!.id; if (last === after) throw conflict(); after = last;
+            }
+            for (const check of checks) await check();
+            complete = !found.has("unowned") && complete;
+          } catch {
+            complete = false;
+            blockers.push({ kind: "unknown", code: table.code + "_read_unavailable", message: table.label + "的原表/关联或存在性不可核定" });
+          }
         }
-        complete = await observe(transaction, sql`SELECT EXISTS(SELECT 1 FROM file_upload_sessions u
-          LEFT JOIN "FileAsset" f ON f.id = u."fileAssetId" AND f."tenantId" = u."tenantId" WHERE f.id IS NULL) AS orphan`,
-        "platform_upload_sessions_read_unavailable", "公共上传会话与原文件的同租户关联无法读取", {
+        complete = await observePlatform("rental.removal.upload-orphans", "platform_upload_sessions_read_unavailable", "公共上传会话与原文件的同租户关联无法读取", {
           orphan: { kind: "unknown", code: "platform_upload_session_owner_missing", message: "存在缺少原文件归属的上传/清理会话，不能证明目标Core无依赖" }
-        }, blockers) && complete;
+        }) && complete;
       }, { isolationLevel: "ReadCommitted" });
     } catch {
       complete = false;
