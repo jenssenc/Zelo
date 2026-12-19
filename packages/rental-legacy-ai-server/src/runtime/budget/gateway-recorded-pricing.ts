@@ -56,9 +56,13 @@ export class GatewayRecordedPricing implements BudgetQuotePort, GatewayActualUsa
     if (!grant.entitled || identity(grant.context) !== identity(current.context) || command.callId !== command.association.requestId
       || !(grant.expiresAt instanceof Date) || grant.expiresAt <= this.clock()) throw new BudgetError('FORBIDDEN');
     const original = await this.evidence(current, command.callId), { invocation, proof, quantity } = original;
-    // Old receipts remain readable/accountable, but cannot admit generation
-    // without proof of the actual adapter serialization's counted material.
-    if (proof.evidence.method === 'provider_count_tokens_receipt'
+    // An estimate cannot cap spend. Apply this only on new admission, never
+    // to recovery, actual usage or settlement of earlier reservations.
+    if (quantity.unit === 'money' && proof.evidence.method !== 'certified_tokenizer_bound')
+      throw new BudgetError('UNAVAILABLE');
+    // A certified bound derived from counted input must also bind the exact
+    // serialization. Independent certified tokenizers bind the frozen intent.
+    if ((proof.evidence.method === 'provider_count_tokens_receipt' || proof.evidence.countRequestHash !== undefined)
       && (!proof.evidence.countRequestHash || command.countRequestHash !== proof.evidence.countRequestHash))
       throw new BudgetError('FORBIDDEN');
     const now = this.clock().getTime();

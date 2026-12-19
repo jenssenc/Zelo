@@ -45,7 +45,7 @@ export async function creditConsumption(tx: Pick<Tx, 'aiBudgetReservation'>,
  * after limits change. Legacy money records conservatively retain their holds. */
 export async function assertPlatformCreditLimit(tx: Tx, tenantId: string, workspaceId: string | null,
   currency: string, requested: string) {
-  await tx.$queryRaw(prismaRuntime.sql`SELECT tenantId FROM ai_tenant_ai_allowances WHERE tenantId = ${tenantId} AND currency = ${currency} FOR UPDATE`);
+  await tx.$queryRaw(prismaRuntime.sql`SELECT "tenantId" FROM ai_tenant_ai_allowances WHERE "tenantId" = ${tenantId} AND currency = ${currency} FOR UPDATE`);
   const account = await tx.aiTenantAiAllowance.findUnique({ where: { tenantId_currency: { tenantId, currency } } });
   if (!account || account.grantedAmount.lte(0)) throw new BudgetError('EXHAUSTED');
   const quantity = creditAtoms(requested), total = await creditConsumption(tx, tenantId, currency);

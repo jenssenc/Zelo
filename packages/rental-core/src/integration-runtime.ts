@@ -53,7 +53,7 @@ export class RentalIntegrationApplication {
   ) {
     this.notificationLedger = new NotificationLedgerApplication({
       storage: integrationsRepository,
-      usePersistentStorage: () => this.useMysqlDataSource(),
+      usePersistentStorage: () => this.usePostgresDataSource(),
       defaultOperator: "营运端",
       initialTemplates: this.notificationTemplates,
       initialNotificationLogs: this.notificationLogs,
@@ -63,7 +63,7 @@ export class RentalIntegrationApplication {
     });
     this.jobLedger = new JobLedgerApplication({
       storage: integrationsRepository,
-      usePersistentStorage: () => this.useMysqlDataSource(),
+      usePersistentStorage: () => this.usePostgresDataSource(),
       recordAdapterLog: (input) => this.recordAdapterLog(input),
       execution: {
         storage: integrationsRepository,
@@ -76,7 +76,7 @@ export class RentalIntegrationApplication {
     this.fileLedger = new FileLedgerApplication({
       storage: integrationsRepository,
       authority: fileAccess,
-      usePersistentStorage: () => this.useMysqlDataSource(),
+      usePersistentStorage: () => this.usePostgresDataSource(),
       initialFiles: this.files,
       simulationFiles: this.filesByTenant,
       excludedScene: RENTAL_EXCHANGE_INSPECTION_MEDIA_SCENE,
@@ -460,7 +460,7 @@ export class RentalIntegrationApplication {
   }
 
   async listPrintJobs() {
-    if (this.useMysqlDataSource()) {
+    if (this.usePostgresDataSource()) {
       return this.integrationsRepository.listPrintJobs(this.defaultTenantId);
     }
     return [...this.memoryPrintJobsForTenant(this.defaultTenantId)];
@@ -489,7 +489,7 @@ export class RentalIntegrationApplication {
       }
     });
 
-    const printJob = this.useMysqlDataSource()
+    const printJob = this.usePostgresDataSource()
       ? await this.integrationsRepository.createPrintJob(
           input,
           file.id,
@@ -521,7 +521,7 @@ export class RentalIntegrationApplication {
   }
 
   async listTBoxDevices() {
-    if (this.useMysqlDataSource()) {
+    if (this.usePostgresDataSource()) {
       return this.integrationsRepository.listTBoxDevices(this.defaultTenantId);
     }
     return [...this.memoryTBoxDevicesForTenant(this.defaultTenantId)];
@@ -531,7 +531,7 @@ export class RentalIntegrationApplication {
     validateRequired(input.cid, "CID 不能为空");
     validateRequired(input.model, "设备型号不能为空");
 
-    const device = this.useMysqlDataSource()
+    const device = this.usePostgresDataSource()
       ? await this.integrationsRepository.saveTBoxDevice(input, this.defaultTenantId)
       : this.saveMemoryTBoxDevice(input);
 
@@ -556,7 +556,7 @@ export class RentalIntegrationApplication {
   }
 
   async bindTBoxDevice(id: string, input: BindTBoxDeviceRequest) {
-    const device = this.useMysqlDataSource()
+    const device = this.usePostgresDataSource()
       ? await this.integrationsRepository.bindTBoxDevice(
           id,
           {
@@ -809,12 +809,13 @@ export class RentalIntegrationApplication {
     };
   }
 
-  private useMysqlDataSource() {
+  private usePostgresDataSource() {
     const value =
       this.configService.get<string>("INFRA_DATA_SOURCE") ??
       this.configService.get<string>("RENTAL_OS_DATA_SOURCE") ??
-      "mysql";
-    return value.toLowerCase() === "mysql";
+      "postgres";
+    const normalized = value.toLowerCase();
+    return normalized === "postgres" || normalized === "postgresql";
   }
 }
 

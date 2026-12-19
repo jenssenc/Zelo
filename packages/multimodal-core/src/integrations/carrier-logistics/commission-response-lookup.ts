@@ -1,7 +1,7 @@
 /** 按明确的委托历史修订定位唯一应答原号，再交原读取器核完整依据；不猜号、重办应答或定义关闭材料。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { CommissionSchema, PlanRecordSchema, type Commission } from "../../transport-plans/contracts";
 import { TransportRevision } from "../../transport-resources/contracts";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
@@ -9,6 +9,8 @@ import type { CarrierWebhookOperatorContext } from "../carrier-webhook-managemen
 import { fail } from "../carriers/rules";
 import { CarrierCommissionResponseReference, createCarrierCommissionResponseReader,
   type CarrierCommissionResponseEvidence, type CarrierCommissionResponseOptions } from "./commission-response";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 export const CarrierCommissionResponseLookup = CarrierCommissionResponseReference.omit({ operationId: true })
   .extend({ revision: TransportRevision.min(2) }).strict();
@@ -97,14 +99,14 @@ export function createCarrierCommissionResponseLookup<Native extends CarrierSour
     const initial = await authorize();
     if (initial !== "available") return { availability: "pending_authority", reason: initial };
     // 原应答生产者的收据只有一个commission。所选企业不筛actor企业；双方读取仍核自己的当前及历史权限。
-    const candidatesIn = () => native.$queryRaw<Array<{ operationId: string }>>`
-      SELECT operation_id AS operationId FROM multimodal_operations
+    const candidatesIn = () => native.$queryRaw<Array<{ operationId: string }>>(mmSql`
+      SELECT operation_id AS "operationId" FROM "multimodal_operations"
       WHERE tenant_id=${principal.tenantId}
-        AND JSON_UNQUOTE(JSON_EXTRACT(plans_result,'$.action'))=${"respond_commission"}
-        AND JSON_UNQUOTE(JSON_EXTRACT(plans_result,'$.records[0].kind'))=${"commission"}
-        AND JSON_UNQUOTE(JSON_EXTRACT(plans_result,'$.records[0].id'))=${reference.commissionId}
-        AND JSON_UNQUOTE(JSON_EXTRACT(plans_result,'$.records[0].revision'))=${String(reference.revision)}
-      ORDER BY operation_id LIMIT 2`;
+        AND COALESCE((plans_result #>> '{action}'), jsonb_typeof((plans_result #> '{action}')))=${"respond_commission"}
+        AND COALESCE((plans_result #>> '{records,0,kind}'), jsonb_typeof((plans_result #> '{records,0,kind}')))=${"commission"}
+        AND COALESCE((plans_result #>> '{records,0,id}'), jsonb_typeof((plans_result #> '{records,0,id}')))=${reference.commissionId}
+        AND COALESCE((plans_result #>> '{records,0,revision}'), jsonb_typeof((plans_result #> '{records,0,revision}')))=${String(reference.revision)}
+      ORDER BY operation_id LIMIT 2`);
     const candidates = observe(await read(candidatesIn));
     if (candidates.length > 2 || new Set(candidates.map(value => value.operationId)).size !== candidates.length)
       return fail("state_conflict", "原委托应答引用重复或超过定位上限");

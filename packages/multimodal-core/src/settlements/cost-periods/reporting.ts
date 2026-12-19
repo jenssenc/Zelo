@@ -1,14 +1,14 @@
 /** 报表按截止时间读取原归属核准，在当前报表事务内复权并只投影本期行。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { ReportQuery } from "../../reporting/contracts";
 import type { ReportingAccess, ReportingSources, ReportingStore } from "../../reporting/ports";
 import { ChargeAdjustmentSchema, ChargeSchema, type Charge, type ChargeAdjustment } from "../contracts";
 import { settlementConflict } from "../ledger";
 import { CostPeriodProjection } from "./contracts";
 import { assertCostPeriodApprovalScope, assertCostWindow, costPeriodsOverlap, costPeriodSourceFacts } from "./integrity";
-import { MysqlCostPeriodRepository } from "./mysql";
+import { PostgresCostPeriodRepository } from "./postgres";
 
 export type CostPeriodReader = (store: ReportingStore, access: ReportingAccess, charge: Charge,
   adjustments: readonly ChargeAdjustment[], query: Pick<ReportQuery, "from" | "until" | "timeZone" | "cutoff">) => Promise<CostPeriodProjection | undefined>;
@@ -27,7 +27,7 @@ export function createCostPeriodReportingSource(options: {
     const native = options.nativeIn(store, access);
     if (!native || "$transaction" in native || typeof native.$queryRaw !== "function")
       throw new MultimodalError("denied", "期间成本只能参加原 Native 报表读取");
-    const approval = await new MysqlCostPeriodRepository(native, access.tenantId, false).latest(charge.enterpriseId, charge.id, query.cutoff);
+    const approval = await new PostgresCostPeriodRepository(native, access.tenantId, false).latest(charge.enterpriseId, charge.id, query.cutoff);
     if (!approval) return;
     assertCostPeriodApprovalScope(approval, charge);
     if (Date.parse(approval.approvedAt) > Date.parse(query.cutoff)) return settlementConflict("成本期间核准晚于报告截止");

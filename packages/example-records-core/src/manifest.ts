@@ -4,9 +4,9 @@ import { CORE_ID, CORE_VERSION, DATA_VERSION, DATA_READABLE } from "./contracts"
 import { COMPONENT_PERMISSIONS } from "./business-definition";
 
 // 部署按迁移ID字典序执行；扩展须排在原items.initial后，不能改写原账名称。
-export const MIGRATIONS = [{ id: "items.initial", file: "migrations/001-items.sql", sha256: "666c063d49c32615414b38aff9c643ec8e239951760e9f4b1624149f08a004e9" }, { id: "items.v2-components", file: "migrations/002-business-components.sql", sha256: "6dfa66be384a7b9e5cd16c9a6ae1e4642ed3a82095ec3ee94ad59c2a377960a4" }];
+export const MIGRATIONS = [{ id: "items.initial", file: "migrations/001-items.sql", sha256: "1bf28a6f4dcbd865ab2be23e12859e44f1bea70efe048725d81b2e3938f47cdb" }, { id: "items.v2-components", file: "migrations/002-business-components.sql", sha256: "e525daceb54b882e5ebd56f53c082c08dee905e861ce4c04c99c8ffe3c3e76dd" }];
 export function createManifest(source: CoreManifest["source"]): CoreManifest {
-  const modules = ["index", "contracts", "service", "server", "http", "openapi", "nest", "mysql", "data-plan", "platform-host", "manifest", "metadata", "business-components", "business-definition", "automation"];
+  const modules = ["index", "contracts", "service", "server", "http", "openapi", "nest", "postgres", "data-plan", "platform-host", "manifest", "metadata", "business-components", "business-definition", "automation"];
   const hostModules = ["assembly", "app.module", "deployment-package", "lifecycle", "main", "prepare-deployment", "files"];
   return CoreManifestSchema.parse({
     manifestVersion: 1, id: CORE_ID, name: CORE_ID, description: "租户范围的本人条目与持久化开发模板",

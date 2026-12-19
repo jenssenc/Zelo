@@ -1,5 +1,5 @@
 /** 阶段净额核准参加原 Native；不可变业务依据、独立收据和审计共同提交。 */
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementExecution, SettlementSources, SettlementStore } from "../ports";
 import type { RevenuePerformanceDependencies } from "../revenue-performance/ports";

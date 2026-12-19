@@ -49,7 +49,7 @@ const unique = {
   customerApprovedProfileOperation: [['id'], ['tenantId', 'customerId', 'operationKey'], ['tenantId', 'customerId', 'changeId']]
 };
 
-// Serialized Prisma-shaped transaction double with rollback and lost COMMIT replies; not MySQL.
+// Serialized Prisma-shaped transaction double with rollback and lost COMMIT replies; not PostgreSQL.
 function createTaskInputStore(initial, constraints = {}) {
   const state = clone({ aiTaskQuoteSelection: [], aiTaskRunPreparation: [], aiTaskRunOverhead: [], ...initial }), trace = [];
   const control = { beforeRead: null, beforeWrite: null, beforeCommit: null, loseReply: false, settingsSchemaDefaults: false };
@@ -212,7 +212,7 @@ function createTaskInputStore(initial, constraints = {}) {
     return {
       $queryRaw: async sql => {
         const text = sql.sql ?? '', values = sql.values ?? [];
-        if (text.replace(/\s+/g, ' ').trim() === 'SELECT id FROM Tenant WHERE id=? LOCK IN SHARE MODE') {
+        if (text.replace(/\s+/g, ' ').trim() === 'SELECT id FROM "Tenant" WHERE id=? FOR SHARE') {
           if (!Array.isArray(data.tenant) || values.length !== 1) throw Error('tenant lock facts not configured');
           trace.push('row.lock');
           return data.tenant.filter(row => row.id === values[0]).map(row => ({ id: row.id }));
@@ -278,7 +278,7 @@ function createTaskInputStore(initial, constraints = {}) {
   db.$transaction = (callback, options) => {
     // Independent non-locking authorization snapshots may run while a write
     // transaction holds policy locks. Never publish this snapshot or permit
-    // writes; this models read visibility, not MySQL lock behavior.
+    // writes; this models read visibility, not PostgreSQL lock behavior.
     if (options?.isolationLevel === 'RepeatableRead') {
       const readers = delegates(clone(state));
       for (const delegate of Object.values(readers)) for (const method of ['create', 'createMany', 'updateMany', 'upsert']) {

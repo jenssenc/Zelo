@@ -66,7 +66,7 @@ export class PlatformOperationLogService {
       });
     } catch {
       if (input.requireSuccess) throw new InternalServerErrorException("敏感资料审计失败，未返回完整信息");
-      // 审计不能阻断业务主流程；MySQL 未连接时由业务自身错误处理。
+      // 审计不能阻断业务主流程；PostgreSQL 未连接时由业务自身错误处理。
     }
   }
 

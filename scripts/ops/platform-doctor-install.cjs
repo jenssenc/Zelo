@@ -12,7 +12,7 @@ node scripts/ops/platform-doctor-install.cjs migrate --profile platform|public-a
 node scripts/ops/platform-doctor-install.cjs initialize --profile platform|public-ai
 node scripts/ops/platform-doctor-install.cjs bridge --profile platform --lock <候选锁绝对JSON> --platform-package <候选绝对tgz> --previous-lock <旧锁绝对JSON> --previous-package <旧绝对tgz>
 其他材料参数与 platform-doctor 相同。profile 必须显式选择。仅在本工具源码根办理。
-status 明确连接进程指定的数据库，只读原账/结构/账号；不读取 .env。
+status 明确连接进程指定的 PostgreSQL 17 数据库，只读原账/结构/账号；不读取 .env。
 migrate 只接受已核空库或公共迁移前缀，使用原 Prisma migrate deploy；未知/未结束迁移停止。
 initialize 在真实数据就绪后调用原平台初始化，首次口令来自 SEED_PLATFORM_PASSWORD，重复不重置账号。
 bridge 只读核定旧 0.2.1/0.2.2 零 Core 同数据链向新版本前进，须在候选独立目录运行并提供原宿主 API/SaaS 会话；不办理切换。

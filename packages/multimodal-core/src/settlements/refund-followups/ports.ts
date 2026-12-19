@@ -1,6 +1,6 @@
 /** 原Native内的退款关联和独立收据；本域没有退款执行器或第二套资金余额。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementExecution, SettlementStore } from "../ports";
 import type { Refund } from "../contracts";

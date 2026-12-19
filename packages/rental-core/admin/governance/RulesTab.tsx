@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { CoreAgentReference } from "@rental-os/platform-admin/core";
 import { useOrderEditor } from "../orders/useOrderEditor";
 import { useRentalGovernanceContext } from "./page-context";
 import { SettingsWorkspace } from "@rental-os/platform-admin/shell";
@@ -277,7 +278,11 @@ export function RulesTab({ permissions, category }: { permissions: GovernancePer
             { key: "feeMode", label: t("逾期计费方式"), value: t(overdueFeeModeLabels[currentRule.config.overdue.feeMode] ?? currentRule.config.overdue.feeMode) },
             { key: "freeBeforeHours", label: t("免费取消截止"), value: `${currentRule.config.cancellation.freeBeforeHours} ${t("小时前")}` },
             { key: "paymentTiming", label: t("支付时点"), value: t(paymentTimingLabels[currentRule.config.payment.timing] ?? currentRule.config.payment.timing) },
-          ]}><Card>
+          ]}><Card><div data-agent-reference-scope="">
+            {!rules.error && <CoreAgentReference kind="setting" id={currentRule.id} revision={currentRule.version} skills={["opening"]}
+              label={t("业务规则") + " · " + t("已生效版本") + " " + currentRule.version}
+              facts={[{ label: t("逾期宽限时间"), value: `${currentRule.config.overdue.graceMinutes} ${t("分钟")}` },
+                { label: t("免费取消截止"), value: `${currentRule.config.cancellation.freeBeforeHours} ${t("小时前")}` }]} />}
             <Descriptions
               column={{ xs: 1, md: 2, xl: 3 }}
               items={[
@@ -320,7 +325,7 @@ export function RulesTab({ permissions, category }: { permissions: GovernancePer
                 },
               ]}
             />
-          </Card></CopilotSection>
+          </div></Card></CopilotSection>
         )}
         <ListSection title={t("版本历史")}>
           <Table<RentalRuleVersion>

@@ -27,6 +27,9 @@ export interface AiOriginalRequestAuthority {
   current(): Promise<AiOriginalRequestAccess>;
   read(body: AiSceneRequestBody, sceneVersion: string): Promise<AiOriginalRequestAccess>;
   create(body: AiSceneRequestBody): Promise<AiOriginalRequestCreationAccess>;
+  /** Original entry policy and commercial entitlement before business input.
+   * Metadata only; resource checks and request admission remain separate. */
+  readScenePolicy?(sceneCode: AiSceneCode): Promise<AiOriginalRequestCreationAccess>;
   /** Current task read policy only, for retained business locators without
    * erased scene material. Never authorizes creation or a new effect. */
   observeTask?(taskId: string): Promise<AiOriginalRequestAccess>;
@@ -94,10 +97,10 @@ class OriginalRequestChecks implements AiOriginalRequestAuthority {
       || originalIdentityHash(authorized) !== originalIdentityHash(after.context)) throw denied();
     return after;
   }
-  private async policy(body: AiSceneRequestBody) {
+  private async scenePolicy(sceneCode: AiSceneCode) {
     // Check the persisted entry policy BEFORE collecting business material.
     // Merely registering the standard host must not enable disabled scenes.
-    const rule = this.rule(body.sceneCode), access = await this.current();
+    const rule = this.rule(sceneCode), access = await this.current();
     if (!rule.audiences.includes(access.context.audience as 'operator' | 'staff') || !('access' in access.context)
       || rule.requiredPermissions.some(permission => !('access' in access.context) || !hasEffectivePermission(access.context.access.permissions, permission))) throw denied();
     let row;
@@ -112,11 +115,21 @@ class OriginalRequestChecks implements AiOriginalRequestAuthority {
     try { this.sources.live(); entitlement = await this.sources.entitlement(access.context.scope.tenantId); this.sources.live(); }
     catch { throw unavailable(); }
     if (entitlement.entitlements.length !== 1 || !entitlement.entitlements[0].available) throw unavailable();
-    const resource = await this.read(body, rule.sceneVersion);
-    if (resource.scopeId !== access.scopeId || originalIdentityHash(resource.context) !== originalIdentityHash(access.context)) throw denied();
     return { ...access, sceneVersion: rule.sceneVersion, policyRevision: row.revision,
       policyHash: requestFingerprint({ rule, plan: { revision: row.revision, expiresAt: row.expiresAt.toISOString(), allowedTools: row.allowedTools, limits: row.limits }, entitlement }),
       expiresAt: new Date(Math.min(row.expiresAt.getTime(), this.clock().getTime() + rule.maxInputAgeMs)).toISOString() };
+  }
+  async readScenePolicy(sceneCode: AiSceneCode) {
+    const before = await this.scenePolicy(sceneCode), after = await this.scenePolicy(sceneCode);
+    if (before.scopeId !== after.scopeId || originalIdentityHash(before.context) !== originalIdentityHash(after.context)
+      || before.policyHash !== after.policyHash) throw denied();
+    this.sources.live();
+    return { ...after, expiresAt: before.expiresAt };
+  }
+  private async policy(body: AiSceneRequestBody) {
+    const access = await this.scenePolicy(body.sceneCode), resource = await this.read(body, access.sceneVersion);
+    if (resource.scopeId !== access.scopeId || originalIdentityHash(resource.context) !== originalIdentityHash(access.context)) throw denied();
+    return access;
   }
   async create(body: AiSceneRequestBody) {
     this.sources.live();

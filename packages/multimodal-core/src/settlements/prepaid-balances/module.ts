@@ -43,7 +43,7 @@ function prepaidOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> | u
   const projected = project(schema);
   return projected === schema ? undefined : { ...coreOpenApiSchema(projected), "x-multimodal-final-prepaid-basis-consistency": true };
 }
-const modules = ["assessment", "authority", "client", "contracts", "customer-contracts", "funds", "http", "index", "integrity", "mysql",
+const modules = ["assessment", "authority", "client", "contracts", "customer-contracts", "funds", "http", "index", "integrity", "postgres",
   "operations", "ports", "refund", "service", "services", "module", "module-http", "nest"];
 export const prepaidBalanceModule = {
   id: "finance-prepaid-balances", createServices: createPrepaidBalanceServices,

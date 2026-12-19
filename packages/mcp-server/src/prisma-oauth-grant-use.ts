@@ -56,7 +56,7 @@ export function createPrismaOAuthGrantUseStore<Native extends OAuthSqlTransactio
   const transaction = store.transaction.bind(store), native = store.native.bind(store), principal = authority.principal.bind(authority);
   const readIn = async (tx: Native, grant: OAuthGrantUseBinding, signal: AbortSignal): Promise<OAuthGrantLastUse> => {
     live(signal); if (grant.resource !== resource) throw unavailable();
-    const rows = await tx.$queryRaw<unknown[]>`SELECT grantId, resource, userId, tenantId, workspaceId, clientId, grantRevision, CAST(observedAtMs AS CHAR) AS observedAtMs FROM mcp_oauth_grant_last_use WHERE grantId = ${grant.id} FOR UPDATE`;
+    const rows = await tx.$queryRaw<unknown[]>`SELECT "grantId", "resource", "userId", "tenantId", "workspaceId", "clientId", "grantRevision", CAST("observedAtMs" AS TEXT) AS "observedAtMs" FROM "mcp_oauth_grant_last_use" WHERE "grantId" = ${grant.id} FOR UPDATE`;
     live(signal);
     if (!Array.isArray(rows) || Object.getPrototypeOf(rows) !== Array.prototype || rows.length > 1) throw unavailable();
     if (!rows.length) return noUse();
@@ -81,13 +81,12 @@ export function createPrismaOAuthGrantUseStore<Native extends OAuthSqlTransactio
       };
       const previous = await readIn(sql, grant, signal);
       const at = Math.max(observedAtMs, previous.state === "observed" ? previous.observedAtMs : 0);
-      // Grant lock serializes competing observations. Avoid UPDATE when unchanged:
-      // MySQL changed-row reporting is not evidence that a second read failed.
+      // The grant lock serializes observations; an unchanged timestamp needs no write.
       if (previous.state === "unavailable") {
-        const changed = await sql.$executeRaw`INSERT INTO mcp_oauth_grant_last_use (grantId, resource, userId, tenantId, workspaceId, clientId, grantRevision, observedAtMs) VALUES (${grant.id}, ${resource}, ${grant.userId}, ${grant.tenantId}, ${grant.workspaceId}, ${grant.clientId}, ${grant.revision}, ${at})`;
+        const changed = await sql.$executeRaw`INSERT INTO "mcp_oauth_grant_last_use" ("grantId", "resource", "userId", "tenantId", "workspaceId", "clientId", "grantRevision", "observedAtMs") VALUES (${grant.id}, ${resource}, ${grant.userId}, ${grant.tenantId}, ${grant.workspaceId}, ${grant.clientId}, ${grant.revision}, ${at})`;
         live(signal); if (changed !== 1) throw unavailable();
       } else if (at !== previous.observedAtMs) {
-        const changed = await sql.$executeRaw`UPDATE mcp_oauth_grant_last_use SET observedAtMs = ${at}, grantRevision = ${grant.revision} WHERE grantId = ${grant.id} AND observedAtMs = ${previous.observedAtMs}`;
+        const changed = await sql.$executeRaw`UPDATE "mcp_oauth_grant_last_use" SET "observedAtMs" = ${at}, "grantRevision" = ${grant.revision} WHERE "grantId" = ${grant.id} AND "observedAtMs" = ${previous.observedAtMs}`;
         live(signal); if (changed !== 1) throw unavailable();
       }
       const after = await reader.readIn(tx, authorization.token, signal);

@@ -8,4 +8,4 @@ export { PlatformDiagnosticsApplication, readAuthorizedObjectDiagnostics } from 
 export type { PlatformDiagnosticsHost } from "./application";
 export type { PlatformHostDiagnostics } from "./http";
 export { PlatformDiagnosticsModule, PLATFORM_DIAGNOSTICS_APPLICATION, PLATFORM_DIAGNOSTIC_RECORDER, withPlatformDiagnosticsHttpAccess,
-  createPlatformDiagnosticsOpenApi } from "./http";
+  createPlatformDiagnosticsOpenApi, platformDiagnosticsHttpPolicy } from "./http";

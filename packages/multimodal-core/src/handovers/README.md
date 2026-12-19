@@ -35,8 +35,8 @@
 
 ## 中心接点
 
-1. [仓储](mysql.ts)的 `MysqlHandoversRepository(tx, tenantId, writable, original)` 使用原事务与租户写锁。`original.enterprise` 读取原企业；`original.audit` 接宿主原审计。对象按修订写不可变历史；`version(kind,id,revision)` 不回退当前版本。
-2. [016正式迁移](../../migrations/016-handovers.sql)已纳入原链，依赖原订单/计划/运单表；模块导入不执行迁移，原加载器不得加载本目录草稿。唯一原 `multimodal_operations` 仅追加 `handover_result`。`enterprise_id/result` 对本模块仍必填；仅场站配置的业务 `orderId` 为 null，不改变原企业收据合同。其他领域占用同一操作号返回 `operation_conflict`。
+1. [仓储](postgres.ts)的 `PostgresHandoversRepository(tx, tenantId, writable, original)` 使用原事务与租户写锁。`original.enterprise` 读取原企业；`original.audit` 接宿主原审计。对象按修订写不可变历史；`version(kind,id,revision)` 不回退当前版本。
+2. [016正式迁移](../../migrations/001-postgres-baseline.sql)已纳入原链，依赖原订单/计划/运单表；模块导入不执行迁移，原加载器不得加载本目录草稿。唯一原 `multimodal_operations` 仅追加 `handover_result`。`enterprise_id/result` 对本模块仍必填；仅场站配置的业务 `orderId` 为 null，不改变原企业收据合同。其他领域占用同一操作号返回 `operation_conflict`。
 3. 中心原收据查询在企业合同解析前识别 `handover_result`，使用 `decodeHandoversReceipt` 和 `service.assertReceipt(context,receipt)` 当前复权。确认/反向更正返回交接及存储两个准确记录引用；不得假定一次操作只有一个对象。`handoversAuditProjection` 提供原审计摘要。
 4. [交接HTTP](http.ts)与[场站HTTP](station-http.ts)分别导出 `MULTIMODAL_HANDOVERS_HTTP/createHandoversHttpHandlers`、`MULTIMODAL_STATIONS_HTTP/createStationsHttpHandlers`。当前16项交接定义与15项场站定义共31项，均为 operator 企业业务；其中两个逆向准备读口须由中心核收注册。列表/get 共用 `handovers` 按 kind 查询，`stayId`沿原索引定位同存储作业，不新增表或扩大读取权。
 5. `events.appendIn(context,event)` 须在同一事务参加 MM20。事件时间取本次已存准确版本的 `updatedAt`，原事件对象为 `event.record`；中心以 `operationId/type/kind/id/revision` 定位和复权。`assertReadIn(context,record,enterpriseId)` 是当前关系读取权威。缺事件参加者的正式业务动作不提交。
@@ -49,7 +49,7 @@
 
 [execution-contracts.ts](execution-contracts.ts)区分正向项目与原逆向执行引用；`Handover/StationStay/StationTask.reverseTransfer`保存同次接回、同合同及同确认计划的准确上下段。`SaveHandover/SaveStationStay.receiverExecution`可接原逆向引用，两种引用互斥。项目下段可用准确已接受逆向委托承接，引用绑定原接受版本与操作号；双方分别按真实当前成员及交出/接收关系办理，不能借正向委托承接逆向运输。旧合同沿[独立逆向保管快照](../transport-plans/contract-reverse-custody.ts)保留真实接收企业与本份委托，缺字段不能按接受推定实收；合同企业索引不随保管方转移。
 
-旧合同逆向交接的projectId／receiverOrderId项目索引保持NULL，完整同合同接收依据仍在原不可变JSON中；项目分支继续保存原项目与接收合同。新JSON字段及[042后继约束草稿](../waybills/contract-reverse-custody-schema.sql)须由中心核版本与资产后开放，旧合同双段跨企实卸／双签、受托领用与装车及原号恢复已核原服务内存冒烟；原SQL、HTTP及普通页面仍待核收。
+旧合同逆向交接的projectId／receiverOrderId项目索引保持NULL，完整同合同接收依据仍在原不可变JSON中；项目分支继续保存原项目与接收合同。新JSON字段及[逆向交接约束](../../migrations/001-postgres-baseline.sql)须由中心核版本与资产后开放，旧合同双段跨企实卸／双签、受托领用与装车及原号恢复已核原服务内存冒烟；原SQL、HTTP及普通页面仍待核收。
 
 [reverse-ledger.ts](reverse-ledger.ts)由原交接数量参加者调用，使用原`transportPlans.reverseExecution`的位置锁、CAS、冻结、移动和守恒。提交只冻结，原实际卸货完成及不同办理人双签后才实收入库；下段领用必须匹配原receiverFlow、真实保管企业与receivingCommissionId；同一受托方的其他委托也不能借用。原flow与本份委托分别核接收累计量，实际装载仍核已完成原load作业。更正沿原双签历史、唯一收据和准确移动，有下游预留、领用或其他隔离时拒绝，不改写既成货物来源。
 
@@ -75,15 +75,15 @@
 
 实装只保存一份原 `load_waybill` 收据，各交接通过 `directResult` 关联准确下段运单版本和原操作号；同号回读核原交接、运单及趟次历史，消息、容量、位置、交接及原收据任一失败整笔回滚。未确认的交出仍可撤回或拒绝并释放冻结。项目散货直接实装只接完整相符量，破损／短少须先沿原交接与隔离处置；铁路大宗仍沿原请车预留。已实装过驳不按不存在的场站实收更正或普通卸回。
 
-[纯HTTP声明](./direct-transfer-http-contracts.ts)、[薄handlers](./direct-transfer-http.ts)、[Nest与资产贡献](./direct-transfer-module.ts)提供原上段选择、下段待收、只读预览、交出草稿和实装五口。[纯服务工厂](./direct-transfer-services.ts)复用已建立的交接实例，根装配不加载 Nest。中心注入 `HandoversDependencies.directLoad = waybills.lifecycle`，在原子域目录挂载贡献并登记[前进迁移提案](./direct-transfer-schema.sql)；新增索引列与仓储必须同组接入，提案不由本模块执行。普通后台从[运单详情](../../admin/waybills/detail.tsx)进入[过驳办理](../../admin/handovers/direct-transfer.tsx)，已实装结果回到原趟次继续发运、到达和签收。
+[纯HTTP声明](./direct-transfer-http-contracts.ts)、[薄handlers](./direct-transfer-http.ts)、[Nest与资产贡献](./direct-transfer-module.ts)提供原上段选择、下段待收、只读预览、交出草稿和实装五口。[纯服务工厂](./direct-transfer-services.ts)复用已建立的交接实例，根装配不加载 Nest。中心注入 `HandoversDependencies.directLoad = waybills.lifecycle`，在原子域目录挂载贡献并登记[前进迁移提案](../../migrations/001-postgres-baseline.sql)；新增索引列与仓储必须同组接入，提案不由本模块执行。普通后台从[运单详情](../../admin/waybills/detail.tsx)进入[过驳办理](../../admin/handovers/direct-transfer.tsx)，已实装结果回到原趟次继续发运、到达和签收。
 
 ### 不入库的普通合同整箱直转
 
 [整箱直转来源](direct-box-transfer.ts)沿同一普通合同的原计划前序、上下段运单和各自接受委托。交出方按原箱号、箱型、封志、外观及原在箱量提交，接收方独立核验所有原交出及当前实际整箱计量。原箱及全部清单量在一次 [装载事务](../waybills/lifecycle.ts)中从已到达上段直接进入下段已装载保管，不写场站预留、节点入库、重复首接、拆箱或换封。原下段资源按每箱实际承载、原 TEU、含箱总重和所需整箱外部体积占用；箱内未开箱不填写逐行实测。
 
-原普通界面和原五条路由保持；交出选择、待收与实装增加整箱分支，原项目散货只读预览保留原语义。中心需登记[整箱约束前进源](direct-box-transfer-schema.sql)后才可使用真实仓储：仅允许普通合同整箱直转保留空项目索引，原下段准确版本外键和其他分支不变。项目与逆向原箱货、同箱分票分别装往多张下段运单、有保留直转后的真实隔离处置仍须各自的原权威；发生封志或外观异议不得用可发运装载代替实际异常处理。
+原普通界面和原五条路由保持；交出选择、待收与实装增加整箱分支，原项目散货只读预览保留原语义。中心需登记[整箱约束前进源](../../migrations/002-postgres-business.sql)后才可使用真实仓储：仅允许普通合同整箱直转保留空项目索引，原下段准确版本外键和其他分支不变。项目与逆向原箱货、同箱分票分别装往多张下段运单、有保留直转后的真实隔离处置仍须各自的原权威；发生封志或外观异议不得用可发运装载代替实际异常处理。
 
-[正式029](../../migrations/029-project-handovers.sql)只向原交接索引追加project_id/receiver_order_id及同租户FK，不建新交接或操作账；已在原016与项目结构后登记，未执行。`projectRecords(projectId,kind)`仅为同事务的handover/stay/task事实读取，原分页仍先核当前企业关系。历史版本不拿当前执行引用替换。
+[正式029](../../migrations/001-postgres-baseline.sql)只向原交接索引追加project_id/receiver_order_id及同租户FK，不建新交接或操作账；已在原016与项目结构后登记，未执行。`projectRecords(projectId,kind)`仅为同事务的handover/stay/task事实读取，原分页仍先核当前企业关系。历史版本不拿当前执行引用替换。
 
 唯一开放的箱货改动是[containers/loading.ts](containers/loading.ts)。由于冻结的ContainersWorkflow以空依赖创建其原HandoversWorkflow，中心在构造原服务后已显式注入`containers.workflow.authority.dependencies.waybills = waybills.workflow`、`containers.workflow.authority.dependencies.projects = transportPlans.projects`；这是原权威参加者注入，不新增运行器。该路径核准确项目预留，只有原箱号/箱型为空且项目所有合同没有packed绑定的散货可以通过。有在箱货物或箱计量保持明确未接，不改其他箱货冻结文件。
 
@@ -95,9 +95,9 @@
 
 ### 旧合同逆向的实际接收
 
-[逆向双签](reverse-ledger.ts)使用[独立保管快照](../transport-plans/contract-reverse-custody.ts)保留真实接收企业、本份接受委托及上下段分配；[原仓储](mysql.ts)在旧合同逆向分支保持两个项目索引为NULL，完整接收引用留原不可变JSON，项目分支保留原索引。提交只冻结，实卸完成和不同办理人确认后才入库；下段装载继续消费原完成作业，不能以接受委托或到达替代实收。
+[逆向双签](reverse-ledger.ts)使用[独立保管快照](../transport-plans/contract-reverse-custody.ts)保留真实接收企业、本份接受委托及上下段分配；[原仓储](postgres.ts)在旧合同逆向分支保持两个项目索引为NULL，完整接收引用留原不可变JSON，项目分支保留原索引。提交只冻结，实卸完成和不同办理人确认后才入库；下段装载继续消费原完成作业，不能以接受委托或到达替代实收。
 
-旧合同两段跨企原服务内存冒烟已核双边实卸／接收、独立保管、下段领用和装车、原号恢复；收据失败整体回滚，下游领用后拒绝减上游实收。原仓储、Native、资格及设备培训事实是明确夹具，未验真实SQL、HTTP或普通页面。新JSON字段、[042后继草稿](../waybills/contract-reverse-custody-schema.sql)及资产仍需中心核收；该结果不代替原MM08验收。
+旧合同两段跨企原服务内存冒烟已核双边实卸／接收、独立保管、下段领用和装车、原号恢复；收据失败整体回滚，下游领用后拒绝减上游实收。原仓储、Native、资格及设备培训事实是明确夹具，未验真实SQL、HTTP或普通页面。新JSON字段、[042后继草稿](../../migrations/001-postgres-baseline.sql)及资产仍需中心核收；该结果不代替原MM08验收。
 
 ### 原保管存储的后继装车接续
 

@@ -1,17 +1,15 @@
 /** T22只消费原saveDraft窄口；核同次输入、主体及未发送收据后返回原引用，不发送或新开事务。 */
 import type { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { ContentDraftInput, FinanceDraftReference } from "../../../ai/finance-supervision/contracts";
 import { MultimodalError } from "../../contracts";
 import type { MultimodalSupportReplyDraftService } from "./service";
-import { SupportReplyDraftReceipt } from "./contracts";
+import { FinanceDraftReference, FinanceSupportReplyInput, SupportReplyDraftReceipt } from "./contracts";
 import { supportReplyContentHash } from "./rules";
-// 按 FinanceSupportReplyDrafts 的原输入/返回 schema 推导，避免 Core 反向依赖 TaskRegisteredExecutor 实现。
-type SupportReplyInput = Extract<z.infer<typeof ContentDraftInput>, { category: "support_reply" }>;
+type SupportReplyInput = z.infer<typeof FinanceSupportReplyInput>;
 export function createFinanceSupportReplyDrafts(service: Pick<MultimodalSupportReplyDraftService, "saveDraft">) {
   return {
     async saveDraft(principal: CorePrincipal, input: SupportReplyInput): Promise<z.infer<typeof FinanceDraftReference>> {
-      const value = ContentDraftInput.parse(input);
+      const value = FinanceSupportReplyInput.parse(input);
       if (principal.audience !== "operator" || value.category !== "support_reply") throw new MultimodalError("denied", "仅原客服权限可准备答复草稿");
       const { tenantId, subjectId, audience } = principal;
       const command = { operationId: value.operationId, expectedRevision: 0,

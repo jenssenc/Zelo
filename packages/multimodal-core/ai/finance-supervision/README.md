@@ -27,14 +27,14 @@ T22 的 `support_reply` 消费 MM20 的 [createFinanceSupportReplyDrafts](../../
 
 [proposal.ts](proposal.ts) 的 T30 直接消费 MM20 原 `SendNotification` / `NotificationPreview` 合同，包括公共通知的 `enterpriseId=null`；原持久预览摘要、已审核版本、有限接收人和可用渠道须一致。`notificationExecutor` 只接 MM20 的原逐项确认参加者，禁止注册 R3 财务动作。
 
-[createFinanceNotificationParticipant](notifications.ts) 供该原确认参加者使用：`prepare` 读取真实已审核版本并给出原输入摘要；MM21 持久化材料后才能创建 C05 提案。`execute` 仅接原 `createMysqlPublishingApprovedCall` 及真实 `attachEffect`，调用 MM20 原投递；只有原接收行成立的 `in_app_recorded` 才返回 recorded。`observe` 只核原操作号、通知版本和投递收据，缺收据保持 unavailable，不尝试发送。通用 Runner 的租约、批准和任务资源仍由 MM21 原参加者维护。
+[createFinanceNotificationParticipant](notifications.ts) 供该原确认参加者使用：`prepare` 读取真实已审核版本并给出原输入摘要；MM21 持久化材料后才能创建 C05 提案。`execute` 仅接原 `createPostgresPublishingApprovedCall` 及真实 `attachEffect`，调用 MM20 原投递；只有原接收行成立的 `in_app_recorded` 才返回 recorded。`observe` 只核原操作号、通知版本和投递收据，缺收据保持 unavailable，不尝试发送。通用 Runner 的租约、批准和任务资源仍由 MM21 原参加者维护。
 
 ## 申请、监管及运营
 
 | 工具 | 原领域入口及效果 | 同事务接点 |
 | --- | --- | --- |
 | T37 | [InvoiceDraftSubmissionService](../../src/invoices/submissions.ts) 提交已有开票草稿到待审；只复验原费用／额度／依据，不批准、不占票额 | `prepareIn/submitIn/observeIn` 接原 InvoiceStore／Access；复用原 invoice request 及 `invoice.kind=request` 收据，无新增表 |
-| T38 | [RefundApplicationService](../../src/settlements/refund-applications/service.ts) 保存待审核申请；原 Refund 仍是草稿，不占退款执行额。后续办理只关联原状态，unknown 保留 | 原 SettlementStore 增 `refundApplications`，[MysqlRefundApplicationRepository](../../src/settlements/refund-applications/mysql.ts) 复用中心 operations 分派；`settlement.kind=refund_application` |
+| T38 | [RefundApplicationService](../../src/settlements/refund-applications/service.ts) 保存待审核申请；原 Refund 仍是草稿，不占退款执行额。后续办理只关联原状态，unknown 保留 | 原 SettlementStore 增 `refundApplications`，[PostgresRefundApplicationRepository](../../src/settlements/refund-applications/postgres.ts) 复用中心 operations 分派；`settlement.kind=refund_application` |
 | T39／40 | [SupervisionSubmissionService](../../src/reporting/supervision-submissions/service.ts) 调用原 ReportingSupervisionService 创建说明／登记复核，保存期限和精确回复版本 | 原 ReportingStore 增 `supervisionTerms`；同一事务保存原 case／event／receipt 与不可变期限，不建另一事项账 |
 | T41 | [MultimodalOperationsReadService](../../src/reporting/operations/service.ts) 以闭合数据集、稳定分页和字段许可查询原业务 | 必须同时具有独立 `operationsRead`、`platform-operations:read` 和 `dataScope=all`；[财务生产者](../../src/reporting/operations/finance.ts) 读取七类原账票／付款记录 |
 | T42／43 | [OperationsCaseService](../../src/reporting/operations-cases/service.ts) 保存未分派材料，确认后移交原 MM20 事项 | Store 增 `operationsCases`；草稿是 `reporting.kind=operations_case_draft`，提交仍使用原 `communications` 收据，不复制工单状态机 |
@@ -65,7 +65,7 @@ T37／38 的预览只释放客户可读的价税、费用引用和申请信息�
 
 后台沿公共 CorePage／CoreList／useCoreForm、确认、错误与未保存保护，以及原操作恢复 hook；客户沿原动作预览、确认和收据。页面贡献不会自行注册 root admin index 或官网路由。
 
-新增结构仅为 [退款申请](../../src/settlements/refund-applications/schema.sql)、[监管期限](../../src/reporting/supervision-submissions/schema.sql)、[运营材料](../../src/reporting/operations-cases/schema.sql) 三份后继草稿，正式序号及运行登记由中心分配。原 operations 不增第二账、不覆盖既有 CHECK。中心在解释旧结果前分派新增 kind，复用各模块 audit projection 和当前复权方法；收到其他 kind 不能按不存在处理。各仓储的 tx、tenant、writable 必须来自同一 EnterpriseExecution。
+新增结构仅为 [退款申请](../../migrations/001-postgres-baseline.sql)、[监管期限](../../migrations/002-postgres-business.sql)、[运营材料](../../migrations/001-postgres-baseline.sql)。退款申请与运营材料在 001 基线中，监管期限由 002 追加。原 operations 不增第二账、不覆盖既有 CHECK。中心在解释旧结果前分派新增 kind，复用各模块 audit projection 和当前复权方法；收到其他 kind 不能按不存在处理。各仓储的 tx、tenant、writable 必须来自同一 EnterpriseExecution。
 
 ## 四角色专业消费者
 

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
 import { requestFingerprint as hash } from '@rental-os/platform-contracts/request-fingerprint';
 import { BudgetError } from './budget.ports';
+import { aiPersistenceScopeColumns } from '../persistence-scope';
 import { gatewayPriceEvidenceSchema, gatewayInputBoundEvidenceSchema } from './gateway-pricing-evidence';
 
 const key = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/u);
@@ -64,7 +65,29 @@ export class PrismaGatewayPricingRecords {
         wrapped.data.review.actorId, wrapped.data.review.operationKey))) throw new BudgetError('FORBIDDEN');
     if (hash(evidence.configuration) !== configurationHash || evidence.priceVersion !== priceVersion
       || row.sourceReference !== evidence.provenance.reference) throw new BudgetError('FORBIDDEN');
-    return { id, hash: row.payloadHash, evidence };
+    return { id, hash: row.payloadHash, evidence, reviewedScene: wrapped.success ? wrapped.data.review.sceneCode : undefined };
+  }
+  /** New tenant credit needs both the tenant's adoption and the original
+   * platform review. Never create an adoption while processing a model call. */
+  async adoptedRate(scopeId: string, tenantId: string, configurationHash: string, priceVersion: string, sceneCode: string) {
+    const adopted = await this.price(scopeId, configurationHash, priceVersion);
+    const { configuration, provenance, billing } = adopted.evidence;
+    if (billing.unit !== 'money' || configuration.serviceMode !== 'platform_managed'
+      || configuration.configurationScope.kind !== 'platform' || !('tenantId' in configuration)
+      || configuration.tenantId !== tenantId || !/^platform-rate:[a-f0-9]{64}$/u.test(provenance.reference))
+      throw new BudgetError('UNAVAILABLE');
+    const columns = aiPersistenceScopeColumns({ kind: 'platform' });
+    const platform = await this.db.aiScope.findFirst({ where: columns });
+    if (!platform || platform.scopeKey !== columns.scopeKey || platform.kind !== 'PLATFORM'
+      || platform.tenantId !== null || platform.workspaceId !== null) throw new BudgetError('FORBIDDEN');
+    const { tenantId: _tenant, ...base } = configuration;
+    const original = await this.price(platform.id, hash({ ...base, consumerScope: { kind: 'platform' } }), priceVersion);
+    if (original.reviewedScene !== sceneCode || provenance.reference !== 'platform-rate:' + original.id
+      || hash(adopted.evidence) !== hash({ ...original.evidence, configuration,
+        provenance: { reference: provenance.reference, revision: original.evidence.provenance.revision,
+          documentHash: hash({ originalPriceId: original.id, originalPriceHash: original.hash }) } }))
+      throw new BudgetError('FORBIDDEN');
+    return adopted;
   }
   async bound(scopeId: string, invocationId: string) {
     const id = this.boundId(scopeId, invocationId);

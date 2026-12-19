@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { MULTIMODAL_CORE_ID } from "../contracts";
 import type { MultimodalRepository } from "../service";
-import { multimodalNative, type MultimodalSqlTransaction } from "../mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../postgres";
 import { ATTACHMENT_BINDINGS, AttachmentProof } from "../attachments/contracts";
 import type { createPortalAttachmentSources } from "../attachments/portal";
 import { attachmentDenied, attachmentSnapshot, attachmentUnavailable } from "../attachments/shared";

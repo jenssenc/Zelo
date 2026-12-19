@@ -1,8 +1,8 @@
 /** 适配原Core执行器；原授权、租户写锁、审计和末次复权保留，不另开事务。 */
-import { withMultimodalNative } from "../mysql";
+import { withMultimodalNative } from "../postgres";
 import type { ExecutionRequest, MultimodalAccess, MultimodalExecution, MultimodalRepository } from "../service";
 import type { BindingContext, BindingExecution } from "./ports";
-import { MysqlKnowledgeBindingsRepository } from "./mysql";
+import { PostgresKnowledgeBindingsRepository } from "./postgres";
 import { denied, same } from "./source";
 
 type BoundContext = Pick<BindingContext, "portal" | "operations" | "knowledge" | "revalidate">;
@@ -14,7 +14,7 @@ export function withKnowledgeBindingContextIn<T>(request: ExecutionRequest, stor
     const principal = structuredClone(request.principal);
     if (access.userId !== principal.subjectId || access.tenantId !== principal.tenantId) denied();
     const base = { principal, store, access, native,
-      bindings: new MysqlKnowledgeBindingsRepository(native, access.tenantId, request.write === true) };
+      bindings: new PostgresKnowledgeBindingsRepository(native, access.tenantId, request.write === true) };
     const bound = await bindIn(base); let active = true;
     const context: BindingContext = { ...base, ...bound, async revalidate() {
       if (!active || !same(principal, request.principal)) denied("知识绑定事务已结束或主体变化");

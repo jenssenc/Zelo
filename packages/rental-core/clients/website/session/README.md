@@ -18,7 +18,7 @@ const sessionApi = createRentalWebsiteSessionClient(authedJson);
 
 | 方法组 | 原服务端入口 | 直接消费者 |
 | --- | --- | --- |
-| 目录、可用性、报价及原报价 | [客户 HTTP](<../../../src/http-client.controller.ts>) → [客户应用](<../../../src/mysql-client-application.ts>) → 原 Core | [真实预约](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/tenant-website/src/components/RemoteBooking.tsx>) |
+| 目录、可用性、报价及原报价 | [客户 HTTP](<../../../src/http-client.controller.ts>) → [客户应用](<../../../src/postgres-client-application.ts>) → 原 Core | [真实预约](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/tenant-website/src/components/RemoteBooking.tsx>) |
 | 企业政策、批准、委托、续租、换货与原结果 | [企业工作流 HTTP](<../../../src/http-enterprise-workflows.controller.ts>)及客户 HTTP → 原企业授权与业务服务 | [企业建单](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/tenant-website/src/components/useEnterpriseOrderSubmission.ts>)、[续租](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/tenant-website/src/components/EnterpriseExtensionApproval.tsx>)、[换货](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/tenant-website/src/components/enterprise-exchange-request.ts>) |
 | 本人订单列表、建单与原订单 | 客户 HTTP → 客户应用及原 Core | [订单页](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/tenant-website/src/pages/OrderPages.tsx>)与真实预约 |
 | 支付能力与支付意图 | 客户 HTTP → 原支付运行及原金额裁定 | 订单页 |

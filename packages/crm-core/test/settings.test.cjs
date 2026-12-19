@@ -7,13 +7,18 @@ const root = path.resolve(__dirname, '../../..'), args = process.argv.slice(2);
 if (args.length && (args.length !== 2 || args[0] !== '--deps' || !path.isAbsolute(args[1] || '')))
   throw Error('只接受 --deps <原只读 node_modules 绝对路径>');
 const deps = path.resolve(args[1] || path.join(root, 'node_modules'));
-const temporary = path.join(root, 'output/.tmp/crm-settings');
+const temporary = path.join(root, 'output/.tmp/pg-04-crm/settings');
 assert.equal(fs.existsSync(temporary), false, '不覆盖已有任务临时目录');
-Object.assign(process.env, { DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/rental_os_offline',
+Object.assign(process.env, { DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public',
   AI_OFFLINE_WRITE_ROOT: temporary, AI_OFFLINE_AUDIT: path.join(temporary, 'guard.log'), TEMP: temporary, TMP: temporary });
-require('../../../tests/fixtures/ai-native/prisma-offline-preload.cjs');
+const offlinePreload = process.env.CRM_PG_OFFLINE_PRELOAD;
+if (offlinePreload && (!path.isAbsolute(offlinePreload) || !offlinePreload.startsWith(root + path.sep))) throw Error('离线守卫必须来自本树固定材料');
+require(offlinePreload || '../../../tests/fixtures/ai-native/prisma-offline-preload.cjs');
 const { createBuild } = require('../../../scripts/check-rental-package-build.cjs');
 const clone = value => structuredClone(value), key = (...parts) => JSON.stringify(parts);
+const fixtureSql = query => (Array.isArray(query) ? query.join('?') : query.sql)
+  .replace(/\s+/g, ' ').trim().replace(/\"/g, '').replace(/CAST\(\? AS JSONB\)/gi, '?')
+  .replace(/\(CAST\(\? AS TIMESTAMPTZ\) AT TIME ZONE 'UTC'\)/g, '?');
 const alice = Object.freeze({ tenantId: 'tenant-a', subjectId: 'alice', audience: 'operator' });
 const bob = Object.freeze({ tenantId: 'tenant-a', subjectId: 'bob', audience: 'operator' });
 const carol = Object.freeze({ tenantId: 'tenant-b', subjectId: 'carol', audience: 'operator' });
@@ -39,7 +44,7 @@ function fixture(api, manifest) {
   // 严格解释本片真实 SQL；未知语句必须失败，不能以空数组掩盖生产查询变更。
   const execute = (tx, write, query, values) => {
     assert(tx.active, '不能使用已结束事务');
-    const sql = (Array.isArray(query) ? query.join('?') : query.sql).replace(/\s+/g, ' ').trim();
+    const sql = fixtureSql(query);
     const args = Array.isArray(query) ? values : query.values;
     const s = tx.state;
     f.calls.push({ tx: tx.id, write, sql });
@@ -137,7 +142,7 @@ function fixture(api, manifest) {
     catch (error) { f.rollbacks++; throw error; }
     finally { tx.active = false; release(); }
   } };
-  const bindingRuntime = api.createMysqlCoreBindings(f.client, {
+  const bindingRuntime = api.createPostgresCoreBindings(f.client, {
     async lockPrincipal(tx, request) {
       current(request.actor);
       return async () => ({ actor: clone(request.actor), scope: clone(request.scope),
@@ -147,7 +152,7 @@ function fixture(api, manifest) {
     async audit(tx, receipt) { audit(tx, 'binding', receipt); }
   });
   f.runtime = bindingRuntime;
-  const repository = tx => api.createMysqlCrmRepository(tx, f.actor.tenantId, receipt => audit(tx, 'settings', receipt));
+  const repository = tx => api.createPostgresCrmRepository(tx, f.actor.tenantId, receipt => audit(tx, 'settings', receipt));
   f.server = api.createCrmServer({
     async resolveAuthorizedBinding(request) {
       return bindingRuntime.execution.run({ actor: request.principal, scope: request.scope, purpose: 'original_receipt' }, store => store.binding());
@@ -163,7 +168,7 @@ function fixture(api, manifest) {
     },
     initializationRepository(handle, scope) {
       f.latestHandle = handle; f.latestScope = clone(scope);
-      return api.createMysqlCrmRepository(bindingRuntime.resolveTransaction(handle, scope), scope.tenantId, receipt => { throw Error('初始化不另造设置收据'); });
+      return api.createPostgresCrmRepository(bindingRuntime.resolveTransaction(handle, scope), scope.tenantId, receipt => { throw Error('初始化不另造设置收据'); });
     }
   }, clock);
   const registration = { manifest, server: f.server };
@@ -172,7 +177,7 @@ function fixture(api, manifest) {
   f.binding = new api.CoreBindingService(bindingRuntime.execution, new Map([['crm', registration]]), deployment);
   f.bind = (operationId = 'initialize', configuration = defaults) => f.binding.bind(f.actor,
     { coreId: 'crm', operationId, expectedRevision: 0, configuration });
-  const execution = api.createMysqlCrmExecution(f.client, {
+  const execution = api.createPostgresCrmExecution(f.client, {
     async authorize(tx, request) {
       current(request.principal);
       const actor = clone(request.principal);
@@ -187,12 +192,25 @@ function fixture(api, manifest) {
 
 async function run() {
   const build = createBuild(deps);
+  const sdkRoot = process.env.CRM_PG_SDK_ROOT || root, client = process.env.CRM_PG_CLIENT_TYPES || path.join(deps, ".prisma/client/index.d.ts");
+  if (!sdkRoot || !client || ![sdkRoot, client].every(file => path.isAbsolute(file) && (file === root || file.startsWith(root + path.sep))))
+    throw Error("PG 自检须显式提供本树固定 SDK 和官方 Client 声明");
+  for (const name of ["ai-native-data", "ai-native-server"]) {
+    const directory = path.join(root, "packages", name).split(path.sep).join("/"), fixed = path.join(sdkRoot, "packages", name);
+    const metadata = JSON.parse(fs.readFileSync(path.join(fixed, "package.json"), "utf8"));
+    build.packages.set(metadata.name, { directory, metadata });
+    const collect = (folder, prefix = "") => { for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const relative = prefix + entry.name, source = path.join(folder, entry.name);
+      if (entry.isDirectory()) collect(source, relative + "/");
+      else build.outputs.set(directory + "/dist/" + relative, fs.readFileSync(source, "utf8"));
+    } }; collect(path.join(fixed, "dist"));
+  }
   for (const config of ['packages/platform-contracts/tsconfig.json', 'packages/core-contracts/tsconfig.json', 'packages/core-host/tsconfig.json',
-    'packages/platform-server/tsconfig.json', 'packages/platform-core-host/tsconfig.json', 'packages/crm-core/tsconfig.json']) build.compile(config);
+    'packages/platform-server/tsconfig.json', 'packages/platform-core-host/tsconfig.json', 'packages/crm-core/tsconfig.json']) build.compile(config, { paths: { '@prisma/client': [client] } });
   assert.equal(build.runtimeAliases.size, 0, '不替换正式业务、合同或 SQL 模块');
   const load = name => build.load(build.exported(name, true));
-  const api = { ...load('@rental-os/crm-core'), ...load('@rental-os/crm-core/mysql'), ...load('@rental-os/crm-core/server'),
-    ...load('@rental-os/core-host'), ...load('@rental-os/core-host/mysql-bindings') };
+  const api = { ...load('@rental-os/crm-core'), ...load('@rental-os/crm-core/postgres'), ...load('@rental-os/crm-core/server'),
+    ...load('@rental-os/core-host'), ...load('@rental-os/core-host/postgres-bindings') };
   const cc = load('@rental-os/core-contracts'), http = load('@rental-os/crm-core/http'), openapi = load('@rental-os/crm-core/openapi');
   const manifest = api.createCrmManifest({ repository: 'https://github.com/example/crm-fixture', commit: '1'.repeat(40) });
   let groups = 0;
@@ -214,7 +232,7 @@ async function run() {
     assert.deepEqual(await f.bind(), binding); assert.deepEqual(f.state, before, '同键初始化直接读取原收据');
     await assert.rejects(f.bind('initialize', { ...defaults, defaultCurrency: 'USD' }), errorCode('operation_conflict'));
     await assert.rejects(f.binding.bind(alice, { coreId: 'crm', operationId: 'overwrite', expectedRevision: 1, configuration: defaults }), errorCode('operation_conflict'));
-    await assert.rejects(f.client.$transaction(tx => api.initializeCrmConfiguration(api.createMysqlCrmRepository(tx, alice.tenantId, () => {}), alice, defaults, clock),
+    await assert.rejects(f.client.$transaction(tx => api.initializeCrmConfiguration(api.createPostgresCrmRepository(tx, alice.tenantId, () => {}), alice, defaults, clock),
       { isolationLevel: 'ReadCommitted' }), errorCode('already_initialized'));
     assert.deepEqual(f.state, before);
     assert.throws(() => f.runtime.resolveTransaction(f.latestHandle, f.latestScope), errorCode('denied'), '提交后句柄须作废');
@@ -304,12 +322,12 @@ async function run() {
     assert.equal((await f.server.readReadiness(binding)).status, 'unavailable');
     f.state = clone(saved); f.state.settings.get(alice.tenantId).sources[0].active = false;
     assert.equal((await f.server.readReadiness(binding)).status, 'unavailable');
-    f.state = clone(saved); assert.equal((await f.server.readReadiness({ ...binding, dataVersion: '0.2.0' })).status, 'unavailable');
+    f.state = clone(saved); assert.equal((await f.server.readReadiness({ ...binding, dataVersion: api.CRM_DATA_READABLE.maxExclusive })).status, 'unavailable');
     assert.equal(f.state.settings.size, 1); assert.equal(f.state.pipelines.size, 1);
   });
 
   await check('联系人关系隔离、原键恢复、修订和撤权回滚', async () => {
-    const { createMysqlCrmContactExecution } = build.load(path.join(path.dirname(build.exported('@rental-os/crm-core', true)), 'contact-mysql.js'));
+    const { createPostgresCrmContactExecution } = build.load(path.join(path.dirname(build.exported('@rental-os/crm-core', true)), 'contact-postgres.js'));
     const scoped = (principal, id) => ({
       tenantId: principal.tenantId, ownerId: principal.subjectId, kind: 'organization', id, partyId: `${id}-company`,
       name: id, sourceId: 'manual', lifecycle: 'customer', archived: false, revision: 1,
@@ -325,7 +343,14 @@ async function run() {
     const client = { async $transaction(work) {
       const next = clone(state);
       const sql = (parts, ...args) => {
-        const text = parts.join('?').replace(/\s+/g, ' ').trim();
+        const text = fixtureSql(parts);
+        args = Array.isArray(parts) ? args : parts.values;
+        if (text.startsWith('SELECT id,value FROM crm_customers')) {
+          assert.match(text, /WHERE tenant_id=\? AND id=\?$/);
+          assert.equal(args.length, 2);
+          const row = customers.get(key(...args));
+          return row ? [{ id: row.id, value: clone(row) }] : [];
+        }
         if (text.startsWith('SELECT value FROM crm_customers')) {
           assert.match(text, /WHERE tenant_id=\? AND id=\? AND owner_id=\? FOR UPDATE$/);
           const [tenant, id, owner] = args, row = customers.get(key(tenant, id));
@@ -362,7 +387,7 @@ async function run() {
           const rows = [...next.contacts.values()].filter(row => row.tenant === tenant && row.customerId === customerId);
           if (text.includes('person_id=?')) return rows.filter(row => row.personId === selected && row.active);
           if (text.endsWith('AND id=?')) return rows.filter(row => row.id === selected);
-          assert.match(text, /LOCATE\(\?,JSON_UNQUOTE\(JSON_EXTRACT\(value,'\$\.displayName'\)\)\)/);
+          assert.match(text, /strpos\(\(value #>> '\{displayName\}'\), \?\)/);
           const search = args[4];
           const filtered = rows.filter(row => (selected === null || row.active === selected) && row.value.displayName.includes(search))
             .sort((a, b) => a.id.localeCompare(b.id));
@@ -374,7 +399,7 @@ async function run() {
       state = next; return result;
     } };
     let id = 0;
-    const contacts = new api.CrmContactService(createMysqlCrmContactExecution(client, {
+    const contacts = new api.CrmContactService(createPostgresCrmContactExecution(client, {
       authorize: async (_, { principal }) => ({ tenantId: principal.tenantId, userId: principal.subjectId, scope: 'own',
         revalidate: async () => { if (revoke) throw Error('contact lease revoked'); } }),
       audit: async (tx, _, receipt) => { if (failAudit) throw Error('contact audit failed'); tx.next.audits.push(receipt.result); }
@@ -540,7 +565,18 @@ async function run() {
           try {
             const result = await work({ ...boundary, state,
               async $queryRaw(parts, ...args) {
-                const sql = parts.join('?');
+                const sql = fixtureSql(parts);
+                args = Array.isArray(parts) ? args : parts.values;
+                const customer = { id: scope.objectId, tenantId: alice.tenantId };
+                if (sql.startsWith('SELECT id,value FROM crm_customers')) {
+                  assert.match(sql, /WHERE tenant_id=\? AND id=\?$/);
+                  assert.deepEqual(args, [alice.tenantId, scope.objectId]);
+                  return [{ id: customer.id, value: customer }];
+                }
+                if (sql.startsWith('WITH RECURSIVE origins AS')) {
+                  assert.deepEqual(args.slice(0, 3), [alice.tenantId, scope.objectId, alice.tenantId]);
+                  return [{ id: customer.id, value: customer, depth: 0 }];
+                }
                 if (sql.includes('FROM crm_attachment_bindings')) {
                   assert.deepEqual(args, [alice.tenantId, scope.objectType, scope.objectId, fileId]);
                   return [state.row];
@@ -549,7 +585,8 @@ async function run() {
                 throw Error('Unexpected attachment read');
               },
               async $executeRaw(parts, ...args) {
-                const sql = parts.join('?');
+                const sql = fixtureSql(parts);
+                args = Array.isArray(parts) ? args : parts.values;
                 if (sql.includes('UPDATE crm_attachment_bindings')) state.row.detachedAt = args[0];
                 else if (sql.includes('INSERT INTO crm_attachment_detach_operations'))
                   state.receipts.set(args[1], { fileId: args[2], actorId: args[3] });
@@ -599,7 +636,8 @@ async function run() {
     const folder = path.dirname(build.exported('@rental-os/crm-core', true));
     const { createCrmCustomerAccessService } = build.load(path.join(folder, 'customer-access-service.js'));
     const { createCrmCustomerAuthority } = build.load(path.join(folder, 'customer-platform.js'));
-    const { MysqlCrmCustomerRepository } = build.load(path.join(folder, 'customer-mysql.js'));
+    const { PostgresCrmCustomerRepository } = build.load(path.join(folder, 'customer-postgres.js'));
+    const { attachCrmPlatformData } = build.load(path.join(folder, 'platform-data-port.js'));
     const { CrmCustomerService } = load('@rental-os/crm-core');
     const card = { id: 'customer-a', tenantId: alice.tenantId, partyId: 'party-a', kind: 'organization', ownerId: alice.subjectId,
       name: 'Original', sourceId: 'manual', lifecycle: 'prospect', region: '', industry: '', tags: [], archived: false, revision: 1,
@@ -616,18 +654,22 @@ async function run() {
         let foundRows = [];
         const tx = {
           async $queryRaw(parts, ...args) {
-            const sql = Array.isArray(parts) ? parts.join('?') : parts.sql;
+            const sql = fixtureSql(parts);
             const values = Array.isArray(parts) ? args : parts.values;
             const row = { value: card, ownerId: card.ownerId };
             if (sql.includes('FROM crm_customers c')) {
               const [tenantId] = values;
-              const visible = tenantId === card.tenantId && (sql.includes('AND TRUE') || values.includes(card.ownerId)
-                || sql.includes('m.revision=share.assignment_revision') && values.includes(bob.subjectId)
+              const visible = tenantId === card.tenantId && (!sql.includes('c.owner_id=') || values.includes(card.ownerId)
+                || sql.includes('share.assignment_revision=?') && values.includes(bob.subjectId)
                   && draft.grant?.enabled && draft.grant.assignmentRevision === assignment);
               if (sql.includes('COUNT(*)')) { assert.equal(visible, Boolean(foundRows.length)); return [{ count: visible ? 1 : 0 }]; }
               foundRows = visible ? [row] : [];
               beforeRelease();
               return foundRows;
+            }
+            if (sql.startsWith('SELECT id,value FROM crm_customers')) {
+              assert.match(sql, /WHERE tenant_id=\? AND id=\?$/);
+              return values[0] === card.tenantId && values[1] === card.id ? [{ id: card.id, value: card }] : [];
             }
             if (sql.includes('FROM crm_customers')) return values[0] === card.tenantId && values[1] === card.id && values[2] === card.ownerId ? [row] : [];
             if (sql.includes('FROM crm_customer_share_operations')) return [draft.originals.get(values[1])].filter(Boolean);
@@ -639,7 +681,8 @@ async function run() {
             throw Error('Unexpected share query ' + sql);
           },
           async $executeRaw(parts, ...values) {
-            const sql = parts.join('?');
+            const sql = fixtureSql(parts);
+            values = Array.isArray(parts) ? values : parts.values;
             if (sql.includes('INSERT INTO crm_customer_share_operations')) {
               draft.originals.set(values[1], { actorId: values[4], fingerprint: values[5], result: JSON.parse(values[6]) });
             } else if (sql.includes('INSERT INTO crm_customer_shares')) {
@@ -651,6 +694,29 @@ async function run() {
           },
           draft
         };
+        // 公共事实搬到宿主端口后，离线运输仍按本夹具的当前租户、用户和成员修订返回，未知读口明确失败。
+        const facts = {
+          async readAvailableCrmMembers(parameters) {
+            const [coreId, tenantId, after, ownerId, actorId, search, limit] = parameters;
+            assert.equal(coreId, 'crm'); assert.equal(parameters.length, 7);
+            return [...users.values()].filter(user => user.tenantId === tenantId && user.id > after
+              && user.id !== ownerId && user.id !== actorId && user.displayName.includes(search))
+              .sort((left, right) => left.id.localeCompare(right.id)).slice(0, limit).map(({ id }) => ({ id }));
+          },
+          async readCrmMemberAssignment3(parameters) {
+            assert.equal(parameters.length, 3); assert.equal(parameters[1], 'crm');
+            return parameters[0] === card.tenantId && parameters[2] === bob.subjectId && assignment ? [{ revision: assignment }] : [];
+          },
+          async readCurrentCrmAssignment(parameters) {
+            assert.equal(parameters.length, 2);
+            const user = users.get(parameters[1]);
+            return user?.tenantId === parameters[0] && assignment ? [{ state: 'assigned', revision: assignment }] : [];
+          }
+        };
+        attachCrmPlatformData(tx, () => new Proxy(facts, { get(target, name) {
+          if (!(name in target)) throw Error('Unexpected share public fact: ' + String(name));
+          return target[name];
+        } }));
         const result = await work(tx);
         records = draft;
         return result;
@@ -668,7 +734,7 @@ async function run() {
     });
     const customers = new CrmCustomerService({ run: (request, work) => database.$transaction(async tx => {
       const lease = await authority.authorize(tx, request);
-      const result = await work(new MysqlCrmCustomerRepository(tx, request.principal.tenantId, async () => {}), lease);
+      const result = await work(new PostgresCrmCustomerRepository(tx, request.principal.tenantId, async () => {}), lease);
       await lease.revalidate();
       return result;
     }) });
@@ -914,11 +980,20 @@ async function run() {
             .filter(([, value]) => !value.isOptional()).map(([name]) => name).sort());
           assert.equal(documented.additionalProperties, false);
         };
-        if (definition.body.shape) assertShape(requestSchema, definition.body);
-        else {
-          assert.equal(requestSchema.discriminator.propertyName, definition.body.discriminator);
-          assert.equal(requestSchema.oneOf.length, definition.body.options.length);
-          definition.body.options.forEach((schema, at) => assertShape(requestSchema.oneOf[at], schema));
+        let structural = definition.body;
+        while (structural._def.typeName === 'ZodEffects') {
+          assert.equal(typeof requestSchema['x-crm-runtime-validation'], 'string', '已知运行时校验必须在接口贡献中保留');
+          structural = structural.innerType();
+        }
+        if (structural.shape) assertShape(requestSchema, structural);
+        else if (structural.discriminator) {
+          assert.equal(requestSchema.discriminator.propertyName, structural.discriminator);
+          assert.equal(requestSchema.oneOf.length, structural.options.length);
+          structural.options.forEach((schema, at) => assertShape(requestSchema.oneOf[at], schema));
+        } else {
+          assert.equal(structural._def.typeName, 'ZodUnion', '请求的未知结构不能跳过核验');
+          assert.equal(requestSchema.anyOf.length, structural.options.length);
+          structural.options.forEach((schema, at) => assertShape(requestSchema.anyOf[at], schema));
         }
         if (action === 'updateSettings') {
           assert.equal(definition.body.safeParse({ ...update('spoof'), tenantId: 'tenant-b' }).success, false);
@@ -929,11 +1004,14 @@ async function run() {
     }
     assert.equal(registered.registry.resolve('DELETE', '/cores/crm/settings', 'operator'), undefined);
     assert.equal(registered.registry.resolve('GET', '/cores/crm/unregistered', 'operator'), undefined);
+    assert.deepEqual(registered.registry.resolve('POST', '/cores/crm/agent/goals/query', 'operator').permissionCodes, ['crm:agent:read']);
+    assert.deepEqual(registered.registry.resolve('POST', '/cores/crm/agent/goals/test-id/update', 'operator').permissionCodes, ['crm:agent:manage']);
+    assert.equal(registered.registry.resolve('POST', '/cores/crm/agent/goals/test-id', 'operator'), undefined);
   });
   await check('当前物理观察纳入联系人关系与原收据；缺表保持不可用', async () => {
     const queries = [];
     const observation = await api.readCrmPhysicalData({ $queryRaw: async statement => {
-      assert.match(statement.sql, /information_schema/);
+      assert.match(statement.sql, /pg_catalog/);
       queries.push(statement.values);
       return [];
     } });
@@ -975,7 +1053,7 @@ async function run() {
     assert(![...files.keys()].some(name => /^(?:docs|node_modules|test)\//.test(name)));
     const packed = archive.createCoreArchive(files), unpacked = archive.readCoreArchive(packed.bytes, packed.sha256);
     assert.deepEqual([...unpacked.files.keys()].sort(), [...files.keys()].sort());
-    const altered = new Map(files); altered.set('migrations/001-crm.sql', Buffer.from('different migration'));
+    const altered = new Map(files); altered.set(manifest.data.migrations[0].file, Buffer.from('different migration'));
     assert.equal(packaging.inspectCorePackageFiles(altered).ok, false, '迁移字节变化必须拒绝');
   });
   console.log(JSON.stringify({ status: 'passed', groups, compiledPackages: build.stages.length,

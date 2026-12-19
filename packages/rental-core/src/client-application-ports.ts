@@ -1,5 +1,5 @@
 /** Rental客户应用的宿主参加者。数据库、客户Auth、会员、文件和付款均供给原实例。
- * 私有MySQL视图不进入公共Core合同；当前本人范围、原事务及操作收据仍由原业务复验。 */
+ * 私有PostgreSQL视图不进入公共Core合同；当前本人范围、原事务及操作收据仍由原业务复验。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import type {
@@ -20,8 +20,8 @@ import type { ApprovedOrderBinding } from "./approved-order-transaction.ports";
 import type { RentalQualificationAction, RentalQualificationCheckWindow } from "./qualification";
 import type { RentalHttpApplications, RentalHttpMembershipOptions, RentalHttpInspectionFailureEvents } from "./http-applications";
 import type { RentalCategoryResolver } from "./category-runtime";
-import type { RentalCoreFactRepository } from "./mysql-core-facts";
-import type { ClientDeliveryAddressService } from "./mysql-client-delivery-address";
+import type { RentalCoreFactRepository } from "./postgres-core-facts";
+import type { ClientDeliveryAddressService } from "./postgres-client-delivery-address";
 
 export type RentalClientApplicationStorage = Pick<PrismaClient,
   "tenant" | "businessWorkspace" | "clientChannelProfile" | "tenantAppearanceProfile" |

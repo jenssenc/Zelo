@@ -33,7 +33,7 @@
 - [shared.tsx](shared.tsx)复用原 `useMultimodalOriginalOperation`、公共 HTTP／缓存／会话／请求寿命。一个收据按全部 `records` 展示，匹配当前 `kind/id`，不假定只有交接对象；确认及反向更正同时回显 `handover + stay`。unknown 保存原操作定位，只读 `/operations/:operationId`，不换号重做。核到收据后才解除未知，后续办理先读取当前版本。切企业／对象／会话／授权范围会隔离旧表单；后台版本变化不会自动把旧输入套到新版本。实际命令只经公共确认，表单回车不会绕过确认。
 - [choices.tsx](choices.tsx)只查询当前企业原列表；失败或刷新时不启用旧选项。没有跨企业获取整单库存的替代请求。证据与照片引用作为普通文本呈现，不执行 HTML，不导航任意 URL。
 
-生产者为 [交接合同](../../src/handovers/contracts.ts)、[场站合同](../../src/handovers/station-contracts.ts)、[14项交接HTTP](../../src/handovers/http.ts)及[15项场站HTTP](../../src/handovers/station-http.ts)，另消费中心已有[项目交出准备HTTP](../../src/project-handover-contracts.ts)。原28项普通路由保留，增加的两个读取是接收选择与交出准备；写命令不增加、不替换。消费者通过原 `useCoreRequest` 到中心 Guard／ALS，再到 [MultimodalHandoversService](../../src/handovers/service.ts)、[交接与检验](../../src/handovers/README.md)、[场站经营](../../src/handovers/stations.ts)、[实际作业](../../src/handovers/station-tasks.ts)及[同事务仓储](../../src/handovers/mysql.ts)。货物位置、冻结及移动仍归原计划账；所有写入与审计、MM20事件、唯一 `multimodal_operations` 同事务。本页面不启动任何独立账或运行器。
+生产者为 [交接合同](../../src/handovers/contracts.ts)、[场站合同](../../src/handovers/station-contracts.ts)、[14项交接HTTP](../../src/handovers/http.ts)及[15项场站HTTP](../../src/handovers/station-http.ts)，另消费中心已有[项目交出准备HTTP](../../src/project-handover-contracts.ts)。原28项普通路由保留，增加的两个读取是接收选择与交出准备；写命令不增加、不替换。消费者通过原 `useCoreRequest` 到中心 Guard／ALS，再到 [MultimodalHandoversService](../../src/handovers/service.ts)、[交接与检验](../../src/handovers/README.md)、[场站经营](../../src/handovers/stations.ts)、[实际作业](../../src/handovers/station-tasks.ts)及[同事务仓储](../../src/handovers/postgres.ts)。货物位置、冻结及移动仍归原计划账；所有写入与审计、MM20事件、唯一 `multimodal_operations` 同事务。本页面不启动任何独立账或运行器。
 
 ## 两种交易模式的项目交接
 

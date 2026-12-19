@@ -1,5 +1,13 @@
 /** 公共文件生命周期合同。业务对象归属、当前权限与冻结内容由服务端核验，客户端字段不授予文件访问。
  * 原shared/infrastructure兼容再导出同一声明；本入口不初始化存储或依赖行业Core。 */
+export const CONVERSATION_DRAFT_FILE_BINDING = Object.freeze({
+  businessModule: 'ai-native', businessType: 'ai_conversation_draft', uploadScene: 'agent-task-material',
+} as const);
+/** Legacy/generic file routes must not act on the original conversation's private files. */
+export function isConversationDraftFile(value?: { businessType?: string | null; uploadScene?: string | null } | null) {
+  return value?.businessType?.trim() === CONVERSATION_DRAFT_FILE_BINDING.businessType
+    || value?.uploadScene?.trim() === CONVERSATION_DRAFT_FILE_BINDING.uploadScene;
+}
 export interface FileAssetSummary {
   id: string;
   businessModule: string;

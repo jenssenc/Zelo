@@ -1,8 +1,8 @@
 # 账单逐行认可与异议
 
-[静态贡献](module.ts) → [原执行器绑定](services.ts) → [逐行往返服务](service.ts) → [同 Native 仓储](mysql.ts)与[独立原收据](operations.ts)。[合同及本方投影](contracts.ts)、[HTTP](http.ts)与[Nest 控制器](nest.ts)共用同一入口；[后台](../../../admin/settlements/statement-disputes.tsx)和[客户适配](client.ts)消费原请求、权限、查询缓存及操作寿命。
+[静态贡献](module.ts) → [原执行器绑定](services.ts) → [逐行往返服务](service.ts) → [同 Native 仓储](postgres.ts)与[独立原收据](operations.ts)。[合同及本方投影](contracts.ts)、[HTTP](http.ts)与[Nest 控制器](nest.ts)共用同一入口；[后台](../../../admin/settlements/statement-disputes.tsx)和[客户适配](client.ts)消费原请求、权限、查询缓存及操作寿命。
 
-根仓储、统一原号、审计、子域及两端原账单入口已登记，客户与企业蓝票写入消费同一争议门槛。正式结构由[040迁移](../../../migrations/040-statement-disputes.sql)声明；源码装配不代表迁移已执行或完整财务闭环已验收。
+根仓储、统一原号、审计、子域及两端原账单入口已登记，客户与企业蓝票写入消费同一争议门槛。正式结构由[040迁移](../../../migrations/001-postgres-baseline.sql)声明；源码装配不代表迁移已执行或完整财务闭环已验收。
 
 ## 原账与往返
 
@@ -22,9 +22,9 @@
 
 ## 原事务与独立收据
 
-`createStatementDisputeServices({execution, settlementRunner, invoiceRunner, statementDisputeChangedIn?})` 返回 `statementDisputes` 和 `statementDisputeParticipants`。原 store 须登记 `statementDisputes: MysqlStatementDisputeRepository`；仓储构造参数为原 `tx/tenantId/writable/audit`，不能另建 raw 仓储、假审计或事务。绑定使用原 `multimodalNative/financeContext`，当前写入来源还须与原 principal、权限、操作号及 action 一致。
+`createStatementDisputeServices({execution, settlementRunner, invoiceRunner, statementDisputeChangedIn?})` 返回 `statementDisputes` 和 `statementDisputeParticipants`。原 store 须登记 `statementDisputes: PostgresStatementDisputeRepository`；仓储构造参数为原 `tx/tenantId/writable/audit`，不能另建 raw 仓储、假审计或事务。绑定使用原 `multimodalNative/financeContext`，当前写入来源还须与原 principal、权限、操作号及 action 一致。
 
-[schema.sql](schema.sql) 仅提供五张领域表结构候选：当前逐行记录、费用定位、不可变事件、原冲减归属、独立收据。正式序号、外键组合、迁移声明和执行由 PM 接入。操作号复用原 [operation-index](../../operation-index.ts) 的全域唯一键，`storageKind` 固定为 `statement_dispute`，真实企业快照与原 actor／指纹保留在统一索引；结果与 audience 写独立收据表，父外键指向统一索引，审计同 Native。不再插入旧 operations 行，既有退款／预收 legacy 历史不迁移。其他领域占用的号不是本域成功。
+[schema.sql](../../../migrations/001-postgres-baseline.sql) 仅提供五张领域表结构候选：当前逐行记录、费用定位、不可变事件、原冲减归属、独立收据。正式序号、外键组合、迁移声明和执行由 PM 接入。操作号复用原 [operation-index](../../operation-index.ts) 的全域唯一键，`storageKind` 固定为 `statement_dispute`，真实企业快照与原 actor／指纹保留在统一索引；结果与 audience 写独立收据表，父外键指向统一索引，审计同 Native。不再插入旧 operations 行，既有退款／预收 legacy 历史不迁移。其他领域占用的号不是本域成功。
 
 [独立解码器](operations.ts) `decodeIndependentStatementDisputeReceipt(tenantId, operationId, row)` 与 `StatementDisputeReceiptRow` 从本目录 [index](index.ts) 公开，根 LEFT JOIN 使用 `statementDispute*` 别名复用相同身份、企业、修订、动作、时间及正文核对；本域缺收据、部分空值或错域关联均拒绝，不能降为 absent。统一原号入口调用 `statementDisputes.receiptIn(principal, store, access, storedReceipt)`，复用调用方的原 Native，前后复核当前权限并核不可变事件，仅返回 `StatementDisputePublicReceipt`，不泄出内部企业快照、操作指纹或内部账行，也不再进入 execution。独立 HTTP 的 `originalReceipt` 继续沿原执行器。
 

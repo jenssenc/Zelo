@@ -167,6 +167,9 @@ export function composeHumanQuoteOrder(dependencies: HumanQuoteOrderDependencies
       return freezeOriginalInput({ selection: old.ref, original: input.original, context: original.context,
         scopeId: task.scopeId,
         candidate, originalInput: reference, originalHash: original.receipt.contentHash,
+        // Internal immutable source, never a new client-selected route. The
+        // original content hash already covers this model choice.
+        originalRequest: original.request, originalReceipt: original.receipt,
         reason: eligibility?.state, sourceHash: requestFingerprint({ selection: old.ref, original: input.original,
           originalHash: original.receipt.contentHash, candidateHash: requestFingerprint(candidate) }), intent: input.intent });
     },
@@ -626,7 +629,7 @@ export function composeSelectedQuoteTaskApplication(dependencies: HumanQuoteOrde
       const row = await tx.aiTaskQuoteSelection.findFirst({ where: selectionKey });
       if (!task || task.inputRef !== proof.originalInputRef || !row || !isDeepStrictEqual(row, selected)
         || row.ownerKind !== access.actorKind || row.ownerId !== access.actorId || row.audience !== access.audience) throw denied();
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${key.scopeId} AND taskId = ${key.taskId} AND id = ${key.runId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${key.scopeId} AND "taskId" = ${key.taskId} AND id = ${key.runId} FOR UPDATE`);
       const runs = await tx.aiRun.findMany({ where: { scopeId: key.scopeId, taskId: key.taskId }, orderBy: { sequence: 'asc' }, take: 1001 });
       const run = runs.find(value => value.id === key.runId), origin = runs[0];
       if (!run || !origin || runs.length > 1000 || runs.length !== run.sequence || run.sequence < 2

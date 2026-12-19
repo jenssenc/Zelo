@@ -3,11 +3,11 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join, raw, sqltag as sql } from "@prisma/client/runtime/library";
-import type { CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 
 type Reader = Pick<CoreHostSqlTransaction, "$queryRaw">;
-type Observation = ReturnType<CoreMysqlDataPlan["readPhysical"]>;
+type Observation = ReturnType<CorePostgresDataPlan["readPhysical"]>;
 
 type CostGroup = "schema" | "migrations" | "identity" | "authorization" | "basis" | "task" | "other";
 type Counter = { count: number; elapsedMs: number };
@@ -91,7 +91,7 @@ export async function observeTicketsAiQuery<T>(parameters: { action: string; mod
   const strings: unknown = Array.isArray(head) ? head : head && typeof head === "object" ? Reflect.get(head, "strings") : undefined;
   const query = Array.isArray(strings) && strings.length <= 1024 && strings.every(part => typeof part === "string")
     ? strings.join("?") : "", model = parameters.model ?? "";
-  const group: CostGroup = /\binformation_schema\.|\bWHERE\s+1\s*=\s*0\b/iu.test(query) ? "schema" : /\b_prisma_migrations\b/u.test(query) ? "migrations"
+  const group: CostGroup = /\b(?:pg_catalog|information_schema)\.|\bWHERE\s+1\s*=\s*0\b/iu.test(query) ? "schema" : /\b_prisma_migrations\b/u.test(query) ? "migrations"
     : /^(?:User|Role|UserRole|RolePermission|Permission|AuthSession|Tenant|Organization)$/u.test(model)
       || /\b(?:Tenant|User|Role|UserRole|RolePermission|Permission|auth_sessions)\b/u.test(query) ? "identity"
     : /^(?:TenantSubscription|TenantFeatureGrant|SubscriptionFeature|SubscriptionEvent|SubscriptionRequest)/u.test(model)
@@ -106,8 +106,8 @@ export async function observeTicketsAiQuery<T>(parameters: { action: string; mod
 }
 
 export function createTicketsPhysicalPlans(root: Reader) {
-  const transactions = new WeakMap<Reader, Map<CoreMysqlDataPlan, Observation>>();
-  return <T extends CoreMysqlDataPlan>(plan: T, native: Reader): T => {
+  const transactions = new WeakMap<Reader, Map<CorePostgresDataPlan, Observation>>();
+  return <T extends CorePostgresDataPlan>(plan: T, native: Reader): T => {
     // These callers supply the original Prisma native. An autocommit root or
     // a query-only facade cannot retain metadata locks across observations.
     const rootRead = native === root || typeof Reflect.get(native, "$transaction") === "function";
@@ -142,16 +142,16 @@ export function createTicketsPhysicalPlans(root: Reader) {
           // No business statement, parameters or caller SQL enters this view.
           if (!query || typeof query !== "object" || !("sql" in query) || !("values" in query)
             || typeof query.sql !== "string" || !/^\s*SELECT\b/iu.test(query.sql)
-            || !/\binformation_schema\./iu.test(query.sql) || parameters.length || !Array.isArray(query.values)
+            || !/\b(?:pg_catalog|information_schema)\./iu.test(query.sql) || parameters.length || !Array.isArray(query.values)
             || query.values.length < 1 || query.values.length > 256
             || query.values.some(name => typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/u.test(name)))
             throw Error("工单物理观察不是已登记的结构查询");
           const names = [...new Set(query.values as string[])].sort(), key = JSON.stringify(names);
           let holding = locked.get(key);
           if (!holding) {
-            // MySQL retains table metadata locks until this native transaction
+            // PostgreSQL retains ACCESS SHARE table locks until this native transaction
             // ends, including zero-row SELECTs. DDL cannot change the snapshot.
-            holding = native.$queryRaw(sql`${join(names.map(name => sql`SELECT 1 FROM ${raw("`" + name + "`")} WHERE 1=0`), " UNION ALL ")}`);
+            holding = native.$queryRaw(sql`${join(names.map(name => sql`SELECT 1 FROM ${raw('"' + name + '"')} WHERE 1=0`), " UNION ALL ")}`);
             locked.set(key, holding);
           }
           await holding;

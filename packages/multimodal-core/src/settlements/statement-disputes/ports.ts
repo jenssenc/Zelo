@@ -1,6 +1,6 @@
 /** 逐行对账参加原Native；独立往返记录不另设资金账，操作号、收据与审计同事务。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { Statement } from "../contracts";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementExecution, SettlementStore } from "../ports";

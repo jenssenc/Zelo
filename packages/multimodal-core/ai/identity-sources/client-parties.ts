@@ -1,10 +1,10 @@
 /** 普通客户来源与T02共享本人关系查询；不创建主体、推断同名绑定或授予订单写权。 */
 import { MultimodalError } from "../../src/contracts";
-import type { MultimodalSqlTransaction } from "../../src/mysql";
+import type { MultimodalSqlTransaction } from "../../src/postgres";
 import { PartyResolveInput } from "../common/contracts";
 import type { CommonToolCall } from "../common/ports";
 import { denied, same, withIdentityReadScopeIn, type IdentitySourceBinding } from "./boundary";
-import { readClientParties } from "./client-mysql";
+import { readClientParties } from "./client-postgres";
 
 export async function withClientPartySourceIn<Tx extends MultimodalSqlTransaction, T>(input: IdentitySourceBinding<Tx>,
   work: (source: { resolve(raw: unknown): ReturnType<typeof readClientParties>; clientParties: NonNullable<CommonToolCall["clientParties"]> }) => Promise<T>): Promise<T> {

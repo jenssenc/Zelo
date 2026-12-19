@@ -1,3 +1,4 @@
+import { rethrowMultimodalPostgresFailure } from "../../postgres-errors";
 /** 原Automation动作参加者；提交后外发、attempt、unknown恢复沿原AsyncJob。无安全配置围栏则拒绝创建。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { AutomationActionInvocation, AutomationActionOutcome, CoreAutomationActionParticipant } from "@rental-os/core-contracts/automation";
@@ -54,7 +55,7 @@ export function createPaymentAutomationParticipant<Native extends AutomationTran
       const config = await options.integration.runtimeConfig("payment", value.context.tenantId, value.binding.provider, { requireLiveTest: false, requireDefault: false });
       if (!config) return { state: "unknown", reference: checked.reference };
       assertRuntimeBinding(config, value.binding); observation = await transport.query(config, value.binding, value.original);
-    } catch { return { state: "unknown", reference: checked.reference }; }
+    } catch (error) { rethrowMultimodalPostgresFailure(error); return { state: "unknown", reference: checked.reference }; }
     const result = await recordPaymentObservationIn(value.context, observation, options.configurations, options.sources, value.original);
     if (result.business === "succeeded") return { state: "succeeded", reference: checked.reference };
     if (["closed", "failed"].includes(result.business)) return { state: "failed", reference: checked.reference, code: "original-payment-closed-or-failed" };

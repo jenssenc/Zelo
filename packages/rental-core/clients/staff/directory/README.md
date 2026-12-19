@@ -19,7 +19,7 @@ const directory = createRentalStaffDirectoryApi({ request });
 
 ## 调用链与直接消费者
 
-员工上下文、扫码、商品和资产页面 → 原目录 API → 经营目录工厂 → 原员工运输 → 员工白名单门面 → Rental HTTP → 原领域服务与状态仓储。[目录与图片 HTTP](<../../../src/http-core.controller.ts>) · [领域服务](<../../../src/mysql-core-runtime.ts>) · [状态仓储](<../../../src/mysql-state.ts>)
+员工上下文、扫码、商品和资产页面 → 原目录 API → 经营目录工厂 → 原员工运输 → 员工白名单门面 → Rental HTTP → 原领域服务与状态仓储。[目录与图片 HTTP](<../../../src/http-core.controller.ts>) · [领域服务](<../../../src/postgres-core-runtime.ts>) · [状态仓储](<../../../src/postgres-state.ts>)
 
 宿主 `core/context` 负责当前术语、资产及检查字段、履约地点选择和会话版本核对。扫码、商品、资产登记和详情沿原目录入口读取型号与图片。[上下文消费者](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/staff-miniprogram/src/core/context.ts>) · [扫码消费者](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/staff-miniprogram/src/core/scan.ts>) · [商品消费者](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/staff-miniprogram/src/pages/product/index.ts>) · [资产登记](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/staff-miniprogram/src/pages/asset-new/index.ts>)
 

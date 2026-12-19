@@ -13,13 +13,13 @@ if (args.length && (args.length !== 2 || args[0] !== '--deps' || !path.isAbsolut
 const deps = path.resolve(args[1] || path.join(root, 'node_modules'));
 const temporary = path.join(root, 'output/.tmp/core-deployment-admission');
 assert.equal(fs.existsSync(temporary), false, '不覆盖既有任务目录');
-Object.assign(process.env, { DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/rental_os_offline',
+Object.assign(process.env, { DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline',
   AI_OFFLINE_WRITE_ROOT: temporary, AI_OFFLINE_AUDIT: path.join(temporary, 'guard.log'), TEMP: temporary, TMP: temporary });
 require('../../../tests/fixtures/ai-native/prisma-offline-preload.cjs');
 const { createBuild } = require('../../../scripts/check-rental-package-build.cjs');
 const actor = Object.freeze({ tenantId: 'tenant_platform', subjectId: 'saas-operator', audience: 'operator' });
 const coreId = 'example-tickets', otherCoreId = 'rental', prefix = 'core-deployment-admission:';
-const sqlSource = 'packages/core-host/src/mysql-deployment-admission.ts';
+const sqlSource = 'packages/core-host/src/postgres-deployment-admission.ts';
 const serviceSource = 'packages/core-host/src/deployment-admission.ts';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const sourceHashes = () => Object.fromEntries([serviceSource, sqlSource, 'packages/core-host/src/binding.ts',
@@ -65,22 +65,22 @@ function fixture(api, Service, seed = []) {
     const tx = {
       async $queryRaw(parts, ...values) {
         const sql = parts.join('?').replace(/\s+/gu, ' ').trim(); f.queries.push({ sql, values });
-        assert.match(sql, /^SELECT .+ FROM SystemParameterSet WHERE tenantId = \? AND module = \?/u);
+        assert.match(sql, /^SELECT .+ FROM "SystemParameterSet" WHERE "tenantId" = \? AND "module" = \?/u);
         assert.equal(values[0], 'tenant_platform');
         assert([coreId, otherCoreId].some(id => values[1] === prefix + id));
         if (f.config.queryFailure) throw Error('secret sql-driver-detail');
-        if (sql.includes('versionNo = 1')) {
-          const mode = sql.endsWith('LOCK IN SHARE MODE') ? 'S' : 'X';
+        if (sql.includes('"versionNo" = 1')) {
+          const mode = sql.endsWith('FOR SHARE') ? 'S' : 'X';
           if (mode === 'X') assert.match(sql, /FOR UPDATE$/u);
           assert.equal(lockedModule, undefined, '一次事务仅锁本次 Core canonical');
           releases.push(await lock(values[1])(mode)); lockedModule = values[1];
           f.trace.push('canonical:' + mode); staged = structuredClone(f.rows);
           return staged.filter(row => row.module === lockedModule && row.versionNo === 1);
         }
-        assert.equal(lockedModule, values[1]); assert.match(sql, /status = 'archived'/u); assert.match(sql, /FOR UPDATE$/u);
-        if (sql.includes('JSON_EXTRACT')) {
-          assert.match(sql, /JSON_EXTRACT\(content, '\$\.result\.operationId'\) = CAST\(\? AS JSON\) ORDER BY versionNo FOR UPDATE$/u);
-          assert(!sql.includes('LIMIT')); const operationId = JSON.parse(values[2]); f.trace.push('receipt:' + operationId);
+        assert.equal(lockedModule, values[1]); assert.match(sql, /"status" = 'archived'/u); assert.match(sql, /FOR UPDATE$/u);
+        if (sql.includes("->'result'->>'operationId'")) {
+          assert.match(sql, /"content"->'result'->>'operationId' = \? ORDER BY "versionNo" FOR UPDATE$/u);
+          assert(!sql.includes('LIMIT')); const operationId = values[2]; f.trace.push('receipt:' + operationId);
           return staged.filter(row => row.module === lockedModule && row.status === 'archived' && row.content?.result?.operationId === operationId);
         }
         assert.match(sql, /LIMIT 1 FOR UPDATE$/u); f.trace.push('archive-presence');
@@ -89,7 +89,7 @@ function fixture(api, Service, seed = []) {
       async $executeRaw(parts, ...values) {
         assert(lockedModule); const sql = parts.join('?').replace(/\s+/gu, ' ').trim(); f.queries.push({ sql, values }); f.writes++;
         if (sql.startsWith('UPDATE')) {
-          assert.match(sql, /WHERE id = \? AND tenantId = \? AND module = \? AND versionNo = 1 AND status = 'effective' AND content = CAST\(\? AS JSON\)$/u);
+          assert.match(sql, /WHERE "id" = \? AND "tenantId" = \? AND "module" = \? AND "versionNo" = 1 AND "status" = 'effective' AND "content" = CAST\(\? AS JSONB\)$/u);
           const [content, operator, rowId, tenantId, module, previous] = values;
           assert.equal(tenantId, 'tenant_platform'); assert.equal(module, lockedModule); f.trace.push('canonical:update');
           if (f.config.casMiss) return 0;
@@ -97,15 +97,15 @@ function fixture(api, Service, seed = []) {
           if (!row || !isDeepStrictEqual(row.content, JSON.parse(previous))) return 0;
           row.content = JSON.parse(content); row.operator = operator; dirty = true; return 1;
         }
-        assert.match(sql, /^INSERT INTO SystemParameterSet \(id, tenantId, module, versionNo, status, content, operator, effectiveAt, createdAt, updatedAt\)/u);
+        assert.match(sql, /^INSERT INTO "SystemParameterSet" \("id", "tenantId", "module", "versionNo", "status", "content", "operator", "effectiveAt", "createdAt", "updatedAt"\)/u);
         const archive = sql.includes("'archived'"); f.trace.push(archive ? 'archive:insert' : 'canonical:insert');
         if (f.config.duplicate === (archive ? 'archive' : 'canonical'))
-          throw Object.assign(Error('private duplicate'), { code: 'P2010', meta: { code: '1062' } });
+          throw Object.assign(Error('private duplicate'), { code: 'P2010', meta: { code: '23505' } });
         const [rowId, tenantId, module] = values;
         assert.equal(tenantId, 'tenant_platform'); assert.equal(module, lockedModule);
         const versionNo = archive ? values[3] : 1, content = JSON.parse(values[archive ? 4 : 3]), operator = values[archive ? 5 : 4];
         if (staged.some(row => row.module === module && row.versionNo === versionNo))
-          throw Object.assign(Error('duplicate key'), { code: 'P2010', meta: { code: '1062' } });
+          throw Object.assign(Error('duplicate key'), { code: 'P2010', meta: { code: '23505' } });
         staged.push({ id: rowId, tenantId, module, versionNo, status: archive ? 'archived' : 'effective', content, operator });
         dirty = true; return 1;
       },
@@ -138,11 +138,11 @@ function fixture(api, Service, seed = []) {
       tx.audit(receipt);
     }
   };
-  f.execution = api.createMysqlCoreDeploymentAdmissionExecution(f.client, f.authority);
+  f.execution = api.createPostgresCoreDeploymentAdmissionExecution(f.client, f.authority);
   f.service = new Service(f.execution, { async requireRegistered(actual) { assert([coreId, otherCoreId].includes(actual)); } });
   f.change = async (operationId, state, expectedRevision, target = coreId, principal = actor) =>
     f.service.change(principal, { coreId: target, operationId, state, expectedRevision });
-  f.read = work => f.client.$transaction(tx => work(api.createMysqlCoreDeploymentAdmission(tx)), { isolationLevel: 'ReadCommitted' });
+  f.read = work => f.client.$transaction(tx => work(api.createPostgresCoreDeploymentAdmission(tx)), { isolationLevel: 'ReadCommitted' });
   return f;
 }
 
@@ -173,31 +173,31 @@ function platformFixture(api, Service, modules, seed = []) {
           async $queryRaw(parts, ...values) {
             assert.equal(active, transaction);
             const sql = parts.join('?').replace(/\s+/gu, ' ').trim(), { tenant, user, role, session } = f.auth;
-            if (sql.includes('FROM SystemParameterSet')) return sqlTx.$queryRaw(parts, ...values);
+            if (sql.includes('FROM "SystemParameterSet"')) return sqlTx.$queryRaw(parts, ...values);
             assert.match(sql, /FOR UPDATE$/u, '原身份读取必须使用行锁');
-            if (sql === 'SELECT id, status FROM Tenant WHERE id = ? FOR UPDATE') {
+            if (sql === 'SELECT "id", "status"::text AS "status" FROM "Tenant" WHERE "id" = ? FOR UPDATE') {
               assert.deepEqual(values, ['tenant_platform']); await sqlTx.lockParent();
               f.trace.push('principal:Tenant:' + values[0]); return [structuredClone(tenant)];
             }
-            if (sql === 'SELECT roleId, isActive, isSaasAdmin FROM `User` WHERE id = ? AND tenantId = ? FOR UPDATE') {
+            if (sql === 'SELECT "roleId", "isActive", "isSaasAdmin" FROM "User" WHERE "id" = ? AND "tenantId" = ? FOR UPDATE') {
               assert.deepEqual(values, [actor.subjectId, actor.tenantId]); f.trace.push('principal:User');
               return [{ roleId: role.id, isActive: user.isActive, isSaasAdmin: user.isSaasAdmin }];
             }
-            if (sql === 'SELECT id FROM auth_sessions WHERE id = ? AND userId = ? FOR UPDATE') {
+            if (sql === 'SELECT "id" FROM auth_sessions WHERE "id" = ? AND "userId" = ? FOR UPDATE') {
               assert.deepEqual(values, [session.id, actor.subjectId]); f.trace.push('principal:Session'); return [{ id: session.id }];
             }
-            if (sql === 'SELECT roleId FROM `UserRole` WHERE userId = ? ORDER BY roleId FOR UPDATE') {
+            if (sql === 'SELECT "roleId" FROM "UserRole" WHERE "userId" = ? ORDER BY "roleId" FOR UPDATE') {
               assert.deepEqual(values, [actor.subjectId]); f.trace.push('principal:UserRole'); return [];
             }
-            if (sql === 'SELECT id FROM `Role` WHERE id = ? AND tenantId = ? FOR UPDATE') {
+            if (sql === 'SELECT "id" FROM "Role" WHERE "id" = ? AND "tenantId" = ? FOR UPDATE') {
               assert.deepEqual(values, [role.id, actor.tenantId]); f.trace.push('principal:Role');
               return role.tenantId === values[1] ? [{ id: role.id }] : [];
             }
-            if (sql === 'SELECT permissionId FROM `RolePermission` WHERE roleId = ? ORDER BY permissionId FOR UPDATE') {
+            if (sql === 'SELECT "permissionId" FROM "RolePermission" WHERE "roleId" = ? ORDER BY "permissionId" FOR UPDATE') {
               assert.deepEqual(values, [role.id]); f.trace.push('principal:RolePermission');
               return role.permissions.map(row => ({ permissionId: row.permission.id }));
             }
-            if (sql === 'SELECT id FROM `Permission` WHERE id = ? FOR UPDATE') {
+            if (sql === 'SELECT "id" FROM "Permission" WHERE "id" = ? FOR UPDATE') {
               assert(role.permissions.some(row => row.permission.id === values[0]));
               f.trace.push('principal:Permission'); return [{ id: values[0] }];
             }
@@ -206,8 +206,8 @@ function platformFixture(api, Service, modules, seed = []) {
           async $executeRaw(parts, ...values) {
             assert.equal(active, transaction);
             const sql = parts.join('?').replace(/\s+/gu, ' ').trim();
-            if (!sql.startsWith('INSERT INTO OperationLog')) return sqlTx.$executeRaw(parts, ...values);
-            assert.equal(sql, 'INSERT INTO OperationLog (id, tenantId, userId, action, detail, createdAt) VALUES (?, ?, ?, ?, ?, NOW(3))');
+            if (!sql.startsWith('INSERT INTO "OperationLog"')) return sqlTx.$executeRaw(parts, ...values);
+            assert.equal(sql, 'INSERT INTO "OperationLog" ("id", "tenantId", "userId", "action", "detail", "createdAt") VALUES (?, ?, ?, ?, CAST(? AS JSONB), (CURRENT_TIMESTAMP(3) AT TIME ZONE \'UTC\'))');
             const [id, tenantId, userId, action, content] = values;
             assert.equal(tenantId, 'tenant_platform'); assert.equal(userId, actor.subjectId);
             assert.equal(action, 'core.deployment-admission.changed');
@@ -256,7 +256,7 @@ async function run() {
     build.compile(config);
   assert.equal(build.runtimeAliases.size, 0, '不替换正式 service/schema/SQL 模块');
   const { CoreDeploymentAdmissionService, CoreBindingService, CoreAccessError } = build.load(build.exported('@rental-os/core-host', true));
-  const api = build.load(build.exported('@rental-os/core-host/mysql-deployment-admission', true));
+  const api = build.load(build.exported('@rental-os/core-host/postgres-deployment-admission', true));
   const cc = build.load(build.exported('@rental-os/core-contracts', true));
   const platform = { CoreAccessError, ...build.load(build.exported('@rental-os/platform-core-host', true)),
     ...build.load(build.exported('@rental-os/platform-server/principal', true)),
@@ -275,7 +275,7 @@ async function run() {
     const observed = await f.read(reader => reader.readCurrent(coreId)); assert.equal(observed.state, 'unknown');
     assert(!JSON.stringify(observed).includes('secret'));
     assert.equal(f.writes, 0); assert.equal(f.trace.includes('authority:tenant-X'), false);
-    assert(f.queries.every(item => item.sql.endsWith('LOCK IN SHARE MODE')));
+    assert(f.queries.every(item => item.sql.endsWith('FOR SHARE')));
     // 完整生成两份实际资料，覆盖观察联合在管理响应及会话目录中的传递引用。
     const management = cc.createCoreManagementOpenApi(), session = cc.createCoreSessionOpenApi();
     for (const [key, route, request] of [

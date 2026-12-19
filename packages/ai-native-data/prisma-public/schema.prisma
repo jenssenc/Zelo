@@ -3,14 +3,14 @@ model AiTenantModelConfiguration {
   tenantId             String   @id @db.VarChar(191)
   tenant               Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   mode                 String   @default("platform_managed") @db.VarChar(32)
-  revision             Int      @default(1) @db.UnsignedInt
+  revision             Int      @default(1)
   /// Null preserves legacy BYOK enabled semantics; explicit saves bind the
   /// service gate independently of retained BYOK fields and selected mode.
   serviceEnabled       Boolean?
   settings             Json?
   credentialsEncrypted String?  @db.Text
-  createdAt            DateTime @default(now()) @db.DateTime(3)
-  updatedAt            DateTime @updatedAt @db.DateTime(3)
+  createdAt            DateTime @default(now()) @db.Timestamp(3)
+  updatedAt            DateTime @updatedAt @db.Timestamp(3)
 
   @@map("ai_tenant_model_configurations")
 
@@ -25,12 +25,12 @@ model AiModelConfigurationOperation {
   operationKey     String      @db.VarChar(128)
   actorId          String      @db.VarChar(191)
   workspaceId      String?     @db.VarChar(191)
-  expectedRevision Int         @db.UnsignedInt
-  resultRevision   Int         @db.UnsignedInt
+  expectedRevision Int
+  resultRevision   Int
   commandHash      String      @db.Char(64)
   result           Json
   resultHash       String      @db.Char(64)
-  recordedAt       DateTime    @default(now()) @db.DateTime(3)
+  recordedAt       DateTime    @default(now()) @db.Timestamp(3)
   scope            AiScope     @relation(fields: [scopeId, scopeKind], references: [id, kind], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([scopeId, scopeKind, targetId, operationKey], map: "ai_model_config_operation_original_key")
@@ -51,10 +51,10 @@ model AiProviderProfile {
   provider           String                 @db.VarChar(128)
   model              String                 @db.VarChar(256)
   credentialRef      String                 @db.VarChar(191)
-  configRevision     Int                    @default(1) @db.UnsignedInt
+  configRevision     Int                    @default(1)
   enabled            Boolean                @default(true)
   allowedCapabilities Json
-  createdAt          DateTime               @default(now()) @db.DateTime(3)
+  createdAt          DateTime               @default(now()) @db.Timestamp(3)
   updatedAt          DateTime               @updatedAt
   disabledAt         DateTime?
   scope              AiScope                @relation(fields: [scopeId, scopeKind], references: [id, kind], onDelete: Restrict, onUpdate: Restrict)
@@ -79,7 +79,7 @@ model AiTextCapabilityReceipt {
   descriptorHash  String   @db.Char(64)
   observation     Json?
   observationHash String?  @db.Char(64)
-  createdAt       DateTime @default(now()) @db.DateTime(3)
+  createdAt       DateTime @default(now()) @db.Timestamp(3)
   profile         AiProviderProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "ai_text_capability_profile_fk")
 
   @@unique([scopeId, operationId], map: "ai_text_capability_scope_operation_key")
@@ -92,12 +92,12 @@ model AiPlatformModelConnection {
 
   profileId            String            @id @db.VarChar(36)
   profile              AiProviderProfile @relation(fields: [profileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  configRevision       Int               @db.UnsignedInt
+  configRevision       Int
   baseUrl              String            @db.VarChar(2048)
-  maxOutputTokens      Int               @db.UnsignedInt
+  maxOutputTokens      Int
   credentialsEncrypted String            @db.Text
-  createdAt            DateTime          @default(now()) @db.DateTime(3)
-  updatedAt            DateTime          @updatedAt @db.DateTime(3)
+  createdAt            DateTime          @default(now()) @db.Timestamp(3)
+  updatedAt            DateTime          @updatedAt @db.Timestamp(3)
 
   @@map("ai_platform_model_connections")
 
@@ -112,13 +112,13 @@ model AiProviderCapabilityEvidence {
   capability         String             @db.VarChar(64)
   status             String             @db.VarChar(32)
   source             String             @db.VarChar(32)
-  observedRevision   Int                @db.UnsignedInt
+  observedRevision   Int
   evidenceHash       String             @db.VarChar(128)
-  checkedAt          DateTime           @db.DateTime(3)
+  checkedAt          DateTime           @db.Timestamp(3)
   expiresAt          DateTime?
   details            Json?
   profile            AiProviderProfile @relation(fields: [profileId], references: [id], onDelete: Cascade, onUpdate: Restrict)
-  createdAt          DateTime           @default(now()) @db.DateTime(3)
+  createdAt          DateTime           @default(now()) @db.Timestamp(3)
   updatedAt          DateTime           @updatedAt
 
   @@unique([profileId, capability], map: "ai_provider_capability_evidence_profile_capability_key")
@@ -134,7 +134,7 @@ model AiInvocationAdmission {
   /// PLATFORM rows carry null tenant/workspace and the platform dedup key.
   scopeKind      AiScopeKind @default(WORKSPACE)
   /// Non-null only for PLATFORM rows (callId under the single platform scope);
-  /// unique-indexed so MySQL still enforces single-admission dedup where the
+  /// unique-indexed so PostgreSQL still enforces single-admission dedup where the
   /// nullable tenant columns cannot.
   platformDedupKey String? @unique(map: "ai_invocation_admission_platform_dedup_key") @db.VarChar(191)
   tenantId       String?  @db.VarChar(191)
@@ -146,8 +146,8 @@ model AiInvocationAdmission {
   status         String   @db.VarChar(32)
   dispatchId     String?  @db.VarChar(128)
   unknownReason  String?  @db.VarChar(128)
-  expiresAt      DateTime @db.DateTime(3)
-  admittedAt     DateTime @default(now()) @db.DateTime(3)
+  expiresAt      DateTime @db.Timestamp(3)
+  admittedAt     DateTime @default(now()) @db.Timestamp(3)
   updatedAt      DateTime @updatedAt
   revokedAt      DateTime?
   completedAt    DateTime?
@@ -169,12 +169,12 @@ model AiUsageReservation {
   callId          String   @db.VarChar(128)
   idempotencyKey  String   @db.VarChar(128)
   status          String   @db.VarChar(32)
-  reservedUnits   Int      @db.UnsignedInt
-  actualInput     Int?     @db.UnsignedInt
-  actualOutput    Int?     @db.UnsignedInt
+  reservedUnits   Int
+  actualInput     Int?
+  actualOutput    Int?
   unknownReason   String?  @db.VarChar(128)
-  expiresAt       DateTime @db.DateTime(3)
-  createdAt       DateTime @default(now()) @db.DateTime(3)
+  expiresAt       DateTime @db.Timestamp(3)
+  createdAt       DateTime @default(now()) @db.Timestamp(3)
   updatedAt       DateTime @updatedAt
   settledAt       DateTime?
 
@@ -192,9 +192,9 @@ model AiUsageLedgerEntry {
   tenantId       String   @db.VarChar(191)
   eventKey       String   @db.VarChar(128)
   kind           String   @db.VarChar(32)
-  inputUnits     Int      @default(0) @db.UnsignedInt
-  outputUnits    Int      @default(0) @db.UnsignedInt
-  createdAt      DateTime @default(now()) @db.DateTime(3)
+  inputUnits     Int      @default(0)
+  outputUnits    Int      @default(0)
+  createdAt      DateTime @default(now()) @db.Timestamp(3)
 
   @@unique([reservationId, eventKey], map: "ai_usage_ledger_reservation_event_key")
   @@index([tenantId, createdAt], map: "ai_usage_ledger_tenant_created_idx")
@@ -220,11 +220,11 @@ model AiGatewayInvocation {
   configuration     Json
   configurationHash String   @db.Char(64)
   priceVersion      String   @db.VarChar(64)
-  maxOutputTokens   Int      @db.UnsignedInt
+  maxOutputTokens   Int
   leaseOwnerId      String   @db.VarChar(191)
   fencingToken      Decimal  @db.Decimal(20, 0)
-  expiresAt         DateTime @db.DateTime(3)
-  createdAt         DateTime @default(now()) @db.DateTime(3)
+  expiresAt         DateTime @db.Timestamp(3)
+  createdAt         DateTime @default(now()) @db.Timestamp(3)
   step              AiStep   @relation(fields: [scopeId, taskId, actionId, stepFingerprint], references: [scopeId, taskId, actionId, requestFingerprint], onDelete: Restrict, onUpdate: Restrict)
   run               AiRun    @relation(fields: [scopeId, taskId, runId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict)
   executionCharges  AiTaskExecutionCharge[]
@@ -236,6 +236,7 @@ model AiGatewayInvocation {
   @@unique([scopeId, stepId], map: "ai_gateway_invocations_scope_step_key")
   @@index([scopeId, taskId, runId], map: "ai_gateway_invocations_task_run_idx")
   @@index([scopeId, createdAt, id], map: "ai_gateway_invocations_created_idx")
+  @@index([scopeId, taskId, actionId, stepFingerprint], map: "ai_gateway_invocations_scopeId_taskId_actionId_stepFingerp_idx")
   @@map("ai_gateway_invocations")
 
 }
@@ -245,7 +246,7 @@ model AiGatewayToolCallBinding {
   scopeId           String   @db.VarChar(36)
   taskId            String   @db.VarChar(36)
   invocationId      String   @db.VarChar(36)
-  callIndex         Int      @db.UnsignedTinyInt
+  callIndex         Int      @db.SmallInt
   runId             String   @db.VarChar(36)
   stepId            String   @db.VarChar(36)
   actionId          String   @db.VarChar(191)
@@ -255,7 +256,7 @@ model AiGatewayToolCallBinding {
   inputHash         String   @db.Char(64)
   bindingHash       String   @db.Char(64)
   encryptedPayload  String   @db.Text
-  createdAt         DateTime @default(now()) @db.DateTime(3)
+  createdAt         DateTime @default(now()) @db.Timestamp(3)
   invocation        AiGatewayInvocation @relation(fields: [scopeId, taskId, invocationId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_gateway_tool_calls_invocation_fkey")
   @@id([scopeId, taskId, invocationId, callIndex])
   @@index([scopeId, taskId, runId, stepId], map: "ai_gateway_tool_calls_step_idx")
@@ -278,19 +279,22 @@ model AiGatewayAccountingReceipt {
   dispatchToken String @db.VarChar(128)
   requestHash   String @db.VarChar(128)
   state         String @default("reserved") @db.VarChar(16)
-  inputTokens   BigInt? @db.UnsignedBigInt
-  outputTokens  BigInt? @db.UnsignedBigInt
+  inputTokens   BigInt?
+  outputTokens  BigInt?
   /// Validated protocol billing dimensions, atomically bound by usageHash.
   usageDetails  Json?
   usageHash     String? @db.Char(64)
-  createdAt     DateTime @default(now()) @db.DateTime(3)
-  updatedAt     DateTime @updatedAt @db.DateTime(3)
+  createdAt     DateTime @default(now()) @db.Timestamp(3)
+  updatedAt     DateTime @updatedAt @db.Timestamp(3)
   invocation    AiGatewayInvocation @relation(fields: [scopeId, taskId, invocationId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict)
   reservation   AiBudgetReservation @relation(fields: [scopeId, scopeKind, reservationId], references: [scopeId, scopeKind, id], onDelete: Restrict, onUpdate: Restrict)
   /// Optional because PLATFORM rows carry null tenant/workspace attribution.
   admission     AiInvocationAdmission? @relation(fields: [tenantId, workspaceId, admissionId], references: [tenantId, workspaceId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([scopeId, state], map: "ai_gateway_accounting_scope_state_idx")
+  @@index([scopeId, taskId, invocationId], map: "ai_gateway_accounting_receipts_scopeId_taskId_invocationId_idx")
+  @@index([scopeId, scopeKind, reservationId], map: "ai_gateway_accounting_receipts_scopeId_scopeKind_reservati_idx")
+  @@index([tenantId, workspaceId, admissionId], map: "ai_gateway_accounting_receipts_tenantId_workspaceId_admiss_idx")
   @@map("ai_gateway_accounting_receipts")
 
 }
@@ -301,21 +305,21 @@ model AiTaskExecutionBudget {
   taskId              String @db.VarChar(36)
   policyVersion       String @db.VarChar(64)
   policyFingerprint   String @db.Char(64)
-  maxSteps            BigInt @db.UnsignedBigInt
-  maxCalls            BigInt @db.UnsignedBigInt
-  maxActiveMs         BigInt @db.UnsignedBigInt
-  maxOutputBytes      BigInt @db.UnsignedBigInt
-  reservedSteps       BigInt @default(0) @db.UnsignedBigInt
-  consumedSteps       BigInt @default(0) @db.UnsignedBigInt
-  reservedCalls       BigInt @default(0) @db.UnsignedBigInt
-  consumedCalls       BigInt @default(0) @db.UnsignedBigInt
-  reservedActiveMs    BigInt @default(0) @db.UnsignedBigInt
-  consumedActiveMs    BigInt @default(0) @db.UnsignedBigInt
-  reservedOutputBytes BigInt @default(0) @db.UnsignedBigInt
-  consumedOutputBytes BigInt @default(0) @db.UnsignedBigInt
-  revision            Int    @default(1) @db.UnsignedInt
-  createdAt           DateTime @default(now()) @db.DateTime(3)
-  updatedAt           DateTime @updatedAt @db.DateTime(3)
+  maxSteps            BigInt
+  maxCalls            BigInt
+  maxActiveMs         BigInt
+  maxOutputBytes      BigInt
+  reservedSteps       BigInt @default(0)
+  consumedSteps       BigInt @default(0)
+  reservedCalls       BigInt @default(0)
+  consumedCalls       BigInt @default(0)
+  reservedActiveMs    BigInt @default(0)
+  consumedActiveMs    BigInt @default(0)
+  reservedOutputBytes BigInt @default(0)
+  consumedOutputBytes BigInt @default(0)
+  revision            Int    @default(1)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
+  updatedAt           DateTime @updatedAt @db.Timestamp(3)
   task                AiTask @relation(fields: [scopeId, taskId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
   charges             AiTaskExecutionCharge[]
 
@@ -338,15 +342,15 @@ model AiTaskExecutionCharge {
   fencingToken         Decimal @db.Decimal(20, 0)
   requestFingerprint   String @db.Char(64)
   resource             AiTaskExecutionResource
-  amount               BigInt @db.UnsignedBigInt
-  actualAmount         BigInt? @db.UnsignedBigInt
+  amount               BigInt
+  actualAmount         BigInt?
   status               AiTaskExecutionChargeStatus @default(RESERVED)
   outcomeFingerprint   String? @db.Char(64)
   evidenceRef          String? @db.VarChar(191)
   unknownReason        String? @db.VarChar(128)
-  revision             Int @default(1) @db.UnsignedInt
-  createdAt            DateTime @default(now()) @db.DateTime(3)
-  updatedAt            DateTime @updatedAt @db.DateTime(3)
+  revision             Int @default(1)
+  createdAt            DateTime @default(now()) @db.Timestamp(3)
+  updatedAt            DateTime @updatedAt @db.Timestamp(3)
   budget               AiTaskExecutionBudget @relation(fields: [scopeId, taskId], references: [scopeId, taskId], onDelete: Restrict, onUpdate: Restrict)
   run                  AiRun @relation(fields: [scopeId, taskId, runId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict)
   step                 AiStep? @relation(fields: [scopeId, taskId, stepId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict)
@@ -361,6 +365,8 @@ model AiTaskExecutionCharge {
   @@id([scopeId, taskId, chargeId])
   @@index([scopeId, taskId, status], map: "ai_task_execution_charges_status_idx")
   @@index([scopeId, taskId, runId], map: "ai_task_execution_charges_run_idx")
+  @@index([scopeId, taskId, stepId], map: "ai_task_execution_charges_scopeId_taskId_stepId_idx")
+  @@index([scopeId, taskId, gatewayInvocationId], map: "ai_task_execution_charges_scopeId_taskId_gatewayInvocation_idx")
   @@map("ai_task_execution_charges")
 
 }
@@ -375,15 +381,15 @@ model AiTaskRunPreparation {
   definitionHash    String @db.Char(64)
   authorityHash     String @db.Char(64)
   policyVersion     String @db.VarChar(64)
-  expiresAt         DateTime @db.DateTime(3)
+  expiresAt         DateTime @db.Timestamp(3)
   leaseOwnerId      String @db.VarChar(191)
   fencingToken      Decimal @db.Decimal(20, 0)
-  runRevision       Int @db.UnsignedInt
+  runRevision       Int
   chargeId          String? @db.VarChar(36)
   requestFingerprint String? @db.Char(64)
-  startedAt         DateTime @db.DateTime(3)
-  completedAt       DateTime? @db.DateTime(3)
-  activeMs          BigInt? @db.UnsignedBigInt
+  startedAt         DateTime @db.Timestamp(3)
+  completedAt       DateTime? @db.Timestamp(3)
+  activeMs          BigInt?
   prepared          Boolean @default(false)
   planHash          String? @db.Char(64)
   measurementHash   String? @db.Char(64)
@@ -393,6 +399,7 @@ model AiTaskRunPreparation {
   @@id([scopeId, taskId, id])
   @@unique([scopeId, taskId, runId, fencingToken], map: "ai_task_run_preparations_generation_key")
   @@index([scopeId, taskId, runId], map: "ai_task_run_preparations_run_idx")
+  @@index([scopeId, taskId, chargeId], map: "ai_task_run_preparations_scopeId_taskId_chargeId_idx")
   @@map("ai_task_run_preparations")
 
 }
@@ -408,19 +415,20 @@ model AiTaskRunOverhead {
   policyHash         String @db.Char(64)
   leaseOwnerId       String @db.VarChar(191)
   fencingToken       Decimal @db.Decimal(20, 0)
-  runRevision        Int @db.UnsignedInt
-  expiresAt          DateTime @db.DateTime(3)
-  startedAt          DateTime @db.DateTime(3)
-  completedAt        DateTime? @db.DateTime(3)
+  runRevision        Int
+  expiresAt          DateTime @db.Timestamp(3)
+  startedAt          DateTime @db.Timestamp(3)
+  completedAt        DateTime? @db.Timestamp(3)
   chargeId           String? @db.VarChar(36)
   requestFingerprint String? @db.Char(64)
-  activeMs           BigInt? @db.UnsignedBigInt
+  activeMs           BigInt?
   measurementHash    String? @db.Char(64)
   run                AiRun @relation(fields: [scopeId, taskId, runId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict)
   charge             AiTaskExecutionCharge? @relation(fields: [scopeId, taskId, chargeId], references: [scopeId, taskId, chargeId], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([scopeId, taskId, id])
   @@index([scopeId, taskId, runId], map: "ai_task_run_overheads_run_idx")
+  @@index([scopeId, taskId, chargeId], map: "ai_task_run_overheads_scopeId_taskId_chargeId_idx")
   @@map("ai_task_run_overheads")
 
 }
@@ -434,7 +442,7 @@ model AiTaskRunPlan {
   authorityHash String @db.Char(64)
   policyVersion String @db.VarChar(64)
   payload Json
-  createdAt DateTime @default(now()) @db.DateTime(3)
+  createdAt DateTime @default(now()) @db.Timestamp(3)
   run AiRun @relation(fields: [scopeId, taskId, runId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_task_run_plans_run_fkey")
   inputRequests AiTaskInputRequest[]
   executionPhases AiTaskExecutionPhaseStart[]
@@ -449,12 +457,12 @@ model AiTaskPlanPolicy {
   scopeId String @db.VarChar(36)
   sceneCode String @db.VarChar(64)
   sceneVersion String @db.VarChar(64)
-  revision Int @db.UnsignedInt
+  revision Int
   enabled Boolean @default(false)
   allowedTools Json
   limits Json
-  expiresAt DateTime @db.DateTime(3)
-  createdAt DateTime @default(now()) @db.DateTime(3)
+  expiresAt DateTime @db.Timestamp(3)
+  createdAt DateTime @default(now()) @db.Timestamp(3)
   updatedAt DateTime @updatedAt
   scope AiScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "ai_task_plan_policies_scope_fkey")
   @@id([scopeId, sceneCode, sceneVersion])
@@ -474,9 +482,9 @@ model AiTaskActionInput {
   toolVersion String @db.VarChar(64)
   payload Json
   fingerprint String @db.Char(64)
-  policyRevision Int @db.UnsignedInt
-  expiresAt DateTime @db.DateTime(3)
-  createdAt DateTime @default(now()) @db.DateTime(3)
+  policyRevision Int
+  expiresAt DateTime @db.Timestamp(3)
+  createdAt DateTime @default(now()) @db.Timestamp(3)
   run AiRun @relation(fields: [scopeId, taskId, runId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_task_action_inputs_run_fkey")
   executionPhases AiTaskExecutionPhaseStart[]
   @@id([scopeId, taskId, runId, registrationRef])
@@ -490,10 +498,10 @@ model AiTaskActionPolicy {
   scopeId            String   @db.VarChar(36)
   taskId             String   @db.VarChar(36)
   operation          String   @db.VarChar(64)
-  revision           Int      @db.UnsignedInt
+  revision           Int
   requiredPermissions Json
-  expiresAt          DateTime @db.DateTime(3)
-  createdAt          DateTime @default(now()) @db.DateTime(3)
+  expiresAt          DateTime @db.Timestamp(3)
+  createdAt          DateTime @default(now()) @db.Timestamp(3)
   updatedAt          DateTime @updatedAt
   task               AiTask   @relation(fields: [scopeId, taskId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_task_action_policies_task_fkey")
 
@@ -519,10 +527,10 @@ model AiClientSceneMaterial {
   command         Json
   material        Json
   publication     Json
-  revision        Int @default(1) @db.UnsignedInt
-  createdAt       DateTime @db.DateTime(3)
-  expiresAt       DateTime @db.DateTime(3)
-  erasedAt        DateTime? @db.DateTime(3)
+  revision        Int @default(1)
+  createdAt       DateTime @db.Timestamp(3)
+  expiresAt       DateTime @db.Timestamp(3)
+  erasedAt        DateTime? @db.Timestamp(3)
   taskInputs      AiClientTaskInput[]
 
   @@unique([tenantId, workspaceId, channel, principalHash, operationKey], map: "ai_client_materials_operation_key")
@@ -549,8 +557,8 @@ model AiClientTaskPolicy {
   allowSubmitInput Boolean @default(false)
   allowResumeInput Boolean @default(false)
   allowCancel Boolean @default(false)
-  revision     Int @db.UnsignedInt
-  expiresAt    DateTime @db.DateTime(3)
+  revision     Int
+  expiresAt    DateTime @db.Timestamp(3)
   inputs       AiClientTaskInput[]
 
   @@unique([tenantId, workspaceId, channel, customerType, sceneCode, sceneVersion], map: "ai_client_task_policy_scope_scene")
@@ -571,22 +579,24 @@ model AiClientTaskInput {
   materialRef       String @db.VarChar(36)
   materialInputHash String @db.Char(64)
   materialHash      String @db.Char(64)
-  materialRevision  Int @db.UnsignedInt
+  materialRevision  Int
   bindingHash       String @db.Char(64)
   policyId          String @db.VarChar(36)
-  policyRevision    Int @db.UnsignedInt
+  policyRevision    Int
   policyHash        String @db.Char(64)
   sceneCode         String @db.VarChar(128)
   sceneVersion      String @db.VarChar(64)
   inputHash         String @db.Char(64)
-  revision          Int @default(1) @db.UnsignedInt
+  revision          Int @default(1)
   dispatchState     AiClientTaskDispatchState
-  createdAt         DateTime @db.DateTime(3)
-  expiresAt         DateTime @db.DateTime(3)
+  createdAt         DateTime @db.Timestamp(3)
+  expiresAt         DateTime @db.Timestamp(3)
   material          AiClientSceneMaterial @relation(fields: [materialRef, tenantId, workspaceId, channel, principalKind, principalHash], references: [id, tenantId, workspaceId, channel, principalKind, principalHash], onDelete: Restrict, onUpdate: Restrict, map: "ai_client_task_input_material_fk")
   policy            AiClientTaskPolicy @relation(fields: [policyId, tenantId, workspaceId, channel, principalKind, sceneCode, sceneVersion], references: [id, tenantId, workspaceId, channel, customerType, sceneCode, sceneVersion], onDelete: Restrict, onUpdate: Restrict, map: "ai_client_task_input_policy_fk")
 
   @@unique([tenantId, workspaceId, channel, principalHash, creationKey], map: "ai_client_task_input_creation")
+  @@index([materialRef, tenantId, workspaceId, channel, principalKind, principalHash], map: "ai_client_task_input_material_idx")
+  @@index([policyId, tenantId, workspaceId, channel, principalKind, sceneCode, sceneVersion], map: "ai_client_task_input_policy_idx")
   @@map("ai_client_task_inputs")
 
 }
@@ -596,17 +606,17 @@ model AiAutomationSubject {
   id                    String @id @db.VarChar(36)
   tenantId              String @db.VarChar(191)
   workspaceId           String @db.VarChar(191)
-  authorizationRevision Int @default(1) @db.UnsignedInt
+  authorizationRevision Int @default(1)
   enabled               Boolean @default(false)
   enabledBy             String? @db.VarChar(191)
   enabledAudience       String? @db.VarChar(16)
-  enabledAt             DateTime? @db.DateTime(3)
+  enabledAt             DateTime? @db.Timestamp(3)
   permissions           Json
   locationScope         Json
-  expiresAt             DateTime @db.DateTime(3)
-  revokedAt             DateTime? @db.DateTime(3)
-  createdAt             DateTime @default(now()) @db.DateTime(3)
-  updatedAt             DateTime @updatedAt @db.DateTime(3)
+  expiresAt             DateTime @db.Timestamp(3)
+  revokedAt             DateTime? @db.Timestamp(3)
+  createdAt             DateTime @default(now()) @db.Timestamp(3)
+  updatedAt             DateTime @updatedAt @db.Timestamp(3)
   policies              AiAutomationPolicy[]
   managementOperations  AiAutomationPolicyManagementOperation[]
 
@@ -621,24 +631,24 @@ model AiAutomationPolicy {
   tenantId          String @db.VarChar(191)
   workspaceId       String @db.VarChar(191)
   subjectId         String @db.VarChar(36)
-  revision          Int @default(1) @db.UnsignedInt
+  revision          Int @default(1)
   mode              String @default("disabled") @db.VarChar(24)
   enabledBy         String? @db.VarChar(191)
   enabledAudience   String? @db.VarChar(16)
-  enabledAt         DateTime? @db.DateTime(3)
+  enabledAt         DateTime? @db.Timestamp(3)
   sceneCode         String @db.VarChar(64)
   sceneVersion      String @db.VarChar(64)
   allowedEventTypes Json
-  maxTasksPerDay    Int @default(0) @db.UnsignedInt
-  cooldownSeconds  Int @default(60) @db.UnsignedInt
-  counterDay       DateTime? @db.DateTime(3)
-  preparedCount    Int @default(0) @db.UnsignedInt
-  lastPreparedAt   DateTime? @db.DateTime(3)
-  validFrom         DateTime @db.DateTime(3)
-  expiresAt         DateTime @db.DateTime(3)
-  revokedAt         DateTime? @db.DateTime(3)
-  createdAt         DateTime @default(now()) @db.DateTime(3)
-  updatedAt         DateTime @updatedAt @db.DateTime(3)
+  maxTasksPerDay    Int @default(0)
+  cooldownSeconds  Int @default(60)
+  counterDay       DateTime? @db.Timestamp(3)
+  preparedCount    Int @default(0)
+  lastPreparedAt   DateTime? @db.Timestamp(3)
+  validFrom         DateTime @db.Timestamp(3)
+  expiresAt         DateTime @db.Timestamp(3)
+  revokedAt         DateTime? @db.Timestamp(3)
+  createdAt         DateTime @default(now()) @db.Timestamp(3)
+  updatedAt         DateTime @updatedAt @db.Timestamp(3)
   subject           AiAutomationSubject @relation(fields: [tenantId, workspaceId, subjectId], references: [tenantId, workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_automation_policy_subject_fk")
   inputs            AiAutomationInput[]
   managementOperations AiAutomationPolicyManagementOperation[]
@@ -651,16 +661,16 @@ model AiAutomationPolicy {
 model AiAutomationInput {
 
   id                    String @id @db.VarChar(36)
-  inputRevision         Int @default(1) @db.UnsignedInt
+  inputRevision         Int @default(1)
   tenantId              String @db.VarChar(191)
   workspaceId           String @db.VarChar(191)
   scopeId               String @db.VarChar(36)
   subjectId             String @db.VarChar(36)
-  authorizationRevision Int @db.UnsignedInt
+  authorizationRevision Int
   policyId              String @db.VarChar(36)
-  policyRevision        Int @db.UnsignedInt
+  policyRevision        Int
   eventId               String @db.VarChar(36)
-  resourceRevision      Int @db.UnsignedInt
+  resourceRevision      Int
   deduplicationKey      String @db.Char(64)
   sceneCode             String @db.VarChar(64)
   sceneVersion          String @db.VarChar(64)
@@ -668,19 +678,19 @@ model AiAutomationInput {
   payload               Json
   inputHash             String @db.Char(64)
   authorityHash         String @db.Char(64)
-  expiresAt             DateTime @db.DateTime(3)
+  expiresAt             DateTime @db.Timestamp(3)
   status                String @default("prepared") @db.VarChar(24)
-  reviewRevision        Int @default(1) @db.UnsignedInt
+  reviewRevision        Int @default(1)
   reviewStatus          String @default("open") @db.VarChar(16)
   closeReason           String? @db.VarChar(24)
   feedbackCode          String? @db.VarChar(24)
-  reviewedAt            DateTime? @db.DateTime(3)
+  reviewedAt            DateTime? @db.Timestamp(3)
   humanReviewGrants     AiAutomationReviewGrant[]
   humanReviewOperations AiAutomationReviewOperation[]
   taskId                String? @db.VarChar(36)
   runId                 String? @db.VarChar(36)
-  createdAt             DateTime @default(now()) @db.DateTime(3)
-  updatedAt             DateTime @updatedAt @db.DateTime(3)
+  createdAt             DateTime @default(now()) @db.Timestamp(3)
+  updatedAt             DateTime @updatedAt @db.Timestamp(3)
   policy                AiAutomationPolicy @relation(fields: [tenantId, workspaceId, subjectId, policyId], references: [tenantId, workspaceId, subjectId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_automation_input_policy_fk")
   scope                 AiScope @relation(fields: [scopeId, tenantId, workspaceId], references: [id, tenantId, workspaceId], onDelete: Restrict, onUpdate: Restrict, map: "ai_automation_input_scope_fk")
   task                  AiTask? @relation(fields: [scopeId, taskId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_automation_input_task_fk")
@@ -689,6 +699,10 @@ model AiAutomationInput {
   @@unique([tenantId, workspaceId, scopeId, id, eventId], map: "ai_automation_input_review_target_key")
   @@unique([tenantId, workspaceId, policyId, policyRevision, eventId], map: "ai_automation_input_event_policy_key")
   @@index([tenantId, workspaceId, status, createdAt], map: "ai_automation_input_status_idx")
+  @@index([tenantId, workspaceId, subjectId, policyId], map: "ai_automation_input_policy_idx")
+  @@index([scopeId, tenantId, workspaceId], map: "ai_automation_input_scope_idx")
+  @@index([scopeId, taskId, runId], map: "ai_automation_input_run_idx")
+  @@index([tenantId, workspaceId, eventId], map: "ai_automation_input_event_idx")
   @@map("ai_automation_inputs")
 
 }
@@ -705,17 +719,18 @@ model AiAutomationManagementGrant {
   action              String @db.VarChar(16)
   resourceHash        String @db.Char(64)
   requiredPermissions Json
-  revision            Int @default(1) @db.UnsignedInt
+  revision            Int @default(1)
   enabled             Boolean @default(false)
-  expiresAt           DateTime @db.DateTime(3)
-  createdAt           DateTime @default(now()) @db.DateTime(3)
-  updatedAt           DateTime @updatedAt @db.DateTime(3)
+  expiresAt           DateTime @db.Timestamp(3)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
+  updatedAt           DateTime @updatedAt @db.Timestamp(3)
   scope               AiScope @relation(fields: [scopeId, tenantId, workspaceId], references: [id, tenantId, workspaceId], onDelete: Restrict, onUpdate: Restrict, map: "ai_auto_management_grant_scope_fk")
   preparations        AiAutomationPolicyPreparation[]
   operations          AiAutomationPolicyManagementOperation[]
 
   @@unique([scopeId, id], map: "ai_auto_management_grant_id_key")
   @@unique([scopeId, actorId, audience, action, resourceHash], map: "ai_auto_management_grant_resource_key")
+  @@index([scopeId, tenantId, workspaceId], map: "ai_auto_management_grant_scope_idx")
   @@map("ai_automation_management_grants")
 
 }
@@ -732,23 +747,25 @@ model AiAutomationPolicyPreparation {
   operationKey            String @db.VarChar(128)
   subjectId               String @db.VarChar(36)
   policyId                String @db.VarChar(36)
-  expectedSubjectRevision Int? @db.UnsignedInt
-  expectedPolicyRevision  Int? @db.UnsignedInt
+  expectedSubjectRevision Int?
+  expectedPolicyRevision  Int?
   commandJson             Json
   changeHash              String @db.Char(64)
   sourceHash              String @db.Char(64)
   commitResourceHash      String @db.Char(64)
   prepareGrantId          String @db.VarChar(36)
-  prepareGrantRevision    Int @db.UnsignedInt
+  prepareGrantRevision    Int
   authorizationHash       String @db.Char(64)
-  expiresAt               DateTime @db.DateTime(3)
-  createdAt               DateTime @default(now()) @db.DateTime(3)
+  expiresAt               DateTime @db.Timestamp(3)
+  createdAt               DateTime @default(now()) @db.Timestamp(3)
   scope                   AiScope @relation(fields: [scopeId, tenantId, workspaceId], references: [id, tenantId, workspaceId], onDelete: Restrict, onUpdate: Restrict, map: "ai_auto_preparation_scope_fk")
   grant                   AiAutomationManagementGrant @relation(fields: [scopeId, prepareGrantId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_auto_preparation_grant_fk")
   operation               AiAutomationPolicyManagementOperation?
 
   @@unique([scopeId, id], map: "ai_auto_preparation_id_key")
   @@unique([scopeId, actorId, audience, operationKey], map: "ai_auto_preparation_operation_key")
+  @@index([scopeId, tenantId, workspaceId], map: "ai_auto_preparation_scope_idx")
+  @@index([scopeId, prepareGrantId], map: "ai_auto_preparation_grant_idx")
   @@map("ai_automation_policy_preparations")
 
 }
@@ -770,9 +787,9 @@ model AiAutomationPolicyManagementOperation {
   result              Json
   resultHash          String @db.Char(64)
   grantId             String @db.VarChar(36)
-  grantRevision       Int @db.UnsignedInt
+  grantRevision       Int
   authorizationHash   String @db.Char(64)
-  createdAt           DateTime @default(now()) @db.DateTime(3)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
   scope               AiScope @relation(fields: [scopeId, tenantId, workspaceId], references: [id, tenantId, workspaceId], onDelete: Restrict, onUpdate: Restrict, map: "ai_auto_management_operation_scope_fk")
   preparation         AiAutomationPolicyPreparation @relation(fields: [scopeId, preparationId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_auto_management_operation_prep_fk")
   grant               AiAutomationManagementGrant @relation(fields: [scopeId, grantId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_auto_management_operation_grant_fk")
@@ -781,6 +798,9 @@ model AiAutomationPolicyManagementOperation {
 
   @@unique([scopeId, preparationId], map: "ai_auto_management_operation_prep_key")
   @@unique([scopeId, actorId, audience, operationKey], map: "ai_auto_management_operation_key")
+  @@index([scopeId, tenantId, workspaceId], map: "ai_auto_management_operation_scope_idx")
+  @@index([scopeId, grantId], map: "ai_auto_management_operation_grant_idx")
+  @@index([tenantId, workspaceId, subjectId, policyId], map: "ai_auto_management_operation_policy_idx")
   @@map("ai_automation_policy_management_operations")
 
 }
@@ -797,19 +817,20 @@ model AiAutomationReviewGrant {
   actorId             String @db.VarChar(191)
   audience            String @db.VarChar(16)
   action              String @db.VarChar(16)
-  expectedRevision    Int @db.UnsignedInt
+  expectedRevision    Int
   resourceHash        String @db.Char(64)
   requiredPermissions Json
-  revision            Int @default(1) @db.UnsignedInt
+  revision            Int @default(1)
   enabled             Boolean @default(false)
-  expiresAt           DateTime @db.DateTime(3)
-  createdAt           DateTime @default(now()) @db.DateTime(3)
-  updatedAt           DateTime @updatedAt @db.DateTime(3)
+  expiresAt           DateTime @db.Timestamp(3)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
+  updatedAt           DateTime @updatedAt @db.Timestamp(3)
   input               AiAutomationInput @relation(fields: [tenantId, workspaceId, scopeId, inputId, eventId], references: [tenantId, workspaceId, scopeId, id, eventId], onDelete: Restrict, onUpdate: Restrict, map: "ai_automation_review_grant_input_fk")
   operations          AiAutomationReviewOperation[]
 
   @@unique([scopeId, inputId, id], map: "ai_automation_review_grant_scope_key")
   @@unique([scopeId, actorId, audience, inputId, action, expectedRevision], map: "ai_automation_review_grant_action_key")
+  @@index([tenantId, workspaceId, scopeId, inputId, eventId], map: "ai_automation_review_grant_input_idx")
   @@map("ai_automation_review_grants")
 
 }
@@ -830,18 +851,18 @@ model AiAutomationReviewOperation {
   action                String @db.VarChar(16)
   operationKey          String @db.VarChar(128)
   requestHash           String @db.Char(64)
-  expectedRevision      Int @db.UnsignedInt
-  resultRevision        Int @db.UnsignedInt
-  eventFenceBefore      Int @db.UnsignedInt
-  eventFenceAfter       Int @db.UnsignedInt
+  expectedRevision      Int
+  resultRevision        Int
+  eventFenceBefore      Int
+  eventFenceAfter       Int
   resultStatus          String @db.VarChar(16)
   inputStatusAtCommit   String @db.VarChar(24)
   closeReason           String? @db.VarChar(24)
   feedbackCode          String? @db.VarChar(24)
   grantId               String @db.VarChar(36)
-  grantRevision         Int @db.UnsignedInt
+  grantRevision         Int
   authorizationHash     String @db.Char(64)
-  createdAt             DateTime @default(now()) @db.DateTime(3)
+  createdAt             DateTime @default(now()) @db.Timestamp(3)
   input                 AiAutomationInput @relation(fields: [tenantId, workspaceId, scopeId, inputId, eventId], references: [tenantId, workspaceId, scopeId, id, eventId], onDelete: Restrict, onUpdate: Restrict, map: "ai_automation_review_operation_input_fk")
   grant                 AiAutomationReviewGrant @relation(fields: [scopeId, inputId, grantId], references: [scopeId, inputId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_automation_review_operation_grant_fk")
   task                  AiTask? @relation(fields: [scopeId, taskId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_automation_review_operation_task_fk")
@@ -849,6 +870,9 @@ model AiAutomationReviewOperation {
 
   @@unique([scopeId, actorId, audience, operationKey], map: "ai_automation_review_operation_key")
   @@unique([scopeId, inputId, resultRevision], map: "ai_automation_review_operation_revision_key")
+  @@index([tenantId, workspaceId, scopeId, inputId, eventId], map: "ai_automation_review_operation_input_idx")
+  @@index([scopeId, inputId, grantId], map: "ai_automation_review_operation_grant_idx")
+  @@index([scopeId, taskId, runId], map: "ai_automation_review_operation_run_idx")
   @@map("ai_automation_review_operations")
 
 }
@@ -863,12 +887,12 @@ model AiKnowledgeActionPolicy {
   domain String @db.VarChar(16)
   action String @db.VarChar(32)
   resourceKey String @db.Char(64)
-  revision Int @db.UnsignedInt
+  revision Int
   enabled Boolean @default(false)
   requiredPermissions Json
   resource Json
-  expiresAt DateTime @db.DateTime(3)
-  updatedAt DateTime @updatedAt @db.DateTime(3)
+  expiresAt DateTime @db.Timestamp(3)
+  updatedAt DateTime @updatedAt @db.Timestamp(3)
 
   @@id([tenantId, workspaceId, actorKind, actorId, audience, domain, action, resourceKey])
   @@map("ai_knowledge_action_policies")
@@ -881,7 +905,7 @@ model AiKnowledgePolicyManagementAuthority {
   tenantId            String @db.VarChar(128)
   workspaceId         String @db.VarChar(128)
   managerId           String @db.VarChar(128)
-  revision            Int @db.UnsignedInt
+  revision            Int
   enabled             Boolean @default(false)
   basisRef            String @db.VarChar(128)
   basisVersion        String @db.VarChar(64)
@@ -895,10 +919,10 @@ model AiKnowledgePolicyManagementAuthority {
   requiredPermissions Json
   allowedPermissions  Json
   allowedOperations   Json
-  maxPolicySeconds    Int @db.UnsignedInt
-  expiresAt           DateTime @db.DateTime(3)
-  createdAt           DateTime @default(now()) @db.DateTime(3)
-  updatedAt           DateTime @updatedAt @db.DateTime(3)
+  maxPolicySeconds    Int
+  expiresAt           DateTime @db.Timestamp(3)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
+  updatedAt           DateTime @updatedAt @db.Timestamp(3)
   preparations        AiKnowledgePolicyPreparation[]
   preparationTargets  AiKnowledgePolicyPreparationTarget[]
 
@@ -920,19 +944,20 @@ model AiKnowledgePolicyPreparationTarget {
   specJson              Json
   specHash              String @db.Char(64)
   authorityId           String @db.VarChar(36)
-  authorityRevision     Int @db.UnsignedInt
+  authorityRevision     Int
   authorizationHash     String @db.Char(64)
-  revision              Int @default(1) @db.UnsignedInt
+  revision              Int @default(1)
   status                String @default("prepared") @db.VarChar(16)
-  expiresAt             DateTime @db.DateTime(3)
+  expiresAt             DateTime @db.Timestamp(3)
   uploadSessionId       String? @unique(map: "ai_kp_target_session_key") @db.VarChar(191)
   attachmentId          String? @unique(map: "ai_kp_target_attachment_key") @db.VarChar(191)
   bindingHash           String? @db.Char(64)
-  createdAt             DateTime @default(now()) @db.DateTime(3)
-  boundAt               DateTime? @db.DateTime(3)
+  createdAt             DateTime @default(now()) @db.Timestamp(3)
+  boundAt               DateTime? @db.Timestamp(3)
   authority             AiKnowledgePolicyManagementAuthority @relation(fields: [tenantId, workspaceId, authorityId], references: [tenantId, workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_kp_target_authority_fk")
 
   @@unique([tenantId, workspaceId, managerId, operationKey], map: "ai_kp_target_operation_key")
+  @@index([tenantId, workspaceId, authorityId], map: "ai_kp_target_authority_idx")
   @@map("ai_knowledge_policy_preparation_targets")
 
 }
@@ -946,22 +971,23 @@ model AiKnowledgePolicyPreparation {
   audience            String @db.VarChar(32)
   operationKey        String @db.VarChar(128)
   policyKeyHash       String @db.Char(64)
-  expectedRevision    Int @db.UnsignedInt
+  expectedRevision    Int
   commandJson         Json
   beforeJson          Json
   commitSlot          String? @unique(map: "ai_kp_preparation_commit_slot_key") @db.Char(64)
   changeHash          String @db.Char(64)
   sourceHash          String @db.Char(64)
   authorityId         String @db.VarChar(36)
-  authorityRevision   Int @db.UnsignedInt
+  authorityRevision   Int
   authorizationHash   String @db.Char(64)
-  expiresAt           DateTime @db.DateTime(3)
-  createdAt           DateTime @default(now()) @db.DateTime(3)
+  expiresAt           DateTime @db.Timestamp(3)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
   authority           AiKnowledgePolicyManagementAuthority @relation(fields: [tenantId, workspaceId, authorityId], references: [tenantId, workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_kp_preparation_authority_fk")
   operation           AiKnowledgePolicyManagementOperation?
 
   @@unique([tenantId, workspaceId, id], map: "ai_kp_preparation_scope_key")
   @@unique([tenantId, workspaceId, actorId, audience, operationKey], map: "ai_kp_preparation_operation_key")
+  @@index([tenantId, workspaceId, authorityId], map: "ai_kp_preparation_authority_idx")
   @@map("ai_knowledge_policy_preparations")
 
 }
@@ -976,13 +1002,13 @@ model AiKnowledgePolicyManagementOperation {
   operationKey        String @db.VarChar(128)
   preparationId       String @db.VarChar(36)
   policyKeyHash       String @db.Char(64)
-  resultRevision      Int @db.UnsignedInt
+  resultRevision      Int
   changeHash          String @db.Char(64)
   resultJson          Json
   resultHash          String @db.Char(64)
-  authorityRevision   Int @db.UnsignedInt
+  authorityRevision   Int
   authorizationHash   String @db.Char(64)
-  createdAt           DateTime @default(now()) @db.DateTime(3)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
   preparation         AiKnowledgePolicyPreparation @relation(fields: [tenantId, workspaceId, preparationId], references: [tenantId, workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_kp_operation_preparation_fk")
 
   @@unique([tenantId, workspaceId, preparationId], map: "ai_kp_operation_preparation_key")
@@ -1007,16 +1033,17 @@ model AiTaskResultArtifact {
   errorCode String? @db.VarChar(128)
   payload Json
   contentHash String @db.Char(64)
-  outputBytes BigInt @db.UnsignedBigInt
-  activeMs BigInt @db.UnsignedBigInt
+  outputBytes BigInt
+  activeMs BigInt
   completeMeasurement Boolean @default(false)
-  createdAt DateTime @default(now()) @db.DateTime(3)
+  createdAt DateTime @default(now()) @db.Timestamp(3)
   step AiStep @relation(fields: [scopeId, taskId, stepId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_task_result_artifacts_step_fkey")
   inputRequests AiTaskInputRequest[]
   executionPhases AiTaskExecutionPhaseStart[]
   @@id([scopeId, taskId, id])
   @@unique([scopeId, taskId, runId, stepId, id], map: "ai_task_result_artifacts_input_basis_key")
   @@unique([scopeId, taskId, runId, stepId, fencingToken], map: "ai_result_artifact_step_generation_key")
+  @@index([scopeId, taskId, stepId], map: "ai_task_result_artifacts_step_idx")
   @@map("ai_task_result_artifacts")
 
 }
@@ -1038,12 +1065,12 @@ model AiTaskExecutionPhaseStart {
   stepFingerprint     String @db.Char(64)
   planHash            String @db.Char(64)
   fencingToken        Decimal @db.Decimal(20, 0)
-  runRevision         Int @db.UnsignedInt
-  stepRevision        Int @db.UnsignedInt
-  sequence            Int @db.UnsignedInt
+  runRevision         Int
+  stepRevision        Int
+  sequence            Int
   previousReceiptId   String? @db.VarChar(36)
   decisionRef         String? @db.VarChar(36)
-  createdAt           DateTime @default(now()) @db.DateTime(3)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
   run                 AiRun @relation(fields: [scopeId, taskId, runId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_exec_phase_start_run_fk")
   step                AiStep @relation(fields: [scopeId, taskId, stepId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_exec_phase_start_step_fk")
   originalArtifact    AiTaskResultArtifact @relation(fields: [scopeId, taskId, runId, stepId, originalArtifactId], references: [scopeId, taskId, runId, stepId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_exec_phase_start_artifact_fk")
@@ -1060,6 +1087,14 @@ model AiTaskExecutionPhaseStart {
   @@unique([scopeId, taskId, runId, stepId, id], map: "ai_exec_phase_start_identity_key")
   @@unique([scopeId, taskId, stepId, sequence], map: "ai_exec_phase_start_sequence_key")
   @@unique([scopeId, taskId, previousReceiptId], map: "ai_exec_phase_start_previous_key")
+  @@index([scopeId, taskId, runId, stepId, originalArtifactId], map: "ai_exec_phase_start_artifact_idx")
+  @@index([scopeId, taskId, inputRef], map: "ai_exec_phase_start_input_idx")
+  @@index([scopeId, taskId, runId, planHash], map: "ai_exec_phase_start_plan_idx")
+  @@index([scopeId, taskId, stepsChargeId], map: "ai_exec_phase_start_steps_charge_idx")
+  @@index([scopeId, taskId, activeMsChargeId], map: "ai_exec_phase_start_active_charge_idx")
+  @@index([scopeId, taskId, outputBytesChargeId], map: "ai_exec_phase_start_output_charge_idx")
+  @@index([scopeId, taskId, runId, stepId, previousReceiptId], map: "ai_exec_phase_start_previous_idx")
+  @@index([scopeId, taskId, decisionRef], map: "ai_exec_phase_start_decision_idx")
   @@map("ai_task_execution_phase_starts")
 
 }
@@ -1076,14 +1111,14 @@ model AiTaskExecutionPhaseReceipt {
   errorCode           String? @db.VarChar(128)
   payload             Json
   contentHash         String @db.Char(64)
-  activeMs            BigInt @db.UnsignedBigInt
-  outputBytes         BigInt @db.UnsignedBigInt
+  activeMs            BigInt
+  outputBytes         BigInt
   proposalId          String? @db.VarChar(36)
-  proposalRevision    Int? @db.UnsignedInt
+  proposalRevision    Int?
   reviewedPayloadHash String? @db.Char(64)
   decisionRef         String? @db.VarChar(36)
   businessResultRef   String? @db.VarChar(191)
-  createdAt           DateTime @default(now()) @db.DateTime(3)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
   phase               AiTaskExecutionPhaseStart @relation("ExecutionPhaseReceipt", fields: [scopeId, taskId, runId, stepId, phaseId], references: [scopeId, taskId, runId, stepId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_exec_phase_receipt_start_fk")
   proposal            AiProposalVersion? @relation(fields: [scopeId, taskId, proposalId, proposalRevision, reviewedPayloadHash], references: [scopeId, taskId, proposalId, revision, payloadHash], onDelete: Restrict, onUpdate: Restrict, map: "ai_exec_phase_receipt_proposal_fk")
   decision            AiApproval? @relation("ExecutionPhaseReceiptDecision", fields: [scopeId, taskId, decisionRef, proposalId, proposalRevision], references: [scopeId, taskId, id, proposalId, proposalRevision], onDelete: Restrict, onUpdate: Restrict, map: "ai_exec_phase_receipt_decision_fk")
@@ -1092,6 +1127,9 @@ model AiTaskExecutionPhaseReceipt {
   @@id([scopeId, taskId, id])
   @@unique([scopeId, taskId, phaseId], map: "ai_exec_phase_receipt_phase_key")
   @@unique([scopeId, taskId, runId, stepId, id], map: "ai_exec_phase_receipt_identity_key")
+  @@index([scopeId, taskId, runId, stepId, phaseId], map: "ai_exec_phase_receipt_start_idx")
+  @@index([scopeId, taskId, proposalId, proposalRevision, reviewedPayloadHash], map: "ai_exec_phase_receipt_proposal_idx")
+  @@index([scopeId, taskId, decisionRef, proposalId, proposalRevision], map: "ai_exec_phase_receipt_decision_idx")
   @@map("ai_task_execution_phase_receipts")
 
 }
@@ -1104,7 +1142,7 @@ model AiTaskInputRequest {
   runId               String @db.VarChar(36)
   stepId              String @db.VarChar(36)
   planHash            String @db.Char(64)
-  planRevision        Int @db.UnsignedInt
+  planRevision        Int
   inputRef            String @db.VarChar(191)
   inputHash           String @db.Char(64)
   contractCode        String @db.VarChar(64)
@@ -1117,11 +1155,11 @@ model AiTaskInputRequest {
   createdBy           String @db.VarChar(191)
   leaseOwnerId        String @db.VarChar(191)
   fencingToken        Decimal @db.Decimal(20, 0)
-  waitingTaskRevision Int @db.UnsignedInt
+  waitingTaskRevision Int
   status              AiTaskInputRequestStatus @default(PENDING)
-  revision            Int @default(1) @db.UnsignedInt
-  expiresAt           DateTime @db.DateTime(3)
-  createdAt           DateTime @default(now()) @db.DateTime(3)
+  revision            Int @default(1)
+  expiresAt           DateTime @db.Timestamp(3)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
   plan                AiTaskRunPlan @relation(fields: [scopeId, taskId, runId, planHash], references: [scopeId, taskId, runId, planHash], onDelete: Restrict, onUpdate: Restrict, map: "ai_task_input_requests_plan_fkey")
   basis               AiTaskResultArtifact @relation(fields: [scopeId, taskId, runId, stepId, basisResultRef], references: [scopeId, taskId, runId, stepId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_task_input_requests_basis_fkey")
   receipt             AiTaskInputReceipt?
@@ -1130,6 +1168,8 @@ model AiTaskInputRequest {
   @@unique([scopeId, taskId, id, planHash], map: "ai_task_input_requests_plan_key")
   @@unique([scopeId, taskId, runId, stepId, planHash], map: "ai_task_input_requests_pause_key")
   @@index([scopeId, taskId, status, expiresAt], map: "ai_task_input_requests_pending_idx")
+  @@index([scopeId, taskId, runId, planHash], map: "ai_task_input_requests_plan_idx")
+  @@index([scopeId, taskId, runId, stepId, basisResultRef], map: "ai_task_input_requests_basis_idx")
   @@map("ai_task_input_requests")
 
 }
@@ -1148,10 +1188,10 @@ model AiTaskInputReceipt {
   actorKind            AiActorKind
   actorId              String @db.VarChar(191)
   audience             AiAudience
-  createdAt            DateTime @default(now()) @db.DateTime(3)
+  createdAt            DateTime @default(now()) @db.Timestamp(3)
   /// Written once by the same transaction that resumes the waiting task.
-  consumedAt           DateTime? @db.DateTime(3)
-  consumedTaskRevision Int? @db.UnsignedInt
+  consumedAt           DateTime? @db.Timestamp(3)
+  consumedTaskRevision Int?
   request              AiTaskInputRequest @relation(fields: [scopeId, taskId, requestId, planHash], references: [scopeId, taskId, id, planHash], onDelete: Restrict, onUpdate: Restrict, map: "ai_task_input_receipts_request_fkey")
   continuationRun      AiRun? @relation("AiRunInputContinuation")
 
@@ -1169,20 +1209,20 @@ model AiBudgetPolicy {
   scopeId         String   @db.VarChar(36)
   scopeKind       AiScopeKind
   sceneCode       String   @db.VarChar(128)
-  configRevision  Int      @default(1) @db.UnsignedInt
+  configRevision  Int      @default(1)
   enabled         Boolean  @default(false)
   allowedModels   Json
   allowedScenes   Json
   settingsJson    Json
   unitKind        String   @db.VarChar(16)
-  tokenLimit      BigInt?  @db.UnsignedBigInt
-  callLimit       Int?     @db.UnsignedInt
+  tokenLimit      BigInt?
+  callLimit       Int?
   moneyLimit      Decimal? @db.Decimal(24, 6)
   moneyCurrency   String?  @db.Char(3)
-  maxConcurrent   Int      @default(0) @db.UnsignedInt
-  maxCallsPerRun  Int      @default(0) @db.UnsignedInt
+  maxConcurrent   Int      @default(0)
+  maxCallsPerRun  Int      @default(0)
   priceVersion    String?  @db.VarChar(64)
-  createdAt       DateTime @default(now()) @db.DateTime(3)
+  createdAt       DateTime @default(now()) @db.Timestamp(3)
   updatedAt       DateTime @updatedAt
   scope           AiScope  @relation(fields: [scopeId, scopeKind], references: [id, kind], onDelete: Restrict, onUpdate: Restrict)
   allocations     AiBudgetAllocation[]
@@ -1213,21 +1253,21 @@ model AiBudgetReservation {
   requestHash     String   @db.Char(64)
   /// Legacy rows remain unbound until reconciled from trusted configuration evidence.
   configurationHash String? @db.Char(64)
-  configRevision  Int      @db.UnsignedInt
+  configRevision  Int
   priceVersion    String?  @db.VarChar(64)
   unitKind        String   @db.VarChar(16)
-  reservedTokens  BigInt?  @db.UnsignedBigInt
-  reservedCalls   Int?     @db.UnsignedInt
+  reservedTokens  BigInt?
+  reservedCalls   Int?
   reservedMoney   Decimal? @db.Decimal(24, 6)
   moneyCurrency   String?  @db.Char(3)
-  actualTokens    BigInt?  @db.UnsignedBigInt
-  actualCalls     Int?     @db.UnsignedInt
+  actualTokens    BigInt?
+  actualCalls     Int?
   actualMoney     Decimal? @db.Decimal(24, 6)
   status          String   @db.VarChar(32)
   dispatchState   String   @db.VarChar(32)
   unknownReason   String?  @db.VarChar(128)
-  expiresAt       DateTime @db.DateTime(3)
-  createdAt       DateTime @default(now()) @db.DateTime(3)
+  expiresAt       DateTime @db.Timestamp(3)
+  createdAt       DateTime @default(now()) @db.Timestamp(3)
   updatedAt       DateTime @updatedAt
   settledAt       DateTime?
   allocations     AiBudgetAllocation[]
@@ -1250,9 +1290,9 @@ model AiTenantAiAllowance {
   currency       String   @db.VarChar(3)
   grantedAmount  Decimal  @default(0) @db.Decimal(24, 6)
   allocationsJson Json
-  revision       Int      @default(1) @db.UnsignedInt
-  createdAt      DateTime @default(now()) @db.DateTime(3)
-  updatedAt      DateTime @updatedAt @db.DateTime(3)
+  revision       Int      @default(1)
+  createdAt      DateTime @default(now()) @db.Timestamp(3)
+  updatedAt      DateTime @updatedAt @db.Timestamp(3)
   tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
   @@id([tenantId, currency])
@@ -1270,14 +1310,14 @@ model AiTenantAiCreditRequest {
   currency        String    @db.VarChar(3)
   requestedAmount Decimal   @db.Decimal(24, 6)
   state           String    @default("pending") @db.VarChar(16)
-  revision        Int       @default(1) @db.UnsignedInt
+  revision        Int       @default(1)
   grantedAmount   Decimal?  @db.Decimal(24, 6)
   decidedBy       String?   @db.VarChar(191)
   decisionOperationKey String? @db.VarChar(128)
   decisionHash    String?   @db.Char(64)
-  decidedAt       DateTime? @db.DateTime(3)
-  createdAt       DateTime  @default(now()) @db.DateTime(3)
-  updatedAt       DateTime  @updatedAt @db.DateTime(3)
+  decidedAt       DateTime? @db.Timestamp(3)
+  createdAt       DateTime  @default(now()) @db.Timestamp(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamp(3)
   tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
   @@unique([tenantId, requestedBy, operationKey], map: "ai_credit_request_operation_key")
@@ -1297,14 +1337,14 @@ model AiBudgetLedgerEntry {
   tenantId        String?  @db.VarChar(191)
   eventKey        String   @db.VarChar(128)
   kind            String   @db.VarChar(32)
-  inputTokens     BigInt?  @db.UnsignedBigInt
-  outputTokens    BigInt?  @db.UnsignedBigInt
-  calls           Int?     @db.UnsignedInt
+  inputTokens     BigInt?
+  outputTokens    BigInt?
+  calls           Int?
   moneyAmount     Decimal? @db.Decimal(24, 6)
   moneyCurrency   String?  @db.Char(3)
   evidenceHash    String?  @db.Char(64)
   reason          String?  @db.VarChar(128)
-  createdAt       DateTime @default(now()) @db.DateTime(3)
+  createdAt       DateTime @default(now()) @db.Timestamp(3)
   reservation     AiBudgetReservation @relation(fields: [reservationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([reservationId, eventKey], map: "ai_budget_ledger_reservation_event_key")
@@ -1317,7 +1357,7 @@ model AiBudgetAllocation {
 
   reservationId String @db.VarChar(36)
   policyId      String @db.VarChar(36)
-  policyRevision Int @db.UnsignedInt
+  policyRevision Int
   reservation AiBudgetReservation @relation(fields: [reservationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   policy AiBudgetPolicy @relation(fields: [policyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
@@ -1334,8 +1374,8 @@ model AiKnowledgeDocument {
   workspaceId String   @db.VarChar(191)
   title       String   @db.VarChar(256)
   status      String   @db.VarChar(32)
-  revision    Int      @default(1) @db.UnsignedInt
-  createdAt   DateTime @default(now()) @db.DateTime(3)
+  revision    Int      @default(1)
+  createdAt   DateTime @default(now()) @db.Timestamp(3)
   updatedAt   DateTime @updatedAt
   withdrawnAt DateTime?
   /// Immutable AI document draft metadata (owner, version, ACL and lifecycle states).
@@ -1354,10 +1394,10 @@ model AiKnowledgeVersion {
 
   id          String   @id @default(uuid()) @db.VarChar(36)
   documentId  String   @db.VarChar(36)
-  version     Int      @db.UnsignedInt
+  version     Int
   status      String   @db.VarChar(32)
   contentHash String   @db.VarChar(128)
-  createdAt   DateTime @default(now()) @db.DateTime(3)
+  createdAt   DateTime @default(now()) @db.Timestamp(3)
   document    AiKnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade, onUpdate: Restrict)
   chunks      AiKnowledgeChunk[]
 
@@ -1371,9 +1411,9 @@ model AiKnowledgeChunk {
 
   id         String   @id @default(uuid()) @db.VarChar(36)
   versionId  String   @db.VarChar(36)
-  chunkIndex Int      @db.UnsignedInt
+  chunkIndex Int
   text       String   @db.Text
-  tokenCount Int      @db.UnsignedInt
+  tokenCount Int
   state      Json?
   version    AiKnowledgeVersion @relation(fields: [versionId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
@@ -1391,7 +1431,7 @@ model AiKnowledgeOperation {
   operationId String   @db.VarChar(128)
   fingerprint String  @db.VarChar(128)
   failure     String?  @db.VarChar(32)
-  createdAt   DateTime @default(now()) @db.DateTime(3)
+  createdAt   DateTime @default(now()) @db.Timestamp(3)
   document    AiKnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   @@unique([tenantId, workspaceId, documentId, operationId], map: "ai_knowledge_operations_scope_key")
@@ -1419,9 +1459,9 @@ model AiKnowledgeIndexGeneration {
   id          String   @id @default(uuid()) @db.VarChar(36)
   tenantId    String   @db.VarChar(191)
   workspaceId String   @db.VarChar(191)
-  generation  Int      @db.UnsignedInt
+  generation  Int
   status      String   @db.VarChar(32)
-  createdAt   DateTime @default(now()) @db.DateTime(3)
+  createdAt   DateTime @default(now()) @db.Timestamp(3)
 
   @@unique([tenantId, workspaceId, generation], map: "ai_knowledge_index_scope_generation_key")
   @@index([tenantId, workspaceId, status], map: "ai_knowledge_index_scope_status_idx")
@@ -1436,11 +1476,11 @@ model AiStructuredMemory {
   workspaceId    String   @db.VarChar(191)
   subjectType    String   @db.VarChar(32)
   subjectId      String   @db.VarChar(191)
-  scopeRevision  Int      @db.UnsignedInt
-  revision       Int      @default(1) @db.UnsignedInt
+  scopeRevision  Int
+  revision       Int      @default(1)
   ownerKind      String   @db.VarChar(32)
   ownerId        String   @db.VarChar(191)
-  aclRevision    Int      @default(1) @db.UnsignedInt
+  aclRevision    Int      @default(1)
   content        Json
   contentHash    String   @db.VarChar(128)
   status         String   @db.VarChar(32)
@@ -1448,7 +1488,7 @@ model AiStructuredMemory {
   deletedAt      DateTime?
   state          Json?
   expiresAt      DateTime?
-  createdAt      DateTime @default(now()) @db.DateTime(3)
+  createdAt      DateTime @default(now()) @db.Timestamp(3)
   updatedAt      DateTime @updatedAt
 
   @@index([tenantId, workspaceId, subjectType, subjectId, status], map: "ai_memory_subject_scope_idx")
@@ -1464,7 +1504,7 @@ model AiMemoryOperation {
   workspaceId String   @db.VarChar(191)
   operationId String   @db.VarChar(128)
   fingerprint String   @db.VarChar(128)
-  createdAt   DateTime @default(now()) @db.DateTime(3)
+  createdAt   DateTime @default(now()) @db.Timestamp(3)
 
   @@unique([tenantId, workspaceId, memoryId, operationId], map: "ai_memory_operations_scope_key")
   @@index([memoryId, createdAt], map: "ai_memory_operations_memory_idx")
@@ -1480,11 +1520,11 @@ model AiHumanConfirmation {
   subjectId      String   @db.VarChar(191)
   idempotencyKey String   @db.VarChar(128)
   proposalHash   String   @db.VarChar(128)
-  proposalRevision Int    @db.UnsignedInt
+  proposalRevision Int
   status         String   @db.VarChar(32)
   confirmedBy    String?  @db.VarChar(191)
   expiresAt      DateTime?
-  createdAt      DateTime @default(now()) @db.DateTime(3)
+  createdAt      DateTime @default(now()) @db.Timestamp(3)
   updatedAt      DateTime @updatedAt
   state          Json?
 
@@ -1500,13 +1540,17 @@ model AiConversation {
   scopeId           String @db.VarChar(36)
   ownerId           String @db.VarChar(191)
   capabilityCode    String @db.VarChar(64)
-  revision          Int @db.UnsignedInt
+  /// Fixed when the conversation is created. NULL identifies historical unbound heads; never infer it from current registration.
+  capabilityVersion String? @db.VarChar(64)
+  /// Server-captured standard capability binding. NULL legacy heads are never backfilled from current configuration.
+  coreAiBinding     Json?
+  revision          Int
   status            String @db.VarChar(16)
   /// Remains occupied until original task/effect evidence permits a new turn.
   activeTurnId      String? @db.VarChar(36)
-  createdAt         DateTime @db.DateTime(3)
-  updatedAt         DateTime @db.DateTime(3)
-  deletedAt         DateTime? @db.DateTime(3)
+  createdAt         DateTime @db.Timestamp(3)
+  updatedAt         DateTime @db.Timestamp(3)
+  deletedAt         DateTime? @db.Timestamp(3)
   scope             AiScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   turns             AiConversationTurn[]
   operations        AiConversationOperation[]
@@ -1524,13 +1568,13 @@ model AiConversationTurn {
   ownerId           String @db.VarChar(191)
   conversationId    String @db.VarChar(36)
   admissionKey      String @db.VarChar(128)
-  admissionRevision Int @db.UnsignedInt
+  admissionRevision Int
   inputHash         String @db.Char(64)
   originalRequestId String @db.VarChar(36)
   originalRequestKey String @db.VarChar(128)
   capabilityCode    String @db.VarChar(64)
   capabilityVersion String @db.VarChar(64)
-  createdAt         DateTime @db.DateTime(3)
+  createdAt         DateTime @db.Timestamp(3)
   conversation      AiConversation @relation(fields: [scopeId, ownerId, conversationId], references: [scopeId, ownerId, id], onDelete: Restrict, onUpdate: Restrict)
   original          AiTaskOriginalRequest @relation(fields: [scopeId, originalRequestId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
 
@@ -1549,11 +1593,12 @@ model AiConversationOperation {
   conversationId    String @db.VarChar(36)
   operation         String @db.VarChar(16)
   inputHash         String @db.Char(64)
-  revision          Int @db.UnsignedInt
-  createdAt         DateTime @db.DateTime(3)
+  revision          Int
+  createdAt         DateTime @db.Timestamp(3)
   conversation      AiConversation @relation(fields: [scopeId, ownerId, conversationId], references: [scopeId, ownerId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([scopeId, ownerId, operationKey])
+  @@index([scopeId, ownerId, conversationId], map: "ai_conversation_operations_scopeId_ownerId_conversationId_idx")
   @@map("ai_conversation_operations")
 
 }
@@ -1569,20 +1614,20 @@ model AiTaskOriginalRequest {
   sceneCode                String @db.VarChar(64)
   sceneVersion             String @db.VarChar(64)
   requestKey               String @db.VarChar(128)
-  revision                 Int @db.UnsignedInt
+  revision                 Int
   payload                  Json
   contentHash              String @db.Char(64)
   authorizationBindingHash String @db.Char(64)
-  policyRevision           Int @db.UnsignedInt
+  policyRevision           Int
   policyHash               String @db.Char(64)
   previousRequestId        String? @db.VarChar(36)
   /// Permanent metadata-only creation fence; historical reads keep the original body/hash.
-  creationClosedAt         DateTime? @db.DateTime(3)
+  creationClosedAt         DateTime? @db.Timestamp(3)
   creationCloseKey          String? @db.VarChar(128)
   status                   AiTaskOriginalRequestStatus @default(STORED)
-  expiresAt                DateTime @db.DateTime(3)
-  createdAt                DateTime @default(now()) @db.DateTime(3)
-  erasedAt                 DateTime? @db.DateTime(3)
+  expiresAt                DateTime @db.Timestamp(3)
+  createdAt                DateTime @default(now()) @db.Timestamp(3)
+  erasedAt                 DateTime? @db.Timestamp(3)
   scope                    AiScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   previous                 AiTaskOriginalRequest? @relation("OriginalRequestVersions", fields: [scopeId, previousRequestId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
   reissues                 AiTaskOriginalRequest[] @relation("OriginalRequestVersions")
@@ -1591,6 +1636,7 @@ model AiTaskOriginalRequest {
   @@unique([scopeId, id], map: "ai_original_requests_scope_id")
   @@unique([scopeId, audience, ownerKind, ownerId, requestKey], map: "ai_original_requests_request_key")
   @@index([scopeId, audience, ownerKind, ownerId, createdAt], map: "ai_original_requests_owner")
+  @@index([scopeId, previousRequestId], map: "ai_task_original_requests_scopeId_previousRequestId_idx")
   @@map("ai_task_original_requests")
 
 }
@@ -1615,7 +1661,7 @@ model AiScope {
   automationPolicyPreparations AiAutomationPolicyPreparation[]
   automationPolicyManagementOperations AiAutomationPolicyManagementOperation[]
   automationInputs AiAutomationInput[]
-  createdAt   DateTime           @default(now()) @db.DateTime(3)
+  createdAt   DateTime           @default(now()) @db.Timestamp(3)
 
   @@unique([id, tenantId, workspaceId], map: "ai_scopes_id_workspace_key")
   @@unique([id, kind], map: "ai_scopes_id_kind")
@@ -1631,8 +1677,8 @@ model AiLegacyB02Scope {
   scopeKey        String      @db.VarChar(512)
   tenantId        String?     @db.VarChar(191)
   workspaceId     String?     @db.VarChar(191)
-  createdAt       DateTime    @db.DateTime(3)
-  updatedAt       DateTime    @db.DateTime(3)
+  createdAt       DateTime    @db.Timestamp(3)
+  updatedAt       DateTime    @db.Timestamp(3)
   sourceSqlSha256 String      @db.Char(64)
 
   @@index([tenantId, workspaceId], map: "ai_legacy_b02_scopes_owner")
@@ -1650,28 +1696,28 @@ model AiTask {
   ownerKind           AiActorKind
   ownerId             String          @db.VarChar(191)
   policyId            String?         @db.VarChar(191)
-  policyRevision      Int?            @db.UnsignedInt
-  policyExpiresAt     DateTime?       @db.DateTime(3)
+  policyRevision      Int?
+  policyExpiresAt     DateTime?       @db.Timestamp(3)
   contractVersion     String          @db.VarChar(64)
   sceneCode           String          @db.VarChar(128)
   sceneVersion        String          @db.VarChar(64)
   traceId             String          @db.VarChar(191)
   status              AiTaskStatus    @default(QUEUED)
-  revision            Int             @default(1) @db.UnsignedInt
+  revision            Int             @default(1)
   /// Allocated with the task mutation transaction; never expose a global cross-tenant sequence.
-  eventCursor         BigInt          @default(0) @db.UnsignedBigInt
+  eventCursor         BigInt          @default(0)
   inputRef            String?         @db.VarChar(191)
   /// Frozen creation input evidence; nullable only for tasks written before this migration.
-  inputRevision       Int?            @db.UnsignedInt
+  inputRevision       Int?
   inputHash           String?         @db.Char(64)
   creationKey         String?         @db.VarChar(128)
   creationFingerprint String?         @db.Char(64)
   resultRef           String?         @db.VarChar(191)
-  cancelRequestedAt   DateTime?       @db.DateTime(3)
+  cancelRequestedAt   DateTime?       @db.Timestamp(3)
   /// Hide conversation metadata without cascading into approvals or business records.
-  archivedAt          DateTime?       @db.DateTime(3)
-  createdAt           DateTime        @default(now()) @db.DateTime(3)
-  updatedAt           DateTime        @updatedAt @db.DateTime(3)
+  archivedAt          DateTime?       @db.Timestamp(3)
+  createdAt           DateTime        @default(now()) @db.Timestamp(3)
+  updatedAt           DateTime        @updatedAt @db.Timestamp(3)
   runs                AiRun[]
   steps               AiStep[]
   proposals           AiProposal[]
@@ -1680,6 +1726,7 @@ model AiTask {
   actionPolicies      AiTaskActionPolicy[]
   automationInputs    AiAutomationInput[]
   automationReviewOperations AiAutomationReviewOperation[]
+  readRelations       AiTaskReadRelation[]
 
   @@unique([scopeId, id], map: "ai_tasks_scope_id")
   @@unique([scopeId, id, ownerKind], map: "ai_tasks_scope_actor_kind")
@@ -1687,8 +1734,33 @@ model AiTask {
   @@index([traceId], map: "ai_tasks_trace")
   @@index([scopeId, audience, ownerKind, ownerId, createdAt], map: "ai_tasks_owner")
   @@index([scopeId, status, updatedAt], map: "ai_tasks_status")
+  @@index([scopeId, scopeKind], map: "ai_tasks_scopeId_scopeKind_idx")
   @@map("ai_tasks")
 
+}
+
+/// Current, trusted task reading relationships. They never grant execution,
+/// approval or result-body access; the original producer reauthorizes each read.
+model AiTaskReadRelation {
+  scopeId             String   @map("scope_id") @db.VarChar(36)
+  taskId              String   @map("task_id") @db.VarChar(36)
+  subjectId           String   @map("subject_id") @db.VarChar(191)
+  audience            String   @db.VarChar(16)
+  relation            String   @db.VarChar(16)
+  state               String   @db.VarChar(16)
+  revision            Int
+  projections         Json
+  requiredPermissions Json     @map("required_permissions")
+  expiresAt           DateTime @map("expires_at") @db.Timestamp(3)
+  producerId          String   @map("producer_id") @db.VarChar(80)
+  sourceKey           String   @map("source_key") @db.VarChar(191)
+  sourceRevision      String   @map("source_revision") @db.VarChar(191)
+  updatedAt           DateTime @map("updated_at") @db.Timestamp(3)
+  task                AiTask   @relation(fields: [scopeId, taskId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_task_read_relations_task_fkey")
+
+  @@id([scopeId, taskId, subjectId, audience, relation])
+  @@index([scopeId, subjectId, audience, state, expiresAt, taskId], map: "ai_task_read_relations_subject_idx")
+  @@map("ai_task_read_relations")
 }
 
 model AiRun {
@@ -1700,21 +1772,21 @@ model AiRun {
   /// Effective principal is distinct from the process holding the lease; this is audit, not durable permission.
   actorKind         AiActorKind
   actorId           String       @db.VarChar(191)
-  authorizedAt      DateTime     @db.DateTime(3)
-  sequence          Int          @db.UnsignedInt
+  authorizedAt      DateTime     @db.Timestamp(3)
+  sequence          Int
   status            AiTaskStatus @default(QUEUED)
-  revision          Int          @default(1) @db.UnsignedInt
+  revision          Int          @default(1)
   /// Decimal(20,0) round-trips the C04 string token without JS number precision loss.
   fencingToken      Decimal      @default(0) @db.Decimal(20, 0)
   leaseOwnerId      String?      @db.VarChar(191)
-  leaseExpiresAt    DateTime?    @db.DateTime(3)
+  leaseExpiresAt    DateTime?    @db.Timestamp(3)
   /// Versioned resolved route reference, not Base URL/key or an Agent-selected model.
   gatewayRouteRef   String?      @db.VarChar(191)
   promptVersion     String?      @db.VarChar(191)
-  startedAt         DateTime?    @db.DateTime(3)
-  endedAt           DateTime?    @db.DateTime(3)
-  createdAt         DateTime     @default(now()) @db.DateTime(3)
-  updatedAt         DateTime     @updatedAt @db.DateTime(3)
+  startedAt         DateTime?    @db.Timestamp(3)
+  endedAt           DateTime?    @db.Timestamp(3)
+  createdAt         DateTime     @default(now()) @db.Timestamp(3)
+  updatedAt         DateTime     @updatedAt @db.Timestamp(3)
   steps             AiStep[]
   gatewayInvocations AiGatewayInvocation[]
   executionCharges   AiTaskExecutionCharge[]
@@ -1736,6 +1808,7 @@ model AiRun {
   @@unique([scopeId, taskId, id], map: "ai_runs_scope_task_id")
   @@unique([scopeId, taskId, sequence], map: "ai_runs_sequence")
   @@index([status, leaseExpiresAt], map: "ai_runs_recovery")
+  @@index([scopeId, taskId, actorKind], map: "ai_runs_scopeId_taskId_actorKind_idx")
   @@map("ai_runs")
 
 }
@@ -1748,19 +1821,19 @@ model AiStep {
   runId               String             @db.VarChar(36)
   task                AiTask             @relation(fields: [scopeId, taskId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
   run                 AiRun              @relation(fields: [scopeId, taskId, runId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict)
-  sequence            Int                @db.UnsignedInt
+  sequence            Int
   actionId            String             @db.VarChar(191)
   requestFingerprint  String             @db.Char(64)
   toolCode            String             @db.VarChar(191)
   toolVersion         String             @db.VarChar(191)
   status              AiStepStatus       @default(PENDING)
   effect              AiStepEffect       @default(NONE)
-  revision            Int                @default(1) @db.UnsignedInt
+  revision            Int                @default(1)
   inputRef            String?            @db.VarChar(191)
   resultRef           String?            @db.VarChar(191)
   errorCode           String?            @db.VarChar(64)
-  createdAt           DateTime           @default(now()) @db.DateTime(3)
-  updatedAt           DateTime           @updatedAt @db.DateTime(3)
+  createdAt           DateTime           @default(now()) @db.Timestamp(3)
+  updatedAt           DateTime           @updatedAt @db.Timestamp(3)
   proposalActions     AiProposalAction[]
   gatewayInvocations  AiGatewayInvocation[]
   executionCharges    AiTaskExecutionCharge[]
@@ -1772,6 +1845,7 @@ model AiStep {
   @@unique([scopeId, taskId, actionId, requestFingerprint], map: "ai_steps_action_fingerprint")
   @@unique([scopeId, runId, sequence], map: "ai_steps_sequence")
   @@index([scopeId, taskId, status], map: "ai_steps_task_status")
+  @@index([scopeId, taskId, runId], map: "ai_steps_scopeId_taskId_runId_idx")
   @@map("ai_steps")
 
 }
@@ -1782,16 +1856,17 @@ model AiProposal {
   scopeId         String              @db.VarChar(36)
   taskId          String              @db.VarChar(36)
   task            AiTask              @relation(fields: [scopeId, taskId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
-  stateRevision   Int                 @default(1) @db.UnsignedInt
-  currentRevision Int?                @db.UnsignedInt
+  stateRevision   Int                 @default(1)
+  currentRevision Int?
   currentVersion  AiProposalVersion?  @relation("AiProposalCurrent", fields: [scopeId, taskId, id, currentRevision], references: [scopeId, taskId, proposalId, revision], onDelete: Restrict, onUpdate: Restrict)
   status          AiProposalStatus    @default(PENDING_CONFIRMATION)
-  createdAt       DateTime            @default(now()) @db.DateTime(3)
-  updatedAt       DateTime            @updatedAt @db.DateTime(3)
+  createdAt       DateTime            @default(now()) @db.Timestamp(3)
+  updatedAt       DateTime            @updatedAt @db.Timestamp(3)
   versions        AiProposalVersion[] @relation("AiProposalVersions")
 
   @@unique([scopeId, taskId, id], map: "ai_proposals_scope_task_id")
   @@index([scopeId, taskId, status], map: "ai_proposals_task_status")
+  @@index([scopeId, taskId, id, currentRevision], map: "ai_proposals_scopeId_taskId_id_currentRevision_idx")
   @@map("ai_proposals")
 
 }
@@ -1801,12 +1876,12 @@ model AiProposalVersion {
   scopeId      String             @db.VarChar(36)
   taskId       String             @db.VarChar(36)
   proposalId   String             @db.VarChar(36)
-  revision     Int                @db.UnsignedInt
+  revision     Int
   proposal     AiProposal         @relation("AiProposalVersions", fields: [scopeId, taskId, proposalId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict)
   payloadHash  String             @db.Char(64)
   payload      Json
-  expiresAt    DateTime           @db.DateTime(3)
-  createdAt    DateTime           @default(now()) @db.DateTime(3)
+  expiresAt    DateTime           @db.Timestamp(3)
+  createdAt    DateTime           @default(now()) @db.Timestamp(3)
   currentFor   AiProposal[]       @relation("AiProposalCurrent")
   actions      AiProposalAction[]
   approvals    AiApproval[]
@@ -1824,9 +1899,9 @@ model AiProposalAction {
   scopeId            String                  @db.VarChar(36)
   taskId             String                  @db.VarChar(36)
   proposalId         String                  @db.VarChar(36)
-  proposalRevision   Int                     @db.UnsignedInt
+  proposalRevision   Int
   actionId           String                  @db.VarChar(191)
-  sequence           Int                     @db.UnsignedInt
+  sequence           Int
   requestFingerprint String                  @db.Char(64)
   proposalVersion    AiProposalVersion       @relation(fields: [scopeId, taskId, proposalId, proposalRevision], references: [scopeId, taskId, proposalId, revision], onDelete: Restrict, onUpdate: Restrict)
   step               AiStep                  @relation(fields: [scopeId, taskId, actionId, requestFingerprint], references: [scopeId, taskId, actionId, requestFingerprint], onDelete: Restrict, onUpdate: Restrict)
@@ -1835,6 +1910,7 @@ model AiProposalAction {
   @@id([scopeId, proposalId, proposalRevision, actionId])
   @@unique([scopeId, taskId, proposalId, proposalRevision, actionId, requestFingerprint], map: "ai_proposal_actions_binding")
   @@unique([scopeId, proposalId, proposalRevision, sequence], map: "ai_proposal_actions_sequence")
+  @@index([scopeId, taskId, actionId, requestFingerprint], map: "ai_proposal_actions_scopeId_taskId_actionId_requestFingerp_idx")
   @@map("ai_proposal_actions")
 
 }
@@ -1845,15 +1921,15 @@ model AiApproval {
   scopeId          String                  @db.VarChar(36)
   taskId           String                  @db.VarChar(36)
   proposalId       String                  @db.VarChar(36)
-  proposalRevision Int                     @db.UnsignedInt
+  proposalRevision Int
   payloadHash      String                  @db.Char(64)
   proposalVersion  AiProposalVersion       @relation(fields: [scopeId, taskId, proposalId, proposalRevision, payloadHash], references: [scopeId, taskId, proposalId, revision, payloadHash], onDelete: Restrict, onUpdate: Restrict)
   audience         AiAudience
   actorKind        AiActorKind
   actorId          String                  @db.VarChar(191)
   decision         AiApprovalDecision
-  issuedAt         DateTime                @db.DateTime(3)
-  expiresAt        DateTime                @db.DateTime(3)
+  issuedAt         DateTime                @db.Timestamp(3)
+  expiresAt        DateTime                @db.Timestamp(3)
   consumptions     AiApprovalConsumption[]
   executionPhaseStarts AiTaskExecutionPhaseStart[] @relation("ExecutionPhaseStartDecision")
   executionPhaseReceipts AiTaskExecutionPhaseReceipt[] @relation("ExecutionPhaseReceiptDecision")
@@ -1861,6 +1937,7 @@ model AiApproval {
   @@unique([scopeId, taskId, id], map: "ai_approvals_scope_task_id")
   @@unique([scopeId, taskId, id, proposalId, proposalRevision], map: "ai_approvals_binding")
   @@unique([scopeId, proposalId, proposalRevision, actorKind, actorId], map: "ai_approvals_actor_decision")
+  @@index([scopeId, taskId, proposalId, proposalRevision, payloadHash], map: "ai_approvals_scopeId_taskId_proposalId_proposalRevision_pa_idx")
   @@map("ai_approvals")
 
 }
@@ -1872,33 +1949,35 @@ model AiApprovalConsumption {
   actionId               String                      @db.VarChar(191)
   approvalId             String                      @db.VarChar(36)
   proposalId             String                      @db.VarChar(36)
-  proposalRevision       Int                         @db.UnsignedInt
+  proposalRevision       Int
   actionFingerprint      String                      @db.Char(64)
   approval               AiApproval                  @relation(fields: [scopeId, taskId, approvalId, proposalId, proposalRevision], references: [scopeId, taskId, id, proposalId, proposalRevision], onDelete: Restrict, onUpdate: Restrict)
   action                 AiProposalAction            @relation(fields: [scopeId, taskId, proposalId, proposalRevision, actionId, actionFingerprint], references: [scopeId, taskId, proposalId, proposalRevision, actionId, requestFingerprint], onDelete: Restrict, onUpdate: Restrict)
   businessIdempotencyKey  String                      @db.VarChar(191)
   status                 AiApprovalConsumptionStatus @default(RESERVED)
   resultRef              String?                     @db.VarChar(191)
-  createdAt              DateTime                    @default(now()) @db.DateTime(3)
-  updatedAt              DateTime                    @updatedAt @db.DateTime(3)
+  createdAt              DateTime                    @default(now()) @db.Timestamp(3)
+  updatedAt              DateTime                    @updatedAt @db.Timestamp(3)
 
   @@id([scopeId, taskId, actionId])
   @@index([scopeId, businessIdempotencyKey], map: "ai_consumptions_business_key")
+  @@index([scopeId, taskId, approvalId, proposalId, proposalRevision], map: "ai_approval_consumptions_scopeId_taskId_approvalId_proposa_idx")
+  @@index([scopeId, taskId, proposalId, proposalRevision, actionId, actionFingerprint], map: "ai_approval_consumptions_scopeId_taskId_proposalId_proposa_idx")
   @@map("ai_approval_consumptions")
 
 }
 
 model AiTaskEvent {
 
-  cursor       BigInt   @db.UnsignedBigInt
+  cursor       BigInt
   scopeId      String   @db.VarChar(36)
   taskId       String   @db.VarChar(36)
   task         AiTask   @relation(fields: [scopeId, taskId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
-  taskRevision Int      @db.UnsignedInt
+  taskRevision Int
   type         String   @db.VarChar(32)
   /// Minimal C04 payload/reference only; every event read must reauthorize.
   payload      Json
-  occurredAt   DateTime @db.DateTime(3)
+  occurredAt   DateTime @db.Timestamp(3)
 
   @@id([scopeId, taskId, cursor])
   @@map("ai_task_events")
@@ -1914,7 +1993,7 @@ model AiGatewayPriceRecord {
   sourceReference   String @db.VarChar(191)
   payloadHash       String @db.Char(64)
   payload           Json
-  createdAt         DateTime @default(now()) @db.DateTime(3)
+  createdAt         DateTime @default(now()) @db.Timestamp(3)
   inputBounds       AiGatewayInputBoundRecord[]
 
   @@unique([scopeId, id], map: "ai_gateway_price_records_scope_id")
@@ -1932,10 +2011,11 @@ model AiGatewayInputBoundRecord {
   priceRecordId String @db.Char(64)
   payloadHash   String @db.Char(64)
   payload       Json
-  createdAt     DateTime @default(now()) @db.DateTime(3)
+  createdAt     DateTime @default(now()) @db.Timestamp(3)
   priceRecord   AiGatewayPriceRecord @relation(fields: [scopeId, priceRecordId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([scopeId, invocationId], map: "ai_gateway_input_bounds_invocation")
+  @@index([scopeId, priceRecordId], map: "ai_gateway_input_bound_records_scopeId_priceRecordId_idx")
   @@map("ai_gateway_input_bound_records")
 
 }
@@ -1950,9 +2030,9 @@ model AiDataErasure {
   policyVersion  String @db.VarChar(64)
   targetHash     String @db.Char(64)
   state          String @db.VarChar(24)
-  revision       Int @default(1) @db.UnsignedInt
-  createdAt      DateTime @default(now()) @db.DateTime(3)
-  erasedAt       DateTime? @db.DateTime(3)
+  revision       Int @default(1)
+  createdAt      DateTime @default(now()) @db.Timestamp(3)
+  erasedAt       DateTime? @db.Timestamp(3)
 
   @@index([tenantId, workspaceId, createdAt, id], map: "ai_data_erasure_scope_created_idx")
   @@index([tenantId, workspaceId, state], map: "ai_data_erasure_scope_state_idx")

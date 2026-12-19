@@ -6,10 +6,10 @@
 
 | 本组文件 | 生产者 → 当前消费者 |
 | --- | --- |
-| [index.ts](index.ts)、[boundary.ts](boundary.ts) | 原Guard/ALS及Core `authorizeIn` → [withMultimodalNative](../../src/mysql.ts)核原仓储/Native → 有生命周期的普通读取与工具参加者；不打开事务 |
+| [index.ts](index.ts)、[boundary.ts](boundary.ts) | 原Guard/ALS及Core `authorizeIn` → [withMultimodalNative](../../src/postgres.ts)核原仓储/Native → 有生命周期的普通读取与工具参加者；不打开事务 |
 | [client-parties.ts](client-parties.ts) `withClientPartySourceIn` | 原client当前 `orders:self` → MM02本人客户成员/岗位 → `resolve`普通读取及冻结[common/ports.ts](../common/ports.ts)的`clientParties.resolveIn` → 原[resolveParty](../common/parties.ts)/T02 |
-| [client-mysql.ts](client-mysql.ts) | 原`multimodal_customer_members`、`multimodal_parties`、`multimodal_enterprises` → 同次SQL里的有限页和COUNT；仅返回原[PartyCandidate](../common/contracts.ts)字段 |
-| [permission-identity.ts](permission-identity.ts) `withPermissionIdentitySourceIn` | 正式`@rental-os/platform-server/principal`的`lockRead`及`/identity`的`assertTenantManagementPermission/findUserByIdInMysqlTransaction` → 单目标当前身份/原Core分配 → `read`及`identity.readIn` → 原[T48差异准备](../common/permissions.ts) |
+| [client-postgres.ts](client-postgres.ts) | 原`multimodal_customer_members`、`multimodal_parties`、`multimodal_enterprises` → 同次SQL里的有限页和COUNT；仅返回原[PartyCandidate](../common/contracts.ts)字段 |
+| [permission-identity.ts](permission-identity.ts) `withPermissionIdentitySourceIn` | 正式`@rental-os/platform-server/principal`的`lockRead`及`/identity`的`assertTenantManagementPermission/findUserByIdInPostgresTransaction` → 单目标当前身份/原Core分配 → `read`及`identity.readIn` → 原[T48差异准备](../common/permissions.ts) |
 | [permission-relations.ts](permission-relations.ts) | 原[withCommonCoreSourcesIn](../common/core-sources.ts)/[boundedMemberReadsIn](../common/bounded-members.ts) → 原[MultimodalService.members](../../src/service.ts)、[customerMembers](../../src/directory.ts) → 本次目标关系及修订；不复制MM02岗位规则 |
 
 本组共7文件。唯一写区为本目录；既有common/operator/customer-assistant、后台和中心源码均未改。规则采用当前51工具清单，T02/T48保持原编号与R0身份。
@@ -34,13 +34,13 @@
 
 1. 原公共`PlatformPrincipalAuthority.current/lockRead/revalidate`核会话、tenant和账号。原`assertTenantManagementPermission(...,"system:user:manage",native)`核公共基础账号查看权，企业管理员、政府读权和AI工具发布本身不产生该权限。
 2. 原MM02成员服务核当前人对本次企业/客户组织的读取范围和岗位，并核目标关系修订。已有关系限定其当前版本；新成员准备仅接受明确目标ID及expectedRelationRevision=0，仍须公共目标可见。原有界成员参加者超限整体拒绝，不截断后推断最后一名管理员。
-3. 先以tenant+目标ID查原User是否属于本租户且不是SaaS，再调用正式单账号MySQL身份出口；不调用`listUsers`，不全租户列举后过滤。原身份仓储负责角色合并、停用角色和继承，匹配仅用正式[hasEffectivePermission](../../../platform-server/src/permission-match.ts)。返回的权限严格限定本次add/remove中至多20项，保留原roleIds，不返回账号名、电话、其他权限或私有联系人。
-4. 读取同Native原`platform_member_core_assignments`，用公共`MemberCoreAssignmentSchema`核租户/Core/用户/修订；`coreAssigned`只表示原成员分配状态，不代表目标已能执行业务。当前目标资料和业务关系再次读取并比较；公共查看权同时复验。
+3. [平台事实端口](../../src/platform-facts.ts)按租户和单个目标 ID 读取 `identity.permission_target`。宿主限定本租户普通用户并投影其 MM 成员分配。核对目标后调用正式单账号 PostgreSQL 身份出口。原身份仓储负责角色合并、停用角色和继承，匹配仅用正式[hasEffectivePermission](../../../platform-server/src/permission-match.ts)。返回的权限严格限定本次 add/remove 中至多 20 项，保留原 roleIds。
+4. 用公共 `MemberCoreAssignmentSchema` 核对租户、Core、用户及修订。`coreAssigned` 只表示原成员分配状态。当前目标资料和业务关系再次读取并比较，公共查看权同时复验。
 5. `sourceRevision`是本次原身份最小投影、原分配修订和业务关系的确定性摘要，无新持久版本。snapshot的audience是本次已核成员关系的用途投影，不创建目标登录身份；普通client不能调用此管理来源。
 
 原[公共管理规则](../../../platform-server/src/modules/platform/platform-identity.repository.ts)的`assertTenantManagementPermission`只支持全租户范围的已获权账号管理者或原平台管理员；本参加者没有扩展到组织子树的单目标身份查看。已有[账号管理列表](../../../platform-server/src/modules/platform/platform-management.repository.ts)具备组织树过滤，但不能作为工具全量读后筛选的替代。若要支持该有限岗位，最小公共接点为同Native的单目标`tenant/actor/target/permission`当前可见性证明，复用原组织范围算法；中心统一协调公开该口。
 
-原`findUserByIdInMysqlTransaction`仅返回活跃账号；停用/不可读目标返回null，由原T48显示unavailable，不能假定其权限为空或恢复成功。原Task/委托受影响列表没有当前有界公开来源，`taskImpactsIn`仍缺省，原消费者明确显示not_connected；不返回虚假空列表。差异结果仍为`persisted=false/executable=false`，所有角色/成员写入和批准留原人工页面。
+原`findUserByIdInPostgresTransaction`仅返回活跃账号；停用/不可读目标返回null，由原T48显示unavailable，不能假定其权限为空或恢复成功。原Task/委托受影响列表没有当前有界公开来源，`taskImpactsIn`仍缺省，原消费者明确显示not_connected；不返回虚假空列表。差异结果仍为`persisted=false/executable=false`，所有角色/成员写入和批准留原人工页面。
 
 ## 中心装配
 

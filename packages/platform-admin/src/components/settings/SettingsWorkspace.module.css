@@ -1,16 +1,17 @@
 .workspace { display: grid; grid-template-columns: var(--rental-settings-nav-width) minmax(0, 1fr); gap: var(--rental-insight-gap); min-width: 0; align-items: start; }
 .nav { display: flex; flex-direction: column; gap: var(--space-1); position: sticky; top: var(--space-2); min-width: 0; }
 .nav button { position: relative; display: flex; width: 100%; min-height: 38px; align-items: center; padding: var(--space-3); color: var(--rental-content-secondary); border: 0; border-radius: var(--rental-ui-radius-button); background: none; cursor: pointer; font: inherit; font-size: var(--rental-list-primary-size); text-align: start; }
-.nav button:hover, .nav button[aria-selected="true"] { color: var(--rental-content-primary); }
+.nav button:hover { color: var(--rental-content-primary); background: var(--ux-head); }
+.nav button[aria-selected="true"] { color: var(--foreground); font-weight: 600; }
 .nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.active { position: absolute; inset: 0; border-radius: inherit; background: var(--surface-muted); }
+.active { position: absolute; inset: 0; border-radius: inherit; background: var(--ux-selected); }
 .label { position: relative; display: block; }
-.label small { display: block; color: var(--rental-content-secondary); font-size: var(--rental-list-secondary-size); margin-top: var(--space-1); }
+.label small { display: block; color: var(--rental-content-secondary); font-size: var(--rental-list-secondary-size); font-weight: 400; margin-top: var(--space-1); }
 .content { min-width: 0; max-width: 100%; }
 .panel { min-width: 0; container: settings-panel / inline-size; }
 .panel[hidden] { display: none; }
 .panel > :global(.ant-card) { margin-top: 0 !important; border-color: var(--border); background: var(--surface); }
-.panel > :global(.ant-card) > :global(.ant-card-head) { min-height: 52px; border-color: var(--rental-content-divider); }
+.panel > :global(.ant-card) > :global(.ant-card-head) { min-height: 48px; padding-inline: var(--rental-insight-panel-padding); border-color: var(--rental-content-divider); font-size: 15px; font-weight: 600; }
 .panel > :global(.ant-card) > :global(.ant-card-body) { padding: var(--rental-insight-panel-padding); }
 .footer { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-3); position: sticky; bottom: 0; z-index: 2; margin-top: var(--space-4); padding: var(--space-3) 0; background: var(--surface); border-top: 1px solid var(--border); }
 .preview { min-width: 0; border: 1px solid var(--border); border-radius: var(--rental-ui-radius-container); padding: var(--space-5); background: var(--surface-muted); }

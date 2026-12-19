@@ -1,7 +1,7 @@
 /** 分票实际独立收据参加原红冲观察；私有写围栏与同Native复核原号，不伪造legacy收据或执行税务。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { InvoiceContext } from "../context";
 import type { InvoiceEnterpriseReader, InvoiceExecution, InvoiceSources } from "../ports";
 import { confirmedSalesChargeIds } from "../red-correction-tasks/changes";

@@ -7,7 +7,8 @@ import { ORGANIZATION_HTTP as HTTP } from "./http";
 import type { EnterpriseOrganizationService } from "./service";
 import { createOrganizationServices, type OrganizationContext } from "./services";
 export { createOrganizationServices, type OrganizationContext } from "./services";
-const SERVICE=Symbol("multimodal.enterprise-organization");
+export const ENTERPRISE_ORGANIZATION_SERVICE=Symbol("multimodal.enterprise-organization");
+const SERVICE=ENTERPRISE_ORGANIZATION_SERVICE;
 @Controller("cores/multimodal")
 export class OrganizationController {
   constructor(@Inject(SERVICE) private readonly service:EnterpriseOrganizationService,
@@ -45,8 +46,8 @@ export const enterpriseOrganizationModule={
     return s.enterpriseOrganization;
   }}],
   adminEntry:"admin/enterprise-organization.tsx",
-  assets:["admin/enterprise-organization.tsx","src/enterprise-organization/README.md","src/enterprise-organization/schema.sql",
-    ...["contracts","http","module","services","mysql","service"].flatMap(name=>[
+  assets:["admin/enterprise-organization.tsx","src/enterprise-organization/README.md",
+    ...["contracts","http","module","services","postgres","service"].flatMap(name=>[
       "src/enterprise-organization/"+name+".ts","dist/enterprise-organization/"+name+".js","dist/enterprise-organization/"+name+".d.ts"
     ])]
 } as const satisfies SubdomainModuleContribution<OrganizationContext,Services,typeof HTTP>;

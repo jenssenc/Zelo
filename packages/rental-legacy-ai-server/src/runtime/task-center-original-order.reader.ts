@@ -1,7 +1,9 @@
 /** Historical observation of a registered original order action, not another
  * executor/reconciler. Reuses the original approval/snapshot/consumption source,
- * requires current Task + original order Guard, and never acquires a lease. */
+ * checks Core's original receipt under the current order Guard, and never
+ * acquires a lease or restarts execution. */
 import { AI_TOOL_DRAFT_VERSION } from '@rental-os/shared';
+import { HttpException } from '@nestjs/common';
 import type { ApiAuthGuard } from './rental-adapters/api-auth.guard';
 import type { RentalCoreService } from './rental-adapters/rental-core.service';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
@@ -11,12 +13,17 @@ import type { PersistedApprovedOrderPolicyDependencies } from './approval-execut
 import { PersistedApprovedOrderPolicyAuthority } from './approval-execution/persisted-approved-order-policy.authority';
 import { PrismaApprovedOrderSnapshotSource } from './approval-execution/prisma-approved-order-snapshot.source';
 import { PrismaApprovedOrderSource, orderContextHash } from './approval-execution/prisma-approved-order.source';
+import { AiApprovedOrderRouteAuthority } from './approval-execution/approved-order-route.authority';
+import type { ApprovedOrderMerchantDelegationSource } from './approval-execution/approved-order-merchant-delegation';
+import { observeOriginalApprovedOrderReceipt, type ApprovedOrderReceiptConfirmation } from './approval-execution/approved-order-original-receipt';
 import { AiOrderRouteContextAuthority } from './order-route-context.authority';
 import type { resolveTaskCenterBusinessTarget } from './task-center-business.reader';
 
 export interface TaskCenterOriginalOrderDependencies extends Omit<PersistedApprovedOrderPolicyDependencies, 'credentials' | 'toolVersion'> {
   guard: Pick<ApiAuthGuard, 'canActivate'>;
   core: Pick<RentalCoreService, 'readOrderFacts'>;
+  confirmation: ApprovedOrderReceiptConfirmation;
+  merchantDelegations?: ApprovedOrderMerchantDelegationSource;
 }
 const unavailable = () => new AiTaskRepositoryError('AI_RESOURCE_UNAVAILABLE');
 export async function readTaskCenterOriginalOrder(d: TaskCenterOriginalOrderDependencies, credentials: AiTaskCredentialSource,
@@ -53,18 +60,24 @@ export async function readTaskCenterOriginalOrder(d: TaskCenterOriginalOrderDepe
   const reference = { taskId: query.taskId, runId: query.runId, actionId: step.actionId, approvalId: receipt.approvalId,
     proposalId: receipt.proposalId, proposalRevision: receipt.proposalRevision, reviewedPayloadHash: version.payloadHash };
   const original = await source.readCommitted(reference);
-  if (original.committedId !== receipt.resultRef) throw unavailable();
-  return new AiOrderRouteContextAuthority(d.guard, credentials, receipt.resultRef, d.clock).withOrderRead(async context => {
+  const orderId = receipt.resultRef;
+  if (original.committedId !== orderId) throw unavailable();
+  const review = new AiApprovedOrderRouteAuthority(d.guard, credentials, d.clock);
+  return new AiOrderRouteContextAuthority(d.guard, credentials, orderId, d.clock).withOrderRead(async context => {
     if (orderContextHash(context) !== orderContextHash(original.input.context) || context.scope.kind !== 'workspace')
       throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
-    const order = await d.core.readOrderFacts(context.scope.tenantId, receipt.resultRef!);
-    if (order.id !== receipt.resultRef || order.tenantId !== context.scope.tenantId || order.workspaceId !== context.scope.workspaceId
-      || order.quoteId !== original.binding.request.quoteId) throw unavailable();
+    const observed = await observeOriginalApprovedOrderReceipt({ confirmation: d.confirmation, merchantDelegations: d.merchantDelegations, review }, context, original);
+    const order = observed ? await d.core.readOrderFacts(context.scope.tenantId, orderId).catch(error => {
+      if (error instanceof HttpException && [404, 409].includes(error.getStatus())) return null;
+      throw error;
+    }) : null;
     const latest = await source.readCommitted(reference);
     if (latest.committedId !== original.committedId || requestFingerprint(latest.binding) !== requestFingerprint(original.binding)
       || latest.payloadHash !== original.payloadHash || latest.previewHash !== original.previewHash
       || orderContextHash(latest.input.context) !== orderContextHash(original.input.context)) throw unavailable();
     await verify();
+    if (!order || order.id !== orderId || order.tenantId !== context.scope.tenantId || order.workspaceId !== context.scope.workspaceId
+      || order.quoteId !== original.binding.request.quoteId) return { status: 'unknown' as const, retryable: false as const };
     return { status: 'committed' as const, order: { id: order.id, status: order.status, quoteId: order.quoteId } };
   });
 }

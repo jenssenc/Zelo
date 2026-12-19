@@ -1,7 +1,7 @@
 /** 读取原领域schema与准确版本，不引入运输计算或状态更新。 */
 import { z } from "zod";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { sqltag as sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { PlanRecordSchema } from "../../transport-plans/contracts";
 import { ProjectPlanRecordSchema } from "../../transport-plans/project-contracts";
 import { TripSchema, WaybillRecordKind, WaybillRecordSchema, WaybillSchema, type Waybill, type WaybillRecord, type WaybillRecordOf } from "../../waybills/contracts";
@@ -62,9 +62,9 @@ export async function assertOriginalRecordIn<Native extends CarrierSourceNative>
 const relationLimit = 1000;
 type VersionRow = { id: string; kind: string; revision: number | bigint; body: unknown };
 async function waybillResultReceiptIn<Native extends CarrierSourceNative>(source: LogisticsRepositories<Native>, record: WaybillRecord) {
-  const value = record.value, rows = await source.native.$queryRaw<Array<{ operationId: string }>>(sql`SELECT operation_id AS operationId FROM multimodal_operations
+  const value = record.value, rows = await source.native.$queryRaw<Array<{ operationId: string }>>(sql`SELECT operation_id AS "operationId" FROM "multimodal_operations"
     WHERE tenant_id=${source.tenantId} AND waybill_result IS NOT NULL
-      AND JSON_CONTAINS(JSON_EXTRACT(waybill_result,'$.records'),JSON_OBJECT('kind',${record.kind},'id',${value.id},'revision',${value.revision}))
+      AND ((waybill_result #> '{records}') @> CAST(${JSON.stringify([{ kind: record.kind, id: value.id, revision: value.revision }])} AS JSONB))
     ORDER BY operation_id LIMIT 2`);
   if (rows.length !== 1) return undefined;
   const original = await source.waybills.operation(rows[0].operationId);
@@ -86,8 +86,8 @@ async function waybillSnapshotIn<Native extends CarrierSourceNative, Kind extend
   return saved;
 }
 async function waybillVersionAtIn<Native extends CarrierSourceNative, Kind extends WaybillRecordKind>(source: LogisticsRepositories<Native>, kind: Kind, id: string, at: string) {
-  const rows = await source.native.$queryRaw<VersionRow[]>(sql`SELECT id,kind,revision,body FROM multimodal_waybill_versions
-    WHERE tenant_id=${source.tenantId} AND kind=${kind} AND id=${id} AND JSON_UNQUOTE(JSON_EXTRACT(body,'$.value.updatedAt'))<=${at}
+  const rows = await source.native.$queryRaw<VersionRow[]>(sql`SELECT id,kind,revision,body FROM "multimodal_waybill_versions"
+    WHERE tenant_id=${source.tenantId} AND kind=${kind} AND id=${id} AND COALESCE((body #>> '{value,updatedAt}'), jsonb_typeof((body #> '{value,updatedAt}')))<=${at}
     ORDER BY revision DESC LIMIT 1`);
   const value = rows[0] ? await waybillSnapshotIn(source, kind, rows[0]) : undefined;
   if (value && (value.id !== id || Date.parse(value.updatedAt) > Date.parse(at))) return fail("state_conflict", "承运结果关联晚于原版本时间或对象号不符");
@@ -206,16 +206,16 @@ export async function waybillResultRelationsIn<Native extends CarrierSourceNativ
       at = trip.updatedAt;
     }
     // 终态补查保留曾关联后移出的候选；同毫秒移出也须待核，不能被最新成员条件过滤后放行。
-    const membership = terminalHistory ? sql`EXISTS (SELECT 1 FROM multimodal_waybill_versions linked
+    const membership = terminalHistory ? sql`EXISTS (SELECT 1 FROM "multimodal_waybill_versions" linked
       WHERE linked.tenant_id=v.tenant_id AND linked.kind=v.kind AND linked.id=v.id
-        AND JSON_UNQUOTE(JSON_EXTRACT(linked.body,'$.value.tripId'))=${tripId}
-        AND JSON_UNQUOTE(JSON_EXTRACT(linked.body,'$.value.updatedAt'))<=${at})`
-      : sql`JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.tripId'))=${tripId}`;
-    const rows = await source.native.$queryRaw<VersionRow[]>(sql`SELECT v.id,v.kind,v.revision,v.body FROM multimodal_waybill_versions v
+        AND COALESCE((linked.body #>> '{value,tripId}'), jsonb_typeof((linked.body #> '{value,tripId}')))=${tripId}
+        AND COALESCE((linked.body #>> '{value,updatedAt}'), jsonb_typeof((linked.body #> '{value,updatedAt}')))<=${at})`
+      : sql`COALESCE((v.body #>> '{value,tripId}'), jsonb_typeof((v.body #> '{value,tripId}')))=${tripId}`;
+    const rows = await source.native.$queryRaw<VersionRow[]>(sql`SELECT v.id,v.kind,v.revision,v.body FROM "multimodal_waybill_versions" v
       WHERE v.tenant_id=${source.tenantId} AND v.kind='waybill' AND ${membership}
-        AND JSON_UNQUOTE(JSON_EXTRACT(v.body,'$.value.updatedAt'))<=${at}
-        AND NOT EXISTS (SELECT 1 FROM multimodal_waybill_versions newer WHERE newer.tenant_id=v.tenant_id AND newer.kind=v.kind AND newer.id=v.id
-          AND newer.revision>v.revision AND JSON_UNQUOTE(JSON_EXTRACT(newer.body,'$.value.updatedAt'))<=${at})
+        AND COALESCE((v.body #>> '{value,updatedAt}'), jsonb_typeof((v.body #> '{value,updatedAt}')))<=${at}
+        AND NOT EXISTS (SELECT 1 FROM "multimodal_waybill_versions" newer WHERE newer.tenant_id=v.tenant_id AND newer.kind=v.kind AND newer.id=v.id
+          AND newer.revision>v.revision AND COALESCE((newer.body #>> '{value,updatedAt}'), jsonb_typeof((newer.body #> '{value,updatedAt}')))<=${at})
       ORDER BY v.id LIMIT ${relationLimit + 1}`);
     if (rows.length > relationLimit || new Set(rows.map(row => row.id)).size !== rows.length) return undefined;
     for (const row of rows) {
@@ -233,8 +233,8 @@ export async function waybillResultRelationsIn<Native extends CarrierSourceNativ
     for (const bill of originalBills.values()) if (!historical.some(value => value.id === bill.id)) historical.push(bill);
     if (!historical.length || historical.length > relationLimit) return undefined;
     // 以当前索引保留全部成员（含缺版本者）；取上限+1，缺源或超限均待核，不能过滤后放行。
-    const members = await source.native.$queryRaw<VersionRow[]>(sql`SELECT c.id,c.kind,c.revision,v.body FROM multimodal_waybill_records c
-      LEFT JOIN multimodal_waybill_versions v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.kind=c.kind AND v.revision=c.revision
+    const members = await source.native.$queryRaw<VersionRow[]>(sql`SELECT c.id,c.kind,c.revision,v.body FROM "multimodal_waybill_records" c
+      LEFT JOIN "multimodal_waybill_versions" v ON v.tenant_id=c.tenant_id AND v.id=c.id AND v.kind=c.kind AND v.revision=c.revision
       WHERE c.tenant_id=${source.tenantId} AND c.kind='waybill' AND c.trip_id=${tripId} ORDER BY c.id LIMIT ${relationLimit + 1}`);
     if (members.length > relationLimit || new Set(members.map(member => member.id)).size !== members.length || members.some(member => member.body === null)) return undefined;
     for (const row of members) {

@@ -1048,7 +1048,7 @@ function compilePublicContracts(output) {
   // application or generated Prisma Client. Keep the owners' package boundaries.
   const observerConfig = path.join(root, "packages/platform-core-host/tsconfig.mcp-test.json");
   build.virtual.set(observerConfig.split(path.sep).join("/"), JSON.stringify({ extends: "./tsconfig.json",
-    files: ["src/mysql-structure.ts", "src/mysql-physical.ts"], include: [] }));
+    files: ["src/postgres-structure.ts", "src/postgres-physical.ts"], include: [] }));
   build.compile(observerConfig);
   for (const name of ["platform-contracts", "core-contracts", "core-host", "platform-core-host"]) {
     const pkg = build.packages.get("@rental-os/" + name), target = path.join(output, "node_modules", pkg.metadata.name);

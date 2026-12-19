@@ -2,7 +2,7 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import { CostAllocationSchema, SettlementId, type CostAllocation } from "../contracts";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementAccess, SettlementExecution, SettlementStore } from "../ports";

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { ArrowUpRight, Check, Clock3, Download, UserRoundCheck, UserRoundPen } from 'lucide-react';
+import { ArrowUpRight, Check, ClipboardList, Clock3, Download, UserRoundCheck, UserRoundPen } from 'lucide-react';
 import { Button, Input, Select } from '@rental-os/platform-admin/ui';
 import { isTransientRefreshError } from '@rental-os/platform-admin/runtime';
 import { useNotificationText } from '@rental-os/platform-admin/notifications';
@@ -30,9 +30,9 @@ export function createRentalNoticeActions(bindings: RentalNotificationBindings,
     if (!item) return null;
     const href = allowedHref(item, auth);
     return <div className={`notification-business notification-business--${surface}`}>
-      {item.workOrderId && <WorkOrderActions item={item} />}
+      {item.workOrderId && <WorkOrderActions item={item} detailed={surface === 'inbox'} />}
       {item.threadId && <AiDraftActions item={item} />}
-      <div className="notification-business-links"><Button size="small" disabled={!href} icon={<ArrowUpRight size={14} />} onClick={() => {
+      <div className="notification-business-links"><Button size="small" type={surface === 'inbox' ? 'link' : 'default'} disabled={!href} icon={<ArrowUpRight size={14} />} onClick={() => {
         const fresh = inbox.messages.find(message => message.id === id), current = useAuthStore.getState();
         const path = fresh && allowedHref(fresh, current);
         if (!path) return;
@@ -53,7 +53,7 @@ export function createRentalNoticeActions(bindings: RentalNotificationBindings,
     return href;
   }
 
-  function WorkOrderActions({ item }: { item: Notice }) {
+  function WorkOrderActions({ item, detailed }: { item: Notice; detailed: boolean }) {
     const auth = useAuthStore(), tr = useNotificationText(), client = useQueryClient(), inbox = useNotifications();
     const [editing, setEditing] = useState(false), [assignee, setAssignee] = useState<string>(), [version, setVersion] = useState<string>();
     const owner = scope(), mutationKey = ['notifications', 'assignment', owner, item.workOrderId];
@@ -108,10 +108,19 @@ export function createRentalNoticeActions(bindings: RentalNotificationBindings,
     if (!canView) return null;
     if (!row) return <p className="notification-action-status" role="status">{tr(records.isError ? 'Work order details are unavailable.' : 'Reading work order…')}</p>;
     return <>
-      <dl className="notification-facts"><div><dt>{tr('Work order')}</dt><dd>{row.workNo}</dd></div><div><dt>{tr('Assignee')}</dt><dd>{row.assigneeName ?? row.assigneeId ?? tr('Unassigned')}</dd></div></dl>
+      {detailed ? <><section className="inbox-record">
+        <header><ClipboardList size={17} aria-hidden="true" /><strong>{tr('Work order')}</strong>{row.workNo}</header>
+        <dl className="notification-facts">
+          {item.orderNo && <div><dt>{tr('Order number')}</dt><dd>{item.orderNo}</dd></div>}
+          <div><dt>{tr('Current status')}</dt><dd>{tr(({ pending: 'Pending', in_progress: 'In progress', pending_review: 'Awaiting review', completed: 'Work completed', rejected: 'Work rejected', cancelled: 'Work cancelled' })[row.status])}</dd></div>
+          <div><dt>{tr('Quantity')}</dt><dd>{row.quantity}</dd></div>
+        </dl>
+      </section>
+        <div className="inbox-assignee">{tr('Assignee')}<UserRoundCheck size={16} aria-hidden />{row.assigneeName ?? row.assigneeId ?? tr('Unassigned')}</div>
+      </> : <dl className="notification-facts"><div><dt>{tr('Work order')}</dt><dd>{row.workNo}</dd></div><div><dt>{tr('Assignee')}</dt><dd>{row.assigneeName ?? row.assigneeId ?? tr('Unassigned')}</dd></div></dl>}
       {canManage && eligibleStatus && <>
         <div className="notification-business-buttons">
-          {!row.assigneeId && candidates.some(person => person.id === auth.user?.id) && <Button size="small" disabled={busy || unknown} icon={<UserRoundCheck size={14} />} onClick={() => assign.mutate(auth.user!.id)}>{tr('Claim')}</Button>}
+          {!row.assigneeId && candidates.some(person => person.id === auth.user?.id) && <Button size={detailed ? 'middle' : 'small'} type={detailed ? 'primary' : 'default'} disabled={busy || unknown} icon={<UserRoundCheck size={14} />} onClick={() => assign.mutate(auth.user!.id)}>{tr('Claim')}</Button>}
           <Button size="small" disabled={busy || unknown || !candidates.length} icon={<UserRoundPen size={14} />} onClick={() => { setVersion(row.updatedAt); setAssignee(row.assigneeId); setEditing(true); }}>{tr(row.assigneeId ? 'Reassign' : 'Assign')}</Button>
         </div>
         {editing && <form className="notification-inline-form" onSubmit={event => { event.preventDefault(); if (assignee) assign.mutate(assignee); }}>

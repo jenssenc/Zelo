@@ -313,9 +313,9 @@ export function composeStandardClientBookingEntry(input: Dependencies, channel: 
             // row even in the provider's ReadCommitted pre-dispatch tx. The
             // original Tenant X already fences channel/workspace publishers.
             await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_client_task_policies
-              WHERE tenantId = ${before.identity.tenantId} AND workspaceId = ${before.identity.workspaceId}
-              AND channel = ${channel} AND customerType = ${before.identity.customerType}
-              AND sceneCode = ${sceneCode} AND sceneVersion = ${sceneVersion} FOR UPDATE`);
+              WHERE "tenantId" = ${before.identity.tenantId} AND "workspaceId" = ${before.identity.workspaceId}
+              AND channel = ${channel} AND "customerType" = ${before.identity.customerType}
+              AND "sceneCode" = ${sceneCode} AND "sceneVersion" = ${sceneVersion} FOR UPDATE`);
             const current = await readStandardClientEntryPublication(tx, before.identity, channel,
               { sceneCode, sceneVersion }, clock(), name === 'prepare' || name === 'createTask' || name === 'prepareGoal');
             if (current.releaseRevision !== before.releaseRevision)

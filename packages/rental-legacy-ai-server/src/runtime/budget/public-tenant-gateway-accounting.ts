@@ -41,8 +41,13 @@ export function createTenantGatewayAccounting(input: {
   const calls = (version: string) => new GatewayCallPricing(db, scopes, version, clock, true, bindings, 'tenant');
   const pricing = {
     async quote(...[command, grant]: Parameters<typeof recorded.quote>) {
-      return command.association.config.serviceMode === 'tenant_managed'
-        ? calls(command.association.priceVersion).quote(command, grant) : recorded.quote(command, grant);
+      if (command.association.config.serviceMode === 'tenant_managed')
+        return calls(command.association.priceVersion).quote(command, grant);
+      // Tenant platform credit is denominated in money. A token-only policy
+      // cannot stand in for the approved allowance, even with valid usage evidence.
+      const quote = await recorded.quote(command, grant);
+      if (quote.quantity.unit !== 'money') throw new BudgetError('UNAVAILABLE');
+      return quote;
     },
     quantity(...[record, usage]: Parameters<typeof recorded.quantity>) {
       return record.association.config.serviceMode === 'tenant_managed' && record.reserved.unit === 'calls'

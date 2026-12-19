@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../platform-facts";
 /** 消费宿主唯一Automation：原收据确认事件，同事务追加收件引用，当前对象复权后读取。没有新worker或第二Runtime。 */
 import { ForbiddenException } from "@nestjs/common";
 import type { CoreManifest } from "@rental-os/core-contracts";
@@ -15,9 +16,11 @@ import { CommunicationEvent, type CommunicationAudience } from "./contracts";
 import { communicationEnvelope, communicationEvents, communicationEventType, communicationEventFields, createCommunicationEventContribution } from "./events";
 import { PublishingEvent } from "./publishing/contracts";
 import { createPublishingEventContribution, readPublishingEvent, publishingEnvelope } from "./publishing/events";
-import { MysqlCommunicationRepository } from "./mysql";
+import { PostgresCommunicationRepository } from "./postgres";
 import type { CommunicationAccess, CommunicationContext, CommunicationStore } from "./ports";
 import type { MultimodalCommunicationService } from "./service";
+import { multimodalSql as mmSql, multimodalSqlArguments as mmSqlArguments } from "../postgres-sql";
+
 
 /** 原规则确认与宿主运行共用这一份Core目录；动作由已装配的同源参加者明确供给。 */
 export function createMultimodalCommunicationCatalog(manifest: CoreManifest, actions: readonly CoreAutomationAction[] = []) {
@@ -37,7 +40,7 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
     access: Pick<AutomationCoreParticipants<Tx>, "assertDefinition" | "assertExecution"> };
   scheduledPublishing?: { participant: CoreAutomationActionParticipant<Tx>; delegation: CoreAutomationDelegation<Tx>;
     access: Pick<AutomationCoreParticipants<Tx>, "assertDefinition" | "assertExecution"> };
-  repository(transaction: Tx, tenantId: string, writable: boolean): CommunicationStore & { communications: MysqlCommunicationRepository };
+  repository(transaction: Tx, tenantId: string, writable: boolean): CommunicationStore & { communications: PostgresCommunicationRepository };
   accessForUser(transaction: Tx, user: SystemUserRow, purpose: "business" | "original_receipt"): Promise<CommunicationAccess>;
   /** 读取原账号及业务受众；缺客户正式权威不把operator转换成client。 */
   recipient(transaction: Tx, tenantId: string, userId: string, audience: CommunicationAudience): Promise<CommunicationContext | undefined>;
@@ -107,7 +110,7 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
       if (!execution.eventId) throw new ForbiddenException("原通知事件缺失");
       if (version.delegateUserId !== user.id || definition.trigger.kind !== "event" || definition.trigger.coreId !== "multimodal" || definition.action.kind !== "notification")
         throw new ForbiddenException("仅当前原委托人可读该业务通知执行");
-      const rows = await tx.$queryRaw<Array<{ envelope: unknown }>>`SELECT envelope FROM automation_events WHERE tenantId=${user.tenantId} AND id=${execution.eventId}`;
+      const rows = await readMultimodalPlatformFact<Array<{ envelope: unknown }>>(tx, "communications.platform.1", [user.tenantId, execution.eventId]);
       if (rows.length !== 1) throw new ForbiddenException("原通知事件缺失");
       await eventFields(tx, { tenantId: user.tenantId, userId: user.id, audience: "operator" }, parseAutomationJson(rows[0].envelope), purpose);
     }
@@ -147,7 +150,7 @@ export function createMultimodalCommunicationPlatform<Tx extends AutomationIdent
     }
   } };
   const retention: AutomationEventRetention<Tx> = { id: "multimodal.inbox", async retain(tx, tenantId, eventId) {
-    const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM multimodal_message_recipients WHERE tenant_id=${tenantId} AND event_id=${eventId} LIMIT 1`;
+    const rows = await tx.$queryRaw<Array<{ id: string }>>(...mmSqlArguments(mmSql`SELECT id FROM "multimodal_message_recipients" WHERE tenant_id=${tenantId} AND event_id=${eventId} LIMIT 1`));
     return rows.length > 0;
   } };
   return { cores, outbound, retention, async appendPublishing(tx: Tx, inputEvent: PublishingEvent) {

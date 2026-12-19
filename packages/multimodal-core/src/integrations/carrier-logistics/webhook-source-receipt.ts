@@ -5,7 +5,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import type { ServiceIdentityLease } from "@rental-os/core-contracts/service-identities";
 import { serviceClock } from "@rental-os/platform-server/service-identities";
 import { Id, PlatformId } from "../../enterprise-contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { CommissionSchema, PlansReceiptSchema } from "../../transport-plans/contracts";
 import type { StoredPlansReceipt } from "../../transport-plans/ports";
 import { CarrierBusinessOutcome } from "../carriers/contracts";

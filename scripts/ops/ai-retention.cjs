@@ -35,7 +35,7 @@ function signed(value, publicKey) {
 function verifyRestoredAiScopes({ certificates, publicKey, database, snapshotSha256, scopes, now = new Date() }) {
   const key = publicKey && typeof publicKey === 'object' && publicKey.type === 'public' ? publicKey : crypto.createPublicKey(publicKey);
   if (key.asymmetricKeyType !== 'ed25519') fail();
-  if (!/^[A-Za-z0-9_]{1,64}$/u.test(database) || !/^[a-f0-9]{64}$/u.test(snapshotSha256)
+  if (!/^[A-Za-z0-9_]{1,63}$/u.test(database) || !/^[a-f0-9]{64}$/u.test(snapshotSha256)
     || !Array.isArray(certificates) || !Array.isArray(scopes) || certificates.length !== scopes.length
     || !Number.isFinite(now.getTime())) fail();
   const scopeKey = s => {
@@ -65,11 +65,13 @@ function verifyRestoredAiScopes({ certificates, publicKey, database, snapshotSha
   return { state: 'privacy_barrier_passed', scopes: scopes.length, database };
 }
 function assertRestoreAiBarrier(query, database, snapshotSha256, certificates, publicKey) {
-  if (!/^[A-Za-z0-9_]{1,64}$/u.test(database)) fail();
-  const hasAi = Number(query(`SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${database}' AND table_name IN ('ai_tasks','ai_task_original_requests','ai_knowledge_documents','ai_structured_memories','ai_client_scene_materials','ai_inspection_drafts')`));
-  if (!Number.isSafeInteger(hasAi) || hasAi < 0) fail();
+  if (!/^[A-Za-z0-9_]{1,63}$/u.test(database)) fail();
+  if (String(query("SELECT current_database()", { database }) ?? "").trim() !== database) fail();
+  const observed = String(query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name IN ('ai_tasks','ai_task_original_requests','ai_knowledge_documents','ai_structured_memories','ai_client_scene_materials','ai_inspection_drafts')", { database })).trim();
+  const hasAi = Number(observed);
+  if (!/^[0-9]+$/u.test(observed) || !Number.isSafeInteger(hasAi) || hasAi < 0) fail();
   if (hasAi === 0) return { state: 'no_ai_task_tables' };
-  const scopes = JSON.parse(query(`SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('scopeKind', scopeKind, 'scopeId', scopeId, 'tenantId', tenantId, 'workspaceId', workspaceId)), JSON_ARRAY()) FROM (SELECT 'WORKSPACE' AS scopeKind, NULL AS scopeId, tenantId, id AS workspaceId FROM \`${database}\`.business_workspaces UNION ALL SELECT 'PLATFORM' AS scopeKind, id AS scopeId, tenantId, workspaceId FROM \`${database}\`.ai_scopes WHERE kind='platform' AND scopeKey='platform' AND tenantId IS NULL AND workspaceId IS NULL) privacy_scopes`));
+  const scopes = JSON.parse(query(`SELECT COALESCE(jsonb_agg(jsonb_build_object('scopeKind', "scopeKind", 'scopeId', "scopeId", 'tenantId', "tenantId", 'workspaceId', "workspaceId")), '[]'::jsonb)::text FROM (SELECT 'WORKSPACE'::text AS "scopeKind", NULL::text AS "scopeId", "tenantId"::text AS "tenantId", "id"::text AS "workspaceId" FROM "business_workspaces" UNION ALL SELECT 'PLATFORM'::text AS "scopeKind", "id"::text AS "scopeId", "tenantId"::text AS "tenantId", "workspaceId"::text AS "workspaceId" FROM "ai_scopes" WHERE "kind"::text = 'platform' AND "scopeKey" = 'platform' AND "tenantId" IS NULL AND "workspaceId" IS NULL) AS "privacy_scopes"`, { database }));
   return verifyRestoredAiScopes({ certificates, publicKey, database, snapshotSha256, scopes });
 }
 /** Targeted AI-only backup expiry. Never scans/deletes generic SQL backups,

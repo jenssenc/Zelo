@@ -4,7 +4,7 @@ import type { ServiceIdentityParticipants } from "@rental-os/platform-server/ser
 import { HttpException } from "@nestjs/common";
 import { ZodError } from "zod";
 import { MultimodalError } from "./contracts";
-import { createMysqlMultimodalRepository, lockMultimodalTenant, multimodalNative, type MultimodalSqlTransaction } from "./mysql";
+import { createPostgresMultimodalRepository, lockMultimodalTenant, multimodalNative, type MultimodalSqlTransaction } from "./postgres";
 import type { MultimodalAccess, MultimodalExecution, MultimodalRepository } from "./service";
 import { createCarrierSourceManagement } from "./integrations/carrier-sources/management";
 import type { CarrierSourceNative, CarrierSourceOptions } from "./integrations/carrier-sources/ports";
@@ -44,7 +44,7 @@ export function createCarrierServiceIdentityParticipants<Tx extends CarrierSourc
     const tx = native as Tx;
     await assertBoundIn(tx, tenantId);
     await lockMultimodalTenant(tx, tenantId, false);
-    return { native, tenantId, store: createMysqlMultimodalRepository(tx, tenantId) };
+    return { native, tenantId, store: createPostgresMultimodalRepository(tx, tenantId) };
   };
   const prepared = logistics ? createCarrierLogisticsParticipants({ service, authority: logistics.authority, logistics: logistics.options, joinIn })
     : createCarrierServiceParticipants({ service, joinIn });

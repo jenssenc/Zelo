@@ -41,7 +41,7 @@ export interface CarrierAccess extends EnterpriseAccess { carrierPermissions: re
 export interface CarrierContext<Native> { native: Native; tenantId: string; store: CarrierStore }
 export interface CarrierManagementContext<Native> extends CarrierContext<Native> { principal: CorePrincipal; access: CarrierAccess }
 export interface CarrierExecution<Native> {
-  /** 由原createMysqlMultimodalExecution传出同一Native及原授权，不在本模块实现第二run。 */
+  /** 由原createPostgresMultimodalExecution传出同一Native及原授权，不在本模块实现第二run。 */
   run<T>(request: Omit<ExecutionRequest, "permission"> & { permission: CarrierPermission }, work: (context: CarrierManagementContext<Native>) => Promise<T>): Promise<T>;
 }
 export interface CarrierServiceContext<Native> extends CarrierContext<Native> {

@@ -6,7 +6,7 @@ import { sqltag as sql } from "@prisma/client/runtime/library";
 import { getRequestIdentity, getRequestLocationIds } from "@rental-os/platform-server/request-identity";
 import type { RentalHttpApplications } from "./http-applications";
 import { RECEIPT_COST_ACTIONS, type ReceiptCostAction, type ReceiptCostReceipt } from "./receipt-costs";
-import { assertWorkCostAuthority } from "./mysql-work-order-costs";
+import { assertWorkCostAuthority } from "./postgres-work-order-costs";
 import { assetProfileId } from "./asset-operating-profile";
 import { workCostCommandSchema } from "./work-order-costs";
 interface Original { tenantId: string; workspaceId: string; actorId: string; id: string; receipt: Exclude<ReceiptCostReceipt, { status: "unknown" }> }

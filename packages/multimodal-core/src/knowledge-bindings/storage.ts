@@ -1,7 +1,7 @@
 /** 统一索引与原绑定收据的同Native包装；数据版本准入由根处理，不创建仓储、连接或事务。 */
 import { MultimodalError } from "../contracts";
 import type { Enterprise } from "../enterprise-contracts";
-import type { MultimodalSqlTransaction } from "../mysql";
+import type { MultimodalSqlTransaction } from "../postgres";
 import { createKnowledgeBindingOperations } from "./operations";
 import type { BindingOperations, StoredBindingReceipt } from "./ports";
 

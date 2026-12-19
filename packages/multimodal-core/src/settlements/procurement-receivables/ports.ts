@@ -2,7 +2,7 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { BillingStore } from "../../billing/ports";
 import type { MultimodalBillingService } from "../../billing/service";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementExecution, SettlementStore } from "../ports";
 import type { ProcurementReceivableRecord, ProcurementReceivableSource, StoredProcurementReceivableReceipt } from "./contracts";
@@ -30,4 +30,3 @@ export interface ProcurementReceivableOptions {
   repositoriesIn(context: ProcurementReceivableContext, native: MultimodalSqlTransaction): Promise<ProcurementReceivableRepositories>;
   assertWriteIn(context: ProcurementReceivableContext, native: MultimodalSqlTransaction, operationId: string): Promise<void>;
 }
-

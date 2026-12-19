@@ -296,7 +296,7 @@ export class EnterpriseWorkflowsController {
   @Post("approvals/submit") submitApproval(@Req() req: CustomerRequest, @Body() input: SubmitEnterpriseApprovedBookingDto) { return this.approvals.submit(client(req), input); }
   @Get("operations/:key") async operation(@Req() req: CustomerRequest, @Param("key") key: string) {
     const context = client(req); await this.commands.customer(context, this.prisma as unknown as Prisma.TransactionClient, false);
-    const rows = await this.prisma.$queryRaw<Array<{ result: string | object; target?: string }>>`SELECT result,target FROM enterprise_portal_operations WHERE tenantId=${context.tenantId} AND operationKey=${key} AND actorUserId=${`customer:${context.customerId}`}`;
+    const rows = await this.prisma.$queryRaw<Array<{ result: string | object; target?: string }>>`SELECT result,target FROM enterprise_portal_operations WHERE "tenantId"=${context.tenantId} AND "operationKey"=${key} AND "actorUserId"=${`customer:${context.customerId}`}`;
     await this.commands.customer(context, this.prisma as unknown as Prisma.TransactionClient, false);
     if (rows[0] && (enterpriseJson(rows[0].result) as { paymentProof?: unknown }).paymentProof !== undefined) {
       const target = rows[0].target ?? "", save = /^management-request\.save:payment_proof:([a-zA-Z0-9_-]{1,191})$/u.exec(target), withdrawal = /^management-request\.withdraw:([a-zA-Z0-9_-]{1,191})$/u.exec(target);

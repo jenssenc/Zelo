@@ -1,4 +1,5 @@
 /** 所选Rental的核心履约HTTP入口。原Guard/ALS形成可信身份，业务、事务和原收据由同一应用实例裁定。 */
+import { RENTAL_CARRIER_SHIPMENT_EVENT_TYPES } from "./contracts";
 import { prismaRuntime } from "@rental-os/platform-server/prisma-runtime";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { RENTAL_HTTP_CORE, RENTAL_HTTP_ALLOCATION, RENTAL_HTTP_BUSINESS, RENTAL_HTTP_ORDER_CONFIRMATION, RENTAL_HTTP_IDEMPOTENT, RENTAL_HTTP_REPORTS, RENTAL_HTTP_DATABASE, RENTAL_HTTP_SERVICE_CAPACITIES, RENTAL_HTTP_FUNDING, RENTAL_HTTP_DOCUMENTS, RENTAL_HTTP_OPERATION_LOGS, RENTAL_HTTP_CORPORATE_SETTLEMENT, RENTAL_HTTP_MEMBERSHIPS, RENTAL_HTTP_FAILURE_EVENTS, RENTAL_HTTP_EXCHANGE_PREVIEW, RENTAL_HTTP_EXCHANGE_INSPECTIONS, RENTAL_HTTP_EXCHANGE_INSPECTION_MEDIA, type RentalHttpApplications } from "./http-applications";
@@ -82,16 +83,16 @@ import {
   SaveTenantRentalBusinessSettingsDto,
 } from "./config-request.dto";
 import { renderOperationReportCsv } from "./report-csv";
-import { RENTAL_PENDING_PAYMENT_TIMEOUT_REASON } from "./mysql-core-runtime";
+import { RENTAL_PENDING_PAYMENT_TIMEOUT_REASON } from "./postgres-core-runtime";
 import { PrepareRentalExchangeInspectionDto, RentalExchangeInspectionRequirementsDto, CreateRentalExchangeInspectionMediaDto } from "./exchange-inspection-preparation.dto";
 import type { RentalBusinessContext as BusinessContext } from "./configuration-basis";
-import { requestFingerprint } from "./mysql-idempotency";
+import { requestFingerprint } from "./postgres-idempotency";
 import { roundMoney } from "./money";
-import { resolveScopeWorkspaceId } from "./mysql-workspace-scope";
+import { resolveScopeWorkspaceId } from "./postgres-workspace-scope";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { extensionRequestKey } from "./service-occurrence";
 import { exchangeServiceConfirmationHash } from "./service-catalog";
-import { parseRentalOfflinePaymentMethod } from "./mysql-offline-payment-method";
+import { parseRentalOfflinePaymentMethod } from "./postgres-offline-payment-method";
 import { buildRentalWorkbenchTodos, canIncludeWorkbenchOrderTodos, canIncludeWorkbenchWorkOrders } from "./workbench";
 import { inspectionClosureError, validateInspectionCustomerResponse } from "./inspection-customer-response";
 import { inspectionEvidenceIds, inspectionEvidenceRequiredError } from "./inspection-evidence";
@@ -101,7 +102,7 @@ import { canRecordCarrierShipmentEventDirectly, carrierBillableWindow, carrierSh
 import { returnPricingSlices } from "./return-pricing";
 import { exchangePickupInspectionRequirements } from "./exchange-inspection";
 import { PlatformOperationLogService } from "@rental-os/platform-server/operation-log";
-import { lockRentalBusinessTenant } from "./mysql-business-fence";
+import { lockRentalBusinessTenant } from "./postgres-business-fence";
 import { rentalNativeResponse } from "./http-native-response";
 import { RentalAssetOperatingProfileApplication } from "./asset-operating-profile-application";
 import { RentalWorkOrderCostApplication } from "./work-order-cost-application";
@@ -1293,7 +1294,19 @@ export class RentalCoreController {
    */
   @Get("orders") async orders(@Req() req: AuthenticatedRequest, @Query() query: ListRentalOrdersQueryDto) {
     const result = await this.service.queryOrders(req.user.tenantId, { ...query, locationId: rentalClientLocationId(req) });
-    return query.page !== undefined || query.pageSize !== undefined ? result : result.items;
+    if (query.page === undefined && query.pageSize === undefined) return result.items;
+    if (!query.shipment) return result;
+    // Only project milestones for the visible page. Never release evidence or internal event keys.
+    const tenantId = req.user.tenantId;
+    const ids = result.items.filter(order => order.fulfillmentMode === "carrier_shipping").map(order => order.id);
+    const rows = ids.length ? await this.prisma.rentalCarrierShipmentEvent.findMany({
+      where: { tenantId, workspaceId: this.service.resolveWorkspaceId(tenantId), orderId: { in: ids },
+        type: { in: query.shipment === "outbound" ? ["outbound_dispatched", "customer_signed"]
+          : query.shipment === "return" ? ["customer_handoff", "warehouse_received"] : [...RENTAL_CARRIER_SHIPMENT_EVENT_TYPES] } },
+      select: { orderId: true, type: true, occurredAt: true, trackingNumber: true, carrierName: true },
+      orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }, { id: "desc" }]
+    }) : [];
+    return { ...result, shipments: rows.map(event => ({ ...event, occurredAt: event.occurredAt.toISOString() })) };
   }
   /**
    * DOC-PRINT-01：订单详情页与 APP 统一读取同一份服务端客户凭证快照。

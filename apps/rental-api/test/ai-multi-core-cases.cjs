@@ -93,10 +93,10 @@ module.exports = async function multiCoreCases({ t, lock, knowledgeFixture }) {
     db.businessWorkspace.findFirst = async ({ where }) =>
       where.tenantId === 'tenant-a' && where.id === state.workspace ? { id: state.workspace } : null;
     db.$queryRaw = async value => {
-      assert(value.sql.includes('FROM `rental_orders`'), 'only the original bounded order query is allowed');
+      assert(/FROM "?rental_orders"?/u.test(value.sql), 'only the original bounded order query is allowed');
       assert(value.values.includes('tenant-a') && value.values.includes('workspace-a'));
       state.orderReads++;
-      return value.sql.includes('COUNT(*) AS total') ? [{ total: 0n }] : [];
+      return /COUNT\(\*\)(?:::int)? AS "?total"?/u.test(value.sql) ? [{ total: 0n }] : [];
     };
     const now = new Date(), original = { id: reference.inputRef, scopeId: state.scope.id,
       ownerKind: 'USER', ownerId: state.user.id, audience: 'OPERATOR', contractVersion: shared.AI_SCENE_REQUEST_DRAFT_VERSION,

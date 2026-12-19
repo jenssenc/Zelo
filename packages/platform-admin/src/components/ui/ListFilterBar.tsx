@@ -78,6 +78,7 @@ export function ListFilterBar({ children }: { children: ReactNode }) {
   const measured = useRef(new Map<string, number>());
   const labels = useRef(new Map<string, HTMLSpanElement>());
   const [available, setAvailable] = useState(0);
+  const [, setActionWidth] = useState(0);
   const [layout, setLayout] = useState<ReturnType<typeof planListFilters>>();
   const [selectWidths, setSelectWidths] = useState<Record<string, number>>({});
   const [open, setOpen] = useState(false);
@@ -95,10 +96,19 @@ export function ListFilterBar({ children }: { children: ReactNode }) {
   const fields = entries.filter(item => item.kind === "filter" && !item.collapsed);
   const secondaryFields = entries.filter(item => item.kind === "filter" && item.collapsed);
   const explicitResets = entries.filter(item => item.kind === "reset" && !(isValidElement<{ disabled?: boolean }>(item.children) && item.children.props.disabled));
+  const actions = entries.filter(item => item.kind === "action");
+  const actionKeys = JSON.stringify(actions.map(item => item.key));
+  // The refresh clock may appear after the first read without a toolbar resize.
+  useLayoutEffect(() => {
+    const nodes = [...slots.current.values()].filter(el => el.dataset.filterKind === "action");
+    if (!nodes.length) return;
+    const observer = new ResizeObserver(() => setActionWidth(nodes.reduce((sum, el) => sum + el.offsetWidth, 0)));
+    nodes.forEach(el => observer.observe(el));
+    return () => observer.disconnect();
+  }, [actionKeys]);
   const activeEntries = entries.filter(item => item.active && (item.kind === "filter" || item.kind === "search" || item.kind === "category"));
   const canClearAll = activeEntries.length > 0 && activeEntries.every(item => clearEntry(item));
   const resets: Entry[] = explicitResets.length ? explicitResets : canClearAll ? [{ key: "clear-all", kind: "reset", children: <Button type="text" onClick={() => activeEntries.forEach(item => clearEntry(item)?.())}>{t("清除筛选")}</Button> }] : [];
-  const actions = entries.filter(item => item.kind === "action");
   const compact = available > 0 && available < ADMIN_LIST_METRICS.categoryInlineMinWidth;
   useLayoutEffect(() => {
     const width = root.current?.clientWidth ?? 0;
@@ -120,7 +130,8 @@ export function ListFilterBar({ children }: { children: ReactNode }) {
     const gap = parseFloat(getComputedStyle(root.current!).columnGap) || 0;
     const moreWidth = moreTrigger.current?.offsetWidth ??
       (width <= ADMIN_LIST_METRICS.compactTriggerMaxWidth ? ADMIN_LIST_METRICS.moreSearchCompactWidth : ADMIN_LIST_METRICS.moreSearchWidth);
-    const categoryMin = Math.min(category, LIST_WIDTH.number);
+    // Keep all category choices visible before promoting optional fields.
+    const categoryMin = category;
     const next = planListFilters({ available: width, category,
       categoryMin,
       search: searches.length ? LIST_WIDTH.search : 0,
@@ -154,7 +165,7 @@ export function ListFilterBar({ children }: { children: ReactNode }) {
       ? cloneElement(entry.children, { children: null, "aria-label": entry.label, title: entry.label }) : entry.children}
   </div>;
   return <div ref={root} className={styles.filterBar} data-list-filter-bar="" data-has-category={categories.length ? "" : undefined}>
-    {!compact && categories.map(entry => item(entry))}{searches.map(entry => item(entry))}{inlineFields.map(entry => item(entry))}
+    {searches.map(entry => item(entry))}{!compact && categories.map(entry => item(entry))}{inlineFields.map(entry => item(entry))}
     {layout?.more ? <Popover open={open} onOpenChange={setOpen} modal={false}>
       <PopoverTrigger asChild><Button ref={moreTrigger} className={styles.moreSearch} aria-label={t("更多搜索")}>
         <SlidersHorizontal size={16} aria-hidden="true" /><span className={styles.moreSearchText}>{t("更多搜索")}</span>

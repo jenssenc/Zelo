@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../../contracts";
 import { financeContext } from "../../finance-sources";
-import { multimodalNative, type MultimodalSqlTransaction } from "../../mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../../postgres";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementExecution, SettlementSources, SettlementPrepaidSources } from "../ports";

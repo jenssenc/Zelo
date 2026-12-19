@@ -2,7 +2,7 @@ import { Module, type DynamicModule } from '@nestjs/common';
 import { composeAiAuthorizedBusinessTools } from '../tools/business-tools.composition';
 import { composeAiPersistedOrderScene, type AiPersistedOrderSceneDependencies } from './persisted-order-scene.composition';
 import { composeAiClientScenes, createAiGuardedClientSession, type AiClientSessionSource } from '../client-scene.composition';
-import type { ClientApiService } from '@rental-os/rental-core/mysql-client-application';
+import type { ClientApiService } from '@rental-os/rental-core/postgres-client-application';
 
 export const AI_BUSINESS_SCENES = Symbol('AI_BUSINESS_SCENES');
 export const AI_PERSISTED_ORDER_SCENE = Symbol('AI_PERSISTED_ORDER_SCENE');

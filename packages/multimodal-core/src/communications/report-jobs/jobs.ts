@@ -3,7 +3,7 @@ import type { AutomationAuthorityRequest } from "@rental-os/core-contracts/autom
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { assertAutomationTransaction, readAutomationVersion, parseAutomationJson, type AutomationTransaction } from "@rental-os/platform-server/automation";
 import { MultimodalError } from "../../contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { ReportJobBinding, ReportRun, ReportSubscription } from "../publishing/contracts";
 import type { PublishingContext, ReportingSources, ReportJobs } from "../publishing/ports";
 import { reportConfirmation, reportRuleDefinition } from "./plan";

@@ -2,7 +2,7 @@
  * The owning Core request keeps the original Guard and Native transaction. */
 import type { PrismaClient } from '@prisma/client';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { createHash, randomUUID } from 'node:crypto';
 import { beginPlatformAiManagementTransaction, type RentalRetentionUsers } from './platform-management-transaction';
 import { AiTaskRepositoryError, createAiBodyStorageDatabase, createAiTaskBodyErasure, PlatformRetentionOperations,

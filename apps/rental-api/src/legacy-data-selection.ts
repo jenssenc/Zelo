@@ -6,8 +6,8 @@ import { isDeepStrictEqual } from "node:util";
 import { CoreDeploymentLockSchema, CorePhysicalDataObservationSchema, type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { readCoreArchive } from "@rental-os/core-contracts/archive";
 import type { CoreHistoricalDataSource, CoreHistoricalDataObservation } from "@rental-os/core-host";
-import type { CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { createLegacyRentalPublicUpgrade, LegacyRentalBridgeError } from "./legacy-public-upgrade";
 
 type Reader = Pick<CoreHostSqlTransaction, "$queryRaw">;
@@ -40,8 +40,8 @@ export class LegacyRentalDataSelection {
   get lockSha256() { return createHash("sha256").update(JSON.stringify(this.#base)).digest("hex"); }
   /** 可用于单独审批增量；不会执行或把材料登记成已应用。 */
   publicUpgrade() { return this.#upgrade; }
-  observation(database: Reader, input: { platform: CoreMysqlDataPlan; rental: CoreMysqlDataPlan;
-    capabilities: readonly { id: string; plan: CoreMysqlDataPlan }[] }): CoreHistoricalDataSource {
+  observation(database: Reader, input: { platform: CorePostgresDataPlan; rental: CorePostgresDataPlan;
+    capabilities: readonly { id: string; plan: CorePostgresDataPlan }[] }): CoreHistoricalDataSource {
     const releases = this.#base.dataCapabilities ?? [];
     if (!isDeepStrictEqual(input.platform.data, this.#base.platform.data)
       || !isDeepStrictEqual(input.rental.data, this.#base.cores[0].manifest.data)

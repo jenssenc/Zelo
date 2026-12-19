@@ -146,9 +146,9 @@ export async function eraseNotificationDraftSnapshotCopies(tx: Prisma.Transactio
   draftId: string, check: () => Promise<void>) {
   if (!scope.safeParse(owner).success || !/^notification-draft-[a-f0-9]{64}$/u.test(draftId)) throw unavailable();
   const snapshots = await tx.$queryRaw<Array<{ tenantId: string; workspaceId: string; notifications: Prisma.JsonValue | null }>>(prismaRuntime.sql`
-    SELECT tenantId, workspaceId, JSON_EXTRACT(state, '$.notificationLogs') AS notifications
+    SELECT "tenantId", "workspaceId", (state -> 'notificationLogs') AS notifications
     FROM rental_business_state_snapshots
-    WHERE tenantId = ${owner.tenantId} AND workspaceId = ${owner.workspaceId} FOR UPDATE`);
+    WHERE "tenantId" = ${owner.tenantId} AND "workspaceId" = ${owner.workspaceId} FOR UPDATE`);
   if (!Array.isArray(snapshots) || snapshots.length > 1) throw unavailable();
   await check();
   if (!snapshots.length) return;
@@ -164,9 +164,9 @@ export async function eraseNotificationDraftSnapshotCopies(tx: Prisma.Transactio
   if (isDeepStrictEqual(notifications, snapshot.notifications)) return;
   await check();
   const changed = await tx.$executeRaw(prismaRuntime.sql`UPDATE rental_business_state_snapshots
-    SET state = JSON_SET(state, '$.notificationLogs', CAST(${JSON.stringify(notifications)} AS JSON)), updatedAt = CURRENT_TIMESTAMP(3)
-    WHERE tenantId = ${owner.tenantId} AND workspaceId = ${owner.workspaceId}
-      AND JSON_EXTRACT(state, '$.notificationLogs') = CAST(${JSON.stringify(snapshot.notifications)} AS JSON)`);
+    SET state = jsonb_set(state, '{notificationLogs}', CAST(${JSON.stringify(notifications)} AS JSONB), true), "updatedAt" = LOCALTIMESTAMP(3)
+    WHERE "tenantId" = ${owner.tenantId} AND "workspaceId" = ${owner.workspaceId}
+      AND (state -> 'notificationLogs') = CAST(${JSON.stringify(snapshot.notifications)} AS JSONB)`);
   if (changed !== 1) throw conflict();
   await check();
 }
@@ -183,7 +183,7 @@ export async function eraseExpiredNotificationDraftBodies(tx: Prisma.Transaction
   const locked = await lockRetentionSourceScope(tx, { kind: 'workspace', ...input.owner });
   if (locked.scopeId !== input.scopeId) throw denied();
   const locks = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM rental_notification_logs
-    WHERE id = ${input.draftId} AND tenantId = ${input.owner.tenantId} AND workspaceId = ${input.owner.workspaceId} FOR UPDATE`);
+    WHERE id = ${input.draftId} AND "tenantId" = ${input.owner.tenantId} AND "workspaceId" = ${input.owner.workspaceId} FOR UPDATE`);
   if (locks.length !== 1 || locks[0].id !== input.draftId) throw unavailable();
   const row = await tx.rentalNotificationLog.findFirst({ where: { id: input.draftId, ...input.owner } });
   if (!row || row.tenantId !== input.owner.tenantId || row.workspaceId !== input.owner.workspaceId) throw unavailable();

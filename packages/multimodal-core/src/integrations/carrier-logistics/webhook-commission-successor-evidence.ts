@@ -1,13 +1,15 @@
 /** 按原委托索引、签发与应答收据核历史后继。只证明运输领域承接关系，关闭仍需本次交流的真实修复因果与原工单依据。 */
 import { z } from "zod";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import type { CarrierWebhookOperatorContext } from "../carrier-webhook-management/ports";
 import { CarrierWebhookManagementRequest } from "../carrier-webhook-management/contracts";
 import type { CarrierWebhookResultReference } from "../carrier-webhook-results/contracts";
 import { fail } from "../carriers/rules";
 import type { CarrierWebhookCommissionResponseEvidence } from "./webhook-commission-response-evidence";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 const Request = z.object({ original: CarrierWebhookManagementRequest, successor: CarrierWebhookManagementRequest }).strict();
 type Pair = Extract<CarrierWebhookCommissionResponseEvidence, { availability: "available" }>;
@@ -72,9 +74,9 @@ export function createCarrierWebhookCommissionSuccessorEvidence<Native extends C
     if (snapshot(base.response.current) !== snapshot(old) || snapshot(next.response.current) !== snapshot(saved))
       return finish(pending("current_commission_changed"));
     // 查原唯一索引而非文本或时间最近的委托。两方已获权之后才按租户与原后继键定位。
-    const indexed = () => read(async () => (await native.$queryRaw<Array<{ id: string; revision: number | bigint; orderId: string; enterpriseId: string; supplierEnterpriseId: string | null }>>`
-      SELECT id, revision, order_id AS orderId, enterprise_id AS enterpriseId, supplier_enterprise_id AS supplierEnterpriseId
-      FROM multimodal_plan_records WHERE tenant_id=${tenantId} AND commission_predecessor=${old.id} AND kind='commission' LIMIT 2`)
+    const indexed = () => read(async () => (await native.$queryRaw<Array<{ id: string; revision: number | bigint; orderId: string; enterpriseId: string; supplierEnterpriseId: string | null }>>(mmSql`
+      SELECT id, revision, order_id AS "orderId", enterprise_id AS "enterpriseId", supplier_enterprise_id AS "supplierEnterpriseId"
+      FROM "multimodal_plan_records" WHERE tenant_id=${tenantId} AND commission_predecessor=${old.id} AND kind='commission' LIMIT 2`))
       .map(row => ({ ...row, revision: Number(row.revision) })));
     const rows = await indexed();
     if (rows.length > 1) return fail("state_conflict", "原委托存在多个后继索引");

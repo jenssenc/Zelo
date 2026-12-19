@@ -9,7 +9,7 @@ import type { SettlementAccess, SettlementSources } from "../ports";
 import { PrepareRefundApplication, RefundApplication, RefundApplicationPreview, RefundApplicationQuery, RefundApplicationReceipt, RefundApplicationReceiptView,
   refundApplicationView as view, RefundDraftMaterial, ReviewRefundApplication, SubmitRefundApplication, WithdrawRefundApplication } from "./contracts";
 import type { RefundApplicationExecution, RefundApplicationStore, StoredRefundApplicationReceipt } from "./ports";
-import { assertRefundApplication } from "./mysql";
+import { assertRefundApplication } from "./postgres";
 import { assertSettlementReceiptAuthority } from "../receipt-authority";
 import { readSettlementScopeIn } from "../list-scope/service";
 type Context = SettlementContext & { store: RefundApplicationStore; principal: CorePrincipal; customerId: string | null };

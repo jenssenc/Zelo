@@ -31,14 +31,16 @@ export class GatewayDeadline {
     this.rejectStop(new ModelGatewayError(reason));
     this.controller.abort();
   }
-  private check() {
+  /** Check the monotonic deadline even if a busy event loop has not fired the timer. */
+  assertOpen() {
     if (!this.failure && performance.now() >= this.end) this.stop('TIMEOUT');
     if (this.failure) throw new ModelGatewayError(this.failure);
+    if (this.controller.signal.aborted) throw new ModelGatewayError('CANCELLED');
   }
   async wait<T>(operation: () => PromiseLike<T> | T): Promise<T> {
-    this.check();
-    const result = await Promise.race([Promise.resolve().then(() => { this.check(); return operation(); }), this.stopped]);
-    this.check();
+    this.assertOpen();
+    const result = await Promise.race([Promise.resolve().then(() => { this.assertOpen(); return operation(); }), this.stopped]);
+    this.assertOpen();
     return result;
   }
   async cleanup<T>(operation: () => PromiseLike<T> | T): Promise<T> {

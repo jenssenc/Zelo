@@ -4,6 +4,44 @@
 
 `@rental-os/platform-core-host` 把标准 Core 授权、绑定和 HTTP 接到真实公共身份、当前角色、有限数据库事务、订阅与审计。它不依赖 `apps/api`、Rental、shared 行业合同或生成的 Prisma 模型。具体 Core 和所需数据观察由宿主显式选择。[正式出口](package.json) · [公共身份服务](../platform-server/README.md) · [Core 合同](../core-contracts/README.md)
 
+## 企业工作能力配置
+
+[公共应用工厂](src/platform-core-application.ts) 装配 [企业配置服务](src/platform-core-ai-configuration.ts)，由 [Controller](src/core-ai-configuration.controller.ts)、原 Guard 和 [正式合同/OpenAPI](../core-contracts/src/ai-http.ts) 接入五个 POST 入口，前缀为 `/api/platform/core-host/ai-configuration/`：`configurations/read`、`templates/read`、`read`、`change`、`operations/read`。需要当前租户管理员，或全数据范围及原 `system:user:manage` 权限；管理能力不授予任何业务工具权限。旧应用不提供此服务时明确返回不可用。零Core或未贡献AI的Core没有可执行模板。
+
+已有配置目录按原租户、配置命名空间和当前版本行，以稳定 ID 游标每页最多100条投影 Core／模板版本、开关及修订；不返回人员、限制正文或操作历史。模板撤下、Core 停用或当前目录读取失败不隐藏原配置。每页重核原管理身份，校验记录归属和完整性；游标不授予权限，也不提供跨页快照保证。
+
+[存储](src/core-ai-configuration.store.ts) 使用原 `SystemParameterSet` 的独立命名空间，原租户/主体锁先于配置锁。当前配置、不可变原操作及 `OperationLog` 在同一事务提交，原键精确定位收据。当前配置缺失但有历史记录时拒绝重新初始化。应答未知只查询原操作；原结果查询仍验证当前管理员与原提交人，不因模板卸载或后续停用而抹掉记录。此能力不新增表、迁移或业务执行账。
+
+保存采用修订比较，核验标准模板上限、精确模板摘要以及原成员/角色的租户归属和启用状态。只关闭原开关时允许保留旧配置，避免模板缺失、Core停用或被分配人员失效阻碍停止新工作。启用或修改配置须重新核验。模板摘要包含Core实现版本和原能力/工具版本元数据；不序列化或执行 schema 对象，旧版本的实际实现仍由部署来源负责保留。
+
+启用时，[配置服务](src/platform-core-ai-configuration.ts)对收紧后的工具集合逐项检查结果读取路径。每一步都要匹配登记版本并能到达只读终点。缺少依赖、同一版本有歧义或间接成环时，不能保存为已启用。成员目录按当前权限再次计算可用集合，单项撤权只移除它和依赖它的动作。停新及按原操作键查回执沿原路径办理。
+
+结果读取还须覆盖上游动作声明的每种业务范围。例如写入仅限容器、原结果仅能从租户范围读取时，该组合不予启用。成员目录不会自动把容器操作提升到租户范围。已保存的旧配置按同一条件过滤受影响的动作，其他可用能力和历史读取各自复权。
+
+`composePlatformCoreAiConfiguration(...).readMemberRestrictions(tx, reference)` 是当前operator原事务内的附加限制读取，不是HTTP授权票据。它按当前配置、明确分配、启用中的原角色、原业务权限、Core使用权与部署/订阅取交集，并保留只读核对路径。原用户投影为管理展示保留停用角色，因此这里另核角色启用状态；管理员身份本身不绕过能力分配。结果含 `executionGranted: false`，不得缓存为执行许可，不能在身份事务内调用模型或外部服务。
+
+成员目录、原会话绑定和逐次工具检查使用同一份成员可用能力集合。每个草稿或正式动作的 `reconcileRead` 须在收紧后的模板内按准确版本找到获权的只读能力。读取项若还依赖其他读取项，须一直核至末端。缺项、版本不符或循环时撤下依赖它的动作，同模板中无关的能力仍可独立使用。历史原结果仍按原对象与历史读权核对。
+
+同一服务的会话接点不增加 HTTP 路由或数据库写入：
+
+- `captureConversationBinding(tx, reference)` 在当前 operator 原事务内核权，返回冻结的主体／Core／模板版本／摘要／创建时配置修订及当前限制。原会话生产者须在同一 Native 事务保存绑定和原创建收据；原键重放先读原收据，不能重新捕获或改变旧绑定。
+- `readConversationRestrictions(tx, persistedBinding)` 只接原会话记录中的绑定，核当前主体和准确模板，重读启用状态、分配、权限、部署／订阅及限制。配置修订前进时采用当前限制，低于创建时修订、摘要变化或空绑定均拒绝新工作；不补造历史绑定。
+- `readConversationToolRestrictions(tx, persistedBinding, tool)` 在上述检查后核实际工具代码和版本，拒绝已被企业或成员权限排除的工具。`minimumApprovalRequired` 只描述模板和企业配置的审批下限；`policy_conditional` 仍由原政策求值，返回值不证明已获批准。
+
+这些接点只适用于原请求的当前 operator。调用方继续核原会话拥有者、AI scope／业务范围、原 Task／Run、对象／用途、批准及资源账；worker须通过原任务主体权威接入，不能伪造 ALS。绑定与限制不可跨事务缓存；受理后的模型／外部调用不能持有这些身份锁。停用后的历史和 unknown 只沿原结果读权核对，不能调用新工作接点重派。尚未由实际 Core 贡献、会话持久层和 Runner 消费时，不能视为业务对话已接通。
+
+本人目录通过 `POST /api/platform/core-host/ai-capabilities/read` 接入原operator Guard，与五个管理员接口分开。只接收Core标识，当前租户／成员来自原会话；SaaS不可读，普通员工不要求企业配置管理权。一个Core最多64个版本模板，当前配置用一次有界SQL读取，角色与Core准入不逐模板重复检查。未装AI贡献的获权Core返回空目录；配置损坏或准入失效明确失败，不构造可用结果。
+
+目录和`readMemberRestrictions`共用原身份锁、启用角色、成员分配、业务权限、准确模板摘要、订阅与部署准入，过滤写工具时同时保留其可读恢复工具。公共应用的可选`permissionProjection`与本人Core会话共用；选中Core必须采用原精确投影，不能用管理身份的宽权限替代空间业务权限。返回前复核同一身份和权限，目录只投影本人模板／修订／必要工具摘要及有效强制审批，不泄露分配名单，也不发执行票据。
+
+模板已声明的 `conversationScene` 同时投影到本人目录，供[共享工作台](../platform-admin/src/features/workbench/AgentWorkbench.tsx)配对原会话消费者；没有映射则不能按模板名称猜执行场景。目录服务不加载 Runtime、模型配置或凭据，也不证明该 Web／API／数据组合已就绪。
+
+自行组合细粒度工厂的宿主也须显式提供 `aiConfiguration` 与同实例的 `aiCapabilities: aiConfiguration.members`。[独立 CRM](../../apps/crm-api/src/assembly.ts) 和 [Rental／双 Core](../../apps/rental-api/src/assembly.ts) 已沿各自原装配接入，保留唯一绑定运行时。Rental 复用[正式权限投影工厂](../rental-core/src/core-session.ts)，按“公共主体 → 经营空间身份 → Core 授权与成员分配”顺序持共享锁；记录仅限当前事务，后续复验仍读取原权限。配置/目录服务不自动选装 AI 数据或执行器。
+
+营运成员的只读会话在锁定角色及角色权限关系后，从 [公共主体围栏](../platform-server/src/modules/platform/platform-principal.authority.ts)按原权限主键分批持共享锁，每批最多 128 项。租户与 Rental 空间投影共用这个读法；写入用的排他锁顺序和返回前的会话、角色复核保持原路径。
+
+实际会话/任务生产者和 Runner 尚须在创建、调用与恢复各边界消费这些限制；后台worker必须沿原任务主体权威，不伪造operator请求上下文。历史结果仍沿原结果权限读取，不用本新工作目录阻断善后。对象、用途、数据投影、审批、模型/资源政策、Gateway预算和原收据继续由原Runtime/Core裁定。此源码装配不意味着现有宿主已重启、企业管理页面已接入或真实业务流程已验收。
+
 本人 Core 目录、范围前后复核和 HTTP 粗准入是只读事务：原主体及租户授权/成员分配使用共享锁，允许并发读取，仍阻止撤权或停用写入与本次读取交错。迁移账、物理状态、部署停新、会话及返回权限继续按当前事务实际检查，不缓存就绪或扩大事务时限。范围读取释放宿主事务后才调用 Core，HTTP 粗准入完成后才进入业务；所属 Core 的对象授权和业务写事务保持原边界。会话 `permissionProjection.project` 也必须只读、沿同一事务共享原身份锁，不能升级为排他锁或写入；Rental 使用原 `lockMemberSessionUser` 的显式共享读取模式。管理、绑定、业务写入继续使用原排他锁入口。
 
 物理观察仍在每次调用中读取原五组结构信息，仅将本次结果按表名索引后核对，保留原顺序、重复行、完整约束与摘要。该局部索引不会跨请求、事务或部署缓存结构，也不将部署锁声明当作已应用的物理证据。
@@ -18,7 +56,7 @@
 | HTTP和资料 | [准入与OpenAPI组合](src/platform-core-http.ts)、[业务粗准入](src/platform-core-http-access.ts)、[Controller](src/core-management.controller.ts)；政策/字段沿唯一合同，具体对象和提交点仍由所属Core核验 |
 | Core包管理 | [公共装配](src/core-package-assembly.ts)、[提交意图审计](src/core-package-audit.ts)、[接口资料](src/core-packages/openapi.ts)供给发现、固定发行、包预检、候选及原结果读取 |
 | 移除与审计 | [移除预检](src/platform-core-removal.ts)、[审计](src/platform-core-audit.ts)；缺平台依赖读取拒绝移除，原收据的引用同事务保存 |
-| MySQL结构观察 | [不可变SQL预期](src/mysql-structure.ts)、[实际物理读取](src/mysql-physical.ts)；核表/列/默认值/键/CHECK/外键，缺数据保持不可用 |
+| PostgreSQL结构观察 | [不可变SQL预期](src/postgres-structure.ts)、[实际物理读取](src/postgres-physical.ts)；核表/列/默认值/键/CHECK/外键，缺数据保持不可用 |
 | 直接消费者 | [公共宿主](../../apps/platform-api/src/core-assembly.ts)、[原组合兼容适配](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/core-host/README.md) |
 
 ```ts
@@ -41,7 +79,7 @@ SQL宿主通过 `deploymentForTransaction(tx)` 将同一固定目录的部署观
 
 物理读取的外键关联同时限定库、所属表和约束名，避免在持有业务锁时反复扫描整个库的约束。每次仍读取当前结构并核对完整外键规则；不以缓存结果或延长事务超时替代当前数据就绪检查。
 
-CHECK 元数据使用 `STRAIGHT_JOIN`，从按当前库和所选表限定的 `TABLE_CONSTRAINTS` 连接 `CHECK_CONSTRAINTS`，避免 MySQL 反向展开信息模式的全部检查约束。原关联谓词、参数、排序、执行状态及表达式核验保持，返回行和结构摘要含义不变；读取异常仍拒绝就绪，不缓存授权或改变事务、计量期限。
+CHECK 元数据从 `pg_catalog.pg_constraint` 按当前 schema 与所选表限定读取，避免全库扫描；原关联谓词、参数、排序、执行状态及表达式核验保持，返回行和结构摘要含义不变；读取异常仍拒绝就绪，不缓存授权或改变事务、计量期限。
 
 ## 部署准入与存量切换
 
@@ -49,7 +87,7 @@ CHECK 元数据使用 `STRAIGHT_JOIN`，从按当前库和所选表限定的 `TA
 
 管理端消费 [唯一 HTTP 合同](../core-contracts/src/management-http.ts) 的 `readAdmission`、`changeAdmission`、`readAdmissionOperation`。首次登记用 `expectedRevision: 0` 和唯一 `operationId` 明确提交目标状态；此后以当前修订做比较更新。应答未知只读原操作，后续状态已变化也返回原不可变收据，未观察到收据不证明未提交。停止、重开及首次登记都不修改租户授权、成员分配、绑定或业务数据，也不触发初始化。
 
-状态复用原公共 `SystemParameterSet`：固定平台租户和 `core-deployment-admission:<coreId>` 模块，版本 1 是当前记录，后续版本保存不可变原收据。控制写先锁原管理主体与平台 Tenant，再锁当前记录；当前状态、原收据和 `OperationLog` 同事务提交。业务通过 [同事务 SQL reader](../core-host/src/mysql-deployment-admission.ts) 持当前记录共享锁直到原提交，不能用另一连接、缓存或进程变量代替。同库 replica 共用同一逻辑部署；升级的发行 SHA 不作为状态 key。原收据版本使用有符号 Int，达到上限拒绝写入，不回绕。
+状态复用原公共 `SystemParameterSet`：固定平台租户和 `core-deployment-admission:<coreId>` 模块，版本 1 是当前记录，后续版本保存不可变原收据。控制写先锁原管理主体与平台 Tenant，再锁当前记录；当前状态、原收据和 `OperationLog` 同事务提交。业务通过 [同事务 SQL reader](../core-host/src/postgres-deployment-admission.ts) 持当前记录共享锁直到原提交，不能用另一连接、缓存或进程变量代替。同库 replica 共用同一逻辑部署；升级的发行 SHA 不作为状态 key。原收据版本使用有符号 Int，达到上限拒绝写入，不回绕。
 
 既有部署接入时按以下顺序进行，不能把缺行补成默认开放，也不能直接把尚未登记状态的宿主切到现有流量：
 
@@ -58,7 +96,7 @@ CHECK 元数据使用 `STRAIGHT_JOIN`，从按当前库和所选表限定的 `TA
 3. 使用 [Rental 原授权对照与单项接管](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/README.md#历史与业务收尾) 核定原权限等价映射；保留已关闭授权、已撤回成员及原绑定，差异通过原受控事务处理。新 Core 继续按独立授权和初始化办理。
 4. 核定 API、worker、AI 和前端均消费同一持久准入后再切换业务流量；各 Core 普通入口、原收据和收尾分别冒烟。旧进程未全部退出业务消费前，不能宣称部署停新已覆盖全部执行者。失败保留原组合和同一状态／操作记录，不能删记录或自动开放来回退。
 
-会话目录投影当前准入及修订，保留原授权与权限配置；页面及缓存依此撤下普通业务。服务端仍在原事务复核，隐藏菜单不能代替门禁。真实 MySQL 锁等待、实际切换和业务运行须在部署环境按原权限验证。[持久状态回归](../core-host/test/deployment-admission.test.cjs)
+会话目录投影当前准入及修订，保留原授权与权限配置；页面及缓存依此撤下普通业务。服务端仍在原事务复核，隐藏菜单不能代替门禁。真实 PostgreSQL 锁等待、实际切换和业务运行须在部署环境按原权限验证。[持久状态回归](../core-host/test/deployment-admission.test.cjs)
 
 成员分配沿公共人员管理的同一权限规则：租户管理员，或当前租户内具有全部数据范围及 `system:user:manage`（或原 `*`）权限的营运主体。会话目录、管理读取和写入均使用同一正式权限匹配函数，并保留原身份、租户锁及返回前复验；`core:rental:*` 等业务权限不能取得公共人员管理权。[公共权限规则](../platform-server/src/modules/platform/platform-permissions.ts) · [唯一匹配函数](../platform-server/src/permission-match.ts)
 
@@ -72,17 +110,17 @@ Rental 与双 Core 从同一已核部署目录取得全量所选清单，只为 
 
 身份围栏复用 [公共原会话](../platform-server/src/modules/platform/platform-principal.authority.ts)，锁原账号 / 角色 / 租户后进入Core锁。旧签名wid只作为原会话一致性证据；公共workspace为空，业务容器仍由Core自身解析。租户和成员撤权、角色变化、令牌到期及提交条件分别复验。原收据只读核对原主体/原键，不用当前状态代替原结果。
 
-受信 MySQL 8.4 宿主可在 `PlatformCoreAccess` 第四参数显式选择 `mysql_with_tenant_lock`，前提是同一原 Native 已持当前租户父锁。`requireMember` 用参数化派生表和依赖它的 `LEFT JOIN LATERAL`，两个查询块各自 `FOR UPDATE`，按 grant→assignment 的 PRIMARY 定位与锁顺序读取两份当前原行。`LIMIT 1` 阻止唯一行派生表合并；成员查询依赖锁后 grant，停用授权不读取成员，不依赖 const 表优化的连接顺序。缺成员仍先解析并裁定 grant，随后用同一合同解析成员原修订、状态和操作引用。默认三参及旧宿主保留原两次读取。每次调用仍现场读取，两份授权不缓存；原 deployment、admission、binding 和调用方的所有当前主体复验保持。工单选装宿主从静态装配启用该项，客户端或包数据不能启用它。
+受信 PostgreSQL 17 宿主可在 `PlatformCoreAccess` 第四参数显式选择 `postgres_with_tenant_lock`，前提是同一原 Native 已持当前租户父锁。`requireMember` 用参数化派生表和依赖它的 `LEFT JOIN LATERAL`，两个查询块各自 `FOR UPDATE`，按 grant→assignment 定位与锁顺序读取两份当前原行。`LIMIT 1` 阻止唯一行派生表合并；成员查询依赖锁后 grant，停用授权不读取成员。缺成员仍先解析并裁定 grant，随后用同一合同解析成员原修订、状态和操作引用。默认三参及旧宿主保留原两次读取。每次调用仍现场读取，两份授权不缓存；原 deployment、admission、binding 和调用方的所有当前主体复验保持。工单选装宿主从静态装配启用该项，客户端或包数据不能启用它。
 
-公共平台的授权与绑定迁移单份归 [公共宿主迁移链](../../apps/platform-api/README.md)，原SQL字节保留。这里不自动应用迁移；原组合库须按固定数据版本和部署顺序引入相同增量，不能使用新公共基线覆盖已有库。Core自身迁移继续归Core。[授权SQL](../../apps/platform-api/prisma/migrations/20261115010000_core_access/migration.sql) · [绑定SQL](../../apps/platform-api/prisma/migrations/20261115020000_core_bindings/migration.sql)
+公共平台的授权与绑定迁移单份归 [公共宿主迁移链](../../apps/platform-api/README.md)，包含在 PG 17 公共基线迁移中。这里不自动应用迁移；原组合库须按固定数据版本和部署顺序引入相同增量，不能使用新公共基线覆盖已有库。Core自身迁移继续归Core。[公共基线SQL](../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql)
 
-公共宿主的 [数据计划](../../apps/platform-api/src/platform-data.ts) 核固定迁移摘要后提供 `readPhysical`，用于 `createMysqlCoreDeploymentObservation` 读取原Prisma账与实际结构。预期从已登记SQL构造，建表内与后续ALTER的外键共用同一解析，保留引用列和删除/更新规则；未知DDL明确报错。实际MySQL元数据须匹配，不能直接返回清单版本。CHECK保留布尔优先级/NULL/范围含义，额外唯一键或未执行约束不会被当成当前数据版本。 MySQL返回的已知字符集简单字面量可使用转义定界引号；读取器只还原这层格式，保留字面量值及ASCII/BINARY语义，内部未知转义仍拒绝。构造计划只读源码，真正的物理读取需要数据库许可。
+公共宿主的 [数据计划](../../apps/platform-api/src/platform-data.ts) 核固定迁移摘要后提供 `readPhysical`，用于 `createPostgresCoreDeploymentObservation` 读取原Prisma账与实际结构。预期从已登记SQL构造，建表内与后续ALTER的外键共用同一解析，保留引用列和删除/更新规则；未知DDL明确报错。实际PostgreSQL元数据须匹配，不能直接返回清单版本。CHECK保留布尔优先级/NULL/范围含义，额外唯一键或未执行约束不会被当成当前数据版本。构造计划只读源码，真正的物理读取需要数据库许可。
 
-结构解释器支持固定迁移使用的列与表注释、独立索引、列修改、默认值移除及 CHECK / 外键增删；引号内的逗号和分号保持原含义。CHECK 使用有限表达式解析，覆盖原 JSON、长度、正则、CAST 和范围约束，保留业务字符串大小写、BINARY 及混合 AND / OR 的优先级。MySQL 显示附加的 utf8mb4 修饰可以归一，DECIMAL 默认值因列精度补齐的小数位按精确字符串数值比较，例如 `0` 与 `0.00` 相同；不同数值、NULL、文本及 ENUM 默认值仍区分，不使用浮点运算。生成默认表达式中的业务字面量仍须精确匹配。未支持的函数、索引表达式、可执行 SQL 注释和数据回填均拒绝进入结构预期；数据回填及迁移账必须由对应部署方案另行核定。
+结构解释器支持固定迁移使用的枚举类型、列与表注释、独立索引、列修改、默认值移除及 CHECK / 外键增删；引号内的逗号和分号保持原含义。CHECK 使用有限表达式解析，覆盖原 JSONB、长度、正则、CAST 和范围约束，保留业务字符串大小写及混合 AND / OR 的优先级。DECIMAL 默认值因列精度补齐的小数位按精确字符串数值比较，例如 `0` 与 `0.00` 相同；不同数值、NULL、文本及 ENUM 默认值仍区分，不使用浮点运算。生成默认表达式中的业务字面量仍须精确匹配。未支持的函数、索引表达式、可执行 SQL 注释和数据回填均拒绝进入结构预期；数据回填及迁移账必须由对应部署方案另行核定。
 
-文件、通知、作业及公共邮件数据沿公共宿主的同一迁移链维护，版本和摘要从数据计划读取。引用表名和列括号间的合法空格沿原SQL识别，约束语义及未知DDL拒绝保持。文件/上传两表保留原清理状态和键，缺列、错误外键或迁移摘要变化不能取得当前观察。标准部署准备消费同一完整迁移链，输出仍是待部署文件。[文件迁移](../../apps/platform-api/prisma/migrations/20261118010000_public_files/migration.sql)
+文件、通知、作业及公共邮件数据沿公共宿主的同一迁移链维护，版本和摘要从数据计划读取。引用表名和列括号间的合法空格沿原SQL识别，约束语义及未知DDL拒绝保持。文件/上传两表保留原清理状态和键，缺列、错误外键或迁移摘要变化不能取得当前观察。标准部署准备消费同一完整迁移链，输出仍是待部署文件。
 
-所选Core在自己的迁移中给公共表追加外键时，宿主通过 `mysqlForeignKeyExtension(statement)` 解析固定SQL，再把结果交给 `createPublicPlatformDataPlan(extensions)`。`extendMysqlPublicForeignKeys` 返回新的预期，不修改公共基线；只接受已存在的公共列和唯一的约束名称。物理观察继续核对目标表/列、删除和更新规则，缺少约束或出现未声明约束均不就绪。Prisma关系源码沿[公共组合入口](../core-contracts/README.md#组合-prisma-源码)追加。
+所选Core在自己的迁移中给公共表追加外键时，宿主通过 `postgresForeignKeyExtension(statement)` 解析固定SQL，再把结果交给 `createPublicPlatformDataPlan(extensions)`。`extendPostgresPublicForeignKeys` 返回新的预期，不修改公共基线；只接受已存在的公共列和唯一的约束名称。物理观察继续核对目标表/列、删除和更新规则，缺少约束或出现未声明约束均不就绪。Prisma关系源码沿[公共组合入口](../core-contracts/README.md#组合-prisma-源码)追加。
 
 `createPlatformCoreOpenApi` 先组合标准平台管理 / 目录 / 范围资料，再调用原Core贡献检查；业务路径/schema保留各Core命名空间，缺引用或冲突拒绝。公共宿主通过同一 `/api/openapi.json` 返回组合资料；原Rental文档与客户端路径继续由其兼容装配维护。
 
@@ -110,7 +148,7 @@ SaaS 管理员沿原 operator 会话及 `system:tenant:manage` 权限，在“Co
 
 配置 `storageDirectory` 时，本地包默认从 `archives/index.json` 的正式登记读取，归档位于同一普通目录。部署人员准备 `.tgz`、原完整发行投影和唯一引用，后台通过“使用已下载包”进入原校验链。首次成功读取固定本进程登记，原文件路径和字节每次复核；宿主显式提供 `localArtifacts` 时消费该来源。[登记与读取](src/core-package-preflight/README.md)
 
-`createPublicCorePackageDeploymentSources` 为零 Core 标准底座读取启动锁及本地底座引用。宿主从当前运行入口固定底座根和六个服务端模块目录，读取器核当前 Node / 已加载合同版本，复用原发行检查及 `readPackageArtifacts` 核完整标准包，再核数据计划与锁定合同。版本读取委托原 `createMysqlCoreDeploymentObservation`，候选材料供给同一原迁移字节。缺证据、目录/源码差异及原账失败保留不可用，启动锁固定到本次进程。[源码](src/core-package-deployment.ts) · [默认宿主配置](../../apps/platform-api/README.md)
+`createPublicCorePackageDeploymentSources` 为零 Core 标准底座读取启动锁及本地底座引用。宿主从当前运行入口固定底座根和六个服务端模块目录，读取器核当前 Node / 已加载合同版本，复用原发行检查及 `readPackageArtifacts` 核完整标准包，再核数据计划与锁定合同。版本读取委托原 `createPostgresCoreDeploymentObservation`，候选材料供给同一原迁移字节。缺证据、目录/源码差异及原账失败保留不可用，启动锁固定到本次进程。[源码](src/core-package-deployment.ts) · [默认宿主配置](../../apps/platform-api/README.md)
 
 装配同版完整模块后，调用 `createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi()))` 组合实际接口资料，路径或 schema 冲突立即拒绝。浏览器从正式协议子出口读取路径常量，Web 宿主在 dev、build 和 lint 前构建本包，准备同版本运行时出口。[公共 API 装配](../../apps/platform-api/src/app.module.ts) · [页面接入](../platform-admin/src/features/core-packages/README.md)
 
@@ -122,6 +160,24 @@ SaaS 管理员沿原 operator 会话及 `system:tenant:manage` 权限，在“Co
 
 这一步只提供公共运行材料证据。完整安装观察还必须组合所属宿主原选择器对真实 Core、公共 AI 包、实际生成 Client 的 schema/模型及后置扩展的核验，以及同次原账/物理读取和初始化状态。Rental 使用其 `readFreshRentalAiSelection`；任一缺项均不能设置 `runtimeIdentityVerified`。HTTP 封套统一消费 `@rental-os/core-contracts/phased-installation`，接入及字段责任见[公开安装诊断](../../apps/platform-api/README.md#core公共-ai-的完整-v2-观察)。
 
-纯 MySQL 数据计划从 `@rental-os/platform-core-host/mysql-structure` 与 `@rental-os/platform-core-host/mysql-physical` 消费结构解析和物理读取，两个窄出口直接对应原实现，类型与运行时出口保持同版本。[结构解析](src/mysql-structure.ts) · [物理读取](src/mysql-physical.ts)
+纯 PostgreSQL 数据计划从 `@rental-os/platform-core-host/postgres-structure` 与 `@rental-os/platform-core-host/postgres-physical` 消费结构解析和物理读取，两个窄出口直接对应原实现，类型与运行时出口保持同版本。[结构解析](src/postgres-structure.ts) · [物理读取](src/postgres-physical.ts)
 
 本包已有类型、实际Nest容器、明确离线SQL下的授权/成员/绑定/收据与停用恢复证据。真实数据库、选中Core业务HTTP/页面、安装升级和完整独立接手尚未验收。
+
+## 分池平台事实与短时执行租约
+
+`@rental-os/platform-core-host/platform-bridge` 提供同协议的 `createInProcessPlatformBridge` 与 `createRemotePlatformBridge`。平台事实只能调用已登记、带版本与摘要的固定读口，不能传 SQL 或把 Core 事务句柄交给平台。节点 RPC 核 HMAC、原访问证明与持久 nonce；服务端通过 `createPlatformBridgeEndpoint` 和 `createPlatformBridgeHttpHandler` 显式挂载，默认不启动监听器。超时、断线、坏签名与来源缺失明确拒绝或保持 `unknown`，不自动换键或重发。[协议与出口](src/platform-bridge.ts) · [平台原事实](src/platform-bridge-data.ts)
+
+租约请求必须包含 `principalKind`、`audience` 与稳定 `itemKey`，原操作、项目、目标版本、对象范围和 `payloadHash` 都进入 `requestSha256`。单项显式取 `default`；协作沿来源 Outbox 的对象或 `mappingId:stepId` 项目键。平台租约与 Core 原操作水位按同一 `operationId + itemKey` 分项保存，使同操作的多 Mapping 可投向同一目标 Core；重复或恢复仍使用原项目，不换键重做。内部员工沿原 `PlatformPrincipalAuthority`；客户、企业成员和供应商可装配 `createPlatformBridgeClientAuthority`，沿原客户 Auth/Principal 核本人、角色和绑定，不要求员工 assignment。服务身份/Webhook 通过 `createPlatformBridgeServiceAuthority` 使用原 `withCredential` 或显式原持久连接；自动化通过 `createPlatformBridgeAutomationAuthority` 使用原 opaque 委托及已保存 invocation。机器与自动化不会创建 User 或人类会话。缺原凭据、调用、权限、开通、版本或绑定均拒绝；其他认证分面须显式装配原权威，不能降级冒用员工。[主体参加者](src/platform-bridge-authorities.ts)
+
+操作登记了用户审批时，客户和自动化参加者须将当前核定的本人或原委托人交给审批函数。只允许服务主体的操作须由原服务身份权威裁定，要求原用户审批的操作对服务主体拒绝签发。
+
+`createPlatformIsolatedCoreExecution` 在开启 Core 业务事务前签发默认 5 秒、至多 30 秒的 Ed25519 租约，并调用 `PlatformLocalLeaseVerifier.prepare`。Core 事务只执行本地验签、`clock_timestamp()` 有效期、主体 `authorityEpoch`、范围 `bindingRevision` 与原操作 `fencingToken` 水位检查，同时保存本 Core 业务、原 operations 收据与 Outbox。持有 Core 行锁和事务池连接期间不调用同步平台 RPC。撤权后的新请求无法取得租约；已签发的在途请求可在极短窗口内完成或进入 `unknown`，不承诺跨库行锁式即时线性化。[独立执行接点](src/platform-isolated-execution.ts) · [本地水位](src/platform-local-leases.ts)
+
+平台租约与重放表由固定摘要的 [可选迁移材料](migrations/001-platform-bridge.sql) 提供，`readPlatformBridgeMigration` 和 `createPlatformBridgeDataPlan` 核原字节与物理结构。各 Core 使用 `postgresCoreLeaseWatermarkMigration(coreId)` 生成本 Core 的三张控制水位表，随其迁移和部署锁显式安装；这些表没有平台物理外键，标识符有界。请求期不自动建表，不在连接池中使用会话级状态。平台签名私钥只归平台，Core 仅持已配置的验证公钥；材料和水位缺失时拒绝执行。
+
+过期租约只在 `observeCoreLeaseOriginalForRenewal` 从可信 Core 原结果读口核实未落库、数据库确认过期且旧 writer 已受围栏约束后续签。平台释放事务再读取 Core 负观察，之后重新复权并 CAS 同一 `operationId`/`itemKey`/`requestSha256`，递增 `fencingToken`；不能使用另一项目的负证明。首次未 prepare 就过期也可沿同键恢复；已有收据、忙锁、缺表、恢复未就绪或不完整观察保持原结果核对，不把 TTL、空数组或断线作为重做许可。
+
+协作目标在 Core 事务前重新读取当前 Mapping 与委托人权限；事件中的旧映射只定位。租约绑定当前来源摘要、`eventId` 与 `stepId`，目标事务本地检查后读取或保存原收据。原收据必须匹配来源 Outbox 的完整键，包含 `itemKey`；上下文在持锁前后保持同一摘要。源 Core 本地提交仍显示待投递，目标断线或结果不明只核原操作。[协作桥接](src/platform-collaboration-bridge.ts) · [原收据读取](src/platform-original-receipt.ts)
+
+[协议回归](test/platform-bridge.test.cjs)、[主体原权威回归](test/platform-bridge-authorities.test.cjs)、[本地租约回归](test/platform-local-leases.test.cjs)、[本地租约 PG 实证](test/platform-local-leases.postgres.cjs)、[协作回归](test/platform-collaboration-bridge.test.cjs) 与 [原生桥接实证](test/platform-bridge-postgres.test.cjs) 分别核不同层次；明确 metadata fixture 不代表生产外部环境。以上接点提供宿主分池能力，具体 Core 仍须完成全部原事实、移除、恢复与外部副作用检查后才能声明 L2/L3 运行就绪；Rental 及其 AI 双边迁移保持 L1 支持。

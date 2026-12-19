@@ -1,7 +1,7 @@
 /** 唯一原退款后继服务及只读结单参加者；写围栏沿原执行器，不建立第二个事务。 */
 import { MultimodalError } from "../../contracts";
 import { financeContext } from "../../finance-sources";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
 import type { SettlementContextRunner } from "../context";
 import type { SettlementExecution } from "../ports";

@@ -10,7 +10,7 @@ import { MAX_FILE_BYTES, type FileStorageOwner, type FileStoragePrimitives, type
 import type { TenantIntegrationRuntimeConfig, TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import type { RentalExchangeInspectionFileProof } from "./exchange-inspection-ports";
 import { RENTAL_EXCHANGE_INSPECTION_MEDIA_SCENE } from "./exchange-inspection-preparation";
-import { assertRentalBusinessTenantAccessAfterLock, lockRentalBusinessTenant } from "./mysql-business-fence";
+import { assertRentalBusinessTenantAccessAfterLock, lockRentalBusinessTenant } from "./postgres-business-fence";
 
 type ExchangeInspectionUploadOwner = FileStorageOwner & { exchangeInspectionSourceId?: string };
 type ExchangeInspectionFrozenEvidence = Pick<RentalExchangeInspectionFileProof, "sourceId" | "contentHash" | "sizeBytes" | "mimeType" | "width" | "height">;

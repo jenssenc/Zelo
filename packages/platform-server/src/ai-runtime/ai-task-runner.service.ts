@@ -12,6 +12,7 @@ import {
   type AiTaskRunnerRecoveryLease, type AiTaskRunnerTaskMetadata,
   type AiTaskRunnerConfirmationRequest, type AiTaskRunnerConfirmationContinuation
 } from "./ai-task-runner.ports";
+import { isAiGoalPlanBoundToRun } from '@rental-os/platform-contracts/ai-goal-plan';
 
 export class AiTaskRunnerError extends Error {
   constructor(readonly code: "AI_INVALID_INPUT" | "AI_RESOURCE_UNAVAILABLE" | "AI_RUN_LIMIT" | "AI_RESULT_UNKNOWN" | "AI_STORAGE_UNAVAILABLE", message: string = code) {
@@ -131,6 +132,8 @@ function validatePlan(plan: AiTaskRunnerPlan, input: Pick<AiTaskRunnerInput, 'ta
       || !["readonly", "idempotent", "external_unknown"].includes(step.operation)) throw new AiTaskRunnerError("AI_RESOURCE_UNAVAILABLE");
   }
   if (new Set(plan.steps.map(step => step.registrationRef)).size !== plan.steps.length) throw new AiTaskRunnerError("AI_INVALID_INPUT");
+  if (!isAiGoalPlanBoundToRun({ ...plan, limits: { ...limits, maxConcurrent: 1 } }))
+    throw new AiTaskRunnerError('AI_INVALID_INPUT', 'goal graph differs from the authorized original Run plan');
   return { ...plan, limits };
 }
 

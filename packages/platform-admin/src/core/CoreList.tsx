@@ -8,7 +8,6 @@ export interface CoreListQuery<Row> {
   data?: { rows: Row[]; total: number };
   isPending: boolean;
   isFetching: boolean;
-  isPlaceholderData?: boolean;
   error?: unknown;
   refetch(): Promise<unknown>;
 }
@@ -24,25 +23,23 @@ export function CoreList<Row extends object>({ query, queryKey, pagination, colu
   rowSelection?: BusinessTableProps<Row>["rowSelection"];
 }) {
   const { offset, limit, onChange } = pagination;
-  const page = query.isPlaceholderData ? undefined : query.data;
-  const last = page?.total ? Math.floor((page.total - 1) / limit) * limit : 0;
-  const outside = Boolean(page && offset > last);
+  const last = query.data?.total ? Math.floor((query.data.total - 1) / limit) * limit : 0;
+  const outside = Boolean(query.data && offset > last);
   useEffect(() => {
-    if (!page || query.isFetching || query.isPending || query.error) return;
+    if (!query.data || query.isFetching || query.isPending || query.error) return;
     if (outside) onChange(last, limit);
-  }, [page, query.isFetching, query.isPending, query.error, outside, last, limit, onChange]);
-  const loading = query.isPending || Boolean(query.isPlaceholderData) || !page && query.isFetching || outside;
-  const busy = loading || query.isFetching || Boolean(query.error);
+  }, [query.data, query.isFetching, query.isPending, query.error, outside, last, limit, onChange]);
+  const busy = query.isPending || query.isFetching || Boolean(query.error) || outside;
   return <ListSection controls={controls}>
     {/* 首次列表加载由Table数据区骨架承担，保留列头/筛选；QueryState只负责读取失败与重试。 */}
     <QueryState loading={false} error={query.error} onRetry={() => query.refetch()}
-      transitionKey={JSON.stringify([queryKey, Boolean(query.error && !page)])}>
-      <Table<Row> columns={columns} rowKey={rowKey} dataSource={page?.rows} sorting={false}
+      transitionKey={JSON.stringify([queryKey, Boolean(query.error && !query.data)])}>
+      <Table<Row> columns={columns} rowKey={rowKey} dataSource={query.data?.rows} sorting={false}
         rowSelection={rowSelection ? { ...rowSelection, getCheckboxProps: row => ({ ...rowSelection.getCheckboxProps?.(row),
           disabled: busy || rowSelection.getCheckboxProps?.(row)?.disabled }) } : undefined}
-        loading={loading} refreshing={query.isFetching} onRefresh={() => query.refetch()}
-        pagination={{ current: Math.floor(offset / limit) + 1, pageSize: limit, total: page?.total,
-          showSizeChanger: true, disabled: busy, onChange: (next, size) => onChange((next - 1) * size, size) }} />
+        loading={busy} refreshing={query.isFetching} onRefresh={() => query.refetch()}
+        pagination={{ current: Math.floor(offset / limit) + 1, pageSize: limit, total: query.data?.total,
+          showSizeChanger: true, disabled: busy, onChange: (page, size) => onChange((page - 1) * size, size) }} />
     </QueryState>
   </ListSection>;
 }

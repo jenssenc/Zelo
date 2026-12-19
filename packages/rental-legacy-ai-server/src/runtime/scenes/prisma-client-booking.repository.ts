@@ -43,22 +43,22 @@ export class PrismaClientBookingRepository {
     } catch { throw unavailable(); }
   }
   async find(scope: AiClientMaterialScope, id: string, reader: Reader = this.db, locked = false) {
-    const row = await this.one(reader, prismaRuntime.sql`SELECT * FROM ai_client_booking_drafts WHERE tenantId = ${scope.tenantId}
-      AND workspaceId = ${scope.workspaceId} AND channel = ${scope.channel} AND principalHash = ${scope.principalHash}
+    const row = await this.one(reader, prismaRuntime.sql`SELECT * FROM ai_client_booking_drafts WHERE "tenantId" = ${scope.tenantId}
+      AND "workspaceId" = ${scope.workspaceId} AND channel = ${scope.channel} AND "principalHash" = ${scope.principalHash}
       AND id = ${id} LIMIT 1 ${locked ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.empty}`, draftSchema, scope);
     if (row && row.id !== id) throw unavailable();
     return row;
   }
   async operation(scope: AiClientMaterialScope, operationKey: string, reader: Reader = this.db) {
-    const row = await this.one(reader, prismaRuntime.sql`SELECT * FROM ai_client_booking_draft_operations WHERE tenantId = ${scope.tenantId}
-      AND workspaceId = ${scope.workspaceId} AND channel = ${scope.channel} AND principalHash = ${scope.principalHash}
-      AND operationKey = ${operationKey} LIMIT 1`, operationSchema, scope);
+    const row = await this.one(reader, prismaRuntime.sql`SELECT * FROM ai_client_booking_draft_operations WHERE "tenantId" = ${scope.tenantId}
+      AND "workspaceId" = ${scope.workspaceId} AND channel = ${scope.channel} AND "principalHash" = ${scope.principalHash}
+      AND "operationKey" = ${operationKey} LIMIT 1`, operationSchema, scope);
     if (row && row.operationKey !== operationKey) throw unavailable();
     return row;
   }
   async handoff(scope: AiClientMaterialScope, id: string, reader: Reader = this.db) {
-    const row = await this.one(reader, prismaRuntime.sql`SELECT * FROM ai_client_booking_handoffs WHERE tenantId = ${scope.tenantId}
-      AND workspaceId = ${scope.workspaceId} AND channel = ${scope.channel} AND principalHash = ${scope.principalHash}
+    const row = await this.one(reader, prismaRuntime.sql`SELECT * FROM ai_client_booking_handoffs WHERE "tenantId" = ${scope.tenantId}
+      AND "workspaceId" = ${scope.workspaceId} AND channel = ${scope.channel} AND "principalHash" = ${scope.principalHash}
       AND id = ${id} LIMIT 1`, handoffSchema, scope);
     if (row && row.id !== id) throw unavailable();
     return row;
@@ -69,7 +69,7 @@ export class PrismaClientBookingRepository {
       channel: row.channel, principalKind: row.principalKind, principalHash: row.principalHash, operationKey, inputHash,
       draftId: row.id, kind, resultRevision: row.revision, handoffRef, createdAt: this.clock() };
     await tx.$executeRaw(prismaRuntime.sql`INSERT INTO ai_client_booking_draft_operations
-      (id, tenantId, workspaceId, channel, principalKind, principalHash, operationKey, inputHash, draftId, kind, resultRevision, handoffRef, createdAt)
+      (id, "tenantId", "workspaceId", channel, "principalKind", "principalHash", "operationKey", "inputHash", "draftId", kind, "resultRevision", "handoffRef", "createdAt")
       VALUES (${operation.id}, ${operation.tenantId}, ${operation.workspaceId}, ${operation.channel}, ${operation.principalKind},
         ${operation.principalHash}, ${operation.operationKey}, ${operation.inputHash}, ${operation.draftId}, ${operation.kind},
         ${operation.resultRevision}, ${operation.handoffRef}, ${operation.createdAt})`);
@@ -87,9 +87,9 @@ export class PrismaClientBookingRepository {
           if (!row || row.materialRef !== material.id) throw conflict();
           return { row, operation: prior, replayed: true };
         }
-        const existing = await this.one(tx, prismaRuntime.sql`SELECT * FROM ai_client_booking_drafts WHERE tenantId = ${material.tenantId}
-          AND workspaceId = ${material.workspaceId} AND channel = ${material.channel} AND principalHash = ${material.principalHash}
-          AND materialRef = ${material.id} LIMIT 1 FOR UPDATE`, draftSchema, material);
+        const existing = await this.one(tx, prismaRuntime.sql`SELECT * FROM ai_client_booking_drafts WHERE "tenantId" = ${material.tenantId}
+          AND "workspaceId" = ${material.workspaceId} AND channel = ${material.channel} AND "principalHash" = ${material.principalHash}
+          AND "materialRef" = ${material.id} LIMIT 1 FOR UPDATE`, draftSchema, material);
         if (existing) throw conflict();
         const now = this.clock();
         if (expiresAt <= now) throw new AiClientEntryError('AI_PROPOSAL_STALE', 'booking_expired', 'reprepare');
@@ -100,8 +100,8 @@ export class PrismaClientBookingRepository {
           expiresAt, invalidReason: null });
         attempted = true;
         await tx.$executeRaw(prismaRuntime.sql`INSERT INTO ai_client_booking_drafts
-          (id, tenantId, workspaceId, channel, principalKind, principalHash, materialRef, inputHash, bindingHash, policyHash,
-           state, revision, selectionRevision, selectedAt, createdAt, updatedAt, expiresAt, invalidReason)
+          (id, "tenantId", "workspaceId", channel, "principalKind", "principalHash", "materialRef", "inputHash", "bindingHash", "policyHash",
+           state, revision, "selectionRevision", "selectedAt", "createdAt", "updatedAt", "expiresAt", "invalidReason")
           VALUES (${row.id}, ${row.tenantId}, ${row.workspaceId}, ${row.channel}, ${row.principalKind}, ${row.principalHash},
             ${row.materialRef}, ${row.inputHash}, ${row.bindingHash}, ${row.policyHash}, ${row.state}, ${row.revision},
             ${row.selectionRevision}, ${row.selectedAt}, ${row.createdAt}, ${row.updatedAt}, ${row.expiresAt}, ${row.invalidReason})`);
@@ -133,10 +133,10 @@ export class PrismaClientBookingRepository {
         const selectedAt = kind === 'select' ? now : row.selectedAt, selectionRevision = kind === 'select' ? 1 : row.selectionRevision;
         attempted = true;
         const count = await tx.$executeRaw(prismaRuntime.sql`UPDATE ai_client_booking_drafts SET state = ${state}, revision = ${row.revision + 1},
-          selectionRevision = ${selectionRevision}, selectedAt = ${selectedAt}, updatedAt = ${now}
-          WHERE tenantId = ${row.tenantId} AND workspaceId = ${row.workspaceId} AND channel = ${row.channel}
-          AND principalHash = ${row.principalHash} AND id = ${row.id} AND revision = ${row.revision} AND state = ${row.state}
-          AND expiresAt > ${now}`);
+          "selectionRevision" = ${selectionRevision}, "selectedAt" = ${selectedAt}, "updatedAt" = ${now}
+          WHERE "tenantId" = ${row.tenantId} AND "workspaceId" = ${row.workspaceId} AND channel = ${row.channel}
+          AND "principalHash" = ${row.principalHash} AND id = ${row.id} AND revision = ${row.revision} AND state = ${row.state}
+          AND "expiresAt" > ${now}`);
         if (count !== 1) throw conflict();
         const updated = draftSchema.parse({ ...row, state, revision: row.revision + 1, selectionRevision, selectedAt, updatedAt: now });
         let handoffRef: string | null = null;
@@ -144,7 +144,7 @@ export class PrismaClientBookingRepository {
           handoffRef = randomUUID();
           const expiresAt = new Date(Math.min(row.expiresAt.getTime(), now.getTime() + 60000));
           await tx.$executeRaw(prismaRuntime.sql`INSERT INTO ai_client_booking_handoffs
-            (id, tenantId, workspaceId, channel, principalKind, principalHash, draftId, inputHash, selectionRevision, createdAt, expiresAt)
+            (id, "tenantId", "workspaceId", channel, "principalKind", "principalHash", "draftId", "inputHash", "selectionRevision", "createdAt", "expiresAt")
             VALUES (${handoffRef}, ${row.tenantId}, ${row.workspaceId}, ${row.channel}, ${row.principalKind}, ${row.principalHash},
               ${row.id}, ${row.inputHash}, ${selectionRevision}, ${now}, ${expiresAt})`);
         }
@@ -184,10 +184,10 @@ export class PrismaClientBookingRepository {
         if (attempt.replayed) throw conflict();
         attempted = true;
         const count = await tx.$executeRaw(prismaRuntime.sql`UPDATE ai_client_booking_drafts
-          SET state = ${'submitted'}, revision = ${row.revision + 1}, updatedAt = ${now}
-          WHERE tenantId = ${row.tenantId} AND workspaceId = ${row.workspaceId} AND channel = ${row.channel}
-          AND principalKind = ${row.principalKind} AND principalHash = ${row.principalHash}
-          AND id = ${row.id} AND revision = ${row.revision} AND state = ${row.state} AND expiresAt > ${now}`);
+          SET state = ${'submitted'}, revision = ${row.revision + 1}, "updatedAt" = ${now}
+          WHERE "tenantId" = ${row.tenantId} AND "workspaceId" = ${row.workspaceId} AND channel = ${row.channel}
+          AND "principalKind" = ${row.principalKind} AND "principalHash" = ${row.principalHash}
+          AND id = ${row.id} AND revision = ${row.revision} AND state = ${row.state} AND "expiresAt" > ${now}`);
         if (count !== 1) throw conflict();
         return { row: draftSchema.parse({ ...row, state: 'submitted', revision: row.revision + 1, updatedAt: now }),
           attempt, replayed: false };
@@ -222,8 +222,8 @@ export class PrismaClientBookingRepository {
   async invalidate(row: ClientBookingRow, state: 'stale' | 'expired', reason: string, authorize?: BookingAuthority) {
     if (!active.includes(row.state)) return;
     const invalidate = (tx: Prisma.TransactionClient) => tx.$executeRaw(prismaRuntime.sql`UPDATE ai_client_booking_drafts SET state = ${state}, revision = ${row.revision + 1},
-      invalidReason = ${reason}, updatedAt = ${this.clock()} WHERE tenantId = ${row.tenantId} AND workspaceId = ${row.workspaceId}
-      AND channel = ${row.channel} AND principalHash = ${row.principalHash} AND id = ${row.id} AND revision = ${row.revision}
+      "invalidReason" = ${reason}, "updatedAt" = ${this.clock()} WHERE "tenantId" = ${row.tenantId} AND "workspaceId" = ${row.workspaceId}
+      AND channel = ${row.channel} AND "principalHash" = ${row.principalHash} AND id = ${row.id} AND revision = ${row.revision}
       AND state = ${row.state}`);
     await this.db.$transaction(tx => withClientSelectedBookingTransaction(this.db, tx,
       authorize ? () => authorize(tx) : undefined, () => invalidate(tx)),

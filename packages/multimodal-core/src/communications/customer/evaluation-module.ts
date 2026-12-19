@@ -5,7 +5,7 @@ import { CustomerEvaluationController } from "./evaluation-nest";
 import type { CustomerEvaluationService } from "./evaluation-service";
 
 export interface CustomerEvaluationModuleContext { readonly customerEvaluations: CustomerEvaluationService }
-const files = ["evaluation-contracts", "evaluation-ports", "evaluation-source", "evaluation-service", "evaluation-mysql", "evaluation-services",
+const files = ["evaluation-contracts", "evaluation-ports", "evaluation-source", "evaluation-service", "evaluation-postgres", "evaluation-services",
   "evaluation-http", "evaluation-nest", "evaluation-module", "evaluation-client"];
 export const customerEvaluationModule = {
   id: "communications-customer-evaluations",
@@ -13,6 +13,6 @@ export const customerEvaluationModule = {
   http: CUSTOMER_EVALUATION_HTTP, permissions: [], controllers: [CustomerEvaluationController], providers: [],
   openApiSchema: () => undefined,
   adminEntry: "admin/communications/index.tsx",
-  assets: ["src/communications/customer/README.md", "src/communications/customer/evaluation-schema.sql",
+  assets: ["src/communications/customer/README.md",
     ...files.flatMap(name => [`src/communications/customer/${name}.ts`, `dist/communications/customer/${name}.js`, `dist/communications/customer/${name}.d.ts`])]
 } as const satisfies SubdomainModuleContribution<CustomerEvaluationModuleContext, CustomerEvaluationModuleContext, typeof CUSTOMER_EVALUATION_HTTP>;

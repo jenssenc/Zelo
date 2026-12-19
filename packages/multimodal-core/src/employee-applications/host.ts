@@ -1,17 +1,18 @@
 /** 公共人员服务属于宿主。这里只适配已登记的租户角色和原事务，禁止回落根连接或以当前操作员替代受邀者。 */
 import type { PlatformCoreBusinessAudit, PlatformCoreTransaction, PlatformCoreUsers } from "@rental-os/platform-core-host";
 import type { PlatformManagementService } from "@rental-os/platform-server/management";
-import type { PlatformManagementTransaction } from "@rental-os/platform-server/management-store";
 import type { CoreAccessService } from "@rental-os/core-host";
 import { MultimodalError } from "../contracts";
-import type { MultimodalSqlTransaction } from "../mysql";
+import { readMultimodalPlatformFact } from "../platform-facts";
+import type { MultimodalSqlTransaction } from "../postgres";
 import type { EnterpriseAccountContext } from "./assembly";
 import type { StaffRole } from "./contracts";
 import type { StaffPlatform } from "./platform";
 import type { z } from "zod";
 
 type AccountHost=Omit<EnterpriseAccountContext,"execution"|"communications"|"directory"|"handovers">;
-type Transaction=PlatformCoreTransaction & Pick<PlatformManagementTransaction,"organizationUnit">;
+type Transaction=PlatformCoreTransaction;
+type OrganizationUnitProjection={tenantId:string;id:string;code:string;name:string;status:string};
 type Dependencies<Tx extends Transaction>={
   /** 宿主用原生成客户端分别执行两个固定投影，不要求 Prisma 泛型 delegate 实现自定义重载。 */
   staff(tx:Tx,input:{
@@ -65,8 +66,9 @@ export function createEnterpriseAccountHost<Tx extends Transaction>(input:Depend
     units(native) {
       const tx=transaction(native);
       return {async findFirst({where:{id,tenantId}}) {
-        const unit=await tx.organizationUnit.findFirst({where:{id,tenantId}});
-        if(!unit || unit.status!=="enabled" || unit.tenantId!==tenantId || unit.id!==id) return null;
+        const rows=await readMultimodalPlatformFact<OrganizationUnitProjection[]>(tx,"employee.organization_unit",[tenantId,id]);
+        const unit=rows[0];
+        if(rows.length!==1 || unit.status!=="enabled" || unit.tenantId!==tenantId || unit.id!==id) return null;
         return {tenantId,id,code:unit.code,name:unit.name,status:unit.status};
       }};
     },

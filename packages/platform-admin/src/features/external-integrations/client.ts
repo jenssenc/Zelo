@@ -19,8 +19,9 @@ export type ServiceRow = ServiceIdentitySummary<ServiceOperationScope>;
 export type WebhookRow = WebhookConnectionSummary<WebhookConnectionDefinition>;
 export type SigningKey = { id: string; secret: string; display: "once" };
 export function canManageExternalIntegrations(user?: AuthUser) {
-  const permissions = user?.tenantMembership?.permissions ?? user?.permissions ?? [];
-  return Boolean(user && !user.isSaasAdmin && (permissions.includes("*") || permissions.includes(SERVICE_IDENTITIES_PERMISSION)));
+  const member = user?.tenantMembership;
+  return Boolean(member && !user?.isSaasAdmin && member.dataScope === "all"
+    && (member.permissions.includes("*") || member.permissions.includes(SERVICE_IDENTITIES_PERMISSION)));
 }
 export function createExternalIntegrationsApi(request: AdminRuntime["request"]) {
   const read = <T,>(path: string, signal?: AbortSignal, cursor?: string) => request<T>(path, { signal, params: cursor ? { cursor } : undefined });

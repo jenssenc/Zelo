@@ -1,7 +1,7 @@
 /** 核准只参加原财务事务；保存窗口绑定当前人工主体与唯一操作号，不产生资金结果。 */
 import { MultimodalError } from "../../contracts";
 import { financeContext } from "../../finance-sources";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
 import type { SettlementContextRunner } from "../context";
 import type { SettlementMoneyService } from "../money";

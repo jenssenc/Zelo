@@ -4,7 +4,7 @@ import type { SubdomainModuleContribution } from "../../subdomains/contracts";
 import { CLAIM_ACCOUNTING_HTTP } from "./http";
 import { CLAIM_ACCOUNTING_SERVICE, ClaimAccountingController } from "./nest";
 import { createClaimAccountingServices, type ClaimAccountingModuleContext, type ClaimAccountingModuleServices } from "./services";
-const files = ["contracts", "http", "index", "integrity", "module", "mysql", "nest", "operations", "ports", "service", "services"];
+const files = ["contracts", "http", "index", "integrity", "module", "postgres", "nest", "operations", "ports", "service", "services"];
 export const claimAccountingModule = {
   id: "finance-claim-accounting", createServices: createClaimAccountingServices, http: CLAIM_ACCOUNTING_HTTP,
   serviceHttp: {}, permissions: [], openApiSchema: () => undefined,
@@ -12,6 +12,6 @@ export const claimAccountingModule = {
     useFactory(service: ClaimAccountingModuleServices) {
       if (!service.claimAccounting) throw new Error("原企业服务尚未装配理赔科目与价税子域"); return service.claimAccounting;
     } }], adminEntry: "admin/settlements/claim-accounting.tsx",
-  assets: ["admin/settlements/claim-accounting.tsx", "src/settlements/claim-accounting/README.md", "src/settlements/claim-accounting/schema.sql",
+  assets: ["admin/settlements/claim-accounting.tsx", "src/settlements/claim-accounting/README.md",
     ...files.flatMap(name => [`src/settlements/claim-accounting/${name}.ts`, `dist/settlements/claim-accounting/${name}.js`, `dist/settlements/claim-accounting/${name}.d.ts`])]
 } as const satisfies SubdomainModuleContribution<ClaimAccountingModuleContext, ClaimAccountingModuleServices, typeof CLAIM_ACCOUNTING_HTTP>;

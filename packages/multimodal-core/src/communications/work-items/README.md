@@ -8,10 +8,10 @@
 
 监管详情也可按原事项进入：在同一 Native 核当前事项与往返，选取最新真实要求的准确修订，再从对应报告收据定位原操作；没有或重复原号即拒绝，不把事项／事件编号当作操作号。重新要求补充会沿新要求修订产生原意图，已回复／办结只反映当前状态，不重新办理或伪造通知投递。
 
-[natives.ts](./natives.ts)沿原仓储登记取得同一 SQL／Automation Native，异步前后复核原主体和范围。[mysql.ts](./mysql.ts)只读已确认的原事件、统一索引及本人收件；[receipt-sources.ts](./receipt-sources.ts)继续核原正文、身份、企业、请求指纹和存储域。缺索引或正文、混域和换版均拒绝，不能据此判未执行或换号重办。
+[natives.ts](./natives.ts)沿原仓储登记取得同一 SQL／Automation Native，异步前后复核原主体和范围。[postgres.ts](./postgres.ts)只读已确认的原事件、统一索引及本人收件；[receipt-sources.ts](./receipt-sources.ts)继续核原正文、身份、企业、请求指纹和存储域。缺索引或正文、混域和换版均拒绝，不能据此判未执行或换号重办。
 
 三类来源分别位于 [orders.ts](./orders.ts)、[governance.ts](./governance.ts)和[supervision.ts](./supervision.ts)，复用根已有订单、客服及报告权威。[services.ts](./services.ts)只组合这些原实例；根创建一次并交 [module.ts](./module.ts)贡献。结果沿唯一 [contracts.ts](./contracts.ts)，浏览器通过正式 `@rental-os/multimodal-core/event-work-items` 出口消费，包含原对象／修订、当前状态、原号、本人收件及缺件。
 
 `waiting_assignment` 表示原提交尚无企业询价引用；`not_applicable` 只说明该原事件不产生本模块当前待办。未收到消息保持 `not_received`。监管生产者尚未追加原消息时保持 `not_connected`，本模块不补发。当前对象、责任或本人收件在释放前变化会拒绝本次读取；普通办理继续进入本端已登记的原业务页。
 
-正式包与 HTTP 登记不证明真实迁移、数据库、页面、监管投递或 Agent 已验收。039 数据准入、真实宿主与页面核收仍按原任务逐项完成；Task 首启、Runner、成果门禁和 client 多 Agent 留原 [分析消费者](../../../ai/event-consumers/README.md)。
+正式包与 HTTP 登记不证明真实迁移、数据库、页面、监管投递或 Agent 已验收。039 数据准入、真实宿主与页面核收仍按原任务逐项完成；Task 首启、Runner、成果门禁和 client 多 Agent 留原 [原事件参加者](../platform.ts)。

@@ -1,4 +1,4 @@
-/** Rental企业原账的私有MySQL能力；账目归原企业业务，公共Core合同不暴露生成模型。 */
+/** Rental企业原账的私有PostgreSQL能力；账目归原企业业务，公共Core合同不暴露生成模型。 */
 import type { Prisma } from "@prisma/client";
 
 export type RentalCorporateLedgerTransaction = Pick<Prisma.TransactionClient, "$queryRaw">;

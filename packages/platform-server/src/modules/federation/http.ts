@@ -89,7 +89,8 @@ export class FederationController {
     const browser = result.browser;
     if (browser.sameSite === "none" && !browser.secure) throw new BadRequestException("此提供方的浏览器往返要求HTTPS回调");
     response.setHeader("Set-Cookie", `${browser.name}=${browser.value}; Path=/; HttpOnly; Max-Age=${browser.seconds}; SameSite=${browser.sameSite === "none" ? "None" : "Lax"}${browser.secure ? "; Secure" : ""}`);
-    response.status(201).send({ data: { providerId: result.providerId, protocol: result.protocol, redirect: result.redirect } });
+    response.status(201).send({ data: { providerId: result.providerId, protocol: result.protocol, redirect: result.redirect,
+      ...(result.loginFlowRef ? { loginFlowRef: result.loginFlowRef } : {}) } });
   }
   @Post("discover") async discover(@Req() request: Request, @Body() input: unknown) {
     await this.runtime.limit(request, "start");
@@ -156,10 +157,10 @@ export class FederationController {
     origin(request, this.runtime.publicOrigin); await this.runtime.limit(request, "exchange"); safe(response);
     const secure = this.runtime.publicOrigin.startsWith("https:"), name = `${secure ? "__Host-" : ""}zf-exchange`;
     const ticket = cookie(request, name);
-    await this.runtime.application.assertTicketEntry(ticket, tenantCode);
+    const loginFlowRef = await this.runtime.application.assertTicketEntry(ticket, tenantCode);
     const result = await this.runtime.auth.exchangeFederatedSession(ticket);
     response.setHeader("Set-Cookie", `${name}=; Path=/; HttpOnly; Max-Age=0; SameSite=Strict${secure ? "; Secure" : ""}`);
-    response.status(201).send({ data: result });
+    response.status(201).send({ data: { ...result, loginFlowRef } });
   }
   @Post("exchange") exchange(@Req() request: Request, @Res() response: Response) { return this.exchangeTicket(request, response); }
   @Post("tenant/:tenantCode/exchange") socialExchange(@Req() request: Request, @Res() response: Response, @Param("tenantCode") rawCode: string) {

@@ -2,8 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
 import type { PublicAccountTaskAuthority } from "@rental-os/ai-native-server/public-tenant-task-authority";
-import { aiTaskRunnerLimitsSchema, aiTaskRunPlanSchema, type createPublicAiTaskRunnerResources,
-  type TaskRunPlanAuthority } from "@rental-os/ai-native-server/task-runner-resources";
+import { aiTaskRunnerLimitsSchema, aiTaskRunPlanSchema, type createPublicAiTaskRunnerResources } from "@rental-os/ai-native-server/task-runner-resources";
 import type { AiStepRegistrationAuthority, AiStepRegistrationCommand } from "@rental-os/ai-native-server/task-steps";
 import { withAiTaskHeldPreparationDefinition, type AiTaskPreparationDefinition } from "@rental-os/platform-server/ai-runtime";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -26,6 +25,7 @@ type ReadModel = { findFirst(query: object): Promise<unknown> };
 type WriteModel = { create(command: object): Promise<unknown> };
 type Tx = Parameters<PublicAccountTaskAuthority["actionOn"]>[0];
 type Plans = Pick<ReturnType<typeof createPublicAiTaskRunnerResources>["plans"], "savePlan">;
+type PlanAuthority = Parameters<typeof createPublicAiTaskRunnerResources>[0]["planAuthority"];
 type PublishedTool = Parameters<typeof createCustomerTransportTaskExecutor>[0]["authorizePublishedIn"];
 type ProjectPublishedTool = NonNullable<Parameters<typeof createCustomerTransportTaskExecutor>[0]["project"]>["authorizePublishedIn"];
 const taskShape = { id: Id, scopeId: Id, scopeKind: z.literal("TENANT"), audience: z.literal("CLIENT"), ownerKind: z.literal("USER"),
@@ -112,12 +112,12 @@ export function createCustomerTransportTaskPreparation(input: { database: object
       policyRevision: policy.policyRevision, expiresAt };
   };
 
-  const preparedProof: NonNullable<TaskRunPlanAuthority["authorizePreparation"]> = async (definition, lease, tx) => {
+  const preparedProof: PlanAuthority["authorizePreparation"] = async (definition, lease, tx) => {
     const proof = await live(await sourceFor(lease.taskId, "transition_task", tx), lease.runId);
     if (requestFingerprint(proof.definition) !== requestFingerprint(definition)) return notAvailable();
     return { authorityHash: proof.authorityHash, policyVersion: proof.policyVersion, expiresAt: proof.expiresAt.toISOString() };
   };
-  const planAuthority: Required<TaskRunPlanAuthority> = { authorizePreparation: preparedProof,
+  const planAuthority: PlanAuthority = { authorizePreparation: preparedProof,
     async authorize(plan, lease, tx) {
       const proof = await live(await sourceFor(lease.taskId, "transition_task", tx), lease.runId);
       const { taskRevision: _revision, ...shape } = aiTaskRunPlanSchema.parse(plan);

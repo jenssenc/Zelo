@@ -4,6 +4,7 @@ import type { ChangePasswordRequest, LoginRequest, PlatformLoginResponse, Platfo
 import type { AdminRuntime, AdminSessionSnapshot } from "./index";
 import { createAdminHttpClient } from "./browser-http";
 import { createAdminSessionQueries } from "./session-queries";
+import { clearFederationReturn } from "./federation-return";
 
 interface BrowserSessionSnapshot extends AdminSessionSnapshot {
   ready: boolean;
@@ -21,6 +22,7 @@ export function createBrowserAdminSession({ baseURL, storageKey, federation = fa
   const token = () => localStorage.getItem(accessKey) ?? undefined;
   const refreshToken = () => localStorage.getItem(refreshKey) ?? undefined;
   function clear() {
+    if (federation) clearFederationReturn();
     queries.clearSessionQueryCache();
     localStorage.removeItem(accessKey); localStorage.removeItem(refreshKey);
     emit({ ready: true, sessionVerified: false });
@@ -66,6 +68,7 @@ export function createBrowserAdminSession({ baseURL, storageKey, federation = fa
     return attempt;
   }
   async function login(input: LoginRequest) {
+    if (federation) clearFederationReturn();
     const epoch = queries.currentSessionEpoch();
     const result = await transport.request<PlatformLoginResponse>("/auth/login", { method: "post", data: input });
     if (epoch !== queries.currentSessionEpoch()) throw new DOMException("会话已变化，请重新登录", "AbortError");
@@ -116,6 +119,7 @@ export function createBrowserAdminSession({ baseURL, storageKey, federation = fa
   }
   function stored(event: StorageEvent) {
     if (event.key !== null && event.key !== accessKey && event.key !== refreshKey) return;
+    if (federation) clearFederationReturn();
     queries.clearSessionQueryCache(); verification = undefined;
     emit({ ready: false, sessionVerified: false });
     void bootstrap();

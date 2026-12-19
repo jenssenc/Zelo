@@ -1,8 +1,8 @@
 /** 只组合本 Core 与固定公共包；实际迁移账、物理结构和包摘要缺失时不进入业务。 */
 import { CoreDeploymentLockSchema, type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { createCoreDeployedCatalogue, createCoreTransactionCatalogues, type CoreDeploymentAvailability, type CorePlatformRemovalSource } from "@rental-os/core-host";
-import { createMysqlCoreDeploymentObservation } from "@rental-os/core-host/mysql-deployment";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import { createPostgresCoreDeploymentObservation } from "@rental-os/core-host/postgres-deployment";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { composePlatformCoreApplication, PlatformCoreAccess } from "@rental-os/platform-core-host";
 import { createPlatformAutomation } from "@rental-os/platform-server/automation";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
@@ -28,7 +28,7 @@ export function composeApplication(database: PlatformDatabaseClient, input: Core
   const { manifest } = requireDeploymentPackage(pin, lock.platform.versions);
   let catalogue: ReturnType<typeof createCoreDeployedCatalogue>;
   const http = createHttpContribution();
-  const observation = (source: Pick<CoreHostSqlTransaction, "$queryRaw">) => createMysqlCoreDeploymentObservation({
+  const observation = (source: Pick<CoreHostSqlTransaction, "$queryRaw">) => createPostgresCoreDeploymentObservation({
     database: source, platform: plan, cores: [{ coreId: CORE_ID, data: manifest.data,
       migrationNames: manifest.data.migrations.map(migration => corePrismaMigrationName(CORE_ID, migration.id)), readPhysical: readPhysicalData }]
   });
@@ -48,7 +48,7 @@ export function composeApplication(database: PlatformDatabaseClient, input: Core
   const recordsAutomation = createRecordsAutomation({ database, identities: dependencies.users, business: core.business, manifest,
     access: new PlatformCoreAccess(dependencies.term, deployment, deploymentForTransaction) });
   const principals = new PlatformPrincipalAuthority<PublicDatabaseTransaction>(dependencies.users, Date.now,
-    { read: (tx, value) => dependencies.users.readCurrentIdentityInMysqlTransaction(tx, value) });
+    { read: (tx, value) => dependencies.users.readCurrentIdentityInPostgresTransaction(tx, value) });
   const automation = createPlatformAutomation({ database, identities: dependencies.users, principals,
     cores: recordsAutomation.cores, diagnostics: options.diagnostics });
   catalogue = createCoreDeployedCatalogue({ lock, registrations: [{ manifest, server: core.server }], http: [http], observations: observation(database) });

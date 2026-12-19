@@ -8,6 +8,8 @@
  * 新增或调整导出须核对生产者、DTO/OpenAPI、各端消费者和构建边界，不把源码与 dist 一致视为当然。
  */
 export * from "./agent-desktop";
+export * from './ai-task-workspace-draft';
+export * from '@rental-os/platform-contracts/ai-task-plan';
 export * from "./common";
 export * from "./core";
 export * from "./platform-identity";

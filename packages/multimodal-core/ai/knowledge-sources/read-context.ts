@@ -2,7 +2,7 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { AI_EXECUTION_CONTEXT_SCHEMAS, validateAiLeafSchemaValue } from "@rental-os/platform-contracts/ai-gateway";
 import type { CommonReadContext } from "../common/ports";
-import { multimodalNative, type MultimodalSqlTransaction } from "../../src/mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../../src/postgres";
 import type { KnowledgeBinding } from "../../src/knowledge-bindings/contracts";
 import type { BindingContext } from "../../src/knowledge-bindings/ports";
 import { denied, same } from "../../src/knowledge-bindings/source";

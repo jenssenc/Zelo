@@ -46,4 +46,3 @@ export function createProcurementReceivableHttpHandlers(service: ProcurementRece
       return service.originalReceipt(principal, value.enterpriseId, value.operationId); }
   };
 }
-

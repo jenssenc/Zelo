@@ -33,7 +33,15 @@ export function createTicketsAiResultReaders(input: { database: PrismaClient; sc
         || step.toolCode !== TICKETS_START_TOOL.code || step.toolVersion !== TICKETS_START_TOOL.version)) throw unavailable();
       const consumption = await tx.aiApprovalConsumption.findFirst({ where: { scopeId: task.who.scopeId, taskId, actionId } });
       const { principal, command } = source.binding.original;
-      const original = await scene.tickets.withTransaction(tx, service => service.receiptFor(principal, "start", command));
+      const original = await scene.tickets.withTransaction(tx, async service => {
+        const receipt = await service.receiptFor(principal, "start", command);
+        if (receipt.status === "recorded"
+          && (receipt.receipt.operationId !== command.operationId || receipt.receipt.ticket.id !== command.ticketId)) throw unavailable();
+        // The combined result includes Task and Step facts. The original receipt alone does not
+        // grant that access, and a missing receipt has not verified the linked ticket's visibility.
+        await service.assertOriginalTaskRead(principal, receipt.status === "recorded" ? undefined : command.ticketId);
+        return receipt;
+      });
       if (consumption) {
         if (!step || consumption.scopeId !== task.who.scopeId || consumption.taskId !== taskId || consumption.actionId !== actionId
           || consumption.actionFingerprint !== step.requestFingerprint || consumption.businessIdempotencyKey !== command.operationId) throw unavailable();

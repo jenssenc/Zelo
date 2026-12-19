@@ -6,7 +6,7 @@ import { sqltag as sql } from "@prisma/client/runtime/library";
 import { getRequestIdentity, getRequestLocationIds } from "@rental-os/platform-server/request-identity";
 import type { RentalHttpApplications } from "./http-applications";
 import { LOT_ACTIONS, lotActionSchema, type LotAction, type LotReceipt } from "./operating-lots";
-import { assertLotAuthority } from "./mysql-operating-lots";
+import { assertLotAuthority } from "./postgres-operating-lots";
 interface Original { tenantId: string; workspaceId: string; actorId: string; id: string; receipt: Exclude<LotReceipt, { status: "unknown" }> }
 export class RentalOperatingLotApplication {
   constructor(private readonly core: RentalHttpApplications["core"], private readonly idempotent: RentalHttpApplications["idempotent"]) {}

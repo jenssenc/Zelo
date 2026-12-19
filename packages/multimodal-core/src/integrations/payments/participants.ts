@@ -1,5 +1,5 @@
 /** 供原INTEGRATION_BUSINESS_PARTICIPANT组合；不得替换其他Core/file依赖核验或配置服务。 */
-import type { TenantIntegrationBusinessParticipant, TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
+import { readTenantIntegrationConfig, type TenantIntegrationTransaction, type TenantIntegrationBusinessParticipant } from "@rental-os/platform-server/integration-store";
 import type { PaymentIntegrationContext, PaymentIntegrationSources } from "./ports";
 import { fail } from "./rules";
 export function paymentConfigurationDependencies<Native>(options: {
@@ -10,7 +10,7 @@ export function paymentConfigurationDependencies<Native>(options: {
   const check = async (transaction: TenantIntegrationTransaction, tenantId: string, provider: string, identity: boolean) => {
     const context = options.contextIn(transaction, tenantId);
     if (context.tenantId !== tenantId) fail("denied", "原配置事务租户不符");
-    const config = await transaction.tenantIntegrationConfig.findUnique({ where: { tenantId_capability_provider: { tenantId, capability: "payment", provider } } });
+    const config = await readTenantIntegrationConfig(transaction, { tenantId, capability: "payment", provider });
     if (!config) return;
     for (const binding of await context.store.paymentIntegrations.configurationBindings(config.id)) {
       const usage = await options.sources.usageIn(context, binding);

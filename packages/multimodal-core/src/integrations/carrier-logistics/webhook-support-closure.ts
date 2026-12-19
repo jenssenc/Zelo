@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 只给原MM20返回获权工单的关闭事实。真实原比较、修复因果和受托财务来源独立，工单状态仍由MM20办理。 */
 import { z } from "zod";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -5,7 +6,7 @@ import { CoreEventEnvelopeSchema, CoreEventIdSchema } from "@rental-os/core-cont
 import { parseAutomationJson, type StoredAutomationEvent } from "@rental-os/platform-server/automation";
 import { MultimodalError } from "../../contracts";
 import { Id, Revision } from "../../enterprise-contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { CommunicationContext, CommunicationSources } from "../../communications/ports";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import type { CarrierWebhookOperatorContext } from "../carrier-webhook-management/ports";
@@ -69,8 +70,7 @@ export function createCarrierWebhookSupportClosure<Native extends CarrierSourceN
       const causalRepair = async (original: Original, repair: z.infer<typeof Repair>) => {
         if ([original.commission.issueOperationId, original.commission.responseOperationId, original.support.creationOperationId].includes(repair.operationId)
           || repair.eventId === original.delivery.eventId) return;
-        const rows = await read(async () => await native.$queryRaw<EventRow[]>`SELECT id, tenantId, coreId, state, handoff, receiptReference, fingerprint, envelope
-          FROM automation_events WHERE tenantId=${tenantId} AND id IN (${original.delivery.eventId},${repair.eventId}) LIMIT 3`);
+        const rows = await read(async () => await readMultimodalPlatformFact<EventRow[]>(native, "integrations.carrier_logistics.webhook_support_closure.1", [tenantId, original.delivery.eventId, repair.eventId]));
         if (rows.length !== 2) return;
         const source = recorded(rows.find(row => row.id === original.delivery.eventId), tenantId, original.delivery.eventId, original.commission.issueOperationId);
         const next = recorded(rows.find(row => row.id === repair.eventId), tenantId, repair.eventId, repair.operationId);

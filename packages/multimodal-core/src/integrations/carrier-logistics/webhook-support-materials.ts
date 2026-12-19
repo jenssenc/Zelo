@@ -1,10 +1,12 @@
 /** 原工单首版的不可变投递材料，参加原MM20 Native；不自建操作账，不允许旧工单补挂或改挂。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import type { CarrierWebhookOperatorContext } from "../carrier-webhook-management/ports";
 import { fail } from "../carriers/rules";
 import { CarrierWebhookSupportBinding, type CarrierWebhookSupportIntakeBinding } from "./webhook-support-contracts";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 type Row = { operationId: string; supportId: string; initialRevision: bigint | number; fingerprint: string; body: unknown };
 export function createCarrierWebhookSupportMaterials<Native extends CarrierSourceNative>(writable: boolean) {
@@ -25,9 +27,9 @@ export function createCarrierWebhookSupportMaterials<Native extends CarrierSourc
   return {
     async readIn(current: CarrierWebhookOperatorContext<Native>, operationId: string) {
       assert(current);
-      const rows = await current.native.$queryRaw<Row[]>`SELECT creation_operation_id AS operationId,support_id AS supportId,
-        initial_revision AS initialRevision,request_sha256 AS fingerprint,body FROM multimodal_carrier_webhook_support_materials
-        WHERE tenant_id=${current.tenantId} AND creation_operation_id=${operationId} LIMIT 2`;
+      const rows = await current.native.$queryRaw<Row[]>(mmSql`SELECT creation_operation_id AS "operationId",support_id AS "supportId",
+        initial_revision AS "initialRevision",request_sha256 AS fingerprint,body FROM "multimodal_carrier_webhook_support_materials"
+        WHERE tenant_id=${current.tenantId} AND creation_operation_id=${operationId} LIMIT 2`);
       assert(current);
       if (rows.length > 1) return fail("state_conflict", "原工单材料创建号不唯一");
       return rows[0] && decode(rows[0]);
@@ -46,9 +48,9 @@ export function createCarrierWebhookSupportMaterials<Native extends CarrierSourc
         || original.receipt.communications.id !== initial.id || original.receipt.communications.revision !== 1
         || original.receipt.enterpriseId !== initial.enterpriseId)
         return fail("operation_conflict", "正式材料只能随原工单唯一创建收据保存");
-      const changed = await current.native.$executeRaw`INSERT INTO multimodal_carrier_webhook_support_materials
+      const changed = await current.native.$executeRaw(mmSql`INSERT INTO "multimodal_carrier_webhook_support_materials"
         (tenant_id,creation_operation_id,support_id,initial_revision,request_sha256,body)
-        VALUES (${current.tenantId},${value.creationOperationId},${value.supportId},${1},${fingerprint},${JSON.stringify(value)})`;
+        VALUES (${current.tenantId},${value.creationOperationId},${value.supportId},${1},${fingerprint},CAST(${JSON.stringify(value)} AS JSONB))`);
       assert(current, true);
       if (changed !== 1) return fail("state_conflict", "原工单材料未完整保存");
     }

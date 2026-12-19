@@ -3,7 +3,7 @@
   "kind": "fresh-install-only",
   "source": {
     "commit": "8ff0dd81f8df2d022a46c0c3bf9b8d13832adb3e",
-    "schema": "packages/rental-legacy-ai-data/prisma/schema.prisma",
+    "schema": "packages/ai-native-data/prisma/schema.prisma",
     "sha256": "874f53dfb556563d84eb2f1877c9df771a6fe904db979731c6acdd9590cf67bc"
   },
   "models": [

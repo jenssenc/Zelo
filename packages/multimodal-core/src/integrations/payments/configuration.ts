@@ -1,6 +1,6 @@
 /** 只读原配置及原CAS行锁；不解密、不调用runtimeConfig的DNS，也不声称该行锁覆盖提交后的发送。 */
 import { findTenantIntegrationProvider, paymentProviderSupportsCurrency } from "@rental-os/platform-contracts/tenant-integrations";
-import type { StoredTenantIntegration } from "@rental-os/platform-server/integration-store";
+import { listTenantIntegrationConfigs, readTenantIntegrationConfig, type StoredTenantIntegration } from "@rental-os/platform-server/integration-store";
 import type { TenantIntegrationService, TenantIntegrationRuntimeConfig, TenantIntegrationTestRevision } from "@rental-os/platform-server/tenant-integration";
 import { PaymentConfigurationChoice, type MerchantBinding } from "./contracts";
 import type { PaymentConfigurationAccess, PaymentIntegrationContext } from "./ports";
@@ -18,7 +18,9 @@ export function assertRuntimeBinding(config: TenantIntegrationRuntimeConfig, bin
 export class PaymentConfigurations<Native> {
   constructor(readonly integration: Pick<TenantIntegrationService, "assertEnabledInTransaction">, readonly access: PaymentConfigurationAccess<Native>) {}
   async catalogIn(context: PaymentIntegrationContext<Native>) {
-    const rows = await this.access.transaction(context.native).tenantIntegrationConfig.findMany({ where: { tenantId: context.tenantId, capability: "payment" } });
+    const rows = this.access.listConfigsIn
+      ? await this.access.listConfigsIn(context.native, context.tenantId)
+      : await listTenantIntegrationConfigs(this.access.transaction(context.native), { tenantId: context.tenantId, capability: "payment" });
     return rows.filter(row => ["alipay", "wechat_pay", "stripe"].includes(row.provider)).map(row => {
       const definition = findTenantIntegrationProvider("payment", row.provider as MerchantBinding["provider"]), values = settings(row.settings);
       return PaymentConfigurationChoice.parse({ id: row.id, provider: row.provider, version: row.updatedAt.toISOString(), enabled: row.enabled,
@@ -28,13 +30,15 @@ export class PaymentConfigurations<Native> {
     });
   }
   async currentIn(context: PaymentIntegrationContext<Native>, binding: MerchantBinding, requireLiveTest = true) {
-    const tx = this.access.transaction(context.native), row = await tx.tenantIntegrationConfig.findUnique({ where: { tenantId_capability_provider: { tenantId: context.tenantId, capability: "payment", provider: binding.provider } } });
+    const row = this.access.readConfigIn
+      ? await this.access.readConfigIn(context.native, context.tenantId, binding.provider)
+      : await readTenantIntegrationConfig(this.access.transaction(context.native), { tenantId: context.tenantId, capability: "payment", provider: binding.provider });
     if (!row || row.tenantId !== binding.tenantId || row.id !== binding.configurationId || row.updatedAt.toISOString() !== binding.configurationVersion) return fail("state_conflict", "当前底座配置与企业商户绑定版本不符");
     const definition = findTenantIntegrationProvider("payment", binding.provider), values = settings(row.settings);
     if (!definition || !paymentProviderSupportsCurrency(definition, "CNY")) fail("state_conflict", "原支付产品不支持本Core的CNY收款");
     if (text(values.appId) !== binding.appId || binding.provider === "wechat_pay" && text(values.mchid) !== binding.merchantId) fail("state_conflict", "配置应用或商户与企业签约身份不符");
     if (requireLiveTest && (!row.lastTestAt || row.lastTestAt < row.updatedAt)) fail("state_conflict", "原配置尚无当前版本的真实连接测试");
-    await this.integration.assertEnabledInTransaction(tx, context.tenantId, "payment", binding.provider, { requireLiveTest, requireDefault: false, configRevision: privateConfigurationRevision(row) });
+    await this.integration.assertEnabledInTransaction(this.access.transaction(context.native), context.tenantId, "payment", binding.provider, { requireLiveTest, requireDefault: false, configRevision: privateConfigurationRevision(row) });
     return values;
   }
   /** 已验回调/查单落库前重核原私有CAS，验签完成与配置变更之间不能出现空隙。 */

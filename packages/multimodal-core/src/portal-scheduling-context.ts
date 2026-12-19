@@ -4,7 +4,7 @@ import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { assertAutomationTransaction, type AutomationIdentityReader, type AutomationIdentityTransaction } from "@rental-os/platform-server/automation";
 import { MultimodalError } from "./contracts";
-import { createMysqlMultimodalRepository, createMysqlMultimodalExecution, lockMultimodalTenant, type MultimodalSqlTransaction } from "./mysql";
+import { createPostgresMultimodalRepository, createPostgresMultimodalExecution, lockMultimodalTenant, type MultimodalSqlTransaction } from "./postgres";
 import type { MultimodalAccess } from "./service";
 import type { PortalContext } from "./portal/ports";
 import type { ScheduledPublishingPurpose } from "./portal/scheduled-publishing/ports";
@@ -13,7 +13,7 @@ export function createPortalSchedulingContext<Native extends MultimodalSqlTransa
   identities: AutomationIdentityReader<Native>;
   accessForUser(native: Native, user: SystemUserRow, purpose: "business" | "original_receipt",
     audience: "operator", permission: "portal:read" | "portal:publish"): Promise<MultimodalAccess & { principal: CorePrincipal }>;
-  original: Pick<Parameters<typeof createMysqlMultimodalExecution<Native>>[1], "audit" | "event" | "publishingEvent">;
+  original: Pick<Parameters<typeof createPostgresMultimodalExecution<Native>>[1], "audit" | "event" | "publishingEvent">;
 }) {
   return async function withContextIn<T>(native: Native, user: SystemUserRow, purpose: ScheduledPublishingPurpose,
     work: (context: PortalContext) => Promise<T>): Promise<T> {
@@ -22,7 +22,7 @@ export function createPortalSchedulingContext<Native extends MultimodalSqlTransa
     const actor = { tenantId: user.tenantId, userId: user.id }, writable = purpose === "execute";
     const permission = purpose === "read_original_result" ? "portal:read" : "portal:publish";
     const currentAccess = async () => {
-      const currentUser = await input.identities.findUserByIdInMysqlTransaction(actor.userId, native);
+      const currentUser = await input.identities.findUserByIdInPostgresTransaction(actor.userId, native);
       if (!currentUser || currentUser.id !== actor.userId || currentUser.tenantId !== actor.tenantId
         || user.id !== actor.userId || user.tenantId !== actor.tenantId) throw new MultimodalError("denied", "原发布者账号或租户已变化");
       const access = await input.accessForUser(native, currentUser,
@@ -36,7 +36,7 @@ export function createPortalSchedulingContext<Native extends MultimodalSqlTransa
     };
     const access = await currentAccess(), principal = access.principal, fingerprint = requestFingerprint(access);
     await lockMultimodalTenant(native, actor.tenantId, writable);
-    const store = createMysqlMultimodalRepository(native, actor.tenantId, writable, {
+    const store = createPostgresMultimodalRepository(native, actor.tenantId, writable, {
       audit: receipt => input.original.audit(native, receipt),
       append: event => {
         if (!input.original.event) throw new MultimodalError("state_conflict", "原内容消息参加者未装配");

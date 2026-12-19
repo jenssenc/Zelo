@@ -2536,5 +2536,16 @@
       "outputIndex": 219,
       "outputSha256": "e58d59a971aec170d828813980c5d4537ac7ff94502d4281b022c5c823c4fd9f"
     }
-  ]
+  ],
+  "postgresBaseline": {
+    "baseCommit": "de40b45d4b8088fd5c2ed9d9ae6f131c1559ed92",
+    "schema": {
+      "file": "prisma-public/schema.prisma",
+      "sha256": "6576f1c843fdef4068fad22adcdb3c59b1b06cad677dc2d5d6274e913c872072"
+    },
+    "migration": {
+      "file": "prisma-public/20261219000000-pg-initial.sql",
+      "sha256": "163ec517537ec038858f1d44f260380010728e097644f14fc9e0cf341572d29c"
+    }
+  }
 }

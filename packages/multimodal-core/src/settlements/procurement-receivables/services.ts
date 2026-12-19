@@ -1,7 +1,7 @@
 /** 唯一工厂复用原执行器、仓储和Native；acceptedIn由中心接原委托权威，供应商fee分支同事务消费。 */
 import { MultimodalError } from "../../contracts";
 import { financeContext } from "../../finance-sources";
-import { multimodalNative, type MultimodalSqlTransaction } from "../../mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../../postgres";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
 import type { BillingStore } from "../../billing/ports";
 import type { MultimodalBillingService } from "../../billing/service";
@@ -50,4 +50,3 @@ export function createProcurementReceivableServices(options: ProcurementReceivab
   return { procurementReceivable: service, procurementReceivableFeeIn: (store, access, enterpriseId, source) =>
     service.feeIn(financeContext(store, access).principal, store, access, enterpriseId, source) };
 }
-

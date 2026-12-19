@@ -5,7 +5,7 @@ import { ContentTransition } from "../workspace/ContentTransition";
 import { useLocale } from "../../app/locale";
 import { WorkspaceHeaderScope } from "../workspace/WorkspaceHeader";
 
-export function Tabs(props: TabsProps) {
+export function Tabs({ activationMode, ...props }: TabsProps & { activationMode?: "automatic" | "manual" }) {
   const { t, locale } = useLocale();
   const listId = useId();
   const { items: originalItems = [], activeKey, defaultActiveKey, onChange, className, style, destroyOnHidden } = props;
@@ -50,7 +50,8 @@ export function Tabs(props: TabsProps) {
   const change = (key: string) => { setInternal(key); setVisited(previous => new Set([...previous, key])); onChange?.(key); };
   // Editable, vertical and custom tab bars keep their existing behavior until Arc provides matching capabilities.
   if (!compatible) return <AntTabs {...props} onChange={change} items={items.map(item => ({ ...item, children: <WorkspaceHeaderScope active={item.key === selected}>{item.children}</WorkspaceHeaderScope> }))} className={classes} />;
-  return <ArcTabs value={selected} onValueChange={change} className={classes} style={style}>
+  // Route tabs may require an explicit activation: restoring focus after a cancelled leave must not navigate again.
+  return <ArcTabs value={selected} onValueChange={change} activationMode={activationMode} className={classes} style={style}>
     <TabsList id={listId} aria-label={props["aria-label"] ?? "Tabs"}>{items.map(item => <TabsTrigger key={item.key} value={item.key} disabled={item.disabled}>{item.label}</TabsTrigger>)}</TabsList>
     {items.map(item => {
       if (item.children == null) return null;

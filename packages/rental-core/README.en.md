@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Core Version](https://img.shields.io/badge/Core-0.2.1-0F766E.svg)](https://github.com/JinPen-G/Zelo-rental-core/releases/tag/v0.2.1)
 [![Zelo Base](https://img.shields.io/badge/Zelo%20Base-%3E%3D0.2.0%20%3C0.3.0-2563EB.svg)](https://github.com/JinPen-G/Zelo)
-[![Contract](https://img.shields.io/badge/Contract-%3E%3D0.1.1%20%3C0.2.0-7C3AED.svg)](core.manifest.json)
+[![Contract](https://img.shields.io/badge/Contract-%3E%3D0.1.1%20%3C0.2.0-7C3AED.svg)](src/manifest.ts)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12-339933.svg)](package.json)
 [![Topic: zelo-core](https://img.shields.io/badge/GitHub%20Topic-zelo--core-111827.svg)](https://github.com/topics/zelo-core)
 
@@ -27,11 +27,11 @@ Rental Core enforces two-tier tenant and workspace (`rental-workspace`) isolatio
 
 | Domain | Capabilities Covered | Module Guide |
 | --- | --- | --- |
-| **Catalog, Assets & Inventory** | Item/kit catalog, serialized & quantity inventory, asset status history, stock operations & disposition recovery, media assets | [Catalog Admin](admin/catalog/README.md) · [Core Facts Repo](src/mysql-core-facts.ts) |
+| **Catalog, Assets & Inventory** | Item/kit catalog, serialized & quantity inventory, asset status history, stock operations & disposition recovery, media assets | [Catalog Admin](admin/catalog/README.md) · [Core Facts Repo](src/postgres-core-facts.ts) |
 | **Pricing, Promotions & Capacity** | Time/usage/tiered/capped pricing strategies, frozen price snapshots, discount plans, coupons, add-on services & business calendars | [Commercial Admin](admin/commercial/README.md) · [Pricing Engine](src/pricing.ts) |
 | **Quotes, Orders & Fulfillment** | Immutable quote snapshots, order confirmation & merchant delegation, allocation & reassignment, pickup/return/extension/exchange workflows, maintenance work orders | [Orders Admin](admin/orders/README.md) · [Work Orders](admin/work-orders/README.md) |
 | **Memberships & Enterprise Accounts** | Tenant-shared customer master, personal membership plans & rewards, registration/qualification reviews, corporate credit & monthly settlement, enterprise portal & approval handoffs | [Membership Admin](admin/membership/README.md) · [Enterprise Portal SDK](clients/enterprise-portal/README.md) |
-| **Finance & Payment Reconciliation** | Order bills, refundable deposits & pre-authorizations, staff offline payment recording/confirmation, payment/refund webhooks, batch reconciliation & variance resolution | [Reconciliation Admin](admin/payment-reconciliation/README.md) · [Payment Runtime](src/mysql-payment-runtime.ts) |
+| **Finance & Payment Reconciliation** | Order bills, refundable deposits & pre-authorizations, staff offline payment recording/confirmation, payment/refund webhooks, batch reconciliation & variance resolution | [Reconciliation Admin](admin/payment-reconciliation/README.md) · [Payment Runtime](src/postgres-payment-runtime.ts) |
 | **Category, Rules & Channel Governance** | Workspace category version adoption, capability governance, store opening readiness setup, fulfillment locations, storefront & WeChat Mini Program channels | [Governance Admin](admin/governance/README.md) · [Channels](admin/channels/README.md) · [Setup](admin/setup/README.md) |
 | **Operations Workbench & Client SDKs** | Operational overview, analytics reports & CSV export; ships reusable client SDKs for storefront, enterprise portal, and customer/staff WeChat Mini Programs | [Operations Admin](admin/operations/README.md) · [Client SDKs](#repository-structure--module-guide) |
 | **Optional AI Native & MCP** | Zero AI required for standard business flows; when enabled, shares Zelo's unified Model Gateway, approval linkage, original-receipt reconciliation & governed MCP | [AI Business Sources](src/application-ai-sources.ts) · [AI Assistant UI](admin/assistant/README.md) |
@@ -45,21 +45,25 @@ Rental Core owns only rental domain logic, raw SQL migrations, HTTP controllers,
 ```mermaid
 flowchart TD
     Base["Zelo Platform Base (platform-api / platform-admin / core-host)"] --> Contract["@rental-os/core-contracts"]
-    Contract --> Rental["Zelo Rental Core (core.manifest.json)"]
+    Contract --> Rental["Zelo Rental Core (src/manifest.ts)"]
     Rental --> Domain["Domain Services & HTTP Controllers (src/)"]
     Rental --> Data["Isolated Rental Schema & SQL Migrations (prisma/)"]
     Rental --> AdminUI["Admin UI Contributions (admin/)"]
     Rental --> Clients["Multi-Channel Client SDKs (clients/ · Storefront / Portal / Mini Programs)"]
 ```
 
-### Current Release & Compatibility Matrix
+<a id="current-release--compatibility-matrix"></a>
+
+### Published Release Compatibility History
+
+The following matrix retains the published `v0.2.1` package from independent commit `bff93e81afbc9eb4d7e3b578cb26bb571393584f`. Its original MySQL 8.4 environment is archived. Current monorepo development requires PostgreSQL 17 and Rental data `0.2.0`; see the [package declaration](package.json) and [data integration](prisma/README.md). Historical release tests do not validate the current PostgreSQL source.
 
 | Item | Current Value / Requirement | Notes |
 | --- | --- | --- |
 | **Core ID / Version** | `rental` · `0.2.1` | Standard package in the [v0.2.1 release](https://github.com/JinPen-G/Zelo-rental-core/releases/tag/v0.2.1) |
 | **Compatible Zelo Base** | `>=0.2.0 <0.3.0` | Release API/Web images have been paired with [Zelo `0.2.2`](https://github.com/JinPen-G/Zelo/releases/tag/v0.2.2) |
 | **Core Contract Range** | `>=0.1.1 <0.2.0` | Validated via `@rental-os/core-contracts` |
-| **Runtime Requirements** | Node.js `>=22.12.0 <25.0.0` · MySQL 8.4 | Matches the Zelo platform base |
+| **Runtime Requirements** | Node.js `>=22.12.0 <25.0.0` · MySQL 8.4 (archived) | Original published environment |
 | **Data Version & Migrations** | `dataVersion: 0.1.1` (2 raw SQL migrations) | Initial rental schema + `0.1.13` 6-table exchange workflow; see [Data Upgrade Notes](prisma/README.md#迁移与历史) |
 | **Discovery Topic** | `zelo-core` | Discoverable directly inside Zelo `/platform/core-packages` |
 | **License** | MIT License | [LICENSE](LICENSE) |
@@ -78,14 +82,14 @@ The changes cover transaction-bound quote configuration checks, client order-cre
 
 ## Quick Installation & Discovery
 
-Package staging, deployment registration, tenant grants, and member assignments are managed cleanly in Zelo without editing base source code. See [CORE_GUIDE.md](CORE_GUIDE.md) and Zelo's [5-Step Core Integration Guide](https://github.com/JinPen-G/Zelo/blob/main/README.en.md#integrate-your-business-core-in-5-steps).
+Package staging, deployment registration, tenant grants, and member assignments are managed cleanly in Zelo without editing base source code. See [Core Integration Guide](../core-contracts/README.md) and Zelo's [5-Step Core Integration Guide](https://github.com/JinPen-G/Zelo/blob/main/README.en.md#integrate-your-business-core-in-5-steps).
 
 ### Option 1: Online Discovery via Zelo Admin Console
 
 1. Boot a compatible [Zelo Zero-Core Base](https://github.com/JinPen-G/Zelo/blob/main/README.en.md#3-option-a-run-the-pure-zero-core-base-recommended) and sign in as SaaS admin.
 2. Open **`/platform/core-packages` → Discover Cores**, search `rental`, or enter `JinPen-G/Zelo-rental-core`.
 3. Inspect the pinned manifest, compatibility range, and release SHA-256 digest, then stage the candidate package. If discovery reports a repository identity mismatch, download the same version, verify its digest, and use the local-package entry.
-4. Follow the [Rental Standalone API Host Guide](workspace/apps/rental-api/README.md) to check the deployment lock, applicable migrations, and runtime requirements. Existing mixed databases require a separate migration bridge.
+4. Follow the [Rental Standalone API Host Guide](../../apps/rental-api/README.md) to check the deployment lock, applicable migrations, and runtime requirements. Existing mixed databases require a separate migration bridge.
 5. Grant `rental` to target tenants in `/platform/core-access`, then assign members and domain roles in `/settings/member-cores`.
 
 ### Option 2: CLI Release Inspection
@@ -126,41 +130,43 @@ npm run lint -w @rental-os/rental-core
 
 ### Preparing a Standalone Dev Workspace
 
-Use two fixed Git commits and the framework checkout's pinned Node dependencies. Choose a framework commit that contains the dual-repository tool. Run [the workspace entry point](tools/prepare-workspace.cjs) from this repository:
+This section preserves the independent source workflow pinned to `0dc7ec61e7f3bd758f873c6eb75ad14a89f25853`. Current development uses `packages/rental-core` and the [root monorepo commands](../../README.zh-CN.md#同仓开发-rental-与-crm). Historical workspace paths and source snapshots do not describe the current package directory.
+
+Use two fixed Git commits and the framework checkout's pinned Node dependencies. Choose a framework commit that contains the dual-repository tool. Run [the workspace entry point](https://github.com/JinPen-G/Zelo-rental-core/blob/0dc7ec61e7f3bd758f873c6eb75ad14a89f25853/tools/prepare-workspace.cjs) from this repository:
 
 ```sh
 node tools/prepare-workspace.cjs --framework-repo "<base-checkout>" --repository https://github.com/JinPen-G/Nativark --framework-commit "<full-base-sha>" --core-commit "<full-rental-sha>" --profile domain --out "<new-archive-path>"
 ```
 
-Use full 40-character commit SHAs. Development does not require a tag. Portable releases use the corresponding version tag. [The source layout](rental.source.json) owns the domain package; `host` adds the [API](workspace/apps/rental-api/README.md), [admin](workspace/apps/rental-admin), and [Web session package](workspace/packages/web-client/src/index.ts); `full` adds the [website](workspace/apps/tenant-website), [enterprise portal](workspace/apps/enterprise-portal), and [customer](workspace/apps/miniprogram) and [staff](workspace/apps/staff-miniprogram) mini-programs. For a new development database, select `--fresh-ai`, or `--fresh-ai --mcp` for the 23-migration data plan. Existing databases cannot switch to these initial migration chains. MCP business routes require the original authorization owners. Missing independent source is reported rather than filled from old Zelo paths.
+Use full 40-character commit SHAs. Development does not require a tag. Portable releases use the corresponding version tag. [The source layout](https://github.com/JinPen-G/Zelo-rental-core/blob/0dc7ec61e7f3bd758f873c6eb75ad14a89f25853/rental.source.json) owns the domain package; `host` adds the [API](../../apps/rental-api/README.md), [admin](../../apps/rental-admin), and [Web session package](../web-client/src/index.ts); `full` adds the [website](../../apps/tenant-website), [enterprise portal](../../apps/enterprise-portal), and [customer](../../apps/miniprogram) and [staff](../../apps/staff-miniprogram) mini-programs. For a new development database, select `--fresh-ai`, or `--fresh-ai --mcp` for the 23-migration data plan. Existing databases cannot switch to these initial migration chains. MCP business routes require the original authorization owners. Missing independent source is reported rather than filled from old Zelo paths.
 
 After unpacking, run `npm ci` and `npm run check:types`. Run `npm run check:core` after editing the Core. The archive's `development.workspace.json` records both commits, file origins, generated entries, and SHA-256 digests.
 
-This repository owns the legacy Shared and AI compatibility sources under `workspace/packages/{shared,ai-native-server,ai-native-admin,ai-native-data}`. Each `compatibility` entry in [the source layout](rental.source.json) pins the original Zelo commit, directory, and file-set digest. Preparation rejects missing or changed bytes. Ordinary profiles select Shared, the original admin package, and required data readers; the legacy server requires explicit AI selection. These snapshots preserve the original exports and behavior without automatically adopting a newer public SDK.
+This repository owns the legacy Shared and AI compatibility sources under `workspace/packages/{shared,ai-native-server,ai-native-admin,ai-native-data}`. Each `compatibility` entry in [the source layout](https://github.com/JinPen-G/Zelo-rental-core/blob/0dc7ec61e7f3bd758f873c6eb75ad14a89f25853/rental.source.json) pins the original Zelo commit, directory, and file-set digest. Preparation rejects missing or changed bytes. Ordinary profiles select Shared, the original admin package, and required data readers; the legacy server requires explicit AI selection. These snapshots preserve the original exports and behavior without automatically adopting a newer public SDK.
 
 The explicit public-retention profile builds the public server `0.2.1` from the same pinned Zelo source for `rental-ai-adapters`, while the original host resolves the independent `0.1.0` snapshot. Fresh public AI data also comes from pinned Zelo source; the legacy data package `0.1.1` retains its original readers and migration history. Update a snapshot together with its consumers, source digest, and dependency pins. Preserve historical SQL and receipts. This layout requires a Zelo tool commit supporting the `compatibility` role; older tools reject it.
 
 In the `full` profile, build the four clients with `npm run build:tenant-website`, `npm run build:enterprise-portal`, `npm run build:miniprogram`, and `npm run build:staff-miniprogram`. The website and portal also expose `dev:tenant-website` and `dev:enterprise-portal`. Their original build prerequisites and deployment-lock checks still apply.
 
-[Independent development CI](.github/workflows/development-ci.yml) uses the Zelo commit pinned in the workflow to compile the ordinary API, admin UI, and four clients for the current Rental commit. Its report records both source revisions, the dependency lock, and compiled digests. It is development evidence; a release still needs pinned versions, a deployment lock, and runtime artifacts.
+[Independent development CI](https://github.com/JinPen-G/Zelo-rental-core/blob/0dc7ec61e7f3bd758f873c6eb75ad14a89f25853/.github/workflows/development-ci.yml) uses the Zelo commit pinned in the workflow to compile the ordinary API, admin UI, and four clients for the current Rental commit. Its report records both source revisions, the dependency lock, and compiled digests. It is development evidence; a release still needs pinned versions, a deployment lock, and runtime artifacts.
 
-To run the ordinary API locally, use the pinned Zelo `--development` tool to prepare the [runtime bundle](workspace/apps/rental-api/README.md#固定双仓普通开发运行包). Initialize and start it against a dedicated new MySQL database. It cannot upgrade an existing installation or pass the production release gate. Prepare the admin UI and clients from the same pair of source commits.
+To run the ordinary API locally, use the pinned Zelo `--development` tool to prepare the [runtime bundle](../../apps/rental-api/README.md#固定双仓普通开发运行包). That fixed historical bundle uses its original empty MySQL 8.4 database (archived); it does not establish a current PostgreSQL 17 bundle. It cannot upgrade an existing installation or pass the production release gate. Prepare the admin UI and clients from the same pair of source commits.
 
 #### Running the original Core regression tests
 
 Select `--profile full --with-tests` when preparing the workspace, using a pinned Zelo commit that supports the option. It is available only in development mode and adds the seven original [test files](test), the pinned framework's offline guard, and the Tickets example. Portal sources still come from this repository. Default development workspaces and releases exclude these tests.
 
-The `verification` section of the [source layout](rental.source.json) also declares [workspace/tests](workspace/tests) and [workspace/scripts](workspace/scripts). An explicit development workspace projects their original bytes from the pinned Rental commit to root `tests/` and `scripts/`, with per-file origins and hashes in `development.workspace.json`. These materials cannot replace framework build scripts or the offline guard and are not automatically added to test commands.
+The `verification` section of the [source layout](https://github.com/JinPen-G/Zelo-rental-core/blob/0dc7ec61e7f3bd758f873c6eb75ad14a89f25853/rental.source.json) also declares [workspace/tests](../../tests) and [workspace/scripts](../../scripts). An explicit development workspace projects their original bytes from the pinned Rental commit to root `tests/` and `scripts/`, with per-file origins and hashes in `development.workspace.json`. These materials cannot replace framework build scripts or the offline guard and are not automatically added to test commands.
 
 The migrated material includes business regression tests, fixtures, and historical operations scripts. Check each entry's required helpers, host, and database before running it; inclusion alone does not establish that it is ready to run. Entries tied to the complete historical composition remain available at Zelo `46db0945dee92ac916f7265e95948943fc8b641d`. Current quote, financial, enterprise, and approval regressions continue to target the independent host rather than relying on historical results.
 
-After extraction, prepare the matching selected Prisma Client following the [host build guide](workspace/apps/rental-api/README.md), run `npm run build`, then `npm run test:rental`. This runs the four compiled-output suites followed by the two legacy suites in sequence. The stages are also available as `test:rental:dist` and `test:rental:legacy`. Original assertions cover buffered responses, page exports, payment callbacks, original-result access after revocation, and legacy grant adoption, using offline row fixtures without database or provider connections.
+After extraction, prepare the matching selected Prisma Client following the [host build guide](../../apps/rental-api/README.md), run `npm run build`, then `npm run test:rental`. This runs the four compiled-output suites followed by the two legacy suites in sequence. The stages are also available as `test:rental:dist` and `test:rental:legacy`. Original assertions cover buffered responses, page exports, payment callbacks, original-result access after revocation, and legacy grant adoption, using offline row fixtures without database or provider connections.
 
 Both legacy suites own `output/.tmp/rental-lead-participants`, validate its identity, and remove it on exit; they refuse an existing directory. Do not run them concurrently. Workspace preparation only includes the materials and does not run tests, install dependencies, or migrate a database. The source and suite list are recorded in `development.workspace.json.verification`.
 
 #### Rental and Tickets example
 
-Use `--profile multi-core` with a pinned Zelo commit that supports it. The workspace takes the [dual-Core API](workspace/apps/example-multi-core-api/README.md) and [admin host](workspace/apps/example-multi-core-admin/README.md) from this repository and the Tickets example package from Zelo. Use one deployment lock and the corresponding standard packages for both hosts. This profile covers ordinary development; the legacy dual-Core AI host and its original tests remain at the pinned historical revision below.
+Use `--profile multi-core` with a pinned Zelo commit that supports it. The workspace takes the [dual-Core API](../../apps/example-multi-core-api/README.md) and [admin host](../../apps/example-multi-core-admin/README.md) from this repository and the Tickets example package from Zelo. Use one deployment lock and the corresponding standard packages for both hosts. This profile covers ordinary development; the legacy dual-Core AI host and its original tests remain at the pinned historical revision below.
 
 #### Historical host and client checks
 
@@ -208,7 +214,7 @@ Zelo-rental-core/
 ├── CORE_GUIDE.md               # Generated 5-step integration & AI coding agent guide
 ├── package.json                # @rental-os/rental-core package definition & fine-grained subpath exports
 ├── prisma/                     # Isolated rental Prisma schema & raw SQL migration chain
-├── src/                        # Domain services, MySQL repositories, HTTP controllers, OpenAPI & package factory
+├── src/                        # Domain services, PostgreSQL repositories, HTTP controllers, OpenAPI & package factory
 ├── admin/                      # Admin UI page contributions (catalog, orders, commercial, membership, workbench, AI, etc.)
 ├── clients/                    # Multi-channel SDKs (storefront, enterprise portal, customer & staff WeChat Mini Programs)
 └── test/                       # Offline contract, legacy access preparation, and adoption regression tests
@@ -266,5 +272,5 @@ Rental Core serves as the **first official blueprint** showing how a rich vertic
 ## License & Contributing
 
 - **License**: Original source code and documentation are released under the **[MIT License](LICENSE)**, allowing free commercial use, modification, and distribution with notice retention. Third-party UI archive references preserve their upstream licenses.
-- **Contributing**: Issues and Pull Requests improving Rental Core are welcome! For platform-base discussions or building a new Core, visit **[JinPen-G/Zelo](https://github.com/JinPen-G/Zelo)** or follow the developer and AI agent workflow in [CORE_GUIDE.md](CORE_GUIDE.md).
+- **Contributing**: Issues and Pull Requests improving Rental Core are welcome! For platform-base discussions or building a new Core, visit **[JinPen-G/Zelo](https://github.com/JinPen-G/Zelo)** or follow the developer and AI agent workflow in [Core Integration Guide](../core-contracts/README.md).
 - **Companion Repositories**: [Zelo Platform Base](https://github.com/JinPen-G/Zelo) · [Zelo Marketing Website](https://github.com/JinPen-G/Zelo-website)

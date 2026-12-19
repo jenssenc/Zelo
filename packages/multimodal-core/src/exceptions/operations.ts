@@ -1,10 +1,12 @@
 /** 异常独立收据与全域操作索引参加同一Native；原号读取只核历史，不重做业务或新建事务。 */
 import { MultimodalError } from "../contracts";
 import { EnterpriseSchema, Id, type Enterprise } from "../enterprise-contracts";
-import type { MultimodalSqlTransaction } from "../mysql";
+import type { MultimodalSqlTransaction } from "../postgres";
 import { decodeMultimodalOperationIndex, saveMultimodalOperationIndex, type MultimodalOperationIndexRow } from "../operation-index";
 import { ExceptionsReceiptSchema } from "./contracts";
 import type { StoredExceptionsReceipt } from "./ports";
+import { multimodalSql as mmSql } from "../postgres-sql";
+
 
 export interface ExceptionReceiptMetadata {
   actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown; exceptionResult: unknown;
@@ -51,15 +53,15 @@ export function decodeIndependentExceptionReceipt(tenantId: string, operationId:
 
 export async function readExceptionOperation(tx: MultimodalSqlTransaction, tenantId: string, operationId: string) {
   Id.parse(operationId);
-  const rows = await tx.$queryRaw<ExceptionOperationRow[]>`SELECT original.tenant_id AS operationTenantId,original.operation_id AS operationId,
-    original.actor_id AS actorId,original.request_sha256 AS fingerprint,original.enterprise_id AS enterpriseId,
-    original.enterprise_snapshot AS result,original.storage_kind AS storageKind,
-    receipt.tenant_id AS exceptionTenantId,receipt.operation_id AS exceptionOperationId,receipt.enterprise_id AS exceptionEnterpriseId,
-    receipt.order_id AS exceptionOrderId,receipt.action AS exceptionAction,receipt.schema_version AS exceptionSchemaVersion,
-    receipt.result_json AS exceptionResult
-    FROM multimodal_operation_index original LEFT JOIN multimodal_exception_receipts receipt
+  const rows = await tx.$queryRaw<ExceptionOperationRow[]>(mmSql`SELECT original.tenant_id AS "operationTenantId",original.operation_id AS "operationId",
+    original.actor_id AS "actorId",original.request_sha256 AS fingerprint,original.enterprise_id AS "enterpriseId",
+    original.enterprise_snapshot AS result,original.storage_kind AS "storageKind",
+    receipt.tenant_id AS "exceptionTenantId",receipt.operation_id AS "exceptionOperationId",receipt.enterprise_id AS "exceptionEnterpriseId",
+    receipt.order_id AS "exceptionOrderId",receipt.action AS "exceptionAction",receipt.schema_version AS "exceptionSchemaVersion",
+    receipt.result_json AS "exceptionResult"
+    FROM "multimodal_operation_index" original LEFT JOIN "multimodal_exception_receipts" receipt
       ON receipt.tenant_id=original.tenant_id AND receipt.operation_id=original.operation_id
-    WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`;
+    WHERE original.tenant_id=${tenantId} AND original.operation_id=${operationId}`);
   if (rows.length > 1) conflict("原异常操作号重复");
   if (!rows.length) return { status: "absent" } as const;
   const receipt = decodeIndependentExceptionReceipt(tenantId, operationId, rows[0]);
@@ -74,8 +76,8 @@ export async function saveIndependentExceptionReceipt(tx: MultimodalSqlTransacti
     result: enterprise, exceptionResult: receipt });
   await saveMultimodalOperationIndex(tx, tenantId, "exceptions", { operationId: value.operationId,
     actorId, fingerprint, enterpriseId: value.enterpriseId, enterprise });
-  const saved = await tx.$executeRaw`INSERT INTO multimodal_exception_receipts
+  const saved = await tx.$executeRaw(mmSql`INSERT INTO "multimodal_exception_receipts"
     (tenant_id,operation_id,enterprise_id,order_id,action,schema_version,result_json)
-    VALUES (${tenantId},${value.operationId},${value.enterpriseId},${value.orderId},${value.action},${1},${JSON.stringify(receipt)})`;
+    VALUES (${tenantId},${value.operationId},${value.enterpriseId},${value.orderId},${value.action},${1},CAST(${JSON.stringify(receipt)} AS JSONB))`);
   if (saved !== 1) conflict("异常独立收据未完整保存");
 }

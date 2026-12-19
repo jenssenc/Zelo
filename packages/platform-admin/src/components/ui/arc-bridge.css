@@ -161,7 +161,11 @@
 .rental-arc-drawer > div:nth-child(2) { flex: 1; }
 [data-rental-arc-drawer][data-side="right"] { border-radius: var(--radius-panel) 0 0 var(--radius-panel); }
 [data-rental-arc-drawer][data-side="left"] { border-radius: 0 var(--radius-panel) var(--radius-panel) 0; }
-[data-selected="true"][role="menuitem"] { color: var(--accent-strong); background: var(--accent-subtle); }
+[data-selected="true"][role="menuitem"] { color: var(--foreground); background: var(--ux-selected); }
+/* Keep the native indicator and keyboard ring. The moving fill and first paint use the same gray. */
+[role="radiogroup"] > [role="radio"][data-card][data-checked]:not([aria-disabled="true"]),
+[data-rental-radio-group] > div > span[aria-hidden="true"],
+[data-rental-radio-group] > div:not([data-ready]) > label:has(input:checked) { background: var(--surface-muted); }
 .arc-form-field { display: block; width: 100%; }
 .arc-form-field > div { gap: 0; }
 .arc-form-field > div > label:empty { display: none; }
@@ -437,3 +441,19 @@
 .arc-collapse-header { display: flex; align-items: center; }
 .arc-collapse-header > button { flex: 1; min-width: 0; }
 .arc-collapse-extra { flex: 0 0 auto; margin-inline-start: var(--space-3); }
+
+.app-frame-stage[data-tenant-console] .rental-tabs {
+  --rental-choice-text-selected: var(--rental-shell-foreground);
+  --rental-choice-text: var(--rental-shell-secondary);
+}
+.app-frame-stage[data-tenant-console] .rental-tabs [role="tab"][data-state="active"] { font-weight: 600; }
+
+/* Route views keep the original tabs keyboard handling and sliding selection. */
+.app-frame-stage[data-tenant-console] .page-toolbar-view .rental-tabs-navigation {
+  & > [data-overflow] { background: transparent; border: none; border-radius: 0; }
+  & [role="tablist"] { padding: 0; gap: 26px; }
+  & [role="tab"] { min-width: 0; padding: 0; min-height: 36px; font-size: 14px; }
+  & [role="tab"] > span[aria-hidden="true"] {
+    inset: auto 0 0; height: 2px; background: var(--rental-sidebar-selected-ink); border: none; border-radius: 1px; box-shadow: none;
+  }
+}

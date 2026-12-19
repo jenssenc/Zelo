@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { EnterpriseSchema, Id, MultimodalError, PlatformId } from "../contracts";
 import { BillingMoney } from "../billing/contracts";
-import type { MultimodalSqlTransaction } from "../mysql";
+import type { MultimodalSqlTransaction } from "../postgres";
+import { multimodalSql as mmSql } from "../postgres-sql";
 import type { ReportingAccess, ReportingSources, ReportingStore } from "../reporting/ports";
 import { ReportReference, type ReportReference as Reference } from "../reporting/contracts";
 import { AdjustCharge, ChargeAdjustmentSchema, ChargeSchema, PostChargeAdjustment, SetDeductibleTax, SettlementResultSchema, type Charge, type ChargeAdjustment } from "./contracts";
@@ -68,15 +69,15 @@ function chargeHistoryReaders<Store extends SettlementStore | ReportingStore, Ac
   const history = async (store: Store, access: Access, value: Charge, native: MultimodalSqlTransaction) => {
     const entries: HistoryEntry[] = [], seen = new Set<string>(); let total: number | undefined;
     for (let offset = 0; ; offset += 100) {
-      const rows = await native.$queryRaw<Array<{ operationId: string | null; total: number | bigint }>>`
-        WITH history AS (SELECT operation_id FROM multimodal_operations
+      const rows = await native.$queryRaw<Array<{ operationId: string | null; total: number | bigint }>>(mmSql`
+        WITH history AS (SELECT operation_id FROM "multimodal_operations"
           WHERE tenant_id=${access.tenantId} AND enterprise_id=${value.enterpriseId} AND settlement_result IS NOT NULL
-          AND JSON_UNQUOTE(JSON_EXTRACT(settlement_result,'$.kind'))='charge'
-          AND JSON_UNQUOTE(JSON_EXTRACT(settlement_result,'$.value.id'))=${value.id})
-        SELECT page.operation_id AS operationId,totals.total
-        FROM (SELECT COUNT(*) AS total FROM history) totals
+          AND COALESCE((settlement_result #>> '{kind}'), jsonb_typeof((settlement_result #> '{kind}')))='charge'
+          AND COALESCE((settlement_result #>> '{value,id}'), jsonb_typeof((settlement_result #> '{value,id}')))=${value.id})
+        SELECT page.operation_id AS "operationId",totals.total
+        FROM (SELECT COUNT(*)::int AS total FROM history) totals
         LEFT JOIN (SELECT operation_id FROM history ORDER BY operation_id LIMIT 100 OFFSET ${offset}) page ON TRUE
-        ORDER BY page.operation_id`;
+        ORDER BY page.operation_id`);
       if (!rows.length) settlementConflict("费用历史缺少同范围总数");
       const count = Number(rows[0].total), ids = rows.flatMap(row => row.operationId === null ? [] : [Id.parse(row.operationId)]);
       if (!Number.isSafeInteger(count) || count < 0 || total !== undefined && count !== total || rows.some(row => Number(row.total) !== count)

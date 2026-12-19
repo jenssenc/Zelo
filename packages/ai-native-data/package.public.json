@@ -1,6 +1,6 @@
 {
   "name": "@rental-os/ai-native-data",
-  "version": "0.2.17",
+  "version": "0.2.25",
   "private": true,
   "license": "MIT",
   "type": "commonjs",
@@ -12,13 +12,13 @@
     ".": { "types": "./dist/public-data.d.ts", "default": "./dist/public-data.js" },
     "./public-data": { "types": "./dist/public-data.d.ts", "default": "./dist/public-data.js" },
     "./public-data-package": { "types": "./dist/public-data-package.d.ts", "default": "./dist/public-data-package.js" },
-    "./public-mysql-data": { "types": "./dist/public-mysql-data.d.ts", "default": "./dist/public-mysql-data.js" },
+    "./public-postgres-data": { "types": "./dist/public-postgres-data.d.ts", "default": "./dist/public-postgres-data.js" },
     "./public-data-admission": { "types": "./dist/public-data-admission.d.ts", "default": "./dist/public-data-admission.js" }
   },
   "typesVersions": { "*": {
     "public-data": ["dist/public-data.d.ts"],
     "public-data-package": ["dist/public-data-package.d.ts"],
-    "public-mysql-data": ["dist/public-mysql-data.d.ts"],
+    "public-postgres-data": ["dist/public-postgres-data.d.ts"],
     "public-data-admission": ["dist/public-data-admission.d.ts"]
   } },
   "dependencies": {

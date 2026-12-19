@@ -14,7 +14,7 @@ export async function bootstrapTickets(select: (lock: ReturnType<typeof CoreDepl
   const lock = CoreDeploymentLockSchema.parse(JSON.parse(readFileSync(process.env.CORE_DEPLOYMENT_LOCK, "utf8")));
   if (lock.platform.versions.node !== process.versions.node || lock.platform.versions.contract !== CORE_CONTRACT_VERSION)
     throw new Error(`工单部署锁须与当前 Node ${process.versions.node} 和 Core 合同 ${CORE_CONTRACT_VERSION} 一致`);
-  process.env.PLATFORM_DATA_SOURCE = "mysql";
+  process.env.PLATFORM_DATA_SOURCE = "postgresql";
   const port = Number(process.env.API_PORT ?? 3000);
   const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
   if (!Number.isSafeInteger(trustProxyHops) || trustProxyHops < 0) throw new Error("TRUST_PROXY_HOPS 须为非负整数");

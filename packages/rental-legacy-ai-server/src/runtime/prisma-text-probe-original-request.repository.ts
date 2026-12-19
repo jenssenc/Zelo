@@ -249,7 +249,7 @@ export class PrismaTextProbeOriginalRequestRepository implements TextCapabilityP
         try {
           await holdAiTaskDeploymentAdmission(tx, 'new_work');
           await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${access.owner.scopeId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE scopeId = ${access.owner.scopeId} AND sceneCode = ${TEXT_PROBE_SCENE} AND sceneVersion = ${this.sceneVersion} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE "scopeId" = ${access.owner.scopeId} AND "sceneCode" = ${TEXT_PROBE_SCENE} AND "sceneVersion" = ${this.sceneVersion} FOR UPDATE`);
           const locked = await tx.aiTaskPlanPolicy.findFirst({ where: { scopeId: access.owner.scopeId, sceneCode: TEXT_PROBE_SCENE, sceneVersion: this.sceneVersion } });
           if (!locked || !locked.enabled || locked.revision !== access.policy.revision || locked.expiresAt.toISOString() !== access.policy.expiresAt
             || locked.scopeId !== access.owner.scopeId || locked.sceneCode !== TEXT_PROBE_SCENE || locked.sceneVersion !== this.sceneVersion

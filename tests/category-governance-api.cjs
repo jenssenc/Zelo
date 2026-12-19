@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 
-module.exports = async function categoryGovernanceApi({ request, token, tenantToken, mysqlQuery }) {
+module.exports = async function categoryGovernanceApi({ request, token, tenantToken, postgresQuery }) {
   const base = "/api/platform/rental-categories";
   const call = async (method, suffix, body, status = 200) => {
     const result = await request(method, base + suffix, body, token);
@@ -72,14 +72,14 @@ module.exports = async function categoryGovernanceApi({ request, token, tenantTo
   assert.ok(!(await call("GET", "/camera/candidates/tenant_002/upgrade")).some((v) => v.id === draft.id));
   // Dedicated test DB only. The existing token must reflect revoked action rights.
   try {
-    mysqlQuery("DELETE rp FROM RolePermission rp JOIN Permission p ON p.id=rp.permissionId WHERE rp.roleId='role_saas_admin' AND p.code IN ('system:rental-category:edit','system:rental-category:publish','system:rental-category:opening','system:rental-category:audit');");
+    postgresQuery(`DELETE FROM "RolePermission" rp USING "Permission" p WHERE p.id = rp."permissionId" AND rp."roleId" = 'role_saas_admin' AND p.code IN ('system:rental-category:edit','system:rental-category:publish','system:rental-category:opening','system:rental-category:audit');`);
     await call("GET", "/camera");
     await call("POST", "/camera/drafts", { sourceVersionId: source.id, versionLabel: "denied-v3", reason: "仅查看不可编辑" }, 403);
     await call("POST", `/camera/versions/${draft.id}/publish`, payload, 403);
     await call("PUT", "/camera/opening-policy", { expectedRevision: after.openingRevision, scope: "stopped", tenantIds: [], reason: "仅查看不可停用" }, 403);
     await call("GET", "/camera/audits", undefined, 403);
   } finally {
-    mysqlQuery("INSERT IGNORE INTO RolePermission (roleId,permissionId) SELECT 'role_saas_admin',id FROM Permission WHERE code IN ('system:rental-category:edit','system:rental-category:publish','system:rental-category:opening','system:rental-category:audit');");
+    postgresQuery(`INSERT INTO "RolePermission" ("roleId","permissionId") SELECT 'role_saas_admin',id FROM "Permission" WHERE code IN ('system:rental-category:edit','system:rental-category:publish','system:rental-category:opening','system:rental-category:audit') ON CONFLICT ("roleId","permissionId") DO NOTHING;`);
   }
   await call("PUT", "/camera/opening-policy", { expectedRevision: after.openingRevision, scope: "stopped", tenantIds: [], reason: "验证停止新开通" });
   const blocked = await request("POST", "/api/platform/tenants/tenant_001/workspaces", { code: "governance-blocked", name: "测试停用", categoryCode: "camera" }, token);

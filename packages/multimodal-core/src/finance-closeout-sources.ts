@@ -2,7 +2,7 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "./contracts";
 import { financeContext, type createMultimodalFinanceSources } from "./finance-sources";
-import { multimodalNative } from "./mysql";
+import { multimodalNative } from "./postgres";
 import type { MultimodalRepository } from "./service";
 import { OrderSchema } from "./orders/contracts";
 import type { MultimodalOrdersService } from "./orders/service";
@@ -14,13 +14,13 @@ import type { SettlementSources } from "./settlements/ports";
 import type { DirectCostBasisService } from "./settlements/direct-cost-basis/service";
 import { createCloseoutRefundParticipant } from "./settlements/closeout-refunds/service";
 import type { CloseoutRefundOptions } from "./settlements/closeout-refunds/ports";
-import { MysqlCloseoutRefundCandidates } from "./settlements/closeout-refunds/mysql";
+import { PostgresCloseoutRefundCandidates } from "./settlements/closeout-refunds/postgres";
 import { createCloseoutCostBasisParticipant } from "./settlements/closeout-cost-bases/service";
-import { MysqlCloseoutCostBasisCandidates } from "./settlements/closeout-cost-bases/mysql";
+import { PostgresCloseoutCostBasisCandidates } from "./settlements/closeout-cost-bases/postgres";
 import { createCloseoutClaimParticipant } from "./settlements/closeout-claims/service";
 import type { CloseoutClaimOptions } from "./settlements/closeout-claims/ports";
 import type { ClaimFinanceInput } from "./settlements/claim-finance";
-import type { MultimodalSqlTransaction } from "./mysql";
+import type { MultimodalSqlTransaction } from "./postgres";
 import { createServiceContractFulfillmentSource } from "./settlements/service-fulfillment";
 
 interface CloseoutSourceOptions {
@@ -42,14 +42,14 @@ export function createMultimodalCloseoutSource(options: CloseoutSourceOptions): 
       const context = financeContext(input.store, input.access);
       if (multimodalNative(context.store) !== native) throw new MultimodalError("denied", "结单退款须使用原Native");
       return { native, tenantId: input.access.tenantId, store: input.store,
-        candidates: new MysqlCloseoutRefundCandidates(native, input.access.tenantId), applications: context.store.refundApplications };
+        candidates: new PostgresCloseoutRefundCandidates(native, input.access.tenantId), applications: context.store.refundApplications };
     } });
   const costs = createCloseoutCostBasisParticipant({ runner: options.runner, costBasis: options.costBasis, principalIn, nativeIn,
     async repositoriesIn(input, native) {
       const context = financeContext(input.store, input.access);
       if (multimodalNative(context.store) !== native) throw new MultimodalError("denied", "结单成本须使用原Native");
       return { native, tenantId: input.access.tenantId, store: input.store,
-        candidates: new MysqlCloseoutCostBasisCandidates(native, input.access.tenantId), bases: context.store.directCostBasis };
+        candidates: new PostgresCloseoutCostBasisCandidates(native, input.access.tenantId), bases: context.store.directCostBasis };
     } });
   const claims = createCloseoutClaimParticipant({ runner: options.runner, nativeIn,
     exceptions: options.exceptions, claimFinance: options.claimFinance,

@@ -3,7 +3,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { MultimodalError } from "../contracts";
 import { contractFeeReductions, fixedTotalQuantityChange } from "../billing/contract-line-pricing";
 import { procurementCommissionsIn } from "../finance-procurement-scope";
-import { acceptedProcurementLineIn, assertProcurementCommissionIn, originalProcurementAcceptanceIn } from "../finance-procurement-sources";
+import { acceptedProcurementLineIn, assertProcurementCommissionIn, originalProcurementAcceptanceIn, procurementFeeIn } from "../finance-procurement-sources";
 import { financialProjectSnapshot } from "../finance-payment-sources";
 import { effectiveOrderAllocations } from "../orders/contract-obligations";
 import { projectSnapshot } from "../orders/project-rules";

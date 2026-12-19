@@ -7,7 +7,7 @@ import type { CarrierContext } from "../carriers/ports";
 import { fail } from "../carriers/rules";
 import { OutboundDomainResult, OutboundResultSnapshot } from "./contracts";
 import type { OutboundResultOptions } from "./ports";
-import { MysqlCarrierOutboundResultRepository } from "./mysql";
+import { PostgresCarrierOutboundResultRepository } from "./postgres";
 import { outboundResultBasisIn } from "./basis";
 import { originalReceiptIndexIn } from "./receipts";
 import { createOutboundRequests } from "./requests";
@@ -15,7 +15,7 @@ import { createCarrierOutboundResultReader } from "./reader";
 const terminal = (state: string) => state === "completed" || state === "rejected";
 export function createCarrierOutboundResults<Native extends AutomationTransaction>(options: OutboundResultOptions<Native>) {
   const repository = (context: CarrierContext<Native>, write: boolean) => {
-    const result = options.repositoryIn?.(context, write) ?? new MysqlCarrierOutboundResultRepository(context.native, context.tenantId, write);
+    const result = options.repositoryIn?.(context, write) ?? new PostgresCarrierOutboundResultRepository(context.native, context.tenantId, write);
     if (result.native !== context.native || result.tenantId !== context.tenantId || "$transaction" in context.native) return fail("denied", "出站结果仓储必须属于同一原Native");
     return result;
   };

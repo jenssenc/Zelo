@@ -4,7 +4,7 @@ import type { BillingStore } from "../../billing/ports";
 import type { MultimodalBillingService } from "../../billing/service";
 import type { MultimodalOrdersService } from "../../orders/service";
 import type { MultimodalTransportPlansService } from "../../transport-plans/service";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { MultimodalAccess, MultimodalRepository } from "../../service";
 import type { BusinessReference } from "../contracts";
 import type { SettlementContext, SettlementContextRunner } from "../context";

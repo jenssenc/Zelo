@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 普通operator的标准Webhook历史：整窗逐委托核权后才释放原页/总数/水位。
  * 原服务历史、企业范围及Native不替换；委托号只作入窗读权依据，不过滤窗口或定义关闭材料。 */
 import { z } from "zod";
@@ -6,7 +7,7 @@ import { getRequestIdentity } from "@rental-os/platform-server/request-identity"
 import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import type { ServiceIdentityLease } from "@rental-os/core-contracts/service-identities";
 import { serviceClock } from "@rental-os/platform-server/service-identities";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { CommissionSchema, PlanRecordSchema } from "../../transport-plans/contracts";
 import type { MultimodalTransportPlansService } from "../../transport-plans/service";
 import { fail } from "../carriers/rules";
@@ -149,11 +150,7 @@ export function createCarrierWebhookOperatorHistoryReader<Native extends Carrier
       if (previous !== undefined && previous !== hash) return fail("revision_conflict", "原连接企业读取范围变化");
       scopeProofs.set(version, hash);
     };
-    const windowIn = () => native.$queryRaw<unknown[]>`SELECT d.id,d.tenantId,d.connectionId,d.targetVersion,d.eventId,d.createdAt,
-      e.fingerprint AS eventFingerprint,e.receiptReference AS sourceReceiptReference,e.state AS sourceState
-      FROM webhook_deliveries d LEFT JOIN automation_events e ON e.tenantId=d.tenantId AND e.id=d.eventId
-      WHERE d.tenantId=${principal.tenantId} AND d.connectionId=${request.connectionId} AND d.createdAt>=${from} AND d.createdAt<${cutoff}
-      ORDER BY d.createdAt,d.id LIMIT 1001`;
+    const windowIn = () => readMultimodalPlatformFact<unknown[]>(native, "integrations.carrier_logistics.webhook_history_operator.1", [principal.tenantId, request.connectionId, from, cutoff]);
     const known: Array<{ request: ReturnType<typeof CarrierWebhookManagementRequest.parse>; event: CoreEventEnvelope; fingerprint: string }> = [];
     const matched = new Map<string, string>(), authorityProofs = new Map<string, string>();
     let finishing = false;

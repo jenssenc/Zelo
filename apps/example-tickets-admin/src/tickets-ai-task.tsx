@@ -11,6 +11,7 @@ import { ActionButton, ConfirmAction } from "@rental-os/platform-admin/ui";
 import type { TicketAiRouteState } from "@rental-os/example-tickets-core";
 import { TicketsAiDebug } from "./tickets-ai-debug";
 import { TicketsAiOriginalUsage } from "./tickets-ai-observation";
+import { captureTicketsTaskChange } from "./tickets-task-changes";
 
 const journalSchema = z.object({ version: z.literal(1), operationId: z.string().uuid(), inputRef: z.string().uuid().optional(),
   taskId: z.string().uuid().optional(), runId: z.string().uuid().optional(),
@@ -71,6 +72,7 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
   async function readOriginal() {
     let saved = reference.current;
     if (!saved) return;
+    const changed = captureTicketsTaskChange(runtime, current());
     const next: Snapshot = {}, prepared = await consume("originalInput", { operationId: saved.operationId });
     if (prepared.binding) {
       next.binding = original(prepared.binding);
@@ -82,6 +84,7 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
       if (next.task.state === "observed") {
         const task = next.task.task;
         if (saved.taskId && saved.taskId !== task.taskId || saved.runId && saved.runId !== task.runId) throw new Error("原任务引用已变化");
+        if (saved.attempted === "createTask") changed();
         saved = { ...saved, taskId: task.taskId, runId: task.runId, attempted: saved.attempted === "createTask" ? undefined : saved.attempted }; save(saved);
         next.result = await consume("result", { taskId: task.taskId });
         if (next.result.taskId !== task.taskId || next.result.runId !== task.runId || next.result.ticketId !== ticketId
@@ -94,6 +97,7 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
             || saved.attempted === "decide" && next.approval.decision
             || (saved.attempted === "execute" || saved.attempted === "observeInterrupted") && !next.result.taskReconciliationRequired
               && next.result.step.status !== "pending" && next.result.step.status !== "running") {
+            changed();
             saved = { ...saved, attempted: undefined }; save(saved);
           }
         }
@@ -120,13 +124,20 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
   }
   // 恢复只读取当前身份下的原引用；StrictMode重复读取也不会产生业务动作。
   useEffect(() => { if (reference.current) void run(readOriginal).catch(() => undefined); }, [generation]);
-  const write = (action: NonNullable<Journal["attempted"]>, work: () => Promise<unknown>) => run(async () => {
+  const write = (action: NonNullable<Journal["attempted"]>, work: (changed: () => void) => Promise<unknown>) => run(async () => {
     if (!live.current.host.canAccess("example-tickets", permission) || reference.current?.attempted || storageFailure)
       throw new Error("请先核对原结果和当前权限");
     const saved = reference.current;
     if (!saved) throw new Error("缺少原操作引用");
+    const changed = captureTicketsTaskChange(runtime, current());
     save({ ...saved, attempted: action });
-    await work(); current();
+    try { await work(changed); }
+    catch (error) {
+      const status = (error as { response?: { status?: number } } | null)?.response?.status;
+      if (status === 403 || status === 409) changed();
+      throw error;
+    }
+    current();
     save({ ...reference.current!, attempted: undefined });
     await readOriginal();
   });
@@ -149,10 +160,12 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
   const decide = (decision: "approved" | "rejected") => {
     const proposal = snapshot.approval;
     if (!proposal || proposal.status !== "PENDING_CONFIRMATION") return Promise.reject(new Error("请重新读取原提案"));
-    return write("decide", async () => {
+    return write("decide", async changed => {
       const observed = await consume("decide", { taskId: proposal.taskId, proposalId: proposal.proposalId,
         proposalRevision: proposal.proposalRevision, reviewedPayloadHash: proposal.payloadHash, decision });
-      if (observed.decision?.decision !== decision) throw new Error("原决定尚未确认");
+      if (observed.taskId !== proposal.taskId || observed.proposalId !== proposal.proposalId || observed.decision?.decision !== decision)
+        throw new Error("原决定尚未确认");
+      changed();
     });
   };
   const disabled = busy || storageFailure || Boolean(journal?.attempted) || !host.canAccess("example-tickets", permission);
@@ -179,9 +192,10 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
       {ready && snapshot.binding && !journal.taskId && !journal.attempted && <>
         <p>{text("原工单已读取，创建任务后再准备批准。", "The original ticket was read. Create the task before preparing approval.")}</p>
         <ActionButton intent="create" label={text("创建工单任务", "Create ticket task")} disabled={disabled}
-          onAction={() => write("createTask", async () => {
+          onAction={() => write("createTask", async changed => {
             const observed = await consume("createTask", { inputRef: reference.current?.inputRef });
             if (observed.state !== "observed") throw new Error("原任务创建结果尚未确认");
+            changed();
           })} />
       </>}
       {ready && result && <>
@@ -191,8 +205,10 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
         {result.taskReconciliationRequired && <Alert type="warning" title={text("任务结果仍需核对", "Task result still needs reconciliation")}
           description={text("业务收据和任务资源分别核对；不要重新执行。", "The business receipt and task usage are checked separately. Do not execute again.")} />}
         {result.taskStatus === "queued" && !result.step && <ActionButton intent="review" label={text("准备批准提案", "Prepare approval")}
-          disabled={disabled || snapshot.availability?.state !== "available"} onAction={() => write("prepareApproval", async () => {
-            if ((await consume("prepareApproval", await taskCommand())).status === "NOT_OBSERVED") throw new Error("原提案尚未确认");
+          disabled={disabled || snapshot.availability?.state !== "available"} onAction={() => write("prepareApproval", async changed => {
+            const query = await taskCommand(), observed = await consume("prepareApproval", query);
+            if (observed.taskId !== query.taskId || observed.status === "NOT_OBSERVED") throw new Error("原提案尚未确认");
+            changed();
           })} />}
         {proposal && proposal.status !== "NOT_OBSERVED" && <>
           <p>{text("批准内容：开始处理", "Approval: start processing")}「{proposal.original.fact.subject}」</p>
@@ -213,11 +229,12 @@ export function TicketsAiTask({ ticketId, ticketRevision, state, renderStatus }:
             <ConfirmAction label={text("执行已批准动作", "Execute approved action")} prompt={text("按已批准的原工单版本开始处理？", "Start the ticket using the approved original revision?")}
               disabled={disabled || snapshot.availability?.state !== "available"} onConfirm={async () => {
                 let unavailable = false;
-                await write("execute", async () => {
+                await write("execute", async changed => {
                   const outcome = await consume("execute", await taskCommand());
                   // 明确的零步准入拒绝继续读取原状态；响应丢失/unknown仍保留原attempted防重。
                   if (outcome.status === "unavailable" && outcome.completedSteps === 0 && outcome.cleanupFailed === 0
                     && outcome.nextAction === "manual_handoff") { unavailable = true; return; }
+                  changed();
                   if (outcome.status !== "succeeded") throw new Error("请核对原任务结果");
                   await client.invalidateQueries({ queryKey, refetchType: "none" });
                 });

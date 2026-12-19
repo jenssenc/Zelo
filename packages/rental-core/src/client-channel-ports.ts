@@ -1,4 +1,4 @@
-/** Rental渠道的私有MySQL与公共服务参加者；生成模型只用于本适配，不进入Core公共合同。 */
+/** Rental渠道的私有PostgreSQL与公共服务参加者；生成模型只用于本适配，不进入Core公共合同。 */
 import type { PrismaClient } from "@prisma/client";
 import type { PlatformOperationLogService } from "@rental-os/platform-server/operation-log";
 import type { SecretBox } from "@rental-os/platform-server/secret-box";

@@ -1,5 +1,5 @@
 /** Rental报价/营销运行层所需的实际宿主能力。
- * MySQL视图仅供私有运行入口；会员、密文和外部短信仍由原所属服务裁定。
+ * PostgreSQL视图仅供私有运行入口；会员、密文和外部短信仍由原所属服务裁定。
  * 调用方原事务、当前范围与unknown原收据不可被默认实现替代。 */
 import type { Prisma } from "@prisma/client";
 import type { NotificationSmsResult, NotificationDeliveryQueryResult } from "@rental-os/platform-server/notification-delivery";

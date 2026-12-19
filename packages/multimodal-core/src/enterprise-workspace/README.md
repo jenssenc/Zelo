@@ -16,7 +16,7 @@
 
 ## 装配与核对
 
-专职监管人员从[监管工作台](../../admin/workplace-overview.tsx)直接核对当前获权范围内的说明事项、待复核数量及企业回复进度。[原报表服务](../reporting/service.ts)沿政府授权集合分批查询[既有监管记录](../reporting/mysql.ts)，逐项核实原业务读权再计数和分页，不输出附件或审批凭据。运营和监管兼任时默认运营入口，监管动作仍由原事项页核准。仅有监管权不能代企业办理。
+专职监管人员从[监管工作台](../../admin/workplace-overview.tsx)直接核对当前获权范围内的说明事项、待复核数量及企业回复进度。[原报表服务](../reporting/service.ts)沿政府授权集合分批查询[既有监管记录](../reporting/postgres.ts)，逐项核实原业务读权再计数和分页，不输出附件或审批凭据。运营和监管兼任时默认运营入口，监管动作仍由原事项页核准。仅有监管权不能代企业办理。
 
 - 在[服务端子域](../subdomains/registry.ts)登记 [enterpriseWorkspaceModule](module.ts)，由[原服务](../service.ts)使用同一 execution 调用 createWorkspaceServices 并提供 enterpriseWorkspace。原成员表与企业表通过同一 Native 读取，不增表或新权限。
 - [HTTP 汇总](../subdomains/http.ts)仅引入[浏览器安全合同](http.ts)中的 WORKSPACE_HTTP。原宿主安装控制器和服务提供者。岗位、企业资料和监管事项均要求后台身份且不缓存，范围与主体不由请求提交。

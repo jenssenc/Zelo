@@ -4,11 +4,11 @@
 
 ## 原来源与入口
 
-[createCarrierOutboundResults](service.ts) 返回原命令／事件准备、原结果生产、事件／命令读取和 automation 保留参加者。[createCarrierOutboundResultReader](reader.ts) 单独提供原请求及事件／命令结果读取，不要求业务执行器或注册生产参加者；完整生产者也复用同一读取实现。生产路径为原 automation prepare 固定请求 → 原派发标记 → 原动作和领域办理／收据 → [basis.ts](basis.ts) 的原作业与连接校验 → [mysql.ts](mysql.ts) 的不可变观察；读取路径为普通后台／服务身份先复核当前合同、委托与权限 → 原结果读取参加者 → 原请求／观察和原作业／收据。
+[createCarrierOutboundResults](service.ts) 返回原命令／事件准备、原结果生产、事件／命令读取和 automation 保留参加者。[createCarrierOutboundResultReader](reader.ts) 单独提供原请求及事件／命令结果读取，不要求业务执行器或注册生产参加者；完整生产者也复用同一读取实现。生产路径为原 automation prepare 固定请求 → 原派发标记 → 原动作和领域办理／收据 → [basis.ts](basis.ts) 的原作业与连接校验 → [postgres.ts](postgres.ts) 的不可变观察；读取路径为普通后台／服务身份先复核当前合同、委托与权限 → 原结果读取参加者 → 原请求／观察和原作业／收据。
 
 [createCarrierOutboundAssembly](assembly.ts) 经本目录 [index.ts](index.ts) 公开，将上述生产者与原动作参加者一次组合为固定实例。输入仍来自真实宿主权威、同 Native 来源、原领域办理／收据和静态适配器，不因装配入口存在而生成业务来源。返回值及安装要求见下方[成组装配](#成组装配)。
 
-只读工厂的 [OutboundResultReadOptions](ports.ts) 仅允许同 Native 仓储参加者，默认使用原 MySQL 仓储的只读模式。它返回六项运输查询读取及内部 `commandRequestIn`／`eventRequestIn` 恢复来源，不包含 `recordPreparedIn`、`applyResultIn` 或外发入口。缺观察或原操作索引继续缺失／待核，不从作业状态生成结果；独立读取不意味着原准备、业务执行或结果生产已接通。
+只读工厂的 [OutboundResultReadOptions](ports.ts) 仅允许同 Native 仓储参加者，默认使用原 PostgreSQL 仓储的只读模式。它返回六项运输查询读取及内部 `commandRequestIn`／`eventRequestIn` 恢复来源，不包含 `recordPreparedIn`、`applyResultIn` 或外发入口。缺观察或原操作索引继续缺失／待核，不从作业状态生成结果；独立读取不意味着原准备、业务执行或结果生产已接通。
 
 [createCarrierOutboundDomainReader](original-domain.ts) 补充 `domain.readOriginalIn` 的原命令结果来源。宿主以 `resolveIn` 提供同一 Native／原仓储／当前 operator 主体、真实合同或委托 anchor、原领域 family、动作与原请求 fingerprint；指纹须来自原领域的同主体、权限、目标和规范化输入，不能使用出站 requestDigest 或当前对象猜输入。本读取直接调用原 plans／project-plans／waybills／handovers／containers 的 operation、准确历史版本及唯一 operations 索引，逐对象沿原物流权威复核当前合同／受托段和连接的当前及历史 result 字段／历史起点。它只释放完整、不重复且最多100对象的原结果；缺源或超过门槛返回 undefined，其他合同对象拒绝，不按普通页面的获权过滤或明细分页裁剪收据。原命令目标须是收据内明确对象，或本次已核合同／委托的准确历史版本；合同级货物命令的 order 引用不要求复制订单到货物收据，也不能用第一条货物结果代替原目标。
 
@@ -35,9 +35,9 @@
 
 1. 原 `CarrierOutboundAuthority` 继续负责 `withCurrentAuthority` 和 `loadIn` 的当前身份、连接、对象、字段、批准和静态目标权限。构造本生产者时传入固定 `actionId/version`、原 `joinIn` 及原领域 `domain`。不能把本生产者再次作为 `domain.applyResultIn`，也不能以恒真来源替代原业务。
 2. 使用返回的 `composeAuthority(originalAuthority)` 一并安装 `recordPreparedIn` 和 `applyResultIn`，再传给原 `createCarrierAutomationParticipant`，避免只装结果写入而遗漏发送前原请求。首次准备沿原 prepare 事务保存命令或事件请求；同一原执行 Native 中完成业务与观察写入，任何异常必须由原执行边界整体回滚，不得捕获存储失败后仍提交原业务。
-3. `joinIn(native, tenantId, write)` 返回原 Core 锁内的同一 Native、同租户仓储；原 prepare 权威须允许此原请求登记参加该事务。默认使用 `MysqlCarrierOutboundResultRepository`；测试或已有宿主注入 `repositoryIn` 时仍强制同 Native／租户。没有根事务、连接池或内存生产回退。
+3. `joinIn(native, tenantId, write)` 返回原 Core 锁内的同一 Native、同租户仓储；原 prepare 权威须允许此原请求登记参加该事务。默认使用 `PostgresCarrierOutboundResultRepository`；测试或已有宿主注入 `repositoryIn` 时仍强制同 Native／租户。没有根事务、连接池或内存生产回退。
 4. 把 `outboundResultIn`、`outboundResultForIn`、`outboundRequestIn`、`commandResultsIn`、`commandResultIn`、`commandResultsForEventIn` 传给原 `CarrierLogisticsOptions` 或 `CarrierManagementHost.logistics`。原持久来源已经安装而业务执行参加者尚未就绪时，可用 `createCarrierOutboundResultReader<Native>()` 提供这六项读取，不能为构造查询填占位执行器。原消费者继续核当前连接、真实合同／委托、成员／服务身份与租约；本存储不授予历史读权。`PersistedOutboundResult` 唯一合同在本目录，旧 `carrier-logistics/outbound-evidence.ts` 保留兼容导出。关闭来源必须同时核事件与命令，遗漏命令参加者时继续待核。
-5. [schema.sql](schema.sql) 仅为正式迁移候选。中心负责迁移编号、登记、包清单、原宿主组合及实际执行授权。四张表分别保存原命令请求、原事件请求、固定结果关联和观察版本；准备及首次未知结果可能尚无本次出站的业务收据，因此不把 operationId 外键绑定成虚构的已完成业务，确定结果由写入和回读时的原索引检查保证。尚未安装的候选需整组采用，不执行历史请求回填。
+5. [schema.sql](../../../migrations/001-postgres-baseline.sql) 仅为正式迁移候选。中心负责迁移编号、登记、包清单、原宿主组合及实际执行授权。四张表分别保存原命令请求、原事件请求、固定结果关联和观察版本；准备及首次未知结果可能尚无本次出站的业务收据，因此不把 operationId 外键绑定成虚构的已完成业务，确定结果由写入和回读时的原索引检查保证。尚未安装的候选需整组采用，不执行历史请求回填。
 6. 将 `eventRetention`、`executionRetention` 加入原 automation 的保留参加者。只要原命令／事件请求或结果仍引用该事件／执行就阻止原清理器删其依据；本模块不启动清理器，也不删除原请求／观察或另行决定保留期限。该接点覆盖尚无结果的原请求。
 
 ## 成组装配
@@ -58,7 +58,7 @@
 
 ## 验证与剩余入口
 
-既有内存类型检查入口为本目录 [index.ts](index.ts) 与 `carrier-logistics/index.ts`。必要 stdin 冒烟使用实际 MySQL 仓储实现和内存 SQL 替身，经过原 automation 参加者，核 ACK 待核、同尝试迟来结果、终态重复去重、原业务索引缺失、换号／换尝试拒绝、持久消费者读取及原号缺写回恢复。没有新建测试脚本或运行器，未执行 SQL、启动 worker、访问厂商或创建临时环境。
+既有内存类型检查入口为本目录 [index.ts](index.ts) 与 `carrier-logistics/index.ts`。必要 stdin 冒烟使用实际 PostgreSQL 仓储实现和内存 SQL 替身，经过原 automation 参加者，核 ACK 待核、同尝试迟来结果、终态重复去重、原业务索引缺失、换号／换尝试拒绝、持久消费者读取及原号缺写回恢复。没有新建测试脚本或运行器，未执行 SQL、启动 worker、访问厂商或创建临时环境。
 
 成组入口的必要类型检查沿原工具及本 Core tsconfig；短 stdin 冒烟只核实际工厂组合、同一实例、已有准备回调保留、安装缺口、固定动作及缺来源拒绝。内存宿主替身只证明装配和异常传播，不证明真实领域执行、事务回滚或厂商结果；既有生产者行为证据按固定源码复用。
 

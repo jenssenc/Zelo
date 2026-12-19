@@ -6,7 +6,7 @@ import { EnterpriseMemberSchema, MultimodalError } from "../contracts";
 import { Id, type Enterprise } from "../enterprise-contracts";
 import type { MultimodalAccess, MultimodalExecution, MultimodalRepository } from "../service";
 import { ApplyStaff, StaffDecision, StaffInvitationProgress, StaffLookup, StaffPage, StaffQuery, StaffReceipt, StaffRequest, StaffView } from "./contracts";
-import type { StaffRepository } from "./mysql";
+import type { StaffRepository } from "./postgres";
 import { checkStaffUser, StaffPlatformAccess } from "./platform";
 import { CheckStaffAccess, PrepareAdministrator, StaffAccess, StaffNames, StaffMatch, StaffMatchResult, StaffHistoryQuery, StaffHistory, staffReadAreas } from "./contracts";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";

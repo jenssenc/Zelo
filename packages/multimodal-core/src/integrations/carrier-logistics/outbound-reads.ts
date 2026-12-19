@@ -1,6 +1,7 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 只读原carrier outbox、automation事件和AsyncJob；不领取、重试、调厂商或修改原结果。 */
 import { z } from "zod";
-import { sqltag as sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "../../postgres-sql";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CoreEventEnvelopeSchema } from "@rental-os/core-contracts/events";
 import { AutomationRuleDefinitionSchema } from "@rental-os/core-contracts/automation";
@@ -37,7 +38,7 @@ export function createCarrierOutboundReader<Native extends CarrierSourceNative>(
     assertLogisticsFields(connection, "logistics.result.read", ["result"]);
     assertLogisticsFields(version, "logistics.result.read", ["result"]);
     if ([connection, version].some(value => value.historyFrom && Date.parse(row.createdAt) < Date.parse(value.historyFrom))) return undefined;
-    const events = await context.native.$queryRaw<StoredAutomationEvent[]>`SELECT * FROM automation_events WHERE tenantId=${context.tenantId} AND id=${row.eventId}`;
+    const events = await readMultimodalPlatformFact<StoredAutomationEvent[]>(context.native, "integrations.carrier_logistics.outbound_reads.1", [context.tenantId, row.eventId]);
     if (events.length > 1) return fail("state_conflict", "原出站事件重复");
     if (!events.length) { basis.complete = false; return undefined; }
     const saved = events[0], event = CoreEventEnvelopeSchema.parse(parseAutomationJson(saved.envelope));
@@ -149,7 +150,7 @@ export function createCarrierOutboundReader<Native extends CarrierSourceNative>(
   };
   const evidenceIn = async (context: CarrierContext<Native>, connection: CarrierConnection, userId: string, input: unknown, serviceIdentityId?: string) => {
     const query = OutboundOriginalQuery.parse(input), current = await basis(context, connection, userId, query.anchor, serviceIdentityId);
-    const rows = await context.native.$queryRaw<Array<{ body: unknown }>>`SELECT body FROM multimodal_carrier_outbox WHERE tenant_id=${context.tenantId} AND connection_id=${connection.id} AND id=${query.outboxId}`;
+    const rows = await context.native.$queryRaw<Array<{ body: unknown }>>(sql`SELECT body FROM "multimodal_carrier_outbox" WHERE tenant_id=${context.tenantId} AND connection_id=${connection.id} AND id=${query.outboxId}`);
     if (rows.length > 1) return fail("state_conflict", "原出站索引重复");
     const row = rows.length === 1 ? CarrierOutbox.parse(rows[0].body) : undefined;
     if (row && row.id !== query.outboxId) return fail("state_conflict", "原出站索引不符");
@@ -162,7 +163,7 @@ export function createCarrierOutboundReader<Native extends CarrierSourceNative>(
       const query = OutboundQuery.parse(input), current = await basis(context, connection, userId, query.anchor, serviceIdentityId), now = await serviceClock(context.native), cutoffAt = query.cutoffAt ?? now.toISOString();
       if (Date.parse(cutoffAt) > now.getTime() || Date.parse(query.from) >= Date.parse(cutoffAt) || Date.parse(cutoffAt) - Date.parse(query.from) > 31 * 86400000
         || query.cursor && !query.cutoffAt) return fail("state_conflict", "出站历史须保留最多31日的原截止窗口");
-      const rows = await context.native.$queryRaw<Array<{ body: unknown }>>(sql`SELECT body FROM multimodal_carrier_outbox WHERE tenant_id=${context.tenantId}
+      const rows = await context.native.$queryRaw<Array<{ body: unknown }>>(sql`SELECT body FROM "multimodal_carrier_outbox" WHERE tenant_id=${context.tenantId}
         AND connection_id=${connection.id} AND created_at>=${new Date(query.from)} AND created_at<${new Date(cutoffAt)} ORDER BY created_at,id LIMIT 1001`);
       const values = [], scans = rows.slice(0, 1000).map(row => CarrierOutbox.parse(row.body));
       if (new Set(scans.map(row => row.id)).size !== scans.length || scans.some(row => Date.parse(row.createdAt) < Date.parse(query.from) || Date.parse(row.createdAt) >= Date.parse(cutoffAt)))

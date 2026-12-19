@@ -20,9 +20,9 @@
 - `procurementReceivableFeeIn(store, access, enterpriseId, source)`：仅供原中心 fee 的供应商应收分支，同一 Native 返回真实 `SettlementFeeFact`。采购方应付继续原生产者。
 - `receiptIn(principal, store, access, storedReceipt)`：核本 Native 独立原号、本人身份与不可变历史，根原号分派可直接调用，不再开启执行器。
 
-原仓储扩展名为 `procurementReceivables`，实现见 [Mysql仓储](mysql.ts)。需要中心将 [独立收据](operations.ts) 的 `procurement_receivable` 登记到统一 operation-index，并将 `decodeIndependentProcurementReceivableReceipt` 接根 LEFT JOIN／原号分派。缺登记明确拒绝；不写 legacy 宽表。核准记录、索引、独立收据及审计全在原 Native 内，写围栏保留原财务确认权限。
+原仓储扩展名为 `procurementReceivables`，实现见 [Postgres仓储](postgres.ts)。需要中心将 [独立收据](operations.ts) 的 `procurement_receivable` 登记到统一 operation-index，并将 `decodeIndependentProcurementReceivableReceipt` 接根 LEFT JOIN／原号分派。缺登记明确拒绝；不写 legacy 宽表。核准记录、索引、独立收据及审计全在原 Native 内，写围栏保留原财务确认权限。
 
-[两表候选](schema.sql) 只保存映射版本及独立收据，原接受版本外键指 `multimodal_plan_versions`；正式迁移号、根仓储／服务、HTTP总登记、宿主与资产由中心统一装配。
+[两表候选](../../../migrations/001-postgres-baseline.sql) 只保存映射版本及独立收据，原接受版本外键指 `multimodal_plan_versions`；正式迁移号、根仓储／服务、HTTP总登记、宿主与资产由中心统一装配。
 
 ## 配置、金额及原账
 
@@ -56,4 +56,3 @@
 固定父 b55ec383a90929151070c686a34b6bd0a7e2ef16 加本片。使用现有类型检查器及正式源码依赖，未生成 client/dist。实际服务内存冒烟已完成：原约定含税218、本企业固定规则100时金额保持218；核准／历史／原号→原费用准备确认→银行凭证核实→收款核销→账单提交→原开票税务读取。同Native、缺配置和缺独立存储登记的必要检查已做；首次夹具遗漏原预收资金源被拒，接入实际预收读取服务后同链通过。
 
 这些证据不表示真实委托生产者、SQL、HTTP、浏览器页面、渠道或整Core验收通过。最终固定摘要、源码检查终态及最小接点补丁见本专项原开发记录。
-

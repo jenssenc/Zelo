@@ -3,6 +3,7 @@ import { BusinessReference, CloseoutSchema, CloseoutViewSchema, FeeSourceReferen
   type Closeout, type CloseoutAdditionalFee, type CloseoutContractFees, type CloseoutFinancialReview as FinancialReview } from "../../src/settlements/contracts";
 import { Alert, Button, Table } from "@rental-os/platform-admin/core";
 import { DataTableMoney, FormSection, RecordFacts } from "@rental-os/platform-admin/ui";
+import { columnRole } from "../list-ui";
 import { closeoutDesks, SettlementStatus, useSettlementNavigation } from "./shared";
 import { useFinanceObserver } from "../directory-shared";
 import type { CloseoutLineSummary } from "../../src/settlements/contracts";

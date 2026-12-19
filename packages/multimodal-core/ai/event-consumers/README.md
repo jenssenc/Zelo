@@ -11,10 +11,10 @@
 | [contracts.ts](./contracts.ts) | 四类闭合场景、最小待办、稳定意图键、可回读的输入引用及受限成果；场景代码是待 MM21 发布的贡献，不表示已上线 |
 | [ports.ts](./ports.ts) | 同 Native 映射、原身份、首次启动、唯一意图、既有 Runner 与成果释放的具名窄口 |
 | [service.ts](./service.ts) | `MultimodalEventConsumerService.read/forMessage/readIn/resolveInputIn`；普通消息详情只交本人原收件 ID，监管页交原事项操作号；AI 关闭仍能读原待办 |
-| [mysql.ts](./mysql.ts) | `createMysqlEventRecords` 只读原 `automation_events` 和本人 `multimodal_message_recipients`；没有写入、扫描全用户或新表 |
-| [natives.ts](./natives.ts) | `createMysqlEventNatives` 从原 repository→Native 登记取准确 SQL／Automation 同一引用，异步前后核当前主体与范围 |
+| [postgres.ts](./postgres.ts) | `createPostgresEventRecords` 只读原 `automation_events` 和本人 `multimodal_message_recipients`；没有写入、扫描全用户或新表 |
+| [natives.ts](./natives.ts) | `createPostgresEventNatives` 从原 repository→Native 登记取准确 SQL／Automation 同一引用，异步前后核当前主体与范围 |
 | [receipt-sources.ts](./receipt-sources.ts) | 四类原收据与统一操作号元数据核验；元数据不充当业务结果，缺原正文或混域直接拒绝 |
-| [services.ts](./services.ts) | `createEventConsumerSources` 复用根原订单／客服／报表；`createMysqlEventConsumerServices` 组合原待办服务和同 Native 来源，无 Task／C06 前置 |
+| [services.ts](./services.ts) | `createEventConsumerSources` 复用根原订单／客服／报表；`createPostgresEventConsumerServices` 组合原待办服务和同 Native 来源，无 Task／C06 前置 |
 | [orders.ts](./orders.ts) | 需求、询价、已发布报价的当前复权和原收据投影 |
 | [governance.ts](./governance.ts) | 原客服治理的待接手/已负责投影；不给内部意见、附件或他人会话 |
 | [supervision.ts](./supervision.ts) | 原监管 case/event/收据与当前报告对象 ACL；目前无 MM20 事件时明确 `not_connected` |
@@ -47,7 +47,7 @@ MM20 来源沿 [events.ts](../../src/communications/events.ts)、[platform.ts](.
 
 ## 中心装配顺序
 
-1. 用 `createMysqlEventConsumerServices({ execution, core, clock? })` 传入原 `createMysqlMultimodalExecution` 和根已有 `MultimodalService`，一次组合本目录原待办服务、事件／收据来源及 `createMysqlEventNatives`。该工厂不创建根服务、仓储或事务，导入不调用业务。也可用 `createEventConsumerSources(core, natives)` 为原实例显式提供来源；报表引用沿根原 `authorizeReportIn` 和原共用下钻，普通与期间均核当前范围。普通 `forMessage` 使用本人原收件和 `assertMessage`；`readIn` 供同一原事务消费者，不能直接暴露给不受控请求。只需原普通业务和039准入，不以 Task／Runner／C06在线为普通待办前置。
+1. 用 `createPostgresEventConsumerServices({ execution, core, clock? })` 传入原 `createPostgresMultimodalExecution` 和根已有 `MultimodalService`，一次组合本目录原待办服务、事件／收据来源及 `createPostgresEventNatives`。该工厂不创建根服务、仓储或事务，导入不调用业务。也可用 `createEventConsumerSources(core, natives)` 为原实例显式提供来源；报表引用沿根原 `authorizeReportIn` 和原共用下钻，普通与期间均核当前范围。普通 `forMessage` 使用本人原收件和 `assertMessage`；`readIn` 供同一原事务消费者，不能直接暴露给不受控请求。只需原普通业务和039准入，不以 Task／Runner／C06在线为普通待办前置。
 2. MM21 从正式 `@rental-os/ai-native-server/public-tenant-task-authority` 绑定 operator/client 当前会话，提供 `EventTaskAuthority.withCurrent`。它须在整个回调前后核当前 Auth/Guard/ALS、Core 授予、场景发布、权益、预算/原范围。`create` 与 `read_original` 分开：AI 停用不等于恢复执行，也不自动删除当前仍有读权的原收据。这里强制同真实 user、tenant、audience，不从事件字段构造身份。
 3. 将 `createEventTaskSources` 的两项源权威传给正式 `@rental-os/ai-native-server/task-persistence` 的 `createPublicAiTaskPersistence`，使用**同一**严格 Task transaction boundary 与原 action authority。`assertCreationOpen` 在原 `multimodal_tenant_locks` 下跨 owner 查原 `ai_tasks`，防止两个成员对同一意图各开一条任务；再调用 `assertAnalysisIn` 参加 MM17/MM21 原唯一意图分配，当前对象再次复核。`registerActions` 必须登记此原 Task 的有限只读分析步骤，不允许 R1/R2/R3 业务写入混入本事件分析路径。
 4. `EventTaskFirstStart.enter` 由 MM21 原持久请求/动作节点或原自动化派发标记决定首次启动。必须先保存原派发状态，同 locator 后续包括中断和 unknown 均返回 `observe_only`。不存在 Task 行不是可重发证明；缺该端口直接 `not_connected`，不调用 create/Runner。成功创建仅代表 Task 元数据已保存。

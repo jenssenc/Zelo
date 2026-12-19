@@ -1,4 +1,4 @@
-/** 冻结检查/配货依据的私有MySQL读取视图；原完整身份、当前空间与可见条件由宿主供给。 */
+/** 冻结检查/配货依据的私有PostgreSQL读取视图；原完整身份、当前空间与可见条件由宿主供给。 */
 import type { Prisma } from "@prisma/client";
 import type { RentalFactRequestContext } from "./fact-request-context";
 

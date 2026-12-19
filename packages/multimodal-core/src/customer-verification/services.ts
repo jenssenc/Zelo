@@ -2,9 +2,9 @@
 import type { CoreBusinessAuditInput } from "@rental-os/platform-core-host";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
-import { multimodalNative, type MultimodalSqlTransaction } from "../mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../postgres";
 import { CustomerVerificationService, type VerificationDependencies } from "./service";
-import { verificationRepository } from "./mysql";
+import { verificationRepository } from "./postgres";
 export interface VerificationContext extends Pick<VerificationDependencies,"execution"|"files"> {
   userIn(tx:MultimodalSqlTransaction,id:string):Promise<SystemUserRow|undefined>;
   auditIn(tx:MultimodalSqlTransaction,event:CoreBusinessAuditInput):Promise<void>;

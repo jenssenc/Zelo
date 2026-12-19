@@ -3,7 +3,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { CategoryPreparationPreview } from "./category-governance";
-import type { RentalIdempotencyStore } from "./mysql-idempotency";
+import type { RentalIdempotencyStore } from "./postgres-idempotency";
 import type { WorkspaceCapabilityService } from "./workspace-capabilities";
 import type { CapabilityHookRuntime } from "./capability-runtime";
 

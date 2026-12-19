@@ -1,6 +1,6 @@
 /** 连接既有目录和三组工具贡献；只供原发布/Runner选择，不向HTTP暴露任意invoke。 */
 import { createMultimodalAgentCatalog } from "../catalog/contribution";
-import { definitionTools } from "../catalog/tools";
+import { definitionTools, type CatalogTool } from "../catalog/tools";
 import { createCommonToolContribution } from "../common/contribution";
 import type { CommonToolIntegration } from "../common/ports";
 import { createFinanceSupervisionContribution } from "../finance-supervision/contribution";
@@ -16,7 +16,26 @@ export const OPERATOR_SCENES = {
   regulator: { sceneCode: "multimodal.regulator", ownerCode: "multimodal.agent.regulator", templateCode: "multimodal.template.regulator", title: "政府监管助手" },
   operator: { sceneCode: "multimodal.operator", ownerCode: "multimodal.agent.operator", templateCode: "multimodal.template.operator", title: "平台运营助手" }
 } as const;
-export function createOperatorToolContributions(input: { common?: CommonToolIntegration; transport?: TransportToolIntegration; finance?: FinanceSupervisionIntegration } = {}) {
+type Catalog = ReturnType<typeof createMultimodalAgentCatalog>;
+type Common = ReturnType<typeof createCommonToolContribution>;
+type Finance = ReturnType<typeof createFinanceSupervisionContribution>;
+type Transport = ReturnType<typeof createTransportContribution>;
+interface OperatorToolContributions {
+  readonly catalog: Catalog;
+  readonly common: Common | undefined;
+  readonly finance: Finance | undefined;
+  readonly transport: Transport | undefined;
+  forRole(raw: OperatorRole): {
+    spec: typeof OPERATOR_SCENES[OperatorRole];
+    template: Catalog["material"]["templates"][number];
+    definitions: Array<CatalogTool & { connected: boolean }>;
+    tools: Array<(Common | Finance | Transport)["tools"][number]>;
+    confirmations: Array<(Finance | Transport)["confirmations"][number]>;
+  };
+}
+export function createOperatorToolContributions(input: {
+  common?: CommonToolIntegration; transport?: TransportToolIntegration; finance?: FinanceSupervisionIntegration;
+} = {}): OperatorToolContributions {
   const catalog = createMultimodalAgentCatalog();
   const common = input.common ? createCommonToolContribution(input.common) : undefined;
   const finance = input.finance ? createFinanceSupervisionContribution(input.finance) : undefined;

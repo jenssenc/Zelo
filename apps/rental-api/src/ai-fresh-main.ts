@@ -7,19 +7,22 @@ import { readCorePackageOrdinaryFile } from "@rental-os/platform-core-host/core-
 import { FreshRentalAiSelection } from "./ai-fresh-selection";
 import { RENTAL_AI_EXTENSION_FILES } from "./ai-data-extension";
 import { createRentalAiHostModule } from "./ai-app.module";
-import type { RentalAiPlatformRetentionFactory } from "./ai-composition";
+import type { RentalAiPlatformRetentionFactory, RentalStandardConversations } from "./ai-composition";
 import { bootstrapFreshRentalComposition } from "./bootstrap";
 import { readFreshRentalClientObservation } from "./ai-installation-observation";
 
 const hostRoot = resolve(__dirname, "..");
 
-export function bootstrapFreshRentalAi(platformRetention?: RentalAiPlatformRetentionFactory) {
+/** Only first-party source can choose standard templates and original limits.
+ * Environment/request data cannot supply executable schemas or a new driver. */
+export function bootstrapFreshRentalAi(platformRetention?: RentalAiPlatformRetentionFactory,
+  standardConversations?: RentalStandardConversations) {
   return bootstrapFreshRentalComposition(async lock => {
     const publicAiDirectory = process.env.RENTAL_PUBLIC_AI_DATA_PACKAGE_DIR ?? "";
     if (!isAbsolute(publicAiDirectory)) throw new Error("新装须配置固定公共 AI 归档解包目录的绝对路径");
     const fresh = await readFreshRentalAiSelection(lock, publicAiDirectory);
     const base = fresh.base;
-    return { base, register: () => createRentalAiHostModule({ lock: base, fresh, platformRetention }) };
+    return { base, register: () => createRentalAiHostModule({ lock: base, fresh, platformRetention, standardConversations }) };
   });
 }
 

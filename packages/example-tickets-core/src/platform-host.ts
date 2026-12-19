@@ -5,14 +5,15 @@
  */
 import { isCoreVersionSupported, type CoreScopeRequest } from "@rental-os/core-contracts";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
+import { createPostgresCoreDeploymentAdmission } from "@rental-os/core-host/postgres-deployment-admission";
 import { TicketsService, type TicketExecutionRequest } from "./service";
 import { TicketError, TICKETS_CORE_ID, TICKETS_DATA_READABLE } from "./contracts";
 import { createTicketsServer } from "./server";
-import { createMysqlTicketsExecution, readTicketsRemoval } from "./mysql";
+import { createPostgresTicketsExecution, readTicketsRemoval } from "./postgres";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { PlatformCoreAccess, type PlatformCoreBusinessAudit, type PlatformCoreTransaction, type PlatformCoreUsers, type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 
 const hasPermission = (user: SystemUserRow, action: string) => user.permissions.includes("*")
@@ -66,12 +67,12 @@ export function composeTicketsPlatformHost<Tx extends PlatformCoreTransaction>(i
   deploymentForTransaction?: (transaction: Tx) => CoreDeploymentAvailability;
   /** 宿主显式选择原session＋当前账号联合读取；不改变主体锁或复权次数。 */
   principalObservation?: ConstructorParameters<typeof PlatformPrincipalAuthority<Tx>>[2];
-  /** 静态MySQL宿主选择；本组合在每次requireMember之前由principals.lock持原Tenant父锁。 */
-  memberRead?: "mysql_with_tenant_lock";
+  /** 静态PostgreSQL宿主选择；本组合在每次requireMember之前由principals.lock持原Tenant父锁。 */
+  memberRead?: "postgres_with_tenant_lock";
 }) {
   const principals = new TicketsPrincipalAuthority<Tx>(input.users, undefined, input.principalObservation);
   const access = new PlatformCoreAccess<Tx>(input.term, input.deployment, input.deploymentForTransaction, input.memberRead);
-  const execution = createMysqlTicketsExecution<Tx>(input.database, {
+  const execution = createPostgresTicketsExecution<Tx>(input.database, {
     async authorize(transaction, request) {
       const lease = await principals.lock(transaction, request.principal, request.principal.tenantId, request.assigneeId);
       const scope = { coreId: TICKETS_CORE_ID, tenantId: lease.principal.tenantId };
@@ -83,7 +84,15 @@ export function composeTicketsPlatformHost<Tx extends PlatformCoreTransaction>(i
           await access.requireMember(transaction, user, TICKETS_CORE_ID);
           await access.requireBusinessAdmission(transaction, TICKETS_CORE_ID);
           if (request.permission === "create") await access.requireNewBusiness(transaction, user.tenantId);
-        } else if (request.permission !== "read") throw new TicketError("denied", "原操作查询只允许工单读取权限");
+        } else if (request.purpose === "original_task_read") {
+          if (request.permission !== "read" || request.readOnly !== true || request.assigneeId)
+            throw new TicketError("denied", "原任务只允许核对当前工单读权");
+          await access.requireMemberRead(transaction, user, TICKETS_CORE_ID);
+          const admission = await createPostgresCoreDeploymentAdmission(transaction).readCurrent(TICKETS_CORE_ID);
+          if (admission.state !== "accepting" && admission.state !== "stopped") throw new Error("无法确认工单原任务读取准入");
+        } else if (request.purpose !== "original_receipt" || request.permission !== "read") {
+          throw new TicketError("denied", "原操作查询只允许工单读取权限");
+        }
         const binding = await access.binding(transaction, scope);
         if (!binding || !isCoreVersionSupported(binding.dataVersion, TICKETS_DATA_READABLE))
           throw new TicketError("denied", "工单Core原绑定数据版本不在当前实现可读范围");

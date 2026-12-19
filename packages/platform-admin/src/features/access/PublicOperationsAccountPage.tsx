@@ -4,15 +4,15 @@ import type { SaveSystemUserRequest, SystemRoleRow, SystemUserRow } from "@renta
 import { RoleScope } from "@rental-os/platform-contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Col, Row, Typography } from "antd";
-import { KeyRound, Mail, Pencil } from "lucide-react";
+import { KeyRound, LockKeyhole, Mail, Pencil } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLocale } from "../../app/locale";
 import { formSnapshotFingerprint } from "../../forms";
-import { InsightMetrics } from "../../components/InsightMetrics";
+import { ADMIN_DEFAULT_USER_AVATAR } from "../../app/userAvatar";
 import { QueryState } from "../../components/QueryState";
 import { SettingsWorkspace, type SettingsSection } from "../../components/settings/SettingsWorkspace";
-import { App, Button, CopyButton, DataTableRowActions, DataTableText, Drawer, Form, FormSection,
+import { App, Button, CardFacts, CopyButton, DataTableRowActions, DataTableStatus, DataTableText, Drawer, Form, FormSection,
   Input, ListFilters, ListSection, Result, SaveButton, Select, Switch, Table, useListFilter } from "../../components/ui";
 import { PlusOutlined } from "../../components/ui/icons";
 import { useAdminSession } from "../../runtime";
@@ -23,6 +23,13 @@ import accessStyles from "./TenantAccess.module.css";
 import { PublicMemberInvitations } from "./PublicMemberInvitations";
 
 type AccountForm = Omit<SaveSystemUserRequest, "roleIds"> & { roleId?: string };
+function listPhone(phone?: string) {
+  if (!phone) return "—";
+  const regular = /^(\+?86[- ]?)?(1\d{2})\d{4}(\d{4})$/.exec(phone.trim());
+  if (regular) return `${regular[1] ?? ""}${regular[2]}****${regular[3]}`;
+  const digits = phone.replace(/\D/g, "");
+  return digits.length >= 7 ? `****${digits.slice(-4)}` : "****";
+}
 export interface PublicUserBusinessAccess {
   loading: boolean;
   error: unknown;
@@ -150,21 +157,32 @@ export function PublicOperationsAccountPage({ Heading = ManagementPageHeading, b
   if ((routeEdit || routeAction) && id && users.data && !users.data.some(row => row.id === id)) return <Result status="404" title="404" />;
 
   return <>
-    <Heading title={t("运营账号管理")} summary={<InsightMetrics items={[{ label: t("账号"), value: accountFilter.rows.length }, { label: t("已启用"), value: accountFilter.rows.filter(row => row.isActive).length }]} />}
-      extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor()}>{t("新增运营账号")}</Button>}
+    <Heading title={t("运营账号")} toolsPlacement="view" view={<div className={accessStyles.accountSummary}><strong>{t("运营账号")}</strong>
+      {ready && <><span>{t("账号")} {accountFilter.rows.length}</span><span>{t("已启用")} {accountFilter.rows.filter(row => row.isActive).length}</span></>}</div>}
+      tools={<><Button icon={<Mail size={16} aria-hidden="true" />} onClick={() => setInvitationOpen(true)}>{t("邀请运营用户")}</Button>
+        <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor()}>{t("新增运营账号")}</Button></>}
       note={{ title: t("权限分为两层"), description: t("角色决定可以执行哪些操作；数据范围决定在获准操作内可以看哪些数据。经营空间访问权单独授予，不能只靠隐藏菜单代替。") }} />
     {business ? business.invitations({ open: invitationOpen, onClose: () => setInvitationOpen(false), roles: roles.data ?? [] })
       : <PublicMemberInvitations open={invitationOpen} onClose={() => setInvitationOpen(false)} />}
     <QueryState loading={loading} error={error}>
-      <ListSection controls={<><ListFilters filter={accountFilter} placeholder="账号、姓名或手机号" options={[{ value: "active", label: "已启用" }, { value: "disabled", label: "已停用" }]} /><Button icon={<Mail size={16} aria-hidden="true" />} onClick={() => setInvitationOpen(true)}>{t("邀请运营用户")}</Button></>}>
-        <Table<SystemUserRow> toolbarNote={false} rowKey="id" onRefresh={() => users.refetch()} loading={users.isLoading} refreshing={users.isFetching} dataSource={accountFilter.rows} pagination={accountFilter.pagination} scroll={{ x: 1120 }} columns={[
-          { title: t("账号"), width: 190, render: (_, record) => <DataTableText primary={record.displayName} secondary={record.account} /> },
-          { title: t("手机"), dataIndex: "phone", width: 140, render: value => value || "-" },
+      <ListSection controls={<ListFilters filter={accountFilter} placeholder="账号、姓名或手机号" options={[{ value: "active", label: "已启用" }, { value: "disabled", label: "已停用" }]} />}>
+        <Table<SystemUserRow> toolbarNote={false} rowKey="id" onRefresh={refresh} loading={users.isLoading} refreshing={users.isFetching} dataSource={accountFilter.rows} pagination={accountFilter.pagination}
+          cardView={{ preferCardsOnPhone: true, title: row => row.displayName, subtitle: row => row.account,
+            status: row => <DataTableStatus variant="soft" tone={row.isActive ? "success" : "neutral"}>{t(row.isActive ? "已启用" : "已停用")}</DataTableStatus>,
+            body: row => <CardFacts items={[{ label: t("手机"), value: listPhone(row.phone) }, { label: t("归属组织"), value: row.organizationName || t("未分配") },
+              { label: t("租户基础角色"), value: row.roleNames.join("、") || t("未分配") }, ...(business ? [{ label: t("可访问空间"), value: business.renderAccess(row) }] : [])]} />,
+            actions: (row, close) => <><Button onClick={() => close(() => openEditor(row))}>{t("编辑授权")}</Button>
+              <Button onClick={() => close(() => confirmReset(row))}>{t("重置密码")}</Button></>,
+          }} scroll={{ x: 1120 }} columns={[
+          { title: t("账号"), width: 190, render: (_, record) => <span className={accessStyles.accountIdentity}>
+            {record.id === currentUserId ? <img alt="" src={ADMIN_DEFAULT_USER_AVATAR} /> : <span aria-hidden="true">{Array.from(record.displayName || record.account)[0]}</span>}
+            <DataTableText primary={<>{record.displayName}{record.id === currentUserId && <small>{t("我")}</small>}</>} secondary={record.account} /></span> },
+          { title: t("手机"), dataIndex: "phone", width: 140, render: listPhone },
           { title: t("归属组织"), dataIndex: "organizationName", width: 160, render: value => value || t("未分配") },
           { title: t("租户基础角色"), dataIndex: "roleNames", width: 180, render: (values: string[]) => values.join("、") || t("未分配") },
           ...(business ? [{ title: t("可访问空间"), width: 250, render: (_: unknown, record: SystemUserRow) => business.renderAccess(record) }] : []),
-          { title: t("状态"), width: 100, render: (_, record) => <Switch checked={record.isActive} disabled={record.id === currentUserId} loading={toggleStatus.isPending} onChange={isActive => toggleStatus.mutate({ id: record.id, isActive })} /> },
-          { title: t("操作"), fixed: "right", render: (_, record) => <DataTableRowActions primary={{ id: "edit", label: t("编辑授权"), icon: Pencil, onSelect: () => openEditor(record) }} details={() => openEditor(record)} detailLabel={t("编辑授权")} menuLabel={record.account + " · " + t("更多操作")} actions={[{ id: "reset", label: t("重置密码"), icon: KeyRound, onSelect: () => confirmReset(record) }]} /> },
+          { title: t("启用"), width: 100, render: (_, record) => <span className={accessStyles.enabled}><Switch aria-label={`${record.displayName} · ${t("启用")}`} checked={record.isActive} disabled={record.id === currentUserId} loading={toggleStatus.isPending} onChange={isActive => toggleStatus.mutate({ id: record.id, isActive })} />{record.id === currentUserId && <LockKeyhole size={14} aria-hidden="true" />}</span> },
+          { title: t("操作"), fixed: "right", render: (_, record) => <DataTableRowActions primary={{ id: "edit", label: t("编辑授权"), presentation: "link", icon: Pencil, onSelect: () => openEditor(record) }} details={() => openEditor(record)} detailLabel={t("编辑授权")} menuLabel={record.account + " · " + t("更多操作")} actions={[{ id: "reset", label: t("重置密码"), icon: KeyRound, onSelect: () => confirmReset(record) }]} /> },
         ]} />
       </ListSection>
     </QueryState>

@@ -32,7 +32,7 @@ export function composeApprovedOrderReprepareEligibility(d: ControlledApprovedOr
       if (context.scope.kind !== 'workspace' || context.actor.kind !== 'user') throw deniedOrder();
       // A no-submission observation shares the original task/run locks with
       // phase publication and Core consumption. It is not a new lease/grant.
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${scopeId} AND id = ${taskId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${scopeId} AND id = ${taskId} FOR UPDATE`);
       const view = await human.readOriginal(taskId, original, tx), action = view.proposal.payload.actions[0];
       const key = { scopeId, taskId, actionId: action.actionId };
       const step = await db.aiStep.findFirst({ where: key, select: { id: true, runId: true, inputRef: true, scopeId: true, taskId: true, actionId: true,
@@ -42,7 +42,7 @@ export function composeApprovedOrderReprepareEligibility(d: ControlledApprovedOr
         || step.requestFingerprint !== action.input.contentHash) throw deniedOrder();
       const approval = await db.aiApproval.findFirst({ where: { scopeId, taskId, proposalId: original.proposalId,
         proposalRevision: original.proposalRevision, actorKind: 'USER', actorId: context.actor.userId }, select: { decision: true } });
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${scopeId} AND taskId = ${taskId} AND id = ${step.runId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${scopeId} AND "taskId" = ${taskId} AND id = ${step.runId} FOR UPDATE`);
       const receipt = await human.readReceipt(taskId, { ...original, decision: approval?.decision === 'REJECTED' ? 'reject' : 'approve' }, tx);
       let rejectedResult = false;
       if (step.status === 'FAILED' && step.effect === 'NONE' && step.resultRef && receipt.kind === 'recorded' && receipt.record.decision === 'rejected') {
@@ -116,11 +116,11 @@ export function composeApprovedOrderReprepareEligibility(d: ControlledApprovedOr
         const authorization = composePersistedTaskAuthorization({ ...d, db: readDb });
         const history = await new PrismaTaskConfirmationHistoryReader(readDb, authorization.tasks).read({ taskId, runId: step.runId, stepId: step.id });
         const resumes = await db.aiTaskEvent.findMany({ where: { scopeId, taskId, type: 'task.transition',
-          payload: { path: '$.confirmation.checkpointRef', equals: step.resultRef } }, take: 3 });
+          payload: { path: ["confirmation", "checkpointRef"], equals: step.resultRef } }, take: 3 });
         const continued = resumes.map(event => ({ event, parsed: aiTaskResumedConfirmationSchema.safeParse(event.payload) }))
           .filter(row => row.parsed.success && row.parsed.data.confirmation.decision === 'rejected');
         const changed = await db.aiTaskEvent.findMany({ where: { scopeId, taskId, type: 'step.changed',
-          payload: { path: '$.data.stepId', equals: step.id } }, take: 3 });
+          payload: { path: ["data", "stepId"], equals: step.id } }, take: 3 });
         const terminalSchema = z.object({ data: z.object({ stepId: z.string(), runId: z.string(), stepRevision: z.number().int().positive(),
           status: z.literal('failed'), reason: z.enum(['result_observed', 'reconciled_not_committed']) }).strict(),
           initiator: z.object({ kind: z.literal('worker'), id: z.string(), actorKind: z.literal('USER'), actorId: z.string() }).strict(),

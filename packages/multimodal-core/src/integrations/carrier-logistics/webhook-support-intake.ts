@@ -1,7 +1,7 @@
 /** 把已核原WebHook签发与原MM20工单创建收据在现有写事务内绑定。正式材料持久化和当前案例保护采用宿主原约定。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { serviceClock } from "@rental-os/platform-server/service-identities";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { CommunicationReceipt, CreateSupportCase } from "../../communications/contracts";
 import { MultimodalCommunicationService } from "../../communications/service";
 import type { CommunicationSources, StoredCommunicationReceipt } from "../../communications/ports";

@@ -3,7 +3,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { serviceClock } from "@rental-os/platform-server/service-identities";
 import type { AutomationActionInvocation } from "@rental-os/core-contracts/automation";
 import type { AutomationTransaction } from "@rental-os/platform-server/automation";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { MultimodalRepository } from "../../service";
 import { CarrierBusinessOutcome, CarrierCommand, CarrierConnection } from "../carriers/contracts";
 import type { CarrierOutboundContext } from "../carriers/outbound";

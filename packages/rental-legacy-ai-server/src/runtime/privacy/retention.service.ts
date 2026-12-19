@@ -151,8 +151,8 @@ export class AiRetentionService {
         }
       }
       const references = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM ai_client_booking_drafts
-        WHERE tenantId = ${source.tenantId} AND workspaceId = ${source.workspaceId}
-        AND materialRef = ${row.id} LIMIT 2 FOR UPDATE`);
+        WHERE "tenantId" = ${source.tenantId} AND "workspaceId" = ${source.workspaceId}
+        AND "materialRef" = ${row.id} LIMIT 2 FOR UPDATE`);
       if (references.length > 1) return false;
       if (!references.length) return true;
       const bookings = new PrismaClientBookingRepository(this.db, this.clock);
@@ -332,7 +332,7 @@ export class AiRetentionService {
         select: { id: true, createdAt: true } })).map(row => retentionCandidate(row.id, row.createdAt));
     }
     else candidates = (await this.db.fileAsset.findMany({ where: { tenantId: current.tenantId, ...page, businessModule: 'ai-native',
-      businessType: 'ai_knowledge_document', metadata: { path: '$.workspaceId', equals: current.workspaceId },
+      businessType: 'ai_knowledge_document', metadata: { path: ["workspaceId"], equals: current.workspaceId },
       status: { in: ['active', 'failed', 'ai_erasure_pending'] }, createdAt: { lte: this.cutoff(7) } },
       orderBy: { id: 'asc' }, take: command.limit, select: { id: true, createdAt: true } })).map(row => retentionCandidate(row.id, row.createdAt, 7));
     await this.check(current);
@@ -379,8 +379,8 @@ export class AiRetentionService {
         const scope = await tx.aiScope.findFirst({ where: aiPersistenceScopeColumns(current.context.scope) });
         if (!scope || scope.kind !== 'WORKSPACE' || scope.tenantId !== owner.tenantId || scope.workspaceId !== owner.workspaceId) throw refused();
         const locked = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM ai_scopes
-          WHERE id = ${scope.id} AND kind = 'workspace' AND tenantId = ${owner.tenantId}
-          AND workspaceId = ${owner.workspaceId} FOR UPDATE`);
+          WHERE id = ${scope.id} AND kind = 'workspace' AND "tenantId" = ${owner.tenantId}
+          AND "workspaceId" = ${owner.workspaceId} FOR UPDATE`);
         if (locked.length !== 1 || locked[0].id !== scope.id) throw unavailable();
         const receipt = await tx.aiDataErasure.findUnique({ where: { id: key } });
         if (receipt && (receipt.tenantId !== owner.tenantId || receipt.workspaceId !== owner.workspaceId
@@ -403,7 +403,7 @@ export class AiRetentionService {
             : kind === 'inspection_draft' ? await tx.aiInspectionDraft.findFirst({ where: { id: resourceId, ...owner }, select: { id: true } })
             : kind === 'notification_draft' ? await tx.rentalNotificationLog.findFirst({ where: { id: resourceId, ...owner }, select: { id: true } })
             : await tx.fileAsset.findFirst({ where: { id: resourceId, tenantId: owner.tenantId,
-              metadata: { path: '$.workspaceId', equals: owner.workspaceId } }, select: { id: true } });
+              metadata: { path: ["workspaceId"], equals: owner.workspaceId } }, select: { id: true } });
           if (!exists) {
             await this.check(current); attempted = true;
             if (kind === 'notification_draft') await eraseNotificationDraftSnapshotCopies(tx, owner, resourceId, () => this.check(current));
@@ -460,8 +460,8 @@ export class AiRetentionService {
               state: { ...safe, status: 'deleted', deletedAt: now.toISOString() } } });
           if (changed.count !== 1) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
           await tx.aiHumanConfirmation.updateMany({ where: { ...owner, subjectId: row.id, confirmedBy: row.ownerId,
-            AND: [{ state: { path: '$.memoryId', equals: row.id } }, { state: { path: '$.owner.actorId', equals: row.ownerId } },
-              { state: { path: '$.owner.actorKind', equals: row.ownerKind } }] }, data: { status: 'revoked', state: rentalPrismaNulls.DbNull } });
+            AND: [{ state: { path: ["memoryId"], equals: row.id } }, { state: { path: ["owner", "actorId"], equals: row.ownerId } },
+              { state: { path: ["owner", "actorKind"], equals: row.ownerKind } }] }, data: { status: 'revoked', state: rentalPrismaNulls.DbNull } });
         } else if (kind === 'knowledge') {
           const doc = await tx.aiKnowledgeDocument.findFirst({ where: { id: resourceId, ...owner } });
           if (!doc || !doc.state || typeof doc.state !== 'object' || Array.isArray(doc.state)) throw unavailable();
@@ -484,7 +484,7 @@ export class AiRetentionService {
           if (!withdrawing) await tx.aiKnowledgeChunk.deleteMany({ where: { version: { documentId: doc.id, document: owner } } });
         } else if (kind === 'material') {
           await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_client_scene_materials WHERE id = ${resourceId}
-            AND tenantId = ${owner.tenantId} AND workspaceId = ${owner.workspaceId} FOR UPDATE`);
+            AND "tenantId" = ${owner.tenantId} AND "workspaceId" = ${owner.workspaceId} FOR UPDATE`);
           const row = await tx.aiClientSceneMaterial.findFirst({ where: { id: resourceId, ...owner } });
           if (!row || row.createdAt > this.cutoff(30) && !expectedHash) throw unavailable();
           targetHash = fingerprint([kind, row.id, row.materialHash, row.inputHash, row.createdAt.toISOString()]);
@@ -512,7 +512,7 @@ export class AiRetentionService {
         } else {
           const asset = await tx.fileAsset.findFirst({ where: { id: resourceId, tenantId: owner.tenantId,
             businessModule: 'ai-native', businessType: 'ai_knowledge_document',
-            metadata: { path: '$.workspaceId', equals: owner.workspaceId } } });
+            metadata: { path: ["workspaceId"], equals: owner.workspaceId } } });
           if (!asset || !asset.businessId || asset.createdAt > this.cutoff(7) && !expectedHash
             || !['active', 'failed', 'ai_erasure_pending', 'deleted'].includes(asset.status)) throw unavailable();
           const doc = await tx.aiKnowledgeDocument.findFirst({ where: { id: asset.businessId, ...owner } });
@@ -520,7 +520,7 @@ export class AiRetentionService {
             || await tx.fileAsset.findFirst({ where: { tenantId: owner.tenantId, storageProvider: asset.storageProvider,
               storageKey: asset.storageKey, id: { not: asset.id }, status: { not: 'deleted' } }, select: { id: true } })
             || await tx.aiKnowledgeDocument.findFirst({ where: { ...owner, id: { not: asset.businessId },
-              state: { path: '$.document.attachmentId', equals: asset.id } }, select: { id: true } })) return { id: key, state: 'held', reason: 'shared_or_business_attachment' };
+              state: { path: ["document", "attachmentId"], equals: asset.id } }, select: { id: true } })) return { id: key, state: 'held', reason: 'shared_or_business_attachment' };
           targetHash = aiRetentionObjectHash(asset);
           if (expectedHash && targetHash !== expectedHash || receipt && receipt.targetHash !== targetHash) throw refused();
           await this.check(current); attempted = true;

@@ -12,7 +12,7 @@ import { samePrismaSchema } from "@rental-os/core-contracts/prisma";
 import { readCorePackageOrdinaryFile } from "@rental-os/platform-core-host/core-package-preflight";
 import { assertPublicAiClientAccountData, composePublicAiPrismaSchema } from "@rental-os/ai-native-data/public-data";
 import { readPublicAiDataPackage } from "@rental-os/ai-native-data/public-data-package";
-import { createPublicAiMysqlDataPlan } from "@rental-os/ai-native-data/public-mysql-data";
+import { createPublicAiPostgresDataPlan } from "@rental-os/ai-native-data/public-postgres-data";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import type { MultimodalClientAiData } from "./assembly";
 
@@ -97,7 +97,7 @@ export async function selectMultimodalClientAiData(input: CoreDeploymentLock, di
   if (!samePrismaSchema(generated.toString("utf8"), expected)) throw new Error("货主任务所选 Prisma Client 与原固定组合不一致");
   const delegates = [...expected.matchAll(/^model\s+([A-Za-z][A-Za-z0-9_]*)\s*\{/gmu)]
     .map(([, name]) => name[0].toLowerCase() + name.slice(1));
-  return Object.freeze({ ...createPublicAiMysqlDataPlan(contribution), capabilityId, packageSha256: release.sha256,
+  return Object.freeze({ ...createPublicAiPostgresDataPlan(contribution), capabilityId, packageSha256: release.sha256,
     assertSelectedClient(database: object) {
       if (delegates.some(name => !Object.hasOwn(database, name) || typeof Reflect.get(database, name)?.findFirst !== "function"))
         throw new Error("货主任务须与原 Auth 共用所选公共 AI Client，实际连接池缺少组合模型");

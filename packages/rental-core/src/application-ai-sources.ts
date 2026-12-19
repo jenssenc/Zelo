@@ -1,11 +1,11 @@
 /** 原 AI 组合使用的 Rental 业务源；返回同一业务实例的窄视图，不创建执行器或模型账。
  * 这些是可信宿主端口，不能直接发布给模型。工具发布、Core/成员/对象授权、批准及投影仍由原 AI 组合执行。 */
-import type { RentalCoreService } from "./mysql-core-runtime";
-import type { RentalBusinessFactStore } from "./mysql-business-facts";
-import type { MembershipService } from "./mysql-membership";
-import type { RentalOrderConfirmationService } from "./mysql-order-confirmation";
+import type { RentalCoreService } from "./postgres-core-runtime";
+import type { RentalBusinessFactStore } from "./postgres-business-facts";
+import type { MembershipService } from "./postgres-membership";
+import type { RentalOrderConfirmationService } from "./postgres-order-confirmation";
 import type { RentalOrderConfirmationTransaction } from "./order-confirmation-ports";
-import type { RentalIdempotentActionService } from "./mysql-idempotent-actions";
+import type { RentalIdempotentActionService } from "./postgres-idempotent-actions";
 
 export interface RentalAiApplicationSources<TTransaction extends RentalOrderConfirmationTransaction> {
   /** 保留原有界分页/可用性/订单事实及冻结报价上下文，不暴露通用数据库读取器。 */

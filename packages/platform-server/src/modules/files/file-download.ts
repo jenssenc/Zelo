@@ -51,6 +51,8 @@ export interface FileDownloadParticipants<Asset> {
   readAsset(): PromiseLike<Asset | null>;
   runtimeConfig(): Promise<TenantIntegrationRuntimeConfig | undefined>;
   allowSimulation: boolean;
+  /** A surface may shorten, but never extend, the original signed URL window. */
+  ttlMs?: number;
   signGet(config: TenantIntegrationRuntimeConfig, storageKey: string, mimeType: string, expiresAt: Date): { url: string };
 }
 
@@ -99,7 +101,10 @@ export async function issueFileDownloadReference<Asset extends FileDownloadAsset
   if (metadata?.fileUploadVersion === 2 && !frozenFileContentHash(asset, config))
     throw new ConflictException("正式文件内容版本或原存储位置无法核实");
   await recheck();
-  const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+  const ttlMs = participants.ttlMs ?? 300_000;
+  if (!Number.isSafeInteger(ttlMs) || ttlMs < 1_000 || ttlMs > 300_000)
+    throw new ServiceUnavailableException("文件下载签名有效期无效");
+  const expiresAt = new Date(Date.now() + ttlMs);
   const signed = participants.signGet(config, asset.storageKey, asset.mimeType, expiresAt);
   const result = { fileAssetId, provider: asset.storageProvider, mode: "provider" as const,
     downloadUrl: signed.url, expiresAt: expiresAt.toISOString() };

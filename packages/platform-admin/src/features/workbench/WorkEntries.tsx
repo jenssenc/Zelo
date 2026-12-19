@@ -8,18 +8,22 @@ import { useCoreSession } from "../../core/useCoreSession";
 import { useCoreScope } from "../../core/useCoreScope";
 import { coreWorkLocation } from "../../core/work-sources";
 import { useLocale } from "../../app/locale";
+import { useAgentWorkspaceControls } from "./AgentResultWorkspace";
 import { Button, Empty, ListSection } from "../../components/ui";
 import { AUTOMATION_PAGE_PATH, canManageAutomation } from "../automation/client";
 
-export function WorkEntries({ chosen }: { chosen: string }) {
+export function WorkEntries({ chosen, compact, kinds = ["notifications", "approvals"] }: { chosen: string; compact?: boolean; kinds?: readonly ("notifications" | "approvals")[] }) {
   const { pages = new Map(), automationPage } = usePlatformApplication(), cores = useCoreSession(), { locale } = useLocale();
   const session = useAdminSession();
   const platformNotifications = Boolean(automationPage && session.sessionVerified && canManageAutomation(session.user));
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const entries = [...pages.values()].filter(page => page.definition.workEntry && (chosen === "*" || chosen === page.coreId)
     && cores.canAccess(page.coreId, page.definition.permissions));
-  return <>{(["notifications", "approvals"] as const).map(kind => {
+  return <>{kinds.map(kind => {
     const selected = entries.filter(page => page.definition.workEntry?.kind === kind);
+    if (compact && kind === "approvals") return <ul key={kind} className="home-approval-links" aria-label={text("审批入口", "Approvals")}>
+      {selected.map(page => <WorkEntry key={page.key} page={page} />)}
+    </ul>;
     return <ListSection key={kind} title={kind === "notifications" ? text("通知入口", "Notifications") : text("审批入口", "Reviews & approvals")}>
       {selected.length || kind === "notifications" && platformNotifications ? <ul className="workbench-links">
         {kind === "notifications" && platformNotifications && <PlatformNotificationEntry />}
@@ -58,7 +62,8 @@ function WorkEntry({ page }: { page: CoreRegisteredPage<unknown> }) {
     && (JSON.stringify(getCoreContainer?.(page.coreId, page.definition.id)) ?? "") === containerKey
     && cores.canAccess(page.coreId, page.definition.permissions);
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
-  const name = cores.data?.cores.find(entry => entry.core.id === page.coreId)?.core.name ?? page.coreId;
+  const name = useAgentWorkspaceControls().businessNames?.[page.coreId]
+    ?? cores.data?.cores.find(entry => entry.core.id === page.coreId)?.core.name ?? page.coreId;
   const label = scope.isPending ? text("读取中", "Loading") : scope.error ? text("重试", "Retry")
     : !scope.ready ? text("尚未就绪", "Not ready") : !supported ? text("需升级此 Core", "Core upgrade required") : text("打开", "Open");
   return <li><span>{name} · {corePageText(page.definition.title, locale)}</span>

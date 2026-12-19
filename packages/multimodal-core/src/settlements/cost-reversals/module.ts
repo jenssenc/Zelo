@@ -11,6 +11,6 @@ export const costReversalModule = {
   controllers: [CostReversalController], providers: [{ provide: COST_REVERSAL_SERVICE, inject: [MULTIMODAL_HTTP_SERVICE],
     useFactory(service: CostReversalModuleServices) { if (!service.costReversals) throw new Error("原成本归零服务尚未装配"); return service.costReversals; } }],
   adminEntry: "admin/settlements/cost-reversals.tsx",
-  assets: ["admin/settlements/cost-reversals.tsx", "src/settlements/cost-reversals/README.md", "src/settlements/cost-reversals/schema-delta.sql",
+  assets: ["admin/settlements/cost-reversals.tsx", "src/settlements/cost-reversals/README.md",
     ...files.flatMap(name => [`src/settlements/cost-reversals/${name}.ts`, `dist/settlements/cost-reversals/${name}.js`, `dist/settlements/cost-reversals/${name}.d.ts`])]
 } as const satisfies SubdomainModuleContribution<CostReversalModuleContext, CostReversalModuleServices, typeof COST_REVERSAL_HTTP>;

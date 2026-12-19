@@ -1,6 +1,6 @@
 /** Rental支付HTTP消费原运行应用和对账实例，原Guard、订单范围与业务事务由同一宿主供给。 */
-import type { PaymentRuntimeService } from "./mysql-payment-runtime";
-import type { PaymentReconciliationFileService } from "./mysql-payment-reconciliation-file";
+import type { PaymentRuntimeService } from "./postgres-payment-runtime";
+import type { PaymentReconciliationFileService } from "./postgres-payment-reconciliation-file";
 import { RENTAL_HTTP_CORE, type RentalHttpApplications } from "./http-applications";
 
 export type RentalPaymentHttpApplication = Pick<PaymentRuntimeService,

@@ -46,6 +46,8 @@ export type AiTaskDetailProjection = Readonly<{
   events?: readonly DisplayEventInput[];
   /** Feature-local rows projected from authorized business facts, not model text. */
   factRows?: readonly { label: string; value: string }[];
+  /** An optional source can be reread while the current task stays available. */
+  retryOriginalReads?: boolean;
   confirmationSteps?: readonly { runId: string; stepId: string }[];
 }>;
 
@@ -60,6 +62,8 @@ export interface AiTaskWorkbenchProps {
   translate?: (text: string) => string;
   statusLabels?: Readonly<Record<string, string>>;
   tasks?: readonly unknown[];
+  /** The selected task may be opened independently of a task collection. */
+  showTaskList?: boolean;
   loading?: boolean;
   paging?: boolean;
   error?: string | null;
@@ -97,6 +101,7 @@ export function AiTaskWorkbench({
   translate: t = text => text,
   statusLabels,
   tasks,
+  showTaskList = true,
   loading = false,
   paging = false,
   error = null,
@@ -235,7 +240,7 @@ export function AiTaskWorkbench({
 
   return (
     <section aria-label={t("AI 任务工作台")} data-ai-workbench="feature-local">
-      <TaskList
+      {showTaskList && <TaskList
         tasks={tasks}
         translate={t}
         statusLabels={statusLabels}
@@ -249,10 +254,10 @@ export function AiTaskWorkbench({
         onSelectTask={selectTask}
         onPageChange={onPageChange}
         onRetry={onRetry}
-      />
+      />}
       {taskId && <section className={styles.taskDetail} aria-label={t("AI 任务详情")} aria-busy={detailState === "loading"}>
         <h2>{t(title)}</h2>
-        {detailState === "failed" && taskId && onResync && (
+        {(detailState === "failed" || detailState === "ready" && currentDetail?.retryOriginalReads) && taskId && onResync && (
           <ActionButton
             label={t("重新读取")}
             pendingLabel={t("读取中…")}

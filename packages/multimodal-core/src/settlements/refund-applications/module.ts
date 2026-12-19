@@ -5,7 +5,7 @@ import { MULTIMODAL_REFUND_APPLICATION_HTTP } from "./module-http";
 import { RefundApplicationController } from "./nest";
 import { createRefundApplicationServices, type RefundApplicationModuleContext, type RefundApplicationModuleServices } from "./services";
 
-const modules = ["change-basis", "client", "closure", "contracts", "http", "index", "list-scope", "module", "module-http", "mysql", "nest", "operations", "ports", "receipts", "service", "services"];
+const modules = ["change-basis", "client", "closure", "contracts", "http", "index", "list-scope", "module", "module-http", "postgres", "nest", "operations", "ports", "receipts", "service", "services"];
 export const refundApplicationModule = {
   id: "finance-refund-applications",
   createServices: createRefundApplicationServices,

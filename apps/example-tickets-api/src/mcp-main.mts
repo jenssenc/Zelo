@@ -10,7 +10,7 @@ import { Module } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { CoreDeploymentLockSchema, coreDeploymentHostVersions, checkPlatformDataCapabilities, type CoreDeploymentLock } from "@rental-os/core-contracts";
 import { readPlatformDataCapabilityPackage } from "@rental-os/core-contracts/platform-data-package";
-import { createMcpMysqlDataPlan } from "@rental-os/mcp-server/mysql-data";
+import { createMcpPostgresDataPlan } from "@rental-os/mcp-server/postgres-data";
 import { readMcpDataPackage } from "@rental-os/mcp-server/data-capability";
 import { PlatformDatabaseClient, PlatformDatabaseModule } from "@rental-os/platform-api/database";
 import { PlatformAuthService, PLATFORM_AUTH_DATA_STORE } from "@rental-os/platform-server";
@@ -36,7 +36,7 @@ export function selectTicketsMcpApplication(value: CoreDeploymentLock, directory
   const { manifest } = requireTicketsDeploymentPackage(lock.cores[0], coreDeploymentHostVersions(lock));
   const root = resolve(dirname(require.resolve("@rental-os/example-tickets-core")), "..");
   const coreData = createTicketsMcpDataPlan({ manifest, sql: readFileSync(resolve(root, TICKETS_MCP_MIGRATION.file)) });
-  const plan = { ...createMcpMysqlDataPlan({ files, release: selected, tableCollation: config.tableCollation }), capabilityId: "mcp" };
+  const plan = { ...createMcpPostgresDataPlan({ files, release: selected }), capabilityId: "mcp" };
   const clients = (assembly: TicketsAssembly, database: PlatformDatabaseClient, auth: PlatformAuthService) => createTicketsMcpClients({
     database, auth, origin: config.origin, principals: assembly.tickets.principals,
     assertDataAvailable: async native => { await assembly.requireCoreDataAvailable(native); await assembly.requireDataCapabilityAvailable("mcp", native); } });

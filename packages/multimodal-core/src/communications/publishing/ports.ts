@@ -1,4 +1,4 @@
-/** 原 createMysqlMultimodalExecution 的同事务参加者；宿主提供身份、来源、C05 与作业连接，缺接点不能产生成功结果。 */
+/** 原 createPostgresMultimodalExecution 的同事务参加者；宿主提供身份、来源、C05 与作业连接，缺接点不能产生成功结果。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
 import type { AiProposalPayloadDraft } from "@rental-os/platform-contracts";

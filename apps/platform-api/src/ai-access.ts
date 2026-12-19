@@ -18,9 +18,9 @@ export async function grantPublicAiRole(database: Pick<PlatformDatabaseClient, "
   return database.$transaction(async tx => {
     await observeData(tx);
     // Match the original authority's tenant-before-role lock order.
-    const [tenant] = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM Tenant WHERE code = ${"platform"} AND status = ${"active"} FOR UPDATE`;
+    const [tenant] = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Tenant" WHERE "code" = ${"platform"} AND "status"::text = ${"active"} FOR UPDATE`;
     if (!tenant) throw new PublicAiGrantError("须先完成公共 SaaS 初始化，且平台主体处于启用状态");
-    const [row] = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM \`Role\` WHERE id = ${roleId} AND tenantId = ${tenant.id} FOR UPDATE`;
+    const [row] = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Role" WHERE "id" = ${roleId} AND "tenantId" = ${tenant.id} FOR UPDATE`;
     if (row?.id !== roleId) throw new PublicAiGrantError("目标不是当前 SaaS 平台的角色");
     const role = await tx.role.findUnique({ where: { id: roleId }, select: { isActive: true, fixedAllPermissions: true,
       scope: true, permissions: { select: { permissionId: true } } } });

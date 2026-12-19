@@ -21,7 +21,7 @@ import { resolveUserBusinessLocationScope } from "./business-location-scope";
 import type { OrganizationLocationScope } from "@rental-os/platform-server/organization-location-scope";
 import type { Prisma } from "@prisma/client";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
-import type { RentalWorkspaceAccessTransaction, RentalMemberSessionPrincipal } from "./mysql-workspace-principal";
+import type { RentalWorkspaceAccessTransaction, RentalMemberSessionPrincipal } from "./postgres-workspace-principal";
 
 export interface WorkspaceAccessLease {
   user: SystemUserRow;

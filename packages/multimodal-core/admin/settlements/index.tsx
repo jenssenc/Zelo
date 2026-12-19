@@ -28,7 +28,7 @@ type StatementRow = Statement & { paymentSummary: StatementPaymentSummary | null
 type Row = Charge | MoneyMovement | Refund | StatementRow | CostAllocation | ReconciliationDraft;
 const statementStates: Record<Statement["state"], string> = { draft: "草稿", pending: "待双方确认", disputed: "有异议", confirmed: "已确认", superseded: "已被替代" };
 const statementMoney = (value: string | null | undefined) => value == null ? "待核" : <DataTableMoney formatted={`CNY ${value}`} />;
-const paymentStatusTone = (status: StatementPaymentStatus) => status === "paid" ? "success" : status === "unpaid" ? "warning" : status === "overpaid" ? "error" : "info";
+const paymentStatusTone = (status: StatementPaymentStatus) => status === "settled" ? "success" : status === "unpaid" ? "warning" : status === "needs_review" ? "error" : "info";
 function measurementSummary(row: Charge) {
   const m = row.billing.measurements;
   return [m.weightTonnes && m.weightTonnes + " 吨", m.actualWeightKg && m.actualWeightKg + " kg",

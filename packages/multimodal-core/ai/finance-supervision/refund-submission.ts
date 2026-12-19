@@ -7,7 +7,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import type { createPublicAiApprovalPersistence, ApprovalEffectSource, HeldApprovalConsumptionInput } from "@rental-os/ai-native-server/approval-persistence";
 import { MultimodalError } from "../../src/contracts";
 import type { MultimodalRepository } from "../../src/service";
-import { withMultimodalNative } from "../../src/mysql";
+import { withMultimodalNative } from "../../src/postgres";
 import type { RefundApplicationExecution } from "../../src/settlements/refund-applications/ports";
 import { RefundApplicationPreview, SubmitRefundApplication, type RefundApplicationService } from "../../src/settlements/refund-applications";
 export const OriginalRefundSubmission = z.object({ version: z.literal("multimodal-refund-request-submit-1"), command: SubmitRefundApplication, preview: RefundApplicationPreview }).strict();

@@ -13,14 +13,18 @@ import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-nat
 import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
 import { VisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
 import { useVisibleObservationHost } from "@rental-os/rental-legacy-ai-admin/source/ai-native/VisibleObservationHost";
-import { ConversationResult } from './ConversationResult';
-import { ConversationAdmission } from './ConversationAdmission';
+import { ConversationResult, type ConversationResultHandle } from './ConversationResult';
+import { ConversationAdmission, acknowledgeConversationDraftRead, conversationAdmissionDraftDenied,
+  subscribeConversationDraftWithdrawal, withdrawConversationAdmissionDrafts } from './ConversationAdmission';
 import { ConversationOrderExecution } from './ConversationOrderExecution';
 import { ConversationOpeningExecution } from './ConversationOpeningExecution';
 import { ConversationSceneExecutionSession } from './conversation-opening-execution-session';
+import { ConversationExecutionStatus } from './ConversationExecutionStatus';
 import { ConversationQuoteConfirmation } from './ConversationQuoteConfirmation';
 import { ConversationQuoteSelection } from './ConversationQuoteSelection';
 import type { QuoteAnswerReference, ConfirmedQuoteSource } from './conversation-quote-confirmation-session';
+import { conversationReadAccessDenied } from './conversation-read-errors';
+import { useOriginalExecutionConfirmation } from './useOriginalExecutionConfirmation';
 import { ReadinessDiagnosticsCard } from "../../task-center/ReadinessDiagnosticsCard";
 import { TaskCancellation } from "@rental-os/rental-legacy-ai-admin/source/ai-native/TaskCancellation";
 import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
@@ -29,42 +33,72 @@ type Detail = Awaited<ReturnType<AiConversationsApi["detail"]>>;
 export function ConversationDetail({ conversationId, capabilityCode, current, identity }: {
   conversationId: string; capabilityCode: AiSceneCode; current: () => boolean; identity: string;
 }) {
-  const { aiConversationsApi } = useRentalAssistant();
+  const { aiConversationsApi, currentSessionEpoch, currentSessionSignal, useAuthStore } = useRentalAssistant();
 
   const { t } = useAiManagementLocale();
-  const [detail, setDetail] = useState<Detail | null>(null), [error, setError] = useState(false), [busy, setBusy] = useState(false);
+  const epoch = currentSessionEpoch(), signal = currentSessionSignal();
+  const [loaded, setDetail] = useState<Detail | null>(null), [error, setError] = useState(false), [busy, setBusy] = useState(false);
+  const [deniedOwner, setDeniedOwner] = useState<string | null>(null);
   const [resultEpochs, setResultEpochs] = useState<Record<string, number>>({});
-  const request = useRef<AbortController | null>(null), generation = useRef(0);
-  const retainedDetail = useRef<Detail | null>(null);
+  const request = useRef<AbortController | null>(null), generation = useRef(0), mounted = useRef(false);
+  const retainedDetail = useRef<{ owner: string; value: Detail } | null>(null);
   const renderGeneration = generation.current;
-  const scope = useRef({ identity, conversationId, capabilityCode, current }); scope.current = { identity, conversationId, capabilityCode, current };
+  const auth = useAuthStore();
+  const actorKey = (value: typeof auth) => JSON.stringify([value.tenant?.tenantId, value.currentWorkspaceId,
+    value.user, Boolean(value.token), value.sessionVerified]);
+  const actor = actorKey(auth), owner = JSON.stringify([identity, conversationId, capabilityCode, epoch, actor]);
+  const scope = useRef({ owner, current }); scope.current = { owner, current };
+  const sameSession = () => !signal.aborted && currentSessionEpoch() === epoch && currentSessionSignal() === signal
+    && actorKey(useAuthStore.getState()) === actor;
+  const permitted = () => scope.current.owner === owner && sameSession()
+    && !document.hidden && scope.current.current();
+  const clear = (failed = false) => {
+    generation.current++; request.current?.abort(); request.current = null; retainedDetail.current = null;
+    setDetail(null); setBusy(false); setError(failed); setResultEpochs({});
+  };
   useEffect(() => {
-    const clear = () => { generation.current++; request.current?.abort(); request.current = null; retainedDetail.current = null;
-      setDetail(null); setBusy(false); setError(false); setResultEpochs({}); };
-    clear(); document.addEventListener('visibilitychange', clear);
-    return () => { generation.current++; request.current?.abort(); request.current = null; document.removeEventListener('visibilitychange', clear); };
-  }, [identity, conversationId, capabilityCode]);
+    mounted.current = true; clear();
+    const dismiss = () => clear();
+    const unsubscribeWithdrawal = subscribeConversationDraftWithdrawal(signal, identity, conversationId, capabilityCode, () => {
+      if (scope.current.owner === owner && sameSession()) { setDeniedOwner(owner); clear(true); }
+    });
+    document.addEventListener('visibilitychange', dismiss); signal.addEventListener('abort', dismiss);
+    return () => { mounted.current = false; generation.current++; request.current?.abort(); request.current = null; retainedDetail.current = null;
+      unsubscribeWithdrawal(); document.removeEventListener('visibilitychange', dismiss); signal.removeEventListener('abort', dismiss); };
+  }, [owner, signal]);
+  const allowed = permitted();
+  useEffect(() => { if (!allowed) clear(); }, [allowed]);
   const read = async (beforeId?: string) => {
-    if (request.current || document.hidden || !scope.current.current() || scope.current.identity !== identity || scope.current.conversationId !== conversationId
-      || scope.current.capabilityCode !== capabilityCode) throw Error('AI_SCOPE_CHANGED');
-    const owner = ++generation.current, controller = new AbortController(); request.current = controller;
+    if (!mounted.current || request.current || !permitted()) throw Error('AI_SCOPE_CHANGED');
+    const readGeneration = ++generation.current, controller = new AbortController(); request.current = controller;
     retainedDetail.current = null; setDetail(null); setError(false); setBusy(true);
-    const active = () => owner === generation.current && !controller.signal.aborted && !document.hidden && scope.current.identity === identity
-      && scope.current.conversationId === conversationId && scope.current.capabilityCode === capabilityCode && scope.current.current();
+    const active = () => mounted.current && readGeneration === generation.current && !controller.signal.aborted && permitted();
     try {
       const value = await aiConversationsApi.detail({ draftVersion: AI_CONVERSATION_DRAFT_VERSION, conversationId, limit: 20,
         ...(beforeId ? { beforeId } : {}) }, capabilityCode, controller.signal);
       if (!active()) throw Error('AI_SCOPE_CHANGED');
-      retainedDetail.current = value; setDetail(value);
-    } catch (failure) { if (active()) setError(true); throw failure; }
+      acknowledgeConversationDraftRead(signal, identity, conversationId, capabilityCode, value.conversation);
+      retainedDetail.current = { owner, value }; setDetail(value); setDeniedOwner(null);
+    } catch (failure) {
+      if (sameSession() && conversationReadAccessDenied(failure, false)) {
+        withdrawConversationAdmissionDrafts(signal, identity, conversationId, capabilityCode);
+      } else if (active()) setError(true);
+      throw failure;
+    }
     finally { if (request.current === controller) { request.current = null; setBusy(false); } }
   };
-  const detailCurrent = () => renderGeneration === generation.current && retainedDetail.current === detail && detail !== null
-    && !document.hidden && scope.current.identity === identity && scope.current.conversationId === conversationId
-    && scope.current.capabilityCode === capabilityCode && scope.current.current();
-  const deny = () => { generation.current++; request.current?.abort(); request.current = null; retainedDetail.current = null;
-    setDetail(null); setBusy(false); setError(true); setResultEpochs({}); };
-  return <VisibleObservationHost surface="server_conversation" conversationId={conversationId} scopeKey={generation.current} current={current}><section className={styles.section} aria-label={t('对话原轮次')} aria-busy={busy}>
+  const detail = retainedDetail.current?.owner === owner && retainedDetail.current.value === loaded ? loaded : null;
+  const detailCurrent = () => mounted.current && renderGeneration === generation.current && retainedDetail.current?.value === detail
+    && detail !== null && permitted();
+  const deny = () => {
+    if (!sameSession()) return;
+    withdrawConversationAdmissionDrafts(signal, identity, conversationId, capabilityCode);
+  };
+  const refreshResult = (turnId: string) => {
+    if (detailCurrent()) setResultEpochs(previous => ({ ...previous, [turnId]: (previous[turnId] ?? 0) + 1 }));
+  };
+  if (!allowed) return null;
+  return <VisibleObservationHost surface="server_conversation" conversationId={conversationId} scopeKey={renderGeneration} current={permitted}><section className={styles.section} aria-label={t('对话原轮次')} aria-busy={busy}>
     <h3>{t('对话原轮次')}</h3>
     <p className={styles.help}>{safeDisplayText(conversationId, 191)}</p>
     <div className={styles.toolbar}>
@@ -72,11 +106,9 @@ export function ConversationDetail({ conversationId, capabilityCode, current, id
       {detail?.turns.nextBeforeId && <ActionButton label={t('更早轮次')} disabled={busy} onAction={() => read(detail.turns.nextBeforeId!)} />}
     </div>
     {['order_explanation', 'opening_diagnosis', 'quote_clarification'].includes(capabilityCode) && <ConversationAdmission conversationId={conversationId} identity={identity} capabilityCode={capabilityCode}
-      observation={detail?.conversation ?? null} current={() => !document.hidden && scope.current.conversationId === conversationId
-        && scope.current.capabilityCode === capabilityCode && scope.current.current()} onChanged={() => {
-          generation.current++; request.current?.abort(); request.current = null; retainedDetail.current = null;
-          setDetail(null); setBusy(false); setError(false);
-        }} />}
+      observation={detail?.conversation ?? null} current={permitted}
+      draftAccessDenied={deniedOwner === owner || conversationAdmissionDraftDenied(signal, identity, conversationId, capabilityCode)}
+      onChanged={() => { if (permitted()) clear(); }} />}
     {error && <Alert type="warning" title={t('对话详情当前不可读取，旧内容已清除，请核对权限与版本。')} />}
     {detail && <>
       <p className={styles.help}>{t('本页为独立复验的原轮次定位，不是完整对话、执行结果或原子快照。')}</p>
@@ -106,13 +138,13 @@ export function ConversationDetail({ conversationId, capabilityCode, current, id
         && ['order_explanation', 'opening_diagnosis', 'quote_clarification'].includes(turn.capabilityCode)
         && turn.material === 'retained' && turn.task && !('creation' in turn))
         .map(turn => <TaskReadPolicy key={`read-policy:${identity}:${turn.turnId}`} query={{ taskId: turn.task!.taskId, runId: turn.task!.runId }} identity={identity}
-          onAccessChanged={() => setResultEpochs(previous => ({ ...previous, [turn.turnId]: (previous[turn.turnId] ?? 0) + 1 }))}
+          onAccessChanged={() => refreshResult(turn.turnId)}
           current={detailCurrent} />)}
       {detail.turns.items.filter(turn => capabilityCode === 'opening_diagnosis' && turn.capabilityCode === capabilityCode
         && turn.material === 'retained' && turn.task && !('creation' in turn)).map(turn =>
         <ReadinessDiagnosticsCard key={`diagnostics:${identity}:${turn.turnId}`} conversationId={conversationId} turn={turn}
           current={detailCurrent}
-          onUnavailable={() => setResultEpochs(previous => ({ ...previous, [turn.turnId]: (previous[turn.turnId] ?? 0) + 1 }))} />)}
+          onUnavailable={() => refreshResult(turn.turnId)} />)}
       {detail.turns.items.filter(turn => capabilityCode === 'order_explanation' && turn.capabilityCode === capabilityCode && turn.material === 'retained'
         && turn.task && !('creation' in turn)).map(turn => <ConversationOrderExecution key={`execution:${turn.turnId}`}
         identity={identity} conversationId={conversationId} turn={turn}
@@ -138,6 +170,8 @@ function ConversationQuoteTurn({ identity, conversationId, turn, current, onAcce
   const scope = useRef({ owner, current, onAccessDenied }); scope.current = { owner, current, onAccessDenied };
   const [answer, setAnswer] = useState<QuoteAnswerReference | null>(null);
   const [quoteSource, setQuoteSource] = useState<ConfirmedQuoteSource | null>(null);
+  const result = useRef<ConversationResultHandle>(null);
+  const resultSection = useRef<HTMLElement>(null);
   const active = () => scope.current.owner === owner && !document.hidden && scope.current.current();
   const session = useMemo(() => {
     let storage: Storage | undefined; try { storage = window.sessionStorage; } catch { /* No journal means no first start. */ }
@@ -145,6 +179,7 @@ function ConversationQuoteTurn({ identity, conversationId, turn, current, onAcce
       `ai-conversation-quote-start:${identity}:${conversationId}:${turn.admissionKey}`, undefined, 'quote_clarification');
   }, [owner]);
   const state = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
+  const confirmation = useOriginalExecutionConfirmation(state, session.snapshot, active);
   useEffect(() => { session.activate(); return () => session.dispose(); }, [session]);
   useEffect(() => { setAnswer(null); setQuoteSource(null); }, [owner]);
   useEffect(() => {
@@ -152,11 +187,11 @@ function ConversationQuoteTurn({ identity, conversationId, turn, current, onAcce
     document.addEventListener('visibilitychange', clear);
     return () => { session.retract(); document.removeEventListener('visibilitychange', clear); };
   }, [session]);
-  const deny = () => { session.retract(); setAnswer(null); setQuoteSource(null); scope.current.onAccessDenied(); };
+  const deny = () => { if (active()) { session.retract(); setAnswer(null); setQuoteSource(null); scope.current.onAccessDenied(); } };
   const run = async (operation: () => Promise<unknown>) => {
     if (!active()) throw Error('AI_SCOPE_CHANGED');
     try { return await operation(); } catch (error) {
-      if ([401, 403].includes((error as { response?: { status?: number } }).response?.status ?? 0) && active()) deny();
+      if (active() && conversationReadAccessDenied(error, false)) deny();
       throw error;
     }
   };
@@ -165,18 +200,25 @@ function ConversationQuoteTurn({ identity, conversationId, turn, current, onAcce
     <ActionButton label={t(state.locked ? '核对原报价执行' : '读取报价准备')} disabled={state.busy}
       onAction={() => run(state.locked ? session.reconcile : () => session.inspect(turn))} />
     {state.ready && <ConfirmAction label={t('启动报价澄清')} disabled={state.busy}
+      onStateChange={confirmation.onStateChange}
       prompt={t('启动此原报价任务？可能产生模型费用，不批准建单或支付。')} onConfirm={() => run(async () => {
+        confirmation.requireCurrent();
         const key = turn.task ? visible?.begin({ taskId: turn.task.taskId, runId: turn.task.runId,
           trigger: 'original_model_start', originKey: turn.original.inputRef, conversationId, turnId: turn.turnId }) ?? null : null;
         try { await session.start(); if (!session.snapshot().acknowledgement || session.snapshot().feedback === 'unknown') visible?.cancel(key); }
         catch (error) { visible?.cancel(key); throw error; }
       })} />}
+    {state.acknowledgement && <ConversationExecutionStatus execution={state.acknowledgement.execution}
+      resultTarget={resultSection} current={() => active() && session.snapshot().acknowledgement === state.acknowledgement} />}
     {state.feedback === 'unknown' && <Alert type="warning" title={t('原报价执行待核对，请读取原结果；不会自动重新调用模型。')} />}
-    <ConversationResult identity={identity} conversationId={conversationId} turn={turn} current={active}
+    <section ref={resultSection} tabIndex={-1} aria-label={t('原报价成果与审核')}>
+    <ConversationResult ref={result} identity={identity} conversationId={conversationId} turn={turn} current={active}
       onAccessDenied={deny} onAnswerReceipt={setAnswer} />
     <ConversationQuoteConfirmation identity={identity} conversationId={conversationId} turn={turn} answer={answer}
-      current={active} onAccessDenied={deny} onQuoteSource={setQuoteSource} />
-    <ConversationQuoteSelection identity={identity} conversationId={conversationId} turn={turn} source={quoteSource} answer={answer}
-      current={active} onAccessDenied={deny} />
+      current={active} onAccessDenied={deny} onQuoteSource={setQuoteSource}
+      onInputRequested={(origin, target) => { if (active()) result.current?.focusInput(origin, target); }} />
+    {turn.quoteDeliverable !== 'saved_quote' && <ConversationQuoteSelection identity={identity} conversationId={conversationId} turn={turn} source={quoteSource} answer={answer}
+      current={active} onAccessDenied={deny} />}
+    </section>
   </section>;
 }

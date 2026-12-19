@@ -4,7 +4,7 @@ import { createCarrierOutboundEventOriginalReader } from "../carrier-outbound-re
 import { fail } from "../carriers/rules";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import type { AutomationIdentityTransaction, AutomationTransaction } from "@rental-os/platform-server/automation";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import { CarrierReference } from "../carriers/contracts";
 import type { CarrierOutboundAuthority } from "../carriers/outbound";
 import type { LogisticsAuthority } from "./authority";

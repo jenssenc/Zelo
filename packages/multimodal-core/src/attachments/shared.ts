@@ -1,6 +1,6 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { frozenFileContentHash } from "@rental-os/platform-contracts/file-content-binding";
-import type { StoredFileAsset } from "@rental-os/platform-server/files";
+import { readStoredFileAsset, type StoredFileAsset } from "@rental-os/platform-server/files";
 import { MultimodalError } from "../contracts";
 import { ATTACHMENT_BINDINGS, AttachmentProof, AttachmentTarget } from "./contracts";
 import type { AttachmentContext, AttachmentFiles } from "./ports";
@@ -31,17 +31,20 @@ export function frozenAttachmentProof(asset: StoredFileAsset) {
 }
 export async function inspectAttachmentIn<Native>(files: AttachmentFiles<Native>, context: { native: Native; tenantId: string }, fileId: string,
   authorize: (asset: StoredFileAsset) => Promise<void>, hold = false) {
-  const tx = files.transaction(context.native), asset = await tx.fileAsset.findFirst({ where: { id: fileId, tenantId: context.tenantId } });
+  const readAsset = () => files.readFileAssetIn
+    ? files.readFileAssetIn(context.native, context.tenantId, fileId)
+    : readStoredFileAsset(files.transaction(context.native), { id: fileId, tenantId: context.tenantId });
+  const asset = await readAsset();
   if (!asset || asset.tenantId !== context.tenantId || asset.id !== fileId) return attachmentDenied();
   const proof = frozenAttachmentProof(asset); await authorize(asset);
   if (hold) {
     if (!files.holdActiveFileVersionIn) return attachmentUnavailable("公共文件准确版本持有 holdActiveFileVersionIn");
     await files.holdActiveFileVersionIn(context.native, context.tenantId, asset);
   }
-  const after = await tx.fileAsset.findFirst({ where: { id: fileId, tenantId: context.tenantId } });
+  const after = await readAsset();
   if (!after || attachmentSnapshot(after) !== attachmentSnapshot(asset)) return attachmentDenied("原文件版本在读取期间变化");
   await authorize(after);
-  const last = await tx.fileAsset.findFirst({ where: { id: fileId, tenantId: context.tenantId } });
+  const last = await readAsset();
   if (!last || attachmentSnapshot(last) !== attachmentSnapshot(asset)) return attachmentDenied("原文件在权限复核期间变化");
   return { asset, proof };
 }

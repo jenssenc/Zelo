@@ -7,7 +7,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import type { createPublicAiApprovalPersistence, ApprovalEffectSource, HeldApprovalConsumptionInput } from "@rental-os/ai-native-server/approval-persistence";
 import { MultimodalError } from "../../src/contracts";
 import type { MultimodalRepository } from "../../src/service";
-import { withMultimodalNative } from "../../src/mysql";
+import { withMultimodalNative } from "../../src/postgres";
 import type { InvoiceExecution } from "../../src/invoices/ports";
 import { InvoiceSubmissionPreview, SubmitExistingInvoiceDraft, type InvoiceDraftSubmissionService } from "../../src/invoices/submissions";
 export const OriginalInvoiceSubmission = z.object({ version: z.literal("multimodal-invoice-request-submit-1"), command: SubmitExistingInvoiceDraft, preview: InvoiceSubmissionPreview }).strict();

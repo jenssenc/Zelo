@@ -18,8 +18,25 @@ export interface AutomationRuleSummary<Definition = Record<string, unknown>> {
 }
 /** 止损停用只释放控制元数据，不随响应泄露已失去Core/字段读取权的草稿或字面值。 */
 export interface AutomationRuleDisabled { id: string; revision: number; enabled: false; publishedVersion: number | null }
+/** Authorized publication labels only. Never include bindings, condition values or message bodies. */
+export interface AutomationPublicationLabel {
+  name: string;
+  trigger: "event" | "platform_event" | "schedule";
+  eventTitle?: string;
+  schedule?: { localTime: string; timeZone: string; weekdays: number[] };
+  conditionCount: number;
+  action: "core" | "notification";
+  actionTitle?: string;
+}
+/** The rule list includes control metadata even when the current publication is no longer readable. */
+export type AutomationRuleListItem = Pick<AutomationRuleSummary, "id" | "name" | "revision" | "enabled" | "publishedVersion" | "updatedAt"> & {
+  publication?: AutomationPublicationLabel;
+};
 export interface AutomationExecutionSummary {
+  publication?: AutomationPublicationLabel;
   id: string; ruleId: string; ruleVersion: number; ruleHash: string; actionKey: string;
+  /** 原执行所绑定发布版的委托账号；旧宿主可省略，不能从当前规则或查看者推定。 */
+  delegateUserId?: string;
   eventId: string | null; scheduledFor: string | null; state: AutomationExecutionState; reason: AutomationExecutionReason;
   attempt: number; maxAttempts: number; nextAttemptAt: string | null;
   startedAt: string | null; finishedAt: string | null; createdAt: string;

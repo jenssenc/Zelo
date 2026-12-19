@@ -7,6 +7,7 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 const { spawn } = require('node:child_process');
 const { LEGACY_CHECKOUT_MESSAGE } = require('./legacy-checkout.cjs');
+const { postgresDatabaseUrl, readPostgresDatabaseContext, readPostgresSchemaObjects } = require('./platform-doctor-runtime.cjs');
 const root = path.resolve(__dirname, '../..');
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const normalize = file => process.platform === 'win32' ? path.resolve(file).replaceAll('\\', '/').toLowerCase() : path.resolve(file);
@@ -120,22 +121,6 @@ function port(value, fallback) {
   return number;
 }
 
-async function legacySettings() {
-  const { loadProjectEnvironment, loadViteEnvironment } = require('../../config/environment.cjs');
-  const { loadEnv } = await import('vite');
-  const api = loadProjectEnvironment({ appDirectory: path.join(root, 'apps/api'), mode: process.env.NODE_ENV });
-  const admin = loadViteEnvironment('development', path.join(root, 'apps/admin'), loadEnv);
-  let mysqlPort = 3306;
-  if (api.DATABASE_URL) {
-    let database;
-    try { database = new URL(api.DATABASE_URL); } catch { throw Error('DATABASE_URL 配置无效'); }
-    if (database.protocol !== 'mysql:' || !['localhost', '127.0.0.1', '[::1]'].includes(database.hostname))
-      throw Error('本地启动脚本仅接受回环地址的 MySQL，不能启动连接远端业务库。');
-    mysqlPort = port(database.port || undefined, 3306);
-  }
-  return { apiPort: port(api.API_PORT, 3000), adminPort: port(process.env.PORT ?? admin.REACT_ADMIN_PORT, 5175), mysqlPort };
-}
-
 function runNode(args, { cwd = root, env = process.env } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, args, { cwd, env, stdio: 'inherit', windowsHide: true });
@@ -151,17 +136,8 @@ function npmRun(args, env = process.env) {
 }
 
 function publicDatabaseUrl() {
-  let url;
-  try { url = new URL(process.env.ZELO_PLATFORM_DATABASE_URL ?? ''); } catch { /* 只报告配置名。 */ }
-  if (!url || url.protocol !== 'mysql:' || url.hostname !== '127.0.0.1' || !url.username || url.hash
-      || !/^\/zelo_platform_[a-z0-9_]{1,50}$/u.test(url.pathname)) {
-    throw Error('ZELO_PLATFORM_DATABASE_URL 必须显式指向 127.0.0.1 上独立的 zelo_platform_* MySQL 库。');
-  }
-  // Prisma 的 socket 等选项可能改变实际连接端点，因此此入口只允许明确的池大小。
-  if ([...url.searchParams].some(([key, value]) => key !== 'connection_limit' || !/^[1-9]\d*$/u.test(value))
-      || url.searchParams.getAll('connection_limit').length > 1) throw Error('公共本地库连接串只接受单一 connection_limit 选项。');
-  port(url.port || undefined, 3306);
-  return url;
+  try { return postgresDatabaseUrl(process.env.ZELO_PLATFORM_DATABASE_URL, { local: true }); }
+  catch { throw Error('ZELO_PLATFORM_DATABASE_URL 必须显式指向 127.0.0.1 上独立的 zelo_platform_* PostgreSQL 17 库；库名最多 63 字节，仅接受单一 connection_limit 选项。'); }
 }
 
 function publicSettings() {
@@ -178,9 +154,9 @@ function publicEnvironment(database, development = false) {
   }
   const { apiPort, adminPort } = publicSettings();
   Object.assign(env, {
-    DATABASE_URL: database?.href ?? 'mysql://offline:offline@127.0.0.1:1/zelo_platform_offline',
+    DATABASE_URL: database?.href ?? 'postgresql://offline:offline@127.0.0.1:1/zelo_platform_offline',
     ZELO_PLATFORM_PROCESS_ENV: '1', API_PORT: String(apiPort), PORT: String(adminPort),
-    API_PROXY_TARGET: `http://127.0.0.1:${apiPort}`, PLATFORM_DATA_SOURCE: 'mysql',
+    API_PROXY_TARGET: `http://127.0.0.1:${apiPort}`, PLATFORM_DATA_SOURCE: 'postgresql',
     VITE_API_BASE_URL: development ? '/api' : env.VITE_API_BASE_URL ?? '/api',
     PRISMA_GENERATE_SKIP_AUTOINSTALL: '1', PRISMA_DISABLE_TELEMETRY: '1', CHECKPOINT_DISABLE: '1',
   });
@@ -249,32 +225,35 @@ async function publicDatabaseState(url) {
       || plan.migrationNames.some(name => !migrations.some(entry => entry.name === name && entry.isDirectory()))) {
     throw Error('公共迁移目录与已构建的数据计划不一致。');
   }
-  const { mysqlStructureFromMigrations, readMysqlPhysicalData } = requirePublic('@rental-os/platform-core-host');
+  const { postgresStructureFromMigrations } = requirePublic('@rental-os/platform-core-host/postgres-structure');
+  const { readPostgresPhysicalData } = requirePublic('@rental-os/platform-core-host/postgres-physical');
   const { PrismaClient } = require(publicClient);
   const client = new PrismaClient({ datasourceUrl: url.href });
   const mismatch = Error('目标库不是空库或账与结构一致的公共开发库，请核对专用数据库。');
   try {
-    const objects = await client.$queryRaw`
-      SELECT TABLE_NAME AS name, TABLE_TYPE AS kind FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
-      UNION ALL SELECT ROUTINE_NAME, 'ROUTINE' FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE()
-      UNION ALL SELECT EVENT_NAME, 'EVENT' FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE()
-      UNION ALL SELECT TRIGGER_NAME, 'TRIGGER' FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()`;
+    await readPostgresDatabaseContext(client, url);
+    const objects = await readPostgresSchemaObjects(client);
     if (!objects.length) return { applied: 0, pending: plan.migrationNames.length };
     if (!objects.some(row => row.name === '_prisma_migrations' && row.kind === 'BASE TABLE')) throw mismatch;
     const receipts = await client.$queryRaw`
-      SELECT migration_name AS name, checksum, finished_at AS finished, rolled_back_at AS rolledBack,
-        (logs IS NOT NULL AND logs <> '') AS failed FROM _prisma_migrations ORDER BY started_at, id
+      SELECT "migration_name" AS "name", "checksum", ("finished_at" IS NOT NULL) AS "finished",
+        ("rolled_back_at" IS NOT NULL) AS "rolledBack", ("logs" IS NOT NULL AND "logs" <> '') AS "failed"
+      FROM "_prisma_migrations" ORDER BY "started_at", "id"
         LIMIT ${plan.migrationNames.length + 1}`;
     if (!receipts.length || receipts.some((row, index) => row.name !== plan.migrationNames[index]
-        || row.checksum !== plan.data.migrations[index]?.sha256 || !row.finished || row.rolledBack || Number(row.failed))) throw mismatch;
-    const expected = mysqlStructureFromMigrations(plan.data.migrations.slice(0, receipts.length).map(migration =>
+        || row.checksum !== plan.data.migrations[index]?.sha256 || row.finished !== true
+        || row.rolledBack !== false || row.failed !== false)) throw mismatch;
+    const expected = postgresStructureFromMigrations(plan.data.migrations.slice(0, receipts.length).map(migration =>
       fs.readFileSync(path.join(publicApi, migration.file), 'utf8')));
     const tables = new Set(expected.map(table => table.name).concat('_prisma_migrations'));
     if (objects.length !== tables.size || objects.some(row => row.kind !== 'BASE TABLE' || !tables.has(row.name))
-        || !await readMysqlPhysicalData(client, expected, plan.data.version)) throw mismatch;
+        || !await readPostgresPhysicalData(client, expected, plan.data.version)) throw mismatch;
     return { applied: receipts.length, pending: plan.migrationNames.length - receipts.length };
   } catch (error) {
     if (error === mismatch) throw error;
+    if (error.message === 'postgres_version') throw Error('本地预检仅支持 PostgreSQL 17。');
+    if (['postgres_context', 'postgres_schema_permission'].includes(error.message))
+      throw Error('无法核同公共开发库、当前 public schema 或 schema 使用权限。');
     throw Error('无法读取公共开发库的原迁移账和结构，请检查本地数据库与账号权限。');
   } finally { await client.$disconnect(); }
 }
@@ -316,8 +295,8 @@ if (require.main === module) (async () => {
   const [command = 'check', script] = args;
   if (command === 'check' || command === 'repair-links') console.log(JSON.stringify(dependencyCheck(profile, command === 'repair-links')));
   else if (command === 'client') console.log(JSON.stringify(clientStatus(profile)));
-  else if (command === 'settings') console.log(JSON.stringify(profile === 'legacy' ? await legacySettings() : {
-    ...publicSettings(), mysqlPort: port(publicDatabaseUrl().port || undefined, 3306),
+  else if (command === 'settings') console.log(JSON.stringify({
+    ...publicSettings(), postgresPort: port(publicDatabaseUrl().port || undefined, 5432),
   }));
   else if (command === 'run') await runProfile(profile, script);
   else if (profile === 'platform') await platformCommand(command);

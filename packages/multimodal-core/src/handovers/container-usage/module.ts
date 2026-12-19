@@ -6,7 +6,7 @@ import { CONTAINER_USAGE_SERVICE, ContainerUsageController } from "./nest";
 import { createContainerUsageServices, type ContainerUsageModuleContext, type ContainerUsageModuleServices } from "./services";
 
 const source = "handovers/container-usage/";
-const modules = ["contracts", "ports", "service", "mysql", "http", "services", "nest", "module"];
+const modules = ["contracts", "ports", "service", "postgres", "http", "services", "nest", "module"];
 export const containerUsageModule: SubdomainModuleContribution<ContainerUsageModuleContext, ContainerUsageModuleServices, typeof CONTAINER_USAGE_HTTP> = {
   id: "container-usage", createServices: createContainerUsageServices, http: CONTAINER_USAGE_HTTP, permissions: [],
   openApiSchema: () => undefined, controllers: [ContainerUsageController],

@@ -6,5 +6,5 @@ export function createInvoiceRedCorrectionTasks<Native extends object>(options: 
 }
 export * from "./contracts";
 export type { InvoiceRedTaskRepository, InvoiceRedTaskOptions, InvoiceRedTaskRepositories } from "./ports";
-export { MysqlInvoiceRedTaskRepository } from "./mysql";
+export { PostgresInvoiceRedTaskRepository } from "./postgres";
 export { INVOICE_RED_CORRECTION_TASK_HTTP } from "./http";

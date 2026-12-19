@@ -18,14 +18,14 @@
 
 原明确拒绝在同一Booking历史版本保存可选`failureOperation`定位，仍只生成原运单收据；客户Booking投影移除此内部字段。`failureChoicesForConditionIn`只读本合同已接受条件下的最小原失败列表，沿当前订单／运输权限复核，不包含干线联系人或外部原件。旧历史缺原号、原结果未找到或范围不符时不造可选结果；选择不释放预留，原提交事务仍核全部未决承诺。普通入口见[原合同办理](../../admin/orders/detail.tsx)。
 
-[index.ts](index.ts)提供模块合同、服务、仓储、HTTP定义、审计投影和原计划／安全的事实参加者。入口为[service.ts](service.ts)，业务分别沿[lifecycle.ts](lifecycle.ts)、[trips.ts](trips.ts)、[resources.ts](resources.ts)与[documents.ts](documents.ts)办理；[mysql.ts](mysql.ts)使用原租户事务保存当前索引和不可变版本，所有动作仍写唯一`multimodal_operations`。
+[index.ts](index.ts)提供模块合同、服务、仓储、HTTP定义、审计投影和原计划／安全的事实参加者。入口为[service.ts](service.ts)，业务分别沿[lifecycle.ts](lifecycle.ts)、[trips.ts](trips.ts)、[resources.ts](resources.ts)与[documents.ts](documents.ts)办理；[postgres.ts](postgres.ts)使用原租户事务保存当前索引和不可变版本，所有动作仍写唯一`multimodal_operations`。
 
 ## 中心装配
 
 关联成团条件由原[订单参加者](../orders/README.md#关联干线成团条件)提供：向`dependencies.trunkFormation`注入真实`orders.trunkFormation`，在[context.ts](context.ts)的装载／发运门槛同Native观察。缺参加者、缺原确认或当前有效干线量不足保持阻断；配载、节点接收和原安全检查仍分别执行。条件解除另沿上方原参加者办理，不能从成团截止或原款项未知推成解除或退款成功。
 
 - `MultimodalWaybillsService(execution, dependencies, clock?)`使用[ports.ts](ports.ts)的`WaybillsExecution`：request是`Omit<ExecutionRequest, "permission"> & {permission: WaybillPermission}`；work使用`PlansStore & {waybills: WaybillsRepository; resourceSafety: ResourceSafetyRepository}`和`PlansAccess & {waybillPermissions: readonly WaybillPermission[]}`。原Auth、Guard、ALS、tenant／workspace／location／dataScope／audience及唯一租户写锁不变。
-- `MysqlWaybillsRepository(tx, tenantId, writable, {enterprise, audit})`参加原事务；`enterprise`读取当前实际企业，`audit`消费`waybillAuditProjection`。`WAYBILL_PERMISSIONS`为`waybills:read/manage/execute/self`；`self`只用于client本人预订。政府全局监管仅可读，企业写入仍核当前成员和岗位。
+- `PostgresWaybillsRepository(tx, tenantId, writable, {enterprise, audit})`参加原事务；`enterprise`读取当前实际企业，`audit`消费`waybillAuditProjection`。`WAYBILL_PERMISSIONS`为`waybills:read/manage/execute/self`；`self`只用于client本人预订。政府全局监管仅可读，企业写入仍核当前成员和岗位。
 - [http.ts](http.ts)导出`MULTIMODAL_WAYBILLS_HTTP`及`createWaybillsHttpHandlers(service)`，所有入口为operator企业业务。`waybillsPages()`在[后台贡献](../../admin/waybills/index.tsx)提供模块入口、企业工作台、详情和共用编辑页，由原admin/index注册。页面不创建HTTP、QueryClient、令牌、宿主或私有主题。
 - [调度权限](context.ts)要求运输写入同时满足本企业有效在岗、具体操作权限及业务状态。运营查阅逐企业核对授权集合，监管保留原读权。平台及监管身份不能代企业调度。资源占用可沿原引用回查趟次、运单或班期申请，各详情独立核权。返回链接保留业务类别，查询条件只保留在当前会话。
 - 原operations读取应在企业旧收据解析前按`waybill_result`分派，调用`decodeWaybillReceipt(tenantId, operationId, row)`及`service.assertReceipt(context, receipt)`复权。`WaybillReceiptLookup`是本模块闭合合同；其他模块占用同一operationId返回`operation_conflict`。不开放此企业收据给普通客户。
@@ -33,7 +33,7 @@
 - `createWaybillExecutionFacts(context => 已装配的原store或undefined)`直接实现MM06的`executionFacts.planIn/commissionIn`；缺仓储返回`not_connected`。`createWaybillSafetyImpacts(store)`提供MM18的`transportImpacts`，除安全权限外还核当前`waybills:read`和企业范围；实体资源查询读取真实容量与趟次。节点作业影响仍须MM08来源，当前保持`not_connected`。
 - 逆向委托的[保管观察](commission-custody-facts.ts)同时读取本份原接受依据、双边交接、场站留位、项目位置、隔离和出库预留。尚无本方运单不表示尚未实收；待确认交接和未释放留位仍有承诺，实收或更正待确认仍有执行。已反向更正必须有同次反向移动、准确历史及唯一交接收据，并且没有剩余保管／占用。缺原`handovers.records/version/operation`保持`not_connected`，不按到期或撤回自动释放。
 
-[012-waybills.sql](../../migrations/012-waybills.sql)是原001～011之后的正式迁移来源，已接原迁移链，尚未执行。模块草稿不作为运行依据。迁移只为原操作账增加结果列，并增加运输对象／不可变版本两表；资源锁定复用`multimodal_transport_records`。原单身份按运输方式、类型、签发方、单号去重，内部趟次／运单号在实际承运企业内唯一。
+[012-waybills.sql](../../migrations/001-postgres-baseline.sql)是原001～011之后的正式迁移来源，已接原迁移链，尚未执行。模块草稿不作为运行依据。迁移只为原操作账增加结果列，并增加运输对象／不可变版本两表；资源锁定复用`multimodal_transport_records`。原单身份按运输方式、类型、签发方、单号去重，内部趟次／运单号在实际承运企业内唯一。
 
 ## 班期预订接点
 
@@ -57,7 +57,7 @@
 
 2026-12-07原服务内存冒烟覆盖本人合同选择、申请／提议／接受、企业及外部拒绝、同号重放、未知保留占用、当前撤权和消息／收据／审计失败整体回滚。普通客户源代码适配调用同一原服务，验证提交已落账但响应丢失后只GET原号恢复；转配只验证合同来源门槛，未跑完整配载。夹具复用已接受合同／项目快照和内存仓储，不代表真实报价审批、外部订舱、SQL、HTTP Guard、浏览器打包或实页通过。关联合同自动解除／短驳预留释放和原路预付款退款待办仍待原业务参加者接续。
 
-本片在`b67daee102012f4cb4137ae7fafefcd11ebcaf01`加原24文件成团候选的固定源码上，三个直接入口及11份环境声明完整noEmit：TypeScript 5.9.3、2403源文件、0诊断。共享工作稿当次图有4项中心`mysql.ts/service.ts`结算装配诊断，不能将固定候选结果称为整个工作树通过；本片不修改中心或财务WIP。
+本片在`b67daee102012f4cb4137ae7fafefcd11ebcaf01`加原24文件成团候选的固定源码上，三个直接入口及11份环境声明完整noEmit：TypeScript 5.9.3、2403源文件、0诊断。共享工作稿当次图有4项中心`postgres.ts/service.ts`结算装配诊断，不能将固定候选结果称为整个工作树通过；本片不修改中心或财务WIP。
 
 ## 本人物流材料与整趟提交
 
@@ -67,7 +67,7 @@
 
 [普通后台](../../admin/waybills/event-drafts.tsx)由`waybillsPages()`贡献列表、创建、编辑和详情四页，复用公共表单、确认动作和未保存保护；选择器只选本企业实际承运、已有原趟次且未取消／删除的运单，服务端继续重新核权。保存时整趟来源与提交时核定范围分别展示；正式提交只从人工确认动作进入，回车不绕过确认。unknown保留原操作号、版本、预览摘要和确认依据，由[原操作恢复](../../admin/waybills/event-operations.ts)以original_receipt只读本人草稿收据或POST observe，不自动重办。
 
-中心须在原store登记`transportEventDrafts`仓储，调用`createTransportEventDraftServices({execution,waybills})`并沿子域聚合9条HTTP／Nest；原操作号类型明确增加`transport_event_draft`后才启用本模块，缺登记保持拒绝。材料独立收据使用`multimodal_transport_event_draft_receipts`，与原统一索引、不可变材料版本及审计同Native；正式发到仍使用原WaybillReceipt。[结构草稿](event-drafts/schema.sql)为两张材料表及一张独立收据表，依赖原039，不向旧operations增加结果列，正式编号／迁移归中心。本模块没有执行SQL。T50原C05批准来源与Runner见[运输Agent说明](../../ai/transport/README.md#t49待核物流材料与t50批准提交)。
+中心须在原store登记`transportEventDrafts`仓储，调用`createTransportEventDraftServices({execution,waybills})`并沿子域聚合9条HTTP／Nest；原操作号类型明确增加`transport_event_draft`后才启用本模块，缺登记保持拒绝。材料独立收据使用`multimodal_transport_event_draft_receipts`，与原统一索引、不可变材料版本及审计同Native；正式发到仍使用原WaybillReceipt。[结构草稿](../../migrations/001-postgres-baseline.sql)为两张材料表及一张独立收据表，依赖原039，不向旧operations增加结果列，正式编号／迁移归中心。本模块没有执行SQL。T50原C05批准来源与Runner见[运输Agent说明](../../ai/transport/README.md#t49待核物流材料与t50批准提交)。
 
 2026-12-07服务及Agent声明图1791源码、普通页面图2499源码完整noEmit通过。原服务内存冒烟经过2张运单／6吨：材料保存不改变装载，整趟发到保留6吨且到达仍为待交接；原号只读、来源修订及撤权拒绝，消息／运单收据／材料提交关联失败时整体回滚。原材料SQL仓储方法另核独立收据、统一键冲突、作者范围、不可变历史及审计失败回滚。合同、实装历史、当前权限、资源和检验为明确夹具，未连接真实SQL、HTTP／Guard、浏览器或Task/C05，不代表工具与整Core原验收通过。
 
@@ -99,7 +99,7 @@
 - [openapi.ts](openapi.ts)导出`waybillsOpenApiSchema`，中心转换本模块schema时须先调用该映射。它明确描述直接合同的null委托字段，并展开原对象联合；运行时仍严格校验，没有ZodAny或删校验。
 - [facts.ts](facts.ts)新增`createProjectWaybillExecutionFacts(resolve)`供`PlansDependencies.projects.executionFacts`，从原项目运单观察已执行段；原commissionIn也读取对应项目预留，未接仓储保持not_connected。
 - `workflow.readBasisIn(context, waybill): Promise<WaybillExecutionScope>`供已复权的同事务业务读取。它沿`transportPlans.projects.execution.readIn`核准确依据，不新开事务或伪造operator；企业经营继续用`basis`及原权限。该只读参加者随本切片固定，MM09签收与异常作为后继独立消费者，不是本模块运行依赖；中段合同终点不代表项目终点。
-- [正式028](../../migrations/028-project-waybills.sql)已在原012、MM05项目及MM06共同计划结构之后登记。只追加原运单project_id/execution_basis及同租户FK，旧委托分支仍必填commission_id；直接合同分支须有project_id且operator=enterprise。新仓储已消费这些列，不可仅更新代码运行旧表。未执行迁移，不修改001～025。
+- [正式028](../../migrations/001-postgres-baseline.sql)已在原012、MM05项目及MM06共同计划结构之后登记。只追加原运单project_id/execution_basis及同租户FK，旧委托分支仍必填commission_id；直接合同分支须有project_id且operator=enterprise。新仓储已消费这些列，不可仅更新代码运行旧表。未执行迁移，不修改001～025。
 
 项目MM07及父MM08的中心原事务依赖、HTTP及后继迁移已登记装配。必要源检查通过模块noEmit、内存声明及本组OpenAPI/DDL解释；100吨/3合同/9运单离线链已核唯一首接、跨合同双签实收、短少更正和下段原装载前置。运单资源/真实库/Guard/页面尚未完成实际环境验收，不将内存仓储证据标作MM07通过。
 
@@ -111,13 +111,13 @@
 
 [原逆向数量参加者](../transport-plans/reverse-execution.ts)供预留、实装、未发卸回、整趟发到和原号恢复使用。[原交接装载前置](../handovers/departure.ts)复核同批实际入库与完成的load作业；最终到达后由[原退回服务](../exceptions/reverse-return.ts)据真实接收签署登记returned，到达本身不完成退回。[后台](../../admin/waybills/editor.tsx)从确认逆向计划准备原运单，中转入口见[交接模块](../handovers/README.md#同次接回的逆向中转)。
 
-中心须给`WaybillsDependencies.reverseTransport`注入原计划服务，并将真实`createContainerLoadingParticipant(containers, handovers.workflow)`接入原装载/发运检查，使用调用者同一store/access。[reverse-execution-schema.sql](reverse-execution-schema.sql)描述原逆向依据，[reverse-commission-schema.sql](reverse-commission-schema.sql)在原041之后追加项目受托运单约束，正式定序由PM处理，没有执行SQL。旧合同沿[原逆向保管快照](../transport-plans/contract-reverse-custody.ts)核真正双签后的本方位置与接受引用，缺字段仍仅归原合同企业；[042后继结构草稿](contract-reverse-custody-schema.sql)及JSON读取版本尚待中心核收。受托执行还须接原来源assert及真实双边保管，缺依赖或在箱来源保持拒绝。旧合同双段跨企原服务内存冒烟已核原发到、双边实收、最终货主收回、收据失败回滚与同号恢复，真实SQL及宿主仍未验；单段/双段原服务的内存证据和未验边界见[异常模块](../exceptions/README.md#当前验证与后续)，不代替SQL、Guard或页面验收。
+中心须给`WaybillsDependencies.reverseTransport`注入原计划服务，并将真实`createContainerLoadingParticipant(containers, handovers.workflow)`接入原装载/发运检查，使用调用者同一store/access。[reverse-execution-schema.sql](../../migrations/001-postgres-baseline.sql)描述原逆向依据，[reverse-commission-schema.sql](../../migrations/001-postgres-baseline.sql)在原041之后追加项目受托运单约束，正式定序由PM处理，没有执行SQL。旧合同沿[原逆向保管快照](../transport-plans/contract-reverse-custody.ts)核真正双签后的本方位置与接受引用，缺字段仍仅归原合同企业；[逆向交接结构](../../migrations/001-postgres-baseline.sql)及JSON读取版本尚待中心核收。受托执行还须接原来源assert及真实双边保管，缺依赖或在箱来源保持拒绝。旧合同双段跨企原服务内存冒烟已核原发到、双边实收、最终货主收回、收据失败回滚与同号恢复，真实SQL及宿主仍未验；单段/双段原服务的内存证据和未验边界见[异常模块](../exceptions/README.md#当前验证与后续)，不代替SQL、Guard或页面验收。
 
 ## 未完成项与验证入口
 
 本框架尚未通过MM07或整Core验收。班期预订申请、企业改量提议、客户接受、外部原确认及原结果查询已提供模块实现，正式出口、客户贡献和菜单已由中心装配，真实持久链及页面仍待实际环境核收；部分执行后的改派与取消、客户运输投影仍需继续实施。旧合同正向实箱的TEU配载见下节；项目及逆向箱货、完整整箱交接和其他未接维度仍须原事实参加者，不以数量或状态替代。到达后的实际交接、差异／隔离和运单结束由MM08／09接续，不能把到达当签收。迟到事件和超出原占用时间的更正尚需原异常流程。
 
-必要源检查为本模块服务与后台noEmit、导出合同和HTTP的原`coreOpenApiSchema`转换、正式`mysqlStructureFromMigrations`解析及外键结构核对。公开合同没有新增ZodEffects；语义在原服务保存时核验。包prelint/prebuild会构建其他包，不能当作只读入口。源检查不代表真实数据库并发、原迁移、HTTP／Guard或页面验收；这些环境操作由专项负责人负责。
+必要源检查为本模块服务与后台noEmit、导出合同和HTTP的原`coreOpenApiSchema`转换、正式`postgresStructureFromMigrations`解析及外键结构核对。公开合同没有新增ZodEffects；语义在原服务保存时核验。包prelint/prebuild会构建其他包，不能当作只读入口。源检查不代表真实数据库并发、原迁移、HTTP／Guard或页面验收；这些环境操作由专项负责人负责。
 
 ### 原实箱的TEU配载
 
@@ -133,7 +133,7 @@
 
 [原执行参加者](../transport-plans/reverse-execution.ts)复用原运单、资源和数量事务；[保管观察](commission-custody-facts.ts)也读取旧合同的位置、隔离与预留，不能因未开本方运单推定没有实收。原企业／合同索引保留，实际保管和本份接受引用见[原快照](../transport-plans/contract-reverse-custody.ts)。
 
-旧合同5吨双段跨企原服务内存冒烟已核接收后领用、实装发到及货主最终收回，原收据失败回滚和同号读取通过。节点、已发布采购快照、资源／司机工时、仓储及外层Native为明确夹具；原资源安全和作业门槛实际执行，缺前置继续拒绝。新JSON读取版本及[042后继约束草稿](contract-reverse-custody-schema.sql)仍由中心核收，未验真实SQL、HTTP、页面或迁移；不将本切片标作MM07完整验收。
+旧合同5吨双段跨企原服务内存冒烟已核接收后领用、实装发到及货主最终收回，原收据失败回滚和同号读取通过。节点、已发布采购快照、资源／司机工时、仓储及外层Native为明确夹具；原资源安全和作业门槛实际执行，缺前置继续拒绝。新JSON读取版本及[逆向交接约束](../../migrations/001-postgres-baseline.sql)仍由中心核收，未验真实SQL、HTTP、页面或迁移；不将本切片标作MM07完整验收。
 
 ### 预订转配与恢复事件的顺序
 

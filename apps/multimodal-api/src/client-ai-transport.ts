@@ -1,6 +1,6 @@
 /** 货主查运的原请求、Task、首次 Run 和历史结果，沿原客户会话及 Core 读权。 */
 import { randomUUID } from "node:crypto";
-import { sqltag as sql } from "@prisma/client/runtime/library";
+import { multimodalSql as sql } from "@rental-os/multimodal-core/postgres-sql";
 import { z } from "zod";
 import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gateway";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -53,7 +53,7 @@ export function createCustomerTransportTaskRequests(input: {
   core: Pick<Assembly["multimodal"], "clientPrincipals" | "authorizeCustomerTransportIn" | "customerTransportIn" | "customerProjectTransportIn" | "authorizeCustomerProjectTransportIn" | "customerProjectExplanationIn" | "authorizeCustomerProjectExplanationIn">;
   auth: PlatformClientAuthService;
   secrets: Pick<SecretBox, "encrypt" | "decrypt">;
-  subscriptions: Pick<SubscriptionService, "lockCategoryCommercialContextInMysqlTransaction">;
+  subscriptions: Pick<SubscriptionService, "lockCategoryCommercialContextInPostgresTransaction">;
   clock?: () => Date;
 }) {
   const db = createAiBodyStorageDatabase(input.database, input.secrets), transactions = createAiTaskTransactionBoundary<Tx>();
@@ -79,7 +79,7 @@ export function createCustomerTransportTaskRequests(input: {
     type Owner = Awaited<ReturnType<typeof owner>>;
     async function entitlement(tx: Tx, who: Owner) {
       if (!await tx.subscriptionFeatureCatalog.findUnique({ where: { code: feature }, select: { code: true } })) throw denied();
-      const state = await input.subscriptions.lockCategoryCommercialContextInMysqlTransaction(who.subject.tenantId, tx, [feature], clock);
+      const state = await input.subscriptions.lockCategoryCommercialContextInPostgresTransaction(who.subject.tenantId, tx, [feature], clock);
       const matching = state.entitlements.filter(row => row.code === feature);
       if (!state.newBusinessAllowed || !["active", "expiring"].includes(state.serviceStatus)
         || matching.length !== 1 || !matching[0].available || matching[0].categories.length) throw denied();
@@ -176,7 +176,7 @@ export function createCustomerTransportTaskRequests(input: {
         async resolve(sceneCode, inputRef, tx) { return { ...await originalGrant(sceneCode, inputRef, tx, true), creationAllowed: true }; },
         async assertCreationOpen(tx, command, grant) {
           if (command.sceneCode !== scene.code) throw denied();
-          const rows = await tx.$queryRaw<{ id: string }[]>(sql`SELECT id FROM ai_task_original_requests WHERE scopeId = ${grant.scopeId} AND id = ${command.inputRef} FOR UPDATE`);
+          const rows = await tx.$queryRaw<{ id: string }[]>(sql`SELECT id FROM "ai_task_original_requests" WHERE "scopeId" = ${grant.scopeId} AND id = ${command.inputRef} FOR UPDATE`);
           if (rows.length !== 1 || rows[0].id !== command.inputRef) throw denied();
           const who = await owner(tx, grant.context), original = await requiredSource(tx, who, command.inputRef, "business");
           if (who.fields.scopeId !== grant.scopeId || original.row.contentHash !== grant.inputHash || original.row.revision !== grant.inputRevision

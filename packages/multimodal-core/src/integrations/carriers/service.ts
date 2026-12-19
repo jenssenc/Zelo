@@ -1,3 +1,4 @@
+import { rethrowMultimodalPostgresFailure } from "../../postgres-errors";
 /** 连接与映射管理参加原Core执行器；未知、在途和对账水位均由原作业/领域证据核定。 */
 import { randomUUID } from "node:crypto";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -45,7 +46,7 @@ export class MultimodalCarrierService<Native> {
     if (value.direction !== "outbound" && !value.serviceIdentityId) reasons.push("未选择原服务身份");
     if (value.direction !== "inbound" && (!value.target || !value.credentialReference)) reasons.push("未选择静态目标及企业凭据引用");
     if (!this.sources.assertConnectionIn) reasons.push("原服务身份及静态目标核验尚未接入");
-    else try { await this.sources.assertConnectionIn(context, value, "enable"); } catch { reasons.push("当前服务身份、企业范围或静态目标未通过原核验"); }
+    else try { await this.sources.assertConnectionIn(context, value, "enable"); } catch (error) { rethrowMultimodalPostgresFailure(error); reasons.push("当前服务身份、企业范围或静态目标未通过原核验"); }
     if (operations.some(item => !item.available)) reasons.push("部分所选能力尚未接入原领域");
     return { status: reasons.length ? "not_connected" as const : "ready" as const, reasons, operations };
   }

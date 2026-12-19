@@ -87,12 +87,18 @@ export class TaskMeasuredEffects<Answer = TaskInputAnswer> implements AiTaskRunn
       const context = structuredClone(await this.executionAuthorization.authorize(binding.lease.taskId));
       const current = aiTaskAccessFromContext(context, binding.lease.taskId, this.wall());
       if (current.bindingKey !== binding.access.bindingKey) throw new AiTaskExecutionBudgetError('AI_ACCESS_DENIED');
-      await this.evidence.assertExecutable(binding.lease);
+      await this.evidence.assertExecutable(binding.lease, binding.step.id);
       if (signal.aborted) throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
       return execute({ taskId: binding.lease.taskId, runId: binding.lease.runId, stepId: binding.step.id,
         actionId: binding.step.actionId, inputRef, fingerprint: binding.step.requestFingerprint,
         lease: structuredClone(binding.lease), ...(clarifications ? { clarifications } : {}) }, signal);
-    }, continuation ?? phase, prepare);
+    }, continuation ?? phase, prepare ? async () => {
+      // Preparation may perform a count-token request. It receives the same
+      // concrete-tool fence as the later model call, after the original marker.
+      await this.evidence.assertExecutable(binding.lease, binding.step.id);
+      if (signal.aborted) throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');
+      await prepare();
+    } : undefined);
   }
   async reconcile(plan: AiTaskRunnerStepPlan, signal: AbortSignal, lease?: AiTaskRunnerLease) {
     if (signal.aborted) throw new AiTaskExecutionBudgetError('AI_RESOURCE_UNAVAILABLE');

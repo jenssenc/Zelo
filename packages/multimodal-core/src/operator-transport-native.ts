@@ -8,7 +8,7 @@ import type { OperatorTransportTaskLocation } from "./ai/transport/task-tools";
 import type { TransportCoreScope, TransportToolServices } from "./ai/transport/ports";
 import { TRANSPORT_TOOL_DEFINITIONS, type TransportToolCode } from "./ai/transport/contracts";
 import { MultimodalError, type Permission } from "./contracts";
-import { createMysqlMultimodalExecution, createMysqlMultimodalRepository, lockMultimodalTenant } from "./mysql";
+import { createPostgresMultimodalExecution, createPostgresMultimodalRepository, lockMultimodalTenant } from "./postgres";
 import type { MultimodalAccess, MultimodalRepository, MultimodalService } from "./service";
 
 export interface OperatorTransportCoreContext {
@@ -27,7 +27,7 @@ const coreScope = (access: MultimodalAccess): TransportCoreScope => ({ tenantId:
 
 export function createOperatorTransportNativeSource<Native extends PlatformCoreTransaction>(input: {
   principals: { current(): CorePrincipal };
-  authorize: Parameters<typeof createMysqlMultimodalExecution<Native>>[1]["authorize"];
+  authorize: Parameters<typeof createPostgresMultimodalExecution<Native>>[1]["authorize"];
   withNativeIn<T>(native: Native, work: () => Promise<T>): Promise<T>;
   services: MultimodalService;
 }) {
@@ -64,7 +64,7 @@ export function createOperatorTransportNativeSource<Native extends PlatformCoreT
         };
         const access = await authorize(), scope = Object.freeze(coreScope(access)), scopeHash = requestFingerprint(scope);
         await lockMultimodalTenant(native, principal.tenantId, writable);
-        const store = createMysqlMultimodalRepository(native, principal.tenantId, writable);
+        const store = createPostgresMultimodalRepository(native, principal.tenantId, writable);
         const revalidate = async () => {
           if (requestFingerprint(coreScope(await authorize())) !== scopeHash) return denied();
           await access.revalidate(); await current();

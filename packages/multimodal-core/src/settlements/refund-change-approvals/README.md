@@ -11,7 +11,7 @@
 ## 接入现有中心
 
 - [index.ts](index.ts) 导出 `RefundChangeApprovalService`。以原 `SettlementExecution`、同一 `SettlementContextRunner` 和 `SettlementMoneyService` 构造。`nativeIn` 返回原注册 Native，`repositoriesIn` 返回同一 `store/native/tenantId`、`records` 和 `operations`。`assertWriteIn` 须确认原退款写权限、准确操作号及原写锁。读取和正式核准不另开事务。
-- [MysqlRefundChangeApprovalRecords](mysql.ts) 只追加业务表。[schema.sql](schema.sql) 是业务表候选，中心负责正式前进迁移、全域操作号登记及独立收据。`operations.operation` 查询全域操作号并明确 `absent/other/recorded`。`saveReceipt` 在同 Native 登记独立操作类别（建议 `refund_change_approval`）、不可变收据及审计。`receiptIn` 可从根原号在同一 Native 返回企业可读结果，核当前原办理人、原款项和不可变正文，无需新的办理权或重新核可退余额。业务行先追加，随后登记原号和独立收据；任一失败整笔回滚。业务表候选不对尚未登记的操作号添加即时外键。
+- [PostgresRefundChangeApprovalRecords](postgres.ts) 只追加业务表。[schema.sql](../../../migrations/001-postgres-baseline.sql) 是业务表候选，中心负责正式前进迁移、全域操作号登记及独立收据。`operations.operation` 查询全域操作号并明确 `absent/other/recorded`。`saveReceipt` 在同 Native 登记独立操作类别（建议 `refund_change_approval`）、不可变收据及审计。`receiptIn` 可从根原号在同一 Native 返回企业可读结果，核当前原办理人、原款项和不可变正文，无需新的办理权或重新核可退余额。业务行先追加，随后登记原号和独立收据；任一失败整笔回滚。业务表候选不对尚未登记的操作号添加即时外键。
 - 在原 `SettlementSources.refundBases` 接此唯一实例的 `refundBases` 方法。来源只给本原收款已确认的使用范围与金额，原余款仍沿 `SettlementSources.refund`。该参加者不调用资金读或退款结果以形成循环。客户面仅投影可选编号、时间、范围及当前可申请上限。
 - [HTTP](http.ts) 和 [Nest](nest.ts) 提供原款项下的读取、确认、按原号回读三个入口；`REFUND_CHANGE_APPROVAL_SERVICE` 注入上述同一实例。[后台](../../../admin/settlements/refund-change-approvals.tsx) 提供 `refundChangeApprovalPages()` 和 `refundChangeApprovalAction(enterpriseId, movement)`。在原资金详情传入已读真实款项并继承当前忙态。路由、权限、资产与正式包由中心一起登记。
 

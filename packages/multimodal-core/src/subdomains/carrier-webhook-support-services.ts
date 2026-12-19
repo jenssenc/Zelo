@@ -2,7 +2,7 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../contracts";
-import { multimodalNative } from "../mysql";
+import { multimodalNative } from "../postgres";
 import type { MultimodalExecution, MultimodalRepository } from "../service";
 import type { CarrierSourceNative } from "../integrations/carrier-sources/ports";
 import type { MultimodalCommunicationService } from "../communications/service";

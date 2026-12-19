@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 原结果入库前锁读原AsyncJob及准确规则/连接/事件；不接受调用方自行拼接作业引用。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { AutomationRuleDefinitionSchema, type AutomationActionInvocation } from "@rental-os/core-contracts/automation";
@@ -36,7 +37,7 @@ export async function outboundResultBasisIn<Native extends AutomationTransaction
     return fail("state_conflict", "原规则、办理主体或批准关联不符");
   let outboxId: string | null = null;
   if (execution.eventId) {
-    const rows = await context.native.$queryRaw<StoredAutomationEvent[]>`SELECT * FROM automation_events WHERE tenantId=${context.tenantId} AND id=${execution.eventId}`;
+    const rows = await readMultimodalPlatformFact<StoredAutomationEvent[]>(context.native, "integrations.carrier_outbound_results.basis.1", [context.tenantId, execution.eventId]);
     if (rows.length !== 1) return fail("state_conflict", "原作业事件缺失或重复");
     const saved = rows[0], event = CoreEventEnvelopeSchema.parse(parseAutomationJson(saved.envelope));
     if (saved.state !== "recorded" || !saved.receiptReference || saved.id !== execution.eventId || saved.tenantId !== context.tenantId

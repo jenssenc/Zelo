@@ -1,5 +1,5 @@
 /** 公共客户会话的Core粗准入；客户组织/对象与提交点仍由Core在原业务事务复核。 */
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import { CoreAccessError, type CoreDeployedCatalogue, type CoreDeploymentAvailability } from "@rental-os/core-host";
 import { normalizeRequestPath } from "@rental-os/platform-server/request-path";
 import { PlatformClientPrincipalAuthority, type RegisteredClientCoreHttpAccess } from "@rental-os/platform-server/client-auth";

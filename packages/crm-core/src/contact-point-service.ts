@@ -17,6 +17,8 @@ export interface CrmStoredContactPoint { point: CrmContactPoint; normalized: str
 export interface CrmStoredContactPointReceipt { actorId: string; fingerprint: string; result: CrmContactPointReceipt }
 export interface CrmContactPointStore {
   customer(customerId: string, ownerId: string): Promise<CrmCustomer | undefined>;
+  resolveCustomerId?(id: string): Promise<string | undefined>;
+  resolvePointId?(id: string): Promise<string | undefined>;
   contact(customerId: string, contactId: string): Promise<CrmContact | undefined>;
   list(relation: CrmContactPointRelation, query: CrmContactPointQuery): Promise<{ rows: CrmContactPoint[]; total: number }>;
   point(relation: CrmContactPointRelation, pointId: string): Promise<CrmStoredContactPoint | undefined>;
@@ -152,11 +154,18 @@ export class CrmContactPointService {
   receipt(principal: CorePrincipal, customerId: string, input: unknown): Promise<CrmContactPointReceiptLookup> {
     const { contactId, operationId } = CrmContactPointReceiptQuerySchema.parse(input), relation = this.relation(customerId, contactId);
     return this.run(principal, relation, "read", async (store, access) => {
-      await this.requireRelation(store, access, relation);
+      const currentId = store.resolveCustomerId ? await store.resolveCustomerId(relation.customerId) : relation.customerId;
+      if (!currentId) return { status: "unavailable" };
+      const currentRelation = { ...relation, customerId: currentId };
+      await this.requireRelation(store, access, currentRelation);
       const stored = await store.receipt(operationId);
-      if (!stored || stored.actorId !== access.userId || !sameContactPointRelation(stored.result, relation))
+      if (!stored || stored.actorId !== access.userId || stored.result.contactId !== relation.contactId)
         return { status: "unavailable" };
-      await this.requirePoint(store, relation, stored.result.pointId);
+      const originalCustomerId = store.resolveCustomerId ? await store.resolveCustomerId(stored.result.customerId) : stored.result.customerId;
+      if (originalCustomerId !== currentId) return { status: "unavailable" };
+      const pointId = store.resolvePointId ? await store.resolvePointId(stored.result.pointId) : stored.result.pointId;
+      if (!pointId) return { status: "unavailable" };
+      await this.requirePoint(store, currentRelation, pointId);
       return { status: "recorded", receipt: stored.result };
     }, "original_receipt");
   }

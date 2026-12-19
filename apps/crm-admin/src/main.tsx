@@ -13,6 +13,7 @@ import { CollaborationPage } from "@rental-os/platform-admin/collaboration";
 import { AutomationPage } from "@rental-os/platform-admin/automation";
 import manifest, { collaboration } from "virtual:crm-core-manifest";
 
+if (!manifest || manifest.id !== "crm" || collaboration) throw new Error("单 CRM 后台缺少已核定的独立 CRM 清单");
 const registered = registerCoreAdminPages([{ manifest, contribution: createCrmAdmin() }]);
 if (!registered.ok) throw new Error(registered.issues.map(issue => `${issue.field} ${issue.message}`).join("\n"));
 const sessionOptions = { baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api", storageKey: "zelo:crm-admin" };

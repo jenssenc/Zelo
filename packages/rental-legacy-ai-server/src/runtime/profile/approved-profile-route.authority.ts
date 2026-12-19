@@ -5,6 +5,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { ExecutionContextHost } from '@nestjs/core/helpers/execution-context-host';
 import type { ApiAuthGuard } from '../rental-adapters/api-auth.guard';
 import { getRequestIdentity, runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
+import { captureRentalInternalAuthority } from '@rental-os/rental-core/application-internal-authority';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 
 export interface ApprovedProfileCredentials {
@@ -46,6 +47,9 @@ export class ApprovedProfileRouteAuthority {
       || typeof credential.requestId !== 'string' || !credential.requestId) throw new ForbiddenException();
     const authorize = async <R>(consume: (actor: ApprovedProfileActor, fingerprint: string) => Promise<R>) => {
       if (requestFingerprint(await this.credentials.current()) !== requestFingerprint(credential)) throw new ForbiddenException();
+      // Each membership Guard runs in isolation. A selected host may only
+      // consume the result back in the same verified request and transaction.
+      const selected = captureRentalInternalAuthority();
       return runWithRequestIdentity({}, async () => {
         const url = mode === 'read' ? '/api/membership/personal' : `/api/membership/personal/${encodeURIComponent(customerId!)}`;
         const request: { url: string; originalUrl: string; method: string; headers: object; query: object; body: object;
@@ -57,8 +61,10 @@ export class ApprovedProfileRouteAuthority {
         const user = request.user, identity = getRequestIdentity();
         if (!user?.isActive || user.isSaasAdmin || !identity || identity.isSaasAdmin || identity.staffApi
           || !identity.workspaceId || identity.userId !== user.id || identity.tenantId !== user.tenantId) throw new ForbiddenException();
-        return consume({ tenantId: user.tenantId, workspaceId: identity.workspaceId, actorId: user.id },
-          requestFingerprint({ identity, permissions: user.permissions, audience: credential.audience }));
+        const actor = { tenantId: user.tenantId, workspaceId: identity.workspaceId, actorId: user.id };
+        const fingerprint = requestFingerprint({ identity, permissions: user.permissions, audience: credential.audience });
+        const run = () => consume(actor, fingerprint);
+        return selected ? selected.runVerified(run) : run();
       });
     };
     return authorize(async (actor, fingerprint) => {

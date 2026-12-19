@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { CoreManifest } from "./manifest";
 import type { CoreHostVersions, CoreCompatibilityIssue } from "./compatibility";
 import { checkCoreCombination } from "./compatibility";
+import { parseCoreAiContribution, type CoreAiContribution } from "./ai";
 import {
   CoreBindingSchema, type CoreBinding, type CoreOperationReference, type CoreReadiness, type CoreRemovalAssessment, type CoreScopeReference
 } from "./lifecycle";
@@ -76,10 +77,12 @@ export interface CoreServerContribution {
 export interface CoreServerRegistration {
   readonly manifest: CoreManifest;
   readonly server: CoreServerContribution;
+  /** 可信宿主显式装配的AI声明。省略保留无AI宿主；登记不代表已经授予执行权。 */
+  readonly ai?: CoreAiContribution;
 }
 export interface CoreRegistrationIssue {
   coreId: string;
-  code: CoreCompatibilityIssue["code"] | "server_identity" | "server_version" | "server_contract";
+  code: CoreCompatibilityIssue["code"] | "server_identity" | "server_version" | "server_contract" | "ai_contract";
   field: string;
   message: string;
 }
@@ -95,7 +98,9 @@ export function registerCoreServers(
   registrations: readonly CoreServerRegistration[], host: CoreHostVersions
 ): CoreRegistrationResult {
   const issues: CoreRegistrationIssue[] = checkCoreCombination(registrations.map(item => item.manifest), host).issues;
-  for (const { manifest, server } of registrations) {
+  const checked: CoreServerRegistration[] = [];
+  for (const registration of registrations) {
+    const { manifest, server, ai } = registration;
     const add = (code: CoreRegistrationIssue["code"], field: string, message: string) =>
       issues.push({ coreId: manifest.id, code, field, message });
     if (server === null || typeof server !== "object") {
@@ -111,7 +116,13 @@ export function registerCoreServers(
       add("server_contract", "server.initialization.initialize", "已声明初始化但未提供实现");
     if (server.assessRemoval !== undefined && typeof server.assessRemoval !== "function")
       add("server_contract", "server.assessRemoval", "已声明移除检查但未提供实现");
+    let parsedAi: CoreAiContribution | undefined;
+    if (ai !== undefined) {
+      try { parsedAi = parseCoreAiContribution(manifest, ai); }
+      catch { add("ai_contract", "ai", "AI贡献的版本、命名空间、权限、检查点或恢复声明不符合本Core合同"); }
+    }
+    checked.push(ai === undefined ? registration : { ...registration, ai: parsedAi });
   }
   if (issues.length) return { ok: false, issues };
-  return { ok: true, registrations: new Map(registrations.map(item => [item.manifest.id, item])) };
+  return { ok: true, registrations: new Map(checked.map(item => [item.manifest.id, item])) };
 }

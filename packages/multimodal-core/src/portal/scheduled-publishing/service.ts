@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 预约仅保存原规则和Portal确认收据；到时参加原内容服务，取消不等于撤回或unknown已回滚。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { AutomationAuthorityRequest } from "@rental-os/core-contracts/automation";
@@ -121,15 +122,7 @@ export class MultimodalScheduledPublishing<Native extends AutomationTransaction>
     id = Id.parse(id); const content = this.installed(), runtime = content.runtime;
     return runtime.run(principal, "portal:read", context => this.natives.withNative(context, async native => {
       await runtime.get(context, "content", id);
-      const candidates = await native.$queryRaw<Array<{ ruleId: string; version: number; definitionHash: string }>>`
-        SELECT v.ruleId,v.version,v.definitionHash FROM automation_rule_versions v
-        JOIN automation_rules r ON r.tenantId=v.tenantId AND r.id=v.ruleId
-        WHERE v.tenantId=${context.access.tenantId} AND v.delegateUserId=${context.access.userId} AND r.createdBy=${context.access.userId}
-          AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.coreId'))='multimodal'
-          AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.id'))='portal.content.publish'
-          AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.input.id.value'))=${id}
-          AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.action.input.publisherId.value'))=${context.access.userId}
-        ORDER BY v.publishedAt DESC,v.ruleId,v.version LIMIT 101 FOR UPDATE`;
+      const candidates = await readMultimodalPlatformFact<Array<{ ruleId: string; version: number; definitionHash: string }>>(native, "portal.scheduled_publishing.service.1", [context.access.tenantId, context.access.userId, context.access.userId, id, context.access.userId]);
       if (candidates.length > 100) throw new MultimodalError("state_conflict", "本人内容预约超出公共有界范围，须核原规则");
       const rows: Awaited<ReturnType<MultimodalScheduledPublishing<Native>["projectionIn"]>>[] = [];
       for (const candidate of candidates) {

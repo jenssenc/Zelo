@@ -2,7 +2,7 @@
 
 [唯一工厂](service.ts)提供 `readIn` 与 `wrapCloseoutSource`。它只读取既有[核准成本依据](../direct-cost-basis/README.md)，与原已入账[结单成本读取](../closeout.ts)互补；不会新增成本账、改金额、执行分摊或代替完整采购与迟来费用来源。
 
-中心按[合同](ports.ts)提供原runner、同一`DirectCostBasisService`的`directCostIn`、当前principal和同Native仓储。[候选读取](mysql.ts)只查既有`multimodal_direct_cost_bases`，沿任一原版本涉及的业务选出该依据当前版本。因此更正将业务移出分摊时，旧业务仍须等原账实际替代；不能仅由新依据原文抹掉旧账责任。无新表、迁移、执行器或原号账。
+中心按[合同](ports.ts)提供原runner、同一`DirectCostBasisService`的`directCostIn`、当前principal和同Native仓储。[候选读取](postgres.ts)只查既有`multimodal_direct_cost_bases`，沿任一原版本涉及的业务选出该依据当前版本。因此更正将业务移出分摊时，旧业务仍须等原账实际替代；不能仅由新依据原文抹掉旧账责任。无新表、迁移、执行器或原号账。
 
 每个候选先核原tenant、企业、依据族和业务引用，再调用原`directCostIn`核完整历史、每版独立收据、当前全部业务读权和成本替代关系。已核准而未入账的当前版本阻断正式结清；已入账版本允许原真实归零后继，继续保留当时核准原文。新核准、更正或迟来成本改变来源版本并使当前财务结清待处理，旧报告不重算。
 

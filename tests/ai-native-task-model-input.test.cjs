@@ -109,7 +109,7 @@ async function setup(kind) {
     const { taskId, expiresAt, ...held } = command().lease;
     const registered = await root.registrations.register({ taskId, registrationRef: 'summary-a', expectedTaskRevision: h.state.aiTask[0].revision, lease: held });
     const step = h.state.aiStep[0];
-    // Step start is synthetic here; this test covers publication and the Gateway, not runner transitions or MySQL locks.
+    // Step start is synthetic here; this test covers publication and the Gateway, not runner transitions or PostgreSQL locks.
     if (syntheticStart) step.status = 'RUNNING';
     const leaseNow = command().lease;
     return { ref: { plan: planned, registered: { ...registered, stepRevision: step.revision } }, lease: leaseNow,

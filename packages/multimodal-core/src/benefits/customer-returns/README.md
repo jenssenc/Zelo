@@ -8,7 +8,7 @@
 
 [HTTP](http.ts)贡献一条 `GET enterprises/:enterpriseId/customers/:customerId/benefits/reservations/:reservationId/returns`，既有 `benefits:self`、client、business、非新增业务。[Nest](nest.ts)只复用原宿主主体和no-store。没有新权限、写方法、迁移或独立操作号。
 
-[客户适配](client.ts)沿原请求端口和 `ClientLifetime`，严格核返回企业、客户、原占用、分页参数和总数。`customerBenefitReturnDestination`只构造导航，调用者必须来自已经获权且带准确 `enterpriseId/customerId/reservationId` 的原合同／权益结果；URL本身不授读取权。官网使用[原页面贡献](../../../../../apps/multimodal-web/src/finance/benefit-returns.ts)，不创建另一套UI或请求通道。
+[客户适配](client.ts)沿原请求端口和 `ClientLifetime`，严格核返回企业、客户、原占用、分页参数和总数。`customerBenefitReturnDestination`只构造导航，调用者必须来自已经获权且带准确 `enterpriseId/customerId/reservationId` 的原合同／权益结果；URL本身不授读取权。官网使用[原页面贡献](https://github.com/jenssenc/Zelo/blob/c1452a95f987e3eebc37f1a35a3ebbff4e88ee74/apps/multimodal-web/src/finance/benefit-returns.ts)，不创建另一套UI或请求通道。
 
 根层在原子域登记唯一服务、客户 GET、控制器和包资产；`sources.reservation` 与原权益服务共用同一订单来源。正式 `client-benefit-returns` 出口、客户端 GET 允许表和官网页面／准入均使用 `createCustomerBenefitReturnClientPort(http).benefitReturns`。原取消动作必须先持久保存真实 `BenefitReturn`；无记录只显示未查到记录，不能由合同已取消推定优惠、退款已经完成。合同导航只消费已获权投影中的原占用 ID，不公开完整权益快照。
 

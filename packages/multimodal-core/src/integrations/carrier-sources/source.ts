@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 正式公共身份、MM02成员及原订单范围的实际适配；所有写入仅为原Native限流，业务能力只读。 */
 import { ServiceOperationScopeSchema, type CoreServiceOperationScope } from "@rental-os/core-contracts/service-identities";
 import { serviceClock, SERVICE_IDENTITY_POLICY } from "@rental-os/platform-server/service-identities";
@@ -52,8 +53,7 @@ export function createCarrierSources<Native extends CarrierSourceNative>(options
     async catalogIn(context, enterpriseId) {
       await identity.memberIn(context, enterpriseId, context.access.userId, "carrier-integrations:read");
       // 仅枚举原服务身份ID；每个候选仍交正式行读口/当前账号/本企业成员核定，不读取凭据表。
-      const rows = await context.native.$queryRaw<Array<{ id: string }>>`SELECT id FROM service_identities WHERE tenantId=${context.tenantId}
-        AND revokedAt IS NULL AND expiresAt>UTC_TIMESTAMP(3) ORDER BY id LIMIT 101`;
+      const rows = await readMultimodalPlatformFact<Array<{ id: string }>>(context.native, "integrations.carrier_sources.source.1", [context.tenantId]);
       if (rows.length > SERVICE_IDENTITY_POLICY.maxPerTenant) return fail("state_conflict", "原服务身份目录超出正式租户上限");
       const serviceIdentities: { id: string; name: string }[] = [];
       for (const candidate of rows) {

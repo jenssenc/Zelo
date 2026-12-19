@@ -1,4 +1,4 @@
-/** 正式双Core外部接入启动叶；沿原rawBody/请求范围/生命周期，不迁移或自动开启投递。 */
+/** 正式多Core外部接入启动叶；沿原rawBody/请求范围/生命周期，不迁移或自动开启投递。 */
 import { bootstrapRentalComposition } from "@rental-os/rental-api/bootstrap";
 import { rentalCrmCollaborationModule, type RentalCrmExternalIntegrationsOptions } from "./rental-collaboration";
 
@@ -9,7 +9,7 @@ export function bootstrapRentalCrmExternalIntegrations(options: RentalCrmExterna
 
 if (require.main === module) {
   bootstrapRentalCrmExternalIntegrations().catch(() => {
-    console.error("Rental与CRM外部接入宿主启动失败；请核固定三仓、原迁移和授权运行配置。");
+    console.error("Rental多Core外部接入宿主启动失败；请核固定包、原迁移和授权运行配置。");
     process.exitCode = 1;
   });
 }

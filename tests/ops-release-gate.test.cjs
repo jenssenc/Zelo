@@ -34,14 +34,15 @@ function packReceipt(files, context) {
 }
 
 function preparedFixture({ platformSha = "a".repeat(40), rentalSha = "b".repeat(40), profile = "host", projected = "a".repeat(64),
-  dataVersion = "0.1.0", publicSql = "SELECT 0;", sql = "SELECT 1;", aiSql = "SELECT 3;", extra = false, ai = false, aiRelease = "0.1.1",
-  mcp = false, mcpData = true } = {}) {
+  dataVersion = "0.1.0", publicSql = "SELECT 0;", sql = "SELECT 1;", aiSql, aiSchema, extra = false, ai = false, aiRelease = "0.1.1", aiDataVersion,
+  mcp = false, mcpData = true, mcpRelease = "0.1.0", mcpDataVersion, provider = "postgresql", migrationProvider = provider } = {}) {
   const platformSource = { repository: "https://github.com/JinPen-G/Zelo", commit: platformSha };
   const rentalSource = { repository: "https://github.com/JinPen-G/nativark-rental-core", commit: rentalSha };
   const files = new Map();
   const describe = (path, bytes) => ({ path, bytes: bytes.length, sha256: hash(bytes) });
   const readable = { minInclusive: "0.1.0", maxExclusive: "0.2.0" };
-  const baseSchema = buf("platform schema fixture");
+  const schemaText = `datasource db {\n  provider = "${provider}"\n  url = env("DATABASE_URL")\n}\n`;
+  const baseSchema = buf(schemaText);
   const platform = { source: platformSource, versions: { platform: "0.1.0" }, sha256: "1".repeat(64),
     data: { version: "0.1.0", readable, migrations: [] } };
   const manifest = { id: "rental", version: "0.1.14", source: rentalSource, data: { version: dataVersion, readable, migrations: [] } };
@@ -64,7 +65,7 @@ function preparedFixture({ platformSha = "a".repeat(40), rentalSha = "b".repeat(
   if (extra) addMigration(rentalOwner, manifest.data, "rental.later", "prisma/migrations/002_rental/migration.sql",
     "core.rental.rental.later", "SELECT 2;", "packages/rental-core/");
   const capabilities = [];
-  function lockDataPackage(release, root, schemaPath, entryNames, condition, exports = {}) {
+  function lockDataPackage(release, root, schemaPath, entryNames, condition, exports = {}, packageSchema = schemaText) {
     for (const name of entryNames) {
       const runtime = `dist/${name}.js`, types = `dist/${name}.d.ts`;
       files.set(root + runtime, buf("data module fixture"));
@@ -72,41 +73,56 @@ function preparedFixture({ platformSha = "a".repeat(40), rentalSha = "b".repeat(
       exports[`./${name}`] = { [condition]: `./${runtime}`, types: `./${types}` };
     }
     files.set(root + "package.json", json({ name: `@rental-os/${root.split("/")[1]}`, version: release.version, license: "MIT", exports }));
-    for (const file of ["README.md", "LICENSE", schemaPath]) files.set(root + file, buf(file));
+    for (const file of ["README.md", "LICENSE", schemaPath]) files.set(root + file, buf(file === schemaPath ? packageSchema : file));
     release.files = [...files].filter(([file]) => file.startsWith(root))
       .map(([file, bytes]) => ({ file: file.slice(root.length), sha256: hash(bytes) }));
     release.schema = release.files.find(item => item.file === schemaPath);
     capabilities.push(release);
   }
   if (ai) {
-    const root = "packages/ai-native-data/", legacy = aiRelease === "0.1.1";
-    const data = { version: legacy ? "0.1.0" : "0.2.0", readable, migrations: [] };
+    const root = "packages/ai-native-data/", legacy = aiRelease === "0.1.1", postgres = aiRelease === "0.3.0";
+    const data = { version: aiDataVersion ?? (legacy ? "0.1.0" : postgres ? "0.3.0" : "0.2.0"),
+      readable: postgres ? { minInclusive: "0.3.0", maxExclusive: "0.4.0" } : readable, migrations: [] };
     const release = { id: "ai-native", source: platformSource, sha256: "3".repeat(64), version: aiRelease, data,
-      prerequisites: { platform: aiRelease === "0.2.0" ? { minInclusive: "0.1.8", maxExclusive: "0.1.10" } : readable, cores: [] } };
-    const id = legacy ? "ai-native.initial" : "ai-native.20261126000000-public-initial";
-    const original = legacy ? "prisma/migrations/001_ai/migration.sql" : "prisma-public/20261126000000-initial.sql";
-    addMigration({ owner: "ai-native", ...release }, data, id, original, `platform-capability.${id}`, aiSql, root);
-    if (!legacy) files.set(root + "prisma-public/provenance.json", json({ fixture: true }));
+      prerequisites: { platform: postgres ? { minInclusive: "0.2.0", maxExclusive: "0.3.0" }
+        : aiRelease === "0.2.0" ? { minInclusive: "0.1.8", maxExclusive: "0.1.10" } : readable, cores: [] } };
+    const id = legacy ? "ai-native.initial" : postgres ? "ai-native.20261219000000-pg-initial" : "ai-native.20261126000000-public-initial";
+    const original = legacy ? "prisma/migrations/001_ai/migration.sql" : postgres
+      ? "prisma-public/20261219000000-pg-initial.sql" : "prisma-public/20261126000000-initial.sql";
+    // 原生模式只读取本树已固定材料；JS/type 文本仍只是离线材料门禁夹具。
+    const originalSql = aiSql ?? (postgres ? fs.readFileSync(path.join(ROOT, root, original), "utf8") : "SELECT 3;");
+    addMigration({ owner: "ai-native", ...release }, data, id, original, `platform-capability.${id}`, originalSql, root);
+    if (!legacy) files.set(root + "prisma-public/provenance.json", postgres
+      ? fs.readFileSync(path.join(ROOT, root, "prisma-public/provenance.json")) : json({ fixture: true }));
     lockDataPackage(release, root, legacy ? "prisma/schema.prisma" : "prisma-public/schema.prisma", legacy
-      ? ["data", "prisma-schema", "preparation", "data-package", "mysql-data"]
-      : ["public-data", "public-data-package", "public-mysql-data"], "default");
+      ? ["data", "prisma-schema", "preparation", "data-package", "postgres-data"]
+      : ["public-data", "public-data-package", "public-postgres-data"], "default", {}, postgres
+      ? aiSchema ?? fs.readFileSync(path.join(ROOT, root, "prisma-public/schema.prisma"), "utf8") : schemaText);
   }
   if (mcp && mcpData) {
-    const root = "packages/mcp-server/", data = { version: "0.1.0", readable, migrations: [] };
-    const release = { id: "mcp", source: platformSource, sha256: "5".repeat(64), version: "0.1.0", data,
-      prerequisites: { platform: readable, cores: [] } };
+    const root = "packages/mcp-server/", postgres = mcpRelease !== "0.1.0";
+    const data = { version: mcpDataVersion ?? (postgres ? "0.2.0" : "0.1.0"),
+      readable: postgres ? { minInclusive: "0.2.0", maxExclusive: "0.2.1" } : readable, migrations: [] };
+    const release = { id: "mcp", source: platformSource, sha256: "5".repeat(64), version: mcpRelease, data,
+      prerequisites: { platform: mcpRelease === "0.1.7" ? { minInclusive: "0.2.0", maxExclusive: "0.3.0" }
+        : mcpRelease === "0.1.6" ? { minInclusive: "0.1.9", maxExclusive: "0.1.14" } : readable, cores: [] } };
     const names = ["oauth", "read-budget", "catalog-goal", "catalog-intent", "catalog-adoption"];
     const mcpSql = ["oauth-schema", "read-budget-schema", "catalog-goal-schema", "catalog-goal-intent-schema", "catalog-goal-adoption-schema"];
     for (const [index, name] of names.entries()) {
       const id = `mcp.000${index + 1}-${name}`;
-      addMigration({ owner: "mcp", ...release }, data, id, `mysql-${mcpSql[index]}.sql`, `platform-capability.${id}`, `SELECT ${index};`, root);
+      const original = `postgres-${mcpSql[index]}.sql`;
+      addMigration({ owner: "mcp", ...release }, data, id, original, `platform-capability.${id}`,
+        postgres ? fs.readFileSync(path.join(ROOT, root, original), "utf8") : `SELECT ${index};`, root);
     }
-    files.set(root + "data-contribution.json", json({ formatVersion: 1, capabilityId: "mcp", owner: "platform-capability:mcp", provider: "mysql",
-      sql: data.migrations.map(({ file, sha256 }) => ({ file, sha256, requires: [] })) }));
-    lockDataPackage(release, root, "prisma/schema.prisma", ["data-capability", "mysql-data"], "import", { "./data-contribution.json": "./data-contribution.json" });
+    files.set(root + "data-contribution.json", postgres ? fs.readFileSync(path.join(ROOT, root, "data-contribution.json"))
+      : json({ formatVersion: 1, capabilityId: "mcp", owner: "platform-capability:mcp", provider: "postgresql",
+        sql: data.migrations.map(({ file, sha256 }) => ({ file, sha256, requires: [] })) }));
+    lockDataPackage(release, root, "prisma/schema.prisma", ["data-capability", "postgres-data"], "import",
+      { "./data-contribution.json": "./data-contribution.json" }, postgres
+        ? fs.readFileSync(path.join(ROOT, root, "prisma/schema.prisma"), "utf8") : schemaText);
   }
   const lock = json({ lockVersion: 1, platform, cores: [core], dataCapabilities: capabilities });
-  const schema = buf("prepared schema fixture"), migrationLock = buf('provider = "mysql"\n');
+  const schema = buf(schemaText), migrationLock = buf(`provider = "${migrationProvider}"\n`);
   const deployment = { format: "rental-host-deployment-provenance-1", state: "prepared", deployment: "pending",
     lock: describe("core.deployment.lock.json", lock), schema: describe("schema.prisma", schema),
     migrationLock: describe("migrations/migration_lock.toml", migrationLock), data: { platform, cores: [core], capabilities }, migrations };
@@ -141,6 +157,55 @@ function preparedFixture({ platformSha = "a".repeat(40), rentalSha = "b".repeat(
 
 function verifyFixture(files) {
   return verifyPreparedRental(files, hash(files.get(contextFile)));
+}
+
+function changeCapability(files, edit) {
+  const context = JSON.parse(files.get(contextFile)), lockFile = deploymentRoot + "core.deployment.lock.json";
+  const lock = JSON.parse(files.get(lockFile)), provenanceFile = "rental-host.deployment-provenance.json";
+  const deployment = JSON.parse(files.get(provenanceFile));
+  edit(lock.dataCapabilities);
+  files.set(lockFile, json(lock));
+  context.deploymentLockSha256 = hash(files.get(lockFile));
+  deployment.lock = { ...deployment.lock, bytes: files.get(lockFile).length, sha256: context.deploymentLockSha256 };
+  deployment.files[0] = deployment.lock; deployment.data.capabilities = lock.dataCapabilities;
+  files.set(provenanceFile, json(deployment));
+  return packReceipt(files, context);
+}
+
+function verifyPostgresCapabilities() {
+  const nativeAi = () => preparedFixture({ ai: true, aiRelease: "0.3.0" });
+  const current = verifyFixture(nativeAi());
+  assert.equal(current.migrations.data["ai-native"].version, "0.3.0");
+  assert.deepEqual(current.migrations.entries.filter(item => item.owner === "ai-native").map(item => item.id),
+    ["ai-native.20261219000000-pg-initial"]);
+  const mixed = verifyFixture(preparedFixture({ ai: true }));
+  assert.equal(comparePreparedRental(mixed, current).requiresAiDataBridge, true);
+  assert.equal(comparePreparedRental(current, mixed).requiresAiDataBridge, true);
+  assert.equal(comparePreparedRental(current, current).requiresAiDataBridge, false);
+  assert.throws(() => verifyFixture(preparedFixture({ ai: true, aiRelease: "0.3.1" })), /AI 数据发行版本/u);
+  assert.throws(() => verifyFixture(preparedFixture({ ai: true, aiRelease: "0.3.0", aiDataVersion: "0.2.3" })), /AI 数据发行版本/u);
+  assert.throws(() => verifyFixture(preparedFixture({ ai: true, aiRelease: "0.3.0", aiSql: "SELECT 3;" })), /公共 AI 数据包的新装迁移/u,
+    "重签全部宿主摘要也不能把变化 SQL 冒充固定 PG 初始迁移");
+  assert.throws(() => verifyFixture(preparedFixture({ ai: true, aiRelease: "0.3.0", aiSchema: 'datasource db { provider = "postgresql" }' })),
+    /PG schema 片段不是本版固定原件/u, "不能用自造 datasource 让模型片段通过");
+  assert.throws(() => verifyFixture(preparedFixture({ ai: true, aiRelease: "0.3.0", provider: "other-engine" })), /原生 PostgreSQL schema/u,
+    "模型片段不负责 datasource，完整宿主仍必须为 PG");
+  assert.throws(() => verifyFixture(preparedFixture({ ai: true, aiRelease: "0.3.0", migrationProvider: "other-engine" })), /migration_lock 必须锁定 PostgreSQL/u);
+  assert.throws(() => verifyFixture(changeCapability(nativeAi(), items => {
+    items[0].prerequisites.platform = { minInclusive: "0.1.8", maxExclusive: "0.1.17" };
+  })), /公共 AI 数据包的新装迁移/u);
+  const nativeMcp = () => preparedFixture({ ai: true, aiRelease: "0.3.0", mcp: true, mcpRelease: "0.1.7" });
+  const mcp = verifyFixture(nativeMcp());
+  assert.equal(mcp.migrations.data.mcp.version, "0.2.0");
+  assert.equal(mcp.migrations.entries.filter(item => item.owner === "mcp").length, 5);
+  assert.throws(() => verifyFixture(preparedFixture({ ai: true, aiRelease: "0.3.0", mcp: true, mcpRelease: "0.1.7", mcpDataVersion: "0.1.0" })),
+    /MCP 数据包发行版本/u);
+  assert.throws(() => verifyFixture(changeCapability(nativeMcp(), items => {
+    items.find(item => item.id === "mcp").prerequisites.platform = { minInclusive: "0.1.9", maxExclusive: "0.1.15" };
+  })), /MCP 数据包公共数据前置/u);
+  assert.equal(verifyFixture(preparedFixture({ ai: true, mcp: true, mcpRelease: "0.1.6" })).migrations.data.mcp.version, "0.2.0",
+    "旧发行保留原前置范围，不能借当前包范围放宽");
+  ok("PG 能力离线材料：公共 AI 0.3.0 的单条固定基线及 MCP 0.2.0 原五迁移；旧版、错前置和重签 SQL 拒绝");
 }
 
 function fixedBuildFixture(edit = () => {}, { ai = false } = {}) {
@@ -179,6 +244,8 @@ function fixedBuildFixture(edit = () => {}, { ai = false } = {}) {
 
 function verifyIndependentRelease() {
   const files = preparedFixture(), before = verifyFixture(files);
+  assert.throws(() => verifyFixture(preparedFixture({ provider: "other-engine" })), /原生 PostgreSQL schema/u, "固定摘要也不能放行其他引擎");
+  assert.throws(() => verifyFixture(preparedFixture({ migrationProvider: "other-engine" })), /migration_lock 必须锁定 PostgreSQL/u, "迁移锁必须与 PG schema 一致");
   assert.deepEqual(before.identity.selection, { host: "rental", profile: "host", coreIds: ["rental"], ai: false, mcp: false });
   assert.equal(before.identity.platform.commit, "a".repeat(40));
   assert.equal(before.identity.rental.commit, "b".repeat(40));
@@ -312,7 +379,12 @@ function verifyBuildEvidence() {
 }
 
 function verifyImagePair(archive, candidate, initialPolicy, run, imageIds) {
-  const root = path.join(ROOT, "output", ".tmp", "rental-image-pair-fixture");
+  const temporaryRoot = path.join(ROOT, "output", ".tmp");
+  const root = path.resolve(process.env.ZELO_OPS_TMP_ROOT || path.join(temporaryRoot, "ops-scripts-tests"), "rental-image-pair-fixture");
+  const relative = path.relative(temporaryRoot, root);
+  assert.ok(relative && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative));
+  for (let directory = root; directory !== ROOT; directory = path.dirname(directory))
+    if (fs.existsSync(directory)) assert.equal(fs.lstatSync(directory).isSymbolicLink(), false, "运维夹具不得经链接逃出本树");
   assert.equal(fs.existsSync(root), false);
   const manifestPath = path.join(root, "input.json"), indexPath = path.join(root, "web", "index.html");
   const web = buf("<html>fixture</html>");
@@ -402,14 +474,14 @@ function verifyImagePair(archive, candidate, initialPolicy, run, imageIds) {
 }
 
 function verifyMcpContribution() {
-  const first = "mysql-first.sql", second = "mysql-second.sql";
+  const first = "postgres-first.sql", second = "postgres-second.sql";
   const sql = new Map([[first, buf("SELECT 1;")], [second, buf("SELECT 2;")]]);
   const raw = (entries, files = sql) => verifyMcpSql(new Map([...files, ["data-contribution.json", json({ formatVersion: 1,
-    capabilityId: "mcp", owner: "platform-capability:mcp", provider: "mysql", sql: entries })]]));
+    capabilityId: "mcp", owner: "platform-capability:mcp", provider: "postgresql", sql: entries })]]));
   const entries = [...sql].map(([file, bytes]) => ({ file, sha256: hash(bytes), requires: [] }));
   const before = raw(entries);
   assert.equal(compareEntries(before, raw(entries.slice().reverse())).reordered, true);
-  assert.throws(() => raw([entries[1], { ...entries[0], requires: ["mysql-missing.sql"] }]), /依赖/u);
+  assert.throws(() => raw([entries[1], { ...entries[0], requires: ["postgres-missing.sql"] }]), /依赖/u);
   assert.throws(() => raw(entries.slice(1)), /文件集合/u);
   const edited = new Map(sql).set(first, buf("SELECT 3;"));
   assert.throws(() => raw(entries, edited), /摘要不一致/u);
@@ -420,12 +492,12 @@ function verifyMcpContribution() {
 
 void (() => {
   // ============ 1. 环境变量只校验存在性，且只回名字 ============
-  const complete = { NODE_ENV: "production", RENTAL_DEPLOYMENT_PROFILE: "production", DATABASE_URL: "mysql://u:p@h:3306/rental_os_claude", AUTH_TOKEN_SECRET: "x".repeat(40), INTEGRATION_ENCRYPTION_KEY: "y".repeat(40) };
+  const complete = { NODE_ENV: "production", RENTAL_DEPLOYMENT_PROFILE: "production", DATABASE_URL: "postgresql://u:p@h:5432/rental_os_claude", AUTH_TOKEN_SECRET: "x".repeat(40), INTEGRATION_ENCRYPTION_KEY: "y".repeat(40) };
   const result = facts.inspectEnvNames(complete);
   assert.deepEqual(result.missing, [], "必需变量齐备时不应报缺失");
   assert.ok(result.present.includes("DATABASE_URL"), "已配置的变量名应出现在 present");
   const serialized = JSON.stringify(result);
-  assert.equal(serialized.includes("mysql://"), false, "结果里不得出现连接串");
+  assert.equal(serialized.includes("postgresql://"), false, "结果里不得出现连接串");
   assert.equal(serialized.includes("x".repeat(40)), false, "结果里不得出现密钥值");
   ok("环境变量检查只回名字，连接串与密钥值都不进结果");
 
@@ -444,8 +516,8 @@ void (() => {
   const valid = { ...complete, AUTH_TOKEN_SECRET: crypto.randomBytes(32).toString("hex"), INTEGRATION_ENCRYPTION_KEY: crypto.randomBytes(32).toString("hex") };
   const memoryEnvironment = { NODE_ENV: "development", PLATFORM_DATA_SOURCE: "memory", RENTAL_OS_DATA_SOURCE: "memory" };
   assert.equal(environment.validateApiEnvironment(memoryEnvironment).INFRA_DATA_SOURCE, "memory", "省略基础设施数据源时继承租赁数据源");
-  assert.equal(environment.validateApiEnvironment({ ...memoryEnvironment, INFRA_DATA_SOURCE: "mysql" }).INFRA_DATA_SOURCE, "mysql", "显式基础设施数据源优先");
-  assert.equal(environment.validateApiEnvironment({}).INFRA_DATA_SOURCE, "mysql", "数据源均省略时回落 MySQL");
+  assert.equal(environment.validateApiEnvironment({ ...memoryEnvironment, INFRA_DATA_SOURCE: "postgresql" }).INFRA_DATA_SOURCE, "postgresql", "显式基础设施数据源优先");
+  assert.equal(environment.validateApiEnvironment({}).INFRA_DATA_SOURCE, "postgresql", "数据源均省略时回落 PostgreSQL");
   assert.throws(() => environment.validateApiEnvironment({ ...memoryEnvironment, INFRA_DATA_SOURCE: "invalid" }), /INFRA_DATA_SOURCE/);
   assert.equal(facts.inspectReleaseEnvironment({ ...valid, RENTAL_OS_DATA_SOURCE: "memory" }).ok, false, "生产发布继续拒绝继承的内存数据源");
   assert.equal(facts.inspectReleaseEnvironment(valid).ok, true);
@@ -585,8 +657,8 @@ void (() => {
     }, label);
   };
   rejects({ note: password }, [password], /整体等于一个已知秘密/u, "字符串值整体等于口令");
-  rejects({ url: "mysql://svc:s3cr3t@db:3306/x_claude" }, [], /连接串明文/u, "连接串明文");
-  rejects({ db: { url: "mysql://svc:rental_os@db:3306/x_claude" } }, [password], /连接串明文|含已知秘密/u, "连接串里含口令");
+  rejects({ url: "postgresql://svc:s3cr3t@db:5432/x_claude" }, [], /连接串明文/u, "连接串明文");
+  rejects({ db: { url: "postgresql://svc:rental_os@db:5432/x_claude" } }, [password], /连接串明文|含已知秘密/u, "连接串里含口令");
   rejects({ auth: { secret: "abc123" } }, [], /敏感字段/u, "sensitive 键名未掩码");
   rejects({ items: [{ token: "abc" }] }, [], /敏感字段/u, "数组内的敏感键名也要拦");
   assert.equal(facts.assertNoSecrets({ auth: { secret: "***" } }, []), true, "已掩码的敏感字段应放行");
@@ -639,7 +711,19 @@ void (() => {
   );
   ok("清单字段：提交、工具链、产物摘要、健康入口与未覆盖边界齐备");
 
+  const dockerfile = fs.readFileSync(path.join(ROOT, "scripts/ops/deployment/Dockerfile"), "utf8");
+  assert.match(dockerfile, /FROM postgres:17/u, "镜像客户端必须来自原生 PostgreSQL 17");
+  assert.match(dockerfile, /pg_dump/u, "镜像必须带原生备份客户端");
+  assert.match(gate, /assertPostgres17\(target, \{ binary: "pg_dump" \}\)/u, "只读门禁必须核两个客户端及服务端 PG 17 主版本");
+  const hourly = fs.readFileSync(path.join(ROOT, "scripts/ops/deployment/hourly-update.py"), "utf8");
+  assert.ok(hourly.includes(hash(fs.readFileSync(path.join(ROOT, "scripts/ops/release-composition.cjs")))), "小时更新器必须固定本次核验器原字节");
+  for (const script of ["backup", "restore-drill", "restore-source", "upgrade-drill", "release-gate", "preflight"]) {
+    const body = fs.readFileSync(path.join(ROOT, `scripts/ops/${script}.cjs`), "utf8");
+    assert.ok(body.indexOf("stopLegacyCommand()") < body.indexOf('require("./runtime.cjs")'), "旧 CLI 必须先停用再进入环境或子进程：" + script);
+  }
+
   verifyIndependentRelease();
+  verifyPostgresCapabilities();
   verifyMcpContribution();
   verifyBuildEvidence();
   console.log("\nOPS-01B 发布候选门禁专项：全部通过");

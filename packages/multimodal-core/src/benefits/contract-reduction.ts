@@ -27,7 +27,7 @@ export function createContractReductionBenefitParticipant(options: {
     if (receipt.operationId !== sourceId || receipt.tenantId !== access.tenantId || receipt.enterpriseId !== enterpriseId
       || receipt.actorEnterpriseId !== enterpriseId || !ref || ref.orderId !== receipt.orderId)
       return conflict("原减量实施收据不属于本企业合同");
-    await options.exceptions().assertReceipt(context, receipt);
+    await options.exceptions().assertReceipt(context, observed.receipt);
     const after = await context.store.orders.version("order", ref.orderId, ref.orderRevision),
       adjustment = after?.contractAdjustments?.find(value => value.id === ref.adjustmentId);
     if (!after || !adjustment || adjustment.operationId !== sourceId || adjustment.appliedBy !== actorId

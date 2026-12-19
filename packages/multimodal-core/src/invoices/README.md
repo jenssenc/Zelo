@@ -38,7 +38,7 @@
 
 ## 票面与历史依据
 
-当前核心缺陷窄修文件集：本说明、[合同](contracts.ts)、[金额校验](ledger.ts)、[人工依据](basis.ts)、[申请](requests.ts)、[申请提交](submissions.ts)、[票面读取](documents.ts)、[登记](registry.ts)，以及直接依赖的[原票红冲申请](corrections.ts)、[录入更正](transcriptions.ts)、[仓储](mysql.ts)、[收据复权](context.ts)、[财务历史读取](../reporting/finance.ts)和[人工依据页面](../../admin/invoices/basis.tsx)。仅处理逐企业原文/历史/附件归属及原计价税基；`basis-scope.ts`和已固定纯合同import保持原字节。企业本方原文与税基使用现有对象JSON，不改正式迁移或中心装配。
+当前核心缺陷窄修文件集：本说明、[合同](contracts.ts)、[金额校验](ledger.ts)、[人工依据](basis.ts)、[申请](requests.ts)、[申请提交](submissions.ts)、[票面读取](documents.ts)、[登记](registry.ts)，以及直接依赖的[原票红冲申请](corrections.ts)、[录入更正](transcriptions.ts)、[仓储](postgres.ts)、[收据复权](context.ts)、[财务历史读取](../reporting/finance.ts)和[人工依据页面](../../admin/invoices/basis.tsx)。仅处理逐企业原文/历史/附件归属及原计价税基；`basis-scope.ts`和已固定纯合同import保持原字节。企业本方原文与税基使用现有对象JSON，不改正式迁移或中心装配。
 
 该窗口保存`InvoiceBasis.priceBasis`和`InvoiceBook.originalDocument`，后者包含本方实际提供的票面、附件、依据、登记人/时间及`registeredEnterpriseId`。租户唯一`invoice_documents`仍只查重；另一企业首次同号登记不再返回首录方的银行、地址、依据或登记人。账簿列表去掉完整原文；详情、当前票面、各更正及原收据分别核本方文件。旧记录没有本方来源时不猜归属：未更正账簿可沿原登记入口重新核实本方原票，已有待核观察先沿其原录入更正办理；已匹配账簿补录不能改变票面指纹。新增本方来源不倒填过去时间；历史报表缺该时点来源时票税为null，独立已知金额仍可读取。旧原收据不能证明票面归属时拒绝正文，不能借后来来源改写当次收据。
 
@@ -50,7 +50,7 @@
 
 本组必要检查：服务端9个相关入口与后台依据页noEmit均为0诊断；短stdin冒烟覆盖原含税/优惠税基、冲突公式拒绝、退款占用时间/原号、双企业原文隔离及合法第二方核实、历史截止、本方补录、撤权、旧收据及红冲申请票面归属。历史缺本方来源只使票税待核，不将已知独立金额一并补零。未新建测试脚本或临时产物；数据库、真实HTTP/页面、标准包及中心附件改动仍需统一候选核验。
 
-[入口](index.ts)导出 [合同](contracts.ts)、[服务](service.ts)、[HTTP贡献](http.ts)及原收据投影。[MySQL仓储](mysql.ts)只使用传入的企业原事务；[正式迁移](../../migrations/014-invoices.sql)已纳入中心迁移链，导入模块不执行迁移。
+[入口](index.ts)导出 [合同](contracts.ts)、[服务](service.ts)、[HTTP贡献](http.ts)及原收据投影。[PostgreSQL仓储](postgres.ts)只使用传入的企业原事务；[正式迁移](../../migrations/001-postgres-baseline.sql)已纳入中心迁移链，导入模块不执行迁移。
 
 `MultimodalInvoiceService(execution, visibleEnterprise, sources, clock)` 依赖真实费用、MM02主体和财务成员、原公共文件ACL与当前客户订单授权。原操作号、企业快照、`invoice_result` 和审计一起提交；开票申请、额度占用、真实票据、匹配版本及税务事实分开保存，没有税务或支付执行器。
 
@@ -58,17 +58,17 @@
 
 [原票详情](../../admin/invoices/detail.tsx)可进入[核实待核结果](../../admin/invoices/form.tsx)。选取该票据的原待核事实后，沿原事实类型和外部引用填写实际结果、发生时间及凭据。[原登记动作](registry.ts)在同一事务核原票修订并追加一条确定结果，保留原待核记录及原收据。同一张账簿的同一事实类型与原外部引用只允许核实一次；登记失应答按原操作号读取。查验、交付、入账、税务用途、抵扣及申报分别记载，票据事件不会替代应付费用上的抵扣金额核准。客户下载完成仅由[原客户动作](customer.ts)核实公共文件收据后记载。
 
-中心接收 [前进迁移候选](event-resolution.sql) 时登记新编号：为原票据事件表增加来源版本，旧记录按默认首版读取，核实结果为第二条记载。沿原事件接口、权限及收据；部署核实入口前须应用正式迁移，不改原迁移和历史正文。
+[业务前进迁移](../../migrations/002-postgres-business.sql)保留原事件，在独立核实表按租户、企业和原事件号唯一追加结果。[仓储](postgres.ts)合并读取两份记录。沿原事件接口、权限及收据；部署核实入口前须应用正式迁移，不改原迁移和历史正文。
 
 ## 当前业务范围与历史读取
 
 [read-authority.ts](read-authority.ts)沿原费用、当前`InvoiceSources.business`及本企业申请/账簿复权。原收据保留当次金额、匹配和文件，仅重新检查当前全部关联业务和文件权威，不按当前税务配置重算，也不把当前状态当成新登记。申请详情/导出、同号差异、开票依据/额度和票据详情共用此检查；票据详情还核历史匹配、待核差异及蓝红关联，不能只核当前匹配。人工依据历史直接读已保存版本，原费用后来作废或配置变化不改写历史。
 
-申请、账簿、同号差异三类列表先在原事务取得[财务完整范围](../settlements/list-scope/README.md)，再由[分页前谓词](list-scope.ts)在原MySQL的`visible`查询内过滤，行与总数共用相同范围。跨多项业务的整张票必须全部获权；申请按原行号核费用，保留同一费用分多个原蓝票行的合法红冲。账簿和差异还核关联申请与本方账簿，历史依据里的业务引用也不得越界。未授权记录不靠当前页后过滤隐藏。
+申请、账簿、同号差异三类列表先在原事务取得[财务完整范围](../settlements/list-scope/README.md)，再由[分页前谓词](list-scope.ts)在原PostgreSQL的`visible`查询内过滤，行与总数共用相同范围。跨多项业务的整张票必须全部获权；申请按原行号核费用，保留同一费用分多个原蓝票行的合法红冲。账簿和差异还核关联申请与本方账簿，历史依据里的业务引用也不得越界。未授权记录不靠当前页后过滤隐藏。
 
-本组接点为`InvoiceSources.readScope: SettlementSources["readScope"]`与原`business`来源；中心应复用同Native完整权威，不能从HTTP、`dataScope=all`或当前页拼成完整范围。仓储的`requests/books/observations`增加可选第三参数，普通服务始终传入；原独立运营全企业投影保留其已核完整权限的内部签名。`requests.ts/registry.ts/context.ts/read-authority.ts/basis.ts/ports.ts/mysql.ts/list-scope.ts`须一起核收；没有新增表或迁移。
+本组接点为`InvoiceSources.readScope: SettlementSources["readScope"]`与原`business`来源；中心应复用同Native完整权威，不能从HTTP、`dataScope=all`或当前页拼成完整范围。仓储的`requests/books/observations`增加可选第三参数，普通服务始终传入；原独立运营全企业投影保留其已核完整权限的内部签名。`requests.ts/registry.ts/context.ts/read-authority.ts/basis.ts/ports.ts/postgres.ts/list-scope.ts`须一起核收；没有新增表或迁移。
 
-必要验证已通过：实际服务的申请/导出、历史依据、当前与历史匹配撤权、文件撤权；三类列表向原仓储传完整范围，缺范围拒绝；实际MySQL查询生成确认权限位于COUNT/LIMIT前、跨页保留总数、同费用多行仍按行号核对。服务端模块出口和仓储noEmit为0诊断。验证使用内存事务及查询生成，未连接数据库、真实HTTP或浏览器，尚未据此通过原验收。[真实票据批量登记](external-import/README.md)沿同一复权和原收据提供预检/逐票保存。
+必要验证已通过：实际服务的申请/导出、历史依据、当前与历史匹配撤权、文件撤权；三类列表向原仓储传完整范围，缺范围拒绝；实际PostgreSQL查询生成确认权限位于COUNT/LIMIT前、跨页保留总数、同费用多行仍按行号核对。服务端模块出口和仓储noEmit为0诊断。验证使用内存事务及查询生成，未连接数据库、真实HTTP或浏览器，尚未据此通过原验收。[真实票据批量登记](external-import/README.md)沿同一复权和原收据提供预检/逐票保存。
 
 ## 人工核实开票依据
 
@@ -90,7 +90,7 @@
 
 中心直接将 `InvoiceSources.basis` 绑定为本模块导出的 `readVerifiedInvoiceBasis(store, access, enterpriseId, chargeId)`，在原事务内读取，不嵌套 `execution.run`。确认核原费用修订、主体、调整指纹、价税及原计费快照；当前事实变化后拒绝旧依据用于新申请。旧申请、已匹配票据及原收据仍保留当次版本。返回 `kind='basis'` 复用原 `invoice_result` 与审计；政府只能读取，Agent无确认执行器。
 
-仓储新增 `verifiedBases/appendVerifiedBasis`，使用 [正式后继迁移](../../migrations/017-invoice-basis.sql) 的 `multimodal_invoice_verified_bases`；每费用的版本与前驱受原租户事务和唯一键约束，只追加。源码草稿不作为运行输入。若尚未确认真实资料，`readVerifiedInvoiceBasis` 返回缺失；禁止用MM02名称或MM16税率填充缺失的税务身份和渠道。
+仓储新增 `verifiedBases/appendVerifiedBasis`，使用 [正式后继迁移](../../migrations/001-postgres-baseline.sql) 的 `multimodal_invoice_verified_bases`；每费用的版本与前驱受原租户事务和唯一键约束，只追加。源码草稿不作为运行输入。若尚未确认真实资料，`readVerifiedInvoiceBasis` 返回缺失；禁止用MM02名称或MM16税率填充缺失的税务身份和渠道。
 
 蓝票额度与原蓝票行可红额度分别计算。审核后占用，外发 `unknown` 保留原号与原额度，成功匹配真实外票才从申请占用转换为实际分配。真实原票按租户统一身份查重，两家企业分别保存业务账簿和各自获权附件，错票先隔离，不改企业债权。红字更正沿原蓝票行保留真实历史。
 
@@ -122,7 +122,7 @@
 
 `customer.options(principal, enterpriseId, customerId, business)` 对应 `customerInvoiceOptions`，逐费用复权后返回当前销售抬头、原额度与冻结原因，不公开采购、预算或原内部依据。客户申请由原服务再次核权、计税和校验额度。
 
-从本合同的可开费用可继续[在客户申请页](client.ts)选择合并费用。相同销售企业和客户只是候选起点：[原账务仓储](../settlements/mysql.ts)只给候选号，服务先逐合同复权，再以原完整抬头核销购主体、币种、票种与渠道，不对客户返回内部合并条件。每页最多 20 条，不返回未获权费用或数量。可移除已选费用或按已选序号确认逐行价税；争议导致上限低于原余额时明确填写该行金额。
+从本合同的可开费用可继续[在客户申请页](client.ts)选择合并费用。相同销售企业和客户只是候选起点：[原账务仓储](../settlements/postgres.ts)只给候选号，服务先逐合同复权，再以原完整抬头核销购主体、币种、票种与渠道，不对客户返回内部合并条件。每页最多 20 条，不返回未获权费用或数量。可移除已选费用或按已选序号确认逐行价税；争议导致上限低于原余额时明确填写该行金额。
 
 新版合票申请附所选各行的依据及额度指纹。[原提交事务](customer.ts)逐行复核，再由原申请服务核计税、占额条件和合并关系。变动先刷新重选；已提交同号继续读原待审收据，客户端按完整费用集合核收。原单笔请求、只有批准才占额的规则和真实票据匹配保留，不新增账表或路由。
 
@@ -158,7 +158,7 @@ T17 的独立运营读取由 [InvoiceContextRunner](context.ts) 消费当前 `op
 
 保存前重新读取原账单及所选已确认应付，复用[单笔应付核验](../../admin/invoices/payable-registration.ts)，核原主体和关系；账单变化保留输入，草稿、被替代账单、跨账单费用及重复关联不能沿此入口保存。仅支持本企业普通采购来票，理赔须原理赔税务依据。登记继续原 `POST invoices/books`、原操作号及同事务票据服务，登记后沿已有匹配入口核实差异。无新HTTP、账表、权限或迁移；真实HTTP、SQL及页面尚待正式宿主核验。
 
-采购方在原费用确认实际抵扣后，[来票核对](basis.ts)从[原账务收据](mysql.ts)读取原核准所用的确切费用修订。只有费用、调整记录和销购主体仍与原核准一致，才沿用原依据及其原修订；折让、补收或缺原收据时仍需重新核实。业务匹配及待收票余额不确认抵扣，也不修改历史票据、原费用或已保存的结单报告。
+采购方在原费用确认实际抵扣后，[来票核对](basis.ts)从[原账务收据](postgres.ts)读取原核准所用的确切费用修订。只有费用、调整记录和销购主体仍与原核准一致，才沿用原依据及其原修订；折让、补收或缺原收据时仍需重新核实。业务匹配及待收票余额不确认抵扣，也不修改历史票据、原费用或已保存的结单报告。
 
 [采购费用详情](../../admin/settlements/detail.tsx)分页回查[原来票](../../admin/invoices/payable-trace.tsx)。原 `GET invoices/books` 指定 `direction=incoming`、`chargeId`、`chargeTrace=current` 后，由[原票据服务](registry.ts)先复权同一已确认应付，再在原事务读取本方票面、当前匹配及本费用的逐行价税合计。跨费用票不把整张金额算给每笔费用；依法作废、待核及缺本方票面的记录保留可核对位置，不列入当前有效分配。原来票详情可沿当前有效分配回到原应付，旧版保留于历史。业务匹配不确认付款、入账或抵扣。无新路由或迁移；标准包须加入 `admin/invoices/payable-trace.tsx` 源码资产。
 

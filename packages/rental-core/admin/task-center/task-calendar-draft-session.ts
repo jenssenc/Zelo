@@ -1,9 +1,12 @@
 /** One human calendar-draft interaction. Only original ids persist before save;
  * unknown saves can only be observed, never retried or cleared by absence.
- * Scope/hide/unmount drops buffered facts and interrupts late delivery. */
+ * Hide/unmount drops read material. Manual edits stay in the original memory
+ * lifetime and are restored only after the same source is read again. */
 import { aiTaskCalendarDraftReference, aiTaskCalendarDraftOperationResponse, aiTaskCalendarDraftPreparationOperationResponse,
   type AiTaskCalendarDraftReference, type AiTaskCalendarDraftReviewInput, type AiTaskCalendarDraftSaveInput,
   type AiTaskCalendarDraftListResponse, type AiTaskCalendarDraftReviewResponse, type AiTaskCalendarDraftOperationResponse } from '@rental-os/shared';
+import { taskDraftMemory, type TaskDraftScope } from './task-rule-draft-session';
+import { conversationReadAccessDenied, conversationReceiptUnavailable } from '../assistant/ai-native/conversation-read-errors';
 
 export interface TaskCalendarDraftApi {
   list(taskId: string, signal: AbortSignal): Promise<AiTaskCalendarDraftListResponse>;
@@ -52,20 +55,27 @@ export interface TaskCalendarDraftView {
   items: AiTaskCalendarDraftListResponse['items']; loaded: boolean; saveEnabled: boolean; review: AiTaskCalendarDraftReviewResponse | null;
   operation: AiTaskCalendarDraftOperationResponse | null; pending: AiTaskCalendarDraftReference | null;
   locatorInvalid: boolean; busy: 'list' | 'review' | 'save' | 'operation' | null; error: unknown;
+  reason: string; overrideConfirmed: boolean; draftChanged: boolean;
 }
 const same = (a: AiTaskCalendarDraftReference, b: AiTaskCalendarDraftReference) => a.taskId === b.taskId && a.runId === b.runId && a.stepId === b.stepId;
-export function createTaskCalendarDraftSession(input: { taskId: string; current(): boolean; api: TaskCalendarDraftApi; store: TaskCalendarDraftStore; changed(): void }) {
+export function createTaskCalendarDraftSession(input: { taskId: string; current(): boolean; api: TaskCalendarDraftApi; store: TaskCalendarDraftStore;
+  changed(): void; draftScope?: TaskDraftScope }) {
+  const draft = taskDraftMemory<{ basis: string; targets: string; reason: string }>(input.draftScope, 'calendar-save');
+  const basisOf = (items: TaskCalendarDraftView['items']) => JSON.stringify(items.map(item => JSON.stringify(item)).sort());
+  const targetsOf = (items: TaskCalendarDraftView['items']) => JSON.stringify(items.map(item =>
+    JSON.stringify([item.reference.taskId, item.reference.runId, item.reference.stepId, item.target.id, item.target.date])).sort());
   let saved: AiTaskCalendarDraftReference | null = null, locatorInvalid = false;
   try { saved = input.store.read(); locatorInvalid = !!saved && saved.taskId !== input.taskId; }
   catch { locatorInvalid = true; }
   let active = true, request: AbortController | null = null;
   let view: TaskCalendarDraftView = { items: [], loaded: false, saveEnabled: false, review: null, operation: null,
-    pending: saved?.taskId === input.taskId ? saved : null, locatorInvalid, busy: null, error: null };
+    pending: saved?.taskId === input.taskId ? saved : null, locatorInvalid, busy: null, error: null,
+    reason: '', overrideConfirmed: false, draftChanged: false };
   const publish = (update: Partial<TaskCalendarDraftView>) => { if (!active || !input.current()) return; view = { ...view, ...update }; input.changed(); };
   // Effect replay can reactivate this session; an old request still retains its aborted signal.
-  const assert = (signal?: AbortSignal) => { if (!active || !input.current() || signal?.aborted) throw Error('AI_SCOPE_CHANGED'); };
+  const assert = (signal?: AbortSignal) => { if (!active || !input.current() || signal?.aborted || input.draftScope?.signal.aborted) throw Error('AI_SCOPE_CHANGED'); };
   const reset = () => { request?.abort(); request = null; view = { ...view, items: [], loaded: false, saveEnabled: false,
-    review: null, operation: null, busy: null, error: null }; };
+    review: null, operation: null, busy: null, error: null, reason: '', overrideConfirmed: false, draftChanged: false }; };
   const restore = () => {
     if (view.locatorInvalid) return;
     try {
@@ -83,7 +93,13 @@ export function createTaskCalendarDraftSession(input: { taskId: string; current(
     assert(); if (request || view.busy) throw Error('AI_OPERATION_BUSY'); const owner = new AbortController(); request = owner;
     publish({ busy: kind, error: null });
     try { const result = await action(owner.signal); assert(owner.signal); return result; }
-    catch (error) { if (request === owner && !owner.signal.aborted) publish({ error }); throw error; }
+    catch (error) {
+      if (conversationReadAccessDenied(error, false)) { draft.clear(); reset(); if (active && input.current()) input.changed(); }
+      else if (request === owner && !owner.signal.aborted && conversationReceiptUnavailable(error)) {
+        publish({ review: null, items: [], loaded: false, saveEnabled: false, overrideConfirmed: false, draftChanged: true });
+      }
+      if (request === owner && !owner.signal.aborted) publish({ error }); throw error;
+    }
     finally { if (request === owner) { request = null; publish({ busy: null }); } }
   };
   const observe = (value: AiTaskCalendarDraftOperationResponse, original: AiTaskCalendarDraftReference, reviewedHash?: string) => {
@@ -96,17 +112,24 @@ export function createTaskCalendarDraftSession(input: { taskId: string; current(
         if (!input.store.markRejected) throw Error('AI_OPERATION_LOCATOR_UNAVAILABLE');
         input.store.markRejected(original); publish({ pending: null });
       }
-      publish({ operation: value, saveEnabled: false, review: null }); return;
+      publish({ operation: value, saveEnabled: false, review: null, reason: draft.read()?.reason ?? view.reason,
+        overrideConfirmed: false, draftChanged: true }); return;
     }
     if (value.operation.state === 'committed' && view.pending && same(view.pending, original)) {
       input.store.clear(original); publish({ pending: null });
     }
-    publish({ operation: value, review: null });
+    if (value.operation.state === 'committed') draft.clear();
+    publish({ operation: value, review: null, ...(value.operation.state === 'committed' ? { reason: '', overrideConfirmed: false } : {}) });
   };
   return Object.freeze({ get view() { return view; },
-    async list() { assert(); restore(); return run('list', async signal => { const value = await input.api.list(input.taskId, signal);
+    async list() { assert(); restore(); return run('list', async signal => { publish({ review: null, saveEnabled: false, overrideConfirmed: false });
+      const value = await input.api.list(input.taskId, signal);
       assert(signal); if (value.taskId !== input.taskId || value.items.some(item => item.reference.taskId !== input.taskId)) throw Error('AI_SCOPE_CHANGED');
-      restore(); publish({ items: value.items, loaded: true,
+      restore(); const savedDraft = draft.read(), sameBasis = savedDraft?.basis === basisOf(value.items);
+      const restored = savedDraft && (sameBasis || savedDraft.targets === targetsOf(value.items));
+      if (savedDraft && !restored) draft.clear();
+      publish({ items: value.items, loaded: true, reason: restored ? savedDraft!.reason : '',
+        overrideConfirmed: false, draftChanged: !!savedDraft && !sameBasis,
         saveEnabled: value.saveEnabled && !view.locatorInvalid && !view.pending && view.operation?.operation.state !== 'rejected_no_commit', review: null }); }); },
     async review(value: AiTaskCalendarDraftReference, overrideReason: string, overrideConfirmed: boolean) {
       const original = reference(value); restore();
@@ -118,7 +141,7 @@ export function createTaskCalendarDraftSession(input: { taskId: string; current(
         if (operation.operation.state !== 'not_observed') throw Error('AI_RESOURCE_UNAVAILABLE');
         const reviewed = await input.api.review({ ...original, overrideReason, overrideConfirmed }, signal);
         assert(signal); restore(); if (!same(reviewed.reference, original) || reviewed.taskId !== input.taskId) throw Error('AI_SCOPE_CHANGED');
-        if (view.pending || view.locatorInvalid) throw Error('AI_RESULT_UNKNOWN'); publish({ review: reviewed, operation: null }); });
+        if (view.pending || view.locatorInvalid) throw Error('AI_RESULT_UNKNOWN'); publish({ review: reviewed, operation: null, draftChanged: false }); });
     },
     async save() {
       assert(); restore(); const reviewed = view.review && structuredClone(view.review);
@@ -148,6 +171,13 @@ export function createTaskCalendarDraftSession(input: { taskId: string; current(
       });
     },
     clearReview() { publish({ review: null }); },
+    editReason(reason: string) { assert(); if (view.busy || view.pending || !view.loaded) throw Error('AI_OPERATION_BUSY');
+      draft.write({ basis: basisOf(view.items), targets: targetsOf(view.items), reason }); publish({ reason, review: null, draftChanged: false }); },
+    confirmOverride(value: boolean) { assert(); if (view.busy || view.pending || !view.loaded) throw Error('AI_OPERATION_BUSY');
+      publish({ overrideConfirmed: value, review: null }); },
+    discardReason() { assert(); if (view.busy || view.pending) throw Error('AI_OPERATION_BUSY');
+      draft.clear(); publish({ reason: '', overrideConfirmed: false, review: null, draftChanged: false }); },
+    withdrawDraft() { draft.clear(); reset(); if (active) input.changed(); },
     activate() { reset(); active = true; restore(); publish({}); },
     clear() { reset(); restore(); publish({}); },
     dispose() { active = false; reset(); }
@@ -198,7 +228,13 @@ type CalendarPreparationApi = {
 export function createTaskCalendarDraftPreparationSession(input: { taskId: string; tenantId: string; workspaceId: string;
   current(): boolean; changed(): void; api: CalendarPreparationApi;
   store: ReturnType<typeof calendarPreparationStore<AiTaskCalendarDraftPreparationReference>>;
-  rejected?: AiTaskCalendarDraftReference }) {
+  rejected?: AiTaskCalendarDraftReference; date?: string; draftScope?: TaskDraftScope }) {
+  const draft = taskDraftMemory<{ date: string; targetId?: string; basis?: string; targetOwner?: string;
+    edits: Partial<AiTaskCalendarDraftPreparationPreviewInput['values']> }>(input.draftScope, 'calendar-preparation');
+  const targetOwner = (source: AiTaskCalendarDraftPreparationResponse, target: AiTaskCalendarDraftPreparationResponse['targets'][number]) =>
+    JSON.stringify([source.taskId, source.runId, source.original, target.id, target.date]);
+  const targetBasis = (source: AiTaskCalendarDraftPreparationResponse, target: AiTaskCalendarDraftPreparationResponse['targets'][number]) =>
+    JSON.stringify([source.taskId, source.runId, source.original, target.id, target.version, target.revision, target.date, target.sourceHash]);
   const rejected = input.rejected && aiTaskCalendarDraftReference.parse(structuredClone(input.rejected));
   const rejectedInput = () => rejected ? { rejected: structuredClone(rejected) } : {};
   let rejectionHash: string | undefined;
@@ -206,10 +242,13 @@ export function createTaskCalendarDraftPreparationSession(input: { taskId: strin
   let active = true, request: AbortController | null = null;
   let view: { preparation: AiTaskCalendarDraftPreparationResponse | null; targetId: string | null;
     values: AiTaskCalendarDraftPreparationPreviewInput['values'] | null; preview: AiTaskCalendarDraftPreparationPreviewResponse | null;
+    unavailableBusinessStatus: AiTaskCalendarDraftPreparationPreviewInput['values']['businessStatus'];
     pending: AiTaskCalendarDraftPreparationReference | null; operation: AiTaskCalendarDraftPreparationOperationResponse | null;
-    invalid: boolean; busy: 'read' | 'preview' | 'prepare' | 'operation' | null; error: unknown } = {
-    preparation: null, targetId: null, values: null, preview: null, pending: null, operation: null, invalid: false, busy: null, error: null };
-  const check = (signal?: AbortSignal) => { if (!active || !input.current() || signal?.aborted) throw Error('AI_SCOPE_CHANGED'); };
+    invalid: boolean; busy: 'read' | 'preview' | 'prepare' | 'operation' | null; error: unknown; date: string; draftChanged: boolean } = {
+    preparation: null, targetId: null, values: null, preview: null, unavailableBusinessStatus: undefined,
+    pending: null, operation: null, invalid: false, busy: null, error: null,
+    date: input.date ?? draft.read()?.date ?? '', draftChanged: false };
+  const check = (signal?: AbortSignal) => { if (!active || !input.current() || signal?.aborted || input.draftScope?.signal.aborted) throw Error('AI_SCOPE_CHANGED'); };
   const publish = (next: Partial<typeof view>) => { if (active && input.current()) { view = { ...view, ...next }; input.changed(); } };
   const restore = () => {
     if (view.invalid) return;
@@ -227,7 +266,15 @@ export function createTaskCalendarDraftPreparationSession(input: { taskId: strin
     check(); if (request) throw Error('AI_OPERATION_BUSY'); const controller = new AbortController(); request = controller;
     publish({ busy: kind, error: null });
     try { await work(controller.signal); check(controller.signal); }
-    catch (error) { if (!controller.signal.aborted) publish({ preview: null, error }); throw error; }
+    catch (error) {
+      if (conversationReadAccessDenied(error, false)) {
+        draft.clear(); view = { ...view, preparation: null, targetId: null, values: null, preview: null,
+          unavailableBusinessStatus: undefined, operation: null, date: input.date ?? '' };
+      } else if (request === controller && !controller.signal.aborted && conversationReceiptUnavailable(error)) {
+        publish({ preparation: null, targetId: null, values: null, unavailableBusinessStatus: undefined, draftChanged: true });
+      }
+      if (request === controller && !controller.signal.aborted) publish({ preview: null, error }); throw error;
+    }
     finally { if (request === controller) { request = null; publish({ busy: null }); } }
   };
   const verifyRejected = async (signal: AbortSignal) => {
@@ -252,36 +299,76 @@ export function createTaskCalendarDraftPreparationSession(input: { taskId: strin
     // Preserve discovery of the original rejected child until the new
     // preparation locator replaces this completed one by exact comparison.
     completedPreparation = structuredClone(reference);
-    publish({ pending: null, operation: null, preparation: null, targetId: null, values: null, preview: null });
+    publish({ pending: null, operation: null, preparation: null, targetId: null, values: null, preview: null,
+      unavailableBusinessStatus: undefined });
   };
   const observe = (value: AiTaskCalendarDraftPreparationOperationResponse, reference: AiTaskCalendarDraftPreparationReference) => {
     scope(value.scope); if (value.reference.taskId !== input.taskId || value.reference.operationKey !== reference.operationKey) throw Error('AI_SCOPE_CHANGED');
+    if (value.operation.state === 'ai_proposal_saved') draft.clear();
     publish({ operation: value, preview: null });
   };
   return Object.freeze({ get view() { return view; },
     async read(date: string) { check(); restore(); if (view.invalid || view.pending && !rejected) throw Error('AI_RESULT_UNKNOWN');
-      return run('read', async signal => { publish({ preparation: null, targetId: null, values: null, preview: null });
+      return run('read', async signal => { publish({ preparation: null, targetId: null, values: null, preview: null,
+        unavailableBusinessStatus: undefined, date });
         await verifyRejected(signal); await retireCompletedPreparation(signal); check(signal);
         const value = await input.api.preparation({ taskId: input.taskId, date, ...rejectedInput() }, signal); check(signal); scope(value.scope);
         if (value.taskId !== input.taskId || value.date !== date) throw Error('AI_SCOPE_CHANGED'); restore();
-        if (view.pending || view.invalid) throw Error('AI_RESULT_UNKNOWN'); publish({ preparation: value }); });
+        if (view.pending || view.invalid) throw Error('AI_RESULT_UNKNOWN');
+        const savedDraft = draft.read(), target = value.targets.find(row => row.id === savedDraft?.targetId);
+        const sameBasis = savedDraft && target && savedDraft.date === date && savedDraft.basis === targetBasis(value, target);
+        const restored = savedDraft && target && savedDraft.date === date
+          && (sameBasis || savedDraft.targetOwner === targetOwner(value, target));
+        if (savedDraft && !restored) draft.write({ date, edits: {} });
+        const edits: Partial<AiTaskCalendarDraftPreparationPreviewInput['values']> = restored ? { ...savedDraft.edits } : {};
+        // A removed field must stay outside the next preview. Keep its input
+        // in memory for explicit disposal, together with the editable fields.
+        const unavailableBusinessStatus = restored && target.values.businessStatus === undefined ? edits.businessStatus : undefined;
+        if (unavailableBusinessStatus !== undefined) delete edits.businessStatus;
+        publish({ preparation: value, targetId: restored ? target.id : null,
+          values: restored ? { ...target.values, ...edits } : null, unavailableBusinessStatus,
+          draftChanged: !!savedDraft?.targetId && !sameBasis }); });
     },
+    setDate(date: string) { check(); if (view.busy || view.pending || view.invalid) throw Error('AI_OPERATION_BUSY');
+      draft.write({ date, edits: {} });
+      publish({ date, preparation: null, targetId: null, values: null, preview: null, unavailableBusinessStatus: undefined,
+        operation: null, error: null, draftChanged: false }); },
     select(targetId: string) { check(); if (view.busy || view.pending || view.invalid) throw Error('AI_OPERATION_BUSY');
       const target = view.preparation?.targets.find(row => row.id === targetId); if (!target) throw Error('AI_RESOURCE_UNAVAILABLE');
-      publish({ targetId, values: structuredClone(target.values), preview: null, error: null });
+      if (view.targetId === targetId && view.values) return;
+      draft.write({ date: target.date, targetId, basis: targetBasis(view.preparation!, target), targetOwner: targetOwner(view.preparation!, target), edits: {} });
+      publish({ targetId, values: structuredClone(target.values), preview: null, unavailableBusinessStatus: undefined,
+        error: null, draftChanged: false });
     },
     edit(field: 'name' | 'businessStatus', value: string) { check(); if (view.busy || view.pending || view.invalid || !view.values) throw Error('AI_OPERATION_BUSY');
       if (field === 'businessStatus' && view.values.businessStatus === undefined) throw Error('AI_RESOURCE_UNAVAILABLE');
-      publish({ values: { ...view.values, [field]: value } as typeof view.values, preview: null });
+      const source = view.preparation, target = source?.targets.find(row => row.id === view.targetId);
+      if (!source || !target) throw Error('AI_RESOURCE_UNAVAILABLE');
+      const edits = { ...draft.read()?.edits, [field]: value } as Partial<AiTaskCalendarDraftPreparationPreviewInput['values']>;
+      if (value === target.values[field]) delete edits[field];
+      draft.write({ date: target.date, targetId: target.id, basis: targetBasis(source, target), targetOwner: targetOwner(source, target), edits });
+      publish({ values: { ...view.values, [field]: value } as typeof view.values, preview: null, draftChanged: false });
     },
+    discardEdits() { check(); if (view.busy || view.pending || view.invalid) throw Error('AI_OPERATION_BUSY');
+      const target = view.preparation?.targets.find(row => row.id === view.targetId);
+      draft.clear(); publish({ values: target ? structuredClone(target.values) : null, preview: null,
+        unavailableBusinessStatus: undefined, draftChanged: false }); },
+    discardUnavailableBusinessStatus() { check(); if (view.busy || view.pending || view.invalid) throw Error('AI_OPERATION_BUSY');
+      const source = view.preparation, target = source?.targets.find(row => row.id === view.targetId), savedDraft = draft.read();
+      if (!source || !target || target.values.businessStatus !== undefined || view.unavailableBusinessStatus === undefined
+        || savedDraft?.targetOwner !== targetOwner(source, target) || savedDraft.edits.businessStatus !== view.unavailableBusinessStatus)
+        throw Error('AI_RESOURCE_UNAVAILABLE');
+      const edits = { ...savedDraft.edits }; delete edits.businessStatus;
+      draft.write({ date: target.date, targetId: target.id, basis: targetBasis(source, target), targetOwner: targetOwner(source, target), edits });
+      publish({ unavailableBusinessStatus: undefined, preview: null }); },
     async preview() { check(); const target = view.preparation?.targets.find(row => row.id === view.targetId), values = view.values && structuredClone(view.values);
-      if (!target || !values || view.pending || view.invalid) throw Error('AI_RESOURCE_UNAVAILABLE');
+      if (!target || !values || view.pending || view.invalid || view.unavailableBusinessStatus !== undefined) throw Error('AI_RESOURCE_UNAVAILABLE');
       return run('preview', async signal => { await verifyRejected(signal);
         const value = await input.api.previewPreparation({ taskId: input.taskId, date: target.date,
         targetId: target.id, version: target.version, revision: target.revision, values, ...rejectedInput() }, signal); check(signal); scope(value.scope);
         if (value.taskId !== input.taskId || value.target.id !== target.id || value.target.version !== target.version
           || value.target.revision !== target.revision || value.target.date !== target.date || JSON.stringify(value.values) !== JSON.stringify(values)) throw Error('AI_REVISION_CONFLICT');
-        publish({ preview: value }); });
+        publish({ preview: value, draftChanged: false }); });
     },
     async prepare(operationKey: string) { check(); const preview = view.preview; restore(); if (!preview || preview.status !== 'difference_ready' || view.pending || view.invalid) throw Error('AI_RESOURCE_UNAVAILABLE');
       return run('prepare', async signal => { await verifyRejected(signal); check(signal);
@@ -299,8 +386,13 @@ export function createTaskCalendarDraftPreparationSession(input: { taskId: strin
       return run('operation', async signal => { const value = await input.api.preparationOperation(reference, signal); check(signal); observe(value, reference); });
     },
     activate() { active = true; restore(); input.changed(); },
-    clear() { request?.abort(); request = null; view = { ...view, preparation: null, targetId: null, values: null, preview: null, operation: null, busy: null, error: null }; if (active && input.current()) input.changed(); },
-    dispose() { active = false; request?.abort(); request = null; view = { ...view, preparation: null, targetId: null, values: null, preview: null, operation: null, busy: null, error: null }; }
+    withdrawDraft() { draft.clear(); request?.abort(); request = null;
+      view = { ...view, preparation: null, targetId: null, values: null, preview: null, operation: null, busy: null, error: null,
+        unavailableBusinessStatus: undefined, date: input.date ?? '', draftChanged: false }; if (active) input.changed(); },
+    clear() { request?.abort(); request = null; view = { ...view, preparation: null, targetId: null, values: null, preview: null,
+      unavailableBusinessStatus: undefined, operation: null, busy: null, error: null }; if (active && input.current()) input.changed(); },
+    dispose() { active = false; request?.abort(); request = null; view = { ...view, preparation: null, targetId: null, values: null, preview: null,
+      unavailableBusinessStatus: undefined, operation: null, busy: null, error: null }; }
   });
 }
 type CalendarEntryApi = { source(value: AiTaskCalendarDraftSourceInput, signal: AbortSignal): Promise<AiTaskCalendarDraftSourceResponse>;

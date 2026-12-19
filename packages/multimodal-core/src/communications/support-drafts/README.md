@@ -6,7 +6,7 @@
 
 - [contracts.ts](contracts.ts) 定义草稿、修订、固定发送引用及 `communications.kind=support_reply_draft` 收据；[rules.ts](rules.ts) 核原对象、摘要和发送引用一致性。正文、依据、可见范围、附件沿 [SupportAction](../contracts.ts)；支持 2000 字，不接受替换动作、自由接收人或 URL。
 - [service.ts](service.ts) 提供 `saveDraft`、`detail`、`page`、`contextForCase`、`originalReceipt`，复用 [原服务 assertSupport](../service.ts)。`caseRevision` 固定原工单版本；修订要求原草稿版本与更正依据；每次保存核原文件 ACL。新草稿、修订及历史收据均重新核当前工单，客户端或本人提交者身份不授予客服内部草稿权限。
-- [ports.ts](ports.ts) 定义原事务的 `SupportReplyDraftStore` / `SupportReplyDraftExecution` / `SupportReplyDraftOperations`；[mysql.ts](mysql.ts) 的 `MysqlSupportReplyDraftRepository` 仅使用注入的 Native，保存当前草稿与不可变版本。发送结果只保存原操作号、答复条目及版本引用。
+- [ports.ts](ports.ts) 定义原事务的 `SupportReplyDraftStore` / `SupportReplyDraftExecution` / `SupportReplyDraftOperations`；[postgres.ts](postgres.ts) 的 `PostgresSupportReplyDraftRepository` 仅使用注入的 Native，保存当前草稿与不可变版本。发送结果只保存原操作号、答复条目及版本引用。
 - [consumers.ts](consumers.ts) 的 `createFinanceSupportReplyDrafts` 为 T22 提供仅含原 `saveDraft` 的窄口。返回前按原 `SupportReplyDraftReceipt` 严格解析，核本次 operationId、原主体未变化、tenant／enterprise、工单 ID／修订、save 动作、新草稿修订及原内容摘要；只有原未发送 `support_reply_draft` 收据才能转成既有 `FinanceDraftReference`。工具合同、发布及原 Task 装配仍由 MM21/MM23 拥有，普通包不反向依赖活动中的 AI 工具实现。
 - [http.ts](http.ts) 给出 `SUPPORT_REPLY_DRAFT_HTTP` 及 `createSupportReplyDraftHttpHandlers`；增量控制器及模块声明见下文。[后台贡献](../../../admin/communications/drafts/index.tsx) 导出 `supportReplyDraftPages()` 和可放入原工单详情的 `supportReplyDraftAction(caseId)`。[pages.tsx](../../../admin/communications/drafts/pages.tsx) 与 [shared.tsx](../../../admin/communications/drafts/shared.tsx) 复用公共 Shell/Router、CoreList/CorePage、表单、确认、错误及原操作 Hook。原领域服务端导出集中于 [index.ts](index.ts)。
 
@@ -34,13 +34,13 @@
 
 [中心服务](../../service.ts)、[仓储](../../support-draft-storage.ts)、[发送参加者](../../support-reply.ts)与[显式HTTP](../../support-http.ts)按以下边界装配：
 
-1. 原 `createMysqlMultimodalExecution` 的同一个 Native 上创建 `MysqlSupportReplyDraftRepository(native, tenantId, writable, originalOperations)`，挂载 `store.supportReplyDrafts`。存量 `originalOperations.operation/saveReceipt` 查写唯一 `multimodal_operations.communications_result` 及原审计；不是另开事务的服务方法。`decodeSupportReplyDraftReceipt` 和 `supportReplyDraftAuditProjection` 已提供。结构由[正式023迁移](../../../migrations/023-support-reply-drafts.sql)登记；[schema.sql](schema.sql)只用于核对这两张已有表，不是新增迁移或执行入口。
+1. 原 `createPostgresMultimodalExecution` 的同一个 Native 上创建 `PostgresSupportReplyDraftRepository(native, tenantId, writable, originalOperations)`，挂载 `store.supportReplyDrafts`。存量 `originalOperations.operation/saveReceipt` 查写唯一 `multimodal_operations.communications_result` 及原审计；不是另开事务的服务方法。`decodeSupportReplyDraftReceipt` 和 `supportReplyDraftAuditProjection` 已提供。结构由[正式023迁移](../../../migrations/001-postgres-baseline.sql)登记；[schema.sql](../../../migrations/001-postgres-baseline.sql)只用于核对这两张已有表，不是新增迁移或执行入口。
 2. 把 `SupportReplyDraftReceipt` 并入中心原结果、统一 `/operations/:operationId` 解码及受控响应合同。原收据读分支调用 `receiptIn(context, stored)`，复核当前原工单后返回对应历史草稿版本；不能返回后来修订版本替代原结果。普通编辑 Hook 的 unknown 只读这一入口，暂未取得结果时保留原号。
 3. 实例化 `MultimodalSupportReplyDraftService(execution, originalCommunicationService, sender?)`。`sender` 缺失时 `sendDraft` 拒绝，页面显示 `not_connected`；这不妨碍保存和修订。`context` 参数同时包含原 `communications` 和草稿仓储，不能分别开启两个执行器。
 4. 原 HTTP/Guard/ALS 注册 [固定路由](http.ts)，按现有 `support:read` / `support:manage` 权限、operator audience 办理。草稿列表在原工单下；原后台总装加入 `supportReplyDraftPages()`，原工单详情加入 `supportReplyDraftAction(id)`。新建页无需人工抄工单或企业 ID。实际编辑固定打开时版本，后台刷新不替换脏输入；版本冲突后明确核对当前资料，再保留输入形成修订。
 5. 将 `createFinanceSupportReplyDrafts(service)` 注入原 T22 内容草稿端口，仅提供原 `saveDraft`；本分支 expectedRevision 固定为 0，回执须为 save／draft／revision=1，修订或正式发送回执拒绝。contentHash 只用原 `supportReplyContentHash` 对本次正文、依据、可见范围及空附件作比对，不替换原收据摘要。sourceVersion 必须满足原收据的64位小写十六进制约束；输入只有工单 ID／修订，完整来源快照及存储 actorId 仍由原 `saveDraft`／`receiptIn` 核验，适配器不合成来源摘要或补造操作者。回执异常不证明未写入，继续保留原 operationId，从原收据入口核对，不换号重做。工具注册仍由原 AI 模块拥有；原 `manualPage=portal` 对 support 分支的结果导航需指向 `support-reply-draft-detail`，记录 ID 为返回的 `recordId`。此处未改公共工具注册。
 
-两表的 `id/case_id/enterprise_id` 均沿原客服 `VARCHAR(36)` 与 `utf8mb4_bin`；当前主键 `(tenant_id,id)`，不可变版本主键 `(tenant_id,id,revision)`。`support_reply_draft_case` 索引保留工单／更新时间，当前草稿引用[008原工单](../../../migrations/008-communications.sql)，历史引用同一草稿，删除／更新均为原 `RESTRICT`。版本表的工单、企业、状态列与 [mysql.ts](mysql.ts) 的索引／正文核对相同；原版本没有 `updated_at`，不补造历史时间。当前没有结构增量；033+新增领域收据使用独立表，不能复制023历史全局CHECK或在操作宽表追加结果列。离线比对只调用[原结构解析器](../../../../platform-core-host/src/mysql-structure.ts)，不执行SQL。
+两表的 `id/case_id/enterprise_id` 均沿原客服 `VARCHAR(36)` 与 `utf8mb4_bin`；当前主键 `(tenant_id,id)`，不可变版本主键 `(tenant_id,id,revision)`。`support_reply_draft_case` 索引保留工单／更新时间，当前草稿引用[008原工单](../../../migrations/001-postgres-baseline.sql)，历史引用同一草稿，删除／更新均为原 `RESTRICT`。版本表的工单、企业、状态列与 [postgres.ts](postgres.ts) 的索引／正文核对相同；原版本没有 `updated_at`，不补造历史时间。当前没有结构增量；033+新增领域收据使用独立表，不能复制023历史全局CHECK或在操作宽表追加结果列。离线比对只调用[原结构解析器](../../../../platform-core-host/src/postgres-structure.ts)，不执行SQL。
 
 ## 正式发送的同事务边界
 

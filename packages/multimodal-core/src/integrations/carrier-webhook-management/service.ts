@@ -1,7 +1,7 @@
 /** 普通operator先核自身会话/合同/字段，再进入原公共服务租约；不把服务owner变成人类或触发外发。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { fail } from "../carriers/rules";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import { CarrierWebhookResultReference, CarrierWebhookOriginalResult, CarrierWebhookResultRequest } from "../carrier-webhook-results/contracts";

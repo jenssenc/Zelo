@@ -2,9 +2,9 @@
 import type { AutomationActionInvocation } from "@rental-os/core-contracts/automation";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { readAutomationExecution, type AutomationTransaction } from "@rental-os/platform-server/automation";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { outboundResultBasisIn } from "../carrier-outbound-results/basis";
-import { MysqlCarrierOutboundResultRepository } from "../carrier-outbound-results/mysql";
+import { PostgresCarrierOutboundResultRepository } from "../carrier-outbound-results/postgres";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import { CarrierConnection, CarrierReference } from "../carriers/contracts";
 import type { CarrierOutboundContext, CarrierOutboundMessage } from "../carriers/outbound";
@@ -42,7 +42,7 @@ export function createCarrierOriginalDispatchLoader<Native extends OriginalNativ
     };
     const read = async <T>(work: () => PromiseLike<T>) => { assert(); const value = await work(); assert(); return value; };
     await read(() => revalidate!.call(access));
-    const repository = new MysqlCarrierOutboundResultRepository(native, tenantId, false);
+    const repository = new PostgresCarrierOutboundResultRepository(native, tenantId, false);
     const command = await read(() => repository.commandRequestForExecution(invocation.executionId));
     const event = await read(() => repository.eventRequestForExecution(invocation.executionId));
     if (command && event) return fail("operation_conflict", "原执行同时关联命令与事件准备");

@@ -12,7 +12,7 @@ import { useAdminRuntime, type AdminRuntime } from "../../runtime";
 
 export function createTenantIntegrationsApi(request: AdminRuntime["request"]) {
   return {
-    catalog: () => request<TenantIntegrationCatalogResponse>("/platform/integrations"),
+    catalog: (signal?: AbortSignal) => request<TenantIntegrationCatalogResponse>("/platform/integrations", { signal }),
     save: (capability: TenantIntegrationCapability, provider: TenantIntegrationProvider, payload: SaveTenantIntegrationRequest) =>
       request<TenantIntegrationConfigSummary>(`/platform/integrations/${capability}/${provider}`, { method: "put", data: payload, retryAuthentication: false }),
     test: (capability: TenantIntegrationCapability, provider: TenantIntegrationProvider) =>

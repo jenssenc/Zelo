@@ -9,6 +9,7 @@ import { TransportPage, TransportQuery, type TransportReference } from "../../sr
 import { compare, decimal } from "../../src/billing/decimal";
 import { WaybillDocumentsProjection, WaybillRecordSchema, type Waybill, type WaybillReceipt } from "../../src/waybills/contracts";
 import type { z } from "zod";
+import { Id } from "../../src/enterprise-contracts";
 import { dateField, noteField, options, quantityField, textField, unitLabels, useWaybillsNavigation, waybillStates } from "./shared";
 import { railwayCargoUnitLabels } from "./railway-request-facts";
 import { RailwayTrackingList } from "./railway-tracking";
@@ -177,6 +178,22 @@ export function readRailwayLoadingWaybill(input: unknown, view: View, enterprise
   if (!bill.loadedAt || bill.state === "planned")
     throw new Error("须选择本次原请车下仍有有效配载关系的已实装运单");
   return bill;
+}
+
+/** 从原请车准备票据时重新读取当前关系；页面传入的号只定位，不授予关联或票面数量。 */
+export async function readRailwayDocumentSource(request: ReturnType<typeof useCoreRequest>["request"],
+  scope: { tenantId: string; enterpriseId: string; bookingId: string; waybillId: string }, isCurrent: () => boolean, signal?: AbortSignal) {
+  const enterpriseId = Id.parse(scope.enterpriseId), bookingId = Id.parse(scope.bookingId), waybillId = Id.parse(scope.waybillId);
+  if (!isCurrent()) throw new Error("当前没有原请车货票读取权限");
+  const view = RailwayRequestView.parse(await request(`/enterprises/${enterpriseId}/railway-requests/${bookingId}`, { signal }));
+  if (!isCurrent()) throw new Error("原请车读取权限已变化");
+  if (view.bookingId !== bookingId || !view.request || view.request.source.tenantId !== scope.tenantId
+    || view.request.source.operatorEnterpriseId !== enterpriseId || view.request.source.orderId !== view.orderId)
+    throw new Error("原请车与当前企业或合同不符");
+  const input = await request(`/enterprises/${enterpriseId}/transport-execution/waybill/${waybillId}`, { signal });
+  if (!isCurrent()) throw new Error("原运单读取权限已变化");
+  const bill = readRailwayLoadingWaybill(input, view, enterpriseId, waybillId);
+  return { view, bill, fingerprint: JSON.stringify([scope.tenantId, enterpriseId, bookingId, view.revision, bill.id, bill.revision]) };
 }
 
 /** 只读回本单原趟次供导航；货票核对或车皮关系不表示整趟已满足发运条件。 */

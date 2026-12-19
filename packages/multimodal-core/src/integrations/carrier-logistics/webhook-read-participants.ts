@@ -16,7 +16,7 @@ export type CarrierWebhookReadParticipantOptions<Native extends CarrierSourceNat
 export function createCarrierWebhookReadParticipants<Native extends CarrierSourceNative>(options: CarrierWebhookReadParticipantOptions<Native>) {
   if (!options || typeof options.contextIn !== "function" || typeof options.principals?.current !== "function"
     || typeof options.principals?.lock !== "function" || typeof options.services?.withConnection !== "function"
-    || typeof options.authentication?.findUserByIdInMysqlTransaction !== "function"
+    || typeof options.authentication?.findUserByIdInPostgresTransaction !== "function"
     || typeof options.communication?.assertEvent !== "function" || typeof options.connectionScopes?.readIn !== "function"
     || typeof options.source?.joinIn !== "function" || typeof options.source?.connector?.project !== "function"
     || options.plans !== undefined && typeof options.plans.assertReadIn !== "function")

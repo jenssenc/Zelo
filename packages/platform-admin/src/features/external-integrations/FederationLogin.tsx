@@ -14,6 +14,7 @@ import styles from "./ExternalIntegrations.module.css";
 
 export interface FederationLoginPageProps {
   session: ReturnType<typeof createBrowserAdminSession>;
+  onLoginStart?(result: FederationBrowserStart, tenantCode: string): void;
   tenantCode?: string; brandName: string; onSignedIn(result: PlatformLoginResponse): void;
 }
 /** URL仅来自已登记服务端协议开始响应；不读取query/claim提供的跳转。 */
@@ -23,7 +24,7 @@ export function continueFederation(start: FederationBrowserStart) {
   if (target.username || target.password || !(target.protocol === "https:" || target.protocol === "http:" && local)) throw new Error("federation_redirect_rejected");
   window.location.assign(target.href);
 }
-export function FederationLoginPage({ session, tenantCode, brandName, onSignedIn }: FederationLoginPageProps) {
+export function FederationLoginPage({ session, tenantCode, brandName, onSignedIn, onLoginStart }: FederationLoginPageProps) {
   const text = useExternalText(), command = useExternalCommand(false), navigate = useNavigate(), location = useLocation();
   const api = createExternalIntegrationsApi(session.runtime.request), callback = new URLSearchParams(location.search).get("federation");
   const [form] = Form.useForm<{ tenantCode: string }>(), [recoveryForm] = Form.useForm<LoginRequest>();
@@ -60,21 +61,25 @@ export function FederationLoginPage({ session, tenantCode, brandName, onSignedIn
         {discovery && <section className={styles.stack} aria-label={text("可用登录方式", "Available sign-in methods")}>
           {!discovery.providers.items.length && <Alert type="info" title={text("未找到可用企业登录，请联系租户管理员。", "No enterprise sign-in is available. Contact your tenant administrator.")} />}
           {discovery.providers.items.map(provider => <ActionButton key={provider.id} variant="secondary" label={`${provider.name} · ${provider.protocol.toUpperCase()}`}
-            disabled={command.locked} onAction={() => command.run(() => api.startFederation(discovery.tenantCode, provider.id), continueFederation)} />)}
+            disabled={command.locked} onAction={() => command.run(() => api.startFederation(discovery.tenantCode, provider.id),
+              result => onLoginStart ? onLoginStart(result, discovery.tenantCode) : continueFederation(result))} />)}
         </section>}</>}
     <div className={styles.actions}>
       {!callback && <Button disabled={command.busy} onClick={() => setRecovery(value => !value)}>{text(recovery ? "企业登录" : "维护者恢复", recovery ? "Enterprise sign-in" : "Maintainer recovery")}</Button>}
-      <Button disabled={command.busy} onClick={() => navigate(`${tenantCode ? `/login/${encodeURIComponent(tenantCode)}` : "/login"}?method=password`)}>{text("本地密码入口", "Local password sign-in")}</Button>
+      <Button disabled={command.busy} onClick={() => navigate(`${tenantCode ? `/login/${encodeURIComponent(tenantCode)}` : "/login"}?method=password`,
+        { state: location.state })}>{text("本地密码入口", "Local password sign-in")}</Button>
     </div><p className={styles.note}>{text("首次使用须先由原账号明确绑定，邮箱相同不会自动合并。", "First use requires an explicit binding from your existing account. Matching email addresses never merge accounts.")}</p>
   </main></div>;
 }
 export function EnterpriseAccountPage() {
   const text = useExternalText(), api = useExternalIntegrationsApi(), runtime = useAdminRuntime(), session = useAdminSession(), command = useExternalCommand(false);
+  const navigate = useNavigate();
   const permitted = session.sessionVerified && session.user && !session.user.isSaasAdmin;
   const providers = useQuery({ queryKey: ["external", runtime.currentSessionEpoch(), "my-federation"], enabled: Boolean(permitted && session.tenant?.tenantCode),
     queryFn: ({ signal }) => api.memberLoginProviders(signal), retry: false, meta: { liveRefresh: false } });
   if (!permitted) return <Result status="403" title={text("请使用本租户成员账号", "Use your tenant member account")} />;
-  return <div className={styles.stack}><PageHeading brandName={resolveAdminBrandName(session.tenant, session.user)} title={text("登录账号绑定", "Sign-in account binding")} /><CommandError value={command.error} />
+  return <div className={styles.stack}><PageHeading brandName={resolveAdminBrandName(session.tenant, session.user)} title={text("登录方式", "Sign-in methods")}
+      navigation={<Button onClick={() => navigate("/settings/profile")}>{text("返回个人中心", "Back to personal center")}</Button>} /><CommandError value={command.error} />
     <p>{text("绑定当前账号：", "Bind current account: ")}{session.user?.displayName ?? session.user?.id}</p>
     <p className={styles.note}>{text("继续后需在可信提供方验证本人；外部角色不改变本地权限。", "Continue to verify your identity with the trusted provider. External roles do not change your local permissions.")}</p>
     <QueryState loading={providers.isPending} error={providers.error} onRetry={() => providers.refetch()}>

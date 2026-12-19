@@ -4,10 +4,12 @@
 import { AI_CONVERSATION_DRAFT_VERSION, AI_SCENE_CODES,
   validateAiConversationListResponseDraft, validateAiConversationObservationDraft, validateAiConversationTurnPageDraft,
   validateAiConversationTurnDraft, validateAiConversationTaskModelDraft, validateAiOrderReadAnswerDraft,
-  type AiConversationListDraft, type AiConversationReferenceDraft, type AiConversationTurnListDraft, type AiConversationTurnReferenceDraft,
+  type AiConversationListDraft, type AiConversationObservationDraft, type AiConversationReferenceDraft, type AiConversationTurnListDraft, type AiConversationTurnReferenceDraft,
   type AiConversationTurnObservationDraft, type AiSceneCode, type AiTaskSnapshotDraft, type AiTaskModelObservationDraft,
   type AiSceneRequestReadDraft, type AiOrderReadAnswerResponseDraft } from '@rental-os/shared';
 import { validateTaskCenterSnapshot } from "@rental-os/rental-legacy-ai-admin/source/ai-native/task-center-reader";
+import { CoreAiPresetReferenceSchema } from '@rental-os/core-contracts/ai';
+import { conversationReadAccessDenied } from './conversation-read-errors';
 
 type Read = (query: AiConversationListDraft, signal: AbortSignal) => Promise<unknown>;
 const id = (value: unknown): value is string => typeof value === 'string'
@@ -17,11 +19,12 @@ export async function readConversationHistory(read: Read, input: AiConversationL
   const check = () => { if (signal.aborted || !current()) throw Error('AI_SCOPE_CHANGED'); };
   check();
   const query = structuredClone(input);
-  if (!query || Object.keys(query).some(key => !['draftVersion', 'status', 'limit', 'beforeId', 'capabilityCode'].includes(key))
+  if (!query || Object.keys(query).some(key => !['draftVersion', 'status', 'limit', 'beforeId', 'capabilityCode', 'capabilityPreset'].includes(key))
     || query.draftVersion !== AI_CONVERSATION_DRAFT_VERSION || !['active', 'archived'].includes(query.status)
     || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 20
     || query.beforeId !== undefined && !id(query.beforeId)
-    || query.capabilityCode !== undefined && !AI_SCENE_CODES.includes(query.capabilityCode)) throw Error('AI_INVALID_INPUT');
+    || query.capabilityCode !== undefined && !AI_SCENE_CODES.includes(query.capabilityCode)
+    || query.capabilityPreset !== undefined && !CoreAiPresetReferenceSchema.safeParse(query.capabilityPreset).success) throw Error('AI_INVALID_INPUT');
   // Keep validation bound to the sent request even if a transport mutates its argument.
   const value = await read(structuredClone(query), signal);
   check();
@@ -110,6 +113,10 @@ export async function readConversationTaskResult(reads: {
     : { status: 'observed' as const, turn, result });
 }
 
+export class ConversationTurnPageUnavailable extends Error {
+  constructor(readonly conversation?: AiConversationObservationDraft) { super('AI_HISTORY_PAGE_UNAVAILABLE'); }
+}
+
 /** Metadata -> one explicit turn page -> metadata recheck. These are independent
  * authorized reads, not an atomic snapshot or an invitation to start a Task. */
 export async function readConversationDetail(reads: {
@@ -129,12 +136,24 @@ export async function readConversationDetail(reads: {
     return value;
   };
   const first = await metadata();
-  const turns = await reads.turns(structuredClone(query), signal); check();
+  let turns: unknown;
+  try {
+    turns = await reads.turns(structuredClone(query), signal);
+  } catch (error) {
+    const status = (error as { response?: { status?: unknown } } | null)?.response?.status;
+    if (status === 401 || !(status === 404 || status === 410 || conversationReadAccessDenied(error, false))) throw error;
+    // An unavailable historical turn can fail the page. Check the original
+    // head directly before scoping this failure to the history view.
+    const conversation = !signal.aborted && current() ? structuredClone(await metadata()) : undefined;
+    throw new ConversationTurnPageUnavailable(conversation);
+  }
+  check();
   if (!validateAiConversationTurnPageDraft(turns, query, capabilityCode)) throw Error('AI_RESOURCE_UNAVAILABLE');
   const latest = await metadata();
   const signature = (value: typeof first) => {
     const turn = value.currentTurn;
-    return JSON.stringify([value.conversationId, value.revision, value.capabilityCode, value.status, value.createdAt, value.updatedAt, value.closedTurn,
+    return JSON.stringify([value.conversationId, value.revision, value.capabilityCode, value.capabilityVersion, value.capabilityBinding,
+      value.status, value.createdAt, value.updatedAt, value.closedTurn,
       turn && [turn.turnId, turn.admissionKey, turn.originalRequestKey, turn.requestHash, turn.capabilityCode, turn.capabilityVersion,
         turn.createdAt, turn.original.inputRef, turn.material, turn.task?.taskId, turn.task?.runId,
         'creation' in turn ? turn.creation : null, 'closeOperationKey' in turn ? turn.closeOperationKey : null]]);

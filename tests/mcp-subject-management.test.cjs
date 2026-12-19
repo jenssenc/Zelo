@@ -1,4 +1,5 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Actual issuer mapping CAS + original Auth/tenant management + native audit.
  * Session/account/SQL/commit and notice provenance are explicit offline fixtures;
  * no public Controller/UI/MFA/DB/DI or full API/actual Prisma type proof. */
@@ -56,7 +57,7 @@ function fixture(api) {
       assert.deepEqual(select, { id: true }); if (f.failAudit) throw new Error('private audit failure'); audits.push(structuredClone(data)); f.afterAudit?.(working);
       if (f.missingAuditId) return {}; return { id: 'original-subject-log-' + (f.auditRows.length + audits.length) };
     } }, async $queryRaw(parts, ...values) {
-      const sql = parts.join('?').replace(/\s+/g, ' ').trim(); assert.match(sql, /FOR UPDATE$/); f.queries.push({ sql, values });
+      const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(); assert.match(sql, /FOR UPDATE$/); f.queries.push({ sql, values });
       if (sql.includes('FROM auth_sessions')) { assert.deepEqual(values, [session.id]); return [{ id: session.id }]; }
       let rows;
       if (sql.includes('FROM mcp_oauth_subject_bindings')) rows = working.subjects[values.join('|')] ? [structuredClone(working.subjects[values.join('|')])] : [];
@@ -66,7 +67,7 @@ function fixture(api) {
       else throw new Error('Unexpected fixture read');
       return f.queryHook ? f.queryHook(sql, rows) : rows;
     }, async $executeRaw(parts, ...values) {
-      const sql = parts.join('?').replace(/\s+/g, ' ').trim(); f.writes.push({ sql, values });
+      const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(); f.writes.push({ sql, values });
       if (sql.startsWith('INSERT INTO mcp_oauth_subject_bindings')) {
         const key = values.slice(0, 3).join('|'); assert.ok(!working.subjects[key]); assert.ok(!Object.values(working.subjects).some(row => row.resource === values[0] && row.subject === values[3]));
         working.subjects[key] = Object.fromEntries(['resource', 'userId', 'tenantId', 'subject', 'revision', 'recordJson'].map((k, i) => [k, values[i]])); return 1;
@@ -155,7 +156,7 @@ test('caller subject/actor, cross-tenant target, SaaS/wildcard/limited rights an
     if (['no-rights', 'wildcard'].includes(kind)) f.user.roleAssignments[0].role.permissions = [];
     if (kind === 'wildcard') { f.member.role.fixedAllPermissions = true; f.member.dataScope = 'ALL'; }
     if (kind === 'limited') f.user.roleAssignments[0].role.dataScope = 'ORGANIZATION';
-    if (kind === 'saas') f.user.isSaasAdmin = true; if (kind === 'revoked') f.session.revokedAt = new Date(); if (kind === 'memory') f.mysql = false;
+    if (kind === 'saas') f.user.isSaasAdmin = true; if (kind === 'revoked') f.session.revokedAt = new Date(); if (kind === 'memory') f.postgres = false;
     if (kind === 'cross-tenant') command.target.tenantId = 'other-tenant'; if (kind === 'target-absent') command.target.userId = 'absent-user';
     if (kind === 'target-saas') { f.otherUser = { ...structuredClone(f.user), id: 'user-b', isSaasAdmin: true }; command.target.userId = 'user-b'; }
     if (['staff', 'mcp-token'].includes(kind)) {

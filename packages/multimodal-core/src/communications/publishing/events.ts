@@ -1,3 +1,4 @@
+import { rethrowMultimodalPostgresFailure } from "../../postgres-errors";
 /** 发布来源进入原 automation_events/handoff；只传定位，不把正文或接收人名录复制到公共事件。 */
 import { createHash } from "node:crypto";
 import { CORE_EVENT_FORMAT, CoreEventEnvelopeSchema, type CoreEventContribution, type CoreEventEnvelope } from "@rental-os/core-contracts/events";
@@ -33,7 +34,7 @@ export async function assertRecordedReportConfirmation(repository: Pick<Publishi
     const { actorId, fingerprint, ...receipt } = original.receipt;
     if (actorId !== subscription.userId || !/^[a-f0-9]{64}$/u.test(fingerprint)) throw new Error("原确认办理人或指纹不符");
     parseReportSubscriptionOriginalReceipt(subscription, { status: "recorded", receipt });
-  } catch {
+  } catch (error) { rethrowMultimodalPostgresFailure(error);
     throw new MultimodalError("operation_conflict", "原报告订阅确认与本人及活动修订尚不能完整核对，请保留原操作号");
   }
 }
@@ -54,7 +55,7 @@ export async function readRecordedReportSubscription(repository: Pick<Publishing
     await repository.assertOriginalReportJob(subscription, { scheduledFor: report.query.cutoff,
       operationId: result.sourceVersion === null ? undefined : receipt.operationId });
     return { subscription, report };
-  } catch {
+  } catch (error) { rethrowMultimodalPostgresFailure(error);
     throw new MultimodalError("operation_conflict", "原报告投递与订阅确认、原计划或消息事件尚不能完整核对，请保留原操作号");
   }
 }
@@ -91,7 +92,7 @@ export async function readRecordedNotificationPublication(repository: Pick<Publi
       record: { kind: "notification", id: notification.id, revision: publication.revision } });
     if (value.eventId !== eventId) throw new Error("原通知收据与发布事件不一致");
     return { notification, publication, eventId };
-  } catch {
+  } catch (error) { rethrowMultimodalPostgresFailure(error);
     throw new MultimodalError("operation_conflict", "原通知审核、发布版本或投递事件尚不能完整核对，请保留原操作号");
   }
 }

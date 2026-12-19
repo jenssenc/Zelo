@@ -503,8 +503,13 @@ const english: Record<string, string> = {
   '自带供应商直接计费；平台额度仅用于平台 AI。': 'Your provider bills you directly. Platform credit applies to platform AI only.',
   '平台尚未发布可申请的 AI 计费配置，请联系 SaaS 管理员。': 'AI credit is not configured. Contact your platform administrator.',
   '模型服务由平台提供，使用额度在“平台额度”中申请。': 'Models are provided by the platform. Request credit under Platform credit.',
-  '费用由供应商收取，平台记录 Token 用量。': 'Your provider bills you directly. Token usage is recorded here.',
-  '获取模型后，请保存并测试连接。': 'Save your settings, then test the connection.',
+  '自带密钥由供应商直接计费。这里记录调用和用量，不能限制供应商账单。请先在供应商侧设置硬限额。': 'Your provider bills your own key directly. Usage tracking here does not cap your bill. Set a hard limit with your provider first.',
+  '获取模型只读当前协议目录。识别协议最多发出两次带密钥的目录请求，不发送测试消息。': 'Fetching models reads the selected protocol directory. Detection sends up to two authenticated directory requests without generating a reply.',
+  '目录可读不代表能调用模型。请按选定协议重新获取模型，确认价格和限额后再做付费检测。': 'A readable directory does not prove model support. Fetch models for the selected protocol and verify pricing and limits before a paid test.',
+  '模型目录只提供候选。请先核对供应商单价和硬限额，超时或中断也可能计费。': 'The directory lists candidates only. Check provider prices and hard limits first. Timeouts and interruptions may still incur charges.',
+  '配置尚未保存，已暂停付费检测。仍可查看上次结果。': 'Paid tests are paused while there are unsaved edits. You can still check the previous result.',
+  '检测使用已保存配置，可能产生费用。': 'A test uses the saved configuration and may incur charges.',
+  '测试连接可能计费，查看原结果不会重新发起检测。': 'A test may incur charges. Checking an existing result does not start another test.',
   '请完善配置': 'Complete the configuration',
   '原操作引用无法可靠保存或读取，已停止发送。请恢复浏览器存储并核对原保存结果。': 'The original operation reference could not be retained or read. New requests are blocked. Restore browser storage and check the original save result.',
   '更改尚未保存': 'Unsaved changes',
@@ -780,6 +785,7 @@ const english: Record<string, string> = {
   '只读跟随设置已更新': 'Read-only follow settings updated',
   '状态读取失败，已停止；旧详情已清除，请手动重读。': 'Status reading failed and has stopped. Previous details have been cleared; read them again manually.',
   '任务状态当前不可读取，已停止跟随并清除详情；请核对权限后重新读取。': 'Task status is currently unavailable. Following has stopped and details have been cleared; check access before reading again.',
+  '任务已有新进展，请重新审阅原提案。已填写条件和原操作定位保留，原收据仍可核对。': 'The task has changed. Review the original proposal again. Entered conditions and original operation references are retained; original receipts remain readable.',
   '当前任务不可读取，请重新核对权限或稍后重试。': 'This task cannot currently be read. Check access or try reading again later.',
 };
 

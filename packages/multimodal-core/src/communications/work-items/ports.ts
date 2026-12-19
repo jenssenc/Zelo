@@ -3,7 +3,7 @@ import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
 import type { AutomationTransaction } from "@rental-os/platform-server/automation";
 import type { MultimodalAccess, MultimodalRepository, MultimodalService } from "../../service";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { MultimodalOperationIndex } from "../../operation-index";
 import type { ReportReference } from "../../reporting/contracts";
 import type { EventWorkItem } from "./contracts";

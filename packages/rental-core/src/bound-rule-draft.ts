@@ -9,10 +9,10 @@ import type { InputJsonValue } from '@prisma/client/runtime/library';
 import { z } from 'zod';
 import { isRentalCategoryCode } from './contracts';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
-import type { BusinessContext } from './mysql-business-runtime';
+import type { BusinessContext } from './postgres-business-runtime';
 import type { RentalBoundRuleDraftStorage, RentalBoundRuleDraftTransaction, RentalBoundRuleDraftLineageReader, RentalBoundRuleDraftBusiness } from './bound-draft-storage';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import { lockCategoryContext } from './mysql-category-write';
+import { lockCategoryContext } from './postgres-category-write';
 import { readRentalCategoryCode } from './category-identity';
 
 const id = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);

@@ -1,12 +1,14 @@
 /** 原操作索引与独立申请收据的同Native接点；不另开事务、不改资金账或原operations结果列。 */
 import { EnterpriseSchema, PlatformId } from "../../enterprise-contracts";
 import { MultimodalError } from "../../contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { StoredOperationReceipt } from "../../service";
 import { saveMultimodalOperationIndex } from "../../operation-index";
 import { RefundApplicationReceipt } from "./contracts";
 import type { RefundApplicationOperations, StoredRefundApplicationReceipt } from "./ports";
 import { decodeRefundApplicationReceipt, refundApplicationAuditProjection } from "./receipts";
+import { multimodalSql as mmSql } from "../../postgres-sql";
+
 
 export interface RefundApplicationReceiptRow {
   actorId: string; fingerprint: string; enterpriseId: string | null; result: unknown;
@@ -58,11 +60,11 @@ export function createRefundApplicationOperations(tx: MultimodalSqlTransaction, 
       // 原索引保留唯一操作号和办理人；结果只进入独立表，任一步失败交原事务整体回滚。
       await saveMultimodalOperationIndex(tx, tenantId, "legacy", { operationId: stored.operationId, actorId: stored.actorId,
         fingerprint: stored.fingerprint, enterpriseId: stored.enterpriseId, enterprise });
-      await tx.$executeRaw`INSERT INTO multimodal_operations (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result)
-        VALUES (${tenantId},${stored.operationId},${stored.actorId},${stored.fingerprint},${enterprise.id},${JSON.stringify(enterprise)})`;
-      await tx.$executeRaw`INSERT INTO multimodal_refund_application_receipts
+      await tx.$executeRaw(mmSql`INSERT INTO "multimodal_operations" (tenant_id,operation_id,actor_id,fingerprint,enterprise_id,result)
+        VALUES (${tenantId},${stored.operationId},${stored.actorId},${stored.fingerprint},${enterprise.id},CAST(${JSON.stringify(enterprise)} AS JSONB))`);
+      await tx.$executeRaw(mmSql`INSERT INTO "multimodal_refund_application_receipts"
         (tenant_id,enterprise_id,operation_id,application_id,action,application_revision,schema_version,recorded_at,result_json)
-        VALUES (${tenantId},${enterprise.id},${stored.operationId},${value.id},${receipt.settlement.action},${value.revision},${1},${new Date(value.updatedAt)},${JSON.stringify(receipt)})`;
+        VALUES (${tenantId},${enterprise.id},${stored.operationId},${value.id},${receipt.settlement.action},${value.revision},${1},${new Date(value.updatedAt)},CAST(${JSON.stringify(receipt)} AS JSONB))`);
       await original.audit(stored);
     }
   };

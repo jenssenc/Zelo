@@ -1,7 +1,7 @@
 /** 所有In入口参加原Core Native；外发只由原Automation/AsyncJob执行，缺接点不创建替代运行器。 */
 import type { PlatformOperationsReadAccess } from "../../reporting/operations/access";
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
+import type { StoredTenantIntegration, TenantIntegrationTransaction } from "@rental-os/platform-server/integration-store";
 import type { TenantIntegrationRuntimeConfig } from "@rental-os/platform-server/tenant-integration";
 import type { EnterpriseAccess, EnterpriseRepository, ExecutionRequest } from "../../service";
 import type { SettlementStore, SettlementAccess } from "../../settlements/ports";
@@ -61,6 +61,9 @@ export interface PaymentIntegrationSources<Native> {
 }
 export interface PaymentConfigurationAccess<Native> {
   transaction(native: Native): TenantIntegrationTransaction;
+  /** 可选独立平台集成只读窄端口；L2/L3 分库宿主可注入远端桥接实现，避免 Core 事务直查平台配置表。 */
+  readConfigIn?(native: Native, tenantId: string, provider: string): Promise<StoredTenantIntegration | null>;
+  listConfigsIn?(native: Native, tenantId: string): Promise<StoredTenantIntegration[]>;
 }
 export interface SettlementPaymentContext<Native> {
   /** 由原execution回调闭包关联，禁止cast请求对象为Native或另开事务。 */

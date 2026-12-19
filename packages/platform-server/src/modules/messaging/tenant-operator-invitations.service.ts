@@ -76,7 +76,7 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
     return tx.user.findFirst({ where: { tenantId, account: email }, select: { id: true } });
   }
   private async byId(tenantId: string, id: string, tx: TenantInvitationTransaction = this.prisma) {
-    return (await tx.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE tenantId = ${tenantId} AND id = ${id} LIMIT 1`))[0];
+    return (await tx.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE "tenantId" = ${tenantId} AND "id" = ${id} LIMIT 1`))[0];
   }
   private async view(row: StoredInvitation): Promise<TenantOperatorInvitationRow> {
     const data = snapshot(row);
@@ -89,12 +89,12 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
   async checkEmail(value: string): Promise<CheckTenantOperatorEmailResult> {
     const actor = await this.requireManager(), email = normalizeEmail(value);
     if (await this.existingAccount(actor.tenantId, email)) return { exists: true, pendingInvitation: false, message: "该邮箱已有当前租户运营账号，无需发送邀请" };
-    const pending = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT id FROM tenant_operator_invitations WHERE tenantId = ${actor.tenantId} AND email = ${email} AND status = 'pending' AND expiresAt > NOW(3) LIMIT 1`);
+    const pending = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT "id" FROM tenant_operator_invitations WHERE "tenantId" = ${actor.tenantId} AND "email" = ${email} AND "status" = 'pending' AND "expiresAt" > (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') LIMIT 1`);
     return { exists: false, pendingInvitation: pending.length > 0, message: pending.length ? "该邮箱已有待接受邀请，请查看原邀请记录" : undefined };
   }
   async list() {
     const { tenantId } = await this.requireManager();
-    const rows = await requireMessagingStorage(() => this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE tenantId = ${tenantId} ORDER BY createdAt DESC, id DESC LIMIT 200`));
+    const rows = await requireMessagingStorage(() => this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE "tenantId" = ${tenantId} ORDER BY "createdAt" DESC, "id" DESC LIMIT 200`));
     return Promise.all(rows.map(row => this.view(row)));
   }
   async mailPreview(input: InviteTenantOperatorRequest): Promise<TenantOperatorInvitationMailPreview> {
@@ -109,15 +109,15 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
   }
   async readByKey(key: string) {
     const { tenantId } = await this.requireManager();
-    const rows = await this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE tenantId = ${tenantId} AND idempotencyKey = ${key} LIMIT 1`);
+    const rows = await this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE "tenantId" = ${tenantId} AND "idempotencyKey" = ${key} LIMIT 1`);
     if (!rows[0]) throw new NotFoundException("尚未找到本次提交，请保留原邀请操作键核对");
     return this.view(rows[0]);
   }
   /** 仅供服务端继续原邀请办理。接受后只能绑定原事务创建的账号，不能按邮箱反查猜测。 */
   async readBindingByKey(key: string) {
     const { tenantId } = await this.requireManager();
-    const [row] = await this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations
-      WHERE tenantId = ${tenantId} AND idempotencyKey = ${key} LIMIT 1`);
+    const [row] = await this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM "tenant_operator_invitations"
+      WHERE "tenantId" = ${tenantId} AND "idempotencyKey" = ${key} LIMIT 1`);
     if (!row) throw new NotFoundException("未取得原邀请，请保留原键核对");
     if (row.status === "accepted") this.assertAccepted(row);
     const access = snapshot(row), invitation = await this.view(row);
@@ -135,7 +135,7 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
       roleIds: input.roleIds, workspaceAccesses: input.workspaceAccesses });
     if (clean.displayName.length > 100 || /[\r\n\0]/u.test(clean.displayName)) throw new BadRequestException("姓名格式无效");
     const requestHash = sha(JSON.stringify(clean));
-    const duplicateKey = await this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE tenantId = ${actor.tenantId} AND idempotencyKey = ${input.idempotencyKey} LIMIT 1`);
+    const duplicateKey = await this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE "tenantId" = ${actor.tenantId} AND "idempotencyKey" = ${input.idempotencyKey} LIMIT 1`);
     if (duplicateKey[0]) {
       if (duplicateKey[0].requestHash !== requestHash) throw new ConflictException("同一操作键不能用于不同邀请");
       return this.view(duplicateKey[0]);
@@ -149,12 +149,12 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
     let liveMail: ReturnType<typeof renderOperatorInvitation>;
     try {
       await this.prisma.$transaction(async tx => {
-        const tenant = (await tx.$queryRaw<Array<{ name: string; status: string }>>(Prisma.sql`SELECT name, status FROM Tenant WHERE id = ${actor.tenantId} FOR UPDATE`))[0];
+        const tenant = (await tx.$queryRaw<Array<{ name: string; status: string }>>(Prisma.sql`SELECT "name", "status"::text AS "status" FROM "Tenant" WHERE "id" = ${actor.tenantId} FOR UPDATE`))[0];
         if (!tenant || tenant.status.toLowerCase() !== "active") throw new ForbiddenException("当前租户不可邀请运营用户");
-        const original = await tx.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE tenantId = ${actor.tenantId} AND idempotencyKey = ${input.idempotencyKey} LIMIT 1`);
+        const original = await tx.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE "tenantId" = ${actor.tenantId} AND "idempotencyKey" = ${input.idempotencyKey} LIMIT 1`);
         if (original.length) throw new ConflictException("本次邀请已提交，请核对原记录");
         if (await this.existingAccount(actor.tenantId, email, tx)) throw new ConflictException("该邮箱已有当前租户运营账号，无需发送邀请");
-        const pending = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT id FROM tenant_operator_invitations WHERE tenantId = ${actor.tenantId} AND email = ${email} AND status = 'pending' AND expiresAt > ${now} LIMIT 1`);
+        const pending = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT "id" FROM tenant_operator_invitations WHERE "tenantId" = ${actor.tenantId} AND "email" = ${email} AND "status" = 'pending' AND "expiresAt" > ${now} LIMIT 1`);
         if (pending.length) throw new ConflictException("该邮箱已有待接受邀请，不重复发送");
         const verified = await this.accounts.validateOperatorInvitationAccess(tx, actor.tenantId, actor.userId, clean);
         await this.commerceSeats?.beforeInvitation(tx, actor.tenantId, email);
@@ -169,8 +169,8 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
           businessType: "operator_invitation", businessId: id, targetType: "operator", targetName: clean.displayName, targetMasked: maskEmail(email),
           channels: ["EMAIL"], provider: "smtp", status: "queued", requestJson: { subject: preview.subject, renderedText: preview.text,
             renderedHtml: preview.html, sender: String(config.settings.fromEmail), templateVersion: OPERATOR_INVITATION_TEMPLATE_VERSION }, createdAt: now } });
-        await tx.$executeRaw(Prisma.sql`INSERT INTO tenant_operator_invitations (id, tenantId, email, displayName, tokenHash, idempotencyKey, requestHash, invitedBy, accessSnapshot, dispatchId, status, expiresAt, createdAt, updatedAt)
-          VALUES (${id}, ${actor.tenantId}, ${email}, ${clean.displayName}, ${sha(token)}, ${input.idempotencyKey}, ${requestHash}, ${actor.userId}, ${JSON.stringify(access)}, ${dispatchId}, 'pending', ${expiresAt}, ${now}, ${now})`);
+        await tx.$executeRaw(Prisma.sql`INSERT INTO tenant_operator_invitations ("id", "tenantId", "email", "displayName", "tokenHash", "idempotencyKey", "requestHash", "invitedBy", "accessSnapshot", "dispatchId", "status", "expiresAt", "createdAt", "updatedAt")
+          VALUES (${id}, ${actor.tenantId}, ${email}, ${clean.displayName}, ${sha(token)}, ${input.idempotencyKey}, ${requestHash}, ${actor.userId}, CAST(${JSON.stringify(access)} AS JSONB), ${dispatchId}, 'pending', ${expiresAt}, ${now}, ${now})`);
         await this.commerceSeats?.invitationCreated(tx, actor.tenantId, id, now);
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
@@ -180,7 +180,7 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
     // 在出站前先留下未知状态；进程在投递中退出也不会留下可自动重发的 queued。
     try {
       await this.prisma.$transaction(async tx => {
-        const current = (await tx.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE tenantId = ${actor.tenantId} AND id = ${id} FOR UPDATE`))[0];
+        const current = (await tx.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE "tenantId" = ${actor.tenantId} AND "id" = ${id} FOR UPDATE`))[0];
         if (!current || current.status !== "pending" || current.expiresAt <= new Date()) throw new ConflictException("邀请已撤回或到期，未发送邮件");
         await this.accounts.validateOperatorInvitationAccess(tx, actor.tenantId, actor.userId, clean);
         if (await this.existingAccount(actor.tenantId, email, tx)) throw new ConflictException("该邮箱已有账号，无需发送邀请");
@@ -213,8 +213,8 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
     if (!row) throw new NotFoundException("邀请不存在");
     await this.prisma.$transaction(async tx => {
       await this.accounts.assertTenantManagementPermission(tenantId, userId, "system:user:manage", tx);
-      await tx.$queryRaw(Prisma.sql`SELECT id FROM tenant_operator_invitations WHERE tenantId = ${tenantId} AND id = ${id} FOR UPDATE`);
-      await tx.$executeRaw(Prisma.sql`UPDATE tenant_operator_invitations SET status = 'revoked', updatedAt = NOW(3) WHERE tenantId = ${tenantId} AND id = ${id} AND status = 'pending'`);
+      await tx.$queryRaw(Prisma.sql`SELECT "id" FROM tenant_operator_invitations WHERE "tenantId" = ${tenantId} AND "id" = ${id} FOR UPDATE`);
+      await tx.$executeRaw(Prisma.sql`UPDATE tenant_operator_invitations SET "status" = 'revoked', "updatedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') WHERE "tenantId" = ${tenantId} AND "id" = ${id} AND "status" = 'pending'`);
       await tx.notificationSendLog.updateMany({ where: { id: row.dispatchId, tenantId, status: "queued" }, data: {
         status: "failed", responseJson: { attempts: 0, errorMessage: "邀请已撤回，未发送邮件" }
       } });
@@ -223,7 +223,7 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
   }
   private async tokenRow(token: string) {
     this.validToken(token);
-    const row = (await this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE tokenHash = ${sha(token)} LIMIT 1`))[0];
+    const row = (await this.prisma.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE "tokenHash" = ${sha(token)} LIMIT 1`))[0];
     if (row?.status === "accepted") {
       this.assertAccepted(row);
       return row;
@@ -268,9 +268,9 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
     const passwordHash = hashPassword(password);
     try {
       const tenantCode = await this.prisma.$transaction(async tx => {
-        const tenant = (await tx.$queryRaw<Array<{ code: string; status: string }>>(Prisma.sql`SELECT code, status FROM Tenant WHERE id = ${row.tenantId} FOR UPDATE`))[0];
+        const tenant = (await tx.$queryRaw<Array<{ code: string; status: string }>>(Prisma.sql`SELECT "code", "status"::text AS "status" FROM "Tenant" WHERE "id" = ${row.tenantId} FOR UPDATE`))[0];
         if (!tenant || tenant.status.toLowerCase() !== "active") throw new ForbiddenException("当前租户不可加入");
-        const locked = (await tx.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE tenantId = ${row.tenantId} AND id = ${row.id} AND tokenHash = ${sha(input.token)} FOR UPDATE`))[0];
+        const locked = (await tx.$queryRaw<StoredInvitation[]>(Prisma.sql`SELECT * FROM tenant_operator_invitations WHERE "tenantId" = ${row.tenantId} AND "id" = ${row.id} AND "tokenHash" = ${sha(input.token)} FOR UPDATE`))[0];
         if (locked?.status === "accepted") { this.assertAccepted(locked); return tenant.code; }
         if (!locked || locked.status !== "pending" || locked.expiresAt <= new Date()) throw new ConflictException("邀请已使用、到期或撤回");
         if (await this.existingAccount(row.tenantId, row.email, tx)) throw new ConflictException("该邮箱已有账号，无需接受邀请");
@@ -280,7 +280,7 @@ export class PlatformTenantOperatorInvitationsService<Transaction extends Tenant
         const userId = await this.accounts.acceptOperatorInvitationInTransaction(tx, row.tenantId, locked.invitedBy, {
           account: locked.email, displayName, organizationId: access.organizationId, roleIds: access.roleIds,
           workspaceAccesses: access.workspaceAccesses, isActive: true }, passwordHash);
-        await tx.$executeRaw(Prisma.sql`UPDATE tenant_operator_invitations SET status = 'accepted', acceptedAt = NOW(3), acceptedUserId = ${userId}, updatedAt = NOW(3) WHERE tenantId = ${row.tenantId} AND id = ${row.id}`);
+        await tx.$executeRaw(Prisma.sql`UPDATE tenant_operator_invitations SET "status" = 'accepted', "acceptedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), "acceptedUserId" = ${userId}, "updatedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') WHERE "tenantId" = ${row.tenantId} AND "id" = ${row.id}`);
         return tenant.code;
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
       return this.acceptedResult(tenantCode);

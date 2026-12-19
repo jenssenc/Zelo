@@ -1,13 +1,13 @@
 /** Rental selected-host adapter for the public management transaction boundary.
  * Original sorted principal/Tenant locks and final data checks stay in Core. */
 import type { Prisma } from '@prisma/client';
-import type { RentalMysqlAuthenticationRepository } from '@rental-os/rental-core/mysql-auth-source';
+import type { RentalPostgresAuthenticationRepository } from '@rental-os/rental-core/postgres-auth-source';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { hasRentalBusinessTenantFence, lockRentalBusinessTenant,
-  assertRentalBusinessTenantAccessAfterLock } from '@rental-os/rental-core/mysql-business-fence';
+  assertRentalBusinessTenantAccessAfterLock } from '@rental-os/rental-core/postgres-business-fence';
 import { AiTaskRepositoryError, beginPlatformAiManagementTransaction as beginPublicTransaction } from '@rental-os/ai-native-server/runtime/public-rental-adapter-ports';
 
-export type RentalRetentionUsers = Pick<RentalMysqlAuthenticationRepository, 'findUserById'>;
+export type RentalRetentionUsers = Pick<RentalPostgresAuthenticationRepository, 'findUserById'>;
 
 export async function beginPlatformAiManagementTransaction(transaction: Prisma.TransactionClient, actorId: string,
   users: RentalRetentionUsers, assertActive: () => void) {

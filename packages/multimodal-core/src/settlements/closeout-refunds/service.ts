@@ -6,7 +6,7 @@ import type { SettlementContext } from "../context";
 import { moneyCents, movementBalance, settlementConflict } from "../ledger";
 import { assertSettlementReceiptAuthority } from "../receipt-authority";
 import { RefundApplication } from "../refund-applications/contracts";
-import { assertRefundApplication } from "../refund-applications/mysql";
+import { assertRefundApplication } from "../refund-applications/postgres";
 import type { CloseoutRefundCandidate, CloseoutRefundOptions, CloseoutRefundParticipant, CloseoutRefundRepositories } from "./ports";
 
 const sameBusiness = (a: BusinessReference | null, b: BusinessReference) => a?.kind === b.kind && a.id === b.id;

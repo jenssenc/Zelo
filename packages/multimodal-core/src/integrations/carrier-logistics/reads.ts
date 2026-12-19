@@ -8,7 +8,7 @@ import { assertConnectionScope } from "../carrier-sources/objects";
 import { fail } from "../carriers/rules";
 import { LogisticsPage, LogisticsQuery, type LogisticsField } from "./contracts";
 import type { LogisticsAuthority } from "./authority";
-import { LOGISTICS_SOURCE_LIMIT, scanLogisticsIn } from "./mysql";
+import { LOGISTICS_SOURCE_LIMIT, scanLogisticsIn } from "./postgres";
 import { assertOriginalRecordIn, type SourceRecord } from "./records";
 import { projectLogisticsRows, recordDigest } from "./projections";
 import { trackingSourcesIn } from "./tracking";

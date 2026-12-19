@@ -58,7 +58,7 @@
 
 已提交的双方账单从[原详情](../../admin/settlements/detail.tsx)进入[关联替代草稿](../../admin/settlements/statement-replacement.ts)，重新读取当前租户、本企业原账单并固定原方向、往来方和替代引用；只带原费用编号，逐行金额和新依据由本次明确填写，不复制旧签名。保存仍是新草稿，正式提交才由原账单服务同事务将旧单标记为已替代；旧单确认和历史记录保留，核销与付款不重复执行。
 
-[入口](index.ts)导出合同、原收据投影、HTTP定义及[应用服务](service.ts)。[仓储](mysql.ts)使用传入的原 MySQL 事务；[正式迁移](../../migrations/013-settlements.sql)已纳入中心迁移链；这里只说明结构，导入模块不执行迁移。
+[入口](index.ts)导出合同、原收据投影、HTTP定义及[应用服务](service.ts)。[仓储](postgres.ts)使用传入的原 PostgreSQL 事务；[正式迁移](../../migrations/001-postgres-baseline.sql)已纳入中心迁移链；这里只说明结构，导入模块不执行迁移。
 
 宿主构造 `MultimodalSettlementService(execution, visibleEnterprise, sources, clock)`，在同一 `EnterpriseExecution` 回调供给 `SettlementStore.settlements`、当前 `SettlementAccess` 和原企业成员。写入共用 `multimodal_operations.settlement_result`、原企业快照、操作号冲突判定和同事务审计。不能为财务增加另一操作账或嵌套事务。
 
@@ -180,7 +180,7 @@ T15 原账读取另消费 [独立运营投影](../reporting/operations/access.ts
 
 分配和回退的业务复权、分页范围及权威来源接点见[付款模块说明](payment-orders/README.md)。
 
-[付款服务](payment-orders/service.ts)和[受益服务](payment-orders/allocations.ts)分别由 `service.paymentOrders`、`service.paymentAllocations` 提供。[正式022迁移](../../migrations/022-payment-orders.sql)增加八张业务表，仍共用原 `settlement_result`，没有另一资金账或操作账。运行只消费清单登记的完整迁移链；`SettlementRepository.paymentOrders` 是必需仓储，[原仓储](mysql.ts)已在原事务构造它。原款项详情、核销和退款也读取这组共同占额，所以这组代码须与正式登记的新结构一起装配，不能只上线旧款项改动。
+[付款服务](payment-orders/service.ts)和[受益服务](payment-orders/allocations.ts)分别由 `service.paymentOrders`、`service.paymentAllocations` 提供。[正式022迁移](../../migrations/001-postgres-baseline.sql)增加八张业务表，仍共用原 `settlement_result`，没有另一资金账或操作账。运行只消费清单登记的完整迁移链；`SettlementRepository.paymentOrders` 是必需仓储，[原仓储](postgres.ts)已在原事务构造它。原款项详情、核销和退款也读取这组共同占额，所以这组代码须与正式登记的新结构一起装配，不能只上线旧款项改动。
 
 `SINGLE_LEAD` 子单仅清偿主承运销售债务，供应商走原应付与受益计划；`MULTI_DIRECT` 总单必须有同一真实项目和付款人，各子单冻结本企业商户、客户、合同、服务范围、费用/预收依据与金额。合计不改变销购主体，不生成平台运费收入。`SettlementFeeFact.project` 消费原 `Order.projectScope` 的 `FinancialProjectSnapshot` 窄投影；费用、客户及开票依据沿保存快照，旧记录缺失则为空。
 
@@ -448,4 +448,4 @@ operator定义在 [PAYMENT_ORDER_HTTP](payment-orders/http.ts)，client定义在
 
 从[已确认费用](../../admin/settlements/detail.tsx)进入“核实结算期限”。[原费用决定](charges.ts)接受已签原合同或双方确认的依据、原约定的触发条件、时区及明确到期时刻。已核期限只有凭新的双方确认才能追加更正。原费用、价税及修订不变；[期限版本](charge-due.ts)单独追加，同一操作号返回原核准收据。客户只看本方有效到期日，[财务报表](../reporting/finance.ts)按截止取当时已核版本。
 
-[前进迁移候选](charge-due-schema.sql)先允许原费用日期为空，再新增期限版本表；不改旧迁移及原金额。中心在原 [finance-sources.ts](../finance-sources.ts) 旧成交分支中保留生效、报价、价格、计量及主体校验，只把“找不到唯一日期即拒绝”改为 `return { ...fact, dueAt: dates.length === 1 ? dates[0] : null };`。采购和理赔原条款仍按各自真实来源。现有费用决定路由和原操作索引复用；中心登记迁移与 `charge-due.ts` 源／运行／声明资产后再启用。未按合同核实的日期始终待核，不代算工作日或自动认定逾期。
+[业务前进迁移](../../migrations/002-postgres-business.sql)先允许原费用日期为空，再新增期限版本表；不改旧迁移及原金额。中心在原 [finance-sources.ts](../finance-sources.ts) 旧成交分支中保留生效、报价、价格、计量及主体校验，只把“找不到唯一日期即拒绝”改为 `return { ...fact, dueAt: dates.length === 1 ? dates[0] : null };`。采购和理赔原条款仍按各自真实来源。现有费用决定路由和原操作索引复用；中心登记迁移与 `charge-due.ts` 源／运行／声明资产后再启用。未按合同核实的日期始终待核，不代算工作日或自动认定逾期。

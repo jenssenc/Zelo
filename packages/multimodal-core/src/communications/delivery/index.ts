@@ -1,6 +1,6 @@
 export * from "./contracts";
 export { MultimodalSmsService } from "./service";
-export { MysqlSmsRepository, decodeSmsReceipt } from "./mysql";
+export { PostgresSmsRepository, decodeSmsReceipt } from "./postgres";
 export { createPublicSmsTransport, createSmsAutomationParticipant, assertSmsCanDisableProvider } from "./platform";
 export { SMS_DELIVERY_HTTP, createSmsDeliveryHttpHandlers } from "./http";
 export { createMessageSmsSources } from "./sources";

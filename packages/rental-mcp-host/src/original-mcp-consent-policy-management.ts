@@ -72,7 +72,7 @@ export function createOriginalMcpConsentPolicyManagement(
         const current = await read(tx, scope, abort); live(); if (!current || current.revision !== v.revision || current.resource !== resource) throw unavailable();
         const before = await authorize(tx, { action: 'save', target: scope, policy: current }, abort); live(); if (!before || before.actorId !== v.actorId) throw unavailable();
         const p = scope.kind === 'platform' ? await identity.current(tx, abort) : undefined; live(); if (scope.kind === 'platform' && (!p || p.userId !== before.actorId)) throw unavailable();
-        const rows = await tx.$queryRaw<unknown[]>`SELECT actorId, targetKind, resource, tenantId, workspaceId, payloadHash, resultJson FROM mcp_oauth_consent_policy_operations WHERE operationKey = ${v.operationKey} FOR UPDATE`;
+        const rows = await tx.$queryRaw<unknown[]>`SELECT "actorId", "targetKind", resource, "tenantId", "workspaceId", "payloadHash", "resultJson" FROM mcp_oauth_consent_policy_operations WHERE "operationKey" = ${v.operationKey} FOR UPDATE`;
         live(); if (!Array.isArray(rows) || Object.getPrototypeOf(rows) !== Array.prototype || rows.length !== 1) throw unavailable();
         const item = Object.getOwnPropertyDescriptor(rows, '0'); if (!item?.enumerable || !Object.hasOwn(item, 'value')) throw unavailable();
         const row = fields(item.value, ['actorId', 'targetKind', 'resource', 'tenantId', 'workspaceId', 'payloadHash', 'resultJson'], false);

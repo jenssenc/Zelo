@@ -7,7 +7,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import type { createPublicAiApprovalPersistence, ApprovalEffectSource, HeldApprovalConsumptionInput } from "@rental-os/ai-native-server/approval-persistence";
 import { MultimodalError } from "../../src/contracts";
 import type { MultimodalRepository } from "../../src/service";
-import { withMultimodalNative } from "../../src/mysql";
+import { withMultimodalNative } from "../../src/postgres";
 import type { PlansContext, PlansExecution } from "../../src/transport-plans/ports";
 import type { PlansReceipt } from "../../src/transport-plans/contracts";
 import { MultimodalTransportPlansService } from "../../src/transport-plans/service";

@@ -3,7 +3,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { ForbiddenException } from "@nestjs/common";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
-import { hasRentalBusinessTenantFence } from "./mysql-business-fence";
+import { hasRentalBusinessTenantFence } from "./postgres-business-fence";
 import type { ClientRequestContext } from "./client-context";
 
 type Identity = NonNullable<ReturnType<typeof getRequestIdentity>>;

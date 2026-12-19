@@ -1,10 +1,12 @@
 /** 统一操作号索引、独立知识绑定收据及审计共用同一Native；只保存原脱敏结果，不开事务或接C06。 */
 import { EnterpriseSchema, PlatformId, type Enterprise } from "../enterprise-contracts";
 import { MultimodalError } from "../contracts";
-import type { MultimodalSqlTransaction } from "../mysql";
+import type { MultimodalSqlTransaction } from "../postgres";
 import { decodeMultimodalOperationIndex, saveMultimodalOperationIndex, type MultimodalOperationIndexRow } from "../operation-index";
 import { BindingReceipt } from "./contracts";
 import type { BindingOperations, StoredBindingReceipt } from "./ports";
+import { multimodalSql as mmSql } from "../postgres-sql";
+
 
 /** 根原号查询沿knowledgeBinding独立别名加入同一LEFT JOIN，不复用其他领域的结果或动作列。 */
 export interface KnowledgeBindingReceiptRow extends MultimodalOperationIndexRow {
@@ -84,19 +86,19 @@ export function createKnowledgeBindingOperations(tx: MultimodalSqlTransaction, t
   return {
     async operation(id) {
       BindingReceipt.shape.operationId.parse(id);
-      const rows = await tx.$queryRaw<KnowledgeBindingReceiptRow[]>`SELECT operation_row.tenant_id AS operationTenantId,operation_row.operation_id AS operationId,
-        operation_row.actor_id AS actorId,operation_row.request_sha256 AS fingerprint,operation_row.enterprise_id AS enterpriseId,
-        operation_row.enterprise_snapshot AS result,operation_row.storage_kind AS storageKind,
-        receipt_row.tenant_id AS knowledgeBindingTenantId,receipt_row.operation_id AS knowledgeBindingOperationId,
-        receipt_row.enterprise_id AS knowledgeBindingEnterpriseId,receipt_row.actor_id AS knowledgeBindingActorId,
-        receipt_row.fingerprint AS knowledgeBindingFingerprint,receipt_row.binding_id AS knowledgeBindingId,
-        receipt_row.binding_revision AS knowledgeBindingRevision,receipt_row.action AS knowledgeBindingAction,
-        receipt_row.state AS knowledgeBindingState,receipt_row.audience AS knowledgeBindingAudience,
-        receipt_row.schema_version AS knowledgeBindingSchemaVersion,receipt_row.recorded_at AS knowledgeBindingRecordedAt,
-        receipt_row.result_json AS knowledgeBindingResult FROM multimodal_operation_index operation_row
-        LEFT JOIN multimodal_knowledge_binding_receipts receipt_row
+      const rows = await tx.$queryRaw<KnowledgeBindingReceiptRow[]>(mmSql`SELECT operation_row.tenant_id AS "operationTenantId",operation_row.operation_id AS "operationId",
+        operation_row.actor_id AS "actorId",operation_row.request_sha256 AS fingerprint,operation_row.enterprise_id AS "enterpriseId",
+        operation_row.enterprise_snapshot AS result,operation_row.storage_kind AS "storageKind",
+        receipt_row.tenant_id AS "knowledgeBindingTenantId",receipt_row.operation_id AS "knowledgeBindingOperationId",
+        receipt_row.enterprise_id AS "knowledgeBindingEnterpriseId",receipt_row.actor_id AS "knowledgeBindingActorId",
+        receipt_row.fingerprint AS "knowledgeBindingFingerprint",receipt_row.binding_id AS "knowledgeBindingId",
+        receipt_row.binding_revision AS "knowledgeBindingRevision",receipt_row.action AS "knowledgeBindingAction",
+        receipt_row.state AS "knowledgeBindingState",receipt_row.audience AS "knowledgeBindingAudience",
+        receipt_row.schema_version AS "knowledgeBindingSchemaVersion",receipt_row.recorded_at AS "knowledgeBindingRecordedAt",
+        receipt_row.result_json AS "knowledgeBindingResult" FROM "multimodal_operation_index" operation_row
+        LEFT JOIN "multimodal_knowledge_binding_receipts" receipt_row
           ON receipt_row.tenant_id=operation_row.tenant_id AND receipt_row.operation_id=operation_row.operation_id
-        WHERE operation_row.tenant_id=${tenantId} AND operation_row.operation_id=${id}`;
+        WHERE operation_row.tenant_id=${tenantId} AND operation_row.operation_id=${id}`);
       if (rows.length > 1) throw new Error("知识绑定原操作索引重复");
       if (!rows.length) return { status: "absent" };
       const receipt = decodeIndependentKnowledgeBindingReceipt(tenantId, id, rows[0]);
@@ -118,10 +120,10 @@ export function createKnowledgeBindingOperations(tx: MultimodalSqlTransaction, t
       await saveMultimodalOperationIndex(tx, tenantId, "knowledge_binding", {
         operationId: receipt.operationId, actorId, fingerprint, enterpriseId: receipt.enterpriseId, enterprise
       });
-      const saved = await tx.$executeRaw`INSERT INTO multimodal_knowledge_binding_receipts
+      const saved = await tx.$executeRaw(mmSql`INSERT INTO "multimodal_knowledge_binding_receipts"
         (tenant_id,operation_id,enterprise_id,actor_id,fingerprint,binding_id,binding_revision,action,state,audience,schema_version,recorded_at,result_json)
         VALUES (${tenantId},${receipt.operationId},${receipt.enterpriseId},${actorId},${fingerprint},${receipt.id},${receipt.revision},
-          ${receipt.action},${receipt.state},${receipt.actorAudience},${1},${new Date()},${JSON.stringify(receipt)})`;
+          ${receipt.action},${receipt.state},${receipt.actorAudience},${1},${new Date()},CAST(${JSON.stringify(receipt)} AS JSONB))`);
       if (saved !== 1) throw new Error("知识绑定独立收据未完整保存");
       await original.audit(tx, stored);
     }

@@ -1,5 +1,11 @@
 /** 原人员、角色、权限及租户管理词条；保留 main 相同英文。 */
 export const accessMessages: Readonly<Record<string, string>> = {
+  "运营账号": "Operations accounts",
+  "我": "Me",
+  "编辑中": "Editing",
+  "固定权限": "Fixed permissions",
+  "仅对照": "Compare only",
+  "其他角色暂时只读。": "Other roles are temporarily read-only.",
   "已在草稿中勾选": "Selected in draft",
   "已在草稿中取消": "Cleared in draft",
   "项权限": "permissions",

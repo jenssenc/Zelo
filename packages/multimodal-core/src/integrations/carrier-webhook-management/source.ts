@@ -1,7 +1,7 @@
 /** 普通人类只沿本企业原合同/委托和原MM20消息读取；服务owner和通用自动化管理权均不能替代。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import type { CoreEventEnvelope } from "@rental-os/core-contracts/events";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { CommissionSchema, TransportPlanSchema } from "../../transport-plans/contracts";
 import { ProjectPlanSchema } from "../../transport-plans/project-contracts";
 import { contractFlowIds } from "../../transport-plans/project-rules";

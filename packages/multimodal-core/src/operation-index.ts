@@ -5,8 +5,17 @@ import { z } from "zod";
 import { EnterpriseSchema, Id, PlatformId, type Enterprise } from "./enterprise-contracts";
 import { MultimodalError } from "./contracts";
 import type { AutomationTransaction } from "@rental-os/platform-server/automation";
+import { multimodalSql as mmSql, multimodalSqlArguments as mmSqlArguments } from "./postgres-sql";
 
-export const MultimodalOperationStorage = z.enum(["legacy", "sms_delivery", "knowledge_binding", "statement_dispute", "exceptions", "claim_accounting", "transport_event_draft", "carrier_connection_scope", "invoice_request_split", "direct_cost_basis", "refund_followup", "procurement_receivable", "additional_charge_basis", "refund_change_approval", "quote_negotiation", "revenue_stage_approval", "plan_eta"]);
+
+export const MultimodalOperationStorage = z.enum([
+  "legacy", "sms_delivery", "knowledge_binding", "statement_dispute", "exceptions", "claim_accounting", "transport_event_draft",
+  "carrier_connection_scope", "invoice_request_split", "direct_cost_basis", "refund_followup", "procurement_receivable",
+  "additional_charge_basis", "refund_change_approval", "quote_negotiation", "revenue_stage_approval", "plan_eta",
+  "portal_application", "customer_link", "customer_verification", "staff_request", "enterprise_organization",
+  "service_evaluation", "cost_period_approval", "container_usage", "delivered_unpacking",
+  "optimization", "carrier_policy", "carrier_policy_intervention"
+]);
 export type MultimodalOperationStorage = z.infer<typeof MultimodalOperationStorage>;
 const Fingerprint = z.string().regex(/^[a-f0-9]{64}$/u);
 const IndexSchema = z.object({ operationTenantId: PlatformId, operationId: Id, actorId: PlatformId,
@@ -51,10 +60,10 @@ export function decodeMultimodalOperationIndex(tenantId: string, operationId: st
 export async function findMultimodalOperationIndex(tx: AutomationTransaction, tenantId: string,
   operationId: string): Promise<MultimodalOperationIndex | undefined> {
   assertNative(tx, tenantId, operationId);
-  const rows = await tx.$queryRaw<MultimodalOperationIndexRow[]>`
-    SELECT tenant_id AS operationTenantId,operation_id AS operationId,actor_id AS actorId,
-      request_sha256 AS fingerprint,enterprise_id AS enterpriseId,enterprise_snapshot AS result,storage_kind AS storageKind
-    FROM multimodal_operation_index WHERE tenant_id=${tenantId} AND operation_id=${operationId}`;
+  const rows = await tx.$queryRaw<MultimodalOperationIndexRow[]>(...mmSqlArguments(mmSql`
+    SELECT tenant_id AS "operationTenantId",operation_id AS "operationId",actor_id AS "actorId",
+      request_sha256 AS fingerprint,enterprise_id AS "enterpriseId",enterprise_snapshot AS result,storage_kind AS "storageKind"
+    FROM "multimodal_operation_index" WHERE tenant_id=${tenantId} AND operation_id=${operationId}`));
   if (rows.length > 1) throw new MultimodalError("state_conflict", "全域操作号索引重复");
   if (!rows.length) return;
   return decodeMultimodalOperationIndex(tenantId, operationId, rows[0]);
@@ -67,14 +76,14 @@ export async function saveMultimodalOperationIndex(tx: AutomationTransaction, te
   const index = canonicalIndex({ operationTenantId: tenantId, storageKind, operationId: input.operationId,
     actorId: input.actorId, fingerprint: input.fingerprint, enterpriseId: input.enterpriseId, result: input.enterprise });
   try {
-    const changed = await tx.$executeRaw`INSERT INTO multimodal_operation_index
+    const changed = await tx.$executeRaw(...mmSqlArguments(mmSql`INSERT INTO "multimodal_operation_index"
       (tenant_id,operation_id,storage_kind,actor_id,request_sha256,enterprise_id,enterprise_snapshot)
       VALUES (${tenantId},${index.operationId},${index.storageKind},${index.actorId},${index.fingerprint},
-        ${index.enterpriseId},${index.result ? JSON.stringify(index.result) : null})`;
+        ${index.enterpriseId},CAST(${index.result ? JSON.stringify(index.result) : null} AS JSONB))`));
     if (changed !== 1) throw new MultimodalError("state_conflict", "操作号索引未完整保存");
   } catch (error) {
     const value = error as { code?: unknown; meta?: { code?: unknown } } | null;
-    if (value?.code === "P2002" || (value?.code === "P2010" && String(value.meta?.code) === "1062"))
+    if (value?.code === "P2002" || (value?.code === "P2010" && String(value.meta?.code) === "23505"))
       throw new MultimodalError("operation_conflict", "原操作号已用于其他办理，请核对原结果");
     throw error;
   }

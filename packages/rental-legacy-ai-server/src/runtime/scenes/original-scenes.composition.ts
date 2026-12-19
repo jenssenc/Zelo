@@ -19,6 +19,10 @@ import { AiGuardedQuoteCoreContextSource } from '../tools/quote-route.compositio
 import type { TaskModelPolicy } from '../model-input/task-model-input';
 import { withOriginalSceneTaskTransactions, type OriginalSceneTransactionDependencies } from './original-scene-transactions';
 import { createOriginalSceneInputTransactions } from './original-scene-input-transactions';
+import { beginConversationTransaction } from '../conversation-transactions';
+import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
+import type { AiConversationAttachmentAdmission } from '../conversation-draft-files';
+import type { TenantIntegrationService } from '@rental-os/platform-server/tenant-integration';
 
 type BusinessDependencies = Parameters<typeof composeAiAuthorizedBusinessTools>[0];
 export type AiOriginalSceneDependencies = PersistedTaskAuthorizationDependencies & BusinessDependencies & {
@@ -29,6 +33,9 @@ export type AiOriginalSceneDependencies = PersistedTaskAuthorizationDependencies
   historySelection?: Pick<HumanQuoteSelectionDependencies, 'confirmation' | 'quoteFacts' | 'core'>;
   /** The same selected-host Auth and original fact repositories; no HTTP flag. */
   transactions?: OriginalSceneTransactionDependencies;
+  /** A real installed consumer must independently authorize material use in
+   * the original Native. Enabling draft uploads does not supply this port. */
+  attachmentAdmission?: AiConversationAttachmentAdmission;
 };
 
 export function composeAiOriginalScenes(input: AiOriginalSceneDependencies) {
@@ -75,8 +82,20 @@ export function composeAiOriginalScenes(input: AiOriginalSceneDependencies) {
     }
   }
   const requests: PrismaOriginalRequestRepository = new OriginalSceneRequests(input.db, authority, clock,
-    createOriginalSceneInputTransactions(input));
-  const facts = new AiOriginalSceneFactsService(requests, tools);
+    createOriginalSceneInputTransactions(input), input.transactions?.coreConversationBindings);
+  const facts = new AiOriginalSceneFactsService(requests, tools, async (ref, contentHash) => {
+    const original = await requests.readHistorical(ref), context = original.context;
+    if (original.receipt.contentHash !== contentHash || context.actor.kind !== 'user' || context.scope.kind !== 'workspace')
+      throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
+    const scope = await authority.current();
+    const owner = { scopeId: scope.scopeId, ownerId: context.actor.userId, tenantId: context.scope.tenantId,
+      workspaceId: context.scope.workspaceId };
+    await input.db.$transaction(async native => {
+      const lease = await beginConversationTransaction(input, native, owner, 'new_work');
+      try { await requests.assertQuotePersistenceIn(native, ref, contentHash); await lease?.revalidate(); }
+      finally { lease?.close(); }
+    }, { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
+  });
   const createHistoryReader = (tasks: Pick<AiTaskRepository, 'resolveAccess'> = composePersistedTaskAuthorization(input).tasks) =>
     new AiConversationContextReader({ db: input.db, originals: requests, tasks,
       conversations: new AiConversationRepository(input, requests),
@@ -99,6 +118,15 @@ export function composeAiOriginalScenes(input: AiOriginalSceneDependencies) {
   };
   // Composition-only current preflight; not an HTTP grant or request producer.
   return Object.freeze({ requests, tools, creationAuthority: authority, createHistoryReader,
+    readConversationAttachmentText(value: unknown, integrations: Pick<TenantIntegrationService, 'runtimeConfig'>, signal?: AbortSignal) {
+      return new AiConversationRepository(input, requests).readAttachmentText(value, integrations, signal);
+    },
+    revalidateConversationAttachmentMaterial(value: unknown, material: unknown, signal?: AbortSignal) {
+      return new AiConversationRepository(input, requests).revalidateAttachmentMaterial(value, material, signal);
+    },
+    revalidateConversationAttachmentObservation(value: unknown, material: unknown, signal?: AbortSignal) {
+      return new AiConversationRepository(input, requests).revalidateAttachmentObservation(value, material, signal);
+    },
     createQuoteGoalProjectionReader(tasks: Pick<AiTaskRepository, 'resolveAccess'>, results: AiQuoteGoalModelReadPort, modelPolicy: TaskModelPolicy) {
       return new AiQuoteGoalProjectionService({ db: input.db, tasks, requests, results, modelPolicy,
         authority: routes, catalog: tools.catalog, members: tools.membershipCandidates,
@@ -115,6 +143,7 @@ export function composeAiOriginalScenes(input: AiOriginalSceneDependencies) {
     reopenOrderCitation: facts.reopenOrderCitation.bind(facts), reopenOrderCitationV2: facts.reopenOrderCitationV2.bind(facts),
     prepareOpeningSections: facts.prepareOpeningSections.bind(facts),
     reviewQuote: facts.reviewQuote.bind(facts),
+    prepareQuotePersistence: facts.prepareQuotePersistence.bind(facts),
     confirmQuote: facts.confirmQuote.bind(facts), readQuoteReceipt: facts.readQuoteReceipt.bind(facts),
     compareOriginalQuotes: facts.compareOriginalQuotes.bind(facts),
     async readRecovery(value: unknown) {

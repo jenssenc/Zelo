@@ -2,11 +2,11 @@ model AiDesktopBusinessPolicy {
 
   tenantId      String   @db.VarChar(36)
   workspaceId   String   @db.VarChar(36)
-  revision      Int      @db.UnsignedInt
+  revision      Int
   policyJson    Json
   updatedBy     String   @db.VarChar(36)
-  createdAt     DateTime @default(now()) @db.DateTime(3)
-  updatedAt     DateTime @updatedAt @db.DateTime(3)
+  createdAt     DateTime @default(now()) @db.Timestamp(3)
+  updatedAt     DateTime @updatedAt @db.Timestamp(3)
 
   @@id([tenantId, workspaceId])
   @@map("ai_desktop_business_policies")
@@ -21,7 +21,7 @@ model AiDesktopBusinessPolicyOperation {
   actorId        String   @db.VarChar(36)
   payloadHash    String   @db.Char(64)
   resultJson     Json
-  createdAt      DateTime @default(now()) @db.DateTime(3)
+  createdAt      DateTime @default(now()) @db.Timestamp(3)
 
   @@id([tenantId, workspaceId, operationKey])
   @@index([tenantId, workspaceId, createdAt], map: "ai_desktop_business_operations_created_idx")
@@ -42,12 +42,12 @@ model AiClientBookingDraft {
   bindingHash       String @db.Char(64)
   policyHash        String @db.Char(64)
   state             String @db.VarChar(32)
-  revision          Int @db.UnsignedInt
-  selectionRevision Int @db.UnsignedInt
-  selectedAt        DateTime? @db.DateTime(3)
-  createdAt         DateTime @db.DateTime(3)
-  updatedAt         DateTime @db.DateTime(3)
-  expiresAt         DateTime @db.DateTime(3)
+  revision          Int
+  selectionRevision Int
+  selectedAt        DateTime? @db.Timestamp(3)
+  createdAt         DateTime @db.Timestamp(3)
+  updatedAt         DateTime @db.Timestamp(3)
+  expiresAt         DateTime @db.Timestamp(3)
   invalidReason     String? @db.VarChar(191)
   material          AiClientSceneMaterial @relation(fields: [materialRef, tenantId, workspaceId, channel, principalKind, principalHash], references: [id, tenantId, workspaceId, channel, principalKind, principalHash], onDelete: Restrict, onUpdate: Restrict, map: "ai_booking_draft_material_fk")
   operations        AiClientBookingDraftOperation[]
@@ -55,6 +55,7 @@ model AiClientBookingDraft {
 
   @@unique([id, tenantId, workspaceId, channel, principalKind, principalHash], map: "ai_booking_draft_binding")
   @@index([tenantId, workspaceId, expiresAt], map: "ai_booking_draft_expiry")
+  @@index([materialRef, tenantId, workspaceId, channel, principalKind, principalHash], map: "ai_booking_draft_material_idx", type: BTree)
   @@map("ai_client_booking_drafts")
 
 }
@@ -71,12 +72,13 @@ model AiClientBookingDraftOperation {
   inputHash      String @db.Char(64)
   draftId        String @db.VarChar(36)
   kind           String @db.VarChar(16)
-  resultRevision Int @db.UnsignedInt
+  resultRevision Int
   handoffRef     String? @db.VarChar(36)
-  createdAt      DateTime @db.DateTime(3)
+  createdAt      DateTime @db.Timestamp(3)
   draft          AiClientBookingDraft @relation(fields: [draftId, tenantId, workspaceId, channel, principalKind, principalHash], references: [id, tenantId, workspaceId, channel, principalKind, principalHash], onDelete: Restrict, onUpdate: Restrict, map: "ai_booking_operation_draft_fk")
 
   @@unique([tenantId, workspaceId, channel, principalHash, operationKey], map: "ai_booking_operation_key")
+  @@index([draftId, tenantId, workspaceId, channel, principalKind, principalHash], map: "ai_booking_operation_draft_idx", type: BTree)
   @@map("ai_client_booking_draft_operations")
 
 }
@@ -91,12 +93,13 @@ model AiClientBookingHandoff {
   principalHash     String @db.Char(64)
   draftId           String @unique(map: "ai_booking_handoff_draft_key") @db.VarChar(36)
   inputHash         String @db.Char(64)
-  selectionRevision Int @db.UnsignedInt
-  createdAt         DateTime @db.DateTime(3)
-  expiresAt         DateTime @db.DateTime(3)
+  selectionRevision Int
+  createdAt         DateTime @db.Timestamp(3)
+  expiresAt         DateTime @db.Timestamp(3)
   draft             AiClientBookingDraft @relation(fields: [draftId, tenantId, workspaceId, channel, principalKind, principalHash], references: [id, tenantId, workspaceId, channel, principalKind, principalHash], onDelete: Restrict, onUpdate: Restrict, map: "ai_booking_handoff_draft_fk")
 
   @@index([tenantId, workspaceId, expiresAt], map: "ai_booking_handoff_expiry")
+  @@index([draftId, tenantId, workspaceId, channel, principalKind, principalHash], map: "ai_booking_handoff_draft_idx", type: BTree)
   @@map("ai_client_booking_handoffs")
 
 }
@@ -119,28 +122,28 @@ model AiBusinessFailureOutbox {
   configurationSnapshotWorkspaceId String? @db.VarChar(191)
   configurationSettingsWorkspaceId String? @db.VarChar(191)
   sectionCode String? @db.VarChar(64)
-  dueAt DateTime? @db.DateTime(3)
+  dueAt DateTime? @db.Timestamp(3)
   locationId String? @db.VarChar(191)
   sourceHash String? @db.Char(64)
   sourcePolicyId String? @db.VarChar(191)
-  sourcePolicyRevision Int? @db.UnsignedInt
-  resourceRevision Int      @db.UnsignedInt
+  sourcePolicyRevision Int?
+  resourceRevision Int
   orderId          String?  @db.VarChar(191)
   failureCode      String   @db.VarChar(32)
   traceId          String   @db.VarChar(191)
   causationId      String   @db.VarChar(191)
   deduplicationKey String   @db.Char(64)
-  occurredAt       DateTime @db.DateTime(3)
-  expiresAt        DateTime @db.DateTime(3)
+  occurredAt       DateTime @db.Timestamp(3)
+  expiresAt        DateTime @db.Timestamp(3)
   status           String   @default("pending") @db.VarChar(24)
-  attempts         Int      @default(0) @db.UnsignedInt
-  fence            Int      @default(0) @db.UnsignedInt
+  attempts         Int      @default(0)
+  fence            Int      @default(0)
   leaseOwner       String?  @db.VarChar(128)
-  leaseUntil       DateTime? @db.DateTime(3)
-  nextAttemptAt    DateTime @default(now()) @db.DateTime(3)
+  leaseUntil       DateTime? @db.Timestamp(3)
+  nextAttemptAt    DateTime @default(now()) @db.Timestamp(3)
   lastErrorCode    String?  @db.VarChar(32)
-  createdAt        DateTime @default(now()) @db.DateTime(3)
-  updatedAt        DateTime @updatedAt @db.DateTime(3)
+  createdAt        DateTime @default(now()) @db.Timestamp(3)
+  updatedAt        DateTime @updatedAt @db.Timestamp(3)
   workspace        BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_failure_outbox_workspace_fk")
   notification     RentalNotificationLog? @relation("AiFailureNotification", fields: [tenantId, workspaceId, notificationId], references: [tenantId, workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_failure_outbox_notification_fk")
   refund           RentalPaymentRefund? @relation("AiFailureRefund", fields: [tenantId, workspaceId, refundId], references: [tenantId, workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_failure_outbox_refund_fk")
@@ -158,6 +161,13 @@ model AiBusinessFailureOutbox {
   @@index([tenantId, workspaceId, inspectionId, exceptionId], map: "ai_failure_outbox_inspection_idx")
   @@index([tenantId, workspaceId, fulfillmentOrderId], map: "ai_failure_outbox_fulfillment_idx")
   @@index([tenantId, workspaceId, configurationKind, configurationId, sectionCode], map: "ai_failure_outbox_config_idx")
+  @@index([tenantId, workspaceId, notificationId], map: "ai_failure_outbox_notification_idx", type: BTree)
+  @@index([tenantId, workspaceId, refundId], map: "ai_failure_outbox_refund_idx", type: BTree)
+  @@index([tenantId, workspaceId, inspectionId, orderId], map: "ai_failure_outbox_inspection_idx_9e95ab9e", type: BTree)
+  @@index([tenantId, workspaceId, locationId], map: "ai_failure_outbox_location_idx", type: BTree)
+  @@index([configurationProfileTenantId], map: "ai_failure_outbox_config_profile_idx", type: BTree)
+  @@index([tenantId, configurationSnapshotWorkspaceId], map: "ai_failure_outbox_config_snapshot_idx", type: BTree)
+  @@index([tenantId, configurationSettingsWorkspaceId], map: "ai_failure_outbox_config_settings_idx", type: BTree)
   @@map("ai_business_failure_outbox")
 
 }
@@ -178,14 +188,14 @@ model AiInspectionDraft {
   bindingFingerprint  String   @db.Char(64)
   evidenceFingerprint String   @db.Char(64)
   inputFingerprint    String?  @db.Char(64)
-  revision            Int      @default(1) @db.UnsignedInt
+  revision            Int      @default(1)
   status              String   @db.VarChar(32)
   state               Json
   submissionActionId  String?  @db.VarChar(128)
   inspectionId        String?  @db.VarChar(191)
-  expiresAt           DateTime @db.DateTime(3)
-  createdAt           DateTime @default(now()) @db.DateTime(3)
-  updatedAt           DateTime @updatedAt @db.DateTime(3)
+  expiresAt           DateTime @db.Timestamp(3)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
+  updatedAt           DateTime @updatedAt @db.Timestamp(3)
   workspace           BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_inspection_drafts_workspace_fk")
   operations          AiInspectionOperation[]
 
@@ -206,14 +216,15 @@ model AiInspectionOperation {
   operationId      String   @db.VarChar(128)
   fingerprint      String   @db.Char(64)
   draftId          String   @db.VarChar(36)
-  expectedRevision Int      @db.UnsignedInt
-  resultRevision   Int      @db.UnsignedInt
+  expectedRevision Int
+  resultRevision   Int
   result           Json
-  createdAt        DateTime @default(now()) @db.DateTime(3)
+  createdAt        DateTime @default(now()) @db.Timestamp(3)
   draft            AiInspectionDraft @relation(fields: [draftId, tenantId, workspaceId], references: [id, tenantId, workspaceId], onDelete: Restrict, onUpdate: Restrict, map: "ai_inspection_operations_draft_fk")
 
   @@unique([tenantId, workspaceId, operationId], map: "ai_inspection_operation_scope_key")
   @@index([draftId, createdAt], map: "ai_inspection_operation_draft_idx")
+  @@index([draftId, tenantId, workspaceId], map: "ai_inspection_operations_draft_idx", type: BTree)
   @@map("ai_inspection_operations")
 
 }
@@ -233,21 +244,22 @@ model AiInspectionEvidenceBinding {
   templateVersion     String   @db.VarChar(128)
   bindingFingerprint  String   @db.Char(64)
   attachmentId        String   @db.VarChar(191)
-  attachmentRevision  Int      @db.UnsignedInt
+  attachmentRevision  Int
   uploadSessionId     String   @db.VarChar(191)
   storageFingerprint  String   @db.Char(64)
   contentHash         String?  @db.Char(64)
   mediaType           String?  @db.VarChar(64)
-  sizeBytes           Int?     @db.UnsignedInt
-  width               Int?     @db.UnsignedInt
-  height              Int?     @db.UnsignedInt
-  durationMs          Int?     @db.UnsignedInt
-  createdAt           DateTime @default(now()) @db.DateTime(3)
+  sizeBytes           Int?
+  width               Int?
+  height              Int?
+  durationMs          Int?
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
   workspace           BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_inspection_evidence_workspace_fk")
   attachment          FileAsset @relation(fields: [attachmentId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "ai_inspection_evidence_attachment_fk")
 
   @@unique([tenantId, workspaceId, attachmentId, attachmentRevision], map: "ai_inspection_evidence_revision_key")
   @@index([tenantId, workspaceId, orderId, allocationId], map: "ai_inspection_evidence_target_idx")
+  @@index([attachmentId], map: "ai_inspection_evidence_attachment_idx", type: BTree)
   @@map("ai_inspection_evidence_bindings")
 
 }
@@ -265,7 +277,7 @@ model AiTaskQuoteSelection {
   ownerId                  String @db.VarChar(191)
   contractVersion          String @db.VarChar(64)
   selectionKey             String @db.VarChar(128)
-  revision                 Int @db.UnsignedInt
+  revision                 Int
   quoteId                  String @db.VarChar(191)
   quoteHash                String @db.Char(64)
   quoteBasis               Json
@@ -273,15 +285,16 @@ model AiTaskQuoteSelection {
   inputHash                String @db.Char(64)
   selectionFingerprint     String @db.Char(64)
   authorizationBindingHash String @db.Char(64)
-  expiresAt                DateTime @db.DateTime(3)
-  createdAt                DateTime @default(now()) @db.DateTime(3)
-  supersededAt             DateTime? @db.DateTime(3)
+  expiresAt                DateTime @db.Timestamp(3)
+  createdAt                DateTime @default(now()) @db.Timestamp(3)
+  supersededAt             DateTime? @db.Timestamp(3)
   original                 AiTaskOriginalRequest @relation(fields: [scopeId, originalRequestId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
   run                      AiRun @relation(fields: [scopeId, taskId, runId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([scopeId, audience, ownerKind, ownerId, selectionKey], map: "ai_quote_selection_key")
   @@unique([scopeId, taskId, runId, revision], map: "ai_quote_selection_revision")
   @@index([scopeId, taskId, runId, supersededAt], map: "ai_quote_selection_active")
+  @@index([scopeId, originalRequestId], map: "ai_task_quote_selections_scopeId_originalRequestId_idx", type: BTree)
   @@map("ai_task_quote_selections")
 
 }
@@ -291,22 +304,23 @@ model AiApprovedOrderSnapshot {
   scopeId           String                      @db.VarChar(36)
   taskId            String                      @db.VarChar(36)
   proposalId        String                      @db.VarChar(36)
-  proposalRevision  Int                         @db.UnsignedInt
+  proposalRevision  Int
   actionId          String                      @db.VarChar(191)
   actionFingerprint String                      @db.Char(64)
   kind              AiApprovedOrderSnapshotKind
   recordId          String                      @db.VarChar(191)
-  revision          Int                         @db.UnsignedInt
+  revision          Int
   contentHash       String                      @db.Char(64)
   payload           Json
   actorKind         AiActorKind
   actorId           String                      @db.VarChar(191)
   audience          AiAudience
-  createdAt         DateTime                    @default(now()) @db.DateTime(3)
+  createdAt         DateTime                    @default(now()) @db.Timestamp(3)
   action            AiProposalAction            @relation(fields: [scopeId, taskId, proposalId, proposalRevision, actionId, actionFingerprint], references: [scopeId, taskId, proposalId, proposalRevision, actionId, requestFingerprint], onDelete: Restrict, onUpdate: Restrict, map: "ai_approved_order_snapshots_action_fkey")
 
   @@id([scopeId, recordId, revision])
   @@unique([scopeId, taskId, proposalId, proposalRevision, actionId, kind], map: "ai_approved_order_snapshots_action_kind")
+  @@index([scopeId, taskId, proposalId, proposalRevision, actionId, actionFingerprint], map: "ai_approved_order_snapshots_action_idx", type: BTree)
   @@map("ai_approved_order_snapshots")
 
 }
@@ -321,7 +335,7 @@ model AiApprovalReprepare {
   audience               AiAudience
   originalTaskId         String @db.VarChar(36)
   originalProposalId     String @db.VarChar(36)
-  originalRevision       Int @db.UnsignedInt
+  originalRevision       Int
   originalPayloadHash    String @db.Char(64)
   originalActionId       String @db.VarChar(191)
   originalFingerprint    String @db.Char(64)
@@ -335,9 +349,9 @@ model AiApprovalReprepare {
   planHash               String @db.Char(64)
   proofHash              String @db.Char(64)
   replacementProposalId  String @db.VarChar(36)
-  replacementRevision    Int @db.UnsignedInt
+  replacementRevision    Int
   replacementPayloadHash String @db.Char(64)
-  createdAt              DateTime @default(now()) @db.DateTime(3)
+  createdAt              DateTime @default(now()) @db.Timestamp(3)
   originalVersion AiProposalVersion @relation("AiReprepareOriginal", fields: [scopeId, originalTaskId, originalProposalId, originalRevision, originalPayloadHash], references: [scopeId, taskId, proposalId, revision, payloadHash], onDelete: Restrict, onUpdate: Restrict, map: "ai_reprepares_original_version_fk")
   originalAction AiProposalAction @relation(fields: [scopeId, originalTaskId, originalProposalId, originalRevision, originalActionId, originalFingerprint], references: [scopeId, taskId, proposalId, proposalRevision, actionId, requestFingerprint], onDelete: Restrict, onUpdate: Restrict, map: "ai_reprepares_original_action_fk")
   replacementRun AiRun @relation(fields: [scopeId, replacementTaskId, replacementRunId], references: [scopeId, taskId, id], onDelete: Restrict, onUpdate: Restrict, map: "ai_reprepares_replacement_run_fk")
@@ -347,6 +361,11 @@ model AiApprovalReprepare {
   @@unique([scopeId, operationKey], map: "ai_reprepares_operation_key")
   @@unique([scopeId, originalTaskId, originalProposalId, originalRevision], map: "ai_reprepares_original_key")
   @@unique([scopeId, replacementTaskId, replacementActionId], map: "ai_reprepares_replacement_key")
+  @@index([scopeId, originalTaskId, originalProposalId, originalRevision, originalPayloadHash], map: "ai_reprepares_original_version_idx", type: BTree)
+  @@index([scopeId, originalTaskId, originalProposalId, originalRevision, originalActionId, originalFingerprint], map: "ai_reprepares_original_action_idx", type: BTree)
+  @@index([scopeId, replacementTaskId, replacementRunId], map: "ai_reprepares_replacement_run_idx", type: BTree)
+  @@index([scopeId, replacementTaskId, replacementActionId, replacementFingerprint], map: "ai_reprepares_replacement_step_idx", type: BTree)
+  @@index([scopeId, replacementTaskId, replacementProposalId, replacementRevision, replacementPayloadHash], map: "ai_reprepares_replacement_version_idx", type: BTree)
   @@map("ai_approval_reprepares")
 
 }

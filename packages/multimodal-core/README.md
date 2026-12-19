@@ -40,7 +40,7 @@
 
 [独立服务整合同验收](src/settlements/service-fulfillment.ts)由原合同、成交报价和全部客户回执共同确认，结单保存该来源与完成时间的指纹。部分完成、待确认和争议不算整合同完成；服务变更或终止缺原实施依据时仍待核。成本入账保持核准的尾差归属，已入账来源换操作号读取也逐项核当前业务权限，不重算历史分摊。
 
-[接回节点交接](src/handovers/pickup.ts)及[双边更正](src/handovers/pickup-corrections.ts)沿原交接服务、唯一数量账和原收据，普通页面从准确已接受委托进入。提交只冻结，另一实际办理人实签后转保管；更正须双方有据确认且无下游领用。十条普通HTTP及八种消息登记原对象版本和当前关系，消息失败随原事务回滚。[051前进迁移](migrations/051-pickup-handovers.sql)只扩原交接对象约束，未执行；真实SQL、HTTP、页面和消息投递仍须核验。
+[接回节点交接](src/handovers/pickup.ts)及[双边更正](src/handovers/pickup-corrections.ts)沿原交接服务、唯一数量账和原收据，普通页面从准确已接受委托进入。提交只冻结，另一实际办理人实签后转保管；更正须双方有据确认且无下游领用。十条普通HTTP及八种消息登记原对象版本和当前关系，消息失败随原事务回滚。[051前进迁移](migrations/001-postgres-baseline.sql)只扩原交接对象约束，未执行；真实SQL、HTTP、页面和消息投递仍须核验。
 
 [物流材料子域](src/waybills/event-drafts/services.ts)提供本人材料列表、详情、准备及人工整趟提交，后台入口沿[原运单贡献](admin/waybills/index.tsx)。保存和撤回仅登记材料；核实后发运／到达沿原运单门槛、货量账和同一事务，材料关联与原运单收据一起提交。原号读取重核作者、当前企业权限及准确历史版本，未知结果只观察完整原命令。九个普通HTTP入口共用原Guard；044仅登记三张材料表，实际SQL、页面及Task／Runner批准链仍须单独核验。
 
@@ -70,7 +70,7 @@
 
 [项目节点批次整理](src/transport-plans/README.md#project-node-batches)从原项目货物页办理拆分和合并，沿同一合同、实际保管企业、节点版本和交接来源，仅使用可用量；预留、冻结与首接总量保持原账。根通过静态子域登记一条普通 POST、控制器和资产，调用已装配的项目货物服务，继续使用原计划收据和操作号；不新增表或迁移。新拆合收据须由支持 `restructure_project_cargo` 的同片服务与契约读取，旧版本不兼容此动作。
 
-- [HTTP 合同](src/http.ts) → [Nest 适配](src/nest.ts) → [领域服务](src/service.ts) → [MySQL 仓储](src/mysql.ts)。输入、API 文档和原 Guard 登记来自同一合同。
+- [HTTP 合同](src/http.ts) → [Nest 适配](src/nest.ts) → [领域服务](src/service.ts) → [PostgreSQL 仓储](src/postgres.ts)。输入、API 文档和原 Guard 登记来自同一合同。
 - [正式宿主适配](src/platform-host.ts)复用原 `PlatformPrincipalAuthority`、`PlatformCoreAccess`、Auth／ALS、权限及租户绑定。每次业务事务先核身份、租户授权、成员分配、部署准入、绑定和数据范围，再核企业关系；提交前复权。
 - [承运商服务接线](src/carrier-management.ts)在原Native中复用当前绑定、租户锁及只读仓储，通过正式service-identities挂载`carrier.query` v1以及`carrier.logistics.original`／`carrier.logistics.outbound` v1。合同、项目和运输执行共用[原来源](src/integrations/carrier-logistics/README.md)，普通后台从连接详情进入运输查询、历史原号与双方结果核对；连接启用须验证宿主真实路由，原服务主体不转换为负责人会话。服务写入和厂商适配另按原领域参加者接入，技术ACK、作业成功或缺失结果均不表示业务已完成。
 - [委托Webhook接线](src/carrier-webhooks-host.ts)把[原事件字段参加者](src/integrations/carrier-webhooks/README.md)与既有multimodal服务权威显式组合。原三项HTTP查询保留，`POST /api/integrations/services/multimodal/commission.issued/v1`沿同一事件授权范围读取[原投递、接收回执及业务结果](src/integrations/carrier-webhook-results/README.md)；[静态服务入口](src/integrations/carrier-webhook-result-http.ts)只按四个原引用、合同和获权字段查询，使用`original_receipt`用途，不执行委托或重投。独立API宿主及已选公共外部集成的协作宿主消费同一公共Webhook实例，投递与事件在原事务交接，原接收回执不改委托业务状态。普通后台的人类授权查询入口及真实凭据／SQL／外发仍待逐链接入和核验；Core不另建发送队列、worker或业务收据。
@@ -79,8 +79,8 @@
 - [标准包入口](src/package.ts)用宿主同一登记器核完整 HTTP 目录。记录详情、专用查询、确认和原收据使用各自明确路径，操作标识与权限由同一 HTTP 声明提供；后台、官网和 API 使用同一固定包的路径，具体接口见包内 OpenAPI。
 - [承运客服桥接](src/integrations/carrier-communications.ts)把真实受托范围和历史差异关闭依据装到普通MM20及差异受理的同一来源，工单、事件和收据仍由原MM20提交。差异核齐不能代替受托方原争议、退款及未结申请；缺其完整财务来源时保持未完成。[原出站结果读取](src/integrations/carrier-outbound-results/reader.ts)只查已存请求和双方观察；[原automation保留参加者](src/integrations/carrier-outbound-retention.ts)保护其引用的事件与执行，查询失败不能判为可删除，不启动清理器或生产替身。
 - [差异关闭检查](src/integrations/carrier-logistics/closure.ts)先通过原读取权威核趟次、容量、预订和承运单证的准确版本及完整运输关系。缺依据保持待核且不搜索后继修复，当前合同或历史起点不允许时拒绝；可读后仍须核同号领域收据、双方完整结果、当前对象与真实修复关联，不凭可读判定关闭。
-- [主体目录](src/directory.ts)沿[目录合同](src/directory-contracts.ts)和[目录仓储](src/directory-mysql.ts)办理客户、承运商、资格、账户与客户成员，显式[目录路由](src/directory-http.ts)消费同一服务。
-- [运输资源](src/transport-resources/README.md)维护公共节点／参考线路与企业服务、资源、班期的原版本；[计费服务](src/billing/service.ts)维护收费项、税务、规则发布快照及确定性试算。两者由原[服务入口](src/service.ts)装配到同一[MySQL事务](src/mysql.ts)，运输服务对计费规则的引用也从该事务读取，不另建业务账或执行器。
+- [主体目录](src/directory.ts)沿[目录合同](src/directory-contracts.ts)和[目录仓储](src/directory-postgres.ts)办理客户、承运商、资格、账户与客户成员，显式[目录路由](src/directory-http.ts)消费同一服务。
+- [运输资源](src/transport-resources/README.md)维护公共节点／参考线路与企业服务、资源、班期的原版本；[计费服务](src/billing/service.ts)维护收费项、税务、规则发布快照及确定性试算。两者由原[服务入口](src/service.ts)装配到同一[PostgreSQL事务](src/postgres.ts)，运输服务对计费规则的引用也从该事务读取，不另建业务账或执行器。
 - [后台贡献](admin/index.tsx)通过 `@rental-os/platform-admin/core` 使用原页面、列表、表单、请求及未保存保护；主题、登录、路由和 QueryClient 由底座管理。
 - [API 宿主](../../apps/multimodal-api/README.md)和[后台宿主](../../apps/multimodal-admin/README.md)选择同一标准包、清单及部署锁。接入合同见[公共 Core 手册](../core-contracts/README.md)。
 
@@ -108,7 +108,7 @@
 
 ## 消息与客服
 
-[消息客服服务](src/communications/service.ts) → [原事务仓储](src/communications/mysql.ts) → [公共事件参加者](src/communications/platform.ts)沿宿主唯一Automation保存原事件，Core只保存收件关系、个人状态、订阅及客服版本。写客服、原操作收据、事件与收件交接在同一事务提交；任一失败均回滚。业务模块通过`appendIn`提交明确的原事件，中心须供给原收据确认和当前对象权威，不接受无来源事件。事件ID由原操作键确定；个人清空保留去重和原事件引用，不删除业务证据。
+[消息客服服务](src/communications/service.ts) → [原事务仓储](src/communications/postgres.ts) → [公共事件参加者](src/communications/platform.ts)沿宿主唯一Automation保存原事件，Core只保存收件关系、个人状态、订阅及客服版本。写客服、原操作收据、事件与收件交接在同一事务提交；任一失败均回滚。业务模块通过`appendIn`提交明确的原事件，中心须供给原收据确认和当前对象权威，不接受无来源事件。事件ID由原操作键确定；个人清空保留去重和原事件引用，不删除业务证据。
 
 承运差异工单的[唯一创建号读取](src/integrations/carrier-logistics/support-creation-lookup.ts)在调用时绑定同一个最终消息服务、原sources／assertSupport及Native，逐次核当前办理人和原创建收据。v1、v2均须核第1版与唯一创建号；原创建人保持历史，缺号或歧义继续待核。创建依据成立后仍须核原运输差异、争议及退款事实，不据创建收据直接关闭工单。
 
@@ -136,11 +136,13 @@
 
 ## 数据和标准包
 
-完整迁移链以[清单](src/manifest.ts)为准，现已登记至054：013结算、014票据、015报告、016交接场站、017人工核实开票依据、018箱货轨迹、019客户资料、020门户、021通知发布、022逐合同付款、023客服答复草稿、024客服待接手查询索引、025运营治理草稿及026～029项目、共同计划、运单和跨合同交接。[030检查约束兼容](migrations/030-canonical-checks.sql)保留原NULL和拒绝语义；[031商户与支付管理](migrations/031-payment-merchant-management.sql)追加商户归属、绑定、人工核验、已验入站证据和原收据列，[032承运商连接](migrations/032-carrier-connections.sql)追加连接、版本、映射、交换引用和唯一操作投影。[033原出站请求与结果](migrations/033-carrier-outbound-results.sql)增加四张独立表，[034退款申请](migrations/034-refund-applications.sql)增加申请及独立申请收据两表，[035红冲待办](migrations/035-invoice-red-correction-tasks.sql)增加待办与历史两表，[036预收用途](migrations/036-prepaid-balances.sql)增加用途、历史与独立收据三表，[037短信原收据](migrations/037-sms-delivery-receipts.sql)增加一张独立脱敏收据表，[038知识来源](migrations/038-knowledge-bindings.sql)增加引用、历史及独立收据三表，[039统一操作号索引](migrations/039-operation-index.sql)回填原号并改接独立收据父键，保留旧结果列及全部CHECK；033以后不扩原操作宽表或重写其旧CHECK，其他领域的前进约束沿已登记迁移核定，JSON由同源领域合同在读写边界校验。[040逐行对账](migrations/040-statement-disputes.sql)增加当前记录、费用定位、不可变事件、真实冲减归属及独立收据五表。[041签收异常](migrations/041-exceptions.sql)增加异常记录、不可变历史及独立收据三表，并为原计划与运单增加逆向依据；全部复用039唯一操作号。[042逆向受托执行](migrations/042-reverse-commission.sql)扩展原运单来源检查，明确项目逆向的原采购委托与不同实际保管企业，不改数量账。[043理赔价税依据](migrations/043-claim-accounting.sql)在原操作索引下追加不可变依据及独立收据两表，不新增资金账或旧宽表结果列。[044物流材料](migrations/044-transport-event-drafts.sql)增加本人材料、不可变版本及独立收据三表，正式发到沿原运单收据。[045旧合同逆向保管](migrations/045-contract-reverse-custody.sql)仅取消原逆向外企分支的项目ID必需条件，保管与实收仍由原服务核定。[046人工企业读取范围](migrations/046-carrier-connection-scopes.sql)追加不可变批准版本、当前指针和独立原号三表，复用039操作号索引，不改公共连接或投递账。[047原申请分票](migrations/047-invoice-request-splits.sql)保存独立原收据与完整父子申请关系，复用原票据及039操作号，不新增税务或消息账。[048核准自营成本与归零](migrations/048-direct-cost-basis-and-reversals.sql)追加不可变费用依据和独立收据两表，原成本账只增加有前版引用的零额替代约束；[依据服务](src/settlements/direct-cost-basis/README.md)与[归零服务](src/settlements/cost-reversals/README.md)接同一财务授权、Native及原号，普通核准不证明全部成本齐备。[049原Webhook工单材料](migrations/049-carrier-webhook-support-materials.sql)在同MM20创建事务追加不可变原投递引用，复用039操作号及原工单首版，不另建操作账或回填旧工单。[050失败退款后继](migrations/050-refund-followups.sql)保存准确不可变关联与独立收据两表，不修改原退款和银行账。[051接回交接](migrations/051-pickup-handovers.sql)扩展原交接对象约束；[052供应商应收核准](migrations/052-procurement-receivables.sql)增加不可变财务依据和独立原号两表，复用原费用及资金账。当前数据版本为`0.1.53`，可读范围`[0.1.53,0.1.54)`，001～053原文不改；登记、类型检查及结构解析不执行SQL。仅有旧迁移的环境须完成原账、备份和正式升级后才能准入新版本。
+当前数据版本为 `0.2.1`，可读范围为 `[0.2.1,0.2.2)`。已有 `0.2.0` 库在停写后沿部署锁追加 [业务前进迁移](migrations/002-postgres-business.sql)，新库先用 [PostgreSQL 17 初始基线](migrations/001-postgres-baseline.sql)。本版共 200 张表，356 条内部外键均有前导索引。原费用到期日允许待核，票据结果以原事件号另行追加，新增时间点按 TIMESTAMPTZ(3) 读写。升级前保全原库和部署锁，旧版本的物理观察与当前版本不同。[UTC SQL 参数层](src/postgres-sql.ts)先用官方 tag 展开 join／嵌套片段，再将 Date 转为 ISO UTC 文本并显式 CAST 为 TIMESTAMP(3)，原 Native 在非 UTC 会话下仍沿相同快照时钟读写。[纯数据清单](src/migrations.ts)保留迁移摘要，[正式清单](src/manifest.ts)供标准包和宿主消费。基线由固定完整业务版本 `c1452a95f987e3eebc37f1a35a3ebbff4e88ee74` 的 59 个注册迁移与 26 个子域 SQL 资产核对生成；[原源码与历史 SQL](https://github.com/jenssenc/Zelo/tree/c1452a95f987e3eebc37f1a35a3ebbff4e88ee74/packages/multimodal-core)保留在该 Git 版本，不在当前包维护第二套迁移链。
 
-[初始迁移](migrations/001-enterprises.sql)、[成员迁移](migrations/002-members.sql)、[目录迁移](migrations/003-directory.sql)、[运输资源迁移](migrations/004-transport-resources.sql)、[计费迁移](migrations/005-billing.sql)、[公共标识兼容迁移](migrations/006-transport-platform-identifiers.sql)、[安全维护迁移](migrations/007-resource-safety.sql)及[消息客服迁移](migrations/008-communications.sql)使用独立 `multimodal_*` 表，并沿原 `_prisma_migrations` 组合账。008追加客服当前／版本／记录、订阅和收件关系五表及唯一操作结果列，保留007公共安全结果约束。006将运输表的租户标识对齐公共191位不透明ID；前序SQL原文不改。旧成员的未知变更时间保留空值。正式结构观察由公共 `mysqlStructureFromMigrations`／`readMysqlPhysicalData` 核列、索引、约束、外键与 InnoDB 引擎；应用不自动建表或执行迁移。当前迁移依赖 MySQL 8 和部署环境默认 InnoDB；非 InnoDB 实际表不会通过准入。实际升级须先核原账及备份，再按所选版本完整链执行；旧版本不具备新结果列，不能仅回退应用而假定数据兼容。公共资源、计费、安全、客服、收件关系和原操作历史同样参与移除阻断。
+基线包含 161 张 `multimodal_*` 表、1,498 列、392 个 CHECK、287 条 Core 内部外键和 529 个显式索引。外键列均有前导索引，表、列、索引与约束名称均不超过 63 字节；没有指向平台或其他 Core 的外键。它只部署到空 PostgreSQL 库或明确选定的 schema，不处理旧库数据重分类，也不回放业务操作。应用不自动执行迁移。
 
-[009权益迁移](migrations/009-benefits.sql)在前述链后追加七张企业权益表及原操作结果列；公共结果不能带企业权益结果，前序SQL保持原字节。[010订单迁移](migrations/010-orders.sql)追加需求／询价／报价／合同及准确历史版本关系，[011运输计划迁移](migrations/011-transport-plans.sql)追加计划、货物账和委托的当前索引与不可变版本。[012运输执行迁移](migrations/012-waybills.sql)追加运单、共享趟次、容量及客户班期预订的当前索引与不可变版本，原操作账增加独立结果列。该段迁移不单独作为当前应用的完整数据版本。移除观察同时保留券、积分、奖励、订单、计划及运输执行历史。
+[物理观察](src/data.ts)使用公共 `postgresStructureFromMigrations`／`readPostgresPhysicalData`，从 `pg_catalog` 与 `current_schema()` 核列、唯一键、检查和外键。JSON 列使用 JSONB，参数显式转换；SQL NULL、JSON null 与缺字段分别保留原义。待核或缺配的捕获先沿[事务错误边界](src/postgres-errors.ts)外抛数据库失败，原 Native 不继续 SQL；事务退出后按原操作号核对未知结果。领域事实、唯一操作号、不可变版本及资金精度沿原业务服务；引擎切换不证明原来未验的履约、财务、外部渠道或宿主已经验收。
+
+[平台事实端口](src/platform-facts.ts)由[API 宿主](../../apps/multimodal-api/src/platform-facts.ts)注入当前事务。平台身份、租户、事件、通知、Webhook、文件与审计继续使用原宿主和唯一平台数据；Core SQL 只访问本域表。未装配事实来源时拒绝相关功能；独立 schema 使用宿主明确提供的连接来源，不动态修改共享连接池的 `search_path`。
 
 [运输执行服务](src/waybills/service.ts)在原租户事务内参加计划货物账、真实资源占用、安全限制、原收据及消息。整趟动作可产生多张运单事件，消息按原操作、对象和修订去重，再按收据中的准确对象与历史版本复权；到达不代表交接或签收。[后台贡献](admin/waybills/index.tsx)消费原公共列表、详情、表单及操作恢复。`/client-bookings`正式出口提供客户本人班期申请、企业提议接受和原结果读取，与后台使用同一业务服务。外部未接保留原凭证和真实状态；完整持久链及后继交接仍须核收。
 
@@ -155,10 +157,14 @@ Node 22.12～24、底座 `0.3.x`、Core 协议 `0.1.1` 是本候选声明范围�
 ```sh
 npm run build -w @rental-os/multimodal-core
 npm run lint:admin -w @rental-os/multimodal-core
+npm run test:postgres -w @rental-os/multimodal-core
+MM_POSTGRES_PLATFORM_SOURCE="$PLATFORM_SOURCE_COMMIT" npm run test:postgres-package -w @rental-os/multimodal-core
 node packages/multimodal-core/dist/metadata.js package <仓库HTTPS地址> <已提交完整SHA> <底座固定来源JSON> <新包.tgz>
 ```
 
 打包入口沿本仓工单示范的 MIT 标准包收集方式，只取显式资产，生成清单、OpenAPI 和固定来源 `CORE_GUIDE.md`，检查迁移摘要和包闭合性；不会安装或执行包内脚本。不打包根私有 `docs/`。源码、标准包检查、类型检查均不能代替实际授权链、持久化、浏览器验收或生产放行。
+
+标准包测试须显式提供已核平台源码提交 `PLATFORM_SOURCE_COMMIT`，并使用本树已提交、已构建的 Core；它在内存核对完整归档、单份 PostgreSQL 基线及历史 SQL 资产排除，不执行安装、迁移或发布。
 
 箱货与来源轨迹沿原交接权限参加同一事务，见[模块入口](src/handovers/containers/README.md)。全部装载及整趟发运已接真实箱货核对，客户轨迹仅由本人原订单进入；018迁移已登记但未执行，真实宿主验收仍待。
 
@@ -200,6 +206,6 @@ node packages/multimodal-core/dist/metadata.js package <仓库HTTPS地址> <已�
 
 普通核心办理从[成交合同](src/orders/README.md#contract-transport-continuation)进入计划与货物；[项目首接](src/transport-plans/README.md#project-original-receipt-choices)只提供本合同真实源头批次，趟次按[本趟运单](src/waybills/README.md#trip-waybills-continuation)逐单进入到达交接与交付，签收后回原运单继续办理。财务从[原费用](admin/settlements/detail.tsx)核实开票依据并准备原申请，导航只带原编号，金额由办理人按当前额度明确选择；保存草稿、提交审核和登记真实税票分别执行。
 
-[人工退款核准](src/settlements/refund-change-approvals/README.md)已在原资金详情登记普通入口，同一财务事务保存不可变核准、全域原操作号、独立收据及审计，再供货主选择原退款依据。正式[053迁移](migrations/053-refund-change-approvals.sql)追加业务表和收据表；业务记录先写、操作号及收据后写，失败由原事务整体回滚。数据宿主须完成该前进迁移后才可读此版本；源码登记不表示已连接或迁移数据库。
+[人工退款核准](src/settlements/refund-change-approvals/README.md)已在原资金详情登记普通入口，同一财务事务保存不可变核准、全域原操作号、独立收据及审计，再供货主选择原退款依据。正式[053迁移](migrations/001-postgres-baseline.sql)追加业务表和收据表；业务记录先写、操作号及收据后写，失败由原事务整体回滚。数据宿主须完成该前进迁移后才可读此版本；源码登记不表示已连接或迁移数据库。
 
-[直接过驳](src/handovers/README.md)从已到达的上段运单进入。交出与接收双方沿原合同、货物保管和下段运力确认，实装与原交接在同一事务入账，实装后从原趟次继续发运、到达与签收。正式[054迁移](migrations/054-direct-transfers.sql)给原交接表登记下段运单版本，保留场站交接及其他既有分支。
+[直接过驳](src/handovers/README.md)从已到达的上段运单进入。交出与接收双方沿原合同、货物保管和下段运力确认，实装与原交接在同一事务入账，实装后从原趟次继续发运、到达与签收。正式[054迁移](migrations/001-postgres-baseline.sql)给原交接表登记下段运单版本，保留场站交接及其他既有分支。

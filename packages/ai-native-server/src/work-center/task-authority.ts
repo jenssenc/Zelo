@@ -26,13 +26,19 @@ export class WorkCenterTaskAuthority {
   constructor(private readonly db: PrismaClient, private readonly subscriptions: Subscriptions, private readonly signal: AbortSignal,
     private readonly clock: () => Date) { this.entitlements = new PrismaSubscriptionBudgetReader(db, subscriptions, clock); }
 
-  async entitlement(tenantId: string, tx?: Tx) {
+  async observeEntitlement(tenantId: string, tx?: Tx) {
     if (this.signal.aborted) throw denied();
     if (tx) await this.subscriptions.lockCategoryCommercialContext(tenantId, tx, [feature]);
     const read = tx ? await this.entitlements.readIn(tenantId, feature, tx, this.signal) : await this.entitlements.read(tenantId, feature);
     if (this.signal.aborted) throw denied();
-    if (read.entitlements.length !== 1 || read.entitlements[0].code !== feature || !read.entitlements[0].available) throw unavailable();
-    return read.revision;
+    if (read.entitlements.length !== 1 || read.entitlements[0].code !== feature) throw unavailable();
+    return { available: read.entitlements[0].available, revision: read.revision };
+  }
+
+  async entitlement(tenantId: string, tx?: Tx) {
+    const observed = await this.observeEntitlement(tenantId, tx);
+    if (!observed.available) throw unavailable();
+    return observed.revision;
   }
 
   async task(db: TaskReader, context: AiExecutionContext, taskId: string) {

@@ -1,8 +1,8 @@
 /** 唯一宿主文件装配：复用公共原上传/冻结/观察/审计和原Native；本模块不拥有存储配置或业务文件账。 */
-import { FileStorageApplication, FileStorageRepository, holdActiveFileVersionIn, type FileStorageApplicationParticipants,
-  type FileStorageApplicationTransaction, type FileActiveVersionTransaction } from "@rental-os/platform-server/files";
+import { FileStorageApplication, FileStorageRepository, holdActiveFileVersionIn, readStoredFileAsset, type FileStorageApplicationParticipants,
+  type FileStorageApplicationTransaction, type FileActiveVersionTransaction, type StoredFileAsset } from "@rental-os/platform-server/files";
 import type { MultimodalService, MultimodalRepository, MultimodalAccess } from "./service";
-import { multimodalNative, type MultimodalSqlTransaction } from "./mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "./postgres";
 import type { AttachmentContexts, AttachmentContext, AttachmentOwner } from "./attachments/ports";
 import { attachmentDenied } from "./attachments/shared";
 import { PlatformOperationLogService, type PlatformOperationLogStorage } from "@rental-os/platform-server/operation-log";
@@ -15,6 +15,7 @@ type FileNative = MultimodalSqlTransaction & FileStorageApplicationTransaction &
 export interface MultimodalFileHost {
   store: FileStorageApplicationTransaction;
   transaction(native: MultimodalSqlTransaction): FileNative;
+  readFileAssetIn?(native: MultimodalSqlTransaction, tenantId: string, fileId: string): Promise<StoredFileAsset | null>;
   runtimeConfig: FileStorageApplicationParticipants<FileNative>["runtimeConfig"];
   assertEnabled: FileStorageApplicationParticipants<FileNative>["assertEnabled"];
   recordAudit: NonNullable<FileStorageApplicationParticipants<FileNative>["recordAudit"]>;
@@ -51,6 +52,9 @@ export function connectMultimodalFileHost(service: MultimodalService, contexts: 
   const portal = createPortalMediaTransport({ contexts, host, publicContent: service.portal.publicContent,
     currentMediaIn: (context, content, media) => connected.portal.currentMediaIn(context, content, media) });
   connected = service.connectAttachments({ contexts, portalDelivery: portal.delivery, readPortalMedia: portal.read, files: { transaction,
+      readFileAssetIn: (native, tenantId, fileId) => host.readFileAssetIn
+        ? host.readFileAssetIn(native, tenantId, fileId)
+        : readStoredFileAsset(transaction(native), { tenantId, id: fileId }),
       scanFilesIn: (native, tenantId, query, afterId) => new FileStorageRepository(transaction(native)).scanFiles(tenantId, query, afterId),
       holdActiveFileVersionIn: (native, tenantId, expected) => holdActiveFileVersionIn(transaction(native), tenantId, expected) },
     financeContextIn: (store, access, write) => domainContext(store as MultimodalRepository, access as MultimodalAccess, write),

@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 关闭来源沿原automation事件因果头，不信任命令payload或客服文本声称的修复关系。 */
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { CoreEventEnvelopeSchema } from "@rental-os/core-contracts/events";
@@ -20,7 +21,7 @@ export function createCommandRelations<Native extends AutomationTransaction>(rep
       if (!result?.binding.eventId) { complete = false; continue; }
       if (Date.parse(result.firstRecordedAt) !== Date.parse(item.firstRecordedAt)
         || Date.parse(item.firstRecordedAt) > Date.parse(cutoffAt)) return fail("state_conflict", "原命令关闭关联时间不符");
-      const events = await context.native.$queryRaw<StoredAutomationEvent[]>`SELECT * FROM automation_events WHERE tenantId=${context.tenantId} AND id=${result.binding.eventId}`;
+      const events = await readMultimodalPlatformFact<StoredAutomationEvent[]>(context.native, "integrations.carrier_outbound_results.relations.1", [context.tenantId, result.binding.eventId]);
       if (events.length !== 1) { complete = false; continue; }
       const saved = events[0], event = CoreEventEnvelopeSchema.parse(parseAutomationJson(saved.envelope));
       if (saved.tenantId !== context.tenantId || saved.id !== result.binding.eventId || event.tenantId !== context.tenantId || event.id !== saved.id

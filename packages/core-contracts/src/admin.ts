@@ -26,8 +26,10 @@ export const CorePageDescriptorSchema = z.object({
   path: pagePath,
   title: CorePageTextSchema,
   parent: localId.optional(),
-  /** 配置页面在Core已获权但尚未绑定/就绪时仍可进入，自己的动作权限照常核验。 */
-  purpose: z.literal("configuration").optional(),
+  /** original_read 仅用于受信任的独立原记录读页；其原读口须自行复核范围/撤权，不能挂载执行控件。 */
+  purpose: z.enum(["configuration", "original_read"]).optional(),
+  /** 普通页停新或未就绪时的同Core只读回退；不授予原页或任何动作的访问权。 */
+  originalReadPage: localId.optional(),
   /** 工作台导航到原通知/审核页，不登记计数、处理命令或授予新权限。 */
   workEntry: z.object({ kind: z.enum(["notifications", "approvals"]), data: CoreVersionRangeSchema.optional() }).strict().optional(),
   /** 空集合仍须租户Core授权与成员分配；这里仅声明附加业务权限。 */
@@ -81,8 +83,10 @@ export function registerCoreAdminPages<TComponent>(sources: readonly {
         continue;
       }
       if (component === undefined || component === null) add(`pages.${index}.component`, "页面缺少受控组件引用");
-      if (page.workEntry && (page.purpose === "configuration" || page.path.includes(":")))
+      if (page.workEntry && (page.purpose !== undefined || page.path.includes(":")))
         add(`pages.${index}.workEntry`, "工作入口必须指向无对象参数的原业务页面");
+      if (page.originalReadPage && page.purpose !== undefined)
+        add(`pages.${index}.originalReadPage`, "只有普通业务页可以声明独立原记录读页回退");
       const key = corePageKey(manifest.id, page.id), normalized = page.path.replace(/:[a-z][a-zA-Z0-9]*/g, ":parameter");
       if (pages.has(key)) add(`pages.${index}.id`, "页面标识重复");
       if (paths.has(normalized)) add(`pages.${index}.path`, "页面路径与已有页面同形");
@@ -101,11 +105,26 @@ export function registerCoreAdminPages<TComponent>(sources: readonly {
         chain.add(ancestor); ancestor = parents.get(ancestor);
       }
     }
+    for (const page of contribution.pages) if (page.originalReadPage) {
+      const target = pages.get(corePageKey(manifest.id, page.originalReadPage));
+      const parameters = (path: string) => [...path.matchAll(/:([a-z][a-zA-Z0-9]*)/g)].map(match => match[1]).sort().join(",");
+      if (!target || target.definition.purpose !== "original_read" || target.definition.originalReadPage
+        || target.definition.workEntry || target.definition.id === page.id || parameters(target.path) !== parameters(page.path))
+        add(`pages.${page.id}.originalReadPage`, "回退须指向本Core独立原记录读页，保留完全相同的对象参数且不能形成回跳");
+    }
   }
   return issues.length ? { ok: false, issues } : { ok: true, pages };
 }
 
 export interface CorePageLocation { coreId: string; pageId: string; params?: Readonly<Record<string, string>> }
+/** 只认当前受控注册表中的显式声明；不按URL、GET或客户端只读标志推断安全性。 */
+export function coreOriginalReadPage<T>(pages: ReadonlyMap<string, CoreRegisteredPage<T>>, page: CoreRegisteredPage<T>) {
+  if (pages.get(page.key) !== page) return undefined;
+  const target = page.definition.purpose === "original_read" ? page
+    : page.definition.originalReadPage ? pages.get(corePageKey(page.coreId, page.definition.originalReadPage)) : undefined;
+  return target?.coreId === page.coreId && target.definition.purpose === "original_read"
+    && !target.definition.originalReadPage && !target.definition.workEntry ? target : undefined;
+}
 /** 按已登记目标生成路径；只定位页面，访问权仍由路由与后端独立核对。 */
 export function resolveCorePageLocation<TComponent>(pages: ReadonlyMap<string, CoreRegisteredPage<TComponent>>, location: CorePageLocation): string {
   const page = pages.get(corePageKey(location.coreId, location.pageId));

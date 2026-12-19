@@ -22,7 +22,7 @@ model BusinessWorkspace {
   /// 每租户至多一个，由下方 partial-unique 的替代方案（defaultMarker）保证。
   isDefault                         Boolean                                 @default(false)
   /// 用于"每租户只能有一个默认空间"的唯一约束。
-  /// MySQL 没有部分索引，因此默认空间写 'default'、非默认写自身 id：
+  /// 为保持跨环境唯一键语义一致，默认空间写 'default'、非默认写自身 id：
   /// 前者在租户内必然冲突，后者天然唯一。
   defaultMarker                     String
   /// CORE-EXT-02C：运行模式 production / demo / development。
@@ -107,6 +107,7 @@ model BusinessWorkspace {
   @@unique([tenantId, id], map: "business_workspaces_tenant_id_key")
   @@index([categoryCode], map: "business_workspaces_category_idx")
   @@index([tenantId, status], map: "business_workspaces_tenant_status_idx")
+  @@index([categoryCode, categoryVersionId], map: "business_workspaces_categoryCode_categoryVersionId_fk_idx")
   @@map("business_workspaces")
 }
 
@@ -131,6 +132,7 @@ model WorkspaceMember {
   @@id([workspaceId, userId])
   @@index([tenantId, userId], map: "workspace_members_tenant_user_idx")
   @@index([tenantId, roleId], map: "workspace_members_role_idx")
+  @@index([tenantId, workspaceId], map: "workspace_members_tenantId_workspaceId_fk_idx")
   @@map("workspace_members")
 }
 
@@ -147,7 +149,7 @@ model RentalCoreStateSnapshot {
   workspace   BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Cascade)
   state       Json
   /// Original snapshot row revision, updated by its writer; not a readiness aggregate version.
-  configurationRevision Int @default(1) @db.UnsignedInt
+  configurationRevision Int @default(1)
   updatedAt   DateTime          @updatedAt
 
   /// 一个经营空间至多一份快照；同时供 BusinessWorkspace 侧的一对一反向关系使用。
@@ -210,7 +212,7 @@ model CustomerProfile {
   /// 权威事实在 customer_merge_mappings，这里冗余一份供高频判定，避免漏查映射表。
   mergedIntoCustomerId String?
   /// 普通画像共享版本。唯一主档写入口为每次普通字段写入递增，不能以 updatedAt/姓名 hash 冒充 CAS。
-  ordinaryRevision     Int      @default(1) @db.UnsignedInt
+  ordinaryRevision     Int      @default(1)
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
@@ -272,12 +274,12 @@ model CustomerApprovedProfileChange {
   customerId   String
   actorId      String @db.VarChar(191)
   changeKey    String @db.VarChar(128)
-  baseRevision Int    @db.UnsignedInt
+  baseRevision Int
   beforeName   String @db.VarChar(191)
   afterName    String @db.VarChar(191)
   changeHash   String @db.Char(64)
-  expiresAt    DateTime @db.DateTime(3)
-  createdAt    DateTime @default(now()) @db.DateTime(3)
+  expiresAt    DateTime @db.Timestamp(3)
+  createdAt    DateTime @default(now()) @db.Timestamp(3)
   customer     CustomerProfile @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "customer_profile_change_customer_fk")
   workspace    BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "customer_profile_change_workspace_fk")
   operations   CustomerApprovedProfileOperation[]
@@ -297,16 +299,17 @@ model CustomerApprovedProfileOperation {
   commandHash    String @db.Char(64)
   changeId       String @db.VarChar(36)
   changeHash     String @db.Char(64)
-  baseRevision   Int    @db.UnsignedInt
-  resultRevision Int    @db.UnsignedInt
+  baseRevision   Int
+  resultRevision Int
   resultName     String @db.VarChar(191)
   resultHash     String @db.Char(64)
   approvalRef    Json
-  createdAt      DateTime @default(now()) @db.DateTime(3)
+  createdAt      DateTime @default(now()) @db.Timestamp(3)
   change CustomerApprovedProfileChange @relation(fields: [tenantId, workspaceId, customerId, changeId, changeHash], references: [tenantId, workspaceId, customerId, id, changeHash], onDelete: Restrict, onUpdate: Restrict, map: "customer_profile_operation_change_fk")
 
   @@unique([tenantId, customerId, operationKey], map: "customer_profile_operation_key")
   @@unique([tenantId, customerId, changeId], map: "customer_profile_change_once")
+  @@index([tenantId, workspaceId, customerId, changeId, changeHash], map: "customer_approved_profile_operations_b091b4f167_fk_idx")
   @@map("customer_approved_profile_operations")
 }
 
@@ -322,9 +325,9 @@ model CustomerIdentityVerification {
   reason               String          @db.VarChar(500)
   reviewerUserId       String          @db.VarChar(191)
   reviewerName         String          @db.VarChar(120)
-  reviewedAt           DateTime        @db.DateTime(3)
-  verifiedAt           DateTime?       @db.DateTime(3)
-  createdAt            DateTime        @default(now()) @db.DateTime(3)
+  reviewedAt           DateTime        @db.Timestamp(3)
+  verifiedAt           DateTime?       @db.Timestamp(3)
+  createdAt            DateTime        @default(now()) @db.Timestamp(3)
 
   @@index([tenantId, customerId, reviewedAt], map: "customer_identity_verifications_customer_time_idx")
   @@map("customer_identity_verifications")
@@ -398,11 +401,11 @@ model ClientChannelProfile {
   userAgreementName    String?                  @db.VarChar(64)
   userAgreementVersion String?                  @db.VarChar(64)
   userAgreementUrl     String?                  @db.VarChar(512)
-  userAgreementBody    String?                  @db.MediumText
+  userAgreementBody    String?                  @db.Text
   privacyPolicyName    String?                  @db.VarChar(64)
   privacyPolicyVersion String?                  @db.VarChar(64)
   privacyPolicyUrl     String?                  @db.VarChar(512)
-  privacyPolicyBody    String?                  @db.MediumText
+  privacyPolicyBody    String?                  @db.Text
   /// 帮助与客服页：说明与常见问题（JSON 数组 {question, answer}）。
   helpIntro            String?                  @db.Text
   helpFaqJson          Json?
@@ -411,13 +414,13 @@ model ClientChannelProfile {
   /// 客户端主题色（#RRGGBB）；客户端覆盖 --primary 系列，未设置则用系统默认蓝。
   themeColor           String?                  @db.VarChar(16)
   /// 管理后台基础控件圆角（8-20px，或极致圆角离散档 999px，旧字段/回退基准）；胶囊页签、圆形图标按钮等保留形态不由此强行改变。
-  adminCornerRadius    Int?                     @db.UnsignedSmallInt
+  adminCornerRadius    Int?
   /// 容器（卡片/弹窗/抽屉/表格）圆角（8-20px 或 999px）；留空回退 adminCornerRadius。
-  adminContainerRadius Int?                     @db.UnsignedSmallInt
+  adminContainerRadius Int?
   /// 按钮/分段/页签/选中菜单圆角（8-20px 或 999px）；留空回退 adminCornerRadius。
-  adminButtonRadius    Int?                     @db.UnsignedSmallInt
+  adminButtonRadius    Int?
   /// 输入/选择/日期等录入控件圆角（8-20px 或 999px）；留空回退 adminCornerRadius。
-  adminInputRadius     Int?                     @db.UnsignedSmallInt
+  adminInputRadius     Int?
   smsLoginEnabled      Boolean                  @default(true)
   passwordLoginEnabled Boolean                  @default(true)
   defaultWorkspaceId   String?
@@ -441,6 +444,7 @@ model ClientChannelWorkspace {
 
   @@unique([tenantId, workspaceId], map: "client_channel_workspace_key")
   @@index([tenantId, enabled], map: "client_channel_workspace_scope_idx")
+  @@index([profileId], map: "client_channel_workspaces_profileId_fk_idx")
   @@map("client_channel_workspaces")
 }
 
@@ -490,7 +494,7 @@ model WebsiteAsset {
   scene      String   @db.VarChar(32)
   mimeType   String   @db.VarChar(64)
   sizeBytes  Int
-  data       Bytes    @db.LongBlob
+  data       Bytes
   createdAt  DateTime @default(now())
 
   @@index([tenantId], map: "website_assets_tenant_idx")
@@ -539,6 +543,7 @@ model ClientWechatIdentity {
   @@unique([tenantId, channelId, openId], map: "client_wechat_identity_open_key")
   @@unique([tenantId, channelId, customerId], map: "client_wechat_identity_customer_key")
   @@index([tenantId, customerId], map: "client_wechat_identity_customer_idx")
+  @@index([channelId], map: "client_wechat_identities_channelId_fk_idx")
   @@map("client_wechat_identities")
 }
 
@@ -588,6 +593,7 @@ model ClientOrderDeliverySnapshot {
   createdAt   DateTime          @default(now())
 
   @@index([tenantId, customerId], map: "client_order_delivery_snapshots_customer_idx")
+  @@index([tenantId, workspaceId], map: "client_order_delivery_snapshots_tenantId_workspaceId_fk_idx")
   @@map("client_order_delivery_snapshots")
 }
 
@@ -644,6 +650,7 @@ model ClientAuthSession {
 
   @@index([tenantId, customerId, revokedAt], map: "client_auth_sessions_customer_idx")
   @@index([tenantId, workspaceId, revokedAt], map: "client_auth_sessions_workspace_idx")
+  @@index([tenantId, wechatIdentityId], map: "client_auth_sessions_tenantId_wechatIdentityId_fk_idx")
   @@map("client_auth_sessions")
 }
 
@@ -701,7 +708,7 @@ model CustomerCorporateInvoiceProfile {
   contactPhoneMasked String?
   receiveEmail       String?
   /// 同企业至多一份默认开票资料，用 defaultMarker 做「部分唯一」的替代方案：
-  /// 默认行写 'default'、非默认写自身 id（MySQL 没有部分索引）。
+  /// 默认行写 'default'、非默认写自身 id（以显式槽位列承载默认行唯一约束）。
   isDefault          Boolean         @default(false)
   defaultMarker      String
   status             String          @default("active")
@@ -1070,8 +1077,8 @@ model EnterpriseCorporateStatusRecipient {
   corporateCustomerId String
   recipientCustomerId String
   membershipId String
-  membershipUpdatedAt DateTime @db.DateTime(3)
-  capturedAt DateTime @default(now()) @db.DateTime(3)
+  membershipUpdatedAt DateTime @db.Timestamp(3)
+  capturedAt DateTime @default(now()) @db.Timestamp(3)
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "corporate_status_recipient_tenant_fk")
   corporateCustomer CustomerProfile @relation("CorporateStatusRecipientCompany", fields: [tenantId, corporateCustomerId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict, map: "corporate_status_recipient_company_fk")
   recipient CustomerProfile @relation("CorporateStatusRecipientPersonal", fields: [tenantId, recipientCustomerId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict, map: "corporate_status_recipient_person_fk")
@@ -1080,6 +1087,9 @@ model EnterpriseCorporateStatusRecipient {
 
   @@id([tenantId, historyId, recipientCustomerId])
   @@index([tenantId, recipientCustomerId, capturedAt], map: "corporate_status_recipient_person_at_idx")
+  @@index([tenantId, corporateCustomerId], map: "enterprise_corporate_status_recipients_e3ef247d8d_fk_idx")
+  @@index([tenantId, historyId, corporateCustomerId], map: "enterprise_corporate_status_recipients_ed910d2bd5_fk_idx")
+  @@index([tenantId, corporateCustomerId, membershipId, recipientCustomerId], map: "enterprise_corporate_status_recipients_52f17faf83_fk_idx")
   @@map("enterprise_corporate_status_recipients")
 }
 
@@ -1114,7 +1124,7 @@ model EnterprisePortalGrant {
   membershipId        String
   action              String                      @db.VarChar(40)
   /// Relationship edits invalidate existing grants, including suspend/restore cycles.
-  membershipUpdatedAt DateTime                    @db.DateTime(3)
+  membershipUpdatedAt DateTime                    @db.Timestamp(3)
   portal              EnterpriseCorporatePortal    @relation(fields: [tenantId, corporateCustomerId], references: [tenantId, corporateCustomerId], onDelete: Restrict)
   membership          CustomerCorporateMembership @relation(fields: [tenantId, corporateCustomerId, membershipId], references: [tenantId, corporateCustomerId, id], onDelete: Restrict)
 
@@ -1176,7 +1186,7 @@ model EnterpriseScopePolicy {
   tenantId            String
   corporateCustomerId String
   scopeKey            String
-  membershipUpdatedAt DateTime? @db.DateTime(3)
+  membershipUpdatedAt DateTime? @db.Timestamp(3)
   tenant              Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, map: "enterprise_scope_tenant_fk")
   company             CustomerProfile @relation(fields: [tenantId, corporateCustomerId], references: [tenantId, id], onDelete: Restrict, map: "enterprise_scope_company_fk")
   revision            Int @default(1)
@@ -1206,17 +1216,19 @@ model EnterpriseBookingApproval {
   amount              Decimal @db.Decimal(18, 2)
   currency            String @db.VarChar(3)
   purpose             String @db.VarChar(500)
-  expiresAt           DateTime @db.DateTime(3)
+  expiresAt           DateTime @db.Timestamp(3)
   orderId             String?
   approvedBy          String?
   reviewerMembershipId String?
-  reviewerMembershipUpdatedAt DateTime? @db.DateTime(3)
+  reviewerMembershipUpdatedAt DateTime? @db.Timestamp(3)
   executionKey        String? @db.VarChar(128)
   createdAt           DateTime @default(now())
 
   @@id([tenantId, id])
   @@unique([tenantId, quoteId], map: "enterprise_approval_quote")
   @@index([tenantId, corporateCustomerId, state], map: "enterprise_approval_company")
+  @@index([tenantId, applicantCustomerId], map: "enterprise_booking_approvals_bfcaad979e_fk_idx")
+  @@index([tenantId, workspaceId], map: "enterprise_booking_approvals_tenantId_workspaceId_fk_idx")
   @@map("enterprise_booking_approvals")
 }
 
@@ -1242,19 +1254,20 @@ model EnterpriseExtensionApproval {
   revision            Int @default(1)
   reason              String @db.VarChar(500)
   decisionReason      String? @db.VarChar(500)
-  expiresAt           DateTime @db.DateTime(3)
+  expiresAt           DateTime @db.Timestamp(3)
   approvedBy          String?
   reviewerMembershipId String?
-  reviewerMembershipUpdatedAt DateTime? @db.DateTime(3)
+  reviewerMembershipUpdatedAt DateTime? @db.Timestamp(3)
   extensionId         String?
   executionKey        String? @db.VarChar(128)
   closedOperationKey  String? @db.VarChar(128)
-  createdAt           DateTime @default(now()) @db.DateTime(3)
+  createdAt           DateTime @default(now()) @db.Timestamp(3)
 
   @@id([tenantId, id])
   @@index([tenantId, applicantCustomerId, workspaceId, state], map: "enterprise_extension_applicant")
   @@index([tenantId, corporateCustomerId, workspaceId, state], map: "enterprise_extension_company")
   @@unique([tenantId, workspaceId, extensionId], map: "enterprise_extension_consumed")
+  @@index([tenantId, workspaceId, orderId], map: "enterprise_extension_approvals_376794b81b_fk_idx")
   @@map("enterprise_extension_approvals")
 }
 
@@ -1276,13 +1289,14 @@ model EnterpriseRentalHandoffRequest {
   pendingMarker         String? @db.Char(64)
   merchantReviewReason  String? @db.VarChar(500)
   reviewedBy            String? @db.VarChar(191)
-  reviewedAt            DateTime? @db.DateTime(3)
-  createdAt             DateTime @default(now()) @db.DateTime(3)
-  updatedAt             DateTime @default(now()) @updatedAt @db.DateTime(3)
+  reviewedAt            DateTime? @db.Timestamp(3)
+  createdAt             DateTime @default(now()) @db.Timestamp(3)
+  updatedAt             DateTime @default(now()) @updatedAt @db.Timestamp(3)
 
   @@id([tenantId, workspaceId, id])
   @@unique([tenantId, workspaceId, pendingMarker], map: "enterprise_handoff_pending_key")
   @@index([tenantId, workspaceId, applicantCustomerId, createdAt], map: "enterprise_handoff_own_idx")
+  @@index([tenantId, workspaceId, orderId], map: "enterprise_rental_handoff_requests_477926b906_fk_idx")
   @@map("enterprise_rental_handoff_requests")
 }
 
@@ -1353,6 +1367,7 @@ model CustomerMembershipPlanVersion {
   @@unique([planId, version], map: "customer_membership_plan_versions_plan_version_key")
   @@unique([tenantId, id], map: "customer_membership_plan_versions_tenant_id_key")
   @@index([tenantId, status, effectiveFrom], map: "customer_membership_plan_versions_scope_status_effective_idx")
+  @@index([tenantId, planId], map: "customer_membership_plan_versions_tenantId_planId_fk_idx")
   @@map("customer_membership_plan_versions")
 }
 
@@ -1381,6 +1396,8 @@ model CustomerMembershipPlanAssignment {
   updatedAt     DateTime                      @updatedAt
 
   @@index([tenantId, customerId, status], map: "customer_membership_plan_assignments_scope_customer_status_idx")
+  @@index([tenantId, planId], map: "customer_membership_plan_assignments_tenantId_planId_fk_idx")
+  @@index([tenantId, planVersionId], map: "customer_membership_plan_assignments_0c84da671e_fk_idx")
   @@map("customer_membership_plan_assignments")
 }
 
@@ -1519,6 +1536,7 @@ model RentalCategoryDefinition {
   createdAt               DateTime                   @default(now())
   updatedAt               DateTime                   @updatedAt
 
+  @@index([code, recommendedVersionId], map: "rental_category_definitions_code_recommendedVersionId_fk_idx")
   @@map("rental_category_definitions")
 }
 
@@ -1620,6 +1638,7 @@ model RentalCategoryAdoptionPreparation {
   @@unique([workspaceId, targetVersionId], map: "rental_category_preparations_ws_version_key")
   @@unique([tenantId, workspaceId, id], map: "rental_category_preparations_tenant_ws_id_key")
   @@index([tenantId, workspaceId], map: "rental_category_preparations_tenant_ws_idx")
+  @@index([targetVersionId], map: "rental_category_adoption_preparations_targetVersionId_fk_idx")
   @@map("rental_category_adoption_preparations")
 }
 
@@ -1637,6 +1656,7 @@ model RentalCategoryPreparationBatch {
 
   @@unique([preparationId, batchId], map: "rental_category_preparation_batches_prep_batch_key")
   @@index([tenantId, workspaceId, createdAt], map: "rental_category_preparation_batches_tenant_ws_time_idx")
+  @@index([tenantId, workspaceId, preparationId], map: "rental_category_preparation_batches_1db6df06bb_fk_idx")
   @@map("rental_category_preparation_batches")
 }
 
@@ -1649,7 +1669,7 @@ model TenantRentalProfile {
   terminology   Json
   configVersion String
   /// Original default-workspace profile row revision; configVersion remains the category reference.
-  configurationRevision Int @default(1) @db.UnsignedInt
+  configurationRevision Int @default(1)
   initializedAt DateTime                 @default(now())
   updatedAt     DateTime                 @updatedAt
 
@@ -1686,6 +1706,7 @@ model WorkspaceCapabilityInstance {
   /// 同一空间同一能力只能有一个实例（需求：同空间实例与版本唯一）。
   @@unique([workspaceId, code], map: "workspace_capability_instances_ws_code_key")
   @@index([tenantId, code], map: "workspace_capability_instances_tenant_code_idx")
+  @@index([tenantId, workspaceId], map: "workspace_capability_instances_tenantId_workspaceId_fk_idx")
   @@map("workspace_capability_instances")
 }
 
@@ -1711,6 +1732,7 @@ model WorkspaceCapabilityAuditEntry {
 
   @@index([workspaceId, code], map: "workspace_capability_audits_ws_code_idx")
   @@index([tenantId, at], map: "workspace_capability_audits_tenant_at_idx")
+  @@index([tenantId, workspaceId], map: "workspace_capability_audits_tenantId_workspaceId_fk_idx")
   @@map("workspace_capability_audits")
 }
 
@@ -1743,6 +1765,7 @@ model CapabilityHookAuditEntry {
   @@index([workspaceId, point], map: "capability_hook_audits_ws_point_idx")
   @@index([tenantId, subjectType, subjectId], map: "capability_hook_audits_tenant_subject_idx")
   @@index([tenantId, at], map: "capability_hook_audits_tenant_at_idx")
+  @@index([tenantId, workspaceId], map: "capability_hook_audits_tenantId_workspaceId_fk_idx")
   @@map("capability_hook_audits")
 }
 
@@ -1788,6 +1811,7 @@ model RentalCouponTemplate {
 
   @@unique([workspaceId, code], map: "rental_coupon_templates_ws_code_key")
   @@index([tenantId, status, effectiveFrom, effectiveTo], map: "rental_coupon_templates_tenant_status_effective_idx")
+  @@index([tenantId, workspaceId], map: "rental_coupon_templates_tenantId_workspaceId_fk_idx")
   @@map("rental_coupon_templates")
 }
 
@@ -1839,6 +1863,7 @@ model RentalFulfillmentLocation {
   @@index([tenantId, status])
   @@index([tenantId, workspaceId, organizationId], map: "rental_locations_tenant_ws_org_idx")
   @@index([operatorId])
+  @@index([tenantId, organizationId], map: "rental_fulfillment_locations_tenantId_organizationId_fk_idx")
   @@map("rental_fulfillment_locations")
 }
 
@@ -1873,6 +1898,8 @@ model RentalItemGroup {
 
   @@unique([workspaceId, code], map: "rental_item_groups_ws_code_key")
   @@index([tenantId, categoryCode, inventoryMode, status], map: "rental_item_groups_tenant_category_mode_status_idx")
+  @@index([tenantId, workspaceId], map: "rental_item_groups_tenantId_workspaceId_fk_idx")
+  @@index([categoryCode], map: "rental_item_groups_categoryCode_fk_idx")
   @@map("rental_item_groups")
 }
 
@@ -1898,6 +1925,7 @@ model RentalPricingGroup {
   @@unique([workspaceId, code], map: "rental_pricing_groups_ws_code_key")
   @@unique([tenantId, workspaceId, id], map: "rental_pricing_groups_scope_id_key")
   @@index([tenantId, categoryCode, status], map: "rental_pricing_groups_scope_status_idx")
+  @@index([categoryCode], map: "rental_pricing_groups_categoryCode_fk_idx")
   @@map("rental_pricing_groups")
 }
 
@@ -1955,6 +1983,9 @@ model RentalAsset {
   @@unique([workspaceId, assetNo], map: "rental_assets_ws_asset_no_key")
   @@unique([workspaceId, serialNo], map: "rental_assets_ws_serial_no_key")
   @@index([tenantId, itemGroupId, locationId, status])
+  @@index([tenantId, workspaceId], map: "rental_assets_tenantId_workspaceId_fk_idx")
+  @@index([itemGroupId], map: "rental_assets_itemGroupId_fk_idx")
+  @@index([locationId], map: "rental_assets_locationId_fk_idx")
   @@map("rental_assets")
 }
 
@@ -1977,6 +2008,7 @@ model RentalAssetStatusHistory {
 
   @@index([tenantId, workspaceId, assetId, createdAt], map: "rental_asset_status_history_scope_idx")
   @@index([workspaceId, source, sourceId], map: "rental_asset_status_history_source_idx")
+  @@index([assetId], map: "rental_asset_status_history_assetId_fk_idx")
   @@map("rental_asset_status_history")
 }
 
@@ -1996,7 +2028,7 @@ model RentalAttributeUniqueValue {
 
   @@unique([workspaceId, entityType, fieldCode, normalizedHash], map: "rental_attr_unique_value_key")
   @@unique([workspaceId, entityType, fieldCode, entityId], map: "rental_attr_unique_entity_key")
-  @@index([tenantId, workspaceId, entityId], map: "rental_attribute_unique_values_tenantId_workspaceId_entityId_idx")
+  @@index([tenantId, workspaceId, entityId], map: "rental_attr_unique_tenant_workspace_entity_idx")
   @@map("rental_attribute_unique_values")
 }
 
@@ -2019,6 +2051,9 @@ model RentalStockBalance {
 
   @@unique([workspaceId, itemGroupId, locationId], map: "rental_stock_ws_group_location_key")
   @@index([tenantId, locationId])
+  @@index([tenantId, workspaceId], map: "rental_stock_balances_tenantId_workspaceId_fk_idx")
+  @@index([itemGroupId], map: "rental_stock_balances_itemGroupId_fk_idx")
+  @@index([locationId], map: "rental_stock_balances_locationId_fk_idx")
   @@map("rental_stock_balances")
 }
 
@@ -2060,6 +2095,8 @@ model RentalStockLedgerEntry {
   @@index([tenantId, workspaceId, sourceInspectionId, createdAt], map: "rental_stock_ledger_inspection_idx")
   @@index([tenantId, workspaceId, sourceDispositionId, createdAt], map: "rental_stock_ledger_disposition_idx")
   @@index([workspaceId, operationId], map: "rental_stock_ledger_operation_idx")
+  @@index([itemGroupId], map: "rental_stock_ledger_entries_itemGroupId_fk_idx")
+  @@index([locationId], map: "rental_stock_ledger_entries_locationId_fk_idx")
   @@map("rental_stock_ledger_entries")
 }
 
@@ -2091,12 +2128,13 @@ model RentalStockDisposition {
   updatedAt        DateTime                @updatedAt
 
   @@unique([workspaceId, dedupeKey], map: "rental_stock_disp_batch_resource_key")
-  // MySQL utf8mb4 下四个 191 字符列已接近 3072 字节上限，不能再把 status 拼进同一索引。
+  // 为控制复合索引键宽与写放大，索引保持四列定宽组合，不额外把 status 拼进同一索引。
   @@index([tenantId, workspaceId, itemGroupId, locationId], map: "rental_stock_dispositions_scope_idx")
   @@index([tenantId, workspaceId, status], map: "rental_stock_dispositions_scope_status_idx")
   // 精确资产范围当前读，避免恢复扫描锁住同空间其他资产的处置。
   @@index([workspaceId, assetId, status], map: "rental_stock_dispositions_asset_status_idx")
   @@index([orderId, inspectionId])
+  @@index([inspectionId], map: "rental_stock_dispositions_inspectionId_fk_idx")
   @@map("rental_stock_dispositions")
 }
 
@@ -2137,6 +2175,7 @@ model RentalWorkOrder {
   @@index([tenantId, workspaceId, status, type])
   @@index([workspaceId, assetId, status], map: "rental_work_orders_asset_status_idx")
   @@index([orderId, inspectionId])
+  @@index([dispositionId], map: "rental_work_orders_dispositionId_fk_idx")
   @@map("rental_work_orders")
 }
 
@@ -2299,6 +2338,8 @@ model RentalOrder {
   @@index([tenantId, contractSubjectCustomerId], map: "rental_orders_contract_subject_idx")
   @@index([tenantId, payerSubjectCustomerId], map: "rental_orders_payer_subject_idx")
   @@index([tenantId, userSubjectCustomerId], map: "rental_orders_user_subject_idx")
+  @@index([categoryCode, categoryVersionId], map: "rental_orders_categoryCode_categoryVersionId_fk_idx")
+  @@index([fulfillmentLocationId], map: "rental_orders_fulfillmentLocationId_fk_idx")
   @@map("rental_orders")
 }
 
@@ -2317,7 +2358,7 @@ model RentalOrderDocumentSnapshot {
   snapshotAt           DateTime
   contentHash          String        @db.Char(64)
   snapshot             Json
-  html                 String        @db.LongText
+  html                 String        @db.Text
   createdAt            DateTime      @default(now())
 
   @@unique([tenantId, workspaceId, orderId, documentType, contentHash], map: "rental_order_document_snapshots_content_key")
@@ -2435,6 +2476,7 @@ model RentalPaymentIntent {
   @@unique([tenantId, workspaceId, orderId, instrument, idempotencyHash], map: "rental_payment_intents_scope_idem_key")
   @@index([tenantId, provider, status], map: "rental_payment_intents_provider_status_idx")
   @@index([tenantId, workspaceId, orderId, status], map: "rental_payment_intents_order_status_idx")
+  @@index([orderId], map: "rental_payment_intents_orderId_fk_idx")
   @@map("rental_payment_intents")
 }
 
@@ -2457,7 +2499,7 @@ model RentalPaymentRefund {
   idempotencyHash  String              @db.Char(64)
   /// pending | accepted | succeeded | funding_pending | failed | closed
   status           String              @default("pending") @db.VarChar(32)
-  revision         Int                 @default(1) @db.UnsignedInt
+  revision         Int                 @default(1)
   externalRefundId String?             @db.VarChar(191)
   externalStatus   String?             @db.VarChar(40)
   responseJson     Json?
@@ -2666,6 +2708,7 @@ model RentalOrderLine {
 
   @@index([orderId, itemGroupId])
   @@index([pricingGroupId])
+  @@index([itemGroupId], map: "rental_order_lines_itemGroupId_fk_idx")
   @@map("rental_order_lines")
 }
 
@@ -2696,6 +2739,10 @@ model RentalReservation {
 
   @@index([tenantId, itemGroupId, locationId, startAt, endAt, status], map: "rental_reservations_tenant_group_loc_period_status_idx")
   @@index([orderId, orderLineId])
+  @@index([tenantId, workspaceId], map: "rental_reservations_tenantId_workspaceId_fk_idx")
+  @@index([orderLineId], map: "rental_reservations_orderLineId_fk_idx")
+  @@index([itemGroupId], map: "rental_reservations_itemGroupId_fk_idx")
+  @@index([locationId], map: "rental_reservations_locationId_fk_idx")
   @@map("rental_reservations")
 }
 
@@ -2720,6 +2767,7 @@ model RentalAllocation {
   @@index([orderId, orderLineId])
   @@index([itemGroupId, status])
   @@index([assetId, status])
+  @@index([orderLineId], map: "rental_allocations_orderLineId_fk_idx")
   @@map("rental_allocations")
 }
 
@@ -2745,6 +2793,8 @@ model RentalInspectionTemplate {
 
   @@unique([workspaceId, code, version], map: "rental_inspection_tpl_ws_code_ver_key")
   @@index([tenantId, categoryCode, stage, enabled], map: "rental_inspection_templates_tenant_category_stage_idx")
+  @@index([tenantId, workspaceId], map: "rental_inspection_templates_tenantId_workspaceId_fk_idx")
+  @@index([categoryCode], map: "rental_inspection_templates_categoryCode_fk_idx")
   @@map("rental_inspection_templates")
 }
 
@@ -2769,11 +2819,13 @@ model RentalInspectionRecord {
   attachments       Json
   operator          String
   createdAt         DateTime                 @default(now())
-  revision          Int                      @default(1) @db.UnsignedInt
-  updatedAt         DateTime                 @default(now()) @updatedAt @db.DateTime(3)
+  revision          Int                      @default(1)
+  updatedAt         DateTime                 @default(now()) @updatedAt @db.Timestamp(3)
 
   @@unique([tenantId, workspaceId, id, orderId], map: "rental_inspection_event_source_key")
   @@index([tenantId, orderId, stage])
+  @@index([orderId], map: "rental_inspection_records_orderId_fk_idx")
+  @@index([templateId], map: "rental_inspection_records_templateId_fk_idx")
   @@map("rental_inspection_records")
 }
 
@@ -2798,6 +2850,7 @@ model RentalFulfillmentOperator {
 
   @@unique([workspaceId, code], map: "rental_operators_ws_code_key")
   @@index([tenantId, status])
+  @@index([tenantId, workspaceId], map: "rental_fulfillment_operators_tenantId_workspaceId_fk_idx")
   @@map("rental_fulfillment_operators")
 }
 
@@ -2814,7 +2867,7 @@ model RentalTenantBusinessSettings {
   categoryCode  String @db.VarChar(64)
   category      RentalCategoryDefinition @relation(fields: [categoryCode], references: [code], onDelete: Restrict)
   configVersion String
-  settingsRevision Int @default(1) @db.UnsignedInt
+  settingsRevision Int @default(1)
   /// TenantRentalBusinessSettings 的 pricing/fulfillment/deposit 等嵌套配置块。
   settings      Json
   updatedBy     String
@@ -2822,6 +2875,7 @@ model RentalTenantBusinessSettings {
 
   @@unique([tenantId, workspaceId], map: "rental_business_settings_scope_key")
   @@index([tenantId], map: "rental_business_settings_tenant_idx")
+  @@index([categoryCode], map: "rental_tenant_business_settings_categoryCode_fk_idx")
   @@map("rental_tenant_business_settings")
 }
 
@@ -2831,15 +2885,15 @@ model RentalApprovedSettingsChange {
   workspaceId              String
   actorId                  String @db.VarChar(191)
   changeKey                String @db.VarChar(128)
-  baseRevision             Int @db.UnsignedInt
+  baseRevision             Int
   baseSettingsHash         String @db.Char(64)
   categoryVersionId        String @db.VarChar(191)
   categoryAdoptionRevision Int
   beforeNotifications      Json
   afterNotifications       Json
   changeHash               String @db.Char(64)
-  expiresAt                DateTime @db.DateTime(3)
-  createdAt                DateTime @default(now()) @db.DateTime(3)
+  expiresAt                DateTime @db.Timestamp(3)
+  createdAt                DateTime @default(now()) @db.Timestamp(3)
   workspace BusinessWorkspace @relation(fields: [tenantId, workspaceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   operations RentalApprovedSettingsOperation[]
 
@@ -2857,11 +2911,11 @@ model RentalApprovedSettingsOperation {
   commandHash    String @db.Char(64)
   changeId       String @db.VarChar(36)
   changeHash     String @db.Char(64)
-  baseRevision   Int @db.UnsignedInt
-  resultRevision Int @db.UnsignedInt
+  baseRevision   Int
+  resultRevision Int
   resultHash     String @db.Char(64)
   approvalRef    Json
-  createdAt      DateTime @default(now()) @db.DateTime(3)
+  createdAt      DateTime @default(now()) @db.Timestamp(3)
   change RentalApprovedSettingsChange @relation(fields: [tenantId, workspaceId, changeId, changeHash], references: [tenantId, workspaceId, id, changeHash], onDelete: Restrict, onUpdate: Restrict, map: "approved_settings_operation_change_fk")
 
   @@unique([workspaceId, operationKey], map: "approved_settings_operation_key")
@@ -2900,6 +2954,8 @@ model RentalPricingPlan {
 
   @@unique([workspaceId, code, version], map: "rental_pricing_plans_tenant_code_version_key")
   @@index([tenantId, status, effectiveFrom, effectiveTo], map: "rental_pricing_plans_tenant_status_effective_idx")
+  @@index([tenantId, workspaceId], map: "rental_pricing_plans_tenantId_workspaceId_fk_idx")
+  @@index([categoryCode], map: "rental_pricing_plans_categoryCode_fk_idx")
   @@map("rental_pricing_plans")
 }
 
@@ -2920,6 +2976,8 @@ model RentalPriceVersion {
 
   @@unique([workspaceId, sequence])
   @@index([workspaceId, effectiveFrom])
+  @@index([tenantId], map: "rental_price_versions_tenantId_fk_idx")
+  @@index([tenantId, workspaceId], map: "rental_price_versions_tenantId_workspaceId_fk_idx")
   @@map("rental_price_versions")
 }
 
@@ -2956,6 +3014,8 @@ model RentalPriceAdjustmentPlan {
 
   @@unique([workspaceId, code])
   @@index([planId, status, scheduledAt])
+  @@index([tenantId], map: "rental_price_adjustment_plans_tenantId_fk_idx")
+  @@index([tenantId, workspaceId], map: "rental_price_adjustment_plans_tenantId_workspaceId_fk_idx")
   @@map("rental_price_adjustment_plans")
 }
 
@@ -3001,6 +3061,8 @@ model RentalDiscountPlan {
   @@unique([workspaceId, code, version], map: "rental_discount_plans_tenant_code_version_key")
   @@index([tenantId, status, priority], map: "rental_discount_plans_tenant_status_priority_idx")
   @@index([workspaceId, exclusiveGroup], map: "rental_discount_plans_group_idx")
+  @@index([tenantId, workspaceId], map: "rental_discount_plans_tenantId_workspaceId_fk_idx")
+  @@index([categoryCode], map: "rental_discount_plans_categoryCode_fk_idx")
   @@map("rental_discount_plans")
 }
 
@@ -3027,6 +3089,7 @@ model RentalServiceCapacity {
   @@unique([workspaceId, serviceId, locationId, windowStart, windowEnd], map: "rental_service_capacities_window_key")
   @@unique([tenantId, workspaceId, id], map: "rental_service_capacities_scope_id_key")
   @@index([tenantId, workspaceId, serviceId, windowStart], map: "rental_service_capacities_scope_idx")
+  @@index([tenantId, workspaceId, locationId], map: "rental_service_capacities_cf89c151c2_fk_idx")
   @@map("rental_service_capacities")
 }
 
@@ -3056,6 +3119,10 @@ model RentalServiceReservation {
   @@unique([tenantId, idempotencyKey], map: "rental_service_reservations_idempotency_key")
   @@index([tenantId, orderId, status], map: "rental_service_reservations_order_idx")
   @@index([capacityId, status], map: "rental_service_reservations_capacity_idx")
+  @@index([tenantId, workspaceId], map: "rental_service_reservations_tenantId_workspaceId_fk_idx")
+  @@index([tenantId, workspaceId, capacityId], map: "rental_service_reservations_5cffbf4a40_fk_idx")
+  @@index([tenantId, workspaceId, serviceId], map: "rental_service_reservations_e388d2b5a7_fk_idx")
+  @@index([tenantId, workspaceId, orderId], map: "rental_service_reservations_tenantId_workspaceId_orderId_fk_idx")
   @@map("rental_service_reservations")
 }
 
@@ -3111,6 +3178,7 @@ model RentalValueAddedService {
   @@unique([tenantId, workspaceId, id], map: "rental_value_added_services_scope_id_key")
   @@index([tenantId, status, serviceType], map: "rental_value_added_services_tenant_status_type_idx")
   @@index([workspaceId, status, selectionMode], map: "rental_value_added_services_selection_idx")
+  @@index([categoryCode], map: "rental_value_added_services_categoryCode_fk_idx")
   @@map("rental_value_added_services")
 }
 
@@ -3190,6 +3258,8 @@ model RentalRuleVersion {
   @@unique([workspaceId, version], map: "rental_rule_versions_tenant_version_key")
   @@index([tenantId, status, publishedAt], map: "rental_rule_versions_tenant_status_published_idx")
   @@index([workspaceId, status, effectiveFrom], map: "rental_rule_versions_effective_idx")
+  @@index([tenantId, workspaceId], map: "rental_rule_versions_tenantId_workspaceId_fk_idx")
+  @@index([categoryCode], map: "rental_rule_versions_categoryCode_fk_idx")
   @@map("rental_rule_versions")
 }
 
@@ -3254,6 +3324,7 @@ model RentalBusinessCalendar {
   @@unique([workspaceId, year, version], map: "rental_business_calendars_ws_year_version_key")
   @@index([workspaceId, year, status], map: "rental_business_calendars_ws_year_status_idx")
   @@index([tenantId, status])
+  @@index([tenantId, workspaceId], map: "rental_business_calendars_tenantId_workspaceId_fk_idx")
   @@map("rental_business_calendars")
 }
 
@@ -3285,6 +3356,7 @@ model RentalCalendarOverrideAuditEntry {
   @@index([workspaceId, year, version])
   @@index([workspaceId, year, date])
   @@index([tenantId, year])
+  @@index([tenantId, workspaceId], map: "rental_calendar_override_audits_tenantId_workspaceId_fk_idx")
   @@map("rental_calendar_override_audits")
 }
 
@@ -3312,6 +3384,7 @@ model RentalNotificationTemplate {
 
   @@unique([workspaceId, eventCode, channel, version], map: "rental_notification_templates_tenant_event_channel_ver_key")
   @@index([tenantId, status, eventCode], map: "rental_notification_templates_tenant_status_event_idx")
+  @@index([tenantId, workspaceId], map: "rental_notification_templates_tenantId_workspaceId_fk_idx")
   @@map("rental_notification_templates")
 }
 
@@ -3418,6 +3491,7 @@ model RentalQuote {
   @@unique([tenantId, workspaceId, originalOperationKey], map: "rental_quotes_original_operation_key")
   @@index([tenantId, expiresAt, consumedAt], map: "rental_quotes_tenant_expires_consumed_idx")
   @@index([consumedOrderId])
+  @@index([categoryCode, categoryVersionId], map: "rental_quotes_categoryCode_categoryVersionId_fk_idx")
   @@map("rental_quotes")
 }
 
@@ -3472,6 +3546,8 @@ model RentalCustomerCoupon {
   @@index([lockedOrderId])
   @@index([redeemedOrderId])
   @@index([tenantId, templateId, status], map: "rental_customer_coupons_template_status_idx")
+  @@index([tenantId, workspaceId], map: "rental_customer_coupons_tenantId_workspaceId_fk_idx")
+  @@index([templateId], map: "rental_customer_coupons_templateId_fk_idx")
   @@map("rental_customer_coupons")
 }
 
@@ -3500,6 +3576,7 @@ model RentalRewardLedgerEntry {
   @@unique([workspaceId, idempotencyKey], map: "rental_reward_ledger_tenant_idempotency_key")
   @@index([tenantId, customerId, createdAt], map: "rental_reward_ledger_tenant_customer_created_idx")
   @@index([tenantId, triggerType, status], map: "rental_reward_ledger_tenant_trigger_status_idx")
+  @@index([tenantId, workspaceId], map: "rental_reward_ledger_entries_tenantId_workspaceId_fk_idx")
   @@map("rental_reward_ledger_entries")
 }
 
@@ -3528,6 +3605,7 @@ model RentalBenefitAccount {
 
   @@id([workspaceId, customerId])
   @@index([tenantId, customerId], map: "rental_benefit_accounts_tenant_customer_idx")
+  @@index([tenantId, workspaceId], map: "rental_benefit_accounts_tenantId_workspaceId_fk_idx")
   @@map("rental_benefit_accounts")
 }
 
@@ -3545,6 +3623,7 @@ model RentalReferral {
 
   @@unique([workspaceId, inviteeCustomerId], map: "rental_referrals_tenant_invitee_key")
   @@index([tenantId, referrerCustomerId], map: "rental_referrals_tenant_referrer_idx")
+  @@index([tenantId, workspaceId], map: "rental_referrals_tenantId_workspaceId_fk_idx")
   @@map("rental_referrals")
 }
 
@@ -3571,7 +3650,7 @@ model RentalNotificationLog {
   renderedBody         String                     @db.Text
   variables            Json
   status               String                     @default("queued")
-  revision             Int                        @default(1) @db.UnsignedInt
+  revision             Int                        @default(1)
   provider             String
   providerMessageId    String?
   errorMessage         String?
@@ -3588,7 +3667,7 @@ model RentalNotificationLog {
   businessObjectType   String?
   businessObjectId     String?
   /// NOTICE-01A：空间级幂等键，形如 `<eventCode>:<businessObjectId>`。
-  /// 由业务事件驱动的通知带键，手工发送不带（NULL）。MySQL 唯一索引对 NULL
+  /// 由业务事件驱动的通知带键，手工发送不带（NULL）。唯一索引对 NULL（PostgreSQL 默认 NULLS DISTINCT）
   /// 互不冲突，因此手工发送不受去重约束，而同一业务事件重放不会二次落库。
   idempotencyKey       String?
   sentAt               DateTime?
@@ -3645,6 +3724,8 @@ model RentalOrderIdempotencyRecord {
 
   @@unique([workspaceId, action, idempotencyKey], map: "rental_idempotency_tenant_action_key")
   @@index([tenantId, orderId, action], map: "rental_idempotency_tenant_order_action_idx")
+  @@index([tenantId, workspaceId], map: "rental_order_idempotency_records_tenantId_workspaceId_fk_idx")
+  @@index([orderId], map: "rental_order_idempotency_records_orderId_fk_idx")
   @@map("rental_order_idempotency_records")
 }
 

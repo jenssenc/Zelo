@@ -7,7 +7,7 @@ import { createInvoiceSplitAfterSplitIn, createInvoiceSplitCommunicationSource, 
 import type { InvoiceStore } from "../invoices/ports";
 import type { InvoiceRequestSplitOptions } from "../invoices/request-splits/ports";
 import type { InvoiceRequestSplitService } from "../invoices/request-splits/service";
-import { multimodalNative, type MultimodalSqlTransaction } from "../mysql";
+import { multimodalNative, type MultimodalSqlTransaction } from "../postgres";
 import type { MultimodalRepository } from "../service";
 
 type FamilyReader = Pick<InvoiceRequestSplitService, "assertFamilyReadIn">;

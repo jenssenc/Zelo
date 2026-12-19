@@ -42,12 +42,12 @@
 
 [module.ts](module.ts)是本域`SubdomainModuleContribution`，[services.ts](services.ts)接原执行器和真实参加者创建唯一实例；[nest.ts](nest.ts)及[execution-nest.ts](execution-nest.ts)只转交同源handler和当前主体。根只静态聚合路由、控制器、provider及资产；[execution-http.ts](execution-http.ts)提供原计划／运单／交接七个已有同企业逆向接点，另加原委托完整命令只读观察；源服务须提供`transportPlans.commissions.observe`。不能同时再收三个旧HTTP活动文件中的重复增量。原读取、保存、批准与执行权限仍各自由原服务核对。
 
-独立收据适配使用原`MysqlExceptionsRepository.saveReceipt/operation`及真实操作索引helper完成必要内存冒烟：保存与原号只读恢复、同号／跨域冲突、缺结果拒绝、只读围栏、收据／审计失败整体回滚。SQL与外层事务为明确夹具，不证明真实数据库锁或宿主通过。公开模块的118项路由保持显式受众、权限、原号purpose及同源schema；MM09全量、OTP/H5、跨企业逆向及真实索赔收付仍未完成。
+独立收据适配使用原`PostgresExceptionsRepository.saveReceipt/operation`及真实操作索引helper完成必要内存冒烟：保存与原号只读恢复、同号／跨域冲突、缺结果拒绝、只读围栏、收据／审计失败整体回滚。SQL与外层事务为明确夹具，不证明真实数据库锁或宿主通过。公开模块的118项路由保持显式受众、权限、原号purpose及同源schema；MM09全量、OTP/H5、跨企业逆向及真实索赔收付仍未完成。
 
 
 `MultimodalExceptionsService(execution, dependencies, clock?)`使用[ports.ts](ports.ts)的`ExceptionsExecution.run`：原`HandoversStore & { exceptions: ExceptionsRepository }`，原`HandoversAccess & { exceptionPermissions: readonly ExceptionPermission[] }`。新增企业权限为`exceptions:read/manage/confirm`，客户沿原`orders:self`；写入拒绝监管身份，企业须当前成员、岗位和数据范围，客户继续原`orders.assertReadIn`及`workflow.customerParty`。`confirm`岗位为administrator/business，`manage`另允许dispatch/operations。中心负责根权限、当前授权投影和Guard装配。
 
-`MysqlExceptionsRepository(tx, tenantId, writable, { enterprise, audit })`只接受宿主同事务对象。当前业务索引及不可变历史使用本模块两表；[operations.ts](operations.ts)把原结果写入独立`multimodal_exception_receipts`，与039全域操作号索引和审计参加同一Native。[schema.sql](schema.sql)是待PM定序的三表草稿，不再向旧operations添加结果列或CHECK。正式迁移不得直接读取模块草稿；未执行SQL。
+`PostgresExceptionsRepository(tx, tenantId, writable, { enterprise, audit })`只接受宿主同事务对象。当前业务索引及不可变历史使用本模块两表；[operations.ts](operations.ts)把原结果写入独立`multimodal_exception_receipts`，与039全域操作号索引和审计参加同一Native。[schema.sql](../../migrations/001-postgres-baseline.sql)是待PM定序的三表草稿，不再向旧operations添加结果列或CHECK。正式迁移不得直接读取模块草稿；未执行SQL。
 
 中心原操作分派须登记`exceptions`存储类型并LEFT JOIN独立异常收据，使用`decodeIndependentExceptionReceipt`、`ExceptionsReceiptSchema`和`ExceptionsReceiptLookup`，随后调用`assertReceipt(context, receipt)`重核当前权。缺独立结果、索引领域或原企业／租户不一致均拒绝，不能降为可重发。`operation`遇其他领域结果返回`other`，写动作原子返回`operation_conflict`。客户原结果只读`my/transport/exception-operations/:operationId`，同时核原actorId、client入口与本人合同；不开放operator全领域原收据。
 

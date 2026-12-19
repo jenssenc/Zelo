@@ -1,6 +1,6 @@
 /** 依据仓储与读写参加者持有原Native；正式装配及审计由原宿主提供，不引入执行器或授权副本。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementExecution } from "../ports";
 import type { BusinessReference } from "../contracts";

@@ -3,9 +3,9 @@
  * This participant never dispatches work or replaces an uncertain operation. */
 import type { AiBusinessFailureOutbox, Prisma, PrismaClient } from '@prisma/client';
 import type { RentalAuthService } from '@rental-os/rental-core/auth-service';
-import type { RentalCoreFactRepository } from '@rental-os/rental-core/mysql-core-facts';
+import type { RentalCoreFactRepository } from '@rental-os/rental-core/postgres-core-facts';
 import { resolveUserBusinessLocationScope } from '@rental-os/rental-core/business-location-scope';
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';

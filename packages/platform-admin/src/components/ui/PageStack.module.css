@@ -1,0 +1,172 @@
+/* Opt-in composition for forms and record blocks. The workspace owns the outer inset. */
+.pageShell { min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.pageShell:has(> :global(.page-header-compact)) { gap: var(--space-2); }
+.pageShell > :global(.page-header-compact) { margin-block-end: 0; }
+.pageShell :global([data-list-section]) > p {
+  margin: 0; color: var(--text-secondary); font-size: var(--rental-typography-meta-size); line-height: 18px;
+}
+.pageShell :global(.ant-form) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 16px);
+  min-width: 0;
+}
+
+/* RecordDetailLayout 使用 display: contents，与外层 flex 表单共用 16px 间距，消除双重底边距 */
+.pageShell :global(.ant-form) > :global([data-copilot-detail]) > section {
+  margin-bottom: 0;
+}
+
+/* 二/三级详情页事实卡片：与 Hero 概览卡和表格保持统一 12px 圆角与细边框，不重复包裹 Hero、表单卡或单元格 */
+.pageShell div:has(> dl > div > dd[data-copilot-field]) {
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+  box-shadow: var(--ux-panel-shadow);
+}
+
+.pageShell :global([data-copilot-detail]) > section > div:has(> dl > div > dd[data-copilot-field]) {
+  padding: 14px 18px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.pageShell :global(td) div:has(> dl > div > dd[data-copilot-field]),
+.pageShell :global(th) div:has(> dl > div > dd[data-copilot-field]),
+.pageShell :global(.arc-form-section) div:has(> dl > div > dd[data-copilot-field]) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 二/三级表单与编辑页：卡片式分组容器 + 响应式双列栅格，长字段与复合控件自动通栏 */
+.pageShell :global(.arc-form-section) {
+  margin-block: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  background: var(--surface);
+  box-shadow: var(--ux-panel-shadow);
+  min-width: 0;
+}
+
+.pageShell :global(.arc-form-section) > :global(.arc-form-section-heading) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--rental-content-divider, var(--border));
+  border-radius: var(--rental-ui-radius-container, 12px) var(--rental-ui-radius-container, 12px) 0 0;
+  background: color-mix(in oklab, var(--background) 44%, var(--surface));
+}
+
+.pageShell :global(.arc-form-section) > :global(.arc-form-section-heading h3) {
+  margin: 0;
+  color: var(--rental-content-primary, var(--foreground));
+  font-size: var(--rental-typography-panel-title-size, 14px);
+  font-weight: 600;
+  line-height: var(--rental-typography-panel-title-line-height, 20px);
+}
+
+.pageShell :global(.arc-form-section) > :global(.arc-form-section-heading p) {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--rental-typography-meta-size, 12px);
+  line-height: 18px;
+}
+
+/* 详情页办理工作区：与只读事实卡形成克制的视觉区分 */
+.pageShell :global(.arc-form-section[data-action-panel]) {
+  border-color: var(--border-strong);
+}
+
+.pageShell :global(.arc-form-section[data-action-panel]) > :global(.arc-form-section-heading) {
+  background: var(--ux-head);
+  border-bottom-color: var(--border);
+}
+
+.pageShell :global(.arc-form-section) > :global(.arc-form-section-fields) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 20px;
+  padding: 18px 20px 20px;
+  align-items: start;
+  min-width: 0;
+}
+
+.pageShell :global(.arc-form-section-fields) > :global(.ant-form-item-hidden) {
+  display: none;
+}
+
+.pageShell :global(.arc-form-section-fields) > :global(.ant-form-item) {
+  margin-bottom: 0;
+  min-width: 0;
+}
+
+.pageShell :global(.arc-form-section-fields .ant-picker),
+.pageShell :global(.arc-form-section-fields .ant-input-number),
+.pageShell :global(.arc-form-section-fields .ant-select) {
+  width: 100%;
+}
+
+.pageShell :global(.arc-form-section-fields) > :not(:global(.ant-form-item)),
+.pageShell :global(.arc-form-section-fields) > :global(.ant-form-item:has(textarea)),
+.pageShell :global(.arc-form-section-fields) > :global(.ant-form-item:has(.ant-picker-range)),
+.pageShell :global(.arc-form-section-fields) > :global(.ant-form-item:has(.ant-select-multiple)),
+.pageShell :global(.arc-form-section-fields) > :global(.ant-form-item:has([data-inline-controls])),
+.pageShell :global(.arc-form-section-fields) > :global(.ant-form-item:has([contenteditable="true"])),
+.pageShell :global(.arc-form-section-fields) > :global(.ant-form-item:has(input[type="file"])),
+.pageShell :global(.arc-form-section-fields) > :global(.ant-form-item[data-wide]) {
+  grid-column: 1 / -1;
+}
+
+.pageShell :global(.arc-form-section-fields) > div:has(> :global(.ant-form-item)) {
+  grid-column: auto;
+  min-width: 0;
+}
+
+.pageShell :global(.arc-form-section-fields) > div > :global(.ant-form-item) {
+  margin-bottom: 0;
+}
+
+.pageShell :global(.arc-form-section-fields) > :global(.ant-btn:not(.ant-btn-block)),
+.pageShell :global(.arc-form-section-fields) > :global([data-rental-arc-button]:not(.ant-btn-block)) {
+  justify-self: start;
+}
+
+/* 嵌套动态条目子卡（Form.List 内部 FormSection） */
+.pageShell :global(.arc-form-section .arc-form-section) {
+  border-radius: var(--rental-ui-radius-button, 8px);
+  border-color: var(--border);
+  background: color-mix(in oklab, var(--background) 52%, var(--surface));
+  box-shadow: none;
+}
+
+.pageShell :global(.arc-form-section .arc-form-section) > :global(.arc-form-section-heading) {
+  padding: 10px 16px;
+  border-radius: var(--rental-ui-radius-button, 8px) var(--rental-ui-radius-button, 8px) 0 0;
+  border-bottom: 1px dashed var(--border);
+  background: transparent;
+}
+
+.pageShell :global(.arc-form-section .arc-form-section) > :global(.arc-form-section-heading h3) {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.pageShell :global(.arc-form-section .arc-form-section) > :global(.arc-form-section-fields) {
+  padding: 14px 16px 16px;
+  gap: 12px 16px;
+}
+
+@media (max-width: 860px) {
+  .pageShell :global(.arc-form-section) > :global(.arc-form-section-fields) {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px 16px 16px;
+  }
+}

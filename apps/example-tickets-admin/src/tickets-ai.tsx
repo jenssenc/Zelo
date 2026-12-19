@@ -1,11 +1,15 @@
 /** 工单宿主显式选择的AI状态视图；不自动创建任务、批准或执行，状态不能充当授权。 */
 import { useQuery } from "@tanstack/react-query";
+import { corePageKey } from "@rental-os/core-contracts";
 import { TicketDetailPage } from "@rental-os/example-tickets-core/admin";
 import { TICKETS_HTTP } from "@rental-os/example-tickets-core/http";
 import { Alert, ListSection, QueryState, useCorePageHost, useCoreRequest, useLocale } from "@rental-os/platform-admin/core";
+import { useAdminRuntime } from "@rental-os/platform-admin/runtime";
 import { ActionButton } from "@rental-os/platform-admin/ui";
 import type { TicketAiRouteState } from "@rental-os/example-tickets-core";
 import { TicketsAiTask } from "./tickets-ai-task";
+import { ticketsAgentTaskSource } from "./tickets-agent-task-source";
+import { captureTicketsTaskChange } from "./tickets-task-changes";
 
 const names = {
   unconfigured: ["未配置", "Not configured"], denied: ["当前无权使用", "Access denied"],
@@ -62,7 +66,9 @@ export function TicketAiPanel({ ticketId, ticketRevision }: { ticketId: string; 
 }
 
 export function TicketsAiDetailPage() {
-  const ticketId = useCorePageHost().params?.ticketId;
+  const host = useCorePageHost(), runtime = useAdminRuntime(), ticketId = host.params?.ticketId;
   if (!ticketId) throw new Error("工单详情需要已登记的ticketId");
-  return <TicketDetailPage ticketId={ticketId} extension={TicketAiPanel} />;
+  const nativeTasks = host.pages.get(corePageKey(ticketsAgentTaskSource.coreId, ticketsAgentTaskSource.pageId))?.definition.purpose === "original_read";
+  return <TicketDetailPage ticketId={ticketId} extension={TicketAiPanel}
+    captureConfirmedChange={nativeTasks ? () => captureTicketsTaskChange(runtime, runtime.currentSessionSignal()) : undefined} />;
 }

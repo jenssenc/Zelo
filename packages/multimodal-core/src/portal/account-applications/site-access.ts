@@ -2,10 +2,13 @@
 import { PlatformCoreAccess, type PlatformCoreTermPolicy, type PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import type { CoreDeploymentAvailability } from "@rental-os/core-host";
 import { MULTIMODAL_CORE_ID, MultimodalError } from "../../contracts";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import { readMultimodalPlatformFact } from "../../platform-facts";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import { createAccountSiteHandlers, type IntakeHost } from "./site";
 
 type Address={ip?:string;socket?:{remoteAddress?:string}};
+type SiteAccessTenantRow={id:string;status:string};
+type SiteAccessGrantRow={tenantId:string;coreId:string;state:string;revision:string;operationId:string};
 type Scope<Tx extends PlatformCoreTransaction & MultimodalSqlTransaction,Request extends Address>=
   Pick<IntakeHost<Tx,Request>,"verify"|"limits"|"database">&{
     term:PlatformCoreTermPolicy<Tx>;
@@ -24,13 +27,10 @@ export function createAccountSiteAccess<Tx extends PlatformCoreTransaction & Mul
     requireNewBusiness:(tx,tenantId)=>access.requireNewBusiness(tx,tenantId),
     async currentIn(tx,tenantId) {
       if("$transaction" in tx)throw deny();
-      const tenants=await tx.$queryRaw<{id:string;status:string}[]>`SELECT id,status FROM Tenant
-        WHERE id=${tenantId} LOCK IN SHARE MODE`;
+      const tenants=await readMultimodalPlatformFact<SiteAccessTenantRow[]>(tx,"portal.account_tenant",[tenantId]);
       if(tenants.length!==1 || tenants[0].id!==tenantId || tenants[0].status.toLowerCase()!=="active")throw deny();
-      const grants=await tx.$queryRaw<{state:string;revision:bigint|number;operationId:string}[]>`
-        SELECT state,revision,operation_id AS operationId FROM platform_tenant_core_grants
-        WHERE tenant_id=${tenantId} AND core_id=${MULTIMODAL_CORE_ID} LOCK IN SHARE MODE`;
-      if(grants.length!==1 || grants[0].state!=="enabled")throw deny();
+      const grants=await readMultimodalPlatformFact<SiteAccessGrantRow[]>(tx,"portal.account_grant",[tenantId]);
+      if(grants.length!==1 || grants[0].tenantId!==tenantId || grants[0].coreId!==MULTIMODAL_CORE_ID || grants[0].state!=="enabled")throw deny();
       // 部署完整性只在同一事务内复用。每次仍核对实时准入和绑定版本。
       let available=current.get(tx);
       if(!available) {
@@ -41,7 +41,7 @@ export function createAccountSiteAccess<Tx extends PlatformCoreTransaction & Mul
       await access.requireBusinessAdmission(tx,MULTIMODAL_CORE_ID);
       const binding=await access.binding(tx,{tenantId,coreId:MULTIMODAL_CORE_ID});
       if(!binding)throw deny();
-      return {binding,grant:{...grants[0],tenantId,coreId:MULTIMODAL_CORE_ID,revision:Number(grants[0].revision)}};
+      return {binding,grant:{...grants[0],revision:Number(grants[0].revision)}};
     }
   },service);
 }

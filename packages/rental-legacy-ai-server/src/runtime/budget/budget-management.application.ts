@@ -24,7 +24,7 @@ import { AiScopeRepository } from '../ai-scope.repository';
 import { GatewayPricingRecordManagement } from './prisma-gateway-pricing-records';
 import { beginTenantModelConfigurationTransaction, createTenantModelConfigurationTransactions,
   type TenantModelConfigurationTransactions } from '../tenant-model-config-transactions';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 
 const code = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);

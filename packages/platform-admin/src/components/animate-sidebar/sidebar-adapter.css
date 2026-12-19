@@ -1,33 +1,47 @@
 /* One theme-aware surface behind the sidebar and rounded workspace. */
-:root { --rental-sidebar-surface: oklch(0.985 0 0); }
-:root[data-theme="dark"] { --rental-sidebar-surface: oklch(0.205 0 0); }
+:root { --rental-sidebar-surface: var(--ux-sidebar, var(--surface-muted)); }
 .native-admin-shell { background: var(--rental-sidebar-surface); }
 .rental-sidebar-colors { --sidebar: var(--rental-sidebar-surface); }
-/* The same header controls can follow either host palette without changing its frame. */
+/* Resolve before the sidebar's local component variables shadow the root palette. */
 :root:has(.app-frame-stage[data-reference-sidebar]) {
+  --rental-shell-panel: var(--surface);
   --rental-shell-foreground: var(--foreground);
-  --rental-shell-secondary: var(--text-secondary);
+  --rental-shell-secondary: var(--ux-body);
   --rental-shell-muted: var(--text-muted);
   --rental-shell-border: var(--border);
-  --rental-shell-field: var(--background);
-  --rental-shell-selected-icon: var(--foreground);
-  --rental-shell-hover: color-mix(in oklab, var(--foreground) 4.5%, transparent);
+  --rental-shell-field: var(--surface);
+  --rental-shell-selected-icon: var(--rental-sidebar-selected-ink);
+  --rental-shell-hover: var(--ux-hover);
 }
-/* Keep the native collapse hit target; the rounded workspace owns the visible edge. */
-.rental-sidebar-colors [data-sidebar="rail"]::after { display: none; }
+/* Keep the rounded workspace edge clean at rest; reveal a subtle neutral grip line on hover/focus/drag for resizing. */
+.rental-sidebar-colors [data-sidebar="rail"] { touch-action: none; }
+.rental-sidebar-colors [data-sidebar="rail"]::after {
+  display: block;
+  inset-block: 14px;
+  width: 2px;
+  border-radius: var(--rental-ui-radius-pill);
+  background: transparent;
+  transition: background-color 150ms ease;
+}
+.native-admin-shell [data-slot="sidebar"][data-state="expanded"] [data-sidebar="rail"] { cursor: col-resize; }
+.native-admin-shell [data-slot="sidebar"][data-state="expanded"] [data-sidebar="rail"]:is(:hover, :focus-visible, [data-resizing])::after {
+  background: color-mix(in oklab, var(--rental-shell-foreground) 22%, transparent);
+}
+.app-frame-stage[data-sidebar-resizing] { user-select: none; cursor: col-resize; }
 /* Brand/search and mode controls stay outside the menu's only scroll region. */
 .rental-sidebar-colors :is([data-sidebar="header"], [data-sidebar="footer"], .operator-mode-switch) { flex-shrink: 0; }
 /* Remove inherited prose-list margin; the footer's native inset owns bottom spacing. */
 .rental-sidebar-colors [data-sidebar="footer"] > [data-sidebar="menu"] { margin-block: 0; }
 /* The native menu content is the only scroll owner; theme its platform chrome here. */
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors [data-sidebar="content"] {
-  --rental-sidebar-scrollbar-thumb: color-mix(in oklab, var(--rental-shell-foreground) 42%, var(--rental-sidebar-surface));
-  --rental-sidebar-scrollbar-hover: color-mix(in oklab, var(--rental-shell-foreground) 55%, var(--rental-sidebar-surface));
+  --rental-sidebar-scrollbar-thumb: transparent;
+  --rental-sidebar-scrollbar-hover: color-mix(in oklab, var(--rental-shell-foreground) 38%, var(--rental-sidebar-surface));
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--rental-sidebar-scrollbar-thumb) transparent;
+  &:is(:hover, :focus-within) { --rental-sidebar-scrollbar-thumb: color-mix(in srgb,var(--rental-shell-muted) 28%,transparent); }
 }
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors [data-sidebar="content"]::-webkit-scrollbar { display: block; width: 6px; height: 6px; background: transparent; }
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors [data-sidebar="content"]::-webkit-scrollbar-track { background: transparent; }
@@ -61,10 +75,10 @@
 .rental-sidebar-colors [data-sidebar="brand-mark"][data-brand-unframed] img { width: var(--rental-shell-platform-mark-size); height: var(--rental-shell-platform-mark-size); max-width: 100%; max-height: 100%; border-radius: 0; background: transparent; filter: none; }
 .rental-sidebar-colors [data-sidebar="workspace-icon"] { border-radius: var(--rental-ui-radius-sm); }
 
-/* Resolve neutral sidebar selection before the reference palette shadows --foreground locally. */
+/* Accent only marks actions, icons and the small current-page indicator. */
 :root {
-  --rental-sidebar-selected-bg: color-mix(in oklab, var(--foreground) 7%, transparent);
-  --rental-sidebar-selected-ink: var(--foreground);
+  --rental-sidebar-selected-bg: var(--ux-selected);
+  --rental-sidebar-selected-ink: #225ed5;
   /* 经营空间切换弹窗表面与选中态语义，保持中性克制层级。 */
   --rental-workspace-popup-bg: var(--surface-raised, #ffffff);
   --rental-workspace-popup-border: var(--border, oklch(92% 0 0));
@@ -72,47 +86,22 @@
   --rental-workspace-popup-shadow: 0 12px 32px -6px oklch(0% 0 0 / .12), 0 4px 12px -2px oklch(0% 0 0 / .06);
   --rental-workspace-tile-bg: var(--surface-muted, oklch(97% 0 0));
   --rental-workspace-tile-border: var(--border-subtle, oklch(93% 0 0));
-  --rental-workspace-option-active-bg: color-mix(in oklab, var(--foreground) 5.5%, var(--surface-raised, #ffffff));
+  --rental-workspace-option-active-bg: var(--ux-selected);
   --rental-workspace-option-active-border: var(--border, oklch(90% 0 0));
 }
 :root[data-theme="dark"] {
-  --rental-sidebar-selected-bg: color-mix(in oklab, var(--foreground) 8%, transparent);
-  --rental-sidebar-selected-ink: var(--foreground);
+  --rental-sidebar-selected-ink: #93bcff;
   --rental-workspace-popup-bg: var(--surface-raised, oklch(24% 0 0));
   --rental-workspace-popup-border: var(--border-strong, oklch(34% 0 0));
   --rental-workspace-popup-divider: var(--border, oklch(29% 0 0));
   --rental-workspace-popup-shadow: 0 16px 36px -6px oklch(0% 0 0 / .48), 0 4px 12px -2px oklch(0% 0 0 / .30);
   --rental-workspace-tile-bg: color-mix(in oklab, var(--surface-muted, oklch(28% 0 0)) 85%, var(--surface-raised, oklch(24% 0 0)));
   --rental-workspace-tile-border: var(--border, oklch(31% 0 0));
-  --rental-workspace-option-active-bg: color-mix(in oklab, var(--foreground) 9%, var(--surface-raised, oklch(24% 0 0)));
   --rental-workspace-option-active-border: var(--border-strong, oklch(36% 0 0));
 }
 .rental-sidebar-colors { --sidebar-ring: var(--rental-sidebar-selected-bg); }
-/* UIArc screen-shell palette, measured at /components/screens/metrics-dashboard/frame.
- * Resolve foundation colors at the root before the native sidebar shadows them.
- * The tenant host also scopes its body portals; other consumers keep their palette. */
-:root:has(.app-frame-stage[data-tenant-console]) {
-  --rental-sidebar-surface: color-mix(in oklab, var(--surface-muted) 72%, var(--background));
-  --rental-shell-panel: var(--background);
-  --rental-shell-foreground: var(--foreground);
-  --rental-shell-secondary: var(--text-secondary);
-  --rental-shell-muted: var(--text-muted);
-  --rental-shell-border: var(--border);
-  --rental-shell-field: var(--background);
-  --rental-shell-selected-icon: oklch(33% 0 0);
-  --rental-shell-hover: color-mix(in oklab, var(--foreground) 4.5%, transparent);
-  --rental-sidebar-selected-bg: color-mix(in oklab, var(--foreground) 7%, transparent);
-  --rental-sidebar-selected-ink: var(--foreground);
-}
-:root[data-theme="dark"]:has(.app-frame-stage[data-tenant-console]) {
-  --rental-sidebar-surface: var(--background);
-  --rental-shell-panel: var(--surface);
-  --rental-shell-field: color-mix(in oklab, var(--surface) 70%, var(--background));
-  --rental-shell-selected-icon: oklch(80% 0 0);
-  --rental-shell-hover: color-mix(in oklab, var(--foreground) 5%, transparent);
-  --rental-sidebar-selected-bg: color-mix(in oklab, var(--foreground) 8%, transparent);
-}
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors {
+/* Share the palette with the SaaS frame and all portal menus. Keep shell sizes independent. */
+:root:has(.app-frame-stage[data-reference-sidebar]) .rental-sidebar-colors {
   --sidebar: var(--rental-sidebar-surface);
   --sidebar-foreground: var(--rental-shell-secondary);
   --sidebar-primary: var(--rental-shell-selected-icon);
@@ -124,19 +113,19 @@
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors [data-sidebar="group-label"] {
   color: var(--rental-shell-muted);
 }
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]) {
+:root:has(.app-frame-stage[data-tenant-console]) :is(.tenant-menu-section, .rental-sidebar-navigation) :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]) {
   color: var(--rental-shell-secondary);
 }
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]):is([data-active], :hover, :focus-visible) {
+:root:has(.app-frame-stage[data-tenant-console]) :is(.tenant-menu-section, .rental-sidebar-navigation) :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]):is([data-active], :hover, :focus-visible) {
   color: var(--rental-shell-foreground);
 }
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation [data-sidebar="menu-button"] > :is(svg, .rental-animated-icon) {
+:root:has(.app-frame-stage[data-tenant-console]) :is(.tenant-menu-section, .rental-sidebar-navigation) [data-sidebar="menu-button"] > :is(svg, .rental-animated-icon) {
   color: var(--rental-shell-muted);
 }
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation [data-sidebar="menu-button"]:is(:hover, :focus-visible) > :is(svg, .rental-animated-icon) {
+:root:has(.app-frame-stage[data-tenant-console]) :is(.tenant-menu-section, .rental-sidebar-navigation) [data-sidebar="menu-button"]:is(:hover, :focus-visible) > :is(svg, .rental-animated-icon) {
   color: var(--rental-shell-foreground);
 }
-:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-navigation [data-sidebar="menu-button"][data-active] > :is(svg, .rental-animated-icon) {
+:root:has(.app-frame-stage[data-tenant-console]) :is(.tenant-menu-section, .rental-sidebar-navigation) [data-sidebar="menu-button"][data-active] > :is(svg, .rental-animated-icon) {
   color: var(--rental-shell-selected-icon);
 }
 :root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors [data-sidebar="input"] {
@@ -172,6 +161,18 @@
 
 /* Two independent controls share the top row; long names surrender width first. */
 .rental-sidebar-top-row { position: relative; display: flex; align-items: center; gap: var(--space-1); height: var(--rental-shell-top-row-height); min-width: 0; flex-shrink: 0; }
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors .rental-sidebar-top-row::after {
+  content: "";
+  position: absolute;
+  inset-inline: calc(-1 * var(--space-2));
+  inset-block-end: 0;
+  border-block-end: 1px solid var(--rental-shell-border);
+  pointer-events: none;
+}
+/* The header rule sits within the shared 52px track. */
+.app-frame-stage[data-tenant-console][data-reference-sidebar] .native-workspace-context.workspace-header {
+  box-shadow: inset 0 -1px var(--rental-shell-border);
+}
 .rental-sidebar-workspace { flex: 0 1 auto; min-width: 0; max-width: calc(100% - var(--rental-shell-trigger-size) - var(--space-1)); }
 .rental-sidebar-top-row .rental-workspace-menu { width: auto; max-width: 100%; margin: 0; }
 .rental-sidebar-colors .rental-workspace-trigger {
@@ -201,6 +202,126 @@
 .rental-sidebar-colors [data-sidebar="trigger"].rental-sidebar-top-trigger:hover { background: var(--rental-shell-hover); color: var(--rental-shell-foreground); }
 .rental-sidebar-colors :is(.rental-sidebar-top-trigger, .rental-workspace-trigger):focus-visible { outline: 2px solid var(--rental-shell-selected-icon); outline-offset: -2px; }
 .rental-sidebar-colors .rental-workspace-trigger[role="group"]:is(:hover, :active) { background: transparent; }
+/* Keep the current business visible when its navigation groups are closed. */
+.rental-sidebar-colors .business-space-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 10px;
+  min-height: 52px;
+  color: var(--text-muted);
+  font-size: var(--rental-typography-meta-size);
+}
+[data-collapsible="icon"] .business-space-loading > span:last-child { display: none; }
+.rental-sidebar-colors [data-sidebar="menu"].business-space-menu {
+  margin-block: 1px clamp(6px, 1.1vh, 12px);
+  padding-block-start: clamp(9px, 1.5vh, 16px);
+  border-block-start: 1px solid var(--rental-shell-border);
+}
+.rental-sidebar-colors [data-sidebar="menu-button"].business-space-trigger {
+  height: 48px;
+  padding: 5px 9px;
+  gap: 10px;
+  background: var(--rental-shell-field);
+  border: 1px solid var(--rental-shell-border);
+  border-radius: var(--rental-ui-radius-button, 8px);
+}
+.rental-sidebar-colors button.business-space-trigger:is(:hover, [aria-expanded="true"]) {
+  border-color: color-mix(in oklab, var(--rental-shell-secondary) 25%, var(--rental-shell-border));
+  background: var(--rental-workspace-popup-bg);
+}
+.rental-sidebar-colors .business-space-trigger:focus-visible {
+  outline: 2px solid var(--rental-shell-selected-icon);
+  outline-offset: -2px;
+}
+.rental-sidebar-colors .business-space-trigger[role="group"] { cursor: default; }
+.rental-sidebar-colors .business-space-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--rental-ui-radius-button, 8px);
+  color: var(--rental-shell-foreground);
+  background: var(--rental-shell-hover);
+}
+.rental-sidebar-colors .business-space-mark .rental-animated-icon { font-size: 18px; }
+.rental-sidebar-colors .business-space-copy { display: grid; text-align: start; min-width: 0; flex: 1; }
+.rental-sidebar-colors .business-space-copy > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rental-sidebar-colors .business-space-copy strong { color: var(--rental-shell-foreground); font-size: 14px; line-height: 19px; font-weight: 600; }
+.rental-sidebar-colors .business-space-copy small { color: var(--text-secondary); font-size: 12px; line-height: 16px; }
+.rental-sidebar-colors .business-space-trigger > svg { width: 15px; height: 15px; flex: none; }
+.rental-sidebar-colors [data-sidebar="menu-button"].business-space-trigger:has(.business-space-copy[data-inline]) {
+  height: 40px;
+  gap: 8px;
+  padding-inline: 7px 9px;
+}
+.rental-sidebar-colors .business-space-copy[data-inline] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.rental-sidebar-colors .business-space-copy[data-inline] small {
+  max-width: 80px;
+  color: var(--text-muted);
+}
+.rental-sidebar-colors [data-slot="dropdown-menu-content"].business-space-popup {
+  width: 228px;
+  max-width: min(var(--available-width, 100vw), calc(100vw - 24px));
+  min-width: 0;
+  padding: 0;
+  background: var(--rental-workspace-popup-bg);
+  color: var(--rental-shell-foreground);
+  border: 1px solid var(--rental-workspace-popup-border);
+  border-radius: var(--rental-ui-radius-container, 12px);
+  box-shadow: var(--rental-workspace-popup-shadow);
+  --tw-ring-shadow: 0 0 #0000;
+}
+.rental-sidebar-colors .business-space-popup::before { display: none; }
+.rental-sidebar-colors [data-slot="dropdown-menu-content"].business-space-popup:has([data-split]) { width: 456px; }
+.business-space-columns { display: grid; grid-template-columns: minmax(0, 1fr); }
+.business-space-columns[data-split] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.rental-sidebar-colors [data-slot="dropdown-menu-content"].business-space-popup[data-mobile] { width: var(--anchor-width); }
+.business-space-columns [data-column] {
+  min-width: 0;
+  max-height: min(396px, calc(var(--available-height, 100dvh) - 4px));
+  padding: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.business-space-columns[data-split] [data-column="workspace"] { border-inline-start: 1px solid var(--rental-workspace-popup-divider); }
+.business-space-columns .business-space-heading {
+  padding: 6px 10px 8px;
+  color: var(--rental-shell-muted);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.business-space-columns .business-space-row,
+.business-space-columns .business-space-back {
+  display: flex;
+  gap: 9px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: var(--rental-ui-radius-button, 8px);
+  font-size: 14px;
+  color: var(--rental-shell-secondary);
+  cursor: pointer;
+}
+.business-space-columns .business-space-row[aria-current="true"] { color: var(--rental-shell-foreground); font-weight: 600; }
+.business-space-columns .business-space-row[data-preview] { background: var(--rental-shell-hover); }
+.business-space-columns :is(.business-space-row, .business-space-back):is([data-highlighted], :focus-visible) {
+  color: var(--rental-shell-foreground);
+  background: var(--rental-workspace-option-active-bg);
+}
+.business-space-columns .business-space-name { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.business-space-columns .business-space-row .business-space-mark { background: none; box-shadow: none; width: 24px; color: inherit; }
+.business-space-columns [data-column="workspace"] .business-space-mark .rental-animated-icon { font-size: 20px; }
+.business-space-columns .business-space-row > svg { width: 15px; height: 15px; color: inherit; }
+.business-space-columns .business-space-row .business-space-next { color: var(--rental-shell-muted); }
+@media (pointer: coarse) {
+  .business-space-columns :is(.business-space-row, .business-space-back) { min-height: 44px; }
+}
 /* 经营空间切换弹窗：实底浮层、细描边与双行品类层级，禁用原生半透明磨砂透底。 */
 .rental-sidebar-colors .rental-workspace-popup {
   width: max(var(--anchor-width, 0px), 232px);
@@ -219,6 +340,10 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+.rental-sidebar-colors .rental-workspace-popup-group + .rental-workspace-popup-group {
+  margin-top: 8px;
+  padding-top: 4px;
 }
 .rental-sidebar-colors .rental-workspace-popup-header {
   display: flex;
@@ -353,7 +478,7 @@
 .native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .rental-sidebar-rail-trigger { inset-inline-start: calc((var(--rental-sidebar-collapsed-width) - var(--space-4) - var(--rental-shell-trigger-size)) / 2); }
 .native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .rental-sidebar-top-row:has(.rental-sidebar-rail-trigger:is(:hover, :focus-visible)) [data-sidebar="brand-mark"] { opacity: 0; }
 .native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .rental-sidebar-rail-trigger:is(:hover, :focus-visible) > svg { opacity: 1; }
-/* Search keeps its row in both widths, so the first menu does not jump when the rail closes. */
+/* Search remains available to administrative shells that provide it. */
 .rental-sidebar-search-row { position: relative; flex: none; height: var(--rental-control-height-toolbar); min-width: 0; }
 .rental-sidebar-search-input { height: 100%; transition: opacity var(--rental-sidebar-label-duration, 150ms) var(--rental-sidebar-label-easing, cubic-bezier(.22,1,.36,1)); }
 .rental-sidebar-search-trigger { position: absolute; inset-block: 0; inset-inline-start: 0; display: grid; place-items: center; width: var(--rental-shell-trigger-size); padding: 0; border: 1px solid var(--rental-shell-border); border-radius: var(--rental-ui-radius-input); background: var(--rental-shell-field); color: var(--rental-shell-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--rental-sidebar-label-duration, 150ms) var(--rental-sidebar-label-easing, cubic-bezier(.22,1,.36,1)); }
@@ -379,7 +504,46 @@
 html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sidebar-submenu-content, .rental-sidebar-rail-trigger > svg, .rental-sidebar-top-trigger, .rental-sidebar-group-chevron, .rental-workspace-chevron, .rental-workspace-option, .rental-workspace-option-icon) { transition-duration: 0s; transition-delay: 0s; }
 /* Chinese labels use the shared control height and one compact spacing rhythm. */
 .rental-sidebar-colors [data-sidebar="content"] { gap: var(--rental-sidebar-menu-gap); }
-.rental-sidebar-colors [data-sidebar="menu"] { gap: var(--rental-sidebar-menu-gap); }
+/* Highlight only wraps the selected group. Section rhythm cannot depend on that wrapper. */
+.rental-sidebar-colors .tenant-menu-section [data-sidebar="group"]:has(> .rental-sidebar-section-heading) {
+  padding-block: 0;
+}
+.rental-sidebar-colors .tenant-menu-section:not([hidden]) ~ .tenant-menu-section {
+  padding-block-start: var(--space-2);
+}
+.rental-sidebar-colors .rental-sidebar-section-heading {
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--rental-typography-meta-size);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.rental-sidebar-colors .rental-sidebar-section-heading > span {
+  display: inline-flex;
+  flex: none;
+  pointer-events: none;
+}
+.rental-sidebar-colors .rental-sidebar-section-heading svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.7;
+}
+.rental-sidebar-colors :is(.tenant-primary-navigation, .tenant-business-navigation) [data-sidebar="menu-badge"] {
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+}
+.rental-sidebar-colors .tenant-primary-navigation [data-sidebar="menu-badge"] {
+  padding-inline: var(--space-1);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  border-radius: var(--rental-ui-radius-pill);
+}
+.rental-sidebar-colors .tenant-primary-navigation [data-sidebar="menu-item"]:has([data-sidebar="menu-badge"]) [data-sidebar="menu-button"] {
+  padding-inline-end: calc(var(--rental-control-height-toolbar) + var(--space-1));
+}
+/* 菜单的组间距由 SidebarGroup 的 padding 与 content gap 管理，不叠加正文 ul 的底边距。 */
+.rental-sidebar-colors [data-sidebar="menu"] { margin-block: 0; gap: var(--rental-sidebar-menu-gap); }
 .rental-sidebar-colors [data-sidebar="group-label"] { height: var(--rental-sidebar-group-label-height); }
 .app-frame-stage[data-reference-sidebar] .rental-sidebar-colors [data-sidebar="group-label"] { transition-property: margin-top, opacity; transition-duration: var(--animate-ui-sidebar-duration), var(--rental-sidebar-label-duration); transition-timing-function: var(--animate-ui-sidebar-easing), var(--rental-sidebar-label-easing); }
 .app-frame-stage[data-reference-sidebar] .rental-sidebar-colors [data-sidebar="menu-button"] > :is(span:not(.rental-animated-icon), div:not([data-slot="avatar"])) { transition: opacity var(--rental-sidebar-label-duration) var(--rental-sidebar-label-easing); }
@@ -423,21 +587,106 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
 .rental-sidebar-sub-highlight { translate: -1px; }
 .rental-sidebar-colors :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] {
   background-color: transparent;
-  color: var(--rental-sidebar-selected-ink);
+  color: var(--rental-shell-foreground);
 }
 .rental-sidebar-colors :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active] > svg { color: inherit; }
+
+/* Pin the tenant rhythm independently of viewport height. */
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors {
+  --nav-inset: 14px;
+  --nav-section-gap: 16px;
+  --nav-row-gap: 2px;
+  --nav-label-gap: 4px;
+}
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors:not([data-collapsible="icon"] *) {
+  & [data-sidebar="header"] { gap: 0; }
+  & .rental-sidebar-top-row { padding-inline: 2px 6px; }
+  & .rental-sidebar-workspace { flex: 1; }
+  & .rental-workspace-trigger { width: 100%; gap: 10px; padding-inline: 12px 0; }
+  & .rental-workspace-identity { gap: 0; }
+  & .rental-workspace-tenant-name { font-size: 17px; line-height: 21px; letter-spacing: -.025em; font-weight: 650; }
+  & .rental-workspace-name { color: var(--text-secondary); line-height: 16px; }
+  & .rental-sidebar-top-trigger {
+    border: 1px solid var(--rental-shell-border);
+    background: var(--rental-shell-field);
+    border-radius: var(--rental-ui-radius-button);
+    box-shadow: 0 1px 2px oklch(0% 0 0 / .035);
+  }
+  & [data-sidebar="content"] { padding-block: clamp(6px, calc(4vh - 23px), 16px) var(--space-1); gap: 0; }
+  & .tenant-menu-section:not([hidden]) ~ .tenant-menu-section { padding-block-start: var(--nav-section-gap); }
+  & .tenant-menu-section.tenant-business-navigation:has(:is(.business-space-menu, .business-space-loading)) { padding-block-start: var(--nav-section-gap); }
+  & .tenant-menu-section [data-sidebar="group"] { padding-inline: var(--nav-inset) calc(var(--nav-inset) - 8px); }
+  & .rental-sidebar-section-heading {
+    padding-inline: 9px 11px;
+    margin-block-end: var(--nav-label-gap);
+    letter-spacing: .035em;
+    font-weight: 500;
+    color: color-mix(in oklab, var(--text-muted) 70%, var(--text-secondary));
+  }
+  & .rental-sidebar-section-heading > span { opacity: .84; }
+  & .tenant-menu-section [data-sidebar="menu"] { gap: var(--nav-row-gap); }
+  & .tenant-menu-section [data-sidebar="menu-button"][data-size="default"] {
+    padding-inline-start: 10px;
+    gap: 10px;
+    font-size: 14px;
+    letter-spacing: .01em;
+    font-weight: 400;
+  }
+  & .tenant-menu-section [data-sidebar="menu-button"][data-active] { font-weight: 600; }
+  & .tenant-primary-navigation [data-sidebar="menu-badge"] {
+    min-width: 20px;
+    height: 18px;
+    right: 8px;
+    background: var(--rental-workspace-option-active-bg);
+    color: var(--rental-shell-secondary);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  & .rental-sidebar-group-chevron { margin-inline-end: 2px; color: var(--text-muted); width: 14px; height: 14px; }
+  & .rental-sidebar-submenu-content { width: calc(var(--rental-sidebar-expanded-width) - 2 * var(--nav-inset)); max-width: 100%; }
+  & [data-sidebar="menu-sub"] { margin-inline: 19px 0; padding-inline: 10px 0; }
+  & [data-sidebar="menu-sub-button"] { padding-inline-start: 10px; }
+  & .rental-sidebar-route-highlight {
+    box-shadow: none;
+  }
+  & [data-sidebar="footer"] { padding: 0 var(--nav-inset); gap: 0; }
+  & [data-sidebar="footer"] > [data-sidebar="menu"] { border-top: 1px solid var(--rental-shell-border); padding-block: 11px 12px; }
+  & [data-sidebar="menu-button"].rental-account-trigger { padding-inline: 8px; gap: 10px; }
+  & .rental-account-trigger > [data-slot="avatar"] { width: 33px; height: 33px; border-radius: 50%; overflow: hidden; }
+  & .rental-account-trigger > div > span:first-child { font-size: 13px; line-height: 18px; font-weight: 550; }
+  & .rental-account-trigger > div > span:last-child { font-size: 11px; line-height: 15px; color: var(--rental-shell-muted); }
+  & .rental-account-trigger > .rental-account-chevron { width: 16px; height: 16px; stroke-width: 2.5; }
+  & .rental-account-trigger:is(:hover,:focus-visible,[data-popup-open]) > .rental-account-chevron { color: var(--rental-sidebar-selected-ink); }
+  & .platform-version-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 5px 0;
+    border-block-start: 1px solid var(--rental-shell-border);
+    color: var(--text-muted);
+    font-size: 11px;
+    gap: 8px;
+  }
+  & .platform-version-footer > div { gap: 4px; }
+  & .platform-version-base { flex: none; }
+}
+.rental-sidebar-colors .rental-account-menu { width: min(260px, var(--available-width)); max-width: calc(100vw - var(--space-6)); background: var(--rental-workspace-popup-bg); }
 
 .native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] [data-sidebar="group-label"] { margin-top: calc(-1 * var(--rental-sidebar-group-label-height)); }
 /* Row width follows the moving sidebar and settles at the native 32px target. */
 .native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .rental-sidebar-route-target { width: 100%; }
+.native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .business-space-trigger {
+  height: var(--rental-sidebar-menu-height);
+  border: 0;
+}
 /* Center the icon within the rail's remaining width after its two outer insets. */
-.native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .rental-sidebar-navigation [data-sidebar="menu-button"] {
+.native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] :is(.tenant-menu-section, .rental-sidebar-navigation) [data-sidebar="menu-button"] {
   width: 100% !important;
   justify-content: flex-start;
   column-gap: 0;
   padding-inline: calc((var(--rental-sidebar-collapsed-width) - var(--space-4) - var(--rental-sidebar-icon-size)) / 2) !important;
 }
-.native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .rental-sidebar-navigation [data-sidebar="menu-button"] > span:not(.rental-animated-icon) { position: absolute; inset-inline-start: 40px; width: calc(var(--rental-sidebar-expanded-width) - 72px); }
+.native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] :is(.tenant-menu-section, .rental-sidebar-navigation) [data-sidebar="menu-button"] > span:not(.rental-animated-icon) { position: absolute; inset-inline-start: 40px; width: calc(var(--rental-sidebar-expanded-width) - 72px); }
 .native-admin-shell [data-slot="sidebar"][data-collapsible="icon"] .rental-sidebar-group-chevron { position: absolute; inset-inline-end: 8px; }
 .rental-sidebar-colors [data-slot="dropdown-menu-content"].rental-sidebar-submenu {
   width: max-content;
@@ -445,3 +694,64 @@ html[data-reduced-motion="true"] :is(.rental-sidebar-submenu-motion, .rental-sid
   max-width: var(--available-width);
 }
 .rental-sidebar-submenu [data-slot="dropdown-menu-item"] { min-height: var(--rental-sidebar-menu-height); justify-content: space-between; }
+
+/* Standard brand lockup is shared by the two admin frames. */
+:root:has(.app-frame-stage[data-reference-sidebar]) .rental-sidebar-colors {
+  & [data-sidebar="brand-mark"][data-platform-logo] {
+    background: var(--ux-brand-tile);
+    border-radius: 11px; width: 35px; height: 35px; flex: none;
+    box-shadow: var(--ux-brand-shadow);
+  }
+  & [data-platform-logo] img { width: 29px; height: 29px; }
+  & .tenant-wordmark { display: block; height: 25px; width: auto; max-width: 100%; margin: -3px 0 -1px -1px; }
+  & .rental-workspace-tenant-name:has(.tenant-wordmark) { line-height: 24px; overflow: visible; }
+  & .rental-workspace-name { font-size: 11px; line-height: 15px; font-weight: 500; color: var(--rental-shell-muted); }
+}
+/* Tenant shell owns spacing and selection, including the mobile drawer. */
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors {
+  & .tenant-menu-section [data-sidebar="menu-button"][data-size="default"]:not(.business-space-trigger) { height: 34px; }
+  & .tenant-menu-section [data-sidebar="menu-sub-button"] { height: 32px; font-size: 13px; }
+  & .tenant-menu-section :is([data-sidebar="menu-button"],[data-sidebar="menu-sub-button"])[data-active] {
+    color: var(--rental-shell-foreground); font-weight: 600;
+  }
+  & [data-sidebar="menu-sub-item"]:has([data-active])::before {
+    content: ""; position: absolute; inset-inline-start: -12px; inset-block-start: calc(50% - 7px);
+    height: 14px; width: 3px; border-radius: 2px; background: var(--rental-sidebar-selected-ink);
+  }
+  & .tenant-primary-navigation [data-sidebar="menu-badge"] { color: var(--rental-sidebar-selected-ink); background: var(--rental-sidebar-selected-bg); }
+  & [data-sidebar="menu"].business-space-menu { padding-block-start: 0; border: 0; }
+  & [data-sidebar="menu-button"].business-space-trigger { border-radius: 11px; box-shadow: 0 2px 6px rgb(0 0 0 / 3%); }
+  & .business-space-mark { background: var(--rental-sidebar-selected-bg); color: var(--rental-sidebar-selected-ink); width: 31px; height: 31px; }
+  & .business-space-mark[data-scoped] { color: var(--ux-jade); background: color-mix(in srgb,var(--ux-jade) 10%,transparent); }
+  & .assistant-nav-icon { width: 21px; height: 21px; flex: none; margin-inline: -2px; }
+}
+:root[data-theme="dark"] .tenant-wordmark { content: url("/brand/zelo-wordmark-white.svg"); }
+:root:has(.app-frame-stage[data-tenant-console]) .rental-sidebar-colors:not([data-collapsible="icon"] *) {
+  & [data-sidebar="menu-button"].business-space-trigger { height: 54px; }
+  & .tenant-menu-section [data-sidebar="menu-badge"] { background: var(--rental-sidebar-selected-bg); color: var(--rental-sidebar-selected-ink); border-radius: 5px; }
+  & .business-space-copy[data-inline] { grid-template-columns: 1fr; gap: 0; }
+  & .business-space-copy[data-inline] small { max-width: none; }
+  & .business-space-copy strong { font-size: 13px; }
+  & .business-space-copy small { font-size: 11px; }
+  & .rental-sidebar-section-heading { font-size: 12px; color: var(--rental-shell-muted); }
+  & [data-sidebar="content"] { padding-block-start: 3px; }
+  & .rental-sidebar-top-trigger { background: transparent; box-shadow: none; border-color: transparent; }
+}
+
+.tenant-section-toggle, .tenant-section-add {
+  display: inline-flex; align-items: center; justify-content: space-between; padding: 0; height: 24px;
+  color: inherit; font: inherit; letter-spacing: .02em; background: none; border: 0; cursor: pointer;
+}
+.tenant-section-toggle { flex: 1; min-width: 0; }
+.tenant-section-toggle svg { opacity: .66; }
+.tenant-section-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.tenant-section-toggle:has(+ .tenant-section-add) { justify-content: start; gap: 6px; }
+.tenant-section-toggle[aria-expanded="true"]:has(+ .tenant-section-add):not(:hover,:focus-visible) svg { opacity: 0; }
+.tenant-section-add { width: 24px; justify-content: center; margin-inline-end: -5px; border-radius: 5px; }
+.tenant-section-add:hover { background: var(--rental-shell-hover); }
+:is(.tenant-section-toggle, .tenant-section-add):is(:hover,:focus-visible) { color: var(--rental-sidebar-selected-ink); }
+:is(.tenant-section-toggle, .tenant-section-add):focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+:root:has(.app-frame-stage[data-reference-sidebar]) [data-slot="sidebar"][data-collapsible="icon"] .rental-workspace-trigger:has([data-platform-logo]) {
+  padding: 0;
+  & [data-platform-logo] { width: 32px; height: 32px; }
+}

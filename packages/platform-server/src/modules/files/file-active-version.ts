@@ -20,10 +20,10 @@ export async function holdActiveFileVersionIn(tx: FileActiveVersionTransaction, 
     || expected.storageProvider === "local_mock" || !frozenFileContentHash(expected)) throw changed();
   // fileAssetId在原会话表中唯一。共享锁与清理/激活写锁互斥，不用同值UPDATE制造持有。
   const sessions = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`
-    SELECT id FROM file_upload_sessions WHERE tenantId=${tenantId} AND fileAssetId=${expected.id} LOCK IN SHARE MODE`);
+    SELECT id FROM file_upload_sessions WHERE "tenantId"=${tenantId} AND "fileAssetId"=${expected.id} FOR SHARE`);
   if (sessions.length !== 1) throw changed();
   const assets = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`
-    SELECT id FROM FileAsset WHERE tenantId=${tenantId} AND id=${expected.id} LOCK IN SHARE MODE`);
+    SELECT id FROM "FileAsset" WHERE "tenantId"=${tenantId} AND id=${expected.id} FOR SHARE`);
   if (assets.length !== 1 || assets[0].id !== expected.id) throw changed();
   const session = await tx.fileUploadSession.findFirst({ where: { id: sessions[0].id, tenantId } });
   const asset = await tx.fileAsset.findFirst({ where: { id: expected.id, tenantId } });

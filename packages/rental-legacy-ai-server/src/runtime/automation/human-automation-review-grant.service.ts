@@ -12,7 +12,7 @@ import { HumanAutomationReviewError, type HumanAutomationOriginalGrantTarget,
   type HumanAutomationReviewGrantTarget, type HumanAutomationReviewGrantReadTarget,
   type HumanAutomationReviewService } from './human-automation-review.service';
 import { withHumanAutomationTransaction, type HumanAutomationTransactionParticipant } from './human-automation-transactions';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 
 const id = z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);
 const uuid = z.string().uuid(), hash = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -186,8 +186,8 @@ export class HumanAutomationReviewGrantService {
   private async currentReceipt(db: HumanAutomationReviewGrantDb, key: Key, row: StoredGrant) {
     const logs = await db.operationLog.findMany({ where: { action, tenantId: key.tenantId,
       workspaceId: key.workspaceId, userId: key.userId, AND: [
-        { detail: { path: '$.grantId', equals: row.id } },
-        { detail: { path: '$.grantRevision', equals: row.revision } },
+        { detail: { path: ["grantId"], equals: row.id } },
+        { detail: { path: ["grantRevision"], equals: row.revision } },
       ] }, take: 2 });
     if (logs.length > 1) throw unavailable();
     const receipt = logs.length ? this.receipt(logs[0], key) : null;
@@ -246,10 +246,10 @@ export class HumanAutomationReviewGrantService {
         const existing = await this.originalReceipt(this.db, prepared.key, prepared.preparedRef);
         if (existing) return { state: 'observed' as const, receipt: existing, replayed: true, ...semantics };
         const receipt = await this.db.$transaction(async tx => withHumanAutomationTransaction(tx, this.transactions, [before.eventId], async () => {
-          const event = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM ai_business_failure_outbox WHERE id = ${before.eventId} AND tenantId = ${before.tenantId} AND workspaceId = ${before.workspaceId} FOR UPDATE`);
-          const input = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM ai_automation_inputs WHERE id = ${before.inputId} AND tenantId = ${before.tenantId} AND workspaceId = ${before.workspaceId} FOR UPDATE`);
+          const event = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM ai_business_failure_outbox WHERE id = ${before.eventId} AND "tenantId" = ${before.tenantId} AND "workspaceId" = ${before.workspaceId} FOR UPDATE`);
+          const input = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM ai_automation_inputs WHERE id = ${before.inputId} AND "tenantId" = ${before.tenantId} AND "workspaceId" = ${before.workspaceId} FOR UPDATE`);
           if (event.length !== 1 || event[0].id !== before.eventId || input.length !== 1 || input[0].id !== before.inputId) throw unavailable();
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_automation_review_grants WHERE scopeId = ${before.scopeId} AND actorId = ${before.actorId} AND audience = ${before.audience} AND inputId = ${before.inputId} AND action = ${before.action} AND expectedRevision = ${before.expectedRevision} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_automation_review_grants WHERE "scopeId" = ${before.scopeId} AND "actorId" = ${before.actorId} AND audience = ${before.audience} AND "inputId" = ${before.inputId} AND action = ${before.action} AND "expectedRevision" = ${before.expectedRevision} FOR UPDATE`);
           return this.reviews.withGrantTarget(query, async target => {
             const currentPolicy = await this.policy(target); this.verifyPreparation(prepared, target, currentPolicy.value);
             const replay = await this.originalReceipt(tx, prepared.key, prepared.preparedRef);

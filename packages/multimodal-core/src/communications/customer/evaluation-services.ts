@@ -1,9 +1,9 @@
 /** 评价服务只绑定已有 Core 执行器及原订单/异常实例；正文、索引、收据与审计共用其登记 Native。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../../contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { MultimodalAccess, MultimodalExecution, MultimodalRepository } from "../../service";
-import { createMysqlCustomerEvaluationRepository } from "./evaluation-mysql";
+import { createPostgresCustomerEvaluationRepository } from "./evaluation-postgres";
 import type { CustomerEvaluationExecution, StoredCustomerEvaluationReceipt } from "./evaluation-ports";
 import { CustomerEvaluationService } from "./evaluation-service";
 import { createCustomerEvaluationSource } from "./evaluation-source";
@@ -21,7 +21,7 @@ export function createCustomerEvaluationServices(input: { execution: MultimodalE
     const native = multimodalNative(store), tenantId = request.principal.tenantId;
     if (access.tenantId !== tenantId || access.userId !== request.principal.subjectId || access.principal?.audience !== "client")
       throw new MultimodalError("denied", "评价须参加原本人租户事务");
-    const evaluations = createMysqlCustomerEvaluationRepository(native, tenantId, request.write === true, {
+    const evaluations = createPostgresCustomerEvaluationRepository(native, tenantId, request.write === true, {
       enterprise: (current, tenant, id) => {
         if (current !== native || tenant !== tenantId) throw new MultimodalError("denied", "评价企业来源不属于原事务");
         return store.find(id);

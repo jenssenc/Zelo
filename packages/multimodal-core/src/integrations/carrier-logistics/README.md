@@ -20,7 +20,7 @@
 | [createCarrierCommandClosure](command-closure.ts) | 将原命令、原作业及双方结果交同一原领域对象集合检查；未决命令不能被事件成功掩盖。 |
 | [carrierLogisticsPages](../../../admin/integrations/carriers/logistics/index.tsx) | 两个公共后台页面及两个可嵌入面板，接线见[后台说明](../../../admin/integrations/carriers/logistics/README.md)。 |
 
-来源依次为 [authority.ts](authority.ts) 的当前企业与销售合同／真实委托 → [reads.ts](reads.ts)、[results.ts](results.ts)、[differences.ts](differences.ts) → [mysql.ts](mysql.ts) 的原版本表与原领域仓储 → [projections.ts](projections.ts) 的获权字段。
+来源依次为 [authority.ts](authority.ts) 的当前企业与销售合同／真实委托 → [reads.ts](reads.ts)、[results.ts](results.ts)、[differences.ts](differences.ts) → [postgres.ts](postgres.ts) 的原版本表与原领域仓储 → [projections.ts](projections.ts) 的获权字段。
 
 ### 委托应答与原 Webhook 签发
 
@@ -34,7 +34,7 @@
 
 原号查询页的“转客服核对”调用[独立受理入口](../../subdomains/carrier-webhook-reads-http.ts)。[根受理服务](../../subdomains/carrier-webhook-support-services.ts) 持有原人工写事务，把获权签发与历史委托交 [webhook-support-intake.ts](webhook-support-intake.ts)，复用最终同一 MM20 的来源、工单创建、事件、审计与原收据。受理要求当前承运读取、客服读取和创建权限，并保留原受托客服业务关系；查询本身不会创建工单。
 
-[不可变材料仓储](webhook-support-materials.ts) 仅在原创建收据保存后绑定四投递引用、合同／委托、原签发号与修订。正式[049迁移](../../../migrations/049-carrier-webhook-support-materials.sql) 以原操作索引和工单首版为外键，创建号和工单均唯一；没有更新或历史回填入口，材料写入失败由原事务回滚。相同创建号与材料恢复原结果，旧普通工单不补挂。未知提交沿原 `/operations/:operationId` 只读恢复，不自动重发；撤销写权后仍须按原收据读权核定。
+[不可变材料仓储](webhook-support-materials.ts) 仅在原创建收据保存后绑定四投递引用、合同／委托、原签发号与修订。正式[049迁移](../../../migrations/001-postgres-baseline.sql) 以原操作索引和工单首版为外键，创建号和工单均唯一；没有更新或历史回填入口，材料写入失败由原事务回滚。相同创建号与材料恢复原结果，旧普通工单不补挂。未知提交沿原 `/operations/:operationId` 只读恢复，不自动重发；撤销写权后仍须按原收据读权核定。
 
 该材料仅证明受理来源，不证明外部业务完成。待核保护继续交原 MM20 关闭来源；真实接收端决定、修复因果及受托财务齐备前仍不能关闭。迁移登记不代表真实SQL或页面已验收。
 
@@ -160,7 +160,7 @@ Booking 原版本通过 `family: waybills` 的原操作号及内部准确版本�
 
 ## 文件与验证入口
 
-基础读取、授权和投影见 [authority.ts](authority.ts)、[contracts.ts](contracts.ts)、[queries.ts](queries.ts)、[reads.ts](reads.ts)、[mysql.ts](mysql.ts)、[records.ts](records.ts)、[results.ts](results.ts)、[projections.ts](projections.ts)、[tracking.ts](tracking.ts)、[record-access.ts](record-access.ts)。受理、关闭、出站和中心参加者见以上入口表及装配接点；后台实现见[后台说明](../../../admin/integrations/carriers/logistics/README.md)。
+基础读取、授权和投影见 [authority.ts](authority.ts)、[contracts.ts](contracts.ts)、[queries.ts](queries.ts)、[reads.ts](reads.ts)、[postgres.ts](postgres.ts)、[records.ts](records.ts)、[results.ts](results.ts)、[projections.ts](projections.ts)、[tracking.ts](tracking.ts)、[record-access.ts](record-access.ts)。受理、关闭、出站和中心参加者见以上入口表及装配接点；后台实现见[后台说明](../../../admin/integrations/carriers/logistics/README.md)。
 
 从仓库根执行既有内存检查器，`<deps>` 为已核定的只读依赖目录。
 

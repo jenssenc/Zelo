@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { aiClientPersonalQuoteSelectionSchema, aiClientQuoteReadRequestSchema, aiClientQuoteParameterReviewSchema,
   clientGoalSelectedInput, RENTAL_PRICING_UNIT_CODES, type ClientCreateQuoteRequest } from '@rental-os/shared';
-import type { ClientApiService } from '@rental-os/rental-core/mysql-client-application';
+import type { ClientApiService } from '@rental-os/rental-core/postgres-client-application';
 import type { ApiAuthGuard } from '../rental-adapters/api-auth.guard';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiClientQuoteResultUnknownError, composeGuardedClientOriginalQuotes } from '../client-quote-original.composition';

@@ -1,19 +1,21 @@
 /** 沿宿主唯一会话请求。写入只发送一次；断线/401不自动刷新重发，原实例按同键读取。 */
 import type { AuthUser } from "@rental-os/platform-contracts";
 import { PLATFORM_AUTOMATION_PATH, PLATFORM_AUTOMATION_PERMISSION, type AutomationRuleSummary, type AutomationRuleDisabled,
-  type AutomationExecutionSummary, type AutomationSchedulePreview, type AutomationWorkerResult } from "@rental-os/platform-contracts/automation";
+  type AutomationRuleListItem, type AutomationExecutionSummary, type AutomationSchedulePreview, type AutomationWorkerResult } from "@rental-os/platform-contracts/automation";
 import type { PlatformEventSummary } from "@rental-os/platform-contracts/events";
 import type { RegisteredAutomationEvent } from "@rental-os/core-contracts/platform-events";
 import type { AutomationRuleDefinition, AutomationSchedule, RegisteredCoreAutomationAction } from "@rental-os/core-contracts/automation";
 import { AutomationRuleDisabledSchema } from "@rental-os/core-contracts/automation/http";
+import { AutomationRuleSuggestionSchema, type AutomationRuleSuggestion } from "@rental-os/core-contracts/automation";
 import { useMemo } from "react";
 import { useAdminRuntime, type AdminRuntime } from "../../runtime";
 
 export const AUTOMATION_PAGE_PATH = "/settings/automation";
 export type Rule = AutomationRuleSummary<AutomationRuleDefinition>;
-export type RuleRow = Pick<Rule, "id" | "name" | "revision" | "enabled" | "publishedVersion" | "updatedAt">;
+export type RuleRow = AutomationRuleListItem;
 export type ExecutionRow = Pick<AutomationExecutionSummary, "id" | "ruleId" | "ruleVersion" | "state" | "reason" | "attempt" | "maxAttempts" | "createdAt">;
 export interface AutomationCatalog { events: RegisteredAutomationEvent[]; actions: RegisteredCoreAutomationAction[];
+  suggestions?: AutomationRuleSuggestion[];
   notification: { channel: "IN_APP"; recipient: "delegate" }; worker: "disabled" | "stopped" | "running" }
 export interface AutomationState { worker: AutomationCatalog["worker"]; paused: boolean;
   policy: { tenantRules: number; tenantBacklog: number; tenantConcurrency: number; eventReplayDays: number; retentionDays: number } }
@@ -28,7 +30,10 @@ export function createAutomationApi(request: AdminRuntime["request"]) {
   const write = <T>(path: string, data: unknown, method: "post" | "put" = "post") =>
     request<T>(PLATFORM_AUTOMATION_PATH + path, { method, data, retryAuthentication: false });
   return {
-    catalog: (signal?: AbortSignal) => read<AutomationCatalog>("/catalog", undefined, signal),
+    catalog: async (signal?: AbortSignal) => {
+      const result = await read<AutomationCatalog>("/catalog", undefined, signal);
+      return { ...result, suggestions: AutomationRuleSuggestionSchema.array().max(12).parse(result.suggestions ?? []) };
+    },
     state: (signal?: AbortSignal) => read<AutomationState>("/state", undefined, signal),
     rules: (cursor?: string, signal?: AbortSignal) => read<Page<RuleRow>>("/rules", { cursor }, signal),
     rule: (id: string, signal?: AbortSignal) => read<Rule>(`/rules/${encodeURIComponent(id)}`, undefined, signal),

@@ -8,11 +8,11 @@ import { assertAiNativeDataContribution, type AiNativeDataContribution } from ".
 /** 这些是本版提取的真实前置，不从运行 schema 推断新库或已执行迁移。 */
 export const AI_NATIVE_DATA_PREREQUISITES = {
   database: "fresh-selected-host",
-  platform: { models: 40, dataVersion: "0.1.8" },
-  rental: { models: 121, dataVersion: "0.1.0",
-    schemaSha256: "08dd7ecebeb5cc1f4a389ee13e062501e89cd7e5ef86bb821e9d58eaf050f7b1",
-    migrationId: "rental.20261119030000-initial",
-    migrationSha256: "59e69aadf4db0138561ec9233955941da32a2f27f576583bd7915b9f1a7d05ae" }
+  platform: { models: 40, dataVersion: "0.2.0" },
+  rental: { models: 121, dataVersion: "0.2.0",
+    schemaSha256: "57464543ab0121bb0ab6b2c508afec4566728c70e260e73ab4839cc51f232e18",
+    migrationId: "rental.20261219000000-pg-initial",
+    migrationSha256: "ba367a7a49c15b151b0a771a06f51b88f7be0b61b6776370a207b84dee79283d" }
 } as const;
 
 export const AI_NATIVE_DATA_PREPARATION_GAPS = [

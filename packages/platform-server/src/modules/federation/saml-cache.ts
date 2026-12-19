@@ -1,4 +1,4 @@
-/** node-saml正式CacheProvider的MySQL适配；provider+版本隔离，消费/保存均原子，跨进程不靠内存重放表。 */
+/** node-saml正式CacheProvider的PostgreSQL适配；provider+版本隔离，消费/保存均原子，跨进程不靠内存重放表。 */
 import { createHash } from "node:crypto";
 import type { CacheProvider, CacheItem } from "@node-saml/node-saml";
 import { FEDERATION_POLICY, type FederationDatabase } from "./store";
@@ -24,27 +24,27 @@ export class FederationSamlCache implements CacheProvider {
       const now = await serviceClock(tx), expiresAt = new Date(expiresAtMs);
       if (expiresAt <= now) return false;
       // 过期项允许重新占位，但不会删除仍有效的另一个请求；行上的expiresAt是库时间核验依据。
-      await tx.$executeRaw`DELETE FROM federation_replay WHERE tenantId=${this.tenantId} AND keyHash=${hash} AND expiresAt<=${now}`;
-      const count = await tx.$executeRaw`INSERT IGNORE INTO federation_replay (tenantId,providerId,keyHash,value,expiresAt)
-        VALUES (${this.tenantId},${this.providerId},${hash},${value},${expiresAt})`;
+      await tx.$executeRaw`DELETE FROM federation_replay WHERE "tenantId" = ${this.tenantId} AND "keyHash" = ${hash} AND "expiresAt" <= ${now}`;
+      const count = await tx.$executeRaw`INSERT INTO federation_replay ("tenantId", "providerId", "keyHash", "value", "expiresAt")
+        VALUES (${this.tenantId}, ${this.providerId}, ${hash}, ${value}, ${expiresAt}) ON CONFLICT DO NOTHING`;
       return count === 1;
     });
   }
   async getAsync(key: string): Promise<string | null> {
     const hash = this.hash(key);
     return this.database.$transaction(async tx => {
-      const rows = await tx.$queryRaw<Array<{ value: string }>>`SELECT value FROM federation_replay
-        WHERE tenantId=${this.tenantId} AND keyHash=${hash} AND expiresAt>UTC_TIMESTAMP(3)`;
+      const rows = await tx.$queryRaw<Array<{ value: string }>>`SELECT "value" FROM federation_replay
+        WHERE "tenantId" = ${this.tenantId} AND "keyHash" = ${hash} AND "expiresAt" > (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')`;
       return rows[0]?.value ?? null;
     });
   }
   async consumeAsync(key: string): Promise<string | null> {
     const hash = this.hash(key);
     return this.database.$transaction(async tx => {
-      const rows = await tx.$queryRaw<Array<{ value: string }>>`SELECT value FROM federation_replay
-        WHERE tenantId=${this.tenantId} AND keyHash=${hash} AND expiresAt>UTC_TIMESTAMP(3) FOR UPDATE`;
+      const rows = await tx.$queryRaw<Array<{ value: string }>>`SELECT "value" FROM federation_replay
+        WHERE "tenantId" = ${this.tenantId} AND "keyHash" = ${hash} AND "expiresAt" > (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC') FOR UPDATE`;
       if (!rows.length) return null;
-      await tx.$executeRaw`DELETE FROM federation_replay WHERE tenantId=${this.tenantId} AND keyHash=${hash}`;
+      await tx.$executeRaw`DELETE FROM federation_replay WHERE "tenantId" = ${this.tenantId} AND "keyHash" = ${hash}`;
       return rows[0].value;
     });
   }

@@ -7,7 +7,7 @@ export * from "./acceptance-services";
 export * from "./rules";
 export * from "./openapi";
 export * from "./ports";
-export * from "./mysql";
+export * from "./postgres";
 export * from "./service";
 export * from "./sources";
 export * from "./projections";

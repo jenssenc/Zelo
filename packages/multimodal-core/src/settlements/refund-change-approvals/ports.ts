@@ -1,5 +1,5 @@
 /** 原财务事务参加者。中心在同一 Native 提供业务仓储、唯一原号和独立收据审计。 */
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementMoneyService } from "../money";
 import type { SettlementExecution, SettlementStore } from "../ports";

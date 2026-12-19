@@ -1,7 +1,7 @@
 /** 原Core读取参加者：服务仍走原方法和权限，不开第二事务、不写原操作账。生命周期由原Native持有者控制。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { MultimodalError } from "../../src/contracts";
-import { withMultimodalNative, type MultimodalSqlTransaction } from "../../src/mysql";
+import { withMultimodalNative, type MultimodalSqlTransaction } from "../../src/postgres";
 import type { ExecutionRequest, MultimodalAccess, MultimodalExecution, MultimodalRepository, MultimodalService } from "../../src/service";
 import type { CommonCoreSources } from "./ports";
 import { boundedMemberReadsIn } from "./bounded-members";

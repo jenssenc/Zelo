@@ -2,7 +2,7 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { serviceClock } from "@rental-os/platform-server/service-identities";
-import { multimodalNative } from "../../../mysql";
+import { multimodalNative } from "../../../postgres";
 import { MultimodalOperationStorage } from "../../../operation-index";
 import { fail } from "../../carriers/rules";
 import { carrierPermission, createCarrierIdentitySource } from "../../carrier-sources/identity";

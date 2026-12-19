@@ -2,7 +2,7 @@
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import type { BillingStore } from "../../billing/ports";
 import type { MultimodalBillingService } from "../../billing/service";
-import type { MultimodalSqlTransaction } from "../../mysql";
+import type { MultimodalSqlTransaction } from "../../postgres";
 import type { SettlementContext, SettlementContextRunner } from "../context";
 import type { SettlementAccess, SettlementExecution, SettlementStore } from "../ports";
 import type { ClaimAccountingRecord, StoredClaimAccountingReceipt } from "./contracts";

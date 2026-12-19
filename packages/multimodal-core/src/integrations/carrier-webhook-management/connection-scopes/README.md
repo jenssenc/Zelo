@@ -12,6 +12,6 @@
 
 [纯HTTP声明与handlers](http.ts)共五项，只读该连接目标版本、准备、人工确认、撤销及原号查询，权限均沿原`carrier-integrations:manage`。结果不含目标URL、密钥、完整信封或公共租户连接列表。[人工确认槽](confirmation.tsx)供原普通连接编辑页嵌入，沿原UI／表单及会话范围接点，客户端、AI和服务主体没有确认入口。原页面供当前企业选择、原会话／权限`lifetimeKey`、完整选择的`scopeKey/valueScopeKey`、真实读写Promise和本次动作固定的`operationId`；普通选择变化保留人工依据，异步校验后须仍属同一调用。未知时保留`uncertainOperationId`，只读原号，不因`unavailable`或重读登记而解除待核或换号。组件不独立创建业务号、请求、页面或授权。
 
-[SQL候选](schema.sql)只声明批准版本、当前指针和独立收据三表。根宿主须先登记`carrier_connection_scope`索引域、原operation JOIN和正式前进迁移，再接HTTP／页面／资产；本目录不执行SQL。未登记时`prepare/read`的`ready`为false，确认／撤销拒绝写入，读取源不可用。`ready`只表达本域登记接点，不能证明SQL已安装、当前服务有效或业务已完成。
+[SQL候选](../../../../migrations/001-postgres-baseline.sql)只声明批准版本、当前指针和独立收据三表。根宿主须先登记`carrier_connection_scope`索引域、原operation JOIN和正式前进迁移，再接HTTP／页面／资产；本目录不执行SQL。未登记时`prepare/read`的`ready`为false，确认／撤销拒绝写入，读取源不可用。`ready`只表达本域登记接点，不能证明SQL已安装、当前服务有效或业务已完成。
 
 本域不修改公共平台协议、service grant、公共连接／消息投递账、凭据、轮换／连接积压配额或运输状态；100活跃连接、2000积压、90天轮换继续由公共SDK与原根治理执行。类型、内存原方法、真实SQL／并发、Guard、页面及厂商分别验收；原登记收据不作为Webhook远端完成或MM20关闭依据。

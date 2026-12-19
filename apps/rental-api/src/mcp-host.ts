@@ -50,7 +50,7 @@ export async function createFreshRentalMcpHost(host: RentalAiHostAssembly, datab
     throw new Error("MCP 选装缺少同实例 AI、Native 或数据准入");
   const { configuration, auth, authSource: users, primary } = host.rental;
   const platform = createOriginalMcpWorkspaceManagementAuthority({
-    useMysqlDataSource: () => (configuration.get<string>("PLATFORM_DATA_SOURCE") ?? "mysql").toLowerCase() === "mysql",
+    usePostgresDataSource: () => ["postgres", "postgresql"].includes((configuration.get<string>("PLATFORM_DATA_SOURCE") ?? "postgres").toLowerCase()),
     repository: {
       findUserById: (id, transaction) => users.findUserById(id, transaction),
       assertTrustedWorkspaceIntegrationManagement: (binding, transaction) =>

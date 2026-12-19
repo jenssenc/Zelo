@@ -2,7 +2,7 @@
 export { createStatementDisputeService, StatementDisputeService } from "./service";
 export { createStatementDisputeServices } from "./services";
 export type { StatementDisputeModuleContext, StatementDisputeModuleServices } from "./services";
-export { MysqlStatementDisputeRepository } from "./mysql";
+export { PostgresStatementDisputeRepository } from "./postgres";
 export { createStatementDisputeOperations, decodeIndependentStatementDisputeReceipt, statementDisputeAuditProjection } from "./operations";
 export type { StatementDisputeReceiptRow } from "./operations";
 export { STATEMENT_DISPUTE_HTTP, createStatementDisputeHttpHandlers } from "./http";

@@ -6,7 +6,7 @@ import { AI_EXECUTION_CONTEXT_SCHEMAS, validateAiLeafSchemaValue } from "@rental
 import type { PublicAccountTaskAuthority } from "@rental-os/ai-native-server/public-tenant-task-authority";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { Id, MultimodalError } from "../../contracts";
-import { withMultimodalNative } from "../../mysql";
+import { withMultimodalNative } from "../../postgres";
 import type { MultimodalRepository, MultimodalAccess } from "../../service";
 import { InspectionObservation, SaveSafetyRecord } from "../../resource-safety/contracts";
 import { InspectionMaterialDraft } from "../../resource-safety/material-contracts";

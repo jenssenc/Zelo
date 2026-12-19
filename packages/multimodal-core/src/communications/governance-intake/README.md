@@ -17,12 +17,12 @@
 1. **唯一生产者**：中心 [communications/service.ts](../service.ts) 实现 [GovernanceSupportProducer](ports.ts) 的 `createAssignedSupportIn`。同一个 context/store/Native，使用 `command.operationId` 和 `governanceSubmissionFingerprint(context, command)`，保存原工单/版本、原草稿来源引用及材料释放依据、必要原条目、原事件、原审计及唯一 communications 收据。禁止内部再调公开 `createSupport/actSupport` 或生成第二 operationId。本目录不写这些对象。
 2. **责任语义**：原版本 `enterpriseId/assignedUserId/dueAt` 来自 `authority.responsibility.current`；`pendingAssignment` 来自 `target`，`requestedBy` 为原当前操作者。未确认前不替换原责任；接手/拒绝沿中心原动作。初次分派的原收据 action 约定 `create_assign`，kind `support`、actorAudience `operator`、targets 空，enterpriseId 等于当前原责任企业（可以 null）。中心若确定其他动作名须同步本窄合同，不能伪造普通 create 回执。
 3. **原事件/读权**：中心 [platform.ts](../platform.ts) 的 `readSupportSource` 须登记 `create_assign` 对应的原事件及一致证据；原工单读取/通知/共享材料下载需复核相同材料释放依据。现有 `CommunicationSource` 只收 order/service，不能把治理来源塞入这两个类型。材料可引用本次已冻结原草稿，不能省略原 category、requirement、evidence、sources、sourceSnapshots 及释放版本；本目录不另存第二份业务账。
-4. **待接手结果**：[operations-cases/service.ts](../../reporting/operations-cases/service.ts) 与[仓储校验](../../reporting/operations-cases/mysql.ts) 分别核原现任责任、拟接收目标及原创建版本；[结果合同](../../reporting/operations-cases/contracts.ts) 的 `currentResponsibility` 与 `pendingAssignment` 独立投影。原收据的企业可以为空，不以草稿拟接收企业替换平台当前责任。
+4. **待接手结果**：[operations-cases/service.ts](../../reporting/operations-cases/service.ts) 与[仓储校验](../../reporting/operations-cases/postgres.ts) 分别核原现任责任、拟接收目标及原创建版本；[结果合同](../../reporting/operations-cases/contracts.ts) 的 `currentResponsibility` 与 `pendingAssignment` 独立投影。原收据的企业可以为空，不以草稿拟接收企业替换平台当前责任。
 5. **实际原权威接线**：将当前 MM02/运营登记、原责任依据和逐材料释放读取接入 `GovernanceIntakeAuthorities`，原 assignee 沿已有 Auth/Guard/ALS 读取。此目录没有可自行推定这些事实的数据表。相同 Native 通过原执行器的 store 闭包提供，不从请求体制造 native 或 operator。执行器仍负责最终复权、CAS、事件 handoff 和 commit。
 
 [中心服务](../../service.ts) 已装配上述生产者与参加者。[来源权威](../../governance-sources.ts) 在当前原事务中核 MM02 岗位和每份材料的原领域读权；新事项由有独立运营与公共客服分派权限的本人承担平台受理责任，目标企业确认后才移交。工单只保存[原草稿及释放版本引用](../governance-contracts.ts)，当前原业务变化不覆盖历史材料；每次详情、原收据、通知与再次转派均核当前材料读权。
 
-[正式025迁移](../../../migrations/025-operations-cases.sql) 只增加治理草稿表；正式事项仍用原客服表、唯一操作账、审计与消息链。[后台入口](../../../admin/reporting/operations-cases.tsx) 通过[显式HTTP表](../../operations-http.ts)调用同一服务。T43正式工具发布、真实身份/数据库/消息投递及实页仍需各自核收，源码接线与内存冒烟不代替这些验收。
+[正式025迁移](../../../migrations/001-postgres-baseline.sql) 只增加治理草稿表；正式事项仍用原客服表、唯一操作账、审计与消息链。[后台入口](../../../admin/reporting/operations-cases.tsx) 通过[显式HTTP表](../../operations-http.ts)调用同一服务。T43正式工具发布、真实身份/数据库/消息投递及实页仍需各自核收，源码接线与内存冒烟不代替这些验收。
 
 ## 必要验证与固定范围
 

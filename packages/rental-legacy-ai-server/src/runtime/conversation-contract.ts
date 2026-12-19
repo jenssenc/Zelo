@@ -5,31 +5,44 @@ import addFormats from 'ajv-formats';
 import { AI_CONVERSATION_SCHEMAS, AI_SCENE_REQUEST_DRAFT_SCHEMAS,
   type AiConversationCreateDraft, type AiConversationReadDraft, type AiConversationMutationDraft,
   type AiConversationListDraft, type AiConversationTurnAdmissionDraft, type AiConversationTurnReferenceDraft,
+  type AiConversationTaskResultReadDraft,
   type AiConversationOperationRequestDraft, type AiConversationTurnListDraft, type AiConversationModelResultReadDraft,
   type AiConversationUnstartedCloseDraft, type AiWorkbenchDisplayReadDraft,
   type AiWorkbenchDisplayRevalidateDraft, type AiWorkbenchDisplaySourceReadDraft,
   type AiWorkbenchModelControlCommand, type AiWorkbenchModelControlReference,
   type AiWorkbenchModelControlObservation, type AiWorkbenchModelControlPreparation } from '@rental-os/shared';
+import { validateAiConversationModelsResponseDraft, validateAiConversationAdmissionRejectionDraft, type AiConversationModelsReadDraft } from '@rental-os/shared';
 import { AiTaskRepositoryError } from './ai-task.repository';
-import { parseOriginalRequest, originalBody } from './task-request/original-request.validation';
-import { AI_SCENE_REQUEST_DRAFT_VERSION, AI_CONVERSATION_HTTP_DRAFT, validateAiConversationListResponseDraft, validateAiConversationTaskResultDraft,
+import { parseConversationOriginalRequest, originalBody } from './task-request/original-request.validation';
+import { AI_SCENE_REQUEST_DRAFT_VERSION, AI_CONVERSATION_DRAFT_VERSION, AI_CONVERSATION_HTTP_DRAFT, validateAiConversationListResponseDraft, validateAiConversationTaskResultDraft,
+  validateAiConversationObservationDraft,
   type AiConversationOperationObservationDraft, type AiConversationAdmissionResponseDraft,
   type AiConversationObservationDraft, type AiConversationListResponseDraft, type AiConversationTurnPageDraft } from '@rental-os/shared';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiOriginalRequestResultUnknownError } from './task-request/prisma-original-request.repository';
 import { validateAiConversationModelResponse } from './scenes/scene-observation-contracts';
 import { inspectAiWorkbenchDisplayMaterial } from './workbench-display.contract';
+import { isAiConversationFileDownloadObservation, isAiConversationOriginalFilesObservation, type AiConversationFileDownloadDraft,
+  type AiConversationFileBeginDraft, type AiConversationFileCompleteDraft, type AiConversationFileReadDraft,
+  type AiConversationFileObservationDraft, type AiConversationOriginalFilesReadDraft } from '@rental-os/platform-contracts/ai-original-result';
 const ajv = new Ajv({ strict: true, coerceTypes: false, useDefaults: false, removeAdditional: false });
 addFormats(ajv);
 for (const [name, schema] of Object.entries({ ...AI_CONVERSATION_SCHEMAS,
-  AiSceneRequestBodyDraft: AI_SCENE_REQUEST_DRAFT_SCHEMAS.AiSceneRequestBodyDraft,
+  AiConversationRequestBodyDraft: AI_SCENE_REQUEST_DRAFT_SCHEMAS.AiConversationRequestBodyDraft,
   AiSceneRequestReadDraft: AI_SCENE_REQUEST_DRAFT_SCHEMAS.AiSceneRequestReadDraft })) {
   if (!['AiConversationModelResultResponseDraft', 'AiConversationTaskResultDraft', 'AiWorkbenchDisplayMaterialDraft'].includes(name)) ajv.addSchema(schema, `#/components/schemas/${name}`);
 }
 interface Requests {
+  AiConversationModelsReadDraft: AiConversationModelsReadDraft;
   AiConversationCreateDraft: AiConversationCreateDraft; AiConversationReferenceDraft: AiConversationReadDraft;
   AiConversationMutationDraft: AiConversationMutationDraft; AiConversationListDraft: AiConversationListDraft;
   AiConversationTurnAdmissionDraft: AiConversationTurnAdmissionDraft; AiConversationTurnReferenceDraft: AiConversationTurnReferenceDraft;
+  AiConversationTaskResultReadDraft: AiConversationTaskResultReadDraft;
+  AiConversationFileBeginDraft: AiConversationFileBeginDraft;
+  AiConversationFileReadDraft: AiConversationFileReadDraft;
+  AiConversationFileCompleteDraft: AiConversationFileCompleteDraft;
+  AiConversationOriginalFilesReadDraft: AiConversationOriginalFilesReadDraft;
+  AiConversationFileDownloadDraft: AiConversationFileDownloadDraft;
   AiConversationOperationRequestDraft: AiConversationOperationRequestDraft; AiConversationTurnListDraft: AiConversationTurnListDraft;
   AiConversationModelResultReadDraft: AiConversationModelResultReadDraft;
   AiConversationUnstartedCloseDraft: AiConversationUnstartedCloseDraft;
@@ -44,9 +57,13 @@ export function conversationResponse<T>(action: keyof typeof AI_CONVERSATION_HTT
   try {
     const copy = structuredClone(value);
     if (Buffer.byteLength(JSON.stringify(copy), 'utf8') > 131072) throw Error();
-    if (action === 'task-result') {
+    if (action === 'models') {
+      if (!('capabilityVersion' in command) || !validateAiConversationModelsResponseDraft(copy, command)) throw Error();
+    } else if (action === 'task-result') {
       if (!('conversationId' in command) || !('admissionKey' in command)
-        || !validateAiConversationTaskResultDraft(copy, command)) throw Error();
+        || !validateAiConversationTaskResultDraft(copy, { draftVersion: command.draftVersion,
+          conversationId: command.conversationId, admissionKey: command.admissionKey }, undefined,
+          'includeLiveText' in command && command.includeLiveText === true ? { includeLiveText: true } : undefined)) throw Error();
     } else if (action === 'modelResult') {
       const result = validateAiConversationModelResponse(copy);
       if (!('resultId' in command) || !('conversationId' in command) || !('admissionKey' in command)
@@ -62,7 +79,23 @@ export function conversationResponse<T>(action: keyof typeof AI_CONVERSATION_HTT
       const display = inspectAiWorkbenchDisplayMaterial(copy);
       if (!('taskId' in command) || display.presentation.binding.taskId !== command.taskId) throw Error();
     } else if (!ajv.getSchema(`#/components/schemas/${contract.response}`)!(copy)) throw Error();
-    if (action === 'model-control-prepare') {
+    if (action === 'file-download') {
+      if (!('reference' in command) || !('source' in command)
+        || !isAiConversationFileDownloadObservation(copy, command as AiConversationFileDownloadDraft)) throw Error();
+    } else if (action === 'file-history') {
+      if (!('originalInputRef' in command) || !('admissionKey' in command)
+        || !isAiConversationOriginalFilesObservation(copy, command)) throw Error();
+    } else if (action === 'file-begin' || action === 'file-read' || action === 'file-complete') {
+      const result = copy as AiConversationFileObservationDraft, receipt = result.receipt;
+      if (!('conversationId' in command) || !('admissionKey' in command) || !('expectedRevision' in command)
+        || result.conversationId !== command.conversationId || result.admissionKey !== command.admissionKey
+        || result.expectedRevision !== command.expectedRevision) throw Error();
+      if (receipt.status === 'not_observed') { if (action !== 'file-read') throw Error(); }
+      else if ('sessionId' in command && command.sessionId !== receipt.sessionId
+        || action === 'file-complete' && receipt.status !== 'completed'
+        || receipt.status === 'completed' && (receipt.reference.fileAssetId !== receipt.fileAssetId
+          || receipt.reference.uploadSessionId !== receipt.sessionId)) throw Error();
+    } else if (action === 'model-control-prepare') {
       const result = copy as AiWorkbenchModelControlPreparation;
       if (!('taskId' in command) || result.taskId !== command.taskId) throw Error();
     } else if (action === 'model-control' || action === 'model-control-read') {
@@ -82,6 +115,8 @@ export function conversationResponse<T>(action: keyof typeof AI_CONVERSATION_HTT
       }
     } else if (action === 'admit' || action === 'admission') {
       const result = copy as AiConversationAdmissionResponseDraft;
+      if ('admissionKey' in command && validateAiConversationAdmissionRejectionDraft(copy, { ...command,
+        ...('request' in command ? { requestHash: requestFingerprint(command.request) } : {}) })) return copy;
       if (contract.write && !result.result) throw Error();
       if (!('admissionKey' in command) || result.conversationId !== command.conversationId || result.admissionKey !== command.admissionKey
         || result.result && result.result.admissionKey !== command.admissionKey) throw Error();
@@ -90,6 +125,8 @@ export function conversationResponse<T>(action: keyof typeof AI_CONVERSATION_HTT
     } else if (action === 'read' || action === 'turns') {
       const result = copy as AiConversationObservationDraft | AiConversationTurnPageDraft;
       if (!('conversationId' in command) || result.conversationId !== command.conversationId) throw Error();
+      if (action === 'read' && (command.draftVersion !== AI_CONVERSATION_DRAFT_VERSION
+        || !validateAiConversationObservationDraft(copy, command))) throw Error();
       if ('items' in result && 'limit' in command && result.items.length > command.limit) throw Error();
     } else if (action === 'list') {
       if (!('status' in command) || !validateAiConversationListResponseDraft(copy, command)) throw Error();
@@ -105,7 +142,7 @@ export function conversationCommand<K extends keyof Requests>(name: K, value: un
     if (Buffer.byteLength(JSON.stringify(copy), 'utf8') > 32768 || !ajv.getSchema(`#/components/schemas/${name}`)!(copy)) throw Error();
     if (name === 'AiConversationTurnAdmissionDraft') {
       const command = copy as AiConversationTurnAdmissionDraft;
-      command.request = originalBody(parseOriginalRequest({ draftVersion: AI_SCENE_REQUEST_DRAFT_VERSION,
+      command.request = originalBody(parseConversationOriginalRequest({ draftVersion: AI_SCENE_REQUEST_DRAFT_VERSION,
         requestKey: 'conversation-validation', ...command.request }));
     }
     return copy as Requests[K];

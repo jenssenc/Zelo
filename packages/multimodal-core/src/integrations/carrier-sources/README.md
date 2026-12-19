@@ -7,7 +7,7 @@
 | 入口 | 原生产者与当前实现 |
 | --- | --- |
 | [source.ts](source.ts) `createCarrierSources(options)` | 返回 `{sources, operations, identity, objects, results}`，直接供 `MultimodalCarrierService(execution, sources, operations)`。草稿保存调用新增可选 `CarrierSources.assertDraftIn` 核已填写对象及身份，允许尚无配置的空草稿，不因保存自动启用 |
-| [identity.ts](identity.ts) | 正式 `@rental-os/platform-server/identity` 的 `findUserByIdInMysqlTransaction`；原 MM02 `find/members`；正式 `/service-identities` 的 `serviceIdentityRow/serviceScopes/serviceClock/assertIntegrationManagementUser`。服务主体保留实际 serviceId，负责人不是operator替身 |
+| [identity.ts](identity.ts) | 正式 `@rental-os/platform-server/identity` 的 `findUserByIdInPostgresTransaction`；原 MM02 `find/members`；正式 `/service-identities` 的 `serviceIdentityRow/serviceScopes/serviceClock/assertIntegrationManagementUser`。服务主体保留实际 serviceId，负责人不是operator替身 |
 | [objects.ts](objects.ts) | 原 `OrdersRepository.get/version/project/projectVersion/projectOrders/projectShares` 及 `DirectoryRepository.party`；复用原 `projectSnapshot/validateProjectShareTree/legacyProject`，核 `SINGLE_LEAD/MULTI_DIRECT`、合同卖方、原客户、项目及准确服务范围。无新数量、计费或履约算法 |
 | [queries.ts](queries.ts) | 三项静态受控查询。原对象、原版本、当前负责人读权、历史/当前连接范围及字段、当前租约字段交集；输出前复读并比对，提供固定截止/范围摘要，不输出整份订单正文 |
 | [results.ts](results.ts) | 原 `orders.operation/version` 和唯一 `carriers.operation/inboxKey/version`，只观察原号。签署登记、服务提交、服务确认的已存办理收据可回读；表示这次动作已提交，不表示运输全程、资金或客户后续确认已完成 |
@@ -45,10 +45,10 @@
 
 [中心管理参加者](../../carrier-management.ts)已消费本来源，并与原执行器、当前账号/Core成员授权和数据绑定一起装配13项普通管理接口。当前未挂原服务身份业务HTTP，启用核验明确拒绝；三项只读能力的领域实现不等于实际网络入口已接通。完整范围/历史物流由后继消费者办理，不扩大这组三项准确对象查询。
 
-1. `options.authentication` 传原宿主身份仓储；`repositoriesIn` 从原 `createMysqlMultimodalExecution` 的Native及已构造的orders/directory返回，不另开事务。中心统一同一Tenant/主体/Core租户锁顺序，管理读/写及服务 `joinIn` 都须持原Core租户共享/排他锁，保证在途枚举期间原交换账不变。
+1. `options.authentication` 传原宿主身份仓储；`repositoriesIn` 从原 `createPostgresMultimodalExecution` 的Native及已构造的orders/directory返回，不另开事务。中心统一同一Tenant/主体/Core租户锁顺序，管理读/写及服务 `joinIn` 都须持原Core租户共享/排他锁，保证在途枚举期间原交换账不变。
 2. `const prepared=createCarrierSources(options)`；原管理执行适配供 `new MultimodalCarrierService(execution,prepared.sources,prepared.operations)`。原 `createCarrierServiceParticipants({service,joinIn})` 返回的 authority/operations 接公共service-identities唯一注册，保留原权益、租约、字段和最后复权。不能只调用本模块校验就跳过公共认证。
 3. `createCarrierSourceManagement(options,execution,prepared)` 的返回值供 `createCarrierSourceHttpHandlers`；合并 `MULTIMODAL_CARRIER_SOURCES_HTTP` 两项及既有11项管理定义到原Guard/ALS/OpenAPI。原后台 `carrierPages()` 保持页面ID；新增来源选择器已在原连接/映射页面消费，无新菜单/壳。原三项权限、唯一carrier_result联合、正式SQL及包出口由中心注册，本组不修改根文件。
-4. 原存储来源固定为 [carriers/mysql.ts](../carriers/mysql.ts)、[orders/ports.ts](../../orders/ports.ts)、[orders/project-mysql.ts](../../orders/project-mysql.ts)；公共来源为平台 [identity](../../../../platform-server/src/modules/platform/platform-identity.repository.ts)、[service-identities/store](../../../../platform-server/src/modules/service-identities/store.ts)、[automation/store](../../../../platform-server/src/modules/automation/store.ts)、[公共限流](../../../../platform-server/src/modules/public-rate-limit/mysql-rate-limit.ts)。没有新增表或SQL草稿。
+4. 原存储来源固定为 [carriers/postgres.ts](../carriers/postgres.ts)、[orders/ports.ts](../../orders/ports.ts)、[orders/project-postgres.ts](../../orders/project-postgres.ts)；公共来源为平台 [identity](../../../../platform-server/src/modules/platform/platform-identity.repository.ts)、[service-identities/store](../../../../platform-server/src/modules/service-identities/store.ts)、[automation/store](../../../../platform-server/src/modules/automation/store.ts)、[公共限流](../../../../platform-server/src/modules/public-rate-limit/postgres-rate-limit.ts)。没有新增表或SQL草稿。
 
 尚缺的最小原接点，不影响上述连接草稿/入站只读/目录/映射来源开发：
 

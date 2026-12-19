@@ -1,0 +1,1180 @@
+{
+  "source": "c1452a95f987e3eebc37f1a35a3ebbff4e88ee74",
+  "platformBase": "f44b26d6754d1096882dde7209b57cf302bfe49d",
+  "physicalProvider": "fb436a94773216001d695466c463f74e79574d4f",
+  "baselineSha256": "7366bf68f7d4d0b8b9b06ae773e93108c981121aadc33b789bc42b25cd706986",
+  "migrations": [
+    {
+      "file": "migrations/001-enterprises.sql",
+      "sha256": "871beba4cf57437215ee92fe72b758e09551aae2824191133a140d68d809cf1b"
+    },
+    {
+      "file": "migrations/002-members.sql",
+      "sha256": "297a69d8bf62b1276e7c527f1125b56b2f16842b04227fc421e7f85a0acb9ffe"
+    },
+    {
+      "file": "migrations/003-directory.sql",
+      "sha256": "1b59f0366748f4abc9e387b6c61975098893f4eca9554c5b0ab7574f5ccb8c27"
+    },
+    {
+      "file": "migrations/004-transport-resources.sql",
+      "sha256": "0ac0aad0eaefbeae7a570bce5a746b5fad2b1741d01a6541e55983513eb3d565"
+    },
+    {
+      "file": "migrations/005-billing.sql",
+      "sha256": "3b7ee1188985b87b85a61184ee7e4e8cb03ec012ac2d3e245232b3a01e122667"
+    },
+    {
+      "file": "migrations/006-transport-platform-identifiers.sql",
+      "sha256": "3b9f5b759b34eb4bc2c6ea32cae533bbed5755b6110aae4cfe39284ea163edfb"
+    },
+    {
+      "file": "migrations/007-resource-safety.sql",
+      "sha256": "439dc12a1fbb06a16717a1cc4bea41edc5d35b32dac78c18d42783288bafdfd9"
+    },
+    {
+      "file": "migrations/008-communications.sql",
+      "sha256": "a1ca76b66324710a99e1735e1ea2ea502ebd949a199eb959725423be8f99db77"
+    },
+    {
+      "file": "migrations/009-benefits.sql",
+      "sha256": "621ad92f0929d54db1c38a7a820481b41af9fe9e6d5331ca54f995ab24af29ea"
+    },
+    {
+      "file": "migrations/010-orders.sql",
+      "sha256": "024778688a46db86348f35080bf55a86e43b75da5033caf548f7be070749228c"
+    },
+    {
+      "file": "migrations/011-transport-plans.sql",
+      "sha256": "354eaf11e1121a96ad2d8825dc043d839d73cbd3562f74912c01b50f04660982"
+    },
+    {
+      "file": "migrations/012-waybills.sql",
+      "sha256": "cdd8fb5d74444209360a440990023e3e7413b6236a2a463e3592b328339bb3c9"
+    },
+    {
+      "file": "migrations/013-settlements.sql",
+      "sha256": "5655d1169c05916095f8638fcc3090d4d2ceb13bb2a21eca7e8d71761413ce92"
+    },
+    {
+      "file": "migrations/014-invoices.sql",
+      "sha256": "cb63ad229d51fa607ada83a79d3b8d4799163fa260fcbbf66067f149d8a721a0"
+    },
+    {
+      "file": "migrations/015-reporting.sql",
+      "sha256": "d6741d6374351e34ab2ed344804f3e4c19dd12aef39b1dcf89d12c5455629d16"
+    },
+    {
+      "file": "migrations/016-handovers.sql",
+      "sha256": "1cc7074c0b608a191e42d2de7326f2f6d50b2ade8694d89f4ddcdf28aedd6295"
+    },
+    {
+      "file": "migrations/017-invoice-basis.sql",
+      "sha256": "6bb8b48846098182a899f1378b42fc537d2b8236d387f2c8633335a179c2ea60"
+    },
+    {
+      "file": "migrations/018-containers.sql",
+      "sha256": "ad01bf074647c0c235e43c6e3cef04d321de8b1d80a0c10ad1b620a7c0997252"
+    },
+    {
+      "file": "migrations/019-customer-profile.sql",
+      "sha256": "0f2840fd7a28fc1d30da4c235c43fd68d52aab87c38486955cdc5cbafa17b8f0"
+    },
+    {
+      "file": "migrations/020-portal.sql",
+      "sha256": "90f09e207d1e6ddf3cae2ad1cc5e9dbecab0a494889e7b92549890d23bb34a1a"
+    },
+    {
+      "file": "migrations/021-publishing.sql",
+      "sha256": "293a3b7e874df259273cebdf255f2e77cf1bf820c3ec6e05ee62bfd0d3c4860f"
+    },
+    {
+      "file": "migrations/022-payment-orders.sql",
+      "sha256": "f74ce1760d956ce52ed711dc0c636b761e91abee9a0facc147a48235c6807515"
+    },
+    {
+      "file": "migrations/023-support-reply-drafts.sql",
+      "sha256": "cb56ec562f80ef223a181646b2d90fe8db9eeb4fca5ce1bae13f15aa4f709868"
+    },
+    {
+      "file": "migrations/024-support-responsibility.sql",
+      "sha256": "fb9ee486f165244c4fb01d5c51c330b9fd78c431fb010d473f7d8be268575dde"
+    },
+    {
+      "file": "migrations/025-operations-cases.sql",
+      "sha256": "73f3d37f64e1f446e3bd448cf3186e758439a90e94c5131d5df8823e595ae395"
+    },
+    {
+      "file": "migrations/026-transport-projects.sql",
+      "sha256": "e4213e513dba06fb5f1c674857f66d0e3eee492aa7ae7196646968f53f1d2514"
+    },
+    {
+      "file": "migrations/027-project-plans.sql",
+      "sha256": "6493dcf670a53d0e292b756403388fc363376eee46a75e8c0d4f7af25e805ff7"
+    },
+    {
+      "file": "migrations/028-project-waybills.sql",
+      "sha256": "86094b1af9f9ac7dedc4228951112266219ece2ab3f92e5c95d852e19a943e63"
+    },
+    {
+      "file": "migrations/029-project-handovers.sql",
+      "sha256": "3043cfb42594ca00be4ffc34165c4c4aac8066bdd217ab15557953c5ca2f4544"
+    },
+    {
+      "file": "migrations/030-canonical-checks.sql",
+      "sha256": "7d633af7b3e43e607c4283e9865dc74f776e81bea44e82f0cd15834481ddd545"
+    },
+    {
+      "file": "migrations/031-payment-merchant-management.sql",
+      "sha256": "c8e2db3224fb32490889827826bfb42acccd6e8e24db11c22563a3cbef6efaa9"
+    },
+    {
+      "file": "migrations/032-carrier-connections.sql",
+      "sha256": "1f106dd58efd56365db7cc94e86fb697d82e32e444fc807dd8234c20a215d5f7"
+    },
+    {
+      "file": "migrations/033-carrier-outbound-results.sql",
+      "sha256": "acfb200c30caff91fbeccc857b519aefd092a0b92d51bc587aea26736ee3c784"
+    },
+    {
+      "file": "migrations/034-refund-applications.sql",
+      "sha256": "27c381bd09a1c2565a7826e848549efd003ab30d10cbaeeaf67512b26356231b"
+    },
+    {
+      "file": "migrations/035-invoice-red-correction-tasks.sql",
+      "sha256": "dad83895f7c597cb84afbbbdbafa6b41844090f25b8dcc606310b9fdf8529f58"
+    },
+    {
+      "file": "migrations/036-prepaid-balances.sql",
+      "sha256": "d720809865ae1bcc77c787036113f25743f15db5fda328611dd1a184187517e7"
+    },
+    {
+      "file": "migrations/037-sms-delivery-receipts.sql",
+      "sha256": "4e714601e9122f7088a3d83a7b47a8fb1461a9aa9f03cd4dae32a5d781c54eeb"
+    },
+    {
+      "file": "migrations/038-knowledge-bindings.sql",
+      "sha256": "b9dec5c2bb5e9ebd1454d12f2ebc110e92878b3a469c37f9d702d96104ddeb0a"
+    },
+    {
+      "file": "migrations/039-operation-index.sql",
+      "sha256": "7e0f7b7a4bd13d0b9c5094cb0d1a5e220ecb0a9f2010b6898783661ff2a5ede4"
+    },
+    {
+      "file": "migrations/040-statement-disputes.sql",
+      "sha256": "1da7d7c780069054008f57cd15147df8e8a80bcab22372913f6c36830d45a45a"
+    },
+    {
+      "file": "migrations/041-exceptions.sql",
+      "sha256": "714a7219371ff83a2e4d689cee7e1b9e2b5fa56a890bae9ae11e36cca944325a"
+    },
+    {
+      "file": "migrations/042-reverse-commission.sql",
+      "sha256": "9c1adc7fbbcb731cc044dc7c31c9d57658e8ad328b6827631719aa044384cce7"
+    },
+    {
+      "file": "migrations/043-claim-accounting.sql",
+      "sha256": "b6804c4834411bf030d67288622e3f9b9f49f333fde29cd396ea5e897787b09a"
+    },
+    {
+      "file": "migrations/044-transport-event-drafts.sql",
+      "sha256": "b112e63bb13c2fd38567a7d24f4a9fbeaf795bf13340b2e34bfee9e39b15d5d7"
+    },
+    {
+      "file": "migrations/045-contract-reverse-custody.sql",
+      "sha256": "fe1b0fca0293a30f2f53eb74950d81cf043552c2f09833e8bb4b97b2a83f8c1f"
+    },
+    {
+      "file": "migrations/046-carrier-connection-scopes.sql",
+      "sha256": "ab3162788ace6504bf667e1fdeaa8b02c9f57c46e8d9738cf1f29e60b5c61aec"
+    },
+    {
+      "file": "migrations/047-invoice-request-splits.sql",
+      "sha256": "4eeb37e4a7cebb749c09dedf65af8bccbe645e72af537b3d771372364f2abf47"
+    },
+    {
+      "file": "migrations/048-direct-cost-basis-and-reversals.sql",
+      "sha256": "f8ea24f9cffb1f9aaa62c65fa8a8d0bd840524f048f95c118aae3eb7c4ab6bf5"
+    },
+    {
+      "file": "migrations/049-carrier-webhook-support-materials.sql",
+      "sha256": "0550fef4cc7ae73b0e55cc9ab789e2f1cf5e372a50d367847f702e74380155a6"
+    },
+    {
+      "file": "migrations/050-refund-followups.sql",
+      "sha256": "c2dd51389beaa34c96df3842e5363d2812952f33506894126c08f5b573064cc7"
+    },
+    {
+      "file": "migrations/051-pickup-handovers.sql",
+      "sha256": "f4b5e9cb0b6e45592db12862dc5bc6e030fa49050ba084d712652389d4d8c773"
+    },
+    {
+      "file": "migrations/052-procurement-receivables.sql",
+      "sha256": "9bd0d5cc043a3d4deaac9e72b0109eac7f5f0dee793c3b3593e923a6f9c8f9d6"
+    },
+    {
+      "file": "migrations/053-refund-change-approvals.sql",
+      "sha256": "eed954ae17851a8172834f7cad9db9991ea9a2870a5b6ccae0dca135873412bc"
+    },
+    {
+      "file": "migrations/054-direct-transfers.sql",
+      "sha256": "ba3250c8b89a8fccb4106e3da111f77d06a2df92ec68c8bbde50590506573d77"
+    },
+    {
+      "file": "migrations/055-quote-negotiation.sql",
+      "sha256": "61582def60ffd8f12e1b8d7b95df5fb030231a8d152b4ea43a089cac3073eba6"
+    },
+    {
+      "file": "migrations/056-revenue-stage-approvals.sql",
+      "sha256": "4c648a62b5b0ac2943ea145fbe6d0034be034aa516c07f04d79185358f65448f"
+    },
+    {
+      "file": "migrations/057-plan-eta.sql",
+      "sha256": "20d5c3cbae61dc8d7e251abe09f1a10de6cd6c4c6aab6148c6ea7cf01b63ce11"
+    },
+    {
+      "file": "migrations/058-revenue-stage-approval-revisions.sql",
+      "sha256": "afe5b7ef63278ae6d32e28e44497e8757ba97aa4485abde6f5699e8b9fa50f8d"
+    },
+    {
+      "file": "migrations/059-additional-charge-bases.sql",
+      "sha256": "d78395bb84a560c7050db2855bca577caf3d664590daba94419c2573c3e5bed8"
+    }
+  ],
+  "sourceSqlAssets": [
+    {
+      "file": "src/communications/delivery/schema.sql",
+      "sha256": "9845bb88c9e896df661cf299ce6d36f02f3bc30974900a795b288c0dbd55b575"
+    },
+    {
+      "file": "src/communications/publishing/schema.sql",
+      "sha256": "a7d468787572716c4bae2f0ebd3f04698b276ddc1306fa15f97ce19e68cdb8a5"
+    },
+    {
+      "file": "src/communications/support-drafts/schema.sql",
+      "sha256": "eb69197896e54143cd5e83815fe8354e4643f02f2d41cf95b9d9d68b6612cf4f"
+    },
+    {
+      "file": "src/exceptions/schema.sql",
+      "sha256": "a70d27a88cc5ab9967ac5d941c3abb3b52933f3cb9755131be3aa236e34a2c6c"
+    },
+    {
+      "file": "src/handovers/direct-transfer-schema.sql",
+      "sha256": "f90fee8659280259a5f8051e055d3d3809353df567a55f6c28e122edf57177d0"
+    },
+    {
+      "file": "src/integrations/carrier-outbound-results/schema.sql",
+      "sha256": "a32134e390348c2f7a78235cfdef17de587938fd538f5aea9052a8f6de1a70e6"
+    },
+    {
+      "file": "src/integrations/carrier-webhook-management/connection-scopes/schema.sql",
+      "sha256": "7106e1f4df099bcf8e99173645273a6aa34b87d5e8abd89474efd56063e11a72"
+    },
+    {
+      "file": "src/invoices/red-correction-tasks/schema.sql",
+      "sha256": "cdeaaf499e400e51e5870a6f9538a01aad8f4c805ffa58dfd8a40fb591efc0c5"
+    },
+    {
+      "file": "src/invoices/request-splits/schema.sql",
+      "sha256": "6ba0921af78cd617b6402286418e53700fd4bd74816dc35ba12cc36fc6b88109"
+    },
+    {
+      "file": "src/optimization/eta-schema.sql",
+      "sha256": "20d5c3cbae61dc8d7e251abe09f1a10de6cd6c4c6aab6148c6ea7cf01b63ce11"
+    },
+    {
+      "file": "src/settlements/additional-charge-bases/schema.sql",
+      "sha256": "c14be8b5807d53beb7ea424eb6ad3ffee777411a9fac2fa7683e53e2e8792128"
+    },
+    {
+      "file": "src/settlements/claim-accounting/schema.sql",
+      "sha256": "41399fec94b370892cdad8ca4ab7ca325140cd87075f1ed5f6f3a2977b32fbb0"
+    },
+    {
+      "file": "src/settlements/cost-reversals/schema-delta.sql",
+      "sha256": "5ee6e91b88446a12330d745160f7bf56ed6bcb0d5cf1b64d7ed954772faa204b"
+    },
+    {
+      "file": "src/settlements/direct-cost-basis/schema.sql",
+      "sha256": "68b2c2ae12257b9a3ab9ae08acac2e0c643d6231e5b08d6869d66e40f46521a7"
+    },
+    {
+      "file": "src/settlements/prepaid-balances/schema.sql",
+      "sha256": "b798181b3bd2d450c1b6d03da58a25bd8f32dfadabb9b3b421f87e56d1af8da3"
+    },
+    {
+      "file": "src/settlements/procurement-receivables/schema.sql",
+      "sha256": "6bef4132a950ef8b9084aa94ef016b2bb86d079c207b8990351a48b63a30c96a"
+    },
+    {
+      "file": "src/settlements/refund-applications/schema.sql",
+      "sha256": "80a399b840938a68f67fa5564b564245613bcd4596ec832904718c0d5220bf2c"
+    },
+    {
+      "file": "src/settlements/refund-change-approvals/schema.sql",
+      "sha256": "89651dc8a81e641055597d27feae47eda14747ca96034f0f61f44c1598e6e0c9"
+    },
+    {
+      "file": "src/settlements/refund-followups/schema.sql",
+      "sha256": "be145303eb293fed542a2da1e3ec2250f604fd697c1797e14fcb6a104ac066b1"
+    },
+    {
+      "file": "src/settlements/revenue-stage-approvals/schema.sql",
+      "sha256": "30b784025a5ad2cd4e2107579bf1c297025d629580ccfcc955353398ff6ffa38"
+    },
+    {
+      "file": "src/settlements/statement-disputes/schema.sql",
+      "sha256": "818e3fbcc44a5a5f4cd62cd1d891ba486a3a14794af214ac9b4d7b6320eca18a"
+    },
+    {
+      "file": "src/transport-plans/reverse-schema.sql",
+      "sha256": "619d43750bb3ed6547101ffcfa29349b10cc8fbaf3cd563f24d6d6d45c1ec3bd"
+    },
+    {
+      "file": "src/waybills/contract-reverse-custody-schema.sql",
+      "sha256": "1fce43a00e0007840a6a99a3e99133b228e52c5ea3d1340b4699115aa61203ee"
+    },
+    {
+      "file": "src/waybills/event-drafts/schema.sql",
+      "sha256": "087daf7953da1c93fa7e32f4601a96165be228ae18a238b13e085abce15b5fa1"
+    },
+    {
+      "file": "src/waybills/reverse-commission-schema.sql",
+      "sha256": "41727cb012337f21ce566987c1ee9756349988ff7ddc315fdd14cbb224b30c45"
+    },
+    {
+      "file": "src/waybills/reverse-execution-schema.sql",
+      "sha256": "ca80d6184aab1b402ada930ae8659df607ffab8bf1008b4e546c3b18b2567b1e"
+    }
+  ],
+  "final": {
+    "tables": 161,
+    "columns": 1498,
+    "checks": 392,
+    "originalChecks": 222,
+    "unsignedChecks": 170,
+    "indexes": 529,
+    "foreignKeys": 287
+  },
+  "addedForeignKeyIndexes": [
+    {
+      "table": "multimodal_transport_versions",
+      "name": "multimodal_transport_version_enterprise_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id"
+      ]
+    },
+    {
+      "table": "multimodal_pricing_rules",
+      "name": "multimodal_pricing_charge_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "charge_definition_id"
+      ]
+    },
+    {
+      "table": "multimodal_pricing_rules",
+      "name": "multimodal_pricing_tax_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "tax_profile_id"
+      ]
+    },
+    {
+      "table": "multimodal_safety_versions",
+      "name": "multimodal_safety_version_owner_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id"
+      ]
+    },
+    {
+      "table": "multimodal_coupon_issues",
+      "name": "multimodal_coupon_rule_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "rule_id"
+      ]
+    },
+    {
+      "table": "multimodal_coupon_issues",
+      "name": "multimodal_coupon_reservation_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "reservation_id"
+      ]
+    },
+    {
+      "table": "multimodal_benefit_reservations",
+      "name": "multimodal_benefit_reservation_party_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "customer_id"
+      ]
+    },
+    {
+      "table": "multimodal_points_grants",
+      "name": "multimodal_points_rule_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "rule_id"
+      ]
+    },
+    {
+      "table": "multimodal_suggestion_rewards",
+      "name": "multimodal_suggestion_reward_rule_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "rule_id"
+      ]
+    },
+    {
+      "table": "multimodal_suggestion_rewards",
+      "name": "multimodal_suggestion_reward_party_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "customer_id"
+      ]
+    },
+    {
+      "table": "multimodal_order_records",
+      "name": "multimodal_order_customer_fk_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "customer_id"
+      ]
+    },
+    {
+      "table": "multimodal_order_versions",
+      "name": "multimodal_order_version_record_fk_idx",
+      "columns": [
+        "tenant_id",
+        "id",
+        "kind"
+      ]
+    },
+    {
+      "table": "multimodal_plan_records",
+      "name": "multimodal_plan_order_fk_idx",
+      "columns": [
+        "tenant_id",
+        "order_id",
+        "order_kind"
+      ]
+    },
+    {
+      "table": "multimodal_plan_records",
+      "name": "multimodal_reverse_plan_pickup_fk_idx",
+      "columns": [
+        "tenant_id",
+        "reverse_pickup_id",
+        "reverse_pickup_kind"
+      ]
+    },
+    {
+      "table": "multimodal_plan_versions",
+      "name": "multimodal_plan_history_fk_idx",
+      "columns": [
+        "tenant_id",
+        "id",
+        "kind"
+      ]
+    },
+    {
+      "table": "multimodal_waybill_records",
+      "name": "multimodal_waybill_enterprise_fk_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id"
+      ]
+    },
+    {
+      "table": "multimodal_waybill_records",
+      "name": "multimodal_waybill_plan_fk_idx",
+      "columns": [
+        "tenant_id",
+        "plan_id"
+      ]
+    },
+    {
+      "table": "multimodal_waybill_records",
+      "name": "multimodal_capacity_waybill_fk_idx",
+      "columns": [
+        "tenant_id",
+        "waybill_id"
+      ]
+    },
+    {
+      "table": "multimodal_waybill_versions",
+      "name": "multimodal_waybill_history_fk_idx",
+      "columns": [
+        "tenant_id",
+        "id",
+        "kind"
+      ]
+    },
+    {
+      "table": "multimodal_charges",
+      "name": "multimodal_charge_trade_idx",
+      "columns": [
+        "tenant_id",
+        "confirmed_trade_id"
+      ]
+    },
+    {
+      "table": "multimodal_revenue_recognitions",
+      "name": "multimodal_revenue_original_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "original_id"
+      ]
+    },
+    {
+      "table": "multimodal_settlement_allocations",
+      "name": "multimodal_allocation_original_ref_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "original_id"
+      ]
+    },
+    {
+      "table": "multimodal_statements",
+      "name": "multimodal_statement_replaces_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "replaces_id"
+      ]
+    },
+    {
+      "table": "multimodal_reconciliation_drafts",
+      "name": "multimodal_reconciliation_statement_ref_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "statement_id"
+      ]
+    },
+    {
+      "table": "multimodal_reconciliation_candidates",
+      "name": "multimodal_reconciliation_candidate_charge_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "charge_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_requests",
+      "name": "multimodal_invoice_request_document_idx",
+      "columns": [
+        "tenant_id",
+        "document_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_request_lines",
+      "name": "multimodal_invoice_request_raw_ref_idx",
+      "columns": [
+        "tenant_id",
+        "original_document_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_books",
+      "name": "multimodal_invoice_book_document_idx",
+      "columns": [
+        "tenant_id",
+        "document_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_books",
+      "name": "multimodal_invoice_active_transcription_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "active_transcription_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_books",
+      "name": "multimodal_invoice_active_match_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "active_match_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_matches",
+      "name": "multimodal_invoice_match_original_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "replaces_match_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_allocations",
+      "name": "multimodal_invoice_allocation_match_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "match_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_corrections",
+      "name": "multimodal_invoice_correction_original_idx",
+      "columns": [
+        "tenant_id",
+        "blue_document_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_corrections",
+      "name": "multimodal_invoice_correction_document_idx",
+      "columns": [
+        "tenant_id",
+        "red_document_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_observations",
+      "name": "multimodal_invoice_observation_document_ref_idx",
+      "columns": [
+        "tenant_id",
+        "document_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_observations",
+      "name": "multimodal_invoice_observation_party_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "counterparty_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_transcriptions",
+      "name": "multimodal_invoice_transcription_document_idx",
+      "columns": [
+        "tenant_id",
+        "document_id"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_transcriptions",
+      "name": "multimodal_invoice_transcription_previous_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "previous_id"
+      ]
+    },
+    {
+      "table": "multimodal_period_financials",
+      "name": "multimodal_period_replacement_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "replaces_id"
+      ]
+    },
+    {
+      "table": "multimodal_supervision_notes",
+      "name": "multimodal_supervision_original_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "previous_id"
+      ]
+    },
+    {
+      "table": "multimodal_performance_policies",
+      "name": "multimodal_performance_policy_original_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "replaces_id"
+      ]
+    },
+    {
+      "table": "multimodal_performance_reviews",
+      "name": "multimodal_performance_review_report_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "report_id"
+      ]
+    },
+    {
+      "table": "multimodal_performance_reviews",
+      "name": "multimodal_performance_review_original_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "replaces_id"
+      ]
+    },
+    {
+      "table": "multimodal_handover_records",
+      "name": "multimodal_handover_owner_fk_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id"
+      ]
+    },
+    {
+      "table": "multimodal_handover_records",
+      "name": "multimodal_stay_relation_fk_idx",
+      "columns": [
+        "tenant_id",
+        "stay_id"
+      ]
+    },
+    {
+      "table": "multimodal_handover_versions",
+      "name": "multimodal_handover_history_fk_idx",
+      "columns": [
+        "tenant_id",
+        "id",
+        "kind"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_verified_bases",
+      "name": "multimodal_invoice_verified_previous_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "replaces_id"
+      ]
+    },
+    {
+      "table": "multimodal_container_records",
+      "name": "multimodal_tracking_resource_fk_idx",
+      "columns": [
+        "tenant_id",
+        "resource_id"
+      ]
+    },
+    {
+      "table": "multimodal_container_records",
+      "name": "multimodal_tracking_trip_fk_idx",
+      "columns": [
+        "tenant_id",
+        "trip_id"
+      ]
+    },
+    {
+      "table": "multimodal_container_versions",
+      "name": "multimodal_container_history_fk_idx",
+      "columns": [
+        "tenant_id",
+        "id",
+        "kind"
+      ]
+    },
+    {
+      "table": "multimodal_report_subscriptions",
+      "name": "multimodal_report_subscription_enterprise_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id"
+      ]
+    },
+    {
+      "table": "multimodal_payment_observations",
+      "name": "multimodal_payment_observation_order_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "order_id"
+      ]
+    },
+    {
+      "table": "multimodal_payment_allocation_reversals",
+      "name": "multimodal_payment_reversal_plan_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "plan_id"
+      ]
+    },
+    {
+      "table": "multimodal_transport_projects",
+      "name": "multimodal_project_demand_fk_idx",
+      "columns": [
+        "tenant_id",
+        "demand_id"
+      ]
+    },
+    {
+      "table": "multimodal_payment_merchant_owners",
+      "name": "multimodal_merchant_owner_ref_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id"
+      ]
+    },
+    {
+      "table": "multimodal_payment_merchant_bindings",
+      "name": "multimodal_merchant_binding_owner_idx",
+      "columns": [
+        "tenant_id",
+        "provider",
+        "merchant_id",
+        "enterprise_id"
+      ]
+    },
+    {
+      "table": "multimodal_payment_merchant_versions",
+      "name": "multimodal_merchant_version_ref_idx",
+      "columns": [
+        "tenant_id",
+        "id",
+        "enterprise_id"
+      ]
+    },
+    {
+      "table": "multimodal_payment_evidence",
+      "name": "multimodal_payment_evidence_enterprise_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id"
+      ]
+    },
+    {
+      "table": "multimodal_merchant_verification_versions",
+      "name": "multimodal_verification_version_ref_idx",
+      "columns": [
+        "tenant_id",
+        "id",
+        "enterprise_id"
+      ]
+    },
+    {
+      "table": "multimodal_carrier_inbox",
+      "name": "multimodal_carrier_inbox_fk_2_idx",
+      "columns": [
+        "tenant_id",
+        "operation_id"
+      ]
+    },
+    {
+      "table": "multimodal_carrier_event_requests",
+      "name": "multimodal_carrier_event_requests_fk_1_idx",
+      "columns": [
+        "tenant_id",
+        "connection_id"
+      ]
+    },
+    {
+      "table": "multimodal_prepaid_receipts",
+      "name": "multimodal_prepaid_receipt_carryover_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "carryover_id"
+      ]
+    },
+    {
+      "table": "multimodal_statement_review_credits",
+      "name": "multimodal_statement_review_credit_line_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "statement_id",
+        "charge_id"
+      ]
+    },
+    {
+      "table": "multimodal_statement_review_receipts",
+      "name": "multimodal_statement_review_receipt_event_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "statement_id",
+        "revision"
+      ]
+    },
+    {
+      "table": "multimodal_exception_records",
+      "name": "multimodal_exception_owner_fk_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id"
+      ]
+    },
+    {
+      "table": "multimodal_exception_records",
+      "name": "multimodal_exception_waybill_fk_idx",
+      "columns": [
+        "tenant_id",
+        "waybill_id"
+      ]
+    },
+    {
+      "table": "multimodal_exception_records",
+      "name": "multimodal_exception_source_fk_idx",
+      "columns": [
+        "tenant_id",
+        "incident_id"
+      ]
+    },
+    {
+      "table": "multimodal_exception_versions",
+      "name": "multimodal_exception_history_fk_idx",
+      "columns": [
+        "tenant_id",
+        "id",
+        "kind"
+      ]
+    },
+    {
+      "table": "multimodal_exception_receipts",
+      "name": "multimodal_exception_receipt_order_fk_idx",
+      "columns": [
+        "tenant_id",
+        "order_id"
+      ]
+    },
+    {
+      "table": "multimodal_claim_accounting_bases",
+      "name": "multimodal_claim_accounting_claim_idx",
+      "columns": [
+        "tenant_id",
+        "claim_id"
+      ]
+    },
+    {
+      "table": "multimodal_claim_accounting_bases",
+      "name": "multimodal_claim_accounting_previous_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "claim_id",
+        "replaces_id"
+      ]
+    },
+    {
+      "table": "multimodal_claim_accounting_receipts",
+      "name": "multimodal_claim_accounting_receipt_record_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "claim_id",
+        "record_id"
+      ]
+    },
+    {
+      "table": "multimodal_transport_event_drafts",
+      "name": "multimodal_event_draft_trip_fk_idx",
+      "columns": [
+        "tenant_id",
+        "trip_id"
+      ]
+    },
+    {
+      "table": "multimodal_transport_event_drafts",
+      "name": "multimodal_event_draft_waybill_fk_idx",
+      "columns": [
+        "tenant_id",
+        "waybill_id"
+      ]
+    },
+    {
+      "table": "multimodal_transport_event_draft_receipts",
+      "name": "multimodal_event_draft_receipt_version_idx",
+      "columns": [
+        "tenant_id",
+        "draft_id",
+        "revision"
+      ]
+    },
+    {
+      "table": "multimodal_carrier_scope_current",
+      "name": "mm_carrier_scope_current_version_idx",
+      "columns": [
+        "tenant_id",
+        "connection_id",
+        "target_version",
+        "revision"
+      ]
+    },
+    {
+      "table": "multimodal_invoice_split_links",
+      "name": "multimodal_invoice_split_link_parent_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "parent_request_id"
+      ]
+    },
+    {
+      "table": "multimodal_direct_cost_bases",
+      "name": "multimodal_direct_cost_basis_previous_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "basis_id",
+        "replaces_id"
+      ]
+    },
+    {
+      "table": "multimodal_direct_cost_basis_receipts",
+      "name": "multimodal_direct_cost_basis_receipt_record_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "basis_id",
+        "record_id"
+      ]
+    },
+    {
+      "table": "multimodal_carrier_webhook_support_materials",
+      "name": "multimodal_webhook_support_material_initial_idx",
+      "columns": [
+        "tenant_id",
+        "support_id",
+        "initial_revision"
+      ]
+    },
+    {
+      "table": "multimodal_refund_followup_receipts",
+      "name": "multimodal_refund_followup_receipt_record_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "record_id"
+      ]
+    },
+    {
+      "table": "multimodal_procurement_receivable_bases",
+      "name": "multimodal_procurement_receivable_commission_idx",
+      "columns": [
+        "tenant_id",
+        "commission_id",
+        "accepted_revision"
+      ]
+    },
+    {
+      "table": "multimodal_procurement_receivable_bases",
+      "name": "multimodal_procurement_receivable_previous_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "mapping_id",
+        "replaces_id"
+      ]
+    },
+    {
+      "table": "multimodal_procurement_receivable_receipts",
+      "name": "multimodal_procurement_receivable_receipt_record_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "mapping_id",
+        "record_id"
+      ]
+    },
+    {
+      "table": "multimodal_refund_change_approvals",
+      "name": "multimodal_refund_approval_allocation_ref_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "allocation_id"
+      ]
+    },
+    {
+      "table": "multimodal_refund_change_approvals",
+      "name": "multimodal_refund_approval_charge_ref_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "charge_id"
+      ]
+    },
+    {
+      "table": "multimodal_refund_change_approval_receipts",
+      "name": "multimodal_refund_approval_receipt_record_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "record_id"
+      ]
+    },
+    {
+      "table": "multimodal_refund_change_approval_receipts",
+      "name": "multimodal_refund_approval_receipt_movement_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "movement_id"
+      ]
+    },
+    {
+      "table": "multimodal_revenue_stage_approval_receipts",
+      "name": "multimodal_revenue_stage_receipt_record_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "record_id"
+      ]
+    },
+    {
+      "table": "multimodal_revenue_stage_approval_receipts",
+      "name": "multimodal_revenue_stage_receipt_charge_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "charge_id"
+      ]
+    },
+    {
+      "table": "multimodal_plan_eta_receipts",
+      "name": "multimodal_plan_eta_receipt_record_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "eta_id"
+      ]
+    },
+    {
+      "table": "multimodal_additional_charge_bases",
+      "name": "multimodal_additional_charge_previous_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "basis_id",
+        "replaces_id"
+      ]
+    },
+    {
+      "table": "multimodal_additional_charge_receipts",
+      "name": "multimodal_additional_charge_receipt_record_idx",
+      "columns": [
+        "tenant_id",
+        "enterprise_id",
+        "basis_id",
+        "record_id"
+      ]
+    }
+  ]
+}

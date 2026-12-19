@@ -64,7 +64,7 @@ prepare读取当前受托企业的原pending委托，核准确版本、已发出
 
 根负责人需将该参加者包入原`TaskRegisteredExecutor`的`phase=confirmation`，仅加入`confirmations["multimodal.commission.accept"]`，并提供持久原输入、当前身份/批准来源与成果字段/用途门禁。资产增加本helper；普通委托应答、表、权限及菜单保持原接点，没有新操作账、资金动作或迁移。
 
-2026-12-09必要核对：准确T08/企业与本人项目货物前置加本四件后继，1991份源码全图0诊断，三份公开声明只在内存生成。历史单合同与MULTI_DIRECT项目均调用真实委托save/issue/respond、原Mysql Native登记、C05 attachEffect和严格Task边界，得到accepted/revision3，原双边109.00元及逐行到期日保留，实物未动。同号重读零业务写入，未决/缺批准消费、未绑定调用及当前接受权限/Task撤回拒绝；原结果仍可在当前读取权下观察。两类失败的完整状态Map、消息/审计/收据及批准消费整体回滚通过，项目分支复用同字节回滚证据，仅核正向与恢复，不重跑旧运输矩阵。
+2026-12-09必要核对：准确T08/企业与本人项目货物前置加本四件后继，1991份源码全图0诊断，三份公开声明只在内存生成。历史单合同与MULTI_DIRECT项目均调用真实委托save/issue/respond、原事务登记、C05 attachEffect和严格Task边界，得到accepted/revision3，原双边109.00元及逐行到期日保留，实物未动。同号重读零业务写入，未决/缺批准消费、未绑定调用及当前接受权限/Task撤回拒绝；原结果仍可在当前读取权下观察。两类失败的完整状态Map、消息/审计/收据及批准消费整体回滚通过，项目分支复用同字节回滚证据，仅核正向与恢复，不重跑旧运输矩阵。
 
 企业/资格/价格、项目与已确认计划历史、仓储、批准与Task租约为明确内存夹具。原离线preload配合执行守卫拒绝网络/HTTP/TLS/子进程、环境文件和越界写，正式同版Prisma Node运行值未替换；原审计仍0字节。过程中旧夹具字段、决定权威接口和Decimal比较已按原合同修正，未放宽产品校验。未验真实SQL、HTTP/Guard、页面、原Task/Runner发布与资源/成果交易，没有新测试脚本、临时目录或编译物。
 
@@ -162,7 +162,7 @@ prepare读取当前受托企业的原pending委托，核准确版本、已发出
 
 execute从原`withMultimodalNative`取得当前仓储登记的Native，在同事务内重核本人、企业范围、草稿及整趟来源，消费原C05批准，调用原`WaybillTrips.depart/arrive`并保存草稿提交关联。原资源、安全、箱货、货物阶段、消息及唯一WaybillReceipt继续由原服务负责。中心提供真实`ApprovalEffectSource<TransportEventSubmissionBinding>`，其assertCommitted须核原运单收据及匹配的草稿关联；缺来源或执行器不开放R2。原号恢复同时核批准消费、草稿关联、全部运单和趟次的准确历史发生证据；unknown只保留原号观察。
 
-原Runner须先在这一个Native上持有Task授权及Run租约，再将已授权的同一principal/store/access交给`participant.executeIn(context, call)`；该入口不新开业务事务或取得Task租约，原`execute(principal, call)`仍沿既有业务执行器。C05的`withHeldAiTaskTransaction`在prepare/commit前核已有持有关系，普通`createMysqlMultimodalExecution.run`另开的事务不会自动取得该关系。Runner沿原严格Task事务边界进入并保持租约；ApprovalEffectSource.resolve只重新核当前Context，业务结果证明由assertCommitted核原收据和材料关联。这个原Runner接点尚未完成真实宿主装配／实测，不改原Native登记或租约门槛。
+原Runner须先在这一个Native上持有Task授权及Run租约，再将已授权的同一principal/store/access交给`participant.executeIn(context, call)`；该入口不新开业务事务或取得Task租约，原`execute(principal, call)`仍沿既有业务执行器。C05的`withHeldAiTaskTransaction`在prepare/commit前核已有持有关系，普通`createPostgresMultimodalExecution.run`另开的事务不会自动取得该关系。Runner沿原严格Task事务边界进入并保持租约；ApprovalEffectSource.resolve只重新核当前Context，业务结果证明由assertCommitted核原收据和材料关联。这个原Runner接点尚未完成真实宿主装配／实测，不改原Native登记或租约门槛。
 
 2026-12-07草稿服务及本Agent声明图1791源码完整0诊断；`createTransportContribution`明确返回原定义与调用形状，解决导出声明过长，工具输入和执行仍沿原对象。普通材料页面沿原后台配置及11份声明核2499源码0诊断。原Core材料保存、2张运单／6吨整趟发到、同号只读及失败整体回滚已取得内存原方法证据；这些是原业务入口行为，没有消费真实Task/C05批准。新材料仓储采用[独立收据子域](../../src/waybills/event-drafts/module.ts)及统一操作号，缺中心登记不启用。实际SQL、HTTP、页面、Task/C05来源和Runner仍待中心装配与核收，不能将普通提交的证据算作T50批准工具验收。
 
@@ -173,7 +173,7 @@ execute从原`withMultimodalNative`取得当前仓储登记的Native，在同事
 
 原合同的 `receive_inquiry` 与 `accept_quote`是不同历史事实。该读取提供可信的既有流程结果，不创建客户成交后的第二次接单，也不把T34供应商接受替代T33；T33原R2/当前发布及执行接点仍须按正式依据单独接入。
 
-本片必要源码检查3213份全图0诊断；原企业受理、报价审核、货主接受及只读凭据GET已沿真实服务核对，零业务写入。原Mysql查询方法、纯HTTP/OpenAPI及薄工厂另核，Task装配与实际发布、真实SQL/HTTP、Guard、宿主和页面仍未验，不判MM22或T33全部完成。
+本片必要源码检查3213份全图0诊断；原企业受理、报价审核、货主接受及只读凭据GET已沿真实服务核对，零业务写入。原仓储查询方法、纯HTTP/OpenAPI及薄工厂另核，Task装配与实际发布、真实SQL/HTTP、Guard、宿主和页面仍未验，不判MM22或T33全部完成。
 ### T31原正式报价发出
 
 [quote-issuance.ts](quote-issuance.ts)提供 `createQuoteIssuanceParticipant`、原提案及批准调用工厂。准备核本企业当前待审报价、真实受理合同、原需求／询价／份额、客户与收款主体、结构化项目范围、正式逐行价格及待替换报价；金额沿原已计价快照。该参加者仍为T31/version=1/R2，普通贡献不自动注册执行器。

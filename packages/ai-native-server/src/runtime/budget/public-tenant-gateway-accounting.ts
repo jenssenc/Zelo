@@ -1,6 +1,7 @@
 /** Tenant model accounting uses the original reservations, usage evidence and
  * settlement. The caller supplies current action grants on root or Native. */
 import type { Prisma } from '@prisma/client';
+import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import { z } from 'zod';
 import type { AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
 import type { AiUsageAssociationDraft } from '@rental-os/platform-contracts/ai-usage';
@@ -13,6 +14,8 @@ import { PersistedBudgetEvidenceAdapter } from './budget-dependency-adapters';
 import { BudgetService, createPublicBudgetLedger } from './public-budget-ledger';
 import { GatewayCallPricing } from './gateway-call-pricing';
 import { GatewayRecordedPricing } from './gateway-recorded-pricing';
+import { gatewayInputBoundEvidenceSchema, type GatewayInputBoundEvidence } from './gateway-pricing-evidence';
+import { GatewayInputBoundNotFoundError, PrismaGatewayPricingRecords } from './prisma-gateway-price-store';
 import { PrismaGatewayAccountingFacts } from './prisma-gateway-accounting-facts';
 import { PersistentGatewayBudget } from './persistent-gateway-budget';
 import type { GatewayInvocationStore } from './prisma-gateway-invocation.store';
@@ -26,6 +29,12 @@ const locator = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u);
 export type TenantGatewayBudgetGrant = (action: BudgetAction, context: Readonly<AiExecutionContext>, resource: Resource,
   database?: Tx) => Promise<Omit<BudgetGrant, 'context'>>;
 
+type InputBinding = Required<Pick<GatewayInputBoundEvidence, 'scopeId' | 'invocationId' | 'registrationHash' |
+  'intentHash' | 'configurationHash' | 'priceVersion' | 'priceHash' | 'maxOutputTokens' | 'countRequestHash'>>;
+/** Read an independently certified bound for this exact input. No egress,
+ * estimation, model call or client-provided evidence belongs in this port. */
+export type TenantGatewayInputBoundSource = (binding: Readonly<InputBinding>) => Promise<unknown>;
+
 export function createTenantGatewayAccounting(input: {
   db: ConstructorParameters<typeof PrismaGatewayAccountingFacts>[0] & ConstructorParameters<typeof GatewayRecordedPricing>[0];
   scopes: Pick<AiScopeRepository, 'resolveCurrent'>;
@@ -33,16 +42,88 @@ export function createTenantGatewayAccounting(input: {
   transactions: AiTaskTransactionBoundary<Tx>;
   context(transaction?: Tx): Promise<AiExecutionContext>;
   grant: TenantGatewayBudgetGrant;
+  readCertifiedInputBound?: TenantGatewayInputBoundSource;
   clock: () => Date;
 }) {
   const { db, bindings, transactions, scopes, clock } = input;
   const ledger = createPublicBudgetLedger({ db, taskTransactions: transactions, nativeAuthorization: true, clock });
   const recorded = new GatewayRecordedPricing(db, scopes, clock, true, bindings, 'tenant');
   const calls = (version: string) => new GatewayCallPricing(db, scopes, version, clock, true, bindings, 'tenant');
+  const readBound = input.readCertifiedInputBound;
+  async function requireMoneyEvidence(...[command, grant]: Parameters<typeof recorded.quote>) {
+    const { association, callId, countRequestHash, sceneCode } = command;
+    if (!countRequestHash || association.config.serviceMode !== 'platform_managed'
+      || callId !== association.requestId || callId !== association.idempotencyKey) throw new BudgetError('UNAVAILABLE');
+    const { scope, context } = await scopes.resolveCurrent();
+    const tenantSubject = gatewayTenantBudgetPrincipal(context);
+    const { tenantId, actorId } = tenantSubject;
+    if (scope.kind !== 'TENANT' || scope.tenantId !== tenantId || scope.workspaceId !== undefined
+      || identity(context) !== identity(grant.context)) throw new BudgetError('FORBIDDEN');
+    const scopeId = scope.id, started = clock().getTime();
+    // A second transaction after external evidence lookup must see the same
+    // active Task, operator, lease, selection, adopted price and input.
+    const inspect = (candidate?: GatewayInputBoundEvidence) => db.$transaction(tx =>
+      transactions.withAiTaskTransaction(tx, { kind: 'invocation', callId, tenantSubject: { tenantId, actorId } }, async () => {
+        const invocation = await bindings.assertTenantInvocation(tx, scopeId, tenantId, actorId,
+          { callId, model: association.config.model }, true);
+        if (invocation.sceneCode !== sceneCode || invocation.configurationHash !== requestFingerprint(association.config)
+          || invocation.priceVersion !== association.priceVersion || invocation.runId !== association.runId
+          || invocation.stepId !== association.stepId || invocation.actionId !== association.actionId)
+          throw new BudgetError('FORBIDDEN');
+        const records = new PrismaGatewayPricingRecords(tx);
+        const rate = await records.adoptedRate(scopeId, tenantId, invocation.configurationHash, invocation.priceVersion, sceneCode);
+        const binding: InputBinding = { scopeId, invocationId: invocation.id, registrationHash: invocation.registrationHash,
+          intentHash: invocation.intentHash, configurationHash: invocation.configurationHash, priceVersion: invocation.priceVersion,
+          priceHash: rate.hash, maxOutputTokens: invocation.maxOutputTokens, countRequestHash };
+        const current = await authority.resolve('reserve', { association }, tx);
+        const check = (proof?: GatewayInputBoundEvidence) => {
+          const now = clock();
+          if (current.entitled !== true || current.authorizationKey !== grant.authorizationKey
+            || identity(current.context) !== identity(grant.context) || !(now.getTime() >= started
+              && grant.expiresAt > now && current.expiresAt instanceof Date && current.expiresAt > now
+              && invocation.expiresAt > now && command.expiresAt > now)) throw new BudgetError('FORBIDDEN');
+          for (const value of [rate.evidence, proof]) if (value && !(Date.parse(value.validFrom) <= now.getTime()
+            && now.getTime() < Date.parse(value.expiresAt))) throw new BudgetError('UNAVAILABLE');
+          if (proof && (proof.method !== 'certified_tokenizer_bound' || proof.maxInputTokens < 1
+            || (Object.keys(binding) as (keyof InputBinding)[]).some(key => binding[key] !== proof[key])))
+            throw new BudgetError('UNAVAILABLE');
+        };
+        let existing;
+        try { existing = await records.bound(scopeId, invocation.id); }
+        catch (error) {
+          if (!(error instanceof GatewayInputBoundNotFoundError)) throw error;
+          check(candidate);
+          if (!candidate) return { binding, present: false };
+          await tx.aiGatewayInputBoundRecord.create({ data: { id: records.boundId(scopeId, invocation.id),
+            scopeId, invocationId: invocation.id, priceRecordId: rate.id, payloadHash: requestFingerprint(candidate),
+            payload: JSON.parse(JSON.stringify(candidate)) } });
+          existing = await records.bound(scopeId, invocation.id);
+        }
+        check(existing.evidence);
+        if (candidate && existing.hash !== requestFingerprint(candidate)) throw new BudgetError('IDEMPOTENCY_CONFLICT');
+        return { binding, present: true };
+      }), { isolationLevel: prismaRuntime.TransactionIsolationLevel.Serializable, maxWait: 2500, timeout: 5000 });
+    const first = await inspect();
+    if (first.present) return;
+    if (!readBound) throw new BudgetError('UNAVAILABLE');
+    let value: unknown;
+    try { value = structuredClone(await readBound(Object.freeze(first.binding))); }
+    catch { throw new BudgetError('UNAVAILABLE'); }
+    const parsed = gatewayInputBoundEvidenceSchema.safeParse(value);
+    if (!parsed.success || (Object.keys(first.binding) as (keyof InputBinding)[]).some(key => first.binding[key] !== parsed.data[key]))
+      throw new BudgetError('UNAVAILABLE');
+    await inspect(parsed.data);
+  }
   const pricing = {
     async quote(...[command, grant]: Parameters<typeof recorded.quote>) {
-      return command.association.config.serviceMode === 'tenant_managed'
-        ? calls(command.association.priceVersion).quote(command, grant) : recorded.quote(command, grant);
+      if (command.association.config.serviceMode === 'tenant_managed')
+        return calls(command.association.priceVersion).quote(command, grant);
+      // Tenant platform credit is denominated in money. A token-only policy
+      // cannot stand in for the approved allowance, even with valid usage evidence.
+      await requireMoneyEvidence(command, grant);
+      const quote = await recorded.quote(command, grant);
+      if (quote.quantity.unit !== 'money') throw new BudgetError('UNAVAILABLE');
+      return quote;
     },
     quantity(...[record, usage]: Parameters<typeof recorded.quantity>) {
       return record.association.config.serviceMode === 'tenant_managed' && record.reserved.unit === 'calls'

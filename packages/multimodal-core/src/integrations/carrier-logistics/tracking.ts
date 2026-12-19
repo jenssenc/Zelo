@@ -11,7 +11,7 @@ import type { CarrierContext } from "../carriers/ports";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import { fail } from "../carriers/rules";
 import type { LogisticsAuthority, LogisticsFacts } from "./authority";
-import { scanLogisticsIn } from "./mysql";
+import { scanLogisticsIn } from "./postgres";
 import type { LogisticsQuery } from "./contracts";
 import type { SourceRecord } from "./records";
 import { serviceClock } from "@rental-os/platform-server/service-identities";

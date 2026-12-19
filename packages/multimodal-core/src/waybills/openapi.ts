@@ -30,7 +30,9 @@ export function waybillsOpenApiSchema(schema: z.ZodTypeAny): Record<string, unkn
       : schema === SaveWaybill ? SaveWaybill.options : WaybillExecutionTaskSchema.options;
     return { oneOf: options.map(option => waybillsOpenApiSchema(option) ?? coreOpenApiSchema(option)) };
   }
-  if (schema === WaybillRecordSchema) return { discriminator: { propertyName: "kind" }, oneOf: WaybillRecordSchema.options.map(option =>
-    required(coreOpenApiSchema(option.omit({ value: true })), "value", waybillsOpenApiSchema(option.shape.value) ?? coreOpenApiSchema(option.shape.value))) };
+  if (schema === WaybillRecordSchema) return { discriminator: { propertyName: "kind" }, oneOf: WaybillRecordSchema.options.map(option => {
+    const envelope: z.AnyZodObject = option;
+    return required(coreOpenApiSchema(envelope.omit({ value: true })), "value", waybillsOpenApiSchema(option.shape.value) ?? coreOpenApiSchema(option.shape.value));
+  }) };
   if (schema === WaybillsPage) return required(coreOpenApiSchema(WaybillsPage.omit({ rows: true })), "rows", { type: "array", items: waybillsOpenApiSchema(WaybillRecordSchema) });
 }

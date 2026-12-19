@@ -42,7 +42,7 @@ export function RadioGroup({ label, options, value, onValueChange, name, disable
     observer.observe(list); rows.current.forEach(row => row && observer.observe(row));
     return () => observer.disconnect();
   }, [options.length]);
-  return <fieldset disabled={disabled} className={styles.group}><legend>{label}</legend><div ref={listRef} className={styles.options}>
+  return <fieldset disabled={disabled} className={styles.group} data-rental-radio-group=""><legend>{label}</legend><div ref={listRef} className={styles.options}>
     <span ref={highlightRef} className={styles.highlight} aria-hidden="true" />
     {options.map((option, index) => { const checked = value === option.value; return <label className={styles.option} key={option.value} ref={node => { rows.current[index] = node; }}>
       <input type="radio" disabled={disabled || option.disabled} name={name ?? id} value={option.value} checked={checked} onChange={() => onValueChange(option.value)}/>

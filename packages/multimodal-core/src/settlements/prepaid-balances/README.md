@@ -4,7 +4,7 @@
 
 本模块沿已确认最终义务和原资金账，准备本合同余款退款草稿，或由客户与销售财务分别确认后结转为同销售企业、同客户的可用预收，再核销后续订单。它不新增银行收款、平台钱包、收费义务或支付结果。普通前后台、客户身份和失应答恢复使用同一组原服务。
 
-唯一业务工厂是 [createPrepaidBalanceService](index.ts)。入口依次是 [service.ts](service.ts) 的原事务参加者、[assessment.ts](assessment.ts) 的完整原来源、[funds.ts](funds.ts) 的用途余额与 [refund.ts](refund.ts) 的原退款草稿；[mysql.ts](mysql.ts) 保存当前记录与不可变历史，[operations.ts](operations.ts) 保存原操作号和独立领域收据。直接消费者为 [HTTP绑定](http.ts)、[后台页面](../../../admin/settlements/prepaid-balances.tsx)、[客户适配](client.ts)及 [官网页贡献](../../../../../apps/multimodal-web/src/finance/prepaid-balances.ts)。
+唯一业务工厂是 [createPrepaidBalanceService](index.ts)。入口依次是 [service.ts](service.ts) 的原事务参加者、[assessment.ts](assessment.ts) 的完整原来源、[funds.ts](funds.ts) 的用途余额与 [refund.ts](refund.ts) 的原退款草稿；[postgres.ts](postgres.ts) 保存当前记录与不可变历史，[operations.ts](operations.ts) 保存原操作号和独立领域收据。直接消费者为 [HTTP绑定](http.ts)、[后台页面](../../../admin/settlements/prepaid-balances.tsx)、[客户适配](client.ts)及 [官网页贡献](../../../../../apps/multimodal-web/src/finance/prepaid-balances.ts)。
 
 ## 原金额、双签和历史
 
@@ -84,13 +84,13 @@
 
 ## 持久化、验证与未验边界
 
-[schema.sql](schema.sql)的三表结构已登记为未执行的[036迁移](../../../migrations/036-prepaid-balances.sql)：multimodal_prepaid_carryovers／events／receipts分别13／7／10列，共5项RESTRICT外键。方案CAS和不可变事件成对保存，收据复用原operations唯一号，不扩其result宽列或加全局CHECK。当前数据版本0.1.35，可读`[0.1.35,0.1.36)`；001～035原文不改，登记和包检查不运行迁移。
+[schema.sql](../../../migrations/001-postgres-baseline.sql)的三表结构已登记为未执行的[036迁移](../../../migrations/001-postgres-baseline.sql)：multimodal_prepaid_carryovers／events／receipts分别13／7／10列，共5项RESTRICT外键。方案CAS和不可变事件成对保存，收据复用原operations唯一号，不扩其result宽列或加全局CHECK。当前数据版本0.1.35，可读`[0.1.35,0.1.36)`；001～035原文不改，登记和包检查不运行迁移。
 
 宿主[PrepaidFinalBasisHost](services.ts)只接收原计量、全部义务、变更及迟来费用的准确确认版本。两个现有宿主尚未供给这一完整来源，默认返回缺失，余款金额保持null；银行账、当前费用集合或结单状态不能作为替代。缺原最终退款sourceId仍不能准备退余款，来源及资金变化须重新核定双签方案。
 
 金额规则及原服务参加者此前已用两组真实服务＋内存Native冒烟核过两种12,000→11,952账形态、双签执行、后续核销20／退5后的28可用与15净用途核销、原银行不变／原合同实收、原号回读、源变化／撤权／不完整范围；另调用原SettlementMoneyService核退款草稿48、reserved→unknown→succeeded、一次反向流水、历史draft收据与原来源总额上界。本轮沿用这些金额实现，没有为冻结重跑旧绿色检查；均不是SQL／HTTP验收。
 
-本轮stdin调用实际客户工厂、官网贡献和后台恢复合同，验证准备未派发、失应答后只读同号不重复POST、方案保存／本方确认／撤回不执行资金、原退款收据缺合同字段的当前款项核对、错目标／当前寿命拒绝、完整分页及不完整来源金额null，退出0。实际Mysql仓储／独立操作参加者的参数冒烟核当前／历史写入、CAS失败不追加历史、原索引＋独立收据＋审计、错误／其他领域收据、只读及根client拒绝，退出0；原mysqlStructureFromMigrations识别上述三表，没有执行SQL。
+本轮stdin调用实际客户工厂、官网贡献和后台恢复合同，验证准备未派发、失应答后只读同号不重复POST、方案保存／本方确认／撤回不执行资金、原退款收据缺合同字段的当前款项核对、错目标／当前寿命拒绝、完整分页及不完整来源金额null，退出0。实际Postgres仓储／独立操作参加者的参数冒烟核当前／历史写入、CAS失败不追加历史、原索引＋独立收据＋审计、错误／其他领域收据、只读及根client拒绝，退出0；原postgresStructureFromMigrations识别上述三表，没有执行SQL。
 
 本轮后台两根原配置只读noEmit为0诊断；客户两根及最终服务端两根本组无本地诊断，但完整活动依赖图各有9项公共附件接口诊断：attachments application／ledger／ports及根service的FileContentReadResult。两次整体检查均退出1，不能称整Core类型绿色，不改公共活动文件追赶中心。检查保留原配置，不跑npm生命周期、不生成产物。三份前端源的Impeccable detector输出`[]`、退出0；四个浏览器入口遍历22份本包直接运行时源码，无Node／Prisma／Nest或Core服务根入口，外部包仍沿正式出口；本说明本地链接、19文件行尾及diff检查通过。实页和完整浏览器包验证未做。
 

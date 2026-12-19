@@ -1,7 +1,7 @@
 /** 唯一子域实例复用原执行器、Native仓储及原收费源参加者；不登记中心存储或建立另一套业务身份。 */
 import { MultimodalError } from "../../contracts";
 import { financeContext } from "../../finance-sources";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
 import type { SettlementContextRunner } from "../context";
 import type { SettlementExecution, SettlementSources, SettlementCloseoutFact } from "../ports";

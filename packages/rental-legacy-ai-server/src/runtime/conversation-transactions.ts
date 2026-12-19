@@ -5,7 +5,7 @@ import type { Prisma } from '@prisma/client';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { resolveUserBusinessLocationScope } from '@rental-os/rental-core/business-location-scope';
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { AI_TASK_CENTER_ENTRY_PERMISSIONS } from '@rental-os/shared';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import type { AiOriginalSceneDependencies } from './scenes/original-scenes.composition';
@@ -60,11 +60,12 @@ export async function beginConversationTransaction(input: AiOriginalSceneDepende
       await live();
     };
     await verify(lease.user);
-    await holdAiTaskDeploymentAdmission(tx, purpose);
+    const deployment = await holdAiTaskDeploymentAdmission(tx, purpose);
     const columns = aiPersistenceScopeColumns({ kind: 'workspace', tenantId: owner.tenantId, workspaceId: owner.workspaceId });
     const scope = await tx.aiScope.findFirst({ where: { id: owner.scopeId, ...columns } });
     if (!scope || scope.id !== owner.scopeId || Object.entries(columns).some(([key, value]) => scope[key as keyof typeof columns] !== value))
       throw denied();
-    return Object.freeze({ async revalidate() { await verify(await lease.revalidate()); }, close() { active = false; } });
+    return Object.freeze({ acceptingNewWork: deployment.acceptingNewWork,
+      async revalidate() { await verify(await lease.revalidate()); }, close() { active = false; } });
   } catch (error) { active = false; throw error; }
 }

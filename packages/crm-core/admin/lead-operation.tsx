@@ -8,7 +8,9 @@ import { ActionButton, Alert } from "@rental-os/platform-admin/ui";
 import { CRM_CORE_ID, CrmIdSchema, CrmLeadReceiptLookupSchema, CrmLeadReceiptSchema,
   CrmLeadContactPointReceiptLookupSchema, CrmLeadContactPointReceiptSchema,
   CrmLeadConversionLookupSchema, CrmLeadConversionResultSchema,
-  type CrmLeadReceipt, type CrmLeadContactPointReceipt, type CrmLeadConversionResult } from "@rental-os/crm-core/contracts";
+  CrmLeadOutreachReceiptSchema, CrmLeadOutreachReceiptLookupSchema,
+  CrmLeadOutreachDeliveryReceiptSchema, CrmLeadOutreachDeliveryReceiptLookupSchema, type CrmLeadOutreachDeliveryReceipt,
+  type CrmLeadReceipt, type CrmLeadContactPointReceipt, type CrmLeadConversionResult, type CrmLeadOutreachReceipt } from "@rental-os/crm-core/contracts";
 import type { z } from "zod";
 
 type Reference = { operationId: string };
@@ -24,9 +26,9 @@ function rejected(error: unknown) {
     || response?.status === 404 && response.data?.code === "not_found"
     || response?.status === 409 && ["state_conflict", "revision_conflict"].includes(response.data?.code ?? "");
 }
-type Receipt = { operationId: string; leadId: string; revision: number; action: string };
+type Receipt = { operationId: string; leadId: string; revision?: number; action: string };
 function useLeadJournal<R extends Receipt>(input: { resource: string; scope: string; leadId?: string; defaultTarget?: string;
-  receipt: z.ZodType<R>; lookup: z.ZodType<{ status: "recorded"; receipt: R } | { status: "unavailable" }, z.ZodTypeDef, unknown>;
+  receipt: z.ZodType<R, z.ZodTypeDef, unknown>; lookup: z.ZodType<{ status: "recorded"; receipt: R } | { status: "unavailable" }, z.ZodTypeDef, unknown>;
   originalPath(operationId: string): string; target(receipt: R): string; recoveryAction?: R["action"] }) {
   const { request, queryKey } = useCoreRequest(), session = useAdminSession(), host = useCorePageHost(), client = useQueryClient();
   const inputSchema = input.receipt;
@@ -98,6 +100,18 @@ export function useLeadContactPointOperation(leadId: string) {
     originalPath: id => `/leads/${encodeURIComponent(leadId)}/contact-points/operations/${encodeURIComponent(id)}`,
     target: receipt => receipt.pointId });
 }
+export function useLeadOutreachOperation(leadId: string, intentId?: string) {
+  return useLeadJournal<CrmLeadOutreachReceipt>({ resource: "outreach", scope: `lead:${intentId ?? "prepare"}`, leadId, defaultTarget: intentId,
+    receipt: CrmLeadOutreachReceiptSchema, lookup: CrmLeadOutreachReceiptLookupSchema,
+    originalPath: id => `/leads/${encodeURIComponent(leadId)}/outreach-operations/${encodeURIComponent(id)}`,
+    target: receipt => receipt.intentId });
+}
+export function useLeadOutreachDeliveryOperation(leadId: string, intentId: string) {
+  return useLeadJournal<CrmLeadOutreachDeliveryReceipt>({ resource: "outreach-delivery", scope: `lead:${intentId}`, leadId, defaultTarget: intentId,
+    receipt: CrmLeadOutreachDeliveryReceiptSchema, lookup: CrmLeadOutreachDeliveryReceiptLookupSchema,
+    originalPath: id => `/leads/${encodeURIComponent(leadId)}/outreach-dispatch-operations/${encodeURIComponent(id)}`,
+    target: receipt => receipt.intentId, recoveryAction: "dispatch_requested" });
+}
 export function useLeadConversionOperation(leadId: string) {
   return useLeadJournal<CrmLeadConversionResult>({ resource: "lead-conversion", scope: "record", leadId, defaultTarget: leadId,
     receipt: CrmLeadConversionResultSchema, lookup: CrmLeadConversionLookupSchema.transform(value => value.status === "recorded"
@@ -117,6 +131,6 @@ export function LeadOperationNotice({ operation }: { operation: { journal: { blo
     {operation.failure && <Alert type="error" title={text("操作未确认，请核对输入、当前修订和权限；未知结果先核原操作。", "Check input, revisions and access. Reconcile an unknown result first.")} />}
     {operation.accessDenied && <Alert type="error" title={text("当前归属或权限已变化，请重新打开获权入口。", "Ownership or access changed. Reopen an authorized entry.")} />}
     {operation.confirmed && <Alert type="success" title={text("原操作已确认", "Original operation confirmed")}
-      description={`${operation.confirmed.operationId} · ${text("线索", "Lead")} ${operation.confirmed.leadId} · ${text("修订", "Revision")} ${operation.confirmed.revision}`} />}
+      description={`${operation.confirmed.operationId} · ${text("线索", "Lead")} ${operation.confirmed.leadId}${operation.confirmed.revision === undefined ? "" : ` · ${text("修订", "Revision")} ${operation.confirmed.revision}`}`} />}
   </>;
 }

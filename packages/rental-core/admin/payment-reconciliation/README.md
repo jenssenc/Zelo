@@ -19,7 +19,7 @@
 | `importPaymentStatement` | `POST /rental/v1/payment-reconciliation/statements` | 以原 `provider`、`file` 两个 FormData 字段导入 CSV |
 | `reviewPaymentStatementLine` | `POST /rental/v1/payment-reconciliation/statements/:batchId/lines/:lineId/review` | 保存 `acknowledge` 或 `query_provider` 及原处理原因 |
 
-Controller 从原身份和经营空间权威取得租户与空间，交给同源对账应用执行。金额、币种、匹配与差异事实沿原服务读取，支付、退款、资金和供应商 unknown 沿原业务依据处理。[请求实现](<client.ts>) · [HTTP 入口](<../../src/http-payment-reconciliation.controller.ts>) · [对账应用](<../../src/mysql-payment-reconciliation-file.ts>) · [请求与返回契约](<../../src/payment-contracts.ts>)
+Controller 从原身份和经营空间权威取得租户与空间，交给同源对账应用执行。金额、币种、匹配与差异事实沿原服务读取，支付、退款、资金和供应商 unknown 沿原业务依据处理。[请求实现](<client.ts>) · [HTTP 入口](<../../src/http-payment-reconciliation.controller.ts>) · [对账应用](<../../src/postgres-payment-reconciliation-file.ts>) · [请求与返回契约](<../../src/payment-contracts.ts>)
 
 ## 表单与异步行为
 

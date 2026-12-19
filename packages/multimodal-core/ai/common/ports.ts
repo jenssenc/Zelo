@@ -5,7 +5,7 @@ import type { AiExecutionContext } from "@rental-os/platform-contracts/ai-gatewa
 import type { KnowledgeModulePorts } from "@rental-os/ai-native-server/knowledge-persistence";
 import type { MultimodalService } from "../../src/service";
 import type { MultimodalExceptionsService } from "../../src/exceptions/service";
-import type { MultimodalSqlTransaction } from "../../src/mysql";
+import type { MultimodalSqlTransaction } from "../../src/postgres";
 import type { CommonToolCode, KnowledgeSearchInput, KnowledgeSelection, PartyResolveInput, PartyResolveOutput,
   PermissionChangeInput, PermissionIdentitySnapshot, PermissionTaskImpact } from "./contracts";
 

@@ -1,7 +1,8 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Completed Web decisions, SQL transactions and audit are explicit fixtures.
  * Actual original Auth/Guard, grant/code/token adapters and ESM exports run here;
- * this is NOT browser consent/MFA/CSRF, actual MySQL locks or production DI. */
+ * this is NOT browser consent/MFA/CSRF, actual PostgreSQL 17 locks or production DI. */
 const assert = require('node:assert/strict'), { test } = require('node:test');
 const fs = require('node:fs'), path = require('node:path'), { createHash } = require('node:crypto');
 const { createRequire } = require('node:module'), { pathToFileURL } = require('node:url');
@@ -68,7 +69,7 @@ function fixture(api) {
     assert.deepEqual(options, { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 });
     const previous = f.tail; let release; f.tail = new Promise(resolve => { release = resolve; }); await previous;
     f.transactions++; const working = structuredClone(f.state), audits = [];
-    const text = (parts, values) => { assert.ok(Array.isArray(parts.raw)); const sql = parts.join('?').replace(/\s+/g, ' ').trim(); f.calls.push({ sql, values: structuredClone(values) }); return sql; };
+    const text = (parts, values) => { assert.ok(Array.isArray(parts.raw)); const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(); f.calls.push({ sql, values: structuredClone(values) }); return sql; };
     const tx = { ...original.tx, originalMarker: 'original',
       async $queryRaw(parts, ...values) {
         const sql = text(parts, values), table = /FROM (\w+)/.exec(sql)[1]; assert.match(sql, /FOR UPDATE$/);
@@ -86,8 +87,8 @@ function fixture(api) {
             working[table][values[0]] = Object.fromEntries(['authorizationId', 'authorizationRevision', 'grantId', 'consentHash', 'contextHash'].map((k, i) => [k, values[i]])); }
           else if (table === 'mcp_oauth_codes') { assert.ok(!Object.values(working[table]).some(row => row.authorizationId === values[1]), 'synthetic one code per original authorization');
             working[table][values[0]] = { digest: values[0], authorizationId: values[1], recordJson: values[2], consumedFamilyId: null }; }
-          else if (table === 'mcp_oauth_families') working[table][values[0]] = { recordJson: values[1], revoked: 0 };
-          else working[table][values[0]] = { familyId: values[1], recordJson: values[2], ...(table === 'mcp_oauth_refresh' ? { used: 0 } : {}) };
+          else if (table === 'mcp_oauth_families') working[table][values[0]] = { recordJson: values[1], revoked: false };
+          else working[table][values[0]] = { familyId: values[1], recordJson: values[2], ...(table === 'mcp_oauth_refresh' ? { used: false } : {}) };
           return 1;
         }
         if (table === 'mcp_oauth_codes') { const row = working[table][values[1]]; if (!row || row.consumedFamilyId !== null) return 0; row.consumedFamilyId = values[0]; return 1; }
@@ -195,7 +196,7 @@ test('audit rollback, late loss of rights, unknown commit/cancellation and corru
   getter.queryHook = (table, rows) => { if (table === 'mcp_oauth_grants') Object.defineProperty(rows[0], 'recordJson', { enumerable: true, get() { getterCalls++; return '{}'; } }); return rows; };
   await assert.rejects(() => getter.receipt()); assert.equal(getterCalls, 0);
   const controller = new AbortController(), late = fixture(api); controller.abort(); await assert.rejects(() => late.authorize(controller.signal)); assert.equal(late.transactions, 0); noCreation(late);
-  const ddl = fs.readFileSync(path.join(root, 'packages/mcp-server/mysql-oauth-schema.sql'), 'utf8').split('-- Completed original Web consent')[1].split('-- Trusted Web consent preparation')[0];
-  assert.equal((ddl.match(/ENGINE=InnoDB/g) || []).length, 1); assert.equal((ddl.match(/ON DELETE RESTRICT/g) || []).length, 1);
-  assert.match(ddl, /PRIMARY KEY \(authorizationId\)/); assert.match(ddl, /UNIQUE KEY mcp_oauth_grant_authorization_grant \(grantId\)/);
+  const ddl = normalizePostgresFixtureSql([fs.readFileSync(path.join(root, 'packages/mcp-server/postgres-oauth-schema.sql'), 'utf8')]).split('-- Completed original Web consent')[1].split('-- Trusted Web consent preparation')[0];
+  assert.equal((ddl.match(/CREATE TABLE /g) || []).length, 1); assert.equal((ddl.match(/ON DELETE RESTRICT/g) || []).length, 1);
+  assert.match(ddl, /PRIMARY KEY \(authorizationId\)/); assert.match(ddl, /CONSTRAINT mcp_oauth_grant_authorization_grant UNIQUE \(grantId\)/);
 });

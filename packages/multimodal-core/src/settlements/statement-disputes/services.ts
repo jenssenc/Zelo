@@ -2,7 +2,7 @@
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
 import { financeContext } from "../../finance-sources";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { MultimodalExecution, MultimodalRepository } from "../../service";
 import type { InvoiceContext, InvoiceContextRunner } from "../../invoices/context";
 import type { InvoiceChangeParticipant } from "../../invoices/ports";

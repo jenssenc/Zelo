@@ -9,7 +9,7 @@ import type { ModelProtocolPolicy } from './model-protocol-policy';
 import type { ModelProtocolMedia, ModelJsonTransport } from './chat-completions.protocol';
 import { normalizeTenantModelBaseUrl } from './tenant-model-config.service';
 import { modelEgressEvidence } from './model-egress.transport';
-import { messagesGenerationInputHash } from './input-counting/count-tokens.protocol';
+import { messagesGenerationInputHash, responsesGenerationInputHash } from './input-counting/count-tokens.protocol';
 import { MODEL_REQUEST_BYTES, MODEL_RESPONSE_BYTES } from './model-response-limits';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { encodeNativeToolResultBody, nativeToolResultInputHash } from './native-tool-result.encoding';
@@ -358,9 +358,9 @@ abstract class NativeMessagesProtocolAdapter<Tool> implements ModelAdapter<Tool>
     this.images = media.data.includes('image');
   }
   inputBoundHash(input: Readonly<ModelProtocolRequest>, stream: boolean) {
-    if (this.provider !== 'anthropic_messages') throw new ModelGatewayError('CAPABILITY_UNSUPPORTED');
     const parsed = modelProtocolRequestSchema.parse(structuredClone(input));
-    return messagesGenerationInputHash(this.body(parsed, this.policy.selected(parsed.features ?? []), stream));
+    const body = this.body(parsed, this.policy.selected(parsed.features ?? []), stream);
+    return this.provider === 'openai_responses' ? responsesGenerationInputHash(body) : messagesGenerationInputHash(body);
   }
   private prepare(value: ModelProtocolInvocation, credential: string, connection: Readonly<{ baseUrl: string }> | undefined, stream: boolean, native?: ResolvedNativeToolResult) {
     if (!value?.signal || typeof value.signal.addEventListener !== 'function' || typeof value.signal.removeEventListener !== 'function'
@@ -379,7 +379,7 @@ abstract class NativeMessagesProtocolAdapter<Tool> implements ModelAdapter<Tool>
     // must never certify a different request containing tool call/result blocks.
     if (value.expectedInputBoundHash !== undefined && (native
       ? nativeToolResultInputHash(this.provider, body) !== value.expectedInputBoundHash
-      : this.provider !== 'anthropic_messages' || messagesGenerationInputHash(body) !== value.expectedInputBoundHash))
+      : (this.provider === 'openai_responses' ? responsesGenerationInputHash(body) : messagesGenerationInputHash(body)) !== value.expectedInputBoundHash))
       throw new ModelGatewayError('CONFIG_INVALID');
     if (Buffer.byteLength(body) > MODEL_REQUEST_BYTES) throw new ModelGatewayError('INVALID_REQUEST');
     const base = normalizeTenantModelBaseUrl(connection.baseUrl);

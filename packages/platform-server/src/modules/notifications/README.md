@@ -37,6 +37,6 @@ const notifications = new NotificationLedgerApplication({
 
 原发送接口沿 `sendMockNotification` 登记模拟事实和适配日志，生产 SMS 继续由原门禁拒绝。实际短信与邮件使用所属服务的正式发送和原回执。已有 Controller 和公共模块由宿主选择一个登记入口。
 
-[公共 schema](../../../../../apps/platform-api/prisma/schema.prisma) 包含模板、发送日志和已存在的适配日志表；[通知迁移](../../../../../apps/platform-api/prisma/migrations/20261118020000_public_notifications/migration.sql) 只补前两表，旧组合库沿原链运行。公共缺省不植入 Rental 内容，原 Rental 宿主继续提供自己的三份模板；已有模板 ID 保持，新默认模板按租户派生 ID。
+[公共 schema](../../../../../apps/platform-api/prisma/schema.prisma) 包含模板、发送日志和已存在的适配日志表；[公共 PostgreSQL 17 初始迁移](../../../../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql) 包含这些表，旧组合库沿原链运行。公共缺省不植入 Rental 内容，原 Rental 宿主继续提供自己的三份模板；已有模板 ID 保持，新默认模板按租户派生 ID。
 
 原 [IntegrationsService](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/integrations.service.ts) 与 [仓储](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/api/src/modules/integrations/integrations.repository.ts) 已委托本模块，原 HTTP/Guard 保持同一接线。验证入口是已有 [安全用例](../../../../../tests/integrations-security.test.cjs) 和 [租户隔离用例](https://github.com/JinPen-G/Zelo-rental-core/blob/f4d27fce7d53fa21b1d3fc94ade7d5eab44f1445/workspace/tests/integrations-memory-scope.test.cjs)，执行前按 [公共规则](../../../../../AGENTS.md#修改验证与交付) 核对产物和环境范围。

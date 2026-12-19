@@ -2,7 +2,7 @@
  * the existing OAuth core and caller's Native catalogue, and owns no listener,
  * data migration, policy producer, business action or AI accounting. */
 import type { CoreDeployedCatalogue } from '@rental-os/core-host';
-import type { CoreHostSqlTransaction } from '@rental-os/core-host/mysql';
+import type { CoreHostSqlTransaction } from '@rental-os/core-host/postgres';
 import { createOriginalMcpHost, type OriginalMcpHostConfig, type OriginalMcpHostExports } from './original-mcp-host';
 import { createOriginalMcpCoreAccess } from './original-mcp-core-access';
 import { createOriginalMcpCatalogReadTools, type OriginalMcpCatalogReadPolicy,

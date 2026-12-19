@@ -1,6 +1,6 @@
 /** 企业预约、费用批准与商户委托的私有参加者。
  * 宿主供给原客户API、当前身份和同一业务事务；这些类型不授予读写权限。
- * 仅MySQL适配使用生成模型，公共Core清单与领域根出口不加载本链。 */
+ * 仅PostgreSQL适配使用生成模型，公共Core清单与领域根出口不加载本链。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { ClientRequestContext } from "./client-context";
 import type { ClientCatalogResponse, ClientCreateOrderRequest } from "./client-contracts";
@@ -10,14 +10,14 @@ import type { ClientOrderExtensionRequest } from "./client-order-requests";
 import type { ApprovedOrderTransaction } from "./approved-order-transaction.ports";
 import type { ApprovedExchangeTransaction } from "./approved-exchange-ports";
 import type { ApprovedExtensionBinding, EnterpriseExtensionPrice } from "./approved-extension-ports";
-import type { RentalOrderConfirmationService } from "./mysql-order-confirmation";
-import type { RentalCoreService } from "./mysql-core-runtime";
-import type { RentalBusinessService } from "./mysql-business-runtime";
-import type { RentalBusinessFactRepository } from "./mysql-business-facts";
-import type { RentalExchangePreviewService } from "./mysql-exchange-preview";
-import type { RentalExchangeInspectionPreparationService } from "./mysql-exchange-inspection-preparation";
-import type { RentalIdempotencyRepository } from "./mysql-idempotency";
-import type { RentalIdempotentActionService } from "./mysql-idempotent-actions";
+import type { RentalOrderConfirmationService } from "./postgres-order-confirmation";
+import type { RentalCoreService } from "./postgres-core-runtime";
+import type { RentalBusinessService } from "./postgres-business-runtime";
+import type { RentalBusinessFactRepository } from "./postgres-business-facts";
+import type { RentalExchangePreviewService } from "./postgres-exchange-preview";
+import type { RentalExchangeInspectionPreparationService } from "./postgres-exchange-inspection-preparation";
+import type { RentalIdempotencyRepository } from "./postgres-idempotency";
+import type { RentalIdempotentActionService } from "./postgres-idempotent-actions";
 
 export type RentalEnterpriseApprovedOrderTransaction = ApprovedOrderTransaction<Prisma.TransactionClient>;
 export type RentalEnterpriseApprovedExchangeTransaction = ApprovedExchangeTransaction<Prisma.TransactionClient>;

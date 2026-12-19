@@ -2,11 +2,11 @@
  * 将独立Core授权服务接到原平台身份/角色及OperationLog同事务写入。
  * 受控宿主提供实际Core部署可用性，HTTP/后台入口由公共装配片消费本组合。
  */
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { PlatformCoreTransaction, PlatformCoreUsers, PlatformCoreAudit } from "./ports";
 import { CoreAccessService, CoreAccessError, type CoreAccessReceipt, type CoreDeploymentAvailability,
   type CoreManagementRequest } from "@rental-os/core-host";
-import { createMysqlCoreManagement } from "@rental-os/core-host/mysql";
+import { createPostgresCoreManagement } from "@rental-os/core-host/postgres";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { hasEffectivePermission } from "@rental-os/platform-server/permission-match";
@@ -30,7 +30,7 @@ export function composePlatformCoreManagement<Tx extends PlatformCoreTransaction
 }) {
   const precondition = input.mutationPrecondition;
   const principals = new PlatformPrincipalAuthority<Tx>(input.users);
-  const execution = createMysqlCoreManagement<Tx>(input.database, {
+  const execution = createPostgresCoreManagement<Tx>(input.database, {
     async authorize(transaction, request) {
       const lease = await principals.lock(transaction, request.actor, request.tenantId, request.targetMemberId, request.enabling);
       if (!managementAllowed(lease.user, request.kind)

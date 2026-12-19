@@ -1,12 +1,12 @@
 # 客户地址与本人账户
 
-[index.ts](index.ts) → [service.ts](service.ts) → [mysql.ts](mysql.ts) 是原 Core 事务的地址参加者。[contracts.ts](contracts.ts) 同源供 [HTTP](http.ts)、[后台](../../admin/customer-profile/index.tsx) 和 [客户端](client.ts)；[官网贡献](../../../../apps/multimodal-web/src/profile/index.ts) 合并到已有 CustomerWebsite。没有新增 Shell、会话、调度器或操作账。
+[index.ts](index.ts) → [service.ts](service.ts) → [postgres.ts](postgres.ts) 是原 Core 事务的地址参加者。[contracts.ts](contracts.ts) 同源供 [HTTP](http.ts)、[后台](../../admin/customer-profile/index.tsx) 和 [客户端](client.ts)；[官网贡献](../../../../apps/multimodal-web/src/profile/index.ts) 合并到已有 CustomerWebsite。没有新增 Shell、会话、调度器或操作账。
 
 ## 地址和授权
 
 [下单选址](../orders/address-client.ts)与本人地址簿共用分页目录，发货、收货或服务联系地址分别选择。切换目录页保留本次需求和另一端已选引用，进入目标地址簿时从第一页开始，不复制联系人或电话到导航参数。
 
-[企业地址簿](../../admin/customer-profile/addresses.tsx)从本人有效任职进入，兼任人员切换企业后分别保存查询条件。[本人地址簿](client.ts)将个人目录和组织目录分开。两端通过[地址簿目录控制器](../portal/account-applications/module.ts)复用根 customerProfile 服务，地址读取权与受众仍分别核实。[查询](mysql.ts)先按原关系、数据范围、搜索和维护权筛选，再计数分页。[服务](service.ts)逐项核对实际企业、客户及当前岗位，后台不返回个人地址簿。原地址列表随具体地址簿返回国家及地区规则，新建和编辑不需要读整份目录。旧 address-books 接口继续保留原有上限。
+[企业地址簿](../../admin/customer-profile/addresses.tsx)从本人有效任职进入，兼任人员切换企业后分别保存查询条件。[本人地址簿](client.ts)将个人目录和组织目录分开。两端通过[地址簿目录控制器](../portal/account-applications/module.ts)复用根 customerProfile 服务，地址读取权与受众仍分别核实。[查询](postgres.ts)先按原关系、数据范围、搜索和维护权筛选，再计数分页。[服务](service.ts)逐项核对实际企业、客户及当前岗位，后台不返回个人地址簿。原地址列表随具体地址簿返回国家及地区规则，新建和编辑不需要读整份目录。旧 address-books 接口继续保留原有上限。
 
 个人地址簿由当前 client 的 tenant/user 唯一确定，输入不能传另一个 userId。组织地址簿定位为 enterpriseId/customerId；这是原 MM02 客户组织，不是租户，也不包含个人客户档案。`authorizeAddressBookIn` 每次读取原企业、客户、当前成员及岗位：客户组织成员可读，administrator/business 可写；operator 必须有 addresses 权限、当前企业业务范围和成员关系，办理岗位同样为 administrator/business。明确的全平台监管范围可读组织地址，不能写，更不能代读个人地址。原 Auth/Guard/ALS 和 tenant/workspace/location 粗准入由宿主继续负责，前端地址簿目录不授权。
 
@@ -16,11 +16,11 @@
 
 ## 原事务及唯一结果
 
-中心在 `createMysqlMultimodalExecution` 现有仓储上增加 `customerProfile: MysqlCustomerProfileRepository(native, tenantId, writable, {enterprise,audit})`，原 tenant 锁、提交点授权复核和审计保持。它直接读取/插入唯一 `multimodal_operations.customer_profile_result`，没有额外事务或第二份操作表。中心需将 `StoredProfileReceipt`、`decodeProfileReceipt` 和 `profileAuditProjection` 纳入原操作联合、审计及 `/operations/:id` 分派；后台使用既有 `useMultimodalOriginalOperation`，未知结果只读取原号。
+中心在 `createPostgresMultimodalExecution` 现有仓储上增加 `customerProfile: PostgresCustomerProfileRepository(native, tenantId, writable, {enterprise,audit})`，原 tenant 锁、提交点授权复核和审计保持。它直接读取/插入唯一 `multimodal_operations.customer_profile_result`，没有额外事务或第二份操作表。中心需将 `StoredProfileReceipt`、`decodeProfileReceipt` 和 `profileAuditProjection` 纳入原操作联合、审计及 `/operations/:id` 分派；后台使用既有 `useMultimodalOriginalOperation`，未知结果只读取原号。
 
 `ProfileExecution` 新权限为 `addresses:read/manage`、`profile:read/manage`，由原宿主权限投影为 `profilePermissions`。`PROFILE_HTTP` 是 operator 地址入口；`PROFILE_CLIENT_HTTP` 是 `/my/profile/` 的 client 地址与本人账户入口。处理器 `createProfileHttpHandlers(service, audience)` 强制对应受众。地址原收据需要 addresses:read，账户原收据需要 profile:read；原收据仍检查当前本人/组织范围。地址维护不新增运输业务；停用企业不能绕过当前客户状态和岗位。
 
-[正式019迁移](../../migrations/019-customer-profile.sql)登记三张地址表和原结果列，并扩展唯一原操作的个人结果约束。领域草稿不被正式包读取。新迁移未执行，读写需要数据版本0.1.18的完整结构。没有账号、验证码、实名或绑定表。
+[正式019迁移](../../migrations/001-postgres-baseline.sql)登记三张地址表和原结果列，并扩展唯一原操作的个人结果约束。领域草稿不被正式包读取。新迁移未执行，读写需要数据版本0.1.18的完整结构。没有账号、验证码、实名或绑定表。
 
 ## MM05 地址快照消费者
 
@@ -44,13 +44,13 @@
 
 [本人对公转账引用](client.ts)只接受当前组织管理员或财务人员从[原客户账户](../directory.ts)选择已核验、同一户名的人民币对公账户。原客户财务权与本人资料权限分别核实。银行全号、凭证和渠道秘密不进入本人引用或回执。绑定或解除只改变本人的转账核对引用，不发起交易、不改收款方账户、退款路径、其他人员或原账。托管支付签约与解绑仍走原渠道授权。
 
-[可用范围](transfer-reference.ts)每次读取时重新核对当前任职、客户和原账户版本。来源变化后停止使用，保留原显示依据供解除，重新绑定须明确确认。原财务岗位撤销后不再返回账户及其原操作。[引用版本](transfer-reference.sql)与原本人资料收据共用原号，需单独登记前进迁移。
+[可用范围](transfer-reference.ts)每次读取时重新核对当前任职、客户和原账户版本。来源变化后停止使用，保留原显示依据供解除，重新绑定须明确确认。原财务岗位撤销后不再返回账户及其原操作。[引用版本](../../migrations/002-postgres-business.sql)与原本人资料收据共用原号，随 002 迁移安装。
 
 ### 本人业务联系资料
 
 本人在[业务联系资料](client.ts)维护业务昵称、业务电话、业务邮箱和通讯地址。当前本人有资料读写权限时显示修改入口，留空保留原值，填“清除”删除该项。业务联系资料和登录信息不能同次修改。登录名、验证结果、找回手机号、已签订单快照及组织档案均不变。
 
-[业务联系版本](business-contact.sql)在原事务中引用同号的本人资料收据。写入核对本人和独立的业务资料版本，旧操作回查不覆盖当前版本。正式安装需登记前进迁移。货主认证走[独立材料审核](../customer-verification/README.md)，与底座身份能力分开。
+[业务联系版本](../../migrations/002-postgres-business.sql)在原事务中引用同号的本人资料收据。写入核对本人和独立的业务资料版本，旧操作回查不覆盖当前版本。正式安装须应用 002 迁移。货主认证走[独立材料审核](../customer-verification/README.md)，与底座身份能力分开。
 
 原正式来源为 [platform-client-auth-web](../../../platform-client-auth-web/README.md)、[client-auth](../../../platform-server/src/modules/client-auth/README.md) 及 `platform-contracts/client-session`。实际公共客户合同只给显示名、租户与会话修订；原浏览器适配禁止业务 request 调身份路径，而且 `session.changePassword` 当前仅在 `password_required` 状态执行。普通账户页不能借该接口自造普通改密流程。
 

@@ -14,7 +14,7 @@ import { corePackageFiles, inspectCorePackageFiles, type CorePackageInspection }
 import { createPlatformSource } from "@rental-os/core-contracts/platform-source";
 import { requirePlatformDataCapabilityFiles } from "@rental-os/core-contracts/platform-data-package";
 import { CoreAccessError, type CoreDeployedCatalogue } from "@rental-os/core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import type { CorePackageCatalogue, CorePackageDeploymentSource, CorePackageLegacyApiRoutes, CorePackageReadFailure } from "../core-package-ports";
 import type { PlatformCoreTransaction, PlatformCoreUsers } from "../ports";

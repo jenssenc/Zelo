@@ -29,7 +29,8 @@ export function createPlatformFederationOpenApi<T extends { paths: Record<string
       ...(operation.request ? { requestBody: { required: true, content: {
         [operation.id === "saml_callback" || operation.id === "social_post_callback" ? "application/x-www-form-urlencoded" : "application/json"]: {
           schema: { $ref: `#/components/schemas/Federation.${operation.request}` } } } } } : {}),
-      description: operation.raw === "exchange" ? "仅同源POST，消费HttpOnly一次性短cookie；请求不接收任意票据或重定向。"
+      description: operation.raw === "exchange" ? "仅同源POST，消费HttpOnly一次性短cookie。成功回执的 loginFlowRef 对应本次登录发起，不能用作票据或重定向。"
+        : operation.raw === "start" && operation.id !== "bind" ? "登录发起返回 loginFlowRef 供同页签匹配换票回执，不接受客户端返回地址。"
         : operation.raw === "redirect" ? "校验真实IdP响应及浏览器状态后303至固定同源登录页，票据不进入URL。"
         : "租户成员显式绑定；外部邮箱与角色claim不授予本地身份或权限。",
       responses: { [status]: { description: operation.raw === "metadata" ? "受信SP公开元数据XML" : "沿原响应或明确协议响应，不返回配置密钥" },

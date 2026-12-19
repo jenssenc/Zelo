@@ -206,7 +206,9 @@ export function DataTable<T>({ table, caption, busy, loading, refreshing, empty,
       <TableSkeletonCell columnId={column.id} />
     </td>)}
   </tr>);
-  return <div ref={rootRef} className={styles.root} data-copilot-list="" data-copilot-source={caption} data-copilot-disabled={busy || loading ? "true" : undefined} data-compact-header={compactHeader || undefined} data-column-layout={contentLayout ? "content" : undefined} aria-busy={busy || loading || refreshing || undefined}>
+  return <div ref={rootRef} className={styles.root} data-copilot-list="" data-copilot-source={caption}
+    data-agent-selected-count={Object.values(table.getState().rowSelection ?? {}).filter(Boolean).length}
+    data-copilot-disabled={busy || loading ? "true" : undefined} data-compact-header={compactHeader || undefined} data-column-layout={contentLayout ? "content" : undefined} aria-busy={busy || loading || refreshing || undefined}>
     {animated && <DataTableAnnouncements table={table} scope={JSON.stringify([motionScope, table.getState().sorting])} paused={Boolean(busy)} />}
     <div className={styles.viewport}>
     <div className={styles.scroll} style={{ maxHeight }} data-scroll-y={maxHeight != null || undefined} tabIndex={0} role="region" aria-label={caption}>

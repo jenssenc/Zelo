@@ -265,7 +265,7 @@ export function createTicketsMcpTenant(input: { database: PrismaClient;
       const saved = consentSchema.parse({ ...who, id, revision: 1, requestHash: hash(request), policyHash: hash(policy), policy, redirectUri: request.redirectUri,
         expiresAt, reviewHash, decision: "pending", grantId: null, grantSubject: null });
       if (await native.$executeRaw`INSERT INTO example_tickets_mcp_consents (id, tenant_id, user_id, revision, record_json)
-        VALUES (${id}, ${who.principal.tenantId}, ${who.principal.subjectId}, 1, ${JSON.stringify(saved)})` !== 1) throw fail();
+        VALUES (${id}, ${who.principal.tenantId}, ${who.principal.subjectId}, 1, CAST(${JSON.stringify(saved)} AS JSONB))` !== 1) throw fail();
       await audit(native, who, "consent-prepared", { id, reviewHash }); return publicConsent(saved);
       }, signal, true);
     },
@@ -278,12 +278,12 @@ export function createTicketsMcpTenant(input: { database: PrismaClient;
       if (hash(policy) !== saved.policyHash) throw changed(); await coreIn(native, who);
       const next = consentSchema.parse({ ...saved, revision: 2, decision,
         grantId: decision === "approved" ? randomUUID() : null, grantSubject: decision === "approved" ? randomUUID() : null });
-      if (await native.$executeRaw`UPDATE example_tickets_mcp_consents SET revision = 2, record_json = ${JSON.stringify(next)} WHERE id = ${id} AND revision = 1` !== 1) throw changed();
+      if (await native.$executeRaw`UPDATE example_tickets_mcp_consents SET revision = 2, record_json = CAST(${JSON.stringify(next)} AS JSONB) WHERE id = ${id} AND revision = 1` !== 1) throw changed();
       if (decision === "approved") {
         const grant = grantSchema.parse({ ...who, id: next.grantId, subject: next.grantSubject, consentId: id,
           requestHash: saved.requestHash, policyHash: saved.policyHash, policy, expiresAt: saved.expiresAt });
         if (await native.$executeRaw`INSERT INTO example_tickets_mcp_grants (id, tenant_id, user_id, consent_id, revision, revoked, record_json)
-          VALUES (${grant.id}, ${who.principal.tenantId}, ${who.principal.subjectId}, ${id}, 1, 0, ${JSON.stringify(grant)})` !== 1) throw fail();
+          VALUES (${grant.id}, ${who.principal.tenantId}, ${who.principal.subjectId}, ${id}, 1, 0, CAST(${JSON.stringify(grant)} AS JSONB))` !== 1) throw fail();
       }
       await audit(native, who, "consent-decided", { id, decision, reviewHash: saved.reviewHash, grantId: next.grantId });
       return publicConsent(next);
@@ -328,10 +328,10 @@ export function createTicketsMcpTenant(input: { database: PrismaClient;
       if (original) throw changed(); // 同键的原结果走独立读取，不能把重发当成新发布。
       if ((previous?.revision ?? null) !== expectedRevision || expectedRevision === 2147483647) throw changed();
       const policy = TicketsMcpPolicySchema.parse({ ...fields, revision: (previous?.revision ?? 0) + 1 });
-      const count = previous ? await native.$executeRaw`UPDATE example_tickets_mcp_policies SET revision = ${policy.revision}, record_json = ${JSON.stringify(policy)}
+      const count = previous ? await native.$executeRaw`UPDATE example_tickets_mcp_policies SET revision = ${policy.revision}, record_json = CAST(${JSON.stringify(policy)} AS JSONB)
         WHERE tenant_id = ${who.principal.tenantId} AND client_id = ${command.clientId} AND revision = ${expectedRevision}`
         : await native.$executeRaw`INSERT INTO example_tickets_mcp_policies (tenant_id, client_id, revision, record_json)
-          VALUES (${who.principal.tenantId}, ${command.clientId}, ${policy.revision}, ${JSON.stringify(policy)})`;
+          VALUES (${who.principal.tenantId}, ${command.clientId}, ${policy.revision}, CAST(${JSON.stringify(policy)} AS JSONB))`;
       if (count !== 1) throw changed();
       const receipt = { operationId, commandHash: hash(command), policy };
       await audit(native, who, "published", receipt, logId); await lease.revalidate(); return receipt;

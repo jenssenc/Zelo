@@ -1,12 +1,12 @@
 /** 原Portal定时发布的宿主装配；与报告共用原数据库Native登记，仅贡献一份持久委托和原动作参加者。 */
 import type { PlatformPrincipalAuthority } from "@rental-os/platform-server/principal";
 import { createCoreAutomationDelegation, type AutomationDatabase, type AutomationIdentityReader, type AutomationIdentityTransaction } from "@rental-os/platform-server/automation";
-import type { MultimodalSqlTransaction } from "./mysql";
+import type { MultimodalSqlTransaction } from "./postgres";
 import type { MultimodalCommunicationCatalog } from "./communications/platform";
 import type { PortalContentService } from "./portal/content";
 import { createScheduledPublishingServices } from "./portal/scheduled-publishing/module";
 import { createScheduledPublishingAuthority } from "./portal/scheduled-publishing/platform";
-import { createMysqlScheduledPublishingNatives } from "./portal/scheduled-publishing/natives";
+import { createPostgresScheduledPublishingNatives } from "./portal/scheduled-publishing/natives";
 import { createScheduledPublishingRuleCommands } from "./portal/scheduled-publishing/rule-commands";
 import { PORTAL_SCHEDULED_PUBLISH_ACTION } from "./portal/scheduled-publishing/plan";
 import { createPortalSchedulingContext } from "./portal-scheduling-context";
@@ -31,6 +31,6 @@ export function createPortalSchedulingHost<Native extends MultimodalSqlTransacti
   const commands = createScheduledPublishingRuleCommands({ authority: delegation.management(input.principals),
     events: input.catalog.ruleEvents, actions: input.catalog.actions, access: access.scoped });
   const services = createScheduledPublishingServices({ content: input.content,
-    natives: createMysqlScheduledPublishingNatives<Native>({ nativeIn: native => input.source.nativeIn(native) }), commands, authority });
+    natives: createPostgresScheduledPublishingNatives<Native>({ nativeIn: native => input.source.nativeIn(native) }), commands, authority });
   return { ...services, access, delegation };
 }

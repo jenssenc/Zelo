@@ -3,7 +3,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { MultimodalError } from "../../contracts";
 import { ChargeSchema, MoneyMovementSchema, RefundSchema, SettlementAllocationSchema, type Charge, type Refund } from "../contracts";
 import { RefundApplication } from "../refund-applications/contracts";
-import { assertRefundApplication } from "../refund-applications/mysql";
+import { assertRefundApplication } from "../refund-applications/postgres";
 import type { DelegatedClosureRepositories, DelegatedClosureScope } from "./ports";
 
 const conflict = (message: string): never => { throw new MultimodalError("state_conflict", message); };

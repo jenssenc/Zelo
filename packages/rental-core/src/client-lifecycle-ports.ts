@@ -1,5 +1,5 @@
 /** 客户地址与本人注销的私有参加者。地址表、客户状态和Auth仍由宿主供给原实例。
- * 本MySQL存储视图不进入领域根合同，注销证明消费和后续状态处理保持原提交顺序。 */
+ * 本PostgreSQL存储视图不进入领域根合同，注销证明消费和后续状态处理保持原提交顺序。 */
 import type { PrismaClient } from "@prisma/client";
 import type { PlatformOperationLogService } from "@rental-os/platform-server/operation-log";
 import type { ClientAccountClosurePreview } from "./client-contracts";

@@ -2,9 +2,8 @@
 export * from "./contracts";
 export { ProcurementReceivableService } from "./service";
 export { createProcurementReceivableServices, type ProcurementReceivableModuleContext, type ProcurementReceivableModuleServices } from "./services";
-export { MysqlProcurementReceivableRepository } from "./mysql";
+export { PostgresProcurementReceivableRepository } from "./postgres";
 export { decodeIndependentProcurementReceivableReceipt, createProcurementReceivableOperations, type ProcurementReceivableReceiptRow, type ProcurementReceivableAudit } from "./operations";
 export { PROCUREMENT_RECEIVABLE_HTTP, createProcurementReceivableHttpHandlers } from "./http";
 export { procurementReceivableModule } from "./module";
 export type { ProcurementReceivableOptions, ProcurementReceivableRepository, ProcurementReceivableContext, ProcurementAcceptanceReader } from "./ports";
-

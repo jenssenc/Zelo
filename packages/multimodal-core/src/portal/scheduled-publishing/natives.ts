@@ -2,7 +2,7 @@
 import { assertAutomationTransaction, type AutomationTransaction } from "@rental-os/platform-server/automation";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { MultimodalError } from "../../contracts";
-import { withMultimodalNative, multimodalNative, type MultimodalSqlTransaction } from "../../mysql";
+import { withMultimodalNative, multimodalNative, type MultimodalSqlTransaction } from "../../postgres";
 import type { PortalContext } from "../ports";
 import type { ScheduledPublishingNatives } from "./ports";
 
@@ -33,10 +33,10 @@ function withRegisteredNative<T>(context: PortalContext,
     finally { assertCurrent(); }
   });
 }
-export function createMysqlScheduledPublishingNatives(): ScheduledPublishingNatives<MultimodalSqlTransaction>;
-export function createMysqlScheduledPublishingNatives<Native extends MultimodalSqlTransaction & AutomationTransaction>(
+export function createPostgresScheduledPublishingNatives(): ScheduledPublishingNatives<MultimodalSqlTransaction>;
+export function createPostgresScheduledPublishingNatives<Native extends MultimodalSqlTransaction & AutomationTransaction>(
   original: ScheduledPublishingNativeSource<Native>): ScheduledPublishingNatives<Native>;
-export function createMysqlScheduledPublishingNatives<Native extends MultimodalSqlTransaction & AutomationTransaction>(
+export function createPostgresScheduledPublishingNatives<Native extends MultimodalSqlTransaction & AutomationTransaction>(
   original?: ScheduledPublishingNativeSource<Native>): ScheduledPublishingNatives<MultimodalSqlTransaction> | ScheduledPublishingNatives<Native> {
   if (original === undefined) {
     const mapped: ScheduledPublishingNatives<MultimodalSqlTransaction> = { withNative: (context, work) => withRegisteredNative(context, native => work(native)) };

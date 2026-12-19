@@ -3,8 +3,12 @@ export { FileStoragePrimitives, MAX_FILE_BYTES } from "./file-storage-primitives
 export { FileContentReader } from "./file-content-reader";
 export type { FileContentReadSnapshot, FileContentReadParticipants, FileContentReadAudit, FileContentReadResult } from "./file-content-reader";
 export { s3ObjectReadRequest } from "./s3-object-read-request";
-export { FileStorageRepository, fileAssetSummary } from "./file-storage.repository";
-export type { FileUploadFacts } from "./file-storage.repository";
+export { readWorkspaceFrozenFileContent, readExactFileObject, withinFileContentRead } from "./original-file-content";
+export type { WorkspaceFrozenFileReference, WorkspaceFrozenFileReadParticipants, FileContentReadWindow } from "./original-file-content";
+export { readWorkspaceFrozenFileText, isOriginalFileTextMediaType, OriginalFileTextError } from "./original-file-text";
+export type { OriginalFileTextFailure } from "./original-file-text";
+export { FileStorageRepository, fileAssetSummary, readStoredFileAsset, hasPendingFileUploads, listPendingFileUploadTargets } from "./file-storage.repository";
+export type { FileUploadFacts, FileAssetVerificationPort, PendingFileUploadReadPort, PendingFileUploadTransaction } from "./file-storage.repository";
 export type { FileStorageOwner, FileStorageTransaction, StoredFileAsset, StoredFileUploadSession } from "./file-storage.store";
 export { freezeFileUploadContent } from "./file-content-freeze";
 export type { FileContentFreezeAsset, FileContentFreezeSession, FileContentFreezeTransaction, FileContentFreezeParticipants } from "./file-content-freeze";

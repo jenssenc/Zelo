@@ -7,7 +7,7 @@ import { INVOICE_RED_CORRECTION_TASK_HTTP } from "./http";
 import { InvoiceRedCorrectionTaskController } from "./nest";
 import { createInvoiceRedCorrectionServices, type InvoiceRedCorrectionModuleContext, type InvoiceRedCorrectionModuleServices } from "./services";
 
-const modules = ["assessment", "changes", "contracts", "http", "index", "module", "module-http", "mysql", "nest", "ports", "service", "services"];
+const modules = ["assessment", "changes", "contracts", "http", "index", "module", "module-http", "postgres", "nest", "ports", "service", "services"];
 function invoiceRedCorrectionOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknown> | undefined {
   // 只投影本域已登记的跨字段约束；业务读取仍使用含原superRefine的合同，未知effect仍交公共转换器拒绝。
   const task = () => ({ ...coreOpenApiSchema(InvoiceRedCorrectionTask.innerType()),

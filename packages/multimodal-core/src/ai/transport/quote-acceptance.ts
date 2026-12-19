@@ -13,7 +13,7 @@ import { CustomerQuoteSchema } from "../../orders/projections";
 import type { OrdersContext, OrdersExecution } from "../../orders/ports";
 import { MultimodalOrdersService } from "../../orders/service";
 import type { MultimodalRepository } from "../../service";
-import { withMultimodalNative } from "../../mysql";
+import { withMultimodalNative } from "../../postgres";
 import { QuoteAcceptInput } from "./contracts";
 
 export const OriginalQuoteAcceptance = z.object({ version: z.literal("multimodal-quote-accept-1"), input: QuoteAcceptInput,

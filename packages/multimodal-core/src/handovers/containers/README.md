@@ -2,13 +2,13 @@
 
 原记录列表按本企业权限先筛状态和来源再计数分页。轨迹的定位对象为集装箱、运输资源或趟次。发生时间按 UTC 比较，包含开始时刻、不含结束时刻；不以接收时间代替。
 
-[入口](index.ts) → [应用服务](service.ts) → [唯一箱与授权](registry.ts)、[装拆与换封](packing.ts)、[运单参加者](loading.ts)及[轨迹登记及投影](tracking.ts) → [原SQL事务仓储](mysql.ts)。普通后台贡献在 [containersPages](../../../admin/handovers/containers/index.tsx)，客户HTTP适配在 [client.ts](client.ts)，网站贡献在 [transportTrackingClientRoutes](../../../../../apps/multimodal-web/src/transport/tracking.ts)。
+[入口](index.ts) → [应用服务](service.ts) → [唯一箱与授权](registry.ts)、[装拆与换封](packing.ts)、[运单参加者](loading.ts)及[轨迹登记及投影](tracking.ts) → [原SQL事务仓储](postgres.ts)。普通后台贡献在 [containersPages](../../../admin/handovers/containers/index.tsx)，客户HTTP适配在 [client.ts](client.ts)，网站贡献在 [transportTrackingClientRoutes](../../../../../apps/multimodal-web/src/transport/tracking.ts)。
 
 ## 中心接点
 
 - `MultimodalContainersService(execution, dependencies, clock?)` 沿原执行器、租户写锁、提交前复权与原权限。`ContainersStore` 在原 `HandoversStore` 上增加 `containers: ContainersRepository`；access沿原 `HandoversAccess`。执行请求只扩展既有 `handovers:read/manage` 和客户只读 `orders:self`，不另建权限或事务。
-- `MysqlContainersRepository(tx, tenantId, writable, { enterprise, audit })` 使用同一个原SQL事务。唯一箱身份和提供方事件有原子唯一约束；版本CAS写当前索引并追加不可变版本。`version(kind,id,revision)` 不以当前版替代历史。
-- 正式结构见 [018-containers.sql](../../../migrations/018-containers.sql)，模块 schema.sql 仅保留原来源草稿，不由加载器读取。新增两张业务表，唯一 `multimodal_operations` 增加 `container_result`；企业收据仍须同时有 `enterprise_id/result`。不能让迁移加载器读取本草稿，也不能覆盖父 [016-handovers.sql](../../../migrations/016-handovers.sql)。此说明不表示迁移已执行。
+- `PostgresContainersRepository(tx, tenantId, writable, { enterprise, audit })` 使用同一个原SQL事务。唯一箱身份和提供方事件有原子唯一约束；版本CAS写当前索引并追加不可变版本。`version(kind,id,revision)` 不以当前版替代历史。
+- 正式结构见 [018-containers.sql](../../../migrations/001-postgres-baseline.sql)，模块 schema.sql 仅保留原来源草稿，不由加载器读取。新增两张业务表，唯一 `multimodal_operations` 增加 `container_result`；企业收据仍须同时有 `enterprise_id/result`。不能让迁移加载器读取本草稿，也不能覆盖父 [016-handovers.sql](../../../migrations/001-postgres-baseline.sql)。此说明不表示迁移已执行。
 - 根操作读取在原企业schema前分派 `container_result`，使用 `decodeContainerReceipt`、闭合 `ContainerReceiptSchema/ContainerReceiptLookup`，并调用 `assertReceipt` 当前复权。其他模块占用同一个operationId时仓储返回 `other`，写入口返回 `operation_conflict`，不会重新插入。
 - [HTTP](http.ts) 导出 `MULTIMODAL_CONTAINERS_HTTP/createContainersHttpHandlers` 共18个显式路由。所有写均operator及原企业成员岗位；监管身份显式拒企业写。客户 `/my/transport/tracking` 仅 `client/orders:self`，通过依赖 `orders.assertReadIn(context,{kind:'order',value:order},'customer')` 核本人及原客户关系。不开放原始企业轨迹凭证或全领域收据。
 - `dependencies.events.appendIn(context,event)` 沿原消息参加者。六类事件使用准确已存版本 `updatedAt`；`event.record` 精确匹配收据第一对象。定位更正收据同时含新点与旧点新修订，事件只指新点。绑定事件带原orderId，其余为null；保留tenantId、enterpriseId和actorEnterpriseId，不伪造requesterUserId。

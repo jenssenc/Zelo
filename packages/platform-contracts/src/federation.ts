@@ -24,4 +24,6 @@ export interface FederationLoginPolicy { revision: number; password: "allowed" |
 export interface FederationOverview { items: FederationProviderSummary[]; policy: FederationLoginPolicy; boundary: FederationRevocationBoundary }
 export interface FederationDiscovery { items: Pick<FederationProviderSummary, "id" | "name" | "protocol">[] }
 export interface FederationBindings { items: FederationBindingSummary[]; nextCursor: string | null }
-export interface FederationBrowserStart { providerId: string; protocol: FederationProtocol; redirect: string }
+/** Matches a login start to its own exchange. Never a ticket, identity or navigation target. */
+export interface FederationLoginCorrelation { loginFlowRef?: string }
+export interface FederationBrowserStart extends FederationLoginCorrelation { providerId: string; protocol: FederationProtocol; redirect: string }

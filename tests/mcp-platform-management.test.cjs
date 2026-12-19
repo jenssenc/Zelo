@@ -1,4 +1,5 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Actual original signed Web/current SaaS -> platform admission CAS/original audit.
  * SQL/session/account rows and native OperationLog/DB commit are offline substitutes;
  * no public Guard/UI/CSRF, API boot or live DB/full API type proof. */
@@ -58,7 +59,7 @@ function fixture(api) {
   f.tx.authSession = { async findFirst(query) { f.sessionReads++; assert.equal(query.where.id, f.session.id); assert.equal(query.where.revokedAt, null); assert.ok(query.where.expiresAt.gt instanceof Date);
     const row = f.session.revokedAt === null && f.session.expiresAt > new Date() ? structuredClone(f.session) : null;
     return f.sessionHook ? await f.sessionHook(row, f.sessionReads) : row; } };
-  f.lockSession = async (parts, ...values) => { const sql = parts.join('?').replace(/\s+/g, ' ').trim(); assert.equal(sql, 'SELECT id FROM auth_sessions WHERE id = ? FOR UPDATE'); assert.deepEqual(values, [f.session.id]); f.queries.push({ sql, values }); return [{ id: f.session.id }]; };
+  f.lockSession = async (parts, ...values) => { const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(); assert.equal(sql, 'SELECT id FROM auth_sessions WHERE id = ? FOR UPDATE'); assert.deepEqual(values, [f.session.id]); f.queries.push({ sql, values }); return [{ id: f.session.id }]; };
   f.tx.$queryRaw = f.lockSession;
   f.browser = (changes = {}, init = {}) => new Request('https://admin.example.invalid/mcp/platform?isSaasAdmin=true', { headers: { authorization: 'Bearer ' + f.auth.signAccessToken({ ...f.payload, ...changes }) }, ...init });
   f.authorizer = createOriginalMcpPlatformManagement(f.auth, f.browser());
@@ -73,13 +74,13 @@ function fixture(api) {
       const row = { id: 'original-platform-audit-' + (f.audits.length + audits.length) };
       return f.auditResultHook ? f.auditResultHook(row) : row;
     } }, async $queryRaw(parts, ...values) {
-      const sql = parts.join('?').replace(/\s+/g, ' ').trim(); if (sql.includes('FROM auth_sessions')) return f.lockSession(parts, ...values);
+      const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(); if (sql.includes('FROM auth_sessions')) return f.lockSession(parts, ...values);
       f.queries.push({ sql, values }); assert.match(sql, /FOR UPDATE$/);
       const table = sql.includes('FROM mcp_oauth_admission_operations') ? 'operations' : sql.includes('FROM mcp_oauth_platform_admissions') ? 'platforms' : undefined;
       assert.ok(table, 'known original SQL only'); const row = working[table][values[0]] ? structuredClone(working[table][values[0]]) : undefined;
       return row ? [table === 'operations' && f.operationHook ? f.operationHook(row, sql) : row] : [];
     }, async $executeRaw(parts, ...values) {
-      const sql = parts.join('?').replace(/\s+/g, ' ').trim();
+      const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim();
       if (sql.includes('INTO mcp_oauth_platform_admissions')) { assert.ok(!working.platforms[values[0]]); working.platforms[values[0]] = { resource: values[0], revision: values[1], recordJson: values[2] }; return 1; }
       if (sql.includes('INTO mcp_oauth_admission_operations')) { assert.ok(!working.operations[values[0]]); working.operations[values[0]] = Object.fromEntries(['actorId', 'targetKind', 'resource', 'tenantId', 'workspaceId', 'payloadHash', 'resultJson'].map((key, i) => [key, values[i + 1]])); return 1; }
       throw new Error('Unexpected platform management fixture write');
@@ -138,7 +139,7 @@ test('tenant administrators, wildcard roles, caller claims and invalid original 
     if (['tenant-admin', 'workspace-wildcard', 'no-saas'].includes(kind)) f.user.isSaasAdmin = false;
     if (kind === 'tenant-admin') f.user.isPlatformAdmin = true; if (kind === 'workspace-wildcard') f.member.role.fixedAllPermissions = true;
     if (kind === 'inactive') f.user.isActive = false; if (kind === 'tenant-frozen') f.tenantStatus = 'FROZEN'; if (kind === 'password') f.user.mustChangePassword = true; if (kind === 'missing-password') delete f.user.mustChangePassword;
-    if (kind === 'memory') f.mysql = false; if (kind === 'revoked') f.session.revokedAt = new Date(); if (kind === 'expired') f.session.expiresAt = new Date(1);
+    if (kind === 'memory') f.postgres = false; if (kind === 'revoked') f.session.revokedAt = new Date(); if (kind === 'expired') f.session.expiresAt = new Date(1);
     if (kind === 'staff') changes = { aud: 'staff' }; if (kind === 'wrong-user') f.session.userId = 'other-user'; if (kind === 'wrong-tenant') changes = { tid: 'other-tenant' }; if (kind === 'missing-native') delete f.tx.authSession;
     assert.equal(await f.principal(f.browser(changes)).catch(() => undefined), undefined, kind); assert.deepEqual(f.state.platforms, {});
   }

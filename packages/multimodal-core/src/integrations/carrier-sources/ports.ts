@@ -14,7 +14,7 @@ export interface CarrierSourceRepositories<Native> {
   directory: Pick<DirectoryRepository, "party" | "page">;
 }
 export interface CarrierSourceOptions<Native extends CarrierSourceNative> {
-  authentication: Pick<PlatformIdentityRepository, "findUserByIdInMysqlTransaction">;
+  authentication: Pick<PlatformIdentityRepository, "findUserByIdInPostgresTransaction">;
   repositoriesIn(context: CarrierContext<Native>): Promise<CarrierSourceRepositories<Native>>;
   /** 扩展仅可消费原静态目标/原待办；未提供时不启用对应能力。 */
   external?: Pick<CarrierSources<Native>, "outboundReadinessIn" | "discrepancyIn" | "conflictIn">;

@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 原公共Webhook表的定点只读投影；不读取签名密钥、不解密接收信封、不写账或访问网络。 */
 import { z } from "zod";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
@@ -37,16 +38,14 @@ function decode<Output, Input>(schema: z.ZodType<Output, z.ZodTypeDef, Input>, v
 export function createCarrierWebhookResultStorage<Native extends CarrierSourceNative>(native: Native, tenantId: string) {
   return {
     async connection(id: string) {
-      const rows = await native.$queryRaw<unknown[]>`SELECT id,tenantId,serviceId,revision,version,enabled,direction
-        FROM webhook_connections WHERE tenantId=${tenantId} AND id=${id} FOR UPDATE`;
+      const rows = await readMultimodalPlatformFact<unknown[]>(native, "integrations.carrier_webhook_results.storage.1", [tenantId, id]);
       if (rows.length !== 1) return fail("denied", "当前Webhook连接不存在或不可读");
       const row = parse(Connection, rows[0], "connection_version_invalid");
       if (row.tenantId !== tenantId || row.id !== id || row.direction !== "outbound") return fail("denied", "不是本租户原出站连接");
       return row;
     },
     async version(id: string, number: number, fields: readonly string[]) {
-      const rows = await native.$queryRaw<unknown[]>`SELECT tenantId,connectionId,version,definition,configurationHash
-        FROM webhook_connection_versions WHERE tenantId=${tenantId} AND connectionId=${id} AND version=${number}`;
+      const rows = await readMultimodalPlatformFact<unknown[]>(native, "integrations.carrier_webhook_results.storage.2", [tenantId, id, number]);
       if (!rows.length) return pending("connection_version_missing");
       if (rows.length !== 1) return fail("state_conflict", "原Webhook目标版本重复");
       const row = parse(Version, rows[0], "connection_version_invalid"), definition = decode(WebhookConnectionDefinitionSchema, row.definition, "connection_version_invalid");
@@ -63,9 +62,7 @@ export function createCarrierWebhookResultStorage<Native extends CarrierSourceNa
       return { row, definition };
     },
     async delivery(reference: CarrierWebhookResultReference) {
-      const rows = await native.$queryRaw<unknown[]>`SELECT id,tenantId,connectionId,targetVersion,eventId,state,attempt,
-        nextAttemptAt,expiresAt,payloadHash,lastStatus,originalReceiptId,originalResult,finishedAt,createdAt
-        FROM webhook_deliveries WHERE tenantId=${tenantId} AND id=${reference.deliveryId} FOR UPDATE`;
+      const rows = await readMultimodalPlatformFact<unknown[]>(native, "integrations.carrier_webhook_results.storage.3", [tenantId, reference.deliveryId]);
       if (!rows.length) return undefined;
       if (rows.length !== 1) return fail("state_conflict", "原Webhook投递重复");
       const row = parse(Delivery, rows[0], "delivery_invalid");
@@ -75,8 +72,7 @@ export function createCarrierWebhookResultStorage<Native extends CarrierSourceNa
       return row;
     },
     async event(id: string) {
-      const rows = await native.$queryRaw<unknown[]>`SELECT envelope,fingerprint,receiptReference,state
-        FROM automation_events WHERE tenantId=${tenantId} AND id=${id}`;
+      const rows = await readMultimodalPlatformFact<unknown[]>(native, "integrations.carrier_webhook_results.storage.4", [tenantId, id]);
       if (!rows.length) return pending("event_missing");
       if (rows.length !== 1) return fail("state_conflict", "原Webhook源事件重复");
       const row = parse(Event, rows[0], "event_invalid"), envelope = decode(CoreEventEnvelopeSchema, row.envelope, "event_invalid");

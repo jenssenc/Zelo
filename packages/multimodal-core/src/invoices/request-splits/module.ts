@@ -9,7 +9,7 @@ import { INVOICE_REQUEST_SPLIT_HTTP } from "./http";
 import { INVOICE_REQUEST_SPLIT_SERVICE, InvoiceRequestSplitController } from "./nest";
 import { createInvoiceRequestSplitServices, type InvoiceRequestSplitModuleContext, type InvoiceRequestSplitModuleServices } from "./services";
 
-const files = ["contracts", "http", "index", "integrity", "module", "mysql", "nest", "operations", "ports", "selection", "service", "services", "client", "red-observer"];
+const files = ["contracts", "http", "index", "integrity", "module", "postgres", "nest", "operations", "ports", "selection", "service", "services", "client", "red-observer"];
 export const invoiceRequestSplitModule = {
   id: "finance-invoice-request-splits", createServices: createInvoiceRequestSplitServices,
   http: INVOICE_REQUEST_SPLIT_HTTP as typeof INVOICE_REQUEST_SPLIT_HTTP, serviceHttp: {}, permissions: [],
@@ -36,6 +36,6 @@ export const invoiceRequestSplitModule = {
     useFactory(service: InvoiceRequestSplitModuleServices) {
       if (!service.invoiceRequestSplits) throw new Error("原企业服务尚未装配分票子域"); return service.invoiceRequestSplits;
     } }], adminEntry: "admin/invoices/request-splits.tsx",
-  assets: ["admin/invoices/request-splits.tsx", "src/invoices/request-splits/README.md", "src/invoices/request-splits/schema.sql",
+  assets: ["admin/invoices/request-splits.tsx", "src/invoices/request-splits/README.md",
     ...files.flatMap(name => [`src/invoices/request-splits/${name}.ts`, `dist/invoices/request-splits/${name}.js`, `dist/invoices/request-splits/${name}.d.ts`])]
 } as const satisfies SubdomainModuleContribution<InvoiceRequestSplitModuleContext, InvoiceRequestSplitModuleServices, typeof INVOICE_REQUEST_SPLIT_HTTP>;

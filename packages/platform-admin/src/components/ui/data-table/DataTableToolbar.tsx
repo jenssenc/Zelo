@@ -10,11 +10,11 @@ import { DataTableViewOptions } from "./DataTable";
 import { DataTableSortList } from "./DataTableSortList";
 import styles from "./DataTable.module.css";
 
-export function DataTableToolbar<T>({ table, label, onRefresh, busy, note, controls, heading, sortDisabled, sortHint, keyboardShortcut = false, extra, trailingExtra, hideColumns = false, hideSort = false }: {
+export function DataTableToolbar<T>({ table, label, onRefresh, busy, note, controls, heading, sortDisabled, sortHint, keyboardShortcut = false, extra, trailingExtra, hideColumns = false, hideSort = false, fixedColumns = false }: {
   table: Table<T>; label: (id: string) => string; onRefresh?: () => unknown;
-  busy?: boolean; note?: ReactNode; controls?: ReactNode; sortDisabled?: boolean; sortHint?: string; keyboardShortcut?: boolean; hideSort?: boolean;
+  busy?: boolean; note?: ReactNode; controls?: ReactNode; sortDisabled?: boolean; sortHint?: string; keyboardShortcut?: boolean;
   heading?: ListToolbarHeading | null;
-  extra?: ReactNode; trailingExtra?: ReactNode; hideColumns?: boolean;
+  extra?: ReactNode; trailingExtra?: ReactNode; hideColumns?: boolean; hideSort?: boolean; fixedColumns?: boolean;
 }) {
   const { t } = useLocale();
   const [refreshing, setRefreshing] = useState(false);
@@ -38,12 +38,13 @@ export function DataTableToolbar<T>({ table, label, onRefresh, busy, note, contr
     {note && <span className={styles.toolbarNote}>{note}</span>}
     {failed && <span className={styles.refreshError} role="alert">{t("刷新失败，请重试")}</span>}
     <div className={styles.toolbarControls}>
-      {heading?.extra}
+      {!fixedColumns && heading?.extra}
       {extra}
       <span title={t(onRefresh ? "刷新表格" : "本地预览随源数据更新")}><Button size="small" type="text" className={styles.refreshControl}
         aria-label={t("刷新表格")} disabled={!onRefresh || busy || refreshing} onClick={() => void refresh()}><AnimatedIcon name="refresh" busy={Boolean(busy || refreshing)} /></Button></span>
-      {!hideSort && <DataTableSortList table={table} label={label} disabled={sortDisabled} hint={sortHint} keyboardShortcut={keyboardShortcut} /> }
-      {!hideColumns && <DataTableViewOptions table={table} label={label} />}
+      {!hideSort && <DataTableSortList table={table} label={label} disabled={sortDisabled} hint={sortHint} keyboardShortcut={keyboardShortcut} />}
+      {!fixedColumns && !hideColumns && <DataTableViewOptions table={table} label={label} />}
+      {fixedColumns && heading?.extra}
       {trailingExtra}
     </div>
   </div></>;

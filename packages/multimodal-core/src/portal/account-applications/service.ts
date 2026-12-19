@@ -13,7 +13,7 @@ import { ApplicantProgress, ApplicantVersion, BindingChoices, CarrierRegistratio
 import type { carrierOpeningIn,customerOpeningIn } from "./opening";
 import { AccountBinding, AccountDetail, AccountInput, AccountLookup, AccountProgress, AccountQuery, AccountQueue, AccountReceipt,
   AccountRecord, AccountReview, SubmitAccountApplication } from "./contracts";
-import type { IntakeRepository } from "./mysql";
+import type { IntakeRepository } from "./postgres";
 import type { LinkStore } from "./link-store";
 import { organizationDecisionFingerprint } from "./organization-members";
 

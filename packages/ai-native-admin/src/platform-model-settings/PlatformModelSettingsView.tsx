@@ -25,14 +25,21 @@ type ModelSettingsViews = {
   prices?: (input: { profileId: string; identity: string; profile: ReturnType<PlatformModelSettingsSession['snapshot']>['summary']; blocked: boolean }) => ReactNode;
 };
 
-export function PlatformModelSettingsView({ views = {} }: { views?: ModelSettingsViews }) {
+export function PlatformModelSettingsView({ views = {}, preparationOnly = false }: { views?: ModelSettingsViews; preparationOnly?: boolean }) {
   const { auth, identityKey } = usePlatformModelRuntime();
   const { t } = useLocale();
   const allowed = (auth.sessionVerified && auth.authenticated) && auth.user?.isSaasAdmin && auth.hasPermission("system:ai-provider:view");
   const identity = identityKey();
   return <>
     <PageHeader brandName={resolveAdminBrandName(auth.tenant, auth.user)} icon={<AnimatedIcon name="rules" />} title={t("平台 AI 配置")} description={t("管理平台供应商连接，不读取租户 BYOK 密钥。")} />
-    {allowed ? <PlatformModelWorkspace key={identity} identity={identity} views={views} /> : <Alert type="warning" title={t("需要 SaaS 平台 AI 配置读取权限。")}/>}
+    {!allowed ? <Alert type="warning" title={t("需要 SaaS 平台 AI 配置读取权限。")}/>
+      : preparationOnly ? <div className={styles.stack}>
+        <Alert type="info" title={t("当前环境未接入模型配置服务")}
+          description={t("仅可临时填写非敏感参数，离开页面即清除。暂不支持输入密钥、读取或保存配置。")}/>
+        {auth.hasPermission("system:ai-provider:manage")
+          ? <ProfileEditor key={identity} disabled={false} />
+          : <p role="status">{t("仅可读取，当前没有平台 AI 配置管理权限。")}</p>}
+      </div> : <PlatformModelWorkspace key={identity} identity={identity} views={views} />}
   </>;
 }
 
@@ -149,8 +156,9 @@ function ProfileHost({ profileId, identity, prices }: { profileId: string; ident
     ]} />
   </section>;
 }
-function ProfileEditor({ session, disabled }: { session: PlatformModelSettingsSession; disabled: boolean }) {
-  const { t } = useLocale(), id = useId(), summary = session.snapshot().summary;
+// Without the original session there is no revision, credential field, activation or write action.
+function ProfileEditor({ session, disabled }: { session?: PlatformModelSettingsSession; disabled: boolean }) {
+  const { t } = useLocale(), id = useId(), summary = session?.snapshot().summary;
   const [draft, setDraft] = useState({ protocol: summary?.protocol ?? "", model: summary?.model ?? "", baseUrl: summary?.baseUrl ?? "",
     enabled: summary?.enabled ?? false, maxOutputTokens: summary?.maxOutputTokens?.toString() ?? "",
     capabilities: summary?.allowedCapabilities ?? [], secret: summary ? "retain" : "replace", apiKey: "" });
@@ -159,14 +167,14 @@ function ProfileEditor({ session, disabled }: { session: PlatformModelSettingsSe
     && /^[1-9][0-9]{0,4}$/u.test(draft.maxOutputTokens) && Number(draft.maxOutputTokens) <= 32768
     && (draft.secret !== "replace" || /^[\x21-\x7e]{1,8192}$/u.test(draft.apiKey));
   return <section className={styles.editor} aria-label={t("平台模型字段")}>
-    <p className={styles.help}>{t("当前修订")}: {summary?.revision ?? 0}。{t("白名单不等于能力已验证；密钥不回显。")}</p>
+    {session && <p className={styles.help}>{t("当前修订")}: {summary?.revision ?? 0}。{t("白名单不等于能力已验证；密钥不回显。")}</p>}
     <FormSection title={t("连接与模型")}><div className={styles.formGrid}>
     <div className={styles.field}><label htmlFor={`${id}-protocol`}>{t("协议")}</label>
     <Select id={`${id}-protocol`} value={draft.protocol || undefined} disabled={disabled} options={[
       { value: "openai_responses", label: "OpenAI Responses" }, { value: "anthropic_messages", label: "Anthropic Messages" }, { value: "openai_chat_completions", label: "OpenAI Chat Completions" }
     ]} onChange={v => setDraft({ ...draft, protocol: String(v) })} /></div>
     <div className={styles.field}><label htmlFor={`${id}-model`}>{t("模型标识")}</label><Input id={`${id}-model`} value={draft.model} maxLength={256} disabled={disabled} onChange={e => setDraft({ ...draft, model: e.target.value })} /></div>
-    <div className={`${styles.field} ${styles.full}`}><label htmlFor={`${id}-url`}>Base URL</label><Input id={`${id}-url`} value={draft.baseUrl} maxLength={2048} disabled={disabled} autoComplete="off" onChange={e => setDraft({ ...draft, baseUrl: e.target.value })} /></div>
+    <div className={`${styles.field} ${styles.full}`}><label htmlFor={`${id}-url`}>{t("供应商地址")}</label><Input id={`${id}-url`} value={draft.baseUrl} maxLength={2048} disabled={disabled} autoComplete="off" onChange={e => setDraft({ ...draft, baseUrl: e.target.value })} /></div>
     </div></FormSection>
     <FormSection title={t("调用限制")}>
     <div className={styles.field}><label htmlFor={`${id}-limit`}>{t("单次输出 Token 上限（1–32768）")}</label><Input id={`${id}-limit`} inputMode="numeric" value={draft.maxOutputTokens} maxLength={5} disabled={disabled} onChange={e => setDraft({ ...draft, maxOutputTokens: e.target.value })} /></div>
@@ -174,7 +182,7 @@ function ProfileEditor({ session, disabled }: { session: PlatformModelSettingsSe
     <Select id={`${id}-capabilities`} mode="multiple" value={draft.capabilities} disabled={disabled} options={PLATFORM_MODEL_CAPABILITIES.map(value => ({ value, label: t(platformCapabilityLabels[value]) }))}
       onChange={values => setDraft({ ...draft, capabilities: values })} /></div>
     </FormSection>
-    <FormSection title={t("凭据与启用")}>
+    {session && <><FormSection title={t("凭据与启用")}>
     <div className={styles.field}><span>{t("密钥操作")}</span><Segmented aria-label={t("密钥操作")} value={draft.secret} disabled={disabled || !summary}
       options={[{ value: "retain", label: t("保留现有密钥") }, { value: "replace", label: t("替换密钥") }, { value: "clear", label: t("清除密钥") }]}
       onChange={v => setDraft({ ...draft, secret: String(v), apiKey: "", enabled: v === "clear" ? false : draft.enabled })} /></div>
@@ -187,6 +195,6 @@ function ProfileEditor({ session, disabled }: { session: PlatformModelSettingsSe
       onAction={() => session.save({ expectedRevision: summary?.revision ?? 0, protocol: draft.protocol as AiPlatformModelSettingsInputDraft["protocol"],
         model: draft.model, baseUrl: draft.baseUrl, maxOutputTokens: Number(draft.maxOutputTokens), allowedCapabilities: [...draft.capabilities], enabled: draft.secret === "clear" ? false : draft.enabled,
         secretChange: draft.secret === "replace" ? { operation: "replace", apiKey: draft.apiKey } : { operation: draft.secret as "retain" | "clear" } })} />
-    </WorkspacePageActions>
+    </WorkspacePageActions></>}
   </section>;
 }

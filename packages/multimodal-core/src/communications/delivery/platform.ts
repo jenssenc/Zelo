@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 仅调用公共短信运行，不实现签名、Provider SDK或回执运输。缺原配置固定围栏时拒绝派发。 */
 import { NotificationDeliveryUnknownError } from "@rental-os/platform-server/notification-delivery";
 import type { AutomationEventRetention, AutomationOutboundHandoff, AutomationTransaction } from "@rental-os/platform-server/automation";
@@ -36,8 +37,7 @@ export function createSmsAutomationParticipant<Tx extends AutomationTransaction>
     await input.service.prepareIn(context, event.id);
   } };
   const retention: AutomationEventRetention<Tx> = { id: "multimodal.sms", async retain(tx, tenantId, eventId) {
-    const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM NotificationSendLog
-      WHERE tenantId=${tenantId} AND businessType='multimodal.sms' AND businessId=${eventId} LIMIT 1`;
+    const rows = await readMultimodalPlatformFact<Array<{ id: string }>>(tx, "communications.delivery.platform.1", [tenantId, eventId]);
     return rows.length > 0;
   } };
   return { outbound, retention };
@@ -45,7 +45,6 @@ export function createSmsAutomationParticipant<Tx extends AutomationTransaction>
 /** 合并到原配置参加者；只检查本Core原公共日志，不替代其他Core依赖核验。 */
 export const assertSmsCanDisableProvider: TenantIntegrationBusinessParticipant["assertCanDisableProvider"] = async (tx, tenantId, capability, provider) => {
   if (capability !== "sms") return;
-  const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM NotificationSendLog WHERE tenantId=${tenantId}
-    AND businessType='multimodal.sms' AND provider=${provider} AND status IN ('queued','delivery_uncertain','accepted','pending') LIMIT 1`;
+  const rows = await readMultimodalPlatformFact<Array<{ id: string }>>(tx, "communications.delivery.platform.2", [tenantId, provider]);
   if (rows.length) throw new MultimodalError("state_conflict", "原业务短信仍有待发送或待核回执，请先核对原记录再停用");
 };

@@ -75,17 +75,23 @@ function WebhookEditor({ row, overview, onSaved, onClose }: { row?: WebhookRow; 
 function KeyEditor({ row, onSaved, onClose }: { row: WebhookRow; onSaved(secret?: { id: string; value: string }): Promise<void>; onClose(): void }) {
   const api = useExternalIntegrationsApi(), text = useExternalText(), command = useExternalCommand();
   const [form] = Form.useForm<{ overlapSeconds: number; id: string; secret: string }>(), inbound = row.definition.direction === "inbound";
+  const [dirty, setDirty] = useState(false);
   const save = (values: { overlapSeconds: number; id: string; secret: string }) => inbound
-    ? command.run(() => api.importWebhookKey(row, values.overlapSeconds, { id: values.id, secret: values.secret }), async () => { form.resetFields(); await onSaved(); })
-    : command.run(() => api.rotateWebhook(row, values.overlapSeconds), result => onSaved({ id: result.key.id, value: result.key.secret }));
-  return <div className={styles.stack}><CommandError value={command.error} /><p>{row.definition.name}</p>
+    ? command.run(() => api.importWebhookKey(row, values.overlapSeconds, { id: values.id, secret: values.secret }), async () => {
+      setDirty(false); form.resetFields(); await onSaved();
+    })
+    : command.run(() => api.rotateWebhook(row, values.overlapSeconds), async result => {
+      setDirty(false); await onSaved({ id: result.key.id, value: result.key.secret });
+    });
+  return <div className={styles.stack}><UnsavedChangesGuard dirty={dirty} busy={command.busy} /><CommandError value={command.error} /><p>{row.definition.name}</p>
     <Form name="external-webhook-key" form={form} layout="vertical" initialValues={{ overlapSeconds: 0 }} disabled={command.locked}
+      onValuesChange={() => setDirty(true)}
       onFinish={values => { void save(values).catch(() => undefined); }}>
       <NumericField name="overlapSeconds" label={text("旧密钥过渡（秒）", "Old signing key overlap (seconds)")} min={0} max={600} />
       {inbound && <><Form.Item name="id" label={text("发送方密钥编号", "Sender signing key ID")} rules={[{ required: true, len: 36 }]}><Input /></Form.Item>
         <Form.Item name="secret" label={text("发送方签名密钥", "Sender signing secret")} rules={[{ required: true, len: 43 }]}><Input.Password autoComplete="new-password" /></Form.Item></>}
       <div className={styles.actions}><SaveButton form={form} label={text(inbound ? "导入签名密钥" : "轮换签名密钥", inbound ? "Import signing key" : "Rotate signing key")}
-        pending={command.busy} disabled={command.uncertain} onSave={save} /><Button disabled={command.busy} onClick={onClose}>{text("返回列表", "Back to list")}</Button></div>
+        pending={command.busy} disabled={command.uncertain} onSave={save} /><EditorBack dirty={dirty} busy={command.busy} onClose={onClose} /></div>
     </Form></div>;
 }
 export function Webhooks() {

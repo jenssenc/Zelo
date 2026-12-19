@@ -1,3 +1,4 @@
+import { readMultimodalPlatformFact } from "../../platform-facts";
 /** 承运委托应答与运单状态的原结果接线。只在原授权回调内读取，不登记能力、执行运输动作或访问承运商。 */
 import { createHash } from "node:crypto";
 import type { AutomationActionInvocation, AutomationAuthorityRequest } from "@rental-os/core-contracts/automation";
@@ -6,7 +7,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import { parseAutomationJson, type AutomationTransaction, type StoredAutomationEvent } from "@rental-os/platform-server/automation";
 import { communicationEventName } from "../../communications/event-declarations";
 import { Id } from "../../enterprise-contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import type { MultimodalAccess, MultimodalRepository } from "../../service";
 import { RespondCommission, type Commission } from "../../transport-plans/contracts";
 import { plansOperationFingerprint } from "../../transport-plans/context";
@@ -229,7 +230,7 @@ export function createCarrierOutboundOriginalResolvers<Native extends ResultNati
         || message.event.object.objectType !== kind || message.event.coreId !== "multimodal" || message.event.tenantId !== tenantId)
         return fail("denied", "原事件不属于本次运输对象或历史字段范围");
       await read(() => logistics.memberIn(context, historical.enterpriseId, principal.subjectId, kind, family));
-      const rows = await read(() => native.$queryRaw<StoredAutomationEvent[]>`SELECT * FROM automation_events WHERE tenantId=${tenantId} AND id=${message.event.id} LIMIT 2`);
+      const rows = await read(() => readMultimodalPlatformFact<StoredAutomationEvent[]>(native, "integrations.carrier_logistics.outbound_original_resolvers.1", [tenantId, message.event.id]));
       if (rows.length > 1) return fail("state_conflict", "原运输事件重复");
       const row = rows[0];
       if (!row || row.state !== "recorded" || !Id.safeParse(row.receiptReference).success || !["business_transaction", "original_receipt"].includes(row.handoff)) return undefined;

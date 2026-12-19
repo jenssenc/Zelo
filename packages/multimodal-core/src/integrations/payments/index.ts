@@ -9,5 +9,5 @@ export * from "./observations";
 export * from "./dispatch";
 export * from "./callbacks";
 export * from "./participants";
-export * from "./mysql";
+export * from "./postgres";
 export * from "./http";

@@ -47,7 +47,7 @@ export class CommerceBillingService {
     private readonly seats: CommerceSeats, private readonly usage: CommerceUsage, readonly events?: CommerceEvents) {}
 
   async lockedInvoice(tx: CommerceTransaction, tenantId: string, id: string) {
-    const row = (await tx.$queryRaw<StoredCommerceInvoice[]>`SELECT * FROM commerce_invoices WHERE tenantId = ${tenantId} AND id = ${id} FOR UPDATE`)[0];
+    const row = (await tx.$queryRaw<StoredCommerceInvoice[]>`SELECT * FROM commerce_invoices WHERE "tenantId" = ${tenantId} AND "id" = ${id} FOR UPDATE`)[0];
     if (!row) throw new NotFoundException("原账单不存在或不属于受权租户");
     return row;
   }
@@ -56,7 +56,7 @@ export class CommerceBillingService {
     const reference = /^commerce:([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/u.exec(next.reason ?? "")?.[1];
     if (!reference || next.plan !== "STANDARD" || !next.commercePlanVersionId || !next.startAt || !next.endAt || !next.billingAnniversary) return null;
     const row = (await tx.$queryRaw<StoredCommerceInvoice[]>`SELECT * FROM commerce_invoices
-      WHERE tenantId = ${tenantId} AND id = ${reference} AND state = 'applied'`)[0];
+      WHERE "tenantId" = ${tenantId} AND "id" = ${reference} AND "state" = 'applied'`)[0];
     if (!row?.appliedAt || !row.paidAt || !row.subscriptionEventId || row.amountMinor <= 0n) return null;
     const original = invoiceQuote(row), resolution = row.resolution ? commerceJson<CommerceInvoiceView["resolution"]>(row.resolution) : null;
     const applied = resolution ? resolution.kind === "apply" ? resolution.quote : null : original;
@@ -70,8 +70,8 @@ export class CommerceBillingService {
 
   private async appliedPeriod(tx: CommerceTransaction, row: StoredCommerceInvoice): Promise<CommerceInvoiceView["appliedPeriod"]> {
     if (!row.appliedAt || !row.subscriptionEventId) return null;
-    const event = (await tx.$queryRaw<Array<Pick<StoredSubscriptionEvent, "afterJson">>>`SELECT afterJson FROM subscription_events
-      WHERE tenantId = ${row.tenantId} AND id = ${row.subscriptionEventId}`)[0];
+    const event = (await tx.$queryRaw<Array<Pick<StoredSubscriptionEvent, "afterJson">>>`SELECT "afterJson" FROM subscription_events
+      WHERE "tenantId" = ${row.tenantId} AND "id" = ${row.subscriptionEventId}`)[0];
     if (!event?.afterJson) return null;
     const state = commerceJson<{ commerceOperationId?: string; startAt?: string; endAt?: string }>(event.afterJson);
     return state.commerceOperationId === row.id && typeof state.startAt === "string" && typeof state.endAt === "string"
@@ -80,7 +80,7 @@ export class CommerceBillingService {
   }
 
   private async previewIn(tx: CommerceTransaction, tenantId: string, input: PreviewCommerceChangeRequest, quotedAt?: Date) {
-    const tenant = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM Tenant WHERE id = ${tenantId}`;
+    const tenant = await tx.$queryRaw<Array<{ status: string }>>`SELECT "status"::text AS "status" FROM "Tenant" WHERE "id" = ${tenantId}`;
     if (tenant.length !== 1 || tenant[0].status.toLowerCase() !== "active")
       throw new ConflictException("冻结或停用租户保留核账入口，不能新办理套餐权益");
     const observedAt = new Date();
@@ -99,7 +99,7 @@ export class CommerceBillingService {
       throw new ServiceUnavailableException("原商业订阅期限/映射不完整，不能猜测可用权益");
     let humans = occupancy ? occupancy.activeMembers + occupancy.reservedInvitations : 0;
     if (target && !occupancy) {
-      const count = await tx.$queryRaw<Array<{ count: bigint }>>`SELECT COUNT(*) AS count FROM \`User\` WHERE tenantId = ${tenantId} AND isActive = TRUE AND isSaasAdmin = FALSE`;
+      const count = await tx.$queryRaw<Array<{ count: bigint }>>`SELECT COUNT(*) AS count FROM "User" WHERE "tenantId" = ${tenantId} AND "isActive" = TRUE AND "isSaasAdmin" = FALSE`;
       humans = Number(count[0]?.count);
     }
     const usage = target && current?.commercePlanVersionId ? (await this.usage.read(tx, tenantId, observedAt)).filter(row => row.used !== null
@@ -141,7 +141,7 @@ export class CommerceBillingService {
     try {
       const id = await this.access.run(scope(operator, true), tenantId, async (tx, actor, revalidate) => {
         const existing = (await tx.$queryRaw<StoredCommerceInvoice[]>`SELECT * FROM commerce_invoices
-          WHERE tenantId = ${tenantId} AND operationKey = ${input.operationKey}`)[0];
+          WHERE "tenantId" = ${tenantId} AND "operationKey" = ${input.operationKey}`)[0];
         if (existing) {
           if (existing.requestHash !== fingerprint) throw new ConflictException("同一账单操作键不能对应另一份请求");
           return existing.id;
@@ -152,18 +152,18 @@ export class CommerceBillingService {
         const quote = await this.previewIn(tx, tenantId, input, at);
         if (quote.digest !== input.expectedPreview.digest || requestFingerprint(quote) !== requestFingerprint(input.expectedPreview))
           throw new ConflictException("原订阅、目录或影响已变化，请重新预览");
-        const pending = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM commerce_invoices
-          WHERE tenantId = ${tenantId} AND state IN ('open', 'paid', 'paid_pending_review') ORDER BY createdAt LIMIT 1`;
+        const pending = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM commerce_invoices
+          WHERE "tenantId" = ${tenantId} AND "state" IN ('open', 'paid', 'paid_pending_review') ORDER BY "createdAt" LIMIT 1`;
         if (pending.length) throw new ConflictException("已有未完成账单，请先核对或作废原账单");
         await revalidate();
         const id = randomUUID(); wrote = true;
-        await tx.$executeRaw`INSERT INTO commerce_invoices (id, tenantId, operationKey, requestHash, planVersionId, quote,
-          amountMinor, currency, state, createdBy, createdAt) VALUES (${id}, ${tenantId}, ${input.operationKey}, ${fingerprint},
-          ${quote.targetPlanVersionId}, ${JSON.stringify(quote)}, ${BigInt(quote.price.amountMinor)}, ${quote.price.currency}, 'open', ${actor.id}, NOW(3))`;
+        await tx.$executeRaw`INSERT INTO commerce_invoices ("id", "tenantId", "operationKey", "requestHash", "planVersionId", "quote",
+          "amountMinor", "currency", "state", "createdBy", "createdAt") VALUES (${id}, ${tenantId}, ${input.operationKey}, ${fingerprint},
+          ${quote.targetPlanVersionId}, CAST(${JSON.stringify(quote)} AS JSONB), ${BigInt(quote.price.amountMinor)}, ${quote.price.currency}, 'open', ${actor.id}, (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))`;
         if (quote.price.amountMinor === "0") {
           const plan = quote.targetPlanVersionId ? await readCommercePlan(tx, quote.targetPlanVersionId) : null;
           const eventId = await this.subscriptions.applyCommerceInTransaction(tx, tenantId, { quote, plan, originalId: id, operator: actor.id });
-          await tx.$executeRaw`UPDATE commerce_invoices SET state = 'applied', appliedAt = NOW(3), subscriptionEventId = ${eventId} WHERE id = ${id}`;
+          await tx.$executeRaw`UPDATE commerce_invoices SET "state" = 'applied', "appliedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), "subscriptionEventId" = ${eventId} WHERE "id" = ${id}`;
           await this.events?.append(tx, tenantId, "commerce.subscription.changed", eventId);
         }
         await tx.operationLog.create({ data: { tenantId, userId: actor.id, action: "commerce.invoice.created", detail: { invoiceId: id, quoteDigest: quote.digest } } });
@@ -180,13 +180,13 @@ export class CommerceBillingService {
   async invoice(tenantId: string, id: string, operator = false): Promise<CommerceInvoiceView> {
     const result = await this.access.run(scope(operator), tenantId, async tx => {
       const row = await this.lockedInvoice(tx, tenantId, id), quote = invoiceQuote(row);
-      const payments = await tx.$queryRaw<StoredCommercePayment[]>`SELECT * FROM commerce_payments WHERE tenantId = ${tenantId} AND invoiceId = ${id} ORDER BY createdAt, id`;
-      const refunds = await tx.$queryRaw<Array<{ amount: bigint | null }>>`SELECT SUM(r.amountMinor) AS amount FROM commerce_refunds r
-        INNER JOIN commerce_payments p ON p.tenantId = r.tenantId AND p.id = r.paymentId
-        WHERE p.tenantId = ${tenantId} AND p.invoiceId = ${id} AND r.state = 'succeeded'`;
-      const refundRows = await tx.$queryRaw<Array<StoredCommerceRefund & { method: StoredCommercePayment["method"] }>>`SELECT r.*, p.method FROM commerce_refunds r
-        INNER JOIN commerce_payments p ON p.tenantId = r.tenantId AND p.id = r.paymentId
-        WHERE p.tenantId = ${tenantId} AND p.invoiceId = ${id} ORDER BY r.createdAt, r.id`;
+      const payments = await tx.$queryRaw<StoredCommercePayment[]>`SELECT * FROM commerce_payments WHERE "tenantId" = ${tenantId} AND "invoiceId" = ${id} ORDER BY "createdAt", "id"`;
+      const refunds = await tx.$queryRaw<Array<{ amount: bigint | null }>>`SELECT CAST(SUM(r."amountMinor") AS BIGINT) AS amount FROM commerce_refunds r
+        INNER JOIN commerce_payments p ON p."tenantId" = r."tenantId" AND p."id" = r."paymentId"
+        WHERE p."tenantId" = ${tenantId} AND p."invoiceId" = ${id} AND r."state" = 'succeeded'`;
+      const refundRows = await tx.$queryRaw<Array<StoredCommerceRefund & { method: StoredCommercePayment["method"] }>>`SELECT r.*, p."method" FROM commerce_refunds r
+        INNER JOIN commerce_payments p ON p."tenantId" = r."tenantId" AND p."id" = r."paymentId"
+        WHERE p."tenantId" = ${tenantId} AND p."invoiceId" = ${id} ORDER BY r."createdAt", r."id"`;
       if (!["open", "paid", "paid_pending_review", "applied", "void", "refunded"].includes(row.state)) throw new ServiceUnavailableException("原账单状态无法核对");
       return { id: row.id, tenantId, status: row.state as CommerceInvoiceView["status"], quote,
         plan: row.planVersionId ? await readCommercePlan(tx, row.planVersionId) : null,
@@ -205,7 +205,7 @@ export class CommerceBillingService {
   async original(tenantId: string, key: string, operator = false) {
     commerceOperationKey(key);
     const id = await this.access.run(scope(operator), tenantId, async tx => {
-      const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM commerce_invoices WHERE tenantId = ${tenantId} AND operationKey = ${key}`;
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM commerce_invoices WHERE "tenantId" = ${tenantId} AND "operationKey" = ${key}`;
       if (!rows[0]) throw new NotFoundException("尚未读到原账单，不证明操作未提交；保留原键核对");
       return rows[0].id;
     });
@@ -214,7 +214,7 @@ export class CommerceBillingService {
 
   list(tenantId: string, operator = false) {
     return this.access.run(scope(operator), tenantId, async tx => {
-      const rows = await tx.$queryRaw<StoredCommerceInvoice[]>`SELECT * FROM commerce_invoices WHERE tenantId = ${tenantId} ORDER BY createdAt DESC, id DESC LIMIT 100`;
+      const rows = await tx.$queryRaw<StoredCommerceInvoice[]>`SELECT * FROM commerce_invoices WHERE "tenantId" = ${tenantId} ORDER BY "createdAt" DESC, "id" DESC LIMIT 100`;
       return rows.map(row => ({ id: row.id, status: row.state, quote: invoiceQuote(row), createdAt: row.createdAt.toISOString(), paidAt: row.paidAt?.toISOString() ?? null }));
     });
   }
@@ -225,10 +225,10 @@ export class CommerceBillingService {
       const invoice = await this.lockedInvoice(tx, tenantId, id);
       if (invoice.state === "void") return;
       if (invoice.state !== "open") throw new ConflictException("已付款或已生效账单不能作废，请使用原退款或套餐调整");
-      const payments = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM commerce_payments WHERE tenantId = ${tenantId} AND invoiceId = ${id} AND state <> 'failed' LIMIT 1`;
+      const payments = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM commerce_payments WHERE "tenantId" = ${tenantId} AND "invoiceId" = ${id} AND "state" <> 'failed' LIMIT 1`;
       if (payments.length) throw new ConflictException("原付款尚未明确失败，不能作废并另建付款");
       await revalidate();
-      await tx.$executeRaw`UPDATE commerce_invoices SET state = 'void' WHERE id = ${id} AND state = 'open'`;
+      await tx.$executeRaw`UPDATE commerce_invoices SET "state" = 'void' WHERE "id" = ${id} AND "state" = 'open'`;
       await tx.operationLog.create({ data: { tenantId, userId: actor.id, action: "commerce.invoice.void", detail: { invoiceId: id, reason } } });
     });
     return this.invoice(tenantId, id, operator);
@@ -239,18 +239,18 @@ export class CommerceBillingService {
     if (row.appliedAt || row.state === "applied") return;
     const now = new Date(), quote = invoiceQuote(row), state = await this.subscriptions.readCommerceStateInTransaction(tx, row.tenantId, now);
     const plan = row.planVersionId ? await readCommercePlan(tx, row.planVersionId) : null;
-    const tenant = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM Tenant WHERE id = ${row.tenantId}`;
+    const tenant = await tx.$queryRaw<Array<{ status: string }>>`SELECT "status"::text AS "status" FROM "Tenant" WHERE "id" = ${row.tenantId}`;
     const matching = currentAuthority && tenant.length === 1 && tenant[0].status.toLowerCase() === "active"
       && !state.next && (state.current?.revision ?? 0) === quote.expectedRevision
       && (state.current?.commercePlanVersionId ?? null) === quote.sourcePlanVersionId && !!plan && !plan.retiredAt
       && new Date(quote.expiresAt) > now && new Date(quote.periodEnd) > now
       && this.scheduledPaymentStillTimely(quote, now);
     if (!matching) {
-      await tx.$executeRaw`UPDATE commerce_invoices SET state = 'paid_pending_review', paidAt = COALESCE(paidAt, NOW(3)) WHERE id = ${row.id}`;
+      await tx.$executeRaw`UPDATE commerce_invoices SET "state" = 'paid_pending_review', "paidAt" = COALESCE("paidAt", (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')) WHERE "id" = ${row.id}`;
       return;
     }
     const event = await this.subscriptions.applyCommerceInTransaction(tx, row.tenantId, { quote, plan, originalId: row.id, operator });
-    await tx.$executeRaw`UPDATE commerce_invoices SET state = 'applied', paidAt = COALESCE(paidAt, NOW(3)), appliedAt = NOW(3), subscriptionEventId = ${event} WHERE id = ${row.id}`;
+    await tx.$executeRaw`UPDATE commerce_invoices SET "state" = 'applied', "paidAt" = COALESCE("paidAt", (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')), "appliedAt" = (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), "subscriptionEventId" = ${event} WHERE "id" = ${row.id}`;
     await this.events?.append(tx, row.tenantId, "commerce.subscription.changed", event);
   }
 
@@ -273,10 +273,10 @@ export class CommerceBillingService {
           return;
         }
         if (invoice.state !== "paid_pending_review") throw new ConflictException("只有已到账待核账单使用此入口，已生效权益须走新调整");
-        const payments = await tx.$queryRaw<StoredCommercePayment[]>`SELECT * FROM commerce_payments WHERE tenantId = ${tenantId} AND invoiceId = ${id}`;
+        const payments = await tx.$queryRaw<StoredCommercePayment[]>`SELECT * FROM commerce_payments WHERE "tenantId" = ${tenantId} AND "invoiceId" = ${id}`;
         if (payments.some(row => !["failed", "succeeded"].includes(row.state))) throw new ConflictException("原付款仍有待核结果");
         const refunds = await tx.$queryRaw<StoredCommerceRefund[]>`SELECT r.* FROM commerce_refunds r
-          INNER JOIN commerce_payments p ON p.tenantId = r.tenantId AND p.id = r.paymentId WHERE p.tenantId = ${tenantId} AND p.invoiceId = ${id}`;
+          INNER JOIN commerce_payments p ON p."tenantId" = r."tenantId" AND p."id" = r."paymentId" WHERE p."tenantId" = ${tenantId} AND p."invoiceId" = ${id}`;
         if (refunds.some(row => !["failed", "succeeded"].includes(row.state))) throw new ConflictException("原退款仍未结清，不能重用在途金额");
         const balance = payments.filter(row => row.state === "succeeded").reduce((n, row) => n + row.amountMinor, 0n)
           - refunds.filter(row => row.state === "succeeded").reduce((n, row) => n + row.amountMinor, 0n);
@@ -290,7 +290,7 @@ export class CommerceBillingService {
             ...(input.preview.targetPlanVersionId ? { targetPlanVersionId: input.preview.targetPlanVersionId } : {}) }, at);
           if (requestFingerprint(quote) !== requestFingerprint(input.preview) || !this.scheduledPaymentStillTimely(quote, now))
             throw new ConflictException("订阅或新处理预览已变化");
-          const tenant = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM Tenant WHERE id = ${tenantId}`;
+          const tenant = await tx.$queryRaw<Array<{ status: string }>>`SELECT "status"::text AS "status" FROM "Tenant" WHERE "id" = ${tenantId}`;
           if (tenant[0]?.status.toLowerCase() !== "active") throw new ConflictException("冻结或停用租户只能核账，不能新开权益");
         } else if (input.kind !== "close_refunded" || balance !== 0n || input.preview) throw new ConflictException("关闭待核账单须已全额原路或人工核实退款，不修改任何原权益");
         await revalidate(); wrote = true;
@@ -298,8 +298,8 @@ export class CommerceBillingService {
           plan: quote.targetPlanVersionId ? await readCommercePlan(tx, quote.targetPlanVersionId) : null, originalId: id, operator: actor.id });
         const resolution = { operationKey: input.operationKey, requestHash, kind: input.kind, reason: input.reason,
           resolvedAt: new Date().toISOString(), quote };
-        await tx.$executeRaw`UPDATE commerce_invoices SET state = ${quote ? "applied" : "refunded"}, resolution = ${JSON.stringify(resolution)},
-          appliedAt = ${quote ? new Date() : null}, subscriptionEventId = ${event} WHERE id = ${id} AND tenantId = ${tenantId}`;
+        await tx.$executeRaw`UPDATE commerce_invoices SET "state" = ${quote ? "applied" : "refunded"}, "resolution" = CAST(${JSON.stringify(resolution)} AS JSONB),
+          "appliedAt" = ${quote ? new Date() : null}, "subscriptionEventId" = ${event} WHERE "id" = ${id} AND "tenantId" = ${tenantId}`;
         await tx.operationLog.create({ data: { tenantId, userId: actor.id, action: "commerce.invoice.resolved",
           detail: { invoiceId: id, kind: input.kind, reason: input.reason, quoteDigest: quote?.digest ?? null } } });
         if (event) await this.events?.append(tx, tenantId, "commerce.subscription.changed", event);
@@ -316,21 +316,21 @@ export class CommerceBillingService {
     try {
       await this.access.run("operator", tenantId, async (tx, actor, revalidate) => {
         const row = await this.lockedInvoice(tx, tenantId, invoiceId);
-        const prior = (await tx.$queryRaw<StoredCommercePayment[]>`SELECT * FROM commerce_payments WHERE tenantId = ${tenantId} AND operationKey = ${input.operationKey}`)[0];
+        const prior = (await tx.$queryRaw<StoredCommercePayment[]>`SELECT * FROM commerce_payments WHERE "tenantId" = ${tenantId} AND "operationKey" = ${input.operationKey}`)[0];
         if (prior) {
           if (prior.requestHash !== fingerprint || prior.method !== "manual") throw new ConflictException("人工付款原操作键内容不一致");
           return;
         }
         if (row.state !== "open" || String(row.amountMinor) !== input.amount.amountMinor || row.currency !== input.amount.currency)
           throw new ConflictException("原账单状态、币种或精确金额不匹配");
-        const attempts = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM commerce_payments WHERE tenantId = ${tenantId} AND invoiceId = ${invoiceId} AND state <> 'failed' LIMIT 1`;
+        const attempts = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM commerce_payments WHERE "tenantId" = ${tenantId} AND "invoiceId" = ${invoiceId} AND "state" <> 'failed' LIMIT 1`;
         if (attempts.length) throw new ConflictException("账单已有未决或成功付款，请先核对原结果，不能重复人工入账");
         await revalidate(); wrote = true;
         const id = randomUUID();
-        await tx.$executeRaw`INSERT INTO commerce_payments (id, tenantId, invoiceId, operationKey, requestHash, method,
-          externalReference, amountMinor, currency, state, reason, createdBy, createdAt, confirmedAt)
+        await tx.$executeRaw`INSERT INTO commerce_payments ("id", "tenantId", "invoiceId", "operationKey", "requestHash", "method",
+          "externalReference", "amountMinor", "currency", "state", "reason", "createdBy", "createdAt", "confirmedAt")
           VALUES (${id}, ${tenantId}, ${invoiceId}, ${input.operationKey}, ${fingerprint}, 'manual', ${input.externalReference},
-          ${row.amountMinor}, ${row.currency}, 'succeeded', ${input.reason}, ${actor.id}, NOW(3), NOW(3))`;
+          ${row.amountMinor}, ${row.currency}, 'succeeded', ${input.reason}, ${actor.id}, (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'), (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))`;
         await this.applyPaidInTransaction(tx, row, actor.id);
         await tx.operationLog.create({ data: { tenantId, userId: actor.id, action: "commerce.payment.manual_confirmed",
           detail: { invoiceId, paymentId: id, amountMinor: String(row.amountMinor), currency: row.currency, reason: input.reason } } });

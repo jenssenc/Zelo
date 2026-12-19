@@ -29,7 +29,7 @@ export const PLATFORM_SOURCE_SCRIPTS = [
   "scripts/ops/platform-doctor-upgrade.cjs",
   "scripts/ops/platform-doctor-observe.cjs",
   "scripts/ops/platform-doctor-bundle.cjs",
-  "scripts/ops/platform-backup.cjs", "scripts/ops/platform-backup-mysql.cjs",
+  "scripts/ops/platform-backup.cjs", "scripts/ops/platform-backup-postgres.cjs",
   "scripts/ops/dedicated-env.cjs", "scripts/ops/restore-core.cjs"
 ] as const;
 const installationScripts = [
@@ -133,7 +133,7 @@ function platformReadme(source: PlatformSourceIdentity, installation = false): s
   return `# Zelo 公共底座\n\n` +
     `这是不包含业务 Core 的底座源码，来源固定于 [${source.commit}](${source.repository}/tree/${source.commit})。\n\n` +
     `公共 API 和后台提供登录、租户/人员/角色、基础设置及 Core 授权入口。侧栏、面包屑、通知、休息和面板属于公共后台。\n\n` +
-    `## 本地运行\n\n使用 Node 22.12 或更新的 LTS 补丁与 npm，准备自己的独立 MySQL。初始化和API启动直接读取当前进程的 DATABASE_URL、AUTH_TOKEN_SECRET 和 SEED_PLATFORM_PASSWORD，配置模板见 .env.example。PowerShell使用 $env:变量名 = '自己的值'，Bash使用 export 变量名='自己的值'；配置、Client与迁移顺序见[公共API五步](apps/platform-api/README.md#默认零-core-的五步)。\n\n` +
+    `## 本地运行\n\n使用 Node 22.12 或更新的 LTS 补丁与 npm，准备自己的独立 PostgreSQL 17。初始化和API启动直接读取当前进程的 DATABASE_URL、AUTH_TOKEN_SECRET 和 SEED_PLATFORM_PASSWORD，配置模板见 .env.example。PowerShell使用 $env:变量名 = '自己的值'，Bash使用 export 变量名='自己的值'；配置、Client与迁移顺序见[公共API五步](apps/platform-api/README.md#默认零-core-的五步)。\n\n` +
     "```sh\nnpm ci\nnpm run db:generate\nnpm run build\nnpm run db:migrate:deploy\nnpm run db:initialize\nnpm run dev\n```\n\n" +
     `命令会使用公共 Prisma schema 和迁移；首次初始化建立平台管理账号，重复执行不重置已有账号。后台默认 5176，API 默认 3000；自己的环境、迁移与服务启动由使用者办理。\n\n` +
     (installation ? `安装前可运行 npm run doctor -- --steps；显式选择组合、数据库就绪读取、迁移确认及升级原收据见[安装入口](apps/platform-api/README.md#显式安装与真实就绪)。默认诊断不连接数据库，安装与升级命令分别执行。\n\n` : "") +
@@ -158,10 +158,10 @@ export function createPlatformSource(
     files.delete(deliveryGuide);
   // 恢复内核早于新产品入口存在。旧提交未选择新入口时不扩大其归档或改变历史锁/README。
   if (!files.has("scripts/ops/platform-backup.cjs")) {
-    files.delete("scripts/ops/platform-backup-mysql.cjs");
+    files.delete("scripts/ops/platform-backup-postgres.cjs");
     files.delete("scripts/ops/dedicated-env.cjs");
     files.delete("scripts/ops/restore-core.cjs");
-  } else if (["scripts/ops/platform-backup-mysql.cjs", "scripts/ops/dedicated-env.cjs", "scripts/ops/restore-core.cjs",
+  } else if (["scripts/ops/platform-backup-postgres.cjs", "scripts/ops/dedicated-env.cjs", "scripts/ops/restore-core.cjs",
     ...installationScripts].some(file => !files.has(file))) throw new Error("备份恢复入口缺少原安装/恢复依赖");
   const root = json<Package>(files, "package.json"), packages = new Map<string, Package>();
   for (const path of PLATFORM_SOURCE_WORKSPACES) {

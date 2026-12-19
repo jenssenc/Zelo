@@ -64,7 +64,7 @@ export const carrierConnectionScopesModule = {
     }
     return result;
   }, controllers: [CarrierConnectionScopesController], providers: [], adminEntry: "admin/integrations/carriers/index.tsx",
-  assets: [`src/${domain}/README.md`, `src/${domain}/schema.sql`, `src/${domain}/confirmation.tsx`,
+  assets: [`src/${domain}/README.md`, `src/${domain}/confirmation.tsx`,
     "src/integrations/carrier-webhook-management/README.md",
     ...managementFiles.flatMap(file => [`src/integrations/carrier-webhook-management/${file}.ts`, `dist/integrations/carrier-webhook-management/${file}.js`, `dist/integrations/carrier-webhook-management/${file}.d.ts`]),
     ...files.flatMap(file => [`src/${domain}/${file}.ts`, `dist/${domain}/${file}.js`, `dist/${domain}/${file}.d.ts`]),

@@ -15,7 +15,7 @@ import { lockAutomationTenant, parseAutomationJson, readAutomationExecution, rea
 export type AutomationIdentityTransaction = AutomationTransaction & PlatformAuthTransaction;
 export interface AutomationIdentityReader<Tx extends AutomationIdentityTransaction> {
   findUserById(id: string, transaction?: Tx): Promise<SystemUserRow | undefined>;
-  findUserByIdInMysqlTransaction(id: string, transaction: Tx): Promise<SystemUserRow | undefined>;
+  findUserByIdInPostgresTransaction(id: string, transaction: Tx): Promise<SystemUserRow | undefined>;
 }
 export interface AutomationManagementAuthority<Tx extends AutomationTransaction> {
   current(): AutomationActor;
@@ -100,29 +100,28 @@ async function withLockedAutomationUser<Tx extends AutomationIdentityTransaction
   };
   await lockAutomationTenant(transaction, target.tenantId);
   const rows = await transaction.$queryRaw<Array<{ roleId: string | null }>>`
-    SELECT roleId FROM \`User\` WHERE tenantId=${target.tenantId} AND id=${target.userId} FOR UPDATE`;
+    SELECT "roleId" FROM "User" WHERE "tenantId" = ${target.tenantId} AND "id" = ${target.userId} FOR UPDATE`;
   if (rows.length !== 1) throw new ForbiddenException("自动化委托账号不可用");
   const assignments = await transaction.$queryRaw<Array<{ roleId: string }>>`
-    SELECT roleId FROM UserRole WHERE userId=${target.userId} ORDER BY roleId FOR UPDATE`;
+    SELECT "roleId" FROM "UserRole" WHERE "userId" = ${target.userId} ORDER BY "roleId" FOR UPDATE`;
   const roles = new Set(assignments.map(row => row.roleId));
   if (rows[0].roleId) roles.add(rows[0].roleId);
   const permissions = new Set<string>();
   for (const roleId of [...roles].sort()) {
     const role = await transaction.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM Role WHERE tenantId=${target.tenantId} AND id=${roleId} FOR UPDATE`;
+      SELECT "id" FROM "Role" WHERE "tenantId" = ${target.tenantId} AND "id" = ${roleId} FOR UPDATE`;
     if (role.length !== 1) throw new ForbiddenException("自动化委托角色已变化");
     const allowed = await transaction.$queryRaw<Array<{ permissionId: string }>>`
-      SELECT permissionId FROM RolePermission WHERE roleId=${roleId} ORDER BY permissionId FOR UPDATE`;
+      SELECT "permissionId" FROM "RolePermission" WHERE "roleId" = ${roleId} ORDER BY "permissionId" FOR UPDATE`;
     allowed.forEach(row => permissions.add(row.permissionId));
   }
-  for (const id of [...permissions].sort()) await transaction.$queryRaw`SELECT id FROM Permission WHERE id=${id} FOR UPDATE`;
-  const user = await users.findUserByIdInMysqlTransaction(target.userId, transaction);
+  for (const id of [...permissions].sort()) await transaction.$queryRaw`SELECT "id" FROM "Permission" WHERE "id" = ${id} FOR UPDATE`;
+  const user = await users.findUserByIdInPostgresTransaction(target.userId, transaction);
   assertBound(user); await assertCurrent(user); assertBound(user);
   if (!user) throw new ForbiddenException("原自动化委托账号不可用");
   const result = await work(user);
-  // 回调收到的原用户行也须仍属于本次委托，不能仅以另一次读取的正常行掩盖来源漂移。
   assertBound(user);
-  const currentUser = await users.findUserByIdInMysqlTransaction(target.userId, transaction);
+  const currentUser = await users.findUserByIdInPostgresTransaction(target.userId, transaction);
   await assertCurrent(currentUser); assertBound(currentUser); assertBound(user);
   return result;
 }
@@ -170,7 +169,7 @@ export function createCoreAutomationDelegation<Tx extends AutomationIdentityTran
     const actorFingerprint = requestFingerprint(actor), target = Object.freeze({ ...actor });
     await assertPermissions(transaction, user, actor, "business", disablePermissions);
     const rows = await transaction.$queryRaw<StoredAutomationRule[]>`
-      SELECT * FROM automation_rules WHERE tenantId=${target.tenantId} AND id=${ruleId} FOR UPDATE`;
+      SELECT * FROM automation_rules WHERE "tenantId" = ${target.tenantId} AND "id" = ${ruleId} FOR UPDATE`;
     const rule = rows[0];
     if (rows.length !== 1 || rule.id !== ruleId || rule.tenantId !== target.tenantId || rule.createdBy !== target.userId || rule.publishedVersion === null)
       throw new ForbiddenException("Core停用只允许本人的原发布规则");

@@ -9,6 +9,8 @@ import { formatRentalMoney } from '@rental-os/shared';
 
 
 import { ActionButton, Alert, Button } from "@rental-os/platform-admin/ui";
+import { useAgentTaskNavigation } from '@rental-os/platform-admin/core';
+import { RENTAL_AGENT_TASK_SOURCE_ID } from '../agent-task-source';
 
 
 import { useAiManagementLocale } from "@rental-os/rental-legacy-ai-admin/source/ai-native/management-locale";
@@ -17,49 +19,62 @@ import { formatTimestamp } from "@rental-os/rental-legacy-ai-admin/source/ai-nat
 import { safeDisplayText } from "@rental-os/rental-legacy-ai-admin/source/ai-native/safe-display";
 import { orderStatusLabels } from "../../orders/rentalOrderColumns";
 import { RegisteredOrderActions } from './RegisteredOrderActions';
+import { conversationReadAccessDenied } from './conversation-read-errors';
 import styles from "@rental-os/rental-legacy-ai-admin/source/ai-native/AiManagement.module.css";
-export function OrderHumanHandoff({ query, identity, current, verify, validate, onAccessDenied, onUnavailable, onObserved }: {
+export function OrderHumanHandoff({ query, identity, current, verify, validate, onAccessDenied, onUnavailable, onObserved, readOnly = false }: {
   query: AiTaskOrderHandoffQuery; identity: string; current(): boolean;
   verify?(signal: AbortSignal): Promise<void>; validate?(value: AiTaskOrderHandoffResponse): void; onAccessDenied?(): void;
-  onUnavailable?(): void; onObserved?(value: AiTaskOrderHandoffResponse): void;
+  onUnavailable?(): void; onObserved?(value: AiTaskOrderHandoffResponse): void; readOnly?: boolean;
 }) {
-  const { APP_ROUTES, aiTaskOrderHandoffApi, currentSessionEpoch, useAuthStore } = useRentalAssistant();
+  const { APP_ROUTES, aiTaskOrderHandoffApi, currentSessionEpoch, currentSessionSignal, useAuthStore, canAccessRoute } = useRentalAssistant();
 
-  const auth = useAuthStore(), { t } = useAiManagementLocale(), navigate = useNavigate(), [, changed] = useReducer(n => n + 1, 0);
-  const epoch = currentSessionEpoch();
-  const key = JSON.stringify([query, auth.tenant?.tenantId, auth.currentWorkspaceId, auth.user, auth.token, epoch]);
+  const auth = useAuthStore(), { t } = useAiManagementLocale(), navigate = useNavigate(), taskNavigation = useAgentTaskNavigation(),
+    [, changed] = useReducer(n => n + 1, 0);
+  const epoch = currentSessionEpoch(), signal = currentSessionSignal();
+  const sessionKey = (value: typeof auth) => JSON.stringify([value.tenant?.tenantId, value.currentWorkspaceId, value.user, Boolean(value.token), value.sessionVerified]);
+  const authorization = sessionKey(auth), key = JSON.stringify([query, authorization, epoch]);
   const owner = useRef({ key, identity, current, verify, validate }); owner.current = { key, identity, current, verify, validate };
+  const owns = () => owner.current.key === key && owner.current.identity === identity && !signal.aborted
+    && epoch === currentSessionEpoch() && sessionKey(useAuthStore.getState()) === authorization
+    && useAuthStore.getState().sessionVerified && !!useAuthStore.getState().token && canAccessRoute(APP_ROUTES.orderDetail);
   const session = useMemo(() => createOrderHumanHandoffSession({ query,
     scope: { kind: 'workspace', tenantId: auth.tenant?.tenantId ?? '', workspaceId: auth.currentWorkspaceId ?? '' },
-    api: aiTaskOrderHandoffApi, current: () => owner.current.key === key && owner.current.identity === identity
-      && epoch === currentSessionEpoch() && !document.hidden && owner.current.current(), verify: signal => owner.current.verify?.(signal) ?? Promise.resolve(),
-    validate: value => owner.current.validate?.(value), changed }), [key, identity]);
+    api: aiTaskOrderHandoffApi, current: () => owns() && !document.hidden && owner.current.current(),
+    verify: signal => owner.current.verify?.(signal) ?? Promise.resolve(),
+    validate: value => owner.current.validate?.(value), changed }), [key, identity, signal]);
   useEffect(() => {
-    session.activate(); const clear = () => session.clear(); document.addEventListener('visibilitychange', clear);
-    return () => { document.removeEventListener('visibilitychange', clear); session.dispose(); };
+    session.activate(); const clear = () => session.clear();
+    const unsubscribe = useAuthStore.subscribe(() => { if (!owns()) clear(); });
+    document.addEventListener('visibilitychange', clear); signal.addEventListener('abort', clear);
+    return () => { unsubscribe(); document.removeEventListener('visibilitychange', clear); signal.removeEventListener('abort', clear); session.dispose(); };
   }, [session]);
-  if (!auth.hasPermission(APP_ROUTES.orderDetail.permission) || !session.isCurrent()) return null;
+  const allowed = auth.sessionVerified && !!auth.token && canAccessRoute(APP_ROUTES.orderDetail) && session.isCurrent();
+  useEffect(() => { if (!allowed) session.clear(); }, [allowed, session]);
+  if (!allowed) return null;
+  const navigationState = () => taskNavigation({ coreId: 'rental', sourceId: RENTAL_AGENT_TASK_SOURCE_ID, taskId: query.taskId });
   const data = session.view, frame = session.isCurrent() ? data.frame : null;
   const action = (work: () => Promise<void>) => async () => { try { await work(); } catch (error) {
-    if (session.isCurrent()) {
-      if ((error as Error).message !== 'AI_RECONFIRM_CURRENT_ORDER') onUnavailable?.();
-      if ([401,403].includes((error as { response?: { status?: number } }).response?.status ?? 0)) onAccessDenied?.();
+    if (session.isCurrentFailure(error)) {
+      onUnavailable?.();
+      if (conversationReadAccessDenied(error)) onAccessDenied?.();
     }
     throw error;
   } };
   return <section className={styles.stack} aria-label={t('订单人工办理')} aria-busy={!!data.busy}>
     <div className={styles.toolbar}>
-      <ActionButton label={t('读取当前办理提示')} pendingLabel={t('正在核对')} successLabel={t('已核对')} disabled={!!data.busy}
-        onAction={action(async () => { await session.read(); if (session.view.frame) onObserved?.(session.view.frame); })} />
-      <Button onClick={() => {
-        if (session.isCurrent() && useAuthStore.getState().hasPermission(APP_ROUTES.orders.permission)) navigate(APP_ROUTES.orders.path);
-      }}>{t('查看订单')}</Button>
+      <ActionButton label={t(readOnly ? '核对原订单' : '读取当前办理提示')} pendingLabel={t('正在核对')} successLabel={t('已核对')} disabled={!!data.busy}
+        onAction={action(async () => { await session.read(); if (session.isCurrent() && session.view.frame) onObserved?.(session.view.frame); })} />
+      {!readOnly && <Button onClick={() => {
+        if (session.isCurrent() && useAuthStore.getState().hasPermission(APP_ROUTES.orders.permission))
+          navigate(APP_ROUTES.orders.path, { state: navigationState() });
+      }}>{t('查看订单')}</Button>}
     </div>
     {data.changedOrder && <Alert type="warning" title={t('原订单已变化，请核对新事实后再次选择打开。')} />}
     {!!data.error && <Alert type="warning" title={t('当前订单提示不可用，旧事实已撤回。')} />}
     {data.evidenceError && <Alert type="warning" title={t('订单事实与来源未能核验，旧事实已撤回；可继续原订单人工流程。')} />}
     {frame && <section className={styles.section}>
-      <RegisteredOrderActions query={{ taskId: frame.taskId, runId: frame.runId }} identity={identity} current={current} />
+      {!readOnly && <RegisteredOrderActions query={{ taskId: frame.taskId, runId: frame.runId }} identity={identity}
+        current={() => session.isCurrent() && session.view.frame === frame} />}
       <p>{t('以下来自当前订单读取，与原模型回答分别核对。')}</p>
       <p>{frame.order.orderNo} · {t(orderStatusLabels[frame.order.status] ?? frame.order.status)}</p>
       <p>{t('查询时点')}：{formatTimestamp(frame.order.observedAt).value} · {t('订单版本')}：{frame.order.version}</p>
@@ -70,7 +85,7 @@ export function OrderHumanHandoff({ query, identity, current, verify, validate, 
       <ActionButton label={t('打开原订单')} pendingLabel={t('正在核对')} successLabel={t('已打开原订单')} disabled={!!data.busy}
         onAction={action(async () => { const opened = await session.open(value => {
           onObserved?.(value);
-          navigate(generatePath(APP_ROUTES.orderDetail.path, { id: encodeURIComponent(value.order.id) }));
+          navigate(generatePath(APP_ROUTES.orderDetail.path, { id: encodeURIComponent(value.order.id) }), { state: navigationState() });
         }); if (!opened) { if (session.view.frame) onObserved?.(session.view.frame); throw Error('AI_RECONFIRM_CURRENT_ORDER'); } })} />
     </section>}
   </section>;

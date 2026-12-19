@@ -22,9 +22,9 @@
 
 后台`directCostBasisPages()`给核准、新版原文与原成本入账三处普通页面。入账页固定已读sourceId，来源刷新或写权撤销不能抹掉尚未核清的原操作号；合法GET恢复不受写表单锁限制。`newDirectCostBasisAction(enterpriseId)`供已获权企业账务入口组合；`directCostBasisAction(enterpriseId,cost,已读DirectCostBasisView)`必须带实际读取且与原成本sourceId、企业及当次金额对应的原文，普通cost.sourceId不能证明属于本依据域。按旧来源读取时，`originalSource`保留当次原文，`value`另列当前版本，不能把新金额展示成旧成本依据。
 
-[仓储](mysql.ts)只持有原Native，[独立收据](operations.ts)共用`multimodal_operation_index`，公开`decodeIndependentDirectCostBasisReceipt`供根LEFT JOIN复用。新增storageKind仅为`direct_cost_basis`；中心未注册即拒绝，不能借legacy写旧operations宽表。[两表schema](schema.sql)对应[048前进迁移](../../../migrations/048-direct-cost-basis-and-reversals.sql)，执行仍沿原数据库升级窗口。
+[仓储](postgres.ts)只持有原Native，[独立收据](operations.ts)共用`multimodal_operation_index`，公开`decodeIndependentDirectCostBasisReceipt`供根LEFT JOIN复用。新增storageKind仅为`direct_cost_basis`；中心未注册即拒绝，不能借legacy写旧operations宽表。[两表schema](../../../migrations/001-postgres-baseline.sql)对应[048前进迁移](../../../migrations/001-postgres-baseline.sql)，执行仍沿原数据库升级窗口。
 
-[根仓储](../../mysql.ts)注册`store.directCostBasis`及同Native审计、独立原号解码，[根服务](../../service.ts)将同一工厂的`directCostSource`绑定原`SettlementSources.directCost`；[子域注册](../../subdomains/registry.ts)与[后台登记](../../../admin/subdomains.ts)组合普通接口、四处页面及真实企业核准入口。原成本历史与归零消费者同片使用[ledger](../ledger.ts)，不另建计费或成本账。升级前须核原迁移账和备份，旧数据结构不能准入新服务；完整结单与最终利润仍须原采购义务、迟来费用及计量来源。
+[根仓储](../../postgres.ts)注册`store.directCostBasis`及同Native审计、独立原号解码，[根服务](../../service.ts)将同一工厂的`directCostSource`绑定原`SettlementSources.directCost`；[子域注册](../../subdomains/registry.ts)与[后台登记](../../../admin/subdomains.ts)组合普通接口、四处页面及真实企业核准入口。原成本历史与归零消费者同片使用[ledger](../ledger.ts)，不另建计费或成本账。升级前须核原迁移账和备份，旧数据结构不能准入新服务；完整结单与最终利润仍须原采购义务、迟来费用及计量来源。
 
 必要原方法已在内存执行实际准备／确认、原`allocateCost`及财务汇总，验证未入账前版、已入账替代、历史原文、撤权与仅读取权恢复；最终固定源码及声明证据留原开发记录。后台原组件的短服务端渲染核了只读／来源暂停时的原号恢复，同包运行时闭包没有Node或Prisma导入，detector无发现。这些不代替真实SQL、HTTP/Guard、页面、外部核准凭据、持久回滚及整Core验收。
 

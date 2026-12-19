@@ -10,11 +10,10 @@
   min-height: 320px;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 32px;
-  background: radial-gradient(ellipse at 25% 28%, #eeebf7 0%, transparent 55%), radial-gradient(ellipse at 86% 82%, #f9efe6 0%, transparent 50%), #fafafa;
-  color: #252529;
+  border-radius: var(--rental-ui-radius-container);
+  background: var(--ux-sidebar);
+  color: var(--foreground);
 }
-:root[data-theme="dark"] .login-showcase { background: radial-gradient(ellipse at 25% 28%, #272431 0%, transparent 55%), radial-gradient(ellipse at 86% 82%, #2b2521 0%, transparent 50%), #171719; color: #f1f1f3; }
 .login-showcase-background { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .12; }
 .login-showcase-stage { display: grid; place-items: center; position: relative; flex: 1; min-height: 0; margin: clamp(12px, 3dvh, 32px) clamp(12px, 2vw, 24px) 0; }
 .login-showcase-slide { position: absolute; inset: 0; display: grid; place-items: center; }
@@ -35,7 +34,7 @@
   --login-demo-trace: var(--surface);
   --login-demo-details: var(--surface-muted);
   --login-demo-agent-backdrop: var(--surface-muted);
-  --login-demo-sidebar: color-mix(in srgb, var(--surface-muted) 96%, transparent);
+  --login-demo-sidebar: var(--ux-sidebar);
   --login-demo-layer: color-mix(in oklab, var(--surface-muted) 88%, var(--foreground));
   --login-demo-fill: color-mix(in srgb, var(--foreground) 8%, transparent);
   --login-demo-selected-fill: color-mix(in srgb, var(--foreground) 12%, transparent);
@@ -46,19 +45,10 @@
   color: var(--foreground);
 }
 :root[data-theme="dark"] .login-showcase-demo {
-  /* Preserve the source's distinct surfaces beneath bubbles, tools and dialogs. */
-  --login-demo-canvas: #101012;
-  --login-demo-panel: #151517;
-  --login-demo-card: #212123;
-  --login-demo-message: #2c2c2e;
-  --login-demo-inset: #19191b;
-  --login-demo-workspace: #18181a;
-  --login-demo-dialog: #242426;
-  --login-demo-trace: #232324;
-  --login-demo-details: #26262a;
-  --login-demo-agent-backdrop: #172331;
-  --login-demo-sidebar: #343a43;
-  --login-demo-layer: #353638;
+  --login-demo-canvas: var(--background);
+  --login-demo-workspace: var(--surface);
+  --login-demo-trace: var(--surface-raised);
+  --login-demo-agent-backdrop: var(--background);
   --login-demo-violet: #c4a7e7;
   --login-demo-keyword: #faa2c1;
   --login-demo-logo-filter: none;

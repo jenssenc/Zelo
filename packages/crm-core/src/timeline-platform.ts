@@ -1,3 +1,4 @@
+import { crmPlatformData } from "./platform-data-port";
 /** CRM当前成员/客户主关联与原会话或正式自动化委托共用同一授权；不伪造登录身份。 */
 import { isCoreVersionSupported, type CoreBinding } from "@rental-os/core-contracts";
 import { ForbiddenException } from "@nestjs/common";
@@ -8,8 +9,8 @@ import { withAutomationDelegate, type AutomationIdentityReader } from "@rental-o
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import type { CollaborationObjectParticipant } from "@rental-os/core-contracts/collaboration";
 import { CRM_CORE_ID, CRM_CORE_VERSION, CRM_DATA_READABLE, CrmError } from "./contracts";
-import { MysqlCrmCustomerRepository } from "./customer-mysql";
-import type { CrmTimelineMysqlAuthority } from "./timeline-mysql";
+import { PostgresCrmCustomerRepository } from "./customer-postgres";
+import type { CrmTimelinePostgresAuthority } from "./timeline-postgres";
 import type { CrmTimelineContext, CrmTimelineRequest } from "./timeline-service";
 import { lockCrmServiceMember } from "./collaboration-services";
 
@@ -42,8 +43,7 @@ export function createCrmTimelineAuthority<Tx extends PlatformCoreTransaction>(i
       if (action !== "read") await input.access.requireNewBusiness(tx, user.tenantId);
     } else {
       if (purpose !== "original_receipt" || action !== "read") throw new CrmError("denied", "原结果用途不能新增业务");
-      const assignments = await tx.$queryRaw<Array<{ state: string }>>`SELECT state FROM platform_member_core_assignments
-        WHERE tenant_id=${user.tenantId} AND core_id=${CRM_CORE_ID} AND user_id=${user.id} FOR UPDATE`;
+      const assignments = await crmPlatformData(tx).readCrmMemberAssignment5<Array<{ state: string }>>([user.tenantId, CRM_CORE_ID, user.id]);
       if (assignments[0]?.state !== "assigned") throw new CrmError("denied", "CRM原结果读取成员资格已撤回");
     }
     const binding = await input.access.binding(tx, { tenantId: user.tenantId, coreId: CRM_CORE_ID });
@@ -54,13 +54,13 @@ export function createCrmTimelineAuthority<Tx extends PlatformCoreTransaction>(i
   };
   const validate = (tx: Tx, request: CrmTimelineRequest, user: SystemUserRow, permissions: readonly string[], original?: CoreBinding) =>
     validateMember(tx, { tenantId: request.principal.tenantId, userId: request.principal.subjectId }, request.purpose, request.action, user, permissions, original);
-  const authority: CrmTimelineMysqlAuthority<Tx> = {
+  const authority: CrmTimelinePostgresAuthority<Tx> = {
     withCurrent: (tx, request, work) => withUser(tx, request, async user => {
       const permissions = ["crm:customer:read", "crm:activity:read", "crm:task:read",
         ...(request.action === "activity.recordService" ? ["crm:activity:record"] : request.action === "task.createFollowUp" ? ["crm:task:create"] : [])];
       const binding = await validate(tx, request, user, permissions);
       const result = await work({ tenantId: user.tenantId, userId: user.id });
-      const current = await input.users.findUserByIdInMysqlTransaction(user.id, tx);
+      const current = await input.users.findUserByIdInPostgresTransaction(user.id, tx);
       if (!current) throw new CrmError("denied", "当前CRM成员不可用");
       await validate(tx, request, current, permissions, binding); return result;
     }),
@@ -84,10 +84,10 @@ export function createCrmTimelineAuthority<Tx extends PlatformCoreTransaction>(i
       assertAssignee: async (customerId, assigneeId) => {
         // 本片只使用本人客户/本人跟进；不是把owner字段当作跨成员授权。
         if (assigneeId !== access.userId) throw new CrmError("denied", "本场景仅可分派给当前获权客户负责人");
-        const user = await input.users.findUserByIdInMysqlTransaction(assigneeId, tx);
+        const user = await input.users.findUserByIdInPostgresTransaction(assigneeId, tx);
         if (!user) throw new CrmError("denied", "跟进接收人不存在");
         await validate(tx, request, user, ["crm:customer:read", "crm:task:process"]);
-        const customer = await new MysqlCrmCustomerRepository(tx, access.tenantId,
+        const customer = await new PostgresCrmCustomerRepository(tx, access.tenantId,
           async () => { throw new Error("timeline_no_customer_write"); }).customer(customerId, assigneeId);
         if (!customer || customer.archived) throw new CrmError("denied", "接收人不具备客户主关联范围");
       }
@@ -104,7 +104,7 @@ export function createCrmTimelineAuthority<Tx extends PlatformCoreTransaction>(i
         if (request.fields.some(field => field !== "name" && field !== "kind" && field !== "lifecycle"))
           throw new CrmError("denied", "未声明的客户字段投影");
         const binding = await validate(tx, command, user, permissions);
-        const customer = await new MysqlCrmCustomerRepository(tx, user.tenantId,
+        const customer = await new PostgresCrmCustomerRepository(tx, user.tenantId,
           async () => { throw new Error("collaboration_no_customer_write"); }).customer(request.reference.objectId, user.id);
         if (!customer || request.reference.coreId !== CRM_CORE_ID || request.reference.objectType !== "customer"
           || request.reference.container || customer.tenantId !== request.reference.tenantId
@@ -113,7 +113,7 @@ export function createCrmTimelineAuthority<Tx extends PlatformCoreTransaction>(i
           throw new CrmError("denied", "客户引用已变化或不在当前主关联范围");
         const fields = Object.fromEntries(request.fields.map(field => [field, customer[field as "name" | "kind" | "lifecycle"]]));
         const result = await work({ reference: { ...request.reference, revision: String(customer.revision) }, fields });
-        const current = await input.users.findUserByIdInMysqlTransaction(user.id, tx);
+        const current = await input.users.findUserByIdInPostgresTransaction(user.id, tx);
         if (!current) throw new CrmError("denied", "当前CRM成员不可用");
         await validate(tx, command, current, permissions, binding); return result;
       }).catch(error => {
@@ -129,7 +129,7 @@ export function createCrmTimelineAuthority<Tx extends PlatformCoreTransaction>(i
       const user = await lockCrmServiceMember(tx, input.users, member);
       const permissions = ["crm:customer:read", "crm:activity:read", "crm:task:read"];
       const binding = await validateMember(tx, member, purpose, "read", user, permissions);
-      const customer = await new MysqlCrmCustomerRepository(tx, member.tenantId,
+      const customer = await new PostgresCrmCustomerRepository(tx, member.tenantId,
         async () => { throw new Error("service_customer_read_only"); }).customer(customerId, member.userId);
       if (!customer || purpose === "business" && customer.archived) throw new CrmError("denied", "服务负责人没有当前客户主关联范围");
       const result = await work();

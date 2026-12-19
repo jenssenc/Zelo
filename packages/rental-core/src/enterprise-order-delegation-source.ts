@@ -47,8 +47,8 @@ export function readEnterpriseDelegationSource(row: EnterpriseDelegationRow, ten
 }
 
 export async function readQuoteEnterpriseDelegation(tx: Pick<Prisma.TransactionClient, "$queryRaw">, tenantId: string, quoteId: string) {
-  const rows = await tx.$queryRaw<EnterpriseDelegationRow[]>`SELECT operationKey,actorUserId,requestHash,target,result FROM enterprise_portal_operations
-    WHERE tenantId=${tenantId} AND target=${enterpriseDelegationTarget(quoteId)} LIMIT 2 FOR UPDATE`;
+  const rows = await tx.$queryRaw<EnterpriseDelegationRow[]>`SELECT "operationKey","actorUserId","requestHash",target,result FROM enterprise_portal_operations
+    WHERE "tenantId"=${tenantId} AND target=${enterpriseDelegationTarget(quoteId)} LIMIT 2 FOR UPDATE`;
   if (rows.length > 1) throw new ConflictException("原报价存在多个委托源，须核对原键");
   const value = rows[0] && readEnterpriseDelegationSource(rows[0], tenantId, rows[0].operationKey);
   if (value && value.source.quoteId !== quoteId) throw new ConflictException("原报价与委托源定位不一致");

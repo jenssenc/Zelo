@@ -6,7 +6,7 @@ import { MULTIMODAL_EVENT_WORK_ITEMS_HTTP } from "./http";
 import { EventWorkItemsController } from "./nest";
 
 export interface EventWorkItemsModuleContext { readonly eventConsumers: MultimodalEventConsumerService }
-const modules = ["contracts", "identifiers", "ports", "service", "mysql", "natives", "receipt-sources", "orders", "governance", "supervision", "services", "http", "nest", "module", "index"];
+const modules = ["contracts", "identifiers", "ports", "service", "postgres", "natives", "receipt-sources", "orders", "governance", "supervision", "services", "http", "nest", "module", "index"];
 export const eventWorkItemsModule = {
   id: "communications-work-items",
   createServices: (context: EventWorkItemsModuleContext): EventWorkItemsModuleContext => ({ eventConsumers: context.eventConsumers }),

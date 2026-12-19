@@ -4,7 +4,7 @@ import { z } from "zod";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { Id } from "../../enterprise-contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { CommissionSchema, PlanRecordSchema, RespondCommission, type Commission } from "../../transport-plans/contracts";
 import type { StoredPlansReceipt } from "../../transport-plans/ports";
 import type { MultimodalTransportPlansService } from "../../transport-plans/service";

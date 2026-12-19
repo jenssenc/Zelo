@@ -2,7 +2,7 @@
 
 [企业询价详情](../../admin/orders/detail.tsx)沿底座业务页引用交给询价准备技能，仅限获权在岗经办人和已核范围的有效运输邀请。引用不包含询价原文、客户资料、地址或报价，不会自动受理、发价或调度。宿主未提供引用组件时沿原手工操作。
 
-[企业询价列表](service.ts)按原需求号或份额号在服务端分页。[仓储](mysql.ts)批量读取本页邀请对应的份额、需求和项目，摘要仅显示分得的货物或服务及数量、当前服务范围和时段。撤回的邀请不附摘要，已关闭的份额不补当前时窗。操作前仍回原详情复核份额树、节点和权限。
+[企业询价列表](service.ts)按原需求号或份额号在服务端分页。[仓储](postgres.ts)批量读取本页邀请对应的份额、需求和项目，摘要仅显示分得的货物或服务及数量、当前服务范围和时段。撤回的邀请不附摘要，已关闭的份额不补当前时窗。操作前仍回原详情复核份额树、节点和权限。
 
 [企业询价详情](service.ts)只从受邀企业的原份额读取货物。未成交的受理和报价入口不返回直联信息、门牌或服务附件。[项目范围](projects.ts)按原配置、合同范围版本和原节点版本给出服务起讫、时段与方式。单主承运显示全程，分段直签只显示本范围。整票要求仅供核对，不能代替本段报价或其他企业承诺。受理后按本企业及原份额定位原订单，进入详情仍复核当前读权。已关闭份额不按当前线路补历史范围。
 
@@ -34,7 +34,7 @@
 
 必要源码内存核对覆盖真实申请／拒绝→原条件解除→唯一重订范围、原自营委托取消、父子收据及审计失败整体回滚、同号只读恢复、部分失败及其他未决订舱保护、当前权限撤回。原报价与委托前态采用合法快照夹具；没有连接真实SQL／HTTP／支付或打开页面，未把原运力／实物完整释放链作为已验结论。
 
-本模块承担MM05的客户需求、份额分派、企业受理、报价版本、客户接受、合同签署及独立服务履行。入口为[service.ts](service.ts)，通过[ports.ts](ports.ts)参加原Core事务；[mysql.ts](mysql.ts)保存业务版本、关系及唯一原收据。[http.ts](http.ts)提供显式路由定义及处理器，[后台贡献](../../admin/orders/index.tsx)和[客户业务适配](client.ts)是直接消费者。中心注册、真实依赖和迁移执行仍由专项负责人维护，当前源码不代表集成验收通过。
+本模块承担MM05的客户需求、份额分派、企业受理、报价版本、客户接受、合同签署及独立服务履行。入口为[service.ts](service.ts)，通过[ports.ts](ports.ts)参加原Core事务；[postgres.ts](postgres.ts)保存业务版本、关系及唯一原收据。[http.ts](http.ts)提供显式路由定义及处理器，[后台贡献](../../admin/orders/index.tsx)和[客户业务适配](client.ts)是直接消费者。中心注册、真实依赖和迁移执行仍由专项负责人维护，当前源码不代表集成验收通过。
 
 ## 合同复磅容差
 
@@ -69,11 +69,11 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 `dependencies.payments.observeIn(context,order)`须由MM10提供`OriginalPaymentGateFacts`，包含本租户／企业／订单、CNY、known或unknown、净已核实收款或null及原证据。缺观察保持待核，不视为零或已支付。合同与发运门槛分开，独立服务不允许配置虚构的发运门槛。该观察仍须在正式发运事务重读，当前GET投影不授权发运。
 
-`MysqlOrdersRepository(tx,tenantId,writable,{enterprise,audit})`只用同一SQL事务。`decodeOrdersReceipt`与`OrdersReceiptSchema`保持闭合；中央原operations读取须先按`orders_result`分派，再以本次真实principal、store、access调用`assertReceipt`，不能先用企业必填合同解析公共需求。`ordersAuditProjection`供原审计消费。其他模块占用同一操作号一律`operation_conflict`；公共需求收据不编造企业。
+`PostgresOrdersRepository(tx,tenantId,writable,{enterprise,audit})`只用同一SQL事务。`decodeOrdersReceipt`与`OrdersReceiptSchema`保持闭合；中央原operations读取须先按`orders_result`分派，再以本次真实principal、store、access调用`assertReceipt`，不能先用企业必填合同解析公共需求。`ordersAuditProjection`供原审计消费。其他模块占用同一操作号一律`operation_conflict`；公共需求收据不编造企业。
 
 事件`occurredAt`来自本次收据第一对象已存且同修订的`updatedAt`，不单独取时钟。仓储`version(kind,id,revision)`只读原不可变历史，缺该版本返回undefined；中心从原收据重建事件时不能拿当前版本替代。
 
-[正式010](../../migrations/010-orders.sql)是原订单三表及收据结构来源，原迁移链已由中心登记，未执行。[正式026](../../migrations/026-transport-projects.sql)追加项目当前／不可变版本两表；中心已登记，未执行，不回写旧合同、不重做成交、不增加操作账。正式迁移不能读取模块草稿，已固定010也不被草稿覆盖。
+[正式010](../../migrations/001-postgres-baseline.sql)是原订单三表及收据结构来源，原迁移链已由中心登记，未执行。[正式026](../../migrations/001-postgres-baseline.sql)追加项目当前／不可变版本两表；中心已登记，未执行，不回写旧合同、不重做成交、不增加操作账。正式迁移不能读取模块草稿，已固定010也不被草稿覆盖。
 
 后台`ordersPages()`提供企业入口、列表、详情办理、报价编辑和需求池分派，沿CorePage/CoreList/useCoreForm/RecordDetailLayout/RecordFacts及公共原操作恢复。`createOrdersClientPort({request})`消费宿主已绑定的公共HTTP与ClientLifetime，返回供[transportClientRoutes](../../../../apps/multimodal-web/src/transport/index.ts)使用的实际load/prepare/readReceipt。宿主需经正式包出口导出此接点并声明`@rental-os/platform-client-contracts`可选依赖，不能深导源码。该适配不创建HTTP实例、令牌或缓存；对客只读取CustomerQuote/CustomerOrder字段投影，未审核报价、内部审核说明和权益原券均不输出。原操作持久与unknown恢复仍由公共ClientOperations管理。
 
@@ -97,7 +97,7 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 需求拆分、撤回、未成交项目重配及同范围接受报价，均在原事务通过[quote-retirement.ts](quote-retirement.ts)使竞争报价失效并调用原权益`releaseForQuote`。已成交合同不被该级联撤销。旧合同未履行数量调整沿下节的原MM09确认来源实施；项目数量、地址和时间变更、实际取消成本及差额确认仍须各自原规则集成，当前不提供通用改状态或无依据退款。MM06～09项目执行、MM17方案及政策、MM22工具仍按原任务推进。
 
-验证入口为本树原TypeScript源合同noEmit、全部导出schema及HTTP的原OpenAPI转换、正式mysqlStructureFromMigrations与所引外键类型核对。已有包prelint/prebuild会构建其他包，不能当作默认离线入口。未运行数据库迁移、真实HTTP或浏览器；类型／结构解释通过不代替并发持久化、撤权、通知及整Core业务验收。
+验证入口为本树原TypeScript源合同noEmit、全部导出schema及HTTP的原OpenAPI转换、正式postgresStructureFromMigrations与所引外键类型核对。已有包prelint/prebuild会构建其他包，不能当作默认离线入口。未运行数据库迁移、真实HTTP或浏览器；类型／结构解释通过不代替并发持久化、撤权、通知及整Core业务验收。
 
 ## 已确认的未履行数量调整
 
@@ -149,7 +149,7 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 本人项目读口按[原项目和份额树](projects.ts)补读已解除合同的重订结果。两类解除分别核原收据和当时版本；原合同及后继成交继续核同一项目、准确服务范围、成交报价和当前客户成员。重订份额若又拆分，按当前子份额分别显示待成交、已形成后继合同或已撤回；再次解除另保留自身的历史。缺原依据时只提示待核，原项目仍可读。[客户项目页](project-client.ts)沿已注册的订单与报价入口查看详情，读口不办理新成交、不改变项目货量，也不判断签约、付款或发运条件。
 
-中心已合入`MULTIMODAL_ORDERS_HTTP`新增五路由及对应`OrdersHttpHandlers`：`customerProject/customerProjectRoutes/customerProjectPrepare/customerProjectConfigure/customerProjectCoordinator`。原`OrdersReceiptSchema.projects?`只增加准确项目版本引用；客户模式动作仍以来源share为第一对象，沿唯一`orders_result`和原public CHECK，不把项目当假企业。`MysqlOrdersRepository`已委托[project-mysql.ts](project-mysql.ts)，构造签名不变；项目结构必须随该组代码进入正式链后才能运行。
+中心已合入`MULTIMODAL_ORDERS_HTTP`新增五路由及对应`OrdersHttpHandlers`：`customerProject/customerProjectRoutes/customerProjectPrepare/customerProjectConfigure/customerProjectCoordinator`。原`OrdersReceiptSchema.projects?`只增加准确项目版本引用；客户模式动作仍以来源share为第一对象，沿唯一`orders_result`和原public CHECK，不把项目当假企业。`PostgresOrdersRepository`已委托[project-postgres.ts](project-postgres.ts)，构造签名不变；项目结构必须随该组代码进入正式链后才能运行。
 
 普通客户[project-client.ts](project-client.ts)通过真实公共参考线路准备节点/段，逐段确认时间、模式、合同与协调授权。[官网运输贡献](../../../../apps/multimodal-web/src/transport/index.ts)已声明四个项目route，宿主`access.ts`已登记四个读取权威及动作：`transport-project`→`project`、`transport-project-routes`→`projectRoutes`、`transport-project-confirm`→`projectConfirm`（`configure-single-lead/configure-multi-direct`）、`transport-project-coordinator`→`projectCoordinator`（`authorize-project-coordinator/revoke-project-coordinator`）；原`readReceipt`共用。真实宿主与客户身份仍待实际环境核收。
 
@@ -200,7 +200,7 @@ MM19使用`BenefitsTransactions.reserveForQuote/acceptForOrder/releaseForQuote`�
 
 [纯HTTP声明与handler](acceptance-http.ts)提供本企业合同的 GET 原凭据；[薄工厂](acceptance-services.ts)延迟读取原 `orders.acceptance`，[静态子域贡献](acceptance-module.ts)和[Nest适配](acceptance-nest.ts)沿原 Guard/ALS 挂载并禁止缓存。[原合同详情](../../admin/orders/detail.tsx)复用[只读组件](../../admin/orders/acceptance.tsx)，缓存绑定宿主、企业、合同与修订，办理未知、忙碌或脏表单时不显示旧成功。根注册与资产由负责人接入。
 
-原Mysql `receiptForRecord`按租户、企业、原动作与准确对象修订定位，`LIMIT 2`发现重复即冲突，继续统一操作号元数据与原收据解码；不择新、不写操作账。必要源码检查3213份全图0诊断，原需求→项目→询价受理→报价审核→客户接受及GET零业务写入通过；原权限／成员撤回、缺失历史与收据、读取期间修订变化按原门槛拒绝或待核。计价、主体和仓储为明确历史快照夹具，使用真实 `calculateBillingLine`；真实SQL／HTTP／Guard、浏览器及完整Task/Runner未验。
+原仓储 `receiptForRecord`按租户、企业、原动作与准确对象修订定位，`LIMIT 2`发现重复即冲突，继续统一操作号元数据与原收据解码；不择新、不写操作账。必要源码检查3213份全图0诊断，原需求→项目→询价受理→报价审核→客户接受及GET零业务写入通过；原权限／成员撤回、缺失历史与收据、读取期间修订变化按原门槛拒绝或待核。计价、主体和仓储为明确历史快照夹具，使用真实 `calculateBillingLine`；真实SQL／HTTP／Guard、浏览器及完整Task/Runner未验。
 ## 原报价审核结果与T31
 
 [quotes.ts](quotes.ts)的 `observeReview/observeReviewIn`只读取本办理人、企业、原审核命令及准确历史报价收据；缺结果保持unknown，当前读取权不恢复审核写权。[context.ts](context.ts)让原办理与读取共用原 `ordersOperationFingerprint`，保留原JSON字段顺序与SHA-256依据。该接点由[运输T31批准参加者](../ai/transport/quote-issuance.ts)同Native消费，不新增HTTP、操作账或业务状态。

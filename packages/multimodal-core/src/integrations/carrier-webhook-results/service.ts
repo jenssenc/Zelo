@@ -3,7 +3,7 @@ import { requestFingerprint } from "@rental-os/platform-contracts/request-finger
 import type { ServiceIdentityLease } from "@rental-os/core-contracts/service-identities";
 import { WebhookCoreEventSchema } from "@rental-os/core-contracts/external-webhooks";
 import { MultimodalError } from "../../contracts";
-import { multimodalNative } from "../../mysql";
+import { multimodalNative } from "../../postgres";
 import { fail } from "../carriers/rules";
 import type { CarrierSourceNative } from "../carrier-sources/ports";
 import { CARRIER_WEBHOOK_CONNECTOR_ID, CARRIER_WEBHOOK_SUBSCRIPTION, carrierWebhookScope } from "../carrier-webhooks/contracts";

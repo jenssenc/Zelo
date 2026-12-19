@@ -1,6 +1,6 @@
 /** 统一企业开户与员工办理的原服务实例，不创建会话、权限或跨域事务。站点访客和后台用户分别审计。 */
 import type { CoreBusinessAuditInput } from "@rental-os/platform-core-host";
-import type { MultimodalSqlTransaction } from "../mysql";
+import type { MultimodalSqlTransaction } from "../postgres";
 import type { MultimodalCommunicationService } from "../communications/service";
 import { createOrganizationServices, type OrganizationContext } from "../enterprise-organization/services";
 import { createApplicationServices, type ApplicationContext } from "../portal/account-applications/services";

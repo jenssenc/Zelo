@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { MultimodalError } from "./contracts";
 import { assertProcurementCommissionIn, originalProcurementAcceptanceIn } from "./finance-procurement-sources";
-import { multimodalNative } from "./mysql";
+import { multimodalNative } from "./postgres";
 import type { MultimodalAccess, MultimodalRepository } from "./service";
 import { ProcurementReceivableSource } from "./settlements/procurement-receivables/contracts";
 import type { ProcurementAcceptanceReader } from "./settlements/procurement-receivables/ports";

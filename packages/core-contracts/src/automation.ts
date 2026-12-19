@@ -54,9 +54,6 @@ export const AutomationScheduleSchema = z.object({
   kind: z.literal("daily"), timeZone: z.string().min(1).max(100),
   localTime: z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$(?![\s\S])/),
   weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
-  /** 可选的目标当地月内自然日；省略时保持原日/周计划，与weekdays同时过滤。 */
-  monthDays: z.array(z.number().int().min(1).max(31)).min(1).max(31)
-    .refine(days => new Set(days).size === days.length, "月内日期不能重复").optional(),
   startsAt: z.string().datetime({ precision: 3 }), endsAt: z.string().datetime({ precision: 3 }).nullable(),
   missingTime: z.literal("skip"), repeatedTime: z.enum(["earlier", "later"]),
   catchUp: z.enum(["skip", "latest", "bounded"]), catchUpLimit: z.number().int().min(1).max(24),
@@ -95,6 +92,15 @@ export const AutomationRuleDefinitionSchema = z.object({
     perMinute: z.number().int().min(1).max(60) }).strict()
 }).strict();
 export type AutomationRuleDefinition = z.infer<typeof AutomationRuleDefinitionSchema>;
+
+/** 受信宿主提供的有界配置建议。只填草稿，不代表保存、发布、业务批准或执行授权。 */
+export const AutomationRuleSuggestionSchema = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9.-]{0,99}$(?![\s\S])/),
+  version: z.number().int().min(1).max(65535),
+  description: z.string().trim().min(1).max(500),
+  definition: AutomationRuleDefinitionSchema
+}).strict();
+export type AutomationRuleSuggestion = z.infer<typeof AutomationRuleSuggestionSchema>;
 
 export interface AutomationActor { readonly tenantId: string; readonly userId: string; readonly audience: "operator" }
 /** 新动作按当前业务准入；已持久派发仅按当前原结果读权观察，不因此恢复业务执行许可。 */

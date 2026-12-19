@@ -30,7 +30,7 @@ async function persistedApprovedOrderHarness() {
   });
   Object.assign(d.db, h.client(null, false));
   const transaction = d.db.$transaction.bind(d.db), active = new AsyncLocalStorage();
-  // Auth's independent read transactions do not share Core's write transaction or simulate MySQL locks.
+  // Auth's independent read transactions do not share Core's write transaction or simulate PostgreSQL locks.
   d.db.$transaction = callback => active.getStore() ? callback(h.client(null, false)) : transaction(tx => active.run(true, () => callback(tx)));
   const policyDependencies = { db: d.db, auth: h.auth, credentials: d.credentials,
     subscriptions: new SubscriptionService(d.db), toolVersion: d.toolVersion, clock: d.clock };

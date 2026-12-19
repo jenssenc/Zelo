@@ -1,6 +1,6 @@
 # 企业权益与客户原流水
 
-[入口](index.ts)导出规则、计算、服务和HTTP贡献。[service.ts](service.ts)在原EnterpriseExecution内保存券、积分及建议奖励；[transactions.ts](transactions.ts)供原报价接受、占用释放及取消事务参加。[mysql.ts](mysql.ts)使用原权益表和唯一操作收据，不建立资金钱包。
+[入口](index.ts)导出规则、计算、服务和HTTP贡献。[service.ts](service.ts)在原EnterpriseExecution内保存券、积分及建议奖励；[transactions.ts](transactions.ts)供原报价接受、占用释放及取消事务参加。[postgres.ts](postgres.ts)使用原权益表和唯一操作收据，不建立资金钱包。
 
 [权益工作台与详情](../../admin/benefits/index.tsx)按当前会话范围和路由对象隔离办理弹窗、筛选及原操作状态；读取结果核对企业、规则或原分摊及返还归属。刷新、占位、暂停或失败时不展示旧资料作为当前结果，恢复后可沿原入口重读；原操作未知时仍保留原号核对。已打开的办理表单保留输入，提交继续由原服务核权及比较修订。
 
@@ -22,9 +22,9 @@
 
 本人积分余额与兑换先逐批核原租户、企业、客户、获奖人及规则快照，拒绝重复批次和不守恒的积分；兑换须完成整组核对后才登记到期或扣分。汇总继续使用原批次余量，待追回额不重复计入已消费积分，不用当前规则改写历史。
 
-发行及本人领取／兑换选项使用同一办理时点选已到生效期的最新发布版本。提前发布明天生效的后继，不让今天有效的原版本消失；后继一旦生效，停用或到期均不自动恢复旧版本发行。规则编辑仍按全部历史的最新版本创建后继，跨版本数量与预算仍按原编码累计。[仓储接点](ports.ts)的`latestRule`以`releasedOnly=true`和第四参数`releasedAt`读取原发布／停用历史，[MySQL参加者](mysql.ts)按原JSON日期完整选择，不新增迁移、HTTP或操作账。已发券、占用、成交及领取／兑换原收据继续使用当时的规则快照。
+发行及本人领取／兑换选项使用同一办理时点选已到生效期的最新发布版本。提前发布明天生效的后继，不让今天有效的原版本消失；后继一旦生效，停用或到期均不自动恢复旧版本发行。规则编辑仍按全部历史的最新版本创建后继，跨版本数量与预算仍按原编码累计。[仓储接点](ports.ts)的`latestRule`以`releasedOnly=true`和第四参数`releasedAt`读取原发布／停用历史，[PostgreSQL参加者](postgres.ts)按原JSON日期完整选择，不新增迁移、HTTP或操作账。已发券、占用、成交及领取／兑换原收据继续使用当时的规则快照。
 
-必要stdin已复现原无办理时点调用提前替代的问题，并通过实际服务与MySQL读取参加者的内存冒烟：当日券领取／积分兑换、生效时点切换、旧操作不重复发券或扣分、后继停用／到期不恢复旧发行及成员撤权拒绝。SQL端口只在内存返回原规则行，没有执行数据库语句。服务、仓储和端口三根原配置noEmit本组无诊断；依赖图仍有上述9项公共附件／文件出口诊断，整体退出1，真实SQL／HTTP／页面与整Core验收未完成。
+必要stdin已复现原无办理时点调用提前替代的问题，并通过实际服务与PostgreSQL读取参加者的内存冒烟：当日券领取／积分兑换、生效时点切换、旧操作不重复发券或扣分、后继停用／到期不恢复旧发行及成员撤权拒绝。SQL端口只在内存返回原规则行，没有执行数据库语句。服务、仓储和端口三根原配置noEmit本组无诊断；依赖图仍有上述9项公共附件／文件出口诊断，整体退出1，真实SQL／HTTP／页面与整Core验收未完成。
 
 [权益编辑页](../../admin/benefits/editor.tsx)将表单输入与首次读取的原修订绑定，刷新发现新修订时保留输入并停止保存，提供原详情入口核对；不把新修订号套在旧输入上。读取结果须与当前企业、规则ID及券／积分类型一致。[计费编辑页](../../admin/billing/editor.tsx)与权益页均按当前权限缓存范围和路由对象隔离表单、原操作及基准修订，同页切换企业、记录或后继来源不会复用另一对象的输入。保存仍走原HTTP、服务端修订比较及原操作恢复。
 
@@ -50,7 +50,7 @@
 
 - 将[HTTP贡献](customer-ledger-http.ts)`MULTIMODAL_BENEFITS_LEDGER_CLIENT_HTTP`并入原client路由。`selfBenefitPointsLedger`调用`benefits.customerLedger.page`，沿原`benefits:self`、client受众及当前Native，不能映射为营运全量ledger方法。服务入口固定时须同时纳入`customer-ledger.ts`与`customer-ledger-contracts.ts`，不能只固定新增属性而遗漏直接依赖。
 - [客户端适配](customer-ledger-client.ts)`createBenefitsLedgerClientPort(http)`消费原公共请求端口；`pointsLedger`为只读load。以`withLedgerEntry(existingBenefitsLoad)`给原“我的优惠与积分”加入入口，原领取/兑换actionBasis及动作保持原样。
-- 将[官网页面贡献](../../../../apps/multimodal-web/src/finance/points-ledger.ts)`pointsLedgerClientRoutes(port.pointsLedger)`并入原ClientContribution。页面ID为`finance-points-ledger`，参数为当前获权`enterpriseId/customerId`及可选offset。正式包窄出口、client准入/缓存与宿主注册由中心维护。
+- 将[官网页面贡献](https://github.com/jenssenc/Zelo/blob/c1452a95f987e3eebc37f1a35a3ebbff4e88ee74/apps/multimodal-web/src/finance/points-ledger.ts)`pointsLedgerClientRoutes(port.pointsLedger)`并入原ClientContribution。页面ID为`finance-points-ledger`，参数为当前获权`enterpriseId/customerId`及可选offset。正式包窄出口、client准入/缓存与宿主注册由中心维护。
 
 原后台积分流水仍使用`benefitPointsLedger`及其企业权限，本人投影没有经营写动作，也不替代建议工单的当前读取权。真实数据库、HTTP和官网入口须随中心固定候选验证，模块类型或内存冒烟不代表整Core验收。
 

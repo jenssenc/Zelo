@@ -66,4 +66,3 @@ export function procurementReceivablePublicReceipt(input: StoredProcurementRecei
   return ProcurementReceivableReceipt.parse({ operationId: input.operationId, enterpriseId: input.enterpriseId,
     value: procurementReceivableProjection(input.value) });
 }
-

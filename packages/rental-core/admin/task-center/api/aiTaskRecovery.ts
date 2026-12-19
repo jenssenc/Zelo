@@ -23,7 +23,7 @@ async function post(action: Action, body: unknown, signal: AbortSignal): Promise
   const active = AbortSignal.any([signal, currentSessionSignal()]);
   const check = () => {
     const current = useAuthStore.getState();
-    if (active.aborted || epoch !== currentSessionEpoch() || !current.token || !current.user || current.user.isSaasAdmin
+    if (active.aborted || epoch !== currentSessionEpoch() || !current.token || !current.sessionVerified || !current.user || current.user.isSaasAdmin
       || !current.tenant?.tenantId || !current.currentWorkspaceId
       || JSON.stringify([current.user, current.tenant.tenantId, current.currentWorkspaceId]) !== owner) throw Error('AI_SCOPE_CHANGED');
   };

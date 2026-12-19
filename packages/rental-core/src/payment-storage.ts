@@ -1,7 +1,7 @@
-/** Rental支付/对账的私有MySQL视图与实际参加者，复用原数据库、资金服务和事务。 */
+/** Rental支付/对账的私有PostgreSQL视图与实际参加者，复用原数据库、资金服务和事务。 */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
-import type { RentalFundingService } from "./mysql-funding";
+import type { RentalFundingService } from "./postgres-funding";
 import type { RentalFundingRequestContext } from "./funding-storage";
 
 export type RentalPaymentDataStore = Pick<PrismaClient,

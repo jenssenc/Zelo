@@ -1,5 +1,5 @@
 /** 原会话和Core使用权包围真实范围/就绪读取；Core自持事务，宿主不在外层持锁调用它。 */
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { PlatformCoreTransaction, PlatformCoreUsers, PlatformCoreTermPolicy } from "./ports";
 import { CORE_SCOPE_HTTP, CoreScopeResolutionSchema, CoreReadinessSchema, isCoreVersionSupported, matchesCoreScope,
   type CoreScopeObservation, type CoreScopeReference } from "@rental-os/core-contracts";

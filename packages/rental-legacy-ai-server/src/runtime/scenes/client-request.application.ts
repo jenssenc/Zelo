@@ -14,7 +14,7 @@ import { AI_CLIENT_GOAL_VERSION, aiClientGoalPreparationRequestSchema, aiClientG
 import { ExecutionContextHost } from '@nestjs/core/helpers/execution-context-host';
 import type { ApiAuthGuard } from '../rental-adapters/api-auth.guard';
 import { getRequestIdentity, runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { captureRentalClientInternalAuthority } from '@rental-os/rental-core/application-internal-authority';
 import { composeAiClientScenes, createAiGuardedClientSession } from '../client-scene.composition';
 import type { ClientRequestContext } from '@rental-os/rental-core/client-context';
@@ -57,7 +57,7 @@ import { bookingSelectionSchema, readClientBookingMaterial } from './client-book
 import { PrismaClientBookingRepository, type ClientBookingRow } from './prisma-client-booking.repository';
 import { composeClientBooking } from './client-booking.composition';
 import type { AiBookingMaterial } from '@rental-os/shared';
-import type { ClientApiService } from '@rental-os/rental-core/mysql-client-application';
+import type { ClientApiService } from '@rental-os/rental-core/postgres-client-application';
 import { composeClientOriginalQuotePreparation } from './client-quote-preparation.composition';
 import { BudgetError } from '../budget/budget.ports';
 import type { Prisma, PrismaClient } from '@prisma/client';

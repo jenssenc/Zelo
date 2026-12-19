@@ -14,7 +14,7 @@
 
 ## 同 Native 构造与原动作接点
 
-`execution/visible/sources`沿原票据执行器、企业读取和当前 `InvoiceSources.business/basis`。`nativeIn`只能取得原执行器登记的 Native；`repositoriesIn`返回相同 Native、tenant、原 store 对象及 [MysqlInvoiceRedTaskRepository](mysql.ts)。不得使用根 Prisma client、新事务或复制的 store/access。`assertOriginIn`须核准本次原费用／票据写入授权、准确操作号和费用；不是新增开票或资金授权。
+`execution/visible/sources`沿原票据执行器、企业读取和当前 `InvoiceSources.business/basis`。`nativeIn`只能取得原执行器登记的 Native；`repositoriesIn`返回相同 Native、tenant、原 store 对象及 [PostgresInvoiceRedTaskRepository](postgres.ts)。不得使用根 Prisma client、新事务或复制的 store/access。`assertOriginIn`须核准本次原费用／票据写入授权、准确操作号和费用；不是新增开票或资金授权。
 
 自动观察调用 `observeIn(originalInvoiceContext, chargeId, originalOperationId)`：
 
@@ -51,7 +51,7 @@
 
 [后台贡献](../../../admin/invoices/red-correction-tasks.tsx)导出 `invoiceRedCorrectionTaskPages()` 两页和 `invoiceRedCorrectionTaskAction(enterpriseId)`。原企业 [票据工作台](../../../admin/invoices/index.tsx) 的 actions 已接该入口；两页及三项 GET 沿 [module.ts](module.ts) 的原子域贡献装配。队列默认待处理，详情分最近核对、首次差额及完整历史；只导航既有 invoice-detail、invoice-basis、settlement-detail，金额仍取原服务。空列表和本项核平都不表示合同已财务结清。身份／企业／路由切换重置页面状态，失败隐藏旧事实，当前与历史版本不一致要求刷新。
 
-[schema.sql](schema.sql)保留原结构候选；中心已登记 [035 正式迁移](../../../migrations/035-invoice-red-correction-tasks.sql)，当前待办和历史分别保存到两张独立领域表，由同一 Native CAS 更新并追加事件。数据版本、HTTP／子域／宿主和清单由中心统一维护，不扩 `multimodal_operations` result 列或全局 CHECK。源码接线和迁移声明不表示真实数据库已应用，也不表示运行页面已加载该版本。
+[schema.sql](../../../migrations/001-postgres-baseline.sql)保留原结构候选；中心已登记 [035 正式迁移](../../../migrations/001-postgres-baseline.sql)，当前待办和历史分别保存到两张独立领域表，由同一 Native CAS 更新并追加事件。数据版本、HTTP／子域／宿主和清单由中心统一维护，不扩 `multimodal_operations` result 列或全局 CHECK。源码接线和迁移声明不表示真实数据库已应用，也不表示运行页面已加载该版本。
 
 ## 必要验证与边界
 
@@ -59,7 +59,7 @@
 
 实际工厂的结单来源包装在选定内存原来源中通过：超额追加财务阻断、核平改变来源版本、原完整性为false或原来源缺失仍保持、准确store/access拒绝复制视图；原结单来源和附件对象不变，不开启新事务或写入。未把该检查称为完整结单服务或SQL验收。
 
-实际 Mysql 仓储在纯内存 SQL 端口验证成对当前／历史写入、CAS 冲突不追加历史、首次来源不覆盖、状态事件、只读拒绝及完整空页计数。原宿主 `mysqlStructureFromMigrations` 识别草稿两表（11／6列、1项RESTRICT外键）。这些只是参数与结构检查，没有执行 SQL。
+实际 Postgres 仓储在纯内存 SQL 端口验证成对当前／历史写入、CAS 冲突不追加历史、首次来源不覆盖、状态事件、只读拒绝及完整空页计数。原宿主 `postgresStructureFromMigrations` 识别草稿两表（11／6列、1项RESTRICT外键）。这些只是参数与结构检查，没有执行 SQL。
 
 后台单根原配置 noEmit=0诊断，Impeccable detector=[]；本包13份直接运行时源码没有 Node／Prisma／Nest 引入，外部包仍沿正式出口。最终服务端本组无本地诊断，完整活动依赖图有11项诊断：9项公共文件接口错误（attachments application／ledger／ports及根 service 的 FileContentReadResult），另2项来自中心正在接入的退款申请组合（根 service:260 缺 settlementRunner／settlementSources，refund-applications/services:18 原执行器仓储尚缺 refundApplications）。整体 noEmit 退出1，不能称全包类型绿色；不修改中心活动文件或重复检查追赶其HEAD。原配置保留，未跑 npm 生命周期或生成产物。
 
