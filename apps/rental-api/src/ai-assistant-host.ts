@@ -3,7 +3,7 @@
 import { Body, Controller, ForbiddenException, Header, HttpCode, Inject, Post, Req } from '@nestjs/common';
 import { AI_ASSISTANT_HOST_HTTP, isAiAssistantHostFeatures, isAiAssistantHostFeaturesQuery } from '@rental-os/platform-contracts';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { AiTaskRepositoryError } from '@rental-os/rental-legacy-ai-server/runtime/ai-task.repository';
 import { AI_CONVERSATION_REQUESTS, type composeAiConversationRequests } from '@rental-os/rental-legacy-ai-server/runtime/conversation.application';
 import { AI_NATIVE_TASK_CENTER_REQUESTS } from '@rental-os/rental-legacy-ai-server/runtime/task-center.application';

@@ -145,16 +145,39 @@ function BusinessShellContents({ fullWidth, referenceSidebar = fullWidth, identi
   useEffect(() => { setQuery(""); }, [identity]);
   useEffect(() => {
     const host = navRef.current;
-    if (!host) return;
+    if (!host || (isMobile && !openMobile)) return;
     let frame = 0;
     const reveal = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => {
-      const selected = Array.from(host.querySelectorAll<HTMLElement>('[data-sidebar="menu-button"][data-active], [data-sidebar="menu-sub-button"][data-active]'))
-        .find(item => !item.closest('[inert], [aria-hidden="true"]') && item.getBoundingClientRect().height > 0);
-      if (selected) { selected.scrollIntoView({ block: "nearest" }); observer.disconnect(); }
+      // The group trigger and its nested link can both be active. Reveal the actual page first.
+      const visible = (item: HTMLElement) => !item.closest('[inert], [aria-hidden="true"], [hidden]') && item.getBoundingClientRect().height > 0;
+      const selected = Array.from(host.querySelectorAll<HTMLElement>('[aria-current="page"]')).find(visible)
+        ?? Array.from(host.querySelectorAll<HTMLElement>('[data-sidebar="menu-button"][data-active], [data-sidebar="menu-sub-button"][data-active]')).find(visible);
+      if (!selected) return;
+      const viewport = host.getBoundingClientRect(), row = selected.getBoundingClientRect();
+      if (row.bottom > viewport.bottom) host.scrollTop += row.bottom - viewport.bottom + 12;
+      else if (row.top < viewport.top) host.scrollTop += row.top - viewport.top - 12;
     }); };
-    const observer = new MutationObserver(reveal); observer.observe(host, { childList: true, subtree: true }); reveal();
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); };
-  }, [selectedKey, query, identity, state, openMobile]);
+    // The business directory can arrive after the public links. Stop following as soon as the user takes over.
+    const sizes = new ResizeObserver(reveal);
+    const observe = () => {
+      sizes.disconnect();
+      sizes.observe(host);
+      for (const child of Array.from(host.children)) sizes.observe(child);
+      reveal();
+    };
+    const observer = new MutationObserver(observe);
+    const events = ["pointerdown", "wheel", "keydown", "touchstart"];
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      sizes.disconnect();
+      for (const event of events) host.removeEventListener(event, stop);
+    };
+    for (const event of events) host.addEventListener(event, stop, { passive: true });
+    observer.observe(host, { childList: true });
+    observe();
+    return stop;
+  }, [selectedKey, query, identity, state, isMobile, openMobile]);
   const triggerProps = { "aria-label": navigationLabel, "aria-expanded": referenceSidebar ? navigationExpanded : undefined,
     "aria-controls": "app-sidebar-navigation", "aria-keyshortcuts": "Control+B Meta+B",
     title: `${navigationLabel} (Ctrl / ⌘ B)`, "data-sound": "press" };

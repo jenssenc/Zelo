@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { sqltag as sql } from "@prisma/client/runtime/library";
 import { getRequestIdentity, getRequestLocationIds } from "@rental-os/platform-server/request-identity";
 import type { RentalHttpApplications } from "./http-applications";
-import { assertAssetProfileAuthority } from "./mysql-asset-operating-profile";
+import { assertAssetProfileAuthority } from "./postgres-asset-operating-profile";
 import { SaveAssetOperatingProfileSchema, assetProfileId, ASSET_PROFILE_OPERATION_PATTERN, type RentalAssetOperatingProfileReceipt } from "./asset-operating-profile";
 interface Original { tenantId: string; workspaceId: string; actorId: string; assetId: string; receipt: Exclude<RentalAssetOperatingProfileReceipt, { status: "unknown" }> }
 export class RentalAssetOperatingProfileApplication {

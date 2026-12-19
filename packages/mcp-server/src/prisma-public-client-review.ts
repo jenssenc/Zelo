@@ -115,7 +115,7 @@ export function createPrismaPublicClientReview<Native extends OAuthSqlTransactio
   };
   const fixed = (p: PublicClientReviewReviewer) => Object.freeze({ userId: p.userId, tenantId: p.tenantId, audience: "operator" as const, sessionId: p.sessionId });
   const pointer = async (tx: Native, clientId: string, signal: AbortSignal) => {
-    const rows = await tx.$queryRaw<unknown[]>`SELECT clientId, revision, reference FROM mcp_oauth_public_client_reviews WHERE clientId = ${clientId} FOR UPDATE`; live(signal);
+    const rows = await tx.$queryRaw<unknown[]>`SELECT "clientId", "revision", "reference" FROM "mcp_oauth_public_client_reviews" WHERE "clientId" = ${clientId} FOR UPDATE`; live(signal);
     const r = selected(rows, ["clientId", "revision", "reference"]); if (!r) return undefined;
     if (r.clientId !== clientId || !revision(r.revision) || !key(r.reference)) throw fail("unavailable");
     return { clientId, revision: r.revision, reference: r.reference };
@@ -123,7 +123,7 @@ export function createPrismaPublicClientReview<Native extends OAuthSqlTransactio
   const row = async (tx: Native, operationKey: string, signal: AbortSignal): Promise<ReviewRow | undefined> => {
     // Project BIGINT into a JSON numeric SQL type; unsafe integer values still
     // fail the existing decision-row validation, and pending NULL stays NULL.
-    const rows = await tx.$queryRaw<unknown[]>`SELECT operationKey, clientId, actorId, tenantId, browserSessionId, reviewRevision, nonceHash, decisionRevision, state, CAST(decidedAt AS DOUBLE) AS decidedAt, recordJson FROM mcp_oauth_public_client_review_drafts WHERE operationKey = ${operationKey} FOR UPDATE`; live(signal);
+    const rows = await tx.$queryRaw<unknown[]>`SELECT "operationKey", "clientId", "actorId", "tenantId", "browserSessionId", "reviewRevision", "nonceHash", "decisionRevision", "state", CAST("decidedAt" AS DOUBLE PRECISION) AS "decidedAt", "recordJson" FROM "mcp_oauth_public_client_review_drafts" WHERE "operationKey" = ${operationKey} FOR UPDATE`; live(signal);
     const r = selected(rows, ["operationKey", "clientId", "actorId", "tenantId", "browserSessionId", "reviewRevision", "nonceHash", "decisionRevision", "state", "decidedAt", "recordJson"]); if (!r) return undefined;
     if (r.operationKey !== operationKey || !ref(r.clientId) || ![r.actorId, r.tenantId, r.browserSessionId].every(id) || !revision(r.reviewRevision) || typeof r.nonceHash !== "string" || !/^[a-f0-9]{64}$/.test(r.nonceHash)
       || (r.state === "pending" ? r.decisionRevision !== 1 || r.decidedAt !== null : !["approved", "denied"].includes(r.state as string) || r.decisionRevision !== 2 || !positive(r.decidedAt))) throw fail("unavailable");
@@ -164,7 +164,7 @@ export function createPrismaPublicClientReview<Native extends OAuthSqlTransactio
           await eligible(tx, registration, signal); if ((current?.revision ?? 0) !== expectedRevision) throw fail("conflict");
           const nonce = randomBytes(32).toString("base64url"), actionExpiresAt = Math.min(before.expiresAt, before.verification!.expiresAt, Math.floor(Date.now() / 1000) + ttl);
           const d: Draft = { operationKey, expectedRevision, registration, principal: fixed(before), verification: before.verification!, actionExpiresAt, policyHash };
-          const count = await tx.$executeRaw`INSERT INTO mcp_oauth_public_client_review_drafts (operationKey, clientId, actorId, tenantId, browserSessionId, reviewRevision, nonceHash, decisionRevision, state, decidedAt, recordJson) VALUES (${operationKey}, ${registration.clientId}, ${before.userId}, ${before.tenantId}, ${before.sessionId}, ${expectedRevision + 1}, ${digest(nonce)}, ${1}, ${"pending"}, ${null}, ${JSON.stringify(d)})`;
+          const count = await tx.$executeRaw`INSERT INTO "mcp_oauth_public_client_review_drafts" ("operationKey", "clientId", "actorId", "tenantId", "browserSessionId", "reviewRevision", "nonceHash", "decisionRevision", "state", "decidedAt", "recordJson") VALUES (${operationKey}, ${registration.clientId}, ${before.userId}, ${before.tenantId}, ${before.sessionId}, ${expectedRevision + 1}, ${digest(nonce)}, ${1}, CAST(${"pending"} AS "McpOAuthReviewState"), ${null}, CAST(${JSON.stringify(d)} AS JSONB))`;
           live(signal); if (count !== 1) throw fail("unavailable"); const saved = await row(tx, operationKey, signal); if (!saved || saved.state !== "pending" || saved.nonceHash !== digest(nonce) || !isDeepStrictEqual(draft(saved), d)) throw fail("unavailable");
           await emit(m, tx, saved, "prepared", signal); if (!isDeepStrictEqual(await principal(m, tx, registration, signal), before)) throw fail("denied");
           return { state: "prepared" as const, operationKey, nonce, decisionRevision: 1 as const, reviewRevision: expectedRevision + 1, registration, actionExpiresAt };
@@ -189,11 +189,11 @@ export function createPrismaPublicClientReview<Native extends OAuthSqlTransactio
           if (r.state !== "pending") { if (r.state !== state) throw fail("conflict"); if (!isDeepStrictEqual(await principal(m, tx, d.registration, signal), before)) throw fail("denied"); return observation(r); }
           checkDraft(d, before); await eligible(tx, d.registration, signal);
           if (state === "approved" && (previous?.revision ?? 0) !== d.expectedRevision) throw fail("conflict");
-          const decidedAt = Math.floor(Date.now() / 1000), changed = await tx.$executeRaw`UPDATE mcp_oauth_public_client_review_drafts SET decisionRevision = ${2}, state = ${state}, decidedAt = ${decidedAt} WHERE operationKey = ${operationKey} AND decisionRevision = ${1} AND state = ${"pending"} AND nonceHash = ${r.nonceHash}`;
+          const decidedAt = Math.floor(Date.now() / 1000), changed = await tx.$executeRaw`UPDATE "mcp_oauth_public_client_review_drafts" SET "decisionRevision" = ${2}, "state" = CAST(${state} AS "McpOAuthReviewState"), "decidedAt" = ${decidedAt} WHERE "operationKey" = ${operationKey} AND "decisionRevision" = ${1} AND "state" = CAST(${"pending"} AS "McpOAuthReviewState") AND "nonceHash" = ${r.nonceHash}`;
           live(signal); if (changed !== 1) throw fail("conflict");
           if (state === "approved") { const published = previous
-            ? await tx.$executeRaw`UPDATE mcp_oauth_public_client_reviews SET revision = ${r.reviewRevision}, reference = ${operationKey} WHERE clientId = ${r.clientId} AND revision = ${d.expectedRevision}`
-            : await tx.$executeRaw`INSERT INTO mcp_oauth_public_client_reviews (clientId, revision, reference) VALUES (${r.clientId}, ${r.reviewRevision}, ${operationKey})`;
+            ? await tx.$executeRaw`UPDATE "mcp_oauth_public_client_reviews" SET "revision" = ${r.reviewRevision}, "reference" = ${operationKey} WHERE "clientId" = ${r.clientId} AND "revision" = ${d.expectedRevision}`
+            : await tx.$executeRaw`INSERT INTO "mcp_oauth_public_client_reviews" ("clientId", "revision", "reference") VALUES (${r.clientId}, ${r.reviewRevision}, ${operationKey})`;
             live(signal); if (published !== 1) throw fail("conflict"); }
           const completed = await row(tx, operationKey, signal); if (!completed || completed.state !== state || completed.decisionRevision !== 2 || completed.decidedAt !== decidedAt || !isDeepStrictEqual(draft(completed), d)) throw fail("unavailable");
           if (state === "approved") { const current = await pointer(tx, r.clientId, signal); if (!current || current.reference !== operationKey || current.revision !== r.reviewRevision) throw fail("unavailable"); }

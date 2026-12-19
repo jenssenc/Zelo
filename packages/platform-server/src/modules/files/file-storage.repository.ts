@@ -14,6 +14,79 @@ type FileListRow = Pick<StoredFileAsset, keyof typeof fileListFields>;
 type FileReader = Pick<FileStorageTransaction, "fileUploadSession"> & {
   fileAsset: { findMany(query: FileAssetListQuery & { select: typeof fileListFields }): PromiseLike<FileListRow[]> };
 };
+import type { FileActivationTransaction } from "./file-storage.application-store";
+
+/** 平台文件核验窄端口：L1 可由宿主沿原事务委派 readStoredFileAsset，L2/L3 分库由宿主桥接远端平台核验；Core 不得直查 FileAsset 表。 */
+export interface FileAssetVerificationPort<Tx = unknown> {
+  findAsset(transaction: Tx, query: { tenantId: string; id: string; status?: "active" }): Promise<StoredFileAsset | null>;
+}
+
+/** 平台挂起上传（pending_upload）占用只读窄端口；供删除/合并预检在 L2/L3 下跨库查询，避免 Core 连接池直查 FileAsset。 */
+export interface PendingFileUploadReadPort<Tx = unknown> {
+  hasPendingUploads(transaction: Tx, query: { tenantId: string; businessModule: string; businessType: string; businessIds: readonly string[] }): Promise<boolean>;
+  listPendingUploadTargets(transaction: Tx, query: { tenantId: string; businessModule: string; take?: number }): Promise<Array<{ objectType: string; objectId: string | null }>>;
+}
+
+export interface PendingFileUploadTransaction {
+  fileAsset: {
+    findFirst(query: {
+      where: { tenantId: string; businessModule: string; businessType: string; businessId: { in: string[] }; status: "pending_upload" };
+      select: { id: true };
+    }): PromiseLike<{ id: string } | null>;
+    findMany(query: {
+      where: { tenantId: string; businessModule: string; status: "pending_upload" };
+      select: { businessType: true; businessId: true };
+      orderBy: { id: "asc" };
+      take: number;
+    }): PromiseLike<Array<{ businessType: string; businessId: string | null }>>;
+  };
+}
+
+/** 平台文件单条元数据的唯一受控只读入口；缺租户、缺文件号或事务不含 fileAsset 委托一律拒绝。 */
+export async function readStoredFileAsset(
+  transaction: Pick<FileActivationTransaction, "fileAsset">,
+  query: { tenantId: string; id: string; status?: "active" }
+): Promise<StoredFileAsset | null> {
+  if (!query.tenantId || !query.id) throw new BadRequestException("文件核验缺少当前租户或文件标识");
+  if (!transaction || !transaction.fileAsset || typeof transaction.fileAsset.findFirst !== "function")
+    throw new BadRequestException("当前事务未提供平台文件读取能力，请注入独立 FileAssetVerificationPort");
+  return transaction.fileAsset.findFirst({
+    where: { id: query.id, tenantId: query.tenantId, ...(query.status ? { status: query.status } : {}) }
+  });
+}
+
+/** 受控查询目标业务对象集合是否存在尚未完成冻结的 pending_upload 占用；缺平台文件委托一律 fail closed。 */
+export async function hasPendingFileUploads(
+  transaction: PendingFileUploadTransaction,
+  query: { tenantId: string; businessModule: string; businessType: string; businessIds: readonly string[] }
+): Promise<boolean> {
+  if (!query.tenantId || !query.businessModule || !query.businessType) throw new BadRequestException("挂起上传核验缺少租户或模块标识");
+  if (!transaction || !transaction.fileAsset || typeof transaction.fileAsset.findFirst !== "function")
+    throw new BadRequestException("当前事务未提供平台挂起上传读取能力，请注入独立 PendingFileUploadReadPort");
+  if (!query.businessIds.length) return false;
+  return Boolean(await transaction.fileAsset.findFirst({
+    where: { tenantId: query.tenantId, businessModule: query.businessModule, businessType: query.businessType,
+      businessId: { in: [...query.businessIds] }, status: "pending_upload" },
+    select: { id: true }
+  }));
+}
+
+/** 受控枚举本模块全部挂起上传（pending_upload）目标对象；缺平台文件委托一律 fail closed。 */
+export async function listPendingFileUploadTargets(
+  transaction: PendingFileUploadTransaction,
+  query: { tenantId: string; businessModule: string; take?: number }
+): Promise<Array<{ objectType: string; objectId: string | null }>> {
+  if (!query.tenantId || !query.businessModule) throw new BadRequestException("挂起上传枚举缺少租户或模块标识");
+  if (!transaction || !transaction.fileAsset || typeof transaction.fileAsset.findMany !== "function")
+    throw new BadRequestException("当前事务未提供平台挂起上传读取能力，请注入独立 PendingFileUploadReadPort");
+  const rows = await transaction.fileAsset.findMany({
+    where: { tenantId: query.tenantId, businessModule: query.businessModule, status: "pending_upload" },
+    select: { businessType: true, businessId: true },
+    orderBy: { id: "asc" },
+    take: query.take ?? 501
+  });
+  return rows.map(asset => ({ objectType: asset.businessType, objectId: asset.businessId }));
+}
 
 export interface FileUploadFacts {
   input: CreateFileUploadSessionRequest;
@@ -42,6 +115,16 @@ export class FileStorageRepository {
   findUploadSession(tenantId: string, reference: { id: string } | { idempotencyKey: string }) {
     if (!tenantId) throw new BadRequestException("上传观察缺少当前租户");
     return this.database.fileUploadSession.findFirst({ where: { tenantId, ...reference } });
+  }
+
+  /** 供同一读取事务逐页完整枚举；这些仍是候选，须经FileLedgerAuthority逐件复权。 */
+  async scanFiles(tenantId: string, query: FileAssetQuery, afterId: string | undefined, excludedScene?: string): Promise<FileAssetSummary[]> {
+    if (!tenantId) throw new BadRequestException("文件读取缺少当前租户");
+    const rows = await this.database.fileAsset.findMany({ where: { tenantId, businessModule: query.businessModule,
+      businessType: query.businessType, businessId: query.businessId, uploadScene: query.uploadScene, status: query.status,
+      ...(afterId ? { id: { gt: afterId } } : {}), ...(excludedScene ? { NOT: { uploadScene: excludedScene } } : {}) },
+      orderBy: { id: "asc" }, select: fileListFields, take: 200 });
+    return rows.map(fileAssetSummary);
   }
 
   async persistUploadFacts(tx: FileStorageTransaction, tenantId: string, facts: FileUploadFacts, metadata: Record<string, unknown>) {

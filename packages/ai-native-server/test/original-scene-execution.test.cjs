@@ -25,10 +25,10 @@ const { tenantModelCredentialReference } = load('packages/ai-native-server/src/r
 const { textProbeIntent, textProbeConfiguration, textDigest, textProbeEvidenceHash, TEXT_PROBE_METHOD, TEXT_PROBE_TTL_MS } = load('packages/ai-native-server/src/runtime/text-capability-probe.ts');
 const { PrismaTextCapabilityReceiptRepository, createPersistedTextCapabilityEvidence } = load('packages/ai-native-server/src/runtime/prisma-text-capability-receipt.repository.ts');
 const { SecretBox } = load('packages/platform-server/src/common/secret-box.ts');
-const { RentalCoreService } = load('packages/rental-core/src/mysql-core-runtime.ts');
-const { MembershipService } = load('packages/rental-core/src/mysql-membership.ts');
-const { RentalBusinessService } = load('packages/rental-core/src/mysql-business-runtime.ts');
-const { RentalBusinessConfigRepository } = load('packages/rental-core/src/mysql-business-configuration.ts');
+const { RentalCoreService } = load('packages/rental-core/src/postgres-core-runtime.ts');
+const { MembershipService } = load('packages/rental-core/src/postgres-membership.ts');
+const { RentalBusinessService } = load('packages/rental-core/src/postgres-business-runtime.ts');
+const { RentalBusinessConfigRepository } = load('packages/rental-core/src/postgres-business-configuration.ts');
 const { ConfigService } = loader.requireDependency('@nestjs/config');
 const { AiOriginalQuoteModelExecutionController, AI_ORIGINAL_SCENE_PERSISTED_MODEL_REQUESTS } = load('packages/ai-native-server/src/runtime/scenes/original-scenes.controller.ts');
 const { AiOriginalOpeningModelExecutionController, AI_ORIGINAL_OPENING_MODEL_REQUESTS } = load('packages/ai-native-server/src/runtime/scenes/opening-model-execution.controller.ts');
@@ -44,7 +44,7 @@ function setup(body = bodies[0]) {
     return f.db.aiPlatformModelConnection.findUnique({ where, select });
   };
   // Original result readers open separate default-isolation transactions inside
-  // the input checkpoint. Model their MySQL repeatable-read snapshots without
+  // the input checkpoint. Model their PostgreSQL repeatable-read snapshots without
   // queuing behind our outer write; the existing fixture rejects snapshot writes.
   // Explicit locking transactions still use the original serialized transport.
   const transaction = f.db.$transaction, transactionScope = new AsyncLocalStorage();

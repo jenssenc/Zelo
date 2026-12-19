@@ -1,6 +1,7 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Actual current-grant/AS/identity adapters. SQL rows and original consent/audit
- * are explicit substitutes, never a production grant or MySQL lock proof. */
+ * are explicit substitutes, never a production grant or PostgreSQL 17 lock proof. */
 const assert = require('node:assert/strict'), { test } = require('node:test');
 const fs = require('node:fs'), path = require('node:path'), { createHash } = require('node:crypto');
 const { createRequire, registerHooks } = require('node:module'), { pathToFileURL } = require('node:url');
@@ -89,7 +90,7 @@ function fixture(api) {
   f.database = { async $transaction(callback, options) {
     assert.equal(options.isolationLevel, 'Serializable'); const previous = f.tail; let release; f.tail = new Promise(resolve => { release = resolve; }); await previous;
     f.transactions++; const working = structuredClone(f.state); const pendingAudit = [];
-    const text = (parts, values) => { assert.ok(Array.isArray(parts.raw)); const sql = parts.join('?').replace(/\s+/g, ' ').trim(); f.queries.push({ sql, values: structuredClone(values) }); return sql; };
+    const text = (parts, values) => { assert.ok(Array.isArray(parts.raw)); const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(); f.queries.push({ sql, values: structuredClone(values) }); return sql; };
     const native = { ...original.tx, ...(f.nativeExtra ?? {}), originalMarker: 'original',
       async $queryRaw(parts, ...values) {
         const sql = text(parts, values), table = /FROM (\w+)/.exec(sql)[1];
@@ -113,8 +114,8 @@ function fixture(api) {
         if (sql.startsWith('INSERT')) {
           assert.ok(!working[table][values[0]], 'synthetic unique digest/id');
           if (table === 'mcp_oauth_codes') working[table][values[0]] = { digest: values[0], authorizationId: values[1], recordJson: values[2], consumedFamilyId: null };
-          else if (table === 'mcp_oauth_families') working[table][values[0]] = { recordJson: values[1], revoked: 0 };
-          else { assert.ok(working.mcp_oauth_families[values[1]], 'synthetic family FK'); working[table][values[0]] = { familyId: values[1], recordJson: values[2], ...(table === 'mcp_oauth_refresh' ? { used: 0 } : {}) }; }
+          else if (table === 'mcp_oauth_families') working[table][values[0]] = { recordJson: values[1], revoked: false };
+          else { assert.ok(working.mcp_oauth_families[values[1]], 'synthetic family FK'); working[table][values[0]] = { familyId: values[1], recordJson: values[2], ...(table === 'mcp_oauth_refresh' ? { used: false } : {}) }; }
           return 1;
         }
         if (table === 'mcp_oauth_codes') { const row = working[table][values[1]]; if (!row || row.consumedFamilyId !== null) return 0; row.consumedFamilyId = values[0]; return 1; }
@@ -183,9 +184,9 @@ test('platform/workspace/client/grant and original account restrictions fail clo
   await assert.rejects(() => f.verifier.verifyAccessToken(token.access_token), error => error.kind === 'invalid');
   await assert.rejects(() => f.tokens.refresh({ clientId: 'client-a', clientRevision: 1, resource, refreshToken: token.refresh_token }, signal()));
   await f.tokens.revoke({ clientId: 'another-client', clientRevision: 1, token: token.access_token }, signal());
-  assert.ok(Object.values(f.state.mcp_oauth_families).every(row => row.revoked === 0));
+  assert.ok(Object.values(f.state.mcp_oauth_families).every(row => row.revoked === false));
   await f.tokens.revoke({ clientId: 'client-a', clientRevision: 1, token: token.access_token }, signal());
-  assert.ok(Object.values(f.state.mcp_oauth_families).every(row => row.revoked === 1), 'issuance disable does not disable owned revocation');
+  assert.ok(Object.values(f.state.mcp_oauth_families).every(row => row.revoked === true), 'issuance disable does not disable owned revocation');
 });
 
 test('missing linked evidence, corrupted bindings, getters and cancellation remain unavailable', async () => {
@@ -219,8 +220,8 @@ test('same-revision late grant mutation and current-identity cancellation never 
   const cancelled = fixture(api), controller = new AbortController();
   cancelled.queryHook = (table, rows) => { if (table === 'mcp_oauth_workspace_admissions') controller.abort(); return rows; };
   await assert.rejects(() => cancelled.store.transaction(tx => cancelled.authority.access.current('grant-a', tx, controller.signal), controller.signal));
-  const ddl = fs.readFileSync(path.join(root, 'packages/mcp-server/mysql-oauth-schema.sql'), 'utf8').split('-- Current grant/admission storage contract')[1].split('-- Admission management original-operation receipts')[0];
-  assert.equal((ddl.match(/ENGINE=InnoDB/g) || []).length, 3);
+  const ddl = normalizePostgresFixtureSql([fs.readFileSync(path.join(root, 'packages/mcp-server/postgres-oauth-schema.sql'), 'utf8')]).split('-- Current grant/admission storage contract')[1].split('-- Admission management original-operation receipts')[0];
+  assert.equal((ddl.match(/CREATE TABLE /g) || []).length, 3);
   assert.equal((ddl.match(/ON DELETE RESTRICT/g) || []).length, 3);
   assert.match(ddl, /subject VARCHAR\(200\)/); assert.match(ddl, /userId VARCHAR\(36\)/);
 });
@@ -240,7 +241,7 @@ test('original Web owner/tenant manager reads credential-free grant summary and 
       }
       if (sql.startsWith('SELECT goalId FROM mcp_read_calls')) { const row = working.mcp_read_calls[values[0]]; return row ? [{ goalId: row.goalId }] : []; }
       if (sql.includes('FROM auth_sessions')) return [{ id: session.id }];
-      if (sql.includes('FROM mcp_oauth_grant_last_use')) { assert.match(sql, /CAST\(observedAtMs AS CHAR\)/); const row = working.mcp_oauth_grant_last_use[values[0]]; return row ? [{ ...structuredClone(row), observedAtMs: String(row.observedAtMs) }] : []; }
+      if (sql.includes('FROM mcp_oauth_grant_last_use')) { assert.match(sql, /CAST\(observedAtMs AS TEXT\)/); const row = working.mcp_oauth_grant_last_use[values[0]]; return row ? [{ ...structuredClone(row), observedAtMs: String(row.observedAtMs) }] : []; }
       if (sql.includes('FROM mcp_oauth_grants WHERE resource')) return Object.values(working.mcp_oauth_grants)
         .filter(row => row.resource === values[0] && row.userId === values[1] && row.tenantId === values[2] && row.workspaceId === values[3] && (!sql.includes('AND id >') || row.id > values[4]))
         .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).slice(0, values.at(-1)).map(row => structuredClone(row));

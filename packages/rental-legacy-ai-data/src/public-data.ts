@@ -6,24 +6,24 @@ import { isDeepStrictEqual } from "node:util";
 import { CoreDataContractSchema, type CoreDataContract } from "@rental-os/core-contracts";
 import { composeCorePrismaSchema } from "@rental-os/core-contracts/prisma";
 
-export const PUBLIC_AI_DATA_VERSION = "0.2.0";
+export const PUBLIC_AI_DATA_VERSION = "0.3.0";
 export const PUBLIC_AI_DATA_OWNER = { kind: "platform-capability", id: "ai-native" } as const;
 export const PUBLIC_AI_DATA_FILES = [
-  { file: "prisma-public/schema.prisma", sha256: "c83f610971f4a99247af9c2c4d16c28605b72af2794ab70bd8752ea85a3ec874" },
-  { file: "prisma-public/20261126000000-initial.sql", sha256: "2309b03cab4c9bfd8c70d59c221990a8c0ff93e547e75b09f6d087b0aac3b111" },
-  { file: "prisma-public/provenance.json", sha256: "a53f24d378ab06cc83fe803de4acec03e0b5872ffabe8792afe3dff160b974cc" }
+  { file: "prisma-public/schema.prisma", sha256: "1774750f20c238d9006adb765a7bada004b34caa4dbb036f1214c48caf37a315" },
+  { file: "prisma-public/20261219000000-pg-initial.sql", sha256: "8df8476420392a40743f679b1e48e6c092e8a62c2b96ab0999653d3658326322" },
+  { file: "prisma-public/provenance.json", sha256: "ac205b794d344ca00443431df40a2b6eb96243eaf62d99e974b33d8005cd52fa" }
 ] as const;
 export const PUBLIC_AI_DATA_PREREQUISITES = {
-  platform: { minInclusive: "0.1.8", maxExclusive: "0.1.10" }, cores: []
+  platform: { minInclusive: "0.2.0", maxExclusive: "0.3.0" }, cores: []
 } as const;
 const hash = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const materialHash = hash(JSON.stringify(PUBLIC_AI_DATA_FILES));
 const migration = {
-  id: "ai-native.20261126000000-public-initial", ...PUBLIC_AI_DATA_FILES[1],
-  name: "platform-capability.ai-native.20261126000000-public-initial"
+  id: "ai-native.20261219000000-pg-initial", ...PUBLIC_AI_DATA_FILES[1],
+  name: "platform-capability.ai-native.20261219000000-pg-initial"
 } as const;
 const contract = () => CoreDataContractSchema.parse({
-  version: PUBLIC_AI_DATA_VERSION, readable: { minInclusive: "0.2.0", maxExclusive: "0.3.0" },
+  version: PUBLIC_AI_DATA_VERSION, readable: { minInclusive: "0.3.0", maxExclusive: "0.4.0" },
   migrations: [{ id: migration.id, file: migration.file, sha256: migration.sha256 }]
 });
 

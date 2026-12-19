@@ -38,7 +38,7 @@
 
 ## 资产排班
 
-[排班页面](AssetSchedulePage.tsx)由同一目录贡献登记为 `asset-schedule`（`/asset-schedule`），沿原 `asset:view` 权限及当前会话请求工厂读取 `GET /rental/v1/asset-schedule`。查询接受带时区偏移的 `startAt/endAt`（半开区间、最多93天）、`locationId/itemGroupId/assetId/keyword/status/page`，返回经营空间时区、50行资产页、完整范围容量和待分配预约。库存资产最多2000条、每种关联事实最多10000条；超限明确拒绝，不显示部分事实为可用。公开类型从 `@rental-os/rental-core` 导出。[合同](../../src/asset-schedule.ts) · [原事实读取](../../src/mysql-asset-schedule.ts)
+[排班页面](AssetSchedulePage.tsx)由同一目录贡献登记为 `asset-schedule`（`/asset-schedule`），沿原 `asset:view` 权限及当前会话请求工厂读取 `GET /rental/v1/asset-schedule`。查询接受带时区偏移的 `startAt/endAt`（半开区间、最多93天）、`locationId/itemGroupId/assetId/keyword/status/page`，返回经营空间时区、50行资产页、完整范围容量和待分配预约。库存资产最多2000条、每种关联事实最多10000条；超限明确拒绝，不显示部分事实为可用。公开类型从 `@rental-os/rental-core` 导出。[合同](../../src/asset-schedule.ts) · [原事实读取](../../src/postgres-asset-schedule.ts)
 
 资产列表和卡片可进入所选资产的排班或养护工单，排班抽屉也可打开同一资产的养护列表。目标从当前注册表解析，点击时重新核当前范围和目标页面权限；卡片先完成原预览退出。两页的 `assetId` 查询参数仅定位对象，读取继续沿各自原 API 和服务端范围，资产筛选不缩小排班的完整型号/地点容量。清除资产筛选可返回全部受权资产。
 
@@ -68,7 +68,7 @@
 
 [管控页面](AssetControlsPage.tsx)登记为 `asset-controls`（`/asset-controls`），资产详情、排班条带和菜单可定位同一资产/管控。使用公共UIArc表格、筛选、日期选择、抽屉、确认和原表单驱动；没有引入本地重建Pro源码或新日历库。时间按服务端返回的经营空间时区输入和显示，非存在的夏令时当地时刻拒绝提交。
 
-新建、紧急停租、延期、取消未来管控和解除分别调用原命令。管控类型可配置阻租、工单与验收要求，每张管控冻结创建时的规则；须验收的类型必须关联原工单。计划结束不自动释放，延期不改旧履历，同车多条限制在库存中按区间并集合并为一次占用。原工单继续承担派工、处理、附件和验收；工单完成后仍从本条管控解除，其他限制及订单保留。[合同](../../src/asset-controls.ts) · [原事务仓储](../../src/mysql-asset-controls.ts)
+新建、紧急停租、延期、取消未来管控和解除分别调用原命令。管控类型可配置阻租、工单与验收要求，每张管控冻结创建时的规则；须验收的类型必须关联原工单。计划结束不自动释放，延期不改旧履历，同车多条限制在库存中按区间并集合并为一次占用。原工单继续承担派工、处理、附件和验收；工单完成后仍从本条管控解除，其他限制及订单保留。[合同](../../src/asset-controls.ts) · [原事务仓储](../../src/postgres-asset-controls.ts)
 
 无工单类型同样可以在创建时选择负责人，候选沿当前空间的有效成员、账号和受权地点读取，提交时在原事务内再次核对。管控保存人员标识及当时姓名，列表、详情、原事件和排班消费同一事实；旧记录不回填。指派本身不授予原资产、订单或工单权限，own范围保持原权威。有工单类型的后续派工继续进入原工单，管控“创建时负责人”不会冒充后继工单当前负责人；独立管控尚未开放改派。
 
@@ -86,7 +86,7 @@ HTTP公开读口为 `asset-control-types`、`asset-control-options`、`asset-con
 
 宿主通过 `operationScopeKey` 提供已验证的租户/空间/账号稳定引用，查询代次继续使用 `scopeKey/currentScopeKey`。[恢复驱动](asset-control-operation.ts)在发送前保存原键、动作、目标和修订，不保存原因或凭据；Web Locks隔离多页面。未知结果、损坏引用、浏览器存储或协调能力不可用时阻止新命令。可解释的业务拒绝先回滚本命令保存点，再把 `rejected` 结论提交到原幂等账；只有 `committed/rejected` 原收据或已确认拒绝响应才清除引用。查无收据、关闭、刷新、认证失败或提交不明不会自动重做，历史拒绝不重复返回原时点的订单字段。
 
-迁移和真实环境前置见[数据说明](../../prisma/README.md#人工管控开发数据)。本页面已有类型及离线验证，浏览器主题、语言、键盘、窄屏与真实HTTP/MySQL并发须在授权宿主另验。
+迁移和真实环境前置见[数据说明](../../prisma/README.md#人工管控开发数据)。本页面已有类型及离线验证，浏览器主题、语言、键盘、窄屏与真实HTTP/PostgreSQL 17并发须在授权宿主另验。
 
 ## 验证入口
 
@@ -116,13 +116,13 @@ HTTP公开读口为 `asset-control-types`、`asset-control-options`、`asset-con
 
 经营档案内的[租赁追溯](AssetRentalLineagePanel.tsx)消费`GET /api/rental/v1/assets/:assetId/operating-profile/rental-lineage?after=原订单ID`。除ALC开通权益外，同时核经营档案、资产及原订单读取权；当前租户、空间、地点和本人范围不因关联关系扩大。每页在同一RepeatableRead中按订单ID升序读取20单，`nextAfter`续页，每页重新授权；新增或变更历史可返回首页刷新。只展示本资产的当前保留分配及原履历前后像、明确绑定的检查引用和原归还收据，点击回原受权订单。来源失败、缺失和空结果分别呈现，不返回客户联系方式、金额或检查正文。
 
-[原事实投影](../../src/mysql-asset-rental-lineage.ts)不把分配表的createdAt/updatedAt、当前资产状态或计划租期当成交接时间。新完成的直接交付、领取检查、承运签收和换货沿原事务保存pickupReceipt，记录本次实际领取时间、独立登记时间、原批次与分配数量；换货旧物沿原returnReceipt保存其实际归还依据。数量部分归还保留原领取来源，不重复生成领取。旧记录缺失保留待核，不从检查登记时间补造历史。承运订单级起租时间仍单列，仅原签收动作明确绑定的分配带有领取收据，不能套给换货后的资产。
+[原事实投影](../../src/postgres-asset-rental-lineage.ts)不把分配表的createdAt/updatedAt、当前资产状态或计划租期当成交接时间。新完成的直接交付、领取检查、承运签收和换货沿原事务保存pickupReceipt，记录本次实际领取时间、独立登记时间、原批次与分配数量；换货旧物沿原returnReceipt保存其实际归还依据。数量部分归还保留原领取来源，不重复生成领取。旧记录缺失保留待核，不从检查登记时间补造历史。承运订单级起租时间仍单列，仅原签收动作明确绑定的分配带有领取收据，不能套给换货后的资产。
 
 资产履历按营业时区展示领取依据及归还收据；原资产、经营档案、订单权限和ALC开通门禁保持。原交付流程的事实记录不额外要求开通Pro；Pro关闭不阻止普通交付，也不开放本专项的履历页面。没有新增入口、迁移或Core停用例外。这里只提供实物交接来源，尚不计算计租时长、利用率、收益或现金；后续经营归集仍须核原费用及明确计租区间。
 
 同一履历展示客户实际持有区间。原直接交付或检查领取按原归还收据闭合，换货以旧物归还及新物领取各自记录为准。承运签收须与原订单起租记录一致，持有终点取已核验客户交寄，仓库实收仍展示在原归还栏目。缺原事实、原事实冲突和仍在持有分别显示，开放区间无推算终点。计租分摊还须按原费用覆盖的期间单独核对。
 
-[仓储](../../src/mysql-asset-operating-profile.ts)只写经营档案及逐修订事件；[应用](../../src/asset-operating-profile-application.ts)复用原幂等账、当前授权和同一事务，版本冲突保存明确拒绝收据，失败不留下半份档案。相同原键异参拒绝。原收据按本人账号/空间/资产核对，不因后继修订失效；没有新增Core停用善后许可。页面[恢复驱动](asset-profile-operation.ts)只保存原引用，不保存权属内容，存储/跨页锁不可用不派发，unknown保留且不自动重试。确认成功后刷新失败应重读资料，不重发原修订。
+[仓储](../../src/postgres-asset-operating-profile.ts)只写经营档案及逐修订事件；[应用](../../src/asset-operating-profile-application.ts)复用原幂等账、当前授权和同一事务，版本冲突保存明确拒绝收据，失败不留下半份档案。相同原键异参拒绝。原收据按本人账号/空间/资产核对，不因后继修订失效；没有新增Core停用善后许可。页面[恢复驱动](asset-profile-operation.ts)只保存原引用，不保存权属内容，存储/跨页锁不可用不派发，unknown保留且不自动重试。确认成功后刷新失败应重读资料，不重发原修订。
 
 数据版本与追加迁移见[经营档案数据说明](../../prisma/README.md#单件资产经营档案开发数据)。当前切片不包含采购凭证确认、成本、收益、折旧、退出、真实批次与合作授权，不能以档案保存当作这些链路完成。真实登录浏览器及业务数据库并发、旧库升级需单独授权验收。
 
@@ -130,7 +130,7 @@ HTTP公开读口为 `asset-control-types`、`asset-control-options`、`asset-con
 
 经营档案同时读取原`onboarding`事件：原事件号、当时资产编号、单件数量及实际记录时间。缺少原事件与来源冲突分别显示，不使用首条其他状态变更补证；原事件未记录型号、地点或采购发生时间时保持缺失。当前资产和经营资料仍沿原权限读取，登记事件本身不确认付款或法律权属。
 
-[库存流水](StockOperationsPanel.tsx)的“查看原始入库来源”打开[只读来源浏览](StockReceivingSourcesPanel.tsx)，消费`GET /api/rental/v1/stock-receiving-sources`。它只接受原`receive/single`正数量与完整前后余额，排除盘点增加、调拨、归还、养护释放。使用原流水ID和operationId定位，展示真实已收数量、原型号/地点ID及明确标注的当前名称；batchLabel只是原手工标签，不推导批次余额或剩余成本。[领域合同](../../src/asset-receiving-sources.ts) · [仓储](../../src/mysql-asset-receiving-sources.ts) · [HTTP合同](../../src/http-openapi-asset-receiving-sources.ts)
+[库存流水](StockOperationsPanel.tsx)的“查看原始入库来源”打开[只读来源浏览](StockReceivingSourcesPanel.tsx)，消费`GET /api/rental/v1/stock-receiving-sources`。它只接受原`receive/single`正数量与完整前后余额，排除盘点增加、调拨、归还、养护释放。使用原流水ID和operationId定位，展示真实已收数量、原型号/地点ID及明确标注的当前名称；batchLabel只是原手工标签，不推导批次余额或剩余成本。[领域合同](../../src/asset-receiving-sources.ts) · [仓储](../../src/postgres-asset-receiving-sources.ts) · [HTTP合同](../../src/http-openapi-asset-receiving-sources.ts)
 
 筛选`itemGroupId/locationId`与当前租户、空间和原地点范围取交集，游标绑定原筛选及记录截止，单页1～100条，默认50。每页独立使用RepeatableRead并复验当前身份；分页不是跨请求长事务或全历史导出，不显示截取数据的全量总额。营业时区来自原空间配置。开通资产生命周期方向后，原库存读取权限可看来源，不包含采购金额、供应商资料或内部成本；员工仅开放同一GET，Core停用原善后集合保持。页面刷新/失败/空结果/撤权分别呈现，库存作业成功后使来源查询失效。该来源切片没有新增数据表、写入、迁移或付款动作。
 
@@ -147,7 +147,7 @@ HTTP公开读口为 `asset-control-types`、`asset-control-options`、`asset-con
 
 每行显式登记型号计量单位，保存/提交/确认及新增关联核当前型号单位；已有接收历史的既有单位冻结，金额更正不跟随后来的型号单位变化。原正文缺单位时详情/历史显示待核，普通读取不补填；须通过原草稿保存或追加更正明确补录，保留前像。原接收事件未记录的历史单位仍缺失，本片不生成单位换算或重写原库存数量。
 
-[仓储](../../src/mysql-asset-acquisitions.ts)在原幂等事务内提交正文、范围索引、关联账和事件，[恢复驱动](asset-acquisition-operation.ts)在发请求前持久保存本人/空间的原键、动作、目标和修订。浏览器存储/Web Locks不可用不派发；unknown、认证失败或断线不换键重发，只查询原收据。确认后刷新失败只重读资料，旧修订的收据不被新修订替代。
+[仓储](../../src/postgres-asset-acquisitions.ts)在原幂等事务内提交正文、范围索引、关联账和事件，[恢复驱动](asset-acquisition-operation.ts)在发请求前持久保存本人/空间的原键、动作、目标和修订。浏览器存储/Web Locks不可用不派发；unknown、认证失败或断线不换键重发，只查询原收据。确认后刷新失败只重读资料，旧修订的收据不被新修订替代。
 
 原单件经营档案和[库存接收浏览](StockReceivingSourcesPanel.tsx)提供受权凭证导航。核对依据可使用真实线下材料引用或本凭证已完成附件；两者均不证明银行付款。成本/支出归集仍由后续正式业务确认。数据要求见[追加迁移说明](../../prisma/README.md#资产取得凭证开发数据)。离线编译/源行为与CI空库不代替真实登录页面、业务并发、现有库升级或真实存储验收。
 
@@ -169,9 +169,9 @@ HTTP公开读口为 `asset-control-types`、`asset-control-options`、`asset-con
 
 根登记按原claim份额占用数量，多根累计不能超量；拆并不会再占用一次原接收。操作先读全部父批次再填写子批次及逐根来源份额，支持1～10父和1～10子，禁止一进一出重命名。合并必须同型号、原地点、单位、币种和登记权属；每个原根的数量精确守恒，不能丢失、重复或按价格猜比例。提交在同事务结束父批次并启用子批次，区间为半开边界；详情保留来源、父子导航及原办理履历。经营批次不提供当前实物逐批余额，不改变库存、不确认成本，不授权合作资产出租或处置。
 
-[领域](../../src/operating-lots.ts)、[仓储](../../src/mysql-operating-lots.ts)和[原操作应用](../../src/operating-lot-application.ts)沿同一幂等事务提交批次、来源份额及前后像。已被根登记消费的原接收关联不能撤销；破坏原数量、金额或取得依据的更正拒绝，说明/附件补件仍沿原凭证流程。来源调整与成本消费须走其后续正式动作，不覆盖已使用依据。
+[领域](../../src/operating-lots.ts)、[仓储](../../src/postgres-operating-lots.ts)和[原操作应用](../../src/operating-lot-application.ts)沿同一幂等事务提交批次、来源份额及前后像。已被根登记消费的原接收关联不能撤销；破坏原数量、金额或取得依据的更正拒绝，说明/附件补件仍沿原凭证流程。来源调整与成本消费须走其后续正式动作，不覆盖已使用依据。
 
-[HTTP合同](../../src/http-openapi-operating-lots.ts)在`/api/rental/v1/operating-lots`提供列表GET、`:id`详情GET、`:id/commands/:action`POST（register/restructure）和`:id/operations/:operationId?action=...`原收据GET。浏览器[恢复驱动](operating-lot-operation.ts)在发送前保存原引用，unknown或断线只核同一原收据；撤权、范围变化或收据不匹配时不清原键。Pro关闭后仍可在原本人/对象授权下核对原结果，不能借此浏览普通详情或提交新动作。真实页面、业务MySQL并发与存量升级需在获准环境另验。
+[HTTP合同](../../src/http-openapi-operating-lots.ts)在`/api/rental/v1/operating-lots`提供列表GET、`:id`详情GET、`:id/commands/:action`POST（register/restructure）和`:id/operations/:operationId?action=...`原收据GET。浏览器[恢复驱动](operating-lot-operation.ts)在发送前保存原引用，unknown或断线只核同一原收据；撤权、范围变化或收据不匹配时不清原键。Pro关闭后仍可在原本人/对象授权下核对原结果，不能借此浏览普通详情或提交新动作。真实页面、业务PostgreSQL 17并发与存量升级需在获准环境另验。
 
 ## 固定组合与成员区间
 
@@ -185,7 +185,7 @@ HTTP公开读口为 `asset-control-types`、`asset-control-options`、`asset-con
 
 [HTTP合同](../../src/http-openapi-fixed-compositions.ts)提供组合列表/详情、`/fixed-composition-members/:kind/:id`成员准备GET、`:id/commands/:action`POST（register/revise/close）及`:id/operations/:operationId?action=...`原收据GET。[原应用](../../src/fixed-composition-application.ts)沿现有幂等事务与收据；[恢复驱动](fixed-composition-operation.ts)在发送前保存本人、空间、原键、目标、动作与修订。unknown仅核原结果，撤权或错误收据不清键；Pro关闭后仍可在当前原对象及成员权限下读取本人原收据，不放行普通读写，也不扩大Core停用的原恢复集合。
 
-需要完整开发数据0.1.9；新增结构见[迁移说明](../../prisma/README.md#固定组合开发数据)。离线源验证不代替真实登录页面、业务MySQL并发或存量升级验收。
+需要当前 PostgreSQL 17 数据0.2.0的完整基线；新增结构见[迁移说明](../../prisma/README.md#固定组合开发数据)。离线源验证不代替真实登录页面、业务PostgreSQL 17并发或存量升级验收。
 
 ## 取得成本依据
 

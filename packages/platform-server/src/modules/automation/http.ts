@@ -114,11 +114,15 @@ export const AUTOMATION_HTTP_OPERATIONS: readonly Operation[] = [
   { method: "POST", path: "/advance", id: "advance", request: "Advance", summary: "推进本租户一轮有界计划与执行" },
   { method: "POST", path: "/retention/prune", id: "prune", request: "Empty", summary: "有限清理90天前已终结记录" }
 ];
-const policy = indexHttpOperations(AUTOMATION_HTTP_OPERATIONS, PLATFORM_AUTOMATION_PATH);
+const indexedAutomationOperations = indexHttpOperations(AUTOMATION_HTTP_OPERATIONS, PLATFORM_AUTOMATION_PATH);
+export function platformAutomationHttpPolicy(method: string, path: string) {
+  const operation = indexedAutomationOperations(method, path);
+  return operation && { ...operation, access: "tenant" as const, permission: PLATFORM_AUTOMATION_PERMISSION };
+}
 export function withPlatformAutomationHttpAccess(previous: RegisteredCoreHttpAccess): RegisteredCoreHttpAccess {
-  return { registered: (method, path, audience) => Boolean(policy(method, path)) || previous.registered(method, path, audience),
+  return { registered: (method, path, audience) => Boolean(platformAutomationHttpPolicy(method, path)) || previous.registered(method, path, audience),
     async authorize(method, path) {
-      if (!policy(method, path)) return previous.authorize(method, path);
+      if (!platformAutomationHttpPolicy(method, path)) return previous.authorize(method, path);
       const identity = getRequestIdentity();
       if (!identity || identity.audience !== "operator" || identity.isSaasAdmin
         || !hasEffectivePermission(identity.permissions ?? [], PLATFORM_AUTOMATION_PERMISSION)) throw new ForbiddenException("需要当前租户自动化管理权限");
@@ -144,7 +148,7 @@ export function createPlatformAutomationOpenApi<T extends { paths: Record<string
     if (result.paths[path][method]) throw new Error("automation_openapi_path_conflict");
     const querySchema = operation.query ? automationOpenApiSchema(AUTOMATION_REQUEST_SCHEMAS[operation.query]) : null;
     result.paths[path][method] = { operationId: `automation_${operation.id}`, summary: operation.summary,
-      tags: ["Automation"], security: [{ bearerAuth: [] }], "x-permissions": [PLATFORM_AUTOMATION_PERMISSION],
+      tags: ["Automation"], security: [{ bearerAuth: [] }], "x-permissions": [PLATFORM_AUTOMATION_PERMISSION], "x-requiredPermissions": [PLATFORM_AUTOMATION_PERMISSION],
       parameters: [...(operation.path.includes(":id") ? [{ name: "id", in: "path", required: true,
         schema: automationOpenApiSchema(operation.path.startsWith("/rules") ? AutomationRuleIdSchema : AutomationExecutionIdSchema) }] : []),
         ...Object.entries(querySchema?.properties ?? {}).map(([name, schema]) => ({ name, in: "query", required: false, schema }))],

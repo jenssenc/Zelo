@@ -5,24 +5,64 @@ import { expectPlanRevision } from "../transport-plans/context";
 import { planConflict, positive, positionAvailability, quantity } from "../transport-plans/rules";
 import type { HandoversContext } from "./ports";
 import { handoverDenied, type HandoversWorkflow } from "./context";
-import { SaveStationTask, StationAction, StationTaskAction, StationTaskProgress, StationTaskSchema, type StationTask } from "./station-contracts";
+import { SaveStationTask, StationAction, StationTaskAction, StationTaskProgress, StationTaskSchema, type StationStay, type StationTask } from "./station-contracts";
 import { checkStationTasks } from "./station-rules";
 import { assertStationNode, assertStationQualifications, assertStationStaff } from "./station-safety";
 import type { HandoverStations } from "./stations";
+import { reverseStationLoadPositionsIn } from "./reverse-station-continuation";
+
+type StationCargoFacts = Awaited<ReturnType<HandoversWorkflow["cargoFacts"]>>;
 
 export class HandoverStationTasks {
   constructor(readonly workflow: HandoversWorkflow, readonly stations: HandoverStations) {}
+
+  /** 沿本次实收的同库位拆合取装车位置。多份存储的货物不能凭一个来源号归入当前作业。 */
+  projectLoadPositionIds(stay: StationStay, facts: Pick<StationCargoFacts, "positions" | "movements">): ReadonlySet<string> {
+    const transfer = stay.projectTransfer;
+    if (!transfer || stay.reverseTransfer || stay.state !== "received" || !stay.handoverId
+      || transfer.receiverEnterpriseId !== stay.operatorEnterpriseId || transfer.receiver.projectId !== transfer.source.projectId) return new Set();
+
+    const positions = new Map(facts.positions.filter(position => "projectId" in position && position.tenantId === stay.tenantId
+      && position.projectId === transfer.receiver.projectId && position.contractId === transfer.receiver.orderId
+      && position.custodianEnterpriseId === stay.operatorEnterpriseId && position.sourceFlowId === transfer.source.flowId
+      && position.receivingFlowId === transfer.receiver.flowId && position.location.kind === "node"
+      && position.location.node.id === stay.node.id && position.location.node.version === stay.node.version)
+      .map(position => [position.id, position.quantity]));
+    const related = new Set(stay.positionIds.filter(id => positions.has(id)));
+    let pending = facts.movements.filter(move => "projectId" in move && move.tenantId === stay.tenantId
+      && move.projectId === transfer.receiver.projectId && move.contractId === transfer.receiver.orderId
+      && move.actorEnterpriseId === stay.operatorEnterpriseId && move.movementType === "restructure" && move.from.length > 0);
+    // 历史仓储行没有拓扑排序保证。只有全部上游位置都已归入本次实收，才消费拆合后的新位置。
+    while (pending.length) {
+      const next = pending.filter(move => {
+        if (!move.from.every(line => related.has(line.positionId))) return true;
+        for (const line of move.to) if (positions.has(line.positionId)) related.add(line.positionId);
+        return false;
+      });
+      if (next.length === pending.length) break;
+      pending = next;
+    }
+    return new Set([...related].filter(id => compare(decimal(positions.get(id)!), exact(0n)) > 0));
+  }
+
   private async source(context: HandoversContext, task: StationTask, revision: boolean, recording = false) {
     const stay = await this.stations.stay(context, task.stayId, task.operatorEnterpriseId);
     if (stay.orderId !== task.orderId || stay.stationId !== task.stationId || stay.enterpriseId !== task.enterpriseId || !["reserved", "received"].includes(stay.state)
-      || JSON.stringify(task.projectTransfer) !== JSON.stringify(stay.projectTransfer)) planConflict("作业须沿本订单同场站及准确接收依据的有效存储任务");
-    const { positions, reservations, holds } = await this.workflow.cargoFacts(context, task.orderId);
+      || JSON.stringify(task.projectTransfer) !== JSON.stringify(stay.projectTransfer)
+      || JSON.stringify(task.reverseTransfer) !== JSON.stringify(stay.reverseTransfer)) planConflict("作业须沿本订单同场站及准确接收依据的有效存储任务");
+    const facts = await this.workflow.cargoFacts(context, task.orderId), { positions, reservations, holds } = facts;
+    const stationPositions = task.process === "load" && stay.projectTransfer ? this.projectLoadPositionIds(stay, facts) : new Set(stay.positionIds);
+    let loadingEnterpriseId = task.operatorEnterpriseId, loadingPositions: ReadonlySet<string> = stationPositions;
     if (task.process === "load") {
       if (!task.outboundWaybillId) planConflict("装车作业须关联原下一段运单");
       const outbound = await this.workflow.waybill(context, task.outboundWaybillId);
-      if (outbound.waybill.orderId !== (stay.projectTransfer?.receiver.orderId ?? task.orderId) || outbound.waybill.operatorEnterpriseId !== task.operatorEnterpriseId || outbound.waybill.state !== "planned"
+      if (stay.reverseTransfer && outbound.reverse) loadingPositions = await reverseStationLoadPositionsIn(context, this.workflow.reverses().reverseExecution, stay, outbound.reverse);
+      loadingEnterpriseId = outbound.waybill.operatorEnterpriseId;
+      if (outbound.waybill.orderId !== (stay.reverseTransfer?.receiver.orderId ?? stay.projectTransfer?.receiver.orderId ?? task.orderId)
+        || !stay.reverseTransfer && loadingEnterpriseId !== task.operatorEnterpriseId || outbound.waybill.state !== "planned"
         || outbound.segment.from.id !== stay.node.id || outbound.segment.from.version !== stay.node.version
-        || stay.projectTransfer && (outbound.project?.project.id !== stay.projectTransfer.receiver.projectId || outbound.project.flow.id !== stay.projectTransfer.receiver.flowId)) planConflict("装车须沿本企业本节点本接收合同已分派运单和原领用预留");
+        || stay.projectTransfer && (outbound.project?.project.id !== stay.projectTransfer.receiver.projectId || outbound.project.flow.id !== stay.projectTransfer.receiver.flowId)
+        || stay.reverseTransfer && (!outbound.reverse || task.lines.some(line => !loadingPositions.has(line.positionId)))) planConflict("装车须沿本企业本节点本接收合同已分派运单和原领用预留");
     } else if (task.outboundWaybillId) planConflict("只有装车任务可关联下一段运单");
     const quality = task.qualityId ? await this.workflow.get(context, "quality", task.qualityId) : null;
     if (task.process === "rework" ? !quality || quality.operatorEnterpriseId !== task.operatorEnterpriseId || quality.state !== "recorded" || quality.evaluation?.outcome === "passed" : quality !== null) planConflict("返工须关联本企业尚未通过的原检验，其他工序不混用检验来源");
@@ -30,14 +70,14 @@ export class HandoverStationTasks {
       const position = positions.find(value => value.id === line.positionId); if (revision) expectPlanRevision(position, line.expectedRevision);
       if (!position || position.unit !== task.unit || position.tenantId !== task.tenantId) handoverDenied("作业货物原位置、计量单位或范围不符");
       if ("projectId" in position) {
-        const transfer = stay.projectTransfer, incoming = task.process === "unload";
+        const transfer = stay.reverseTransfer ?? stay.projectTransfer, incoming = task.process === "unload";
         if (!transfer || position.projectId !== transfer.source.projectId || position.contractId !== (incoming ? transfer.source.orderId : transfer.receiver.orderId)
-          || position.custodianEnterpriseId !== (incoming ? transfer.sourceEnterpriseId : transfer.receiverEnterpriseId)) handoverDenied("作业不属于本次原项目交出或接收保管关系");
+          || position.custodianEnterpriseId !== (incoming ? transfer.sourceEnterpriseId : task.process === "load" ? loadingEnterpriseId : transfer.receiverEnterpriseId)) handoverDenied("作业不属于本次原项目交出或接收保管关系");
       } else if (position.enterpriseId !== task.enterpriseId) handoverDenied("作业货物不属于原单合同企业");
       positive(line.quantity, position.unit);
       if (task.process === "unload") {
         if (position.location.kind !== "waybill" || position.location.waybillId !== stay.waybillId || position.location.phase !== "arrived") planConflict("实际卸货须来自本运单已到达保管量");
-      } else if (position.location.kind !== "node" || position.location.node.id !== stay.node.id || position.location.node.version !== stay.node.version || !stay.positionIds.includes(position.id)) planConflict("站内作业须沿本次已确认实收原位置");
+      } else if (position.location.kind !== "node" || position.location.node.id !== stay.node.id || position.location.node.version !== stay.node.version || !loadingPositions.has(position.id)) planConflict("站内作业须沿本次已确认实收原位置");
       const allowance = positionAvailability(position, reservations, holds);
       const loading = reservations.filter(value => value.state === "reserved" && value.positionId === position.id && value.waybillId === task.outboundWaybillId).reduce((sum, value) => add(sum, decimal(value.quantity)), exact(0n));
       const available = recording || task.process === "unload" ? decimal(position.quantity) : task.process === "rework" ? allowance.frozen : task.process === "load" ? loading : allowance.free;
@@ -86,7 +126,8 @@ export class HandoverStationTasks {
       if (previous && (previous.state !== "draft" || previous.stayId !== stay.id || previous.operatorEnterpriseId !== enterpriseId)) planConflict("只能编辑本企业同份存储的作业草稿");
       const { operationId: _operation, id: _id, expectedRevision: _expected, ...fields } = command;
       const value = StationTaskSchema.parse({ ...fields, ...workflow.stamp(context, previous), enterpriseId: stay.enterpriseId, operatorEnterpriseId: enterpriseId,
-        orderId: stay.orderId, stationId: station.id, stationRevision: station.revision, ...(stay.projectTransfer ? { projectTransfer: stay.projectTransfer } : {}),
+        orderId: stay.orderId, stationId: station.id, stationRevision: station.revision,
+        ...(stay.projectTransfer ? { projectTransfer: stay.projectTransfer } : {}), ...(stay.reverseTransfer ? { reverseTransfer: stay.reverseTransfer } : {}),
         state: "draft", completed: [], occurrences: [], scheduleStatus: "within_window", scheduleIssues: [], safetyReview: null });
       await this.source(context, value, true); await this.dependencies(context, value, false);
       checkStationTasks(station, [], value, workflow.clock());

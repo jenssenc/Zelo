@@ -8,7 +8,7 @@ import { getRequestIdentity, getRequestLocationIds } from "@rental-os/platform-s
 import type { RentalHttpApplications } from "./http-applications";
 import { ASSET_TRANSFER_ACTIONS, type AssetTransferAction, type RentalAssetTransfer, type RentalAssetTransferCommand,
   type RentalAssetTransferReceipt } from "./asset-transfers";
-import { assertAssetTransferAuthority } from "./mysql-asset-transfers";
+import { assertAssetTransferAuthority } from "./postgres-asset-transfers";
 import { assertAssetControlCommand } from "./asset-control-policy";
 interface OriginalTransferReceipt {
   tenantId: string; workspaceId: string; actorUserId: string; targetId: string;

@@ -25,7 +25,7 @@ import { RentalEvidenceFileStorage } from "./file-application-rental-evidence";
 import { RentalStaffUploadObservation } from "./file-application-staff-observation";
 import { RentalEnterprisePaymentProofFileParticipant } from "./file-application-enterprise-payment-proof";
 import { RentalFileApplicationParticipant, RentalStaffFileStorageApplication, isRentalStaffFileBinding, type RentalFileWorkspaceAuthority } from "./file-application-participant";
-import { assertRentalBusinessTenantAccessAfterLock, lockRentalBusinessTenant } from "./mysql-business-fence";
+import { assertRentalBusinessTenantAccessAfterLock, lockRentalBusinessTenant } from "./postgres-business-fence";
 import { ENTERPRISE_PAYMENT_PROOF_SCENE } from "./enterprise-workflows";
 import { RENTAL_EXCHANGE_INSPECTION_MEDIA_SCENE } from "./exchange-inspection-preparation";
 import type { StaffUploadObservationRequest, StaffUploadObservationResponse } from "./staff-upload-observation";
@@ -687,8 +687,8 @@ export class RentalFileStorageApplication<Revision extends FileKnowledgeRevision
     const changed = () => new ConflictException('知识原上传在签发期间已变化');
     await this.businessTransaction(tenantId, async tx => {
       await this.integrations.assertEnabledInTransaction(tx, tenantId, 'file', config.provider, { configRevision: config.revision });
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM file_upload_sessions WHERE tenantId=${tenantId} AND id=${session.id} FOR UPDATE`);
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM FileAsset WHERE tenantId=${tenantId} AND id=${asset.id} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM file_upload_sessions WHERE "tenantId"=${tenantId} AND id=${session.id} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM "FileAsset" WHERE "tenantId"=${tenantId} AND id=${asset.id} FOR UPDATE`);
       const currentConfig = await this.integrations.runtimeConfig('file', tenantId, session.provider as never);
       const readSnapshot = async () => {
         const [currentSession, currentAsset] = await Promise.all([
@@ -731,8 +731,8 @@ export class RentalFileStorageApplication<Revision extends FileKnowledgeRevision
       })) throw changed();
       await this.integrations.assertEnabledInTransaction(tx, tenantId, "file", config.provider,
         { configRevision: config.revision, requireLiveTest: false });
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM file_upload_sessions WHERE tenantId=${tenantId} AND id=${session.id} FOR UPDATE`);
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM FileAsset WHERE tenantId=${tenantId} AND id=${asset.id} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM file_upload_sessions WHERE "tenantId"=${tenantId} AND id=${session.id} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM "FileAsset" WHERE "tenantId"=${tenantId} AND id=${asset.id} FOR UPDATE`);
       const readSnapshot = async () => {
         const [currentSession, currentAsset] = await Promise.all([
           tx.fileUploadSession.findFirst({ where: { id: session.id, tenantId } }),

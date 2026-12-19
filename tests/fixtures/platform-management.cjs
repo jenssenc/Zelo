@@ -141,24 +141,24 @@ function fixture() {
     },
     operationLog: { create: async ({ data }) => { state.logs.push(structuredClone(data)); return {}; } },
     $queryRaw: async (query, ...values) => {
-      const sql = (query.sql ?? query.join("?")).replaceAll(String.fromCharCode(96), "").replace(/\s+/g, " ").trim();
+      const sql = (query.sql ?? query.join("?")).replace(/\s+/g, " ").trim();
       if (Array.isArray(query.values)) values = query.values;
       locks.push({ sql, values });
-      if (sql.includes("FROM Tenant")) return [{ id: values[0], status: "active" }];
-      if (sql.includes("FROM User ")) {
+      if (sql.includes('FROM "Tenant"')) return [{ id: values[0], status: "active" }];
+      if (sql.includes('FROM "User" ')) {
         const user = storedUser(operators[values[0]]);
         return user && user.tenantId === values[1] ? [user] : [];
       }
-      if (sql.includes("FROM auth_sessions")) {
+      if (sql.includes('FROM "auth_sessions"') || sql.includes('FROM auth_sessions')) {
         return [...sessions.values()].filter(value => value.id === values[0] && value.userId === values[1]);
       }
-      if (sql.includes("FROM UserRole ")) return (operators[values[0]]?.roleIds ?? []).map(roleId => ({ roleId }));
-      if (sql.includes("FROM RolePermission ")) return roleFor(values[0]).permissions.map(value => ({ permissionId: value.permission.id }));
-      if (sql.includes("FROM Role ")) {
+      if (sql.includes('FROM "UserRole" ')) return (operators[values[0]]?.roleIds ?? []).map(roleId => ({ roleId }));
+      if (sql.includes('FROM "RolePermission" ')) return roleFor(values[0]).permissions.map(value => ({ permissionId: value.permission.id }));
+      if (sql.includes('FROM "Role" ')) {
         const current = roleFor(values[0]);
         return current && current.tenantId === values[1] ? [{ id: current.id }] : [];
       }
-      if (sql.includes("FROM Permission ")) return [{ id: values[0] }];
+      if (sql.includes('FROM "Permission" ')) return [{ id: values[0] }];
       throw new Error("Unexpected management fixture SQL " + sql);
     }
   };

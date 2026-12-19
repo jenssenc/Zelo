@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { AI_PROPOSAL_DRAFT_VERSION, AI_TOOL_DRAFT_VERSION, type AiProposalPayloadDraft,
   type AiApprovalRecordDraft } from '@rental-os/shared';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import { SharedCustomerRepository } from '@rental-os/rental-core/mysql-customer-master';
+import { SharedCustomerRepository } from '@rental-os/rental-core/postgres-customer-master';
 import { ApprovedProfileRouteAuthority } from '../profile/approved-profile-route.authority';
 import { ApprovedProfileChangeService } from '../profile/approved-profile-change.service';
 import { ApprovedProfileResultUnknownError } from '../profile/approved-profile-change.ports';
@@ -51,7 +51,7 @@ export function composeApprovedProfileApplication(d: ApprovedProfileApplicationD
     }
   };
   const lockCustomer = (tx: Prisma.TransactionClient, actor: { tenantId: string }, customerId: string) =>
-    tx.$queryRaw(prismaRuntime.sql`SELECT id FROM customer_profiles WHERE tenantId = ${actor.tenantId} AND id = ${customerId} FOR UPDATE`);
+    tx.$queryRaw(prismaRuntime.sql`SELECT id FROM customer_profiles WHERE "tenantId" = ${actor.tenantId} AND id = ${customerId} FOR UPDATE`);
   const inReference = async <T>(value: unknown, mode: 'read' | 'write',
     work: (ref: ProfileProposalReference, customerId: string, revalidate: () => Promise<void>) => Promise<T>) => {
     const ref = parse(reference, value), initial = await participant.load(ref, 'read');

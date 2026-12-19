@@ -29,15 +29,15 @@ function receipt(row: StoredReceipt): TextProbeReceipt {
 export class PrismaTextCapabilityEvidenceReader implements AiLiveCapabilityEvidenceVerifier {
   constructor(protected readonly db: TextProbeEvidenceDatabase, protected readonly clock: () => Date = () => new Date()) {}
   protected async readFrom(db: Reader, id: string): Promise<TextProbeReceipt | null> {
-    const rows = await db.$queryRaw<StoredReceipt[]>(prismaRuntime.sql`SELECT id, descriptor, descriptorHash, observation, observationHash
+    const rows = await db.$queryRaw<StoredReceipt[]>(prismaRuntime.sql`SELECT id, descriptor, "descriptorHash", observation, "observationHash"
       FROM ai_text_capability_receipts WHERE id = ${id}`);
     if (rows.length > 1) throw new ModelGatewayError('CONFIG_INVALID');
     return rows.length ? receipt(rows[0]) : null;
   }
   async read(id: string) { return this.readFrom(this.db, id); }
   async find(scopeId: string, operationId: string) {
-    const rows = await this.db.$queryRaw<StoredReceipt[]>(prismaRuntime.sql`SELECT id, descriptor, descriptorHash, observation, observationHash
-      FROM ai_text_capability_receipts WHERE scopeId = ${scopeId} AND operationId = ${operationId}`);
+    const rows = await this.db.$queryRaw<StoredReceipt[]>(prismaRuntime.sql`SELECT id, descriptor, "descriptorHash", observation, "observationHash"
+      FROM ai_text_capability_receipts WHERE "scopeId" = ${scopeId} AND "operationId" = ${operationId}`);
     if (rows.length > 1) throw new ModelGatewayError('CONFIG_INVALID');
     return rows.length ? receipt(rows[0]) : null;
   }

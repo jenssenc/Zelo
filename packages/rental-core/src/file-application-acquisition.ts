@@ -14,10 +14,10 @@ import { getRequestIdentity, runWithRequestIdentity, type RequestIdentity } from
 import { prismaRuntime } from "@rental-os/platform-server/prisma-runtime";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { resolveUserBusinessLocationScope } from "./business-location-scope";
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from "./mysql-business-fence";
-import { assertAcquisitionAuthority } from "./mysql-asset-acquisitions";
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from "./postgres-business-fence";
+import { assertAcquisitionAuthority } from "./postgres-asset-acquisitions";
 import type { RentalFileWorkspaceAuthority } from "./file-application-participant";
-import type { RentalCoreFactRepository } from "./mysql-core-facts";
+import type { RentalCoreFactRepository } from "./postgres-core-facts";
 import { ACQUISITION_EVIDENCE_BINDING as binding, type AcquisitionEvidenceFile, type AcquisitionEvidenceObservation,
   type CreateAcquisitionEvidenceRequest } from "./acquisition-evidence";
 
@@ -61,9 +61,9 @@ export class RentalAcquisitionFileApplication {
         const prior = await database.fileUploadSession.findFirst({ where: { tenantId: actor.tenantId, idempotencyKey: context.request.idempotencyKey } });
         if (!prior) {
           // 凭证父锁串行化新会话；使用当前锁定读，避免权益读取先建立的RR快照漏计并发上传。
-          const files = await database.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM FileAsset WHERE tenantId=${actor.tenantId}
-            AND businessModule=${binding.businessModule} AND businessType=${binding.businessType} AND businessId=${record.id}
-            AND uploadScene=${binding.uploadScene} AND status IN ('active','pending_upload') LIMIT 201 LOCK IN SHARE MODE`);
+          const files = await database.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM "FileAsset" WHERE "tenantId"=${actor.tenantId}
+            AND "businessModule"=${binding.businessModule} AND "businessType"=${binding.businessType} AND "businessId"=${record.id}
+            AND "uploadScene"=${binding.uploadScene} AND status IN ('active','pending_upload') LIMIT 201 FOR SHARE`);
           if (files.length >= 200) throw new ConflictException("本凭证附件已达200份上限");
         }
       }),

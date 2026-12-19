@@ -38,9 +38,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REPOSITORY" = JinPen-G/Zelo
+          test "$GITHUB_REPOSITORY" = jenssenc/Zelo
           test "$GITHUB_REF" = refs/heads/main
-          test "$CALLER_WORKFLOW_REF" = JinPen-G/Zelo/.github/workflows/rental-release-candidate.yml@refs/heads/main
+          test "$CALLER_WORKFLOW_REF" = jenssenc/Zelo/.github/workflows/rental-release-candidate.yml@refs/heads/main
           test "$GITHUB_EVENT_NAME" = push || test "$GITHUB_EVENT_NAME" = workflow_dispatch
           [[ "$ZELO_COMMIT" =~ ^[a-f0-9]{40}$ && "$RENTAL_COMMIT" =~ ^[a-f0-9]{40}$ && "$INPUT_SHA256" =~ ^[a-f0-9]{64}$ ]]
           test "$GITHUB_SHA" = "$ZELO_COMMIT"

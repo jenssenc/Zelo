@@ -6,10 +6,10 @@ import { createHash } from "node:crypto";
 import { sqltag as sql, type Sql } from "@prisma/client/runtime/library";
 import { CoreBindingSchema, CoreScopeReferenceSchema, TenantCoreGrantSchema, isCoreVersionSupported } from "@rental-os/core-contracts";
 import { CoreAccessError, coreBindingScopeKey, type CoreDeploymentAvailability } from "@rental-os/core-host";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { matchableRequestPath } from "@rental-os/platform-server/request-path";
-import { createRentalBusinessTenantFence, hasRentalBusinessTenantFence, type RentalBusinessTenantTransaction } from "./mysql-business-fence";
+import { createRentalBusinessTenantFence, hasRentalBusinessTenantFence, type RentalBusinessTenantTransaction } from "./postgres-business-fence";
 import { RENTAL_CORE_ID, RENTAL_WORKSPACE_CONTAINER_TYPE } from "./core-identity";
 import { RENTAL_DATA_READABLE } from "./data";
 
@@ -91,17 +91,17 @@ export function createRentalPaymentCallbackAccess(input: {
       return deny("支付回调必须使用原租户和原业务事务");
     }
     const tenants = await tx.$queryRaw<Array<{ id: string; status: string }>>(sql`
-      SELECT id, status FROM Tenant WHERE id=${tenantId} LOCK IN SHARE MODE`);
+      SELECT id, status FROM "Tenant" WHERE id=${tenantId} FOR SHARE`);
     if (tenants.length !== 1 || tenants[0].id !== tenantId || tenants[0].status?.toLowerCase() !== "active") {
       return deny("租户冻结后的支付善后政策尚未授权");
     }
     const gates = await tx.$queryRaw<Array<{ tenantId: string; coreId: string }>>(sql`
-      SELECT tenant_id AS tenantId, core_id AS coreId FROM platform_core_access_locks
-      WHERE tenant_id=${tenantId} AND core_id=${RENTAL_CORE_ID} LOCK IN SHARE MODE`);
+      SELECT tenant_id AS "tenantId", core_id AS "coreId" FROM platform_core_access_locks
+      WHERE tenant_id=${tenantId} AND core_id=${RENTAL_CORE_ID} FOR SHARE`);
     if (gates.length !== 1 || gates[0].tenantId !== tenantId || gates[0].coreId !== RENTAL_CORE_ID) return deny("支付回调缺少原 Core 门禁");
     const grants = await tx.$queryRaw<Array<{ state: string; revision: bigint | number; operationId: string }>>(sql`
-      SELECT state, revision, operation_id AS operationId FROM platform_tenant_core_grants
-      WHERE tenant_id=${tenantId} AND core_id=${RENTAL_CORE_ID} LOCK IN SHARE MODE`);
+      SELECT state, revision, operation_id AS "operationId" FROM platform_tenant_core_grants
+      WHERE tenant_id=${tenantId} AND core_id=${RENTAL_CORE_ID} FOR SHARE`);
     const grant = grants.length === 1 ? TenantCoreGrantSchema.safeParse({ ...grants[0],
       revision: Number(grants[0].revision), tenantId, coreId: RENTAL_CORE_ID }) : undefined;
     if (!grant?.success || !["enabled", "disabled"].includes(grant.data.state)) return deny("支付回调缺少已登记的原 Core 授权记录");
@@ -113,9 +113,9 @@ export function createRentalPaymentCallbackAccess(input: {
     const key = coreBindingScopeKey(scope), hash = createHash("sha256").update(key).digest("hex");
     const rows = await tx.$queryRaw<Array<{ bindingId: string; revision: bigint | number; dataVersion: string;
       containerType: string; containerId: string }>>(sql`
-      SELECT binding_id AS bindingId, revision, data_version AS dataVersion,
-        container_type AS containerType, container_id AS containerId FROM platform_core_bindings
-      WHERE tenant_id=${tenantId} AND core_id=${RENTAL_CORE_ID} AND scope_hash=${hash} LOCK IN SHARE MODE`);
+      SELECT binding_id AS "bindingId", revision, data_version AS "dataVersion",
+        container_type AS "containerType", container_id AS "containerId" FROM platform_core_bindings
+      WHERE tenant_id=${tenantId} AND core_id=${RENTAL_CORE_ID} AND scope_hash=${hash} FOR SHARE`);
     const binding = rows.length === 1 ? CoreBindingSchema.safeParse({ coreId: RENTAL_CORE_ID, tenantId,
       bindingId: rows[0].bindingId, revision: Number(rows[0].revision), dataVersion: rows[0].dataVersion,
       container: { type: rows[0].containerType, id: rows[0].containerId } }) : undefined;
@@ -134,7 +134,7 @@ export function createRentalPaymentCallbackAccess(input: {
     // The caller holds its original Order X first; this never introduces a reverse
     // Workspace -> Order lock acquisition into payment/funding participants.
     const workspaces = await tx.$queryRaw<Array<{ id: string; tenantId: string; status: string }>>(sql`
-      SELECT id, tenantId, status FROM business_workspaces WHERE tenantId=${tenantId} AND id=${workspaceId} FOR UPDATE`);
+      SELECT id, "tenantId", status FROM business_workspaces WHERE "tenantId"=${tenantId} AND id=${workspaceId} FOR UPDATE`);
     if (workspaces.length !== 1 || workspaces[0].id !== workspaceId || workspaces[0].tenantId !== tenantId
       || workspaces[0].status?.toLowerCase() !== "active") return deny("支付回调原经营空间不可用");
     await evidence.configuration(tx);
@@ -160,14 +160,14 @@ export function createRentalPaymentCallbackAccess(input: {
         await input.database.$transaction(async tx => {
           await assertParent(tx, subject.tenantId);
           const orders = await tx.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM rental_orders
-            WHERE tenantId=${subject.tenantId} AND workspaceId=${subject.workspaceId} AND id=${subject.orderId} FOR UPDATE`);
+            WHERE "tenantId"=${subject.tenantId} AND "workspaceId"=${subject.workspaceId} AND id=${subject.orderId} FOR UPDATE`);
           if (orders.length !== 1 || orders[0].id !== subject.orderId) return deny("支付回调缺少原订单");
           await assertOperation(tx, subject.tenantId, subject.workspaceId);
           type Original = { id: string; tenantId: string; workspaceId: string; orderId: string; provider: string;
             method: string; currency: string; amount: unknown; merchantOrderNo?: string; merchantRefundNo?: string; paymentIntentId?: string };
           const rows = subject.kind === "payment"
-            ? await tx.$queryRaw<Original[]>(sql`SELECT * FROM rental_payment_intents WHERE tenantId=${subject.tenantId} AND id=${subject.id} FOR UPDATE`)
-            : await tx.$queryRaw<Original[]>(sql`SELECT * FROM rental_payment_refunds WHERE tenantId=${subject.tenantId} AND id=${subject.id} FOR UPDATE`);
+            ? await tx.$queryRaw<Original[]>(sql`SELECT * FROM rental_payment_intents WHERE "tenantId"=${subject.tenantId} AND id=${subject.id} FOR UPDATE`)
+            : await tx.$queryRaw<Original[]>(sql`SELECT * FROM rental_payment_refunds WHERE "tenantId"=${subject.tenantId} AND id=${subject.id} FOR UPDATE`);
           const original = rows.length === 1 ? rows[0] : undefined;
           if (!original || ["id", "tenantId", "workspaceId", "orderId", "provider", "method", "currency"].some(key =>
             original[key as keyof Original] !== subject[key as keyof RentalVerifiedPaymentCallbackSubject])

@@ -1,7 +1,7 @@
 import { Body, Controller, Header, HttpCode, HttpException, Inject, Post, Req } from '@nestjs/common';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { runWithRequestIdentity } from '@rental-os/platform-server/request-identity';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { AI_TEXT_CAPABILITY_HTTP_DRAFT as routes, type AiTextCapabilityHttpErrorDraft,
   type AiTextCapabilityHttpResponsesDraft } from '@rental-os/shared';
 import { TextCapabilityProbeRequestFactory, type TextCapabilityHttpRequest, type TextCapabilityRequest } from './text-capability-probe-request.factory';

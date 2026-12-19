@@ -138,7 +138,7 @@ void (async () => {
     { id: "user-sibling", tenantId: "tenant-a", organizationId: "org-sibling" },
     { id: "user-other-tenant", tenantId: "tenant-b", organizationId: "org-root" }
   ];
-  memoryPlatform.useMysqlDataSource = () => false;
+  memoryPlatform.usePostgresDataSource = () => false;
   memoryPlatform.toUserRow = (user) => user;
   assert.deepEqual(memoryPlatform.listOrganizations("tenant-b", scopedOrganizationUser).map((row) => row.id), ["org-root", "org-child"]);
   assert.deepEqual(memoryPlatform.listUsers("tenant-b", scopedOrganizationUser).map((row) => row.id), ["user-root", "user-child"]);

@@ -8,7 +8,7 @@ const { PlatformRepository } = require('../../apps/api/src/modules/platform/plat
 const { runWithRequestIdentity } = require('../../apps/api/src/common/request-identity');
 const money = value => new Prisma.Decimal(value);
 
-/** Explicit original facts and rollback only; not a MySQL lock/isolations emulator. */
+/** Explicit original facts and rollback only; not a PostgreSQL lock/isolations emulator. */
 function receivableFixture() {
   const tenantId = 'tenant', workspaceId = 'workspace', customerId = 'corporate', orderId = 'order';
   const db = { events: [], rows: [], trace: [], orders: new Map(), registrations: [], intents: [], refunds: [], webhooks: [] };
@@ -68,7 +68,19 @@ function receivableFixture() {
   db.logs = [];
   db.operationLog = { findUnique: async ({ where }) => db.logs.find(row => row.id === where.id) ?? null,
     findFirst: async ({ where }) => db.logs.find(row => row.tenantId === where.tenantId && row.action === where.action
-      && (where.AND ?? []).every(clause => row.detail[clause.detail.path.slice(2)] === clause.detail.equals)) ?? null,
+      && (where.AND ?? []).every(clause => {
+        const filter = clause?.detail, fields = filter?.path;
+        if (!filter || typeof filter !== 'object' || Array.isArray(filter) || !Object.hasOwn(filter, 'path')
+          || !Array.isArray(fields) || !fields.length || !Object.hasOwn(filter, 'equals') || filter.equals === undefined) return false;
+        // PG 字段数组只读取原日志的自有字段，不扩写其它 JSON 查询语义。
+        let value = row.detail;
+        for (const field of fields) {
+          if (typeof field !== 'string' || !field.length || !value || typeof value !== 'object'
+            || Array.isArray(value) || !Object.hasOwn(value, field)) return false;
+          value = value[field];
+        }
+        return value === filter.equals;
+      })) ?? null,
     create: async ({ data }) => { if (db.failOperationLog) throw Error('audit unavailable'); db.logs.push(data); return data; } };
   db.businessWorkspace = { findFirst: async ({ where }) => where.tenantId === tenantId && where.id === workspaceId
     ? { id: workspaceId, runMode: 'production' } : null };
@@ -77,8 +89,8 @@ function receivableFixture() {
   db.$queryRaw = async query => {
     db.trace.push({ sql: query.sql, values: query.values });
     if (db.beforeQuery) await db.beforeQuery(query);
-    if (/FROM Tenant /u.test(query.sql)) {
-      assert.equal(query.sql, 'SELECT id FROM Tenant WHERE id=? LOCK IN SHARE MODE');
+    if (/FROM "Tenant" /u.test(query.sql)) {
+      assert.equal(query.sql, 'SELECT id FROM "Tenant" WHERE id=? FOR SHARE');
       assert.deepEqual(query.values, [tenantId]);
       return [{ id: tenantId }];
     }

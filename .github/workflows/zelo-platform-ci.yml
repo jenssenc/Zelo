@@ -53,22 +53,32 @@ jobs:
       matrix:
         profile: [platform, public-ai]
     services:
-      mysql:
-        image: mysql:8.4@sha256:b3b90af2a6552ae30c266fdb7d5dd55f3afb72404bb78d37fe8a23eb857fd3fb
+      postgres:
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
-          MYSQL_ROOT_PASSWORD: zelo_ci_root_only
-          MYSQL_DATABASE: zelo_platform_ci
-          MYSQL_USER: zelo_ci
-          MYSQL_PASSWORD: zelo_ci_database_only
+          POSTGRES_DB: zelo_platform_ci
+          POSTGRES_USER: zelo_ci
+          POSTGRES_PASSWORD: zelo_ci_database_only
+          TZ: UTC
         ports:
-          - 127.0.0.1:3306:3306
+          - 127.0.0.1:5432:5432
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-cmd="pg_isready -h 127.0.0.1 -U zelo_ci -d zelo_platform_ci"
           --health-interval=5s --health-timeout=3s --health-retries=30
     env:
-      DATABASE_URL: mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_platform_ci?connection_limit=1
+      DATABASE_URL: postgresql://zelo_ci:zelo_ci_database_only@127.0.0.1:5432/zelo_platform_ci?schema=public&connection_limit=1
       CI_DIR: output/.tmp/zelo-platform-ci
       CI_PROFILE: ${{ matrix.profile }}
+      PG17_UPGRADE_PREVIOUS_COMMIT: ${{ vars.PG17_UPGRADE_PREVIOUS_COMMIT }}
+      PG17_UPGRADE_PREVIOUS_TAG: ${{ vars.PG17_UPGRADE_PREVIOUS_TAG }}
+      PG17_UPGRADE_CANDIDATE_COMMIT: ${{ vars.PG17_UPGRADE_CANDIDATE_COMMIT }}
+      PG17_UPGRADE_CANDIDATE_TAG: ${{ vars.PG17_UPGRADE_CANDIDATE_TAG }}
+      PG17_UPGRADE_TOOLS_COMMIT: ${{ vars.PG17_UPGRADE_TOOLS_COMMIT }}
+      PG17_UPGRADE_TOOLS_TAG: ${{ vars.PG17_UPGRADE_TOOLS_TAG }}
+      PG17_UPGRADE_BASE_DATA_VERSION: ${{ vars.PG17_UPGRADE_BASE_DATA_VERSION }}
+      PG17_UPGRADE_BASE_MIGRATION_COUNT: ${{ vars.PG17_UPGRADE_BASE_MIGRATION_COUNT }}
+      PG17_UPGRADE_CURRENT_DATA_VERSION: ${{ vars.PG17_UPGRADE_CURRENT_DATA_VERSION }}
+      PG17_UPGRADE_CURRENT_MIGRATION_COUNT: ${{ vars.PG17_UPGRADE_CURRENT_MIGRATION_COUNT }}
     steps:
       - name: 核手动私有来源验收窗口
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source }}
@@ -81,7 +91,7 @@ jobs:
           set -euo pipefail
           node <<'PRIVATE_WINDOW'
           const e = process.env;
-          if (e.GITHUB_EVENT_NAME !== 'workflow_dispatch' || e.GITHUB_REPOSITORY !== 'JinPen-G/Zelo'
+          if (e.GITHUB_EVENT_NAME !== 'workflow_dispatch' || e.GITHUB_REPOSITORY !== 'jenssenc/Zelo'
             || e.ZP05_REPOSITORY_FORK !== 'false' || !/^refs\/heads\/(main|codex\/productization-distribution)$/.test(e.GITHUB_REF)
             || !/^[a-f0-9]{40}$/.test(e.ZP05_APPROVED_SHA ?? '') || e.GITHUB_SHA !== e.ZP05_APPROVED_SHA
             || e.GITHUB_REF !== e.ZP05_APPROVED_REF) {
@@ -143,6 +153,7 @@ jobs:
           }
           console.log('公开 Git 树的私有材料隔离与三份 AI 源码清单通过');
           NODE
+          node --test tests/pg-v14-cross-boundary-ledger.test.cjs
           if [[ "$CI_PROFILE" == platform ]]; then
             npm ci --workspace @rental-os/core-contracts --include-workspace-root --ignore-scripts \
               --no-audit --no-fund --cache "$task/npm-cache"
@@ -153,7 +164,7 @@ jobs:
             npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$task/npm-cache"
             mkdir "$task/offline"
             (
-              export DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline
+              export DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public
               export AI_OFFLINE_WRITE_ROOT="$task" AI_OFFLINE_AUDIT="$task/offline/audit.log"
               export TEMP="$task/offline" TMP="$task/offline" TMPDIR="$task/offline" XDG_CACHE_HOME="$task/offline"
               node --no-compilation-cache --max-old-space-size=6144 \
@@ -162,9 +173,40 @@ jobs:
                 --commit "$GITHUB_SHA" --out "$task/platform.tgz"
               test ! -e "$AI_OFFLINE_AUDIT"
             )
+            npm --ignore-scripts run build -w @rental-os/core-contracts -w @rental-os/platform-contracts \
+              -w @rental-os/platform-client-contracts -w @rental-os/core-host -w @rental-os/platform-server \
+              -w @rental-os/platform-core-host
+            node node_modules/typescript/bin/tsc -p packages/ai-native-data/tsconfig.json
+            node scripts/prepare-selected-prisma-schema.cjs --mode rental-ai-public --output "$PWD/apps/rental-api/prisma-ci-crm-ai"
+            node node_modules/@prisma/engines/scripts/postinstall.js
+            DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public \
+              node node_modules/prisma/build/index.js generate --schema apps/platform-api/prisma/schema.prisma
+            DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public \
+              node node_modules/prisma/build/index.js generate --schema apps/rental-api/prisma-ci-crm-ai/schema.prisma
+            node scripts/build-selected-prisma.cjs --project apps/platform-api/tsconfig.json --mode platform \
+              --client "$PWD/apps/platform-api/generated/client/index.d.ts"
+            node scripts/build-selected-prisma.cjs --project packages/ai-native-server/tsconfig.json --mode rental-ai \
+              --client "$PWD/apps/rental-api/generated/client/index.d.ts"
+            node scripts/build-selected-prisma.cjs --project packages/crm-core/tsconfig.json --mode rental-ai \
+              --client "$PWD/apps/rental-api/generated/client/index.d.ts"
+            npm --ignore-scripts run build -w @rental-os/crm-api -w @rental-os/multimodal-core -w @rental-os/example-records-core
+            node scripts/build-selected-prisma.cjs --project apps/multimodal-api/tsconfig.json --mode rental-ai \
+              --client "$PWD/apps/rental-api/generated/client/index.d.ts"
+            rm -rf -- apps/rental-api/prisma-ci-crm-ai
+            node --test \
+              packages/core-contracts/test/deployment-targets.test.cjs \
+              packages/core-host/test/deployment-targets.test.cjs \
+              packages/platform-core-host/test/platform-local-leases.test.cjs \
+              packages/platform-core-host/test/platform-collaboration-bridge.test.cjs \
+              packages/platform-core-host/test/platform-bridge-authorities.test.cjs \
+              packages/platform-core-host/test/platform-bridge.test.cjs \
+              apps/crm-api/test/platform-data-bridge.test.cjs \
+              apps/multimodal-api/test/platform-facts-bridge.test.cjs \
+              tests/core-split-db-boundary.test.cjs \
+              tests/core-split-db-fault-isolation.test.cjs
           fi
           tar -tzf "$task/platform.tgz" > "$task/archive.list"
-          if grep -Eq '^(\./)?(assets|\.impeccable)(/|$)|(^|/)(docs|node_modules|output|deepseek-harness-clone|deepseek-harness-original|primefold-clone)(/|$)|^(apps/(api|rental-api|rental-admin|crm-api|crm-admin|example-multi-core-api|example-multi-core-admin|tenant-website|enterprise-portal|miniprogram|staff-miniprogram|website|website-next)|packages/(rental-core|rental-mcp-host|rental-ai-adapters|rental-legacy-ai-admin|rental-legacy-ai-data|rental-legacy-ai-server|crm-core|shared|web-client))(/|$)' "$task/archive.list"; then
+          if grep -Eq '^(\./)?(assets|\.impeccable)(/|$)|(^|/)(docs|node_modules|output|deepseek-harness-clone|deepseek-harness-original|primefold-clone)(/|$)|^(apps/(api|rental-api|rental-admin|crm-api|crm-admin|multimodal-api|multimodal-admin|multimodal-web|example-multi-core-api|example-multi-core-admin|tenant-website|enterprise-portal|miniprogram|staff-miniprogram|website|website-next)|packages/(rental-core|rental-mcp-host|rental-ai-adapters|rental-legacy-ai-admin|rental-legacy-ai-data|rental-legacy-ai-server|crm-core|multimodal-core|shared|web-client))(/|$)' "$task/archive.list"; then
             echo '底座归档含私有资料或业务实现' >&2
             exit 1
           fi
@@ -174,9 +216,9 @@ jobs:
         working-directory: ${{ env.CI_DIR }}/platform
         shell: bash
         env:
-          ZP05_REAL_PRIVATE_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'JinPen-G/Zelo' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && 'true' || 'false' }}
-          ZP05_TOKEN_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'JinPen-G/Zelo' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && secrets.ZP05_PRIVATE_SOURCE_TOKEN || '' }}
-          ZP05_ACCEPTANCE_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'JinPen-G/Zelo' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && secrets.ZP05_PRIVATE_ACCEPTANCE || '' }}
+          ZP05_REAL_PRIVATE_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'jenssenc/Zelo' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && 'true' || 'false' }}
+          ZP05_TOKEN_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'jenssenc/Zelo' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && secrets.ZP05_PRIVATE_SOURCE_TOKEN || '' }}
+          ZP05_ACCEPTANCE_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.zp05_private_source && matrix.profile == 'public-ai' && github.repository == 'jenssenc/Zelo' && github.event.repository.fork == false && github.ref == vars.ZP05_APPROVED_REF && github.sha == vars.ZP05_APPROVED_SHA && secrets.ZP05_PRIVATE_ACCEPTANCE || '' }}
         run: |
           set -euo pipefail
           # 真实资料只交给下方验收进程，构建、API/Web、Chrome 均不继承它们。
@@ -226,7 +268,7 @@ jobs:
             const unknown = invoke('status'); assert.equal(unknown.code, 1); assert.equal(unknown.value.state, 'incompatible');
             assert.equal(invoke('migrate', ['--approve', unknown.value.migrationApproval]).value.status, 'refused');
             assert.equal(invoke('initialize').value.status, 'refused');
-            const objects = await db.$queryRaw`SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()`;
+            const objects = await db.$queryRaw`SELECT c.relname AS "name" FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relkind='r' ORDER BY c.relname`;
             assert.deepEqual(objects, [{ name: 'zp01_unknown_probe' }], '未知旧库拒绝不得添加迁移账或账号表');
             console.log('A01：未批准迁移与无原账旧库均拒绝，未产生初始化或迁移写入');
           } finally {
@@ -307,7 +349,7 @@ jobs:
           const me = await body('/api/auth/session-context', { headers: { Authorization: `Bearer ${session.accessToken}` } });
           assert.equal(me.tenant.tenantCode, 'platform');
           assert.equal(me.user.account, 'admin');
-          console.log('零 Core：独立 MySQL 迁移、公共后台产物、代理、登录及真实会话通过');
+          console.log('零 Core：独立 PostgreSQL 17 迁移、公共后台产物、代理、登录及真实会话通过');
           if (process.env.CI_PROFILE === 'public-ai') {
             const json = { 'Content-Type': 'application/json' };
             const changed = await body('/api/auth/change-password', { method: 'POST',
@@ -335,7 +377,7 @@ jobs:
             const revoked = await saveSource({ expectedRevision: rotated.revision, enabled: false, repositories, revokeToken: true });
             assert.equal(revoked.enabled, false); assert.equal(revoked.credentialConfigured, false);
             assert.deepEqual(await body(sourcePath, { headers }), revoked);
-            console.log('私有来源：原 SaaS HTTP、独占 MySQL 加密配置、轮换/撤销与脱敏回读通过；未访问真实私有源');
+            console.log('私有来源：原 SaaS HTTP、独占 PostgreSQL 17 加密配置、轮换/撤销与脱敏回读通过；未访问真实私有源');
             const task = resolve(process.env.GITHUB_WORKSPACE, process.env.CI_DIR), installation = join(task, 'distribution');
             const require = createRequire(process.cwd() + '/package.json'), sourceRequire = createRequire(join(task, 'source/package.json'));
             const contracts = require('@rental-os/core-contracts');
@@ -348,7 +390,7 @@ jobs:
             const { GitHubCoreReleasePinSchema, GitHubPrivateTokenSchema } = require('@rental-os/core-contracts/github');
             const { z } = require('zod');
             const acceptance = realPrivateSource ? z.object({ format: z.literal('zp05-private-source-acceptance-1'),
-              workflow: z.object({ repository: z.literal('JinPen-G/Zelo'), ref: z.literal(process.env.GITHUB_REF), commit: z.literal(process.env.GITHUB_SHA) }).strict(),
+              workflow: z.object({ repository: z.literal('jenssenc/Zelo'), ref: z.literal(process.env.GITHUB_REF), commit: z.literal(process.env.GITHUB_SHA) }).strict(),
               release: GitHubCoreReleasePinSchema.refine(pin => pin.visibility === 'private' && pin.coreId === 'example-tickets' && pin.version === '0.1.6'),
               deployment: z.object({ executorId: z.literal('ci-local-install'), approvalReference: z.string().min(1).max(100).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/) }).strict()
             }).strict().parse(JSON.parse(acceptanceJson)) : undefined;
@@ -360,7 +402,7 @@ jobs:
             const { composePlatformCorePackageAssembly } = require('@rental-os/platform-core-host/core-package-assembly');
             const { createEmptyCoreCatalogue } = require('@rental-os/platform-core-host');
             const { createPlatformCorePackageAudit } = require('@rental-os/platform-core-host/core-package-audit');
-            const { createMysqlCoreDeploymentObservation } = require('@rental-os/core-host/mysql-deployment');
+            const { createPostgresCoreDeploymentObservation } = require('@rental-os/core-host/postgres-deployment');
             const { createPublicPlatformDataPlan } = require('./apps/platform-api/dist/platform-data.js');
             const { runWithRequestIdentity } = require('@rental-os/platform-server/request-identity');
             const { PlatformIdentityRepository } = require('@rental-os/platform-server/identity');
@@ -387,7 +429,7 @@ jobs:
             writeFileSync(activeFile, JSON.stringify(base), { flag: 'wx' });
             const snapshot = async transaction => { const lock = read(activeFile); return { lock,
               installed: { platform: lock.platform, cores: lock.cores },
-              data: await createMysqlCoreDeploymentObservation({ database: transaction, platform: platformData, cores: [] }).read() }; };
+              data: await createPostgresCoreDeploymentObservation({ database: transaction, platform: platformData, cores: [] }).read() }; };
             let submissions = 0, rejectSubmission = true, redirected = 0;
             const fetcher = realPrivateSource ? async (url, options) => {
               const target = new URL(url), authorization = new Headers(options?.headers).get('authorization');
@@ -625,7 +667,7 @@ jobs:
               if [[ -f "$CI_UPGRADE_ROOT/database.created" ]]; then
                 if ! node - "$task/platform" <<'DROP_HISTORY'
           const { PrismaClient } = require(process.argv[2] + '/apps/platform-api/generated/client');
-          const db = new PrismaClient({ datasourceUrl: 'mysql://root:zelo_ci_root_only@127.0.0.1:3306/mysql' });
+          const db = new PrismaClient({ datasourceUrl: 'postgresql://zelo_ci:zelo_ci_database_only@127.0.0.1:5432/postgres?schema=public' });
           (async () => { try { await db.$executeRawUnsafe('DROP DATABASE IF EXISTS zelo_platform_upgrade_ci'); }
             finally { await db.$disconnect(); } })().catch(() => { console.error('独占历史升级库清理失败'); process.exitCode = 1; });
           DROP_HISTORY
@@ -639,11 +681,31 @@ jobs:
             }
             trap cleanup_upgrade EXIT
             mkdir -p "$CI_UPGRADE_ROOT/storage/archives" "$CI_UPGRADE_ROOT/storage/candidates"
-            # tools 为已核的 0.1.9 数据来源；不能用当前新增迁移的源码冒充同数据桥接目标。
-            for pair in previous:016086943419e3462fc7763a856f97de6d32b279 candidate:f3bfce5800ea971af6148e843f1e63437d5fa94a tools:d27034d3665b6660303510f87d4fb06477fcc0e0; do
-              label="${pair%%:*}" commit="${pair#*:}"
-              git -C "$task/source" fetch --no-tags --depth=1 origin "$commit"
-              test "$(git -C "$task/source" rev-parse "$commit^{commit}")" = "$commit"
+            # 首个 PG17 正式 Release 尚未核定时此门禁失败；当前开发 SHA 不作为发行起点。
+            node <<'PG_BASELINE_GATE'
+          const assert = require('node:assert/strict'), e = process.env;
+          for (const label of ['PREVIOUS', 'CANDIDATE', 'TOOLS']) {
+            assert.match(e['PG17_UPGRADE_' + label + '_COMMIT'] ?? '', /^[a-f0-9]{40}$/u, '待核：缺少固定 PG17 升级源码');
+            assert.match(e['PG17_UPGRADE_' + label + '_TAG'] ?? '', /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/u, '待核：缺少 PG17 正式发行 Tag');
+          }
+          for (const kind of ['BASE', 'CURRENT']) {
+            assert.match(e['PG17_UPGRADE_' + kind + '_DATA_VERSION'] ?? '', /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/u, '待核：缺少 PG17 数据版本');
+            assert.match(e['PG17_UPGRADE_' + kind + '_MIGRATION_COUNT'] ?? '', /^[1-9][0-9]{0,4}$/u, '待核：缺少 PG17 原迁移数量');
+          }
+          PG_BASELINE_GATE
+            for label in previous candidate tools; do
+              key="PG17_UPGRADE_${label^^}_COMMIT" commit="${!key}"
+              tag_key="PG17_UPGRADE_${label^^}_TAG" tag="${!tag_key}"
+              git -C "$task/source" fetch --no-tags --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+              test "$(git -C "$task/source" rev-parse "refs/tags/$tag^{commit}")" = "$commit"
+              curl -fsSL --proto '=https' --max-time 30 "https://api.github.com/repos/jenssenc/Zelo/releases/tags/$tag" -o "$CI_UPGRADE_ROOT/$label.release.json"
+              node - "$CI_UPGRADE_ROOT/$label.release.json" "$tag" "$task/source" "$commit" <<'PG_RELEASE_GATE'
+          const assert = require('node:assert/strict'), fs = require('node:fs'), { execFileSync } = require('node:child_process');
+          const [file, tag, source, commit] = process.argv.slice(2), release = JSON.parse(fs.readFileSync(file));
+          assert.equal(release.tag_name, tag); assert.equal(release.draft, false); assert.equal(release.prerelease, false);
+          const schema = execFileSync('git', ['-C', source, 'show', commit + ':apps/platform-api/prisma/schema.prisma'], { encoding: 'utf8' });
+          assert.equal(/datasource\s+\w+\s*\{[\s\S]*?\bprovider\s*=\s*"([^"]+)"/u.exec(schema)?.[1], 'postgresql', '跨引擎不得原地 migrate deploy');
+          PG_RELEASE_GATE
               node "$task/source/packages/core-contracts/dist/export-platform.js" --repo "$task/source" \
                 --repository https://github.com/JinPen-G/Nativark --commit "$commit" \
                 --out "$CI_UPGRADE_ROOT/storage/archives/$label.tgz" > "$CI_UPGRADE_ROOT/$label.source.json"
@@ -663,17 +725,17 @@ jobs:
           import { writeFileSync } from 'node:fs';
           import { join } from 'node:path';
           const { PrismaClient } = createRequire(process.cwd() + '/package.json')('./apps/platform-api/generated/client');
-          const db = new PrismaClient({ datasourceUrl: 'mysql://root:zelo_ci_root_only@127.0.0.1:3306/mysql' });
+          const db = new PrismaClient({ datasourceUrl: 'postgresql://zelo_ci:zelo_ci_database_only@127.0.0.1:5432/postgres?schema=public' });
           try {
-            const existing = await db.$queryRaw`SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'zelo_platform_upgrade_ci'`;
+            const existing = await db.$queryRaw`SELECT datname FROM pg_catalog.pg_database WHERE datname = 'zelo_platform_upgrade_ci'`;
             assert.equal(existing.length, 0, '历史升级库须由本 job 独占新建');
             writeFileSync(join(process.env.CI_UPGRADE_ROOT, 'database.created'), 'owned-by-current-job', { flag: 'wx' });
             await db.$executeRawUnsafe('CREATE DATABASE zelo_platform_upgrade_ci');
-            await db.$executeRawUnsafe("GRANT ALL ON zelo_platform_upgrade_ci.* TO 'zelo_ci'@'%'");
+            await db.$executeRawUnsafe("GRANT ALL PRIVILEGES ON DATABASE zelo_platform_upgrade_ci TO zelo_ci");
           } finally { await db.$disconnect(); }
           CREATE_HISTORY
             export CI_CURRENT_DATABASE_URL="$DATABASE_URL"
-            export DATABASE_URL='mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_platform_upgrade_ci?connection_limit=1'
+            export DATABASE_URL='postgresql://zelo_ci:zelo_ci_database_only@127.0.0.1:5432/zelo_platform_upgrade_ci?schema=public&connection_limit=1'
             (
               cd "$CI_UPGRADE_ROOT/previous"
               npm run db:migrate:deploy
@@ -694,7 +756,7 @@ jobs:
           const read = file => JSON.parse(readFileSync(file, 'utf8'));
           const write = (file, value) => writeFileSync(file, JSON.stringify(value) + '\n', { flag: 'wx' });
           const releases = new Map();
-          for (const [label, version] of [['previous', '0.2.1'], ['candidate', '0.2.2'], ['tools', '0.3.0']]) {
+          for (const [label, version] of [['previous', process.env.PG17_UPGRADE_PREVIOUS_TAG.slice(1)], ['candidate', process.env.PG17_UPGRADE_CANDIDATE_TAG.slice(1)], ['tools', process.env.PG17_UPGRADE_TOOLS_TAG.slice(1)]]) {
             const source = read(join(root, label + '.source.json'));
             assert.equal(source.version, version);
             const data = require(join(root, label, 'apps/platform-api/dist/platform-data.js')).createPublicPlatformDataPlan().data;
@@ -703,11 +765,12 @@ jobs:
             releases.set(label, release);
             write(join(root, label + '.lock.json'), api.CoreDeploymentLockSchema.parse({ lockVersion: 1, platform: release, cores: [] }));
           }
+          assert(api.compareCoreReleaseVersions(releases.get('previous').versions.platform, releases.get('candidate').versions.platform) < 0, 'PG17 兼容程序升级须使用严格前进版本');
           assert(isDeepStrictEqual(releases.get('previous').data, releases.get('candidate').data), '本次程序升级不得改变迁移链');
           assert(isDeepStrictEqual(releases.get('candidate').data, releases.get('tools').data), '固定工具桥接须保持原数据合同');
-          assert.equal(releases.get('previous').data.version, '0.1.9'); assert.equal(releases.get('previous').data.migrations.length, 14);
+          assert.equal(releases.get('previous').data.version, process.env.PG17_UPGRADE_BASE_DATA_VERSION); assert.equal(releases.get('previous').data.migrations.length, Number(process.env.PG17_UPGRADE_BASE_MIGRATION_COUNT));
           const toolsSource = read(join(root, 'tools.source.json')), toolsVersion = releases.get('tools').versions.platform;
-          assert(api.compareCoreReleaseVersions(toolsVersion, '0.2.2') > 0, '含新入口的发行必须使用严格前进版本');
+          assert(api.compareCoreReleaseVersions(toolsVersion, releases.get('candidate').versions.platform) > 0, '含新入口的发行必须使用严格前进版本');
           const toolsArchive = join(root, 'storage/archives/tools.tgz');
           assert.equal(root, join(process.env.GITHUB_WORKSPACE, process.env.CI_DIR, 'upgrade'));
           assert.equal(new URL(process.env.DATABASE_URL).pathname, '/zelo_platform_upgrade_ci');
@@ -718,7 +781,7 @@ jobs:
             sha256: createHash('sha256').update(readFileSync(currentArchive)).digest('hex'),
             data: require('./apps/platform-api/dist/platform-data.js').createPublicPlatformDataPlan().data,
             versions: { platform: read('package.json').version, contract: api.CORE_CONTRACT_VERSION, node: process.versions.node, capabilities: {} } });
-          assert.equal(currentRelease.data.version, '0.1.14'); assert.equal(currentRelease.data.migrations.length, 19);
+          assert.equal(currentRelease.data.version, process.env.PG17_UPGRADE_CURRENT_DATA_VERSION); assert.equal(currentRelease.data.migrations.length, Number(process.env.PG17_UPGRADE_CURRENT_MIGRATION_COUNT));
           assert(!isDeepStrictEqual(currentRelease.data, releases.get('candidate').data), '当前数据变化不能当同数据恢复');
           releases.set('current', currentRelease);
           write(join(root, 'current.lock.json'), api.CoreDeploymentLockSchema.parse({ lockVersion: 1, platform: currentRelease, cores: [] }));
@@ -785,11 +848,11 @@ jobs:
             await saved.body.cancel();
             stage = 'current-and-candidate';
             const current = await cli(['status']); if (current.code) console.error(current.value); assert.equal(current.code, 0);
-            assert.equal(current.value.current.platform.current.version, '0.2.1');
+            assert.equal(current.value.current.platform.current.version, releases.get('previous').versions.platform);
             const plan = await cli(['plan', '--kind', 'platform', '--reference', 'candidate']);
             if (plan.code) console.error(plan.value);
             assert.equal(plan.code, 0); assert.equal(plan.value.status, 'candidate'); assert.equal(plan.value.migrations.length, 0);
-            assert.equal(plan.value.candidate.platform.version, '0.2.2');
+            assert.equal(plan.value.candidate.platform.version, releases.get('candidate').versions.platform);
             const sha256 = plan.value.sha256;
             stage = 'lost-preparation-response';
             // 转发至真实原宿主，等其提交原候选后断开客户端；不合成业务成功响应。
@@ -822,13 +885,13 @@ jobs:
             stage = 'compatible-runtime-switch';
             await stop(); await start('candidate');
             const updated = await cli(['status']); assert.equal(updated.code, 0);
-            assert.equal(updated.value.current.platform.current.version, '0.2.2');
+            assert.equal(updated.value.current.platform.current.version, releases.get('candidate').versions.platform);
             const afterReceipt = await cli(['receipt', '--sha256', sha256]);
             assert.equal(afterReceipt.code, 0); assert.equal(afterReceipt.value.preparedAt, preparedAt);
             session = (await request('auth/login', { tenantCode: 'platform', account: 'admin', password }, null)).accessToken;
             assert.equal((await request('platform/security-baseline')).masking.email, true);
             assert(isDeepStrictEqual(before, await snapshot()), '兼容程序升级须保留配置、角色授权、原迁移和初始化/准备记录');
-            console.log('A01：固定 0.2.1 → 0.2.2 兼容程序升级、真实准备失应答、重启原摘要恢复及配置/授权/迁移保留通过');
+            console.log('A01：固定 PG17 正式发行间的兼容程序升级、真实准备失应答、重启原摘要恢复及配置/授权/迁移保留通过');
             stage = 'changed-data-bridge-refusal';
             const dataRefusal = await cli(['bridge', '--profile', 'platform', '--lock', join(root, 'current.lock.json'),
               '--platform-package', currentArchive, '--previous-lock', join(root, 'candidate.lock.json'),
@@ -857,7 +920,7 @@ jobs:
             assert(isDeepStrictEqual(before, await snapshot()), '桥接不得重置配置/授权/原账或重复初始化');
             stage = 'unchanged-data-application-restore';
             await stop(); await start('candidate');
-            assert.equal((await cli(['status'])).value.current.platform.current.version, '0.2.2');
+            assert.equal((await cli(['status'])).value.current.platform.current.version, releases.get('candidate').versions.platform);
             session = (await request('auth/login', { tenantCode: 'platform', account: 'admin', password }, null)).accessToken;
             assert.equal((await request('platform/security-baseline')).masking.email, true);
             assert(isDeepStrictEqual(before, await snapshot()), '同数据应用恢复不得修改原账或权限');
@@ -865,7 +928,7 @@ jobs:
             assert.equal((await cli(['status'])).value.current.platform.current.version, toolsVersion);
             assert.equal((await cli(['receipt', '--sha256', sha256])).value.preparedAt, preparedAt);
             console.log('A01：含新工具归档的只读桥接、真实运行切换与同数据应用恢复通过；候选来源：' + toolsSource.source.commit);
-            console.log('当前 0.1.14/19迁移新装与历史 0.1.9/14迁移库独立；含数据变化的当前候选被同数据bridge拒绝，未向历史库派发新迁移');
+            console.log('当前 PG17 新装与已核 PG17 升级基线库独立；含数据变化的当前候选被同数据bridge拒绝，未向历史库派发新迁移');
           } catch { console.error('A01 兼容升级未完成，阶段：' + stage); process.exitCode = 1; }
           finally {
             if (proxy) { proxy.closeAllConnections(); await new Promise(resolve => proxy.close(resolve)); }
@@ -880,8 +943,9 @@ jobs:
         working-directory: ${{ env.CI_DIR }}/source
         shell: bash
         env:
-          CORE_AI_PLATFORM_COMMIT: 5a6bbbf7593414a122a060018cb1abd87f1c20bf
-          CORE_AI_RENTAL_COMMIT: 7fec0e1a4fcd681425b11d58c47a82f37e79f561
+          CORE_AI_PLATFORM_COMMIT: ${{ vars.PG17_CORE_AI_PLATFORM_COMMIT }}
+          CORE_AI_RENTAL_COMMIT: ${{ vars.PG17_CORE_AI_RENTAL_COMMIT }}
+          CORE_AI_MIGRATION_COUNT: ${{ vars.PG17_CORE_AI_MIGRATION_COUNT }}
         run: |
           set -euo pipefail
           task="$GITHUB_WORKSPACE/$CI_DIR"
@@ -894,7 +958,7 @@ jobs:
             if [[ -f "$CORE_AI_ROOT/database.created" ]]; then
               if ! node - "$task/platform" <<'DROP'
           const { PrismaClient } = require(process.argv[2] + '/apps/platform-api/generated/client');
-          const db = new PrismaClient({ datasourceUrl: 'mysql://root:zelo_ci_root_only@127.0.0.1:3306/mysql' });
+          const db = new PrismaClient({ datasourceUrl: 'postgresql://zelo_ci:zelo_ci_database_only@127.0.0.1:5432/postgres?schema=public' });
           (async () => { try { await db.$executeRawUnsafe('DROP DATABASE zelo_platform_core_ai_ci'); }
             finally { await db.$disconnect(); } })().catch(() => { console.error('独占组合库清理失败'); process.exitCode = 1; });
           DROP
@@ -908,15 +972,25 @@ jobs:
           }
           trap cleanup_core_ai EXIT
           mkdir -p "$CORE_AI_ROOT/rental" "$CORE_AI_ROOT/offline" "$CORE_AI_ROOT/storage/archives"
+          [[ "$CORE_AI_PLATFORM_COMMIT" =~ ^[a-f0-9]{40}$ && "$CORE_AI_RENTAL_COMMIT" =~ ^[a-f0-9]{40}$ ]] || { echo '待核：缺少固定 PG17 双仓组合源码' >&2; exit 1; }
+          [[ "$CORE_AI_MIGRATION_COUNT" =~ ^[1-9][0-9]{0,4}$ ]] || { echo '待核：缺少 PG17 双仓原迁移数量' >&2; exit 1; }
           git fetch --no-tags --depth=1 origin "$CORE_AI_PLATFORM_COMMIT"
           test "$(git rev-parse "$CORE_AI_PLATFORM_COMMIT^{commit}")" = "$CORE_AI_PLATFORM_COMMIT"
           git -C "$CORE_AI_ROOT/rental" init --quiet
-          git -C "$CORE_AI_ROOT/rental" remote add origin https://github.com/JinPen-G/Zelo-rental-core.git
+          git -C "$CORE_AI_ROOT/rental" remote add origin https://github.com/jenssenc/Zelo-rental-core.git
           git -C "$CORE_AI_ROOT/rental" fetch --no-tags --depth=1 origin "$CORE_AI_RENTAL_COMMIT"
           git -C "$CORE_AI_ROOT/rental" checkout --detach FETCH_HEAD
           test "$(git -C "$CORE_AI_ROOT/rental" rev-parse HEAD)" = "$CORE_AI_RENTAL_COMMIT"
+          node - "$PWD" "$CORE_AI_PLATFORM_COMMIT" "$CORE_AI_ROOT/rental" "$CORE_AI_RENTAL_COMMIT" <<'PG_SOURCE_GATE'
+          const assert = require('node:assert/strict'), { execFileSync } = require('node:child_process');
+          const [platform, platformCommit, rental, rentalCommit] = process.argv.slice(2);
+          for (const [directory, commit, file] of [[platform, platformCommit, 'apps/platform-api/prisma/schema.prisma'], [rental, rentalCommit, 'prisma/schema.prisma']]) {
+            const schema = execFileSync('git', ['-C', directory, 'show', commit + ':' + file], { encoding: 'utf8' });
+            assert.equal(/datasource\s+\w+\s*\{[\s\S]*?\bprovider\s*=\s*"([^"]+)"/u.exec(schema)?.[1], 'postgresql', '跨引擎不得原地 migrate deploy');
+          }
+          PG_SOURCE_GATE
           (
-            export DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline
+            export DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public
             export AI_OFFLINE_WRITE_ROOT="$CORE_AI_ROOT" AI_OFFLINE_AUDIT="$CORE_AI_ROOT/offline/audit.log"
             export TEMP="$CORE_AI_ROOT/offline" TMP="$CORE_AI_ROOT/offline" TMPDIR="$CORE_AI_ROOT/offline" XDG_CACHE_HOME="$CORE_AI_ROOT/offline"
             node --no-compilation-cache --max-old-space-size=6144 --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs \
@@ -932,7 +1006,7 @@ jobs:
             npm ci --include=dev --ignore-scripts --no-audit --no-fund --cache "$task/npm-cache"
           )
           (
-            export DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline
+            export DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public
             export AI_OFFLINE_WRITE_ROOT="$CORE_AI_ROOT" AI_OFFLINE_AUDIT="$CORE_AI_ROOT/offline/audit.log"
             export TEMP="$CORE_AI_ROOT/offline" TMP="$CORE_AI_ROOT/offline" TMPDIR="$CORE_AI_ROOT/offline" XDG_CACHE_HOME="$CORE_AI_ROOT/offline"
             node --no-compilation-cache --max-old-space-size=6144 --require ./tests/fixtures/ai-native/prisma-offline-preload.cjs \
@@ -951,7 +1025,7 @@ jobs:
           node node_modules/prisma/build/index.js generate --schema apps/platform-api/prisma/schema.prisma
           node node_modules/prisma/build/index.js generate --schema apps/rental-api/prisma-deployment/schema.prisma
           node verify-runtime.cjs
-          export DATABASE_URL='mysql://zelo_ci:zelo_ci_database_only@127.0.0.1:3306/zelo_platform_core_ai_ci?connection_limit=2'
+          export DATABASE_URL='postgresql://zelo_ci:zelo_ci_database_only@127.0.0.1:5432/zelo_platform_core_ai_ci?schema=public&connection_limit=2'
           export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)" SEED_PLATFORM_PASSWORD="ZeloCoreCi9-$(openssl rand -hex 12)"
           export API_PORT=3093 RENTAL_AI_MODE=enabled DATABASE_CONNECT_ON_START=true
           export RENTAL_DEPLOYMENT_LOCK="$PWD/apps/rental-api/prisma-deployment/core.deployment.lock.json"
@@ -968,7 +1042,7 @@ jobs:
           assert.equal(lock.lockVersion, 2); assert.equal(lock.postCapability.length, 1);
           assert.equal(lock.base.platform.source.commit, process.env.CORE_AI_PLATFORM_COMMIT);
           assert.equal(lock.base.cores[0].manifest.source.commit, process.env.CORE_AI_RENTAL_COMMIT);
-          assert.equal(fs.readdirSync('apps/rental-api/prisma-deployment/migrations').filter(name => name !== 'migration_lock.toml').length, 18);
+          assert.equal(fs.readdirSync('apps/rental-api/prisma-deployment/migrations').filter(name => name !== 'migration_lock.toml').length, Number(process.env.CORE_AI_MIGRATION_COUNT));
           const modules = context.platformBuild.projects.map(item => item.project.replace('/tsconfig.json', ''));
           const input = { directory: root, lock, receiptFile: 'rental-host.context.json', deploymentLockFile: lockFile,
             runtimeDirectories: new Map(modules.map(item => [item, path.join(root, item)])),
@@ -1005,10 +1079,10 @@ jobs:
           EVIDENCE
           node - "$task/platform" <<'CREATE'
           const { PrismaClient } = require(process.argv[2] + '/apps/platform-api/generated/client');
-          const db = new PrismaClient({ datasourceUrl: 'mysql://root:zelo_ci_root_only@127.0.0.1:3306/mysql' });
+          const db = new PrismaClient({ datasourceUrl: 'postgresql://zelo_ci:zelo_ci_database_only@127.0.0.1:5432/postgres?schema=public' });
           (async () => { try { await db.$executeRawUnsafe('CREATE DATABASE zelo_platform_core_ai_ci');
             require('node:fs').writeFileSync(process.env.CORE_AI_ROOT + '/database.created', 'created-by-this-step\n', { flag: 'wx' });
-            await db.$executeRawUnsafe("GRANT ALL PRIVILEGES ON zelo_platform_core_ai_ci.* TO 'zelo_ci'@'%'"); }
+            await db.$executeRawUnsafe("GRANT ALL PRIVILEGES ON DATABASE zelo_platform_core_ai_ci TO zelo_ci"); }
             finally { await db.$disconnect(); } })().catch(() => { console.error('独占组合库准备失败'); process.exitCode = 1; });
           CREATE
           node node_modules/prisma/build/index.js migrate deploy --schema apps/rental-api/prisma-deployment/schema.prisma
@@ -1056,7 +1130,7 @@ jobs:
                 issues: report.runtime.phasedInstallation?.issues, reason: report.runtime.phasedInstallation?.reason });
               assert.equal(checked.status, expected);
               assert.equal(report.database.checked, true); assert.equal(report.database.state, 'ready');
-              assert.equal(report.database.applied, 18); assert.equal(report.database.pending, 0);
+              assert.equal(report.database.applied, Number(process.env.CORE_AI_MIGRATION_COUNT)); assert.equal(report.database.pending, 0);
               assert.equal(report.runtime.phasedInstallation.runtimeIdentityVerified, true);
               assert.equal(report.runtime.phasedInstallation.preparation, 'prepared');
               assert.equal(report.nextSteps.steps.find(item => item.id === 'phased-preparation').state, 'prepared');
@@ -1089,7 +1163,7 @@ jobs:
                 ledger: await database.$queryRawUnsafe('SELECT id,migration_name,checksum,finished_at,rolled_back_at,applied_steps_count FROM _prisma_migrations ORDER BY started_at,id'),
                 initialization: await database.operationLog.findMany({ where: { action: { in: ['platform.initialized', 'rental.categories.initialized'] } }, orderBy: { id: 'asc' } }),
                 categories: await database.rentalCategoryDefinition.findMany({ orderBy: { code: 'asc' } }) });
-              const before = await snapshot(); assert.equal(before.ledger.length, 18);
+              const before = await snapshot(); assert.equal(before.ledger.length, Number(process.env.CORE_AI_MIGRATION_COUNT));
               const repeated = spawnSync(process.execPath, ['apps/rental-api/dist-ai/ai-fresh-initialize.js'],
                 { encoding: 'utf8', timeout: 60000 });
               assert.equal(repeated.status, 0, '重复原品类初始化失败');
@@ -1101,6 +1175,6 @@ jobs:
                 ...item, physical: physical && { version: physical.version, sha256: physical.sha256 } })) });
               assert.deepEqual(dataIdentity(restored.database), dataIdentity(ready.database)); assert.deepEqual(restored.issues, []);
             } finally { await database.$disconnect(); }
-            console.log('固定 Core＋公共 AI：缺项→原准备→18 条原迁移→未初始化观察→显式初始化→同身份 observed/doctor ready；原账、初始化收据和品类在重复执行后保持');
+            console.log(`固定 Core＋公共 AI：缺项→原准备→${process.env.CORE_AI_MIGRATION_COUNT} 条原迁移→未初始化观察→显式初始化→同身份 observed/doctor ready；原账、初始化收据和品类在重复执行后保持`);
           })().catch(error => { console.error(error.name + ': ' + error.message); process.exitCode = 1; });
           OBSERVATION

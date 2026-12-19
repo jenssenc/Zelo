@@ -4,7 +4,7 @@
  * 新候选一直 pending，实际迁移、运行版本与授权分别由原部署和业务入口维护。 */
 import { isDeepStrictEqual } from "node:util";
 import { CoreAccessError, type CoreDeployedCatalogue } from "@rental-os/core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import { GitHubCoreReadError } from "@rental-os/core-contracts/github";
 import { CORE_ARCHIVE_LIMITS } from "@rental-os/core-contracts/archive";
 import type { SystemUserRow } from "@rental-os/platform-contracts";

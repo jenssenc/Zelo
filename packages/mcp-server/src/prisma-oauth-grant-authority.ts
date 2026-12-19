@@ -112,7 +112,7 @@ export function createPrismaOAuthGrantAuthority<Native extends OAuthSqlTransacti
   const native = store.native.bind(store), registered = registrations.readIn.bind(registrations), assertIdentity = identity.assertCurrent.bind(identity);
   const grantRow = async (tx: Native, grantId: string, signal: AbortSignal) => {
     live(signal); if (!identifier(grantId)) throw unavailable();
-    const rows = await tx.$queryRaw<unknown[]>`SELECT id, subject, userId, clientId, resource, tenantId, workspaceId, recordJson FROM mcp_oauth_grants WHERE id = ${grantId} FOR UPDATE`;
+    const rows = await tx.$queryRaw<unknown[]>`SELECT "id", "subject", "userId", "clientId", "resource", "tenantId", "workspaceId", "recordJson" FROM "mcp_oauth_grants" WHERE "id" = ${grantId} FOR UPDATE`;
     live(signal); return selected(rows, ["id", "subject", "userId", "clientId", "resource", "tenantId", "workspaceId", "recordJson"]);
   };
   const observe = async (tx: Native, grantId: string, signal: AbortSignal) => {
@@ -122,10 +122,10 @@ export function createPrismaOAuthGrantAuthority<Native extends OAuthSqlTransacti
       || grant.clientId !== selectedGrant.clientId || grant.resource !== selectedGrant.resource
       || grant.tenantId !== selectedGrant.tenantId || grant.workspaceId !== selectedGrant.workspaceId) throw unavailable();
     if (!enabled || !grant.enabled || grant.resource !== resource || grant.expiresAt <= Date.now() / 1000) return undefined;
-    const platformRows = await tx.$queryRaw<unknown[]>`SELECT resource, revision, recordJson FROM mcp_oauth_platform_admissions WHERE resource = ${resource} FOR UPDATE`;
+    const platformRows = await tx.$queryRaw<unknown[]>`SELECT "resource", "revision", "recordJson" FROM "mcp_oauth_platform_admissions" WHERE "resource" = ${resource} FOR UPDATE`;
     live(signal); const platformRow = selected(platformRows, ["resource", "revision", "recordJson"]);
-    const workspaceRows = await tx.$queryRaw<unknown[]>`SELECT resource, tenantId, workspaceId, revision, recordJson FROM mcp_oauth_workspace_admissions
-      WHERE resource = ${resource} AND tenantId = ${grant.tenantId} AND workspaceId = ${grant.workspaceId} FOR UPDATE`;
+    const workspaceRows = await tx.$queryRaw<unknown[]>`SELECT "resource", "tenantId", "workspaceId", "revision", "recordJson" FROM "mcp_oauth_workspace_admissions"
+      WHERE "resource" = ${resource} AND "tenantId" = ${grant.tenantId} AND "workspaceId" = ${grant.workspaceId} FOR UPDATE`;
     live(signal); const workspaceRow = selected(workspaceRows, ["resource", "tenantId", "workspaceId", "revision", "recordJson"]);
     const rawClient = await registered(tx, grant.clientId, signal); live(signal);
     const client = rawClient === undefined ? undefined : record(rawClient, ["clientId", "revision", "enabled", "expiresAt", "redirectUris", "scopes"]) as unknown as RegisteredPublicClient;
@@ -175,7 +175,7 @@ export function createPrismaOAuthGrantAuthority<Native extends OAuthSqlTransacti
       },
       async revocationOwner(grantId: string, clientId: string, transaction: PersistentOAuthTokenTransaction, signal: AbortSignal) {
         const tx = native(transaction); live(signal); if (!identifier(grantId)) throw unavailable();
-        const rows = await tx.$queryRaw<unknown[]>`SELECT id, clientId, resource, recordJson FROM mcp_oauth_grants WHERE id = ${grantId} FOR UPDATE`;
+        const rows = await tx.$queryRaw<unknown[]>`SELECT "id", "clientId", "resource", "recordJson" FROM "mcp_oauth_grants" WHERE "id" = ${grantId} FOR UPDATE`;
         live(signal); const original = rowEntry(rows); if (original === undefined) throw unavailable();
         const row = snapshotJsonFields(original, ["id", "clientId", "resource"], { stringCharacters: 2048, arrayItems: 50 });
         const data = Object.getOwnPropertyDescriptor(original, "recordJson");

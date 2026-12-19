@@ -6,5 +6,7 @@ export * from "./service";
 export * from "./http";
 export * from "./customer-contracts";
 export * from "./customer-http";
+export * from "./customer-maintenance-http";
 export * from "./documents";
 export * from "./basis";
+export * from "./external-import";

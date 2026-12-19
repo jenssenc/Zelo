@@ -12,7 +12,7 @@ if (args.length && (args.length !== 2 || args[0] !== '--deps' || !args[1])) thro
 const deps = path.resolve(args[1] || path.join(root, 'node_modules'));
 const temporary = path.join(root, 'output/.tmp/rental-lead-data');
 assert.equal(fs.existsSync(temporary), false);
-Object.assign(process.env, { DATABASE_URL: 'mysql://offline:offline@127.0.0.1:1/rental_os_offline',
+Object.assign(process.env, { DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/rental_os_offline',
   AI_OFFLINE_WRITE_ROOT: temporary, AI_OFFLINE_AUDIT: path.join(temporary, 'guard.log'), TEMP: temporary, TMP: temporary });
 require(path.join(root, 'tests/fixtures/ai-native/prisma-offline-preload.cjs'));
 const { createControllerSourceLoader } = require(path.join(root, 'scripts/controller-sources.cjs'));
@@ -51,9 +51,9 @@ function fixture(configuration = {}) {
       const tx = { ...database, $transaction: undefined, async $queryRaw(query, ...values) {
         const sql = (Array.isArray(query) ? query.join('?') : query.sql).replace(/\s+/gu, ' ').trim();
         f.queries.push(sql); f.trace.push(sql);
-        if (sql === 'SELECT GET_LOCK(?, 0) AS acquired') {
+        if (sql === 'SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0)) AS acquired') {
           assert.deepEqual(options, { maxWait: 5000, timeout: 600000 });
-          await f.onNamedLock?.(values[0]); return [{ acquired: 0 }];
+          await f.onNamedLock?.(values[0]); return [{ acquired: false }];
         }
         throw Error('unexpected lifecycle SQL: ' + sql);
       } };
@@ -62,7 +62,7 @@ function fixture(configuration = {}) {
       finally { f.trace.push('transaction.end'); }
     }
   });
-  const config = new ConfigService({ NODE_ENV: 'production', PLATFORM_DATA_SOURCE: 'mysql', INFRA_DATA_SOURCE: 'mysql',
+  const config = new ConfigService({ NODE_ENV: 'production', PLATFORM_DATA_SOURCE: 'postgres', INFRA_DATA_SOURCE: 'postgres',
     AUTH_TOKEN_SECRET: 'offline-lifecycle-secret', FILE_UPLOAD_CLEANUP_INTERVAL_MS: 120000, ...configuration });
   const application = createRentalApplication({ database, configuration: config, aiMode: 'disabled',
     fileCleanupAuthority: { assert: async () => { throw Error('empty lifecycle fixture has no file cleanup grant'); } },

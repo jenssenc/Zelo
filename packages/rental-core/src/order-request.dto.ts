@@ -321,7 +321,7 @@ export class PartialReturnRentalOrderDto implements PartialReturnRentalOrderRequ
   items!: PartialReturnAllocationInputDto[];
 
   // 归还批次标识（见共享契约的说明）。长度上限与幂等键列宽一致，
-  // 否则超长值会在写幂等记录时撞 MySQL 1406 变成 500，而不是这里明确的 400。
+  // 否则超长值会在写幂等记录时撞 PostgreSQL 22001 变成 500，而不是这里明确的 400。
   @IsOptional() @IsString() @IsNotEmpty() @MaxLength(128) batchNo?: string;
 
   @IsOptional() @IsString() @IsNotEmpty() @MaxLength(191) handoverSignatureFileAssetId?: string;

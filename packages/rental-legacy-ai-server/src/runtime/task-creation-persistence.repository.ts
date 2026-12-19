@@ -186,7 +186,7 @@ return this.transactions.withAiTaskTransaction(tx, { kind: 'creation', inputRef:
           where: { scopeKey: initial.access.scope.scopeKey }, create: initial.access.scope, update: {},
           select: { id: true, kind: true, scopeKey: true, tenantId: true, workspaceId: true }
         });
-        // MySQL text collation must not turn a differently-cased scope key into authority.
+        // PostgreSQL text comparison must not turn a differently-cased scope key into authority.
         const exact = initial.access.scope;
         if (scope.kind !== exact.kind || scope.scopeKey !== exact.scopeKey || scope.tenantId !== exact.tenantId || scope.workspaceId !== exact.workspaceId) throw new AiTaskRepositoryError("AI_ACCESS_DENIED");
         await this.authority!.assertCreationOpen?.(tx, input, { context: initial.grant.context as AiExecutionContext,

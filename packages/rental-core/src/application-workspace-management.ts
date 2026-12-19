@@ -9,9 +9,9 @@ import { RENTAL_CATEGORY_DEFINITIONS } from "./contracts";
 import type { CreateBusinessWorkspaceRequest, UpdateBusinessWorkspaceRequest, SaveWorkspaceMemberRequest,
   SaveSystemUserAccessRequest, RentalCategoryCode } from "./contracts";
 import type { RentalCategoryOpeningOptionsQuery } from "./category-governance";
-import type { RentalCoreService } from "./mysql-core-runtime";
+import type { RentalCoreService } from "./postgres-core-runtime";
 import type { WorkspaceCapabilityService } from "./workspace-capabilities";
-import { RentalWorkspaceManagementRepository } from "./mysql-workspace-management";
+import { RentalWorkspaceManagementRepository } from "./postgres-workspace-management";
 import type { RentalApplication } from "./application";
 import { RentalSystemRulesApplication } from "./application-system-rules";
 import type { SaveSystemRuleSectionRequest } from "./tenant-bootstrap-contracts";
@@ -69,7 +69,7 @@ export class RentalWorkspaceManagementApplication {
   }
 
   private legacyAccounts() {
-    if (!this.input.legacyAccounts) throw new BadRequestException("经营空间管理需要 MySQL 数据源，当前为内存演示模式");
+    if (!this.input.legacyAccounts) throw new BadRequestException("经营空间管理需要 PostgreSQL 数据源，当前为内存演示模式");
     return this.input.legacyAccounts;
   }
 
@@ -77,7 +77,7 @@ export class RentalWorkspaceManagementApplication {
   async getRentalCategoryOpeningOptions(query: RentalCategoryOpeningOptionsQuery, currentUser?: SystemUserRow) {
     this.assertSaasAdmin(currentUser);
     if (!this.input.rentalCoreService) throw new ConflictException("Rental品类目录未装配");
-    return this.input.rentalCoreService.getCategoryOpeningOptions(query, this.useMysqlDataSource() ? "published" : "builtin_demo");
+    return this.input.rentalCoreService.getCategoryOpeningOptions(query, this.usePostgresDataSource() ? "published" : "builtin_demo");
   }
 
   async listTenantBusinessWorkspaces(tenantId: string, currentUser?: SystemUserRow) {
@@ -144,15 +144,15 @@ export class RentalWorkspaceManagementApplication {
 
 
   /**
-   * SPACE-01：经营空间主档与成员关系一律以 MySQL 为事实源。
+   * SPACE-01：经营空间主档与成员关系一律以 PostgreSQL 为事实源。
    *
    * 刻意不提供内存模式实现：内存假数据源在本项目造成过 P0-01（跨租户泄露被
    * 演示固件掩盖），四份文档都写明不得把内存数据源当成持久化的证明。
    * 空间隔离是安全边界，宁可在无库时明确拒绝，也不给一个"看起来能用"的假实现。
    */
   private requireWorkspaceDataSource() {
-    if (!this.useMysqlDataSource()) {
-      throw new BadRequestException("经营空间管理需要 MySQL 数据源，当前为内存演示模式");
+    if (!this.usePostgresDataSource()) {
+      throw new BadRequestException("经营空间管理需要 PostgreSQL 数据源，当前为内存演示模式");
     }
   }
 
@@ -307,10 +307,11 @@ export class RentalWorkspaceManagementApplication {
   }
 
 
-  private useMysqlDataSource() {
-    return (
-      this.input.configService.get<string>("PLATFORM_DATA_SOURCE") ?? "mysql"
-    ).toLowerCase() === "mysql";
+  private usePostgresDataSource() {
+    const source = (
+      this.input.configService.get<string>("PLATFORM_DATA_SOURCE") ?? "postgres"
+    ).toLowerCase();
+    return source === "postgres" || source === "postgresql";
   }
 
 
@@ -350,7 +351,7 @@ export class RentalWorkspaceManagementApplication {
     const requestedRoleIds = [...new Set([...(input.roleIds ?? []), ...workspaceRoleIds])];
     let assignsFixedAllPermissions = false;
     if (requestedRoleIds.length) {
-      if (this.useMysqlDataSource()) {
+      if (this.usePostgresDataSource()) {
         assignsFixedAllPermissions = await this.input.repository.hasFixedAllPermissionRole(requestedRoleIds, tenantId);
       } else {
         assignsFixedAllPermissions = requestedRoleIds.some((roleId) =>
@@ -359,7 +360,7 @@ export class RentalWorkspaceManagementApplication {
       }
     }
     if (input.id) {
-      if (this.useMysqlDataSource()) {
+      if (this.usePostgresDataSource()) {
         targetIsTenantAdmin = await this.input.repository.isTenantAdminUser(input.id, tenantId);
       } else {
         const target = this.legacyAccounts().users().find((user) => user.id === input.id && user.tenantId === tenantId);

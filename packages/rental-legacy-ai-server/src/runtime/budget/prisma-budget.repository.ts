@@ -1,6 +1,6 @@
 /** Compatibility participant for the same single ledger in the original Rental host. */
 import { withAiTaskTransaction } from '../task-transaction-authority';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { beginTenantModelConfigurationTransaction, type TenantModelConfigurationTransactionParticipant } from '../tenant-model-config-transactions';
 import type { WorkspaceGatewayContext } from '../model-gateway.ports';
 import { beginPlatformAiManagementTransaction } from '../platform-management-transaction';

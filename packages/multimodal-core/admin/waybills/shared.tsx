@@ -1,7 +1,7 @@
 /** 运单页面只消费公共请求、缓存、表单和原操作恢复；选项来自当前受权对象，不自建调度授权。 */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, CoreAgentReference, Form, Input, ListSection, QueryState, Select, Table, useCoreRequest } from "@rental-os/platform-admin/core";
+import { Alert, Button, Form, Input, ListSection, QueryState, Select, Table, useCoreRequest } from "@rental-os/platform-admin/core";
 import { RecordDetailStack, RecordFacts } from "@rental-os/platform-admin/ui";
 import { WaybillReceiptLookup, WaybillReceiptSchema, WaybillsPage, type WaybillRecord, type WaybillRecordKind } from "../../src/waybills/contracts";
 import { columnRole, InlineControls, shortAt, StatusPill, TabularText } from "../list-ui";
@@ -11,6 +11,10 @@ export { at, destination, modeLabels, options, permit, unitLabels, useTransportN
 export { dateField, noteField, quantityField, numericField, textField, ReferenceSelect } from "../transport-resources/fields";
 import { useEnterpriseWorkAccess } from "../directory-shared";
 export const useDispatchAccess = (enterpriseId: string) => useEnterpriseWorkAccess(enterpriseId, "dispatch");
+export function executionStatus(state: string, route?: Extract<WaybillRecord, { kind: "waybill" }>["arrivalRoute"]) {
+  if (state === "arrived" && route) return ({ transfer: "到达中转点", destination: "到达交付地", reverse: "逆向到达", review: "到达待核" })[route];
+  return waybillStates[state] ?? state;
+}
 
 export function assignedResource(value: import("../../src/waybills/contracts").WaybillAssignment) {
   switch (value.mode) {
@@ -36,20 +40,16 @@ export function WaybillFeedback({ operation, error }: { operation: ReturnType<ty
     {operation.unknown && <Alert type="warning" title="原结果待核对" description={`保留操作号 ${operation.operationId}，核清前不能重新提交。`} />}
     {!operation.unknown && Boolean(operation.failure || error) && <Alert type="error" title="本次办理未保存" description={transportOperationFailure(operation.failure || error)} />}</>;
 }
-export function WaybillRecordChoice({ enterpriseId, kind, state, mode, value, onChange, disabled }: { enterpriseId: string; kind: WaybillRecordKind; state?: string; mode?: string;
-  value?: string | null; onChange?: (value: string | null) => void; disabled?: boolean }) {
+export function WaybillRecordChoice({ enterpriseId, kind, state, mode, value, onChange, disabled, selectable }: { enterpriseId: string; kind: WaybillRecordKind; state?: string; mode?: string;
+  value?: string | null; onChange?: (value: string | null) => void; disabled?: boolean; selectable?: (record: WaybillRecord) => boolean }) {
   const { request, queryKey } = useCoreRequest(), [search, setSearch] = useState(""), [offset, setOffset] = useState(0);
-  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "waybill-choice", enterpriseId, kind, state, mode, search, offset], queryFn: async ({ signal }) =>
+  const query = useQuery({ queryKey: [...queryKey, "waybill-choice", enterpriseId, kind, state, mode, search, offset], queryFn: async ({ signal }) =>
     WaybillsPage.parse(await request(`/enterprises/${enterpriseId}/transport-execution`, { signal, params: { kind, state, mode, search, offset, limit: 20 } })) });
-  const choices = (query.error ? [] : query.data?.rows ?? []).map(record => ({ value: record.value.id, label: `${"number" in record.value ? record.value.number : record.kind === "booking" ? `${record.value.requestedSchedule.code} · ${record.value.contactName}` : waybillKinds[kind]} · ${waybillStates[record.value.state]}` }));
-  const picked = kind === "waybill" && value && !query.error && !query.isFetching && !query.isPlaceholderData
-    ? query.data?.rows.find(record => record.kind === "waybill" && record.value.id === value) : undefined;
+  const choices = (query.error ? [] : query.data?.rows ?? []).filter(record => !selectable || selectable(record))
+    .map(record => ({ value: record.value.id, label: `${"number" in record.value ? record.value.number : record.kind === "booking" ? `${record.value.railwayRequest?.number ?? record.value.requestedSchedule?.code ?? "原申请"} · ${record.value.contactName}` : waybillKinds[kind]} · ${waybillStates[record.value.state]}` }));
   if (value && !choices.some(option => option.value === value)) choices.push({ value, label: "已保存关联" });
   return <><InlineControls><Input aria-label={`搜索${waybillKinds[kind]}`} value={search} disabled={disabled} placeholder="按编号搜索" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
     <Select value={value ?? undefined} allowClear options={choices} disabled={disabled || Boolean(query.error)} onChange={next => onChange?.(next ?? null)} />
-    {picked?.kind === "waybill" && "number" in picked.value && <CoreAgentReference kind="record" id={picked.value.id}
-      revision={picked.value.revision} label={"运单 · " + picked.value.number} skills={["freight-plan"]}
-      facts={[{ label: "状态", value: waybillStates[picked.value.state] ?? picked.value.state }]} />}
     <Button disabled={disabled || !offset || query.isFetching} onClick={() => setOffset(offset - 20)}>上一页</Button><Button disabled={disabled || query.isFetching || offset + 20 >= (query.data?.total ?? 0)} onClick={() => setOffset(offset + 20)}>下一页</Button></InlineControls>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{null}</QueryState></>;
 }
@@ -65,6 +65,7 @@ export function WaybillFacts({ record }: { record: WaybillRecord }) {
   return <RecordDetailStack><ListSection title="基本信息"><RecordFacts items={[{ key: "number", label: "编号", value: "number" in value ? value.number : value.id },
     { key: "revision", label: "当前修订", value: value.revision }, { key: "time", label: "更新时间", value: at(value.updatedAt) }, { key: "created", label: "创建时间", value: at(value.createdAt) }]} /></ListSection>
     {record.kind === "waybill" && <><ListSection title="承运范围"><RecordFacts items={[{ key: "order", label: "原主订单", value: record.value.orderNumber }, { key: "mode", label: "运输方式", value: modeLabels[record.value.mode] },
+      { key: "direction", label: "履约方向", value: record.value.reverseExecution ? "原同批货物逆向运输" : "正向运输" },
       { key: "execution", label: "执行企业编号", value: record.value.operatorEnterpriseId },
       { key: "segment", label: "运输段编号", value: record.value.segmentId },
       { key: "trip", label: "关联趟次", value: record.value.tripId ?? "未分派" },

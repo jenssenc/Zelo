@@ -22,10 +22,9 @@ const PROTECTED_DATABASES = new Set([
   "rental_os_prod",
   "rental_os_production",
   "rental_os_staging",
-  "mysql",
-  "sys",
-  "information_schema",
-  "performance_schema"
+  "postgres",
+  "template0",
+  "template1"
 ]);
 
 /**
@@ -61,7 +60,7 @@ function quoteSqlString(value) {
   if (!text || /[\u0000\r\n]/u.test(text)) {
     throw new OpsTargetError("SQL 字符串值为空或含控制字符，拒绝拼入语句");
   }
-  return `'${text.replace(/'/g, "''")}'`;
+  return "E'" + text.replace(/\\/gu, "\\\\").replace(/'/gu, "''") + "'";
 }
 
 /**
@@ -76,7 +75,7 @@ function buildDatabaseUrl(rawUrl, { user, password, database }) {
   } catch {
     throw new OpsTargetError("无法基于 DATABASE_URL 构造克隆库连接串");
   }
-  if (url.protocol !== "mysql:") throw new OpsTargetError("克隆库连接串只支持 mysql");
+  if (!["postgresql:", "postgres:"].includes(url.protocol)) throw new OpsTargetError("克隆库连接串只支持 PostgreSQL");
   const reason = rejectionReason(database);
   if (reason) throw new OpsTargetError(reason);
   // WHATWG URL 对 userinfo 的赋值不会替调用方编码裸 `%`，但会保留合法 `%XX`；
@@ -94,30 +93,29 @@ function buildDatabaseUrl(rawUrl, { user, password, database }) {
  * 这些都不是「继续跑跑看」的情况，跑下去就是在错误目标上做备份或恢复。
  */
 function parseDatabaseUrl(rawUrl) {
-  if (!rawUrl || !String(rawUrl).trim()) {
-    throw new OpsTargetError("缺少 DATABASE_URL：连接信息只能来自 env，脚本不内置默认库与口令");
-  }
+  if (!rawUrl || !String(rawUrl).trim())
+    throw new OpsTargetError("缺少 DATABASE_URL：连接信息只能来自显式配置，脚本不内置默认库与口令");
   let url;
+  try { url = new URL(String(rawUrl).trim()); }
+  catch { throw new OpsTargetError("DATABASE_URL 不是合法的连接串"); }
+  if (!["postgresql:", "postgres:"].includes(url.protocol))
+    throw new OpsTargetError("仅支持 PostgreSQL 目标，实际为 " + (url.protocol.replace(":", "") || "（空）"));
+  let database, user, password;
   try {
-    url = new URL(String(rawUrl).trim());
-  } catch {
-    throw new OpsTargetError("DATABASE_URL 不是合法的连接串");
-  }
-  if (url.protocol !== "mysql:") {
-    throw new OpsTargetError(`仅支持 mysql 目标，实际为 ${url.protocol.replace(":", "") || "（空）"}`);
-  }
-  const database = decodeURIComponent(url.pathname.replace(/^\//, ""));
+    database = decodeURIComponent(url.pathname.replace(/^\//u, ""));
+    user = decodeURIComponent(url.username || "");
+    password = decodeURIComponent(url.password || "");
+  } catch { throw new OpsTargetError("DATABASE_URL 编码无效"); }
   if (!database) throw new OpsTargetError("DATABASE_URL 未指定数据库名");
-  const user = decodeURIComponent(url.username || "");
   if (!user) throw new OpsTargetError("DATABASE_URL 未指定数据库账号");
-  const password = decodeURIComponent(url.password || "");
-  return {
-    host: url.hostname || "127.0.0.1",
-    port: Number(url.port || 3306),
-    user,
-    password,
-    database
-  };
+  const port = Number(url.port || 5432);
+  if (!url.hostname || !Number.isInteger(port) || port < 1 || port > 65535 || url.hash
+    || /[\u0000-\u001f\u007f]/u.test(database + user + password))
+    throw new OpsTargetError("DATABASE_URL 主机、端口或控制字符无效");
+  const schema = url.searchParams.has("schema") ? url.searchParams.get("schema") : "public";
+  if (url.searchParams.getAll("schema").length > 1 || !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/u.test(schema))
+    throw new OpsTargetError("DATABASE_URL Schema 必须是 63 字符内的安全标识符");
+  return { host: url.hostname, port, user, password, database, schema };
 }
 
 /** 判定库名是否为**专用**库。返回原因字符串表示拒绝，`undefined` 表示通过。 */
@@ -126,8 +124,8 @@ function rejectionReason(database) {
   if (!name) return "数据库名为空";
   // 后续 SQL 需要把库名作为标识符使用。这里只接受项目约定的安全字符，
   // 避免引号、反引号或路径字符进入 SHOW/CREATE/DROP DATABASE 语句。
-  if (!/^[a-z0-9_]+$/u.test(name) || name.length > 64) {
-    return `「${database}」不是安全的数据库名（只允许字母、数字、下划线且不超过 64 字符）`;
+  if (!/^[a-z0-9_]+$/u.test(name) || name.length > 63) {
+    return `「${database}」不是安全的数据库名（只允许字母、数字、下划线且不超过 63 字符）`;
   }
   if (PROTECTED_DATABASES.has(name)) {
     return `「${database}」是共享或系统库，OPS-01A 只允许在专用库上执行`;
@@ -162,9 +160,9 @@ function buildDrillDatabaseName(sourceDatabase, stamp = new Date()) {
   const reason = rejectionReason(sourceDatabase);
   if (reason) throw new OpsTargetError(reason);
   const iso = stamp.toISOString().replace(/[-:T]/g, "").slice(0, 14);
-  // MySQL 库名上限 64 字符：先给后缀留位，再截断源库名，避免生成非法名字。
+  // PostgreSQL 库名上限 63 字符：先给后缀留位，再截断源库名，避免生成非法名字。
   const suffix = `_drill_${iso}`;
-  const head = String(sourceDatabase).slice(0, 64 - suffix.length);
+  const head = String(sourceDatabase).slice(0, 63 - suffix.length);
   const name = `${head}${suffix}`;
   const drillReason = rejectionReason(name);
   if (drillReason) throw new OpsTargetError(drillReason);
@@ -201,7 +199,7 @@ function buildCloneDatabaseName(sourceDatabase, kind, stamp = new Date()) {
   if (reason) throw new OpsTargetError(reason);
   const iso = stamp.toISOString().replace(/[-:T]/g, "").slice(0, 14);
   const suffix = `_${kind}_${iso}`;
-  const limit = 64 - suffix.length;
+  const limit = 63 - suffix.length;
   const base = String(sourceDatabase);
   // 需要截断时**不能**直接砍掉尾巴：这里的基底常常自己就带时间戳
   // （`..._legacy_20260830075826`），砍掉末位会得到 `..._2026083007582` 这种

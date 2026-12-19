@@ -1,0 +1,486 @@
+/** 从受控不可变迁移构造实际 PostgreSQL 结构预期；只解释本宿主固定迁移使用的结构语法。
+ * 未识别 DDL 拒绝形成预期，不能忽略语句后把损坏结构判成就绪。此模块不执行 SQL。 */
+export interface PostgresColumnShape {
+  name: string; type: string; nullable: boolean; collation: string | null; defaultValue: string | null;
+}
+export interface PostgresTableShape {
+  name: string; collation: string; columns: PostgresColumnShape[];
+  indexes: Array<{ name: string; columns: string[]; unique: boolean }>;
+  checks: Array<{ name: string; clause: string }>;
+  foreignKeys: Array<{ name: string; columns: string[]; targetTable: string; targetColumns: string[]; deleteRule: string; updateRule: string }>;
+}
+export interface PostgresForeignKeyExtension {
+  readonly table: string;
+  readonly foreignKey: PostgresTableShape["foreignKeys"][number];
+}
+
+const unquoteIdent = (raw: string): string => {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) return trimmed.slice(1, -1).replace(/""/g, '"');
+  if (trimmed.startsWith("`") && trimmed.endsWith("`")) return trimmed.slice(1, -1).replace(/``/g, "`");
+  return trimmed.toLowerCase();
+};
+
+const names = (list: string): string[] => list.split(",").map(part => {
+  const match = /^\s*(?:"((?:""|[^"])+)"|`([^`]+)`|([A-Za-z_][A-Za-z0-9_]*))(?:\s+(?:ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?\s*$/i.exec(part);
+  if (!match) throw new Error(`未支持的索引或外键列：${part}`);
+  return match[1] ? match[1].replace(/""/g, '"') : match[2] ?? match[3].toLowerCase();
+});
+
+const lowerOutsideText = (value: string) => value.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"|[^'"]+/g,
+  part => part.startsWith("'") || part.startsWith('"') ? part : part.toLowerCase().replace(/\s+/g, " ").replace(/,\s+/g, ","));
+
+/** 归一 PostgreSQL 列类型至 pg_catalog format_type() 口径。 */
+export function postgresColumnType(value: string): string {
+  const trimmed = value.trim();
+  if (/^"(?:""|[^"])+"$/.test(trimmed)) return trimmed;
+  const normalized = lowerOutsideText(trimmed).trim();
+  if (/^varchar\((\d+)\)$/.test(normalized)) return normalized.replace(/^varchar\(/, "character varying(");
+  if (/^char\((\d+)\)$/.test(normalized)) return normalized.replace(/^char\(/, "character(");
+  if (/^decimal\(([^)]+)\)$/.test(normalized)) return normalized.replace(/^decimal\(/, "numeric(");
+  if (/^int(?:4)?$/.test(normalized)) return "integer";
+  if (/^int2$/.test(normalized)) return "smallint";
+  if (/^int8$/.test(normalized)) return "bigint";
+  if (/^bool$/.test(normalized)) return "boolean";
+  if (/^timestamp(?:\((\d+)\))?$/.test(normalized)) {
+    const p = /^timestamp(?:\((\d+)\))?$/.exec(normalized)?.[1];
+    return p ? `timestamp(${p}) without time zone` : "timestamp without time zone";
+  }
+  if (/^timestamptz(?:\((\d+)\))?$/.test(normalized)) {
+    const p = /^timestamptz(?:\((\d+)\))?$/.exec(normalized)?.[1];
+    return p ? `timestamp(${p}) with time zone` : "timestamp with time zone";
+  }
+  return normalized;
+}
+
+export function postgresDefaultExpression(value: string): string {
+  let text = value.trim();
+  while (text.startsWith("(") && text.endsWith(")")) {
+    let depth = 0, balanced = true;
+    for (let i = 0; i < text.length - 1; i++) {
+      if (text[i] === "(") depth++;
+      else if (text[i] === ")") { depth--; if (depth === 0) { balanced = false; break; } }
+    }
+    if (!balanced) break;
+    text = text.slice(1, -1).trim();
+  }
+  // 去除 PostgreSQL 显式类型转换后缀（如 'active'::"TenantStatus"、'enabled'::text、'0'::bigint）。
+  const cast = /^((?:'(?:''|[^'])*'|[+-]?\d+(?:\.\d+)?|true|false|null))::(?:"[^"]+"|[a-z ]+(?:\([^)]*\))?(?:\[\])?)$/i.exec(text);
+  if (cast) text = cast[1];
+  // pg_get_expr adds ::text to a literal timezone even when the original UTC
+  // default omitted it. Normalize only that exact text coercion; do not rewrite
+  // casts inside business strings or casts whose type changes the expression.
+  text = text.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"|(\bat\s+time\s+zone\s+)('(?:''|[^'])*')\s*::\s*(?:pg_catalog\.)?text\b/gi,
+    (match, clause: string | undefined, literal: string | undefined) => clause ? clause + literal : match);
+  if (/^current_timestamp(?:\(\d+\))?$/i.test(text) || /^now\(\)$/i.test(text)) return "current_timestamp";
+  if (/^null$/i.test(text)) return "null";
+  if (/^true$/i.test(text)) return "true";
+  if (/^false$/i.test(text)) return "false";
+  if (text.startsWith("'") && text.endsWith("'")) return text.slice(1, -1).replace(/''/g, "'");
+  return lowerOutsideText(text).trim();
+}
+
+const defaultValue = (value: string | undefined): string | null => {
+  if (value === undefined) return null;
+  const trimmed = value.trim();
+  if (/^null(?:::.+)?$/i.test(trimmed)) return null;
+  return trimmed;
+};
+
+/** 归一 numeric/decimal 默认值小数位，避免浮点运算。 */
+export function postgresColumnDefault(type: string, value: string | null): string | null {
+  if (value === null) return null;
+  const normalized = postgresDefaultExpression(value);
+  if (normalized === "null") return null;
+  if (!/^(?:numeric|decimal)\(/i.test(type) || !/^[+-]?\d+(?:\.\d+)?$/.test(normalized)) return normalized;
+  const [whole, fraction = ""] = normalized.replace(/^\+/, "").split(".");
+  const integer = whole.replace(/^(-?)0+(?=\d)/, "$1");
+  const decimal = fraction.replace(/0+$/, "");
+  const result = decimal ? `${integer}.${decimal}` : integer;
+  return result === "-0" ? "0" : result;
+}
+
+function column(line: string, table: PostgresTableShape): PostgresColumnShape {
+  const match = /^"((?:""|[^"])+)"\s+("(?:""|[^"])+"|(?:character\s+varying|character|timestamp(?:\(\d+\))?\s+(?:with|without)\s+time\s+zone|double\s+precision|[a-z]+)(?:\([^)]*\))?)(?:\s+(NOT NULL|NULL))?(?:\s+DEFAULT\s+(.+?))?(?:\s+(NOT NULL|NULL))?$/i.exec(line.trim());
+  if (!match) throw new Error(`未支持的公共列定义：${table.name} ${line}`);
+  const colName = match[1].replace(/""/g, '"');
+  const type = postgresColumnType(match[2]);
+  const nullability = (match[3] ?? match[5] ?? "NULL").toUpperCase();
+  const def = defaultValue(match[4]);
+  return { name: colName, type, nullable: nullability === "NULL", collation: null,
+    defaultValue: postgresColumnDefault(type, def) };
+}
+
+function foreignKey(line: string) {
+  const match = /^CONSTRAINT\s+"((?:""|[^"])+)"\s+FOREIGN\s+KEY\s*\(([^)]+)\)\s+REFERENCES\s+"((?:""|[^"])+)"\s*\(([^)]+)\)(?:\s+ON\s+DELETE\s+(RESTRICT|CASCADE|SET NULL|SET DEFAULT|NO ACTION))?(?:\s+ON\s+UPDATE\s+(RESTRICT|CASCADE|SET NULL|SET DEFAULT|NO ACTION))?$/i.exec(line.trim());
+  if (!match) throw new Error(`未支持的公共外键定义：${line}`);
+  return {
+    name: match[1].replace(/""/g, '"'),
+    columns: names(match[2]),
+    targetTable: match[3].replace(/""/g, '"'),
+    targetColumns: names(match[4]),
+    deleteRule: (match[5] ?? "NO ACTION").toUpperCase(),
+    updateRule: (match[6] ?? "NO ACTION").toUpperCase()
+  };
+}
+
+/** 所选 Core 迁移对公共表的显式外键，采用与建表相同的严格语法。 */
+export function postgresForeignKeyExtension(statement: string): PostgresForeignKeyExtension {
+  const match = /^ALTER\s+TABLE\s+"((?:""|[^"])+)"\s+ADD\s+(CONSTRAINT\s+[\s\S]+)$/i.exec(statement.trim().replace(/;$/, ""));
+  if (!match) throw new Error("公共表扩展只接受明确的追加外键");
+  return { table: match[1].replace(/""/g, '"'), foreignKey: foreignKey(match[2]) };
+}
+
+export function extendPostgresPublicForeignKeys(tables: readonly PostgresTableShape[],
+  extensions: readonly PostgresForeignKeyExtension[]): PostgresTableShape[] {
+  const result = tables.map(table => structuredClone(table));
+  for (const extension of extensions) {
+    const table = result.find(candidate => candidate.name === extension.table);
+    const key = extension.foreignKey;
+    if (!table || table.foreignKeys.some(current => current.name === key.name)
+      || key.columns.some(col => !table.columns.some(current => current.name === col))
+      || !key.columns.length || key.columns.length !== key.targetColumns.length)
+      throw new Error(`公共外键扩展冲突或无效：${extension.table}.${key.name}`);
+    table.foreignKeys.push(structuredClone(key));
+  }
+  return result;
+}
+
+function splitSql(body: string, separator: ";" | ","): string[] {
+  const definitions: string[] = [];
+  let part = "", depth = 0, quote: string | undefined;
+  for (let index = 0; index < body.length; index++) {
+    const character = body[index];
+    if (quote) {
+      part += character;
+      if (character === quote) {
+        if (body[index + 1] === quote) part += body[++index];
+        else quote = undefined;
+      }
+      continue;
+    }
+    if (character === "'" || character === '"') quote = character;
+    else if (character === "-" && body[index + 1] === "-") {
+      while (index + 1 < body.length && body[index + 1] !== "\n") index++;
+      part += "\n";
+      continue;
+    } else if (character === "/" && body[index + 1] === "*") {
+      const end = body.indexOf("*/", index + 2);
+      if (end < 0) throw new Error("SQL注释未闭合");
+      index = end + 1;
+      part += " ";
+      continue;
+    }
+    if (!quote && character === "(") depth++;
+    else if (!quote && character === ")") depth--;
+    if (depth < 0) throw new Error("SQL定义括号不匹配");
+    if (!quote && character === separator && depth === 0) {
+      if (part.trim()) definitions.push(part.trim());
+      part = "";
+    } else part += character;
+  }
+  if (quote || depth !== 0) throw new Error("SQL定义引号或括号不匹配");
+  if (part.trim()) definitions.push(part.trim());
+  return definitions;
+}
+
+export const postgresMigrationStatements = (text: string): string[] => splitSql(text, ";");
+
+function append<T extends { name: string }>(values: T[], value: T, table: string): void {
+  if (values.some(current => current.name === value.name)) throw new Error(`结构重复定义：${table}.${value.name}`);
+  values.push(value);
+}
+
+function addDefinition(table: PostgresTableShape, definition: string): void {
+  const trimmed = definition.trim();
+  if (trimmed.startsWith('"')) append(table.columns, column(trimmed, table), table.name);
+  else {
+    const primary = /^(?:CONSTRAINT\s+"((?:""|[^"])+)"\s+)?PRIMARY\s+KEY\s*\(([^)]+)\)$/i.exec(trimmed);
+    const unique = /^CONSTRAINT\s+"((?:""|[^"])+)"\s+UNIQUE\s*\(([^)]+)\)$/i.exec(trimmed);
+    const check = /^CONSTRAINT\s+"((?:""|[^"])+)"\s+CHECK\s*\(([\s\S]+)\)$/i.exec(trimmed);
+    if (primary) append(table.indexes, { name: primary[1] ? primary[1].replace(/""/g, '"') : `${table.name}_pkey`, columns: names(primary[2]), unique: true }, table.name);
+    else if (unique) append(table.indexes, { name: unique[1].replace(/""/g, '"'), columns: names(unique[2]), unique: true }, table.name);
+    else if (check) append(table.checks, { name: check[1].replace(/""/g, '"'), clause: check[2] }, table.name);
+    else if (/^CONSTRAINT\s+"(?:""|[^"])+"\s+FOREIGN\s+KEY\b/i.test(trimmed)) append(table.foreignKeys, foreignKey(trimmed), table.name);
+    else throw new Error(`未支持的表约束：${table.name} ${trimmed}`);
+  }
+}
+
+export function postgresStructureFromMigrations(migrations: readonly string[]): PostgresTableShape[] {
+  const tables = new Map<string, PostgresTableShape>();
+  const enums = new Set<string>();
+  for (const text of migrations) for (const statement of postgresMigrationStatements(text)) {
+    const enumType = /^CREATE\s+TYPE\s+"((?:""|[^"])+)"\s+AS\s+ENUM\s*\(([\s\S]+)\)$/i.exec(statement);
+    if (enumType) {
+      const enumName = enumType[1].replace(/""/g, '"');
+      if (enums.has(enumName)) throw new Error(`公共枚举重复定义：${enumName}`);
+      enums.add(enumName);
+      continue;
+    }
+    const create = /^CREATE\s+TABLE\s+"((?:""|[^"])+)"\s*\(([\s\S]+)\)$/i.exec(statement);
+    if (create) {
+      const tableName = create[1].replace(/""/g, '"');
+      if (tables.has(tableName)) throw new Error(`公共表重复定义：${tableName}`);
+      const table: PostgresTableShape = { name: tableName, collation: "postgresql", columns: [], indexes: [], checks: [], foreignKeys: [] };
+      for (const definition of splitSql(create[2], ",")) addDefinition(table, definition);
+      tables.set(table.name, table);
+      continue;
+    }
+    const index = /^CREATE\s+(UNIQUE\s+)?INDEX\s+"((?:""|[^"])+)"\s+ON\s+"((?:""|[^"])+)"(?:\s+USING\s+\w+)?\s*\(([^)]+)\)$/i.exec(statement);
+    if (index && tables.has(index[3].replace(/""/g, '"'))) {
+      const table = tables.get(index[3].replace(/""/g, '"'))!;
+      append(table.indexes, { name: index[2].replace(/""/g, '"'), columns: names(index[4]), unique: Boolean(index[1]) }, table.name);
+      continue;
+    }
+    const alter = /^ALTER\s+TABLE\s+"((?:""|[^"])+)"\s+([\s\S]+)$/i.exec(statement);
+    if (!alter || !tables.has(alter[1].replace(/""/g, '"'))) throw new Error(`未支持的公共DDL或目标表：${statement.slice(0, 100)}`);
+    const table = tables.get(alter[1].replace(/""/g, '"'))!;
+    for (const action of splitSql(alter[2], ",")) {
+      const addColumn = /^ADD\s+COLUMN\s+([\s\S]+)$/i.exec(action.trim());
+      const addConstraint = /^ADD\s+(CONSTRAINT\s+[\s\S]+)$/i.exec(action.trim());
+      const dropConstraint = /^DROP\s+CONSTRAINT\s+"((?:""|[^"])+)"$/i.exec(action.trim());
+      const alterDropDefault = /^ALTER\s+COLUMN\s+"((?:""|[^"])+)"\s+DROP\s+DEFAULT$/i.exec(action.trim());
+      const alterType = /^ALTER\s+COLUMN\s+"((?:""|[^"])+)"\s+(?:SET\s+DATA\s+)?TYPE\s+("(?:""|[^"])+"|(?:character\s+varying|character|timestamp(?:\(\d+\))?\s+(?:with|without)\s+time\s+zone|double\s+precision|[a-z]+)(?:\([^)]*\))?)$/i.exec(action.trim());
+      const alterNotNull = /^ALTER\s+COLUMN\s+"((?:""|[^"])+)"\s+(SET|DROP)\s+NOT\s+NULL$/i.exec(action.trim());
+      const alterSetDefault = /^ALTER\s+COLUMN\s+"((?:""|[^"])+)"\s+SET\s+DEFAULT\s+([\s\S]+)$/i.exec(action.trim());
+      if (addColumn) append(table.columns, column(addColumn[1], table), table.name);
+      else if (addConstraint) addDefinition(table, addConstraint[1]);
+      else if (dropConstraint) {
+        const target = dropConstraint[1].replace(/""/g, '"');
+        const cAt = table.checks.findIndex(item => item.name === target);
+        const fAt = table.foreignKeys.findIndex(item => item.name === target);
+        if (cAt >= 0) table.checks.splice(cAt, 1);
+        else if (fAt >= 0) table.foreignKeys.splice(fAt, 1);
+        else throw new Error(`删除的约束不存在：${table.name}.${target}`);
+      } else if (alterDropDefault) {
+        const target = alterDropDefault[1].replace(/""/g, '"');
+        const col = table.columns.find(item => item.name === target);
+        if (!col) throw new Error(`默认值目标列不存在：${table.name}.${target}`);
+        col.defaultValue = null;
+      } else if (alterType) {
+        const target = alterType[1].replace(/""/g, '"');
+        const col = table.columns.find(item => item.name === target);
+        if (!col) throw new Error(`修改类型目标列不存在：${table.name}.${target}`);
+        col.type = postgresColumnType(alterType[2]);
+      } else if (alterNotNull) {
+        const target = alterNotNull[1].replace(/""/g, '"');
+        const col = table.columns.find(item => item.name === target);
+        if (!col) throw new Error(`修改空值目标列不存在：${table.name}.${target}`);
+        col.nullable = alterNotNull[2].toUpperCase() === "DROP";
+      } else if (alterSetDefault) {
+        const target = alterSetDefault[1].replace(/""/g, '"');
+        const col = table.columns.find(item => item.name === target);
+        if (!col) throw new Error(`默认值目标列不存在：${table.name}.${target}`);
+        col.defaultValue = postgresColumnDefault(col.type, defaultValue(alterSetDefault[2]));
+      } else throw new Error(`未支持的公共ALTER：${action}`);
+    }
+  }
+  return [...tables.values()];
+}
+
+/** 归一迁移 SQL 与 pg_get_constraintdef() 返回的 PostgreSQL CHECK 表达式。
+ * 将 `BETWEEN a AND b` 与 `(x >= a AND x <= b)`、`x IN ('a','b')` 与 `x = ANY (ARRAY['a','b'])`、
+ * 多层括号包裹的 `AND`/`OR`/`||`、函数调用、正则匹配与 JSONB 访问统一至同一结构表示。 */
+export function postgresCheckShape(clause: string): string | undefined {
+  if (clause.length > 32_768) return;
+  let text = clause.trim();
+  if (/^CHECK\s*\(/i.test(text) && text.endsWith(")")) text = text.slice(text.indexOf("(") + 1, -1).trim();
+  // 先将 PG 显式数值转换字面量（如 '9223372036854775807'::bigint）还原为数字字面量
+  text = text.replace(/'([+-]?\d+)'::(?:bigint|integer|smallint|numeric|int[248]?)\b/gi, "$1");
+  // 剥离 PostgreSQL 显式类型转换 ::text / ::character varying / ::bigint / ::text[] 等
+  text = text.replace(/::(?:character\s+varying|double\s+precision|timestamp(?:\(\d+\))?\s+(?:with|without)\s+time\s+zone|[a-z_][a-z0-9_]*|"[^"]+")(?:\(\d+(?:,\d+)?\))?(?:\[\])?/gi, "");
+  // 统一把 pg_get_constraintdef 产生的 = ANY (ARRAY[...]) / <> ALL (ARRAY[...]) 还原为 IN / NOT IN（严格成对匹配括号）
+  text = text.replace(/=\s*ANY\s*\(\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)\s*\)/gi, "IN ($1)");
+  text = text.replace(/=\s*ANY\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)/gi, "IN ($1)");
+  text = text.replace(/<>\s*ALL\s*\(\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)\s*\)/gi, "NOT IN ($1)");
+  text = text.replace(/<>\s*ALL\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)/gi, "NOT IN ($1)");
+  // 将数字字符串字面量在比较语境下对齐
+  text = text.replace(/(<=|>=|<|>|=)\s*'([+-]?\d+)'/g, "$1 $2");
+  // 将双引号简单标识符去引号，并把 BETWEEN a AND b 展开为 (x >= a AND x <= b)
+  type Tok = { kind: "id" | "str" | "num" | "op" | "kw" | "sym"; val: string };
+  const rawTokens: Tok[] = [];
+  const pat = /\s+|"((?:""|[^"])+)"|'((?:''|[^'])*)'|[0-9]+(?:\.[0-9]+)?|>=|<=|<>|!=|!~\*|!~|~\*|->>|->|#>>|#>|\|\||[(),=<>+\-*/%~]|[A-Za-z_][A-Za-z0-9_]*/gy;
+  let pos = 0;
+  const KWS = new Set(["AND", "OR", "NOT", "IS", "NULL", "IN", "BETWEEN", "TRUE", "FALSE", "CAST", "AS", "DISTINCT", "FROM"]);
+  while (pos < text.length) {
+    pat.lastIndex = pos;
+    const m = pat.exec(text);
+    if (!m) return undefined;
+    pos = pat.lastIndex;
+    const tok = m[0];
+    if (/^\s+$/.test(tok)) continue;
+    if (m[1] !== undefined) rawTokens.push({ kind: "id", val: unquoteIdent(tok) });
+    else if (m[2] !== undefined) rawTokens.push({ kind: "str", val: m[2].replace(/''/g, "'") });
+    else if (/^[0-9]/.test(tok)) rawTokens.push({ kind: "num", val: tok });
+    else if (/^(?:>=|<=|<>|!=|!~\*|!~|~\*|->>|->|#>>|#>|\|\||[=<>+\-*/%~])$/.test(tok)) {
+      rawTokens.push({ kind: "op", val: tok === "!=" ? "<>" : tok });
+    } else if (/^[(),]$/.test(tok)) rawTokens.push({ kind: "sym", val: tok });
+    else {
+      const up = tok.toUpperCase();
+      rawTokens.push(KWS.has(up) ? { kind: "kw", val: up } : { kind: "id", val: tok.toLowerCase() });
+    }
+  }
+  let idx = 0;
+  type Node = string | Node[];
+  const peek = () => rawTokens[idx];
+  const take = () => rawTokens[idx++];
+  const flatten = (op: string, list: Node[]): Node => {
+    const flat: Node[] = [];
+    for (const item of list) {
+      if (Array.isArray(item) && item[0] === op) flat.push(...item.slice(1));
+      else flat.push(item);
+    }
+    return flat.length === 1 ? flat[0] : [op, ...flat];
+  };
+  const parseExpr = (): Node => parseOr();
+  const parseOr = (): Node => {
+    const items: Node[] = [parseAnd()];
+    while (peek()?.kind === "kw" && peek().val === "OR") { take(); items.push(parseAnd()); }
+    return flatten("OR", items);
+  };
+  const parseAnd = (): Node => {
+    const items: Node[] = [parseNot()];
+    while (peek()?.kind === "kw" && peek().val === "AND") { take(); items.push(parseNot()); }
+    return flatten("AND", items);
+  };
+  const parseNot = (): Node => {
+    if (peek()?.kind === "kw" && peek().val === "NOT") { take(); return ["NOT", parseNot()]; }
+    return parseCmp();
+  };
+  const CMP_OPS = new Set(["=", "<>", "<", "<=", ">", ">=", "~", "!~", "~*", "!~*"]);
+  const parseCmp = (): Node => {
+    const left = parseConcat();
+    const next = peek();
+    if (!next) return left;
+    if (next.kind === "kw" && next.val === "IS") {
+      take();
+      const negated = peek()?.kind === "kw" && peek().val === "NOT";
+      if (negated) take();
+      const kw = take()?.val;
+      if (kw === "NULL") return [negated ? "IS_NOT_NULL" : "IS_NULL", left];
+      if (kw === "TRUE" || kw === "FALSE") return [negated ? `IS_NOT_${kw}` : `IS_${kw}`, left];
+      if (kw === "DISTINCT") {
+        if (take()?.val !== "FROM") throw new Error("check");
+        return [negated ? "IS_NOT_DISTINCT_FROM" : "IS_DISTINCT_FROM", left, parseConcat()];
+      }
+      throw new Error("check");
+    }
+    if (next.kind === "kw" && next.val === "BETWEEN") {
+      take();
+      const lo = parseConcat();
+      if (take()?.val !== "AND") throw new Error("check");
+      const hi = parseConcat();
+      return flatten("AND", [[">=", left, lo], ["<=", left, hi]]);
+    }
+    if (next.kind === "kw" && (next.val === "IN" || next.val === "NOT")) {
+      const negated = next.val === "NOT";
+      if (negated) {
+        if (rawTokens[idx + 1]?.kind !== "kw" || rawTokens[idx + 1]?.val !== "IN") return left;
+        take();
+      }
+      take();
+      if (take()?.val !== "(") throw new Error("check");
+      const vals: Node[] = [];
+      while (peek() && peek().val !== ")") {
+        vals.push(parseConcat());
+        if (peek()?.val === ",") take();
+      }
+      if (take()?.val !== ")") throw new Error("check");
+      const node: Node = ["IN", left, ...vals];
+      return negated ? ["NOT", node] : node;
+    }
+    if (next.kind === "op" && CMP_OPS.has(next.val)) {
+      const op = take().val;
+      const right = parseConcat();
+      return [op, left, right];
+    }
+    return left;
+  };
+  const parseConcat = (): Node => {
+    const items: Node[] = [parseAdd()];
+    while (peek()?.kind === "op" && peek().val === "||") { take(); items.push(parseAdd()); }
+    return flatten("||", items);
+  };
+  const parseAdd = (): Node => {
+    let left = parseMul();
+    while (peek()?.kind === "op" && (peek().val === "+" || peek().val === "-")) {
+      const op = take().val;
+      left = [op, left, parseMul()];
+    }
+    return left;
+  };
+  const parseMul = (): Node => {
+    let left = parseJson();
+    while (peek()?.kind === "op" && (peek().val === "*" || peek().val === "/" || peek().val === "%")) {
+      const op = take().val;
+      left = [op, left, parseJson()];
+    }
+    return left;
+  };
+  const parseJson = (): Node => {
+    let left = parseUnary();
+    while (peek()?.kind === "op" && (peek().val === "->" || peek().val === "->>" || peek().val === "#>" || peek().val === "#>>")) {
+      const op = take().val;
+      left = [op, left, parseUnary()];
+    }
+    return left;
+  };
+  const parseUnary = (): Node => {
+    if (peek()?.kind === "op" && (peek().val === "-" || peek().val === "+")) {
+      const op = take().val;
+      const operand = parseAtom();
+      return op === "+" ? operand : ["NEG", operand];
+    }
+    return parseAtom();
+  };
+  const parseAtom = (): Node => {
+    const t = peek();
+    if (!t) throw new Error("check");
+    if (t.kind === "sym" && t.val === "(") {
+      take();
+      const inner = parseExpr();
+      if (take()?.val !== ")") throw new Error("check");
+      return inner;
+    }
+    if (t.kind === "kw" && t.val === "CAST") {
+      take();
+      if (take()?.val !== "(") throw new Error("check");
+      const inner = parseExpr();
+      if (take()?.val !== "AS") throw new Error("check");
+      // Skip target type tokens until matching ')'
+      let depth = 0;
+      while (peek() && (depth > 0 || peek().val !== ")")) {
+        const cur = take();
+        if (cur.val === "(") depth++;
+        else if (cur.val === ")") depth--;
+      }
+      if (take()?.val !== ")") throw new Error("check");
+      return inner;
+    }
+    take();
+    if (t.kind === "id") {
+      if (peek()?.kind === "sym" && peek().val === "(") {
+        take();
+        const args: Node[] = [];
+        while (peek() && peek().val !== ")") {
+          args.push(parseExpr());
+          if (peek()?.val === ",") take();
+        }
+        if (take()?.val !== ")") throw new Error("check");
+        return ["CALL", t.val.toLowerCase(), ...args];
+      }
+      return `id:${t.val}`;
+    }
+    if (t.kind === "str") return `str:${t.val}`;
+    if (t.kind === "num") return `num:${t.val}`;
+    if (t.kind === "kw" && (t.val === "TRUE" || t.val === "FALSE" || t.val === "NULL")) return `kw:${t.val}`;
+    throw new Error("check");
+  };
+  try {
+    const ast = parseExpr();
+    if (idx !== rawTokens.length) return undefined;
+    return JSON.stringify(ast);
+  } catch {
+    return undefined;
+  }
+}

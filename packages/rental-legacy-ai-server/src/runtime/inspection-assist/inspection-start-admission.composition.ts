@@ -106,11 +106,11 @@ export async function prepareStaffInspectionStartAdmission(dependencies: Inspect
       await untouched(before);
       await dependencies.model.db.$transaction(async tx => {
 return withAiTaskTransaction(tx, { kind: 'task', taskId: before.task.id }, async () => {
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM rental_orders WHERE tenantId = ${before.scope.tenantId}
-          AND workspaceId = ${before.scope.workspaceId} AND id = ${reference.orderId} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM rental_orders WHERE "tenantId" = ${before.scope.tenantId}
+          AND "workspaceId" = ${before.scope.workspaceId} AND id = ${reference.orderId} FOR UPDATE`);
         await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${before.scopeId} FOR UPDATE`);
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${before.scopeId} AND id = ${before.task.id} FOR UPDATE`);
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${before.scopeId} AND taskId = ${before.task.id}
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${before.scopeId} AND id = ${before.task.id} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${before.scopeId} AND "taskId" = ${before.task.id}
           AND id = ${before.run.id} FOR UPDATE`);
         const current = await bind(dependencies, tx), local = composeStaffInspectionTaskPolicies(dependencies, options, tx);
         await untouched(current);

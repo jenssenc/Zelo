@@ -154,8 +154,8 @@ export interface NotificationLedgerDataStore {
 export interface NotificationLedgerRepositoryOptions {
   defaultTemplates(tenantId: string): readonly NotificationTemplateSummary[];
   defaultOperator: string;
-  /** MySQL 采用字节比较，保留编号大小写不同的历史模板。 */
-  mysqlLogReader?: Pick<PlatformAuthTransaction, "$queryRaw">;
+  /** PostgreSQL 17 显式直读：先排除自动化站内专用模板再限量，保留编号为空或仅大小写不同的历史记录。 */
+  postgresLogReader?: Pick<PlatformAuthTransaction, "$queryRaw">;
 }
 
 const MOCK_NOTIFICATION_MESSAGE = "MVP 阶段未调用真实短信、邮件或 APP 推送。";
@@ -321,16 +321,16 @@ export class NotificationLedgerRepository {
 
   async listNotificationLogs(tenantId: string): Promise<NotificationSendLogSummary[]> {
     requireLedgerTenant(tenantId);
-    const reader = this.options.mysqlLogReader;
+    const reader = this.options.postgresLogReader;
     const rows = reader ? await reader.$queryRaw<StoredNotificationLog[]>`
-      SELECT id, templateCode, businessType, businessId, targetType, targetName, targetMasked,
-        channels, provider, status, sentAt, createdAt, requestJson, responseJson
-      FROM NotificationSendLog
-      WHERE tenantId = ${tenantId}
-        AND (templateCode IS NULL OR CAST(templateCode AS BINARY) <> CAST(${automationTemplate} AS BINARY))
-      ORDER BY createdAt DESC LIMIT ${notificationLogLimit}`
+      SELECT "id", "templateCode", "businessType", "businessId", "targetType", "targetName", "targetMasked",
+        "channels", "provider", "status", "sentAt", "createdAt", "requestJson", "responseJson"
+      FROM "NotificationSendLog"
+      WHERE "tenantId" = ${tenantId}
+        AND ("templateCode" IS NULL OR "templateCode" <> ${automationTemplate})
+      ORDER BY "createdAt" DESC LIMIT ${notificationLogLimit}`
       : await this.database.notificationSendLog.findMany({
-        // 未声明字节比较的旧适配保留原窗口，再按精确编号过滤。不能假定数据库区分大小写。
+        // 未显式传入直读句柄的适配保留原 80 条窗口，再按精确编号过滤。
         where: { tenantId },
         orderBy: { createdAt: "desc" }, take: notificationLogLimit
       });

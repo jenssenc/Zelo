@@ -9,10 +9,10 @@ import { getRequestIdentity } from '@rental-os/platform-server/request-identity'
 import { createRentalAuthorization } from '@rental-os/rental-core/http-auth';
 import { resolveUserBusinessLocationScope } from '@rental-os/rental-core/business-location-scope';
 import { assertQuoteReadAccess } from '@rental-os/rental-core/server-quote-access';
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import type { RentalAuthService } from '@rental-os/rental-core/auth-service';
-import type { RentalCoreFactRepository } from '@rental-os/rental-core/mysql-core-facts';
-import type { RentalBusinessFactRepository } from '@rental-os/rental-core/mysql-business-facts';
+import type { RentalCoreFactRepository } from '@rental-os/rental-core/postgres-core-facts';
+import type { RentalBusinessFactRepository } from '@rental-os/rental-core/postgres-business-facts';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import { AiTaskRepositoryError } from './ai-task.repository';
 import type { AiTaskCredentialSource } from './task-current-action.authority';
@@ -218,7 +218,7 @@ export async function withTaskCenterTransactions<T>(dependencies: TaskCenterTran
     }
     // Configuration/quote readers use the original workspace aggregate. All
     // existing Order locks precede it; no task/run lock has been acquired here.
-    const spaces = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM business_workspaces WHERE tenantId = ${tenantId} AND id = ${workspaceId} AND status = 'active' FOR UPDATE`);
+    const spaces = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`SELECT id FROM business_workspaces WHERE "tenantId" = ${tenantId} AND id = ${workspaceId} AND status = 'active' FOR UPDATE`);
     if (spaces.length !== 1 || spaces[0].id !== workspaceId) throw denied();
     for (const quoteId of [...new Set(business.map(row => row.quoteId).filter((value): value is string => Boolean(value)))].sort()) {
       if (!dependencies.quotes) throw unavailable();

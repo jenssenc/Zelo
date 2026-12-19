@@ -25,7 +25,7 @@
 
 [SiteContext](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/tenant-website/src/SiteContext.tsx>)和[remoteSite](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/tenant-website/src/data/remoteSite.ts>)读取商户归属、品牌及公开目录，[ProductsPage](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/tenant-website/src/pages/ProductsPage.tsx>)消费可用性行，[DocumentPage](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/tenant-website/src/pages/DocumentPage.tsx>)核对商户与文档类型后安全渲染。原页面通过 effect 清理的取消标记隔离迟到响应，运输继续使用原 fetch 行为。
 
-工厂 → [客户 Controller](<../../src/http-client.controller.ts>) → [客户应用](<../../src/mysql-client-application.ts>) → 原渠道、空间及 Core 公开投影。bootstrap 使用 web 渠道配置，目录使用已发布有效空间和原白名单，域名反查核已启用官网与有效商户，文档来自原商户渠道配置。字段类型从 [Rental 客户合同](<../../src/client-contracts.ts>)单源消费。
+工厂 → [客户 Controller](<../../src/http-client.controller.ts>) → [客户应用](<../../src/postgres-client-application.ts>) → 原渠道、空间及 Core 公开投影。bootstrap 使用 web 渠道配置，目录使用已发布有效空间和原白名单，域名反查核已启用官网与有效商户，文档来自原商户渠道配置。字段类型从 [Rental 客户合同](<../../src/client-contracts.ts>)单源消费。
 
 ## 错误与兼容边界
 

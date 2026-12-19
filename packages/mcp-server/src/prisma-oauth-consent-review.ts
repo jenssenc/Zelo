@@ -95,11 +95,11 @@ export function createPrismaOAuthConsentReview<Native extends OAuthSqlTransactio
   const assertIdentity = identity.assertCurrent.bind(identity), verify = verification?.current.bind(verification);
   const observe = async (p: OAuthConsentBrowserPrincipal, tx: Native, signal: AbortSignal) => {
     live(signal);
-    const platformRows = await tx.$queryRaw<unknown[]>`SELECT resource, revision, recordJson FROM mcp_oauth_consent_reviews WHERE resource = ${resource} FOR UPDATE`;
+    const platformRows = await tx.$queryRaw<unknown[]>`SELECT "resource", "revision", "recordJson" FROM "mcp_oauth_consent_reviews" WHERE "resource" = ${resource} FOR UPDATE`;
     live(signal); const pr = selected(platformRows, ["resource", "revision", "recordJson"]);
-    const workspaceRows = await tx.$queryRaw<unknown[]>`SELECT resource, tenantId, workspaceId, revision, recordJson FROM mcp_oauth_workspace_reviews WHERE resource = ${resource} AND tenantId = ${p.tenantId} AND workspaceId = ${p.workspaceId} FOR UPDATE`;
+    const workspaceRows = await tx.$queryRaw<unknown[]>`SELECT "resource", "tenantId", "workspaceId", "revision", "recordJson" FROM "mcp_oauth_workspace_reviews" WHERE "resource" = ${resource} AND "tenantId" = ${p.tenantId} AND "workspaceId" = ${p.workspaceId} FOR UPDATE`;
     live(signal); const wr = selected(workspaceRows, ["resource", "tenantId", "workspaceId", "revision", "recordJson"]);
-    const subjectRows = await tx.$queryRaw<unknown[]>`SELECT resource, userId, tenantId, subject, revision, recordJson FROM mcp_oauth_subject_bindings WHERE resource = ${resource} AND userId = ${p.userId} AND tenantId = ${p.tenantId} FOR UPDATE`;
+    const subjectRows = await tx.$queryRaw<unknown[]>`SELECT "resource", "userId", "tenantId", "subject", "revision", "recordJson" FROM "mcp_oauth_subject_bindings" WHERE "resource" = ${resource} AND "userId" = ${p.userId} AND "tenantId" = ${p.tenantId} FOR UPDATE`;
     live(signal); const sr = selected(subjectRows, ["resource", "userId", "tenantId", "subject", "revision", "recordJson"]);
     const platform = captureOAuthConsentPolicy(pr.recordJson, false) as OAuthPlatformConsentReview;
     const workspace = captureOAuthConsentPolicy(wr.recordJson, true) as OAuthWorkspaceConsentReview;

@@ -40,31 +40,31 @@ export class PlatformTenantDispatchService {
     const keyword = query.search?.trim() ?? "";
     if (keyword.length > 100) throw new BadRequestException("搜索文字过长");
     const union = Prisma.sql`
-      SELECT id, 'platform' AS source, 'email' AS channel, targetMasked AS recipient,
-        JSON_UNQUOTE(JSON_EXTRACT(requestJson, '$.subject')) AS subject, status, provider,
-        NULL AS workspaceName, businessType, businessId, createdAt, sentAt
-      FROM NotificationSendLog WHERE tenantId = ${tenantId} AND JSON_CONTAINS(channels, '"EMAIL"')
+      SELECT "id", 'platform' AS "source", 'email' AS "channel", "targetMasked" AS "recipient",
+        ("requestJson"->>'subject') AS "subject", "status", "provider",
+        CAST(NULL AS TEXT) AS "workspaceName", "businessType", "businessId", "createdAt", "sentAt"
+      FROM "NotificationSendLog" WHERE "tenantId" = ${tenantId} AND "channels" @> '["EMAIL"]'::jsonb
       UNION ALL
-      SELECT id, 'platform' AS source, 'sms' AS channel, targetMasked AS recipient,
-        COALESCE(JSON_UNQUOTE(JSON_EXTRACT(requestJson, '$.subject')), templateCode, '短信通知') AS subject, status, provider,
-        NULL AS workspaceName, businessType, businessId, createdAt, sentAt
-      FROM NotificationSendLog WHERE tenantId = ${tenantId} AND JSON_CONTAINS(channels, '"SMS"')
+      SELECT "id", 'platform' AS "source", 'sms' AS "channel", "targetMasked" AS "recipient",
+        COALESCE("requestJson"->>'subject', "templateCode", '短信通知') AS "subject", "status", "provider",
+        CAST(NULL AS TEXT) AS "workspaceName", "businessType", "businessId", "createdAt", "sentAt"
+      FROM "NotificationSendLog" WHERE "tenantId" = ${tenantId} AND "channels" @> '["SMS"]'::jsonb
       ${this.business ? Prisma.sql`UNION ALL ${this.business.query(tenantId)}` : Prisma.empty}
       UNION ALL
-      SELECT id, 'verification' AS source, 'sms' AS channel, JSON_UNQUOTE(JSON_EXTRACT(requestJson, '$.phone')) AS recipient,
-        '验证码短信' AS subject, CASE WHEN status = 'success' THEN 'sent'
-          WHEN status = 'failed' AND JSON_UNQUOTE(JSON_EXTRACT(responseJson, '$.deliveryStatus')) = 'failed' THEN 'failed'
-          ELSE 'delivery_uncertain' END AS status, provider,
-        NULL AS workspaceName, 'verification' AS businessType, NULL AS businessId, createdAt,
-        IF(status = 'success', createdAt, NULL) AS sentAt
-      FROM ExternalAdapterLog WHERE tenantId = ${tenantId} AND capability = 'sms' AND operation = 'send_verification_sms'`;
+      SELECT "id", 'verification' AS "source", 'sms' AS "channel", ("requestJson"->>'phone') AS "recipient",
+        '验证码短信' AS "subject", CASE WHEN "status" = 'success' THEN 'sent'
+          WHEN "status" = 'failed' AND ("responseJson"->>'deliveryStatus') = 'failed' THEN 'failed'
+          ELSE 'delivery_uncertain' END AS "status", "provider",
+        CAST(NULL AS TEXT) AS "workspaceName", 'verification' AS "businessType", CAST(NULL AS TEXT) AS "businessId", "createdAt",
+        CASE WHEN "status" = 'success' THEN "createdAt" ELSE NULL END AS "sentAt"
+      FROM "ExternalAdapterLog" WHERE "tenantId" = ${tenantId} AND "capability" = 'sms' AND "operation" = 'send_verification_sms'`;
     const filters = Prisma.sql`WHERE 1 = 1
-      ${query.channel ? Prisma.sql`AND d.channel = ${query.channel}` : Prisma.empty}
-      ${query.status ? Prisma.sql`AND CASE WHEN d.status = 'mock_success' THEN 'simulated' WHEN d.status = 'mock_failed' THEN 'simulation_failed' ELSE d.status END = ${query.status}` : Prisma.empty}
-      ${keyword ? Prisma.sql`AND (LOCATE(${keyword}, COALESCE(d.subject, '')) > 0 OR LOCATE(${keyword}, COALESCE(d.recipient, '')) > 0 OR LOCATE(${keyword}, COALESCE(d.businessId, '')) > 0)` : Prisma.empty}`;
+      ${query.channel ? Prisma.sql`AND d."channel" = ${query.channel}` : Prisma.empty}
+      ${query.status ? Prisma.sql`AND CASE WHEN d."status" = 'mock_success' THEN 'simulated' WHEN d."status" = 'mock_failed' THEN 'simulation_failed' ELSE d."status" END = ${query.status}` : Prisma.empty}
+      ${keyword ? Prisma.sql`AND (STRPOS(COALESCE(d."subject", ''), ${keyword}) > 0 OR STRPOS(COALESCE(d."recipient", ''), ${keyword}) > 0 OR STRPOS(COALESCE(d."businessId", ''), ${keyword}) > 0)` : Prisma.empty}`;
     const [rows, counts] = await Promise.all([
-      this.prisma.$queryRaw<StoredTenantDispatchRow[]>(Prisma.sql`SELECT d.* FROM (${union}) d ${filters} ORDER BY d.createdAt DESC, d.source, d.id DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`),
-      this.prisma.$queryRaw<Array<{ total: bigint | number }>>(Prisma.sql`SELECT COUNT(*) AS total FROM (${union}) d ${filters}`)
+      this.prisma.$queryRaw<StoredTenantDispatchRow[]>(Prisma.sql`SELECT d.* FROM (${union}) d ${filters} ORDER BY d."createdAt" DESC, d."source", d."id" DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`),
+      this.prisma.$queryRaw<Array<{ total: bigint | number }>>(Prisma.sql`SELECT COUNT(*) AS "total" FROM (${union}) d ${filters}`)
     ]);
     return { rows: rows.map(row => this.row(row)), total: Number(counts[0]?.total ?? 0), page, pageSize };
   }

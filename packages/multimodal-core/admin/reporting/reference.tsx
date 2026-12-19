@@ -33,7 +33,7 @@ function Reference({ context }: { context?: ReportingAdminContext }) {
   const [downloadError, setDownloadError] = useState<unknown>(), [busy, setBusy] = useState(false);
   useEffect(() => () => lifetime.current.abort(), []);
   const reference = ReportReference.parse({ enterpriseId, kind, id: recordId, version });
-  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "report-reference", reference], queryFn: async ({ signal }) => ReportingReferenceDetail.parse(await request(reportPath(enterpriseId, "reference"),
+  const query = useQuery({ queryKey: [...queryKey, "report-reference", reference], queryFn: async ({ signal }) => ReportingReferenceDetail.parse(await request(reportPath(enterpriseId, "reference"),
     { method: "post", data: reference, signal, retryAuthentication: false })) });
   const unavailable = !query.data || query.isFetching || Boolean(query.error);
   const editor = useCoreForm({ form, permissions: permit("reporting:supervision-note"), disabled: !can("reporting:supervision-note") || unavailable || operation.busy || operation.unknown || Boolean(operation.receipt), onSave: async values => {

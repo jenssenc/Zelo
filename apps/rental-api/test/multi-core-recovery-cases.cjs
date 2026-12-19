@@ -230,20 +230,20 @@ function rowDatabase({ rawSql, plans, physical }) {
             : sql.includes('information_schema.KEY_COLUMN_USAGE') ? 'foreignKeys' : undefined;
     if (table) return structuredClone(state.physical[table].filter(row => bindings.includes(row.tableName)));
     assert(sql.endsWith('FOR UPDATE'), 'principal reads keep the original locking statement');
-    if (sql.includes('FROM Tenant WHERE')) return bindings[0] === state.tenant.id
+    if (sql.includes('FROM "Tenant" WHERE')) return bindings[0] === state.tenant.id
       ? [{ id: state.tenant.id, status: state.tenant.status.toLowerCase() }] : [];
-    if (sql.includes('FROM `User` WHERE')) return bindings[0] === state.user.id && bindings[1] === state.user.tenantId
+    if (sql.includes('FROM "User" WHERE')) return bindings[0] === state.user.id && bindings[1] === state.user.tenantId
       ? [{ roleId: state.user.roleId, isActive: state.user.isActive, isSaasAdmin: state.user.isSaasAdmin }] : [];
-    if (sql.includes('FROM auth_sessions WHERE')) return bindings[0] === state.session.id && bindings[1] === state.session.userId
+    if (sql.includes('FROM auth_sessions WHERE') || sql.includes('FROM "auth_sessions" WHERE')) return bindings[0] === state.session.id && bindings[1] === state.session.userId
       ? [{ id: state.session.id }] : [];
-    if (sql.includes('FROM `UserRole` WHERE')) { assert.equal(bindings[0], state.user.id); return []; }
-    if (sql.includes('FROM `Role` WHERE')) return bindings[0] === state.role.id && bindings[1] === state.role.tenantId
+    if (sql.includes('FROM "UserRole" WHERE')) { assert.equal(bindings[0], state.user.id); return []; }
+    if (sql.includes('FROM "Role" WHERE')) return bindings[0] === state.role.id && bindings[1] === state.role.tenantId
       ? [{ id: state.role.id }] : [];
-    if (sql.includes('FROM `RolePermission` WHERE')) {
+    if (sql.includes('FROM "RolePermission" WHERE')) {
       assert.equal(bindings[0], state.role.id);
       return state.role.permissions.map(item => ({ permissionId: item.permission.id }));
     }
-    if (sql.includes('FROM `Permission` WHERE')) return state.role.permissions
+    if (sql.includes('FROM "Permission" WHERE')) return state.role.permissions
       .filter(item => item.permission.id === bindings[0]).map(item => ({ id: item.permission.id }));
     throw Error('unexpected SQL: ' + sql);
   };
@@ -311,7 +311,7 @@ module.exports = async function multiCoreRecoveryCases({ build, memory, load, ro
   const deployment = load('@rental-os/core-contracts/deployment');
   const publicCore = load('@rental-os/platform-core-host');
   const { createCoreDeployedCatalogue } = load('@rental-os/core-host');
-  const { createMysqlCoreDeploymentObservation } = load('@rental-os/core-host/mysql-deployment');
+  const { createPostgresCoreDeploymentObservation } = load('@rental-os/core-host/postgres-deployment');
   const { PlatformAuthenticationRepository } = load('@rental-os/platform-server');
   const { runWithRequestIdentity } = load('@rental-os/platform-server/request-identity');
   const { prismaRuntime } = load('@rental-os/platform-server/prisma-runtime');
@@ -325,20 +325,20 @@ module.exports = async function multiCoreRecoveryCases({ build, memory, load, ro
   const publicPlan = load('@rental-os/platform-api/data-plan').createPublicPlatformDataPlan(rental.dataPlan.publicForeignKeys);
   const ticketsPlan = { coreId: 'example-tickets', data: ticketsPackage.pin.manifest.data,
     migrationNames: ticketsPackage.pin.manifest.data.migrations.map(item => deployment.corePrismaMigrationName('example-tickets', item.id)),
-    readPhysical: load('@rental-os/example-tickets-core/mysql').readTicketsPhysicalData };
+    readPhysical: load('@rental-os/example-tickets-core/postgres').readTicketsPhysicalData };
   const corePlans = [{ ...rental.dataPlan, coreId: 'rental' }, ticketsPlan];
   assert.deepEqual(publicPlan.data, lock.platform.data);
   const sql = [...source.platform.map(item => Buffer.from(item.sql).toString()),
     ...lock.cores.flatMap(pin => pin.manifest.data.migrations.map(item =>
       Buffer.from(source.cores.get(pin.manifest.id).get(item.file)).toString()))];
-  // The tickets SQL omits actions; information_schema reports MySQL's RESTRICT
+  // The tickets SQL omits actions; information_schema reports PostgreSQL's RESTRICT
   // defaults. Add only this exact fixture spelling for the common row projector.
   const fixtureSql = sql.map(text => text.replace(
     /REFERENCES `example_tickets` \(`tenant_id`, `id`\)(?=\s*\n\))/u,
     '$& ON DELETE RESTRICT ON UPDATE RESTRICT'));
-  const rows = physicalRows(publicCore.mysqlStructureFromMigrations(fixtureSql));
+  const rows = physicalRows(publicCore.postgresStructureFromMigrations(fixtureSql));
   const f = rowDatabase({ rawSql: prismaRuntime.sql, plans: [publicPlan, ...corePlans], physical: rows });
-  const observer = createMysqlCoreDeploymentObservation({ database: f.database, platform: publicPlan, cores: corePlans });
+  const observer = createPostgresCoreDeploymentObservation({ database: f.database, platform: publicPlan, cores: corePlans });
   const currentCatalogue = createCoreDeployedCatalogue({ lock,
     registrations: [...catalogue.registrations.values()], observations: observer });
   const users = new PlatformAuthenticationRepository(f.database);
@@ -580,7 +580,7 @@ module.exports = async function multiCoreRecoveryCases({ build, memory, load, ro
       const newTable = 'CREATE TABLE `rental_future_fixture` (\n'
         + '  `id` VARCHAR(191) NOT NULL,\n  PRIMARY KEY (`id`)\n'
         + ') DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;';
-      const extra = physicalRows(publicCore.mysqlStructureFromMigrations([newTable]));
+      const extra = physicalRows(publicCore.postgresStructureFromMigrations([newTable]));
       const backfill = 'UPDATE `business_workspaces` SET `id` = `id`;';
       try {
         for (const [kind, text, finishedAt, hasFailure, rolledBackAt = null] of [
@@ -628,7 +628,7 @@ module.exports = async function multiCoreRecoveryCases({ build, memory, load, ro
           prerequisites: { platform: range(lock.platform.data.version), cores: [] }
         });
         let failedPhysicalReads = 0;
-        const isolated = createMysqlCoreDeploymentObservation({ database: f.database, platform: publicPlan, cores: corePlans,
+        const isolated = createPostgresCoreDeploymentObservation({ database: f.database, platform: publicPlan, cores: corePlans,
           dataCapabilities: [{ capabilityId: capability.id, data: capability.data, migrationNames: [],
             async readPhysical() { failedPhysicalReads++; throw Error('fixture: optional AI physical read failed'); } }] });
         const withAi = createCoreDeployedCatalogue({ lock: { ...lock, dataCapabilities: [capability] },
@@ -787,32 +787,32 @@ async function verifyOriginalCoreFacts({ load, facts }) {
           const statement = Array.isArray(parts) ? prismaRuntime.sql(parts, ...values) : parts;
           const sql = statement.sql.replace(/\s+/gu, ' ').trim(), args = statement.values;
           const read = (expected, find) => { assert.equal(sql, expected); return structuredClone(find()); };
-          if (sql.includes('FROM Tenant WHERE')) return read('SELECT id, status FROM Tenant WHERE id = ? FOR UPDATE', () => {
+          if (sql.includes('FROM "Tenant" WHERE')) return read('SELECT "id", "status"::text AS "status" FROM "Tenant" WHERE "id" = ? FOR UPDATE', () => {
             assert.equal(args.length, 1); trace.push('Tenant');
             return facts.tenants.filter(row => row.id === args[0]).map(row => ({ id: row.id, status: row.status.toLowerCase() }));
           });
-          if (sql.includes('FROM `User` WHERE')) return read('SELECT roleId, isActive, isSaasAdmin FROM `User` WHERE id = ? AND tenantId = ? FOR UPDATE', () => {
+          if (sql.includes('FROM "User" WHERE')) return read('SELECT "roleId", "isActive", "isSaasAdmin" FROM "User" WHERE "id" = ? AND "tenantId" = ? FOR UPDATE', () => {
             assert.equal(args.length, 2); trace.push('User');
             return facts.auth.filter(row => row.user.id === args[0] && row.user.tenantId === args[1]).map(({ user }) => ({
               roleId: user.roleId, isActive: user.isActive, isSaasAdmin: user.isSaasAdmin
             }));
           });
-          if (sql.includes('FROM auth_sessions WHERE')) return read('SELECT id FROM auth_sessions WHERE id = ? AND userId = ? FOR UPDATE', () => {
+          if (sql.includes('FROM auth_sessions WHERE')) return read('SELECT "id" FROM auth_sessions WHERE "id" = ? AND "userId" = ? FOR UPDATE', () => {
             assert.equal(args.length, 2); trace.push('Session');
             return facts.auth.filter(row => row.session.id === args[0] && row.session.userId === args[1]).map(row => ({ id: row.session.id }));
           });
-          if (sql.includes('FROM `UserRole` WHERE')) return read('SELECT roleId FROM `UserRole` WHERE userId = ? ORDER BY roleId FOR UPDATE', () => {
+          if (sql.includes('FROM "UserRole" WHERE')) return read('SELECT "roleId" FROM "UserRole" WHERE "userId" = ? ORDER BY "roleId" FOR UPDATE', () => {
             assert.equal(args.length, 1); assert(facts.auth.some(row => row.user.id === args[0])); return [];
           });
-          if (sql.includes('FROM `Role` WHERE')) return read('SELECT id FROM `Role` WHERE id = ? AND tenantId = ? FOR UPDATE', () => {
+          if (sql.includes('FROM "Role" WHERE')) return read('SELECT "id" FROM "Role" WHERE "id" = ? AND "tenantId" = ? FOR UPDATE', () => {
             assert.equal(args.length, 2); trace.push('Role');
             return facts.auth.filter(row => row.role.id === args[0] && row.role.tenantId === args[1]).map(row => ({ id: row.role.id }));
           });
-          if (sql.includes('FROM `RolePermission` WHERE')) return read('SELECT permissionId FROM `RolePermission` WHERE roleId = ? ORDER BY permissionId FOR UPDATE', () => {
+          if (sql.includes('FROM "RolePermission" WHERE')) return read('SELECT "permissionId" FROM "RolePermission" WHERE "roleId" = ? ORDER BY "permissionId" FOR UPDATE', () => {
             assert.equal(args.length, 1); return facts.auth.filter(row => row.role.id === args[0])
               .flatMap(row => row.role.permissions.map(item => ({ permissionId: item.permission.id })));
           });
-          if (sql.includes('FROM `Permission` WHERE')) return read('SELECT id FROM `Permission` WHERE id = ? FOR UPDATE', () => {
+          if (sql.includes('FROM "Permission" WHERE')) return read('SELECT "id" FROM "Permission" WHERE "id" = ? FOR UPDATE', () => {
             assert.equal(args.length, 1); return facts.auth.flatMap(row => row.role.permissions)
               .filter(row => row.permission.id === args[0]).map(row => ({ id: row.permission.id }));
           });

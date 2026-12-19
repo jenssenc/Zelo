@@ -56,7 +56,7 @@ export const ServiceRouteData = z.object({
 export const ResourceType = z.enum(["road_vehicle", "road_trailer", "road_driver", "water_vessel", "rail_wagon", "air_quota"]);
 export type ResourceType = z.infer<typeof ResourceType>;
 export const ResourceData = z.object({
-  kind: z.literal("resource"), resourceType: ResourceType, registry: z.string().trim().min(1).max(80),
+  kind: z.literal("resource"), resourceType: ResourceType, railWagon: z.object({ wagonType: z.string().trim().min(1).max(160) }).strict().optional(), registry: z.string().trim().min(1).max(80),
   identifier: z.string().trim().min(1).max(120), operatorPartyId: Id.nullable(),
   controlBasis: z.enum(["owned", "contracted", "reported"]), controlEvidence: TransportEvidence,
   qualificationEvidence: TransportEvidence, qualificationValidUntil: z.string().datetime().nullable(),

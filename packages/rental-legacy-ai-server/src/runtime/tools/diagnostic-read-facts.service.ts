@@ -4,7 +4,7 @@ import { RENTAL_CATEGORY_WORKSPACE_NAMES, RENTAL_CURRENCY_CODES, aiOpeningCalend
   type AiExecutionContext, type AiWorkspaceScope } from '@rental-os/shared';
 import type { RentalCoreService } from '../rental-adapters/rental-core.service';
 import type { RentalBusinessService } from '../rental-adapters/rental-business.service';
-import { RentalReportReadLimitError, type RentalWorkspaceReportRepository } from '@rental-os/rental-core/mysql-reports';
+import { RentalReportReadLimitError, type RentalWorkspaceReportRepository } from '@rental-os/rental-core/postgres-reports';
 import { ModelGatewayError } from '../model-gateway.ports';
 import { assertAiReadContextBinding } from './read-context-binding';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';

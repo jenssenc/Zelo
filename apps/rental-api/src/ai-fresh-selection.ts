@@ -6,18 +6,18 @@ import { CorePhasedMigrationLockSchema } from "@rental-os/core-contracts/deploym
 import { readPlatformDataCapabilityPackage } from "@rental-os/core-contracts/platform-data-package";
 import { readPublicAiDataPackage, requirePublicAiDataPackage } from "@rental-os/public-ai-data/public-data-package";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
-import type { CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { requireRentalDeploymentPackage } from "./deployment-package";
-import { composeRentalPublicAiPrismaSchema, createFreshRentalAiDataObservation, createRentalAiMysqlPlans, readRentalAiDataExtension } from "./ai-data-extension";
+import { composeRentalPublicAiPrismaSchema, createFreshRentalAiDataObservation, createRentalAiPostgresPlans, readRentalAiDataExtension } from "./ai-data-extension";
 
 type Observation = ReturnType<typeof createFreshRentalAiDataObservation>;
-type FixedMcpData = { plan: CoreMysqlDataPlan; readDataPackage(): { root: string; release: CorePlatformDataCapabilityRelease } };
+type FixedMcpData = { plan: CorePostgresDataPlan; readDataPackage(): { root: string; release: CorePlatformDataCapabilityRelease } };
 
 export class FreshRentalAiSelection {
   readonly #lock: ReturnType<typeof CorePhasedMigrationLockSchema.parse>;
   readonly #base: CoreDeploymentLock;
-  readonly #dataPlan: ReturnType<typeof createRentalAiMysqlPlans>["publicAi"];
+  readonly #dataPlan: ReturnType<typeof createRentalAiPostgresPlans>["publicAi"];
   readonly #dataRoot: string;
   readonly #data: NonNullable<CoreDeploymentLock["dataCapabilities"]>[number];
   readonly #mcp?: FixedMcpData;
@@ -44,7 +44,7 @@ export class FreshRentalAiSelection {
     const extension = readRentalAiDataExtension(input.extension.files);
     this.#observe = createFreshRentalAiDataObservation({ lock, platform: createPublicPlatformDataPlan(rental.dataPlan.publicForeignKeys),
       rental: rental.dataPlan, publicAiFiles: data.files, extension: input.extension, mcp: input.mcp?.plan });
-    this.#dataPlan = createRentalAiMysqlPlans(contribution, extension, data.release, rental.manifest.data.version).publicAi;
+    this.#dataPlan = createRentalAiPostgresPlans(contribution, extension, data.release, rental.manifest.data.version).publicAi;
     this.#schema = composeRentalPublicAiPrismaSchema(input.publicSchema, contribution, rental.schema, extension);
     this.#base = lock.base;
     this.#lock = lock;

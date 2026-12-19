@@ -1,6 +1,6 @@
 /** 显式计费HTTP定义，由中心Guard/OpenAPI/Nest登记；计算是只读POST，发布只供获权企业人工办理。 */
 import { z } from "zod";
-import { BillingCalculationSchema, BillingQuery, CalculateBilling, ChangeBillingVersionState, ChangeChargeState,
+import { BillingCalculationSchema, BillingQuery, CalculateBilling, ChangeBillingVersionState, ChangePricingRuleVersionState, ChangeChargeState,
   ChargeDefinitionPage, ChargeDefinitionSchema, PricingRulePage, PricingRuleSchema, SaveChargeDefinition, SavePricingRule,
   SaveTaxProfile, TaxProfilePage, TaxProfileSchema } from "./contracts";
 import { BillingReceiptSchema } from "./receipts";
@@ -18,6 +18,6 @@ export const MULTIMODAL_BILLING_HTTP = {
   billingRules: { ...business, method: "GET", path: "enterprises/:enterpriseId/billing/rules", permission: "billing:read", summary: "查询报价及采购计费版本", params: scope, query: BillingQuery, response: PricingRulePage },
   billingRule: { ...business, method: "GET", path: "enterprises/:enterpriseId/billing/rules/:recordId", permission: "billing:read", summary: "读取计费版本及发布快照", params: record, response: PricingRuleSchema },
   saveBillingRule: { ...business, startsNewBusiness: true, method: "POST", path: "enterprises/:enterpriseId/billing/rules", permission: "billing:manage", summary: "保存计费草稿或创建后继版本", params: scope, body: SavePricingRule, response: BillingReceiptSchema },
-  publishBillingRule: { ...business, method: "POST", path: "enterprises/:enterpriseId/billing/rules/:recordId/state", permission: "billing:publish", summary: "发布或停用计费版本", params: record, body: ChangeBillingVersionState, response: BillingReceiptSchema },
+  publishBillingRule: { ...business, method: "POST", path: "enterprises/:enterpriseId/billing/rules/:recordId/state", permission: "billing:publish", summary: "发布、停用或排定计费版本停止新使用", params: record, body: ChangePricingRuleVersionState, response: BillingReceiptSchema },
   calculateBilling: { ...business, method: "POST", path: "enterprises/:enterpriseId/billing/calculate", permission: "billing:calculate", summary: "按已发布版本试算销售或采购费用，不保存报价或实际费用", params: scope, body: CalculateBilling, response: BillingCalculationSchema }
 } as const;

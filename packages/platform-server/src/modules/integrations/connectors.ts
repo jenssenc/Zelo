@@ -40,7 +40,7 @@ export function createPlatformConnectors<Tx extends ServiceIdentityTransaction &
   for (const value of declarations) if (!findTenantIntegrationProvider(value.capability, value.provider as TenantIntegrationProvider))
     throw new Error("connector_configuration_provider_not_registered");
   const principals = new PlatformPrincipalAuthority<Tx>(options.authentication, Date.now,
-    { read: (tx, input) => options.authentication.readCurrentIdentityInMysqlTransaction(tx, input) });
+    { read: (tx, input) => options.authentication.readCurrentIdentityInPostgresTransaction(tx, input) });
   const management = new PlatformServiceIdentityManagement(principals);
   return { async catalog() {
     const actor = await options.database.$transaction(tx => management.withCurrent(tx, async user => ({ id: user.id, tenantId: user.tenantId })));

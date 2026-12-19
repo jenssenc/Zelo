@@ -28,7 +28,7 @@ import { rentalCorePageIcon } from "@rental-os/rental-core/admin/browser-page-ic
 import { createRentalAgentPresets, createRentalAssistantAdminContribution } from "@rental-os/rental-core/admin/assistant-pages";
 import { createRentalAssistant } from '@rental-os/rental-core/admin/assistant';
 import { createRentalAssistantNavigation } from '@rental-os/rental-core/admin/assistant-navigation';
-import { crm, rental, multimodal, coreOrder } from "virtual:crm-core-manifest";
+import { aiRuntime, crm, rental, multimodal, coreOrder } from "virtual:crm-core-manifest";
 
 if (!rental) throw new Error("组合后台缺少已核定的 Rental 清单");
 const sessionOptions = { baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api",
@@ -58,8 +58,8 @@ const host = createRentalBrowserAdminHost({ session, categoryGovernancePreviewEn
   loginDefaults: { title: "一个工作台，管理日常业务。", description: "在已授权的业务空间处理日常工作。",
     highlights: [], footerText: ADMIN_BRAND_NAME } });
 const assistant = createRentalAssistant({ session, useNavigation: createRentalAssistantNavigation(pages, session),
-  ...(rental.entries.ai ? { discoverHostFeatures: true } : {}) });
-const assistantPages = rental.entries.ai ? createRentalAssistantAdminContribution(rental.version, { assistant }).pages : [];
+  ...(aiRuntime ? { discoverHostFeatures: true } : {}) });
+const assistantPages = aiRuntime ? createRentalAssistantAdminContribution(rental.version, { assistant }).pages : [];
 const contributions = [
   { manifest: rental, contribution: createRentalAdminContribution(rental.version, host.contexts, [notifications.page, ...assistantPages]) },
   ...(crm ? [crm] : []),
@@ -78,7 +78,7 @@ for (const [key, page] of registered.pages) pages.set(key, page);
 // Only the ordinary development host offers goal preparation without an AI
 // binding. Use the selected Core's own page permissions. No execution route.
 const previewGoals = createRentalAgentPresets();
-const salesPreviewId = import.meta.env.DEV && !rental.entries.ai ? crm?.manifest.id : undefined;
+const salesPreviewId = import.meta.env.DEV && !aiRuntime ? crm?.manifest.id : undefined;
 const customerPage = salesPreviewId && pages.get(corePageKey(salesPreviewId, "customers"));
 if (salesPreviewId && customerPage) {
   for (const item of [
@@ -90,7 +90,7 @@ if (salesPreviewId && customerPage) {
       prompt: "请整理本月即将到期的租赁客户，按负责人和到期日列出已核订单、续租建议与待确认事项。只使用明确关联的订单，创建跟进待办前先让我审阅。" },
   ]) previewGoals.push({ ...item, coreId: salesPreviewId, icon: "customers", requiredPages: ["customers"], permissions: customerPage.definition.permissions });
 }
-const freightPreviewId = import.meta.env.DEV && !rental.entries.ai ? multimodal?.manifest.id : undefined;
+const freightPreviewId = import.meta.env.DEV && !aiRuntime ? multimodal?.manifest.id : undefined;
 if (freightPreviewId) {
   const coreId = freightPreviewId;
   for (const goal of [
@@ -115,7 +115,7 @@ function useNavigationPresentation() {
         || auth.hasPermission("rental-core:catalog:view") || auth.hasPermission("rental-core:asset:view"))) });
   return useMemo(() => createRentalNavigationPresentation(pages, profile.data?.terminology), [profile.data?.terminology]);
 }
-const agentContributions: PlatformAgentContribution[] = [assistant.agentContribution(Boolean(rental.entries.ai))];
+const agentContributions: PlatformAgentContribution[] = [assistant.agentContribution(aiRuntime)];
 if (salesPreviewId) agentContributions.push({ version: 1, coreId: salesPreviewId, assistants: en => [{ id: "sales-followup", name: en ? "Sales assistant" : "销售助手", icon: "customers" as const,
       description: en ? "Prepare customer check-ins and follow-up plans." : "准备客户回访提纲，整理跟进目标和行动计划。",
       skills: ["customer-review", "follow-up", "renewal-review"].map(id => ({ coreId: salesPreviewId, id })),
@@ -187,15 +187,15 @@ previous?.app?.dispose();
 const App = createPlatformAdminApplication({ brandName: ADMIN_BRAND_NAME, brand: <AdminBrandMark />, session, pages,
   // The selected AI host already owns /settings/ai through its guarded workspace alias.
   // The ordinary host has no configuration store. Never send a key or a read there.
-  platformAiPage: createPublicPlatformModelSettingsPage(session.runtime, rental.entries.ai
+  platformAiPage: createPublicPlatformModelSettingsPage(session.runtime, aiRuntime
     ? { finance: true } : { preparationOnly: true }),
-  ...(!rental.entries.ai ? { tenantAiPage: createPublicTenantModelSettingsPage(session.runtime, { preparationOnly: true, directory: true }) } : {}),
+  ...(!aiRuntime ? { tenantAiPage: createPublicTenantModelSettingsPage(session.runtime, { preparationOnly: true, directory: true }) } : {}),
   agentWorkspace: true,
   agentContributions,
-  agentDemoChat: import.meta.env.DEV ? assistant.AgentWorkbenchChat : undefined,
+  agentDemoChat: import.meta.env.DEV && !aiRuntime ? assistant.AgentWorkbenchChat : undefined,
   agentCapabilities: previewGoals,
-  agentCapabilitySource: import.meta.env.DEV && !rental.entries.ai ? "preview" : "configured",
-  agentDemo: import.meta.env.DEV,
+  agentCapabilitySource: import.meta.env.DEV && !aiRuntime ? "preview" : "configured",
+  agentDemo: import.meta.env.DEV && !aiRuntime,
   workSources: [...createRentalWorkSources(), ...(crm?.workSources ?? [])],
   ...(sessionOptions.federation ? { federationSettingsPage: FederationSettingsPage, federationLoginPage: FederationLoginPage,
     enterpriseAccountPage: EnterpriseAccountPage } : {}),

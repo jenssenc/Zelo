@@ -4,8 +4,8 @@ import { ConflictException, HttpException } from "@nestjs/common";
 import { sqltag as sql } from "@prisma/client/runtime/library";
 import type { Prisma } from "@prisma/client";
 import type { RentalMarketingOperationRejection } from "./contracts";
-import type { RentalBusinessTenantTransaction } from "./mysql-business-fence";
-import type { IdempotentActionInput, RentalIdempotentActionService } from "./mysql-idempotent-actions";
+import type { RentalBusinessTenantTransaction } from "./postgres-business-fence";
+import type { IdempotentActionInput, RentalIdempotentActionService } from "./postgres-idempotent-actions";
 
 interface RejectedCommand {
   format: "rental-marketing-rejected-1";

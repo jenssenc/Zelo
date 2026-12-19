@@ -1,4 +1,4 @@
-/** Rental业务配置的私有MySQL视图。生成模型类型仅用于适配层；公共Core合同不依赖ORM。 */
+/** Rental业务配置的私有PostgreSQL视图。生成模型类型仅用于适配层；公共Core合同不依赖ORM。 */
 import type { Prisma } from "@prisma/client";
 import type { RentalCategoryDefinition } from "./contracts";
 import type { CategoryWriteBinding } from "./configuration-basis";

@@ -19,7 +19,7 @@ function runCommand(command, args, label, timeout = 120_000, runner = spawnSync,
     shell: process.platform === 'win32' && command.toLowerCase().endsWith('.cmd'),
     env: { ...process.env, NODE_OPTIONS: nodeOptions,
       AI_OFFLINE_AUDIT: path.resolve(cwd, process.env.AI_OFFLINE_AUDIT ?? 'output/ai-native-b14-offline-audit.log'),
-      DATABASE_URL: 'mysql://127.0.0.1:1/ai_native_b14_offline_invalid', AI_NATIVE_OFFLINE: '1', CI: '1' },
+      DATABASE_URL: 'postgresql://127.0.0.1:1/ai_native_b14_offline_invalid', AI_NATIVE_OFFLINE: '1', CI: '1' },
   });
   const timedOut = result.error?.code === 'ETIMEDOUT' || result.signal === 'SIGTERM' && result.status === null;
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;

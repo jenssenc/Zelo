@@ -7,7 +7,7 @@ import { getRequestIdentity } from '@rental-os/platform-server/request-identity'
 import { AI_CONTRACT_DRAFT_VERSION, type AiExecutionContext } from '@rental-os/platform-contracts/ai-gateway';
 import { AI_TOOL_DRAFT_VERSION } from '@rental-os/platform-contracts/ai-task';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
-import type { RentalCoreFactRepository } from '@rental-os/rental-core/mysql-core-facts';
+import type { RentalCoreFactRepository } from '@rental-os/rental-core/postgres-core-facts';
 import { RENTAL_AI_SCOPE_POLICIES } from '@rental-os/rental-core/ai';
 import { AiTaskRepositoryError } from './ai-task.repository';
 import { coreConversationModelPolicyHash, type AiCoreConversationPresetOwner, type AiCoreConversationOriginal, type AiCoreConversationTool, type AiCoreConversationPolicies } from './core-conversation-bindings';

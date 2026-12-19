@@ -5,10 +5,11 @@ import { Alert, CorePage, DataTableText, Form, Input, ListSection, QueryState, T
 import { RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs, type DataTableStatusTone, type RecordFact } from "@rental-os/platform-admin/ui";
 import { DecideSafetyRecord, SafetyPage, SafetyRecordSchema, safetyTarget, type SafetyAction, type SafetyRecord } from "../../src/resource-safety/contracts";
 import type { TransportReference } from "../../src/transport-resources/contracts";
-import { ActionPanel, columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
+import { columnRole, MultimodalList, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
 import { confirmationLabels, modeLabels, sourceLabels } from "../transport-resources/shared";
 import { dateField } from "../transport-resources/fields";
 import { SafetyReferenceSelect } from "./fields";
+import { InspectionMaterialFacts, inspectionMaterialColumns } from "./inspection-materials";
 import { at, destination, permit, safetyActionLabels, safetyKindLabels, safetyOperationFailure, SafetyStatus, useSafetyNavigation, useSafetyOperation } from "./shared";
 
 const reference = (value: TransportReference | null) => value ? `${value.id} · 版本 ${value.version}` : "未关联";
@@ -83,9 +84,9 @@ function SafetyFacts({ record }: { record: SafetyRecord }) {
           const finding = data.evaluation?.findings.find(value => value.code === row.code);
           if (!finding) return <StatusPill tone="neutral">未登记结果</StatusPill>;
           return <DataTableText primary={<StatusPill tone={outcomeTone[finding.outcome]}>{outcomeLabels[finding.outcome]}</StatusPill>} secondary={finding.reasons.join("；") || undefined} />;
-        } }
-      ]} />
+        } }, ...inspectionMaterialColumns(record.materialDraft)]} />
     </ListSection>}
+    {data.kind === "inspection" && <InspectionMaterialFacts material={record.materialDraft} />}
     <ListSection title="来源与确认"><RecordFacts items={[
       { key: "source", label: "来源类别", value: sourceLabels[record.source.origin] }, { key: "provider", label: "提供方", value: record.source.provider }, { key: "observed", label: "取得时间", value: at(record.source.observedAt) },
       { key: "confirm", label: "真实确认", value: confirmationLabels[record.source.confirmation] }, { key: "confirmedAt", label: "确认时间", value: at(record.source.confirmedAt) },
@@ -98,7 +99,7 @@ function SafetyFacts({ record }: { record: SafetyRecord }) {
 type Decision = { evidence: string; occurredAt: string | null; reviewInspection: TransportReference | null; action?: SafetyAction };
 export function SafetyDetailPage() {
   const { params, can, navigate } = useSafetyNavigation(), { request, queryKey } = useCoreRequest(), recordId = params.recordId;
-  const query = useQuery({ queryKey: [...queryKey, "safety-detail", recordId], queryFn: async ({ signal }) => SafetyRecordSchema.parse(await request(`/resource-safety/${recordId}`, { signal, responseFormat: "raw-json" })), meta: { liveRefresh: false } });
+  const query = useQuery({ queryKey: [...queryKey, "safety-detail", recordId], queryFn: async ({ signal }) => SafetyRecordSchema.parse(await request(`/resource-safety/${recordId}`, { signal })), meta: { liveRefresh: false } });
   const operation = useSafetyOperation(recordId), record = operation.receipt?.safety ?? (query.error ? undefined : query.data), [form] = Form.useForm<Decision>();
   const [tab, setTab] = useState("facts"), [offset, setOffset] = useState(0), [limit, setLimit] = useState(20), [selected, setSelected] = useState<SafetyRecord>();
   const key = [...queryKey, "safety-versions", recordId, offset, limit], history = useQuery({ queryKey: key, enabled: tab === "history", meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
@@ -135,21 +136,15 @@ export function SafetyDetailPage() {
   return <Form form={form} layout="vertical" onValuesChange={editor.formProps.onValuesChange} initialValues={{ evidence: "", occurredAt: null, reviewInspection: null }}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={editor.busy || operation.busy} />
     <RecordDetailLayout title={record?.title ?? "安全资料"} onBack={() => record ? navigate("resource-safety-list", { owner: record.enterpriseId ?? "public", kind: record.kind }) : navigate("resource-safety")} status={record && <SafetyStatus state={record.state} />}
-      facts={record ? [
-        { key: "kind", label: "资料类型", value: safetyKindLabels[record.kind] },
-        { key: "owner", label: "归属", value: record.enterpriseId ? <ShortCode value={record.enterpriseId} /> : "公共资料" },
-        { key: "version", label: "当前 / 生效版本", value: <TabularText>{`v${record.revision} / ${record.activeVersion ? `v${record.activeVersion}` : "未生效"}`}</TabularText> },
-        { key: "updated", label: "资料更新时间", value: <TabularText>{shortAt(record.updatedAt)}</TabularText> }
-      ] : undefined}
       header={<CorePage<Decision> title={record?.title ?? "安全资料"} actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "facts", label: "事实与办理" }, { key: "history", label: "原版本历史" }]} />}>{null}</CorePage>}>
       {operation.receipt && <Alert type="success" title="原安全办理已记录" description={`版本 ${operation.receipt.safety.revision} 的结果已保存。`} />}
       {operation.unknown && <Alert type="warning" title="原办理结果待核对" description={`保留操作号 ${operation.operationId}，不换号重做。`} />}
       {!operation.unknown && Boolean(operation.failure || editor.error) && <Alert type="error" title="本次办理未保存" description={safetyOperationFailure(operation.failure || editor.error)} />}
       {tab === "facts" ? <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{record && <RecordDetailStack>
-        {!operation.receipt && permitted.length > 0 && <ActionPanel title="本次办理依据" description="启用、记录、维修进展与复核前须填写责任方凭证及实际发生时间。"><Form.Item name="evidence" label="责任方凭证与本次处理依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={unavailable || editor.busy} maxLength={2000} /></Form.Item>
+        {!operation.receipt && permitted.length > 0 && <ListSection title="本次办理依据"><Form.Item name="evidence" label="责任方凭证与本次处理依据" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={unavailable || editor.busy} maxLength={2000} /></Form.Item>
           {needsTime && dateField(["occurredAt"], "实际开始、完成或复核时间", unavailable || editor.busy)}
           {permitted.includes("review") && <Form.Item name="reviewInspection" label="维修完成后的通过检查" rules={[{ required: true }]}><SafetyReferenceSelect enterpriseId={record.enterpriseId} kind="inspection" state="recorded" disabled={unavailable || editor.busy} /></Form.Item>}
-        </ActionPanel>}<SafetyFacts record={record} />
+        </ListSection>}<SafetyFacts record={record} />
       </RecordDetailStack>}</QueryState> : <RecordDetailStack>
         <MultimodalList<SafetyRecord> query={history} queryKey={key} rowKey="revision" caption="原版本历史" pagination={{ offset, limit, onChange: (next, size) => { setOffset(next); setLimit(size); } }} columns={[
           { title: "版本", dataIndex: "revision", ...columnRole.compact(80), render: value => <TabularText>{`v${value}`}</TabularText> },

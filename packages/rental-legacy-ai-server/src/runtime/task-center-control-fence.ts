@@ -39,7 +39,7 @@ import { getRequestIdentity } from '@rental-os/platform-server/request-identity'
 import {
   assertRentalBusinessTenantAccessAfterLock,
   hasRentalBusinessTenantFence,
-} from '@rental-os/rental-core/mysql-business-fence';
+} from '@rental-os/rental-core/postgres-business-fence';
 import { AI_TASK_CENTER_ENTRY_PERMISSIONS } from '@rental-os/shared';
 import { AiTaskRepositoryError } from './ai-task.repository';
 import { aiPersistenceScopeColumns } from './persistence-scope';

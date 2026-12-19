@@ -187,17 +187,17 @@ export class CoreBusinessFailureResourceSource implements BusinessFailureResourc
     let rows: unknown[];
     if (origin.kind === 'tenant_profile') {
       if (origin.id !== scope.tenantId) throw unavailable();
-      rows = await reader.$queryRaw(prismaRuntime.sql`SELECT p.tenantId, w.id AS workspaceId, p.tenantId AS id,
-        p.configurationRevision AS rowRevision, w.isDefault, w.defaultMarker FROM tenant_rental_profiles p
-        JOIN business_workspaces w ON w.tenantId = p.tenantId WHERE p.tenantId = ${scope.tenantId}
-        AND w.id = ${scope.workspaceId} AND w.isDefault = TRUE AND w.defaultMarker = 'default' LIMIT 2`);
+      rows = await reader.$queryRaw(prismaRuntime.sql`SELECT p."tenantId", w.id AS "workspaceId", p."tenantId" AS id,
+        p."configurationRevision" AS "rowRevision", w."isDefault", w."defaultMarker" FROM tenant_rental_profiles p
+        JOIN business_workspaces w ON w."tenantId" = p."tenantId" WHERE p."tenantId" = ${scope.tenantId}
+        AND w.id = ${scope.workspaceId} AND w."isDefault" = TRUE AND w."defaultMarker" = 'default' LIMIT 2`);
     } else {
       if (origin.id !== scope.workspaceId) throw unavailable();
       const table = origin.kind === 'core_snapshot' ? prismaRuntime.sql`rental_core_state_snapshots` : prismaRuntime.sql`rental_tenant_business_settings`;
-      const column = origin.kind === 'core_snapshot' ? prismaRuntime.sql`c.configurationRevision` : prismaRuntime.sql`c.settingsRevision`;
-      rows = await reader.$queryRaw(prismaRuntime.sql`SELECT c.tenantId, c.workspaceId, c.workspaceId AS id, ${column} AS rowRevision,
-        w.isDefault, w.defaultMarker FROM ${table} c JOIN business_workspaces w ON w.tenantId = c.tenantId AND w.id = c.workspaceId
-        WHERE c.tenantId = ${scope.tenantId} AND c.workspaceId = ${scope.workspaceId} LIMIT 2`);
+      const column = origin.kind === 'core_snapshot' ? prismaRuntime.sql`c."configurationRevision"` : prismaRuntime.sql`c."settingsRevision"`;
+      rows = await reader.$queryRaw(prismaRuntime.sql`SELECT c."tenantId", c."workspaceId", c."workspaceId" AS id, ${column} AS "rowRevision",
+        w."isDefault", w."defaultMarker" FROM ${table} c JOIN business_workspaces w ON w."tenantId" = c."tenantId" AND w.id = c."workspaceId"
+        WHERE c."tenantId" = ${scope.tenantId} AND c."workspaceId" = ${scope.workspaceId} LIMIT 2`);
     }
     if (!Array.isArray(rows) || rows.length > 1) throw unavailable();
     if (!rows.length) return undefined;

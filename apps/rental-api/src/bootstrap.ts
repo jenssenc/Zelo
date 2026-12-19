@@ -221,13 +221,14 @@ export function rentalCorsOrigins(value = ""): Array<string | RegExp> {
 export function readRentalStartupConfiguration<Mode extends "enabled" | "disabled" = "disabled">(
   environment: NodeJS.ProcessEnv, aiMode: Mode = "disabled" as Mode) {
   for (const key of ["PLATFORM_DATA_SOURCE", "RENTAL_OS_DATA_SOURCE", "INFRA_DATA_SOURCE"]) {
-    if (environment[key] !== undefined && environment[key]?.trim().toLowerCase() !== "mysql")
-      throw new Error(`${key} 须使用 mysql，独立 Rental 宿主不回退内存模式`);
+    const val = environment[key]?.trim().toLowerCase();
+    if (environment[key] !== undefined && val !== "postgres" && val !== "postgresql")
+      throw new Error(`${key} 须使用 postgres，独立 Rental 宿主不回退内存模式`);
   }
   try {
     const database = new URL(environment.DATABASE_URL ?? "");
-    if (database.protocol !== "mysql:" || !database.hostname || database.pathname.length < 2) throw new Error();
-  } catch { throw new Error("Rental 宿主须提供明确的 MySQL DATABASE_URL"); }
+    if (!["postgresql:", "postgres:"].includes(database.protocol) || !database.hostname || database.pathname.length < 2) throw new Error();
+  } catch { throw new Error("Rental 宿主须提供明确的 PostgreSQL DATABASE_URL"); }
   if (!environment.AUTH_TOKEN_SECRET?.trim()) throw new Error("Rental 宿主须提供 AUTH_TOKEN_SECRET");
   if (environment.RENTAL_AI_MODE !== aiMode) throw new Error(`当前独立启动须显式选择 RENTAL_AI_MODE=${aiMode}`);
   const lockPath = environment.RENTAL_DEPLOYMENT_LOCK?.trim();

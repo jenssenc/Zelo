@@ -6,7 +6,7 @@ import type { Prisma } from "@prisma/client";
 import type { CoreServerRegistration } from "@rental-os/core-contracts";
 import { coreBindingScopeKey, type CoreBindingRequest, type CoreManagementRequest,
   type CoreDeploymentAvailability } from "@rental-os/core-host";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import { composePlatformCoreBindings, composePlatformCoreManagement,
   type PlatformCoreAudit, type PlatformCoreTermPolicy } from "@rental-os/platform-core-host";
 import { RENTAL_CORE_ID, RENTAL_WORKSPACE_CONTAINER_TYPE } from "./core-identity";
@@ -80,7 +80,7 @@ export function createRentalLegacyAccessAdoption(input: RentalLegacyAccessAdopti
       // demo改密跨租户循环且不持父锁；NOWAIT避免在已持actor锁后新增逆序等待，失败不重试。
       // 不新增Workspace锁，保持原订单/空间锁序。新增User由原管理父锁/FK父锁排斥。
       const locked = await tx.$queryRaw<Array<{ id: string; tenantId: string }>>`
-        SELECT id, tenantId FROM \`User\` WHERE tenantId = ${confirmed.tenantId} ORDER BY id FOR UPDATE NOWAIT`;
+        SELECT id, "tenantId" FROM \"User\" WHERE "tenantId" = ${confirmed.tenantId} ORDER BY id FOR UPDATE NOWAIT`;
       if (locked.some(row => row.tenantId !== confirmed.tenantId || typeof row.id !== "string")
         || new Set(locked.map(row => row.id)).size !== locked.length)
         throw new RentalLegacyAccessAdoptionError("source_unavailable", "来源账号锁缺少同租户唯一身份");

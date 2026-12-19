@@ -17,7 +17,7 @@
  * `packages/shared` 的 `ORDER_MAIN_STATUS_TRANSITIONS` 正式契约。此处副本仅作历史留存。
  *
  * 后续处置（需项目负责人决定）：
- * 复活需要补登录取 token、凭据从环境变量注入、并像 `tests/mysql-e2e.test.cjs` 那样
+ * 复活需要补登录取 token、凭据从环境变量注入、并像 `tests/postgres-e2e.test.cjs` 那样
  * 自带专用测试库生命周期（本脚本有 4 个 POST 会写导出任务到 API 所连的库）。
  * 该工作量属 ORDER-01「非法状态动作被拒绝」范围，不是清理项。
  *

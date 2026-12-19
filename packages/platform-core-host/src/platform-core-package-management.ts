@@ -15,7 +15,7 @@ import {
   type GitHubCoreDiscoveryResult
 } from "@rental-os/core-contracts/github";
 import { inspectGitHubCoreRepository } from "@rental-os/core-contracts/github-repository";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import { CoreAccessError, type CoreDeployedCatalogue } from "@rental-os/core-host";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import type { PlatformCoreTransaction, PlatformCoreUsers } from "./ports";

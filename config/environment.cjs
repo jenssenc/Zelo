@@ -60,8 +60,8 @@ function integerSetting(value, name, minimum, maximum, errors) {
 function validateApiEnvironment(input, { release = false } = {}) {
   const env = {
     NODE_ENV: "development",
-    PLATFORM_DATA_SOURCE: "mysql",
-    RENTAL_OS_DATA_SOURCE: "mysql",
+    PLATFORM_DATA_SOURCE: "postgresql",
+    RENTAL_OS_DATA_SOURCE: "postgresql",
     API_PORT: "3000",
     TRUST_PROXY_HOPS: "0",
     DATABASE_CONNECT_ON_START: "false",
@@ -90,9 +90,10 @@ function validateApiEnvironment(input, { release = false } = {}) {
   if (release && env.NODE_ENV === "test") errors.push("NODE_ENV cannot be test for a release");
   const persistent = production || release;
   for (const name of ["PLATFORM_DATA_SOURCE", "RENTAL_OS_DATA_SOURCE", "INFRA_DATA_SOURCE"]) {
-    env[name] = String(env[name] ?? "mysql").trim().toLowerCase();
-    if (!["mysql", "memory"].includes(env[name]) || persistent && env[name] !== "mysql") {
-      errors.push(`${name} must use ${persistent ? "mysql for deployment" : "mysql or memory"}`);
+    const source = String(env[name] ?? "postgresql").trim().toLowerCase();
+    env[name] = source === "postgres" ? "postgresql" : source;
+    if (!["postgresql", "memory"].includes(env[name]) || persistent && env[name] !== "postgresql") {
+      errors.push(`${name} must use ${persistent ? "postgresql for deployment" : "postgresql or memory"}`);
     }
   }
   for (const name of ["DATABASE_CONNECT_ON_START", "RENTAL_DUE_JOBS_DISABLED", "FILE_UPLOAD_CLEANUP_DISABLED", "LOCAL_DEMO_PASSWORD_RESET_ENABLED"]) {
@@ -110,8 +111,8 @@ function validateApiEnvironment(input, { release = false } = {}) {
   if (env.DATABASE_URL?.trim()) {
     try {
       const database = new URL(env.DATABASE_URL);
-      if (database.protocol !== "mysql:" || !database.hostname || database.pathname.length < 2) throw new Error();
-    } catch { errors.push("DATABASE_URL must identify a MySQL database"); }
+      if (!["postgres:", "postgresql:"].includes(database.protocol) || !database.hostname || database.pathname.length < 2) throw new Error();
+    } catch { errors.push("DATABASE_URL must identify a PostgreSQL database"); }
   }
   if (persistent) {
     for (const name of ["AUTH_TOKEN_SECRET", "INTEGRATION_ENCRYPTION_KEY"]) {

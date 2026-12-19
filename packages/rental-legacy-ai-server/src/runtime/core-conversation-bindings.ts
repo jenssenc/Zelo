@@ -101,7 +101,7 @@ export async function requireConversationBindingIn(native: Prisma.TransactionCli
   const rows = await native.$queryRaw<Array<Omit<Row, 'capabilityVersion' | 'coreAiBinding'>
     & Partial<Pick<Row, 'capabilityVersion' | 'coreAiBinding'>>>>`
     SELECT * FROM ai_conversations
-    WHERE id=${head.conversationId} AND scopeId=${head.scopeId} AND ownerId=${head.ownerId} LOCK IN SHARE MODE`;
+    WHERE id=${head.conversationId} AND "scopeId"=${head.scopeId} AND "ownerId"=${head.ownerId} FOR SHARE`;
   const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined;
   if (!row) throw unavailable();
   if (row.id !== head.conversationId || row.scopeId !== head.scopeId || row.ownerId !== head.ownerId
@@ -117,8 +117,8 @@ export async function requireOriginalConversationBindingIn(native: Prisma.Transa
   if (participant) return participant.requireOriginalIn(native, original);
   if (!native || '$transaction' in native || typeof native.$queryRaw !== 'function') throw unavailable();
   const rows = await native.$queryRaw<OriginalTurn[]>`
-    SELECT conversationId,scopeId,ownerId,originalRequestId,capabilityCode,capabilityVersion FROM ai_conversation_turns
-    WHERE scopeId=${original.scopeId} AND originalRequestId=${original.originalRequestId} LOCK IN SHARE MODE`;
+    SELECT "conversationId","scopeId","ownerId","originalRequestId","capabilityCode","capabilityVersion" FROM ai_conversation_turns
+    WHERE "scopeId"=${original.scopeId} AND "originalRequestId"=${original.originalRequestId} FOR SHARE`;
   if (!Array.isArray(rows)) throw unavailable();
   if (!rows.length) return;
   if (rows.length !== 1) throw denied();
@@ -166,8 +166,8 @@ export function createAiCoreConversationBindings(authority: CoreAiConversationAu
   const readBinding = async (native: Prisma.TransactionClient, head: Head) => {
     await scope(native, head);
     const rows = await native.$queryRaw<Row[]>`
-      SELECT id,scopeId,ownerId,capabilityCode,capabilityVersion,coreAiBinding FROM ai_conversations
-      WHERE id=${head.conversationId} AND scopeId=${head.scopeId} AND ownerId=${head.ownerId} LOCK IN SHARE MODE`;
+      SELECT id,"scopeId","ownerId","capabilityCode","capabilityVersion","coreAiBinding" FROM ai_conversations
+      WHERE id=${head.conversationId} AND "scopeId"=${head.scopeId} AND "ownerId"=${head.ownerId} FOR SHARE`;
     const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined;
     if (!row || row.id !== head.conversationId || row.scopeId !== head.scopeId || row.ownerId !== head.ownerId
       || row.capabilityCode !== head.sceneCode || row.capabilityVersion !== head.sceneVersion) throw unavailable();
@@ -186,8 +186,8 @@ export function createAiCoreConversationBindings(authority: CoreAiConversationAu
     original = { ...original };
     await scope(native, original);
     const rows = await native.$queryRaw<OriginalTurn[]>`
-      SELECT conversationId,scopeId,ownerId,originalRequestId,capabilityCode,capabilityVersion FROM ai_conversation_turns
-      WHERE scopeId=${original.scopeId} AND ownerId=${original.ownerId} AND originalRequestId=${original.originalRequestId} LOCK IN SHARE MODE`;
+      SELECT "conversationId","scopeId","ownerId","originalRequestId","capabilityCode","capabilityVersion" FROM ai_conversation_turns
+      WHERE "scopeId"=${original.scopeId} AND "ownerId"=${original.ownerId} AND "originalRequestId"=${original.originalRequestId} FOR SHARE`;
     const turn = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined;
     if (!turn || turn.scopeId !== original.scopeId || turn.ownerId !== original.ownerId || turn.originalRequestId !== original.originalRequestId
       || turn.capabilityCode !== original.sceneCode || turn.capabilityVersion !== original.sceneVersion) throw denied();
@@ -256,14 +256,14 @@ export function createAiCoreConversationBindings(authority: CoreAiConversationAu
         await selectedPolicy(native, head, current);
         matching(current, head, binding);
         const changed = await native.$executeRaw`
-          UPDATE ai_conversations SET capabilityVersion=${head.sceneVersion},coreAiBinding=${JSON.stringify(binding)}
-          WHERE id=${head.conversationId} AND scopeId=${head.scopeId} AND ownerId=${head.ownerId}
-            AND capabilityCode=${head.sceneCode} AND capabilityVersion IS NULL AND coreAiBinding IS NULL
-            AND revision=1 AND status='active' AND activeTurnId IS NULL AND deletedAt IS NULL
+          UPDATE ai_conversations SET "capabilityVersion"=${head.sceneVersion},"coreAiBinding"=CAST(${JSON.stringify(binding)} AS JSONB)
+          WHERE id=${head.conversationId} AND "scopeId"=${head.scopeId} AND "ownerId"=${head.ownerId}
+            AND "capabilityCode"=${head.sceneCode} AND "capabilityVersion" IS NULL AND "coreAiBinding" IS NULL
+            AND revision=1 AND status='active' AND "activeTurnId" IS NULL AND "deletedAt" IS NULL
             AND NOT EXISTS (SELECT 1 FROM ai_conversation_turns
-              WHERE scopeId=${head.scopeId} AND conversationId=${head.conversationId})
+              WHERE "scopeId"=${head.scopeId} AND "conversationId"=${head.conversationId})
             AND NOT EXISTS (SELECT 1 FROM ai_conversation_operations
-              WHERE scopeId=${head.scopeId} AND ownerId=${head.ownerId} AND conversationId=${head.conversationId} AND operation='create')`;
+              WHERE "scopeId"=${head.scopeId} AND "ownerId"=${head.ownerId} AND "conversationId"=${head.conversationId} AND operation='create')`;
         if (changed !== 1) throw unavailable();
         const stored = await readBinding(native, head);
         // The original factory returned this exact flat schema; no JSON ordering assumption.

@@ -2,7 +2,7 @@
 import { BadRequestException, Controller, Get, Inject, Param, Post, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { requireRequestTenantId } from "@rental-os/platform-server/request-identity";
-import type { CustomerAvatarUpload } from "./mysql-customer-avatar";
+import type { CustomerAvatarUpload } from "./postgres-customer-avatar";
 import { rentalNativeResponse } from "./http-native-response";
 import { RENTAL_CUSTOMER_AVATAR_APPLICATION, type RentalCustomerAvatarHttpApplication } from "./http-customer-avatar-applications";
 interface AvatarResponse { setHeader(name: string, value: string): void; send(body: Buffer): void; }

@@ -7,6 +7,7 @@ import type { ProjectPlansWorkflow } from "./project-context";
 import { ProjectCargoExecutionTransactions } from "./project-execution";
 import type { ProjectExecutionScope } from "./project-execution-scope";
 import { assertProjectFlowsPreserved } from "./project-continuation";
+import type { CargoHold, CargoMovement } from "./contracts";
 import type { ProjectHold, ProjectMovement, ProjectPlanRecord, ProjectPosition } from "./project-contracts";
 import { ProjectTransferHandoverSchema, type ProjectTransferHandover } from "./project-handover-contracts";
 import type { ProjectTransferSnapshot } from "./project-execution-contracts";
@@ -16,6 +17,40 @@ import { planConflict, positive, positionAvailability, quantity, sumQuantity, va
 const locationLine = (value: ProjectPosition, amount = value.quantity) => ({ positionId: value.id, batchId: value.batchId, lineId: value.lineId, unit: value.unit, quantity: amount });
 const sameNode = (a: { id: string; version: number }, b: { id: string; version: number }) => a.id === b.id && a.version === b.version;
 interface TransferScopes { handover: ProjectTransferHandover; source: ProjectExecutionScope; receiver: ProjectExecutionScope; snapshot: ProjectTransferSnapshot }
+
+export interface ProjectHandoverAmount { sourceFlowId: string; lineId: string; unit: ProjectPosition["unit"]; quantity: string }
+
+/** 暂存和直接过驳共用同一前序份额及受托累计量。一个拟合批动作的各来源须一并核算。 */
+export function assertProjectHandoverCapacity(facts: { movements: readonly (CargoMovement | ProjectMovement)[]; holds: readonly (CargoHold | ProjectHold)[] },
+  receiver: ProjectExecutionScope, proposed: readonly ProjectHandoverAmount[], excludingHandoverId?: string) {
+  const reversed = new Set(facts.movements.map(value => value.reversedMovementId).filter(Boolean));
+  const active = facts.movements.filter((value): value is ProjectMovement => "projectId" in value && value.projectId === receiver.project.id
+    && value.movementType === "handover" && !!value.projectTransfer && !value.reversedMovementId && !reversed.has(value.id));
+  const pending = facts.holds.filter((value): value is ProjectHold => "projectId" in value && value.projectId === receiver.project.id
+    && value.state === "frozen" && !!value.projectTransfer && value.sourceId !== excludingHandoverId);
+  const sameTarget = (snapshot: ProjectTransferSnapshot) => snapshot.receiver.orderId === receiver.order.id && snapshot.receiver.flowId === receiver.flow.id;
+  const seenSources = new Set<string>(), seenLines = new Set<string>();
+  for (const line of proposed) {
+    const sameLine = (row: { lineId: string; unit: string }) => row.lineId === line.lineId && row.unit === line.unit;
+    const linesOf = (scope: (snapshot: ProjectTransferSnapshot) => boolean) => [...active.filter(value => scope(value.projectTransfer!)).flatMap(value => value.to),
+      ...pending.filter(value => scope(value.projectTransfer!))].filter(sameLine);
+    const lineKey = `${line.lineId}:${line.unit}`, sourceKey = `${line.sourceFlowId}:${lineKey}`;
+    if (!seenSources.has(sourceKey)) {
+      seenSources.add(sourceKey);
+      const allocation = receiver.flow.sources.find(source => source.flowId === line.sourceFlowId)?.cargo.find(sameLine);
+      const used = sumQuantity(linesOf(snapshot => sameTarget(snapshot) && snapshot.source.flowId === line.sourceFlowId), value => value.quantity);
+      const planned = sumQuantity(proposed.filter(value => value.sourceFlowId === line.sourceFlowId && sameLine(value)), value => value.quantity);
+      if (!allocation || compare(add(used, planned), decimal(allocation.quantity)) > 0) planConflict("该后继批次从本前序实收及待确认量超过原共同计划份额");
+    }
+    if (receiver.commission && !seenLines.has(lineKey)) {
+      seenLines.add(lineKey);
+      const commission = receiver.commission, limit = commission.cargo.find(sameLine);
+      const used = sumQuantity(linesOf(snapshot => snapshot.receiver.basis.kind === "commission" && snapshot.receiver.basis.id === commission.id), value => value.quantity);
+      const planned = sumQuantity(proposed.filter(sameLine), value => value.quantity);
+      if (!limit || compare(add(used, planned), decimal(limit.quantity)) > 0) planConflict("原受托方累计实收及待确认量超过该份真实委托");
+    }
+  }
+}
 
 export class ProjectHandoverCargoTransactions {
   private readonly execution: ProjectCargoExecutionTransactions;
@@ -92,26 +127,7 @@ export class ProjectHandoverCargoTransactions {
     });
   }
   private capacity(scope: TransferScopes, facts: Awaited<ReturnType<ProjectHandoverCargoTransactions["facts"]>>, proposed: readonly { lineId: string; unit: ProjectPosition["unit"]; quantity: string }[]) {
-    const receiver = scope.receiver, source = scope.source, handover = scope.handover,
-      active = facts.movements.filter(value => value.movementType === "handover" && value.projectTransfer && !value.reversedMovementId
-        && !facts.movements.some(reverse => reverse.reversedMovementId === value.id)),
-      pending = facts.holds.filter(value => value.state === "frozen" && value.projectTransfer && value.sourceId !== handover.id),
-      sameTarget = (snapshot: ProjectTransferSnapshot) => snapshot.receiver.orderId === receiver.order.id && snapshot.receiver.flowId === receiver.flow.id;
-    for (const line of proposed) {
-      const original = receiver.flow.sources.find(value => value.flowId === source.flow.id)!.cargo.find(value => value.lineId === line.lineId && value.unit === line.unit);
-      const linesOf = (movements: typeof active, holds: typeof pending) => [...movements.flatMap(value => value.to), ...holds]
-        .filter(value => value.lineId === line.lineId && value.unit === line.unit);
-      const used = sumQuantity(linesOf(active.filter(value => sameTarget(value.projectTransfer!) && value.projectTransfer!.source.flowId === source.flow.id),
-        pending.filter(value => sameTarget(value.projectTransfer!) && value.projectTransfer!.source.flowId === source.flow.id)), value => value.quantity),
-        planned = sumQuantity(proposed.filter(value => value.lineId === line.lineId && value.unit === line.unit), value => value.quantity);
-      if (!original || compare(add(used, planned), decimal(original.quantity)) > 0) planConflict("该后继批次从本前序实收及待确认量超过原共同计划份额");
-      if (receiver.commission) {
-        const sameCommission = (snapshot: ProjectTransferSnapshot) => snapshot.receiver.basis.kind === "commission" && snapshot.receiver.basis.id === receiver.commission!.id;
-        const total = sumQuantity(linesOf(active.filter(value => sameCommission(value.projectTransfer!)), pending.filter(value => sameCommission(value.projectTransfer!))), value => value.quantity),
-          limit = receiver.commission.cargo.find(value => value.lineId === line.lineId && value.unit === line.unit);
-        if (!limit || compare(add(total, planned), decimal(limit.quantity)) > 0) planConflict("原受托方累计实收及待确认量超过该份真实委托");
-      }
-    }
+    assertProjectHandoverCapacity(facts, scope.receiver, proposed.map(line => ({ ...line, sourceFlowId: scope.source.flow.id })), scope.handover.id);
   }
   async submitIn(context: PlansContext, input: ProjectTransferHandover): Promise<string[]> {
     const scope = await this.scopes(context, input, "submit"), handover = scope.handover;
@@ -139,10 +155,13 @@ export class ProjectHandoverCargoTransactions {
       { kind: "position", value: { ...position, ...this.stamp(context, scope, position) } });
     await this.save(context, scope, changes);
   }
-  async confirmIn(context: PlansContext, actorEnterpriseId: string, input: ProjectTransferHandover, lines: readonly HandoverAcceptedLine[], operationId: string, occurredAt: string, evidence: string)
+  async confirmIn(context: PlansContext, actorEnterpriseId: string, input: ProjectTransferHandover, lines: readonly HandoverAcceptedLine[], operationId: string, occurredAt: string, evidence: string,
+    directWaybillId?: string)
     : Promise<{ movementId: string; destinationPositionIds: string[]; holdIds: string[] }> {
     const scope = await this.scopes(context, input, "confirm"), handover = scope.handover, accepted = lines.map(value => HandoverAcceptedLine.parse(value));
     this.actor(scope, actorEnterpriseId);
+    if (directWaybillId !== handover.directTarget?.waybillId || directWaybillId && actorEnterpriseId !== handover.receiverEnterpriseId)
+      planConflict("直接过驳只能由原接收企业确认并实装到原下段运单");
     this.occurred(occurredAt);
     if (Date.parse(occurredAt) < Date.parse(handover.occurredAt) || accepted.length !== handover.lines.length || new Set(accepted.map(value => value.positionId)).size !== accepted.length)
       planConflict("须逐项确认全部原交接位置，实收时间不得早于交出");
@@ -151,13 +170,16 @@ export class ProjectHandoverCargoTransactions {
     for (const { line, position, hold } of this.submitted(scope, facts)) {
       const actual = accepted.find(value => value.positionId === position.id); if (!actual) planConflict("实收明细不属于原交出位置");
       const received = decimal(actual.acceptedQuantity), difference = subtract(decimal(line.quantity), received);
+      if (directWaybillId && (compare(difference, exact(0n)) !== 0 || line.condition !== "intact" || !["none", "measurement"].includes(actual.difference)))
+        planConflict("本次直接实装只接收可装载且全量相符的货物；差异须先按原交接和隔离处理");
       if (compare(difference, exact(0n)) < 0 || compare(difference, exact(0n)) !== 0 && actual.difference === "none") planConflict("超收须先核实来源，短少必须保留差异分类和依据");
       this.measure(position, actual.acceptedQuantity, actual.measurement, occurredAt);
       if (compare(received, exact(0n)) > 0) {
         positive(actual.acceptedQuantity, position.unit);
         const target: ProjectPosition = { ...this.stamp(context, scope), state: "recorded", contractId: scope.receiver.order.id,
           custodianEnterpriseId: handover.receiverEnterpriseId, batchId: position.batchId, lineId: position.lineId, unit: position.unit, quantity: actual.acceptedQuantity,
-          sourceFlowId: position.sourceFlowId, receivingFlowId: scope.receiver.flow.id, location: { kind: "node", node: handover.node } };
+          ...(directWaybillId ? { sourceFlowId: scope.receiver.flow.id, location: { kind: "waybill" as const, waybillId: directWaybillId, phase: "loaded" as const } }
+            : { sourceFlowId: position.sourceFlowId, receivingFlowId: scope.receiver.flow.id, location: { kind: "node" as const, node: handover.node } }) };
         changes.push({ kind: "position", value: target }); from.push(locationLine(position, actual.acceptedQuantity)); to.push(locationLine(target));
         amounts.push({ lineId: position.lineId, unit: position.unit, quantity: actual.acceptedQuantity });
         if (line.condition !== "intact" || ["damage", "needs_review"].includes(actual.difference)) {
@@ -181,6 +203,7 @@ export class ProjectHandoverCargoTransactions {
   async reverseIn(context: PlansContext, actorEnterpriseId: string, input: ProjectTransferHandover, operationId: string, evidence: string): Promise<string> {
     const scope = await this.scopes(context, input, "restore"), handover = scope.handover;
     this.actor(scope, actorEnterpriseId);
+    if (handover.directTarget) planConflict("已实装过驳须沿原下段真实处置，不能按场站实收更正");
     if (handover.state !== "correction_requested" || !handover.movementId) planConflict("原项目交接未申请双方逆向更正");
     const facts = await this.facts(context, scope), movement = facts.movements.find(value => value.id === handover.movementId);
     if (!movement || movement.source.kind !== "handover" || movement.source.id !== handover.id || movement.reversedMovementId

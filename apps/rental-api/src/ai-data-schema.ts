@@ -8,18 +8,18 @@ import { composePublicAiPrismaSchema, type PublicAiDataContribution } from "@ren
 export const RENTAL_AI_EXTENSION_FILES = [
   {
     "file": "prisma/ai-extension/schema.prisma",
-    "sha256": "8f22ea1360c7a58752505b511d83936b225465d20836690d38f35e8020b1fcb3"
+    "sha256": "01297bc51241ced53dc1f9932ebf40d9174555c08b669986b8643fe59148f7b4"
   },
   {
-    "file": "prisma/ai-extension/20261127000000-initial.sql",
-    "sha256": "11954e36e6553b70d8613d5b4f00f44f7a2bb3abbf16b758919a331e87e4d86b"
+    "file": "prisma/ai-extension/20261219000000-pg-initial.sql",
+    "sha256": "866bf52381f386556a0c78cf097edd579b0d5212ca00721bca49b6957bb9e6ed"
   },
   {
     "file": "prisma/ai-extension/20261127000000-provenance.json",
     "sha256": "618895a8c8bc99d7c03ca3dd86f4fc0fd609eab2d143b0dd03450070e149e24e"
   }
 ] as const;
-export const RENTAL_AI_EXTENSION_MIGRATION = { id: "rental.20261127000000-ai-extension", ...RENTAL_AI_EXTENSION_FILES[1] } as const;
+export const RENTAL_AI_EXTENSION_MIGRATION = { id: "rental.20261219000000-pg-ai-extension", ...RENTAL_AI_EXTENSION_FILES[1] } as const;
 const rentalRelations = {
   "BusinessWorkspace": [
     "aiInspectionDrafts                AiInspectionDraft[]",
@@ -130,7 +130,7 @@ export function assertRentalAiDataExtension(extension: RentalAiDataExtension): v
  * Bundle Rental's own models with its AI extension before adding back-references. */
 export function createRentalAiPrismaContribution(rentalSchema: string, extension: RentalAiDataExtension): CorePrismaContribution {
   assertRentalAiDataExtension(extension);
-  if (hash(rentalSchema) !== "08dd7ecebeb5cc1f4a389ee13e062501e89cd7e5ef86bb821e9d58eaf050f7b1")
+  if (hash(rentalSchema) !== "57464543ab0121bb0ab6b2c508afec4566728c70e260e73ab4839cc51f232e18")
     throw new Error("Rental AI 组合的原 Rental schema 已变化");
   let schema = rentalSchema;
   for (const [name, fields] of Object.entries(rentalRelations)) {

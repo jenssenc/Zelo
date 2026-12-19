@@ -1,5 +1,5 @@
 "use strict";
-// Invoked by MySQL E2E only, against its dedicated fresh database.
+// Invoked by PostgreSQL E2E only, against its dedicated fresh database.
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { PrismaClient } = require("@prisma/client");

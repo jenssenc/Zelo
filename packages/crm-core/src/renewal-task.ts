@@ -5,7 +5,7 @@ import type { PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import { CreateCrmCustomerTaskSchema, type CrmCustomerTaskReceipt } from "./customer-task-contracts";
 import { CrmError, CrmIdSchema } from "./contracts";
 import { createCrmCustomerAuthority } from "./customer-platform";
-import { createMysqlCrmCustomerTaskParticipant } from "./customer-task-mysql";
+import { createPostgresCrmCustomerTaskParticipant } from "./customer-task-postgres";
 
 /** 由原批准系统提供的当前动作参加者；原操作已存在时只能核消费/收据关联，不能再次准备。 */
 export interface CrmRenewalTaskApproval<Tx> {
@@ -17,7 +17,7 @@ export function createCrmRenewalTaskParticipant<Tx extends PlatformCoreTransacti
   input: Parameters<typeof createCrmCustomerAuthority<Tx>>[0]
 ) {
   const authority = createCrmCustomerAuthority(input);
-  const participant = createMysqlCrmCustomerTaskParticipant({ audit: input.audit, authorize: (tx, request) =>
+  const participant = createPostgresCrmCustomerTaskParticipant({ audit: input.audit, authorize: (tx, request) =>
     authority.authorize(tx, { principal: request.principal, action: request.action === "process" ? "update" : request.action,
       purpose: request.purpose, mutation: request.action !== "read" }, "task", request.action === "create" ? ["crm:task:process"] : []) });
   return Object.freeze({

@@ -8,6 +8,7 @@ import { FormSection } from "@rental-os/platform-admin/ui";
 import { useAdminSession } from "@rental-os/platform-admin/runtime";
 import { clearSettingsReference, readSettingsReference, retainSettingsReference } from "@rental-os/platform-admin/forms";
 import { contactPointPermissions } from "./contact-points";
+import { CrmExportPreparation, crmExportPermissions, useCrmExportAccess } from "./exports";
 import { CRM_CORE_ID, CreateCrmContactSchema, CrmContactPageSchema, CrmContactReceiptLookupSchema, CrmContactReceiptSchema,
   CrmCustomerPageSchema, CrmCustomerSchema, CrmIdSchema, UpdateCrmContactSchema,
   type CrmContact, type CrmContactQuery, type CrmContactReceipt, type CrmCustomer } from "@rental-os/crm-core/contracts";
@@ -45,6 +46,7 @@ function CrmContactsPage() {
 
 function Contacts({ customerId, tenantId, userId }: { customerId: string; tenantId: string; userId: string }) {
   const host = useCorePageHost(), { request, queryKey } = useCoreRequest(), client = useQueryClient(), { locale } = useLocale();
+  const canExport = useCrmExportAccess(), [exporting, setExporting] = useState(false);
   const text = (zh: string, en: string) => locale === "en-US" ? en : zh;
   const [form] = Form.useForm<Fields>(), active = useRef(false);
   const [offset, setOffset] = useState(0), [limit, setLimit] = useState(30);
@@ -182,11 +184,15 @@ function Contacts({ customerId, tenantId, userId }: { customerId: string; tenant
   else if (customer.data && !customer.data.archived && !customer.error && host.canAccess(CRM_CORE_ID, writePermission("create")))
     actions.push({ id: "add", kind: "command", emphasis: "primary", label: text("新建联系人", "New contact"),
       execute: async () => open("new"), disabled: journal.blocked });
+  if (canExport && !editing) actions.push({ id: "export", kind: "open", label: text("导出当前筛选", "Export applied filter"),
+    permissions: crmExportPermissions, disabled: customer.isFetching || list.isFetching || Boolean(customer.error) || Boolean(list.error), open: () => setExporting(true) });
 
   const editable = !blocked && !editor.busy;
   return <Form form={form} layout="vertical" initialValues={{ status: "active" }} {...editor.formProps}>
     <UnsavedChangesGuard dirty={editor.dirty || Boolean(journal.pending)} busy={editor.busy || checking} />
     <CorePage<Fields> summary={customer.error ? undefined : customer.data?.name} actions={actions}>
+      {exporting && canExport && !editing && customer.data && !customer.error && !customer.isFetching && list.data && !list.error && !list.isFetching
+        && <CrmExportPreparation recordType="contact" filters={{ customerId, status, includeArchived: false }} close={() => setExporting(false)} />}
       {journal.blocked && <Alert type="error" title={text("操作记录不可用，保存已暂停", "Operation storage is unavailable")} />}
       {journal.pending && <Alert type="warning" title={text("保存结果待核对", "Check the original save")}
         description={journal.pending.operationId} />}

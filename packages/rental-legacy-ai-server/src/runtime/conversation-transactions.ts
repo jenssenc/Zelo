@@ -5,7 +5,7 @@ import type { Prisma } from '@prisma/client';
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { hasEffectivePermission } from '@rental-os/platform-server/permission-match';
 import { resolveUserBusinessLocationScope } from '@rental-os/rental-core/business-location-scope';
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { AI_TASK_CENTER_ENTRY_PERMISSIONS } from '@rental-os/shared';
 import { requestFingerprint } from '@rental-os/platform-contracts/request-fingerprint';
 import type { AiOriginalSceneDependencies } from './scenes/original-scenes.composition';

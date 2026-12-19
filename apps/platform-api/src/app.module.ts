@@ -42,7 +42,7 @@ import { PlatformClientAuthModule, PlatformClientAuthService, createPlatformClie
 }], exports: [PlatformApplicationLifecycle] })
 class PlatformLifecycleModule {}
 
-const createOpenApi = () => createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createPlatformDiagnosticsOpenApi(createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi({ commerce: true }))))));
+export const createOpenApi = () => createPlatformCollaborationOpenApi(createPlatformAutomationOpenApi(createPlatformDiagnosticsOpenApi(createPlatformCorePackageOpenApi(createPlatformCoreOpenApi(createPlatformOpenApi({ commerce: true }))))));
 
 /** Optional modules extend the same public service instance, Guard, lifecycle and database. */
 export interface PlatformHostContribution {
@@ -126,7 +126,7 @@ function automation(diagnosticBridge: PlatformHostDiagnostics, platform: Dynamic
         commerce: PlatformCommerceRuntime, ...dependencies: unknown[]) => {
         const webhook = webhooks ? dependencies.pop() as WebhookHttpRuntime<PublicDatabaseTransaction> : undefined;
         const principals = new PlatformPrincipalAuthority<PublicDatabaseTransaction>(identities, Date.now,
-          { read: (transaction, input) => identities.readCurrentIdentityInMysqlTransaction(transaction, input) });
+          { read: (transaction, input) => identities.readCurrentIdentityInPostgresTransaction(transaction, input) });
         const retention = createCollaborationRetention<PublicDatabaseTransaction>();
         const runtime = createPlatformAutomation({ database, identities, principals, diagnostics: recorder,
           cores: contribution?.useFactory(...dependencies), platform: commerce.events.participants(), worker: contribution?.worker,
@@ -143,7 +143,7 @@ function collaboration(platform: DynamicModule, selectedAutomation: DynamicModul
       useFactory: (database: PlatformDatabaseClient, identities: PlatformAuthenticationRepository,
         runtime: PlatformAutomationRuntime<PublicDatabaseTransaction>, ...dependencies: unknown[]) => {
         const principals = new PlatformPrincipalAuthority<PublicDatabaseTransaction>(identities, Date.now,
-          { read: (transaction, input) => identities.readCurrentIdentityInMysqlTransaction(transaction, input) });
+          { read: (transaction, input) => identities.readCurrentIdentityInPostgresTransaction(transaction, input) });
         return createPlatformCollaboration({ database, principals, automation: runtime, cores: contribution?.useFactory(...dependencies) });
       } } });
 }

@@ -8,7 +8,7 @@ import type {
 } from "@rental-os/core-contracts";
 import type { GitHubCoreDiscoveryQuerySchema, GitHubCoreDiscoveryResult } from "@rental-os/core-contracts/github";
 import type { GitHubCoreRepositoryInspection } from "@rental-os/core-contracts/github-repository";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import type { z } from "zod";
 
 export const CORE_PACKAGE_HTTP_BASE = "platform/core-packages";

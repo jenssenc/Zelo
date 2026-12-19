@@ -8,21 +8,21 @@ import { CoreAccessError } from "@rental-os/core-host";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { getRequestIdentity, getRequestDataScope, getRequestLocationIds, getRequestUserId } from "@rental-os/platform-server/request-identity";
 import type { RentalAuthService, WorkspaceAccessLease } from "./auth-service";
-import type { ClientAuthService, RentalClientSessionTransaction } from "./mysql-client-auth";
+import type { ClientAuthService, RentalClientSessionTransaction } from "./postgres-client-auth";
 import type { ClientRequestContext, RentalClientSessionLease } from "./client-context";
 import { resolveUserBusinessLocationScope } from "./business-location-scope";
-import { requestRentalOrderVisibilityWhere } from "./mysql-core-facts";
+import { requestRentalOrderVisibilityWhere } from "./postgres-core-facts";
 import { clientOwnsRentalOrder } from "./client-order-ownership";
-import type { RentalBusinessTenantTransaction } from "./mysql-business-fence";
+import type { RentalBusinessTenantTransaction } from "./postgres-business-fence";
 import { assertRentalRecoveryBinding, type RentalRecoverySubject } from "./application-recovery-policy";
-import type { EnterpriseApprovalService } from "./mysql-enterprise-approval";
-import type { EnterpriseExtensionApprovalService } from "./mysql-enterprise-extension-approval";
-import type { EnterpriseExchangeApprovalService } from "./mysql-enterprise-exchange-approval";
-import type { EnterpriseManagementRequestService } from "./mysql-enterprise-management-request";
+import type { EnterpriseApprovalService } from "./postgres-enterprise-approval";
+import type { EnterpriseExtensionApprovalService } from "./postgres-enterprise-extension-approval";
+import type { EnterpriseExchangeApprovalService } from "./postgres-enterprise-exchange-approval";
+import type { EnterpriseManagementRequestService } from "./postgres-enterprise-management-request";
 import type { RentalFileBusinessAccessService } from "./file-business-access";
 import type { EnterprisePortalAction } from "./enterprise";
-import type { EnterpriseAccessService } from "./mysql-enterprise-access";
-import type { EnterpriseOrderReaderService } from "./mysql-enterprise-orders";
+import type { EnterpriseAccessService } from "./postgres-enterprise-access";
+import type { EnterpriseOrderReaderService } from "./postgres-enterprise-orders";
 import { isRentalMemberTransaction as memberTransaction, memberLocationKey as locationKey,
   memberProjectionKey as memberKey } from "./application-member-authority";
 
@@ -213,7 +213,7 @@ export function createRentalRecoveryAuthority(input: {
         if (subject.declaration.scope === "order" || (corporate || indirect) && boundOrderId) {
           if (!boundOrderId || !corporate && !proof && !orderTransaction(transaction)) throw denied("善后动作缺少原持久订单读取器");
           const rows = await transaction.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM rental_orders
-            WHERE id = ${boundOrderId} AND tenantId = ${tenantId} AND workspaceId = ${workspaceId} FOR UPDATE`);
+            WHERE id = ${boundOrderId} AND "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId} FOR UPDATE`);
           if (rows.length !== 1 || rows[0].id !== boundOrderId) throw denied("原订单不存在或已不属于当前经营空间");
         } else if (!indirect && !["order-collection", "workspace-history", "corporate-history"].includes(subject.declaration.scope)
           || subject.declaration.kind !== "history" || subject.orderId || subject.intentId || subject.refundId)
@@ -221,7 +221,7 @@ export function createRentalRecoveryAuthority(input: {
         // Workspace follows the bound order. The reviewed workspace/collection
         // readers take no Order locks; assertOrder grants them no order actions.
         const spaces = await transaction.$queryRaw<Array<{ id: string; status: string }>>(sql`SELECT id, status FROM business_workspaces
-          WHERE id = ${workspaceId} AND tenantId = ${tenantId} FOR UPDATE`);
+          WHERE id = ${workspaceId} AND "tenantId" = ${tenantId} FOR UPDATE`);
         if (spaces.length !== 1 || spaces[0].id !== workspaceId || spaces[0].status.toLowerCase() !== "active")
           throw denied("当前经营空间已冻结或停用");
         if (indirect) remember(await locate());
@@ -253,14 +253,14 @@ export function createRentalRecoveryAuthority(input: {
           if (coreDisabled && subject.declaration.kind === "fulfillment" && order.status.toLowerCase() === "draft") throw denied("草稿订单不能借停用善后成立新业务");
           if (subject.intentId) {
             const intents = await transaction.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM rental_payment_intents
-              WHERE id = ${subject.intentId} AND tenantId = ${tenantId} AND workspaceId = ${workspaceId}
-                AND orderId = ${boundOrderId} FOR UPDATE`);
+              WHERE id = ${subject.intentId} AND "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId}
+                AND "orderId" = ${boundOrderId} FOR UPDATE`);
             if (intents.length !== 1 || intents[0].id !== subject.intentId) throw denied("原支付单不属于本次绑定订单");
           }
           if (subject.refundId) {
             const refunds = await transaction.$queryRaw<Array<{ id: string }>>(sql`SELECT id FROM rental_payment_refunds
-              WHERE id = ${subject.refundId} AND tenantId = ${tenantId} AND workspaceId = ${workspaceId}
-                AND orderId = ${boundOrderId} AND paymentIntentId = ${subject.intentId} FOR UPDATE`);
+              WHERE id = ${subject.refundId} AND "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId}
+                AND "orderId" = ${boundOrderId} AND "paymentIntentId" = ${subject.intentId} FOR UPDATE`);
             if (refunds.length !== 1 || refunds[0].id !== subject.refundId) throw denied("原退款单不属于本次绑定支付");
           }
         }

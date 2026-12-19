@@ -7,7 +7,7 @@ import { ModelGatewayError } from "./model-gateway.ports";
 import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
 import { assertCurrentQuoteAddress, type AiQuoteAddressSource } from './scenes/original-quote-address';
 import type { Prisma } from '@prisma/client';
-import type { RentalQuoteTransactionScope } from '@rental-os/rental-core/mysql-business-facts';
+import type { RentalQuoteTransactionScope } from '@rental-os/rental-core/postgres-business-facts';
 
 const id = z.string().trim().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u);
 const timestamp = z.string().datetime({ offset: true });

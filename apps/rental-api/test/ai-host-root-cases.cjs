@@ -25,7 +25,7 @@ module.exports = async function verifyAiHostRoot({ build, memory, rentalFiles, a
     isMulti = Boolean(multi), selected = isPlatform ? platform : isTickets ? tickets : isMulti ? multi : enabled,
     isAi = selected.lock.dataCapabilities?.some(capability => capability.id === 'ai-native') === true,
     context = isPlatform ? platformResult : isTickets ? ticketsResult : isMulti ? multiResult : aiResult,
-    selectedModelCount = isPublic ? 40 : isAi ? 247 : 161,
+    selectedModelCount = isPublic ? 75 : isAi ? 282 : 196,
     output = isAi ? 'dist-ai' : 'dist';
   assert(onPreparedCandidate === undefined || typeof onPreparedCandidate === 'function');
   assert(onInstalledHost === undefined || typeof onInstalledHost === 'function');
@@ -110,7 +110,7 @@ module.exports = async function verifyAiHostRoot({ build, memory, rentalFiles, a
       runtimeBase: '@prisma/client/runtime', datamodel: schema, binaryPaths: {}, outputDir: directory,
       generator: parsed.config.generators[0], datasources: parsed.config.datasources, dmmf,
       clientVersion: '5.22.0', engineVersion: build.requireDeps('@prisma/engines-version').enginesVersion,
-      activeProvider: 'mysql', copyEngine: false, postinstall: false,
+      activeProvider: 'postgresql', copyEngine: false, postinstall: false,
       envPaths: { rootEnvPath: null, schemaEnvPath: undefined } });
     for (const [file, text] of Object.entries(result.fileMap)) if (file.endsWith('.js')) {
       installed.set(directory + '/' + file, Buffer.from(text));
@@ -643,7 +643,7 @@ module.exports = async function verifyAiHostRoot({ build, memory, rentalFiles, a
       [adapter('prisma.service', 'PrismaService'), database],
       [adapter('auth.service', 'AuthService'), host.rental.auth],
       [adapter('api-auth.guard', 'ApiAuthGuard'), host.guard],
-      [load('@rental-os/rental-core/mysql-client-auth').ClientAuthService, host.rental.client.auth],
+      [load('@rental-os/rental-core/postgres-client-auth').ClientAuthService, host.rental.client.auth],
       [adapter('rental-core.service', 'RentalCoreService'), host.rental.primary.core],
       [adapter('rental-business.service', 'RentalBusinessService'), host.rental.primary.business],
     ]) {

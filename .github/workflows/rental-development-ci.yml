@@ -12,16 +12,21 @@ permissions:
   contents: read
 
 env:
-  ZELO_COMMIT: cd227c54d1d069996c6823832922258a98d12604
-  RENTAL_COMMIT: 61ea2f72b00c6a5c9196936bc6d75f0e39fe1265
+  ZELO_COMMIT: ${{ vars.PG17_RENTAL_DEVELOPMENT_PLATFORM_COMMIT }}
+  RENTAL_COMMIT: ${{ vars.PG17_RENTAL_DEVELOPMENT_RENTAL_COMMIT }}
   BUILD_DIR: output/.tmp/rental-development-ci
 
 jobs:
   development-evidence:
-    if: github.repository == 'JinPen-G/Zelo'
+    if: github.repository == 'jenssenc/Zelo'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
+      - name: 核定 PG17 开发组合来源
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ZELO_COMMIT" =~ ^[a-f0-9]{40}$ && "$RENTAL_COMMIT" =~ ^[a-f0-9]{40}$ ]] || { echo '待核：缺少固定 PG17 开发组合源码' >&2; exit 1; }
       - name: 检出核验入口
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -29,14 +34,14 @@ jobs:
       - name: 检出固定 Zelo 工具和输入
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          repository: JinPen-G/Zelo
+          repository: jenssenc/Zelo
           ref: ${{ env.ZELO_COMMIT }}
           path: ${{ env.BUILD_DIR }}/zelo
           persist-credentials: false
       - name: 检出固定 Rental 输入
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          repository: JinPen-G/Zelo-rental-core
+          repository: jenssenc/Zelo-rental-core
           ref: ${{ env.RENTAL_COMMIT }}
           path: ${{ env.BUILD_DIR }}/rental
           persist-credentials: false
@@ -55,8 +60,16 @@ jobs:
           task="$GITHUB_WORKSPACE/$BUILD_DIR"
           test "$(git -C "$task/zelo" rev-parse HEAD)" = "$ZELO_COMMIT"
           test "$(git -C "$task/rental" rev-parse HEAD)" = "$RENTAL_COMMIT"
+          node - "$task/zelo" "$ZELO_COMMIT" "$task/rental" "$RENTAL_COMMIT" <<'PG_SOURCE_GATE'
+          const assert = require('node:assert/strict'), { execFileSync } = require('node:child_process');
+          const [platform, platformCommit, rental, rentalCommit] = process.argv.slice(2);
+          for (const [directory, commit, file] of [[platform, platformCommit, 'apps/platform-api/prisma/schema.prisma'], [rental, rentalCommit, 'prisma/schema.prisma']]) {
+            const schema = execFileSync('git', ['-C', directory, 'show', commit + ':' + file], { encoding: 'utf8' });
+            assert.equal(/datasource\s+\w+\s*\{[\s\S]*?\bprovider\s*=\s*"([^"]+)"/u.exec(schema)?.[1], 'postgresql', '跨引擎不得原地 migrate deploy');
+          }
+          PG_SOURCE_GATE
           mkdir -p "$task/temporary"
-          export DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline
+          export DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public
           export AI_OFFLINE_WRITE_ROOT="$task/temporary" AI_OFFLINE_AUDIT="$task/temporary/audit.log"
           export TEMP="$task/temporary" TMP="$task/temporary" TMPDIR="$task/temporary" XDG_CACHE_HOME="$task/temporary"
           node --no-compilation-cache --max-old-space-size=6144 \

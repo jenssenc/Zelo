@@ -184,7 +184,7 @@ function SafetyList({ kind }: { kind: SafetyKind }) {
 
 function SafetyGatePage() {
   const { params } = useSafetyNavigation(), { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Record<string, unknown>>(), [result, setResult] = useState<SafetyGate>();
-  const resource = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "safety-resource", params.resourceId], queryFn: async ({ signal }) => TransportRecordSchema.parse(await request(`/transport-resources/${params.resourceId}`, { signal, responseFormat: "raw-json" })) });
+  const resource = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "safety-resource", params.resourceId], queryFn: async ({ signal }) => TransportRecordSchema.parse(await request(`/transport-resources/${params.resourceId}`, { signal })) });
   const impacts = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "safety-impacts", params.resourceId], queryFn: async ({ signal }) => SafetyImpactLookup.parse(await request(`/transport-resources/${params.resourceId}/safety-impacts`, { signal })) });
   const isDriver = resource.data?.data.kind === "resource" && resource.data.data.resourceType === "road_driver";
   const editor = useCoreForm({ form, permissions: permit("resource-safety:read"), disabled: !resource.data || Boolean(resource.error), onSave: async values => {

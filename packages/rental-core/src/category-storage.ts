@@ -42,7 +42,7 @@ type OpeningCategoryQuery = {
     OR?: Array<
       { categoryCode: { contains: string } } |
       { versionLabel: { contains: string } } |
-      { definition: { path: string; string_contains: string } }
+      { definition: { path: string[]; string_contains: string } }
     >;
   };
   include: { category: { select: { recommendedVersionId: true } } };

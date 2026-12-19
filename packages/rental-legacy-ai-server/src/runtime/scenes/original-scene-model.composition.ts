@@ -467,8 +467,8 @@ export function composeAiOriginalSceneModel(dependencies: AiOriginalSceneModelDe
           // save; this is no lease, Task mutation or new execution allowance.
           const task = await native.aiTask.findFirst({ where: access.where, select: { id: true, scopeId: true } });
           if (!task || task.id !== before.task.taskId) throw denied();
-          await native.$queryRaw`SELECT id FROM ai_tasks WHERE scopeId=${task.scopeId} AND id=${task.id} FOR UPDATE`;
-          await native.$queryRaw`SELECT id FROM ai_runs WHERE scopeId=${task.scopeId} AND taskId=${task.id} AND id=${receipt.runId} FOR UPDATE`;
+          await native.$queryRaw`SELECT id FROM ai_tasks WHERE "scopeId"=${task.scopeId} AND id=${task.id} FOR UPDATE`;
+          await native.$queryRaw`SELECT id FROM ai_runs WHERE "scopeId"=${task.scopeId} AND "taskId"=${task.id} AND id=${receipt.runId} FOR UPDATE`;
           if (await readFence(native) !== fence) throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
           const provenance = await readTaskModelRunOrigin(native, access, { scopeId: task.scopeId, taskId: task.id,
             runId: receipt.runId, originRunId: before.task.runId, registrationRef: `scene-model:${before.reference.inputRef}`, includeHistory: true });

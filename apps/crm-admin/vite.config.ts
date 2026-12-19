@@ -29,6 +29,8 @@ export default defineConfig(({ mode, command }) => {
   const lock = CoreDeploymentLockSchema.parse(JSON.parse(readFileSync(lockFile, "utf8")));
   const crm = lock.cores.find(pin => pin.manifest.id === "crm");
   const rentalPin = lock.cores.find(pin => pin.manifest.id === "rental");
+  // A package can already declare an AI entry while its ordinary host is still serving the original database.
+  const aiRuntime = collaboration && process.env.RENTAL_AI_MODE === "enabled" && Boolean(rentalPin?.manifest.entries.ai);
   const multimodalPin = lock.cores.find(pin => pin.manifest.id === "multimodal");
   if (source && (source.receipt.cores.length !== lock.cores.length || source.receipt.cores.some((core: { id: string; version: string }) =>
     lock.cores.find(pin => pin.manifest.id === core.id)?.manifest.version !== core.version)))
@@ -70,7 +72,7 @@ export default defineConfig(({ mode, command }) => {
     define: publicEnvironmentDefinitions("admin", env),
     plugins: [...platform.plugins, { name: "crm-core-manifest",
       resolveId: (source: string) => source === "virtual:crm-core-manifest" ? virtual : undefined,
-      load: (id: string) => id === virtual ? `${crmModule} ${multimodalModule} export default ${JSON.stringify(crm?.manifest ?? null)}; export const collaboration = ${collaboration}; export const rental = ${JSON.stringify(rentalPin?.manifest ?? null)}; export const coreOrder = ${JSON.stringify(lock.cores.map(pin => pin.manifest.id))};` : undefined,
+      load: (id: string) => id === virtual ? `${crmModule} ${multimodalModule} export default ${JSON.stringify(crm?.manifest ?? null)}; export const collaboration = ${collaboration}; export const aiRuntime = ${aiRuntime}; export const rental = ${JSON.stringify(rentalPin?.manifest ?? null)}; export const coreOrder = ${JSON.stringify(lock.cores.map(pin => pin.manifest.id))};` : undefined,
       transformIndexHtml: { order: "pre", handler: (html: string) => collaboration
         ? html.replace('src="/src/main.tsx"', 'src="/src/rental-collaboration-main.tsx"').replace("Zelo · CRM", "Zelo · 业务管理") : html }
     }, tailwindcss(), react()],

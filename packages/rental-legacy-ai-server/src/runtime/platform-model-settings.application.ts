@@ -14,7 +14,7 @@ import { ModelGatewayError } from './model-gateway.ports';
 import { AiModelConfigurationResultUnknownError } from './model-config-compatibility';
 import { originalIdentityHash } from './task-request/original-request.authority';
 import { modelConfigurationOperationKey, validModelConfigurationOperation } from './model-configuration-operation';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 
 import { platformModelProfileId as identifier, platformModelDirectoryQuery as directoryQuery, validPlatformSettingsInput as validInput,
   validPlatformSettingsRead as validRead, validPlatformSettingsSaved as validSaved, type PlatformModelSettingsHttpRequest } from '../configuration/platform-model-settings-transport';

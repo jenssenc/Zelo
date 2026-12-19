@@ -6,7 +6,7 @@ import type { PlatformCoreTransaction } from "@rental-os/platform-core-host";
 import type { PlatformAuthDataStore } from "@rental-os/platform-server/auth-store";
 import type { PublicSubscriptionReader } from "@rental-os/platform-server/subscription-reader";
 import type { PlatformManagementTransaction } from "@rental-os/platform-server/management-store";
-import type { CoreHostSqlClient } from "@rental-os/core-host/mysql";
+import type { CoreHostSqlClient } from "@rental-os/core-host/postgres";
 import type { Prisma } from "../generated/client";
 
 export type PublicCoreTransaction = PlatformCoreTransaction & PublicSubscriptionReader

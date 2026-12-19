@@ -81,7 +81,7 @@
 
 准备阶段使用单独的 strict 私有参加者，绑定原 preparation 实例、计划仓储与事务边界。begin 只有连续的执行资格／定义／来源读取按 work 目的进行首尾当前授权；没有提供定义时仍读取真实保存计划。admission 及后续 predecessor reconcile、marker、initialize、reserve 和关联更新保留原复权与写入边界。原 measure 在已持有的 writer Native 内，依次完成 settle 目的保存计划读取及其出口复权、work 目的来源读取及其出口复权，再调用原 admission；settle 使用 originalOnly，不替换为活跃计划准入。accounting／已释放原结果和外部来源参加者继续旧路径。读取失败不交出半成品、不回退，采样位置、ceil、原收据摘要、CAS 和提交后交付不变。诊断的 preparation_initial_read 只计最前一段纯读取，不代表整个 resources.begin 的成本。
 
-`public-tenant-task-authority` 在已锁定当前主体的 MySQL Native 上显式采用两组有限只读投影：canonical scope 与 Task 原归属、canonical scope 与原 action policy。两组各自核前后真实身份，外层保留两轮动作复验；相邻身份边界仅按下节明确合并，主体锁及事务末次复验不变。原宿主 `assertTaskAction` 位于两组之间，不跨此调用复用 scope 或政策。LEFT JOIN 分别保留缺 scope、缺 Task、缺政策的原拒绝语义，原归属谓词、到期、JSON 权限和 revision 校验不变。普通 ORM／根读取及其他 scope 消费者保持原实现，查询失败不回退或缓存授权；此投影不改变事务、计时或原账。
+`public-tenant-task-authority` 在已锁定当前主体的 PostgreSQL Native 上显式采用两组有限只读投影：canonical scope 与 Task 原归属、canonical scope 与原 action policy。两组各自核前后真实身份，外层保留两轮动作复验；相邻身份边界仅按下节明确合并，主体锁及事务末次复验不变。原宿主 `assertTaskAction` 位于两组之间，不跨此调用复用 scope 或政策。LEFT JOIN 分别保留缺 scope、缺 Task、缺政策的原拒绝语义，原归属谓词、到期、JSON 权限和 revision 校验不变。普通 ORM／根读取及其他 scope 消费者保持原实现，查询失败不回退或缓存授权；此投影不改变事务、计时或原账。
 
 同一 Native action.resolve 的两轮 owner 入口，可消费外层刚实读的身份一次。权限名称回调在本轮身份实读之前求值；身份交出后到 owner 消费之间只有同步校验，没有 I/O、await 或宿主回调。凭据绑定原 Native／identities／exact 检查实例、当前 resolve、taskId／operation 和轮次，消费后删除，未消费便跨微任务失效。并发和嵌套 resolve 使用独立调用上下文，不能交换凭据；请求 context、同名方法、子类或伪造对象不能选用。owner 出口、宿主业务校验、policy 前后身份、两轮政策对照及最后独立身份实读均保留；本次没有合并 policy 出口与 final 身份，因为原 Promise 返回链存在等待边界。root／legacy 继续原路线，已选凭据失败不回退。不把身份或授权保存在请求／事务缓存中，也不改变任何写事务、账或计时。
 

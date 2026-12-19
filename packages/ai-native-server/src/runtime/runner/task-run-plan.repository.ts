@@ -391,8 +391,8 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     try {
       return await this.db.$transaction(async tx => {
         const work = async () => {
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${access.scopeId} AND id = ${lease.taskId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${access.scopeId} AND taskId = ${lease.taskId} AND id = ${lease.runId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${access.scopeId} AND id = ${lease.taskId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${access.scopeId} AND "taskId" = ${lease.taskId} AND id = ${lease.runId} FOR UPDATE`);
           await this.held(tx, lease, access, true, mode, tx);
           const result = await consume(tx, access);
           await this.held(tx, lease, access, true, mode, tx);
@@ -467,8 +467,8 @@ export class TaskRunPlanRepository<Database extends Db = Db> {
     try {
       return await this.db.$transaction(async tx => {
         const work = async () => {
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${access.scopeId} AND id = ${lease.taskId} FOR UPDATE`);
-          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${access.scopeId} AND taskId = ${lease.taskId} AND id = ${lease.runId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${access.scopeId} AND id = ${lease.taskId} FOR UPDATE`);
+          await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${access.scopeId} AND "taskId" = ${lease.taskId} AND id = ${lease.runId} FOR UPDATE`);
           await this.held(tx, lease, access, false, 'accounting', tx);
           // The FOR UPDATE lock already fences this observation. A no-op Prisma
           // update would still change AiRun.updatedAt during original-time closure.

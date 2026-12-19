@@ -144,10 +144,11 @@ test("工单清单静态资产沿正式schema展开，动态无效与覆盖保�
   try {
     const index = buildRepositoryCapabilityIndex(root);
     const core = index.capabilities.find(item => item.id === "core:example-tickets");
-    const names = ["contracts", "service", "server", "manifest", "mysql", "http", "nest", "openapi", "metadata", "package", "platform-host"];
+    const names = ["contracts", "service", "server", "manifest", "postgres", "http", "nest", "openapi", "metadata", "package", "platform-host", "ai-status", "ai-http"];
     assert.deepEqual(core.details.manifest.assets, ["package.json", ...names.map(name => `dist/${name}.js`),
+      "dist/mcp-http.js", "dist/mcp-http.d.ts",
       ...["index", ...names].map(name => `dist/${name}.d.ts`)]);
-    assert.equal(core.details.manifest.assets.length, 24);
+    assert.equal(core.details.manifest.assets.length, 30);
     assert.equal(core.details.assetsSource.status, "indexed");
     assert.deepEqual(core.details.assetsSource.issues, []);
     assert.equal(core.details.assetsSource.source.path, "packages/example-tickets-core/src/manifest.ts");

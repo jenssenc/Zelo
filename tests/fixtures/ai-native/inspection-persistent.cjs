@@ -5,8 +5,8 @@ const { ApiAuthGuard } = require('../../../apps/api/src/common/api-auth.guard');
 const { user } = require('./authorization-baseline.cjs');
 const { composeInspectionAssist } = require('../../../apps/api/src/modules/ai-native/inspection-assist/inspection-assist.composition');
 const { Prisma } = require('../../../apps/api/node_modules/@prisma/client');
-const { RentalWorkspacePrincipalRepository } = require('@rental-os/rental-core/mysql-workspace-principal');
-const { RentalCoreFactRepository } = require('@rental-os/rental-core/mysql-core-facts');
+const { RentalWorkspacePrincipalRepository } = require('@rental-os/rental-core/postgres-workspace-principal');
+const { RentalCoreFactRepository } = require('@rental-os/rental-core/postgres-core-facts');
 const { getRequestIdentity } = require('@rental-os/platform-server/request-identity');
 exports.target = { orderId: 'order-a', allocationId: 'allocation-a', templateId: 'template-a', stage: 'return' };
 exports.fixture = () => {

@@ -269,8 +269,8 @@ export function composeTaskApprovalAdmission(d: TaskApprovalAdmissionDependencie
           // Task/selection writers already serialize on the Task. Keep the
           // exact quote stable against manual order consumption through CAS.
           const rows = await tx.$queryRaw<Array<{ id: string }>>(prismaRuntime.sql`
-            SELECT id FROM rental_quotes WHERE id = ${quoteId} AND tenantId = ${quoteTenantId}
-              AND workspaceId = ${workspaceId} LOCK IN SHARE MODE`);
+            SELECT id FROM rental_quotes WHERE id = ${quoteId} AND "tenantId" = ${quoteTenantId}
+              AND "workspaceId" = ${workspaceId} FOR SHARE`);
           if (rows.length !== 1 || rows[0].id !== quoteId) throw unavailable();
         }
         const quote = await d.quoteFacts.findQuote(quoteTenantId, quoteId, tx);

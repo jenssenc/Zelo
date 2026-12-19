@@ -91,7 +91,7 @@ export async function decidePlatformCredit(db: CreditQueries, actorId: string, i
       if (row.tenant.status !== 'ACTIVE') fail('AI_ACCESS_DENIED', 403);
       if (input.amount!.gt(row.requestedAmount)) fail('AI_CREDIT_ALLOCATION_EXCEEDED');
       if (!(await readCreditCurrencies(tx, undefined, row.currency)).includes(row.currency)) fail('AI_PLATFORM_PRICING_NOT_CONFIGURED', 503);
-      await tx.$queryRaw(prismaRuntime.sql`SELECT tenantId FROM ai_tenant_ai_allowances WHERE tenantId = ${row.tenantId} AND currency = ${row.currency} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT "tenantId" FROM ai_tenant_ai_allowances WHERE "tenantId" = ${row.tenantId} AND currency = ${row.currency} FOR UPDATE`);
       const current = await tx.aiTenantAiAllowance.findUnique({ where: { tenantId_currency: { tenantId: row.tenantId, currency: row.currency } } });
       if (creditAtoms(current?.grantedAmount ?? '0') + creditAtoms(input.amount!) > creditAtoms('999999999999999999.999999')) fail('AI_CREDIT_ALLOCATION_EXCEEDED');
       await tx.aiTenantAiAllowance.upsert({ where: { tenantId_currency: { tenantId: row.tenantId, currency: row.currency } },

@@ -20,7 +20,7 @@ function principalLockQuery(query: TemplateStringsArray, shared: boolean): Templ
   if (!query[last].endsWith(suffix) || !query.raw[last].endsWith(suffix))
     throw new Error("主体共享锁必须沿原固定锁定查询");
   const replace = (parts: readonly string[]) => parts.map((part, index) =>
-    index === last ? part.slice(0, -suffix.length) + " LOCK IN SHARE MODE" : part);
+    index === last ? part.slice(0, -suffix.length) + " FOR SHARE" : part);
   return Object.assign(replace(query), { raw: replace(query.raw) });
 }
 
@@ -35,8 +35,8 @@ export async function lockPlatformPermissionRowsForRead(
   const ids = [...permissionIds].sort();
   for (let start = 0; start < ids.length; start += permissionReadBatchSize) {
     const batch = ids.slice(start, start + permissionReadBatchSize);
-    const parts = ["SELECT id FROM `Permission` FORCE INDEX (`PRIMARY`) WHERE id IN (",
-      ...Array.from({ length: batch.length - 1 }, () => ", "), ") ORDER BY id LOCK IN SHARE MODE"];
+    const parts = ['SELECT "id" FROM "Permission" WHERE "id" IN (',
+      ...Array.from({ length: batch.length - 1 }, () => ", "), ') ORDER BY "id" FOR SHARE'];
     // Reuse the caller's original transaction query port. Only SQL separator
     // count varies; permission IDs are always driver parameters.
     await queryIn(Object.assign(parts, { raw: [...parts] }), ...batch);
@@ -100,8 +100,8 @@ class TenantSessionPrincipalAuthority<Tx extends PlatformAuthTransaction, Audien
     validTime();
     for (const id of [...new Set([principal.tenantId, tenantId])].sort()) {
       const rows = await locked<Array<{ id: string; status: string }>>`
-        SELECT id, status FROM Tenant WHERE id = ${id} FOR UPDATE`;
-      // raw SQL返回MySQL @map值，不能按Prisma客户端大写枚举判断或默认active。
+        SELECT "id", "status"::text AS "status" FROM "Tenant" WHERE "id" = ${id} FOR UPDATE`;
+      // raw SQL返回PostgreSQL @map枚举值，不能按Prisma客户端大写枚举判断或默认active。
       const status = rows.length === 1 ? rows[0].status.toLowerCase() : "";
       if (rows.length !== 1 || !["active", "frozen", "disabled"].includes(status)
         || (id === principal.tenantId || enabling) && status !== "active")
@@ -114,7 +114,7 @@ class TenantSessionPrincipalAuthority<Tx extends PlatformAuthTransaction, Audien
       if (lockedUsers.has(target.userId)) continue;
       lockedUsers.add(target.userId);
       const rows = await locked<Array<{ roleId: string | null; isActive: number | boolean; isSaasAdmin: number | boolean }>>`
-        SELECT roleId, isActive, isSaasAdmin FROM \`User\` WHERE id = ${target.userId} AND tenantId = ${target.tenantId} FOR UPDATE`;
+        SELECT "roleId", "isActive", "isSaasAdmin" FROM "User" WHERE "id" = ${target.userId} AND "tenantId" = ${target.tenantId} FOR UPDATE`;
       if (rows.length !== 1) throw new ForbiddenException("管理账号或目标成员不存在");
       if (target.userId === principal.subjectId) {
         if (rows[0].roleId) roleIds.add(rows[0].roleId);
@@ -122,22 +122,22 @@ class TenantSessionPrincipalAuthority<Tx extends PlatformAuthTransaction, Audien
         || enabling && rows[0].isActive !== 1 && rows[0].isActive !== true)
         throw new ForbiddenException("目标成员不符合当前管理条件");
     }
-    await locked`SELECT id FROM auth_sessions WHERE id = ${sessionId} AND userId = ${principal.subjectId} FOR UPDATE`;
+    await locked`SELECT "id" FROM auth_sessions WHERE "id" = ${sessionId} AND "userId" = ${principal.subjectId} FOR UPDATE`;
     const assignments = await locked<Array<{ roleId: string }>>`
-      SELECT roleId FROM \`UserRole\` WHERE userId = ${principal.subjectId} ORDER BY roleId FOR UPDATE`;
+      SELECT "roleId" FROM "UserRole" WHERE "userId" = ${principal.subjectId} ORDER BY "roleId" FOR UPDATE`;
     assignments.forEach(row => roleIds.add(row.roleId));
     const permissionIds = new Set<string>();
     for (const roleId of [...roleIds].sort()) {
       const roles = await locked<Array<{ id: string }>>`
-        SELECT id FROM \`Role\` WHERE id = ${roleId} AND tenantId = ${principal.tenantId} FOR UPDATE`;
+        SELECT "id" FROM "Role" WHERE "id" = ${roleId} AND "tenantId" = ${principal.tenantId} FOR UPDATE`;
       if (roles.length !== 1) throw new ForbiddenException("管理角色归属已变化");
       const permissions = await locked<Array<{ permissionId: string }>>`
-        SELECT permissionId FROM \`RolePermission\` WHERE roleId = ${roleId} ORDER BY permissionId FOR UPDATE`;
+        SELECT "permissionId" FROM "RolePermission" WHERE "roleId" = ${roleId} ORDER BY "permissionId" FOR UPDATE`;
       permissions.forEach(row => permissionIds.add(row.permissionId));
     }
     if (shared && this.audience === "operator") await lockPlatformPermissionRowsForRead(permissionIds,
       (query, ...values) => transaction.$queryRaw(query, ...values));
-    else for (const id of [...permissionIds].sort()) await locked`SELECT id FROM \`Permission\` WHERE id = ${id} FOR UPDATE`;
+    else for (const id of [...permissionIds].sort()) await locked`SELECT "id" FROM "Permission" WHERE "id" = ${id} FOR UPDATE`;
     const read = async () => {
       validTime();
       const at = new Date(this.clock());

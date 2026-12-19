@@ -9,7 +9,7 @@ import { requestFingerprint } from '@rental-os/platform-contracts/request-finger
 import { getRequestIdentity } from '@rental-os/platform-server/request-identity';
 import { resolveUserBusinessLocationScope } from '@rental-os/rental-core/business-location-scope';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { assertRentalBusinessTenantAccessAfterLock } from '@rental-os/rental-core/mysql-business-fence';
+import { assertRentalBusinessTenantAccessAfterLock } from '@rental-os/rental-core/postgres-business-fence';
 import type { InspectionEvidenceTransactionPorts } from './prisma-inspection-evidence.authority';
 import type { InspectionTemplateService } from './inspection-template.service';
 import type { InspectionDraftTransactionAuthority } from './prisma-inspection-draft.repository';

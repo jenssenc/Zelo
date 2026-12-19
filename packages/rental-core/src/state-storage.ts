@@ -1,4 +1,4 @@
-/** Rental MySQL恢复快照的私有存储视图，当前绑定锁和业务事件由原宿主提供。 */
+/** Rental PostgreSQL恢复快照的私有存储视图，当前绑定锁和业务事件由原宿主提供。 */
 import type { Sql, InputJsonValue } from "@prisma/client/runtime/library";
 
 export interface RentalSnapshotTransaction {

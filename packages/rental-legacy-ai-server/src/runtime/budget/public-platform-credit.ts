@@ -35,7 +35,7 @@ export function createPublicPlatformCredit(input: {
             // The same principal lease already holds both Tenant parents in
             // order. An old decision is readable even if its target is frozen.
             const rows = await tx.$queryRaw<Array<{ id: string; status: string }>>(prismaRuntime.sql`
-              SELECT id, status FROM Tenant WHERE id = ${target.tenantId} FOR UPDATE`);
+              SELECT id, status::text AS status FROM "Tenant" WHERE id = ${target.tenantId} FOR UPDATE`);
             if (rows.length !== 1 || rows[0].id !== target.tenantId || rows[0].status.toLowerCase() !== 'active')
               fail('AI_ACCESS_DENIED', 403);
           }

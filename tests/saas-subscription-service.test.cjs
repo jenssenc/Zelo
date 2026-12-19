@@ -133,7 +133,7 @@ test("商业屏障未知或非精确目录编码拒绝、不伪造空目录授�
   let mode = "missing", locks = 0;
   client.$queryRaw = async (query, value) => {
     locks++;
-    if ((query.sql ?? query.join("?")).includes("FROM Tenant")) return [{ id: value }];
+    if ((query.sql ?? query.join("?")).includes('FROM "Tenant"')) return [{ id: value }];
     return mode === "missing" ? [] : [{ code: "OTHER" }];
   };
   await assert.rejects(service.lockCategoryCommercialContext("t1", client, ["missing"]), /未登记/);
@@ -373,8 +373,8 @@ test("SaaS 租户订阅只读基线", { skip: process.env.ZELO_SUBSCRIPTION_READ
   const readPageIds = observe("raw.pageIds", async (limit, offset) => state.tenants.slice(offset, offset + limit).map(({ id }) => ({ id })));
   tx.$queryRaw = async (query) => {
     // 按已生成的参数和语句形态返回存量夹具，不执行或计时 SQL。
-    if (/^SELECT COUNT\(\*\) AS total FROM Tenant t /u.test(query.sql)) return countPage();
-    assert.match(query.sql, /^SELECT t\.id FROM Tenant t .*ORDER BY t\.id LIMIT \? OFFSET \?$/u);
+    if (/^SELECT COUNT\(\*\) AS "total" FROM "Tenant" t /u.test(query.sql)) return countPage();
+    assert.match(query.sql, /^SELECT t\."id" FROM "Tenant" t .*ORDER BY t\."id" LIMIT \? OFFSET \?$/u);
     const [limit, offset] = query.values.slice(-2);
     assert.equal(limit, 20);
     assert.ok(offset === 0 || offset === 20);

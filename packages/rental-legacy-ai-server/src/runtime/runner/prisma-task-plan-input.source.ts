@@ -389,9 +389,9 @@ export class PrismaTaskPlanInputSource implements AiTaskPlanEvidenceAuthority, A
     try {
       const result = await this.db.$transaction(async tx => {
 return withAiTaskTransaction(tx, { kind: 'task', taskId: command.taskId }, async () => {
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${key.scopeId} AND id = ${key.taskId} FOR UPDATE`);
-        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${key.scopeId} AND taskId = ${key.taskId} AND id = ${key.runId} FOR UPDATE`);
-        await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE scopeId = ${key.scopeId} AND sceneCode = ${before.task.sceneCode} AND sceneVersion = ${before.task.sceneVersion} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${key.scopeId} AND id = ${key.taskId} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${key.scopeId} AND "taskId" = ${key.taskId} AND id = ${key.runId} FOR UPDATE`);
+        await tx.$queryRaw(prismaRuntime.sql`SELECT revision FROM ai_task_plan_policies WHERE "scopeId" = ${key.scopeId} AND "sceneCode" = ${before.task.sceneCode} AND "sceneVersion" = ${before.task.sceneVersion} FOR UPDATE`);
         const current = await this.access(command.taskId, 'transition_task', tx);
         if (current.access.bindingKey !== before.access.bindingKey || current.policyHash !== before.policyHash
           || current.task.status !== 'RUNNING' || current.task.cancelRequestedAt !== null

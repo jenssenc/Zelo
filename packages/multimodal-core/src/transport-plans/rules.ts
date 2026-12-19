@@ -2,6 +2,7 @@
 import { MultimodalError } from "../contracts";
 import { add, compare, decimal, exact, fixed, subtract, type Exact } from "../billing/decimal";
 import type { Order } from "../orders/contracts";
+import { activeOrderAllocations, effectiveOrderAllocations } from "../orders/contract-obligations";
 import { CargoBalance, type CargoHold, type CargoLine, type CargoMeasurement, type CargoMovement, type CargoPosition, type CargoReservation, type TransportPlan } from "./contracts";
 
 export function planConflict(message: string): never { throw new MultimodalError("state_conflict", message); }
@@ -20,7 +21,7 @@ export function positive(value: string, unit?: string) {
 }
 export function assertCargoLines(order: Order, lines: readonly CargoLine[]) {
   if (order.kind !== "transport" || order.payload.kind !== "transport" || order.state !== "customer_confirmed" || !order.acceptedQuote) planConflict("仅已确认运输合同可组织运输，独立服务不生成计划或货物");
-  assertCargoAgainst(order.allocations, lines);
+  assertCargoAgainst(effectiveOrderAllocations(order), lines);
 }
 export function assertCargoAgainst(cargo: readonly { lineId: string; unit: string; quantity: string }[], lines: readonly CargoLine[]) {
   if (!lines.length || new Set(lines.map(value => value.lineId)).size !== lines.length) planConflict("货物行不能为空或重复");
@@ -34,8 +35,9 @@ export function validatePlan(plan: TransportPlan, order: Order) {
   if (plan.tenantId !== order.tenantId || plan.enterpriseId !== order.enterpriseId || plan.orderId !== order.id || plan.quoteId !== order.quoteId || plan.quoteVersion !== order.quoteVersion)
     planConflict("运输计划须引用本企业原合同及接受报价版本");
   if (order.payload.kind !== "transport") planConflict("独立服务没有运输路径");
-  assertCargoLines(order, order.allocations as CargoLine[]);
-  validateCargoPath(plan, { cargo: order.allocations as CargoLine[], readyFrom: order.payload.readyFrom, arrivalUntil: order.acceptedQuote!.promisedArrivalAt! });
+  const cargo = activeOrderAllocations(order) as CargoLine[];
+  assertCargoLines(order, cargo);
+  validateCargoPath(plan, { cargo, readyFrom: order.payload.readyFrom, arrivalUntil: order.acceptedQuote!.promisedArrivalAt! });
 }
 /** 共享路径与守恒算法；来源由旧合同或真实项目权威供给，不构造虚拟订单。 */
 export function validateCargoPath(plan: Pick<TransportPlan, "segments" | "flows">, source: { cargo: readonly CargoLine[]; readyFrom: string; arrivalUntil: string }) {
@@ -116,7 +118,7 @@ export function cargoBalances(order: Order, positions: readonly CargoPosition[],
   if (order.payload.kind !== "transport") planConflict("独立服务不使用运输货物账");
   for (const value of [...positions, ...movements, ...reservations, ...holds]) if (value.tenantId !== order.tenantId || value.enterpriseId !== order.enterpriseId || value.orderId !== order.id) planConflict("货物账记录不属于本合同");
   if (order.projectScope) planConflict("项目合同必须沿项目唯一货物账读取和执行，不能另建合同首接");
-  return balanceCargo(order.allocations as CargoLine[], positions, movements, reservations, holds);
+  return balanceCargo(effectiveOrderAllocations(order) as CargoLine[], positions, movements, reservations, holds);
 }
 /** 数量唯一计算入口。调用方先核项目或旧合同范围，交付/逆向/损失只改变原位置。 */
 export function balanceCargo(cargo: readonly CargoLine[], positions: readonly QuantityPosition[], movements: readonly QuantityMovement[], reservations: readonly QuantityReservation[], holds: readonly QuantityHold[]) {

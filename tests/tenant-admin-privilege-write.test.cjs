@@ -40,8 +40,8 @@ async function main() {
 
   const publicFixture = publicManagementFixture();
   await publicFixture.as("admin", () => publicFixture.service.saveUser(input));
-  const publicTenantLock = publicFixture.locks.find((query) => query.sql.includes("FROM Tenant"));
-  assert.match(publicTenantLock.sql, /SELECT id, status FROM Tenant.*FOR UPDATE/);
+  const publicTenantLock = publicFixture.locks.find((query) => query.sql.includes('FROM "Tenant"'));
+  assert.match(publicTenantLock.sql, /SELECT "id", "status"::text AS "status" FROM "Tenant".*FOR UPDATE/);
   assert.deepEqual(publicTenantLock.values, [tenantId]);
   assert.deepEqual(publicFixture.options.map(option => option.isolationLevel), [Prisma.TransactionIsolationLevel.Serializable],
     "public admin privilege writes must use serializable isolation to prevent concurrent role changes");

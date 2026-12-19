@@ -47,6 +47,7 @@ export const PLATFORM_TENANT_SUMMARY_PROJECTION = Symbol("platform.tenant-summar
 export interface PlatformManagementTransaction extends PlatformAuthTransaction {
   user: PlatformUserStore & {
     findFirst(query: { where: PublicUserWhere; select: { id: true } }): PromiseLike<{ id: string } | null>;
+  } & {
     findFirst(query: { where: PublicUserWhere; include: PublicUserInclude;
       orderBy?: { createdAt: "asc" } }): PromiseLike<StoredPlatformUser | null>;
     findMany(query: { where: PublicUserWhere & { tenantId: string }; include: PublicUserInclude;
@@ -82,7 +83,9 @@ export interface PlatformManagementTransaction extends PlatformAuthTransaction {
   };
   role: {
     findMany(query: { where: PublicRoleWhere; select: { id: true; fixedAllPermissions: true } }): PromiseLike<Array<Pick<PublicRole, "id" | "fixedAllPermissions">>>;
+  } & {
     findMany(query: { where: PublicRoleWhere; select: { id: true } }): PromiseLike<Array<{ id: string }>>;
+  } & {
     findMany(query: { where: PublicRoleWhere;
       include: { permissions: { include: { permission: true } } };
       orderBy?: Array<{ fixedAllPermissions?: "desc"; code?: "asc" }> }): PromiseLike<PublicRole[]>;

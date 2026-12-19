@@ -16,9 +16,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { buildDrillDatabaseName, isDrillDatabase, redact, OpsTargetError } = require("./dedicated-env.cjs");
-const { rewriteBackupForTarget, verifyClone } = require("./restore-core.cjs");
+const { assertPostgresDump, rewriteBackupForTarget, verifyClone } = require("./restore-core.cjs");
 const { assertRestoreAiBarrier, readRetentionCertificates } = require("./ai-retention.cjs");
-const { ROOT, requireTarget, requireAdminTarget, log, fail, containerRunning, runMysql, sql } = require("./runtime.cjs");
+const { ROOT, requireTarget, requireAdminTarget, log, fail, containerRunning, runPostgres, sql, databaseExists, quoteSqlIdentifier, isolateClone } = require("./runtime.cjs");
 
 function arg(name) {
   const index = process.argv.indexOf(`--${name}`);
@@ -45,7 +45,7 @@ void (() => {
     fail(error instanceof Error ? error.message : String(error));
     return;
   }
-  if (!containerRunning()) fail("MySQL 容器未运行，先跑 ops:preflight");
+  if (!process.env.POSTGRES_BIN_DIR && !containerRunning()) fail("PostgreSQL 容器未运行，先跑 ops:preflight");
 
   const file = arg("file") ? path.resolve(ROOT, arg("file")) : latestBackup(target.database);
   if (!file || !fs.existsSync(file)) {
@@ -76,29 +76,31 @@ void (() => {
   if (drill === target.database) { fail("演练库名与源库相同，拒绝执行"); return; }
 
   log(`OPS-01A 恢复演练：${path.relative(ROOT, file)} → ${drill}`);
-  let created = false;
+  let created = false, createAttempted = false;
   try {
-    if (sql(admin, `SHOW DATABASES LIKE '${drill}'`)) {
+    const script = rewriteBackupForTarget(assertPostgresDump(body), target.database, drill);
+    if (databaseExists(admin, drill)) {
       throw new OpsTargetError(`演练库 ${drill} 已存在，拒绝复用既有库`);
     }
-    sql(admin, `CREATE DATABASE \`${drill}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    createAttempted = true;
+    sql(admin, `CREATE DATABASE ${quoteSqlIdentifier(drill)} TEMPLATE template0 ENCODING 'UTF8' ALLOW_CONNECTIONS false`, { database: "postgres" });
     created = true;
+    isolateClone(admin, drill);
 
     // 改写与校验都走共用内核（scripts/ops/restore-core.cjs）：
     // 这两段是数据安全的关键判定，两处各留一份拷贝时，将来修好一处、
     // 另一处照旧漏，而漏的那次才是事故。
-    const script = rewriteBackupForTarget(body.toString("utf8"), target.database, drill);
-    const load = runMysql("mysql", admin, [drill], { input: script });
+    const load = runPostgres("psql", admin, ["--single-transaction"], { input: script, database: drill });
     if (load.status !== 0) {
       throw new OpsTargetError(`导入失败：${redact(String(load.stderr ?? ""), [target.password, admin.password])}`);
     }
-    const verified = verifyClone((statement) => sql(admin, statement), target.database, drill);
+    const verified = verifyClone((statement, options) => sql(options.database === target.database ? target : admin, statement, options), target.database, drill);
     const drillTables = verified.targetTables;
     const drillMigrations = verified.targetMigrations;
     const rows = verified.sampled;
     const certificateFile = arg('ai-retention-certificates');
     const certificates = certificateFile ? readRetentionCertificates(path.resolve(ROOT, certificateFile)) : undefined;
-    assertRestoreAiBarrier(statement => sql(admin, statement), drill,
+    assertRestoreAiBarrier((statement, options) => sql(admin, statement, options), drill,
       crypto.createHash('sha256').update(body).digest('hex'), certificates, process.env.OPS_AI_RETENTION_PUBLIC_KEY);
 
     log(`  ✓ 表数量一致：${drillTables}`);
@@ -107,10 +109,10 @@ void (() => {
 
     if (arg("keep") !== undefined || process.env.OPS_KEEP_DRILL === "1") {
       log(`\n✓ 演练通过。按要求保留演练库：${drill}`);
-      log(`  清理：DROP DATABASE \`${drill}\`;`);
+      log(`  清理：DROP DATABASE ${quoteSqlIdentifier(drill)};`);
     } else {
       if (!isDrillDatabase(drill)) throw new OpsTargetError("拒绝删除：库名不符合本次演练库形态");
-      sql(admin, `DROP DATABASE \`${drill}\``);
+      sql(admin, `DROP DATABASE ${quoteSqlIdentifier(drill)}`, { database: "postgres" });
       log(`\n✓ 演练通过，已删除本次演练库：${drill}`);
     }
     log(`  源库未被修改：${target.database}`);
@@ -119,8 +121,9 @@ void (() => {
     console.error(`\n✗ 恢复演练失败：${redact(message, [target.password, admin?.password])}`);
     if (created) {
       console.error(`  演练库已保留供排查：${drill}`);
-      console.error(`  确认无需排查后手动清理：DROP DATABASE \`${drill}\`;`);
+      console.error(`  确认无需排查后手动清理：DROP DATABASE ${quoteSqlIdentifier(drill)};`);
     }
+    if (createAttempted && !created) console.error(`  创建未获确认：按原库名 ${drill} 核查，不复用、不重发创建操作。`);
     console.error(`  源库未被本脚本修改：${target.database}`);
     process.exit(1);
   }

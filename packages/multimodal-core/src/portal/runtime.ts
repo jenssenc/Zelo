@@ -30,7 +30,7 @@ export class PortalRuntime {
   async enterprise(context: PortalContext, enterpriseId: string, write = false, review = false) {
     const { store, access } = context, value = await store.find(Id.parse(enterpriseId));
     if (!value || value.tenantId !== access.tenantId) return missing();
-    if (write && access.supervisionRead) deny("政府监管身份不能代企业经营或修订企业展示稿");
+    if (write && (access.supervisionRead || access.globalRead || access.operationsRead)) deny("平台和监管账号不能代物流企业修订或提交展示稿");
     if (review && access.dataScope === "all" && (access.portalPermissions.includes("portal:review") || access.portalPermissions.includes("portal:publish") || access.supervisionRead)) return value;
     const within = access.dataScope === "all" || access.dataScope === "own" && value.createdBy === access.userId || access.dataScope === "organization" && access.organizationId !== null && value.organizationId === access.organizationId;
     const member = (await store.members(enterpriseId)).find(m => m.active && m.userId === access.userId);
@@ -63,6 +63,8 @@ export class PortalRuntime {
   async assertReceipt(context: PortalContext, receipt: StoredPortalReceipt | PortalReceipt) {
     if (receipt.tenantId !== context.access.tenantId || receipt.actorAudience !== context.principal.audience) deny("原收据范围已变化");
     for (const ref of receipt.records) {
+      if (ref.kind === "website_channel" && (context.principal.audience !== "operator" || !context.access.operationsRead
+        || !context.access.operationsPermissions?.includes("platform-operations:read") || context.access.dataScope !== "all")) deny("官网渠道读取权限已变化");
       if (context.principal.audience === "operator" && ref.kind === "cooperation") this.require(context, "portal-cooperation:manage");
       if (context.principal.audience === "operator" && ["comment", "report"].includes(ref.kind)) this.require(context, "portal-moderation:manage");
       // 阅读只返回原计数事实，不能借收据重新获得已撤回正文。
@@ -73,19 +75,37 @@ export class PortalRuntime {
   change<T extends { operationId: string }>(principal: CorePrincipal, permission: PortalPermission, action: string, input: T, work: (context: PortalContext) => Promise<PortalReceipt>, startsNewBusiness = false) {
     const fingerprint = requestFingerprint({ actor: principal.subjectId, permission, action, input });
     return this.execution.run({ principal, permission, purpose: "business", write: true, startsNewBusiness, targetAudience: permission === "portal:self" ? "client" : "operator" }, async (store, access) => {
-      const context = { store, access, principal }; this.require(context, permission);
-      const previous = await store.portal.operation(input.operationId);
-      if (previous.status !== "absent") {
-        if (previous.status !== "recorded" || previous.receipt.actorId !== access.userId || previous.receipt.fingerprint !== fingerprint) throw new MultimodalError("operation_conflict", "操作号已用于其他请求，须核对原结果");
-        await this.assertReceipt(context, previous.receipt);
-        const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous.receipt; return PortalReceipt.parse(receipt);
-      }
-      const receipt = await work(context); await store.portal.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); return receipt;
+      return this.performChangeIn({ store, access, principal }, permission, action, input, work, fingerprint);
     });
   }
-  async files(context: PortalContext, media: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[1], purpose: "draft" | "publish" | "cooperation", audience?: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[3]) {
+  /** 已受权的原Native参加者复用同一防重/收据，不调用会另开根事务的run。 */
+  changeIn<T extends { operationId: string }>(context: PortalContext, permission: PortalPermission, action: string, input: T,
+    work: (context: PortalContext) => Promise<PortalReceipt>) {
+    const fingerprint = requestFingerprint({ actor: context.principal.subjectId, permission, action, input });
+    return this.performChangeIn(context, permission, action, input, work, fingerprint);
+  }
+  private async performChangeIn<T extends { operationId: string }>(context: PortalContext, permission: PortalPermission, action: string,
+    input: T, work: (context: PortalContext) => Promise<PortalReceipt>, fingerprint: string) {
+    const { store, access, principal } = context, operationId = input.operationId;
+    const assertCurrent = () => {
+      this.require(context, permission);
+      if (context.store !== store || context.access !== access || context.principal !== principal || input.operationId !== operationId
+        || requestFingerprint({ actor: principal.subjectId, permission, action, input }) !== fingerprint)
+        throw new MultimodalError("operation_conflict", "原操作输入或事务主体已变化");
+    };
+    assertCurrent(); const previous = await store.portal.operation(operationId); assertCurrent();
+    if (previous.status !== "absent") {
+      if (previous.status !== "recorded" || previous.receipt.actorId !== access.userId || previous.receipt.fingerprint !== fingerprint)
+        throw new MultimodalError("operation_conflict", "操作号已用于其他请求，须核对原结果");
+      await this.assertReceipt(context, previous.receipt); assertCurrent();
+      const { actorId: _actor, fingerprint: _fingerprint, ...receipt } = previous.receipt; return PortalReceipt.parse(receipt);
+    }
+    const receipt = await work(context); assertCurrent();
+    await store.portal.saveReceipt({ ...receipt, actorId: access.userId, fingerprint }); assertCurrent(); return receipt;
+  }
+  async files(context: PortalContext, media: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[1], purpose: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[2], audience?: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[3], use?: Parameters<NonNullable<PortalSources["files"]>["assertIn"]>[4]) {
     if (!media.length) return;
     if (!this.sources.files) conflict("公共文件 ACL 接点 PortalSources.files 未接入");
-    await this.sources.files!.assertIn(context, media, purpose, audience);
+    await this.sources.files!.assertIn(context, media, purpose, audience, use);
   }
 }

@@ -1,4 +1,4 @@
-/** Rental配货与自动扫描使用的私有MySQL视图。沿用原事实/配置声明，公共Core合同不携带生成模型。
+/** Rental配货与自动扫描使用的私有PostgreSQL视图。沿用原事实/配置声明，公共Core合同不携带生成模型。
  * 失败事件只参加调用方的原事务，不决定库存、不调用模型、不授权自动重试。 */
 import type { Prisma } from "@prisma/client";
 import type { RentalCoreRuntimeTransaction } from "./core-runtime-ports";

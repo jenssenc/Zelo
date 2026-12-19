@@ -2,16 +2,16 @@
  * 宿主只登记这里返回的一组实例；当前授权由宿主提供，原事务、算法和收据仍由业务服务维护。 */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { RENTAL_CORE_ID, RENTAL_CORE_VERSION } from "./core-identity";
-import { RentalAllocationService } from "./mysql-allocation";
-import { RentalDueJobScheduler, type RentalDueJob } from "./mysql-due-jobs";
+import { RentalAllocationService } from "./postgres-allocation";
+import { RentalDueJobScheduler, type RentalDueJob } from "./postgres-due-jobs";
 import type { RentalAllocationStorage, RentalAllocationTransaction, RentalAllocationFailureEvents } from "./allocation-storage";
 import type { RentalDueJobTransaction, RentalDueJobStorage, RentalDueJobActions,
   RentalDueJobBusiness, RentalDueJobCorporateSettlement, RentalDueJobPayments, RentalDueJobServiceCapacities } from "./due-job-ports";
-import type { RentalCoreService } from "./mysql-core-runtime";
-import type { RentalBusinessService } from "./mysql-business-runtime";
-import type { RentalCoreFactStore } from "./mysql-core-facts";
-import type { IdempotentActionInput } from "./mysql-idempotent-actions";
-import { createRentalBusinessTenantFence } from "./mysql-business-fence";
+import type { RentalCoreService } from "./postgres-core-runtime";
+import type { RentalBusinessService } from "./postgres-business-runtime";
+import type { RentalCoreFactStore } from "./postgres-core-facts";
+import type { IdempotentActionInput } from "./postgres-idempotent-actions";
+import { createRentalBusinessTenantFence } from "./postgres-business-fence";
 
 /** 既有作业的明确身份；版本随实际实现发布，不从队列负载或页面选择推断执行器。 */
 const rentalJobDefinitions = [

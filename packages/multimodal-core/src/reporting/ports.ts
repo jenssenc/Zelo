@@ -25,7 +25,7 @@ export interface ReportingRepository {
   performanceReview(enterpriseId: string, id: string): Promise<PerformanceReview | undefined>;
   appendPerformanceReview(value: PerformanceReview): Promise<void>;
 }
-export type ReportingAccess = EnterpriseAccess & import("./operations/access").PlatformOperationsReadAccess & { reportingPermissions?: readonly ReportingPermission[] };
+export type ReportingAccess = EnterpriseAccess & import("./operations/access").PlatformOperationsReadAccess & { reportingPermissions?: readonly ReportingPermission[]; settlementPermissions?: readonly import("../settlements/contracts").SettlementPermission[] };
 export type ReportingStoredReceipt = StoredReceipt & { reporting?: ReportingResult };
 export interface ReportingStore extends EnterpriseRepository {
   settlements: SettlementRepository; invoices: InvoiceRepository; reporting: ReportingRepository;

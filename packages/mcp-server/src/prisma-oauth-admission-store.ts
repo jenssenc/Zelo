@@ -90,8 +90,8 @@ export function createPrismaOAuthAdmissionReader<Native extends OAuthSqlTransact
     const scope = target(raw);
     try {
       live(signal);
-      const rows = scope.kind === "platform" ? await tx.$queryRaw<unknown[]>`SELECT resource, revision, recordJson FROM mcp_oauth_platform_admissions WHERE resource = ${resource} FOR UPDATE`
-        : await tx.$queryRaw<unknown[]>`SELECT resource, tenantId, workspaceId, revision, recordJson FROM mcp_oauth_workspace_admissions WHERE resource = ${resource} AND tenantId = ${scope.tenantId} AND workspaceId = ${scope.workspaceId} FOR UPDATE`;
+      const rows = scope.kind === "platform" ? await tx.$queryRaw<unknown[]>`SELECT "resource", "revision", "recordJson" FROM "mcp_oauth_platform_admissions" WHERE "resource" = ${resource} FOR UPDATE`
+        : await tx.$queryRaw<unknown[]>`SELECT "resource", "tenantId", "workspaceId", "revision", "recordJson" FROM "mcp_oauth_workspace_admissions" WHERE "resource" = ${resource} AND "tenantId" = ${scope.tenantId} AND "workspaceId" = ${scope.workspaceId} FOR UPDATE`;
       live(signal); const row = selected(rows, scope.kind === "platform" ? ["resource", "revision", "recordJson"] : ["resource", "tenantId", "workspaceId", "revision", "recordJson"]); if (!row) return undefined;
       const policy = canonical(captureOAuthAdmission(parsed(row.recordJson), scope.kind === "workspace"), scope);
       if (row.resource !== resource || policy.resource !== resource || row.revision !== policy.revision
@@ -127,7 +127,7 @@ export function createPrismaOAuthAdmissionStore<Native extends OAuthSqlTransacti
   const originalRead = createPrismaOAuthAdmissionReader<Native>({ resourceUrl: resource });
   const readIn = originalRead.readIn.bind(originalRead);
   const operationRow = async (tx: Native, operationKey: string, signal: AbortSignal) => {
-    const rows = await tx.$queryRaw<unknown[]>`SELECT actorId, targetKind, resource, tenantId, workspaceId, payloadHash, resultJson FROM mcp_oauth_admission_operations WHERE operationKey = ${operationKey} FOR UPDATE`;
+    const rows = await tx.$queryRaw<unknown[]>`SELECT "actorId", "targetKind", "resource", "tenantId", "workspaceId", "payloadHash", "resultJson" FROM "mcp_oauth_admission_operations" WHERE "operationKey" = ${operationKey} FOR UPDATE`;
     live(signal); return selected(rows, ["actorId", "targetKind", "resource", "tenantId", "workspaceId", "payloadHash", "resultJson"]) as OperationRow | undefined;
   };
   const stored = (row: OperationRow, scope: OAuthAdmissionTarget, operationKey: string): OAuthAdmissionReceipt => {
@@ -171,13 +171,13 @@ export function createPrismaOAuthAdmissionStore<Native extends OAuthSqlTransacti
         for (const clientId of receipt.policy.clientIds) { const client = await registration(tx, clientId, signal); if (!client || client.clientId !== clientId) throw fail("denied"); live(signal); }
         await check(); const text = JSON.stringify(receipt.policy);
         const changed = scope.kind === "platform" ? previous
-          ? await tx.$executeRaw`UPDATE mcp_oauth_platform_admissions SET revision = ${receipt.policy.revision}, recordJson = ${text} WHERE resource = ${resource} AND revision = ${expectedRevision}`
-          : await tx.$executeRaw`INSERT INTO mcp_oauth_platform_admissions (resource, revision, recordJson) VALUES (${resource}, ${receipt.policy.revision}, ${text})`
-          : previous ? await tx.$executeRaw`UPDATE mcp_oauth_workspace_admissions SET revision = ${receipt.policy.revision}, recordJson = ${text} WHERE resource = ${resource} AND tenantId = ${scope.tenantId} AND workspaceId = ${scope.workspaceId} AND revision = ${expectedRevision}`
-          : await tx.$executeRaw`INSERT INTO mcp_oauth_workspace_admissions (resource, tenantId, workspaceId, revision, recordJson) VALUES (${resource}, ${scope.tenantId}, ${scope.workspaceId}, ${receipt.policy.revision}, ${text})`;
+          ? await tx.$executeRaw`UPDATE "mcp_oauth_platform_admissions" SET "revision" = ${receipt.policy.revision}, "recordJson" = CAST(${text} AS JSONB) WHERE "resource" = ${resource} AND "revision" = ${expectedRevision}`
+          : await tx.$executeRaw`INSERT INTO "mcp_oauth_platform_admissions" ("resource", "revision", "recordJson") VALUES (${resource}, ${receipt.policy.revision}, CAST(${text} AS JSONB))`
+          : previous ? await tx.$executeRaw`UPDATE "mcp_oauth_workspace_admissions" SET "revision" = ${receipt.policy.revision}, "recordJson" = CAST(${text} AS JSONB) WHERE "resource" = ${resource} AND "tenantId" = ${scope.tenantId} AND "workspaceId" = ${scope.workspaceId} AND "revision" = ${expectedRevision}`
+          : await tx.$executeRaw`INSERT INTO "mcp_oauth_workspace_admissions" ("resource", "tenantId", "workspaceId", "revision", "recordJson") VALUES (${resource}, ${scope.tenantId}, ${scope.workspaceId}, ${receipt.policy.revision}, CAST(${text} AS JSONB))`;
         live(signal); if (changed !== 1) throw fail("conflict");
-        const inserted = await tx.$executeRaw`INSERT INTO mcp_oauth_admission_operations (operationKey, actorId, targetKind, resource, tenantId, workspaceId, payloadHash, resultJson)
-          VALUES (${receipt.operationKey}, ${actorId}, ${scope.kind}, ${resource}, ${scope.kind === "workspace" ? scope.tenantId : null}, ${scope.kind === "workspace" ? scope.workspaceId : null}, ${hash}, ${JSON.stringify(receipt)})`;
+        const inserted = await tx.$executeRaw`INSERT INTO "mcp_oauth_admission_operations" ("operationKey", "actorId", "targetKind", "resource", "tenantId", "workspaceId", "payloadHash", "resultJson")
+          VALUES (${receipt.operationKey}, ${actorId}, CAST(${scope.kind} AS "McpOAuthTargetKind"), ${resource}, ${scope.kind === "workspace" ? scope.tenantId : null}, ${scope.kind === "workspace" ? scope.workspaceId : null}, ${hash}, CAST(${JSON.stringify(receipt)} AS JSONB))`;
         live(signal); if (inserted !== 1) throw fail("unavailable"); await audit(tx, { actorId, operationKey: receipt.operationKey, target: scope, resource, revision: receipt.policy.revision }, signal); live(signal); await check(); return receipt;
       }, signal); } catch (error) { if (error instanceof OAuthAdmissionStoreError && ["denied", "conflict"].includes(error.kind)) throw error; throw fail("unknown"); }
     },

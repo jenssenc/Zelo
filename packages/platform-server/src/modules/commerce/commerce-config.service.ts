@@ -31,15 +31,15 @@ export class CommerceConfigService {
   }
 
   async active(tx: Pick<CommerceSql, "$queryRaw">): Promise<StoredCommerceConfig | null> {
-    const rows = await tx.$queryRaw<StoredCommerceConfig[]>`SELECT id, version, active, selfService, settings, sealedCredentials
-      FROM commerce_operator_configs WHERE active = TRUE ORDER BY version DESC LIMIT 2`;
+    const rows = await tx.$queryRaw<StoredCommerceConfig[]>`SELECT "id", "version", "active", "selfService", "settings", "sealedCredentials"
+      FROM commerce_operator_configs WHERE "active" = TRUE ORDER BY "version" DESC LIMIT 2`;
     if (rows.length > 1) throw new ServiceUnavailableException("经营配置存在多个生效版本，请经营者核对");
     return rows[0] ?? null;
   }
 
   async byId(tx: Pick<CommerceSql, "$queryRaw">, id: string): Promise<StoredCommerceConfig> {
-    const rows = await tx.$queryRaw<StoredCommerceConfig[]>`SELECT id, version, active, selfService, settings, sealedCredentials
-      FROM commerce_operator_configs WHERE id = ${id}`;
+    const rows = await tx.$queryRaw<StoredCommerceConfig[]>`SELECT "id", "version", "active", "selfService", "settings", "sealedCredentials"
+      FROM commerce_operator_configs WHERE "id" = ${id}`;
     if (!rows[0]) throw new ServiceUnavailableException("原经营配置版本不存在，不能切换密钥查询原交易");
     return rows[0];
   }
@@ -93,10 +93,10 @@ export class CommerceConfigService {
       }
       const sealed = this.secrets.encrypt(credentials);
       await revalidate();
-      if (current) await tx.$executeRaw`UPDATE commerce_operator_configs SET active = FALSE WHERE id = ${current.id} AND active = TRUE`;
+      if (current) await tx.$executeRaw`UPDATE commerce_operator_configs SET "active" = FALSE WHERE "id" = ${current.id} AND "active" = TRUE`;
       const id = randomUUID(), version = input.expectedVersion + 1;
-      await tx.$executeRaw`INSERT INTO commerce_operator_configs (id, version, active, selfService, settings, sealedCredentials, createdBy, createdAt)
-        VALUES (${id}, ${version}, TRUE, ${input.selfService}, ${JSON.stringify(settings)}, ${sealed}, ${actor.id}, NOW(3))`;
+      await tx.$executeRaw`INSERT INTO commerce_operator_configs ("id", "version", "active", "selfService", "settings", "sealedCredentials", "createdBy", "createdAt")
+        VALUES (${id}, ${version}, TRUE, ${input.selfService}, CAST(${JSON.stringify(settings)} AS JSONB), ${sealed}, ${actor.id}, (CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC'))`;
       await tx.operationLog.create({ data: { tenantId: actor.tenantId, userId: actor.id, action: "commerce.config.saved",
         detail: { configId: id, version, selfService: input.selfService, mailConfigured: !!settings.mail, stripeTestConfigured: settings.stripeTest } } });
       return this.view(await this.byId(tx, id));

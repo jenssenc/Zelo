@@ -4,6 +4,9 @@ import { SettlementResultSchema } from "./contracts";
 import type { SettlementStoredReceipt } from "./ports";
 import { assertBillingSnapshotScope } from "../billing/receipts";
 import { assertPaymentTotal } from "./payment-orders/rules";
+import { assertClaimChargeIdentity } from "./claim-finance/authority";
+import { isNoReceivableCharge, moneyCents } from "./ledger";
+import { validRetainedFixedTotals } from "./charge-quantity-changes";
 export { SettlementReceiptSchema, type SettlementReceipt } from "./receipt-contracts";
 export function decodeSettlementResult(raw: unknown, tenantId: string, enterpriseId: string) {
   if (raw === null || raw === undefined) return;
@@ -11,8 +14,33 @@ export function decodeSettlementResult(raw: unknown, tenantId: string, enterpris
   if (records.some(value => value.tenantId !== tenantId || value.enterpriseId !== enterpriseId)) throw new MultimodalError("denied", "账务原结果不属于当前企业范围");
   const deny = () => { throw new MultimodalError("denied", "账务原收据的关联事实范围不符"); };
   const scoped = (value: { tenantId: string; enterpriseId: string }) => { if (value.tenantId !== tenantId || value.enterpriseId !== enterpriseId) deny(); };
+  if (result.kind === "revenue" && result.value.performanceBasis) {
+    const basis = result.value.performanceBasis, record = result.value;
+    if (basis.chargeId !== record.chargeId || basis.source.id !== record.performanceId
+      || Date.parse(record.recognizedAt) < Date.parse(basis.source.completedAt)
+      || moneyCents(record.amountNet) > moneyCents(basis.maximumRecognizableNet)) deny();
+  }
   if (result.kind === "charge") {
-    if (result.adjustment) { scoped(result.adjustment); if (result.adjustment.chargeId !== result.value.id) deny(); }
+    assertClaimChargeIdentity(result.value);
+    if (!validRetainedFixedTotals(result.value)) deny();
+    if (result.value.noReceivable && (!isNoReceivableCharge(result.value) || result.adjustment !== null
+      || result.evidence !== result.value.noReceivable.evidence)) deny();
+    const { contractPricing, source, business, direction, amountAuthority, amounts, amountEvidence, occurredAt } = result.value;
+    const revised = contractPricing?.kind === "fixed_total" ? contractPricing.revisedTotal : undefined;
+    if (revised && (business.kind !== "transport" || direction !== "receivable" || source.kind !== "order" || source.id !== business.id
+      || revised.quantityChange.orderId !== business.id || contractPricing!.lineId !== source.lineId || amountAuthority !== "verified_external"
+      || JSON.stringify(revised.amounts) !== JSON.stringify(amounts) || revised.evidence !== amountEvidence
+      || Date.parse(revised.confirmedAt) > Date.parse(occurredAt))) deny();
+    if (result.adjustment) {
+      scoped(result.adjustment);
+      const charge = result.value, basis = result.adjustment.recordedBasis;
+      if (result.adjustment.chargeId !== charge.id || basis && (basis.chargeRevision !== charge.revision - 1 || basis.tradeId !== charge.tradeId
+        || basis.business.id !== charge.business.id || basis.business.kind !== charge.business.kind
+        || basis.direction !== charge.direction || basis.counterpartyId !== charge.counterpartyId)) deny();
+      if (basis?.quantityChange && (basis.quantityChange.orderId !== charge.business.id || charge.business.kind !== "transport"
+        || charge.source.kind !== "order" || charge.source.id !== charge.business.id || charge.direction !== "receivable"
+        || basis.basis.kind !== "counterparty_confirmation" || result.adjustment.kind !== "credit")) deny();
+    }
     if (result.value.billing.snapshot) assertBillingSnapshotScope(result.value.billing.snapshot, tenantId, enterpriseId);
     const benefits = result.value.benefits;
     if (benefits) {

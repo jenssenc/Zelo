@@ -1,3 +1,4 @@
+import { createCrmPlatformData } from "./crm-platform-data";
 /** 已选 CRM 的固定包、唯一绑定和原协作参加者。未选择时不加载；不另造业务服务或自动发布规则。 */
 import { PlatformCoreAccess } from "@rental-os/platform-core-host";
 import * as rentalCollaboration from "@rental-os/rental-core/collaboration";
@@ -22,7 +23,7 @@ export const prepareCrmHost: PrepareCrmHost = (lock, handoff) => {
   const entry = require.resolve("@rental-os/crm-core");
   const fixed = requireCorePackagePin(resolve(dirname(entry), ".."), pin, coreDeploymentHostVersions(lock));
   const core: typeof import("@rental-os/crm-core") = require("@rental-os/crm-core");
-  const data: typeof import("@rental-os/crm-core/mysql") = require("@rental-os/crm-core/mysql");
+  const data: typeof import("@rental-os/crm-core/postgres") = require("@rental-os/crm-core/postgres");
   const adapter: typeof import("@rental-os/crm-core/platform-host") = require("@rental-os/crm-core/platform-host");
   const collaboration: typeof import("@rental-os/crm-core/collaboration") = require("@rental-os/crm-core/collaboration");
   let connection: ReturnType<typeof createCrmServiceCollaboration<Tx>> | undefined;
@@ -37,7 +38,8 @@ export const prepareCrmHost: PrepareCrmHost = (lock, handoff) => {
       readPhysical: data.readCrmPhysicalData }, http: core.createCrmHttpContribution(),
     bind(context) {
       if (bound || !handoff) throw new Error("CRM业务绑定须使用唯一协作实例和原事件交接");
-      const host = adapter.composeCrmPlatformHost<Tx>({ ...context, timelineParticipants: {
+      const host = adapter.composeCrmPlatformHost<Tx>({ ...context, platformData: createCrmPlatformData<Tx>(), automationManifest: fixed.manifest,
+        automationHandoff: handoff, timelineParticipants: {
         confirmSource: (...args) => timeline().confirmSource(...args), confirmFollowUp: (...args) => timeline().confirmFollowUp(...args),
         observeSource: (...args) => timeline().observeSource(...args), committed: (...args) => timeline().committed(...args)
       } });
@@ -73,7 +75,13 @@ export const prepareCrmHost: PrepareCrmHost = (lock, handoff) => {
         },
         revalidateOn: mapping.revalidateOn
       };
-      return { ...connection, services: connection.services, renewalReads };
+      const { automation, outreachAutomation, segmentAutomation } = bound.host;
+      const jobs = automation && outreachAutomation && segmentAutomation ? {
+        participants: [automation.cores, outreachAutomation.cores, segmentAutomation.cores],
+        events: [automation.eventRetention],
+        executions: [automation.executionRetention, outreachAutomation.executionRetention, segmentAutomation.executionRetention]
+      } : undefined;
+      return { ...connection, services: connection.services, renewalReads, automation: jobs };
     },
     openapi: { manifest: fixed.manifest, contribution: core.createCrmOpenApi() },
     serviceOpenapi: { coreId: "crm", operation: "service.recorded", schema: coreOpenApiSchema(collaboration.CrmServiceRecordedReadSchema) },

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
 import type { Prisma, PrismaClient, AiStepStatus } from '@prisma/client';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import { z } from 'zod';
 import type { AiGatewayConfigReferenceDraft } from '@rental-os/platform-contracts/ai-gateway';
 import { isGatewayConfig } from '@rental-os/platform-server/ai-gateway';

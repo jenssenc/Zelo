@@ -206,7 +206,7 @@ test('customer operational overview rejects tenant-only or mismatched identity a
   const permissions = ['rental-os:member:view', 'rental-os:order:view', 'rental-os:marketing:manage', 'rental-os:finance:view'];
   const user = { id: 'u', tenantId: 't', isActive: true, permissions, dataScope: 'all', locationScope: { mode: 'all', locationIds: [] } };
   const platform = Object.create(PlatformService.prototype);
-  platform.configService = { get: () => 'mysql' };
+  platform.configService = { get: () => 'postgresql' };
   platform.requireWorkspaceDataSource = () => undefined;
   platform.findWorkspaceScopedUser = async () => undefined;
   platform.requireCustomerOperations = () => { throw Error('business must not be read'); };

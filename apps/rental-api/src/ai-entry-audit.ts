@@ -7,7 +7,7 @@ import { AI_CONTRACT_DRAFT_VERSION, AI_REGISTERED_ENTRY_ACTION_VERSION, AI_ENTRY
   AI_REGISTERED_ENTRY_ACTION_HTTP, AI_ENTRY_NOTIFICATION_DRAFT_HTTP, type AiExecutionContext } from "@rental-os/shared";
 import type { RentalApplication } from "@rental-os/rental-core/application";
 import { resolveUserBusinessLocationScope } from "@rental-os/rental-core/business-location-scope";
-import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from "@rental-os/rental-core/mysql-business-fence";
+import { assertRentalBusinessTenantAccessAfterLock, hasRentalBusinessTenantFence } from "@rental-os/rental-core/postgres-business-fence";
 import { captureRentalInternalAuthority } from "@rental-os/rental-core/application-internal-authority";
 import { getRequestIdentity } from "@rental-os/platform-server/request-identity";
 import { matchableRequestPath } from "@rental-os/platform-server/request-path";

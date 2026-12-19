@@ -45,7 +45,7 @@ export class AutomationFailureTaskService {
       storedId = await this.db.$transaction(async tx => withHumanAutomationTransaction(tx, this.transactions, [eventId], async () => {
         await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_automation_policies WHERE id = ${before.policy.id} FOR UPDATE`);
         await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_automation_subjects WHERE id = ${before.subject.id} FOR UPDATE`);
-        if (before.event.inspectionId) await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM rental_inspection_records WHERE id = ${before.event.inspectionId} AND tenantId = ${before.key.tenantId} AND workspaceId = ${before.key.workspaceId} FOR UPDATE`);
+        if (before.event.inspectionId) await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM rental_inspection_records WHERE id = ${before.event.inspectionId} AND "tenantId" = ${before.key.tenantId} AND "workspaceId" = ${before.key.workspaceId} FOR UPDATE`);
         await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_business_failure_outbox WHERE id = ${eventId} FOR UPDATE`);
         if (before.event.notificationId) await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM rental_notification_logs WHERE id = ${before.event.notificationId} FOR UPDATE`);
         if (before.event.refundId) await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM rental_payment_refunds WHERE id = ${before.event.refundId} FOR UPDATE`);

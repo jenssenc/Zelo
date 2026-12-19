@@ -61,8 +61,8 @@ export class AiClientPolicyAuthority {
     let rows: unknown[];
     try {
       rows = await reader.$queryRaw<unknown[]>(prismaRuntime.sql`SELECT * FROM ai_client_task_policies
-        WHERE tenantId = ${subject.tenantId} AND workspaceId = ${subject.workspaceId} AND channel = ${subject.channel}
-        AND customerType = ${subject.principalKind} AND sceneCode = ${this.scene.sceneCode} AND sceneVersion = ${this.scene.sceneVersion} LIMIT 1 ${locked ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.empty}`);
+        WHERE "tenantId" = ${subject.tenantId} AND "workspaceId" = ${subject.workspaceId} AND channel = ${subject.channel}
+        AND "customerType" = ${subject.principalKind} AND "sceneCode" = ${this.scene.sceneCode} AND "sceneVersion" = ${this.scene.sceneVersion} LIMIT 1 ${locked ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.empty}`);
     } catch { throw unavailable(); }
     const parsed = policySchema.safeParse(Array.isArray(rows) && rows.length === 1 ? rows[0] : null);
     if (!parsed.success) throw unavailable();

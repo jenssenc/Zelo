@@ -13,30 +13,30 @@ import { getRequestWorkspaceId, getRequestDataScope, getRequestLocationIds,
 import { getRentalHumanRequestIdentity as getRequestIdentity } from "./server-fact-context";
 import { RentalIntegrationBusinessParticipant } from "./integration-business-participant";
 import { RentalIntegrationApplication, type RentalIntegrationConfiguration } from "./integration-runtime";
-import { MysqlRentalIntegrationRepository } from "./mysql-integrations";
+import { PostgresRentalIntegrationRepository } from "./postgres-integrations";
 import { RentalFileBusinessAccessService } from "./file-access";
 import { RentalFileStorageApplication, type RentalFileStorageParticipants, type FileKnowledgeRevision,
   type ExchangeInspectionUploadPlan } from "./file-application-runtime";
 import { parseStaffUploadObservation } from "./file-application-staff-observation";
 import { TenantInspectionObjectReader } from "./inspection-object-reader";
-import { PaymentRuntimeService } from "./mysql-payment-runtime";
-import { PaymentReconciliationFileService } from "./mysql-payment-reconciliation-file";
-import { RentalDocumentService } from "./mysql-documents";
-import { RentalWorkspaceReportRepository } from "./mysql-reports";
-import { StaffOfflinePaymentService } from "./mysql-staff-payments";
-import { RentalExchangeInspectionMediaService } from "./mysql-exchange-inspection-media";
-import { requestRentalOrderVisibilityWhere } from "./mysql-core-facts";
+import { PaymentRuntimeService } from "./postgres-payment-runtime";
+import { PaymentReconciliationFileService } from "./postgres-payment-reconciliation-file";
+import { RentalDocumentService } from "./postgres-documents";
+import { RentalWorkspaceReportRepository } from "./postgres-reports";
+import { StaffOfflinePaymentService } from "./postgres-staff-payments";
+import { RentalExchangeInspectionMediaService } from "./postgres-exchange-inspection-media";
+import { requestRentalOrderVisibilityWhere } from "./postgres-core-facts";
 
 type FileAccessDependencies = ConstructorParameters<typeof RentalFileBusinessAccessService>;
 type PaymentDependencies = ConstructorParameters<typeof PaymentRuntimeService>;
 type StaffPaymentDependencies = ConstructorParameters<typeof StaffOfflinePaymentService<Prisma.TransactionClient>>;
 type DocumentDependencies = ConstructorParameters<typeof RentalDocumentService>;
 
-/** 此存储交集仅属于 MySQL 装配，不进入公共 Core 合同。 */
+/** 此存储交集仅属于 PostgreSQL 装配，不进入公共 Core 合同。 */
 export type RentalIntegrationApplicationDatabase = Pick<PrismaClient,
   "tenantIntegrationConfig" | "externalAdapterLog" | "$queryRaw" | "$transaction">
   & ConstructorParameters<typeof RentalIntegrationBusinessParticipant>[0]
-  & ConstructorParameters<typeof MysqlRentalIntegrationRepository>[0]
+  & ConstructorParameters<typeof PostgresRentalIntegrationRepository>[0]
   & ConstructorParameters<typeof RentalFileStorageApplication>[0] & FileAccessDependencies[0]
   & ConstructorParameters<typeof TenantInspectionObjectReader>[0] & PaymentDependencies[0]
   & ConstructorParameters<typeof PaymentReconciliationFileService>[0]
@@ -123,8 +123,8 @@ export function createRentalIntegrationFoundation<Revision extends FileKnowledge
     || input.failureEvents !== undefined && typeof input.failureEvents.refund !== "function") {
     throw new Error("Rental 集成装配的原配置、文件权威、媒体读取器或退款失败出箱无效");
   }
-  const source = input.configuration.get<string>("INFRA_DATA_SOURCE") ?? input.configuration.get<string>("RENTAL_OS_DATA_SOURCE") ?? "mysql";
-  if (source.toLowerCase() !== "mysql") throw new Error("Rental 标准集成宿主需要 mysql 持久存储");
+  const source = (input.configuration.get<string>("INFRA_DATA_SOURCE") ?? input.configuration.get<string>("RENTAL_OS_DATA_SOURCE") ?? "postgres").toLowerCase();
+  if (source !== "postgres" && source !== "postgresql") throw new Error("Rental 标准集成宿主需要 postgres 持久存储");
   if (input.knowledge) {
     if (!input.knowledge.knowledgeFiles) throw new Error("Rental 知识文件缺少原 ACL 参加者");
     for (const name of ["parseKnowledgeUploadRevision", "knowledgeUploadKey", "knowledgeCommitUnknown"] as const) {
@@ -165,7 +165,7 @@ export function createRentalIntegrationFoundation<Revision extends FileKnowledge
   const connectivity = new TenantIntegrationConnectivityService(integrations, notifications, files, payments, email);
   const statements = new PaymentReconciliationFileService(database, { getRequestIdentity });
   const reports = new RentalWorkspaceReportRepository(database);
-  const integrationRepository = new MysqlRentalIntegrationRepository(database);
+  const integrationRepository = new PostgresRentalIntegrationRepository(database);
   const ledger = new RentalIntegrationApplication(configuration, integrationRepository, fileAccess);
   const fileCleanup = new RentalFileCleanupLifecycle(files, configuration);
   return Object.freeze({ database, configuration, secrets, operationLog, funding, integrationStore, integrationBusiness,

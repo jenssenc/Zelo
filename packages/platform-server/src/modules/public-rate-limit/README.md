@@ -1,6 +1,6 @@
 # 公共持久限流
 
-[计数内核](mysql-rate-limit.ts) 从原 [Rental限流服务](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/src/mysql-client-rate-limit.ts) 复用哈希、可信地址、窗口和原子计数 SQL。[窄存储端口](rate-limit.store.ts) 仅要求同一真实数据库的事务、executeRaw 和 queryRaw，使用官方参数化 SQL，无需加载默认生成 Client。
+[计数内核](postgres-rate-limit.ts) 复用哈希、可信地址、窗口和原子计数 SQL（PostgreSQL `ON CONFLICT ... DO UPDATE`）。[窄存储端口](rate-limit.store.ts) 仅要求同一真实数据库的事务、executeRaw 和 queryRaw，使用官方参数化 SQL，无需加载默认生成 Client。
 
 ## 桶和事务
 
@@ -16,7 +16,7 @@ consumeRateLimitBucket 保持 client-api、原 rule.code 与原 identity 的 SHA
 
 [公共演示预约 Controller](../demo-requests/public-demo-request.controller.ts) 的 DEMO_REQUEST_RATE_LIMIT 由[公共装配](../../platform-server.module.ts)供给。默认装配构造同库DemoRequestRateLimitService，使用公共表。[完整Rental装配](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/src/application-platform.ts)供给原application.client.rateLimit，routesToPlatform按[公共政策](../../platform-http-policy.ts)选择公共Guard，Controller计数一次并使用原旧桶。原组合宿主沿[原Guard](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/src/http-auth.ts)计数一次，旧Controller转接创建。
 
-数据归属采用两个独立物理表。[公共schema](../../../../../apps/platform-api/prisma/schema.prisma) 的 PlatformApiRateBucket 映射 platform_api_rate_buckets，由[公共持久桶迁移](../../../../../apps/platform-api/prisma/migrations/20261123000000_public_rate_limit/migration.sql) 和[公共数据声明](../../../../../apps/platform-api/src/platform-data.ts)维护。零Core或工单宿主使用公共表，原Rental的ClientApiRateBucket/client_api_rate_buckets、原计数和迁移在原数据域保留。
+数据归属采用两个独立物理表。[公共schema](../../../../../apps/platform-api/prisma/schema.prisma) 的 PlatformApiRateBucket 映射 platform_api_rate_buckets，由[公共基线迁移](../../../../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql) 和[公共数据声明](../../../../../apps/platform-api/src/platform-data.ts)维护。零Core或工单宿主使用公共表，原Rental的ClientApiRateBucket/client_api_rate_buckets、原计数和迁移在原数据域保留。
 
 [DemoRequestRateLimitService](demo-request-rate-limit.ts) 是可直接由独立宿主构造的真实参加者。构造签名为new DemoRequestRateLimitService(store)，store是同一真实SQL数据库的SqlRateLimitStore。服务源码固定公共表PLATFORM_API_RATE_LIMIT_TABLE，宿主注入 DEMO_REQUEST_RATE_LIMIT，沿固定Demo端口消费。assertAllowed输入沿固定Demo端口的method/path/ip，并接受可选socket.remoteAddress。地址归一沿原clientAddress，表名由源码固定常量选择。
 

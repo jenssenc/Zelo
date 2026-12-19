@@ -34,8 +34,8 @@ export function createPlatformCollaboration<Tx extends AutomationIdentityTransac
   const visible = async <T>(transaction: Tx, user: SystemUserRow, value: CollaborationRun, work: () => Promise<T>) => {
     const definition = registry.resolve(value.definitionId, value.definitionVersion);
     if (!definition || !options.cores || value.tenantId !== user.tenantId) throw new ForbiddenException("协作版本或租户范围不可用");
-    const rows = await transaction.$queryRaw<Array<{ automationExecutionId: string }>>`SELECT automationExecutionId FROM collaboration_steps
-      WHERE tenantId=${user.tenantId} AND runId=${value.id}`;
+    const rows = await transaction.$queryRaw<Array<{ automationExecutionId: string }>>`SELECT "automationExecutionId" FROM collaboration_steps
+      WHERE "tenantId" = ${user.tenantId} AND "runId" = ${value.id}`;
     let dispatched = false;
     for (const row of rows) dispatched ||= Boolean((await readAutomationExecution(transaction, user.tenantId, row.automationExecutionId))?.dispatchedAt);
     const purpose = dispatched ? "original_receipt" : "business";
@@ -84,8 +84,8 @@ export function createPlatformCollaboration<Tx extends AutomationIdentityTransac
     list: (cursor = "") => run(async (transaction, user) => {
       if (cursor) CollaborationIdSchema.parse(cursor);
       if (!registry.entries.length) return { rows: [] as CollaborationRun[], nextCursor: null };
-      const candidates = await transaction.$queryRaw<Array<{ value: unknown }>>`SELECT value FROM collaboration_runs
-        WHERE tenantId=${user.tenantId} AND id>${cursor} ORDER BY id LIMIT 31`;
+      const candidates = await transaction.$queryRaw<Array<{ value: unknown }>>`SELECT "value" FROM collaboration_runs
+        WHERE "tenantId" = ${user.tenantId} AND "id" > ${cursor} ORDER BY "id" LIMIT 31`;
       const rows: CollaborationRun[] = [];
       for (const candidate of candidates.slice(0, 30)) {
         const value = CollaborationRunSchema.parse(parseAutomationJson(candidate.value));
@@ -112,10 +112,10 @@ export function createPlatformCollaboration<Tx extends AutomationIdentityTransac
     /** 供原Core删除前依赖观察调用，只返回阻断计数、不释放其他Core业务定位。 */
     async dependencies(transaction: Tx, tenantId: string, coreId: string) {
       const rows = await transaction.$queryRaw<Array<{ mappings: bigint | number; runs: bigint | number }>>`
-        SELECT (SELECT COUNT(*) FROM collaboration_mappings WHERE tenantId=${tenantId}
-          AND (sourceCoreId=${coreId} OR targetCoreId=${coreId})) AS mappings,
-          (SELECT COUNT(*) FROM collaboration_runs WHERE tenantId=${tenantId}
-          AND (sourceCoreId=${coreId} OR targetCoreId=${coreId})) AS runs`;
+        SELECT (SELECT COUNT(*) FROM collaboration_mappings WHERE "tenantId" = ${tenantId}
+          AND ("sourceCoreId" = ${coreId} OR "targetCoreId" = ${coreId})) AS "mappings",
+          (SELECT COUNT(*) FROM collaboration_runs WHERE "tenantId" = ${tenantId}
+          AND ("sourceCoreId" = ${coreId} OR "targetCoreId" = ${coreId})) AS "runs"`;
       return { mappings: Number(rows[0].mappings), runs: Number(rows[0].runs), retainOriginalReaders: Number(rows[0].runs) > 0 };
     }
   };

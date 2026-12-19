@@ -104,13 +104,13 @@ export function publicAdminNavigation(user: AuthUser, showOverview: boolean, pla
       ] : []),
     ] },
   ];
-  // A model connection is managed separately from a role's published skills.
+  // The operator console and tenant settings use separate audiences and guards.
   if (platformAiAvailable && saas("system:ai-provider:view")) sections.push({
     key: "model-settings", label: "AI 服务", icon: <AnimatedIcon name="ai" />,
     routes: [{ path: PLATFORM_AI_SETTINGS_PATH, label: "平台 AI 配置", icon: <AnimatedIcon name="ai" /> }],
   });
   if (tenantAiAvailable && tenant(TENANT_AI_SETTINGS_PERMISSION)) sections.push({
-    key: "model-settings", label: "系统设置", icon: <SettingOutlined />,
+    key: "agent-administration", label: "AI 与助手", icon: <AnimatedIcon name="ai" />,
     routes: [{ path: TENANT_AI_SETTINGS_PATH, label: "供应商与模型", icon: <AnimatedIcon name="ai" /> }],
   });
   const extensionSections = new Map<string, ShellNavigationSection>();

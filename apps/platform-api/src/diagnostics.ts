@@ -68,7 +68,7 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
         authentication?: PlatformAuthenticationRepository) => {
         const users = authentication ?? new PlatformIdentityRepository(database);
         const principals = new PlatformPrincipalAuthority<Prisma.TransactionClient>(users, Date.now, {
-          read: (transaction, input) => users.readCurrentIdentityInMysqlTransaction(transaction, input)
+          read: (transaction, input) => users.readCurrentIdentityInPostgresTransaction(transaction, input)
         });
         const version = JSON.parse(readFileSync(resolve(__dirname, "../../../package.json"), "utf8")).version;
         return new PlatformDiagnosticsApplication<Prisma.TransactionClient>({ recorder, principals,
@@ -93,8 +93,8 @@ export function publicDiagnostics(lifecycleModule: Type<unknown>, selectedHost: 
             const tenantId = principals.current().tenantId;
             if (recorder.policy.enabled) try {
               const jobs = await transaction.$queryRaw<Array<{ status: string; scheduledAt: Date | null; createdAt: Date }>>`
-                SELECT status, scheduledAt, createdAt FROM AsyncJob WHERE tenantId=${tenantId}
-                  AND status IN ('queued','running','failed','unknown') ORDER BY createdAt,id LIMIT 201`;
+                SELECT "status", "scheduledAt", "createdAt" FROM "AsyncJob" WHERE "tenantId"=${tenantId}
+                  AND "status" IN ('queued','running','failed','unknown') ORDER BY "createdAt","id" LIMIT 201`;
               for (const status of ["queued", "running", "failed", "unknown"] as const) {
                 const group = jobs.slice(0, 200).filter(job => job.status === status), oldest = group.length
                   ? Math.max(...group.map(job => Math.max(0, Date.now() - (job.scheduledAt ?? job.createdAt).getTime()))) : null;

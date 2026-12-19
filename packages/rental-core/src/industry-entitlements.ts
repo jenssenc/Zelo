@@ -34,10 +34,10 @@ export function createRentalIndustryEntitlement<Tx extends RentalCoreFactTransac
     // 原订阅授权/撤销持 Tenant X；原功能目录更新持目录行 X。取得同序共享锁后，
     // 用正式投影读实际权益；只读业务快照也在这两把锁取得后才建立。
     const tenants = await tx.$queryRaw<Array<{ id: string; status: string }>>(sql`
-      SELECT id,status FROM Tenant WHERE id=${tenantId} LOCK IN SHARE MODE`);
+      SELECT id,status FROM "Tenant" WHERE id=${tenantId} FOR SHARE`);
     if (tenants.length !== 1 || tenants[0].id !== tenantId || tenants[0].status?.toLowerCase() !== "active") throw notEnabled();
     const catalog = await tx.$queryRaw<Array<{ code: string }>>(sql`
-      SELECT code FROM subscription_feature_catalog WHERE code=${feature} LOCK IN SHARE MODE`);
+      SELECT code FROM subscription_feature_catalog WHERE code=${feature} FOR SHARE`);
     if (catalog.length !== 1 || catalog[0].code !== feature) throw notEnabled();
     const snapshot = await subscription.readCategoryCommercialContext(tenantId, tx, new Date(), [feature]);
     const entries = snapshot.entitlements.filter(entry => entry.code === feature), entry = entries[0];

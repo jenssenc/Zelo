@@ -52,7 +52,7 @@ export function readActivatedRentalStandardConversations(value: unknown, environ
 }
 
 export async function requireActivatedRentalStartupEvidence(value: unknown, environment: NodeJS.ProcessEnv = process.env,
-  host: ActivatedRentalRuntimeHost = { profile: "rental", entry: __filename }) {
+  host: ActivatedRentalRuntimeHost = { profile: "rental", entry: __filename }): Promise<ActivatedRentalRuntimeEvidence> {
   return requireActivatedRentalRuntimeEvidence(CoreCapabilityActivationLockSchema.parse(value), environment, host);
 }
 

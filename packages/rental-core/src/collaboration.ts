@@ -17,10 +17,10 @@ import { getRequestIdentity } from "@rental-os/platform-server/request-identity"
 import { rentalCorePermissionCodes } from "./permissions";
 import { RENTAL_CORE_ID, RENTAL_CORE_VERSION, RENTAL_WORKSPACE_CONTAINER_TYPE } from "./core-identity";
 import { RENTAL_DATA_READABLE } from "./data";
-import { requestRentalOrderVisibilityWhere } from "./mysql-core-facts";
+import { requestRentalOrderVisibilityWhere } from "./postgres-core-facts";
 import { resolveUserBusinessLocationScope } from "./business-location-scope";
 import { memberProjectionKey } from "./application-member-authority";
-import type { RentalReceiptCommitted } from "./mysql-idempotency";
+import type { RentalReceiptCommitted } from "./postgres-idempotency";
 import { createRentalCompletionServices, lockRentalServiceMember } from "./collaboration-services";
 export { RentalServiceCompletionReadSchema } from "./collaboration-services";
 
@@ -60,8 +60,8 @@ export function createRentalServiceCompletion(input: {
   const definition = { coreId: RENTAL_CORE_ID, implementationVersion: RENTAL_CORE_VERSION, objectType: "order",
     containerType: RENTAL_WORKSPACE_CONTAINER_TYPE, fields: ["status", "completedAt"] };
   async function original(tx: Tx, tenantId: string, id: string): Promise<Receipt> {
-    const rows = await tx.$queryRaw<Receipt[]>`SELECT id,tenantId,workspaceId,orderId,action,idempotencyKey,requestHash,status,response
-      FROM rental_order_idempotency_records WHERE tenantId=${tenantId} AND id=${id} FOR UPDATE`;
+    const rows = await tx.$queryRaw<Receipt[]>`SELECT id,"tenantId","workspaceId","orderId",action,"idempotencyKey","requestHash",status,response
+      FROM rental_order_idempotency_records WHERE "tenantId"=${tenantId} AND id=${id} FOR UPDATE`;
     const value = rows[0];
     if (rows.length !== 1 || value.action !== "order.settle" || value.status !== "succeeded" || !value.orderId
       || value.requestHash !== requestFingerprint({ orderId: value.orderId })) throw new Error("rental_original_settlement_unavailable");
@@ -103,17 +103,17 @@ export function createRentalServiceCompletion(input: {
   async function withWorkspaceMember<T>(tx: Tx, actor: Member, tenantUser: SystemUserRow, workspaceId: string,
     purpose: AutomationObservationPurpose, work: (user: SystemUserRow) => Promise<T>): Promise<T> {
       await core(tx, actor, tenantUser, purpose);
-      const members = await tx.$queryRaw<Array<{ roleId: string | null }>>`SELECT roleId FROM workspace_members
-        WHERE tenantId=${actor.tenantId} AND workspaceId=${workspaceId} AND userId=${actor.userId} FOR UPDATE`;
+      const members = await tx.$queryRaw<Array<{ roleId: string | null }>>`SELECT "roleId" FROM workspace_members
+        WHERE "tenantId"=${actor.tenantId} AND "workspaceId"=${workspaceId} AND "userId"=${actor.userId} FOR UPDATE`;
       const workspaces = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM business_workspaces
-        WHERE tenantId=${actor.tenantId} AND id=${workspaceId} FOR UPDATE`;
+        WHERE "tenantId"=${actor.tenantId} AND id=${workspaceId} FOR UPDATE`;
       if (members.length !== 1 || workspaces.length !== 1) throw new ForbiddenException("原经营空间或成员不可用");
       if (members[0].roleId) {
         const roleId = members[0].roleId;
-        const roles = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM Role WHERE tenantId=${actor.tenantId} AND id=${roleId} FOR UPDATE`;
+        const roles = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "Role" WHERE "tenantId"=${actor.tenantId} AND id=${roleId} FOR UPDATE`;
         if (roles.length !== 1) throw new ForbiddenException("空间角色不属于当前租户");
-        const permissions = await tx.$queryRaw<Array<{ permissionId: string }>>`SELECT permissionId FROM RolePermission WHERE roleId=${roleId} ORDER BY permissionId FOR UPDATE`;
-        for (const row of permissions) await tx.$queryRaw`SELECT id FROM Permission WHERE id=${row.permissionId} FOR UPDATE`;
+        const permissions = await tx.$queryRaw<Array<{ permissionId: string }>>`SELECT "permissionId" FROM "RolePermission" WHERE "roleId"=${roleId} ORDER BY "permissionId" FOR UPDATE`;
+        for (const row of permissions) await tx.$queryRaw`SELECT id FROM "Permission" WHERE id=${row.permissionId} FOR UPDATE`;
       }
       const current = await input.workspacePrincipals.resolveTrustedWorkspacePrincipal({ ...actor, workspaceId }, tx);
       if (!current || !current.workspaceValid || !allowed(current.user, "rental-os:order:view")) throw new ForbiddenException("当前空间订单不可读");
@@ -135,7 +135,7 @@ export function createRentalServiceCompletion(input: {
     const visibility = requestRentalOrderVisibilityWhere({ getRequestDataScope: () => user.dataScope,
       getRequestLocationIds: () => locations.mode === "all" ? undefined : locations.locationIds, getRequestUserId: () => user.id });
     const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM rental_orders
-      WHERE tenantId=${tenantId} AND workspaceId=${workspaceId} AND id=${reference.objectId} FOR UPDATE`;
+      WHERE "tenantId"=${tenantId} AND "workspaceId"=${workspaceId} AND id=${reference.objectId} FOR UPDATE`;
     if (locked.length !== 1) throw new ForbiddenException("原订单不存在或不可读");
     const row = await tx.rentalOrder.findFirst({ where: { tenantId, workspaceId, id: reference.objectId, ...visibility },
       select: { id: true, status: true, completedAt: true, updatedAt: true, startAt: true, actualRentalStartAt: true,
@@ -184,8 +184,8 @@ export function createRentalServiceCompletion(input: {
   };
   async function completion(tx: Tx, tenantId: string, value: CoreEventEnvelope) {
     if (value.tenantId !== tenantId || value.coreId !== RENTAL_CORE_ID) throw new ForbiddenException("原完成事件不属于当前范围");
-    const rows = await tx.$queryRaw<Array<{ receiptReference: string | null }>>`SELECT receiptReference FROM automation_events
-      WHERE tenantId=${tenantId} AND id=${value.id}`;
+    const rows = await tx.$queryRaw<Array<{ receiptReference: string | null }>>`SELECT "receiptReference" FROM automation_events
+      WHERE "tenantId"=${tenantId} AND id=${value.id}`;
     if (!rows[0]?.receiptReference) throw new ForbiddenException("原完成事件没有业务收据");
     const receipt = await original(tx, tenantId, rows[0].receiptReference), full = envelope(receipt);
     if (requestFingerprint({ ...full, payload: {} }) !== requestFingerprint({ ...value, payload: {} })
@@ -210,8 +210,8 @@ export function createRentalServiceCompletion(input: {
   const withServiceOrder = async <T>(tx: Tx, member: Member, orderId: string, purpose: AutomationObservationPurpose,
     work: (current: { reference: CollaborationReference; fields: Record<string, string | null> }) => Promise<T>) => {
     const tenantUser = await lockRentalServiceMember(tx, input.identities, member);
-    const rows = await tx.$queryRaw<Array<{ workspaceId: string }>>`SELECT workspaceId FROM rental_orders
-      WHERE tenantId=${member.tenantId} AND id=${orderId}`;
+    const rows = await tx.$queryRaw<Array<{ workspaceId: string }>>`SELECT "workspaceId" FROM rental_orders
+      WHERE "tenantId"=${member.tenantId} AND id=${orderId}`;
     if (rows.length !== 1) throw new ForbiddenException("服务订单不属于当前租户");
     const workspaceId = rows[0].workspaceId;
     return withWorkspaceMember(tx, member, tenantUser, workspaceId, purpose, async user => {
@@ -233,7 +233,7 @@ export function createRentalServiceCompletion(input: {
   const committed: RentalReceiptCommitted<Tx> = async (tx, receipt) => {
     if (receipt.action !== "order.settle") return;
     const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM rental_order_idempotency_records
-      WHERE tenantId=${receipt.tenantId} AND workspaceId=${receipt.workspaceId} AND action=${receipt.action} AND idempotencyKey=${receipt.key}`;
+      WHERE "tenantId"=${receipt.tenantId} AND "workspaceId"=${receipt.workspaceId} AND action=${receipt.action} AND "idempotencyKey"=${receipt.key}`;
     if (rows.length !== 1) throw new Error("rental_committed_receipt_missing");
     const value = await original(tx, receipt.tenantId, rows[0].id);
     await input.handoff().append(tx, envelope(value), value.id);
@@ -244,7 +244,7 @@ export function createRentalServiceCompletion(input: {
       throw new ForbiddenException("协作管理需要原运营会话当前经营空间");
     const actor: AutomationActor = { tenantId: identity.tenantId, userId: id, audience: "operator" };
     return withWorkspace(tx, actor, workspaceId, "original_receipt", async workspaceUser => {
-      const tenantUser = await input.identities.findUserByIdInMysqlTransaction(id, tx);
+      const tenantUser = await input.identities.findUserByIdInPostgresTransaction(id, tx);
       if (!tenantUser) throw new ForbiddenException("当前原租户成员不可用");
       // 只补当前真实空间投影的正式目录码；原行业动作仍核原码及该对象空间。
       return { ...tenantUser, permissions: [...new Set([...tenantUser.permissions,

@@ -7,9 +7,9 @@ import { isDeepStrictEqual } from "node:util";
 import * as shared from "@rental-os/shared";
 import { CoreDeploymentLockSchema, compareCoreReleaseVersions, type CoreDataObservation, type CoreDeploymentLock, type CorePlatformDataCapabilityRelease, type CoreRemovalAssessment } from "@rental-os/core-contracts";
 import { createCoreDeployedCatalogueFactory, createCoreTransactionCatalogues, type CoreDeployedCatalogue } from "@rental-os/core-host";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
-import { createMysqlCoreDeploymentObservation, type CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
-import { createMysqlCoreDeploymentAdmission } from "@rental-os/core-host/mysql-deployment-admission";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
+import { createPostgresCoreDeploymentObservation, type CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
+import { createPostgresCoreDeploymentAdmission } from "@rental-os/core-host/postgres-deployment-admission";
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import { composePlatformCorePackageAssembly, createPlatformCorePackageAudit,
@@ -54,7 +54,7 @@ export interface RentalHostAiSetup<Binding> {
   /** Versioned Core declaration from the fixed package and original contracts.
    * This does not enable a template or assign any member. */
   aiContribution?: CoreAiContribution;
-  dataPlan: CoreMysqlDataPlan;
+  dataPlan: CorePostgresDataPlan;
   /** 已选能力的原完整安装包读取器；无 AI 宿主不导入能力实现。 */
   readDataPackages(): readonly { root: string; release: CorePlatformDataCapabilityRelease }[];
   /** 完整 v2 新装/v3 存量启用核原账与后置扩展，不回退普通观察。 */
@@ -166,7 +166,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
     : phasedData(reader));
   const observation = (reader: Pick<CoreHostSqlTransaction, "$queryRaw">) => readPhasedData
     ? { read: () => readPhasedData(reader) }
-    : createMysqlCoreDeploymentObservation({
+    : createPostgresCoreDeploymentObservation({
       database: reader, platform: platformPlan,
       cores: coreDataPlans,
       ...(input.aiMode === "enabled" ? { dataCapabilities: [{ ...input.ai.dataPlan, capabilityId: "ai-native" }] } : {})
@@ -182,7 +182,7 @@ export function composeRentalApplication<Binding = never, Additional = unknown>(
   const catalogueForTransaction = createCoreTransactionCatalogues((transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) =>
     bindCatalogue(source(transaction)));
   const deploymentForTransaction = (transaction: Pick<CoreHostSqlTransaction, "$queryRaw">) => catalogueForTransaction(transaction).availability;
-  const admissionForTransaction = createMysqlCoreDeploymentAdmission;
+  const admissionForTransaction = createPostgresCoreDeploymentAdmission;
   const rental = createRentalApplication({ database, configuration, aiMode: input.aiMode,
     authSessionExtension: input.authSessionExtension,
     receiptCommitted: input.receiptCommitted,

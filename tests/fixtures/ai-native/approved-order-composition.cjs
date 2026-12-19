@@ -180,7 +180,7 @@ async function approvedOrderHarness() {
       return { id: `order-${state.prepares}`, tenantId: 'tenant-a', workspaceId: 'workspace-a', status: 'draft', payableAmount: 123, quoteId: quote.id, lines: body.lines };
     },
     // Explicit fulfillment facts through the actual gate; not a constant grant
-    // or proof of MySQL row-lock timing. Preserve this harness's partial order.
+    // or proof of PostgreSQL row-lock timing. Preserve this harness's partial order.
     bindOrderCreationFulfillment: async (_tenant, order, tx) => {
       const source = { locations: ['location-a', 'location-b'].map(id => ({ id, tenantId: 'tenant-a', workspaceId: 'workspace-a',
         code: id, name: id, type: 'store', status: 'enabled', operatorId: 'operator-location', capabilities: ['pickup', 'return', 'delivery'] })),

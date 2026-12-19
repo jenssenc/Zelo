@@ -51,8 +51,8 @@ export function composeSettingsReconfirmation(d: ApprovedSettingsApplicationDepe
     await found.verify();
     const { scopeId, actor, access } = found.before, { taskId, runId } = found.task;
     const result = await d.db.$transaction(async tx => {
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE scopeId = ${scopeId} AND id = ${taskId} FOR UPDATE`);
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE scopeId = ${scopeId} AND taskId = ${taskId} AND id = ${runId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_tasks WHERE "scopeId" = ${scopeId} AND id = ${taskId} FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_runs WHERE "scopeId" = ${scopeId} AND "taskId" = ${taskId} AND id = ${runId} FOR UPDATE`);
       const task = await tx.aiTask.findFirst({ where: { scopeId, id: taskId, ownerKind: 'USER', ownerId: actor.actorId } });
       const tasksForChange = await tx.aiTask.findMany({ where: { scopeId, inputRef: found.change.changeId }, take: 2 });
       const runs = await tx.aiRun.findMany({ where: { scopeId, taskId }, take: 2 }), run = runs[0];

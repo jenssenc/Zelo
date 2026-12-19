@@ -1,4 +1,5 @@
-/** 将已核定的平台迁移和 Core 包组合为候选目录。只准备新文件，不连接库或执行 DDL。 */
+/** 准备已核平台、Core 与公共能力的原迁移候选；显式目标只做分束与依赖预检。
+ * 不连接库、执行 DDL、生成 Client 或证明 Core 分库运行就绪；原 L1 入口保持。 */
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, rmdirSync, unlinkSync, writeFileSync,
@@ -13,6 +14,35 @@ import { isDeepStrictEqual } from "node:util";
 import { matchesInstalledCoreArchive } from "./archive";
 import { checkPlatformDataCapabilities, coreDeploymentHostVersions } from "./data-capability";
 import { requirePlatformDataCapabilityFiles } from "./platform-data-package";
+
+/** 数据目标由可信宿主显式选择；不从 URL、schema 名或 Core 包推断。 */
+export type CoreDataTarget = "platform" | `core:${string}`;
+
+export interface CoreMigrationTargetDeployment {
+  readonly target: CoreDataTarget;
+  readonly files: ReadonlyMap<string, Uint8Array>;
+  readonly migrations: readonly {
+    readonly owner: CoreDataTarget | `platform-capability:${string}`;
+    readonly id: string;
+    readonly migrationName: string;
+    readonly sha256: string;
+  }[];
+}
+
+/** 完整锁中的每个 Core 只可留在平台目标，或进入自己的独立目标。 */
+export function resolveCoreDataTargets(lock: CoreDeploymentLock,
+  targets: ReadonlyMap<string, CoreDataTarget>): ReadonlyMap<string, CoreDataTarget> {
+  const selected = CoreDeploymentLockSchema.parse(lock);
+  if (!targets || targets.size !== selected.cores.length) throw new Error("数据目标须与锁定 Core 集合完整对应");
+  const result = new Map<string, CoreDataTarget>();
+  for (const { manifest } of selected.cores) {
+    const target = targets.get(manifest.id);
+    if (target !== "platform" && target !== `core:${manifest.id}`)
+      throw new Error(`Core 只能选择平台或自身数据目标：${manifest.id}`);
+    result.set(manifest.id, target);
+  }
+  return result;
+}
 
 export function corePrismaMigrationName(coreId: string, migrationId: string): string {
   CoreIdSchema.parse(coreId);
@@ -108,8 +138,8 @@ export function createCoreMigrationDeployment(input: {
   const declared = [...names];
   const ordered = [...declared].sort();
   if (ordered.some((name, index) => name !== declared[index])) throw new Error("Prisma按目录排序执行迁移，声明顺序与实际顺序不一致");
-  files.set("schema.prisma", Buffer.from('datasource db {\n  provider = "mysql"\n  url = env("DATABASE_URL")\n}\n'));
-  files.set("migrations/migration_lock.toml", Buffer.from('provider = "mysql"\n'));
+  files.set("schema.prisma", Buffer.from('datasource db {\n  provider = "postgresql"\n  url = env("DATABASE_URL")\n}\n'));
+  files.set("migrations/migration_lock.toml", Buffer.from('provider = "postgresql"\n'));
   files.set("core.deployment.lock.json", Buffer.from(JSON.stringify(lock, null, 2) + "\n"));
   return files;
 }
@@ -152,6 +182,173 @@ export function createCorePhasedMigrationDeployment(input: Parameters<typeof cre
   });
   files.set("core.deployment.lock.json", Buffer.from(JSON.stringify(lock, null, 2) + "\n"));
   return { lock, files, postCapability: migrations };
+}
+
+type MigrationSqlToken = { kind: "word" | "identifier" | "literal" | "symbol"; value: string };
+
+/** 仅识别分目标准备所需的关系依赖，不替代 PostgreSQL DDL 或物理结构校验。
+ * 注释与字符串不参与依赖判断；动态 SQL 的真实目标无法静态证明时拒绝拆分。 */
+function migrationSqlStatements(bytes: Uint8Array): MigrationSqlToken[][] {
+  const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  if (source.includes("\0")) throw new Error("分目标迁移不能包含空字节");
+  const statements: MigrationSqlToken[][] = [], tokens: MigrationSqlToken[] = [];
+  const add = (kind: MigrationSqlToken["kind"], value: string) => tokens.push({ kind, value });
+  let at = 0;
+  while (at < source.length) {
+    const value = source[at];
+    if (/\s/u.test(value)) { at++; continue; }
+    if (source.startsWith("--", at)) {
+      const end = source.indexOf("\n", at + 2); at = end < 0 ? source.length : end + 1; continue;
+    }
+    if (source.startsWith("/*", at)) {
+      let depth = 1; at += 2;
+      while (at < source.length && depth) {
+        if (source.startsWith("/*", at)) { depth++; at += 2; }
+        else if (source.startsWith("*/", at)) { depth--; at += 2; }
+        else at++;
+      }
+      if (depth) throw new Error("分目标迁移注释未闭合");
+      continue;
+    }
+    if (value === '"' || value === "'") {
+      const quote = value, escaped = quote === "'" && /(?:^|[^\w])E$/iu.test(source.slice(Math.max(0, at - 2), at));
+      let body = "", closed = false; at++;
+      while (at < source.length) {
+        if (source[at] === quote) {
+          if (source[at + 1] === quote) { body += quote; at += 2; }
+          else { at++; closed = true; break; }
+        } else if (escaped && source[at] === "\\") { body += source.slice(at, at + 2); at += 2; }
+        else body += source[at++];
+      }
+      if (!closed) throw new Error("分目标迁移字符串或标识符未闭合");
+      add(quote === '"' ? "identifier" : "literal", body); continue;
+    }
+    if (value === "$" && /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/u.test(source.slice(at))) {
+      const delimiter = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/u.exec(source.slice(at))![0];
+      const end = source.indexOf(delimiter, at + delimiter.length);
+      if (end < 0) throw new Error("分目标迁移 dollar 字符串未闭合");
+      add("literal", ""); at = end + delimiter.length; continue;
+    }
+    const word = /^[A-Za-z_][A-Za-z0-9_$]*/u.exec(source.slice(at));
+    if (word) { add("word", word[0]); at += word[0].length; continue; }
+    if (value === ";") { if (tokens.length) statements.push(tokens.splice(0)); at++; continue; }
+    add("symbol", value); at++;
+  }
+  if (tokens.length) statements.push(tokens);
+  return statements;
+}
+
+function assertMigrationTargetDependencies(scripts: readonly { target: CoreDataTarget; sql: Uint8Array }[]): void {
+  const keyword = (token: MigrationSqlToken | undefined, word: string) => token?.kind === "word" && token.value.toUpperCase() === word;
+  const relation = (tokens: readonly MigrationSqlToken[], index: number): string => {
+    if (keyword(tokens[index], "ONLY")) index++;
+    if (keyword(tokens[index], "IF")) {
+      index++;
+      if (keyword(tokens[index], "NOT")) index++;
+      if (!keyword(tokens[index], "EXISTS")) throw new Error("分目标迁移关系声明无法核定");
+      index++;
+    }
+    const token = tokens[index];
+    if (!token || !["word", "identifier"].includes(token.kind) || !token.value)
+      throw new Error("分目标迁移关系名称无法核定");
+    if (tokens[index + 1]?.value === ".") throw new Error("分目标迁移不能固定关系 schema 或引用另一 schema");
+    return token.kind === "identifier" ? token.value : token.value.toLowerCase();
+  };
+  const tableAt = (tokens: readonly MigrationSqlToken[], create: boolean) => {
+    if (!keyword(tokens[0], create ? "CREATE" : "ALTER")) return;
+    let index = 1;
+    if (create && keyword(tokens[index], "UNLOGGED")) index++;
+    if (!keyword(tokens[index], "TABLE")) return;
+    return index + 1;
+  };
+  const statements = scripts.flatMap(script => migrationSqlStatements(script.sql).map(tokens => ({ target: script.target, tokens })));
+  const tables = new Map<CoreDataTarget, Set<string>>();
+  for (const { target, tokens } of statements) {
+    if (keyword(tokens[0], "DO") || tokens.some(token => keyword(token, "EXECUTE"))
+      || keyword(tokens[0], "CREATE") && tokens.some(token => keyword(token, "FUNCTION") || keyword(token, "PROCEDURE")))
+      throw new Error("动态迁移依赖无法静态核定，不能准备分目标部署");
+    const index = tableAt(tokens, true);
+    if (index === undefined) continue;
+    const own = tables.get(target) ?? new Set<string>();
+    own.add(relation(tokens, index)); tables.set(target, own);
+  }
+  const requireLocal = (target: CoreDataTarget, name: string) => {
+    if (tables.get(target)?.has(name)) return;
+    const other = [...tables].find(([owner, names]) => owner !== target && names.has(name));
+    throw new Error(other ? `迁移关系依赖跨数据目标：${target} -> ${other[0]} / ${name}`
+      : `迁移关系缺少同目标原建表材料：${target} / ${name}`);
+  };
+  for (const { target, tokens } of statements) {
+    const altered = tableAt(tokens, false);
+    if (altered !== undefined) requireLocal(target, relation(tokens, altered));
+    for (let index = 0; index < tokens.length; index++) {
+      if (keyword(tokens[index], "REFERENCES")) requireLocal(target, relation(tokens, index + 1));
+    }
+    if (keyword(tokens[0], "CREATE") && (keyword(tokens[1], "INDEX")
+      || keyword(tokens[1], "UNIQUE") && keyword(tokens[2], "INDEX"))) {
+      const on = tokens.findIndex(token => keyword(token, "ON"));
+      if (on < 0) throw new Error("分目标迁移索引所属表无法核定");
+      requireLocal(target, relation(tokens, on + 1));
+    }
+  }
+}
+
+/** 按可信宿主的显式目标准备同一锁定链。公共能力始终留在平台；不生成 Client 或执行迁移。
+ * 先复用原完整包/SQL 核验，再分束，迁移 ID、账名和 SQL 字节均不因目标改变。 */
+export function createCoreMigrationDeploymentByTarget(input: Parameters<typeof createCoreMigrationDeployment>[0] & {
+  coreTargets: ReadonlyMap<string, CoreDataTarget>;
+  postCapability?: readonly { release: CorePostCapabilityMigration; sql: Uint8Array }[];
+}): ReadonlyMap<CoreDataTarget, CoreMigrationTargetDeployment> {
+  const lock = CoreDeploymentLockSchema.parse(input.lock), targets = resolveCoreDataTargets(lock, input.coreTargets);
+  const prepared = input.postCapability === undefined ? createCoreMigrationDeployment(input)
+    : createCorePhasedMigrationDeployment({ ...input, postCapability: input.postCapability }).files;
+  type Migration = CoreMigrationTargetDeployment["migrations"][number];
+  const migrations = new Map<string, { target: CoreDataTarget; entry: Migration }>();
+  const add = (target: CoreDataTarget, owner: Migration["owner"], id: string, migrationName: string, sha256: string) => {
+    if (migrations.has(migrationName)) throw new Error("数据目标不能重复登记迁移");
+    migrations.set(migrationName, { target, entry: { owner, id, migrationName, sha256 } });
+  };
+  lock.platform.data.migrations.forEach((migration, index) => add("platform", "platform", migration.id, input.platform[index].name, migration.sha256));
+  for (const { manifest } of lock.cores) for (const migration of manifest.data.migrations)
+    add(targets.get(manifest.id)!, `core:${manifest.id}`, migration.id, corePrismaMigrationName(manifest.id, migration.id), migration.sha256);
+  for (const capability of lock.dataCapabilities ?? []) {
+    if (capability.prerequisites.cores.some(core => targets.get(core.coreId) !== "platform"))
+      throw new Error(`平台能力材料依赖独立 Core 数据目标：${capability.id}`);
+    for (const migration of capability.data.migrations)
+      add("platform", `platform-capability:${capability.id}`, migration.id,
+        platformCapabilityPrismaMigrationName(capability.id, migration.id), migration.sha256);
+  }
+  for (const { release } of input.postCapability ?? []) {
+    const target = targets.get(release.coreId)!;
+    if (target !== "platform") throw new Error(`后置材料的 Core 与平台能力不在同一数据目标：${release.coreId}`);
+    add(target, `core:${release.coreId}`, release.migration.id,
+      corePostCapabilityPrismaMigrationName(release.coreId, release.migration.id), release.migration.sha256);
+  }
+  const bundles = new Map<CoreDataTarget, { target: CoreDataTarget; files: Map<string, Uint8Array>; migrations: Migration[] }>();
+  const bundle = (target: CoreDataTarget) => {
+    let selected = bundles.get(target);
+    if (!selected) { selected = { target, files: new Map(), migrations: [] }; bundles.set(target, selected); }
+    return selected;
+  };
+  bundle("platform");
+  for (const { manifest } of [...lock.cores].sort((a, b) => compareMigrationOwner(a.manifest.id, b.manifest.id))) bundle(targets.get(manifest.id)!);
+  const scripts: { target: CoreDataTarget; sql: Uint8Array }[] = [];
+  for (const [file, original] of prepared) {
+    const match = /^migrations\/([^/]+)\/migration\.sql$/u.exec(file);
+    if (!match) {
+      for (const selected of bundles.values()) selected.files.set(file, Uint8Array.from(original));
+      continue;
+    }
+    const selected = migrations.get(match[1]);
+    if (!selected) throw new Error("目标迁移束包含未登记迁移");
+    const sql = Uint8Array.from(original);
+    if (createHash("sha256").update(sql).digest("hex") !== selected.entry.sha256) throw new Error("目标迁移束原 SQL 字节已变化");
+    bundle(selected.target).files.set(file, sql); bundle(selected.target).migrations.push(selected.entry);
+    scripts.push({ target: selected.target, sql });
+  }
+  if (scripts.length !== migrations.size) throw new Error("数据目标迁移链不完整");
+  if (bundles.size > 1) assertMigrationTargetDependencies(scripts);
+  return bundles;
 }
 
 /** 独占创建候选路径，最后写锁。失败时只清理仍属本次且内容未被接手的文件和空目录。 */

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { prismaRuntime } from '@rental-os/platform-server/prisma-runtime';
-import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/mysql-business-fence';
+import { hasRentalBusinessTenantFence } from '@rental-os/rental-core/postgres-business-fence';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { AiUsageSettingsDraft } from '@rental-os/platform-contracts/ai-usage';
 import { BudgetError, type BudgetPolicy, type BudgetPolicyKey, type BudgetQuote, type BudgetRecord, type BudgetReserveCommand, type BudgetRevalidate, type BudgetTransactionRepository, type BudgetUsageEvidence } from './budget.ports';
@@ -273,7 +273,7 @@ export class PrismaBudgetLedgerRepository implements BudgetTransactionRepository
       await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE id = ${scopeId} FOR UPDATE`);
     } else {
       const { scopeKey } = aiPersistenceScopeColumns({ kind: 'tenant', tenantId });
-      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE scopeKey = ${scopeKey} AND kind = 'TENANT' FOR UPDATE`);
+      await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_scopes WHERE "scopeKey" = ${scopeKey} AND kind = 'tenant' FOR UPDATE`);
     }
   }
 
@@ -289,7 +289,7 @@ export class PrismaBudgetLedgerRepository implements BudgetTransactionRepository
     for (const key of ordered) {
       const supplemental = optional.includes(key);
       if (supplemental) await tx.$queryRaw(prismaRuntime.sql`SELECT id FROM ai_budget_policies
-        WHERE scopeId = ${key.scopeId} AND scopeKind = ${key.scopeKind} AND sceneCode = ${key.sceneCode} FOR UPDATE`);
+        WHERE "scopeId" = ${key.scopeId} AND "scopeKind"::text = ${key.scopeKind.toLowerCase()} AND "sceneCode" = ${key.sceneCode} FOR UPDATE`);
       const found = structuredClone(await tx.aiBudgetPolicy.findUnique({ where: { scopeId_scopeKind_sceneCode: policyWhere(key) }, select: { id: true, scopeId: true, scopeKind: true, sceneCode: true, configRevision: true, settingsJson: true } }));
       if (!found && supplemental) continue;
       if (!found) throw new BudgetError('UNAVAILABLE');

@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { RentalCoreConfigRepository } = require('../../apps/api/src/modules/rental-core/rental-core-config.repository');
 
-/** Explicit configuration facts for offline tests, not a MySQL emulator. The
+/** Explicit configuration facts for offline tests, not a PostgreSQL emulator. The
  * actual repository/gate read the supplied rows; SQL locking is only recorded. */
 function fulfillmentAdmissionFixture(tenantId, workspaceId, source, beforeQuery) {
   const trace = [];
@@ -11,7 +11,7 @@ function fulfillmentAdmissionFixture(tenantId, workspaceId, source, beforeQuery)
     $queryRaw: async query => {
       trace.push(query.sql);
       if (beforeQuery) await beforeQuery(query);
-      if (query.sql === 'SELECT id FROM Tenant WHERE id=? LOCK IN SHARE MODE') {
+      if (query.sql === 'SELECT id FROM "Tenant" WHERE id=? FOR SHARE') {
         assert.deepEqual(query.values, [tenantId]);
         return [{ id: tenantId }];
       }

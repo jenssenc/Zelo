@@ -1,6 +1,6 @@
 /** Prisma 的 schema 无关运行值，直接复用官方运行库及其空值单例。
  * 宿主独占所选 schema 的生成 Client 和类型；公共服务不加载默认生成 Client。
- * 隔离级别沿用 Prisma MySQL 的原字符串协议，不持有连接或替换调用方事务。 */
+ * 隔离级别沿用 Prisma PostgreSQL 的原字符串协议，不持有连接或替换调用方事务。 */
 import { Decimal, PrismaClientKnownRequestError, empty, join, objectEnumValues, raw, sqltag } from "@prisma/client/runtime/library";
 
 /** 独立生成 Client 各自持有官方运行库，构造器身份不可跨包比较。

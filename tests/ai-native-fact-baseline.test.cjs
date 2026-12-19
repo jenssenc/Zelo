@@ -203,7 +203,7 @@ function refundHarness(fundingFails = false) {
     return structuredClone(row);
   };
   // Match the current production delegate/CAS shape. This is still one-row
-  // execution substitution, not MySQL isolation or provider/funding evidence.
+  // execution substitution, not PostgreSQL isolation or provider/funding evidence.
   const matches = where => Object.entries(where).every(([key, value]) =>
     value === undefined || (value && typeof value === 'object' && Array.isArray(value.in)
       ? value.in.includes(row[key]) : row[key] === value));
@@ -220,7 +220,7 @@ function refundHarness(fundingFails = false) {
       if (!matches(where)) return { count: 0 };
       apply(data); return { count: 1 };
     } };
-  // Controlled repository substitute, not evidence of MySQL locks/atomicity/idempotency.
+  // Controlled repository substitute, not evidence of PostgreSQL locks/atomicity/idempotency.
   const prisma = { rentalPaymentRefund: table, $transaction: async callback => {
     const before = structuredClone(row);
     try { return await callback({ rentalPaymentRefund: table }); }

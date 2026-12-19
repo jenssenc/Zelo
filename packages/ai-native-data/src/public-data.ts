@@ -6,63 +6,29 @@ import { isDeepStrictEqual } from "node:util";
 import { CoreDataContractSchema, type CoreDataContract } from "@rental-os/core-contracts";
 import { composeCorePrismaSchema } from "@rental-os/core-contracts/prisma";
 
-export const PUBLIC_AI_DATA_VERSION = "0.2.3";
+export const PUBLIC_AI_DATA_VERSION = "0.3.0";
 export const PUBLIC_AI_DATA_OWNER = { kind: "platform-capability", id: "ai-native" } as const;
-const legacyFiles = [
-  { file: "prisma-public/schema.prisma", sha256: "c83f610971f4a99247af9c2c4d16c28605b72af2794ab70bd8752ea85a3ec874" },
-  { file: "prisma-public/20261126000000-initial.sql", sha256: "2309b03cab4c9bfd8c70d59c221990a8c0ff93e547e75b09f6d087b0aac3b111" },
-  { file: "prisma-public/provenance.json", sha256: "a53f24d378ab06cc83fe803de4acec03e0b5872ffabe8792afe3dff160b974cc" }
-] as const;
-const clientFiles = [...legacyFiles,
-  { file: "prisma-public/20261205000000-client-accounts.sql", sha256: "c351dca9d57224329e30d69b4b0d2cccb146962981c7c8fcd45ce1f43200679a" }
-] as const;
-const conversationFiles = [
-  { file: "prisma-public/schema.prisma", sha256: "9bfa8400e3a1a9cd5962c12faeab5e7d5395c8c29db3f7b8448c0550c8e707fb" },
-  ...clientFiles.slice(1),
-  { file: "prisma-public/20261207000000-conversation-version.sql", sha256: "eef7431951fa3bb1fd221d017e6d93b8c7af40f8599d2957684a6081f58a3cf2" },
-  { file: "prisma-public/20261207010000-core-conversation-binding.sql", sha256: "453a120c115fd806b86622689b20eef576407ee663b788e23ca378112aba8cdd" }
-] as const;
 export const PUBLIC_AI_DATA_FILES = [
-  { file: "prisma-public/schema.prisma", sha256: "ebdcc640d109eca490f2689dbe6d193fb5ca476a728d6ace339bca920ce042cd" },
-  ...conversationFiles.slice(1),
-  { file: "prisma-public/20261208000000-task-read-relations.sql", sha256: "f55eb73084ea145584e9a73ab05f7f3474171afa19fe5b361a72ff2f5199be5e" }
+  { file: "prisma-public/schema.prisma", sha256: "6576f1c843fdef4068fad22adcdb3c59b1b06cad677dc2d5d6274e913c872072" },
+  { file: "prisma-public/20261219000000-pg-initial.sql", sha256: "163ec517537ec038858f1d44f260380010728e097644f14fc9e0cf341572d29c" },
+  { file: "prisma-public/provenance.json", sha256: "d2fde4e4f27ab739b90d2a255fe4dfdce413831af6e081ec3fe3d11b49f5b588" }
 ] as const;
-/** Historical releases keep their exact material list and data version. */
+/** PostgreSQL 17 fresh baseline keeps its exact material list and data version. */
 export function publicAiDataFiles(version = PUBLIC_AI_DATA_VERSION) {
-  if (!["0.2.0", "0.2.1", "0.2.2", PUBLIC_AI_DATA_VERSION].includes(version)) throw new Error("不支持的公共 AI 数据版本");
-  return version === "0.2.0" ? legacyFiles : version === "0.2.1" ? clientFiles
-    : version === "0.2.2" ? conversationFiles : PUBLIC_AI_DATA_FILES;
+  if (version !== PUBLIC_AI_DATA_VERSION) throw new Error("不支持的公共 AI 数据版本");
+  return PUBLIC_AI_DATA_FILES;
 }
 export const PUBLIC_AI_DATA_PREREQUISITES = {
-  platform: { minInclusive: "0.1.8", maxExclusive: "0.1.17" }, cores: []
+  platform: { minInclusive: "0.2.0", maxExclusive: "0.3.0" }, cores: []
 } as const;
 const hash = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const initialMigration = {
-  id: "ai-native.20261126000000-public-initial", ...legacyFiles[1],
-  name: "platform-capability.ai-native.20261126000000-public-initial"
+  id: "ai-native.20261219000000-pg-initial", ...PUBLIC_AI_DATA_FILES[1],
+  name: "platform-capability.ai-native.20261219000000-pg-initial"
 } as const;
-const clientMigration = {
-  id: "ai-native.20261205000000-client-accounts", ...clientFiles[3],
-  name: "platform-capability.ai-native.20261205000000-client-accounts"
-} as const;
-const conversationMigration = {
-  id: "ai-native.20261207000000-conversation-version", ...PUBLIC_AI_DATA_FILES[4],
-  name: "platform-capability.ai-native.20261207000000-conversation-version"
-} as const;
-const coreConversationMigration = {
-  id: "ai-native.20261207010000-core-conversation-binding", ...PUBLIC_AI_DATA_FILES[5],
-  name: "platform-capability.ai-native.20261207010000-core-conversation-binding"
-} as const;
-const taskReadRelationsMigration = {
-  id: "ai-native.20261208000000-task-read-relations", ...PUBLIC_AI_DATA_FILES[6],
-  name: "platform-capability.ai-native.20261208000000-task-read-relations"
-} as const;
-const migrations = (version: string) => version === "0.2.0" ? [initialMigration]
-  : version === "0.2.1" ? [initialMigration, clientMigration]
-  : version === "0.2.2" ? [initialMigration, clientMigration, conversationMigration, coreConversationMigration]
-  : [initialMigration, clientMigration, conversationMigration, coreConversationMigration, taskReadRelationsMigration];
+const migrations = (_version: string) => [initialMigration];
 const contract = (version: string) => CoreDataContractSchema.parse({
-  version, readable: { minInclusive: "0.2.0", maxExclusive: "0.3.0" },
+  version, readable: { minInclusive: "0.3.0", maxExclusive: "0.4.0" },
   migrations: migrations(version).map(({ id, file, sha256 }) => ({ id, file, sha256 }))
 });
 

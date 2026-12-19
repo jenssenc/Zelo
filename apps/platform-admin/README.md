@@ -73,6 +73,6 @@ dev、build 和 lint 的前置脚本构建 `@rental-os/platform-core-host`，准
 
 ## 验证入口
 
-零 Core 源码发行已在独立依赖根实际构建，并由 headless Chromium 149 连接同根公共 API 和专用 MySQL 验证。真实登录后可见原侧栏、面包屑/页名与空 Core 提示；侧栏收展、Core面板开关、休息时长选择、通知弹层、本人资料保存后刷新、中英文切换及600px英文窄屏面板均通过。浏览器异常与外部请求为零。API/数据库重启后本人、租户、品牌和主题等已保存快照保持；这里只核所列行为，其他公共页面、Core业务主操作与多Core切换另行验证。[服务端组合与前置](../platform-api/README.md#验证入口)
+以下保留 [46db0945 固定版本的历史验收](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/platform-admin/README.md#验证入口)，原 MySQL 8.4 已归档。该零 Core 源码发行曾在独立依赖根实际构建，并由 headless Chromium 149 连接同根公共 API 和专用 MySQL 8.4 验证；本段不作为当前 PostgreSQL 17 浏览器证据。真实登录后可见原侧栏、面包屑/页名与空 Core 提示；侧栏收展、Core面板开关、休息时长选择、通知弹层、本人资料保存后刷新、中英文切换及600px英文窄屏面板均通过。浏览器异常与外部请求为零。API/数据库重启后本人、租户、品牌和主题等已保存快照保持；这里只核所列行为，其他公共页面、Core业务主操作与多Core切换另行验证。[服务端组合与前置](../platform-api/README.md#验证入口)
 
 必要类型沿[现有内存类型入口](../../scripts/check-selected-prisma-types.cjs)，选择 `--mode platform --config apps/platform-admin/tsconfig.json`。公共应用的[同一注册和会话出口](../../packages/platform-admin/README.md)提供默认路由、权限与请求验证路线，运行包证据见[公共 API](../platform-api/README.md#验证入口)。浏览器首次改密、公共保存重读、窄屏与双语验收使用各自真实环境证据。

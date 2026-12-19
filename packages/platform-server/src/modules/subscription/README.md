@@ -27,9 +27,9 @@
 
 `lockCategoryCommercialContext` 在同一传入事务内依次取得原租户与指定目录锁，然后读取当前期限、目录和授权。第四参数可由静态宿主提供原场景时钟，仍在全部锁取得后才采样；省略时保持原系统时间。返回值可供本次立即判断，不能缓存到下一次复权或跨事务采用。调用方不必丢弃这份完整快照再重复读取，但每次当前授权检查仍须重新调用并核自己的能力映射和对象依据。
 
-高频的静态 MySQL 宿主可显式选择 `lockCategoryCommercialContextInMysqlTransaction`。它保持首次租户→目录锁序，用一条参数化 LEFT JOIN 读取原订阅和完整待生效排期的必要字段，再交给原 `projectSubscriptionState` 与权益投影。重复调用只复用同一 Native 已持有的行锁句柄；当前期限、目录和授权仍每次重读，同事务自身删除目录也拒绝。它不读取金额或处理备注，不写排期，不自行授予能力。普通宿主继续原 ORM 路径；新路径拒绝根 Client，缺行、异常或不完整字段不会回退根读取，退出 Native 后不保留任何可采用的授权结果。
+高频的静态 PostgreSQL 宿主可显式选择 `lockCategoryCommercialContextInPostgresTransaction`。它保持首次租户→目录锁序，用一条参数化 LEFT JOIN 读取原订阅和完整待生效排期的必要字段，再交给原 `projectSubscriptionState` 与权益投影。重复调用只复用同一 Native 已持有的行锁句柄；当前期限、目录和授权仍每次重读，同事务自身删除目录也拒绝。它不读取金额或处理备注，不写排期，不自行授予能力。普通宿主继续原 ORM 路径；新路径拒绝根 Client，缺行、异常或不完整字段不会回退根读取，退出 Native 后不保留任何可采用的授权结果。
 
-只有一个静态功能码时，该语句同时读取该目录及当前租户授权，明确还原 MySQL 枚举、JSON 和 Boolean，并与原权益算法共用投影。多个功能保持原有序目录读取，避免把完整排期与多项目录相乘；每次检查仍按锁后时点重读，不在两次授权间保留快照。
+只有一个静态功能码时，该语句同时读取该目录及当前租户授权，明确还原 PostgreSQL 枚举、JSONB 和 Boolean，并与原权益算法共用投影。多个功能保持原有序目录读取，避免把完整排期与多项目录相乘；每次检查仍按锁后时点重读，不在两次授权间保留快照。
 
 ## 接口与验证
 
@@ -39,8 +39,8 @@
 
 ### 租户订阅读取基线（离线）
 
-在已安装锁定依赖的仓库运行 `ZELO_SUBSCRIPTION_READ_BASELINE=1 node --test --test-name-pattern="SaaS 租户订阅只读基线" tests/saas-subscription-service.test.cjs`。PowerShell 先设 `$env:ZELO_SUBSCRIPTION_READ_BASELINE="1"`，执行同一条 `node` 命令，结束后清除该临时变量。复用现有服务回归的离线源码和官方内存 schema，不需要先构建公共包。不需要 MySQL、租户账号或额外服务，不写订阅。普通回归默认跳过这项计时。
+在已安装锁定依赖的仓库运行 `ZELO_SUBSCRIPTION_READ_BASELINE=1 node --test --test-name-pattern="SaaS 租户订阅只读基线" tests/saas-subscription-service.test.cjs`。PowerShell 先设 `$env:ZELO_SUBSCRIPTION_READ_BASELINE="1"`，执行同一条 `node` 命令，结束后清除该临时变量。复用现有服务回归的离线源码和官方内存 schema，不需要先构建公共包。不需要 PostgreSQL 实例、租户账号或额外服务，不写订阅。普通回归默认跳过这项计时。
 
 从 [既有订阅服务回归](../../../../../tests/saas-subscription-service.test.cjs) 读取 `saas-subscription-browse` 的 JSON。工作负载是 240 个合成租户、200 条订阅、40 条待生效排期，先看 20 条一页的第一页和第二页，再打开第二页第一项。详情有 64 个功能、8 项授权、12 个申请、80 条历史（最多回 50 条）。控制器直调每轮 3 次，预热 5 轮、记录 25 轮，旁路 HTTP 传输和 Guard；该测试不代替原路由权限回归。分别记录两页和详情的 p50/p95、事务和存储方法调用次数。夹具读取耗时求和含并行，不能视作应用墙钟或 SQL 执行耗时；HTTP 实发 0、真实 SQL 次数与耗时未采样。不用机器相关的毫秒值作 CI 门槛。
 
-若获准在隔离真实宿主采样：使用同形合成数据及专用 SaaS 测试身份，从 `/api/platform/subscriptions?page=1&pageSize=20` 浏览到第 2 页，再读取返回的目标 `/api/platform/subscriptions/:tenantId`。分别采冷/暖各至少 25 轮，保留每阶段总耗时、HTTP 请求与响应字节，将 Guard/会话核验、连接池/事务等待、列表计数/分页/回表、详情读取与序列化分开；记录实际 SQL 次数及 p50/p95（在隔离实例的 Prisma 查询事件只取时长和语句类型，或用 MySQL statement 时序比对；不落参数、会话、账号或业务数据）。固定数据量和索引后再比较；需要放大时，重复到 2,400 和 24,000 个租户，保持订阅/排期比例、分页与详情规模一致。
+若获准在隔离真实宿主采样：使用同形合成数据及专用 SaaS 测试身份，从 `/api/platform/subscriptions?page=1&pageSize=20` 浏览到第 2 页，再读取返回的目标 `/api/platform/subscriptions/:tenantId`。分别采冷/暖各至少 25 轮，保留每阶段总耗时、HTTP 请求与响应字节，将 Guard/会话核验、连接池/事务等待、列表计数/分页/回表、详情读取与序列化分开；记录实际 SQL 次数及 p50/p95（在隔离实例的 Prisma 查询事件只取时长和语句类型，或用 PostgreSQL `pg_stat_statements` 时序比对；不落参数、会话、账号或业务数据）。固定数据量和索引后再比较；需要放大时，重复到 2,400 和 24,000 个租户，保持订阅/排期比例、分页与详情规模一致。

@@ -4,7 +4,7 @@ import { CORE_ID, CORE_VERSION, DATA_VERSION, DATA_READABLE } from "./contracts"
 
 export const MIGRATIONS = [{ id: "items.initial", file: "migrations/001-items.sql", sha256: "MIGRATION_SHA256" }];
 export function createManifest(source: CoreManifest["source"]): CoreManifest {
-  const modules = ["index", "contracts", "service", "server", "http", "openapi", "nest", "mysql", "data-plan", "platform-host", "manifest", "metadata"];
+  const modules = ["index", "contracts", "service", "server", "http", "openapi", "nest", "postgres", "data-plan", "platform-host", "manifest", "metadata"];
   const hostModules = ["assembly", "app.module", "deployment-package", "lifecycle", "main", "prepare-deployment"];
   return CoreManifestSchema.parse({
     manifestVersion: 1, id: CORE_ID, name: CORE_ID, description: "租户范围的本人条目与持久化开发模板",

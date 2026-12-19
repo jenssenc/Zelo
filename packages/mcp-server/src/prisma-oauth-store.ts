@@ -1,4 +1,4 @@
-/** Parameterized MySQL persistence for the existing OAuth lifecycle, not identity.
+/** Parameterized PostgreSQL persistence for the existing OAuth lifecycle, not identity.
  * Original consent/grant/registration owners use this SAME native transaction to
  * lock their records. No connection, schema installation, retry or fallback store. */
 import type { AuthorizedOAuthCode, PersistentOAuthAuthorizationStore, PersistentOAuthAuthorizationTransaction } from "./persistent-oauth-authorization.js";
@@ -62,12 +62,11 @@ function decoded(value: unknown, fields: readonly string[]): Record<string, unkn
   return record;
 }
 function flag(value: unknown): boolean {
-  if (value === true || value === 1) return true;
-  if (value === false || value === 0) return false;
+  if (typeof value === "boolean") return value;
   throw unavailable();
 }
 
-/** Requires provisioned InnoDB tables from mysql-oauth-schema.sql. Missing schema,
+/** Requires provisioned PostgreSQL 17 tables from postgres-oauth-schema.sql. Missing schema,
  * corrupt rows, failed CAS or unknown commit all reject; nothing seeds or retries.
  * Original code audit is mandatory and atomic with insertion. Other lifecycle
  * audit/receipts remain with the original AS authority, not a second ledger here. */
@@ -93,8 +92,8 @@ export function createPrismaOAuthStore<Native extends OAuthSqlTransaction = OAut
         };
         const readCode = async (where: "digest" | "authorization", key: string): Promise<AuthorizedOAuthCode | undefined> => {
           const rows = where === "digest"
-            ? await query<{ digest: string; authorizationId: string; recordJson: unknown; consumedFamilyId: unknown }[]>`SELECT digest, authorizationId, recordJson, consumedFamilyId FROM mcp_oauth_codes WHERE digest = ${digest(key)} FOR UPDATE`
-            : await query<{ digest: string; authorizationId: string; recordJson: unknown; consumedFamilyId: unknown }[]>`SELECT digest, authorizationId, recordJson, consumedFamilyId FROM mcp_oauth_codes WHERE authorizationId = ${id(key)} FOR UPDATE`;
+            ? await query<{ digest: string; authorizationId: string; recordJson: unknown; consumedFamilyId: unknown }[]>`SELECT "digest", "authorizationId", "recordJson", "consumedFamilyId" FROM "mcp_oauth_codes" WHERE "digest" = ${digest(key)} FOR UPDATE`
+            : await query<{ digest: string; authorizationId: string; recordJson: unknown; consumedFamilyId: unknown }[]>`SELECT "digest", "authorizationId", "recordJson", "consumedFamilyId" FROM "mcp_oauth_codes" WHERE "authorizationId" = ${id(key)} FOR UPDATE`;
           if (rows.length > 1) throw unavailable();
           const row = rows[0]; if (!row) return undefined;
           const record = decoded(row.recordJson, codeFields);
@@ -107,7 +106,7 @@ export function createPrismaOAuthStore<Native extends OAuthSqlTransaction = OAut
           readCode: key => readCode("digest", key),
           readCodeForAuthorization: key => readCode("authorization", key),
           async readFamily(key) {
-            const rows = await query<{ recordJson: unknown; revoked: unknown }[]>`SELECT recordJson, revoked FROM mcp_oauth_families WHERE id = ${id(key)} FOR UPDATE`;
+            const rows = await query<{ recordJson: unknown; revoked: unknown }[]>`SELECT "recordJson", "revoked" FROM "mcp_oauth_families" WHERE "id" = ${id(key)} FOR UPDATE`;
             if (rows.length > 1) throw unavailable();
             if (!rows[0]) return undefined;
             const record = decoded(rows[0].recordJson, familyFields);
@@ -115,7 +114,7 @@ export function createPrismaOAuthStore<Native extends OAuthSqlTransaction = OAut
             return { ...record, revoked: flag(rows[0].revoked) } as unknown as PersistentOAuthFamily;
           },
           async readAccess(key) {
-            const rows = await query<{ recordJson: unknown; familyId: string }[]>`SELECT recordJson, familyId FROM mcp_oauth_access WHERE digest = ${digest(key)} FOR UPDATE`;
+            const rows = await query<{ recordJson: unknown; familyId: string }[]>`SELECT "recordJson", "familyId" FROM "mcp_oauth_access" WHERE "digest" = ${digest(key)} FOR UPDATE`;
             if (rows.length > 1) throw unavailable();
             if (!rows[0]) return undefined;
             const record = decoded(rows[0].recordJson, accessFields);
@@ -123,7 +122,7 @@ export function createPrismaOAuthStore<Native extends OAuthSqlTransaction = OAut
             return record as unknown as PersistentOAuthAccess;
           },
           async readRefresh(key) {
-            const rows = await query<{ recordJson: unknown; familyId: string; used: unknown }[]>`SELECT recordJson, familyId, used FROM mcp_oauth_refresh WHERE digest = ${digest(key)} FOR UPDATE`;
+            const rows = await query<{ recordJson: unknown; familyId: string; used: unknown }[]>`SELECT "recordJson", "familyId", "used" FROM "mcp_oauth_refresh" WHERE "digest" = ${digest(key)} FOR UPDATE`;
             if (rows.length > 1) throw unavailable();
             if (!rows[0]) return undefined;
             const record = decoded(rows[0].recordJson, accessFields);
@@ -134,7 +133,7 @@ export function createPrismaOAuthStore<Native extends OAuthSqlTransaction = OAut
             const text = encoded(value, codeFields, "consumedFamilyId");
             const row = decoded(text, codeFields) as unknown as AuthorizedOAuthCode;
             if (Object.getOwnPropertyDescriptor(value, "consumedFamilyId")?.value !== null) throw unavailable();
-            await execute`INSERT INTO mcp_oauth_codes (digest, authorizationId, recordJson, consumedFamilyId) VALUES (${digest(row.digest)}, ${id(row.authorizationId)}, ${text}, NULL)`;
+            await execute`INSERT INTO "mcp_oauth_codes" ("digest", "authorizationId", "recordJson", "consumedFamilyId") VALUES (${digest(row.digest)}, ${id(row.authorizationId)}, CAST(${text} AS JSONB), NULL)`;
             await recordAudit(sql, { authorizationId: row.authorizationId, authorizationRevision: row.authorizationRevision, grantId: row.grantId }, signal);
             live();
           },
@@ -142,29 +141,28 @@ export function createPrismaOAuthStore<Native extends OAuthSqlTransaction = OAut
             const text = encoded(value, familyFields, "revoked");
             const row = decoded(text, familyFields) as unknown as PersistentOAuthFamily;
             if (Object.getOwnPropertyDescriptor(value, "revoked")?.value !== false) throw unavailable();
-            await execute`INSERT INTO mcp_oauth_families (id, recordJson, revoked) VALUES (${id(row.id)}, ${text}, 0)`;
+            await execute`INSERT INTO "mcp_oauth_families" ("id", "recordJson", "revoked") VALUES (${id(row.id)}, CAST(${text} AS JSONB), FALSE)`;
           },
           async consumeCode(key, familyId) {
-            await execute`UPDATE mcp_oauth_codes SET consumedFamilyId = ${id(familyId)} WHERE digest = ${digest(key)} AND consumedFamilyId IS NULL`;
+            await execute`UPDATE "mcp_oauth_codes" SET "consumedFamilyId" = ${id(familyId)} WHERE "digest" = ${digest(key)} AND "consumedFamilyId" IS NULL`;
           },
           async consumeRefresh(key) {
-            await execute`UPDATE mcp_oauth_refresh SET used = 1 WHERE digest = ${digest(key)} AND used = 0`;
+            await execute`UPDATE "mcp_oauth_refresh" SET "used" = TRUE WHERE "digest" = ${digest(key)} AND "used" = FALSE`;
           },
           async insertAccess(value) {
             const text = encoded(value, accessFields), row = decoded(text, accessFields) as unknown as PersistentOAuthAccess;
-            await execute`INSERT INTO mcp_oauth_access (digest, familyId, recordJson) VALUES (${digest(row.digest)}, ${id(row.familyId)}, ${text})`;
+            await execute`INSERT INTO "mcp_oauth_access" ("digest", "familyId", "recordJson") VALUES (${digest(row.digest)}, ${id(row.familyId)}, CAST(${text} AS JSONB))`;
           },
           async insertRefresh(value) {
             const text = encoded(value, accessFields, "used"), row = decoded(text, accessFields) as unknown as PersistentOAuthAccess;
             if (Object.getOwnPropertyDescriptor(value, "used")?.value !== false) throw unavailable();
-            await execute`INSERT INTO mcp_oauth_refresh (digest, familyId, recordJson, used) VALUES (${digest(row.digest)}, ${id(row.familyId)}, ${text}, 0)`;
+            await execute`INSERT INTO "mcp_oauth_refresh" ("digest", "familyId", "recordJson", "used") VALUES (${digest(row.digest)}, ${id(row.familyId)}, CAST(${text} AS JSONB), FALSE)`;
           },
           async revokeFamily(key) {
-            // Lock/read first so an already-revoked family is idempotent even when
-            // MySQL returns changed rows, rather than matched rows, for UPDATE.
+            // Keep an already-revoked family's original receipt without another write.
             const row = await transaction.readFamily(key);
             if (!row) throw unavailable();
-            if (!row.revoked) await execute`UPDATE mcp_oauth_families SET revoked = 1 WHERE id = ${id(key)} AND revoked = 0`;
+            if (!row.revoked) await execute`UPDATE "mcp_oauth_families" SET "revoked" = TRUE WHERE "id" = ${id(key)} AND "revoked" = FALSE`;
           },
         };
         nativeTransactions.set(transaction, { native: sql, live });

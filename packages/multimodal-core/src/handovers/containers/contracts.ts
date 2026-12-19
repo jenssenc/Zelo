@@ -39,7 +39,11 @@ export type ContainerRecord = z.infer<typeof ContainerRecordSchema>;
 export interface ContainerRecordMap { container: z.infer<typeof ContainerSchema>; grant: z.infer<typeof ContainerGrantSchema>;
   binding: StoredContainerBinding; seal: z.infer<typeof ContainerSealRecord>; tracking: StoredTrackingPoint }
 export type ContainerRecordOf<Kind extends ContainerRecordKind> = ContainerRecordMap[Kind];
-export const ContainerQuery = z.object({ kind: ContainerRecordKind, containerId: Id.optional(), orderId: Id.optional(),
+export const ContainerQuery = z.object({ kind: ContainerRecordKind, search: z.string().trim().min(1).max(100).optional(),
+  containerId: Id.optional(), orderId: Id.optional(),
+  state: z.enum(["draft","active","retired","offered","accepted","rejected","revoked","packed","unpacked","recorded","corrected"]).optional(),
+  targetKind: TrackingTarget.shape.kind.optional(), targetId: Id.optional(), quality: TrackingPointSchema.shape.quality.optional(),
+  occurredFrom: z.string().datetime({ precision: 3 }).optional(), occurredUntil: z.string().datetime({ precision: 3 }).optional(),
   offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20) }).strict();
 export type ContainerQuery = z.infer<typeof ContainerQuery>;
 export const ContainerPage = z.object({ rows: z.array(ContainerRecordSchema), total: z.number().int().min(0) }).strict();

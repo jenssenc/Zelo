@@ -22,7 +22,7 @@ const rows = await reviews.listMembershipReviews({ status: "pending", type: "reg
 
 工作台沿原审核权限读取待处理数量，读取失败时按原页面逻辑提供审核入口。[工作台消费者](<https://github.com/JinPen-G/Nativark/blob/1999dd8bb0cb84f07a6ef16935853aa895835ba0/apps/staff-miniprogram/src/pages/workbench/index.ts>)
 
-调用链为员工审核页面或工作台 → 原 API 薄入口 → 本工厂 → 原员工运输 → 员工白名单门面 → 会员 HTTP → 同一会员应用与存储/事务参加者。[会员应用接点](<../../../src/http-membership-applications.ts>) · [会员服务](<../../../src/mysql-membership.ts>) · [存储与参加者](<../../../src/membership-ports.ts>)
+调用链为员工审核页面或工作台 → 原 API 薄入口 → 本工厂 → 原员工运输 → 员工白名单门面 → 会员 HTTP → 同一会员应用与存储/事务参加者。[会员应用接点](<../../../src/http-membership-applications.ts>) · [会员服务](<../../../src/postgres-membership.ts>) · [存储与参加者](<../../../src/membership-ports.ts>)
 
 ## 验证
 

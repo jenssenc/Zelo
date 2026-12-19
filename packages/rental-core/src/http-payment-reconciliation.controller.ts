@@ -3,7 +3,7 @@ import { FileInterceptor } from "@nestjs/platform-express";
 import type { SystemUserRow } from "@rental-os/platform-contracts";
 import { RENTAL_HTTP_CORE, type RentalHttpApplications } from "./http-applications";
 import { RENTAL_PAYMENT_HTTP, type RentalPaymentHttpApplication } from "./http-payment-applications";
-import type { UploadedPaymentStatement } from "./mysql-payment-reconciliation-file";
+import type { UploadedPaymentStatement } from "./postgres-payment-reconciliation-file";
 import type { RentalPaymentStatementHttpApplication } from "./http-payment-applications";
 import { ReviewPaymentStatementLineDto } from "./http-payment-reconciliation-file.dto";
 

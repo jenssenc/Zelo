@@ -44,9 +44,9 @@ export class PrismaClientTaskInputRepository {
   }
   async findCreation(scope: AiClientMaterialScope, creationKey: string, reader: Pick<Prisma.TransactionClient, '$queryRaw'> = this.db, locked = false) {
     try {
-      const rows = await reader.$queryRaw<unknown[]>(prismaRuntime.sql`SELECT * FROM ai_client_task_inputs WHERE tenantId = ${scope.tenantId}
-        AND workspaceId = ${scope.workspaceId} AND channel = ${scope.channel} AND principalHash = ${scope.principalHash}
-        AND creationKey = ${creationKey} LIMIT 1 ${locked ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.empty}`);
+      const rows = await reader.$queryRaw<unknown[]>(prismaRuntime.sql`SELECT * FROM ai_client_task_inputs WHERE "tenantId" = ${scope.tenantId}
+        AND "workspaceId" = ${scope.workspaceId} AND channel = ${scope.channel} AND "principalHash" = ${scope.principalHash}
+        AND "creationKey" = ${creationKey} LIMIT 1 ${locked ? prismaRuntime.sql`FOR UPDATE` : prismaRuntime.empty}`);
       if (!Array.isArray(rows) || rows.length > 1) throw unavailable();
       if (!rows.length) return null;
       const row = this.decode(rows[0], scope);
@@ -78,9 +78,9 @@ export class PrismaClientTaskInputRepository {
         }
         attempted = true;
         await tx.$executeRaw(prismaRuntime.sql`INSERT INTO ai_client_task_inputs
-          (id, tenantId, workspaceId, channel, principalKind, principalHash, creationKey, materialRef, materialInputHash,
-           materialHash, materialRevision, bindingHash, policyId, policyRevision, policyHash, sceneCode, sceneVersion,
-           inputHash, revision, dispatchState, createdAt, expiresAt)
+          (id, "tenantId", "workspaceId", channel, "principalKind", "principalHash", "creationKey", "materialRef", "materialInputHash",
+           "materialHash", "materialRevision", "bindingHash", "policyId", "policyRevision", "policyHash", "sceneCode", "sceneVersion",
+           "inputHash", revision, "dispatchState", "createdAt", "expiresAt")
           VALUES (${row.id}, ${row.tenantId}, ${row.workspaceId}, ${row.channel}, ${row.principalKind}, ${row.principalHash},
             ${row.creationKey}, ${row.materialRef}, ${row.materialInputHash}, ${row.materialHash}, ${row.materialRevision},
             ${row.bindingHash}, ${row.policyId}, ${row.policyRevision}, ${row.policyHash}, ${row.sceneCode}, ${row.sceneVersion},

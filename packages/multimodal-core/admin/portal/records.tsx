@@ -2,11 +2,12 @@
 import { createElement, useEffect, useRef, useState, type ReactNode } from "react";
 import { parseClientRichText, type ClientRichTextNode } from "@rental-os/platform-contracts/rich-text";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, CorePage, Form, Input, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
-import { FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs, type DataTableStatusTone } from "@rental-os/platform-admin/ui";
+import { CorePage, Form, ListSection, QueryState, Select, Table, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { FormSection, RecordDetailLayout, RecordDetailStack, RecordFacts, Tabs } from "@rental-os/platform-admin/ui";
 import { ChangeCooperation, ContentDecision, ModeratePortalComment, PortalCategory, PortalCooperationProgress, PortalPage, PortalRecord, ResolvePortalReport, SavePortalCategory, type PortalCooperation } from "../../src/portal/contracts";
-import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
 import { bool, choose, field, lines, MediaFields, number, timestamp } from "./fields";
+import { columnRole, MultimodalList, RowAction, RowActions, shortAt, ShortCode, StatusPill, TabularText } from "../list-ui";
+import type { DataTableStatusTone } from "@rental-os/platform-admin/ui";
 import { audienceName, cooperationNames, decisions, destination, kinds, options, permit, PortalOperationState, recordTitle, states, usePortalNavigation, usePortalOperation } from "./shared";
 
 const portalTone = (state: string): DataTableStatusTone => {
@@ -15,6 +16,7 @@ const portalTone = (state: string): DataTableStatusTone => {
   if (["rejected", "withdrawn", "deleted", "archived"].includes(state)) return "error";
   return "neutral";
 };
+
 type Values = Record<string, unknown>;
 function facts(value: Record<string, unknown>) {
   return Object.entries(value).map(([label, text]) => {
@@ -76,7 +78,7 @@ function PortalFacts({ record, historical = false }: { record: PortalRecord; his
 }
 function CooperationFacts({ value, historical }: { value: PortalCooperation; historical: boolean }) {
   const { request, queryKey } = useCoreRequest();
-  const progress = useQuery({ enabled: !historical, meta: { liveRefresh: false }, queryKey: [...queryKey, "portal-progress", value.id, value.revision], queryFn: async ({ signal }) => PortalCooperationProgress.parse(await request(`/portal/cooperation/${value.id}/progress`, { signal })) });
+  const progress = useQuery({ enabled: !historical, queryKey: [...queryKey, "portal-progress", value.id, value.revision], queryFn: async ({ signal }) => PortalCooperationProgress.parse(await request(`/portal/cooperation/${value.id}/progress`, { signal })) });
   return <>{!historical && <ListSection title="当前实施汇总"><QueryState loading={progress.isPending} error={progress.error} onRetry={() => progress.refetch({ throwOnError: true })}>{progress.data && <RecordFacts items={facts({ "计划事项": progress.data.planned, "已完成": progress.data.completed, "逾期未完": progress.data.overdue, "待解决反馈": progress.data.unresolved, "汇总时间": progress.data.observedAt, "汇总当前版本": progress.data.revision })} />}</QueryState></ListSection>}
     <ListSection title="申请及补件"><RecordFacts items={facts({ "申请企业": value.companyName, "合作机会": value.opportunitySnapshot.title, "机会原版本": value.opportunity.revision,
     "合作方向": cooperationNames[value.opportunitySnapshot.cooperationType] ?? value.opportunitySnapshot.cooperationType, "申请截止": shortAt(value.opportunitySnapshot.deadline), "受理部门": value.opportunitySnapshot.department, "原机会对接人": value.opportunitySnapshot.contact.name, "原对接电话": value.opportunitySnapshot.contact.phone,
@@ -138,7 +140,7 @@ export function PortalDetailPage() {
 }
 function Detail({ kind, id }: { kind: string; id: string }) {
   const { request, queryKey } = useCoreRequest(), { can, navigate } = usePortalNavigation(), [form] = Form.useForm<Values>();
-  const query = useQuery({ queryKey: [...queryKey, "portal-record", kind, id], meta: { liveRefresh: false }, queryFn: async ({ signal }) => PortalRecord.parse(await request(`/portal/records/${kind}/${id}`, { signal, responseFormat: kind === "content" ? "raw-json" : "data" })) });
+  const query = useQuery({ queryKey: [...queryKey, "portal-record", kind, id], meta: { liveRefresh: false }, queryFn: async ({ signal }) => PortalRecord.parse(await request(`/portal/records/${kind}/${id}`, { signal })) });
   const operation = usePortalOperation(id), record = query.error ? undefined : query.data, [tab, setTab] = useState("current"), [selectedRevision, setSelectedRevision] = useState<number>();
   const [offset, setOffset] = useState(0), key = [...queryKey, "portal-history", kind, id, offset];
   const history = useQuery({ meta: { liveRefresh: false }, queryKey: key, enabled: tab === "history", queryFn: async ({ signal }) => PortalPage.parse(await request(`/portal/records/${kind}/${id}/history`, { params: { offset, limit: 20 }, signal })) });
@@ -168,6 +170,8 @@ function Detail({ kind, id }: { kind: string; id: string }) {
   else if (record?.kind === "cooperation") actionLabels = availableSteps(record);
   if (!can(permission)) actionLabels = {};
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: ({ content: "返回内容与新闻", comment: "返回评论审核", report: "返回举报处理", cooperation: "返回合作申请" } as Record<string, string>)[kind] ?? "返回列表", slot: "navigation", to: destination("portal") }];
+  if (tab === "current" && record?.kind === "content") actions.push({ id: "schedules", kind: "navigate", label: "定时发布", to: destination("portal-schedules", { id }),
+    permissions: permit("portal:read"), disabled: operation.unknown || operation.busy });
   if (tab === "current" && record?.kind === "content" && can(record.enterpriseId ? "portal-enterprise:manage" : "portal:manage") && !["in_review", "deleted"].includes(record.state)) actions.push({ id: "edit", kind: "navigate", label: "修订草稿", to: destination("portal-edit", { id }), permissions: permit(record.enterpriseId ? "portal-enterprise:manage" : "portal:manage"), disabled: operation.unknown || operation.busy });
   if (operation.unknown) actions.push({ id: "reconcile", kind: "command", label: "核对原操作", execute: () => operation.reconcile() });
   else if (operation.receipt) actions.push({ id: "reload", kind: "command", label: "读取当前版本", execute: async () => { await query.refetch({ throwOnError: true }); operation.prepareNext(); form.resetFields(); editor.markClean(); } });
@@ -175,7 +179,7 @@ function Detail({ kind, id }: { kind: string; id: string }) {
     execute: async () => { const result = await editor.submit(await form.validateFields()); editor.markClean(); return result; } });
   return <Form form={form} layout="vertical" disabled={Boolean(record) && tab === "current" && disabled} {...editor.formProps} initialValues={{ note: "", requestedMaterials: [], training: "", files: [], completionEvidence: "", delayReason: "", agreement: { evidence: [], signedAt: null, evidenceNote: "" } }}>
     <UnsavedChangesGuard dirty={editor.dirty || operation.unknown} busy={operation.busy || editor.busy} />
-    <RecordDetailLayout title={record ? recordTitle(record) : "官网资料"} onBack={() => navigate("portal")} status={record && "state" in record ? <StatusPill tone={portalTone(record.state)}>{states[record.state] ?? record.state}</StatusPill> : undefined}
+    <RecordDetailLayout title={record ? recordTitle(record) : "官网资料"} onBack={() => navigate("portal")} status={record && "state" in record ? states[record.state] : undefined}
       header={<CorePage<Values> title={record ? recordTitle(record) : "官网资料"} actions={actions} view={<Tabs activeKey={tab} onChange={setTab} items={[{ key: "current", label: "资料与办理" }, ...(kind === "content" ? [{ key: "preview", label: "正文预览" }] : []), { key: "history", label: "原版本" }]} />}>{null}</CorePage>}>
       <PortalOperationState operation={operation} error={editor.error} />
       {tab === "preview" ? <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>

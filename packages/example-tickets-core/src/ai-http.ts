@@ -50,7 +50,7 @@ const taskList = z.object({ createdFrom: z.string().datetime({ offset: true }).o
   query: z.string().trim().min(1).max(160).optional(), taskIds: z.array(ref).min(1).max(20).optional(),
   cursor: taskCursor.optional(), limit: z.number().int().min(1).max(50).default(20) }).strict();
 const taskAttentionList = taskList.pick({ createdFrom: true, createdBefore: true, status: true, query: true, cursor: true })
-  .extend({ sceneCode: z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$(?![\s\S])/u).optional() });
+  .extend({ sceneCode: z.string().min(1).max(191).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$(?![\s\S])/).optional() });
 // 工单的 C05 提案待确认时，原 Task 仍是 running；异常来自当前原 Step。
 export const TICKETS_AI_TASK_ATTENTION = Object.freeze({ attentionKinds: ["approval", "exception"] as const, approvalWhileRunning: true as const });
 export const TicketsAiDecisionSchema = taskRef.extend({ proposalId: ref, proposalRevision: z.literal(1),

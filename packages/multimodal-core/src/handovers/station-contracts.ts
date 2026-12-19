@@ -4,7 +4,9 @@ import { Id, PlatformId } from "../enterprise-contracts";
 import { CargoQuantityUnit } from "../orders/contracts";
 import { SafetyGate } from "../resource-safety/contracts";
 import { TransportEvidence, TransportQuantity, TransportReference, TransportRevision } from "../transport-resources/contracts";
-import { ProjectExecutionReference, ProjectTransferSnapshot } from "../transport-plans/project-execution-contracts";
+import { ProjectTransferSnapshot } from "../transport-plans/project-execution-contracts";
+import { ReverseTransferSnapshot } from "../transport-plans/reverse-execution-contracts";
+import { HandoverExecutionReference } from "./execution-contracts";
 
 const At = z.string().datetime(), title = z.string().trim().min(1).max(160), expected = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2);
 const stamp = { id: Id, tenantId: PlatformId, enterpriseId: Id, operatorEnterpriseId: Id, revision: TransportRevision,
@@ -22,17 +24,17 @@ export const SaveStation = StationSchema.pick({ title: true, node: true, operati
   .extend({ operationId: Id, id: Id.optional(), expectedRevision: expected }).strict();
 export const StationStaySchema = z.object({ ...stamp, orderId: Id, stationId: Id, stationRevision: TransportRevision, node: TransportReference,
   state: z.enum(["draft", "reserved", "received", "released"]), waybillId: Id, receiverCommissionId: Id.nullable(),
-  projectTransfer: ProjectTransferSnapshot.optional(),
+  projectTransfer: ProjectTransferSnapshot.optional(), reverseTransfer: ReverseTransferSnapshot.optional(),
   from: At, until: At, locationCode: title, reservedCapacity: z.array(StationCapacity).min(1).max(3),
   occupiedCapacity: z.array(StationCapacity).max(3), handoverId: Id.nullable(), positionIds: z.array(Id).max(100),
   receivedAt: At.nullable(), releasedAt: At.nullable(), qualificationEvidence: z.array(QualificationReference).max(100), evidence: TransportEvidence }).strict();
 export type StationStay = z.infer<typeof StationStaySchema>;
 export const SaveStationStay = StationStaySchema.pick({ stationId: true, waybillId: true, receiverCommissionId: true, from: true, until: true,
   locationCode: true, reservedCapacity: true, evidence: true }).extend({ operationId: Id, id: Id.optional(), expectedRevision: expected, expectedStationRevision: TransportRevision,
-    receiverExecution: ProjectExecutionReference.optional() }).strict();
+    receiverExecution: HandoverExecutionReference.optional() }).strict();
 export const StationTaskLine = z.object({ positionId: Id, expectedRevision: TransportRevision, quantity: TransportQuantity }).strict();
 export const StationTaskSchema = z.object({ ...stamp, orderId: Id, stationId: Id, stationRevision: TransportRevision, stayId: Id,
-  projectTransfer: ProjectTransferSnapshot.optional(),
+  projectTransfer: ProjectTransferSnapshot.optional(), reverseTransfer: ReverseTransferSnapshot.optional(),
   outboundWaybillId: Id.nullable(), qualityId: Id.nullable(),
   state: z.enum(["draft", "scheduled", "accepted", "running", "paused", "completed", "cancelled"]), process: StationProcess,
   unit: CargoQuantityUnit, lines: z.array(StationTaskLine).min(1).max(100), from: At, until: At, priority: z.number().int().min(1).max(5),

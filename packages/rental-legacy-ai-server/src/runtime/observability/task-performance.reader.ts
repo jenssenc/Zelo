@@ -122,7 +122,7 @@ export class TaskPerformanceReader {
     // interval. Bind the required pre interval to its frozen registration.
     const first = ownSteps[0], requiredSegment = plan.steps.length ? `pre:${plan.steps[0].registrationRef}` : 'startup';
     const readRegistrations = () => first ? db.aiTaskEvent!.findMany({ where: { scopeId: key.scopeId, taskId: key.taskId,
-      type: 'step.registered', payload: { path: '$.data.stepId', equals: first.id } }, take: 2 }) : Promise.resolve([]);
+      type: 'step.registered', payload: { path: ["data", "stepId"], equals: first.id } }, take: 2 }) : Promise.resolve([]);
     const registrations = structuredClone(await readRegistrations());
     if (first) {
       if (!registrations.length) return null;
@@ -140,7 +140,7 @@ export class TaskPerformanceReader {
     }
     const readEvents = () => db.aiTaskEvent!.findMany({ where: { scopeId: key.scopeId, taskId: key.taskId,
       taskRevision: { lte: task.revision }, cursor: { lte: task.eventCursor }, type: 'task.transition', occurredAt: endedAt,
-      payload: { path: '$.data.to', equals: 'partially_succeeded' } }, orderBy: { cursor: 'asc' }, take: 2 });
+      payload: { path: ["data", "to"], equals: 'partially_succeeded' } }, orderBy: { cursor: 'asc' }, take: 2 });
     // Rotated intervals and final settlement can share one millisecond. Verify
     // the whole bounded generation and its original charges, without guessing
     // the last interval from a segment name, ID order or wall-clock tie.
@@ -263,7 +263,7 @@ export class TaskPerformanceReader {
           throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
         const logs = structuredClone(await db.operationLog.findMany({ where: { tenantId: context.scope.tenantId,
           workspaceId: context.scope.workspaceId, userId: access.actorId, action: 'ai_task_run_takeover',
-          detail: { path: '$.taskId', equals: taskId }, createdAt: { lte: now } },
+          detail: { path: ["taskId"], equals: taskId }, createdAt: { lte: now } },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 2 }));
         if (logs.length > 2 || new Set(logs.map(row => row.id)).size !== logs.length) throw unavailable();
         let takeover = false;
@@ -289,7 +289,7 @@ export class TaskPerformanceReader {
         const scope = item.context.scope;
         if (scope.kind !== 'workspace') throw new AiTaskRepositoryError('AI_ACCESS_DENIED');
         const latest = await db.operationLog.findMany({ where: { tenantId: scope.tenantId, workspaceId: scope.workspaceId,
-          userId: item.access.actorId, action: 'ai_task_run_takeover', detail: { path: '$.taskId', equals: item.task.id },
+          userId: item.access.actorId, action: 'ai_task_run_takeover', detail: { path: ["taskId"], equals: item.task.id },
           createdAt: { lte: now } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 2 });
         if (!isDeepStrictEqual(current, item.task) || !isDeepStrictEqual(latest, item.logs))
           throw new AiTaskRepositoryError('AI_REVISION_CONFLICT');
@@ -356,7 +356,7 @@ export class TaskPerformanceReader {
       const readVisibleLogs = () => clientSourceBinding ? this.db.operationLog.findMany({ where: {
         tenantId: before.scope.kind === 'workspace' ? before.scope.tenantId : '',
         workspaceId: before.scope.kind === 'workspace' ? before.scope.workspaceId : '', userId: access.actorId,
-        action: CLIENT_VISIBLE_LOG_ACTION, detail: { path: '$.report.taskId', equals: task.id }, createdAt: { lte: visibleNow } },
+        action: CLIENT_VISIBLE_LOG_ACTION, detail: { path: ["report", "taskId"], equals: task.id }, createdAt: { lte: visibleNow } },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 21 }) : Promise.resolve([]);
       const visibleLogs = structuredClone(await readVisibleLogs());
       if (visibleLogs.length > 21 || new Set(visibleLogs.map(row => row.id)).size !== visibleLogs.length) throw unavailable();

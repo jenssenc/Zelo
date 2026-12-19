@@ -163,6 +163,9 @@ function Points({ customerId, contactId, tenantId, userId }: { customerId: strin
   const actions: CoreAdminPageAction<Fields>[] = [{ id: "back", kind: "navigate",
     label: contactId ? t("返回企业联系人", "Back to contacts") : t("返回客户资料", "Back to customer"),
     to: { coreId: CRM_CORE_ID, pageId: contactId ? "customer-contacts" : "customer-detail", params: { customerId } } }];
+  if (!mode && !journal.pending && !journal.blocked && host.canAccess(CRM_CORE_ID, [{ resource: "outreach", action: "read" }]))
+    actions.push({ id: "outreach", kind: "navigate", label: t("触达意图", "Outreach intents"),
+      to: { coreId: CRM_CORE_ID, pageId: contactId ? "contact-outreach" : "customer-outreach", params: { customerId, ...(contactId ? { contactId } : {}) } } });
   if (journal.pending) actions.push({ id: "reconcile", kind: "command", intent: "review", emphasis: "primary",
     label: t("核对原操作", "Check original operation"), execute: reconcile, disabled: checking });
   else if (mode) actions.push({ id: "save", kind: "save", emphasis: "primary",

@@ -4,7 +4,7 @@
 
 ## 宿主与权限
 
-页面位于所选 [AiAdminHostProvider](../host.tsx) 内。宿主供给同一已验证主体、原 `AdminRuntime`、会话订阅、范围代次和请求通道；[页面适配](runtime.ts)不创建凭据、查询缓存、模型或第二套认证状态。旧组合后台的 [页面薄适配](../../../../apps/admin/src/features/ai-native/PlatformModelSettingsPage.tsx)继续绑定[原宿主](../../../../apps/admin/src/features/ai-native/legacy-host.tsx)。
+页面位于所选 [AiAdminHostProvider](../host.tsx) 内。宿主供给同一已验证主体、原 `AdminRuntime`、会话订阅、范围代次和请求通道；[页面适配](runtime.ts)不创建凭据、查询缓存、模型或第二套认证状态。旧组合后台的 [页面薄适配](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/admin/src/features/ai-native/PlatformModelSettingsPage.tsx)继续绑定[原宿主](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/admin/src/features/ai-native/legacy-host.tsx)。
 
 SaaS 平台读取使用 `system:ai-provider:view`，保存配置、发布预算和费率、审批额度使用 `system:ai-provider:manage`。原租户额度与 BYOK 费率消费者继续使用 `system:params:manage` 及原租户、经营空间范围。请求发送前和返回后重新核对同一身份、代次、取消信号和权限，服务端继续独立授权。[请求边界](request.ts)
 

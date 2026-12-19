@@ -8,23 +8,23 @@ import { CoreCapabilityActivationLockSchema } from "@rental-os/core-contracts/ca
 import { readPlatformDataCapabilityPackage } from "@rental-os/core-contracts/platform-data-package";
 import { readPublicAiDataPackage } from "@rental-os/public-ai-data/public-data-package";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
-import { createMysqlCoreCapabilityActivationObservation } from "@rental-os/core-host/mysql-capability-activation";
-import type { CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import { createPostgresCoreCapabilityActivationObservation } from "@rental-os/core-host/postgres-capability-activation";
+import type { CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import { requireRentalDeploymentPackage } from "./deployment-package";
 import { prepareRentalAdditionalCores, type RentalHostCoreSetup } from "./additional-cores";
 import type { ActivatedRentalRuntimeEvidence } from "./ai-activation-runtime-evidence";
 import { createRentalAiActivationPlan, composeRentalPublicAiPrismaSchema, readRentalAiDataExtension } from "./ai-data-extension";
 
-type FixedMcpData = { plan: CoreMysqlDataPlan; readDataPackage(): { root: string; release: CorePlatformDataCapabilityRelease } };
+type FixedMcpData = { plan: CorePostgresDataPlan; readDataPackage(): { root: string; release: CorePlatformDataCapabilityRelease } };
 
 export class ActivatedRentalAiSelection {
   readonly #lock: ReturnType<typeof CoreCapabilityActivationLockSchema.parse>;
   readonly #schema: string;
   readonly #readDataPackages: () => { root: string; release: CorePlatformDataCapabilityRelease }[];
   readonly #verifyCorePackages: () => CoreDeploymentLock["cores"];
-  readonly #observe: ReturnType<typeof createMysqlCoreCapabilityActivationObservation>;
-  readonly #dataPlan: CoreMysqlDataPlan;
+  readonly #observe: ReturnType<typeof createPostgresCoreCapabilityActivationObservation>;
+  readonly #dataPlan: CorePostgresDataPlan;
   readonly #runtimeEvidence?: ActivatedRentalRuntimeEvidence;
   get base() { return structuredClone(this.#lock.base); }
   get lock() { return structuredClone(this.#lock); }
@@ -51,7 +51,7 @@ export class ActivatedRentalAiSelection {
     const data = readPlatformDataCapabilityPackage(input.publicAiDirectory, ai);
     const { contribution } = readPublicAiDataPackage(data.files, data.release);
     const extension = readRentalAiDataExtension(input.extension.files), post = lock.postCapability[0];
-    const { mysql: plans, postCapability } = createRentalAiActivationPlan(contribution, data.release, extension,
+    const { postgres: plans, postCapability } = createRentalAiActivationPlan(contribution, data.release, extension,
       input.extension.source, rental.manifest.data.version);
     if (!isDeepStrictEqual(post, postCapability))
       throw new Error("存量 AI 扩展缺少准确来源和原迁移前置");
@@ -65,7 +65,7 @@ export class ActivatedRentalAiSelection {
       return [actual];
     };
     verifyMcp();
-    this.#observe = createMysqlCoreCapabilityActivationObservation({ lock,
+    this.#observe = createPostgresCoreCapabilityActivationObservation({ lock,
       platform: createPublicPlatformDataPlan(rental.dataPlan.publicForeignKeys),
       cores: [{ coreId: "rental", ...rental.dataPlan }, ...additional.map(item => ({ coreId: item.coreId, ...item.dataPlan }))],
       dataCapabilities: [{ capabilityId: ai.id, ...plans.publicAi }, ...(mcp && fixedMcp ? [{ capabilityId: mcp.id, ...fixedMcp.plan }] : [])],

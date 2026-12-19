@@ -77,9 +77,51 @@ function requireWebEvidence(evidence, profile, api) {
   if (missing) throw Error('候选缺少固定 Web 入口或构建依赖：' + missing);
 }
 
+/** 只走归档内能静态定位的相对导入。开发树可见的文件未必已在原包清单中。 */
+function requireAdminDependencies(ts, files, entry, owner, prefix = '') {
+  const pending = new Set([entry]), missing = new Map();
+  const suffixes = ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json'];
+  for (const file of pending) {
+    const bytes = files.get(file);
+    if (!bytes?.byteLength) throw Error(`${owner} 缺少后台入口：${file}`);
+    if (!/\.[cm]?[jt]sx?$/u.test(file)) continue;
+    for (const { fileName } of ts.preProcessFile(Buffer.from(bytes).toString('utf8'), true, true).importedFiles) {
+      if (!/^\.{1,2}\//u.test(fileName)) continue;
+      const relative = fileName.split(/[?#]/u, 1)[0];
+      const base = path.posix.join(path.posix.dirname(file), relative);
+      if (base === '..' || base.startsWith('../') || base.includes('\\'))
+        throw Error(`${owner} 后台依赖越出原包：${file} -> ${relative}`);
+      // 公共成果之外的公共组件可能经 Vite 适配。Core 入口则检查整个包。
+      if (prefix && !base.startsWith(prefix)) continue;
+      const candidates = [base];
+      if (/\.[cm]?jsx?$/u.test(base)) {
+        candidates.push(base.replace(/j(sx?)$/u, 't$1'));
+        if (base.endsWith('.js')) candidates.push(base.slice(0, -3) + '.tsx');
+      }
+      for (const suffix of suffixes) candidates.push(base + suffix);
+      for (const suffix of suffixes) candidates.push(base + '/index' + suffix);
+      const dependency = candidates.find(key => files.get(key)?.byteLength);
+      if (dependency) pending.add(dependency);
+      else if (!missing.has(base) && missing.size < 8) missing.set(base, `${file} -> ${relative}`);
+    }
+  }
+  if (missing.size) throw Error(`${owner} 归档缺少后台依赖：${[...missing.values()].join('；')}`);
+}
+
+function requireCoreAdminDependencies(ts, { pin, files }) {
+  const { id, version, entries } = pin.manifest;
+  if (entries.admin) requireAdminDependencies(ts, files, entries.admin, `${id}@${version}`);
+}
+
 /** 只解析已固定的配置字节。不能让 Vite 沿 extends/references 读到活动源码或残留依赖。 */
 function requireWebConfigDependencies(files, profile) {
   const ts = require('typescript'), visited = new Set(), visiting = new Set();
+  const coreIndex = `${publicWeb}/src/core/index.ts`;
+  if (files.has(coreIndex) && ts.preProcessFile(get(files, coreIndex).toString('utf8'), true, true)
+    .importedFiles.some(ref => ref.fileName === './artifacts')) {
+    const directory = `${publicWeb}/src/core/artifacts/`;
+    requireAdminDependencies(ts, files, directory + 'index.ts', publicWeb, directory);
+  }
   const resolveConfig = (from, value, reference) => {
     if (typeof value !== 'string' || !value || value.includes('\\') || value.includes(':')
       || path.posix.isAbsolute(value) || !reference && !/^\.\.?\//u.test(value))
@@ -134,14 +176,16 @@ function captureWebBuild(profile, source, platformFiles, api) {
   return { files, evidence };
 }
 
-function verifyWebBuild(directory, evidence, profile, lock, cores) {
+function verifyWebBuild(directory, evidence, profile, lock, corePackages) {
   const { CorePackagePathSchema } = require('@rental-os/core-contracts');
   const { CORE_ARCHIVE_LIMITS } = require('@rental-os/core-contracts/archive');
   const { readPackageArtifacts } = require('@rental-os/core-contracts/package');
   requireWebEvidence(evidence, profile, { CorePackagePathSchema, CORE_ARCHIVE_LIMITS });
   const { files } = readPackageArtifacts(directory, evidence.files, CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes);
   requireWebConfigDependencies(files, profile);
-  const links = selectActivationWebLinks(lock, dir => JSON.parse(get(files, `${dir}/package.json`)), profile, cores);
+  const ts = require('typescript');
+  for (const core of corePackages) requireCoreAdminDependencies(ts, core);
+  const links = selectActivationWebLinks(lock, dir => JSON.parse(get(files, `${dir}/package.json`)), profile, corePackages.map(core => core.pin));
   for (const [link, workspace] of links) {
     const entry = path.join(directory, link);
     if (!fs.lstatSync(entry).isSymbolicLink() || path.relative(path.join(directory, workspace), fs.realpathSync(entry)) !== '')
@@ -373,7 +417,7 @@ function packageData(build, memory, source) {
   const reader = memory.load(locate('public-data-package')), data = memory.load(locate('public-data'));
   const files = new Map([...data.PUBLIC_AI_DATA_FILES.map(item => item.file), 'LICENSE', 'README.public.md']
     .map(file => [file, get(build.snapshot.files, absolute(`${directory}/${file}`))]));
-  for (const name of ['public-data', 'public-data-package', 'public-mysql-data']) for (const suffix of ['js', 'd.ts']) {
+  for (const name of ['public-data', 'public-data-package', 'public-postgres-data']) for (const suffix of ['js', 'd.ts']) {
     const file = `${name}.${suffix}`;
     files.set(`dist/${file}`, Buffer.from(build.outputs.get(absolute(`${directory}/dist-public/${file}`))));
   }
@@ -400,7 +444,7 @@ function fixedHostSources(sourceIdentity, paths, extra = [], readSource = requir
 function requireFixedHostExports(readMetadata, publicAi) {
   const entries = [
     ['packages/core-contracts', '@rental-os/core-contracts', 'capability-activation', 'dist/capability-activation.js'],
-    ['packages/core-host', '@rental-os/core-host', 'mysql-capability-activation', 'dist/mysql-capability-activation.js'],
+    ['packages/core-host', '@rental-os/core-host', 'postgres-capability-activation', 'dist/postgres-capability-activation.js'],
     ['apps/rental-api', '@rental-os/rental-api', 'activation-baseline', 'dist/activation-baseline.js'],
     ...(publicAi ? [
       ['apps/rental-api', '@rental-os/rental-api', 'ai-activation-bootstrap', 'dist-ai/ai-activation-main.js'],
@@ -461,7 +505,7 @@ function createLegacyBaselineReader({ sourceCommit, observerTree, previous, pris
   const profile = selectActivationHost(previous.cores);
   const projects = [...publicDirectories.map(directory => `${directory}/tsconfig.json`), ...profile.ordinaryProjects];
   const directories = new Set(projects.map(project => path.posix.dirname(project)));
-  const observerSources = ['packages/core-contracts/src/capability-activation.ts', 'packages/core-host/src/mysql-capability-activation.ts',
+  const observerSources = ['packages/core-contracts/src/capability-activation.ts', 'packages/core-host/src/postgres-capability-activation.ts',
     'apps/rental-api/src/activation-baseline.ts',
     ...(profile.id === 'rental-collaboration' ? ['apps/crm-api/src/rental-collaboration-baseline.ts'] : [])];
   if (Boolean(sourceCommit) === Boolean(observerTree)) throw Error('旧锁观察器须选择一个固定提交或本地源码树');
@@ -531,6 +575,9 @@ function assembleDevelopmentCandidate(options, input, prepareOrdinary) {
     seed.set(absolute(file), bytes);
 
   const corePackages = input.corePackages ?? pack.readFixedCorePackages(input.installedDirectory ?? root, input.previous);
+  // 先核沿用的业务包，避免编译完成后才发现缺件。单独前进的 Rental 在新包形成后核对。
+  for (const core of corePackages) if (!standardRental || core.workspace !== rentalWorkspace)
+    requireCoreAdminDependencies(require('typescript'), core);
   for (const { workspace, files: coreFiles } of corePackages) if (!standardRental || workspace !== rentalWorkspace)
     for (const [file, bytes] of coreFiles) {
     files.set(`${workspace}/${file}`, bytes);
@@ -616,6 +663,7 @@ function assembleDevelopmentCandidate(options, input, prepareOrdinary) {
     if (packed.manifest.entries.ai !== RENTAL_STANDARD_AI_ENTRY) throw Error('实际 Rental 归档缺少已编译的标准 AI 出口');
     originalCoreArchives.set('rental', packed.bytes);
     rental = { pin: { manifest: packed.manifest, sha256: packed.sha256 }, files: api.readCoreArchive(packed.bytes, packed.sha256).files };
+    requireCoreAdminDependencies(build.ts, rental);
     for (const [file, bytes] of rental.files) files.set(`${rentalWorkspace}/${file}`, bytes);
   }
   const deploymentInput = { release: runtimePlatform, pin: rental.pin, coreFiles: rental.files, additionalCores,
@@ -749,8 +797,8 @@ function publish(directory, result) {
     }
     requirePhysicalRuntime(directory, result.runtime, result.npmLock);
     readPackageArtifacts(directory, result.context.files, CORE_ARCHIVE_LIMITS.fileBytes, CORE_ARCHIVE_LIMITS.totalBytes);
-    pack.readFixedCorePackages(directory, result.activeLock);
-    verifyWebBuild(directory, result.web, result.profile, result.npmLock, result.activeLock.cores);
+    const corePackages = pack.readFixedCorePackages(directory, result.activeLock);
+    verifyWebBuild(directory, result.web, result.profile, result.npmLock, corePackages);
     requireOwnedDirectory();
     const descriptor = fs.openSync(path.join(directory, contextFile), 'wx');
     try {
@@ -814,6 +862,7 @@ async function prepareActivation(options) {
 
 module.exports = { candidateDirectory, prepareActivation, assembleDevelopmentCandidate, createLegacyBaselineReader,
   selectActivationInputs, readActivationArchives, fixedHostSources, requireFixedHostExports, publish, requirePhysicalRuntime, requireSelectedClientRuntime,
-  requireActivationPredecessorDependencies, readRentalBaselineArchive, readCoreBaselineArchives, describeCoreArchives, verifyWebBuild, deploymentDirectory,
+  requireActivationPredecessorDependencies, readRentalBaselineArchive, readCoreBaselineArchives, describeCoreArchives, verifyWebBuild,
+  requireCoreAdminDependencies, deploymentDirectory,
   lockFile, previousFile, contextFile, provenanceFile, buildFile, runtimeSource, storage, storageDirectory, archiveDirectory, publicDataDirectory,
   clientDirectories };

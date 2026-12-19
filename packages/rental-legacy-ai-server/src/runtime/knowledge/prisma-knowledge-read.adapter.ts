@@ -50,7 +50,7 @@ export class PrismaKnowledgeReadAdapter implements KnowledgeContentPort, Knowled
     // Logical chunk IDs live in persisted state, not the random database row ID.
     // Keep the scope/version relation and probe for duplicate logical IDs.
     const rows = await this.db.aiKnowledgeChunk.findMany({ where: { ...this.where(document, published),
-      ...(chunkId === undefined ? {} : { state: { path: '$.chunk.chunkId', equals: chunkId } }) },
+      ...(chunkId === undefined ? {} : { state: { path: ["chunk", "chunkId"], equals: chunkId } }) },
       take: chunkId === undefined ? budget.chunks + 1 : 2, orderBy: [{ chunkIndex: 'asc' }, { id: 'asc' }] });
     if (!Array.isArray(rows) || rows.length > (chunkId === undefined ? budget.chunks : 1)) return unavailable();
     let chars = 0;

@@ -234,7 +234,7 @@ test('tenant administrators and SaaS tenant-management permission cannot adminis
 });
 
 // Existing serialized storage double, actual Guard/scope/accounting readers.
-// No MySQL or provider is contacted; reserved evidence is deliberately unknown.
+// No PostgreSQL or provider is contacted; reserved evidence is deliberately unknown.
 function platformAuditHarness(mode = 'invoke') {
   const { createTaskInputStore } = require('./fixtures/ai-native/task-input-store.cjs');
   const { AiScopeRepository } = load('@rental-os/ai-native-server/runtime/ai-scope.repository');
@@ -442,7 +442,7 @@ test('platform audit three commands retain original committed observations on la
       const h = setupCommand(operation), expectedFinance = financial(h), controller = new AbortController(), journalTenantId = h.state.user.tenantId;
       h.store.control.beforeCommit = draft => {
         if (!draft.operationLog.length) return;
-        // Transaction/store and timing are explicit doubles. This is NOT MySQL
+        // Transaction/store and timing are explicit doubles. This is NOT PostgreSQL
         // or line-level COMMIT loss evidence; the original audit code is retained.
         if (outcome === 'revoked') draft.user[0].isActive = false;
         else if (outcome === 'journal-owner-changed') draft.user[0].tenantId = 'another-journal-owner';

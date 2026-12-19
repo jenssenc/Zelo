@@ -1,5 +1,5 @@
 /** 从标准源码包及宿主运行证据核同公共六包；零 Core 读取启动锁和原迁移材料。
- * 目录/入口由可信宿主固定；收据不代替数据状态，后者沿原 MySQL 迁移账与物理读取提供。 */
+ * 目录/入口由可信宿主固定；收据不代替数据状态，后者沿原 PostgreSQL 迁移账与物理读取提供。 */
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -12,8 +12,8 @@ import { CoreCapabilityActivationLockSchema } from "@rental-os/core-contracts/ca
 import { requirePlatformDataCapabilityFiles } from "@rental-os/core-contracts/platform-data-package";
 import { readPackageArtifacts } from "@rental-os/core-contracts/package";
 import { PLATFORM_SOURCE_WORKSPACES } from "@rental-os/core-contracts/platform-source";
-import { createMysqlCoreDeploymentObservation, type CoreMysqlDataPlan } from "@rental-os/core-host/mysql-deployment";
-import type { CoreHostSqlTransaction } from "@rental-os/core-host/mysql";
+import { createPostgresCoreDeploymentObservation, type CorePostgresDataPlan } from "@rental-os/core-host/postgres-deployment";
+import type { CoreHostSqlTransaction } from "@rental-os/core-host/postgres";
 import type { CorePackageDeploymentSource } from "./core-package-ports";
 import type { CorePackagePreparationMaterialsSource } from "./core-package-preparation";
 import { inspectCorePackageArtifact } from "./core-package-preflight/application";
@@ -240,7 +240,7 @@ export function createPublicCorePackageDeploymentSources(input: {
   runtimeDirectories: ReadonlyMap<string, string>;
   /** 静态 require.resolve 的实际入口；旧完整源码目录可省略，运行收据模式必须完整提供。 */
   runtimeEntries?: ReadonlyMap<string, string>;
-  platformData: () => CoreMysqlDataPlan;
+  platformData: () => CorePostgresDataPlan;
 }): { deployment: CorePackageDeploymentSource; materials: CorePackagePreparationMaterialsSource } {
   const lockFile = input.lockFile, reference = input.platformReference;
   const readArtifact = input.artifacts?.read.bind(input.artifacts);
@@ -314,7 +314,7 @@ export function createPublicCorePackageDeploymentSources(input: {
   async function readDeployment(reader: Pick<CoreHostSqlTransaction, "$queryRaw">) {
     const base = await readBase();
     if (!base) return;
-    const data = await createMysqlCoreDeploymentObservation({
+    const data = await createPostgresCoreDeploymentObservation({
       database: reader, platform: base.plan, cores: [],
       ...(base.lock.dataCapabilities === undefined ? {} : { dataCapabilities: [] })
     }).read();

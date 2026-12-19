@@ -26,30 +26,30 @@ interface TaskMoneyInput {
 // Aliases r/a are fixed in both queries. Ledger events are tested with EXISTS,
 // not joined: repeated history must not multiply monetary reservations.
 const terminalCount = prismaRuntime.sql`(SELECT COUNT(*) FROM ai_budget_ledger_entries e
-  WHERE e.reservationId = r.id AND BINARY e.kind IN ('settle', 'reconcile', 'release')) = 1`;
-const settledProof = prismaRuntime.sql`${terminalCount} AND (a.id IS NULL OR BINARY a.state = 'dispatched')
-  AND EXISTS (SELECT 1 FROM ai_budget_ledger_entries e WHERE e.reservationId = r.id
-    AND BINARY e.scopeId = BINARY r.scopeId AND BINARY e.scopeKind = BINARY r.scopeKind
-    AND (BINARY e.tenantId <=> BINARY r.tenantId)
-    AND BINARY e.kind IN ('settle', 'reconcile') AND e.moneyAmount = r.actualMoney
-    AND BINARY e.moneyCurrency = BINARY r.moneyCurrency
-    AND e.inputTokens IS NULL AND e.outputTokens IS NULL AND e.calls IS NULL
-    AND e.evidenceHash REGEXP '^[a-f0-9]{64}$'
-    AND BINARY e.evidenceHash = BINARY LOWER(e.evidenceHash))`;
+  WHERE e."reservationId" = r.id AND e.kind IN ('settle', 'reconcile', 'release')) = 1`;
+const settledProof = prismaRuntime.sql`${terminalCount} AND (a.id IS NULL OR a.state = 'dispatched')
+  AND EXISTS (SELECT 1 FROM ai_budget_ledger_entries e WHERE e."reservationId" = r.id
+    AND e."scopeId" = r."scopeId" AND e."scopeKind" = r."scopeKind"
+    AND (e."tenantId" IS NOT DISTINCT FROM r."tenantId")
+    AND e.kind IN ('settle', 'reconcile') AND e."moneyAmount" = r."actualMoney"
+    AND e."moneyCurrency" = r."moneyCurrency"
+    AND e."inputTokens" IS NULL AND e."outputTokens" IS NULL AND e.calls IS NULL
+    AND e."evidenceHash" ~ '^[a-f0-9]{64}$'
+    AND e."evidenceHash" = LOWER(e."evidenceHash"))`;
 const releasedProof = prismaRuntime.sql`${terminalCount}
-  AND BINARY r.dispatchState = 'not_dispatched' AND r.actualMoney IS NULL
-  AND (a.id IS NULL OR BINARY a.state = 'cancelled')
-  AND EXISTS (SELECT 1 FROM ai_budget_ledger_entries e WHERE e.reservationId = r.id
-    AND BINARY e.scopeId = BINARY r.scopeId AND BINARY e.scopeKind = BINARY r.scopeKind
-    AND (BINARY e.tenantId <=> BINARY r.tenantId) AND BINARY e.kind = 'release'
-    AND e.inputTokens IS NULL AND e.outputTokens IS NULL AND e.calls IS NULL
-    AND e.moneyAmount IS NULL AND e.moneyCurrency IS NULL
-    AND e.evidenceHash IS NULL AND e.reason IS NULL)
-  AND NOT EXISTS (SELECT 1 FROM ai_budget_ledger_entries e WHERE e.reservationId = r.id
-    AND BINARY e.kind IN ('dispatch', 'unknown', 'settle', 'reconcile'))`;
-const moneyCandidate = prismaRuntime.sql`(BINARY r.unitKind = 'money' OR r.reservedMoney IS NOT NULL
-  OR r.actualMoney IS NOT NULL OR r.moneyCurrency IS NOT NULL
-  OR r.unitKind IS NULL OR BINARY r.unitKind NOT IN ('tokens', 'calls', 'money'))`;
+  AND r."dispatchState" = 'not_dispatched' AND r."actualMoney" IS NULL
+  AND (a.id IS NULL OR a.state = 'cancelled')
+  AND EXISTS (SELECT 1 FROM ai_budget_ledger_entries e WHERE e."reservationId" = r.id
+    AND e."scopeId" = r."scopeId" AND e."scopeKind" = r."scopeKind"
+    AND (e."tenantId" IS NOT DISTINCT FROM r."tenantId") AND e.kind = 'release'
+    AND e."inputTokens" IS NULL AND e."outputTokens" IS NULL AND e.calls IS NULL
+    AND e."moneyAmount" IS NULL AND e."moneyCurrency" IS NULL
+    AND e."evidenceHash" IS NULL AND e.reason IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM ai_budget_ledger_entries e WHERE e."reservationId" = r.id
+    AND e.kind IN ('dispatch', 'unknown', 'settle', 'reconcile'))`;
+const moneyCandidate = prismaRuntime.sql`(r."unitKind" = 'money' OR r."reservedMoney" IS NOT NULL
+  OR r."actualMoney" IS NOT NULL OR r."moneyCurrency" IS NOT NULL
+  OR r."unitKind" IS NULL OR r."unitKind" NOT IN ('tokens', 'calls', 'money'))`;
 
 function count(value: unknown): bigint {
   if (typeof value === 'bigint' && value >= 0n) return value;
@@ -134,46 +134,46 @@ export async function assertTaskMoneyLimit(tx: Tx, value: TaskMoneyInput): Promi
   // Start with scope and every surviving original anchor, not an INNER JOIN or
   // actor/Task filter: damaged rows would otherwise disappear before counting.
   const integrity = singleRow(await tx.$queryRaw(prismaRuntime.sql`/* task_money_origin */
-    SELECT CAST(COUNT(*) AS CHAR) AS joinedRows, CAST(COUNT(DISTINCT r.id) AS CHAR) AS reservationRows,
+    SELECT CAST(COUNT(*) AS TEXT) AS "joinedRows", CAST(COUNT(DISTINCT r.id) AS TEXT) AS "reservationRows",
       CAST(COALESCE(SUM(CASE WHEN
-        BINARY r.scopeId = BINARY ${bound.scopeId} AND BINARY r.scopeKind = BINARY ${bound.scopeKind}
-        AND (BINARY r.tenantId <=> BINARY ${bound.tenantId}) AND (BINARY r.workspaceId <=> BINARY ${bound.workspaceId})
+        r."scopeId" = ${bound.scopeId} AND r."scopeKind"::text = ${bound.scopeKind.toLowerCase()}
+        AND (r."tenantId" IS NOT DISTINCT FROM ${bound.tenantId}) AND (r."workspaceId" IS NOT DISTINCT FROM ${bound.workspaceId})
         AND u.id IS NOT NULL AND t.id IS NOT NULL AND g.id IS NOT NULL
-        AND BINARY u.scopeId = BINARY r.scopeId AND BINARY t.scopeId = BINARY r.scopeId
-        AND BINARY t.scopeKind = BINARY r.scopeKind AND BINARY g.scopeId = BINARY r.scopeId
-        AND BINARY u.taskId = BINARY t.id AND BINARY g.taskId = BINARY t.id
-        AND BINARY g.runId = BINARY r.runId AND BINARY g.stepId = BINARY r.stepId
-        AND BINARY g.actionId = BINARY r.actionId AND BINARY g.sceneCode = BINARY r.sceneCode
-        AND BINARY t.sceneCode = BINARY r.sceneCode
-        AND BINARY r.actorId = BINARY u.actorId AND BINARY r.actorId = BINARY t.ownerId
-        AND BINARY r.actorId = BINARY g.actorId AND BINARY u.actorKind = BINARY t.ownerKind
-        AND BINARY r.requestId = BINARY g.callId AND BINARY r.idempotencyKey = BINARY g.callId
-        AND BINARY r.configurationHash = BINARY g.configurationHash AND BINARY r.priceVersion = BINARY g.priceVersion
-        AND JSON_TYPE(JSON_EXTRACT(g.configuration, '$.configRevision')) = 'INTEGER'
-        AND r.configRevision > 0 AND r.configRevision = CAST(JSON_UNQUOTE(JSON_EXTRACT(g.configuration, '$.configRevision')) AS UNSIGNED)
-        AND JSON_UNQUOTE(JSON_EXTRACT(g.configuration, '$.serviceMode')) = 'platform_managed'
-        AND BINARY r.billingMode IN ('platform_managed', 'legacy_unknown')
-        AND (a.id IS NULL OR (BINARY a.scopeId = BINARY r.scopeId AND BINARY a.scopeKind = BINARY r.scopeKind
-          AND BINARY a.taskId = BINARY t.id AND BINARY a.invocationId = BINARY g.id
-          AND (BINARY a.tenantId <=> BINARY r.tenantId) AND (BINARY a.workspaceId <=> BINARY r.workspaceId)
-          AND BINARY a.state IN ('reserved', 'dispatched', 'cancelled')))
-        AND BINARY r.unitKind = 'money' AND r.reservedMoney IS NOT NULL AND r.reservedMoney >= 0
-        AND r.reservedTokens IS NULL AND r.reservedCalls IS NULL AND r.actualTokens IS NULL AND r.actualCalls IS NULL
-        AND r.moneyCurrency REGEXP '^[A-Z]{3}$' AND BINARY r.moneyCurrency = BINARY UPPER(r.moneyCurrency)
-        AND ((BINARY r.status = 'reserved' AND BINARY r.dispatchState IN ('not_dispatched', 'dispatched') AND r.actualMoney IS NULL)
-          OR (BINARY r.status = 'pending_reconciliation' AND BINARY r.dispatchState = 'unknown' AND r.actualMoney IS NULL)
-          OR (BINARY r.status = 'settled' AND BINARY r.dispatchState = 'completed' AND r.actualMoney IS NOT NULL
-            AND r.actualMoney >= 0 AND ${settledProof})
-          OR (BINARY r.status = 'released' AND ${releasedProof}))
-        THEN 0 ELSE 1 END), 0) AS CHAR) AS badRows
+        AND u."scopeId" = r."scopeId" AND t."scopeId" = r."scopeId"
+        AND t."scopeKind" = r."scopeKind" AND g."scopeId" = r."scopeId"
+        AND u."taskId" = t.id AND g."taskId" = t.id
+        AND g."runId" = r."runId" AND g."stepId" = r."stepId"
+        AND g."actionId" = r."actionId" AND g."sceneCode" = r."sceneCode"
+        AND t."sceneCode" = r."sceneCode"
+        AND r."actorId" = u."actorId" AND r."actorId" = t."ownerId"
+        AND r."actorId" = g."actorId" AND u."actorKind" = t."ownerKind"
+        AND r."requestId" = g."callId" AND r."idempotencyKey" = g."callId"
+        AND r."configurationHash" = g."configurationHash" AND r."priceVersion" = g."priceVersion"
+        AND jsonb_typeof(g.configuration -> 'configRevision') = 'number'
+        AND r."configRevision" > 0 AND (g.configuration ->> 'configRevision') = (r."configRevision")::text
+        AND (g.configuration ->> 'serviceMode') = 'platform_managed'
+        AND r."billingMode" IN ('platform_managed', 'legacy_unknown')
+        AND (a.id IS NULL OR (a."scopeId" = r."scopeId" AND a."scopeKind" = r."scopeKind"
+          AND a."taskId" = t.id AND a."invocationId" = g.id
+          AND (a."tenantId" IS NOT DISTINCT FROM r."tenantId") AND (a."workspaceId" IS NOT DISTINCT FROM r."workspaceId")
+          AND a.state IN ('reserved', 'dispatched', 'cancelled')))
+        AND r."unitKind" = 'money' AND r."reservedMoney" IS NOT NULL AND r."reservedMoney" >= 0
+        AND r."reservedTokens" IS NULL AND r."reservedCalls" IS NULL AND r."actualTokens" IS NULL AND r."actualCalls" IS NULL
+        AND r."moneyCurrency" ~ '^[A-Z]{3}$' AND r."moneyCurrency" = UPPER(r."moneyCurrency")
+        AND ((r.status = 'reserved' AND r."dispatchState" IN ('not_dispatched', 'dispatched') AND r."actualMoney" IS NULL)
+          OR (r.status = 'pending_reconciliation' AND r."dispatchState" = 'unknown' AND r."actualMoney" IS NULL)
+          OR (r.status = 'settled' AND r."dispatchState" = 'completed' AND r."actualMoney" IS NOT NULL
+            AND r."actualMoney" >= 0 AND ${settledProof})
+          OR (r.status = 'released' AND ${releasedProof}))
+        THEN 0 ELSE 1 END), 0) AS TEXT) AS "badRows"
     FROM ai_budget_reservations r
-    LEFT JOIN ai_runs u ON u.id = r.runId
-    LEFT JOIN ai_tasks t ON t.id = u.taskId
-    LEFT JOIN ai_gateway_invocations g ON g.scopeId = r.scopeId AND g.callId = r.callId
-    LEFT JOIN ai_gateway_accounting_receipts a ON a.reservationId = r.id
-    WHERE ${moneyCandidate} AND (r.scopeId = ${bound.scopeId} OR u.scopeId = ${bound.scopeId}
-      OR t.scopeId = ${bound.scopeId} OR g.scopeId = ${bound.scopeId} OR a.scopeId = ${bound.scopeId}
-      OR (${bound.scopeKind} = 'WORKSPACE' AND r.tenantId = ${bound.tenantId} AND r.workspaceId = ${bound.workspaceId}))`));
+    LEFT JOIN ai_runs u ON u.id = r."runId"
+    LEFT JOIN ai_tasks t ON t.id = u."taskId"
+    LEFT JOIN ai_gateway_invocations g ON g."scopeId" = r."scopeId" AND g."callId" = r."callId"
+    LEFT JOIN ai_gateway_accounting_receipts a ON a."reservationId" = r.id
+    WHERE ${moneyCandidate} AND (r."scopeId" = ${bound.scopeId} OR u."scopeId" = ${bound.scopeId}
+      OR t."scopeId" = ${bound.scopeId} OR g."scopeId" = ${bound.scopeId} OR a."scopeId" = ${bound.scopeId}
+      OR (${bound.scopeKind} = 'WORKSPACE' AND r."tenantId" = ${bound.tenantId} AND r."workspaceId" = ${bound.workspaceId}))`));
   if (count(integrity.joinedRows) !== count(integrity.reservationRows) || count(integrity.badRows) !== 0n)
     throw new BudgetError('UNAVAILABLE');
 
@@ -181,18 +181,18 @@ export async function assertTaskMoneyLimit(tx: Tx, value: TaskMoneyInput): Promi
   // Keep its original scope and release proof in the integrity check above.
   const aggregate = singleRow(await tx.$queryRaw(prismaRuntime.sql`/* task_money_sum */
     WITH original_money AS (
-      SELECT r.moneyCurrency, CASE
-        WHEN BINARY r.status = 'settled' AND ${settledProof} THEN r.actualMoney
-        WHEN BINARY r.status IN ('reserved', 'pending_reconciliation') THEN r.reservedMoney
+      SELECT r."moneyCurrency" AS "moneyCurrency", CASE
+        WHEN r.status = 'settled' AND ${settledProof} THEN r."actualMoney"
+        WHEN r.status IN ('reserved', 'pending_reconciliation') THEN r."reservedMoney"
         ELSE NULL END AS amount
-      FROM ai_budget_reservations r JOIN ai_runs u ON u.id = r.runId
-      LEFT JOIN ai_gateway_accounting_receipts a ON a.reservationId = r.id
-      WHERE r.scopeId = ${bound.scopeId} AND u.taskId = ${bound.taskId} AND ${moneyCandidate}
-        AND NOT (BINARY r.status = 'released' AND ${releasedProof})
+      FROM ai_budget_reservations r JOIN ai_runs u ON u.id = r."runId"
+      LEFT JOIN ai_gateway_accounting_receipts a ON a."reservationId" = r.id
+      WHERE r."scopeId" = ${bound.scopeId} AND u."taskId" = ${bound.taskId} AND ${moneyCandidate}
+        AND NOT (r.status = 'released' AND ${releasedProof})
     )
-    SELECT CAST(COUNT(*) AS CHAR) AS rowCount, CAST(COUNT(amount) AS CHAR) AS amountCount,
-      CAST(COALESCE(SUM(CASE WHEN BINARY moneyCurrency = BINARY ${input.quantity.currency} THEN 0 ELSE 1 END), 0) AS CHAR) AS currencyErrors,
-      SUM(amount) AS usedMoney FROM original_money`));
+    SELECT CAST(COUNT(*) AS TEXT) AS "rowCount", CAST(COUNT(amount) AS TEXT) AS "amountCount",
+      CAST(COALESCE(SUM(CASE WHEN "moneyCurrency" = ${input.quantity.currency} THEN 0 ELSE 1 END), 0) AS TEXT) AS "currencyErrors",
+      SUM(amount) AS "usedMoney" FROM original_money`));
   const rows = count(aggregate.rowCount);
   if (rows !== count(aggregate.amountCount) || count(aggregate.currencyErrors) !== 0n) throw new BudgetError('UNAVAILABLE');
   const used = aggregate.usedMoney === null && rows === 0n ? 0n : moneyAtoms(aggregate.usedMoney);

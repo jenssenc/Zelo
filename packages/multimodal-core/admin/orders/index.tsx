@@ -8,7 +8,7 @@ import { Alert, Button, CorePage, DataTableText, Form, ListSection, QueryState, 
 import { CardBadge, CardFacts, CardSection, DataTableMoney, ListFilterItem, SearchField, Tabs, type ListCard } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import type { ColumnType } from "antd/es/table";
-import { AssignInquiry, DemandShareSchema, OrderDocumentSchema, OrdersPage, type OrderDocument } from "../../src/orders/contracts";
+import { AssignInquiry, PoolShareSchema, OrderDocumentSchema, OrdersPage, type OrderDocument } from "../../src/orders/contracts";
 import { OrderQuoteEditorPage } from "./editor";
 import { OrderDetailPage } from "./detail";
 import { demandUnit, gateLabels, signatureSummary, orderStatus, OrderChoice, OrderFacts, OrderOperationFeedback, destination, kindLabels, noteField, permit, stateLabels, useOrderOperation, useOrdersNavigation } from "./shared";
@@ -104,9 +104,24 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
     })) });
   if (!kind) return <CorePage><Alert type="warning" title="没有这个订单视图" description="请从「询价与合同」重新选择物流企业和业务类型。" /></CorePage>;
 
+  const summaries = new Map(query.data?.inquirySummaries?.map(item => [item.inquiryId, item]));
+  const summaryOf = (record: OrderDocument) => {
+    if (record.kind !== "inquiry" || record.value.state !== "invited") return undefined;
+    const item = summaries.get(record.value.id);
+    return item && item.enterpriseId === enterpriseId && item.enterpriseId === record.value.enterpriseId
+      && item.demandId === record.value.demandId && item.shareId === record.value.shareId ? item : undefined;
+  };
   const inquiryMeta = (record: Extract<OrderDocument, { kind: "inquiry" }>) => {
-    const note = record.value.inquiryEvidence.trim();
-    return { label: record.value.state === "withdrawn" ? "询价已撤回" : note.length > 60 ? note.slice(0, 60) + "…" : note || "客户询价",
+    const item = summaryOf(record);
+    if (item) {
+      const window = item.serviceWindow, time = item.serviceTime;
+      const label = item.lines.map(line => line.title + " " + line.quantity + " " + demandUnit(line.unit)).join("、");
+      const mode = window ? [window.mode === "MULTI_DIRECT" ? "分段直签" : "单主承运",
+        window.modes.map(value => modeLabels[value]).join(" / ")].filter(Boolean).join(" · ") : "";
+      return { label, service: window?.title ?? (time ? "独立服务" : item.shareState === "open" ? "范围待核" : "原份额已关闭"),
+        mode, from: window?.fromAt ?? time?.serviceFrom, until: window?.untilAt ?? time?.serviceUntil };
+    }
+    return { label: record.value.state === "withdrawn" ? "询价已撤回" : "原资料待核",
       service: "", mode: "", from: undefined, until: undefined };
   };
   const openRecord = (record: OrderDocument) => pool
@@ -307,8 +322,18 @@ function OrdersList({ pool = false, direct }: { pool?: boolean; direct?: string 
     { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, record) => <TabularText>{shortAt(record.value.updatedAt)}</TabularText> },
     actionCol,
   ] : kind === "inquiry" ? [
-    { title: "询价说明 / 编号", key: "name", ...columnRole.primary(250), render: (_, record) => record.kind === "inquiry" &&
+    { title: "货物或服务 / 询价编号", key: "name", ...columnRole.primary(250), render: (_, record) => record.kind === "inquiry" &&
       <DataTableText primary={inquiryMeta(record).label} secondary={<ShortCode value={record.value.id} />} /> },
+    { title: "承运范围 / 方式", key: "range", ...columnRole.text(230), render: (_, record) => {
+      if (record.kind !== "inquiry") return "—";
+      const meta = inquiryMeta(record);
+      return meta.service ? <DataTableText primary={meta.service} secondary={meta.mode || undefined} /> : "—";
+    } },
+    { title: "约定服务时段", key: "period", ...columnRole.dateTime(160), render: (_, record) => {
+      if (record.kind !== "inquiry") return "—";
+      const { from, until } = inquiryMeta(record);
+      return from && until ? <DataTableText primary={shortAt(from)} secondary={"至 " + shortAt(until)} /> : "—";
+    } },
     { title: "客户档案", key: "customerRef", ...columnRole.code(144), render: (_, r) => r.kind === "inquiry" && <ShortCode value={r.value.customerPartyId} empty="待关联" /> },
     { title: "需求份额", key: "share", ...columnRole.code(144), render: (_, r) => r.kind === "inquiry" && <ShortCode value={r.value.shareId} /> },
     { title: "询价时间", key: "created", ...columnRole.dateTime(144), render: (_, r) => shortAt(r.value.createdAt) },
@@ -358,8 +383,6 @@ function PoolAccess({ detail = false }: { detail?: boolean }) {
   </CorePage>;
   return detail ? <PoolDetailPage key={params.recordId} /> : <OrdersList pool />;
 }
-const PoolShareSchema = DemandShareSchema.extend({ invitedEnterpriseIds: z.array(z.string().uuid()).optional(), serviceWindow: z.object({ mode: z.enum(["SINGLE_LEAD","MULTI_DIRECT"]),
-  title: z.string(), fromAt: z.string(), untilAt: z.string() }).strict().optional() });
 function shareLabel(share: z.infer<typeof PoolShareSchema>) {
   const window = share.serviceWindow;
   const quantity = share.allocations.map(line => `${line.quantity} ${demandUnit(line.unit)}`).join("、");

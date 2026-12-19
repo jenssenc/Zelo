@@ -7,13 +7,14 @@ import { Alert, Button, CorePage, Form, Input, QueryState, Select, UnsavedChange
 import { FormSection, ListSection, RecordFacts, Table } from "@rental-os/platform-admin/ui";
 import { ConfirmInvoiceBasis, InvoiceBasisPreparationSchema, InvoiceBasisHistorySchema, InvoiceId } from "../../src/invoices/contracts";
 import { InvoiceReceiptSchema } from "../../src/invoices/receipts";
-import { columnRole, shortAt, TabularText } from "../list-ui";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "../operations";
-import { destination, invoicePath, options, permit, useInvoiceNavigation } from "./shared";
+import { ConfirmedChargeSelect } from "../settlements/charge-select";
+import { invoiceChargeRequestDestination } from "./charge-flow";
+import { at, destination, invoicePath, options, permit, useInvoiceNavigation } from "./shared";
 type Values = z.infer<typeof ConfirmInvoiceBasis>;
 export function InvoiceBasisLaunch({ enterpriseId }: { enterpriseId: string }) {
   const [id, setId] = useState(""), { navigate } = useInvoiceNavigation();
-  return <ListSection title="人工核实开票依据"><Input value={id} onChange={event => setId(event.target.value)} placeholder="原实际费用编号" aria-label="原实际费用编号" />
+  return <ListSection title="人工核实开票依据"><ConfirmedChargeSelect enterpriseId={enterpriseId} value={id || undefined} onChange={value => setId(value ?? "")} />
     <Button disabled={!InvoiceId.safeParse(id).success} onClick={() => navigate("invoice-basis", { enterpriseId, recordId: id })}>核对原费用与开票资料</Button></ListSection>;
 }
 export function InvoiceBasisPage() {
@@ -24,9 +25,11 @@ function EnterpriseInvoiceBasisPage() {
 }
 function InvoiceBasisEditor({ enterpriseId, recordId }: { enterpriseId: string; recordId: string }) {
   const { request, queryKey } = useCoreRequest(), { can } = useInvoiceNavigation(), [form] = Form.useForm<Values>(), initialized = useRef(false), operation = useEnterpriseOperation(enterpriseId);
-  const query = useQuery({ queryKey: [...queryKey, "invoice-basis-preparation", enterpriseId, recordId], meta: { liveRefresh: false }, queryFn: async ({ signal }) =>
-    InvoiceBasisPreparationSchema.parse(await request(invoicePath(enterpriseId, `basis/${recordId}/preparation`), { signal })) });
-  const history = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "invoice-basis-history", enterpriseId, recordId], queryFn: async ({ signal }) =>
+  const query = useQuery({ queryKey: [...queryKey, "invoice-basis-preparation", enterpriseId, recordId], meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
+    const value = InvoiceBasisPreparationSchema.parse(await request(invoicePath(enterpriseId, `basis/${recordId}/preparation`), { signal }));
+    if (value.chargeId !== recordId) throw new Error("开票依据与原费用不一致"); return value;
+  } });
+  const history = useQuery({ queryKey: [...queryKey, "invoice-basis-history", enterpriseId, recordId], queryFn: async ({ signal }) =>
     InvoiceBasisHistorySchema.parse(await request(invoicePath(enterpriseId, `basis/${recordId}/history`), { signal })) });
   const unavailable = !query.data || query.isFetching || Boolean(query.error), receipt = operation.receipt ? InvoiceReceiptSchema.parse(operation.receipt) : undefined;
   const editor = useCoreForm({ form, permissions: permit("invoices:review"), disabled: unavailable || !operation.ready || operation.busy || operation.unknown || Boolean(receipt), onSave: async values => {
@@ -41,13 +44,18 @@ function InvoiceBasisEditor({ enterpriseId, recordId }: { enterpriseId: string; 
   useEffect(() => {
     if (initialized.current || unavailable || !query.data) return; const data = query.data;
     // 上一版本只供历史核对；缺失的当前税务身份、票种、渠道不从旧配置或默认值推定。
-    form.setFieldsValue({ serviceName: data.serviceName, unit: data.unit ?? undefined, quantity: data.quantity ?? undefined, eligible: data.amounts, tax: data.tax ?? undefined,
+    form.setFieldsValue({ serviceName: data.serviceName, unit: data.unit ?? undefined, quantity: data.quantity ?? undefined, eligible: data.amounts, tax: data.tax ?? undefined, priceBasis: data.priceBasis ?? undefined,
       header: { currency: "CNY", agencyEvidence: null, seller: { ...data.seller, taxpayerIdentity: data.sellerTaxpayerIdentity ?? undefined, addressAndPhone: "", bankDetails: "" },
         buyer: { ...data.buyer, addressAndPhone: "", bankDetails: "" } } }); editor.markClean(); initialized.current = true;
   }, [query.data, unavailable, operation.receipt]);
   const text = (name: (string | number)[], label: string, required = true, fixed = false) => <Form.Item name={name} label={label} rules={[{ required }]}><Input disabled={locked || fixed} /></Form.Item>;
   const select = (name: (string | number)[], label: string, choices: Record<string, string>, fixed = false) => <Form.Item name={name} label={label} rules={[{ required: true }]}><Select disabled={locked || fixed} options={options(choices)} /></Form.Item>;
   const actions: CoreAdminPageAction<Values>[] = [{ id: "back", kind: "navigate", label: "返回票据", slot: "navigation", to: destination("invoices-enterprise", { enterpriseId }) }];
+  const confirmed = receipt?.invoice.kind === "basis" ? receipt.invoice.value : query.data?.latest;
+  if (!unavailable && confirmed?.enterpriseId === enterpriseId && confirmed.chargeId === recordId && confirmed.basis.direction === "outgoing"
+    && confirmed.sourceFingerprint === query.data?.sourceFingerprint && confirmed.basis.chargeRevision === query.data.chargeRevision)
+    actions.push({ id: "request-from-charge", kind: "navigate", label: "准备本费用开票申请", permissions: permit("invoices:prepare"),
+      disabled: editor.busy || operation.busy || operation.unknown, to: invoiceChargeRequestDestination(enterpriseId, confirmed.chargeId) });
   if (operation.unknown) actions.push({ id: "read-original", kind: "command", label: "核对原提交", execute: async () => { const result = await operation.reconcile(); editor.markClean(); return result; } });
   else if (!receipt) actions.push({ id: "confirm", kind: "command", label: "确认开票依据", emphasis: "primary", permissions: permit("invoices:review"), disabled: locked,
     confirmation: { default: "确认已按真实费用和税务资料核实全部开票依据？本次会保留不可变确认版本。" }, execute: async () => editor.submit(await form.validateFields()) });
@@ -66,6 +74,7 @@ function InvoiceBasisEditor({ enterpriseId, recordId }: { enterpriseId: string; 
       <FormSection title="已核实业务与税目">{text(["serviceName"], "实际服务名称")}{text(["unit"], "原计量单位", true, query.data?.unit !== null)}{text(["quantity"], "原计费量", true, query.data?.quantity !== null)}
         {text(["tax", "category"], "税收分类", true, Boolean(query.data?.tax))}{select(["tax", "treatment"], "计税属性", { standard: "普通计税", exempt: "免税", external_only: "特殊方式，人工核实" }, Boolean(query.data?.tax))}
         {text(["tax", "rate"], "税率小数（免税或特殊方式留空）", false, Boolean(query.data?.tax))}{select(["tax", "rounding"], "税额舍入", { half_up: "四舍五入", half_even: "五成双", up: "向上进位", down: "向下截取" }, Boolean(query.data?.tax))}
+        {select(["priceBasis"], "原计价税基", { exclusive: "未税计价，加计税额", inclusive: "含税计价，反算未税额" }, Boolean(query.data?.priceBasis))}
         {text(["eligible", "net"], "本次已具备开票依据未税额（两位小数）")}{text(["eligible", "tax"], "税额（两位小数）")}{text(["eligible", "gross"], "含税额（两位小数）")}
       </FormSection>
       <FormSection title="实际票种与官方渠道">{select(["header", "invoiceType"], "票种", { digital_special: "数字化电子专用发票", digital_ordinary: "数字化电子普通发票", other_legal: "其他合法票种" })}
@@ -78,13 +87,11 @@ function InvoiceBasisEditor({ enterpriseId, recordId }: { enterpriseId: string; 
       </FormSection>)}
       <FormSection title="原始资料核实依据"><Form.Item name="evidence" label="核实资料与说明" rules={[{ required: true }, { max: 2000 }]}><Input.TextArea disabled={locked} maxLength={2000} /></Form.Item></FormSection>
       <ListSection title="不可变确认历史"><QueryState loading={history.isPending} error={history.error} onRetry={() => history.refetch({ throwOnError: true })}>
-        <Table rowKey="id" pagination={false} dataSource={history.error ? [] : history.data ?? []} columns={[
-          { title: "版本", dataIndex: "version", ...columnRole.compact(80), render: value => <TabularText>{`v${value}`}</TabularText> },
-          { title: "确认时间", dataIndex: "createdAt", ...columnRole.dateTime(148), render: value => <TabularText>{shortAt(value)}</TabularText> },
-          { title: "开票依据", key: "basis", ...columnRole.primary(320), render: (_, row) => <RecordFacts items={[{ key: "parties", label: "销购双方", value: `${row.basis.header.seller.legalName} → ${row.basis.header.buyer.legalName}` },
+        <Table rowKey="id" pagination={false} dataSource={history.error ? [] : history.data ?? []} columns={[{ title: "版本", dataIndex: "version" }, { title: "确认时间", dataIndex: "createdAt", render: at },
+          { title: "开票依据", key: "basis", render: (_, row) => <RecordFacts items={[{ key: "parties", label: "销购双方", value: `${row.basis.header.seller.legalName} → ${row.basis.header.buyer.legalName}` },
+            { key: "price-basis", label: "原计价税基", value: row.basis.priceBasis === "inclusive" ? "含税计价" : row.basis.priceBasis === "exclusive" ? "未税计价" : "历史未保存，待核实" },
             { key: "taxpayers", label: "双方纳税身份", value: `${row.basis.header.seller.taxpayerIdentity} / ${row.basis.header.buyer.taxpayerIdentity}` },
-            { key: "channel", label: "票种与渠道", value: `${row.basis.header.invoiceType} · ${row.basis.header.channel}` }, { key: "amount", label: "可开含税额", value: `${row.basis.eligible.gross} 元` }, { key: "evidence", label: "核实依据", value: row.basis.evidence }]} /> }
-        ]} />
+            { key: "channel", label: "票种与渠道", value: `${row.basis.header.invoiceType} · ${row.basis.header.channel}` }, { key: "amount", label: "可开含税额", value: `${row.basis.eligible.gross} 元` }, { key: "evidence", label: "核实依据", value: row.basis.evidence }]} />}]} />
       </QueryState></ListSection>
     </CorePage></Form>;
 }

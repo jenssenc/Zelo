@@ -1,6 +1,7 @@
 /** 原企业事务内的付款账和权威来源；渠道接点只读规范化已验结果，不在事务中发送资金请求。 */
 import type { PaymentAllocationPlan, PaymentChannel, PaymentContract, PaymentItem, PaymentMerchant, PaymentObservation, PaymentOrder, PaymentQuery, PaymentResultFact, AllocationReversal } from "./contracts";
 import type { SettlementAccess, SettlementStore } from "../ports";
+import type { SettlementReadScope } from "../list-scope/contracts";
 export interface PaymentOrderRepository {
   orders(enterpriseId: string, query: PaymentQuery): Promise<{ rows: PaymentOrder[]; total: number }>;
   order(enterpriseId: string, id: string): Promise<PaymentOrder | undefined>;
@@ -13,7 +14,8 @@ export interface PaymentOrderRepository {
   observations(enterpriseId: string, orderId: string): Promise<PaymentObservation[]>;
   observationBySource(sourceKey: string): Promise<PaymentObservation | undefined>;
   appendObservation(value: PaymentObservation): Promise<void>;
-  plans(enterpriseId: string, query: PaymentQuery): Promise<{ rows: PaymentAllocationPlan[]; total: number }>;
+  /** 普通财务入口必须传同事务完整范围；省略仅供已核整企业权限的内部监管聚合。 */
+  plans(enterpriseId: string, query: PaymentQuery, scope?: SettlementReadScope): Promise<{ rows: PaymentAllocationPlan[]; total: number }>;
   plan(enterpriseId: string, id: string): Promise<PaymentAllocationPlan | undefined>;
   movementPlans(enterpriseId: string, movementId: string): Promise<PaymentAllocationPlan[]>;
   debtPlans(enterpriseId: string, chargeId: string): Promise<PaymentAllocationPlan[]>;

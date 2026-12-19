@@ -1,19 +1,19 @@
 /** 租户客户、会员和企业基础应用的单源组合。
  * 同一客户主档/状态写入者供给注册、治理、会员与企业政策；不建立账号、分配Core或改变历史账。 */
 import type { Prisma } from "@prisma/client";
-import { SharedCustomerRepository } from "./mysql-customer-master";
-import { CustomerOperationsRepository } from "./mysql-customer-operations";
-import { CustomerRegistrationService } from "./mysql-customer-registration";
-import { CustomerOperationsService } from "./mysql-customer-governance";
-import { CustomerMergeService } from "./mysql-customer-merge";
-import { CustomerCorporateService } from "./mysql-customer-corporate";
-import { CustomerCorporateSettlementService } from "./mysql-customer-corporate-settlement";
-import { MembershipService } from "./mysql-membership";
-import { EnterprisePortalService } from "./mysql-enterprise-portal";
-import { EnterpriseAccessService } from "./mysql-enterprise-access";
-import { EnterpriseCommandService } from "./mysql-enterprise-command";
-import { EnterprisePolicyService } from "./mysql-enterprise-policy";
-import { CustomerAvatarService } from "./mysql-customer-avatar";
+import { SharedCustomerRepository } from "./postgres-customer-master";
+import { CustomerOperationsRepository } from "./postgres-customer-operations";
+import { CustomerRegistrationService } from "./postgres-customer-registration";
+import { CustomerOperationsService } from "./postgres-customer-governance";
+import { CustomerMergeService } from "./postgres-customer-merge";
+import { CustomerCorporateService } from "./postgres-customer-corporate";
+import { CustomerCorporateSettlementService } from "./postgres-customer-corporate-settlement";
+import { MembershipService } from "./postgres-membership";
+import { EnterprisePortalService } from "./postgres-enterprise-portal";
+import { EnterpriseAccessService } from "./postgres-enterprise-access";
+import { EnterpriseCommandService } from "./postgres-enterprise-command";
+import { EnterprisePolicyService } from "./postgres-enterprise-policy";
+import { CustomerAvatarService } from "./postgres-customer-avatar";
 
 export type RentalCustomerApplicationDatabase = ConstructorParameters<typeof SharedCustomerRepository>[0]
   & ConstructorParameters<typeof CustomerOperationsRepository>[0]

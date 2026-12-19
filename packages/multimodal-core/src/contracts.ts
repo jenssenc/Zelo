@@ -1,7 +1,16 @@
 /** 多式联运主体入驻合同。企业属于现有市级租户，不创建租户、公共账号或资金账户。 */
+import { ProcurementReceivableReceipt } from "./settlements/procurement-receivables/contracts";
+import { AdditionalChargeReceipt } from "./settlements/additional-charge-bases/contracts";
 import { z } from "zod";
+import { PlanEtaReceipt } from "./optimization/eta-contracts";
+import type { OptimizationPermission } from "./optimization/contracts";
+import { CarrierReceipt, type CarrierPermission } from "./integrations/carriers/contracts";
+import { PaymentIntegrationReceipt, type PaymentIntegrationPermission } from "./integrations/payments/contracts";
+import { MerchantVerificationReceipt } from "./integrations/merchant-verification/contracts";
 import { PublishingReceipt, type PublishingPermission } from "./communications/publishing/contracts";
 import { SupportReplyDraftReceipt } from "./communications/support-drafts/contracts";
+import { SmsReceipt } from "./communications/delivery/contracts";
+import { BindingReceipt } from "./knowledge-bindings/contracts";
 import { PortalReceipt, type PortalPermission } from "./portal/contracts";
 import { ProfileReceipt, type ProfilePermission } from "./customer-profile/contracts";
 import { PartySchema, QualificationSchema, AccountSchema, CustomerMemberSchema } from "./directory-contracts";
@@ -21,14 +30,25 @@ import { InvoiceResultSchema, type InvoicePermission } from "./invoices/contract
 import { ReportingResultSchema, type ReportingPermission } from "./reporting/contracts";
 import { ContainerReceiptSchema } from "./handovers/containers/contracts";
 import { OperationsCaseDraftReceipt } from "./reporting/operations-cases/contracts";
+import { RefundApplicationReceiptView } from "./settlements/refund-applications/contracts";
+import { PrepaidReceipt } from "./settlements/prepaid-balances/contracts";
+import { StatementDisputePublicReceipt } from "./settlements/statement-disputes/contracts";
+import { ExceptionsReceiptSchema, type ExceptionPermission } from "./exceptions/contracts";
+import { ClaimAccountingReceipt } from "./settlements/claim-accounting/contracts";
+import { TransportEventDraftReceipt } from "./waybills/event-drafts/contracts";
+import { CarrierConnectionScopeReceipt } from "./integrations/carrier-webhook-management/connection-scopes/contracts";
+import { DirectCostBasisReceipt } from "./settlements/direct-cost-basis/contracts";
+import { RefundChangeApprovalReceipt } from "./settlements/refund-change-approvals/contracts";
+import { RevenueStageApprovalReceipt } from "./settlements/revenue-stage-approvals/contracts";
+import { QuoteNegotiationReceipt } from "./quote-negotiation/contracts";
+import { RefundFollowupReceipt } from "./settlements/refund-followups/contracts";
+import { InvoiceRequestSplitReceipt } from "./invoices/request-splits/contracts";
 export * from "./enterprise-contracts";
 export * from "./directory-contracts";
 
 export const MULTIMODAL_CORE_ID = "multimodal";
 export const MULTIMODAL_CORE_VERSION = "0.1.0";
-export const MULTIMODAL_DATA_VERSION = "0.1.29";
-/** 完整030结构保留原业务约束，并使实际MySQL检查表达式可由公共观察核定。 */
-export const MULTIMODAL_DATA_READABLE = { minInclusive: "0.1.29", maxExclusive: "0.1.30" } as const;
+export { MULTIMODAL_DATA_VERSION, MULTIMODAL_DATA_READABLE } from "./data-contracts";
 export const SubmitEnterprise = EnterpriseFields.extend({ operationId: Id }).strict();
 export const ResubmitEnterprise = SubmitEnterprise.extend({ expectedRevision: Revision }).strict();
 export const ReviewEnterprise = z.object({ operationId: Id, expectedRevision: Revision,
@@ -57,15 +77,27 @@ export const ReceiptLookup = z.discriminatedUnion("status", [
   z.object({ status: z.literal("recorded"), receipt: ReceiptSchema }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()
 ]);
+/** 通用原号展示只去除内部办理人/请求指纹；人工范围仍由该域当前权限与批准来源核验。 */
+export const CarrierConnectionScopePublicReceipt = CarrierConnectionScopeReceipt.omit({ actorId: true, fingerprint: true });
 /** 公共节点没有企业；只在统一查询外层接入领域收据，不削弱原企业收据的主体要求。 */
-export const OperationReceiptLookup = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("recorded"), receipt: z.union([ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, ProjectPlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema, ProfileReceipt, PortalReceipt, PublishingReceipt, SupportReplyDraftReceipt, OperationsCaseDraftReceipt]) }).strict(),
+const operationReceiptSchemas: readonly [
+  typeof CarrierReceipt, typeof PaymentIntegrationReceipt, typeof MerchantVerificationReceipt, typeof ReceiptSchema,
+  typeof TransportReceiptSchema, typeof SafetyReceiptSchema, typeof CommunicationReceipt, typeof OrdersReceiptSchema,
+  typeof PlansReceiptSchema, typeof ProjectPlansReceiptSchema, typeof WaybillReceiptSchema, typeof HandoversReceiptSchema,
+  typeof ContainerReceiptSchema, typeof ProfileReceipt, typeof PortalReceipt, typeof PublishingReceipt,
+  typeof SupportReplyDraftReceipt, typeof OperationsCaseDraftReceipt, typeof RefundApplicationReceiptView, typeof PrepaidReceipt,
+  typeof SmsReceipt, typeof BindingReceipt, typeof StatementDisputePublicReceipt, typeof ExceptionsReceiptSchema,
+  typeof ClaimAccountingReceipt, typeof TransportEventDraftReceipt, typeof CarrierConnectionScopePublicReceipt, typeof InvoiceRequestSplitReceipt, typeof DirectCostBasisReceipt, typeof RefundFollowupReceipt, typeof ProcurementReceivableReceipt, typeof AdditionalChargeReceipt, typeof RefundChangeApprovalReceipt, typeof QuoteNegotiationReceipt, typeof RevenueStageApprovalReceipt, typeof PlanEtaReceipt
+] = [CarrierReceipt, PaymentIntegrationReceipt, MerchantVerificationReceipt, ReceiptSchema, TransportReceiptSchema, SafetyReceiptSchema, CommunicationReceipt, OrdersReceiptSchema, PlansReceiptSchema, ProjectPlansReceiptSchema, WaybillReceiptSchema, HandoversReceiptSchema, ContainerReceiptSchema, ProfileReceipt, PortalReceipt, PublishingReceipt, SupportReplyDraftReceipt, OperationsCaseDraftReceipt, RefundApplicationReceiptView, PrepaidReceipt, SmsReceipt, BindingReceipt, StatementDisputePublicReceipt, ExceptionsReceiptSchema, ClaimAccountingReceipt, TransportEventDraftReceipt, CarrierConnectionScopePublicReceipt, InvoiceRequestSplitReceipt, DirectCostBasisReceipt, RefundFollowupReceipt, ProcurementReceivableReceipt, AdditionalChargeReceipt, RefundChangeApprovalReceipt, QuoteNegotiationReceipt, RevenueStageApprovalReceipt, PlanEtaReceipt];
+type OperationReceipt = z.infer<(typeof operationReceiptSchemas)[number]>;
+export const OperationReceiptLookup: z.ZodType<{ status: "recorded"; receipt: OperationReceipt } | { status: "unavailable" }, z.ZodTypeDef, unknown> = z.discriminatedUnion("status", [
+   z.object({ status: z.literal("recorded"), receipt: z.union(operationReceiptSchemas) }).strict(),
   z.object({ status: z.literal("unavailable") }).strict()
 ]);
 export type Permission = "enterprise:read" | "enterprise:submit" | "onboarding:review" | "onboarding:activate" | "onboarding:suspend"
   | "members:read" | "members:manage" | "parties:read" | "parties:manage" | "qualifications:read" | "qualifications:manage"
   | "accounts:read" | "accounts:manage" | "customer-members:read" | "customer-members:manage" | "operations:read" | "platform-operations:read"
-  | TransportPermission | BillingPermission | ResourceSafetyPermission | CommunicationPermission | BenefitsPermission | OrderPermission | PlanPermission | WaybillPermission | HandoverPermission | SettlementPermission | InvoicePermission | ReportingPermission | ProfilePermission | PortalPermission | PublishingPermission;
+  | CarrierPermission | PaymentIntegrationPermission | TransportPermission | BillingPermission | ResourceSafetyPermission | CommunicationPermission | BenefitsPermission | OrderPermission | PlanPermission | WaybillPermission | HandoverPermission | SettlementPermission | InvoicePermission | ReportingPermission | ProfilePermission | PortalPermission | PublishingPermission | ExceptionPermission | OptimizationPermission;
 export class MultimodalError extends Error {
   constructor(readonly code: "denied" | "not_found" | "revision_conflict" | "state_conflict" | "operation_conflict", message: string) { super(message); }
 }

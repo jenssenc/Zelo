@@ -140,6 +140,8 @@ export function createPublicAiWorkCenterRequests(dependencies: Dependencies): Wo
         createTask: () => createTask(true),
         taskCreation: () => createTask(false),
         snapshot: () => results.snapshot({ taskId: command.taskId, runId: command.runId }),
+        diagnostics: async () => { throw denied(); },
+        preparation: async () => { throw denied(); },
         start: () => start(false),
         reconcile: () => start(true),
         result: () => results.result({ taskId: command.taskId, resultId: command.resultId }),

@@ -1,7 +1,27 @@
-/** 货主财务导航消费原本人订单投影；只给出业务定位，不复制费用、客户授权或操作账。 */
-import { ClientError, type ClientItem, type ClientRoute } from "@rental-os/platform-client-contracts";
+/** 货主办理导航消费同次本人订单投影；只给出业务定位，不复制费用、客户授权或操作账。 */
+import { ClientError, type ClientItem, type ClientRoute, type ClientScope } from "@rental-os/platform-client-contracts";
 import type { OrdersClientRequest } from "./orders/client";
-import { CustomerOrdersPage } from "./orders/projections";
+import { CustomerOrdersPage, type CustomerOrderSchema } from "./orders/projections";
+import { EXCEPTIONS_CLIENT_ROUTES } from "./exceptions/client";
+import { isCustomerTransportTaskPath } from "./orders/customer-transport/task-contracts";
+
+/** 供原订单读取器在同次投影上装配；目标页仍各自复核本人及业务权限。 */
+export function customerOrderItems(order: ReturnType<typeof CustomerOrderSchema.parse>, scope: ClientScope): ClientItem[] {
+  if (scope.principal.audience !== "client") throw new ClientError("denied");
+  if (order.tenantId !== scope.principal.tenantId || order.customerUserId !== scope.principal.subjectId)
+    throw new ClientError("unavailable");
+  const params = { enterpriseId: order.enterpriseId, customerId: order.customerId, businessKind: order.kind, businessId: order.id };
+  const items: ClientItem[] = [
+    { id: "order-finance", title: "本单费用、付款与账单", destination: { routeId: "finance-business", params } },
+    { id: "order-invoices", title: "本单发票与开票申请", destination: { routeId: "finance-invoices", params } }
+  ];
+  if (order.kind === "transport") items.push(
+    { id: "cargo-tracking", title: "查看本单货物轨迹", destination: { routeId: "transport-tracking", params: { orderId: order.id } } },
+    { id: "transport-exceptions", title: "办理本合同签收与异常", destination: { routeId: EXCEPTIONS_CLIENT_ROUTES.workspace, params: { id: order.id } } },
+    { id: "transport-fulfillment", title: "查看本合同履约数量", destination: { routeId: EXCEPTIONS_CLIENT_ROUTES.fulfillment, params: { id: order.id } } }
+  );
+  return items;
+}
 
 export function createCustomerFinanceHub(http: OrdersClientRequest): ClientRoute {
   return { id: "customer-finance", label: { "zh-CN": "账务中心", "en-US": "Billing centre" }, navigation: true,
@@ -17,7 +37,9 @@ export function createCustomerFinanceHub(http: OrdersClientRequest): ClientRoute
         if (record.kind !== "order" || record.value.tenantId !== scope.principal.tenantId
           || record.value.customerUserId !== scope.principal.subjectId) throw new ClientError("unavailable");
         const order = record.value, params = { enterpriseId: order.enterpriseId, customerId: order.customerId, businessKind: order.kind, businessId: order.id };
-        items.push({ id: `${order.id}:finance`, title: `${order.internalNumber} · 费用与账单`,
+        items.push({ id: `${order.id}:order`, title: `${order.internalNumber} · 合同与履约`,
+          destination: { routeId: "transport-order", params: { id: order.id } } },
+        { id: `${order.id}:finance`, title: `${order.internalNumber} · 费用与账单`,
           detail: order.acceptedQuote?.seller.legalName, destination: { routeId: "finance-business", params } },
         { id: `${order.id}:invoices`, title: `${order.internalNumber} · 发票与申请`, destination: { routeId: "finance-invoices", params } });
       }
@@ -30,19 +52,25 @@ export function createCustomerFinanceHub(http: OrdersClientRequest): ClientRoute
 /** 浏览器仅允许已登记客户入口；企业/客户参数仍由服务端逐业务复权。 */
 export function isMultimodalCustomerPath(path: string, method: "get" | "post") {
   if (/[?#\\\s]/u.test(path) || path.includes("..")) return false;
+  if (/^\/my\/transport\/tasks(?:\/|$)/iu.test(path)) return isCustomerTransportTaskPath(path, method);
   if (path.startsWith("/my/transport/")) return true;
   const id = "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}",
     customer = `/enterprises/${id}/customers/${id}`;
-  const messages = method === "get" ? ["inbox", `inbox/${id}`, "subscriptions", "support", `support/${id}`, "support-subjects", "support-subject", `(?:inbox|subscription|support)-operations/${id}`, "report-subscriptions", "report-subscription-catalog", `report-subscriptions/${id}`, "news-subscription", `publishing-operations/${id}`]
+  const messages = method === "get" ? ["inbox", `inbox/${id}`, `inbox/${id}/work-items`, "subscriptions", "support", `support/${id}`, "support-subjects", "support-subject", `(?:inbox|subscription|support)-operations/${id}`, "report-subscriptions", "report-subscription-catalog", `report-subscriptions/${id}`, "report-subscription-controls", `report-subscription-controls/${id}`, `report-subscriptions/${id}/deliveries`, "news-subscription", "news-subscription-control", `publishing-operations/${id}`]
     : ["inbox/state", "subscriptions", "support", `support/${id}/responses`, "report-subscription-drafts", `report-subscriptions/${id}/actions`, "news-subscription"];
   if (messages.some(suffix => new RegExp(`^/my/messages/${suffix}$`, "u").test(path))) return true;
-  const portal = method === "get" ? ["content", `content/${id}`, `content/${id}/comments`, `content/${id}/versions/[1-9][0-9]*/target`, "categories", "preferences", `records/(?:comment|report|cooperation)(?:/${id})?`, `cooperation/${id}/progress`, `operations/${id}`]
+  const portal = method === "get" ? ["content", `content/${id}`, `content/${id}/comments`, `content/${id}/versions/(?:0|[1-9][0-9]*)/target`, "categories", "preferences", `records/(?:comment|report|cooperation)(?:/${id})?`, `cooperation/${id}/progress`, `operations/${id}`]
     : ["preferences", "reads", "comments", `comments/${id}/withdraw`, "reports", "cooperation", `cooperation/${id}`];
   if (portal.some(suffix => new RegExp(`^/my/portal/${suffix}$`, "u").test(path))) return true;
   const reads = ["finance", `finance/statements/${id}(?:/export)?`, `finance/movements/${id}`, `finance/operations/${id}`, `finance/payments/${id}`,
+    "finance/prepaid-balances", "finance/prepaid-balances/surplus", `finance/prepaid-balances/operations/${id}`, `finance/prepaid-balances/records/${id}(?:/history)?`,
+    "finance/refund-applications", `finance/refund-applications/drafts/${id}`, `finance/refund-applications/operations/${id}`, `finance/refund-applications/${id}`,
     "invoices", "invoices/options", `invoices/(?:requests|books)/${id}`, `invoices/books/${id}/files/[A-Za-z0-9._~%-]+`, `invoices/operations/${id}`,
-    "benefits/(?:offers|coupons|points)", `benefits/operations/${id}`];
-  const writes = ["finance/(?:transfers|refund-drafts|payments)", `finance/payments/${id}/confirmation`, `finance/statements/${id}/(?:confirmation|dispute)`, "invoices/requests", `invoices/books/${id}/downloads`];
+    "benefits/(?:offers|coupons|points)", `benefits/operations/${id}`, `benefits/reservations/${id}/returns`];
+  const writes = ["finance/(?:transfers|refund-drafts|payments)", `finance/payments/${id}/confirmation`, `finance/statements/${id}/(?:confirmation|dispute)`,
+    "finance/prepaid-balances", "finance/prepaid-balances/refund-drafts", `finance/prepaid-balances/${id}/(?:confirm|cancel)`,
+    "finance/refund-applications", "finance/refund-applications/preview", `finance/refund-applications/${id}/withdraw`,
+    "invoices/requests", `invoices/requests/${id}/(?:revision|decision)`, `invoices/books/${id}/downloads`];
   const profile = method === "get" ? ["address-books", "addresses", `addresses/${id}`, `address-operations/${id}`, "account", `account-operations/${id}`]
     : ["addresses", "address-actions", "account"];
   if (profile.some(suffix => new RegExp(`^/my/profile/${suffix}$`, "u").test(path))) return true;

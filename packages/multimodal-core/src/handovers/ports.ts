@@ -4,9 +4,13 @@ import type { ExecutionRequest } from "../service";
 import type { WaybillsAccess, WaybillsStore } from "../waybills/ports";
 import type { Handover, HandoverPermission, HandoverRecord, HandoverRecordKind, HandoverRecordOf, HandoversQuery, HandoversReceipt } from "./contracts";
 import type { WaybillsWorkflow } from "../waybills/context";
+import type { WaybillLifecycle } from "../waybills/lifecycle";
 import type { MultimodalProjectPlansService } from "../transport-plans/project-service";
+import type { MultimodalTransportPlansService } from "../transport-plans/service";
+import type { HandoverWeighingDocuments } from "./weighing/ports";
+import type { ContainersRepository } from "./containers/ports";
 export type HandoversAccess = WaybillsAccess & { handoverPermissions: readonly HandoverPermission[] };
-export type HandoversStore = WaybillsStore & { handovers: HandoversRepository };
+export type HandoversStore = WaybillsStore & { handovers: HandoversRepository; containers?: Pick<ContainersRepository, "bindings"> };
 export interface HandoversContext { store: HandoversStore; access: HandoversAccess; principal: CorePrincipal }
 export interface HandoversExecution {
   run<Result>(request: Omit<ExecutionRequest, "permission"> & { permission: HandoverPermission }, work: (store: HandoversStore, access: HandoversAccess) => Promise<Result>): Promise<Result>;
@@ -26,11 +30,14 @@ export interface HandoversRepository {
   saveReceipt(receipt: StoredHandoversReceipt): Promise<void>;
 }
 export interface HandoverEvent { tenantId: string; enterpriseId: string; actorEnterpriseId: string; operatorEnterpriseId: string; receiverEnterpriseId: string | null;
-  orderId: string | null; operationId: string; type: "handover_submitted" | "handover_confirmed" | "handover_rejected" | "handover_withdrawn" | "handover_correction_requested" | "handover_correction_rejected" | "handover_correction_withdrawn" | "handover_reversed" | "cargo_quality_recorded" | "station_task_scheduled" | "station_task_updated";
+  orderId: string | null; operationId: string; type: "pickup_handover_correction_requested" | "pickup_handover_correction_rejected" | "pickup_handover_correction_withdrawn" | "pickup_handover_reversed" | "pickup_handover_submitted" | "pickup_handover_confirmed" | "pickup_handover_rejected" | "pickup_handover_withdrawn" | "handover_submitted" | "handover_confirmed" | "handover_rejected" | "handover_withdrawn" | "handover_correction_requested" | "handover_correction_rejected" | "handover_correction_withdrawn" | "handover_reversed" | "cargo_quality_recorded" | "station_task_scheduled" | "station_task_updated";
   record: HandoversReceipt["records"][number]; evidence: string; occurredAt: string }
 export interface HandoversDependencies {
+  weighingDocuments?: HandoverWeighingDocuments;
   waybills?: Pick<WaybillsWorkflow, "basis">;
+  directLoad?: Pick<WaybillLifecycle, "inspectDirectLoadTargetIn" | "loadDirectIn">;
   projects?: Pick<MultimodalProjectPlansService, "execution" | "handovers" | "workflow">;
+  reverseTransport?: Pick<MultimodalTransportPlansService, "reverseExecution">;
   events?: { appendIn(context: HandoversContext, event: HandoverEvent): Promise<void> };
 }
 export function handoversAuditProjection(receipt: StoredHandoversReceipt) {

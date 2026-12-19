@@ -78,13 +78,13 @@ export class AiScopeRepository {
   }
 }
 
-type MysqlScopeRow = Omit<ScopeRow, 'kind'> & { kind: 'platform' | 'tenant' | 'workspace' };
+type PostgresScopeRow = Omit<ScopeRow, 'kind'> & { kind: 'platform' | 'tenant' | 'workspace' };
 type OwnerRow = Pick<Prisma.AiTaskGetPayload<{}>, 'id' | 'scopeId' | 'scopeKind' | 'audience' | 'ownerKind' | 'ownerId' | 'archivedAt'>;
 type PolicyRow = Pick<Prisma.AiTaskActionPolicyGetPayload<{}>, 'taskId' | 'operation' | 'revision' | 'requiredPermissions' | 'expiresAt'>;
 const scopeKinds = { platform: 'PLATFORM', tenant: 'TENANT', workspace: 'WORKSPACE' } as const;
 const audiences = { operator: 'OPERATOR', staff: 'STAFF', client: 'CLIENT', automation: 'AUTOMATION' } as const;
 const actors = { user: 'USER', saas_admin: 'SAAS_ADMIN', customer: 'CUSTOMER', automation: 'AUTOMATION' } as const;
-const scopeRow = (row: MysqlScopeRow | undefined): ScopeRow | null => row
+const scopeRow = (row: PostgresScopeRow | undefined): ScopeRow | null => row
   ? { id: row.id, kind: scopeKinds[row.kind], scopeKey: row.scopeKey, tenantId: row.tenantId, workspaceId: row.workspaceId } : null;
 
 type IdentityPhase = 'first' | 'recheck';
@@ -150,7 +150,7 @@ export function consumeNativeTaskIdentityHandoff(token: object, identities: AiCu
   });
 }
 
-/** Internal MySQL projection selected only by the public tenant Native factory.
+/** Internal PostgreSQL projection selected only by the public tenant Native factory.
  * Owner entry may consume the immediately preceding real identity once. Its
  * exit and both policy identities remain fresh; nothing crosses the host call. */
 export class PublicTenantNativeTaskScopes extends AiScopeRepository {
@@ -185,7 +185,7 @@ export class PublicTenantNativeTaskScopes extends AiScopeRepository {
       throw new AiScopeResolutionError('AI_ACCESS_DENIED');
     const initial = credential === undefined ? await this.current() : this.adjacentIdentity(credential, taskId, operation);
     const columns = initial.columns;
-    type Row = MysqlScopeRow & {
+    type Row = PostgresScopeRow & {
       taskId: string | null; taskScopeId: string | null; taskScopeKind: keyof typeof scopeKinds | null;
       taskAudience: keyof typeof audiences | null; taskOwnerKind: keyof typeof actors | null;
       taskOwnerId: string | null; taskArchivedAt: Date | null;
@@ -193,17 +193,17 @@ export class PublicTenantNativeTaskScopes extends AiScopeRepository {
     let row: Row | undefined;
     try {
       [row] = await this.native.$queryRaw<Row[]>`
-        SELECT s.id, s.kind, s.scopeKey, s.tenantId, s.workspaceId,
-          t.id AS taskId, t.scopeId AS taskScopeId, t.scopeKind AS taskScopeKind,
-          t.audience AS taskAudience, t.ownerKind AS taskOwnerKind, t.ownerId AS taskOwnerId, t.archivedAt AS taskArchivedAt
-        FROM ai_scopes s LEFT JOIN ai_tasks t ON t.scopeId = s.id AND t.scopeKind = s.kind
-          AND t.id = ${taskId} AND t.archivedAt IS NULL
-          AND t.scopeKind = ${access.scope.kind.toLowerCase()} AND t.audience = ${access.audience.toLowerCase()}
-          AND t.ownerKind = ${access.actorKind.toLowerCase()} AND t.ownerId = ${access.actorId}
-          AND s.kind = ${access.scope.kind.toLowerCase()} AND s.scopeKey = ${access.scope.scopeKey}
-          AND s.tenantId <=> ${access.scope.tenantId} AND s.workspaceId <=> ${access.scope.workspaceId}
-        WHERE s.kind = ${columns.kind.toLowerCase()} AND s.scopeKey = ${columns.scopeKey}
-          AND s.tenantId <=> ${columns.tenantId} AND s.workspaceId <=> ${columns.workspaceId}
+        SELECT s.id, s.kind::text AS kind, s."scopeKey" AS "scopeKey", s."tenantId" AS "tenantId", s."workspaceId" AS "workspaceId",
+          t.id AS "taskId", t."scopeId" AS "taskScopeId", t."scopeKind"::text AS "taskScopeKind",
+          t.audience::text AS "taskAudience", t."ownerKind"::text AS "taskOwnerKind", t."ownerId" AS "taskOwnerId", t."archivedAt" AS "taskArchivedAt"
+        FROM ai_scopes s LEFT JOIN ai_tasks t ON t."scopeId" = s.id AND t."scopeKind" = s.kind
+          AND t.id = ${taskId} AND t."archivedAt" IS NULL
+          AND t."scopeKind"::text = ${access.scope.kind.toLowerCase()} AND t.audience::text = ${access.audience.toLowerCase()}
+          AND t."ownerKind"::text = ${access.actorKind.toLowerCase()} AND t."ownerId" = ${access.actorId}
+          AND s.kind::text = ${access.scope.kind.toLowerCase()} AND s."scopeKey" = ${access.scope.scopeKey}
+          AND s."tenantId" IS NOT DISTINCT FROM ${access.scope.tenantId} AND s."workspaceId" IS NOT DISTINCT FROM ${access.scope.workspaceId}
+        WHERE s.kind::text = ${columns.kind.toLowerCase()} AND s."scopeKey" = ${columns.scopeKey}
+          AND s."tenantId" IS NOT DISTINCT FROM ${columns.tenantId} AND s."workspaceId" IS NOT DISTINCT FROM ${columns.workspaceId}
         LIMIT 1`;
     } catch { throw new AiScopeResolutionError('AI_STORAGE_UNAVAILABLE'); }
     const current = await this.finishCurrent(initial, scopeRow(row));
@@ -216,18 +216,18 @@ export class PublicTenantNativeTaskScopes extends AiScopeRepository {
   }
   async resolveTaskActionPolicy(taskId: string, operation: AiTaskRepositoryOperation) {
     const initial = await this.current(), columns = initial.columns;
-    type Row = MysqlScopeRow & { policyTaskId: string | null; policyOperation: string | null;
+    type Row = PostgresScopeRow & { policyTaskId: string | null; policyOperation: string | null;
       policyRevision: number | bigint | null; policyPermissions: Prisma.JsonValue; policyExpiresAt: Date | null };
     let row: Row | undefined;
     try {
       [row] = await this.native.$queryRaw<Row[]>`
-        SELECT s.id, s.kind, s.scopeKey, s.tenantId, s.workspaceId,
-          p.taskId AS policyTaskId, p.operation AS policyOperation, p.revision AS policyRevision,
-          p.requiredPermissions AS policyPermissions, p.expiresAt AS policyExpiresAt
-        FROM ai_scopes s LEFT JOIN ai_task_action_policies p ON p.scopeId = s.id
-          AND p.taskId = ${taskId} AND p.operation = ${operation}
-        WHERE s.kind = ${columns.kind.toLowerCase()} AND s.scopeKey = ${columns.scopeKey}
-          AND s.tenantId <=> ${columns.tenantId} AND s.workspaceId <=> ${columns.workspaceId}
+        SELECT s.id, s.kind::text AS kind, s."scopeKey" AS "scopeKey", s."tenantId" AS "tenantId", s."workspaceId" AS "workspaceId",
+          p."taskId" AS "policyTaskId", p.operation AS "policyOperation", p.revision AS "policyRevision",
+          p."requiredPermissions" AS "policyPermissions", p."expiresAt" AS "policyExpiresAt"
+        FROM ai_scopes s LEFT JOIN ai_task_action_policies p ON p."scopeId" = s.id
+          AND p."taskId" = ${taskId} AND p.operation = ${operation}
+        WHERE s.kind::text = ${columns.kind.toLowerCase()} AND s."scopeKey" = ${columns.scopeKey}
+          AND s."tenantId" IS NOT DISTINCT FROM ${columns.tenantId} AND s."workspaceId" IS NOT DISTINCT FROM ${columns.workspaceId}
         LIMIT 1`;
     } catch { throw new AiTaskRepositoryError('AI_STORAGE_UNAVAILABLE'); }
     const current = await this.finishCurrent(initial, scopeRow(row));
@@ -235,10 +235,9 @@ export class PublicTenantNativeTaskScopes extends AiScopeRepository {
     // policy remains null; it must not turn a missing canonical scope into null.
     const policy: PolicyRow | null = row?.policyTaskId === null || !row ? null : {
       taskId: row.policyTaskId, operation: row.policyOperation!,
-      // Prisma raw MySQL returns unsigned INT as bigint; restore the exact
-      // original Int projection, without coercing JSON/string revisions.
+      // Restore exact positive integer projection without coercing JSON/string revisions.
       revision: typeof row.policyRevision === 'bigint'
-        ? row.policyRevision >= 0n && row.policyRevision <= 4294967295n ? Number(row.policyRevision) : NaN
+        ? row.policyRevision >= 0n && row.policyRevision <= 2147483647n ? Number(row.policyRevision) : NaN
         : row.policyRevision!,
       requiredPermissions: row.policyPermissions, expiresAt: row.policyExpiresAt!
     };
