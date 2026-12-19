@@ -86,12 +86,17 @@ const encode = value => JSON.stringify(value, null, 2) + '\n';
 function generated(file, value) { write(file, encode(value)); }
 const offline = { DATABASE_URL: 'postgresql://offline:offline@127.0.0.1:1/zelo_build', PRISMA_SKIP_POSTINSTALL_GENERATE: 'true' };
 
-async function ensureClient(mode) {
+async function ensureClient(mode, options = {}) {
   const host = mode === 'platform' ? 'platform-api' : 'rental-api';
-  const input = path.join(root, 'apps', host, 'prisma-development-schema/schema.prisma');
+  const input = path.join(root, 'apps', host, options.schemaPath ?? 'prisma-development-schema/schema.prisma');
   const { compose } = require('./prepare-selected-prisma-schema.cjs');
-  const expected = compose(mode, path.join(root, 'node_modules'));
-  const client = path.join(root, 'apps', host, 'generated/client');
+  const clientRelative = options.clientDir ?? 'generated/client';
+  const client = path.join(root, 'apps', host, clientRelative);
+  let expected = compose(mode, path.join(root, 'node_modules'));
+  if (options.clientDir) {
+    const outputPath = slash(path.relative(path.dirname(input), client));
+    expected = expected.replace(/(generator\s+\w+\s*\{[\s\S]*?\boutput\s*=\s*)"[^"]+"/u, `$1"${outputPath}"`);
+  }
   const { samePrismaSchema } = require('./build-selected-prisma.cjs');
   const schema = path.join(client, 'schema.prisma');
   write(input, expected);
@@ -155,10 +160,10 @@ function buildStages(publicAi, selection) {
     ['packages/shared', 'tsconfig.agent-desktop.json'], ['packages/rental-legacy-ai-data'],
     ['packages/rental-core', 'tsconfig.json', rentalMode], ['packages/rental-core', 'tsconfig.native-clients.json'],
     ['apps/rental-api', 'tsconfig.json', rentalMode],
-    ...(selection.has('crm') ? [['packages/crm-core']] : []),
+    ...(publicAi || selection.has('crm') ? [['packages/ai-native-data'], ['packages/ai-native-server', 'tsconfig.json', 'rental-ai']] : []),
+    ...(selection.has('crm') ? [['packages/crm-core', 'tsconfig.json', 'rental-ai']] : []),
     ...(selection.has('multimodal') ? [['packages/platform-client-contracts'], ['packages/multimodal-core']] : []),
     ...(publicAi ? [
-      ['packages/ai-native-data'], ['packages/ai-native-server', 'tsconfig.json', rentalMode],
       ['packages/rental-ai-adapters', 'tsconfig.json', rentalMode], ['packages/rental-legacy-ai-server', 'tsconfig.json', rentalMode],
       ['apps/rental-api', 'tsconfig.ai.json', rentalMode], ['apps/crm-api', 'tsconfig.rental-collaboration-ai.json', rentalMode],
     ] : [['apps/crm-api', 'tsconfig.rental-collaboration.json', rentalMode]]),
@@ -260,11 +265,14 @@ async function build() {
   const { signature } = sourceBuildInputs(selection), buildInputSha256 = signature();
   const publicClient = await ensureClient('platform');
   const rentalClient = await ensureClient('rental');
+  const rentalAiClient = selection.has('crm')
+    ? await ensureClient('rental-ai-public', { schemaPath: 'prisma-development-schema/ai/schema.prisma', clientDir: 'generated/client-ai' })
+    : undefined;
   for (const [directory, config = 'tsconfig.json', mode] of buildStages(false, selection)) {
     console.log('[源码构建] ' + directory + '/' + config);
     const project = path.join(directory, config);
     if (mode) {
-      const client = mode === 'platform' ? publicClient : rentalClient;
+      const client = mode === 'platform' ? publicClient : mode === 'rental-ai' ? rentalAiClient : rentalClient;
       const compiler = directory === 'apps/crm-api' ? ['scripts/dev-workspace.cjs', 'compile-collaboration'] : ['scripts/build-selected-prisma.cjs'];
       await run([...compiler, '--project', project, '--mode', mode, '--client', client], offline);
     } else await run(['node_modules/typescript/bin/tsc', '-p', project], offline);
