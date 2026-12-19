@@ -175,7 +175,8 @@ jobs:
             )
             npm --ignore-scripts run build -w @rental-os/core-contracts -w @rental-os/platform-contracts \
               -w @rental-os/platform-client-contracts -w @rental-os/core-host -w @rental-os/platform-server \
-              -w @rental-os/platform-core-host -w @rental-os/ai-native-data
+              -w @rental-os/platform-core-host
+            node node_modules/typescript/bin/tsc -p packages/ai-native-data/tsconfig.json
             node scripts/prepare-selected-prisma-schema.cjs --mode rental-ai-public --output "$PWD/apps/rental-api/prisma-ci-crm-ai"
             node node_modules/@prisma/engines/scripts/postinstall.js
             DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public \

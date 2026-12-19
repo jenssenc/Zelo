@@ -493,15 +493,18 @@ export class PlatformIdentityRepository {
       role: {
         include: {
           permissions: {
+            orderBy: { permissionId: "asc" },
             include: { permission: true },
           },
         },
       },
       roleAssignments: {
+        orderBy: { roleId: "asc" },
         include: {
           role: {
             include: {
               permissions: {
+                orderBy: { permissionId: "asc" },
                 include: { permission: true },
               },
             },
