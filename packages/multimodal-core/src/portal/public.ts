@@ -1,7 +1,7 @@
 /** 公开投影在分页前校验受众，在每次详情、分享、文件和目标访问时复核当前发布指针。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { TransportQuery, transportPublicProjection } from "../transport-resources/contracts";
-import { PortalPageQuery, PublicPortalCategory, PublicPortalContent, PublicPortalSchedule, type PortalContent } from "./contracts";
+import { PortalPageQuery, PortalRevision, PublicPortalCategory, PublicPortalContent, PublicPortalSchedule, type PortalContent } from "./contracts";
 import type { PortalReadContext, PortalScope } from "./ports";
 import { deny, missing, PortalRuntime } from "./runtime";
 export class PortalPublicService {
@@ -80,7 +80,9 @@ export class PortalPublicService {
     }));
     return { rows, total: result.total, ordering, window: ordering === "popular" ? { from: scope.windowFrom, until: scope.at, metric: "distinct_authenticated_readers" as const } : null };
   }
+  /** revision只锁定当前仍可读的生效版本；不按旧链接读取历史版本或扩大归档可见性。 */
   async detailIn(context: PortalReadContext, id: string, archive = false, revision?: number) {
+    if (revision !== undefined) PortalRevision.parse(revision);
     const { content, current } = await this.currentIn(context, id, archive);
     if (revision !== undefined && content.revision !== revision) return missing();
     return this.project(context, content, current.availability === "archived" || Boolean(content.expiresAt && Date.parse(content.expiresAt) <= Date.parse(this.runtime.now())));
@@ -142,7 +144,7 @@ export class PortalPublicService {
     })); return { rows, total: page.total };
   }
   page(principal: CorePrincipal, input: unknown) { return this.runtime.run(principal, "portal:self", actor => this.pageIn({ tenantId: actor.access.tenantId, store: actor.store, actor }, input)); }
-  detail(principal: CorePrincipal, id: string, archive = false) { return this.runtime.run(principal, "portal:self", actor => this.detailIn({ tenantId: actor.access.tenantId, store: actor.store, actor }, id, archive)); }
+  detail(principal: CorePrincipal, id: string, archive = false, revision?: number) { return this.runtime.run(principal, "portal:self", actor => this.detailIn({ tenantId: actor.access.tenantId, store: actor.store, actor }, id, archive, revision)); }
   /** MM20投递、站内检索及分享读取都应调用此当前受众窄口；失效内容返回unavailable。 */
   async currentAudienceIn(context: PortalReadContext, id: string) {
     const current = await context.store.portal.get("content", id);

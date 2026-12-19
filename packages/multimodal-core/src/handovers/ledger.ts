@@ -9,9 +9,12 @@ import type { Handover, HandoverAcceptedLine, Quality } from "./contracts";
 import type { HandoversContext } from "./ports";
 import type { HandoversWorkflow } from "./context";
 import { ProjectTransferHandoverSchema } from "../transport-plans/project-handover-contracts";
+import { ReverseHandoverCargoTransactions } from "./reverse-ledger";
+import { inspectProjectCargoIn } from "./project-quality/ledger";
 
 export class HandoverCargoTransactions {
-  constructor(readonly workflow: HandoversWorkflow) {}
+  private readonly reverse: ReverseHandoverCargoTransactions;
+  constructor(readonly workflow: HandoversWorkflow) { this.reverse = new ReverseHandoverCargoTransactions(workflow, this.measure.bind(this)); }
   private stamp(context: HandoversContext, order: Order, previous?: CargoPosition | CargoHold) {
     return { ...this.workflow.stamp(context, previous), enterpriseId: order.enterpriseId, orderId: order.id };
   }
@@ -40,12 +43,13 @@ export class HandoverCargoTransactions {
     if (position.unit === "m3" && (measurement.volumeM3 === null || compare(decimal(amount), decimal(measurement.volumeM3)) !== 0)) planConflict("实收体积须与本行实际体积一致");
   }
   async submitIn(context: HandoversContext, order: Order, handover: Handover) {
+    if (handover.reverseTransfer) return this.reverse.submitIn(context, handover);
     if (order.projectScope) return this.workflow.projects().handovers.submitIn(context, ProjectTransferHandoverSchema.parse(handover));
     if (new Set(handover.lines.map(value => value.positionId)).size !== handover.lines.length) planConflict("交接来源位置不能重复");
     await context.store.transportPlans.lockPositions(handover.lines.map(value => value.positionId)); const facts = await this.facts(context, order), changes: PlanRecord[] = [], holdIds: string[] = [];
     for (const line of handover.lines) {
       const position = facts.positions.find(value => value.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
-      if (!position || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived") planConflict("交出数量须来自已到达待交接的原运单保管");
+      if (!position || position.reverseCustody || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived") planConflict("交出数量须来自原普通到达保管，逆向交接须给出原上下段依据");
       this.measure(position, line.quantity, line.measurement, handover.occurredAt);
       if (compare(positive(line.quantity, position.unit), positionAvailability(position, facts.reservations, facts.holds).free) > 0) planConflict("本次交出量超过尚未交接且未冻结的保管量");
       const hold = this.hold(context, order, position, line.quantity, handover.id, "原交接已提交，待对方确认"); holdIds.push(hold.id);
@@ -54,6 +58,7 @@ export class HandoverCargoTransactions {
     await this.save(context, order, changes); return holdIds;
   }
   async releaseSubmittedIn(context: HandoversContext, order: Order, handover: Handover, evidence: string) {
+    if (handover.reverseTransfer) return this.reverse.releaseSubmittedIn(context, handover, evidence);
     if (order.projectScope) return this.workflow.projects().handovers.releaseSubmittedIn(context, ProjectTransferHandoverSchema.parse(handover), evidence);
     await context.store.transportPlans.lockPositions(handover.lines.map(value => value.positionId)); const facts = await this.facts(context, order), changes: PlanRecord[] = [];
     for (const id of handover.holdIds) {
@@ -67,12 +72,13 @@ export class HandoverCargoTransactions {
     await this.save(context, order, changes);
   }
   async confirmIn(context: HandoversContext, order: Order, handover: Handover, accepted: HandoverAcceptedLine[], operationId: string, occurredAt: string, evidence: string) {
+    if (handover.reverseTransfer) return this.reverse.confirmIn(context, handover, accepted, operationId, occurredAt, evidence);
     if (order.projectScope) return this.workflow.projects().handovers.confirmIn(context, handover.receiverEnterpriseId, ProjectTransferHandoverSchema.parse(handover), accepted, operationId, occurredAt, evidence);
     if (accepted.length !== handover.lines.length || new Set(accepted.map(value => value.positionId)).size !== accepted.length) planConflict("须逐项确认本次交出位置，不能遗漏或重复");
     await context.store.transportPlans.lockPositions(handover.lines.map(value => value.positionId)); const facts = await this.facts(context, order), changes: PlanRecord[] = [], from: CargoMovement["from"] = [], to: CargoMovement["to"] = [], holdIds: string[] = [];
     for (const line of handover.lines) {
       const actual = accepted.find(value => value.positionId === line.positionId), position = facts.positions.find(value => value.id === line.positionId), hold = facts.holds.find(value => handover.holdIds.includes(value.id) && value.positionId === line.positionId);
-      if (!actual || !position || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived"
+      if (!actual || !position || position.reverseCustody || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived"
         || !hold || hold.state !== "frozen" || hold.sourceId !== handover.id || compare(decimal(hold.quantity), decimal(line.quantity)) !== 0) planConflict("原交接保管量或冻结依据不符");
       const received = decimal(actual.acceptedQuantity), difference = subtract(decimal(line.quantity), received);
       if (compare(difference, exact(0n)) < 0) planConflict("超收不能凭交接扩大合同，须先沿异常核实来源");
@@ -102,13 +108,14 @@ export class HandoverCargoTransactions {
     return { movementId: movement.id, destinationPositionIds: to.map(value => value.positionId), holdIds };
   }
   async reverseIn(context: HandoversContext, order: Order, handover: Handover, operationId: string, evidence: string) {
+    if (handover.reverseTransfer) return this.reverse.reverseIn(context, handover, operationId, evidence);
     if (order.projectScope) return this.workflow.projects().handovers.reverseIn(context, handover.receiverEnterpriseId, ProjectTransferHandoverSchema.parse(handover), operationId, evidence);
     const facts = await this.facts(context, order), movement = facts.movements.find(value => value.id === handover.movementId);
     if (!movement || movement.source.id !== handover.id || facts.movements.some(value => value.reversedMovementId === movement.id)) planConflict("原交接移动已更正或缺失");
     await context.store.transportPlans.lockPositions([...movement.from, ...movement.to].map(value => value.positionId)); const changes: PlanRecord[] = [];
     for (const destination of movement.to) {
       const position = facts.positions.find(value => value.id === destination.positionId);
-      if (!position || position.location.kind !== "node" || compare(decimal(position.quantity), decimal(destination.quantity)) !== 0
+      if (!position || position.reverseCustody || position.location.kind !== "node" || compare(decimal(position.quantity), decimal(destination.quantity)) !== 0
         || facts.reservations.some(value => value.positionId === position.id && value.state !== "released")
         || facts.movements.some(value => value.id !== movement.id && value.from.some(line => line.positionId === position.id))
         || facts.holds.some(value => value.positionId === position.id && value.state === "frozen" && value.sourceId !== handover.id)) planConflict("实收已有下游领用、预留或其他隔离，不能直接改小原交接");
@@ -116,7 +123,7 @@ export class HandoverCargoTransactions {
     }
     for (const source of movement.from) {
       const position = facts.positions.find(value => value.id === source.positionId);
-      if (!position || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived") planConflict("原交出保管位置已变化");
+      if (!position || position.reverseCustody || position.location.kind !== "waybill" || position.location.waybillId !== handover.waybillId || position.location.phase !== "arrived") planConflict("原交出保管位置已变化，逆向更正须沿原双签依据");
       changes.push({ kind: "position", value: { ...position, ...this.stamp(context, order, position), quantity: quantity(add(decimal(position.quantity), decimal(source.quantity))) } });
     }
     for (const hold of facts.holds.filter(value => value.sourceId === handover.id && value.state === "frozen")) changes.push({ kind: "hold", value: this.released(context, order, hold, evidence) });
@@ -125,6 +132,7 @@ export class HandoverCargoTransactions {
     changes.push({ kind: "movement", value: reverse }); await this.save(context, order, changes); return reverse.id;
   }
   async inspectIn(context: HandoversContext, order: Order, quality: Quality, passed: boolean) {
+    if (order.projectScope) return inspectProjectCargoIn(this.workflow, context, order, quality, passed);
     await context.store.transportPlans.lockPositions([quality.positionId]); const facts = await this.facts(context, order), position = facts.positions.find(value => value.id === quality.positionId);
     expectPlanRevision(position, quality.positionRevision);
     if (!position || position.location.kind !== "node") planConflict("检验对象须为当前节点实存数量");

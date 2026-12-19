@@ -7,6 +7,9 @@ import { BenefitPreviewSchema, BenefitReservationSchema } from "../benefits/cont
 import { benefitsOpenApiSchema } from "../benefits/openapi";
 import { DemandSchema, OrderDocumentSchema, OrderPriceSnapshot, OrderSchema, OrdersPage, QuoteSchema } from "./contracts";
 import { demandAddressSnapshotsOpenApi } from "./address-openapi";
+import { CustomerConditionalRelease, CustomerOrderDocument, CustomerOrderSchema, CustomerOrdersPage, CustomerQuoteSchema } from "./projections";
+import { TrunkFailureRelease } from "./trunk-failure-contracts";
+import { trunkFailureOpenApiSchema } from "./trunk-failure-openapi";
 
 function requiredProperty(target: Record<string, unknown>, key: string, value: Record<string, unknown> | undefined, nullable = false) {
   if (!value) throw new Error("原计费或权益的OpenAPI映射缺失");
@@ -22,13 +25,27 @@ export function ordersOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknow
     const result = coreOpenApiSchema(DemandSchema.omit({ addressSnapshots: true }));
     (result.properties as Record<string, unknown>).addressSnapshots = demandAddressSnapshotsOpenApi(); return result;
   }
-  if (schema === OrderDocumentSchema) return { oneOf: OrderDocumentSchema.options.map(option => {
+  if (schema === OrderDocumentSchema || schema === CustomerOrderDocument) return { oneOf: (schema === OrderDocumentSchema ? OrderDocumentSchema.options : CustomerOrderDocument.options).map(option => {
     const result = coreOpenApiSchema(option.omit({ value: true }));
     requiredProperty(result, "value", ordersOpenApiSchema(option.shape.value) ?? coreOpenApiSchema(option.shape.value)); return result;
   }), discriminator: { propertyName: "kind" } };
   if (schema === OrdersPage) {
     const result = coreOpenApiSchema(OrdersPage.omit({ rows: true }));
     requiredProperty(result, "rows", { type: "array", items: ordersOpenApiSchema(OrderDocumentSchema) }); return result;
+  }
+  if (schema === CustomerOrdersPage) {
+    const result = coreOpenApiSchema(CustomerOrdersPage.omit({ rows: true }));
+    requiredProperty(result, "rows", { type: "array", items: ordersOpenApiSchema(CustomerOrderDocument) }); return result;
+  }
+  if (schema === CustomerQuoteSchema) {
+    const result = coreOpenApiSchema(CustomerQuoteSchema.omit({ addressSnapshots: true }));
+    (result.properties as Record<string, unknown>).addressSnapshots = demandAddressSnapshotsOpenApi(); return result;
+  }
+  if (schema === CustomerOrderSchema) {
+    const result = coreOpenApiSchema(CustomerOrderSchema.omit({ acceptedQuote: true, addressSnapshots: true, conditionalRelease: true }));
+    (result.properties as Record<string, unknown>).addressSnapshots = demandAddressSnapshotsOpenApi();
+    (result.properties as Record<string, unknown>).conditionalRelease = trunkFailureOpenApiSchema(CustomerConditionalRelease);
+    requiredProperty(result, "acceptedQuote", ordersOpenApiSchema(CustomerQuoteSchema), true); return result;
   }
   if (schema === QuoteSchema) {
     const result = coreOpenApiSchema(QuoteSchema.omit({ calculation: true, benefitReservation: true, addressSnapshots: true }));
@@ -37,8 +54,9 @@ export function ordersOpenApiSchema(schema: z.ZodTypeAny): Record<string, unknow
     requiredProperty(result, "benefitReservation", reservationSchema(), true); return result;
   }
   if (schema === OrderSchema) {
-    const result = coreOpenApiSchema(OrderSchema.omit({ acceptedQuote: true, benefitReservation: true, addressSnapshots: true }));
+    const result = coreOpenApiSchema(OrderSchema.omit({ acceptedQuote: true, benefitReservation: true, addressSnapshots: true, trunkFailureRelease: true }));
     (result.properties as Record<string, unknown>).addressSnapshots = demandAddressSnapshotsOpenApi();
+    (result.properties as Record<string, unknown>).trunkFailureRelease = trunkFailureOpenApiSchema(TrunkFailureRelease);
     requiredProperty(result, "acceptedQuote", ordersOpenApiSchema(QuoteSchema), true);
     requiredProperty(result, "benefitReservation", reservationSchema(), true); return result;
   }

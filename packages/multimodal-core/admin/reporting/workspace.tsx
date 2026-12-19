@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { z } from "zod";
-import { Alert, CorePage, Form, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Alert, CorePage, Form, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, useCoreSession, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
 import { ReportOutputSchema, ReportQuery } from "../../src/reporting/contracts";
 import { ReportingReceiptSchema } from "../../src/reporting/receipts";
@@ -12,21 +12,28 @@ import { ReportingOutput } from "./view";
 import { destination, permit, reportPath, useReportingNavigation, ReportQueryFields, type ReportingAdminContext } from "./shared";
 type Values = { from: string; until: string; timeZone: string; cutoff: string; scope: "enterprise" | "supervision"; customerId?: string; routeId?: string; mode?: string; region?: string; comparisonFrom?: string; comparisonUntil?: string };
 export function ReportingWorkspace({ context, direct }: { context?: ReportingAdminContext; direct?: string }) {
-  const { params } = useReportingNavigation(); return <Workspace key={direct ?? params.enterpriseId} context={context} direct={direct} />;
+  const { params } = useReportingNavigation(), { queryKey } = useCoreRequest(); return <Workspace key={JSON.stringify([queryKey, params, direct])} context={context} direct={direct} />;
 }
 function Workspace({ context, direct }: { context?: ReportingAdminContext; direct?: string }) {
-  const { params, can, observer } = useReportingNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId);
-  const [target, setTarget] = useState<{ query: z.infer<typeof ReportQuery>; scope: Values["scope"] }>();
+  const { params, can, observer } = useReportingNavigation(), enterpriseId = direct ?? params.enterpriseId, { request, queryKey } = useCoreRequest(), session = useCoreSession(), [form] = Form.useForm<Values>(), operation = useEnterpriseOperation(enterpriseId);
+  const [target, setTarget] = useState<{ query: z.infer<typeof ReportQuery>; scope: Values["scope"]; attempt: number }>();
   const city = can("supervision:read") && !can("platform-operations:read");
   const initial = context ? { ...businessWeekWindow(new Date(), context.timeZone), cutoff: new Date().toISOString(), scope: city ? "supervision" as const : "enterprise" as const } : undefined;
   const editor = useCoreForm({ form, permissions: permit("reporting:read"), disabled: !context, onSave: async values => {
     const filter = Object.fromEntries(["customerId", "routeId", "mode", "region"].filter(key => values[key as keyof Values]).map(key => [key, values[key as keyof Values]]));
     const query = ReportQuery.parse({ from: values.from, until: values.until, timeZone: values.timeZone, cutoff: values.cutoff, filter,
       comparison: values.comparisonFrom || values.comparisonUntil ? { from: values.comparisonFrom, until: values.comparisonUntil, timeZone: values.timeZone } : null });
-    setTarget({ query, scope: values.scope });
+    // 每次人工核对都读取原来源；同一查询参数不能只重用上次缓存。
+    setTarget(previous => ({ query, scope: values.scope, attempt: (previous?.attempt ?? 0) + 1 }));
   } });
-  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "report-preview", enterpriseId, target], enabled: Boolean(target), queryFn: async ({ signal }) =>
-    ReportOutputSchema.parse(await request(reportPath(enterpriseId, target!.scope === "supervision" ? "supervision" : "preview"), { method: "post", data: target!.query, signal, retryAuthentication: false })) });
+  const query = useQuery({ meta: { liveRefresh: false }, queryKey: [...queryKey, "report-preview", enterpriseId, target], enabled: Boolean(target), queryFn: async ({ signal }) => {
+    const value = ReportOutputSchema.parse(await request(reportPath(enterpriseId, target!.scope === "supervision" ? "supervision" : "preview"), { method: "post", data: target!.query, signal, retryAuthentication: false }));
+    if (value.scope.tenantId !== session.data?.tenantId || target!.scope === "supervision" && !value.scope.supervision
+      || target!.scope === "enterprise" && (value.scope.enterpriseIds.length !== 1 || value.scope.enterpriseIds[0] !== enterpriseId)
+      || JSON.stringify(value.query) !== JSON.stringify(target!.query)) throw new Error("返回的报表与本次企业、读取范围或查询口径不一致，请重新核对");
+    return value;
+  } });
+  const ready = query.isSuccess && !query.isPlaceholderData && query.fetchStatus === "idle";
   const receipt = operation.receipt ? ReportingReceiptSchema.parse(operation.receipt) : undefined;
   const actions: CoreAdminPageAction<Values>[] = [
     ...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: city ? "返回监管范围" : observer ? "选择企业" : "返回统计入口", slot: "navigation" as const, to: destination("reporting") }]),
@@ -38,8 +45,11 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
     { id: "query", kind: "save", presentation: { control: "button" }, pending: editor.busy, label: "按范围核对指标", emphasis: "primary", form, onSave: editor.submit, disabled: !context }
   ];
   if (can("reporting:reports") && target?.scope === "enterprise" && query.data && !operation.receipt) actions.push({ id: "save-report", kind: "command", label: "保存本次周期报告", intent: "review", permissions: permit("reporting:reports"),
-    disabled: query.isFetching || Boolean(query.error) || operation.busy || operation.unknown || !operation.ready, execute: () => operation.execute(reportPath(enterpriseId, "reports"), {
-      kind: target.query.filter.mode ?? "overview", title: `${target.query.filter.mode ? ({ road:"公路", rail:"铁路", water:"水运", air:"航空", transfer:"中转" })[target.query.filter.mode] : "综合"}周期报告`, query: target.query, evidence: "财务按当前查询参数保存原来源截止报告" }) });
+    disabled: !ready || operation.busy || operation.unknown || !operation.ready, execute: () => {
+      if (!ready) throw new Error("请先完成本次报表核对后再保存");
+      return operation.execute(reportPath(enterpriseId, "reports"), {
+        kind: target.query.filter.mode ?? "overview", title: `${target.query.filter.mode ? ({ road:"公路", rail:"铁路", water:"水运", air:"航空", transfer:"中转" })[target.query.filter.mode] : "综合"}周期报告`, query: target.query, evidence: "财务按当前查询参数保存原来源截止报告" });
+    } });
   if (operation.unknown) actions.push({ id: "receipt", kind: "command", label: "核对原保存结果", intent: "review", execute: () => operation.reconcile() });
   return <Form form={form} layout="vertical" initialValues={initial} {...editor.formProps} onValuesChange={(changed, values) => { editor.formProps.onValuesChange?.(changed, values); setTarget(undefined); }}><UnsavedChangesGuard dirty={operation.unknown} busy={editor.busy || operation.busy} />
     <CorePage title={city ? "监管统计" : "企业经营统计"} actions={actions}>
@@ -50,7 +60,8 @@ function Workspace({ context, direct }: { context?: ReportingAdminContext; direc
         <ReportQueryFields />
         <Form.Item name="mode" label="运输方式"><Select allowClear options={[{ value: "road", label: "公路" }, { value: "rail", label: "铁路" }, { value: "water", label: "水运" }, { value: "air", label: "航空" }, { value: "transfer", label: "中转" }]} /></Form.Item>
       </FormSection>
-      {target && (query.error as {response?: {status?: number}} | null)?.response?.status === 403 ? <Alert type="info" title="当前授权不包含本次指标所需的原业务数据" description="已授权的企业统计范围仍可查阅。" /> : target && <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{query.data && !query.error && <ReportingOutput value={query.data} />}</QueryState>}
+      {target && (query.error as {response?: {status?: number}} | null)?.response?.status === 403 ? <Alert type="info" title="当前授权不包含本次指标所需的原业务数据" description="已授权的企业统计范围仍可查阅。" /> : target && <QueryState transitionKey={JSON.stringify([target, query.fetchStatus])} loading={query.isPending || query.isFetching || query.isPlaceholderData} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>{ready && query.data && <ReportingOutput value={query.data} />}</QueryState>}
+      {target && query.fetchStatus === "paused" && <Alert type="info" title="报表查询已暂停" description="恢复连接后请重新核对，当前结果尚不能保存。" />}
     </CorePage>
   </Form>;
 }

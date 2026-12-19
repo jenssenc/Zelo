@@ -7,6 +7,7 @@ import type { PublishingContext, PublishingSources } from "./communications/publ
 import { PortalPageQuery } from "./portal/contracts";
 import { OrdersQuery } from "./orders/contracts";
 import { currentPortalCustomers } from "./portal-sources";
+import { createNoticeRecipientAuthority } from "./communications/publishing/notice-recipients";
 
 export type PublishingRecipientAuthority = (context: PublishingContext, recipient: NotificationRecipient) => Promise<PublishingContext | undefined>;
 function denied(): never { throw new MultimodalError("denied", "原通知来源或接收范围已不可见"); }
@@ -16,6 +17,7 @@ const templates: PublishingCatalog["templates"] = [
   { id: "multimodal.notice", label: "人工公告", revision: 1 }, { id: "multimodal.report-ready", label: "原经营报告", revision: 1 }
 ];
 export function createMultimodalPublishingSources(service: () => MultimodalService, recipientAuthority?: PublishingRecipientAuthority): PublishingSources {
+  const noticeRecipient = recipientAuthority ? createNoticeRecipientAuthority(recipientAuthority) : undefined;
   async function enterpriseMember(input: PublishingContext, id: string) {
     const { access, store, principal } = contextOf(input), enterprise = await store.find(id);
     if (!enterprise || enterprise.tenantId !== access.tenantId || principal.audience !== "operator") return denied();
@@ -91,7 +93,7 @@ export function createMultimodalPublishingSources(service: () => MultimodalServi
     return source(current, enterpriseId, snapshot.source);
   }
   return {
-    source, recipient,
+    source, recipient, ...(noticeRecipient ? { noticeRecipient } : {}),
     async recipients(context, selection, snapshot) {
       const rows = (await candidates(context, selection.enterpriseId, snapshot)).filter(row => selection.recipientIds.includes(row.userId));
       if (rows.length > 100) throw new MultimodalError("state_conflict", "请缩小原通知接收范围"); return rows;
@@ -120,9 +122,8 @@ export function createMultimodalPublishingSources(service: () => MultimodalServi
       const content = await store.portal.page("content", PortalPageQuery.parse({ limit: 30, ...(enterpriseId ? { enterpriseId } : {}) }), { kind: "admin", enterpriseId });
       for (const row of content.rows) if (row.kind === "content" && row.enterpriseId === enterpriseId && row.publishedRevision) await add({ kind: "content", id: row.id, revision: row.publishedRevision });
       // 人工公告也只列原news订阅者；发送时仍逐人复权、核分类与预览摘要。
-      if (recipientAuthority) for (const candidate of await store.communications.newsRecipients("notice")) {
-        const current = await recipientAuthority(context, candidate); if (!current) continue;
-        try { if (enterpriseId) await enterpriseMember(current, enterpriseId); recipientMap.set(JSON.stringify(candidate), candidate); }
+      if (noticeRecipient) for (const candidate of await store.communications.newsRecipients("notice")) {
+        try { await noticeRecipient(context, candidate, enterpriseId); recipientMap.set(JSON.stringify(candidate), candidate); }
         catch (error) { if (!(error instanceof MultimodalError && ["denied", "not_found"].includes(error.code))) throw error; }
       }
       return { sources: sources.slice(0, 100), recipients: [...recipientMap.values()].slice(0, 100).map(row => ({ ...row, label: row.userId })), templates };

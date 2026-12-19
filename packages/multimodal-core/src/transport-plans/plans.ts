@@ -1,10 +1,17 @@
 /** 已确认计划的后继保留原段身份与执行依据；新版本只接续未来组织，不覆盖原委托或已执行历史。 */
 import type { CorePrincipal } from "@rental-os/core-contracts";
-import { ConfirmTransportPlan, SaveTransportDocumentDraft, SaveTransportPlan, type PlanRecord, type TransportDocumentDraft, type TransportPlan } from "./contracts";
-import { expectPlanRevision, PlansWorkflow } from "./context";
+import { requestFingerprint } from "@rental-os/platform-contracts/request-fingerprint";
+import { MultimodalError } from "../contracts";
+import { ConfirmTransportPlan, SaveTransportDocumentDraft, SaveTransportPlan, type PlanRecord, type PlansReceipt, type TransportDocumentDraft, type TransportPlan } from "./contracts";
+import { expectPlanRevision, plansOperationFingerprint, PlansWorkflow } from "./context";
 import type { PlansContext } from "./ports";
 import { planConflict, validatePlan } from "./rules";
 import type { PlansCargo } from "./cargo";
+
+export interface PlanConfirmationPreparation {
+  kind: "legacy"; plan: TransportPlan; basePlan: TransportPlan | null;
+  contractBasis: { id: string; enterpriseId: string; revision: number; quoteId: string | null; quoteVersion: number | null }; sourceHash: string;
+}
 
 export class PlansVersions {
   constructor(readonly workflow: PlansWorkflow, readonly cargo: PlansCargo) {}
@@ -14,7 +21,7 @@ export class PlansVersions {
     const facts = await workflow.dependencies.executionFacts!.planIn(context, previous);
     if (facts.status !== "known" || facts.tenantId !== previous.tenantId || facts.orderId !== previous.orderId || facts.planId !== previous.id) planConflict("原计划执行事实待核，不能推定尚未执行");
     const records = context.store.transportPlans;
-    const commissions = (await records.records(previous.orderId, "commission")).filter(value => previous.segments.some(segment => segment.id === value.segmentId) && ["pending", "accepted", "cancel_pending"].includes(value.state));
+    const commissions = (await records.records(previous.orderId, "commission")).filter(value => !value.reverseExecution && previous.segments.some(segment => segment.id === value.segmentId) && ["pending", "accepted", "cancel_pending"].includes(value.state));
     const reservations = (await records.records(previous.orderId, "reservation")).filter(value => previous.segments.some(segment => segment.id === value.segmentId) && value.state !== "released");
     const protectedIds = [...new Set([...facts.executedSegmentIds, ...commissions.map(value => value.segmentId), ...reservations.map(value => value.segmentId)])];
     for (const segmentId of protectedIds) {
@@ -45,6 +52,57 @@ export class PlansVersions {
       await workflow.nodes(context, plan, unchanged);
       await records.save({ kind: "plan", value: plan }, command.expectedRevision); return workflow.result(context, command.operationId, "save_plan", enterpriseId, [{ kind: "plan", value: plan }]);
     });
+  }
+  /** 与原确认共用业务校验；只读原版本及来源，不确认计划、归档前版或生成收据。 */
+  async prepareConfirmationIn(context: PlansContext, enterpriseId: string, id: string, input: unknown): Promise<PlanConfirmationPreparation> {
+    const command = ConfirmTransportPlan.parse(input), { workflow } = this;
+    await workflow.enterprise(context, enterpriseId, "plans:confirm", true, true); await workflow.enterprise(context, enterpriseId, "plans:read");
+    const plan = await workflow.get(context, "plan", id); expectPlanRevision(plan, command.expectedRevision);
+    if (plan.enterpriseId !== enterpriseId || plan.state !== "draft") planConflict("仅能确认本企业运输计划草稿");
+    const order = await workflow.effective(context, enterpriseId, plan.orderId); expectPlanRevision(order, plan.orderRevision); validatePlan(plan, order);
+    const current = (await context.store.transportPlans.records(order.id, "plan")).find(value => value.state === "confirmed");
+    if (plan.basePlanId !== (current?.id ?? null)) planConflict("当前已确认计划已变化，须重新准备后继版本");
+    const preserved = current ? await this.preserve(context, current, plan) : [];
+    await workflow.nodes(context, plan, preserved); await workflow.qualifications(context, enterpriseId, plan.segments.map(value => value.mode));
+    const contractBasis = { id: order.id, enterpriseId: order.enterpriseId, revision: order.revision, quoteId: order.quoteId ?? null, quoteVersion: order.quoteVersion ?? null };
+    await workflow.enterprise(context, enterpriseId, "plans:confirm", true, true);
+    return { kind: "legacy", plan, basePlan: current ?? null, contractBasis, sourceHash: requestFingerprint({ plan, basePlan: current ?? null, contractBasis }) };
+  }
+  prepareConfirmation(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown): Promise<PlanConfirmationPreparation> {
+    return this.workflow.execution.run({ principal, permission: "plans:confirm", purpose: "business" }, (store, access) =>
+      this.prepareConfirmationIn(this.workflow.context(principal, { store, access }), enterpriseId, id, input));
+  }
+  /** 原号读取核原指纹及准确确认历史；不再确认，不要求当前仍持有写入或Task批准。 */
+  async observeConfirmationIn(context: PlansContext, enterpriseId: string, id: string, input: unknown): Promise<{ status: "unknown" } | { status: "recorded"; receipt: PlansReceipt }> {
+    const command = ConfirmTransportPlan.parse(input), { workflow } = this;
+    await workflow.enterprise(context, enterpriseId, "plans:read");
+    const plan = await workflow.get(context, "plan", id);
+    if (plan.enterpriseId !== enterpriseId) planConflict("原计划不属于本企业");
+    const original = await context.store.transportPlans.operation(command.operationId);
+    if (original.status === "absent") return { status: "unknown" };
+    if (original.status !== "recorded" || original.receipt.actorId !== context.access.userId
+      || original.receipt.fingerprint !== plansOperationFingerprint(context.principal, enterpriseId, "plans:confirm", "confirm_plan", id, command))
+      throw new MultimodalError("operation_conflict", "原操作号已用于其他办理");
+    await workflow.assertReceipt(context, original.receipt);
+    const { actorId: _actor, fingerprint: _hash, ...receipt } = original.receipt, result = receipt.records[0], repository = context.store.transportPlans;
+    const previous = await repository.version("plan", id, command.expectedRevision), saved = await repository.version("plan", id, command.expectedRevision + 1);
+    if (receipt.action !== "confirm_plan" || receipt.enterpriseId !== enterpriseId || receipt.orderId !== plan.orderId || !previous || !saved
+      || result.kind !== "plan" || result.id !== id || result.revision !== command.expectedRevision + 1 || result.state !== "confirmed"
+      || previous.state !== "draft" || saved.state !== "confirmed" || saved.enterpriseId !== enterpriseId || saved.orderId !== plan.orderId
+      || saved.confirmedBy !== context.access.userId || saved.confirmationEvidence !== command.evidence || !saved.confirmedAt
+      || requestFingerprint([previous.version, previous.basePlanId, previous.orderRevision, previous.quoteId, previous.quoteVersion, previous.segments, previous.flows])
+        !== requestFingerprint([saved.version, saved.basePlanId, saved.orderRevision, saved.quoteId, saved.quoteVersion, saved.segments, saved.flows])
+      || receipt.records.length !== (previous.basePlanId ? 2 : 1)) planConflict("原确认收据缺少该计划准确历史与来源");
+    if (previous.basePlanId) {
+      const reference = receipt.records[1], archived = await repository.version("plan", reference.id, reference.revision);
+      if (reference.kind !== "plan" || reference.id !== previous.basePlanId || reference.state !== "superseded" || !archived || archived.state !== "superseded"
+        || archived.enterpriseId !== enterpriseId || archived.orderId !== plan.orderId) planConflict("原确认缺少准确前版归档结果");
+    }
+    return { status: "recorded", receipt };
+  }
+  observeConfirmation(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
+    return this.workflow.execution.run({ principal, permission: "plans:read", purpose: "business" }, (store, access) =>
+      this.observeConfirmationIn(this.workflow.context(principal, { store, access }), enterpriseId, id, input));
   }
   confirm(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
     const command = ConfirmTransportPlan.parse(input), { workflow } = this;

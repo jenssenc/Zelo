@@ -13,9 +13,9 @@ import { sumQuantity } from "../../src/transport-plans/rules";
 export { at, destination, options, permit, modeLabels, useTransportNavigation as useHandoverNavigation } from "../transport-resources/shared";
 export const unitLabels = { ...transportUnitLabels, container: "箱" };
 export const cargoUnitOptions = CargoQuantityUnit.options.map(value => ({ value, label: unitLabels[value] }));
-export const kinds: Record<HandoverRecordKind, string> = { handover: "货物交接", quality: "检验与隔离", station: "场站经营能力", stay: "存储预留", task: "场站作业" };
+export const kinds: Record<HandoverRecordKind, string> = { pickup_handover: "接回节点交出", handover: "货物交接", quality: "检验与隔离", station: "场站经营能力", stay: "存储预留", task: "场站作业" };
 export const createLabels: Record<HandoverRecordKind, string> = {
-  handover: "登记交接", quality: "登记检验", station: "新增场站", stay: "预留库位", task: "安排作业",
+  pickup_handover: "登记接回交出", handover: "登记交接", quality: "登记检验", station: "新增场站", stay: "预留库位", task: "安排作业",
 };
 export const states: Record<string, string> = { draft: "草稿", submitted: "待接收方确认", confirmed: "已确认实收", rejected: "已拒绝", withdrawn: "已撤回", correction_requested: "待确认更正", reversed: "已反向更正",
   recorded: "已记录", active: "已启用", suspended: "已停用", reserved: "已预留", received: "已实收占用", released: "已释放", scheduled: "已排程", accepted: "已接单", running: "作业中", paused: "已暂停", completed: "已完成", cancelled: "已取消" };

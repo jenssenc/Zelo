@@ -1,6 +1,6 @@
 /** 蓝票保留原金额，红票抵减一次；蓝票与原蓝票行的红冲占用分别计算，未知外发不释放。 */
 import type { BillingTotals } from "../billing/contracts";
-import { compare, decimal, exact, money, multiply, fromMoney } from "../billing/decimal";
+import { add, compare, decimal, divide, exact, money, multiply, fromMoney } from "../billing/decimal";
 import { moneyCents, positiveMoney, requireBalancedAmounts, requirePositiveAmount, settlementConflict, signedMoney } from "../settlements/ledger";
 import { InvoiceQuotaSchema, RedInvoiceQuotaSchema, type InvoiceAllocation, type InvoiceBasis, type InvoiceBook, type InvoiceObservation, type InvoiceRequest } from "./contracts";
 export const invoiceConflict = settlementConflict;
@@ -12,17 +12,23 @@ export function sumInvoiceAmounts(values: BillingTotals[]): BillingTotals {
 }
 export const sameInvoiceAmounts = (left: BillingTotals, right: BillingTotals) => amountFields.every(field => left[field] === right[field]);
 export const withinInvoiceAmounts = (value: BillingTotals, limit: BillingTotals) => amountFields.every(field => moneyCents(value[field]) <= moneyCents(limit[field]));
-export function validateInvoiceAmounts(value: BillingTotals, tax: InvoiceBasis["tax"], external = false) {
+export function validateInvoiceAmounts(value: BillingTotals, tax: InvoiceBasis["tax"], external = false, priceBasis?: InvoiceBasis["priceBasis"]) {
   requireBalancedAmounts(value); requirePositiveAmount(value.gross);
   if (tax.treatment === "standard") {
     if (tax.rate === null || compare(decimal(tax.rate), exact(1n)) > 0) invoiceConflict("普通计税须为已核实的0至1税率");
-    if (!external && money(multiply(fromMoney(value.net), decimal(tax.rate!)), tax.rounding) !== value.tax) invoiceConflict("申请价税与原计税精度和舍入规则不符");
+    if (!external) {
+      if (!priceBasis) invoiceConflict("原开票依据未保存含税或未税计价口径，须核实后追加版本，不能套用当前配置");
+      const valid = priceBasis === "inclusive"
+        ? money(divide(fromMoney(value.gross), add(exact(1n), decimal(tax.rate!))), tax.rounding) === value.net
+        : money(multiply(fromMoney(value.net), decimal(tax.rate!)), tax.rounding) === value.tax;
+      if (!valid) invoiceConflict("申请价税与原计价税基、精度和舍入快照不符");
+    }
   } else {
     if (tax.rate !== null) invoiceConflict("特殊或免税口径不能套用普通税率");
     if (tax.treatment === "exempt" && value.tax !== "0.00") invoiceConflict("免税申请税额须为零");
   }
 }
-export function invoiceQuota(basis: InvoiceBasis, allocations: InvoiceAllocation[], requests: InvoiceRequest[], books: InvoiceBook[], observations: InvoiceObservation[], excludingRequestId?: string, excludingBookId?: string) {
+export function invoiceQuota(basis: Pick<InvoiceBasis, "chargeId" | "eligible">, allocations: InvoiceAllocation[], requests: InvoiceRequest[], books: InvoiceBook[], observations: InvoiceObservation[], excludingRequestId?: string, excludingBookId?: string) {
   const lines = allocations.filter(value => value.chargeId === basis.chargeId && value.bookId !== excludingBookId);
   const blue = sumInvoiceAmounts(lines.filter(value => value.colour === "blue").map(value => value.amounts)), red = sumInvoiceAmounts(lines.filter(value => value.colour === "red").map(value => value.amounts));
   const reserved = sumInvoiceAmounts(requests.filter(value => value.id !== excludingRequestId && value.colour === "blue" && invoiceHeld(value)).flatMap(value => value.lines)

@@ -1,15 +1,19 @@
 /** 独立HTTP定义供负责人纳入原Guard/Nest/OpenAPI；公开路由必须先由宿主绑定站点和只读原事务。 */
 import { z } from "zod";
 import type { CorePrincipal } from "@rental-os/core-contracts";
+import { ChangeWebsiteChannel, PublicWebsiteChannel, SaveWebsiteChannel, WebsiteChannelView } from "./contracts";
+import { WebsiteChannelService, publishedWebsiteIn } from "./channel";
 import { Id } from "../enterprise-contracts";
-import { ChangeCooperation, ContentDecision, ModeratePortalComment, PortalCooperationProgress, PortalPage, PortalPageQuery, PortalPreference, PortalReceipt, PortalReceiptLookup, PortalRecord, PortalRecordKind,
+import { ChangeCooperation, ContentDecision, ModeratePortalComment, PortalCooperationProgress, PortalPage, PortalPageQuery, PortalPreference, PortalReceipt, PortalReceiptLookup, PortalRecord, PortalRecordKind, PortalRevision,
   PublicPortalCategory, PublicPortalComments, PublicPortalContent, PublicPortalPage, PublicPortalSchedules, RecordPortalRead, ReportPortalComment, ResolvePortalReport, SaveContentDraft, SavePortalCategory,
   SavePortalPreference, SubmitCooperation, SubmitPortalComment, type PortalPermission } from "./contracts";
 import { TransportQuery } from "../transport-resources/contracts";
 import type { PortalReadContext } from "./ports";
 import type { MultimodalPortalService } from "./service";
 const id = z.object({ id: Id }).strict(), record = id.extend({ kind: PortalRecordKind }), operation = z.object({ operationId: Id }).strict();
-const detailQuery = z.object({ archive: z.boolean().default(false) }).strict(), version = id.extend({ revision: z.coerce.number().int().positive() });
+const detailQuery = z.object({ archive: z.boolean().default(false), revision: PortalRevision.optional() }).strict();
+// HTTP 仅归一数字字符串；空值／布尔值不转成零版本，范围继续由唯一领域合同校验。
+const version = id.extend({ revision: z.preprocess(value => typeof value === "string" && /^\d+$/u.test(value) ? Number(value) : value, PortalRevision) });
 const targetResponse = z.discriminatedUnion("status", [z.object({ status: z.literal("unavailable") }).strict(), z.object({ status: z.literal("available"), url: z.string().url(), provider: z.string(), content: version }).strict()]);
 export interface PortalEndpoint {
   method: "GET" | "POST"; path: string; permission: PortalPermission; audience: "operator" | "client";
@@ -20,6 +24,10 @@ const write = { ...read, method: "POST", response: PortalReceipt } as const;
 const client = { ...read, audience: "client", permission: "portal:self" } as const;
 const clientWrite = { ...write, ...client, method: "POST" } as const;
 export const MULTIMODAL_PORTAL_HTTP = {
+  websiteChannel: { ...read, path: "portal/website-channel", response: WebsiteChannelView, summary: "读取官网渠道配置及发布版本" },
+  websiteSave: { ...write, permission: "portal:manage", path: "portal/website-channel/draft", body: SaveWebsiteChannel, summary: "保存官网渠道草稿" },
+  websitePublish: { ...write, permission: "portal:publish", path: "portal/website-channel/publish", body: ChangeWebsiteChannel, summary: "发布官网渠道版本" },
+  websiteWithdraw: { ...write, permission: "portal:publish", path: "portal/website-channel/withdraw", body: ChangeWebsiteChannel, summary: "撤回官网渠道发布" },
   portalPage: { ...read, path: "portal/records/:kind", params: record.pick({ kind: true }), query: PortalPageQuery, response: PortalPage, summary: "当前运营或企业展示内容列表" },
   portalGet: { ...read, path: "portal/records/:kind/:id", params: record, response: PortalRecord, summary: "读取获权内容后台资料" },
   portalHistory: { ...read, path: "portal/records/:kind/:id/history", params: record, query: PortalPageQuery.pick({ offset: true, limit: true }), response: PortalPage, summary: "读取不可变原版本" },
@@ -54,13 +62,18 @@ type Handler = (input: Invocation) => Promise<unknown>;
 export function portalHttpQuery(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   const query = { ...input } as Record<string, unknown>;
-  for (const name of ["offset", "limit", "year", "month"]) if (typeof query[name] === "string" && /^\d+$/.test(query[name] as string)) query[name] = Number(query[name]);
+  for (const name of ["offset", "limit", "year", "month", "revision"]) if (typeof query[name] === "string" && /^\d+$/.test(query[name] as string)) query[name] = Number(query[name]);
   if (query.archive === "true" || query.archive === "false") query.archive = query.archive === "true"; return query;
 }
 export function createPortalHttpHandlers(service: MultimodalPortalService): Record<keyof typeof MULTIMODAL_PORTAL_HTTP, Handler> {
   const args = (value: unknown) => record.parse(value), identifier = (value: unknown) => id.parse(value).id;
   const inClient = (principal: CorePrincipal, work: (context: PortalReadContext) => Promise<unknown>) => service.runtime.run(principal, "portal:self", actor => work({ tenantId: actor.access.tenantId, store: actor.store, actor }));
+  const channel = new WebsiteChannelService(service.runtime);
   return {
+    websiteChannel: i => channel.read(i.principal),
+    websiteSave: i => channel.change(i.principal, "save", i.body),
+    websitePublish: i => channel.change(i.principal, "publish", i.body),
+    websiteWithdraw: i => channel.change(i.principal, "withdraw", i.body),
     portalPage: i => service.page(i.principal, record.pick({ kind: true }).parse(i.params).kind, portalHttpQuery(i.query)),
     portalGet: i => service.get(i.principal, args(i.params).kind, args(i.params).id),
     portalHistory: i => service.history(i.principal, args(i.params).kind, args(i.params).id, portalHttpQuery(i.query)),
@@ -71,7 +84,8 @@ export function createPortalHttpHandlers(service: MultimodalPortalService): Reco
     portalCooperationChange: i => service.cooperation.change(i.principal, identifier(i.params), i.body),
     portalCooperationProgress: i => service.cooperation.progress(i.principal, identifier(i.params)),
     portalClientContent: i => service.publicContent.page(i.principal, portalHttpQuery(i.query)),
-    portalClientContentDetail: i => service.publicContent.detail(i.principal, identifier(i.params), detailQuery.parse(portalHttpQuery(i.query)).archive),
+    portalClientContentDetail: i => { const query = detailQuery.parse(portalHttpQuery(i.query));
+      return service.publicContent.detail(i.principal, identifier(i.params), query.archive, query.revision); },
     portalClientTarget: i => inClient(i.principal, context => { const parsed = version.parse(i.params); return service.publicContent.targetIn(context, parsed.id, parsed.revision); }),
     portalClientCategories: i => inClient(i.principal, context => service.publicContent.categoriesIn(context)),
     portalClientComments: i => inClient(i.principal, context => service.publicContent.commentsIn(context, identifier(i.params))),
@@ -85,6 +99,7 @@ export function createPortalHttpHandlers(service: MultimodalPortalService): Reco
   };
 }
 export const MULTIMODAL_PORTAL_PUBLIC_HTTP = {
+  channel: { method: "GET", path: "public/portal/website-channel", response: PublicWebsiteChannel },
   page: { method: "GET", path: "public/portal/content", query: PortalPageQuery, response: PublicPortalPage },
   detail: { method: "GET", path: "public/portal/content/:id", params: id, query: detailQuery, response: PublicPortalContent },
   categories: { method: "GET", path: "public/portal/categories", response: z.object({ rows: z.array(PublicPortalCategory), total: z.number() }) },
@@ -104,8 +119,10 @@ export function createPortalClientMediaHandler(service: MultimodalPortalService)
 }
 /** ctx不能来自请求tenant/用户字段。公开HTTP宿主应禁共享正文缓存，并对媒体/二维码目标逐次复权。 */
 export function createPortalPublicHandlers(service: MultimodalPortalService) {
-  return { page: (ctx: PortalReadContext, query: unknown) => service.publicContent.pageIn(ctx, portalHttpQuery(query)),
-    detail: (ctx: PortalReadContext, params: unknown, query: unknown) => service.publicContent.detailIn(ctx, id.parse(params).id, detailQuery.parse(portalHttpQuery(query)).archive),
+  return { channel: (ctx: PortalReadContext) => publishedWebsiteIn(ctx, service.runtime.sources.websiteBrandIn),
+    page: (ctx: PortalReadContext, query: unknown) => service.publicContent.pageIn(ctx, portalHttpQuery(query)),
+    detail: (ctx: PortalReadContext, params: unknown, query: unknown) => { const parsed = detailQuery.parse(portalHttpQuery(query));
+      return service.publicContent.detailIn(ctx, id.parse(params).id, parsed.archive, parsed.revision); },
     categories: (ctx: PortalReadContext) => service.publicContent.categoriesIn(ctx), comments: (ctx: PortalReadContext, params: unknown) => service.publicContent.commentsIn(ctx, id.parse(params).id),
     target: (ctx: PortalReadContext, params: unknown) => { const parsed = version.parse(params); return service.publicContent.targetIn(ctx, parsed.id, parsed.revision); },
     media: (ctx: PortalReadContext, params: unknown) => { const parsed = MULTIMODAL_PORTAL_MEDIA_HTTP.params.parse(params); return service.publicContent.mediaIn(ctx, parsed.id, parsed.revision, parsed.index); },

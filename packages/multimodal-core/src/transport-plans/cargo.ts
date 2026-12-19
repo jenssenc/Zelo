@@ -55,7 +55,7 @@ export class PlansCargo {
       await context.store.transportPlans.lockPositions(command.sources.map(value => value.positionId));
       const ledger = await this.ledgerIn(context, enterpriseId, command.orderId), sources = command.sources.map(value => {
         const position = ledger.positions.find(position => position.id === value.positionId); expectPlanRevision(position, value.expectedRevision);
-        if (!position || position.location.kind !== "node" || compare(positive(value.quantity, position.unit), positionAvailability(position, ledger.reservations, ledger.holds).free) > 0) planConflict("拆合只能使用当前同节点可用货物，不能领用冻结或预留部分");
+        if (!position || position.reverseCustody || position.location.kind !== "node" || compare(positive(value.quantity, position.unit), positionAvailability(position, ledger.reservations, ledger.holds).free) > 0) planConflict("拆合只能使用原普通在库货物；逆向货物须保留其原保管与批次分配");
         return { position: position!, quantity: value.quantity };
       }), first = sources[0].position;
       if (first.location.kind !== "node") planConflict("货物不在库");
@@ -92,7 +92,7 @@ export class PlansCargo {
       await workflow.effective(context, enterpriseId, command.orderId); await context.store.transportPlans.lockPositions([command.positionId]);
       const plan = await workflow.get(context, "plan", command.planId), ledger = await this.ledgerIn(context, enterpriseId, command.orderId), position = ledger.positions.find(value => value.id === command.positionId);
       expectPlanRevision(position, command.expectedRevision); const segment = plan.segments.find(value => value.id === command.segmentId);
-      if (plan.orderId !== command.orderId || plan.enterpriseId !== enterpriseId || plan.state !== "confirmed" || !position || position.location.kind !== "node" || !segment
+      if (plan.orderId !== command.orderId || plan.enterpriseId !== enterpriseId || plan.state !== "confirmed" || !position || position.reverseCustody || position.location.kind !== "node" || !segment
         || segment.from.id !== position.location.node.id || segment.from.version !== position.location.node.version) planConflict("预留须引用当前确认计划、目标段起点原版本及实际在库货物");
       const line = segmentCargo(plan, command.segmentId).find(line => line.lineId === position!.lineId && line.unit === position!.unit);
       const used = sumQuantity(ledger.reservations.filter(value => value.segmentId === segment!.id && value.lineId === position!.lineId && value.state !== "released"), value => value.quantity);
@@ -108,7 +108,7 @@ export class PlansCargo {
     const command = EndCargoReservation.parse(input), { workflow } = this;
     return workflow.change(principal, enterpriseId, "plans:manage", "release_reservation", id, command, false, async context => {
       const previous = await workflow.get(context, "reservation", id); expectPlanRevision(previous, command.expectedRevision);
-      if (previous.enterpriseId !== enterpriseId || previous.state !== "reserved" || previous.waybillId !== null) planConflict("仅可解除本企业未转交运单的有效计划预留");
+      if (previous.enterpriseId !== enterpriseId || previous.state !== "reserved" || previous.waybillId !== null || previous.bookingId) planConflict("仅可解除本企业未转交运单或订舱的有效计划预留");
       await context.store.transportPlans.lockPositions([previous.positionId]); const position = await workflow.get(context, "position", previous.positionId);
       const records: PlanRecord[] = [{ kind: "reservation", value: { ...previous, ...workflow.stamp(context, enterpriseId, previous.orderId, previous), state: "released", evidence: command.evidence, endedAt: workflow.clock().toISOString() } },
         { kind: "position", value: { ...position, ...workflow.stamp(context, enterpriseId, previous.orderId, position) } }];
@@ -119,11 +119,11 @@ export class PlansCargo {
     const command = FreezeCargo.parse(input), { workflow } = this;
     return workflow.change(principal, enterpriseId, "plans:manage", "freeze_cargo", command.positionId, command, false, async context => {
       await context.store.transportPlans.lockPositions([command.positionId]); const position = await workflow.get(context, "position", command.positionId); expectPlanRevision(position, command.expectedRevision);
-      if (position.enterpriseId !== enterpriseId || position.location.kind !== "node") planConflict("此入口只隔离本企业节点在库货物，在途处置须沿原异常事实");
+      if (position.enterpriseId !== enterpriseId || position.reverseCustody || position.location.kind !== "node") planConflict("此入口只隔离本企业普通在库货物，逆向及在途处置须沿原异常事实");
       const ledger = await this.ledgerIn(context, enterpriseId, position.orderId), records: PlanRecord[] = [];
       if (new Set(command.releaseReservationIds).size !== command.releaseReservationIds.length) planConflict("待解除预留不能重复");
       for (const id of command.releaseReservationIds) {
-        const previous = ledger.reservations.find(value => value.id === id && value.positionId === position.id && value.state === "reserved" && value.waybillId === null);
+        const previous = ledger.reservations.find(value => value.id === id && value.positionId === position.id && value.state === "reserved" && value.waybillId === null && !value.bookingId);
         if (!previous) planConflict("须先通过原运单解除其占用，不能由冻结动作静默取消他人的运单预留");
         const changed: CargoReservation = { ...previous!, ...workflow.stamp(context, enterpriseId, position.orderId, previous), state: "released", endedAt: workflow.clock().toISOString(), evidence: command.reason };
         records.push({ kind: "reservation", value: changed }); ledger.reservations = ledger.reservations.map(value => value.id === id ? changed : value);

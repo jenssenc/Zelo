@@ -1,6 +1,6 @@
 # 客户地址与本人账户
 
-[index.ts](index.ts) → [service.ts](service.ts) → [mysql.ts](mysql.ts) 是原 Core 事务的地址参加者。[contracts.ts](contracts.ts) 同源供 [HTTP](http.ts)、[后台](../../admin/customer-profile/index.tsx) 和 [客户端](client.ts)；[官网贡献](../../../../apps/multimodal-web/src/profile/index.ts) 合并到已有 CustomerWebsite。没有新增 Shell、会话、调度器或操作账。
+[index.ts](index.ts) → [service.ts](service.ts) → [postgres.ts](postgres.ts) 是原 Core 事务的地址参加者。[contracts.ts](contracts.ts) 同源供 [HTTP](http.ts)、[后台](../../admin/customer-profile/index.tsx) 和 [客户端](client.ts)；[官网贡献](../../../../apps/multimodal-web/src/profile/index.ts) 合并到已有 CustomerWebsite。没有新增 Shell、会话、调度器或操作账。
 
 ## 地址和授权
 
@@ -12,11 +12,11 @@
 
 ## 原事务及唯一结果
 
-中心在 `createMysqlMultimodalExecution` 现有仓储上增加 `customerProfile: MysqlCustomerProfileRepository(native, tenantId, writable, {enterprise,audit})`，原 tenant 锁、提交点授权复核和审计保持。它直接读取/插入唯一 `multimodal_operations.customer_profile_result`，没有额外事务或第二份操作表。中心需将 `StoredProfileReceipt`、`decodeProfileReceipt` 和 `profileAuditProjection` 纳入原操作联合、审计及 `/operations/:id` 分派；后台使用既有 `useMultimodalOriginalOperation`，未知结果只读取原号。
+中心在 `createPostgresMultimodalExecution` 现有仓储上增加 `customerProfile: PostgresCustomerProfileRepository(native, tenantId, writable, {enterprise,audit})`，原 tenant 锁、提交点授权复核和审计保持。它直接读取/插入唯一 `multimodal_operations.customer_profile_result`，没有额外事务或第二份操作表。中心需将 `StoredProfileReceipt`、`decodeProfileReceipt` 和 `profileAuditProjection` 纳入原操作联合、审计及 `/operations/:id` 分派；后台使用既有 `useMultimodalOriginalOperation`，未知结果只读取原号。
 
 `ProfileExecution` 新权限为 `addresses:read/manage`、`profile:read/manage`，由原宿主权限投影为 `profilePermissions`。`PROFILE_HTTP` 是 operator 地址入口；`PROFILE_CLIENT_HTTP` 是 `/my/profile/` 的 client 地址与本人账户入口。处理器 `createProfileHttpHandlers(service, audience)` 强制对应受众。地址原收据需要 addresses:read，账户原收据需要 profile:read；原收据仍检查当前本人/组织范围。地址维护不新增运输业务；停用企业不能绕过当前客户状态和岗位。
 
-[正式019迁移](../../migrations/019-customer-profile.sql)登记三张地址表和原结果列，并扩展唯一原操作的个人结果约束。领域草稿不被正式包读取。新迁移未执行，读写需要数据版本0.1.18的完整结构。没有账号、验证码、实名或绑定表。
+[正式019迁移](../../migrations/001-postgres-baseline.sql)登记三张地址表和原结果列，并扩展唯一原操作的个人结果约束。领域草稿不被正式包读取。新迁移未执行，读写需要数据版本0.1.18的完整结构。没有账号、验证码、实名或绑定表。
 
 ## MM05 地址快照消费者
 

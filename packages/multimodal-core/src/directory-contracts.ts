@@ -22,6 +22,7 @@ export type Party = z.infer<typeof PartySchema>;
 export const SaveParty = PartyFields.extend({ operationId: Id, id: Id.optional(), expectedRevision: ExpectedRevision }).strict();
 export const PartyDecision = z.object({ operationId: Id, expectedRevision: Revision, state: z.enum(["active", "inactive", "deleted"]), evidence: Evidence }).strict();
 export const LinkCarrier = z.object({ operationId: Id, expectedRevision: Revision, linkedEnterpriseId: Id, evidence: Evidence }).strict();
+export const LinkCustomer = LinkCarrier;
 export const PartyQuery = z.object({ offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(100).default(20),
   kind: PartyKind, search: z.string().trim().max(160).optional(), state: z.enum(["draft", "active", "inactive"]).optional() }).strict();
 export type PartyQuery = z.infer<typeof PartyQuery>;

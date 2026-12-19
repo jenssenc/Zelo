@@ -3,24 +3,30 @@ import { createHash, randomUUID } from "node:crypto";
 import type { CorePrincipal } from "@rental-os/core-contracts";
 import { Id, MultimodalError } from "../contracts";
 import { moneyCents } from "../settlements/ledger";
-import { ExternalInvoiceFields, InvoiceBookSchema, InvoiceDetailSchema, InvoiceDocumentSchema, InvoiceEventSchema,
+import { InvoiceBookSchema, InvoiceDetailSchema, InvoiceDocumentSchema, InvoiceEventSchema,
   InvoiceObservationSchema, InvoiceQuery, InvoiceRequestSchema, MatchInvoice, RecordInvoiceEvent, RegisterExternalInvoice, ResolveInvoiceObservation,
-  type InvoiceBook, type InvoiceDocument, type InvoiceRequest } from "./contracts";
+  type InvoiceBook, type InvoiceDocument, type InvoiceResult } from "./contracts";
 import type { InvoiceContext, InvoiceContextRunner } from "./context";
+import { prepareInvoiceRegistrationIn } from "./external-import/preparation";
 import { assertInvoiceQuota, invoiceConflict, invoiceHeld, invoiceQuota, redInvoiceQuota, sameInvoiceAmounts, sumInvoiceAmounts } from "./ledger";
-import { buildInvoiceMatch, matchingHeader } from "./matching";
-import { invoiceBookDocument } from "./documents";
+import { assertInvoiceOriginalResolved, buildInvoiceMatch, matchingHeader } from "./matching";
+import { invoiceBookDocument, invoiceBookOriginalDocument, invoiceTranscriptionDocument } from "./documents";
+import { readSettlementScopeIn } from "../settlements/list-scope/service";
+import { readInvoiceChargesIn, assertInvoiceReceiptAuthority } from "./read-authority";
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export class InvoiceRegistryService {
   constructor(private readonly runner: InvoiceContextRunner) {}
   page(principal: CorePrincipal, enterpriseId: string, input: unknown) {
-    const query = InvoiceQuery.parse(input); return this.runner.read(principal, enterpriseId, async ({ store }) => {
-      const page = await store.invoices.books(enterpriseId, query); return { ...page, rows: page.rows.map(book => ({ ...book, attachments: [] })) };
+    const query = InvoiceQuery.parse(input); return this.runner.read(principal, enterpriseId, async context => {
+      const page = await context.store.invoices.books(enterpriseId, query, await readSettlementScopeIn(context, { readScope: this.runner.sources.readScope }));
+      for (const book of page.rows) await readInvoiceChargesIn(context, this.runner.sources, book);
+      return { ...page, rows: page.rows.map(book => ({ ...book, attachments: [], originalDocument: null })) };
     });
   }
   async book(context: InvoiceContext, id: string) {
     Id.parse(id); const book = await context.store.invoices.book(context.enterprise.id, id);
-    if (!book) throw new MultimodalError("not_found", "本企业票据账簿不存在或不可见"); return book;
+    if (!book) throw new MultimodalError("not_found", "本企业票据账簿不存在或不可见");
+    await readInvoiceChargesIn(context, this.runner.sources, book); return book;
   }
   async document(context: InvoiceContext, id: string) {
     const document = await context.store.invoices.document(id);
@@ -29,104 +35,92 @@ export class InvoiceRegistryService {
   get(principal: CorePrincipal, enterpriseId: string, id: string) {
     return this.runner.read(principal, enterpriseId, async context => {
       const book = await this.book(context, id), repository = context.store.invoices;
-      const document = await invoiceBookDocument(repository, book), transcriptions = await repository.transcriptions(enterpriseId, id), observations = await repository.documentObservations(enterpriseId, book.documentId);
-      await this.runner.assertFiles(context, [...book.attachments, ...document.attachments, ...transcriptions.flatMap(value => value.document.attachments), ...observations.flatMap(value => value.registration.attachments)]);
-      return InvoiceDetailSchema.parse({ book, document, matches: await repository.matches(enterpriseId, id),
-        originalDocument: { ...await this.document(context, book.documentId), attachments: book.attachments }, transcriptions,
-        events: await repository.events(enterpriseId, id), corrections: await repository.corrections(enterpriseId, id), observations,
+      const document = await invoiceBookDocument(repository, book), originalDocument = await invoiceBookOriginalDocument(repository, book), raw = await this.document(context, book.documentId);
+      const transcriptions = (await repository.transcriptions(enterpriseId, id)).map(value => ({ ...value, document: invoiceTranscriptionDocument(value, book, raw) })),
+        observations = await repository.documentObservations(enterpriseId, book.documentId);
+      const matches = await repository.matches(enterpriseId, id), corrections = await repository.corrections(enterpriseId, id);
+      await this.runner.assertResultAccess(context, { kind: "book", value: book, document, match: null });
+      for (const match of matches) await assertInvoiceReceiptAuthority(context, this.runner.sources, { kind: "book", value: book, document, match });
+      for (const value of observations) await this.runner.assertResultAccess(context, { kind: "observation", value });
+      for (const correction of corrections) {
+        const blue = await this.book(context, correction.blueBookId), red = await this.book(context, correction.redBookId);
+        await assertInvoiceReceiptAuthority(context, this.runner.sources, { kind: "correction", value: correction, blue, red });
+      }
+      await this.runner.assertFiles(context, [...book.attachments, ...document.attachments, ...(originalDocument?.attachments ?? []), ...transcriptions.flatMap(value => value.document.attachments), ...observations.flatMap(value => value.registration.attachments)]);
+      return InvoiceDetailSchema.parse({ book, document, matches,
+        originalDocument: originalDocument ?? undefined, transcriptions,
+        events: await repository.events(enterpriseId, id), corrections, observations,
         legallyVoided: await repository.documentVoided(book.documentId), automaticVerification: "not_connected", automaticIssuing: "not_connected" });
     });
   }
   register(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const parsed = RegisterExternalInvoice.parse(input);
-    return this.runner.change(principal, enterpriseId, "invoices:register", "invoice-external-register", parsed, async context => {
-      if (new Set(parsed.affectedChargeIds).size !== parsed.affectedChargeIds.length || new Set(parsed.lines.map(line => line.lineId)).size !== parsed.lines.length) invoiceConflict("费用引用或真实票据行编号不能重复");
-      if (Date.parse(parsed.issuedAt) > this.runner.clock().getTime()) invoiceConflict("真实票据不能填写未来开具时间");
-      const repository = context.store.invoices, differences: string[] = ["外部开具、人工登记；尚待逐行核对匹配"];
-      for (const chargeId of parsed.affectedChargeIds) {
-        const charge = await this.runner.charge(context, chargeId);
-        if ((charge.direction === "receivable" ? "outgoing" : "incoming") !== parsed.direction || charge.counterpartyId !== parsed.counterpartyId) invoiceConflict("票据范围须为本企业同一实际对方及收销方向");
+    return this.runner.change(principal, enterpriseId, "invoices:register", "invoice-external-register", parsed, context => this.registerIn(context, parsed));
+  }
+  /** 原Native参加者；调用方负责唯一操作收据，批量保存须核预检来源且不另开Execution。 */
+  async registerIn(context: InvoiceContext, input: unknown, expectedSourceFingerprint?: string): Promise<InvoiceResult> {
+    const parsed = RegisterExternalInvoice.parse(input), { operationId: _operationId, ...registration } = parsed;
+    const prepared = await prepareInvoiceRegistrationIn(context, this.runner, registration);
+    if (expectedSourceFingerprint && prepared.sourceFingerprint !== expectedSourceFingerprint)
+      throw new MultimodalError("revision_conflict", "原费用、票据或申请已变化，请重新预检");
+    const { fields, identityKey, fingerprint, differences, existing, existingBook, currentDocument, request, affectedChargeIds } = prepared;
+    const enterpriseId = context.enterprise.id, repository = context.store.invoices;
+    const localDocument = InvoiceDocumentSchema.parse({ ...fields, id: existing?.id ?? randomUUID(), tenantId: context.access.tenantId, identityKey, fingerprint,
+      registeredBy: context.access.userId, registeredAt: this.runner.clock().toISOString(), registeredEnterpriseId: enterpriseId, channelResult: "external_manual" });
+    const ensureBook = async (document: InvoiceDocument) => {
+      if (existingBook) {
+        if (existingBook.originalDocument || existingBook.activeTranscriptionId) return existingBook;
+        if ((await repository.documentObservations(enterpriseId, document.id)).some(value => value.state === "pending"))
+          invoiceConflict("旧账簿已有本方待核原文，请先沿原差异核实录入更正");
+        if (existingBook.activeMatchId && localDocument.fingerprint !== document.fingerprint)
+          invoiceConflict("已匹配票据须沿原纠错流程，不能借补录本方来源改写金额");
+        const recovered = InvoiceBookSchema.parse({ ...existingBook, ...this.runner.stamp(context, existingBook), originalDocument: localDocument });
+        await repository.saveBook(recovered, existingBook.revision); return recovered;
       }
-      for (const line of parsed.lines) {
-        if (moneyCents(line.amounts.net) + moneyCents(line.amounts.tax) !== moneyCents(line.amounts.gross)) differences.push(`真实票据行${line.lineId}价税不平，需核原票记录`);
-        if (parsed.colour === "blue" && (line.originalDocumentId || line.originalLineId)) differences.push(`蓝票行${line.lineId}含不适用的原蓝票红冲关联`);
-        if (parsed.colour === "red" && (!line.originalDocumentId || !line.originalLineId)) differences.push(`红票行${line.lineId}缺少原蓝票行关联`);
-      }
-      if (moneyCents(parsed.amounts.net) + moneyCents(parsed.amounts.tax) !== moneyCents(parsed.amounts.gross)) differences.push("真实票面价税不平，需核原票记录");
-      if (["net", "tax", "gross"].some(field => parsed.lines.reduce((sum, line) => sum + moneyCents(line.amounts[field as keyof typeof line.amounts]), 0n)
-        !== moneyCents(parsed.amounts[field as keyof typeof parsed.amounts]))) differences.push("真实票据行合计与票面总额不一致，需核原票");
-      if (!this.runner.sources.attachment) invoiceConflict("公共文件ACL及原始票据附件核实尚未接入");
-      for (const attachment of parsed.attachments) {
-        const original = await this.runner.sources.attachment!(context.store, context.access, enterpriseId, attachment.attachmentId);
-        if (!original || original.sha256 !== attachment.sha256 || original.fileName !== attachment.fileName || original.attachmentId !== attachment.attachmentId) invoiceConflict("原票据文件不属于当前可读范围或摘要不符");
-      }
-      const fields = ExternalInvoiceFields.strip().parse(parsed), identityKey = digest([fields.header.invoiceType, fields.header.channel, fields.header.seller.taxId, fields.identityNumber]);
-      if (!fields.header.seller.taxId) invoiceConflict("真实票据销售方税务身份须核实后查重");
-      const fingerprint = digest({ identityNumber: fields.identityNumber, colour: fields.colour, header: { seller: fields.header.seller, buyer: fields.header.buyer,
-        currency: fields.header.currency, invoiceType: fields.header.invoiceType, channel: fields.header.channel }, issuedAt: fields.issuedAt, lines: fields.lines, amounts: fields.amounts });
-      const existing = await repository.documentByIdentity(identityKey);
-      const existingBook = existing ? await repository.bookByDocument(enterpriseId, existing.id) : undefined;
-      const currentDocument = existingBook ? await invoiceBookDocument(repository, existingBook) : existing;
-      let request: InvoiceRequest | undefined;
-      if (parsed.requestId) {
-        request = await repository.request(enterpriseId, parsed.requestId);
-        if (!request || request.counterpartyId !== parsed.counterpartyId || parsed.direction !== "outgoing") invoiceConflict("原申请不属于本销售方或实际交易对方");
-      }
-      const affectedChargeIds = [...new Set([...parsed.affectedChargeIds, ...(request?.lines.map(line => line.chargeId) ?? [])])];
-      if (existingBook && (existingBook.direction !== parsed.direction || existingBook.counterpartyId !== parsed.counterpartyId || existingBook.requestId !== parsed.requestId))
-        invoiceConflict("该真实票据已经登记本企业账簿，请在原记录办理匹配或纠错");
-      const ensureBook = async (document: InvoiceDocument) => {
-        if (existingBook) return existingBook;
-        if (request) {
-          if (!invoiceHeld(request)) invoiceConflict("原申请已没有在途开具占用，真实票据可另行不关联申请登记");
-          if (await repository.bookByRequest(enterpriseId, request.id)) invoiceConflict("该申请已关联真实票据，请读取原登记");
-          if (!sameInvoiceAmounts(request.amounts, document.amounts) || request.colour !== document.colour || !matchingHeader(request.header, document.header))
-            differences.push("真实票据与原外发申请价税、颜色或主体不一致，原占用保留至核实");
-        }
-        const value = InvoiceBookSchema.parse({ ...this.runner.stamp(context), documentId: document.id, direction: parsed.direction,
-          counterpartyId: parsed.counterpartyId, requestId: parsed.requestId, affectedChargeIds, state: "quarantined", activeMatchId: null,
-          differences, attachments: parsed.attachments, evidence: parsed.evidence });
-        await repository.saveBook(value, 0);
-        if (request) await repository.saveRequest(InvoiceRequestSchema.parse({ ...request, ...this.runner.stamp(context, request), state: "unknown",
-          externalOperationId: request.externalOperationId ?? randomUUID(), documentId: document.id, resultEvidence: "已登记真实票据，原占用保留至匹配或合法更正" }), request.revision);
-        return value;
-      };
-      if (currentDocument && currentDocument.fingerprint !== fingerprint) {
-        const { operationId: _operationId, ...registration } = parsed;
-        const observationKey = digest([currentDocument.id, currentDocument.fingerprint, fingerprint, parsed.direction, parsed.counterpartyId, parsed.requestId, [...affectedChargeIds].sort()]);
-        const previous = await repository.observationByKey(enterpriseId, observationKey);
-        // 同票首次在另一企业出现差异时也建立本方隔离账簿，否则无原账簿可核实更正。
-        const book = await ensureBook(currentDocument);
-        if (previous) return { kind: "observation", value: previous };
-        const value = InvoiceObservationSchema.parse({ ...this.runner.stamp(context), documentId: currentDocument.id, originalFingerprint: currentDocument.fingerprint,
-          fingerprint, observationKey, bookId: book.id, registration: { ...registration, affectedChargeIds }, counterpartyId: parsed.counterpartyId, state: "pending", resolution: null });
-        await repository.saveObservation(value, 0); return { kind: "observation", value };
-      }
-      const document = currentDocument ?? InvoiceDocumentSchema.parse({ ...fields, id: randomUUID(), tenantId: context.access.tenantId, identityKey, fingerprint,
-        registeredBy: context.access.userId, registeredAt: this.runner.clock().toISOString(), channelResult: "external_manual" });
-      const book = existingBook;
-      if (book) {
-        if (book.direction !== parsed.direction || book.counterpartyId !== parsed.counterpartyId || book.requestId !== parsed.requestId) invoiceConflict("该真实票据已经登记本企业账簿，请在原记录办理匹配或纠错");
-        if (JSON.stringify([...book.affectedChargeIds].sort()) !== JSON.stringify([...affectedChargeIds].sort())) invoiceConflict("原票已登记不同费用关联，须在原记录明确匹配或纠错，不能当作重复登记成功");
-        await this.runner.assertFiles(context, [...book.attachments, ...document.attachments]);
-        return { kind: "book", value: book, document, match: null };
-      }
-      if (!existing) await repository.appendDocument(document);
-      const value = await ensureBook(document);
-      return { kind: "book", value, document: { ...document, attachments: value.attachments }, match: null };
-    });
+      const value = InvoiceBookSchema.parse({ ...this.runner.stamp(context), documentId: document.id, originalDocument: localDocument, direction: parsed.direction,
+        counterpartyId: parsed.counterpartyId, requestId: parsed.requestId, affectedChargeIds, state: "quarantined", activeMatchId: null,
+        differences, attachments: parsed.attachments, evidence: parsed.evidence });
+      await repository.saveBook(value, 0);
+      if (request) await repository.saveRequest(InvoiceRequestSchema.parse({ ...request, ...this.runner.stamp(context, request), state: "unknown",
+        externalOperationId: request.externalOperationId ?? randomUUID(), documentId: document.id, resultEvidence: "已登记真实票据，原占用保留至匹配或合法更正" }), request.revision);
+      return value;
+    };
+    if (currentDocument && currentDocument.fingerprint !== fingerprint) {
+      const { operationId: _operationId, ...registration } = parsed;
+      // 同票首次在另一企业出现差异时也建立本方隔离账簿，否则无原账簿可核实更正。
+      const book = await ensureBook(currentDocument);
+      const originalFingerprint = book.activeTranscriptionId ? currentDocument.fingerprint : book.originalDocument?.fingerprint ?? currentDocument.fingerprint;
+      const observationKey = digest([currentDocument.id, originalFingerprint, fingerprint, parsed.direction, parsed.counterpartyId, parsed.requestId, [...affectedChargeIds].sort()]);
+      const previous = await repository.observationByKey(enterpriseId, observationKey);
+      if (previous) return { kind: "observation", value: previous };
+      const value = InvoiceObservationSchema.parse({ ...this.runner.stamp(context), documentId: currentDocument.id, originalFingerprint,
+        fingerprint, observationKey, bookId: book.id, registration: { ...registration, affectedChargeIds }, counterpartyId: parsed.counterpartyId, state: "pending", resolution: null });
+      await repository.saveObservation(value, 0); return { kind: "observation", value };
+    }
+    const document = currentDocument ?? localDocument;
+    const book = existingBook;
+    if (book) {
+      if (book.direction !== parsed.direction || book.counterpartyId !== parsed.counterpartyId || book.requestId !== parsed.requestId) invoiceConflict("该真实票据已经登记本企业账簿，请在原记录办理匹配或纠错");
+      if (JSON.stringify([...book.affectedChargeIds].sort()) !== JSON.stringify([...affectedChargeIds].sort())) invoiceConflict("原票已登记不同费用关联，须在原记录明确匹配或纠错，不能当作重复登记成功");
+      const value = await ensureBook(document), own = await invoiceBookDocument(repository, value);
+      await this.runner.assertFiles(context, [...value.attachments, ...own.attachments]);
+      return { kind: "book", value, document: own, match: null };
+    }
+    if (!existing) await repository.appendDocument(document);
+    const value = await ensureBook(document);
+    return { kind: "book", value, document: await invoiceBookDocument(repository, value), match: null };
   }
   observations(principal: CorePrincipal, enterpriseId: string, input: unknown) {
     const query = InvoiceQuery.parse(input); return this.runner.read(principal, enterpriseId, async context => {
-      const page = await context.store.invoices.observations(enterpriseId, query);
-      await this.runner.assertFiles(context, page.rows.flatMap(value => value.registration.attachments)); return page;
+      const page = await context.store.invoices.observations(enterpriseId, query, await readSettlementScopeIn(context, { readScope: this.runner.sources.readScope }));
+      for (const value of page.rows) await this.runner.assertResultAccess(context, { kind: "observation", value }); return page;
     });
   }
   observation(principal: CorePrincipal, enterpriseId: string, id: string) {
     Id.parse(id); return this.runner.read(principal, enterpriseId, async context => {
       const value = await context.store.invoices.observation(enterpriseId, id);
       if (!value) throw new MultimodalError("not_found", "同号差异记录不存在或不可见");
-      await this.runner.assertFiles(context, value.registration.attachments); return value;
+      await this.runner.assertResultAccess(context, { kind: "observation", value }); return value;
     });
   }
   resolveObservation(principal: CorePrincipal, enterpriseId: string, id: string, input: unknown) {
@@ -210,6 +204,7 @@ export class InvoiceRegistryService {
       }
       let state = book.state;
       if (parsed.kind === "legal_void" && parsed.outcome === "confirmed") {
+        await assertInvoiceOriginalResolved(repository, enterpriseId, document.id);
         if (document.header.invoiceType !== "other_legal" || document.colour !== "blue") invoiceConflict("数字化电子票据或红票不能用统一作废替代原红字流程");
         if (["voided", "corrected"].includes(book.state) || await repository.documentVoided(document.id)) invoiceConflict("该票据已依法作废或完成原票更正");
         if (await repository.documentHasRed(document.id) || await repository.documentRedPending(document.id))

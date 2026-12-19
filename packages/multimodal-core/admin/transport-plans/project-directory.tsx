@@ -7,14 +7,15 @@ import { CardBadge, CardFacts, CardSection, ListFilterItem, Select, type ListCar
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
 import { EnterpriseProjectPage, type EnterpriseProjectSummary, type ProjectDirectoryQuery } from "../../src/orders/project-directory-contracts";
 import { usePlansNavigation } from "./shared";
+import { coordinationStatusLabels } from "./project-coordination";
 import { CardDividerRow, CardMetaList, CardMetaRow, CardStack, columnRole, MultimodalList, RowAction, RowActions, shortAt, StatusPill, TabularText } from "../list-ui";
 
 const states = { inquiring: "询报价中", partially_contracted: "部分合同成立", contracted: "合同已落实", reconfigured: "范围已调整" };
-const relations = { lead: "主承运", coordinator: "获权协调", seller: "本方合同" };
+const relations = { lead: "主承运", coordinator: "获权协调", coordination_recipient: "协调受邀企业", seller: "本方合同" };
 const stateTone = (s: EnterpriseProjectSummary["state"]): "success" | "warning" | "info" => (s === "contracted" ? "success" : s === "inquiring" || s === "partially_contracted" ? "warning" : "info");
 
 export function ProjectDirectorySection({ enterpriseId }: { enterpriseId: string }) {
-  const { request, queryKey } = useCoreRequest(), { navigate } = usePlansNavigation();
+  const { request, queryKey } = useCoreRequest(), { navigate, can } = usePlansNavigation();
   const [filters, update] = useMultimodalListState([...queryKey, enterpriseId], "project-directory", {
     offset: 0, limit: 20, relation: "all" as ProjectDirectoryQuery["relation"], mode: "all" as "all" | NonNullable<ProjectDirectoryQuery["mode"]>,
   });
@@ -25,7 +26,7 @@ export function ProjectDirectorySection({ enterpriseId }: { enterpriseId: string
   const cardView: ListCard<EnterpriseProjectSummary> & { defaultView: "list" } = {
     defaultView: "list",
     title: value => value.number,
-    subtitle: value => value.mode === "SINGLE_LEAD" ? "单主承运" : "分段直签",
+    subtitle: value => `${value.ownContractCount} 份本方合同`,
     status: value => <>
       <StatusPill tone={stateTone(value.state)}>{states[value.state]}</StatusPill>
       <CardBadge>{value.mode === "SINGLE_LEAD" ? "单主承运" : "分段直签"}</CardBadge>
@@ -34,7 +35,7 @@ export function ProjectDirectorySection({ enterpriseId }: { enterpriseId: string
       <CardStack>
         <CardMetaList>
           <CardMetaRow icon={FolderKanban}>{value.relations.map(r => relations[r]).join("、")}</CardMetaRow>
-          <CardMetaRow icon={Handshake} muted>{`${value.ownContractCount} 份本方合同`}</CardMetaRow>
+          {value.coordinationStatus && <CardMetaRow icon={Handshake} muted>{coordinationStatusLabels[value.coordinationStatus]} · 有效至 {shortAt(value.coordinationUntil)}</CardMetaRow>}
         </CardMetaList>
         <CardDividerRow label="更新时间" value={shortAt(value.updatedAt)} />
       </CardStack>
@@ -52,13 +53,20 @@ export function ProjectDirectorySection({ enterpriseId }: { enterpriseId: string
       </CardSection>
     ),
     actions: (value, afterClose) => (
-      <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("transport-project-plans", { enterpriseId, projectId: value.id }))}>项目计划</NativeButton>
+      <>
+        {value.relations.some(r => r !== "coordination_recipient") && (
+          <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("transport-project-plans", { enterpriseId, projectId: value.id }))}>项目计划</NativeButton>
+        )}
+        {value.coordinationStatus && (
+          <NativeButton variant="secondary" size="sm" disabled={!can("orders:read")} onClick={() => afterClose(() => navigate("transport-project-coordination", { enterpriseId, projectId: value.id }))}>协调授权</NativeButton>
+        )}
+      </>
     ),
   };
   return <MultimodalList<EnterpriseProjectSummary> title="参与项目" query={query} queryKey={key} rowKey="id" caption="本企业参与项目" cardView={cardView}
     pagination={{ offset, limit, onChange: (offset, limit) => update({ ...filters, offset, limit }) }} controls={<>
       <ListFilterItem label="参与关系" active={relation !== "all"}><Select aria-label="参与关系" value={relation} options={[
-        { value: "all", label: "全部参与" }, { value: "coordinated", label: "获权协调" }, { value: "contract", label: "本方合同" }
+        { value: "all", label: "全部参与" }, { value: "coordinated", label: "获权协调" }, { value: "coordination_requests", label: "协调授权" }, { value: "contract", label: "本方合同" }
       ]} onChange={relation => update({ ...filters, relation, offset: 0 })} /></ListFilterItem>
       <ListFilterItem label="交易模式" active={mode !== "all"}><Select aria-label="交易模式" value={mode} options={[
         { value: "all", label: "全部模式" }, { value: "SINGLE_LEAD", label: "单主承运" }, { value: "MULTI_DIRECT", label: "分段直签" }
@@ -69,8 +77,11 @@ export function ProjectDirectorySection({ enterpriseId }: { enterpriseId: string
       { title: "交易模式", key: "mode", ...columnRole.compact(108), render: (_, value) => value.mode === "SINGLE_LEAD" ? "单主承运" : "分段直签" },
       { title: "合同落实", key: "state", ...columnRole.status(116), render: (_, value) => <StatusPill tone={stateTone(value.state)}>{states[value.state]}</StatusPill> },
       { title: "本企业关系", key: "relation", ...columnRole.primary(200), render: (_, value) => <DataTableText primary={value.relations.map(relation => relations[relation]).join("、")}
-        secondary={value.coordinationUntil ? `协调有效至 ${shortAt(value.coordinationUntil)}` : `${value.ownContractCount} 份本方合同`} /> },
+        secondary={value.coordinationStatus ? `${coordinationStatusLabels[value.coordinationStatus]} · 有效至 ${shortAt(value.coordinationUntil)}` : `${value.ownContractCount} 份本方合同`} /> },
       { title: "更新时间", key: "updatedAt", ...columnRole.dateTime(148), render: (_, value) => <TabularText>{shortAt(value.updatedAt)}</TabularText> },
-      { title: "操作", ...columnRole.actions(116), render: (_, value) => <RowActions><RowAction onClick={() => navigate("transport-project-plans", { enterpriseId, projectId: value.id })}>项目计划</RowAction></RowActions> },
+      { title: "操作", ...columnRole.actions(172), render: (_, value) => <RowActions>
+        {value.relations.some(relation => relation !== "coordination_recipient") && <RowAction onClick={() => navigate("transport-project-plans", { enterpriseId, projectId: value.id })}>项目计划</RowAction>}
+        {value.coordinationStatus && <RowAction disabled={!can("orders:read")} onClick={() => navigate("transport-project-coordination", { enterpriseId, projectId: value.id })}>协调授权</RowAction>}
+      </RowActions> },
     ]} />;
 }

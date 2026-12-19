@@ -18,7 +18,6 @@ import {
   RowAction,
   RowActions,
   shortAt,
-  ShortCode,
   StatusPill,
   TabularText,
   withMultimodalPageShell,
@@ -27,7 +26,12 @@ import { EnterpriseSchema, MULTIMODAL_CORE_ID, MULTIMODAL_CORE_VERSION, type Ent
 import { MULTIMODAL_HTTP as HTTP } from "@rental-os/multimodal-core/http";
 import { enterpriseOperationFailure, useEnterpriseOperation } from "./operations";
 import { groupMultimodalAdminPages } from "./navigation";
+import { OriginalEventWorkItems } from "./communications/work-items";
 import { EnterpriseMembersPage } from "./members";
+import { carrierPages } from "./integrations/carriers";
+import { createMultimodalSubdomainPages, createMultimodalSubdomainEnterpriseActions } from "./subdomains";
+import { paymentIntegrationPages } from "./integrations/payments";
+import { merchantVerificationPages } from "./integrations/merchant-verification";
 import { directoryPages } from "./directory";
 import { useDirectoryNavigation, enterpriseQualifications } from "./directory-shared";
 import { transportResourcesPages } from "./transport-resources";
@@ -161,6 +165,7 @@ function EnterpriseRecord() {
   const value = query.error ? undefined : query.data;
   const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "返回物流企业管理", slot: "navigation", to: page("carrier-management") }];
   if (value && !query.error && !query.isFetching) {
+    if (["active", "suspended"].includes(value.state)) actions.push(...createMultimodalSubdomainEnterpriseActions(value.id));
     if (["active", "suspended"].includes(value.state)) actions.push({ id: "members", kind: "navigate", label: "企业成员", permissions: permissions("members:read"), to: page("members", id) });
     actions.push({ id: "qualifications", kind: "navigate", label: "企业资质", permissions: permissions("qualifications:read"), to: enterpriseQualifications(id) });
     if (value.state === "submitted") actions.push({ id: "review", kind: "navigate", label: "核验登记资料", emphasis: "primary", permissions: permissions("onboarding:review"), to: page("review", id) });
@@ -175,22 +180,22 @@ function EnterpriseRecord() {
     header={<CorePage title={value?.legalName ?? "物流企业资料"} actions={actions}>{null}</CorePage>}
     status={value && <StatusPill tone={stateTone(value.state)}>{states[value.state]}</StatusPill>}
     facts={value ? [
-      { key: "creditCode", label: "统一社会信用代码", value: <TabularText>{value.creditCode}</TabularText> },
+      { key: "creditCode", label: "统一社会信用代码", value: value.creditCode },
       { key: "contact", label: "联系人", value: value.contactName },
-      { key: "phone", label: "联系电话", value: <TabularText>{value.contactPhone}</TabularText> },
-      { key: "submittedAt", label: "登记时间", value: <TabularText>{shortAt(value.createdAt)}</TabularText> }
+      { key: "phone", label: "联系电话", value: value.contactPhone }
     ] : undefined}>
     <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch({ throwOnError: true })}>
       {value && <RecordDetailStack>
         {value.state === "approved" && <Alert type="info" title="下一步：核对管理员账号"
           description="由底座账号管理人员准备账号并分配多式联运权限，再绑定为本物流企业的管理员。" />}
         {value.state === "suspended" && <Alert type="warning" title="新增业务已停用" description="原业务责任、历史资料与收据继续保留。" />}
-        <ListSection title="登记材料与核验"><RecordFacts items={[
+        <ListSection title="申请材料"><RecordFacts items={[
           { key: "evidence", label: "材料及核验来源", value: value.evidence, wide: true },
-          { key: "updatedAt", label: "最近更新", value: <TabularText>{shortAt(value.updatedAt)}</TabularText> },
-          { key: "revision", label: "当前修订", value: <TabularText>{`v${value.revision}`}</TabularText> },
+          { key: "submittedAt", label: "登记时间", value: shortAt(value.createdAt) }
+        ]} /></ListSection>
+        <ListSection title="审核与开通"><RecordFacts items={[
           { key: "review", label: "审核或停用说明", value: value.reviewNote ?? "尚无记录", wide: true },
-          { key: "administrator", label: "管理员账号", value: value.administratorId ? <ShortCode value={value.administratorId} /> : "待核对并绑定" }
+          { key: "administrator", label: "管理员账号", value: value.administratorId ?? "待核对并绑定" }
         ]} /></ListSection>
       </RecordDetailStack>}
     </QueryState>
@@ -284,8 +289,13 @@ function SetupPage() {
     {setting.failure === "rejected" && <Alert type="error" title="设置未获准，请核对当前授权" />}</CorePage>;
 }
 export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles; reporting?: ReportingAdminContext } = {}): CoreAdminContribution<ComponentType> {
+  const reporting: ReportingAdminContext = { timeZone: "Asia/Shanghai", ...input.reporting,
+    renderSupervisionSupplement: value => <OriginalEventWorkItems origin={{ kind: "supervision", enterpriseId: value.enterpriseId,
+      caseId: value.caseId, revision: value.revision }} disabled={value.disabled} /> };
   return { coreId: MULTIMODAL_CORE_ID, implementationVersion: MULTIMODAL_CORE_VERSION, pages: groupMultimodalAdminPages<ComponentType>([
-    ...directoryPages(EnterprisesPage),
+    ...carrierPages(),
+    ...createMultimodalSubdomainPages(),
+    ...directoryPages(EnterprisesPage), ...paymentIntegrationPages(), ...merchantVerificationPages(),
     ...transportResourcesPages(),
     ...billingPages(),
     ...resourceSafetyPages(),
@@ -298,7 +308,7 @@ export function createMultimodalAdmin(input: { invoiceFiles?: InvoiceAdminFiles;
     ...publishingPages(), ...portalPages(), ...handoverPages(), ...customerProfilePages(),
     ...settlementPages(),
     ...invoicePages(input.invoiceFiles),
-    ...reportingPages({ timeZone: "Asia/Shanghai", ...input.reporting }),
+    ...reportingPages(reporting),
     { id: "enterprises", path: "/enterprises", title: "入驻审核", menu: {}, permissions: permissions("onboarding:review"), component: OnboardingReview },
     { id: "setup", path: "/setup", title: "多式联运设置", purpose: "configuration", menu: { order: 10 }, permissions: [], component: SetupPage },
     { id: "detail", path: "/enterprises/:enterpriseId", title: "物流企业资料", parent: "carrier-management", permissions: permissions("enterprise:read"), component: EnterpriseDetailPage },

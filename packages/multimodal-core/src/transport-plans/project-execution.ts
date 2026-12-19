@@ -9,12 +9,17 @@ import type { ProjectExecutionReference } from "./project-execution-contracts";
 import { projectExecutionObservationIn, projectExecutionScopeIn, type ProjectExecutionScope, type ProjectExecutionStage } from "./project-execution-scope";
 import { contractSegmentCargo, projectCargoBalances } from "./project-rules";
 import { planConflict, positive, positionAvailability, quantity, sumQuantity } from "./rules";
+import { allocateBookingCargoIn, releaseBookingCargoIn, restoreBookingCargoIn, type BookingCargoPort } from "./booking-reservations";
 const locationLine = (value: ProjectPosition, amount = value.quantity) => ({ positionId: value.id, batchId: value.batchId, lineId: value.lineId, unit: value.unit, quantity: amount });
 export class ProjectCargoExecutionTransactions {
   constructor(readonly workflow: ProjectPlansWorkflow) {}
   /** 无锁、无写入；只供已完成原对象授权的同事务业务参加者读取。 */
   readIn(context: PlansContext, enterpriseId: string, reference: ProjectExecutionReference) {
     return projectExecutionObservationIn(this.workflow, context, enterpriseId, reference);
+  }
+  /** 准备读取使用当前可执行门槛。实际分派或装载须通过取锁后的 scopeIn 再核。 */
+  inspectIn(context: PlansContext, enterpriseId: string, reference: ProjectExecutionReference, stage: "reserve" | "load") {
+    return projectExecutionScopeIn(this.workflow, context, enterpriseId, reference, stage);
   }
   async scopeIn(context: PlansContext, enterpriseId: string, reference: ProjectExecutionReference, stage: ProjectExecutionStage) {
     if (stage !== "read") await context.store.orders.lockProject(reference.projectId);
@@ -37,18 +42,47 @@ export class ProjectCargoExecutionTransactions {
       planConflict("实际保管或预留不属于本执行企业和原合同，须先完成真实双边交接");
     if ("executorEnterpriseId" in value && (value.planId !== scope.plan.id || value.segmentId !== scope.segment.id || value.flowId !== scope.flow.id
       || value.commissionId !== (scope.commission?.id ?? null))) planConflict("原预留与准确执行依据不符");
+    if ("custodianEnterpriseId" in value && value.uncollectedReturnId)
+      planConflict("原未提货退运货物只供同次逆向执行领用");
+    if ("custodianEnterpriseId" in value && value.location.kind === "node" && value.receivingCommissionId && value.receivingCommissionId !== scope.commission?.id)
+      planConflict("节点实收指定原接受委托，不能转给其他委托领用");
     if ("custodianEnterpriseId" in value && value.location.kind === "waybill" && value.sourceFlowId !== scope.flow.id)
       planConflict("运单实际保管量不属于本次原批次流");
   }
   private occurred(occurredAt: string) {
     if (!Number.isFinite(Date.parse(occurredAt)) || Date.parse(occurredAt) > this.workflow.clock().getTime()) planConflict("实际物流时间须有真实来源，不能是未来时间");
   }
-  async reserveIn(context: PlansContext, enterpriseId: string, reference: ProjectExecutionReference, waybillId: string,
+  private bookingPort(context: PlansContext, scope: ProjectExecutionScope): BookingCargoPort<ProjectReservation, ProjectPosition> {
+    return { facts: () => this.facts(context, scope), lock: ids => context.store.transportPlans.projects.lockPositions(ids),
+      ownsReservation: value => this.owns(scope, value), ownsPosition: value => {
+        this.owns(scope, value);
+        if (value.location.kind !== "node" || value.location.node.id !== scope.segment.from.id || value.location.node.version !== scope.segment.from.version
+          || value.receivingFlowId && value.receivingFlowId !== scope.flow.id || (scope.flow.sources.length
+            ? !scope.flow.sources.some(source => source.flowId === value.sourceFlowId) : value.sourceFlowId !== null)) planConflict("订舱恢复须沿原已实收批次流及起点");
+      }, stamp: previous => this.workflow.stamp(context, scope.project.id, previous),
+      save: changes => this.save(context, scope, changes), now: () => this.workflow.clock().toISOString() };
+  }
+  async allocateBookingIn(context: PlansContext, enterpriseId: string, reference: ProjectExecutionReference, bookingId: string, waybillId: string,
     lines: readonly { positionId: string; expectedRevision: number; lineId: string; quantity: string }[], evidence: string) {
-    Id.parse(waybillId); const scope = await this.scopeIn(context, enterpriseId, reference, "reserve"), repository = context.store.transportPlans.projects;
+    const scope = await this.scopeIn(context, enterpriseId, reference, "reserve");
+    return allocateBookingCargoIn(this.bookingPort(context, scope), bookingId, waybillId, lines, evidence);
+  }
+  async restoreBookingIn(context: PlansContext, enterpriseId: string, reference: ProjectExecutionReference, bookingId: string, waybillId: string,
+    ids: readonly string[], evidence: string) {
+    const scope = await this.scopeIn(context, enterpriseId, reference, "release");
+    return restoreBookingCargoIn(this.bookingPort(context, scope), bookingId, waybillId, ids, evidence);
+  }
+  async releaseBookingIn(context: PlansContext, enterpriseId: string, reference: ProjectExecutionReference, bookingId: string, evidence: string) {
+    const scope = await this.scopeIn(context, enterpriseId, reference, "release");
+    return releaseBookingCargoIn(this.bookingPort(context, scope), bookingId, evidence);
+  }
+  async reserveIn(context: PlansContext, enterpriseId: string, reference: ProjectExecutionReference, waybillId: string | null,
+    lines: readonly { positionId: string; expectedRevision: number; lineId: string; quantity: string }[], evidence: string, bookingId?: string) {
+    if ((waybillId !== null) === Boolean(bookingId)) planConflict("项目预留须明确唯一运单或原订舱");
+    Id.parse(waybillId ?? bookingId); const scope = await this.scopeIn(context, enterpriseId, reference, "reserve"), repository = context.store.transportPlans.projects;
     if (!lines.length || lines.length > 100 || new Set(lines.map(value => value.positionId)).size !== lines.length) planConflict("货物预留位置不能为空或重复");
     await repository.lockPositions(lines.map(value => value.positionId)); const facts = await this.facts(context, scope), changes: ProjectPlanRecord[] = [], result: ProjectReservation[] = [];
-    if (facts.reservations.some(value => value.waybillId === waybillId && value.state !== "released")) planConflict("该运单已有未释放的项目预留，请读取原操作");
+    if (facts.reservations.some(value => (bookingId ? value.bookingId === bookingId : value.waybillId === waybillId) && value.state !== "released")) planConflict("该运输申请已有未释放的项目预留，请读取原操作");
     for (const line of lines) {
       const position = facts.positions.find(value => value.id === line.positionId); expectPlanRevision(position, line.expectedRevision);
       if (!position || position.lineId !== line.lineId || position.location.kind !== "node" || position.location.node.id !== scope.segment.from.id
@@ -61,16 +95,17 @@ export class ProjectCargoExecutionTransactions {
         || compare(positive(line.quantity, position.unit), positionAvailability(position, facts.reservations, facts.holds).free) > 0) planConflict("本批货物不在执行范围或无争议可用量不足");
       const value: ProjectReservation = { ...this.stamp(context, scope), state: "reserved", executorEnterpriseId: enterpriseId, contractId: scope.order.id,
         positionId: position.id, batchId: position.batchId, lineId: position.lineId, unit: position.unit, quantity: line.quantity, planId: scope.plan.id,
-        segmentId: scope.segment.id, flowId: scope.flow.id, sourceFlowId: position.sourceFlowId, commissionId: scope.commission?.id ?? null, waybillId, evidence, endedAt: null };
+        segmentId: scope.segment.id, flowId: scope.flow.id, sourceFlowId: position.sourceFlowId, commissionId: scope.commission?.id ?? null, waybillId,
+        ...(bookingId ? { bookingId } : {}), evidence, endedAt: null };
       result.push(value); changes.push({ kind: "reservation", value }, { kind: "position", value: { ...position, ...this.stamp(context, scope, position) } });
     }
     const occupied = facts.reservations.filter(value => value.contractId === scope.order.id && value.segmentId === scope.segment.id && value.state !== "released"),
-      commissions = (await context.store.transportPlans.records(scope.order.id, "commission")).filter(value => value.segmentId === scope.segment.id && ["pending", "accepted", "cancel_pending"].includes(value.state));
+      commissions = (await context.store.transportPlans.records(scope.order.id, "commission")).filter(value => !value.reverseExecution && value.segmentId === scope.segment.id && ["pending", "accepted", "cancel_pending"].includes(value.state));
     for (const line of contractSegmentCargo(scope.plan, scope.order.id, scope.segment.id)) {
       const total = sumQuantity([...occupied, ...result].filter(value => value.lineId === line.lineId && value.unit === line.unit), value => value.quantity);
       if (compare(total, decimal(line.quantity)) > 0) planConflict("本合同本段累计预留/装载超过原共同计划");
       if (!scope.commission) {
-        const direct = sumQuantity([...occupied.filter(value => value.waybillId && value.commissionId === null), ...result].filter(value => value.lineId === line.lineId && value.unit === line.unit), value => value.quantity),
+        const direct = sumQuantity([...occupied.filter(value => (value.waybillId || value.bookingId) && value.commissionId === null), ...result].filter(value => value.lineId === line.lineId && value.unit === line.unit), value => value.quantity),
           delegated = sumQuantity(commissions.flatMap(value => value.cargo).filter(value => value.lineId === line.lineId && value.unit === line.unit), value => value.quantity);
         if (compare(add(direct, delegated), decimal(line.quantity)) > 0) planConflict("直接执行量与已发真实委托重叠，请先处理原委托");
       }

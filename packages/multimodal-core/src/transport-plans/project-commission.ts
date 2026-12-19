@@ -35,7 +35,7 @@ export async function projectCommissionCapacityIn(workflow: ProjectPlansWorkflow
   if (JSON.stringify(source.projectScope) !== JSON.stringify(value.projectScope) || JSON.stringify(source.segment) !== JSON.stringify(value.segment))
     planConflict("项目委托须保留原合同范围及准确计划段");
   assertCargoAgainst(order.projectScope!.cargo, value.cargo);
-  const commissions = (await context.store.transportPlans.records(order.id, "commission")).filter(candidate => candidate.id !== value.id
+  const commissions = (await context.store.transportPlans.records(order.id, "commission")).filter(candidate => candidate.id !== value.id && !candidate.reverseExecution
     && candidate.segmentId === value.segmentId && ["pending", "accepted", "cancel_pending"].includes(candidate.state));
   const direct = (await context.store.transportPlans.projects.records(source.plan.projectId, "reservation")).filter(candidate => candidate.contractId === order.id
     && candidate.segmentId === value.segmentId && candidate.waybillId !== null && candidate.commissionId === null && candidate.state !== "released");

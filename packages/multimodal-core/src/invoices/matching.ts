@@ -3,15 +3,23 @@ import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { InvoiceAllocationFields, InvoiceAllocationSchema, InvoiceMatchSchema, type InvoiceAllocation, type InvoiceBook, type InvoiceDocument } from "./contracts";
 import type { InvoiceContext, InvoiceContextRunner } from "./context";
+import type { InvoiceRepository } from "./ports";
 import { invoiceConflict, sameInvoiceAmounts, sumInvoiceAmounts, validateInvoiceAmounts } from "./ledger";
 const partyKey = (value: InvoiceDocument["header"]["seller"]) => JSON.stringify([value.kind, value.legalName, value.taxId]);
 export const matchingHeader = (left: InvoiceDocument["header"], right: InvoiceDocument["header"]) => partyKey(left.seller) === partyKey(right.seller)
   && partyKey(left.buyer) === partyKey(right.buyer) && left.currency === right.currency && left.invoiceType === right.invoiceType && left.channel === right.channel;
+export async function assertInvoiceOriginalResolved(repository: Pick<InvoiceRepository, "documentObservations">, enterpriseId: string, documentId: string) {
+  if ((await repository.documentObservations(enterpriseId, documentId)).some(value => value.state === "pending"))
+    invoiceConflict("原票仍有未核明的同号内容差异，须先核实原文，不能通过匹配或作废释放额度");
+}
 export async function buildInvoiceMatch(runner: InvoiceContextRunner, context: InvoiceContext, book: InvoiceBook, document: InvoiceDocument,
   lines: z.infer<typeof InvoiceAllocationFields>[], evidence: string, originals?: ReadonlyMap<string, InvoiceAllocation>) {
   const matchId = randomUUID(), allocations: InvoiceAllocation[] = [], repository = context.store.invoices;
   if (book.tenantId !== context.access.tenantId || book.enterpriseId !== context.enterprise.id || book.documentId !== document.id || document.tenantId !== context.access.tenantId)
     invoiceConflict("原票据及账簿不属于当前企业范围");
+  // 红冲额度只计算金额；须另核蓝红原文，避免待核同号差异绕过额度冻结。
+  await assertInvoiceOriginalResolved(repository, context.enterprise.id, document.id);
+  const verifiedDocuments = new Set([document.id]);
   const keys = lines.map(line => `${line.documentLineId}:${line.chargeId}:${line.originalAllocationId ?? "blue"}`);
   if (new Set(keys).size !== keys.length) invoiceConflict("同一票据、费用及原蓝票分配不能重复");
   for (const line of lines) {
@@ -26,6 +34,10 @@ export async function buildInvoiceMatch(runner: InvoiceContextRunner, context: I
       if (!original || original.colour !== "blue" || original.chargeId !== line.chargeId || original.documentId !== actual!.originalDocumentId
         || original.documentLineId !== actual!.originalLineId || original.tenantId !== context.access.tenantId || original.enterpriseId !== context.enterprise.id)
         invoiceConflict("红票必须对应原蓝票同费用分配及真实原票行");
+      if (!verifiedDocuments.has(original!.documentId)) {
+        await assertInvoiceOriginalResolved(repository, context.enterprise.id, original!.documentId);
+        verifiedDocuments.add(original!.documentId);
+      }
       basis = original!.basis;
     } else {
       if (line.originalAllocationId || actual!.originalDocumentId || actual!.originalLineId) invoiceConflict("蓝票不能携带红冲原票关联");

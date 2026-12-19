@@ -2,9 +2,8 @@
 import { planUnit } from "./shared";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CorePage, Form, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
+import { Button, CorePage, Form, QueryState, Select, UnsavedChangesGuard, useCoreForm, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { FormSection } from "@rental-os/platform-admin/ui";
-import { RepeaterAddButton, RepeaterFooter, RepeaterRemoveButton } from "../list-ui";
 import { OrderDocumentSchema } from "../../src/orders/contracts";
 import { CargoLedger, FreezeCargo, PlanRecordSchema, ReceiveCargo, ReserveCargo, RestructureCargo, SaveTransportDocumentDraft, type CargoLine } from "../../src/transport-plans/contracts";
 import { CargoLinesEditor, dateField, destination, noteField, options, permit, PlanRecordChoice, PlansFeedback, quantityField, textField, usePlanOperation, usePlansNavigation } from "./shared";
@@ -56,7 +55,7 @@ function CargoAction() {
     <CorePage<Values> title="货物与单证办理" actions={actions}>
       <QueryState loading={orderQuery.isPending || ledger.isPending} error={orderQuery.error || ledger.error} onRetry={async () => { await orderQuery.refetch({ throwOnError: true }); await ledger.refetch({ throwOnError: true }); }}>{null}</QueryState>
       <PlansFeedback operation={operation} error={editor.error} />
-      <FormSection title="本次动作" description="保存单证草稿后还需签发。"><Form.Item label="货物办理事项"><Select aria-label="货物办理动作" value={action} options={options(labels)} disabled={disabled || editor.dirty} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} /></Form.Item></FormSection>
+      <FormSection title="本次动作" description="保存单证草稿后还需签发。"><Select aria-label="货物办理动作" value={action} options={options(labels)} disabled={disabled || editor.dirty} onChange={next => { setAction(next); form.resetFields(); editor.markClean(); }} /></FormSection>
       {["receive", "reserve", "document"].includes(action) && <FormSection title="原计划"><Form.Item name="planId" label="已确认计划" rules={[{ required: true }]}><PlanRecordChoice enterpriseId={enterpriseId} orderId={orderId} kind="plan" state="confirmed" disabled={disabled} /></Form.Item>
         {planId && <QueryState loading={plan.isPending} error={plan.error} onRetry={() => plan.refetch({ throwOnError: true })}>{null}</QueryState>}
       </FormSection>}
@@ -69,13 +68,11 @@ function CargoAction() {
           {quantityField(["measurement", "gross"], "实测毛重", disabled)}{quantityField(["measurement", "tare"], "实测皮重", disabled)}{quantityField(["measurement", "net"], "实测净重", disabled)}{quantityField(["measurement", "volumeM3"], "实测体积（立方米）", disabled)}
           {noteField(["measurement", "evidence"], "计量证据", disabled)}</FormSection></>}
       {action === "restructure" && <><FormSection title="原节点领用"><Form.List name="sources">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`领用 ${field.name + 1}`}>
-        <Form.Item name={[field.name, "positionId"]} label="原货物位置" rules={[{ required: true }]}><Select options={choices} disabled={disabled} /></Form.Item>{quantityField([field.name, "quantity"], "本次领用量", disabled)}
-        <RepeaterFooter><RepeaterRemoveButton disabled={disabled} onClick={() => remove(field.name)}>移除领用</RepeaterRemoveButton></RepeaterFooter>
-      </FormSection>)}<RepeaterAddButton disabled={disabled || fields.length >= 100} onClick={() => add({ positionId: undefined, quantity: "" })}>添加来源位置</RepeaterAddButton></>}</Form.List></FormSection>
+        <Form.Item name={[field.name, "positionId"]} label="原货物位置" rules={[{ required: true }]}><Select options={choices} disabled={disabled} /></Form.Item>{quantityField([field.name, "quantity"], "本次领用量", disabled)}<Button disabled={disabled} onClick={() => remove(field.name)}>移除领用</Button>
+      </FormSection>)}<Button disabled={disabled || fields.length >= 100} onClick={() => add({ positionId: undefined, quantity: "" })}>添加来源位置</Button></>}</Form.List></FormSection>
         <FormSection title="拆合去向"><Form.List name="targets">{(fields, { add, remove }) => <>{fields.map(field => <FormSection key={field.key} title={`新批次 ${field.name + 1}`}>
-          {textField([field.name, "title"], "新批次名称", 160, disabled)}{quantityField([field.name, "quantity"], "新批次数量", disabled)}
-          <RepeaterFooter><RepeaterRemoveButton disabled={disabled} onClick={() => remove(field.name)}>移除去向</RepeaterRemoveButton></RepeaterFooter>
-        </FormSection>)}<RepeaterAddButton disabled={disabled || fields.length >= 100} onClick={() => add({ title: "", quantity: "" })}>添加去向批次</RepeaterAddButton></>}</Form.List></FormSection></>}
+          {textField([field.name, "title"], "新批次名称", 160, disabled)}{quantityField([field.name, "quantity"], "新批次数量", disabled)}<Button disabled={disabled} onClick={() => remove(field.name)}>移除去向</Button>
+        </FormSection>)}<Button disabled={disabled || fields.length >= 100} onClick={() => add({ title: "", quantity: "" })}>添加去向批次</Button></>}</Form.List></FormSection></>}
       {["reserve", "freeze"].includes(action) && <FormSection title="节点在库量"><Form.Item name="positionId" label="原货物位置" rules={[{ required: true }]}><Select options={choices} disabled={disabled} /></Form.Item>{quantityField(["quantity"], "本次办理量", disabled)}
         {action === "reserve" && <Form.Item name="segmentId" label="目标运输段" rules={[{ required: true }]}><Select disabled={disabled || !plan.data} options={plan.data?.segments.map(value => ({ value: value.id, label: value.title }))} /></Form.Item>}
         {action === "freeze" && <Form.Item name="releaseReservationIds" label="明确解除重叠预留" extra="运单占用须经原运单取消，不能在此静默释放。"><Select mode="multiple" disabled={disabled} options={ledger.data?.reservations.filter(value => value.positionId === positionId && value.state === "reserved" && value.waybillId === null).map(value => ({ value: value.id, label: `${value.quantity} ${planUnit(value.unit)} · ${value.id}` }))} /></Form.Item>}

@@ -2,11 +2,14 @@
 import { MultimodalError } from "./contracts";
 import type { MultimodalRepository } from "./service";
 import type { BenefitsSources } from "./benefits/ports";
-import { orderBenefitSources } from "./orders/sources";
+import { createBenefitOrderSources } from "./benefits/order-sources";
+import { createTrunkFailureBenefitCancellationSource } from "./benefits/trunk-failure-source";
+import type { MultimodalOrdersService } from "./orders/service";
 
-export function createMultimodalBenefitSources(): Partial<BenefitsSources> {
+export function createMultimodalBenefitSources(getOrders: () => MultimodalOrdersService): BenefitsSources {
   return {
-    ...orderBenefitSources,
+    ...createBenefitOrderSources(getOrders),
+    cancellation: createTrunkFailureBenefitCancellationSource(getOrders),
     async eligibleRoute(store, access, enterpriseId, routeId) {
       const current = store as MultimodalRepository, value = await current.transportResources.get(routeId);
       if (!value || value.tenantId !== access.tenantId || value.enterpriseId !== enterpriseId || value.kind !== "service_route" || !value.publishedVersion) return false;

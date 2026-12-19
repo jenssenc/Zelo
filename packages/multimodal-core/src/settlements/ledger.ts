@@ -1,8 +1,10 @@
 /** 业务账余额只由原正反流水推导；退款反向核销计一次，超收产生负待收余额而不被强制归零。 */
 import { MultimodalError } from "../contracts";
 import { BillingMoney, BillingTotals } from "../billing/contracts";
+import { isZeroFixedTotal } from "../billing/contract-line-pricing";
 import { decimal, exact, add, compare } from "../billing/decimal";
-import { ChargeBalanceSchema, MovementBalanceSchema, SignedSettlementMoney, type Charge, type ChargeAdjustment, type CostAllocation,
+import { isZeroCostReplacement } from "./cost-reversals/zero";
+import { ChargeBalanceSchema, CostAllocationSchema, MovementBalanceSchema, SignedSettlementMoney, type Charge, type ChargeAdjustment, type CostAllocation,
   type MoneyMovement, type Refund, type RevenueRecognition, type SettlementAllocation } from "./contracts";
 
 export const moneyCents = (value: string) => { BillingMoney.parse(value); return BigInt(value.replace(".", "")); };
@@ -16,6 +18,17 @@ export function requirePositiveAmount(value: string) { if (moneyCents(value) <= 
 export function requireBalancedAmounts(value: { net: string; tax: string; gross: string }) {
   BillingTotals.parse(value);
   if (moneyCents(value.net) + moneyCents(value.tax) !== moneyCents(value.gross)) settlementConflict("未税额与税额之和必须等于含税额");
+}
+/** 不形成债权的双边核价只保存在原非入账费用及其不可变操作结果中。 */
+export function isNoReceivableCharge(charge: Charge) {
+  const pricing = charge.contractPricing, approval = pricing?.kind === "fixed_total" ? pricing.revisedTotal : undefined;
+  return Boolean(charge.noReceivable && charge.state === "void" && charge.revision > 1 && charge.confirmedAt === null && charge.confirmedBy === null
+    && charge.deductibleTax === null && charge.taxEvidence === null && !charge.claim && charge.direction === "receivable"
+    && charge.source.kind === "order" && charge.business.kind === "transport" && charge.source.id === charge.business.id
+    && charge.amountAuthority === "verified_external" && pricing?.lineId === charge.source.lineId
+    && approval && isZeroFixedTotal(approval) && approval.quantityChange.orderId === charge.business.id && charge.amountEvidence === approval.evidence
+    && Date.parse(approval.confirmedAt) <= Date.parse(charge.occurredAt) && Date.parse(charge.occurredAt) <= Date.parse(charge.updatedAt)
+    && charge.amounts.net === "0.00" && charge.amounts.tax === "0.00" && charge.amounts.gross === "0.00");
 }
 export function chargeAmounts(charge: Charge, adjustments: ChargeAdjustment[]) {
   requireBalancedAmounts(charge.amounts);
@@ -100,6 +113,48 @@ export function splitDirectCost(input: Pick<CostAllocation, "amount" | "basis" |
   return input.items.map((value, index) => ({ business: value.business, amount: positiveMoney(shares[index]) }));
 }
 export function activeDirectCosts(values: CostAllocation[]) {
-  const replaced = new Set(values.map(value => value.replacesId).filter(Boolean));
-  return values.filter(value => !replaced.has(value.id));
+  const scopedId = (value: CostAllocation, id: string) => JSON.stringify([value.tenantId, value.enterpriseId, id]);
+  const businessId = (business: CostAllocation["items"][number]["business"]) => JSON.stringify([business.kind, business.id]);
+  const records = new Map<string, CostAllocation>(), sources = new Set<string>();
+  for (const value of values) {
+    CostAllocationSchema.parse(value);
+    if (value.amount === "0.00" && value.replacesId === null) settlementConflict("原成本首版须为正额，零额须关联原成本归零");
+    const id = scopedId(value, value.id), source = scopedId(value, value.sourceId);
+    if (records.has(id) || sources.has(source)) settlementConflict("原成本记录或同一成本来源重复，不能重复计入分摊");
+    records.set(id, value); sources.add(source);
+    const items = new Set(value.items.map(item => businessId(item.business))), allocated = new Set<string>();
+    if (items.size !== value.items.length || value.allocations.length !== items.size
+      || value.items.filter(item => item.business.id === value.remainderBusinessId).length !== 1)
+      settlementConflict("原成本分摊对象或尾差归属不完整");
+    let total = 0n;
+    for (const line of value.allocations) {
+      const business = businessId(line.business);
+      if (!items.has(business) || allocated.has(business)) settlementConflict("原成本分摊关联重复或越出原计量对象");
+      allocated.add(business); total += moneyCents(line.amount);
+    }
+    // 只核已存分摊的守恒；不按当前计量重算金额或另分尾差。
+    if (total !== moneyCents(value.amount)) settlementConflict("原订单成本分摊合计与原成本不一致，不能给出精确利润");
+  }
+  const successors = new Map<string, string>();
+  for (const value of values) {
+    if (value.replacesId === null) continue;
+    const previous = scopedId(value, value.replacesId);
+    const original = records.get(previous);
+    if (!original) return settlementConflict("成本更正缺少同企业原版本，须补齐原历史后汇总");
+    if (value.amount === "0.00" && !isZeroCostReplacement(original, value)) settlementConflict("成本零版没有完整保持原分摊及税务依据");
+    if (successors.has(previous)) settlementConflict("同一原成本存在多个更正后继，不能重复计入");
+    successors.set(previous, scopedId(value, value.id));
+  }
+  // 完整历史必须从原版走到唯一当前版；循环不能被过滤成零成本。
+  const visited = new Set<string>();
+  for (const value of values) {
+    if (value.replacesId !== null) continue;
+    let id: string | undefined = scopedId(value, value.id);
+    while (id !== undefined) {
+      if (visited.has(id)) settlementConflict("原成本更正历史存在循环或重复关联");
+      visited.add(id); id = successors.get(id);
+    }
+  }
+  if (visited.size !== records.size) settlementConflict("原成本更正历史存在循环，不能视为零成本");
+  return values.filter(value => !successors.has(scopedId(value, value.id)));
 }

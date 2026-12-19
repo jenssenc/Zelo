@@ -75,27 +75,9 @@ function Enterprise({ direct }: { direct?: string } = {}) {
     setFilters({ ...filters, [field]: value, offset: 0 });
   };
   const key = [...queryKey, "container-records", enterpriseId, kind, filters];
-  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => {
-    // 当前预览安装版没有业务关键词参数。仅在整份已授权结果可一次取全时本地筛选。
-    const local = Boolean(search || state || (kind === "tracking" && (targetKind || targetId || quality || occurredFrom)));
-    const page = ContainerPage.parse(await request(`/enterprises/${enterpriseId}/containers/records`, { signal,
-      params: {kind, offset: local ? 0 : offset, limit: local ? 100 : limit, containerId: kind === "tracking" ? (targetKind === "container" && targetId || undefined) : containerId || undefined, orderId: orderId || undefined} }));
-    if (!local) return page;
-    if (page.total !== page.rows.length) throw new Error("结果超过 100 条，请先用完整箱档案编号或订单编号缩小范围");
-    const rows = page.rows.filter(row => {
-      if (state && (!("state" in row.value) || row.value.state !== state)) return false;
-      if (row.kind === "tracking" && (targetKind && row.value.target.kind !== targetKind || targetId && row.value.target.id !== targetId
-        || quality && row.value.quality !== quality || occurredFrom && Date.parse(row.value.occurredAt) < Date.parse(occurredFrom)
-        || occurredUntil && Date.parse(row.value.occurredAt) >= Date.parse(occurredUntil))) return false;
-      if (!search) return true;
-      const fields = row.kind === "container" ? [row.value.identifier,row.value.registry,row.value.ownerLegalName,row.value.containerType]
-        : row.kind === "grant" ? [row.value.receiverEnterpriseId,row.value.id]
-        : row.kind === "binding" ? [row.value.identifier,row.value.containerType,row.value.sealAtPacking,row.value.sealAtUnpacking]
-        : row.kind === "seal" ? [row.value.previousSeal,row.value.seal] : [row.value.provider,row.value.originalEventId];
-      return fields.some(value=>value?.toLowerCase().includes(search.toLowerCase()));
-    });
-    return {rows:rows.slice(offset,offset+limit),total:rows.length};
-  } });
+  const query = useQuery({ queryKey: key, meta: { liveRefresh: false }, queryFn: async ({ signal }) => ContainerPage.parse(await request(`/enterprises/${enterpriseId}/containers/records`, { signal, params: { kind, offset, limit, search: search || undefined, state: state || undefined,
+      ...(kind === "tracking" ? { targetKind: targetKind || undefined, targetId: targetId || undefined, quality: quality || undefined,
+        occurredFrom: occurredFrom || undefined, occurredUntil: occurredUntil || undefined } : { containerId: containerId || undefined, orderId: orderId || undefined }) } })) });
 
   const containerCardView: ListCard<ContainerRecord> & { defaultView: "list" } = {
     defaultView: "list",

@@ -2,7 +2,6 @@
 import { z } from "zod";
 import { EnterpriseSchema, Id, MultimodalError } from "../contracts";
 import { InvoiceResultSchema, type InvoiceBook, type InvoiceMatch, type InvoiceRequest } from "./contracts";
-import type { InvoiceStoredReceipt } from "./ports";
 import { assertVerifiedInvoiceBasis } from "./basis-scope";
 export const InvoiceReceiptSchema = z.object({ operationId: Id, enterprise: EnterpriseSchema, invoice: InvoiceResultSchema }).strict();
 export function decodeInvoiceResult(raw: unknown, tenantId: string, enterpriseId: string) {
@@ -51,7 +50,7 @@ export function decodeInvoiceResult(raw: unknown, tenantId: string, enterpriseId
     || result.value.bookId !== null && result.value.resolution && result.value.resolution.bookId !== result.value.bookId)) deny();
   return result;
 }
-export function invoiceAuditProjection(receipt: InvoiceStoredReceipt) {
+export function invoiceAuditProjection(receipt: Pick<z.infer<typeof InvoiceReceiptSchema>, "enterprise"> & Partial<Pick<z.infer<typeof InvoiceReceiptSchema>, "invoice">>) {
   const result = decodeInvoiceResult(receipt.invoice, receipt.enterprise.tenantId, receipt.enterprise.id);
   return result && { targetType: `multimodal-invoice-${result.kind}`, targetId: result.value.id, revision: result.value.revision,
     state: "state" in result.value ? result.value.state : "outcome" in result.value ? result.value.outcome : "confirmed" };

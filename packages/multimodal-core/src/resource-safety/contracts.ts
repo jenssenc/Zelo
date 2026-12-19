@@ -1,6 +1,7 @@
 /** 安全维护及检验的同源合同；技术凭证来自责任方，本模块不操作硬件、不替代专业安全结论。 */
 import { z } from "zod";
 import { TransportEvidence, TransportMode, TransportReference, TransportRevision, TransportSource } from "../transport-resources/contracts";
+import { InspectionMaterialDraft } from "./material-contracts";
 
 const Id = z.string().uuid(), PlatformId = z.string().min(1).max(191), At = z.string().datetime();
 export const SafetyDecimal = z.string().regex(/^-?(0|[1-9]\d{0,11})(\.\d{1,6})?$/);
@@ -78,7 +79,8 @@ export const SafetyState = z.enum(["draft", "active", "recorded", "in_progress",
 export const SafetyRecordSchema = z.object({ id: Id, tenantId: PlatformId, enterpriseId: Id.nullable(), kind: SafetyKind,
   title: z.string().trim().min(1).max(160), revision: TransportRevision, state: SafetyState, activeVersion: TransportRevision.nullable(),
   data: SafetyData, source: TransportSource, connectionStatus: z.literal("not_connected"),
-  createdBy: PlatformId, updatedBy: PlatformId, createdAt: At, updatedAt: At, decisionEvidence: TransportEvidence.nullable() }).strict();
+  createdBy: PlatformId, updatedBy: PlatformId, createdAt: At, updatedAt: At, decisionEvidence: TransportEvidence.nullable(),
+  materialDraft: InspectionMaterialDraft.optional() }).strict();
 export type SafetyRecord = z.infer<typeof SafetyRecordSchema>;
 export const SaveSafetyRecord = z.object({ operationId: Id, id: Id.optional(), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2),
   enterpriseId: Id.nullable(), title: z.string().trim().min(1).max(160), data: SafetyData, source: TransportSource }).strict();

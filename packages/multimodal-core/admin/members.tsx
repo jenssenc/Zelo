@@ -15,8 +15,8 @@ const roles = { administrator: "企业管理员", business: "业务", dispatch: 
 type Values = { userId: string; role: EnterpriseMember["role"]; active: boolean; evidence: string };
 type Operation = ReturnType<typeof useEnterpriseOperation>;
 
-export function EnterpriseMembersPage({ fromCarrierManagement = false }: { fromCarrierManagement?: boolean } = {}) {
-  const host = useCorePageHost(), id = host.params?.enterpriseId;
+export function EnterpriseMembersPage({ fromCarrierManagement = false, direct }: { fromCarrierManagement?: boolean; direct?: string } = {}) {
+  const host = useCorePageHost(), id = direct ?? host.params?.enterpriseId;
   if (!id) throw new Error("企业成员页面缺少登记参数");
   const { request, queryKey } = useCoreRequest(), session = useCoreSession(), operation = useEnterpriseOperation(id);
   const [selected, setSelected] = useState<EnterpriseMember | null>();
@@ -36,7 +36,7 @@ export function EnterpriseMembersPage({ fromCarrierManagement = false }: { fromC
     operation.prepareNext(); setSelected(member);
   };
   const refresh = async () => { await Promise.all([query.refetch({ throwOnError: true }), enterprise.refetch({ throwOnError: true })]); };
-  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: fromCarrierManagement ? "返回物流企业管理" : "返回物流企业资料", slot: "navigation",
+  const actions: CoreAdminPageAction<unknown>[] = direct ? [] : [{ id: "back", kind: "navigate", label: fromCarrierManagement ? "返回物流企业管理" : "返回物流企业资料", slot: "navigation",
     to: fromCarrierManagement ? { coreId: "multimodal", pageId: "carrier-management" }
       : { coreId: "multimodal", pageId: "detail", params: { enterpriseId: id } } }];
   if (canManage) actions.push({ id: "associate", kind: "open", label: "关联账号", emphasis: "primary",

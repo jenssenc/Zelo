@@ -4,6 +4,7 @@ import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoreAdminContribution } from "@rental-os/core-contracts";
 import { AppliedListSearch, EnterprisePickerList, useMultimodalListState } from "../transport-resources/shared";
+import { EnterpriseBusinessEntry } from "../enterprise-workspace";
 import { Alert, CorePage, DataTableText, Select, useCoreRequest, type CoreAdminPageAction } from "@rental-os/platform-admin/core";
 import { DataTableMoney, Tabs } from "@rental-os/platform-admin/ui";
 import { Button as NativeButton } from "@rental-os/platform-admin/native-ui";
@@ -12,17 +13,21 @@ import { InvoiceId, InvoiceBookPage, InvoiceObservationPage, InvoiceRequestPage,
 import { InvoiceFormPage, invoiceAction } from "./form";
 import { InvoiceDetailPage, InvoiceQuotaPanel } from "./detail";
 import { InvoiceBasisLaunch, InvoiceBasisPage } from "./basis";
+import { ExternalInvoiceImportPanel } from "./external-import";
+import { invoiceRedCorrectionTaskAction } from "./red-correction-tasks";
 import { destination, invoicePath, InvoiceStatus, permit, useInvoiceNavigation, type InvoiceAdminFiles } from "./shared";
 export type { InvoiceAdminFiles } from "./shared";
-function InvoiceHome() {
+function InvoiceHome({ files }: { files?: InvoiceAdminFiles }) {
   const { navigate } = useInvoiceNavigation();
-  return <CorePage><EnterprisePickerList
+  return <EnterpriseBusinessEntry pageId="invoices-enterprise" render={id => <InvoiceWorkspace direct={id} files={files} />}>
+    <CorePage><EnterprisePickerList
     actions={row => <RowActions><RowAction onClick={() => navigate("invoices-enterprise", { enterpriseId: row.id })}>查看票据</RowAction></RowActions>}
     cardActions={(row, afterClose) => <NativeButton variant="secondary" size="sm" onClick={() => afterClose(() => navigate("invoices-enterprise", { enterpriseId: row.id }))}>查看票据</NativeButton>}
-  /></CorePage>;
+    /></CorePage>
+  </EnterpriseBusinessEntry>;
 }
-function InvoiceWorkspace() {
-  const { request, queryKey } = useCoreRequest(), { params, navigate } = useInvoiceNavigation(), { enterpriseId } = params;
+function InvoiceWorkspace({ files, direct }: { files?: InvoiceAdminFiles; direct?: string }) {
+  const { request, queryKey } = useCoreRequest(), { params, navigate } = useInvoiceNavigation(), enterpriseId = direct ?? params.enterpriseId;
   const [tab, setTab] = useMultimodalListState([...queryKey, enterpriseId], "invoice-tab", "requests");
   const [filters, setFilters] = useMultimodalListState([...queryKey, enterpriseId, tab], "filters", {
     offset: 0, limit: 20, search: "", direction: undefined as string | undefined
@@ -47,9 +52,10 @@ function InvoiceWorkspace() {
     return tab === "requests" ? InvoiceRequestPage.parse(result) : tab === "observations" ? InvoiceObservationPage.parse(result) : InvoiceBookPage.parse(result);
   } });
   const observer = useFinanceObserver();
-  const actions: CoreAdminPageAction<unknown>[] = [{ id: "back", kind: "navigate", label: "选择企业", slot: "navigation", to: destination("invoices") },
+  const actions: CoreAdminPageAction<unknown>[] = [...(direct ? [] : [{ id: "back", kind: "navigate" as const, label: "选择企业", slot: "navigation" as const, to: destination("invoices") }]),
     { id: "prepare", kind: "navigate", label: "准备开票／红冲", emphasis: "primary", permissions: permit("invoices:prepare"), to: invoiceAction(enterpriseId, "request") },
-    { id: "register", kind: "navigate", label: "登记真实外部票", permissions: permit("invoices:register"), to: invoiceAction(enterpriseId, "register") }];
+    { id: "register", kind: "navigate", label: "登记真实外部票", permissions: permit("invoices:register"), to: invoiceAction(enterpriseId, "register") },
+    invoiceRedCorrectionTaskAction(enterpriseId)];
   return <CorePage actions={observer ? actions.filter(item => ["back","refresh","source-funds","adjusted-receipt"].includes(item.id)) : actions} view={<Tabs activeKey={tab} items={[{ key: "requests", label: "开票与红冲申请" }, { key: "books", label: "销项及来票账簿" }, { key: "observations", label: "同号待核差异" }]} onChange={value => { setInvalid({}); setTab(value); }} />}>
     {(invalid.chargeId || invalid.counterpartyId) && <Alert type="warning" title={`请填写完整的${[invalid.counterpartyId && "往来方", invalid.chargeId && "费用"].filter(Boolean).join("、")}编号，该条件仍按上次有效值查询`} />}
     <MultimodalList<InvoiceRequest | InvoiceBook | InvoiceObservation> key={tab} query={query} queryKey={key} rowKey="id"
@@ -84,12 +90,13 @@ function InvoiceWorkspace() {
         { title: "操作", ...columnRole.actions(96), render: (_, row) => <RowActions><RowAction onClick={() => navigate("invoice-detail", { enterpriseId, kind: tab, recordId: row.id })}>{observer ? "查看详情" : "查看办理"}</RowAction></RowActions> }]} />
     <InvoiceQuotaPanel enterpriseId={enterpriseId} />
     {!observer && <InvoiceBasisLaunch enterpriseId={enterpriseId} />}
+    {!observer && tab === "books" && <ExternalInvoiceImportPanel enterpriseId={enterpriseId} files={files} />}
   </CorePage>;
 }
 export function invoicePages(files?: InvoiceAdminFiles): CoreAdminContribution<ComponentType>["pages"] {
   return [
-    { id: "invoices", path: "/invoices", title: "票据管理", menu: { order: 6 }, permissions: permit("invoices:read"), component: InvoiceHome },
-    { id: "invoices-enterprise", path: "/enterprises/:enterpriseId/invoices", title: "票据工作台", parent: "invoices", permissions: permit("invoices:read"), component: InvoiceWorkspace },
+    { id: "invoices", path: "/invoices", title: "票据管理", menu: { order: 6 }, permissions: permit("invoices:read"), component: () => <InvoiceHome files={files} /> },
+    { id: "invoices-enterprise", path: "/enterprises/:enterpriseId/invoices", title: "票据工作台", parent: "invoices", permissions: permit("invoices:read"), component: () => <InvoiceWorkspace files={files} /> },
     { id: "invoice-detail", path: "/enterprises/:enterpriseId/invoices/view/:kind/:recordId", title: "票据详情", parent: "invoices-enterprise", permissions: permit("invoices:read"), component: () => <InvoiceDetailPage files={files} /> },
     { id: "invoice-basis", path: "/enterprises/:enterpriseId/invoices/verified-basis/:recordId", title: "人工核实开票依据", parent: "invoices-enterprise", permissions: permit("invoices:read"), component: InvoiceBasisPage },
     { id: "invoice-form", path: "/enterprises/:enterpriseId/invoices/handle/:action/:recordId", title: "票据办理", parent: "invoices-enterprise", permissions: permit("invoices:read"), component: () => <InvoiceFormPage files={files} /> }

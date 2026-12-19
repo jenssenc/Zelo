@@ -45,8 +45,8 @@ export function createReportingSubscriptionSources(service: MultimodalReportingS
       const subscription = ReportSubscription.parse(input.subscription), query = ReportQuery.parse(input.query), { store, access } = binding(context);
       if (subscription.tenantId !== access.tenantId || subscription.userId !== access.userId || subscription.audience !== context.principal.audience
         || subscription.state !== "active" || !subscription.job) throw new MultimodalError("denied", "原活动订阅与当前生成身份不符");
-      await authorize(context, subscription.criteria);
       if (JSON.stringify(query) !== JSON.stringify(reportSubscriptionQuery(subscription.criteria, query.cutoff))) throw new MultimodalError("state_conflict", "报告期间与原订阅固定周期不符");
+      // 同号可能已有原报告；当前写入权由保存服务仅在首次生成时复核。
       const value = await service.saveReportIn(store, access, context.principal, subscription.criteria.enterpriseId, { operationId: input.operationId,
         kind: subscription.criteria.kind, title: `${labels[subscription.criteria.kind]}周期报告`, query,
         evidence: `原周期订阅 ${subscription.id} v${subscription.revision}；计划截止 ${query.cutoff}` });

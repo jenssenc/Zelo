@@ -12,9 +12,12 @@ export const CustomerChargeSchema = z.object({ id: SettlementId, ...source, busi
   amounts: BillingTotals, settledGross: BillingMoney, outstandingGross: SignedSettlementMoney, balanceSource: CustomerFinanceSourceSchema, dueAt: z.string().datetime() }).strict();
 export const CustomerBankAccountSchema = z.object({ id: SettlementId, ...source, accountName: z.string(), bankName: z.string(), accountNumber: z.string(), currency: z.literal("CNY") }).strict();
 const CustomerRefundFundingSchema = PaymentFundingSchema.omit({ distributionHeldAmount: true });
+export const CustomerRefundChoiceSchema = z.object({ sourceId: SettlementId, allocationId: SettlementId.nullable(),
+  business: BusinessReference, confirmedAt: z.string().datetime(), maximumAmount: BillingMoney }).strict();
 export const CustomerMovementSchema = z.object({ id: SettlementId, revision: Revision, business: BusinessReference.nullable(), amount: BillingMoney,
   sourceUpdatedAt: source.sourceUpdatedAt, balanceSource: CustomerFinanceSourceSchema,
   funding: CustomerRefundFundingSchema, refundableUnallocatedAmount: BillingMoney.nullable(),
+  refundChoices: z.array(CustomerRefundChoiceSchema).optional(),
   state: MoneyMovementSchema.shape.state, account: CustomerBankAccountSchema, actualPayer: z.string(), actualPayee: z.string(), occurredAt: z.string().datetime(),
   availableAmount: BillingMoney.nullable(), refundedAmount: BillingMoney, reservedRefundAmount: BillingMoney,
   allocations: z.array(z.object({ id: SettlementId, ...source, chargeId: SettlementId, originalId: SettlementId.nullable(), kind: z.enum(["allocate", "correction", "refund"]),
@@ -27,8 +30,9 @@ export const CustomerStatementSchema = z.object({ id: SettlementId, revision: Re
   sourceUpdatedAt: source.sourceUpdatedAt,
   sellerName: z.string(), buyerName: z.string(), currency: z.literal("CNY"), amount: BillingMoney, state: StatementSchema.shape.state,
   replacesId: SettlementId.nullable(), ownerConfirmation: Confirmation.nullable(), customerConfirmation: Confirmation.nullable(),
+  dispute: BillingEvidence.nullable().default(null),
   lines: z.array(z.object({ chargeId: SettlementId, chargeRevision: Revision.nullable(), chargeSourceUpdatedAt: source.sourceUpdatedAt,
-    business: BusinessReference, chargeName: z.string(), amount: BillingMoney }).strict()) }).strict();
+    business: BusinessReference.nullable(), chargeName: z.string().nullable(), amount: BillingMoney }).strict()) }).strict();
 export const CustomerPaymentItemSchema = CustomerFinanceTarget.extend({ id: SettlementId, orderId: SettlementId, ownerEnterpriseId: SettlementId,
   ownerCustomerId: SettlementId.nullable(), ...source, business: BusinessReference, sellerName: z.string(), buyerName: z.string(),
   amount: BillingMoney, currency: z.literal("CNY"), state: PaymentState, paymentConfirmedAt: z.string().datetime().nullable(),
@@ -52,7 +56,7 @@ export const CreateCustomerRefundDraft = z.object({ operationId: SettlementId, m
 export const CustomerStatementDecision = z.object({ operationId: SettlementId, expectedRevision: Revision, evidence: BillingEvidence }).strict();
 export const CustomerSettlementReceiptSchema = CustomerFinanceTarget.extend({ operationId: SettlementId, kind: z.enum(["movement", "refund", "statement", "payment_order"]),
   recordId: SettlementId, business: BusinessReference.nullable(), movementId: SettlementId.nullable(), revision: Revision, sourceUpdatedAt: source.sourceUpdatedAt,
-  state: z.string().min(1).max(40) }).strict();
+  state: z.string().min(1).max(40), customerConfirmed: z.boolean().default(false) }).strict();
 export const CustomerSettlementReceiptLookupSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("unavailable") }).strict(),
   z.object({ status: z.literal("recorded"), receipt: CustomerSettlementReceiptSchema }).strict()
