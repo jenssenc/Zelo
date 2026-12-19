@@ -12,7 +12,7 @@ export const RENTAL_AI_EXTENSION_FILES = [
   },
   {
     "file": "prisma/ai-extension/20261219000000-pg-initial.sql",
-    "sha256": "464c1a8b0e4868b412e4f28d45f039c1aedd2b974aa544cc5080be8d8dfc1cc5"
+    "sha256": "866bf52381f386556a0c78cf097edd579b0d5212ca00721bca49b6957bb9e6ed"
   },
   {
     "file": "prisma/ai-extension/20261127000000-provenance.json",

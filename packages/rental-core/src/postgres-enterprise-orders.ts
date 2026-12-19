@@ -111,15 +111,15 @@ export class EnterpriseOrderReaderService {
   private personalBenefit(corporateId: string) {
     return prismaRuntime.sql`((o."membershipSnapshot" ->> 'bookingIdentity')='enterprise_employee'
       AND (o."membershipSnapshot" ->> 'corporateCustomerId')=${corporateId}
-      AND jsonb_typeof((o."membershipSnapshot" -> 'enterpriseContractAndPayer'))='BOOLEAN'
+      AND jsonb_typeof((o."membershipSnapshot" -> 'enterpriseContractAndPayer'))='boolean'
       AND (o."membershipSnapshot" ->> 'enterpriseContractAndPayer')='false'
-      AND jsonb_typeof((o."membershipSnapshot" -> 'personalCustomerId'))='STRING'
+      AND jsonb_typeof((o."membershipSnapshot" -> 'personalCustomerId'))='string'
       AND o."customerId"=(o."membershipSnapshot" ->> 'personalCustomerId')
       AND ((o."contractSubjectCustomerId"=o."customerId" AND o."payerSubjectCustomerId"=o."customerId")
         OR (o."contractSubjectCustomerId" IS NULL AND o."payerSubjectCustomerId" IS NULL AND o."userSubjectCustomerId" IS NULL))
-      AND jsonb_typeof((o."membershipSnapshot" #> '{enterpriseBasis,noticeVersion}'))='STRING'
+      AND jsonb_typeof((o."membershipSnapshot" #> '{enterpriseBasis,noticeVersion}'))='string'
       AND CHAR_LENGTH(TRIM((o."membershipSnapshot" #>> '{enterpriseBasis,noticeVersion}'))) BETWEEN 1 AND 191
-      AND jsonb_typeof((o."membershipSnapshot" #> '{enterpriseBasis,acknowledgedAt}'))='STRING'
+      AND jsonb_typeof((o."membershipSnapshot" #> '{enterpriseBasis,acknowledgedAt}'))='string'
       AND (o."membershipSnapshot" #>> '{enterpriseBasis,acknowledgedAt}') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$'
       AND (CAST(o."membershipSnapshot" #>> '{enterpriseBasis,acknowledgedAt}' AS TIMESTAMPTZ) AT TIME ZONE 'UTC') <= o."createdAt")`;
   }
@@ -133,15 +133,15 @@ export class EnterpriseOrderReaderService {
     // without its original user linkage cannot reveal a hidden name by a hit.
     // Binary comparisons keep persisted IDs exact under every database collation.
     return prismaRuntime.sql`CASE
-      WHEN jsonb_typeof((o."membershipSnapshot" -> 'personalCustomerId'))='STRING'
+      WHEN jsonb_typeof((o."membershipSnapshot" -> 'personalCustomerId'))='string'
         AND (${personId} ~ '^[a-zA-Z0-9._:-]{1,191}$') THEN
         CASE WHEN o."userSubjectCustomerId"=${personId}
           OR (o."contractSubjectCustomerId" IS NULL AND o."payerSubjectCustomerId" IS NULL AND o."userSubjectCustomerId" IS NULL
             AND o."customerId"=${personId}) THEN
-          CASE WHEN jsonb_typeof((o."membershipSnapshot" -> 'personalCustomerName'))='STRING'
+          CASE WHEN jsonb_typeof((o."membershipSnapshot" -> 'personalCustomerName'))='string'
               AND CHAR_LENGTH(${name})<=191 THEN ${name}
             WHEN ((o."membershipSnapshot" -> 'personalCustomerName') IS NULL
-              OR jsonb_typeof((o."membershipSnapshot" -> 'personalCustomerName'))='NULL')
+              OR jsonb_typeof((o."membershipSnapshot" -> 'personalCustomerName'))='null')
               AND ${originalPersonal} AND o."customerId"=${personId} THEN o."customerName"
           END
         END

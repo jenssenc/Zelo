@@ -305,7 +305,7 @@ function verifyDeployment(files, deployment, lock, capabilities, digests, phased
     const postgres = ai.version === "0.3.0";
     const post = phased.postCapability?.[0];
     const migration = postgres ? { id: "rental.20261219000000-pg-ai-extension", file: "prisma/ai-extension/20261219000000-pg-initial.sql",
-      sha256: "464c1a8b0e4868b412e4f28d45f039c1aedd2b974aa544cc5080be8d8dfc1cc5", source: lock.cores[0].manifest.source }
+      sha256: "866bf52381f386556a0c78cf097edd579b0d5212ca00721bca49b6957bb9e6ed", source: lock.cores[0].manifest.source }
       : { id: "rental.20261127000000-ai-extension", file: "prisma/ai-extension/20261127000000-initial.sql",
       sha256: "11954e36e6553b70d8613d5b4f00f44f7a2bb3abbf16b758919a331e87e4d86b", source: lock.cores[0].manifest.source };
     const rentalRange = FRESH_RENTAL_DATA_RANGES.get(lock.cores[0].manifest.data.version);

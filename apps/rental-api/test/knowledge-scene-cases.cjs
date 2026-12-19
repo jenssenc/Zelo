@@ -16,14 +16,15 @@ function prepareFixture(f) {
   const transaction = f.db.$transaction;
   f.db.$transaction = (consume, options) => transaction(async tx => {
     const query = tx.$queryRaw;
-    tx.$queryRaw = async value => {
+    tx.$queryRaw = async (value, ...values) => {
+      if (Array.isArray(value)) value = require('@rental-os/platform-server/prisma-runtime').prismaRuntime.sql(value, ...values);
       const sql = value.sql.replace(/\s+/gu, ' ').trim();
       state.knowledgeAuditTrace.push(sql);
       await state.knowledgePhase?.(sql);
-      if (sql.includes('FROM `User`')) return [{ id: state.user.id, roleId: null }];
+      if (sql.includes('FROM "User"')) return [{ id: state.user.id, roleId: null }];
       if (sql.includes('FROM auth_sessions')) return state.active ? [{ id: 'session-a' }] : [];
       if (sql.includes('FROM workspace_members')) return state.active ? [{ roleId: null }] : [];
-      if (sql.includes('FROM `UserRole`')) return [];
+      if (sql.includes('FROM "UserRole"')) return [];
       return query(value);
     };
     tx.authSession = { findFirst: async ({ where }) => {

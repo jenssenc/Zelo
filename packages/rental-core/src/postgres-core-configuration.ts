@@ -611,7 +611,7 @@ export class RentalCoreConfigRepository<TTransaction extends RentalCoreConfigura
     const rows = await this.store.$queryRaw<Array<{ tenantId: string; workspaceId: string;
       categoryCode: string; settingsCategoryCode: string; currency: string | null }>>(sql`
       SELECT w."tenantId", w.id AS "workspaceId", w."categoryCode", s."categoryCode" AS "settingsCategoryCode",
-        CASE WHEN jsonb_typeof((s.settings #> '{pricing,currency}')) = 'STRING'
+        CASE WHEN jsonb_typeof((s.settings #> '{pricing,currency}')) = 'string'
           THEN LEFT((s.settings #>> '{pricing,currency}'), 4)
           ELSE NULL END AS currency
       FROM business_workspaces AS w
@@ -645,10 +645,10 @@ export class RentalCoreConfigRepository<TTransaction extends RentalCoreConfigura
       // Only the timezone is needed: never materialize the settings JSON or its unrelated fields.
       client.$queryRaw<Array<{ tenantId: string; workspaceId: string; timeZone: string | null }>>(sql`
         SELECT "tenantId", "workspaceId",
-          CASE WHEN jsonb_typeof((settings #> '{calendar,timeZone}')) = 'STRING'
+          CASE WHEN jsonb_typeof((settings #> '{calendar,timeZone}')) = 'string'
             THEN (settings #>> '{calendar,timeZone}')
             WHEN jsonb_typeof((settings #> '{calendar,timeZone}')) IS NULL
-              OR jsonb_typeof((settings #> '{calendar,timeZone}')) = 'NULL' THEN NULL
+              OR jsonb_typeof((settings #> '{calendar,timeZone}')) = 'null' THEN NULL
             ELSE '' END AS "timeZone"
         FROM rental_tenant_business_settings WHERE "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId} LIMIT 1`),
       client.rentalItemGroup.count({ where: { ...where, status: 'enabled' } }),

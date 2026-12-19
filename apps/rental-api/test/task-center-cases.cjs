@@ -112,7 +112,7 @@ module.exports = async function taskCenterCases({ t, knowledgeFixture }) {
     db.workspaceMember.findFirst = async ({ where }) => state.active && where.workspaceId === state.workspace
       && where.userId === state.user.id ? { role: null, dataScope: null, locationScope: structuredClone(state.user.locationScope) } : null;
     db.$queryRaw = async value => {
-      if (value.sql.includes('JSON_TYPE(o.ruleSnapshot)')) return [{ ruleType: null, rule: null,
+      if (value.sql.includes('jsonb_typeof(o."ruleSnapshot")')) return [{ ruleType: null, rule: null,
         templatesType: null, templateCount: null, templates: null, calendarType: null, calendarCount: null, calendar: null }];
       throw Error('Unexpected root SQL: ' + value.sql);
     };
@@ -139,6 +139,10 @@ module.exports = async function taskCenterCases({ t, knowledgeFixture }) {
         if (sql.includes('FROM workspace_members') || sql.includes('FROM "workspace_members"')) return state.active ? [{ roleId: null }] : [];
         if (sql.includes('FROM "UserRole"')) return [];
         if (sql.includes('FROM platform_core_access_locks')) return [{ tenantId: 'tenant-a', coreId: 'rental' }];
+        if (sql.includes('FROM platform_tenant_core_grants') && sql.includes('FROM platform_member_core_assignments'))
+          return [{ state: state.grant, revision: 1n, operationId: 'grant-a',
+            memberId: state.assigned ? state.user.id : null, memberState: state.assigned,
+            memberRevision: state.assigned ? 1n : null, memberOperationId: state.assigned ? 'assignment-a' : null }];
         if (sql.includes('FROM platform_tenant_core_grants')) return [{ state: state.grant, revision: 1n, operationId: 'grant-a' }];
         if (sql.includes('FROM platform_member_core_assignments')) return [{ state: state.assigned, revision: 1n, operationId: 'assignment-a' }];
         if (sql.includes('FROM platform_core_bindings')) return [{ bindingId: 'binding-a', revision: 1n,

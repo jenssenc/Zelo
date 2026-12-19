@@ -20,6 +20,6 @@ export const AI_NATIVE_DATA_MIGRATIONS = [
     "file": "prisma/migrations/20261219000000_pg_ai_legacy_initial/migration.sql",
     "name": "platform-capability.ai-native.20261219000000-pg-initial",
     "originalName": "20261219000000_pg_ai_legacy_initial",
-    "sha256": "8d3ab1b503d0bf893f5b460edce47f5d56fa8f8d5ebfa12d9e8829ac4637a0da"
+    "sha256": "e68cd78bf7cc3e4fc7640dec1d9d0aa7f4d0ef352591ebff7bad9767eafc903f"
   }
 ] as const;

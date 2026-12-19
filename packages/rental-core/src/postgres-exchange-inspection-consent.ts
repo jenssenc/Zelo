@@ -64,7 +64,7 @@ export class RentalExchangeInspectionConsentService<TTransaction extends RentalE
     const orders = await tx.$queryRaw<Array<{ id: string; tenantId: string; workspaceId: string; status: string; updatedAt: Date }>>`SELECT id,"tenantId","workspaceId",status,"updatedAt" FROM rental_orders
       WHERE "tenantId"=${context.tenantId} AND "workspaceId"=${context.workspaceId} AND id=${orderId}
         AND ("customerId"=${context.customerId}
-          OR (jsonb_typeof(("membershipSnapshot" -> 'personalCustomerId'))='STRING'
+          OR (jsonb_typeof(("membershipSnapshot" -> 'personalCustomerId'))='string'
             AND ("membershipSnapshot" ->> 'personalCustomerId')=${context.customerId})) FOR UPDATE`;
     if (orders.length !== 1 || orders[0].id !== orderId || orders[0].tenantId !== context.tenantId || orders[0].workspaceId !== context.workspaceId) {
       throw new NotFoundException("本人当前空间原订单不存在");

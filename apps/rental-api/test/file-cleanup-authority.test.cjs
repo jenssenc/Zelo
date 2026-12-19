@@ -132,7 +132,7 @@ async function fixture(operation = 'expired_upload', options = {}) {
         assert(transaction, 'authority must use the original transaction');
         const sql = query.sql.replace(/\s+/gu, ' ').trim(), values = query.values;
         const table = / FROM ([A-Za-z_]+)/u.exec(sql)?.[1];
-        f.trace.push(`${transaction}:${table}.${/(?:FOR UPDATE|LOCK IN SHARE MODE)$/u.test(sql) ? 'lock' : 'read'}`);
+        f.trace.push(`${transaction}:${table}.${/(?:FOR UPDATE|FOR SHARE)$/u.test(sql) ? 'lock' : 'read'}`);
         f.statements.push({ transaction, sql });
         await f.onSql?.(table, values, transaction, state(), sql);
         const current = state();
@@ -354,7 +354,7 @@ async function main() {
       const denied = await fixture('completed_staging', { knowledge: true });
       if (kind === 'missing-source') denied.state.knowledgeDocuments = [];
       else denied.onSql = async (table, values, tx, state, sql) => {
-        if (!/(?:FOR UPDATE|LOCK IN SHARE MODE)$/u.test(sql)) return;
+        if (!/(?:FOR UPDATE|FOR SHARE)$/u.test(sql)) return;
         if (kind === 'changed-source' && table === 'ai_knowledge_documents') state.knowledgeDocuments[0].updatedAt = new Date(time + 1);
         if (kind === 'changed-session' && table === 'file_upload_sessions') state.sessions[0].idempotencyKey = 'other-operation';
       };

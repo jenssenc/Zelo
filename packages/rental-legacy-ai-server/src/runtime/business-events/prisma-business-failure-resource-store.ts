@@ -68,185 +68,60 @@ const foreignKeys: Record<string, { table: string; columns: Array<[string, strin
 };
 
 // The original resource conditions, with an explicit boolean comparison for
-// MySQL CHECK typing. The forward repair preserves FALSE for a NULL predicate;
+// PostgreSQL CHECK typing. The forward repair preserves FALSE for a NULL predicate;
 // this schema witness is not a second resource rule or SQL to execute.
 const approvedResourceCheck = `COALESCE((
   (
-    fulfillmentOrderId IS NULL AND configurationKind IS NULL AND configurationId IS NULL
-    AND configurationProfileTenantId IS NULL AND configurationSnapshotWorkspaceId IS NULL
-    AND configurationSettingsWorkspaceId IS NULL AND sectionCode IS NULL
-    AND dueAt IS NULL AND locationId IS NULL AND sourceHash IS NULL
-    AND sourcePolicyId IS NULL AND sourcePolicyRevision IS NULL
+    "fulfillmentOrderId" IS NULL AND "configurationKind" IS NULL AND "configurationId" IS NULL
+    AND "configurationProfileTenantId" IS NULL AND "configurationSnapshotWorkspaceId" IS NULL
+    AND "configurationSettingsWorkspaceId" IS NULL AND "sectionCode" IS NULL
+    AND "dueAt" IS NULL AND "locationId" IS NULL AND "sourceHash" IS NULL
+    AND "sourcePolicyId" IS NULL AND "sourcePolicyRevision" IS NULL
     AND (
-      (eventType = 'notification.failed' AND notificationId IS NOT NULL AND refundId IS NULL
-        AND inspectionId IS NULL AND exceptionId IS NULL AND failureCode = 'delivery_failed')
-      OR (eventType = 'refund.failed' AND refundId IS NOT NULL AND notificationId IS NULL
-        AND inspectionId IS NULL AND exceptionId IS NULL AND orderId IS NOT NULL AND failureCode = 'provider_failed')
-      OR (eventType = 'inspection.return_exception' AND inspectionId IS NOT NULL
-        AND exceptionId IS NOT NULL AND CHAR_LENGTH(exceptionId) > 0
-        AND notificationId IS NULL AND refundId IS NULL AND orderId IS NOT NULL AND failureCode = 'review_pending')
+      ("eventType" = 'notification.failed' AND "notificationId" IS NOT NULL AND "refundId" IS NULL
+        AND "inspectionId" IS NULL AND "exceptionId" IS NULL AND "failureCode" = 'delivery_failed')
+      OR ("eventType" = 'refund.failed' AND "refundId" IS NOT NULL AND "notificationId" IS NULL
+        AND "inspectionId" IS NULL AND "exceptionId" IS NULL AND "orderId" IS NOT NULL AND "failureCode" = 'provider_failed')
+      OR ("eventType" = 'inspection.return_exception' AND "inspectionId" IS NOT NULL
+        AND "exceptionId" IS NOT NULL AND CHAR_LENGTH("exceptionId") > 0
+        AND "notificationId" IS NULL AND "refundId" IS NULL AND "orderId" IS NOT NULL AND "failureCode" = 'review_pending')
     )
   )
   OR (
-    eventType = 'fulfillment.resource_shortage' AND failureCode = 'resource_shortage'
-    AND notificationId IS NULL AND refundId IS NULL AND inspectionId IS NULL AND exceptionId IS NULL
-    AND fulfillmentOrderId IS NOT NULL AND orderId IS NOT NULL AND orderId = fulfillmentOrderId
-    AND dueAt IS NOT NULL AND dueAt > occurredAt AND locationId IS NOT NULL
+    "eventType" = 'fulfillment.resource_shortage' AND "failureCode" = 'resource_shortage'
+    AND "notificationId" IS NULL AND "refundId" IS NULL AND "inspectionId" IS NULL AND "exceptionId" IS NULL
+    AND "fulfillmentOrderId" IS NOT NULL AND "orderId" IS NOT NULL AND "orderId" = "fulfillmentOrderId"
+    AND "dueAt" IS NOT NULL AND "dueAt" > "occurredAt" AND "locationId" IS NOT NULL
     AND "sourceHash" IS NOT NULL AND "sourceHash" ~ '^[a-f0-9]{64}$'
     AND "sourcePolicyId" IS NOT NULL AND CHAR_LENGTH("sourcePolicyId") > 0
     AND "sourcePolicyRevision" IS NOT NULL AND "sourcePolicyRevision" BETWEEN 1 AND 2147483647
-    AND configurationKind IS NULL AND configurationId IS NULL AND configurationProfileTenantId IS NULL
-    AND configurationSnapshotWorkspaceId IS NULL AND configurationSettingsWorkspaceId IS NULL AND sectionCode IS NULL
+    AND "configurationKind" IS NULL AND "configurationId" IS NULL AND "configurationProfileTenantId" IS NULL
+    AND "configurationSnapshotWorkspaceId" IS NULL AND "configurationSettingsWorkspaceId" IS NULL AND "sectionCode" IS NULL
   )
   OR (
-    eventType = 'opening.missing_configuration' AND failureCode = 'missing_configuration'
-    AND notificationId IS NULL AND refundId IS NULL AND inspectionId IS NULL AND exceptionId IS NULL
-    AND orderId IS NULL AND fulfillmentOrderId IS NULL AND dueAt IS NULL AND locationId IS NULL
-    AND sourcePolicyId IS NULL AND sourcePolicyRevision IS NULL
+    "eventType" = 'opening.missing_configuration' AND "failureCode" = 'missing_configuration'
+    AND "notificationId" IS NULL AND "refundId" IS NULL AND "inspectionId" IS NULL AND "exceptionId" IS NULL
+    AND "orderId" IS NULL AND "fulfillmentOrderId" IS NULL AND "dueAt" IS NULL AND "locationId" IS NULL
+    AND "sourcePolicyId" IS NULL AND "sourcePolicyRevision" IS NULL
     AND "configurationKind" IS NOT NULL AND "configurationId" IS NOT NULL AND CHAR_LENGTH("configurationId") > 0
     AND "sourceHash" IS NOT NULL AND "sourceHash" ~ '^[a-f0-9]{64}$'
-    AND sectionCode IS NOT NULL AND sectionCode IN (
+    AND "sectionCode" IS NOT NULL AND "sectionCode" IN (
       'workspace_profile', 'accounts_roles', 'fulfillment_network', 'business_rule', 'business_calendar',
       'item_groups', 'pricing_groups_rates', 'price_version', 'membership_base'
     )
     AND (
-      (configurationKind = 'tenant_profile' AND configurationProfileTenantId IS NOT NULL
-        AND configurationProfileTenantId = tenantId AND configurationId = configurationProfileTenantId
-        AND configurationSnapshotWorkspaceId IS NULL AND configurationSettingsWorkspaceId IS NULL)
-      OR (configurationKind = 'core_snapshot' AND configurationSnapshotWorkspaceId IS NOT NULL
-        AND configurationSnapshotWorkspaceId = workspaceId AND configurationId = configurationSnapshotWorkspaceId
-        AND configurationProfileTenantId IS NULL AND configurationSettingsWorkspaceId IS NULL)
-      OR (configurationKind = 'business_settings' AND configurationSettingsWorkspaceId IS NOT NULL
-        AND configurationSettingsWorkspaceId = workspaceId AND configurationId = configurationSettingsWorkspaceId
-        AND configurationProfileTenantId IS NULL AND configurationSnapshotWorkspaceId IS NULL)
+      ("configurationKind" = 'tenant_profile' AND "configurationProfileTenantId" IS NOT NULL
+        AND "configurationProfileTenantId" = "tenantId" AND "configurationId" = "configurationProfileTenantId"
+        AND "configurationSnapshotWorkspaceId" IS NULL AND "configurationSettingsWorkspaceId" IS NULL)
+      OR ("configurationKind" = 'core_snapshot' AND "configurationSnapshotWorkspaceId" IS NOT NULL
+        AND "configurationSnapshotWorkspaceId" = "workspaceId" AND "configurationId" = "configurationSnapshotWorkspaceId"
+        AND "configurationProfileTenantId" IS NULL AND "configurationSettingsWorkspaceId" IS NULL)
+      OR ("configurationKind" = 'business_settings' AND "configurationSettingsWorkspaceId" IS NOT NULL
+        AND "configurationSettingsWorkspaceId" = "workspaceId" AND "configurationId" = "configurationSettingsWorkspaceId"
+        AND "configurationProfileTenantId" IS NULL AND "configurationSnapshotWorkspaceId" IS NULL)
     )
   )
 ), FALSE) = TRUE`;
-
-type CheckToken = { kind: 'word' | 'identifier' | 'string' | 'integer' | 'symbol'; value: string };
-type CheckNode = string | readonly CheckNode[];
-
-/** Parse only this CHECK's SQL expression grammar. MySQL's redundant brackets,
- * identifier quoting, Unicode string introducers and FALSE/0 may differ; AND/OR
- * precedence, null tests, operands and every literal must retain their meaning.
- * Only the information_schema read may contain MySQL's escaped quote wrapper
- * around an adjacent _utf8mb4 ASCII literal. It is not general SQL unescaping.
- * Unknown syntax, comments, collations and executable constructs fail closed. */
-function resourceCheckStructure(clause: string, metadata = false): string {
-  if (!clause || clause.length > 65536) throw unavailable();
-  const tokens: CheckToken[] = [];
-  let offset = 0;
-  while (offset < clause.length) {
-    const character = clause[offset];
-    if (/\s/u.test(character)) { offset++; continue; }
-    if (character === "'" || character === '`') {
-      const quote = character;
-      let value = '', closed = false;
-      offset++;
-      while (offset < clause.length) {
-        const next = clause[offset++];
-        if (next === '\\') throw unavailable();
-        if (next !== quote) { value += next; continue; }
-        if (clause[offset] === quote) { value += quote; offset++; continue; }
-        closed = true; break;
-      }
-      if (!closed || quote === '`' && !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(value)) throw unavailable();
-      tokens.push({ kind: quote === '`' ? 'identifier' : 'string', value: quote === '`' ? value.toLowerCase() : value });
-    } else {
-      const word = /^[A-Za-z_][A-Za-z0-9_]*/u.exec(clause.slice(offset));
-      const integer = /^[0-9]+/u.exec(clause.slice(offset));
-      if (word) {
-        const value = word[0].toLowerCase();
-        tokens.push({ kind: 'word', value }); offset += word[0].length;
-        if (metadata && value === '_utf8mb4' && clause.slice(offset, offset + 2) === "\\'") {
-          // MySQL 8.4 CHECK_CLAUSE can wrap these literals with literal 5C27
-          // bytes, regardless of sql_mode. Decode only the two delimiters;
-          // an interior escape, quote or non-ASCII byte remains invalid.
-          offset += 2;
-          let literal = '', closed = false;
-          while (offset < clause.length) {
-            const next = clause[offset++];
-            if (next === '\\') {
-              if (clause[offset] !== "'") throw unavailable();
-              offset++; closed = true; break;
-            }
-            if (next === "'" || next < ' ' || next > '~') throw unavailable();
-            literal += next;
-          }
-          if (!closed) throw unavailable();
-          tokens.push({ kind: 'string', value: literal });
-        }
-      }
-      else if (integer) { tokens.push({ kind: 'integer', value: integer[0].replace(/^0+(?=[0-9])/u, '') }); offset += integer[0].length; }
-      else if ('(),=>'.includes(character)) { tokens.push({ kind: 'symbol', value: character }); offset++; }
-      else throw unavailable();
-    }
-    if (tokens.length > 4096) throw unavailable();
-  }
-  let cursor = 0, depth = 0;
-  const take = (value: string) => {
-    const token = tokens[cursor];
-    if (token && (token.kind === 'word' || token.kind === 'symbol') && token.value === value) { cursor++; return true; }
-    return false;
-  };
-  const expect = (value: string) => { if (!take(value)) throw unavailable(); };
-  const primary = (): CheckNode => {
-    if (++depth > 128) throw unavailable();
-    try {
-      if (take('(')) { const value = disjunction(); expect(')'); return value; }
-      const token = tokens[cursor++];
-      if (!token) throw unavailable();
-      if (token.kind === 'string') return ['string', token.value];
-      if (token.kind === 'integer') return ['integer', token.value];
-      if (token.kind !== 'word' && token.kind !== 'identifier') throw unavailable();
-      if (token.kind === 'word') {
-        if (token.value === 'false' || token.value === 'true') return ['integer', token.value === 'false' ? '0' : '1'];
-        if (['_utf8mb4', '_utf8mb3', '_utf8'].includes(token.value)) {
-          const value = tokens[cursor++];
-          if (value?.kind !== 'string' || !/^[\x20-\x7e]*$/u.test(value.value)) throw unavailable();
-          return ['string', value.value];
-        }
-        if (take('(')) {
-          if (!['coalesce', 'char_length', 'regexp_like'].includes(token.value)) throw unavailable();
-          const args: CheckNode[] = [disjunction()];
-          while (take(',')) args.push(disjunction());
-          expect(')');
-          if (args.length !== (token.value === 'char_length' ? 1 : token.value === 'coalesce' ? 2 : 3)) throw unavailable();
-          return ['call', token.value, ...args];
-        }
-      }
-      return ['identifier', token.value];
-    } finally { depth--; }
-  };
-  const predicate = (): CheckNode => {
-    const left = primary();
-    if (take('is')) { const not = take('not'); expect('null'); return ['null', not ? 'not' : 'is', left]; }
-    if (take('between')) { const lower = primary(); expect('and'); return ['between', left, lower, primary()]; }
-    if (take('in')) {
-      expect('('); const values: CheckNode[] = [primary()];
-      while (take(',')) values.push(primary());
-      expect(')'); return ['in', left, ...values];
-    }
-    if (take('=')) return ['=', left, primary()];
-    if (take('>')) return ['>', left, primary()];
-    return left;
-  };
-  const logical = (operator: 'and' | 'or', read: () => CheckNode): CheckNode => {
-    const terms: CheckNode[] = [];
-    const append = (value: CheckNode) => {
-      if (Array.isArray(value) && value[0] === operator) terms.push(...value.slice(1));
-      else terms.push(value);
-    };
-    append(read()); while (take(operator)) append(read());
-    return terms.length === 1 ? terms[0] : [operator, ...terms];
-  };
-  const conjunction = (): CheckNode => logical('and', predicate);
-  const disjunction = (): CheckNode => logical('or', conjunction);
-  const result = disjunction();
-  if (cursor !== tokens.length) throw unavailable();
-  return JSON.stringify(result);
-}
-const approvedResourceCheckStructure = resourceCheckStructure(approvedResourceCheck);
 
 function reference(row: Row): ResourceFailureReference {
   if (row.eventType === 'fulfillment.resource_shortage') {

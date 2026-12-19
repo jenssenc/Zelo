@@ -93,15 +93,15 @@ export class RentalEnterpriseReadPort {
   private personalBenefit(corporateId: string) {
     return prismaRuntime.sql`((o."membershipSnapshot" ->> 'bookingIdentity')='enterprise_employee'
       AND (o."membershipSnapshot" ->> 'corporateCustomerId')=${corporateId}
-      AND jsonb_typeof((o."membershipSnapshot" -> 'enterpriseContractAndPayer'))='BOOLEAN'
+      AND jsonb_typeof((o."membershipSnapshot" -> 'enterpriseContractAndPayer'))='boolean'
       AND (o."membershipSnapshot" ->> 'enterpriseContractAndPayer')='false'
-      AND jsonb_typeof((o."membershipSnapshot" -> 'personalCustomerId'))='STRING'
+      AND jsonb_typeof((o."membershipSnapshot" -> 'personalCustomerId'))='string'
       AND o."customerId"=(o."membershipSnapshot" ->> 'personalCustomerId')
       AND ((o."contractSubjectCustomerId"=o."customerId" AND o."payerSubjectCustomerId"=o."customerId")
         OR (o."contractSubjectCustomerId" IS NULL AND o."payerSubjectCustomerId" IS NULL AND o."userSubjectCustomerId" IS NULL))
-      AND jsonb_typeof((o."membershipSnapshot" #> '{enterpriseBasis,noticeVersion}'))='STRING'
+      AND jsonb_typeof((o."membershipSnapshot" #> '{enterpriseBasis,noticeVersion}'))='string'
       AND CHAR_LENGTH(TRIM((o."membershipSnapshot" #>> '{enterpriseBasis,noticeVersion}'))) BETWEEN 1 AND 191
-      AND jsonb_typeof((o."membershipSnapshot" #> '{enterpriseBasis,acknowledgedAt}'))='STRING'
+      AND jsonb_typeof((o."membershipSnapshot" #> '{enterpriseBasis,acknowledgedAt}'))='string'
       AND (o."membershipSnapshot" #>> '{enterpriseBasis,acknowledgedAt}') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$'
       AND (CAST(o."membershipSnapshot" #>> '{enterpriseBasis,acknowledgedAt}' AS TIMESTAMPTZ) AT TIME ZONE 'UTC') <= o."createdAt")`;
   }

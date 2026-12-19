@@ -35,9 +35,9 @@ export async function assertCurrentOfflinePaymentMethod(
     paymentType: string | null; methodsType: string | null; methods: JsonValue | null }>>(sql`
     SELECT "tenantId", "workspaceId", UPPER(jsonb_typeof((settings -> 'payment'))) AS "paymentType",
       UPPER(jsonb_typeof((settings #> '{payment,enabledMethods}'))) AS "methodsType",
-      CASE WHEN jsonb_typeof((settings #> '{payment,enabledMethods}')) = 'ARRAY'
-        AND CASE WHEN jsonb_typeof((settings #> '{payment,enabledMethods}')) = 'array' THEN jsonb_array_length((settings #> '{payment,enabledMethods}')) ELSE NULL END <= ${RENTAL_PAYMENT_METHOD_CODES.length}
-        AND OCTET_LENGTH((settings #> '{payment,enabledMethods}')) <= 1024
+      CASE WHEN jsonb_typeof((settings #> '{payment,enabledMethods}')) = 'array'
+        AND jsonb_array_length((settings #> '{payment,enabledMethods}')) <= ${RENTAL_PAYMENT_METHOD_CODES.length}
+        AND OCTET_LENGTH(CAST((settings #> '{payment,enabledMethods}') AS TEXT)) <= 1024
         THEN (settings #> '{payment,enabledMethods}') ELSE NULL END AS methods
     FROM rental_tenant_business_settings WHERE "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId}
     FOR SHARE`);

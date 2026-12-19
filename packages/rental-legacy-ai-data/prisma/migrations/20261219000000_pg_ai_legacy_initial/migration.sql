@@ -2872,7 +2872,7 @@ ALTER TABLE "ai_inspection_drafts" ADD CONSTRAINT "ai_inspection_drafts_revision
 ALTER TABLE "ai_inspection_drafts" ADD CONSTRAINT "ai_inspection_drafts_stage_check" CHECK ("stage" IN ('pickup', 'return'));
 ALTER TABLE "ai_inspection_drafts" ADD CONSTRAINT "ai_inspection_drafts_audience_check" CHECK ("audience" IN ('operator', 'staff'));
 ALTER TABLE "ai_inspection_drafts" ADD CONSTRAINT "ai_inspection_drafts_status_check" CHECK ("status" IN ('draft_saved', 'prepared', 'submission_unknown', 'submitted'));
-ALTER TABLE "ai_inspection_drafts" ADD CONSTRAINT "ai_inspection_drafts_state_size_check" CHECK (OCTET_LENGTH(CAST("state" AS CHAR)) <= 262144);
+ALTER TABLE "ai_inspection_drafts" ADD CONSTRAINT "ai_inspection_drafts_state_size_check" CHECK (OCTET_LENGTH(CAST("state" AS TEXT)) <= 262144);
 ALTER TABLE "ai_inspection_operations" ADD CONSTRAINT "ai_inspection_operations_revision_check" CHECK ("resultRevision" = "expectedRevision" + 1 AND "resultRevision" <= 1000);
 ALTER TABLE "ai_inspection_evidence_bindings" ADD CONSTRAINT "ai_inspection_evidence_revision_check" CHECK ("attachmentRevision" > 0);
 ALTER TABLE "ai_inspection_evidence_bindings" ADD CONSTRAINT "ai_inspection_evidence_stage_check" CHECK ("stage" IN ('pickup', 'return'));

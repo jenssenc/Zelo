@@ -30,8 +30,8 @@ export async function assertCategoryAdoptionEntityBounds(tx: Prisma.TransactionC
     throw new ConflictException("当前型号与资产合计超过10000条或规模不可读取，原版与准备资料保留");
   }
   const bytes = await Promise.all([
-    tx.$queryRaw<Array<{ bytes: unknown }>>(prismaRuntime.sql`SELECT SUM(COALESCE(OCTET_LENGTH(attributes), 0)) AS bytes FROM rental_item_groups WHERE "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId}`),
-    tx.$queryRaw<Array<{ bytes: unknown }>>(prismaRuntime.sql`SELECT SUM(COALESCE(OCTET_LENGTH(attributes), 0)) AS bytes FROM rental_assets WHERE "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId}`)
+    tx.$queryRaw<Array<{ bytes: unknown }>>(prismaRuntime.sql`SELECT SUM(COALESCE(OCTET_LENGTH(CAST(attributes AS TEXT)), 0)) AS bytes FROM rental_item_groups WHERE "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId}`),
+    tx.$queryRaw<Array<{ bytes: unknown }>>(prismaRuntime.sql`SELECT SUM(COALESCE(OCTET_LENGTH(CAST(attributes AS TEXT)), 0)) AS bytes FROM rental_assets WHERE "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId}`)
   ]);
   const storedEntityBytes = bytes.reduce((sum, rows) => sum + measuredBytes(rows), 0);
   if (storedEntityBytes > CATEGORY_ADOPTION_LIMITS.candidateBytes) throw new ConflictException("当前型号/资产JSON超过16MiB采用范围，原版与准备资料保留");
@@ -66,7 +66,7 @@ export async function assertCategoryAdoptionConfigurationRowBounds(tx: Prisma.Tr
 async function assertCategoryAdoptionConfigurationBounds(tx: Prisma.TransactionClient, tenantId: string, workspaceId: string) {
   const counts = await assertCategoryAdoptionConfigurationRowBounds(tx, tenantId, workspaceId);
   // Fixed owning tables/columns only; no identifiers come from HTTP/config data.
-  // Measure JSON in MySQL before materializing potentially large configuration.
+  // Measure JSON in PostgreSQL before materializing potentially large configuration.
   const jsonOwners = [
     ["rental_tenant_business_settings", ["settings"]], ["rental_price_versions", ["rates"]],
     ["rental_rule_versions", ["config"]], ["rental_inspection_templates", ["fields"]],
@@ -77,7 +77,7 @@ async function assertCategoryAdoptionConfigurationBounds(tx: Prisma.TransactionC
     ["rental_coupon_templates", ["applicableItemGroupIds"]]
   ] as const;
   const byteRows = await Promise.all(jsonOwners.map(([table, columns]) => tx.$queryRaw<Array<{ bytes: bigint | null }>>(prismaRuntime.sql`
-    SELECT SUM(${prismaRuntime.join(columns.map(column => prismaRuntime.sql`COALESCE(OCTET_LENGTH(${prismaRuntime.raw(`"${column}"`)}), 0)`), " + ")}) AS bytes
+    SELECT SUM(${prismaRuntime.join(columns.map(column => prismaRuntime.sql`COALESCE(OCTET_LENGTH(CAST(${prismaRuntime.raw(`"${column}"`)} AS TEXT)), 0)`), " + ")}) AS bytes
     FROM ${prismaRuntime.raw(`"${table}"`)} WHERE "tenantId" = ${tenantId} AND "workspaceId" = ${workspaceId}`)));
   const configurationBytes = byteRows.reduce((sum, rows) => sum + measuredBytes(rows), 0);
   if (!Number.isSafeInteger(configurationBytes) || configurationBytes < 0 || configurationBytes > CATEGORY_ADOPTION_LIMITS.candidateBytes) {

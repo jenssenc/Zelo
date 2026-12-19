@@ -101,7 +101,7 @@ test("PG v2 原材料使用同版初始 ID、范围、摘要和后置原账", ()
   assert.equal(observed.data.platform.version, "0.2.0");
   assert.equal(observed.data["ai-native"].version, "0.3.0");
   assert.equal(observed.entries.at(-1).id, "rental.20261219000000-pg-ai-extension");
-  assert.equal(observed.entries.at(-1).sha256, "464c1a8b0e4868b412e4f28d45f039c1aedd2b974aa544cc5080be8d8dfc1cc5");
+  assert.equal(observed.entries.at(-1).sha256, "866bf52381f386556a0c78cf097edd579b0d5212ca00721bca49b6957bb9e6ed");
   assert.deepEqual(observed.data.postCapability, input.phased.postCapability);
 });
 

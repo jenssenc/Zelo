@@ -134,7 +134,7 @@ export function createEntryActionResourceReader(dependencies: EntryActionResourc
     // enter this reader. Bind SQL to the already-visible original order version.
     const rows = await wait(() => d.db.$queryRaw<unknown[]>(prismaRuntime.sql`SELECT id, "tenantId", "workspaceId", "updatedAt",
       UPPER(jsonb_typeof(assignment)) AS "assignmentType", UPPER(jsonb_typeof((assignment -> 'revision'))) AS "revisionType",
-      CASE WHEN jsonb_typeof((assignment -> 'revision')) = 'INTEGER'
+      CASE WHEN jsonb_typeof((assignment -> 'revision')) = 'number' AND (assignment ->> 'revision') ~ '^[0-9]+$'
         THEN CAST((assignment ->> 'revision') AS BIGINT) ELSE NULL END AS "assignmentRevision"
       FROM rental_orders WHERE id = ${row.id} AND "tenantId" = ${row.tenantId} AND "workspaceId" = ${row.workspaceId}
         AND "updatedAt" = ${new Date(row.updatedAt)} LIMIT 1`));
@@ -147,7 +147,7 @@ export function createEntryActionResourceReader(dependencies: EntryActionResourc
       return null; // Missing original assignment is not a fabricated revision.
     }
     const revision = found.assignmentRevision;
-    if (found.assignmentType !== 'OBJECT' || found.revisionType !== 'INTEGER'
+    if (found.assignmentType !== 'OBJECT' || found.revisionType !== 'NUMBER'
       || typeof revision !== 'number' && typeof revision !== 'bigint') throw unavailable();
     const result = Number(revision);
     if (!Number.isSafeInteger(result) || result < 0 || result > 4294967295) throw unavailable();
