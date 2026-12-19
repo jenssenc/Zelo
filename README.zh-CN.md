@@ -50,7 +50,7 @@ flowchart TD
 
 ### 核心工程边界
 
-- **零行业入侵与数据主权**：`platform-*` 与 `core-*` 不包含任何行业表（见[公共 schema](apps/platform-api/prisma/schema.prisma)），零 Core 即可独立编译、运行与源码导出。各 Core 独占自身 MySQL 表、SQL 迁移、计价／状态规则与写库事务。
+- **零行业入侵与数据主权**：`platform-*` 与 `core-*` 不包含任何行业表（见[公共 schema](apps/platform-api/prisma/schema.prisma)），零 Core 即可独立编译、运行与源码导出。各 Core 独占自身 PostgreSQL 17 表、SQL 迁移、计价／状态规则与写库事务。
 - **引用 ≠ 权限（`CoreObjectReference`）**：[`CoreObjectReference`](packages/core-contracts/src/reference.ts) 统一跨 Core 对象寻址，但不隐式放行权限。分析态跨 Core 候选线索只读隔离，确认后才沉淀为正式 `CollaborationMapping`；每次跨 Core 读取或事件交接均实时复核源与目标双侧的成员、对象及字段 ACL。
 - **刚性护栏内的两级规划**：Core 声明关键业务的刚性检查点（如拆单／建单前必经校验与人工审批），Runtime 在企业收紧后的模板策略内生成有界 DAG（`GoalSpec` → `PlanGraph`），异常变更时仅对未执行子图做局部重规划，原位冻结已提交收据。
 - **读写冷热分层与原收据对账**：`read / simulate / draft` 走只读快照与请求级 ACL 投影，保障连续查询与右侧成果区低延迟响应；`Proposal`、Model Gateway 预算单账与 Core `commit` 严格进入 Fencing 租约、CAS、载荷哈希审批绑定与幂等原收据核对（`unknown` 只查原收据，绝不盲目重发）。
@@ -58,7 +58,7 @@ flowchart TD
 
 ## 仓库目录结构
 
-技术栈：**TypeScript 5.9 · NestJS 10 · React 19 · Vite 8 · Tailwind CSS 4 · UIArc · Prisma 5.22 · MySQL 8.4**（npm workspaces）。
+技术栈：**TypeScript 5.9 · NestJS 10 · React 19 · Vite 8 · Tailwind CSS 4 · UIArc · Prisma 5.22 · PostgreSQL 17**（npm workspaces）。
 
 ```text
 apps/
@@ -81,7 +81,7 @@ clients/
 
 ## 快速启动
 
-前置依赖：**Node.js >= 22.12** · **npm** · **MySQL 8.4**。
+前置依赖：**Node.js >= 22.12** · **npm** · **PostgreSQL 17**。
 
 ### 1. 启动零 Core 纯净底座
 

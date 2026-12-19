@@ -38,7 +38,7 @@ Core有HTTP入口时，组合向 `createCoreDeployedCatalogue`额外传 `http: [
 
 可选平台能力通过部署锁的 `dataCapabilities` 独立固定版本与包摘要，观察项使用 `capabilityId`，执行状态必需。`catalogue.requireDataCapabilityAvailable(id)` 核所选能力、公共数据及其Core数据前置；缺项或unknown拒绝。Core只有在 `manifest.requires` 明确要求该能力时才增加对应数据门禁，普通Core不会因能力的未知执行自动停新。所需能力依赖另一Core数据时，目录读取全组合；这仍不授予跨Core业务读取或AI权限。[能力合同](../core-contracts/src/data-capability.ts) · [AI数据示例](../ai-native-data/README.md)
 
-工单已提供 `readTicketsPhysicalData`，可以在受控宿主组合中直接传入。示例中的平台数据检查和原迁移名称必须来自目标部署已核定的真实来源；这里只建立只读观察，不登记或执行迁移。[工单检查](../example-tickets-core/src/mysql.ts)
+工单已提供 `readTicketsPhysicalData`，可以在受控宿主组合中直接传入。示例中的平台数据检查和原迁移名称必须来自目标部署已核定的真实来源；这里只建立只读观察，不登记或执行迁移。[工单检查](../example-tickets-core/src/postgres.ts)
 
 ```ts
 import { createPostgresCoreDeploymentObservation } from "@rental-os/core-host/postgres-deployment";
@@ -65,7 +65,7 @@ PostgreSQL实现从`@rental-os/core-host/postgres`导入`createPostgresCoreManag
 
 执行顺序是原人员/租户授权锁 → 本tenant/Core锁行 → 检查原操作/当前修订 → 授权或成员事实 → 原收据及审计 → 同一lease期限复核 → 提交。所有SQL参数化并带tenant/Core复合条件。不同Core不共用授权记录，旧原操作返回不覆盖后续停用或撤权。当前实现没有热部署/网络下载/业务初始化或跨库事务。
 
-[迁移](../../apps/platform-api/prisma/migrations/20261115010000_core_access/migration.sql)只创建平台授权/成员/原操作/锁四表，不引用Rental。原迁移源码已单份移入公共宿主的Prisma迁移链，原字节保留。它尚未应用到数据库，进入真实宿主时须固定平台数据版本及迁移账；既有组合只做获准的增量迁移，不重放原历史SQL。租户/账号事实继续由原平台维护，本包不复制用户表或建立另一套登录。
+[迁移](../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql)只创建平台授权/成员/原操作/锁四表，不引用Rental。原迁移源码已单份移入公共宿主的Prisma迁移链，原字节保留。它尚未应用到数据库，进入真实宿主时须固定平台数据版本及迁移账；既有组合只做获准的增量迁移，不重放原历史SQL。租户/账号事实继续由原平台维护，本包不复制用户表或建立另一套登录。
 
 ## 首次绑定与原结果
 
@@ -77,7 +77,7 @@ PostgreSQL实现从`@rental-os/core-host/postgres`导入`createPostgresCoreManag
 
 PostgreSQL私有入口 `@rental-os/core-host/postgres-bindings` 导出 `createPostgresCoreBindings(client, authority)`，提供执行器和仅供Core仓储适配使用的事务句柄解析。`authority.lockPrincipal`先锁原身份/成员/会话/角色，返回在tenant/Core锁下复核当前授权和范围的方法。回调中的初始化器可由宿主私有适配将句柄解析为本Core的受限仓储，scope和回调寿命都核验，结束后句柄失效。`authority.audit`将原审计加入相同事务，提交前lease再核同一会话/期限。[PostgreSQL绑定适配](src/postgres-bindings.ts)
 
-迁移按 [001授权锁与事实](../../apps/platform-api/prisma/migrations/20261115010000_core_access/migration.sql) → [002绑定与原操作](../../apps/platform-api/prisma/migrations/20261115020000_core_bindings/migration.sql) 登记，两条独立平台迁移由公共宿主单源维护，当前只提供源码。范围键含Core/租户/容器类型与ID，原绑定和收据保存后持续保留。原收据读取只锁已存在的Core锁行并读事实，实际适配验证为零写入。
+迁移按 [001授权锁与事实](../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql) → [002绑定与原操作](../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql) 登记，两条独立平台迁移由公共宿主单源维护，当前只提供源码。范围键含Core/租户/容器类型与ID，原绑定和收据保存后持续保留。原收据读取只锁已存在的Core锁行并读事实，实际适配验证为零写入。
 
 ## 移除代码前读取依赖
 

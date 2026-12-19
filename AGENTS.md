@@ -153,7 +153,7 @@ Zelo、Rental、CRM 在本仓同一 workspace 开发和提交。Core 实现位�
 - 每个完整切片完成必要验证后继续交付；实际失败只复验相关范围，不反复扩大回归、不递归派审查。这不降低原验收门槛，也不允许删除有效断言、skip/todo 变绿或放宽权限；对用户明确要求验证的功能仍须取得对应证据。
 - 仅文档或注释变更优先验证链接、格式及代码逻辑未变，不为了形式启动应用或连接外部服务。`npm run docs:check`只检查白名单文档的本地文件链接、共用入口和 AI Native 任务表算术，不验证外网链接、全部历史或业务完成度；脚本自身变更运行`test:docs`。未覆盖项须人工/AI定向核对，机器通过不代表治理或业务全部验收。
 - 先查看 [package.json](package.json) 和脚本内容，不能凭命令名认定“只读”或“离线”。普通 lint / test / build 可能重建 shared，API 与 Vite 入口可能读取环境文件，数据库脚本可能连库。
-- AI Native 离线 Node 验证使用本树 `tests/fixtures/ai-native/prisma-offline-preload.cjs`，固定 `DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline`；`AI_OFFLINE_AUDIT`、`AI_OFFLINE_WRITE_ROOT`、TEMP/TMP 与写缓存指向本树绝对任务临时目录。只读复用已有缓存不得使写入越出守卫边界；证据固化后按上节清理。该守卫不自动约束其他进程或所有工具，仍须核查实际行为。
+- AI Native 离线 Node 验证使用本树 `tests/fixtures/ai-native/prisma-offline-preload.cjs`，固定 `DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public`；`AI_OFFLINE_AUDIT`、`AI_OFFLINE_WRITE_ROOT`、TEMP/TMP 与写缓存指向本树绝对任务临时目录。只读复用已有缓存不得使写入越出守卫边界；证据固化后按上节清理。该守卫不自动约束其他进程或所有工具，仍须核查实际行为。
 - Prisma validate / diff / generate 仅走已有离线隔离方案，不覆盖共享 client 或 dist，不删除在用锁、previous/temp 或复制别树生成物绕过保护。生成进程退出、归属与必要恢复证据核定后，本任务专用临时产物仍必须清理；“不绕过保护”不是永久保留整个生成环境的理由。
 - 日常 Git 核对、提交和普通推送按上节持续授权执行；其他操作未经负责人明确授权，不读 `.env`、安装依赖、启服务、访问真实业务 HTTP/DB/DNS/模型/支付/对象存储、执行迁移、合 main、强制推送、修改远端、部署或生产启用。文档中的其他命令不构成执行授权。
 - 未知 WIP、未核定的既有 output、历史 patch、设计／品牌原稿及恢复资料先核明归属和去向，清理按原授权执行；不得整目录默认当作垃圾，也不得以此豁免本任务临时产物的强制清理。

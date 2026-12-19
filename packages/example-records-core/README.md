@@ -30,7 +30,7 @@ node packages/core-contracts/dist/capabilities.js --repo packages/example-record
 | --- | --- |
 | 字段、状态与输入 | [contracts](src/contracts.ts)，所有请求严格校验，不接受客户端 tenantId/createdBy |
 | 业务与幂等 | [service](src/service.ts)，本人范围、修订条件、归档后不可编辑；同键同输入读取原结果 |
-| 持久化与审计 | [mysql](src/mysql.ts)，原身份锁后取得租户业务锁；条目、回执、平台审计同事务 |
+| 持久化与审计 | [mysql](src/postgres.ts)，原身份锁后取得租户业务锁；条目、回执、平台审计同事务 |
 | 原平台接入 | [platform-host](src/platform-host.ts)，原身份/权限/Core准入/成员/订阅/绑定，不实现新 Guard |
 | 数据就绪和移除 | [data-plan](src/data-plan.ts)、[server](src/server.ts)，原迁移摘要、公共结构观察器及移除依赖读取 |
 | HTTP 与接口资料 | [http](src/http.ts) 的方法、路径和 schema 同时供 [Nest](src/nest.ts)、[OpenAPI](src/openapi.ts) 使用 |

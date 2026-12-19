@@ -4,13 +4,13 @@
 
 首次自部署从[零 Core 安装、首次登录与选装导航](../../scripts/ops/self-host/README.md#从零开始自部署)开始；发行接手见[公开顺序](../../scripts/ops/deployment/README.md#自部署开源版发行接手)。本页含当前源码候选及历史固定验证，二者不能代替已发布 Tag/资产。当前公共数据版本、完整迁移集合与摘要由[唯一数据计划](src/platform-data.ts)提供，模型定义由[同源 schema](prisma/schema.prisma)提供；部署前按所选提交读取，不手填文档中的历史计数。
 
-当前公共数据候选 `0.1.14` 在固定第18基线后追加[第19份外部系统接入迁移](prisma/migrations/20261129040000_public_external_integrations/migration.sql)，共75个公共模型、19份前进SQL。新组合为AI数据包 `0.2.16` / SDK `0.2.17`、MCP `0.1.7`，均拒绝未知公共数据 `0.1.15`；前18份SQL及旧发行兼容范围不变。新表存在不启用外发或SSO，所有能力仍由 selected 宿主显式装配。[服务身份](../../packages/platform-server/src/modules/service-identities/README.md) · [Webhook与SMTP](../../packages/platform-server/src/modules/integrations/README.md) · [企业联邦登录](../../packages/platform-server/src/modules/federation/README.md)。
+当前公共数据候选 `0.1.14` 在固定第18基线后追加[第19份外部系统接入迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)，共75个公共模型、19份前进SQL。新组合为AI数据包 `0.2.16` / SDK `0.2.17`、MCP `0.1.7`，均拒绝未知公共数据 `0.1.15`；前18份SQL及旧发行兼容范围不变。新表存在不启用外发或SSO，所有能力仍由 selected 宿主显式装配。[服务身份](../../packages/platform-server/src/modules/service-identities/README.md) · [Webhook与SMTP](../../packages/platform-server/src/modules/integrations/README.md) · [企业联邦登录](../../packages/platform-server/src/modules/federation/README.md)。
 
-前一公共数据候选 `0.1.13` 在固定第17基线后登记[第18份协作迁移](prisma/migrations/20261129030000_public_collaboration/migration.sql)，共62个公共模型、18份前进SQL。默认协作目录为空，双方Core只在独立宿主静态选择；公共模块不加载行业包。步骤状态/unknown仍来自原AutomationExecution和AsyncJob。[协作接入与恢复](../../packages/platform-server/src/modules/collaboration/README.md)。新组合使用AI数据 `0.2.12` / SDK `0.2.13`、MCP `0.1.6`，拒绝公共数据 `0.1.14`；原17份SQL及历史发行上界保持。
+前一公共数据候选 `0.1.13` 在固定第17基线后登记[第18份协作迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)，共62个公共模型、18份前进SQL。默认协作目录为空，双方Core只在独立宿主静态选择；公共模块不加载行业包。步骤状态/unknown仍来自原AutomationExecution和AsyncJob。[协作接入与恢复](../../packages/platform-server/src/modules/collaboration/README.md)。新组合使用AI数据 `0.2.12` / SDK `0.2.13`、MCP `0.1.6`，拒绝公共数据 `0.1.14`；原17份SQL及历史发行上界保持。
 
-公共数据候选 `0.1.12` 在上述固定自动化前置之后追加[第17份商业迁移](prisma/migrations/20261129020000_public_commerce/migration.sql)，当前58模型；旧16份SQL字节保持。商业运营显式装配复用同一数据库、Auth、原订阅及SecretBox，自助开通还需部署 `PLATFORM_COMMERCE_SELF_SERVICE=true` 和经营配置双开关；生产收费关闭。新组合消费AI数据 `0.2.10` / SDK `0.2.11`、MCP `0.1.5`，上界均拒绝公共数据 `0.1.13`，旧候选不扩大范围。[经营装配、数据恢复与原结果](../../packages/platform-server/src/modules/commerce/README.md)。
+公共数据候选 `0.1.12` 在上述固定自动化前置之后追加[第17份商业迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)，当前58模型；旧16份SQL字节保持。商业运营显式装配复用同一数据库、Auth、原订阅及SecretBox，自助开通还需部署 `PLATFORM_COMMERCE_SELF_SERVICE=true` 和经营配置双开关；生产收费关闭。新组合消费AI数据 `0.2.10` / SDK `0.2.11`、MCP `0.1.5`，上界均拒绝公共数据 `0.1.13`，旧候选不扩大范围。[经营装配、数据恢复与原结果](../../packages/platform-server/src/modules/commerce/README.md)。
 
-公共数据候选0.1.11在原0.1.10后追加[第16份自动化迁移](prisma/migrations/20261129010000_public_automation/migration.sql)。默认和selected根挂载`/api/platform/automation`，复用原租户Auth/Guard、数据库及诊断，worker默认关闭。零Core可用定时站内通知；Core事件/动作须由受信宿主通过PlatformHostContribution.automation登记真实权威。[接入、HTTP、失败与备份恢复](../../packages/platform-server/src/modules/automation/README.md)。旧AI/MCP候选若声明`<0.1.11`仍不兼容，不应直接启用该组合。
+公共数据候选0.1.11在原0.1.10后追加[第16份自动化迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)。默认和selected根挂载`/api/platform/automation`，复用原租户Auth/Guard、数据库及诊断，worker默认关闭。零Core可用定时站内通知；Core事件/动作须由受信宿主通过PlatformHostContribution.automation登记真实权威。[接入、HTTP、失败与备份恢复](../../packages/platform-server/src/modules/automation/README.md)。旧AI/MCP候选若声明`<0.1.11`仍不兼容，不应直接启用该组合。
 
 自部署维护沿[运维与恢复说明](../../scripts/ops/self-host/README.md)。在原 doctor 中显式加 `--diagnostics`，可读取当前 SaaS 维护权限下的六层状态与有界脱敏采样；详细权限、配置和缺项语义见[诊断合同说明](../../packages/platform-server/src/diagnostics/README.md)。默认及 selected 根模块均挂载该只读入口，selected 组合未提供完整安装观察时保持未检查。
 
@@ -18,7 +18,7 @@
 
 这个宿主只装配公共 SaaS 服务和公共 schema，不依赖 `apps/api`、`@rental-os/shared`、Rental 或工单源码。默认不安装任何 Core。当前提供公共初始化、登录 / 本人 / 会话 / 改密、租户与人员角色 / 组织管理、安全配置、账户与租户外观、完整订阅办理、字典与编号、邀请 / 寄件 / 客服邮件、健康和 OpenAPI，基础集成、官方日历来源及标准 Core 管理也已接公共模块。独立运行包和标准 Core 组合已有正式入口，真实运行验收分别记录。[Core 接入手册](../../packages/core-contracts/README.md#五步快速接入)
 
-公共数据 `0.1.10` 新增 [文件定位扩宽迁移](prisma/migrations/20261129000000_public_file_storage_key/migration.sql)：`FileAsset.storageKey` 从191扩为500字符，与原上传会话容量一致。原上传键最多380字符，冻结追加112字符，最大492；旧14份SQL、原对象键和收据保持。升级须在获批环境按原迁移入口前进，并以原物理观察核列宽及迁移账。不可因上传完成失败而换键重传；先读原会话/冻结结果。已有超过191字符的定位后，不支持直接缩列回退。选装AI/MCP仍须使用明确兼容该公共数据版本的固定发行，旧兼容上界不会自动放宽。
+公共数据 `0.1.10` 新增 [文件定位扩宽迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)：`FileAsset.storageKey` 从191扩为500字符，与原上传会话容量一致。原上传键最多380字符，冻结追加112字符，最大492；旧14份SQL、原对象键和收据保持。升级须在获批环境按原迁移入口前进，并以原物理观察核列宽及迁移账。不可因上传完成失败而换键重传；先读原会话/冻结结果。已有超过191字符的定位后，不支持直接缩列回退。选装AI/MCP仍须使用明确兼容该公共数据版本的固定发行，旧兼容上界不会自动放宽。
 
 ## 安装组合只读诊断
 
@@ -307,7 +307,7 @@ node scripts/prepare-platform-public-ai.cjs --repo . --repository https://github
 | [基础集成](../../packages/platform-server/src/modules/integrations/README.md) | 原配置、修订、连通性与受控宿主依赖 |
 | [官方日历来源](../../packages/platform-server/src/modules/official-calendars/README.md) | 公共来源维护、年度版本追加与业务只读接点 |
 | [公共 schema](prisma/schema.prisma) | 公共账号、角色、会话、外观与设置表；保留原表名和身份标识，行业关联仅为可空历史引用 |
-| [迁移](prisma/migrations/20261115000000_public_foundation/migration.sql) | 新公共数据库的基线；旧 Rental 组合库继续原迁移链 |
+| [迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql) | 新公共数据库的基线；旧 Rental 组合库继续原迁移链 |
 | [公共实现导读](../../packages/platform-server/README.md) | HTTP / Guard → 认证与设置服务 → 仓储端口及直接消费者 |
 
 上述公共构建由本宿主的 [package scripts](package.json) 串联原公共依赖。需要类型核对时使用 `npm run lint -w @rental-os/platform-api`，它的 prelint 同样先构建公共依赖。
@@ -352,7 +352,7 @@ SaaS管理员通过 `POST /api/platform/tenants` 创建公共租户与首个管�
 
 字典使用 `/api/platform/dictionaries`，编号规则及取号使用 `/api/platform/number-rules`，各自要求原工具权限；SaaS 账号不能代租户调用。公共初始化补录两项权限目录，原角色授权不因此扩大。公共缺省为空，租赁默认资料仍由原组合提供；新建和维护从公共后台完成。[五个操作、存储和原格式](../../packages/platform-server/src/modules/platform-tools/README.md)
 
-文件配置停用和存储位置变更必须核原文件、上传及清理收据，默认零 Core 组合也通过同一事务执行该核验。保留文件或unknown依赖时先迁移/处理；查询失败不放行。当前已有公共文件数据和同源内核，业务文件HTTP仍需宿主提供真实对象/成员/范围及附件权威，不因数据表存在开放零 Core 任意上传。[实际接线](src/core-assembly.ts) · [文件迁移](prisma/migrations/20261118010000_public_files/migration.sql)
+文件配置停用和存储位置变更必须核原文件、上传及清理收据，默认零 Core 组合也通过同一事务执行该核验。保留文件或unknown依赖时先迁移/处理；查询失败不放行。当前已有公共文件数据和同源内核，业务文件HTTP仍需宿主提供真实对象/成员/范围及附件权威，不因数据表存在开放零 Core 任意上传。[实际接线](src/core-assembly.ts) · [文件迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)
 
 标准Core管理位于 `/api/platform/core-host`，当前组合已登记管理、本人Core目录和范围HTTP，默认本人目录为空。真正选中Core时提供固定服务、业务HTTP、真实订阅和数据观察；SaaS授权、成员分配与绑定分别成立。[标准宿主用法](../../packages/platform-core-host/README.md)
 
@@ -394,7 +394,7 @@ Rental 提供自己的 schema、公共关系与实际数据计划，宿主按同
 
 运行使用 `npm run start -w @rental-os/platform-api`；调用此命令会监听 API 端口并按请求访问配置的数据库。OpenAPI 从 `/api/openapi.json` 读取公共、Core 管理及包管理的组合，前述公共离线导出继续使用其公共文档入口。零 Core 的独立安装、HTTP、公共保存和重启已取得下方实际证据；其他组合与完整公共功能分别验证。公开开发入口为[公共服务](../../packages/platform-server/README.md)、[公共后台](../platform-admin/README.md)和[Core接入手册](../../packages/core-contracts/README.md#五步快速接入)。
 
-公共邀请、寄件和客服邮件由 `PlatformServerModule` 自动装配，使用本宿主唯一公共数据库、邮件集成和审计。邀请与客服数据分别沿[邀请迁移](prisma/migrations/20261119000000_public_operator_invitations/migration.sql)和[邮件迁移](prisma/migrations/20261119010000_public_support_email/migration.sql)保持原 SQL。三张表仅引用公共 Tenant，没有 Rental 业务外键。
+公共邀请、寄件和客服邮件由 `PlatformServerModule` 自动装配，使用本宿主唯一公共数据库、邮件集成和审计。邀请与客服数据分别沿[邀请迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)和[邮件迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)保持原 SQL。三张表仅引用公共 Tenant，没有 Rental 业务外键。
 
 使用 `/api/platform/users/invitations` 邀请租户基础成员，显式传入 `workspaceAccesses: []`、普通租户角色和有效组织。接受邀请时，账号、角色、审计及一次性凭证在原事务内提交；Core 使用权另由标准 Core 管理分配。原 Rental 邀请继续其经营空间和角色校验。寄件与客服邮件使用 `/api/platform/dispatch` 和 `/api/platform/support/emails`；公开邀请只经 POST `inspect` / `accept` 传原凭证，先执行原限流。字段、方法、权限、读取 / 写入性质由同版本 OpenAPI 提供。[13 个操作与三步接入](../../packages/platform-server/src/modules/messaging/README.md#http请求与接口资料)
 

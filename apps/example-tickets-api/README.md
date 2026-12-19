@@ -14,7 +14,7 @@
 | 4 | 在目标环境应用组合迁移、初始化公共账号、装配同一标准包并登记精确权限 | 公共 / 工单物理观察可核同，权限目录包含 7 项工单权限 |
 | 5 | 两端使用同一包和锁，启动 API / Web，再核部署准入、授权及绑定 | SaaS 显式登记所选 Core 的部署准入并开通租户，租户管理员分配自己和成员及角色，首次设置后完成业务链 |
 
-工单三张业务表由本 Core 的参数化 SQL 适配读写，两条宿主路径均从 `apps/platform-api/prisma/schema.prisma` 生成公共 Client。准备目录中的 `schema.prisma` 为原迁移命令提供数据源，Client 的生成来源仍为上述公共 schema。[公共数据库](../platform-api/src/database.ts) · [组合迁移生成器](../../packages/core-contracts/src/deployment.ts) · [工单 SQL 适配](../../packages/example-tickets-core/src/mysql.ts)
+工单三张业务表由本 Core 的参数化 SQL 适配读写，两条宿主路径均从 `apps/platform-api/prisma/schema.prisma` 生成公共 Client。准备目录中的 `schema.prisma` 为原迁移命令提供数据源，Client 的生成来源仍为上述公共 schema。[公共数据库](../platform-api/src/database.ts) · [组合迁移生成器](../../packages/core-contracts/src/deployment.ts) · [工单 SQL 适配](../../packages/example-tickets-core/src/postgres.ts)
 
 API 启动读取当前进程 `DATABASE_URL`、`AUTH_TOKEN_SECRET`、`CORE_DEPLOYMENT_LOCK`。锁中 Node 和 Core 合同版本须与当前进程实际版本一致，宿主在装配前拒绝不匹配的锁。权限登记读取同一进程的 `DATABASE_URL` 与 `CORE_DEPLOYMENT_LOCK`，初始化口令沿公共宿主步骤提供。锁路径取步骤 3 返回的实际 `core.deployment.lock.json`，包管理的归档存储及当前底座引用见下方配置。Web 的公开基址和代理另按[工单后台](../example-tickets-admin/README.md#本地使用)供给。
 
@@ -27,7 +27,7 @@ API 启动读取当前进程 `DATABASE_URL`、`AUTH_TOKEN_SECRET`、`CORE_DEPLOY
 | 受控组合 | [装配](src/assembly.ts)、[Nest模块](src/app.module.ts)；只选择一个Core，版本与包摘要固定，公共与业务使用一个数据库实例，持主体锁的部署观察复用当前事务 |
 | 唯一生命周期 | [启动/排空](src/lifecycle.ts)、[启动失败关闭](src/main.ts)；权限登记、原Guard和完整处理器结束后，HTTP关闭再断同一池；断线不取消原业务 |
 | 当前准入 | [公共Core宿主](../../packages/platform-core-host/README.md)、[工单标准宿主](../../packages/example-tickets-core/src/platform-host.ts)；当前账号 / Core授权 / 成员分配 / 订阅 / 绑定与业务权限 |
-| 实际数据 | [平台数据计划](../platform-api/src/platform-data.ts)、[工单物理检查](../../packages/example-tickets-core/src/mysql.ts)；原Prisma账和实际结构分别核验 |
+| 实际数据 | [平台数据计划](../platform-api/src/platform-data.ts)、[工单物理检查](../../packages/example-tickets-core/src/postgres.ts)；原Prisma账和实际结构分别核验 |
 | 当前版本与更新材料 | [实际读取源](src/core-package-sources.ts)；核固定底座归档、六公共运行包、完整工单包及原迁移观察 |
 | 业务与界面 | [工单README](../../packages/example-tickets-core/README.md)、[业务HTTP](../../packages/example-tickets-core/src/nest.ts)、[四页贡献](../../packages/example-tickets-core/admin/index.tsx) |
 
@@ -93,7 +93,7 @@ AI根通过 `@rental-os/platform-server/diagnostics` 的 `createPlatformDiagnost
 
 同一真实 Native 事务内，[物理观察适配](src/physical-observation.ts)先以零行 SELECT 取得所选实际表的事务期元数据锁，再复用该事务已经取得的完整结构观察。MySQL 在事务结束前禁止这些表的并发 DDL；新事务和根 Client 每次重新观察。原 `_prisma_migrations`、身份、授权、政策和业务依据仍由原权威逐次读取，不缓存 ready 或放宽原准备计时／事务超时。此适配只接静态数据计划的结构查询，不接受请求提供的 SQL 或表名。
 
-选装 AI/MCP 时，[静态宿主](src/assembly.ts)显式选择原 `PlatformIdentityRepository.findUserByIdInMysqlTransaction`，把每次当前身份复验的多层关系读取合为一条 MySQL 查询。每次仍从同一 Native 重读活跃用户/租户、组织、新旧角色及全部权限，继续由原平台映射处理角色顺序、停用和数据范围；不缓存身份或权限。原会话、主体锁、各前后复权和计时保持；普通工单与根 Auth 仍走原默认读取，Native 失败不回退根路径。
+选装 AI/MCP 时，[静态宿主](src/assembly.ts)显式选择原 `PlatformIdentityRepository.findUserByIdInPostgresTransaction`，把每次当前身份复验的多层关系读取合为一条 MySQL 查询。每次仍从同一 Native 重读活跃用户/租户、组织、新旧角色及全部权限，继续由原平台映射处理角色顺序、停用和数据范围；不缓存身份或权限。原会话、主体锁、各前后复权和计时保持；普通工单与根 Auth 仍走原默认读取，Native 失败不回退根路径。
 
 固定源码先用[公共AI准备器](../../scripts/prepare-platform-public-ai.cjs)取得同源SDK、公共数据包和零Core+AI锁。选用者在自己的独占构建目录供给该SDK，按它的组合schema生成本宿主唯一Client，再构建本包与工单AI包。原公共`apps/platform-api/prisma/schema.prisma`保留，不能用组合schema覆盖公共基线。工单`build:ai`明确使用`apps/platform-api/generated/client`；不生成另一Client或依赖其他工作树的产物。
 

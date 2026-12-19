@@ -8,7 +8,7 @@
 | [Controller](official-calendar-source.controller.ts)、[原 DTO](official-calendar-request.dto.ts) | 原五个操作、三条 `/platform/official-calendars` 路径与字段校验 |
 | [政策](official-calendar-http-policy.ts)、[OpenAPI](official-calendar-openapi.ts) | SaaS 身份、`system:calendar-source:manage` 及原 operationId |
 | [只读 reader](official-calendar-source-reader.ts) | 冻结六个读取方法，供实际宿主向业务参加者提供公共来源 |
-| [公共 schema](../../../../../apps/platform-api/prisma/schema.prisma)、[公共迁移](../../../../../apps/platform-api/prisma/migrations/20261118000000_public_official_calendars/migration.sql) | 原两表最终定义、快照字段、数值序号及 RESTRICT 外键 |
+| [公共 schema](../../../../../apps/platform-api/prisma/schema.prisma)、[公共迁移](../../../../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql) | 原两表最终定义、快照字段、数值序号及 RESTRICT 外键 |
 
 ## 实际宿主接点
 
@@ -30,4 +30,4 @@
 
 独立公共迁移沿原注册表、快照/序号和 RESTRICT 三阶段的最终结构创建两表。原组合库的历史迁移及其回填依据留在原位，数据搬迁、真实迁移和历史行核验由实际部署流程办理。
 
-原[日历范围冒烟](https://github.com/JinPen-G/Zelo-rental-core/blob/f4d27fce7d53fa21b1d3fc94ade7d5eab44f1445/workspace/tests/rental-calendar-range.test.cjs)和[MySQL E2E 官方来源阶段](../../../../../tests/mysql-e2e.test.cjs)保留。执行环境、数据库与外部连接按[项目规则](../../../../../AGENTS.md#修改验证与交付)核定，离线字段/存储/Controller 证据与真实宿主分开记录。
+原[日历范围冒烟](https://github.com/JinPen-G/Zelo-rental-core/blob/f4d27fce7d53fa21b1d3fc94ade7d5eab44f1445/workspace/tests/rental-calendar-range.test.cjs)和[MySQL E2E 官方来源阶段](../../../../../tests/postgres-e2e.test.cjs)保留。执行环境、数据库与外部连接按[项目规则](../../../../../AGENTS.md#修改验证与交付)核定，离线字段/存储/Controller 证据与真实宿主分开记录。

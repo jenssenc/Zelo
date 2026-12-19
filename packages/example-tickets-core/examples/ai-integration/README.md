@@ -69,7 +69,7 @@ export function composeTicketsReads(
 
 | 注入项 | 必须来自何处、每次核什么 |
 | --- | --- |
-| `service` | 原 [工单平台装配](../../src/platform-host.ts)的服务，保留 [MySQL 执行](../../src/mysql.ts)的当前授权、对象范围与提交前复核 |
+| `service` | 原 [工单平台装配](../../src/platform-host.ts)的服务，保留 [MySQL 执行](../../src/postgres.ts)的当前授权、对象范围与提交前复核 |
 | `currentPrincipal` | 当前 `authority.withRead` 回调内的可信请求上下文；身份变更或回调结束后不能复用。不能从工具参数、缓存或固定管理员对象构造 |
 | `providers.publication` | 当前已审查的精确工具、版本、client / grant / scopes、tenant / audience、权益 / 政策及字段许可；目录和调用均重新核定 |
 | `providers.authority` | 原 Controller 等价 Auth / Guard / ALS，核当前角色、对象范围及 Core 准入；映射已验证资源主体，消费后复核。不得跨原授权事务建立会争抢同一身份锁的嵌套事务 |
@@ -190,7 +190,7 @@ OpenAPI从同一输入/输出schema投影，联合状态和仅null分支使用Op
 | 原结果与 unknown | 原 `TicketsService.receipt(principal, operationId)` 与 `/task-persistence`、`/runtime/original-result-reads`、`/runtime/original-task-recovery-read`；保持原 actionId、操作键和结果引用，缺原证据不补成功、不重新派发 |
 | 任务资源与模型 | `/task-resource-ledger`、`/task-runner-resources`、`/task-measured-effects` 保持累计资源；需要服务端模型时接 `/public-tenant-gateway` 和 `/runtime/budget/public-budget-ledger`，恢复不重置账 |
 
-Task/Run聚合提交已使用上述固定正式出口，工单发布、原输入、计划、批准、执行、Step事实、结果与HTTP参加者已提供。可选宿主数据准入已经接到原观察器，页面动作沿同源合同接线；MCP的tenant身份、发布、持久计量和字段权威由下节参加者提供，两条路线的实际运行仍须分别验收。工单成功用自身已提交对象及精确原收据证明`committed`，不能伪装成订单/报告事实或`effect:none`；公共仓储继续拥有状态机、CAS、事件与复权。[原批准消费](../../../ai-native-server/src/runtime/approval-consumption-persistence.repository.ts) · [工单事务](../../src/mysql.ts)
+Task/Run聚合提交已使用上述固定正式出口，工单发布、原输入、计划、批准、执行、Step事实、结果与HTTP参加者已提供。可选宿主数据准入已经接到原观察器，页面动作沿同源合同接线；MCP的tenant身份、发布、持久计量和字段权威由下节参加者提供，两条路线的实际运行仍须分别验收。工单成功用自身已提交对象及精确原收据证明`committed`，不能伪装成订单/报告事实或`effect:none`；公共仓储继续拥有状态机、CAS、事件与复权。[原批准消费](../../../ai-native-server/src/runtime/approval-consumption-persistence.repository.ts) · [工单事务](../../src/postgres.ts)
 
 MCP的`/service`、`/persistent-oauth-authorization`、`/persistent-oauth-tokens`和`/prisma-oauth-store`提供不限定workspace的通用端口。历史名`createRentalMcpService`不代表必须使用Rental范围；`OriginalOAuthPrincipalBinding`的workspace约束属于现有Rental身份适配器。工单tenant参加者沿这些通用端口接入原平台Auth，不捏造空间ID。
 

@@ -50,7 +50,7 @@ flowchart TD
 
 ### Core Design Invariants
 
-- **Zero-Core Kernel & Data Sovereignty**: `platform-*` and `core-*` define zero industry tables ([public schema](apps/platform-api/prisma/schema.prisma)). The base builds, runs, and exports with zero Cores installed. Each Core owns its MySQL schema, raw SQL migrations, pricing/state rules, and write transactions.
+- **Zero-Core Kernel & Data Sovereignty**: `platform-*` and `core-*` define zero industry tables ([public schema](apps/platform-api/prisma/schema.prisma)). The base builds, runs, and exports with zero Cores installed. Each Core owns its PostgreSQL 17 schema, raw SQL migrations, pricing/state rules, and write transactions.
 - **Reference ≠ Authority**: [`CoreObjectReference`](packages/core-contracts/src/reference.ts) standardizes cross-Core addressing without granting access. Exploratory cross-Core candidates stay read-only until confirmed as explicit `CollaborationMapping`; every cross-Core read or handoff re-verifies live membership and object/field ACLs on both source and target Cores.
 - **Two-Tier Planning with Rigid Checkpoints**: Cores declare non-bypassable domain checkpoints (e.g., capacity verification and human approval before splitting orders); Runtime plans bounded DAGs (`GoalSpec` → `PlanGraph`) within tenant-tightened capability policies and supports partial re-planning while freezing settled step receipts.
 - **Hot/Cold Execution Split**: `read / simulate / draft` run through snapshot reads and request-scoped ACL projection for interactive streaming; `Proposal`, Model Gateway budget accounting, and Core `commit` enforce fencing leases, CAS, payload-hash approval binding, and original-receipt reconciliation (`unknown` states reconcile against original receipts—never blind retries).
@@ -58,7 +58,7 @@ flowchart TD
 
 ## Workspace Layout
 
-Stack: **TypeScript 5.9 · NestJS 10 · React 19 · Vite 8 · Tailwind CSS 4 · UIArc · Prisma 5.22 · MySQL 8.4** (npm workspaces).
+Stack: **TypeScript 5.9 · NestJS 10 · React 19 · Vite 8 · Tailwind CSS 4 · UIArc · Prisma 5.22 · PostgreSQL 17** (npm workspaces).
 
 ```text
 apps/
@@ -83,11 +83,11 @@ Module documentation: [Core Integration Guide](packages/core-contracts/README.md
 
 ## Quick Start
 
-Prerequisites: **Node.js >= 22.12** · **npm** · **MySQL 8.4**.
+Prerequisites: **Node.js >= 22.12** · **npm** · **PostgreSQL 17**.
 
 ### 1. Zero-Core Base
 
-Provision an empty MySQL database (`zelo_platform_*`) and export `ZELO_PLATFORM_DATABASE_URL`, `AUTH_TOKEN_SECRET` (>= 32 bytes), and `SEED_PLATFORM_PASSWORD` (>= 8 chars, alphanumeric):
+Provision an empty PostgreSQL 17 database (`zelo_platform_*`) and export `ZELO_PLATFORM_DATABASE_URL`, `AUTH_TOKEN_SECRET` (>= 32 bytes), and `SEED_PLATFORM_PASSWORD` (>= 8 chars, alphanumeric):
 
 ```bash
 npm ci

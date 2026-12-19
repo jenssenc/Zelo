@@ -297,7 +297,7 @@ CSS 转导出在本仓资产存在时登记 `declarationStatus=source-asset`，`
 node packages/core-contracts/dist/capabilities.js --id "api:POST:/api/cores/example-tickets/tickets/{ticketId}/assign"
 ```
 
-结果从 [TicketsController.assign](../example-tickets-core/src/nest.ts) 定位 [TICKETS_HTTP.assign](../example-tickets-core/src/http.ts) 的 params、body 和 response；body 保留 `AssignTicketSchema.omit({ ticketId: true })` 原表达式，并链接 [AssignTicketSchema](../example-tickets-core/src/contracts.ts)。同一合同供 [OpenAPI 生成器](../example-tickets-core/src/openapi.ts) 使用，已登记贡献中的 Request/Response 引用可按 `details.openapi.schemas` 打开。业务调用继续沿 [TicketsService.assign](../example-tickets-core/src/service.ts) → [TicketRepository](../example-tickets-core/src/service.ts) → [MySQL 私有适配](../example-tickets-core/src/mysql.ts)，范围和原操作说明见 [工单模块](../example-tickets-core/README.md)。
+结果从 [TicketsController.assign](../example-tickets-core/src/nest.ts) 定位 [TICKETS_HTTP.assign](../example-tickets-core/src/http.ts) 的 params、body 和 response；body 保留 `AssignTicketSchema.omit({ ticketId: true })` 原表达式，并链接 [AssignTicketSchema](../example-tickets-core/src/contracts.ts)。同一合同供 [OpenAPI 生成器](../example-tickets-core/src/openapi.ts) 使用，已登记贡献中的 Request/Response 引用可按 `details.openapi.schemas` 打开。业务调用继续沿 [TicketsService.assign](../example-tickets-core/src/service.ts) → [TicketRepository](../example-tickets-core/src/service.ts) → [MySQL 私有适配](../example-tickets-core/src/postgres.ts)，范围和原操作说明见 [工单模块](../example-tickets-core/README.md)。
 
 输出固定 `audience=development` 和 `source.snapshot=working-tree`。查询根自身具有 `.git` 且原生 Git 工作树根与查询根一致时，提供当前修订和 `source.workingTreeChanged`。后者表示扫描时是否有未提交修改，当前修订只标识已提交部分。归档或独立子目录省略这两个字段，Git 根不一致则拒绝读取。`coverage` 列出实际扫描的来源，并从 Git 跟踪的 workspace 与独立客户端包清单标明未检出的 `notPresent`；已检出但不属于当前扫描范围的独立包标为 `partial`。静态解析缺口通过 `issues` 表达。源码声明、宿主登记和运行验证分别核定，API 的 `registration` 标记源码或明确宿主登记，UIArc 条目标记为保留源码。用途/约束优先读取准确的源码注释和模块 README，缺少说明的条目保留准确入口供后续整改。
 
@@ -518,7 +518,7 @@ const schema = composeCorePrismaSchema(publicSchema, [
 
 Core 提供自己的 `model` / `enum`。`publicRelations` 按公共模型名列出需要追加的关系字段，例如 `{ Tenant: ["tickets Ticket[]"] }`；关系目标必须属于这个 Core，公共列、默认值、索引及生成器仍由底座维护。字段、模型或 Core 标识重复，覆盖公共声明或包含未知顶层语句时，组合在生成客户端前拒绝。空贡献数组生成公共源码，多个 Core 复用同一入口。
 
-公共表需要追加真实外键时，宿主从已校验的 Core 迁移调用 `mysqlForeignKeyExtension(sql)`，将结果传给 `createPublicPlatformDataPlan(keys)`。结构观察会核对这些约束的原列、目标与删除/更新规则；额外外键或缺少所选约束都不能冒充就绪。[结构接点](../platform-core-host/src/mysql-structure.ts) · [公共数据计划](../../apps/platform-api/src/platform-data.ts)
+公共表需要追加真实外键时，宿主从已校验的 Core 迁移调用 `mysqlForeignKeyExtension(sql)`，将结果传给 `createPublicPlatformDataPlan(keys)`。结构观察会核对这些约束的原列、目标与删除/更新规则；额外外键或缺少所选约束都不能冒充就绪。[结构接点](../platform-core-host/src/postgres-structure.ts) · [公共数据计划](../../apps/platform-api/src/platform-data.ts)
 
 组合函数只返回源码。宿主在自己的客户端输出目录执行原 Prisma 校验与生成，部署迁移仍从固定包和版本锁准备；既有组合库继续核原迁移账与历史恢复依据。[源码](src/prisma.ts) · [迁移准备](src/deployment.ts)
 
@@ -555,7 +555,7 @@ Rental 已提供自己的完整业务 schema、关系贡献和 MySQL 数据计�
 
 该入口保持底座、Core 和已装能力的版本、来源、包摘要与 SQL 不变；只追加未选择的能力。历史跨模块顺序按原账保留，每个模块内部顺序仍须准确匹配原合同。新目录必须位于旧目录链之后，不能夹带 Core 升级、移除功能、转换 mixed 库或修补未知账。原账记录的 ID、名称、摘要及起止时间进入固定选择，失败、未完成、重复、回退或未知记录均拒绝准备，不能伪造或 `resolve` 为完成。
 
-生产者使用[原账与物理基线读取器](../core-host/src/mysql-capability-activation.ts)，在同一受控事务取得观察，迁移前重新核对。准备材料不提供执行许可，不替代备份、迁移排他窗口、实际新增 SQL 的批准及同源 Client 构建；读取前后核账不能单独证明没有并发 DDL。新增能力后置扩展仍由其 Core 维护，不将行业表放入公共平台。
+生产者使用[原账与物理基线读取器](../core-host/src/postgres-capability-activation.ts)，在同一受控事务取得观察，迁移前重新核对。准备材料不提供执行许可，不替代备份、迁移排他窗口、实际新增 SQL 的批准及同源 Client 构建；读取前后核账不能单独证明没有并发 DDL。新增能力后置扩展仍由其 Core 维护，不将行业表放入公共平台。
 
 只读安装接口复用 [`phased-installation`](src/phased-installation.ts) 正式出口：`CoreInstallationLockSchema` 保留完整 v2 或 v3，原 v2 封套兼容。v3 的 `database.originalMigrations` 必须来自本次原库读取并与锁内历史身份逐项一致；缺失或冲突不能判定数据就绪。诊断还须逐项核全部实际包、登记、Client、后置物理版本及各 Core 初始化，不把某个行业的成功当作整组成功。`platform-doctor --service` 使用相同合同，不把 `base` 交给普通升级执行器。
 
