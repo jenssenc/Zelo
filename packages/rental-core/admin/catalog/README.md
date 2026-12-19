@@ -86,7 +86,7 @@ HTTP公开读口为 `asset-control-types`、`asset-control-options`、`asset-con
 
 宿主通过 `operationScopeKey` 提供已验证的租户/空间/账号稳定引用，查询代次继续使用 `scopeKey/currentScopeKey`。[恢复驱动](asset-control-operation.ts)在发送前保存原键、动作、目标和修订，不保存原因或凭据；Web Locks隔离多页面。未知结果、损坏引用、浏览器存储或协调能力不可用时阻止新命令。可解释的业务拒绝先回滚本命令保存点，再把 `rejected` 结论提交到原幂等账；只有 `committed/rejected` 原收据或已确认拒绝响应才清除引用。查无收据、关闭、刷新、认证失败或提交不明不会自动重做，历史拒绝不重复返回原时点的订单字段。
 
-迁移和真实环境前置见[数据说明](../../prisma/README.md#人工管控开发数据)。本页面已有类型及离线验证，浏览器主题、语言、键盘、窄屏与真实HTTP/MySQL并发须在授权宿主另验。
+迁移和真实环境前置见[数据说明](../../prisma/README.md#人工管控开发数据)。本页面已有类型及离线验证，浏览器主题、语言、键盘、窄屏与真实HTTP/PostgreSQL 17并发须在授权宿主另验。
 
 ## 验证入口
 
@@ -171,7 +171,7 @@ HTTP公开读口为 `asset-control-types`、`asset-control-options`、`asset-con
 
 [领域](../../src/operating-lots.ts)、[仓储](../../src/postgres-operating-lots.ts)和[原操作应用](../../src/operating-lot-application.ts)沿同一幂等事务提交批次、来源份额及前后像。已被根登记消费的原接收关联不能撤销；破坏原数量、金额或取得依据的更正拒绝，说明/附件补件仍沿原凭证流程。来源调整与成本消费须走其后续正式动作，不覆盖已使用依据。
 
-[HTTP合同](../../src/http-openapi-operating-lots.ts)在`/api/rental/v1/operating-lots`提供列表GET、`:id`详情GET、`:id/commands/:action`POST（register/restructure）和`:id/operations/:operationId?action=...`原收据GET。浏览器[恢复驱动](operating-lot-operation.ts)在发送前保存原引用，unknown或断线只核同一原收据；撤权、范围变化或收据不匹配时不清原键。Pro关闭后仍可在原本人/对象授权下核对原结果，不能借此浏览普通详情或提交新动作。真实页面、业务MySQL并发与存量升级需在获准环境另验。
+[HTTP合同](../../src/http-openapi-operating-lots.ts)在`/api/rental/v1/operating-lots`提供列表GET、`:id`详情GET、`:id/commands/:action`POST（register/restructure）和`:id/operations/:operationId?action=...`原收据GET。浏览器[恢复驱动](operating-lot-operation.ts)在发送前保存原引用，unknown或断线只核同一原收据；撤权、范围变化或收据不匹配时不清原键。Pro关闭后仍可在原本人/对象授权下核对原结果，不能借此浏览普通详情或提交新动作。真实页面、业务PostgreSQL 17并发与存量升级需在获准环境另验。
 
 ## 固定组合与成员区间
 
@@ -185,7 +185,7 @@ HTTP公开读口为 `asset-control-types`、`asset-control-options`、`asset-con
 
 [HTTP合同](../../src/http-openapi-fixed-compositions.ts)提供组合列表/详情、`/fixed-composition-members/:kind/:id`成员准备GET、`:id/commands/:action`POST（register/revise/close）及`:id/operations/:operationId?action=...`原收据GET。[原应用](../../src/fixed-composition-application.ts)沿现有幂等事务与收据；[恢复驱动](fixed-composition-operation.ts)在发送前保存本人、空间、原键、目标、动作与修订。unknown仅核原结果，撤权或错误收据不清键；Pro关闭后仍可在当前原对象及成员权限下读取本人原收据，不放行普通读写，也不扩大Core停用的原恢复集合。
 
-需要完整开发数据0.1.9；新增结构见[迁移说明](../../prisma/README.md#固定组合开发数据)。离线源验证不代替真实登录页面、业务MySQL并发或存量升级验收。
+需要当前 PostgreSQL 17 数据0.2.0的完整基线；新增结构见[迁移说明](../../prisma/README.md#固定组合开发数据)。离线源验证不代替真实登录页面、业务PostgreSQL 17并发或存量升级验收。
 
 ## 取得成本依据
 

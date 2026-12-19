@@ -2,15 +2,15 @@
 
 已有公共租户账号的客户身份可沿 [client-main](src/client-main.ts) 显式选择：构建后运行 `npm run start:client -w @rental-os/platform-api`，或在受信宿主贡献中登记 `clientIdentity`。使用原数据库和请求生命周期，默认 `start` 不开放客户 HTTP；不自动建号、授 Core 或迁移。实际账户范围、五项 HTTP、客户业务准入及未接浏览器端口见[公共客户身份](../../packages/platform-server/src/modules/client-auth/README.md)。
 
-首次自部署从[零 Core 安装、首次登录与选装导航](../../scripts/ops/self-host/README.md#从零开始自部署)开始；发行接手见[公开顺序](../../scripts/ops/deployment/README.md#自部署开源版发行接手)。本页含当前源码候选及历史固定验证，二者不能代替已发布 Tag/资产。当前公共数据版本、完整迁移集合与摘要由[唯一数据计划](src/platform-data.ts)提供，模型定义由[同源 schema](prisma/schema.prisma)提供；部署前按所选提交读取，不手填文档中的历史计数。
+首次自部署从[零 Core 安装、首次登录与选装导航](../../scripts/ops/self-host/README.md#从零开始自部署)开始；发行接手见[公开顺序](../../scripts/ops/deployment/README.md#自部署开源版发行接手)。本页含当前源码候选及历史固定验证，二者不能代替已发布 Tag/资产。当前 PostgreSQL 17 公共数据版本 `0.2.0`、完整迁移集合与摘要由[唯一数据计划](src/platform-data.ts)提供，模型定义由[同源 schema](prisma/schema.prisma)提供；新装使用[独立空 schema 初始迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)。下述 `0.1.x` 候选份数与版本映射为历史来源，原 MySQL 8.4 已归档；部署前按所选提交读取，不手填文档中的历史计数。
 
-当前公共数据候选 `0.1.14` 在固定第18基线后追加[第19份外部系统接入迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)，共75个公共模型、19份前进SQL。新组合为AI数据包 `0.2.16` / SDK `0.2.17`、MCP `0.1.7`，均拒绝未知公共数据 `0.1.15`；前18份SQL及旧发行兼容范围不变。新表存在不启用外发或SSO，所有能力仍由 selected 宿主显式装配。[服务身份](../../packages/platform-server/src/modules/service-identities/README.md) · [Webhook与SMTP](../../packages/platform-server/src/modules/integrations/README.md) · [企业联邦登录](../../packages/platform-server/src/modules/federation/README.md)。
+历史公共数据候选 `0.1.14` 在固定第18基线后追加[第19份外部系统接入迁移](https://github.com/JinPen-G/Zelo/blob/4889d53b63003f48fa1604756eeab62a2d4ba7a2/apps/platform-api/prisma/migrations/20261129040000_public_external_integrations/migration.sql)，共75个公共模型、19份前进SQL。新组合为AI数据包 `0.2.16` / SDK `0.2.17`、MCP `0.1.7`，均拒绝未知公共数据 `0.1.15`；前18份SQL及旧发行兼容范围不变。新表存在不启用外发或SSO，所有能力仍由 selected 宿主显式装配。[服务身份](../../packages/platform-server/src/modules/service-identities/README.md) · [Webhook与SMTP](../../packages/platform-server/src/modules/integrations/README.md) · [企业联邦登录](../../packages/platform-server/src/modules/federation/README.md)。
 
-前一公共数据候选 `0.1.13` 在固定第17基线后登记[第18份协作迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)，共62个公共模型、18份前进SQL。默认协作目录为空，双方Core只在独立宿主静态选择；公共模块不加载行业包。步骤状态/unknown仍来自原AutomationExecution和AsyncJob。[协作接入与恢复](../../packages/platform-server/src/modules/collaboration/README.md)。新组合使用AI数据 `0.2.12` / SDK `0.2.13`、MCP `0.1.6`，拒绝公共数据 `0.1.14`；原17份SQL及历史发行上界保持。
+前一公共数据候选 `0.1.13` 在固定第17基线后登记[第18份协作迁移](https://github.com/JinPen-G/Zelo/blob/4889d53b63003f48fa1604756eeab62a2d4ba7a2/apps/platform-api/prisma/migrations/20261129030000_public_collaboration/migration.sql)，共62个公共模型、18份前进SQL。默认协作目录为空，双方Core只在独立宿主静态选择；公共模块不加载行业包。步骤状态/unknown仍来自原AutomationExecution和AsyncJob。[协作接入与恢复](../../packages/platform-server/src/modules/collaboration/README.md)。新组合使用AI数据 `0.2.12` / SDK `0.2.13`、MCP `0.1.6`，拒绝公共数据 `0.1.14`；原17份SQL及历史发行上界保持。
 
-公共数据候选 `0.1.12` 在上述固定自动化前置之后追加[第17份商业迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)，当前58模型；旧16份SQL字节保持。商业运营显式装配复用同一数据库、Auth、原订阅及SecretBox，自助开通还需部署 `PLATFORM_COMMERCE_SELF_SERVICE=true` 和经营配置双开关；生产收费关闭。新组合消费AI数据 `0.2.10` / SDK `0.2.11`、MCP `0.1.5`，上界均拒绝公共数据 `0.1.13`，旧候选不扩大范围。[经营装配、数据恢复与原结果](../../packages/platform-server/src/modules/commerce/README.md)。
+公共数据候选 `0.1.12` 在上述固定自动化前置之后追加[第17份商业迁移](https://github.com/JinPen-G/Zelo/blob/4889d53b63003f48fa1604756eeab62a2d4ba7a2/apps/platform-api/prisma/migrations/20261129020000_public_commerce/migration.sql)，当前58模型；旧16份SQL字节保持。商业运营显式装配复用同一数据库、Auth、原订阅及SecretBox，自助开通还需部署 `PLATFORM_COMMERCE_SELF_SERVICE=true` 和经营配置双开关；生产收费关闭。新组合消费AI数据 `0.2.10` / SDK `0.2.11`、MCP `0.1.5`，上界均拒绝公共数据 `0.1.13`，旧候选不扩大范围。[经营装配、数据恢复与原结果](../../packages/platform-server/src/modules/commerce/README.md)。
 
-公共数据候选0.1.11在原0.1.10后追加[第16份自动化迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)。默认和selected根挂载`/api/platform/automation`，复用原租户Auth/Guard、数据库及诊断，worker默认关闭。零Core可用定时站内通知；Core事件/动作须由受信宿主通过PlatformHostContribution.automation登记真实权威。[接入、HTTP、失败与备份恢复](../../packages/platform-server/src/modules/automation/README.md)。旧AI/MCP候选若声明`<0.1.11`仍不兼容，不应直接启用该组合。
+公共数据候选0.1.11在原0.1.10后追加[第16份自动化迁移](https://github.com/JinPen-G/Zelo/blob/4889d53b63003f48fa1604756eeab62a2d4ba7a2/apps/platform-api/prisma/migrations/20261129010000_public_automation/migration.sql)。默认和selected根挂载`/api/platform/automation`，复用原租户Auth/Guard、数据库及诊断，worker默认关闭。零Core可用定时站内通知；Core事件/动作须由受信宿主通过PlatformHostContribution.automation登记真实权威。[接入、HTTP、失败与备份恢复](../../packages/platform-server/src/modules/automation/README.md)。旧AI/MCP候选若声明`<0.1.11`仍不兼容，不应直接启用该组合。
 
 自部署维护沿[运维与恢复说明](../../scripts/ops/self-host/README.md)。在原 doctor 中显式加 `--diagnostics`，可读取当前 SaaS 维护权限下的六层状态与有界脱敏采样；详细权限、配置和缺项语义见[诊断合同说明](../../packages/platform-server/src/diagnostics/README.md)。默认及 selected 根模块均挂载该只读入口，selected 组合未提供完整安装观察时保持未检查。
 
@@ -18,7 +18,7 @@
 
 这个宿主只装配公共 SaaS 服务和公共 schema，不依赖 `apps/api`、`@rental-os/shared`、Rental 或工单源码。默认不安装任何 Core。当前提供公共初始化、登录 / 本人 / 会话 / 改密、租户与人员角色 / 组织管理、安全配置、账户与租户外观、完整订阅办理、字典与编号、邀请 / 寄件 / 客服邮件、健康和 OpenAPI，基础集成、官方日历来源及标准 Core 管理也已接公共模块。独立运行包和标准 Core 组合已有正式入口，真实运行验收分别记录。[Core 接入手册](../../packages/core-contracts/README.md#五步快速接入)
 
-公共数据 `0.1.10` 新增 [文件定位扩宽迁移](prisma/migrations/20261219000000_pg_public_foundation/migration.sql)：`FileAsset.storageKey` 从191扩为500字符，与原上传会话容量一致。原上传键最多380字符，冻结追加112字符，最大492；旧14份SQL、原对象键和收据保持。升级须在获批环境按原迁移入口前进，并以原物理观察核列宽及迁移账。不可因上传完成失败而换键重传；先读原会话/冻结结果。已有超过191字符的定位后，不支持直接缩列回退。选装AI/MCP仍须使用明确兼容该公共数据版本的固定发行，旧兼容上界不会自动放宽。
+历史公共数据 `0.1.10` 新增 [文件定位扩宽迁移](https://github.com/JinPen-G/Zelo/blob/4889d53b63003f48fa1604756eeab62a2d4ba7a2/apps/platform-api/prisma/migrations/20261129000000_public_file_storage_key/migration.sql)：`FileAsset.storageKey` 从191扩为500字符，与原上传会话容量一致。原上传键最多380字符，冻结追加112字符，最大492；旧14份SQL、原对象键和收据保持。升级须在获批环境按原迁移入口前进，并以原物理观察核列宽及迁移账。不可因上传完成失败而换键重传；先读原会话/冻结结果。已有超过191字符的定位后，不支持直接缩列回退。选装AI/MCP仍须使用明确兼容该公共数据版本的固定发行，旧兼容上界不会自动放宽。
 
 ## 安装组合只读诊断
 
@@ -293,7 +293,7 @@ node scripts/prepare-platform-public-ai.cjs --repo . --repository https://github
 | [装配](src/app.module.ts) | 默认空 Core，只选择公共服务和唯一公共数据库 |
 | [Core装配](src/core-assembly.ts) | 同一实际工厂供给标准Core管理、本人目录、范围和Guard；默认零Core，未知业务拒绝 |
 | [Core包管理装配](../../packages/platform-core-host/src/core-package-assembly.ts) | 共用公共数据库和当前账号，实际审计与宿主文件配置供给四组 Controller，原部署及包材料按实际来源提供 |
-| [当前底座发行读取](../../packages/platform-core-host/src/core-package-deployment.ts) | 固定启动锁，核对当前模块目录和标准包全部字节，沿原 MySQL 观察供给版本及候选材料 |
+| [当前底座发行读取](../../packages/platform-core-host/src/core-package-deployment.ts) | 固定启动锁，核对当前模块目录和标准包全部字节，沿 PostgreSQL 观察供给版本及候选材料 |
 | [数据计划](src/platform-data.ts) | 固定迁移摘要、唯一数据版本、实际物理结构读取；清单和真实已应用账分别核验 |
 | [初始化](src/initialize.ts) | 显式命令创建公共SaaS账号，口令来自进程；重复执行不重置已有账号，失败不补默认账号 |
 | [数据库](src/database.ts) | 由本宿主 schema 生成的单一 Client；导入不连接，实际请求按 Prisma 建立连接。请求入口将公共运行库的官方 JSON 空值映射为本 Client 的单例，保留普通空对象与数组 |
@@ -314,7 +314,7 @@ node scripts/prepare-platform-public-ai.cjs --repo . --repository https://github
 
 默认零 Core 的数据库仍沿原 `onModuleInit` 可选连接和 `onModuleDestroy` 断开。所选宿主若需统一等待权限登记及在途请求，可在任何生命周期钩子开始前调用 `PlatformDatabaseClient.manageLifecycle`，绑定唯一实际宿主。数据库自己的 init/destroy 随后只委托该宿主，接管者在 HTTP dispose 后的 shutdown 断开同一池；重复绑定同一对象保持原归属，其他对象或晚到的接管拒绝。[公共数据库接点](src/database.ts) · [单工单实际接管](../example-tickets-api/src/lifecycle.ts)
 
-Client 输出在本宿主 `generated/client`，运行产物从同一宿主目录读取。公共构建消费 `platform-contracts`、`platform-server` 和标准 `core-contracts` / `core-host` / `platform-core-host`。当前 schema 的75个模型均属平台，在原41模型后新增7个自动化模型、10个经营模型、4个协作引用模型和13个外部系统接入模型；原41模型包含6个 Core 授权/绑定及原收据表、2个统一期限表、5个订阅办理表、2个基础集成表、2个官方日历来源表、2个文件/上传表、2个通知表、1个异步任务表、3个邀请/客服邮件表、1个官网演示申请表和1个公共限流桶表。公共数据版本为 `0.1.14`，十九份迁移摘要由数据计划固定；文件、通知与任务的原字段、唯一键、清理收据及外键保留。官网演示申请、SaaS预约列表和租户筛选预设已由公共模块挂载。匿名预约使用公共持久限流桶，完整Rental组合继续其原表与计数。[预约接入](../../packages/platform-server/src/modules/demo-requests/README.md) · [筛选预设](../../packages/platform-server/src/modules/platform-tools/README.md#筛选预设)。命令是否可执行取决于当前环境许可。
+Client 输出在本宿主 `generated/client`，运行产物从同一宿主目录读取。公共构建消费 `platform-contracts`、`platform-server` 和标准 `core-contracts` / `core-host` / `platform-core-host`。当前 schema 的75个模型均属平台，在原41模型后新增7个自动化模型、10个经营模型、4个协作引用模型和13个外部系统接入模型；原41模型包含6个 Core 授权/绑定及原收据表、2个统一期限表、5个订阅办理表、2个基础集成表、2个官方日历来源表、2个文件/上传表、2个通知表、1个异步任务表、3个邀请/客服邮件表、1个官网演示申请表和1个公共限流桶表。当前 PostgreSQL 17 公共数据版本为 `0.2.0`，独立初始迁移摘要由数据计划固定；文件、通知与任务的原字段、唯一键、清理收据及外键保留。官网演示申请、SaaS预约列表和租户筛选预设已由公共模块挂载。匿名预约使用公共持久限流桶，完整Rental组合继续其原表与计数。[预约接入](../../packages/platform-server/src/modules/demo-requests/README.md) · [筛选预设](../../packages/platform-server/src/modules/platform-tools/README.md#筛选预设)。命令是否可执行取决于当前环境许可。
 
 新公共库按 `npm run prisma:migrate:deploy -w @rental-os/platform-api` 应用本链。**不能把本基线套在已有 Rental 组合库**，已有库切换须先按原迁移来源和数据所有权演练兼容迁移。
 
@@ -369,7 +369,7 @@ Core 包管理位于 `/api/platform/core-packages`，包含目录、发现、仓
 
 首个验收材料固定为正式工单包 `example-tickets@0.1.6`。私有仓库的实际数字 ID、Release/资产 ID、Tag 对应提交、资产名称/大小和 GitHub SHA-256 均须在发布后回读；未创建的 ID 不得填示例值。`release.repository/commit` 须等于包内 `manifest.source`，其中提交是该私有源码仓的真实提交，与运行本工作流的 `workflow.commit` 分别核定。复制包到另一仓库但保留旧来源会被拒绝；需要专用验收仓时，从已核公开源码准备独立根提交，再通过原打包入口绑定它，不能修改旧包来源或放宽校验。
 
-输入就绪后由维护者在已批准 ref 手动运行一次。目标由此工作流静态装配为本 job 的独占 MySQL 和 `ci-local-install` 安装目录，不接受浏览器或 Secret 提供目标地址、命令或执行器。原受权获取、固定候选、许可/维护批准、实际文件安装、同 ID 结果恢复及撤权拒绝沿原断言执行；失败保持原组合。这验证独占安装目标，不代表业务服务器切换或新增收费许可。
+输入就绪后由维护者在已批准 ref 手动运行一次。目标由此工作流静态装配为本 job 的独占 PostgreSQL 17 和 `ci-local-install` 安装目录，不接受浏览器或 Secret 提供目标地址、命令或执行器。原受权获取、固定候选、许可/维护批准、实际文件安装、同 ID 结果恢复及撤权拒绝沿原断言执行；失败保持原组合。这验证独占安装目标，不代表业务服务器切换或新增收费许可。
 
 真实凭据只交给该验收进程并沿原 `SecretBox` 保存，构建、API/Web 和 Chrome 不继承它；页面保存/轮换/撤销仍使用合成凭据。真实传输异常只输出固定阶段，私有 pin、凭据和原始错误不写公开日志或 artifact。验收退出撤销临时来源，原退出清理释放服务并删除本片安装和浏览器目录；job 结束销毁独占数据库。维护者另行撤销专仓短期凭据、删除专用 Secret 和批准变量。未提供真实私有来源时，默认合成传输通过只证明受控链，不能记为真实 GitHub 私有源验收。
 
@@ -384,11 +384,11 @@ Core 包管理位于 `/api/platform/core-packages`，包含目录、发现、仓
 | `CORE_DEPLOYMENT_LOCK_FILE` | 本次运行组合的绝对 JSON 锁文件路径，启动时固定完整底座发行，Core 及所选数据能力集合为空 |
 | `CORE_PLATFORM_PACKAGE_REFERENCE` | `archives/index.json` 中当前底座标准包的固定引用，完整发行须与启动锁一致 |
 
-读取时复核启动锁、当前 Node / 已加载合同版本、完整标准包、六个公共模块及 schema / 迁移的实际字节，再由原 MySQL 读取器核迁移收据与物理结构。缺配置、缺标准包、运行证据或源码差异、原数据未就绪时保留 `unavailable`。启动锁更新通过重启装配采用，失败的启动锁读取同样须修复后重启。候选材料只读取已核同的原迁移字节，准备仍为 `pending`。[原数据观察](src/platform-data.ts)
+读取时复核启动锁、当前 Node / 已加载合同版本、完整标准包、六个公共模块及 schema / 迁移的实际字节，再由 PostgreSQL 读取器核迁移收据与物理结构。缺配置、缺标准包、运行证据或源码差异、原数据未就绪时保留 `unavailable`。启动锁更新通过重启装配采用，失败的启动锁读取同样须修复后重启。候选材料只读取已核同的原迁移字节，准备仍为 `pending`。[原数据观察](src/platform-data.ts)
 
 所选 Core 宿主从实际使用包与原账提供自己的 `deployment`、`materials`，也可显式提供 `localArtifacts`。旧路由许可由该宿主可信策略提供精确方法 / 路径，默认空集合沿原 Core 命名空间检查。[公共装配端口](../../packages/platform-core-host/README.md#core-包管理接入)
 
-组合客户端源码使用 `composeCorePrismaSchema(publicSchema, contributions)`，底座生成器与标量定义保持单源。Core迁移对公共表的明确外键通过 `mysqlForeignKeyExtension` 解析，并由 `createPublicPlatformDataPlan(extensions)` 纳入物理观察。默认空数组沿原零Core数据计划；所选关系、包摘要及原迁移账一起核定，不能只增加Prisma关系就判数据库就绪。[数据组合接入](../../packages/core-contracts/README.md#组合-prisma-源码)
+组合客户端源码使用 `composeCorePrismaSchema(publicSchema, contributions)`，底座生成器与标量定义保持单源。Core迁移对公共表的明确外键通过 `postgresForeignKeyExtension` 解析，并由 `createPublicPlatformDataPlan(extensions)` 纳入物理观察。默认空数组沿原零Core数据计划；所选关系、包摘要及原迁移账一起核定，不能只增加Prisma关系就判数据库就绪。[数据组合接入](../../packages/core-contracts/README.md#组合-prisma-源码)
 
 Rental 提供自己的 schema、公共关系与实际数据计划，宿主按同一接点选择它；默认公共宿主继续只用公共数据。新组合 Client 和存量混合库的迁移分别准备。[Rental数据三步接入](https://github.com/JinPen-G/Zelo-rental-core/blob/78edf34dea4ca7ee7d20abe318f6f9696413beb2/prisma/README.md)
 
@@ -402,7 +402,7 @@ Rental 提供自己的 schema、公共关系与实际数据计划，宿主按同
 
 ## 验证入口
 
-已在独立 Windows 源码根使用 Node 24.13.0、原 npm 锁、Prisma 5.22.0 和专用 MySQL 8.4 验证零 Core 组合。依赖独立安装后生成本根公共 Client，公共 API 与 Web 实际构建通过；13 份公共迁移形成40张公共表，未安装业务 Core。真实 HTTP 验证初始化、改密、两个租户登录、本人/租户/品牌/主题保存、旧修订409、跨租户403、匿名401及受限成员403。API 与数据库重启后五组保存快照保持一致，重复初始化不重置原密码。对应前端登录、公共外壳与设置回读见[公共后台证据](../platform-admin/README.md#验证入口)。邮件、供应商交易、其他 Core 及 Linux 镜像分别验证，此结果不代表发布或生产启用。
+以下保留 [46db0945 固定版本的历史验收](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/platform-api/README.md#验证入口)，原 MySQL 8.4 已归档；本段不是当前 PostgreSQL 17 验收。该版本曾在独立 Windows 源码根使用 Node 24.13.0、原 npm 锁、Prisma 5.22.0 和专用 MySQL 8.4 验证零 Core 组合。依赖独立安装后生成本根公共 Client，公共 API 与 Web 实际构建通过；13 份公共迁移形成40张公共表，未安装业务 Core。真实 HTTP 验证初始化、改密、两个租户登录、本人/租户/品牌/主题保存、旧修订409、跨租户403、匿名401及受限成员403。API 与数据库重启后五组保存快照保持一致，重复初始化不重置原密码。对应前端登录、公共外壳与设置回读见[公共后台证据](../platform-admin/README.md#验证入口)。邮件、供应商交易、其他 Core 及 Linux 镜像分别验证，此结果不代表发布或生产启用。
 
 独立运行包保留源码 schema 的原字节摘要。官方生成的 Client schema 可以整理空白，打包和运行预检使用同一 token 比较；标识符、类型、属性和字符串默认值变化仍拒绝，迁移 SQL 的摘要规则保持原样。[共同核验](../../scripts/build-selected-prisma.cjs)
 

@@ -621,7 +621,8 @@ function projectRentalDevelopmentWorkspace(options, platform, rental, api) {
       ...(withTests ? verificationScripts : {}),
       ...(options.ai && profile !== 'domain' ? {
         'build:ai': 'npm run build:ai -w @rental-os/rental-api',
-        'check:ai': 'node scripts/check-selected-prisma-types.cjs --mode rental-ai --config apps/rental-api/tsconfig.ai.json',
+        'check:ai': 'node scripts/check-selected-prisma-types.cjs --mode rental-ai'
+          + (options.freshAi ? '' : ' --legacy') + ' --config apps/rental-api/tsconfig.ai.json',
       } : {}),
       ...(options.freshAi ? { 'build:admin:fresh': 'npm run build:fresh -w @rental-os/rental-admin' } : {}),
       ...(freshMcp ? { 'build:mcp': 'npm run build:mcp -w @rental-os/rental-api',

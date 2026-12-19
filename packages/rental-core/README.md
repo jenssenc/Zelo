@@ -2,7 +2,7 @@
 
 [寄送运单](admin/orders/ShipmentList.tsx)沿订单页切换。分页读取 GET /rental/v1/orders 时可传 shipment=all、outbound 或 return，按订单分页并返回本页已获权订单对应的承运事件摘要。搜索可匹配当前方向的运单号。同一订单可有寄出和退回两行，合计按订单数显示。未传参数时沿原响应，缺少摘要提示服务未提供。详情、证据和所有办理均回原订单。
 
-同仓初始来源为原 `Zelo-rental-core` 已合提交 `0dc7ec61e7f3bd758f873c6eb75ad14a89f25853`。本包继续纳入原行业扩展固定 `f732e8d301bdc718b423d1c4c4fa4a2d13d294c9` 的资产来源、成本及原租金/现金归属成果，保留当前跨 Core 收据交接、会话装配和三行业模板。开发数据为 `0.1.16`、十六份原 Rental 迁移；旧发行、七份既有 SQL 与新增九份 SQL 的原字节和身份保持。新开发在本仓 `packages/rental-core` 提交。
+同仓初始来源为原 `Zelo-rental-core` 已合提交 `0dc7ec61e7f3bd758f873c6eb75ad14a89f25853`。本包继续纳入原行业扩展固定 `f732e8d301bdc718b423d1c4c4fa4a2d13d294c9` 的资产来源、成本及原租金/现金归属成果，保留当前跨 Core 收据交接、会话装配和三行业模板。当前 PostgreSQL 17 数据为 `0.2.0` 的独立空 schema 初始基线；原 `0.1.16` 的十六份迁移属于历史分期，旧发行、七份既有 SQL 与新增九份 SQL 的原字节和身份保留。新开发在本仓 `packages/rental-core` 提交。
 
 本包源码已迁入 Zelo 同仓 `packages/rental-core`，宿主与客户端在根 `apps/`；日常从[根开发入口](../../README.zh-CN.md#同仓开发-rental-与-crm)启动并提交。下文独立仓链接用于历史发行与旧固定组合，不是新的开发目录。原 SQL、发行包和未合分支保持。
 
@@ -13,7 +13,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Core Version](https://img.shields.io/badge/Core-0.2.1-0F766E.svg)](https://github.com/JinPen-G/Zelo-rental-core/releases/tag/v0.2.1)
 [![Zelo Base](https://img.shields.io/badge/Zelo%20Base-%3E%3D0.2.0%20%3C0.3.0-2563EB.svg)](https://github.com/JinPen-G/Zelo)
-[![Contract](https://img.shields.io/badge/Contract-%3E%3D0.1.1%20%3C0.2.0-7C3AED.svg)](core.manifest.json)
+[![Contract](https://img.shields.io/badge/Contract-%3E%3D0.1.1%20%3C0.2.0-7C3AED.svg)](src/manifest.ts)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12-339933.svg)](package.json)
 [![Topic: zelo-core](https://img.shields.io/badge/GitHub%20Topic-zelo--core-111827.svg)](https://github.com/topics/zelo-core)
 
@@ -75,21 +75,25 @@ Rental Core 只维护租赁业务自身的领域模型、原始 SQL 迁移、HTT
 ```mermaid
 flowchart TD
     Base["Zelo 公共底座 (platform-api / platform-admin / core-host)"] --> Contract["@rental-os/core-contracts 标准契约"]
-    Contract --> Rental["Zelo Rental Core (core.manifest.json)"]
+    Contract --> Rental["Zelo Rental Core (src/manifest.ts)"]
     Rental --> Domain["领域服务与 HTTP 贡献 (src/)"]
     Rental --> Data["独立租赁 Schema 与原始 SQL 迁移 (prisma/)"]
     Rental --> AdminUI["管理后台页面贡献 (admin/)"]
     Rental --> Clients["四端消费 SDK (clients/ · 官网 / 企业门户 / 客户与员工小程序)"]
 ```
 
-### 当前版本与兼容基线
+<a id="当前版本与兼容基线"></a>
+
+### 已发行版本的历史兼容基线
+
+以下对应固定独立源码 `bff93e81afbc9eb4d7e3b578cb26bb571393584f` 的已发行 `v0.2.1`，原 MySQL 8.4 已归档。当前同仓 PostgreSQL 17 源码与数据基线从[本包声明](package.json)及[数据接入](prisma/README.md)核定，不能把历史发行或配对实测改称 PostgreSQL 通过。
 
 | 项目 | 当前值 / 要求 | 说明 |
 | --- | --- | --- |
 | **Core ID / 版本** | `rental` · `0.2.1` | 标准包见 [v0.2.1 Release](https://github.com/JinPen-G/Zelo-rental-core/releases/tag/v0.2.1) |
 | **兼容 Zelo 底座** | `>=0.2.0 <0.3.0` | 已与 [Zelo `0.2.2`](https://github.com/JinPen-G/Zelo/releases/tag/v0.2.2) 完成正式 API/Web 配对 |
 | **接入契约版本** | `>=0.1.1 <0.2.0` | 沿 `@rental-os/core-contracts` 标准清单校验 |
-| **运行环境** | Node.js `>=22.12.0 <25.0.0` · PostgreSQL 17 | 与 Zelo 公共底座保持一致 |
+| **运行环境** | Node.js `>=22.12.0 <25.0.0` · MySQL 8.4（已归档） | 保留已发行版本的原环境 |
 | **数据版本与迁移** | `dataVersion: 0.1.1`（2 份原始 SQL 迁移） | 含初始租赁表与 `0.1.13` 换货工作流 6 表；详参 [数据升级说明](prisma/README.md#迁移与历史) |
 | **在线发现标签** | `zelo-core` | Zelo 后台 `/platform/core-packages` 直接检索发现 |
 | **许可证** | MIT License | [LICENSE](LICENSE) |
@@ -138,7 +142,7 @@ Core 停用后，受控宿主可通过 `originalReceiptRead` 登记已有操作�
 
 ## 快速接入与安装
 
-安装、部署注册、租户授权与成员分配在 Zelo 中各自独立办理，无需改动底座源码。完整原理见 [CORE_GUIDE.md](CORE_GUIDE.md) 及 Zelo 主仓的 [五步快速接入手册](https://github.com/JinPen-G/Zelo/blob/main/packages/core-contracts/README.md#五步快速接入)。
+安装、部署注册、租户授权与成员分配在 Zelo 中各自独立办理，无需改动底座源码。完整原理见 [Core 接入指南](../core-contracts/README.md) 及 Zelo 主仓的 [五步快速接入手册](https://github.com/JinPen-G/Zelo/blob/main/packages/core-contracts/README.md#五步快速接入)。
 
 ### 方式一：在 Zelo 管理后台在线发现安装
 
@@ -211,7 +215,7 @@ node tools/prepare-workspace.cjs --framework-repo "<底座目录>" --repository 
 
 [独立开发 CI](https://github.com/JinPen-G/Zelo-rental-core/blob/0dc7ec61e7f3bd758f873c6eb75ad14a89f25853/.github/workflows/development-ci.yml) 使用工作流中固定的 Zelo 提交，编译本次 Rental 提交的普通 API、后台和四端。报告记录两仓来源、依赖锁和编译产物摘要，只用于开发验证；正式发行仍须按下节准备固定版本、部署锁和运行产物。
 
-要在本地运行普通 API，使用含 `--development` 入口的固定 Zelo 工具生成[开发运行包](../../apps/rental-api/README.md#固定双仓普通开发运行包)。该包可在专用新 PostgreSQL 上初始化并启动；它不适用于已有库升级，也不能进入正式部署。后台和四端由同一对固定提交准备。
+要在本地运行普通 API，使用含 `--development` 入口的固定 Zelo 工具生成[开发运行包](../../apps/rental-api/README.md#固定双仓普通开发运行包)。该历史固定包使用其原 MySQL 8.4 空库（已归档），不能当作当前 PostgreSQL 17 包启动；它不适用于已有库升级，也不能进入正式部署。后台和四端由同一对固定提交准备。
 
 #### 运行原 Core 回归
 
@@ -336,7 +340,7 @@ Rental Core 是 Zelo 生态中的**第一个官方样板**，证明了复杂垂�
 ## 许可证与参与贡献
 
 - **开源协议**：本项目自有源码与文档采用 **[MIT License](LICENSE)** 开源，允许自由使用、修改、分发和商业使用（保留原版权与许可声明即可）。第三方前端参考归档与组件保留各自原始许可文件。
-- **参与贡献**：欢迎提交 Issue 与 Pull Request 改进 Rental Core，或前往主仓库 **[JinPen-G/Zelo](https://github.com/JinPen-G/Zelo)** 参与公共底座建设与交流；提交新业务 Core 时可结合 [CORE_GUIDE.md](CORE_GUIDE.md) 中的开发与 AI Agent 协作模板快速起步。
+- **参与贡献**：欢迎提交 Issue 与 Pull Request 改进 Rental Core，或前往主仓库 **[JinPen-G/Zelo](https://github.com/JinPen-G/Zelo)** 参与公共底座建设与交流；提交新业务 Core 时可结合 [Core 接入指南](../core-contracts/README.md) 中的开发与 AI Agent 协作模板快速起步。
 - **相关仓库**：[Zelo 公共底座](https://github.com/JinPen-G/Zelo) · [Zelo 平台官网](https://github.com/JinPen-G/Zelo-website)
 
 该工厂可显式注入原租户 `tenantPrincipals`，供返回的只读 `memberObject` 核普通成员当前会话；缺失时拒绝读取，不使用工厂的自动化管理 `principals` 替代。`RENTAL_MEMBER_ORDER_PROJECTION_V1` 提供状态、完成时间、原起止时间、实际租赁起点、当前生效结束时间和承运归还时点，沿原空间成员、订单权限、地点/dataScope读取，空值原样保留，不推导费用或续租资格。成员当前引用使用订单 `updatedAt`，原完成事件仍使用 `completedAt`。CRM续租消费者只读取显式映射中的订单，每次送模或交接前重核双方读权与原来源摘要；该服务接点本身不授予后台执行权。

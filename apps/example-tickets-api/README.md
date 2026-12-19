@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 1 | 按[公共 API](../platform-api/README.md#默认零-core-的五步)准备独立配置与公共 schema / Client，再构建本宿主 | 本树唯一公共 41 模型 Client 和公共 / 工单 API 编译产物 |
 | 2 | 按[公开打包和安装准备](../../packages/core-contracts/README.md#打包与本地安装准备)取得完整固定工单包 | `prepared / already_prepared`、完整包摘要及待部署目录 |
-| 3 | 以[固定底座发行 JSON](../platform-api/README.md#固定发行与部署锁)及同一工单包执行下方准备命令 | 新目录中的 `core.deployment.lock.json`、所选公共数据计划的迁移（当前 `0.1.10` 为 15 份）与工单 2 份迁移（001、003） |
+| 3 | 以[固定底座发行 JSON](../platform-api/README.md#固定发行与部署锁)及同一工单包执行下方准备命令 | 新目录中的 `core.deployment.lock.json`、所选公共数据计划的迁移（当前 PostgreSQL 17 数据 `0.2.0` 为独立初始基线）与工单 2 份迁移（001、003） |
 | 4 | 在目标环境应用组合迁移、初始化公共账号、装配同一标准包并登记精确权限 | 公共 / 工单物理观察可核同，权限目录包含 7 项工单权限 |
 | 5 | 两端使用同一包和锁，启动 API / Web，再核部署准入、授权及绑定 | SaaS 显式登记所选 Core 的部署准入并开通租户，租户管理员分配自己和成员及角色，首次设置后完成业务链 |
 
@@ -69,7 +69,7 @@ export TICKETS_MCP_CONFIGURATION=/absolute/private/tickets-mcp.json
 npm run start:mcp -w @rental-os/example-tickets-api
 ```
 
-`tickets-mcp.json`为闭合配置：`enabled`、精确HTTPS根`origin`、本次部署审核到期秒数`reviewedUntil`和实际表排序规则`tableCollation`（例如MySQL 8.4新库的`utf8mb4_0900_ai_ci`）。TLS入口按该origin转发`/mcp`、`/oauth/*`、`/.well-known/*`、普通`/api/*`及同源后台；保留核定Host，禁止不受控请求绕过代理。路由、Origin和注册回调不接受通配符。配置失效停止新访问，原结果回读/撤回仍核当前原身份。
+`tickets-mcp.json`为闭合配置：`enabled`、精确HTTPS根`origin`、本次部署审核到期秒数`reviewedUntil`；旧配置字段`tableCollation`按正式配置schema保留兼容，PostgreSQL 17物理状态由当前schema和固定SQL计划读取，不以该字段推断就绪。TLS入口按该origin转发`/mcp`、`/oauth/*`、`/.well-known/*`、普通`/api/*`及同源后台；保留核定Host，禁止不受控请求绕过代理。路由、Origin和注册回调不接受通配符。配置失效停止新访问，原结果回读/撤回仍核当前原身份。
 
 SaaS管理员沿同源OpenAPI的`/api/cores/example-tickets/mcp-clients/{read,save,operation}`显式登记public client、精确回调、两个工单scope与到期时间，使用原注册CAS和操作收据。租户管理员再调用`/api/cores/example-tickets/mcp/publish`，明确客户端修订、scope、字段策略、到期时间与发现限流；当前`system:params:manage`在同事务复核。注册和发布各自不能生成个人grant。所有写入沿原operationKey/operationId，失应答只读原结果。
 
@@ -91,9 +91,9 @@ AI根通过 `@rental-os/platform-server/diagnostics` 的 `createPlatformDiagnost
 
 普通工单的准入按清单读取平台、本Core及其正式数据依赖；AI权威另在自己的每次原事务边界完整核平台、公共AI数据及能力声明的Core前置，不额外扫描无依赖工单表。组合预检仍读取全部所选能力。这只减少无依赖表的重复物理扫描，不缓存就绪观察、权限或迁移结果；MCP选装包声明了MCP依赖，工单准入也必须读取该能力。
 
-同一真实 Native 事务内，[物理观察适配](src/physical-observation.ts)先以零行 SELECT 取得所选实际表的事务期元数据锁，再复用该事务已经取得的完整结构观察。MySQL 在事务结束前禁止这些表的并发 DDL；新事务和根 Client 每次重新观察。原 `_prisma_migrations`、身份、授权、政策和业务依据仍由原权威逐次读取，不缓存 ready 或放宽原准备计时／事务超时。此适配只接静态数据计划的结构查询，不接受请求提供的 SQL 或表名。
+同一真实 Native 事务内，[物理观察适配](src/physical-observation.ts)先以零行 SELECT 取得所选实际表的事务期元数据锁，再复用该事务已经取得的完整结构观察。PostgreSQL 的 ACCESS SHARE 锁在事务结束前阻止冲突 DDL；新事务和根 Client 每次重新观察。原 `_prisma_migrations`、身份、授权、政策和业务依据仍由原权威逐次读取，不缓存 ready 或放宽原准备计时／事务超时。此适配只接静态数据计划的结构查询，不接受请求提供的 SQL 或表名。
 
-选装 AI/MCP 时，[静态宿主](src/assembly.ts)显式选择原 `PlatformIdentityRepository.findUserByIdInPostgresTransaction`，把每次当前身份复验的多层关系读取合为一条 MySQL 查询。每次仍从同一 Native 重读活跃用户/租户、组织、新旧角色及全部权限，继续由原平台映射处理角色顺序、停用和数据范围；不缓存身份或权限。原会话、主体锁、各前后复权和计时保持；普通工单与根 Auth 仍走原默认读取，Native 失败不回退根路径。
+选装 AI/MCP 时，[静态宿主](src/assembly.ts)显式选择原 `PlatformIdentityRepository.findUserByIdInPostgresTransaction`，把每次当前身份复验的多层关系读取合为一条 PostgreSQL 查询。每次仍从同一 Native 重读活跃用户/租户、组织、新旧角色及全部权限，继续由原平台映射处理角色顺序、停用和数据范围；不缓存身份或权限。原会话、主体锁、各前后复权和计时保持；普通工单与根 Auth 仍走原默认读取，Native 失败不回退根路径。
 
 固定源码先用[公共AI准备器](../../scripts/prepare-platform-public-ai.cjs)取得同源SDK、公共数据包和零Core+AI锁。选用者在自己的独占构建目录供给该SDK，按它的组合schema生成本宿主唯一Client，再构建本包与工单AI包。原公共`apps/platform-api/prisma/schema.prisma`保留，不能用组合schema覆盖公共基线。工单`build:ai`明确使用`apps/platform-api/generated/client`；不生成另一Client或依赖其他工作树的产物。
 

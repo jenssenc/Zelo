@@ -3,6 +3,8 @@
  * 应用或连接数据库；此检查不代替独立包构建或实际数据库结构验收。
  * node scripts/check-selected-prisma-types.cjs --deps <node_modules> --mode rental|rental-ai|rental-ai-fresh|platform <入口.ts>...
  * 显式传 --config 且省略源码入口时，使用该 tsconfig 的完整文件集，包含继承的声明。
+ * rental-ai 与 rental-ai-fresh 使用当前公共新装组合；rental-ai --legacy 明确选择原 mixed 数据。
+ * 旧数据与当前源码不适配时保留原诊断，不回填字段或换成公共 schema。
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,12 +13,16 @@ const { createRequire } = require('node:module');
 const slash = file => path.resolve(file).split(path.sep).join('/');
 const root = slash(path.resolve(__dirname, '..'));
 const args = process.argv.slice(2);
-let dependencyDirectory = path.join(root, 'node_modules'), mode = 'rental', configPath, explicitConfig = false;
+let dependencyDirectory = path.join(root, 'node_modules'), mode = 'rental', configPath, explicitConfig = false, legacy = false;
 const entries = [];
 for (let index = 0; index < args.length; index++) {
   if (args[index] === '--deps') dependencyDirectory = args[++index];
   else if (args[index] === '--mode') mode = args[++index];
   else if (args[index] === '--config') { configPath = args[++index]; explicitConfig = true; }
+  else if (args[index] === '--legacy') {
+    if (legacy) throw new Error('重复选项 --legacy');
+    legacy = true;
+  }
   else if (args[index].startsWith('--')) throw new Error(`未知选项 ${args[index]}`);
   else entries.push(args[index]);
 }
@@ -24,6 +30,9 @@ if (!explicitConfig) configPath = mode === 'platform' ? 'apps/platform-api/tscon
 if (!['rental', 'rental-ai', 'rental-ai-fresh', 'platform'].includes(mode) || !dependencyDirectory || !configPath || (!entries.length && !explicitConfig)) {
   throw new Error('须指定 rental/rental-ai/rental-ai-fresh/platform、只读依赖目录及源码入口或明确的 --config');
 }
+if (legacy && mode !== 'rental-ai') throw new Error('--legacy 仅允许 rental-ai 选择原 Legacy 数据组合');
+const freshAi = !legacy && ['rental-ai', 'rental-ai-fresh'].includes(mode);
+const schemaSelection = freshAi ? 'rental-ai-public' : legacy ? 'rental-ai-legacy' : mode;
 const deps = slash(dependencyDirectory), requireDeps = createRequire(deps + '/typescript/package.json');
 const ts = requireDeps('typescript');
 for (const name of ['prisma', '@prisma/client']) {
@@ -98,7 +107,7 @@ function load(file) {
   new Function('require', 'module', 'exports', '__dirname', '__filename', text)(requireSource, module, module.exports, path.dirname(file), file);
   return module.exports;
 }
-if (mode === 'rental-ai-fresh') {
+if (freshAi) {
   // The fresh host's official build installs this SDK under a distinct name.
   // Select only its declared public exports, sharing the same source-module
   // cache. No copied runtime, private deep import or legacy fallback is added.
@@ -118,21 +127,23 @@ if (mode !== 'platform') {
     publicRelations: load(root + '/packages/rental-core/src/prisma-public-relations.ts').RENTAL_PRISMA_PUBLIC_RELATIONS
   }]);
 }
-if (mode === 'rental-ai') {
+if (legacy) {
   // The original mixed Rental Runtime moved intact to its legacy data package.
-  // Public AI has a separate schema/selection; never substitute it for this mode.
+  // This explicit selection never falls back to the fresh public contribution.
   const data = load(root + '/packages/rental-legacy-ai-data/src/data.ts');
   const contribution = data.createAiNativeDataContribution(new Map(data.AI_NATIVE_DATA_FILES.map(item =>
     [item.file, fs.readFileSync(root + '/packages/rental-legacy-ai-data/' + item.file)])));
   selectedSchema = load(root + '/packages/rental-legacy-ai-data/src/prisma-schema.ts').composeAiNativePrismaSchema(selectedSchema, contribution);
 }
-if (mode === 'rental-ai-fresh') {
+if (freshAi) {
   // Consume the actual fresh public contribution and unchanged Rental extension.
+  // Use the same pure producer as schema preparation; loading the full data
+  // assembly here would pull runtime dependencies into an offline type check.
   // Their original asset/hash checks run before official DMMF declarations.
   const data = load(root + '/packages/ai-native-data/src/public-data.ts');
   const contribution = data.createPublicAiDataContribution(new Map(data.PUBLIC_AI_DATA_FILES.map(item =>
     [item.file, fs.readFileSync(root + '/packages/ai-native-data/' + item.file)])));
-  const extension = load(root + '/apps/rental-api/src/ai-data-extension.ts');
+  const extension = load(root + '/apps/rental-api/src/ai-data-schema.ts');
   selectedSchema = extension.composeRentalPublicAiPrismaSchema(publicSchema, contribution,
     fs.readFileSync(root + '/packages/rental-core/prisma/schema.prisma', 'utf8'),
     extension.readRentalAiDataExtension(new Map(extension.RENTAL_AI_EXTENSION_FILES.map(item =>
@@ -155,7 +166,7 @@ function declaration(label, schema, file) {
 }
 const publicFile = root + '/apps/platform-api/generated/client/index.d.ts';
 const selectedFile = mode === 'platform' ? publicFile : root + '/apps/rental-api/generated/client/index.d.ts';
-declaration(mode, selectedSchema, selectedFile);
+declaration(schemaSelection, selectedSchema, selectedFile);
 if (selectedFile !== publicFile) declaration('public', publicSchema, publicFile);
 packageAliases['@prisma/client'] = [selectedFile];
 packageAliases['@prisma/client/runtime/library'] = [deps + '/@prisma/client/runtime/library.d.ts'];
@@ -190,7 +201,8 @@ Object.assign(host, { fileExists, readFile, directoryExists, getDirectories: fil
 const rootNames = entries.length ? entries.map(file => slash(path.resolve(root, file))) : parsed.fileNames;
 const program = ts.createProgram({ rootNames, options, host });
 const diagnostics = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)];
-console.log(JSON.stringify({ typescript: ts.version, prisma: '5.22.0', schemas, roots: rootNames.length,
+console.log(JSON.stringify({ typescript: ts.version, prisma: '5.22.0', mode, selection: schemaSelection,
+  config: configFile.replace(root + '/', ''), schemas, roots: rootNames.length,
   sources: program.getSourceFiles().length, diagnostics: diagnostics.length, diskOutputs: 0 }));
 for (const diagnostic of diagnostics.slice(0, 40)) {
   const position = diagnostic.file && diagnostic.start != null ? diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start) : undefined;

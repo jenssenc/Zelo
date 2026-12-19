@@ -12,7 +12,7 @@ Task/Run提交复用固定补片`831dbee0f699b68119fa11a53c34d7b1ff5769cd`的正
 
 tenant MCP参加者在固定补片`a3b6bc597d8962293460105520d2a7c6169329e2`的0.1.2基础上消费本次同源`mcp-server` **0.1.3**候选，平台发行兼容`>=0.1.0 <0.4.0`，公共数据前置为`>=0.1.9 <0.1.11`。历史0.1.1/0.1.2仍按原元数据读取，公共数据上界保持`<0.1.10`，不能把数据版本误写为平台发行0.3。原schema、五份SQL、数据版本0.1.0与来源核验保持，当前候选未发布。
 
-[MySQL数值视图](tickets-mcp-sql.mts)只将已知MCP表的原始uint32列从Prisma `bigint`无损转换为正式合同要求的JSON整数，随后仍由原读取器核修订、flag及累计限额。它转发同一个Native、SQL与事务参数，不开启连接池、不改原SQL或凭据账；未知表/字段不转换，越界拒绝。
+[兼容数值视图](tickets-mcp-sql.mts)只将已知MCP表的原始uint32列从Prisma `bigint`无损转换为正式合同要求的JSON整数，随后仍由原读取器核修订、flag及累计限额。它转发同一个Native、SQL与事务参数，不开启连接池、不改原SQL或凭据账；未知表/字段不转换，越界拒绝。
 
 在所选固定源码与已准备的公共AI SDK/专属Client下，先编译普通Core，再运行`npm run build:ai -w @rental-os/example-tickets-core`。普通`build`和`pack:core`不加载AI；选装使用`npm run pack:core:ai -w @rental-os/example-tickets-core -- <仓库HTTPS地址> <本次固定提交> <底座来源JSON> <新包.tgz>`。它增加`entries.ai`及本次实际编译的`dist-ai`文件，不改变工单SQL、数据版本或原角色。两种包通过完整清单及sha256区分，必须选择匹配的部署锁；选装入口的存在不等于数据已部署、权益已开通或工具已发布。
 
@@ -25,7 +25,7 @@ const requests = createTicketsAiRequests(dependencies);
 const result = await requests.consume("result", request, { taskId }, signal);
 ```
 
-工单场景在同一原 Native 中以窄查询读取真实 tenant scope 和所属 Task，只投影场景、原输入引用与生命周期字段。MySQL 原始 UINT32 修订无损还原为 ORM 相同的有界整数，枚举沿原 `@map` 映射；不接受溢出或字符串修订。原公共 `actionOn` 的前后权限检查继续执行，原正文仍由正文保护仓储读取；缺 scope、错误归属、归档或失效 Task 明确拒绝。根读取保留原 ORM 路径，已进入 Native 的异常不回退，也不保存跨事务授权结果。
+工单场景在同一原 Native 中以窄查询读取真实 tenant scope 和所属 Task，只投影场景、原输入引用与生命周期字段。原有界整数修订无损还原为 ORM 相同的有界整数，枚举沿原 `@map` 映射；不接受溢出或字符串修订。原公共 `actionOn` 的前后权限检查继续执行，原正文仍由正文保护仓储读取；缺 scope、错误归属、归档或失效 Task 明确拒绝。根读取保留原 ORM 路径，已进入 Native 的异常不回退，也不保存跨事务授权结果。
 
 [tickets-reads.mts](tickets-reads.mts) 是 ESM 消费者，仅使用包的正式出口。宿主将该源码纳入自己的受控构建，并提供同版依赖及真实权威。禁止深层导入其他包的 `src`、从模型生成的路径调用 API，或用另一个工作树的活动构建产物运行。
 
@@ -69,7 +69,7 @@ export function composeTicketsReads(
 
 | 注入项 | 必须来自何处、每次核什么 |
 | --- | --- |
-| `service` | 原 [工单平台装配](../../src/platform-host.ts)的服务，保留 [MySQL 执行](../../src/postgres.ts)的当前授权、对象范围与提交前复核 |
+| `service` | 原 [工单平台装配](../../src/platform-host.ts)的服务，保留 [PostgreSQL 执行](../../src/postgres.ts)的当前授权、对象范围与提交前复核 |
 | `currentPrincipal` | 当前 `authority.withRead` 回调内的可信请求上下文；身份变更或回调结束后不能复用。不能从工具参数、缓存或固定管理员对象构造 |
 | `providers.publication` | 当前已审查的精确工具、版本、client / grant / scopes、tenant / audience、权益 / 政策及字段许可；目录和调用均重新核定 |
 | `providers.authority` | 原 Controller 等价 Auth / Guard / ALS，核当前角色、对象范围及 Core 准入；映射已验证资源主体，消费后复核。不得跨原授权事务建立会争抢同一身份锁的嵌套事务 |
@@ -213,11 +213,11 @@ MCP的`/service`、`/persistent-oauth-authorization`、`/persistent-oauth-tokens
 
 内置AI每次权益检查直接采用原订阅锁方法在本次同Native、取得全部原锁后按场景当前时钟读取的完整快照，避免丢弃后立即再读同一组事实。它不缓存授权，也不减少任何前后复权次数；到期、排期生效、撤权和查询失败仍沿原权威拒绝。准备、交接、批准、执行与结算继续使用原5秒仓储事务、15秒区间和累计资源账，不能通过重复准备、调额或更换时钟恢复unknown。
 
-同一次Task场景检查中，刚核定的scope与受保护原输入直接传给私有业务依据检查，不在没有回调或写入的两行之间重复解码读取。下一次action仍从头读取。MySQL工单仓储在原授权及工单锁内用一条只读语句观察当前对象与精确原操作，服务层继续核主体、操作指纹、对象可见性及当前版本；旧仓储未提供组合读口时沿原receipt→find。该组合不占操作键、不授予权限，前后复权与原收据写入保持。
+同一次Task场景检查中，刚核定的scope与受保护原输入直接传给私有业务依据检查，不在没有回调或写入的两行之间重复解码读取。下一次action仍从头读取。PostgreSQL工单仓储在原授权及工单锁内用一条只读语句观察当前对象与精确原操作，服务层继续核主体、操作指纹、对象可见性及当前版本；旧仓储未提供组合读口时沿原receipt→find。该组合不占操作键、不授予权限，前后复权与原收据写入保持。
 
 ## 必要验证与边界
 
-复用[生成Core与可选AI/MCP原CI](../../../../.github/workflows/zelo-core-starter-ci.yml)取得固定源码的独占MySQL/Chrome证据。工单AI步骤沿标准运行包、真实授权/发布、批准不执行、原Runner执行及收据、依据变化/撤权/累计限额拒绝、失应答回读和页面刷新验证；tenant MCP步骤分别核人工同意、字段审核和绑定、PKCE/OAuth、持久读取/原账、Core停用重开、原20次额度及grant撤回。公共AI零Core工作台另核原会话和Agent/Admin切换。每项以对应固定提交的实际步骤结果为准，不用整体中的单项成功替代其余链路。
+保留[生成Core与可选AI/MCP历史CI](https://github.com/JinPen-G/Zelo/blob/4889d53b63003f48fa1604756eeab62a2d4ba7a2/.github/workflows/zelo-core-starter-ci.yml)对固定旧源码的独占MySQL 8.4/Chrome证据；原MySQL 8.4已归档，不能作为当前PostgreSQL 17验收。现行[CI入口](../../../../.github/workflows/zelo-core-starter-ci.yml)按当前固定来源独立核收。工单AI步骤沿标准运行包、真实授权/发布、批准不执行、原Runner执行及收据、依据变化/撤权/累计限额拒绝、失应答回读和页面刷新验证；tenant MCP步骤分别核人工同意、字段审核和绑定、PKCE/OAuth、持久读取/原账、Core停用重开、原20次额度及grant撤回。公共AI零Core工作台另核原会话和Agent/Admin切换。每项以对应固定提交的实际步骤结果为准，不用整体中的单项成功替代其余链路。
 
 准备原锁对应的受管依赖后，可复用仓库内存类型入口；`--deps` 可指向明确的只读第三方依赖目录。源码和公共包出口始终取本工作树，不生成 Client / dist，也不连接数据库：
 

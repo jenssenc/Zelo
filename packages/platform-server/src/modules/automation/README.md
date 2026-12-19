@@ -90,7 +90,7 @@ cancel在未派发时终结，已派发只记取消请求；reconcile安排查�
 
 ## 数据与运维
 
-第16份[前进迁移](../../../../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql)和公共数据候选0.1.11新增AutomationEvent/ObjectPosition/ReceiptCursor/Rule/RuleVersion/Execution/Tenant七模型，复用原AsyncJob/NotificationSendLog/OperationLog，历史SQL不改。旧AI/MCP候选声明`<0.1.11`时仍拒绝新版，须另核新兼容组合。
+当前 PostgreSQL 17 [公共初始迁移](../../../../../apps/platform-api/prisma/migrations/20261219000000_pg_public_foundation/migration.sql)包含历史公共数据0.1.11新增的AutomationEvent/ObjectPosition/ReceiptCursor/Rule/RuleVersion/Execution/Tenant七模型，复用原AsyncJob/NotificationSendLog/OperationLog，历史SQL不改。旧AI/MCP候选声明`<0.1.11`时仍拒绝新版，须另核新兼容组合。
 
 retention/prune每轮检查最多50个90天前已终结实例、50个无执行/因果引用旧事件，覆盖7天重放期。有静态保留参加者时逐项通过上述检查，响应额外给出相应的`retainedExecutions`/`retainedEvents`；`executions`/`events`仅计实际删除数。扫描位置与本轮删除保存在同一原OperationLog清理审计，按结束/登记时间及ID继续；永久保留的最老50条不会挡住后续候选。扫描到底后下一轮从头复核已释放引用。同毫秒审计用内部序号区分，createdAt保持真实采样时间；时钟回退或游标损坏拒绝本轮。位置不是授权，每次仍核原终态、引用和当前参加者，失败整轮回滚。无保留参加者不启用游标、不增加原响应字段。
 
