@@ -235,6 +235,9 @@ export function postgresStructureFromMigrations(migrations: readonly string[]): 
       const addConstraint = /^ADD\s+(CONSTRAINT\s+[\s\S]+)$/i.exec(action.trim());
       const dropConstraint = /^DROP\s+CONSTRAINT\s+"((?:""|[^"])+)"$/i.exec(action.trim());
       const alterDropDefault = /^ALTER\s+COLUMN\s+"((?:""|[^"])+)"\s+DROP\s+DEFAULT$/i.exec(action.trim());
+      const alterType = /^ALTER\s+COLUMN\s+"((?:""|[^"])+)"\s+(?:SET\s+DATA\s+)?TYPE\s+("(?:""|[^"])+"|(?:character\s+varying|character|timestamp(?:\(\d+\))?\s+(?:with|without)\s+time\s+zone|double\s+precision|[a-z]+)(?:\([^)]*\))?)$/i.exec(action.trim());
+      const alterNotNull = /^ALTER\s+COLUMN\s+"((?:""|[^"])+)"\s+(SET|DROP)\s+NOT\s+NULL$/i.exec(action.trim());
+      const alterSetDefault = /^ALTER\s+COLUMN\s+"((?:""|[^"])+)"\s+SET\s+DEFAULT\s+([\s\S]+)$/i.exec(action.trim());
       if (addColumn) append(table.columns, column(addColumn[1], table), table.name);
       else if (addConstraint) addDefinition(table, addConstraint[1]);
       else if (dropConstraint) {
@@ -249,6 +252,21 @@ export function postgresStructureFromMigrations(migrations: readonly string[]): 
         const col = table.columns.find(item => item.name === target);
         if (!col) throw new Error(`默认值目标列不存在：${table.name}.${target}`);
         col.defaultValue = null;
+      } else if (alterType) {
+        const target = alterType[1].replace(/""/g, '"');
+        const col = table.columns.find(item => item.name === target);
+        if (!col) throw new Error(`修改类型目标列不存在：${table.name}.${target}`);
+        col.type = postgresColumnType(alterType[2]);
+      } else if (alterNotNull) {
+        const target = alterNotNull[1].replace(/""/g, '"');
+        const col = table.columns.find(item => item.name === target);
+        if (!col) throw new Error(`修改空值目标列不存在：${table.name}.${target}`);
+        col.nullable = alterNotNull[2].toUpperCase() === "DROP";
+      } else if (alterSetDefault) {
+        const target = alterSetDefault[1].replace(/""/g, '"');
+        const col = table.columns.find(item => item.name === target);
+        if (!col) throw new Error(`默认值目标列不存在：${table.name}.${target}`);
+        col.defaultValue = postgresColumnDefault(col.type, defaultValue(alterSetDefault[2]));
       } else throw new Error(`未支持的公共ALTER：${action}`);
     }
   }
@@ -266,9 +284,11 @@ export function postgresCheckShape(clause: string): string | undefined {
   text = text.replace(/'([+-]?\d+)'::(?:bigint|integer|smallint|numeric|int[248]?)\b/gi, "$1");
   // 剥离 PostgreSQL 显式类型转换 ::text / ::character varying / ::bigint / ::text[] 等
   text = text.replace(/::(?:character\s+varying|double\s+precision|timestamp(?:\(\d+\))?\s+(?:with|without)\s+time\s+zone|[a-z_][a-z0-9_]*|"[^"]+")(?:\(\d+(?:,\d+)?\))?(?:\[\])?/gi, "");
-  // 统一把 pg_get_constraintdef 产生的 = ANY (ARRAY[...]) 与 = ANY ((ARRAY[...])) 还原为 IN (...)（严格成对匹配括号）
+  // 统一把 pg_get_constraintdef 产生的 = ANY (ARRAY[...]) / <> ALL (ARRAY[...]) 还原为 IN / NOT IN（严格成对匹配括号）
   text = text.replace(/=\s*ANY\s*\(\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)\s*\)/gi, "IN ($1)");
   text = text.replace(/=\s*ANY\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)/gi, "IN ($1)");
+  text = text.replace(/<>\s*ALL\s*\(\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)\s*\)/gi, "NOT IN ($1)");
+  text = text.replace(/<>\s*ALL\s*\(\s*ARRAY\s*\[([^\]]+)\]\s*\)/gi, "NOT IN ($1)");
   // 将数字字符串字面量在比较语境下对齐
   text = text.replace(/(<=|>=|<|>|=)\s*'([+-]?\d+)'/g, "$1 $2");
   // 将双引号简单标识符去引号，并把 BETWEEN a AND b 展开为 (x >= a AND x <= b)
@@ -276,7 +296,7 @@ export function postgresCheckShape(clause: string): string | undefined {
   const rawTokens: Tok[] = [];
   const pat = /\s+|"((?:""|[^"])+)"|'((?:''|[^'])*)'|[0-9]+(?:\.[0-9]+)?|>=|<=|<>|!=|!~\*|!~|~\*|->>|->|#>>|#>|\|\||[(),=<>+\-*/%~]|[A-Za-z_][A-Za-z0-9_]*/gy;
   let pos = 0;
-  const KWS = new Set(["AND", "OR", "NOT", "IS", "NULL", "IN", "BETWEEN", "TRUE", "FALSE", "CAST", "AS"]);
+  const KWS = new Set(["AND", "OR", "NOT", "IS", "NULL", "IN", "BETWEEN", "TRUE", "FALSE", "CAST", "AS", "DISTINCT", "FROM"]);
   while (pos < text.length) {
     pat.lastIndex = pos;
     const m = pat.exec(text);
@@ -329,9 +349,16 @@ export function postgresCheckShape(clause: string): string | undefined {
     if (!next) return left;
     if (next.kind === "kw" && next.val === "IS") {
       take();
-      if (peek()?.kind === "kw" && peek().val === "NOT") { take(); if (take()?.val !== "NULL") throw new Error("check"); return ["IS_NOT_NULL", left]; }
-      if (take()?.val !== "NULL") throw new Error("check");
-      return ["IS_NULL", left];
+      const negated = peek()?.kind === "kw" && peek().val === "NOT";
+      if (negated) take();
+      const kw = take()?.val;
+      if (kw === "NULL") return [negated ? "IS_NOT_NULL" : "IS_NULL", left];
+      if (kw === "TRUE" || kw === "FALSE") return [negated ? `IS_NOT_${kw}` : `IS_${kw}`, left];
+      if (kw === "DISTINCT") {
+        if (take()?.val !== "FROM") throw new Error("check");
+        return [negated ? "IS_NOT_DISTINCT_FROM" : "IS_DISTINCT_FROM", left, parseConcat()];
+      }
+      throw new Error("check");
     }
     if (next.kind === "kw" && next.val === "BETWEEN") {
       take();
@@ -340,7 +367,12 @@ export function postgresCheckShape(clause: string): string | undefined {
       const hi = parseConcat();
       return flatten("AND", [[">=", left, lo], ["<=", left, hi]]);
     }
-    if (next.kind === "kw" && next.val === "IN") {
+    if (next.kind === "kw" && (next.val === "IN" || next.val === "NOT")) {
+      const negated = next.val === "NOT";
+      if (negated) {
+        if (rawTokens[idx + 1]?.kind !== "kw" || rawTokens[idx + 1]?.val !== "IN") return left;
+        take();
+      }
       take();
       if (take()?.val !== "(") throw new Error("check");
       const vals: Node[] = [];
@@ -349,7 +381,8 @@ export function postgresCheckShape(clause: string): string | undefined {
         if (peek()?.val === ",") take();
       }
       if (take()?.val !== ")") throw new Error("check");
-      return ["IN", left, ...vals];
+      const node: Node = ["IN", left, ...vals];
+      return negated ? ["NOT", node] : node;
     }
     if (next.kind === "op" && CMP_OPS.has(next.val)) {
       const op = take().val;
