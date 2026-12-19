@@ -1702,6 +1702,9 @@ CREATE INDEX "RolePermission_permissionId_idx" ON "RolePermission" USING BTREE (
 CREATE INDEX "OperationLog_userId_idx" ON "OperationLog" USING BTREE ("userId");
 
 -- CreateIndex
+CREATE INDEX "OperationLog_rentalOrderId_idx" ON "OperationLog" USING BTREE ("rentalOrderId");
+
+-- CreateIndex
 CREATE INDEX "tenant_subscription_commerce_plan_idx" ON "tenant_subscriptions" USING BTREE ("commercePlanVersionId");
 
 -- CreateIndex

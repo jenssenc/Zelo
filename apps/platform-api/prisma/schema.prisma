@@ -372,6 +372,7 @@ model OperationLog {
   @@index([tenantId, workspaceId, createdAt], map: "OperationLog_tenant_workspace_created_idx")
 
   @@index([userId], map: "OperationLog_userId_idx")
+  @@index([rentalOrderId], map: "OperationLog_rentalOrderId_idx")
 }
 
 model SystemParameterSet {

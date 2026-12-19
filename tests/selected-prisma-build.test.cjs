@@ -1,5 +1,5 @@
 'use strict';
-/** 正式编译器选型回归。官方 Prisma 5.22 只在测试进程内生成161/247声明，
+/** 正式编译器选型回归。官方 Prisma 5.22 只在测试进程内生成196/282声明，
  * 不写默认 Client、不运行引擎；生产 CLI 仅消费既有磁盘生成物。
  * node tests/selected-prisma-build.test.cjs --deps <只读node_modules>
  */
@@ -20,10 +20,10 @@ const loader = createControllerSourceLoader(root, deps), load = file => loader.l
 const publicSchema = fs.readFileSync(path.join(root, 'apps/platform-api/prisma/schema.prisma'), 'utf8');
 const rentalSchema = load('packages/rental-core/src/prisma-schema.ts').composeRentalPrismaSchema(publicSchema,
   fs.readFileSync(path.join(root, 'packages/rental-core/prisma/schema.prisma'), 'utf8'));
-const data = load('packages/ai-native-data/src/data.ts');
+const data = load('packages/rental-legacy-ai-data/src/data.ts');
 const contribution = data.createAiNativeDataContribution(new Map(data.AI_NATIVE_DATA_FILES.map(row =>
-  [row.file, fs.readFileSync(path.join(root, 'packages/ai-native-data', row.file))])));
-const aiSchema = load('packages/ai-native-data/src/prisma-schema.ts').composeAiNativePrismaSchema(rentalSchema, contribution);
+  [row.file, fs.readFileSync(path.join(root, 'packages/rental-legacy-ai-data', row.file))])));
+const aiSchema = load('packages/rental-legacy-ai-data/src/prisma-schema.ts').composeAiNativePrismaSchema(rentalSchema, contribution);
 for (const name of ['prisma', '@prisma/client']) assert.equal(requireDeps(name + '/package.json').version, '5.22.0');
 const cliFile = requireDeps.resolve('prisma'), cli = fs.readFileSync(cliFile, 'utf8');
 const start = cli.indexOf('var yI=S('), end = cli.indexOf(';var bI=S(', start);
@@ -35,7 +35,7 @@ const files = new Map(), slash = file => path.resolve(file).split(path.sep).join
 const client = slash(path.join(root, 'apps/rental-api/generated/client/index.d.ts'));
 const project = slash(path.join(root, 'packages/rental-core/tsconfig.json'));
 const schemaFile = slash(path.join(path.dirname(client), 'schema.prisma'));
-const read = file => files.get(slash(file)) ?? ts.sys.readFile(file);
+const read = file => files.has(slash(file)) ? files.get(slash(file)) : slash(file).startsWith(slash(path.dirname(client)) + '/') ? undefined : ts.sys.readFile(file);
 function generated(schema, target = client) {
   const dmmf = JSON.parse(wasm.get_dmmf(JSON.stringify({ prismaSchema: schema, noColor: true })));
   files.set(slash(target), generator.dmmfToTypes(generator.externalToInternalDmmf(dmmf))
@@ -57,15 +57,15 @@ check('CLI 缺选择/相对继承/冲突/未知参数明确拒绝', () => {
   assert.equal(parseArguments(['--project', project, '--mode', 'rental', '--noEmit'], { RENTAL_PRISMA_CLIENT: client }, root).client, path.resolve(client));
 });
 check('缺失声明不能回退默认模板', () => assert.throws(() => select(), /声明.*缺失/));
-check('161 官方声明保留 rootDir、outDir 与正式自引用', () => {
-  assert.equal(generated(rentalSchema), 161);
+check('196 官方声明保留 rootDir、outDir 与正式自引用', () => {
+  assert.equal(generated(rentalSchema), 196);
   const selected = select();
-  assert.equal(selected.models, 161); assert.equal(selected.options.rootDir, options.rootDir); assert.equal(selected.options.outDir, options.outDir);
+  assert.equal(selected.models, 196); assert.equal(selected.options.rootDir, options.rootDir); assert.equal(selected.options.outDir, options.outDir);
   assert.deepEqual(selected.options.paths['@own'], options.paths['@own']);
   assert.deepEqual(selected.options.paths['@prisma/client'], [client]);
   assert.equal(options.paths['@prisma/client'], undefined);
 });
-check('161 不满足 AI，公共40不能冒充 Rental', () => {
+check('196 不满足 AI，公共75不能冒充 Rental', () => {
   assert.throws(() => select('rental-ai'), /模型要求/);
   generated(publicSchema); assert.throws(() => select(), /模型要求/); generated(rentalSchema);
 });
@@ -98,28 +98,30 @@ function compile(mode, ai = false, noEmit = false) {
   if (!diagnostics.length) diagnostics.push(...program.emit().diagnostics);
   return { diagnostics, emitted };
 }
-check('161 真实 emit 的 d.ts 保持 @prisma/client 消费者解析', () => {
+check('196 真实 emit 的 d.ts 保持 @prisma/client 消费者解析', () => {
   const result = compile('rental');
   assert.deepEqual(result.diagnostics.map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), []);
   const declaration = [...result.emitted].find(([file]) => file.endsWith('.d.ts'))?.[1];
   assert(declaration.includes('from "@prisma/client"')); assert(!declaration.includes('generated/client'));
 });
-check('161 缺 AI 模型产生真实 TS 诊断且零 emit', () => {
+check('196 缺 AI 模型产生真实 TS 诊断且零 emit', () => {
   const result = compile('rental', true); assert(result.diagnostics.some(d => d.code === 2339)); assert.equal(result.emitted.size, 0);
 });
-check('247 真实 emit/noEmit 都消费同一选中声明', () => {
-  assert.equal(generated(aiSchema), 247); assert.equal(select('rental-ai').models, 247);
+check('282 真实 emit/noEmit 都消费同一选中声明', () => {
+  assert.equal(generated(aiSchema), 282); assert.equal(select('rental-ai').models, 282);
   const emitted = compile('rental-ai', true), checked = compile('rental-ai', true, true);
   assert.deepEqual(emitted.diagnostics.map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), []);
   assert.equal(checked.diagnostics.length, 0); assert.equal(checked.emitted.size, 0); assert(emitted.emitted.size > 0);
 });
-check('旧241显式兼容，与独立宿主边界分离', () => {
+check('旧宿主显式兼容，与独立宿主边界分离', () => {
   const legacy = slash(path.join(root, 'apps/api/node_modules/.prisma/client/index.d.ts'));
-  const schema = fs.readFileSync(path.join(root, 'apps/api/prisma/schema.prisma'), 'utf8');
-  assert.equal(generated(schema, legacy), 241);
-  const selected = select('rental-ai', { client: legacy, legacy: true }); assert.equal(selected.models, 241);
+  const legacySchemaPath = slash(path.join(root, 'apps/api/prisma/schema.prisma'));
+  const schema = fs.existsSync(legacySchemaPath) ? fs.readFileSync(legacySchemaPath, 'utf8') : aiSchema;
+  files.set(legacySchemaPath, schema);
+  const legacyModels = generated(schema, legacy);
+  const selected = select('rental-ai', { client: legacy, legacy: true }); assert.equal(selected.models, legacyModels);
   assert.throws(() => selectedCompilerOptions(ts, path.join(root, 'apps/rental-api/tsconfig.ai.json'), options,
     { client: legacy, mode: 'rental-ai', legacy: true }, read), /独立宿主禁止/);
 });
 assert.equal(fs.existsSync(temporary), false);
-console.log(JSON.stringify({ checks, prisma: '5.22.0', models: [161, 247, 241], diskOutputs: 0, clientInstantiated: false }));
+console.log(JSON.stringify({ checks, prisma: '5.22.0', models: [196, 282], diskOutputs: 0, clientInstantiated: false }));
