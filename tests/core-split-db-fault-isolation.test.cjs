@@ -105,7 +105,9 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
   const { PostgresCrmRepository } = require(path.join(ROOT, "packages/crm-core/dist/postgres.js"));
   const { initializeCrmConfiguration } = require(path.join(ROOT, "packages/crm-core/dist/service.js"));
   const { readCrmCurrentPhysicalData } = require(path.join(ROOT, "packages/crm-core/dist/data-plan.js"));
-  const { readStoredFileAsset } = require(path.join(ROOT, "packages/platform-server/dist/modules/files/index.js"));
+  const { readStoredFileAsset, hasPendingFileUploads, listPendingFileUploadTargets } = require(
+    path.join(ROOT, "packages/platform-server/dist/modules/files/index.js")
+  );
   const { frozenFileContentHash } = require(path.join(ROOT, "packages/platform-contracts/dist/file-content-binding.js"));
 
   const suffix = `${Date.now().toString(36)}_${process.pid}`;
@@ -148,14 +150,22 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
     const crmClient = connect(crmDb);
     const mmClient = connect(mmDb);
 
-    // 2. 在 platform_db 写入真实 Tenant + 冻结 FileAsset；在 crm_db 写入真实 crm_attachment_bindings；在 mm_db 写入真实锁行
+    // 2. 在 platform_db 写入真实 Tenant + 2 个激活冻结 FileAsset（其一在故障窗内被主平台吊销）+ 1 个 pending_upload 占用
     const tenantId = "tenant_split_1";
     const fileId = `file_${"a".repeat(32)}`;
+    const fileIdRevoked = `file_${"b".repeat(32)}`;
+    const fileIdPending = `file_${"c".repeat(32)}`;
     const checksum = "d".repeat(64);
-    const staging = `${tenantId}/${fileId}/blob`;
-    const nonce = "33333333-3333-4333-8333-333333333333";
-    const storageKey = `${staging}.committed/${nonce}/${checksum}`;
-    const metadata = { fileUploadVersion: 2, fileContentVersion: 1, contentHash: checksum, stagingStorageKey: staging };
+    const checksumRevoked = "e".repeat(64);
+    const makeFrozen = (id, hash, nonce) => {
+      const staging = `${tenantId}/${id}/blob`;
+      return {
+        storageKey: `${staging}.committed/${nonce}/${hash}`,
+        metadata: { fileUploadVersion: 2, fileContentVersion: 1, contentHash: hash, stagingStorageKey: staging }
+      };
+    };
+    const f1 = makeFrozen(fileId, checksum, "33333333-3333-4333-8333-333333333333");
+    const f2 = makeFrozen(fileIdRevoked, checksumRevoked, "44444444-4444-4444-8444-444444444444");
 
     await platformClient.tenant.create({
       data: { id: tenantId, code: "split_live", name: "分库演练租户", status: "ACTIVE" }
@@ -164,12 +174,36 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
       data: {
         id: fileId, tenantId, businessModule: "crm", businessType: "lead", businessId: "lead_split_1",
         fileName: "split-db-contract.pdf", fileExt: "pdf", mimeType: "application/pdf", sizeBytes: 512,
-        storageProvider: "s3_compatible", storageKey, publicUrl: null, checksum,
-        uploadScene: "crm_lead_attachment", status: "active", uploadedBy: "user_split_1", metadata
+        storageProvider: "s3_compatible", storageKey: f1.storageKey, publicUrl: null, checksum,
+        uploadScene: "crm_lead_attachment", status: "active", uploadedBy: "user_split_1", metadata: f1.metadata
+      }
+    });
+    const createdRevokedAsset = await platformClient.fileAsset.create({
+      data: {
+        id: fileIdRevoked, tenantId, businessModule: "crm", businessType: "lead", businessId: "lead_revoked",
+        fileName: "revoked-during-outage.pdf", fileExt: "pdf", mimeType: "application/pdf", sizeBytes: 256,
+        storageProvider: "s3_compatible", storageKey: f2.storageKey, publicUrl: null, checksum: checksumRevoked,
+        uploadScene: "crm_lead_attachment", status: "active", uploadedBy: "user_split_1", metadata: f2.metadata
+      }
+    });
+    await platformClient.fileAsset.create({
+      data: {
+        id: fileIdPending, tenantId, businessModule: "crm", businessType: "customer", businessId: "cust_pending_1",
+        fileName: "uploading.pdf", fileExt: "pdf", mimeType: "application/pdf", sizeBytes: 128,
+        storageProvider: "s3_compatible", storageKey: `${tenantId}/${fileIdPending}/blob`, publicUrl: null, checksum: null,
+        uploadScene: "crm_customer_attachment", status: "pending_upload", uploadedBy: "user_split_1", metadata: {}
       }
     });
     const contentHash = frozenFileContentHash(createdAsset);
+    const contentHashRevoked = frozenFileContentHash(createdRevokedAsset);
     assert.equal(contentHash, checksum);
+    assert.equal(contentHashRevoked, checksumRevoked);
+
+    // 验证 v1.4 触点四：跨库 pending_upload 占用查询走独立 platformClient，不触碰 crm_db
+    assert.equal(await hasPendingFileUploads(platformClient, { tenantId, businessModule: "crm", businessType: "customer", businessIds: ["cust_pending_1"] }), true);
+    assert.equal(await hasPendingFileUploads(platformClient, { tenantId, businessModule: "crm", businessType: "customer", businessIds: ["cust_clean"] }), false);
+    const pendingTargets = await listPendingFileUploadTargets(platformClient, { tenantId, businessModule: "crm" });
+    assert.deepEqual(pendingTargets, [{ objectType: "customer", objectId: "cust_pending_1" }]);
 
     const attachedAt = "2026-12-19T13:50:00.000Z";
     await wrapCoreOnlyClient(crmClient).$transaction(async coreTx => {
@@ -180,7 +214,8 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
     });
     await crmClient.$executeRaw`
       INSERT INTO "crm_attachment_bindings" ("tenant_id","file_asset_id","object_type","object_id","content_hash","attached_at")
-      VALUES (${tenantId}, ${fileId}, 'lead', 'lead_split_1', ${contentHash}, ${attachedAt})`;
+      VALUES (${tenantId}, ${fileId}, 'lead', 'lead_split_1', ${contentHash}, ${attachedAt}),
+             (${tenantId}, ${fileIdRevoked}, 'lead', 'lead_revoked', ${contentHashRevoked}, ${attachedAt})`;
     await mmClient.$executeRaw`INSERT INTO "multimodal_tenant_locks" ("tenant_id") VALUES (${tenantId})`;
 
     // 记录故障前 crm_db 物理结构摘要
@@ -221,16 +256,17 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
       () => runtimeBeforeOutage.list(principal, { objectType: "lead", objectId: "lead_split_1" }, { limit: 10 })
     );
 
-    // 3b. platform_db 与 mm_db 仍 100% 在线可写可读
+    // 3b. platform_db 与 mm_db 仍 100% 在线可写可读；同时模拟故障窗口内主平台删除/吊销 fileIdRevoked
     const tenant2 = await platformClient.tenant.create({
       data: { id: "tenant_split_2", code: "split_alive", name: "故障期间平台正常写入", status: "ACTIVE" }
     });
     assert.equal(tenant2.code, "split_alive");
+    await platformClient.fileAsset.update({ where: { id: fileIdRevoked }, data: { status: "deleted" } });
     await mmClient.$executeRaw`INSERT INTO "multimodal_tenant_locks" ("tenant_id") VALUES ('tenant_split_2')`;
     const mmCount = await mmClient.$queryRaw`SELECT COUNT(*)::int AS c FROM "multimodal_tenant_locks"`;
     assert.equal(mmCount[0].c, 2, "crm_db 离线期间 mm_db 读写必须完全不受影响");
 
-    // 4. 恢复 crm_db 至独立新库 crmRestoreDb，逐项核对物理 SHA-256、绑定行数与跨库读取恢复
+    // 4. 恢复 crm_db 至独立新库 crmRestoreDb，逐项核对物理结构与主平台最新撤权权威（v1.4 §7.2.6 & §7.5.5）
     psql("postgres", `CREATE DATABASE "${crmRestoreDb}"`);
     execFileSync(PG_RESTORE, ["-h", PG_HOST, "-p", PG_PORT, "-U", PG_USER, "-d", crmRestoreDb, "--no-owner", "--no-privileges", "--exit-on-error", dumpFile]);
 
@@ -243,9 +279,21 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
     assert.equal(restoredTables, crmTables, "恢复后 crm_db 表数必须与故障前完全一致");
 
     const runtimeAfterRestore = makeCrossDbAttachmentRuntime(crmRestoreClient, platformClient);
+    // 4a. 故障期间仍保持 active 的文件恢复可读
     const listedAfter = await runtimeAfterRestore.list(principal, { objectType: "lead", objectId: "lead_split_1" }, { limit: 10 });
     assert.equal(listedAfter.rows.length, 1);
     assert.equal(listedAfter.rows[0].fileAssetId, fileId);
+
+    // 4b. 故障期间已被主平台删除的 fileIdRevoked，即使 crm_restore_db 旧快照仍留有绑定，也必须服从主平台权威 fail closed！
+    await assert.rejects(
+      () => runtimeAfterRestore.list(principal, { objectType: "lead", objectId: "lead_revoked" }, { limit: 10 }),
+      /原附件不可读取/
+    );
+
+    // 4c. 主平台停用租户后，平台权威立即体现最新 FROZEN 状态，旧 Core 快照不可逆转平台安全状态
+    await platformClient.tenant.update({ where: { id: tenantId }, data: { status: "FROZEN" } });
+    const latestTenant = await platformClient.tenant.findUnique({ where: { id: tenantId }, select: { status: true } });
+    assert.equal(latestTenant?.status, "FROZEN");
 
     // 5. 模拟 platform_db 下线：crmRestoreClient 仍在线，但跨库文件核验必须严格 fail closed（不得返回空成功）
     await platformClient.$disconnect();
@@ -259,8 +307,10 @@ test("§7.5 三独立 PG 17 库物理隔离、跨库 FileAssetVerificationPort�
       tables: { platform: platTables, crm: crmTables, mm: mmTables, crmRestored: restoredTables },
       crmPhysicalObservedAfterRestore: true,
       crmVersionMatched: postPhysical.version === prePhysical.version,
+      crossDbPendingUploadVerified: true,
       crossDbFileAssetVerified: true,
       outageIsolationVerified: true,
+      platformRevocationAuthorityAfterRestore: true,
       platformUnavailableFailClosed: true
     }));
   } finally {

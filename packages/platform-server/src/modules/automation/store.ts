@@ -96,6 +96,15 @@ export async function readAutomationEventEnvelope<T = unknown>(transaction: Auto
   if (rows.length !== 1) return null;
   return parseAutomationJson<T>(rows[0].envelope);
 }
+/** 平台自动化事件信封与指纹唯一只读入口；宿主与协同适配器禁止在模块内裸写 automation_events SQL。 */
+export async function readAutomationEventRecord<T = unknown>(transaction: AutomationTransaction, tenantId: string,
+  id: string): Promise<{ envelope: T; fingerprint: string } | null> {
+  assertAutomationTransaction(transaction);
+  const rows = await transaction.$queryRaw<Array<{ envelope: unknown; fingerprint: string }>>`
+    SELECT "envelope", "fingerprint" FROM automation_events WHERE "tenantId" = ${tenantId} AND "id" = ${id}`;
+  if (rows.length !== 1) return null;
+  return { envelope: parseAutomationJson<T>(rows[0].envelope), fingerprint: rows[0].fingerprint };
+}
 export async function writeAutomationAudit(transaction: AutomationTransaction, tenantId: string, userId: string | null,
   action: string, id: string, detail: Record<string, string | number | boolean | null>): Promise<void> {
   // 不记录事件payload、动作输入、Token、原错误消息或完整业务正文。

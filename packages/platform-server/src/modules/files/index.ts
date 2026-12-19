@@ -7,8 +7,8 @@ export { readWorkspaceFrozenFileContent, readExactFileObject, withinFileContentR
 export type { WorkspaceFrozenFileReference, WorkspaceFrozenFileReadParticipants, FileContentReadWindow } from "./original-file-content";
 export { readWorkspaceFrozenFileText, isOriginalFileTextMediaType, OriginalFileTextError } from "./original-file-text";
 export type { OriginalFileTextFailure } from "./original-file-text";
-export { FileStorageRepository, fileAssetSummary, readStoredFileAsset } from "./file-storage.repository";
-export type { FileUploadFacts, FileAssetVerificationPort } from "./file-storage.repository";
+export { FileStorageRepository, fileAssetSummary, readStoredFileAsset, hasPendingFileUploads, listPendingFileUploadTargets } from "./file-storage.repository";
+export type { FileUploadFacts, FileAssetVerificationPort, PendingFileUploadReadPort, PendingFileUploadTransaction } from "./file-storage.repository";
 export type { FileStorageOwner, FileStorageTransaction, StoredFileAsset, StoredFileUploadSession } from "./file-storage.store";
 export { freezeFileUploadContent } from "./file-content-freeze";
 export type { FileContentFreezeAsset, FileContentFreezeSession, FileContentFreezeTransaction, FileContentFreezeParticipants } from "./file-content-freeze";

@@ -37,7 +37,7 @@ async function main() {
     const connect = () => { const client = new PrismaClient({ datasources: { db: { url: url.href } } }); clients.push(client); return client; };
     const a = connect(); const b = connect();
     const schema = execFileSync(process.execPath, [path.join(root, "node_modules/prisma/build/index.js"), "migrate", "diff", "--from-empty", "--to-schema-datamodel", path.join(root, "apps/api/prisma/schema.prisma"), "--script"], { cwd: root, encoding: "utf8", env: { ...process.env, DATABASE_URL: url.href }, maxBuffer: 8 * 1024 * 1024 });
-    const tenantTable = schema.replace(/^--.*$/gm, "").split(";").find((sql) => sql.includes("CREATE TABLE "Tenant""));
+    const tenantTable = schema.replace(/^--.*$/gm, "").split(";").find((sql) => sql.includes('CREATE TABLE "Tenant"'));
     assert.ok(tenantTable); await a.$executeRawUnsafe(tenantTable);
     for (const name of ["20260926060000_saas_subscription_foundation", "20260929130000_subscription_term_consistency"]) {
       const sql = fs.readFileSync(path.join(root, "apps/api/prisma/migrations", name, "migration.sql"), "utf8").replace(/^--.*$/gm, "");

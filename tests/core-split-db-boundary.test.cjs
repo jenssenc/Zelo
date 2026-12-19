@@ -64,17 +64,31 @@ test("§7.5.2 静态门禁：四大独立 Core 源码对 75 张平台表 SQL 与
 });
 
 test("平台侧受控只读辅助入口在缺平台委托事务下严格 fail closed", async () => {
-  const { readStoredFileAsset } = require(path.join(ROOT, "packages/platform-server/dist/modules/files/index.js"));
+  const { readStoredFileAsset, hasPendingFileUploads, listPendingFileUploadTargets } = require(
+    path.join(ROOT, "packages/platform-server/dist/modules/files/index.js")
+  );
   const { readTenantIntegrationConfig, listTenantIntegrationConfigs } = require(
     path.join(ROOT, "packages/platform-server/dist/modules/integrations/integration-store.js")
   );
-  const { readAutomationEventEnvelope } = require(path.join(ROOT, "packages/platform-server/dist/modules/automation/index.js"));
+  const { readAutomationEventEnvelope, readAutomationEventRecord } = require(
+    path.join(ROOT, "packages/platform-server/dist/modules/automation/index.js")
+  );
 
   const pureCoreTx = { $queryRaw: async () => [], $executeRaw: async () => 0 };
   await assert.rejects(() => readStoredFileAsset(pureCoreTx, { tenantId: "t1", id: "f1" }), /FileAssetVerificationPort/);
+  await assert.rejects(() => hasPendingFileUploads(pureCoreTx, { tenantId: "t1", businessModule: "crm", businessType: "customer", businessIds: ["c1"] }), /PendingFileUploadReadPort/);
+  await assert.rejects(() => listPendingFileUploadTargets(pureCoreTx, { tenantId: "t1", businessModule: "crm" }), /PendingFileUploadReadPort/);
   await assert.rejects(() => readTenantIntegrationConfig(pureCoreTx, { tenantId: "t1", capability: "payment", provider: "alipay" }), /integration_config_port_unavailable/);
   await assert.rejects(() => listTenantIntegrationConfigs(pureCoreTx, { tenantId: "t1", capability: "payment" }), /integration_config_port_unavailable/);
   await assert.rejects(() => readAutomationEventEnvelope({}, "t1", "evt1"), /automation_requires_original_transaction/);
+  await assert.rejects(() => readAutomationEventRecord({}, "t1", "evt1"), /automation_requires_original_transaction/);
+});
+
+test("v1.4 宿主触点门禁：crm-api assembly 零直调 tx.fileAsset 且 rental-automation 零裸查 automation_events", () => {
+  const assembly = fs.readFileSync(path.join(ROOT, "apps/crm-api/src/assembly.ts"), "utf8");
+  assert.equal(/\btx\.fileAsset\b/.test(assembly), false, "apps/crm-api/src/assembly.ts 不得再直接调用 tx.fileAsset");
+  const rentalAuto = fs.readFileSync(path.join(ROOT, "apps/crm-api/src/rental-automation.ts"), "utf8");
+  assert.equal(/FROM\s+"?automation_events"?/i.test(rentalAuto), false, "apps/crm-api/src/rental-automation.ts 不得再裸查 automation_events");
 });
 
 test("example-records-core：注入 readEvent 端口后完全不查 automation_events，且跨租户信封 fail closed", async () => {

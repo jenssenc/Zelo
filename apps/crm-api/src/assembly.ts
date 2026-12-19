@@ -17,7 +17,8 @@ import type { PlatformDatabaseClient, PublicDatabaseTransaction } from "@rental-
 import { createPublicCoreDependencies } from "@rental-os/platform-api/core-dependencies";
 import { createPublicPlatformDataPlan } from "@rental-os/platform-api/data-plan";
 import { createCrmHttpContribution } from "@rental-os/crm-core";
-import { composeCrmPlatformHost, createCrmAttachmentRuntime, createCrmImportRuntime, createCrmExportRuntime, createCrmSmtpOutreachChannel, type CrmImportFiles } from "@rental-os/crm-core/platform-host";
+import { composeCrmPlatformHost, createCrmAttachmentRuntime, createCrmImportRuntime, createCrmExportRuntime, createCrmSmtpOutreachChannel, type CrmFileAssetVerificationPort, type CrmImportFiles } from "@rental-os/crm-core/platform-host";
+import { hasPendingFileUploads, listPendingFileUploadTargets, readStoredFileAsset, type PendingFileUploadReadPort } from "@rental-os/platform-server/files";
 import type { TenantIntegrationService } from "@rental-os/platform-server/tenant-integration";
 import { createPlatformAutomation } from "@rental-os/platform-server/automation";
 import { readCrmPhysicalData } from "@rental-os/crm-core/postgres";
@@ -35,10 +36,13 @@ export type CrmCorePackageOptions = Pick<
   "storageDirectory" | "localArtifacts" | "deployment" | "materials" | "fetcher" | "now"
 >;
 
+export type CrmHostFileAssetPort = CrmFileAssetVerificationPort<PublicDatabaseTransaction> & PendingFileUploadReadPort<PublicDatabaseTransaction>;
+
 export function composeCrmApplication(database: PlatformDatabaseClient, input: CoreDeploymentLock,
   packageOptions: CrmCorePackageOptions = {}, integrations?: () => TenantIntegrationService, reminderWorkerConfigured = false,
   importWorkerConfigured = false, automationWorkerConfigured = false, outreachSmtpConfigured = false, outreachWorkerConfigured = false, outreachFeedbackConfigured = false, acquisitionIngressConfigured = false,
-  discovery: { sources?: readonly CrmAcquisitionDiscoverySource<PublicDatabaseTransaction>[]; workerEnabled?: boolean } = {}) {
+  discovery: { sources?: readonly CrmAcquisitionDiscoverySource<PublicDatabaseTransaction>[]; workerEnabled?: boolean } = {},
+  fileAssets?: CrmHostFileAssetPort) {
   const platformData = createCrmPlatformData<PublicDatabaseTransaction>();
   database = bindCrmPlatformDataClient(database, platformData);
   const lock = CoreDeploymentLockSchema.parse(input), pin = selectCrmDeployment(lock);
@@ -75,14 +79,19 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
     automationWorkerState: () => automation?.worker.state ?? "disabled",
     outreachWorkerState: () => outreachWorker?.state ?? "disabled",
     reminderWorkerConfigured,
-    attachmentAssets: tx => tx.fileAsset,
-    pendingCustomerUploads: async (tx, tenantId, customerIds) => Boolean(customerIds.length && await tx.fileAsset.findFirst({
-      where: { tenantId, businessModule: "crm", businessType: "customer", businessId: { in: customerIds }, status: "pending_upload" }, select: { id: true }
-    })),
-    pendingRecordUploads: async (tx, tenantId) => (await tx.fileAsset.findMany({
-      where: { tenantId, businessModule: "crm", status: "pending_upload" },
-      select: { businessType: true, businessId: true }, orderBy: { id: "asc" }, take: 501
-    })).map(asset => ({ objectType: asset.businessType, objectId: asset.businessId })),
+    attachmentAssets: tx => ({
+      findFirst: query => {
+        const parsed = { tenantId: query.where.tenantId, id: query.where.id,
+          ...("status" in query.where && query.where.status === "active" ? { status: "active" as const } : {}) };
+        return fileAssets ? fileAssets.findAsset(tx, parsed) : readStoredFileAsset(tx, parsed);
+      }
+    }),
+    pendingCustomerUploads: (tx, tenantId, customerIds) => fileAssets
+      ? fileAssets.hasPendingUploads(tx, { tenantId, businessModule: "crm", businessType: "customer", businessIds: customerIds })
+      : hasPendingFileUploads(tx, { tenantId, businessModule: "crm", businessType: "customer", businessIds: customerIds }),
+    pendingRecordUploads: (tx, tenantId) => fileAssets
+      ? fileAssets.listPendingUploadTargets(tx, { tenantId, businessModule: "crm", take: 501 })
+      : listPendingFileUploadTargets(tx, { tenantId, businessModule: "crm", take: 501 }),
     deployment: {
       requireRegistered: coreId => catalogue.availability.requireRegistered(coreId),
       requireAvailable: (coreId, tenantId) => catalogue.availability.requireAvailable(coreId, tenantId)
@@ -131,10 +140,10 @@ export function composeCrmApplication(database: PlatformDatabaseClient, input: C
         { requireLiveTest: false, configRevision: config.revision }),
       isUniqueConflict: error => typeof error === "object" && error !== null && "code" in error && error.code === "P2002"
     } : undefined;
-  const attachments = files && createCrmAttachmentRuntime<PublicDatabaseTransaction>({ authorize: crm.authorizeAttachment, audit: dependencies.audit, files });
-  const imports = createCrmImportRuntime<PublicDatabaseTransaction>({ batches: crm.importBatches, files,
+  const attachments = files && createCrmAttachmentRuntime<PublicDatabaseTransaction>({ authorize: crm.authorizeAttachment, audit: dependencies.audit, files, ...(fileAssets ? { fileAssets } : {}) });
+  const imports = createCrmImportRuntime<PublicDatabaseTransaction>({ batches: crm.importBatches, files, ...(fileAssets ? { fileAssets } : {}),
     execution: crm.importExecution, workerConfigured: importWorkerConfigured });
-  const exports = createCrmExportRuntime<PublicDatabaseTransaction>({ jobs: crm.exportJobs, files });
+  const exports = createCrmExportRuntime<PublicDatabaseTransaction>({ jobs: crm.exportJobs, files, ...(fileAssets ? { fileAssets } : {}) });
   return { crm: { ...crm, attachments, imports, exports }, automation, outreachWorker, acquisitionDiscoveryWorker, application, packages: composePlatformCorePackageAssembly<PublicDatabaseTransaction>({
     ...packageOptions, database: dependencies.database, users: dependencies.users, catalogue,
     audit: createPlatformCorePackageAudit<PublicDatabaseTransaction>()
