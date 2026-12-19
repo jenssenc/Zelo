@@ -126,7 +126,7 @@ export function createPrismaOAuthConsentAuthority<Native extends OAuthSqlTransac
     if (!isDeepStrictEqual(await decision(input, browser, tx, signal, purpose), before)) throw unavailable();
   };
   const association = async (tx: Native, authorizationId: string, signal: AbortSignal) => {
-    live(signal); const rows = await tx.$queryRaw<unknown[]>`SELECT authorizationId, authorizationRevision, grantId, consentHash, contextHash FROM mcp_oauth_grant_authorizations WHERE authorizationId = ${authorizationId} FOR UPDATE`;
+    live(signal); const rows = await tx.$queryRaw<unknown[]>`SELECT "authorizationId", "authorizationRevision", "grantId", "consentHash", "contextHash" FROM "mcp_oauth_grant_authorizations" WHERE "authorizationId" = ${authorizationId} FOR UPDATE`;
     live(signal); const row = selected(rows, ["authorizationId", "authorizationRevision", "grantId", "consentHash", "contextHash"]);
     if (row && (row.authorizationId !== authorizationId || !revision(row.authorizationRevision) || !id(row.grantId)
       || typeof row.consentHash !== "string" || !/^[a-f0-9]{64}$/.test(row.consentHash)
@@ -134,7 +134,7 @@ export function createPrismaOAuthConsentAuthority<Native extends OAuthSqlTransac
     return row;
   };
   const savedGrant = async (tx: Native, grantId: string, consent: CompletedOriginalOAuthConsent, signal: AbortSignal) => {
-    const rows = await tx.$queryRaw<unknown[]>`SELECT id, subject, userId, clientId, resource, tenantId, workspaceId, recordJson FROM mcp_oauth_grants WHERE id = ${grantId} FOR UPDATE`;
+    const rows = await tx.$queryRaw<unknown[]>`SELECT "id", "subject", "userId", "clientId", "resource", "tenantId", "workspaceId", "recordJson" FROM "mcp_oauth_grants" WHERE "id" = ${grantId} FOR UPDATE`;
     live(signal); const row = selected(rows, ["id", "subject", "userId", "clientId", "resource", "tenantId", "workspaceId", "recordJson"]); if (!row) throw unavailable();
     const grant = ordinary(row.recordJson, grantFields);
     if (grant.id !== grantId || ["id", "subject", "userId", "clientId", "resource", "tenantId", "workspaceId"].some(key => grant[key] !== row[key])
@@ -186,10 +186,10 @@ export function createPrismaOAuthConsentAuthority<Native extends OAuthSqlTransac
       await identityCheck(consent, input, browser, tx, signal);
       if (!isDeepStrictEqual(await observe(consent, input, tx, signal), before)) throw unavailable();
       if (!row) {
-        const count = await tx.$executeRaw`INSERT INTO mcp_oauth_grants (id, subject, userId, clientId, resource, tenantId, workspaceId, recordJson)
-          VALUES (${grant.id}, ${grant.subject}, ${grant.userId}, ${grant.clientId}, ${resource}, ${grant.tenantId}, ${grant.workspaceId}, ${JSON.stringify(grant)})`;
+        const count = await tx.$executeRaw`INSERT INTO "mcp_oauth_grants" ("id", "subject", "userId", "clientId", "resource", "tenantId", "workspaceId", "recordJson")
+          VALUES (${grant.id}, ${grant.subject}, ${grant.userId}, ${grant.clientId}, ${resource}, ${grant.tenantId}, ${grant.workspaceId}, CAST(${JSON.stringify(grant)} AS JSONB))`;
         live(signal); if (count !== 1) throw unavailable();
-        const associated = await tx.$executeRaw`INSERT INTO mcp_oauth_grant_authorizations (authorizationId, authorizationRevision, grantId, consentHash, contextHash)
+        const associated = await tx.$executeRaw`INSERT INTO "mcp_oauth_grant_authorizations" ("authorizationId", "authorizationRevision", "grantId", "consentHash", "contextHash")
           VALUES (${consent.id}, ${consent.revision}, ${grant.id}, ${hash(consent)}, ${contextHash})`;
         live(signal); if (associated !== 1) throw unavailable();
         await audit(tx, { authorizationId: consent.id, authorizationRevision: consent.revision, grantId: grant.id,

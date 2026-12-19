@@ -87,7 +87,7 @@ export function createPrismaOAuthSubjectStore<Native extends OAuthSqlTransaction
     return Object.freeze({ actorId: v.actorId, tenantId: scope.tenantId, userId: scope.userId, workspaceId: v.workspaceId });
   };
   const readIn = async (tx: Native, scope: OAuthSubjectTarget, signal: AbortSignal) => {
-    live(signal); const rows = await tx.$queryRaw<unknown[]>`SELECT resource, userId, tenantId, subject, revision, recordJson FROM mcp_oauth_subject_bindings WHERE resource = ${resource} AND userId = ${scope.userId} AND tenantId = ${scope.tenantId} FOR UPDATE`;
+    live(signal); const rows = await tx.$queryRaw<unknown[]>`SELECT "resource", "userId", "tenantId", "subject", "revision", "recordJson" FROM "mcp_oauth_subject_bindings" WHERE "resource" = ${resource} AND "userId" = ${scope.userId} AND "tenantId" = ${scope.tenantId} FOR UPDATE`;
     live(signal); const row = selected(rows, ["resource", "userId", "tenantId", "subject", "revision", "recordJson"]); if (!row) return undefined;
     const binding = captureOAuthSubjectBinding(row.recordJson);
     if (row.resource !== resource || binding.resource !== resource || row.userId !== scope.userId || binding.userId !== scope.userId
@@ -95,7 +95,7 @@ export function createPrismaOAuthSubjectStore<Native extends OAuthSqlTransaction
     return binding;
   };
   const operationRow = async (tx: Native, operationKey: string, signal: AbortSignal) => {
-    const rows = await tx.$queryRaw<unknown[]>`SELECT actorId, workspaceId, resource, userId, tenantId, payloadHash, resultJson FROM mcp_oauth_subject_operations WHERE operationKey = ${operationKey} FOR UPDATE`;
+    const rows = await tx.$queryRaw<unknown[]>`SELECT "actorId", "workspaceId", "resource", "userId", "tenantId", "payloadHash", "resultJson" FROM "mcp_oauth_subject_operations" WHERE "operationKey" = ${operationKey} FOR UPDATE`;
     live(signal); return selected(rows, ["actorId", "workspaceId", "resource", "userId", "tenantId", "payloadHash", "resultJson"]);
   };
   const stored = (row: Record<string, unknown>, scope: OAuthSubjectTarget, operationKey: string) => {
@@ -137,11 +137,11 @@ export function createPrismaOAuthSubjectStore<Native extends OAuthSqlTransaction
           enabled: input.enabled, expiresAt: input.expiresAt });
         const receipt = Object.freeze({ state: "saved" as const, operationKey: input.operationKey, binding }); await check();
         const text = JSON.stringify(binding), changed = previous
-          ? await tx.$executeRaw`UPDATE mcp_oauth_subject_bindings SET revision = ${binding.revision}, recordJson = ${text} WHERE resource = ${resource} AND userId = ${input.target.userId} AND tenantId = ${input.target.tenantId} AND subject = ${previous.subject} AND revision = ${input.expectedRevision}`
-          : await tx.$executeRaw`INSERT INTO mcp_oauth_subject_bindings (resource, userId, tenantId, subject, revision, recordJson) VALUES (${resource}, ${input.target.userId}, ${input.target.tenantId}, ${binding.subject}, ${binding.revision}, ${text})`;
+          ? await tx.$executeRaw`UPDATE "mcp_oauth_subject_bindings" SET "revision" = ${binding.revision}, "recordJson" = CAST(${text} AS JSONB) WHERE "resource" = ${resource} AND "userId" = ${input.target.userId} AND "tenantId" = ${input.target.tenantId} AND "subject" = ${previous.subject} AND "revision" = ${input.expectedRevision}`
+          : await tx.$executeRaw`INSERT INTO "mcp_oauth_subject_bindings" ("resource", "userId", "tenantId", "subject", "revision", "recordJson") VALUES (${resource}, ${input.target.userId}, ${input.target.tenantId}, ${binding.subject}, ${binding.revision}, CAST(${text} AS JSONB))`;
         live(signal); if (changed !== 1) throw fail("conflict");
-        const inserted = await tx.$executeRaw`INSERT INTO mcp_oauth_subject_operations (operationKey, actorId, workspaceId, resource, userId, tenantId, payloadHash, resultJson)
-          VALUES (${input.operationKey}, ${who.actorId}, ${who.workspaceId}, ${resource}, ${input.target.userId}, ${input.target.tenantId}, ${hash}, ${JSON.stringify(receipt)})`;
+        const inserted = await tx.$executeRaw`INSERT INTO "mcp_oauth_subject_operations" ("operationKey", "actorId", "workspaceId", "resource", "userId", "tenantId", "payloadHash", "resultJson")
+          VALUES (${input.operationKey}, ${who.actorId}, ${who.workspaceId}, ${resource}, ${input.target.userId}, ${input.target.tenantId}, ${hash}, CAST(${JSON.stringify(receipt)} AS JSONB))`;
         live(signal); if (inserted !== 1) throw fail("unavailable");
         await audit(tx, { actorId: who.actorId, workspaceId: who.workspaceId, operationKey: input.operationKey, target: input.target, resource, revision: binding.revision }, signal);
         live(signal); await check(); const after = await readIn(tx, input.target, signal);

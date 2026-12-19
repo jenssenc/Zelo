@@ -1,4 +1,5 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Actual current review reader and original Auth account/workspace checks.
  * Review/subject SQL rows and completed MFA evidence are explicit fixtures,
  * not management approval, factor execution, real DB locks or production DI. */
@@ -42,7 +43,7 @@ function fixture(api) {
     noticeVersion: 'review-v1', verificationRequired: false, reviewRef: 'original-workspace-review', reviewRevision: 2 };
   f.subject = { resource, userId: 'user-a', tenantId: 'tenant-a', subject: 'issuer-subject-not-user-id', revision: 1, enabled: true, expiresAt: now + 300 };
   f.tx.originalMarker = 'original';
-  f.tx.$queryRaw = async (parts, ...values) => { const sql = parts.join('?').replace(/\s+/g, ' ').trim(), table = /FROM (\w+)/.exec(sql)[1]; assert.match(sql, /FOR UPDATE$/); f.queries.push({ sql, values });
+  f.tx.$queryRaw = async (parts, ...values) => { const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(), table = /FROM (\w+)/.exec(sql)[1]; assert.match(sql, /FOR UPDATE$/); f.queries.push({ sql, values });
     const value = table === 'mcp_oauth_consent_reviews' ? f.platform : table === 'mcp_oauth_workspace_reviews' ? f.workspaceReview : f.subject;
     const indexes = table === 'mcp_oauth_consent_reviews' ? ['resource', 'revision'] : table === 'mcp_oauth_workspace_reviews' ? ['resource', 'tenantId', 'workspaceId', 'revision'] : ['resource', 'userId', 'tenantId', 'subject', 'revision'];
     const rows = value ? [{ ...Object.fromEntries(indexes.map(k => [k, value[k]])), recordJson: JSON.stringify(value) }] : []; return f.queryHook ? f.queryHook(table, rows) : rows;
@@ -101,7 +102,7 @@ test('original current identity, cancellation and metadata revisions remain inde
   const api = await compiled();
   for (const kind of ['inactive', 'member', 'password', 'saas', 'memory', 'caller-fields']) {
     const f = fixture(api); if (kind === 'inactive') f.user.isActive = false; if (kind === 'member') f.member.isActive = false;
-    if (kind === 'password') f.user.mustChangePassword = true; if (kind === 'saas') f.user.isSaasAdmin = true; if (kind === 'memory') f.mysql = false;
+    if (kind === 'password') f.user.mustChangePassword = true; if (kind === 'saas') f.user.isSaasAdmin = true; if (kind === 'memory') f.postgres = false;
     if (kind === 'caller-fields') f.principal.actor = 'administrator';
     if (['memory', 'caller-fields'].includes(kind)) await assert.rejects(() => f.read()); else assert.equal(await f.read(), undefined, kind);
   }
@@ -111,6 +112,6 @@ test('original current identity, cancellation and metadata revisions remain inde
   assert.equal(await disabledReader.current(f.input, f.principal, f.tx, signal()), undefined); assert.equal(f.queries.length, disabledBefore);
   const controller = new AbortController(); controller.abort(); const before = f.queries.length;
   await assert.rejects(() => f.reader.current(f.input, f.principal, f.tx, controller.signal)); assert.equal(f.queries.length, before);
-  const ddl = fs.readFileSync(path.join(root, 'packages/mcp-server/mysql-oauth-schema.sql'), 'utf8').split('-- Original current consent review policy')[1].split('-- Original platform review drafts')[0];
-  assert.equal((ddl.match(/ENGINE=InnoDB/g) || []).length, 3); assert.equal((ddl.match(/ON DELETE RESTRICT/g) || []).length, 1); assert.match(ddl, /UNIQUE KEY mcp_oauth_subject_binding_unique/);
+  const ddl = normalizePostgresFixtureSql([fs.readFileSync(path.join(root, 'packages/mcp-server/postgres-oauth-schema.sql'), 'utf8')]).split('-- Original current consent review policy')[1].split('-- Original platform review drafts')[0];
+  assert.equal((ddl.match(/CREATE TABLE /g) || []).length, 3); assert.equal((ddl.match(/ON DELETE RESTRICT/g) || []).length, 1); assert.match(ddl, /CONSTRAINT mcp_oauth_subject_binding_unique UNIQUE/);
 });

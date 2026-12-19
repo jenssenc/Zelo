@@ -79,7 +79,7 @@ function stored(raw: unknown, key: string): Association {
   return Object.freeze({ target, owner: subject, binding });
 }
 
-/** Publish/read original associations; requires provisioned InnoDB structure.
+/** Publish/read original associations; requires provisioned PostgreSQL 17 structure.
  * @param authority - actual existing-goal/current-policy/audit owner, no defaults.
  * @param subjects - original callback-local current grant/Guard subject reader.
  * @returns native publishIn and input-aware target source. Publish is NOT commit;
@@ -94,7 +94,7 @@ export function createPrismaMcpReadBindings<Native extends OAuthSqlTransaction, 
     live(s);
     // Original writer may already own its goal fence. Never wait for a binding
     // held by a reader waiting for that goal; NOWAIT fails/rolls back, no retry.
-    const rows = await native.$queryRaw<unknown[]>`SELECT bindingKey, goalId, grantId, grantRevision, userId, tenantId, workspaceId, toolName, inputHash, recordHash, recordJson FROM mcp_read_target_bindings WHERE bindingKey = ${key} FOR UPDATE NOWAIT`;
+    const rows = await native.$queryRaw<unknown[]>`SELECT "bindingKey", "goalId", "grantId", "grantRevision", "userId", "tenantId", "workspaceId", "toolName", "inputHash", "recordHash", "recordJson" FROM "mcp_read_target_bindings" WHERE "bindingKey" = ${key} FOR UPDATE NOWAIT`;
     live(s); if (!Array.isArray(rows) || rows.length > 1) throw fail();
     return rows.length ? stored(rows[0], key) : undefined;
   };
@@ -108,7 +108,7 @@ export function createPrismaMcpReadBindings<Native extends OAuthSqlTransaction, 
         const existing = await read(native, key, s);
         if (existing) { if (!isDeepStrictEqual(existing, expected)) throw fail(); continue; }
         const captured = captureMcpReadInput(expected), text = JSON.stringify(captured.input), o = owner(before.owner);
-        const count = await native.$executeRaw`INSERT INTO mcp_read_target_bindings (bindingKey, goalId, grantId, grantRevision, userId, tenantId, workspaceId, toolName, inputHash, recordHash, recordJson) VALUES (${key}, ${goalId}, ${o.grantId}, ${o.grantRevision}, ${o.userId}, ${o.tenantId}, ${o.workspaceId}, ${binding.toolName}, ${binding.inputHash}, ${captured.inputHash}, ${text})`;
+        const count = await native.$executeRaw`INSERT INTO "mcp_read_target_bindings" ("bindingKey", "goalId", "grantId", "grantRevision", "userId", "tenantId", "workspaceId", "toolName", "inputHash", "recordHash", "recordJson") VALUES (${key}, ${goalId}, ${o.grantId}, ${o.grantRevision}, ${o.userId}, ${o.tenantId}, ${o.workspaceId}, ${binding.toolName}, ${binding.inputHash}, ${captured.inputHash}, CAST(${text} AS JSONB))`;
         live(s); if (count !== 1) throw fail(); added.push(key);
       }
       if (added.length) { await audit(goalId, Object.freeze(added), native, s); live(s); }

@@ -35,11 +35,11 @@ export function createPrismaMcpReadGoalSettlement<Native extends OAuthSqlTransac
     live();
     if (!isDeepStrictEqual(goal, await readGoal(goal.target.goalId, native, signal))) throw fail(); live();
     const budgetRows = async () => {
-      live(); const rows = snapshotJson(await native.$queryRaw<unknown[]>`SELECT goalId, grantId, bindingHash, recordJson, revision, consumedCalls, consumedActiveMs, reservedActiveMs, concurrentReads FROM mcp_read_goal_budgets WHERE goalId = ${goal.target.goalId} FOR UPDATE NOWAIT`, limits);
+      live(); const rows = snapshotJson(await native.$queryRaw<unknown[]>`SELECT "goalId", "grantId", "bindingHash", "recordJson", "revision", "consumedCalls", "consumedActiveMs", "reservedActiveMs", "concurrentReads" FROM "mcp_read_goal_budgets" WHERE "goalId" = ${goal.target.goalId} FOR UPDATE NOWAIT`, limits);
       live(); if (!Array.isArray(rows) || rows.length > 1) throw fail(); return rows;
     };
     const callRows = async () => {
-      live(); const rows = snapshotJson(await native.$queryRaw<unknown[]>`SELECT callId, goalId, grantId, callBindingHash, recordJson, state, activeMs FROM mcp_read_calls FORCE INDEX (mcp_read_calls_goal) WHERE goalId = ${goal.target.goalId} ORDER BY callId LIMIT 21 FOR UPDATE NOWAIT`, limits);
+      live(); const rows = snapshotJson(await native.$queryRaw<unknown[]>`SELECT "callId", "goalId", "grantId", "callBindingHash", "recordJson", "state", "activeMs" FROM "mcp_read_calls"  WHERE "goalId" = ${goal.target.goalId} ORDER BY "callId" LIMIT 21 FOR UPDATE NOWAIT`, limits);
       live(); if (!Array.isArray(rows) || rows.length > 20) throw fail(); return rows;
     };
     const budgets = await budgetRows(), calls = await callRows();

@@ -1,4 +1,5 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Admission CAS sources/ESM with explicit SQL and original-management substitutes.
  * No real management Guard, DB, migration, consent or business publication. */
 const assert = require('node:assert/strict'), { test, after } = require('node:test');
@@ -125,7 +126,7 @@ function fixture(api) {
     assert.deepEqual(options, { isolationLevel: 'Serializable', maxWait: 2500, timeout: 5000 });
     const previous = f.tail; let release; f.tail = new Promise(resolve => { release = resolve; }); await previous;
     f.transactions++; const working = structuredClone(f.state), audit = [];
-    const text = (parts, values) => { const sql = parts.join('?').replace(/\s+/g, ' ').trim(); f.calls.push({ sql, values: structuredClone(values) }); return sql; };
+    const text = (parts, values) => { const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim(); f.calls.push({ sql, values: structuredClone(values) }); return sql; };
     const tx = {
       async $queryRaw(parts, ...values) {
         const sql = text(parts, values); assert.match(sql, /FOR UPDATE$/);
@@ -180,7 +181,7 @@ test('admission CAS writes are consumed by the same capture validator and curren
   // Extend only the explicit SQL fixture's grant SELECT, not production authority.
   f.database.$transaction = async (callback, options) => originalDatabase.call(f.database, async tx => {
     const originalQuery = tx.$queryRaw.bind(tx);
-    tx.$queryRaw = async (parts, ...values) => parts.join('?').includes('FROM mcp_oauth_grants')
+    tx.$queryRaw = async (parts, ...values) => normalizePostgresFixtureSql(parts).includes('FROM mcp_oauth_grants')
       ? [{ id: grant.id, subject: grant.subject, userId: grant.userId, clientId: grant.clientId, resource, tenantId: grant.tenantId, workspaceId: grant.workspaceId, recordJson: JSON.stringify(grant) }]
       : originalQuery(parts, ...values);
     return callback(tx);
@@ -247,6 +248,6 @@ test('unknown commit, cancellation and audit/scope failures preserve original-ke
     authorize: async () => ({ actorId: 'platform-admin', get kind() { getters++; return 'platform'; } }), audit: corrupt.management.audit,
   });
   await assert.rejects(() => noAccessorManager.save(command('accessor-authority'), signal()), safeFailure); assert.equal(getters, 0);
-  const ddl = fs.readFileSync(path.join(root, 'packages/mcp-server/mysql-oauth-schema.sql'), 'utf8').split('-- Admission management original-operation receipts')[1].split('-- Completed original Web consent')[0];
-  assert.equal((ddl.match(/ENGINE=InnoDB/g) || []).length, 1); assert.equal((ddl.match(/ON DELETE RESTRICT/g) || []).length, 2);
+  const ddl = normalizePostgresFixtureSql([fs.readFileSync(path.join(root, 'packages/mcp-server/postgres-oauth-schema.sql'), 'utf8')]).split('-- Admission management original-operation receipts')[1].split('-- Completed original Web consent')[0];
+  assert.equal((ddl.match(/CREATE TABLE /g) || []).length, 1); assert.equal((ddl.match(/ON DELETE RESTRICT/g) || []).length, 2);
 });

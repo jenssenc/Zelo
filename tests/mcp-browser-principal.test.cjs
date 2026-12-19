@@ -1,4 +1,5 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Actual original Web signature/session/Platform readers and browser bridge.
  * Original session/role SQL and framework are explicit offline fixtures; no real
  * Web login, MFA/CSRF/consent page, DB locks/DI or OAuth grant publication. */
@@ -13,7 +14,7 @@ function fixture() {
   f.session = { id: 'original-browser-session', userId: f.user.id, currentWorkspaceId: f.workspace.id, audience: 'operator', expiresAt: new Date((now + 1800) * 1000), revokedAt: null };
   f.payload = { sub: f.user.id, tid: f.user.tenantId, sid: f.session.id, wid: f.workspace.id, aud: 'operator', iat: now, exp: now + 900 };
   f.sql = []; f.sessionReads = 0; f.sessionHook = undefined;
-  f.tx.$queryRaw = async (parts, ...values) => { const sql = parts.join('?').replace(/\s+/g, ' ').trim();
+  f.tx.$queryRaw = async (parts, ...values) => { const sql = normalizePostgresFixtureSql(parts).replace(/\s+/g, ' ').trim();
     assert.equal(sql, 'SELECT id FROM auth_sessions WHERE id = ? FOR UPDATE'); assert.deepEqual(values, [f.payload.sid]); f.sql.push({ sql, values }); return [{ id: f.session.id }]; };
   f.tx.authSession = { findFirst: async query => { f.sessionReads++; assert.equal(query.where.id, f.payload.sid); assert.equal(query.where.revokedAt, null);
     assert.ok(query.where.expiresAt.gt instanceof Date); let row = f.session.revokedAt === null && f.session.expiresAt > new Date() ? structuredClone(f.session) : null;
@@ -65,7 +66,7 @@ test('revoked/expired session, inactive member, password obligation, platform ac
     if (kind === 'inactive-member') f.member.isActive = false;
     if (kind === 'password') f.user.mustChangePassword = true;
     if (kind === 'saas') f.user.isSaasAdmin = true;
-    if (kind === 'memory') f.mysql = false;
+    if (kind === 'memory') f.postgres = false;
     if (kind === 'wrong-audience') f.session.audience = 'staff';
     if (kind === 'missing-space') f.session.currentWorkspaceId = null;
     if (kind === 'missing-native') delete f.tx.authSession;

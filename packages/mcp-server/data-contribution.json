@@ -2,32 +2,37 @@
   "formatVersion": 1,
   "capabilityId": "mcp",
   "owner": "platform-capability:mcp",
-  "provider": "mysql",
+  "provider": "postgresql",
   "sql": [
     {
-      "file": "mysql-oauth-schema.sql",
-      "sha256": "aa8f6004c1be402bd6adeda56bba9275d820cfdea43d52483429e684b5ddded4",
+      "file": "postgres-oauth-schema.sql",
+      "sha256": "0891133953a74112ca9b3e3d3dac283c3b036f0003103e7e391798889f2c2e01",
       "requires": []
     },
     {
-      "file": "mysql-read-budget-schema.sql",
-      "sha256": "c54ba21bd473f90c3be26761a60421af3fb2f6fc4f56f4edc9f2ab7bc73ef802",
+      "file": "postgres-read-budget-schema.sql",
+      "sha256": "65ac3199a473080185c58011b0b9e0e3c4d35662bf0eba97be672b261efe9719",
       "requires": []
     },
     {
-      "file": "mysql-catalog-goal-schema.sql",
-      "sha256": "f2069c89c85257af8077df64335623d30f97516f131fe58a6089b18832045082",
-      "requires": ["mysql-oauth-schema.sql", "mysql-read-budget-schema.sql"]
+      "file": "postgres-catalog-goal-schema.sql",
+      "sha256": "9664dd183cd0d8a29d9b6a14ececb6f56905eabfbf5c9e0477124ae9bc440231",
+      "requires": [
+        "postgres-oauth-schema.sql",
+        "postgres-read-budget-schema.sql"
+      ]
     },
     {
-      "file": "mysql-catalog-goal-intent-schema.sql",
-      "sha256": "db0011329f63a56f0fe199687925323a283b5de211065a60f1f1b0c06db49b57",
+      "file": "postgres-catalog-goal-intent-schema.sql",
+      "sha256": "5b332c9aa7fd8825e5dc33787176b82eca9b5856f5ed2a10287c89910cc08d7d",
       "requires": []
     },
     {
-      "file": "mysql-catalog-goal-adoption-schema.sql",
-      "sha256": "1b3e6d471224bf49c77da04d6970829634979cc340786907f1348e2ec098e929",
-      "requires": ["mysql-catalog-goal-intent-schema.sql"]
+      "file": "postgres-catalog-goal-adoption-schema.sql",
+      "sha256": "db3c64f1ff91b9ed6472709d37ed6e724328b99c678b8e6eca2f7caca9920294",
+      "requires": [
+        "postgres-catalog-goal-intent-schema.sql"
+      ]
     }
   ]
 }

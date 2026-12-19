@@ -1,4 +1,5 @@
 "use strict";
+const { normalizePostgresFixtureSql } = require('./helpers/mcp-native-sql.cjs');
 /** Concrete SQL adapter and original OAuth services, with an explicit in-process
  * SQL transaction substitute. No database, listener, env file or shared rebuild. */
 const assert = require("node:assert/strict");
@@ -36,7 +37,7 @@ installed.resolve("@modelcontextprotocol/server");
 const temporaryRoot = path.join(root, "output/.tmp");
 const owner = path.basename(process.argv[1] || "mcp-tests").replace(/[^A-Za-z0-9._-]/gu, "_");
 const outputParent = path.resolve(process.env.MCP_TEST_OUTPUT_ROOT || path.join(temporaryRoot, `mcp-test-toolchain-${process.pid}`));
-const outputDirectory = path.join(outputParent, `mysql-store-${owner}-${process.pid}`);
+const outputDirectory = path.join(outputParent, `postgres-store-${owner}-${process.pid}`);
 let ownsOutput = false;
 function within(directory, file) {
   const relative = path.relative(directory, file);
@@ -165,14 +166,14 @@ function sqlFixture() {
     const working = structuredClone(fixture.state), audits = [];
     const statement = (parts, values) => {
       assert.ok(Array.isArray(parts.raw));
-      const text = parts.join("?").replace(/\s+/g, " ");
+      const text = normalizePostgresFixtureSql(parts).replace(/"([A-Za-z_][A-Za-z0-9_]*)"/g, "$1").replace(/CAST\((\?) AS JSONB\)/g, "$1").replace(/\s+/g, " ");
       fixture.calls.push({ text, values: structuredClone(values) }); return text;
     };
     const native = {
       async $queryRaw(parts, ...values) {
         const text = statement(parts, values);
         if (text.includes('FROM client_api_rate_buckets')) {
-          assert.match(text,/WHERE scopeKey = \? AND bucketStart = \? LIMIT 1 FOR UPDATE$/);
+          assert.match(text,/WHERE scopeKey = \? AND bucketStart = \(CAST\(\? AS TIMESTAMPTZ\) AT TIME ZONE 'UTC'\) LIMIT 1 FOR UPDATE$/);
           if (fixture.missingTrafficSchema) throw Error('explicit missing original rate table');
           const row=working.trafficBuckets[values[0]+'|'+values[1].getTime()];
           return fixture.badTrafficRow ? [] : row ? [{ count:row.count }] : [];
@@ -182,22 +183,22 @@ function sqlFixture() {
           const row = text.includes('WHERE ownerKey') ? working.catalogGoals[values[0]] : Object.values(working.catalogGoals).find(row => row.goalId === values[0]);
           return row ? [structuredClone(row)] : [];
         }
-        if (text.includes('FROM mcp_oauth_grants FORCE INDEX')) {
+        if (text.includes('FROM mcp_oauth_grants WHERE userId')) {
           return Object.values(working.ownerGrants).filter(row => row.userId === values[0] && row.tenantId === values[1] && row.workspaceId === values[2])
             .sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).slice(0,51).map(({ id }) => ({ id }));
         }
         if (text.includes('FROM mcp_read_')) {
-          if (text.includes('FROM mcp_read_calls FORCE INDEX')) {
-            assert.match(text, /FORCE INDEX \(mcp_read_calls_goal\) WHERE goalId = \? ORDER BY callId LIMIT 21 FOR UPDATE NOWAIT$/);
+          if (text.includes('FROM mcp_read_calls WHERE goalId')) {
+            assert.match(text, /WHERE goalId = \? ORDER BY callId LIMIT 21 FOR UPDATE NOWAIT$/);
             if (fixture.settlementBusy) throw Error('explicit original call-set busy');
             const rows=Object.values(working.readCalls).filter(row=>row.goalId===values[0]).sort((a,b)=>a.callId<b.callId?-1:a.callId>b.callId?1:0).slice(0,21).map(row=>structuredClone(row));
             return fixture.settlementHook ? fixture.settlementHook(rows) : rows;
           }
-          if (text.includes('FROM mcp_read_target_bindings FORCE INDEX')) {
+          if (text.includes('FROM mcp_read_target_bindings WHERE userId')) {
             const rows = Object.values(working.readBindings).filter(row => row.userId === values[0] && row.tenantId === values[1] && row.workspaceId === values[2]);
             return rows.slice(0,1).map(row => ({ bindingKey: row.bindingKey }));
           }
-          if (text.includes('FROM mcp_read_goal_budgets FORCE INDEX')) {
+          if (text.includes('FROM mcp_read_goal_budgets WHERE grantId')) {
             return Object.values(working.budgets).filter(row => row.grantId === values[0]).slice(0,1).map(row => ({ goalId: row.goalId }));
           }
           if (text.includes('FROM mcp_read_target_bindings')) {
@@ -222,7 +223,7 @@ function sqlFixture() {
         if (text.startsWith('INSERT INTO client_api_rate_buckets')) {
           if (fixture.missingTrafficSchema) throw Error('explicit missing original rate table');
           const key=values[1]+'|'+values[2].getTime(),old=working.trafficBuckets[key];
-          working.trafficBuckets[key]={ scopeKey:values[1],bucketStart:values[2],count:(old?.count ?? 0)+1 };return old ? 2 : 1;
+          working.trafficBuckets[key]={ scopeKey:values[1],bucketStart:values[2],count:(old?.count ?? 0)+1 };return 1;
         }
         if (text.includes('mcp_read_')) {
           if (fixture.zeroCas) return 0;
@@ -258,10 +259,10 @@ function sqlFixture() {
           if (table === "codes") {
             if (Object.values(working.codes).some(row => row.authorizationId === values[1])) throw new Error("synthetic unique authorization");
             row = { digest: values[0], authorizationId: values[1], recordJson: values[2], consumedFamilyId: null };
-          } else if (table === "families") row = { recordJson: values[1], revoked: 0 };
+          } else if (table === "families") row = { recordJson: values[1], revoked: false };
           else {
             assert.ok(working.families[values[1]], "synthetic family FK");
-            row = { familyId: values[1], recordJson: values[2], ...(table === "refresh" ? { used: 0 } : {}) };
+            row = { familyId: values[1], recordJson: values[2], ...(table === "refresh" ? { used: false } : {}) };
           }
           working[table][key] = row; return 1;
         }
@@ -274,8 +275,8 @@ function sqlFixture() {
           row.consumedFamilyId = values[0]; return 1;
         }
         const table = text.includes("SET used") ? "refresh" : "families", field = table === "refresh" ? "used" : "revoked";
-        const row = working[table][values[0]]; if (!row || row[field] !== 0) return 0;
-        row[field] = 1; return 1;
+        const row = working[table][values[0]]; if (!row || row[field] !== false) return 0;
+        row[field] = true; return 1;
       },
     };
     native.operationLog = {
@@ -345,9 +346,9 @@ test('fixed goal policy ports preserve original hashes and reject cross-purpose 
   assert.throws(() => api.captureOriginalCatalogGoalAdoption(adoption, foreignGoalPolicy));
   const { userId, tenantId, workspaceId } = owner, adoptionAudit = { admitted: async () => {}, adopted: async () => {} };
   const adoptionSql = { async $queryRaw(parts) {
-    if (parts[0].includes('FROM mcp_catalog_goal_history')) return [{ goalId: goal.target.goalId, ownerKey: goal.ownerKey,
+    if (normalizePostgresFixtureSql(parts).includes('FROM mcp_catalog_goal_history')) return [{ goalId: goal.target.goalId, ownerKey: goal.ownerKey,
       recordHash, adoptionId: adoption.id, adoptionHash: adoption.recordHash, recordJson: JSON.stringify(goal) }];
-    assert.match(parts[0], /FROM mcp_catalog_goal_adoptions/);
+    assert.match(normalizePostgresFixtureSql(parts), /FROM mcp_catalog_goal_adoptions/);
     return [{ userId, tenantId, workspaceId, id: adoption.id, ownerKey: goal.ownerKey, operationKey,
       oldGoalId: goal.target.goalId, newGoalId: nextGoal.target.goalId, intentRecordHash: adoption.intentRecordHash,
       recordHash: adoption.recordHash, recordJson: JSON.stringify(adoption) }];
@@ -471,17 +472,17 @@ test("original code issuance and token rotation consume the concrete SQL store w
   const rotated = await other.refresh({ clientId: "client", clientRevision: 1, resource, refreshToken: token.refresh_token }, signal());
   assert.notEqual(rotated.refresh_token, token.refresh_token);
   await assert.rejects(() => service.refresh({ clientId: "client", clientRevision: 1, resource, refreshToken: token.refresh_token }, signal()), error => error.code === "invalid_grant");
-  assert.ok(Object.values(f.state.families).every(row => row.revoked === 1));
+  assert.ok(Object.values(f.state.families).every(row => row.revoked === true));
   await assert.rejects(() => verifier.verifyAccessToken(token.access_token)); await assert.rejects(() => verifier.verifyAccessToken(rotated.access_token));
   await service.revoke({ clientId: "client", clientRevision: 1, token: rotated.refresh_token }, signal());
   const persisted = JSON.stringify({ state: f.state, audits: f.audits });
   for (const credential of [outcome.code, token.access_token, token.refresh_token, rotated.access_token, rotated.refresh_token]) assert.ok(!persisted.includes(credential));
   for (const call of f.calls.filter(call => call.text.startsWith("SELECT"))) assert.match(call.text, / FOR UPDATE$/);
-  const ddl = fs.readFileSync(path.join(root, "packages/mcp-server/mysql-oauth-schema.sql"), "utf8");
-  assert.match(ddl, /UNIQUE KEY mcp_oauth_code_authorization \(authorizationId\)/); assert.match(ddl, /UNIQUE KEY mcp_oauth_code_family \(consumedFamilyId\)/);
+  const ddl = normalizePostgresFixtureSql([fs.readFileSync(path.join(root, "packages/mcp-server/postgres-oauth-schema.sql"), "utf8")]);
+  assert.match(ddl, /CONSTRAINT mcp_oauth_code_authorization UNIQUE \(authorizationId\)/); assert.match(ddl, /CONSTRAINT mcp_oauth_code_family UNIQUE \(consumedFamilyId\)/);
   // Count the original token-store tables, not later independent AS projections.
   const tokenDdl = ddl.split("-- Current public-client AS projection")[0];
-  assert.equal((tokenDdl.match(/ENGINE=InnoDB/g) || []).length, 4); assert.equal((tokenDdl.match(/ON DELETE RESTRICT/g) || []).length, 3);
+  assert.equal((tokenDdl.match(/CREATE TABLE /g) || []).length, 4); assert.equal((tokenDdl.match(/ON DELETE RESTRICT/g) || []).length, 3);
 });
 
 test("two SQL-store instances preserve original code and refresh reuse containment in the explicit transaction substitute", async () => {
@@ -499,7 +500,7 @@ test("two SQL-store instances preserve original code and refresh reuse containme
       : service.refresh({ clientId: "client", clientRevision: 1, resource, refreshToken: before.refresh_token }, signal())));
     assert.equal(outcomes.filter(result => result.status === "fulfilled").length, 1);
     const rejected = outcomes.find(result => result.status === "rejected"); assert.equal(rejected.reason.code, "invalid_grant");
-    assert.equal(Object.keys(f.state.families).length, 1); assert.ok(Object.values(f.state.families).every(row => row.revoked === 1));
+    assert.equal(Object.keys(f.state.families).length, 1); assert.ok(Object.values(f.state.families).every(row => row.revoked === true));
     const verifier = api.createPersistentOAuthResourceVerifier(v.config, stores[0], { current: async () => structuredClone(v.grant) });
     await assert.rejects(() => verifier.verifyAccessToken(outcomes.find(result => result.status === "fulfilled").value.access_token));
     if (before) await assert.rejects(() => verifier.verifyAccessToken(before.access_token));
@@ -633,8 +634,8 @@ test("MCP original goal/read bindings publish atomically and resolve only curren
   await many.publish(); assert.equal(Object.keys(many.f.state.readBindings).length, 21); assert.deepEqual(many.f.state.budgets, {}, 'metadata batch size is not the 20-call quota');
   assert.throws(() => api.createPrismaMcpReadBindings({ ...p.authority, locate: undefined }, p.subjects));
   assert.throws(() => api.createPrismaMcpReadBindings(p.authority));
-  const ddl = fs.readFileSync(path.join(root, 'packages/mcp-server/mysql-read-budget-schema.sql'), 'utf8');
-  assert.match(ddl, /UNIQUE KEY mcp_read_binding_invocation \(goalId, grantId, toolName, inputHash\)/);
+  const ddl = normalizePostgresFixtureSql([fs.readFileSync(path.join(root, 'packages/mcp-server/postgres-read-budget-schema.sql'), 'utf8')]);
+  assert.match(ddl, /CONSTRAINT mcp_read_binding_invocation UNIQUE \(goalId, grantId, toolName, inputHash\)/);
 });
 
 test('fixed original MCP traffic classes use shared Native buckets without caller human exemptions', async()=>{
@@ -833,6 +834,6 @@ test("MCP read SQL budget preserves original target limits and unknown holds acr
   assert.equal(bounded.state.budgets[target.goalId].concurrentReads, 1);
   assert.equal(bounded.state.budgets[target.goalId].reservedActiveMs, 250);
   assert.equal(Object.values(bounded.state.readCalls).filter(row => row.state === 'unknown').length, 1);
-  const ddl = fs.readFileSync(path.join(root, 'packages/mcp-server/mysql-read-budget-schema.sql'), 'utf8');
+  const ddl = normalizePostgresFixtureSql([fs.readFileSync(path.join(root, 'packages/mcp-server/postgres-read-budget-schema.sql'), 'utf8')]);
   assert.match(ddl, /PRIMARY KEY \(goalId\)/); assert.match(ddl, /PRIMARY KEY \(callId\)/); assert.match(ddl, /ON DELETE RESTRICT/);
 });

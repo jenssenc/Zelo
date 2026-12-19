@@ -35,7 +35,7 @@ on:
           - disabled
           - public-retention
       mcp_mode:
-        description: MCP 显式选择，须有同组合 23 条原迁移与能力证明
+        description: MCP 显式选择，须有同组合 PG17 原迁移与能力证明
         type: choice
         default: disabled
         options:
@@ -166,6 +166,10 @@ jobs:
           assert.ok(['https://github.com/JinPen-G/nativark-rental-core', 'https://github.com/JinPen-G/Zelo-rental-core'].includes(rentalSource.repository));
           assert.equal(platformSource.commit, env.ZELO_COMMIT);
           assert.equal(rentalSource.commit, env.RENTAL_COMMIT);
+          for (const [archive, schema] of [[platform, 'apps/platform-api/prisma/schema.prisma'], [rental, 'prisma/schema.prisma']]) {
+            const provider = /datasource\s+\w+\s*\{[\s\S]*?\bprovider\s*=\s*"([^"]+)"/u.exec(entry(archive, schema))?.[1];
+            assert.equal(provider, 'postgresql', '正式候选须为 PG17 数据源，跨引擎不得原地 migrate deploy');
+          }
           // CORE_GUIDE only selects a candidate; the packager still verifies every rebuilt archive byte.
           const origins = [...entry(rental, 'CORE_GUIDE.md').matchAll(/^本指南来自\[固定底座接入手册\]\((https:\/\/github\.com\/[^/\s]+\/[^/\s]+)\/blob\/([a-f0-9]{40})\/packages\/core-contracts\/README\.md\)和同版本正式契约。Core来源为\[固定提交\]\((https:\/\/github\.com\/[^/\s]+\/[^/\s]+)\/commit\/([a-f0-9]{40})\)。$/gmu)];
           assert.equal(origins.length, 1, '标准包须声明唯一的固定构建来源');
@@ -199,7 +203,7 @@ jobs:
           set -euo pipefail
           task="$GITHUB_WORKSPACE/$TASK_DIR"
           mkdir "$task/offline"
-          export DATABASE_URL=mysql://offline:offline@127.0.0.1:1/rental_os_offline
+          export DATABASE_URL=postgresql://offline:offline@127.0.0.1:1/rental_os_offline?schema=public
           export AI_OFFLINE_WRITE_ROOT="$task" AI_OFFLINE_AUDIT="$task/offline/audit.log"
           export TEMP="$task/offline" TMP="$task/offline" TMPDIR="$task/offline" XDG_CACHE_HOME="$task/offline"
           selection=(--ai "${AI_MODE:-disabled}" --mcp "${MCP_MODE:-disabled}")
