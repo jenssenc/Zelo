@@ -2,7 +2,9 @@
 
 当前 PG17 宿主保留固定 `f44b26d6754d1096882dde7209b57cf302bfe49d` 多 Core 装配，并纳入 CRM 收口 `ef1ca69935c900fb6fda6a5ebfb4231b47623a5e` 的 `0.16.0` 业务。迁移沿 [CRM PG17 基线](../../packages/crm-core/README.md)，不采用后续未收口检查点。
 
-[公共事实适配](src/crm-platform-data.ts)供给 Core [事务窄端口](../../packages/crm-core/src/platform-data-port.ts)，复用原 Auth 数据、成员分配、自动化/协作账及同一事务；缺注入拒绝执行。业务 SQL 无固定 Schema 前缀，独立池/远程复权由宿主替换，不在 Core 新建身份或审计账。
+[公共事实适配](src/crm-platform-data.ts)供给 Core [事务窄端口](../../packages/crm-core/src/platform-data-port.ts)。默认 L1 来源复用原 Native、Auth 数据、成员分配和自动化/协作账；`createCrmPlatformData(factory)` 可由宿主注入固定版本的 `PlatformFactBridge`，独立平台池或远程来源登记 `createCrmPlatformFactHandlers` 的固定处理器。桥接只传 fact 与普通 JSON 参数，原执行游标和 ID 片段先在宿主解码，不远传 SQL 或函数。
+
+执行列表先按原状态、委托和双游标读取平台候选，再从 Core 本地核当前客户归属、合并及归档条件，过滤后继续扫描补足原分页。共享成员、事件保留、触达待核及移除计数也分别读取本地业务和平台事实，跨界组合释放前复核本地范围及平台版本/摘要；缺源、断线或漂移拒绝结果。业务 SQL 无固定 Schema 前缀，原身份、业务规则与审计仍走正式入口。[固定读口与故障回归](test/platform-data-bridge.test.cjs)不代替独立宿主的实际装配和执行租约验收。
 
 原公共部署准入读取也经该事务端口调用正式 `createPostgresCoreDeploymentAdmission`，避免在 Core 的独立 Schema 中查找公共事实。目标更新沿同源合同改为 `POST /cores/crm/agent/goals/:goalId/update`，修正与查询路由的政策重叠；本域 Controller/OpenAPI/页面已同步，原管理权、修订及操作键不变。该路径用于尚未发布的 PG 组合。
 

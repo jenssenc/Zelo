@@ -7,6 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./platform-bridge": { "types": "./dist/platform-bridge.d.ts", "default": "./dist/platform-bridge.js" },
     "./client-access": { "types": "./dist/platform-client-core-http-access.d.ts", "default": "./dist/platform-client-core-http-access.js" },
     ".": {
       "types": "./dist/index.d.ts",
@@ -151,6 +152,7 @@
   },
   "typesVersions": {
     "*": {
+      "platform-bridge": ["dist/platform-bridge.d.ts"],
       "client-access": ["dist/platform-client-core-http-access.d.ts"],
       "access": [
         "dist/platform-core-access.d.ts"

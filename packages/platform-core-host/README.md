@@ -163,3 +163,19 @@ SaaS 管理员沿原 operator 会话及 `system:tenant:manage` 权限，在“Co
 纯 PostgreSQL 数据计划从 `@rental-os/platform-core-host/postgres-structure` 与 `@rental-os/platform-core-host/postgres-physical` 消费结构解析和物理读取，两个窄出口直接对应原实现，类型与运行时出口保持同版本。[结构解析](src/postgres-structure.ts) · [物理读取](src/postgres-physical.ts)
 
 本包已有类型、实际Nest容器、明确离线SQL下的授权/成员/绑定/收据与停用恢复证据。真实数据库、选中Core业务HTTP/页面、安装升级和完整独立接手尚未验收。
+
+## 分池平台事实与短时执行租约
+
+`@rental-os/platform-core-host/platform-bridge` 提供同协议的 `createInProcessPlatformBridge` 与 `createRemotePlatformBridge`。平台事实只能调用已登记、带版本与摘要的固定读口，不能传 SQL 或把 Core 事务句柄交给平台。节点 RPC 核 HMAC、原访问证明与持久 nonce；服务端通过 `createPlatformBridgeEndpoint` 和 `createPlatformBridgeHttpHandler` 显式挂载，默认不启动监听器。超时、断线、坏签名与来源缺失明确拒绝或保持 `unknown`，不自动换键或重发。[协议与出口](src/platform-bridge.ts) · [平台原事实](src/platform-bridge-data.ts)
+
+租约请求必须包含 `principalKind`、`audience` 与稳定 `itemKey`，原操作、项目、目标版本、对象范围和 `payloadHash` 都进入 `requestSha256`。单项显式取 `default`；协作沿来源 Outbox 的对象或 `mappingId:stepId` 项目键。平台租约与 Core 原操作水位按同一 `operationId + itemKey` 分项保存，使同操作的多 Mapping 可投向同一目标 Core；重复或恢复仍使用原项目，不换键重做。内部员工沿原 `PlatformPrincipalAuthority`；客户、企业成员和供应商可装配 `createPlatformBridgeClientAuthority`，沿原客户 Auth/Principal 核本人、角色和绑定，不要求员工 assignment。服务身份/Webhook 通过 `createPlatformBridgeServiceAuthority` 使用原 `withCredential` 或显式原持久连接；自动化通过 `createPlatformBridgeAutomationAuthority` 使用原 opaque 委托及已保存 invocation。机器与自动化不会创建 User 或人类会话。缺原凭据、调用、权限、开通、版本或绑定均拒绝；其他认证分面须显式装配原权威，不能降级冒用员工。[主体参加者](src/platform-bridge-authorities.ts)
+
+`createPlatformIsolatedCoreExecution` 在开启 Core 业务事务前签发默认 5 秒、至多 30 秒的 Ed25519 租约，并调用 `PlatformLocalLeaseVerifier.prepare`。Core 事务只执行本地验签、`clock_timestamp()` 有效期、主体 `authorityEpoch`、范围 `bindingRevision` 与原操作 `fencingToken` 水位检查，同时保存本 Core 业务、原 operations 收据与 Outbox。持有 Core 行锁和事务池连接期间不调用同步平台 RPC。撤权后的新请求无法取得租约；已签发的在途请求可在极短窗口内完成或进入 `unknown`，不承诺跨库行锁式即时线性化。[独立执行接点](src/platform-isolated-execution.ts) · [本地水位](src/platform-local-leases.ts)
+
+平台租约与重放表由固定摘要的 [可选迁移材料](migrations/001-platform-bridge.sql) 提供，`readPlatformBridgeMigration` 和 `createPlatformBridgeDataPlan` 核原字节与物理结构。各 Core 使用 `postgresCoreLeaseWatermarkMigration(coreId)` 生成本 Core 的三张控制水位表，随其迁移和部署锁显式安装；这些表没有平台物理外键，标识符有界。请求期不自动建表，不在连接池中使用会话级状态。平台签名私钥只归平台，Core 仅持已配置的验证公钥；材料和水位缺失时拒绝执行。
+
+过期租约只在 `observeCoreLeaseOriginalForRenewal` 从可信 Core 原结果读口核实未落库、数据库确认过期且旧 writer 已受围栏约束后续签。平台释放事务再读取 Core 负观察，之后重新复权并 CAS 同一 `operationId`/`itemKey`/`requestSha256`，递增 `fencingToken`；不能使用另一项目的负证明。首次未 prepare 就过期也可沿同键恢复；已有收据、忙锁、缺表、恢复未就绪或不完整观察保持原结果核对，不把 TTL、空数组或断线作为重做许可。
+
+协作目标在 Core 事务前重新读取当前 Mapping 与委托人权限；事件中的旧映射只定位。租约绑定当前来源摘要、`eventId` 与 `stepId`，目标事务本地检查后读取或保存原收据。原收据必须匹配来源 Outbox 的完整键，包含 `itemKey`；上下文在持锁前后保持同一摘要。源 Core 本地提交仍显示待投递，目标断线或结果不明只核原操作。[协作桥接](src/platform-collaboration-bridge.ts) · [原收据读取](src/platform-original-receipt.ts)
+
+[协议回归](test/platform-bridge.test.cjs)、[主体原权威回归](test/platform-bridge-authorities.test.cjs)、[本地租约回归](test/platform-local-leases.test.cjs)、[本地租约 PG 实证](test/platform-local-leases.postgres.cjs)、[协作回归](test/platform-collaboration-bridge.test.cjs) 与 [原生桥接实证](test/platform-bridge-postgres.test.cjs) 分别核不同层次；明确 metadata fixture 不代表生产外部环境。以上接点提供宿主分池能力，具体 Core 仍须完成全部原事实、移除、恢复与外部副作用检查后才能声明 L2/L3 运行就绪；Rental 及其 AI 双边迁移保持 L1 支持。

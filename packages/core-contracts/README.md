@@ -628,6 +628,24 @@ Node 出口 `@rental-os/core-contracts/platform-data-package` 提供 `readPlatfo
 
 独立更新请求使用 `{ kind: "platform-capability", capabilityId, release }`，观察项位于 `dataCapabilities` 并包含必需的 `execution`。预检保留底座与其他 Core／能力，拒绝改写已发布迁移、同版本资料变造、降版、缺观察及unknown。[AI数据包示例](../ai-native-data/README.md)
 
+### 显式按数据目标准备迁移
+
+从同一 `@rental-os/core-contracts/deployment` 出口使用 `CoreDataTarget` 和 `createCoreMigrationDeploymentByTarget`。可信宿主必须提供与锁中 Core 集合完整对应的 `coreTargets: ReadonlyMap<string, CoreDataTarget>`；每个 Core 只能选择 `platform` 或自己的 `core:<id>`。目标是明确的部署选项，不从 URL、schema 名或包内容推断。原 `createCoreMigrationDeployment` 保持 L1 调用方式。
+
+```ts
+const bundles = createCoreMigrationDeploymentByTarget({
+  lock, platform, cores, dataCapabilities, coreTargets,
+});
+const platformBundle = bundles.get("platform");
+const coreBundle = bundles.get("core:example-tickets");
+```
+
+返回值按目标保存 `{ target, files, migrations }`，`migrations` 包含原所有者、ID、Prisma 账名和 SQL 摘要。每个 `files` 只含该目标的迁移，以及同一原完整锁和 PostgreSQL 迁移元文件。公共数据能力始终在平台目标；共享 Core 留在平台，独立 Core 的束不带平台或其他 Core 的 SQL。宿主分别选取独占的新候选目录，沿原 `writeCoreMigrationDeployment(directory, bundle.files)` 写入；迁移束本身不提供运行 Client 或执行许可。
+
+准备先复用原完整包、锁、迁移顺序与字节检查，再核拆分目标的原建表材料和外键依赖。跨目标外键、固定关系 schema、缺同目标原表或无法静态核定的动态 SQL 均拒绝。能力材料的 Core 前置必须与能力同在平台；`postCapability` 仍保留原 v2 及原账名，其 Core 与能力分离时拒绝准备。未改写任何原迁移，当前 Rental 及其 AI 扩展仍只声明 L1 支持。
+
+这只提供分目标材料与[原账观察接点](../core-host/README.md#显式按数据目标观察)。连接池、平台事实桥接、本地 Outbox、移除和恢复核验由宿主分别完成，不能据准备成功或自定义 schema 建表宣称 L2/L3 运行就绪。
+
 ## 生成随包指南与归档
 
 `CORE_GUIDE.md` 从本README的五步快速入口和Agent模板生成。传入Core清单与含 `repository` / `commit` 的底座来源JSON。CLI在自身 `packages/core-contracts/dist` 所在的源码根执行 `git show`，该根须有来源JSON指定的提交及这份公开手册。使用底座归档时，先取得对应公开 Git 检出，并在该检出准备本包的锁定开发依赖和构建产物。[固定原文读取](src/generate-guide.ts)

@@ -55,6 +55,24 @@ const catalogue = createCoreDeployedCatalogue({ lock, registrations: [tickets], 
 
 公共平台、Rental 和工单宿主分别提供原迁移链与完整物理检查。[原账恢复回归](https://github.com/JinPen-G/Zelo/blob/46db0945dee92ac916f7265e95948943fc8b641d/apps/rental-api/test/multi-core-recovery-cases.cjs)覆盖未知结果、未来所属迁移和可选能力读取失败；在同一完整历史检出运行 `node tests/rental-host-package.test.cjs`，用原双 Core 宿主按原准备收据重建底座和单 Core 更新候选，再读取同一份授权、绑定和业务收据。版本候选及 SQL / 身份存储是明确夹具；内存安装和根模块构造不代表真实数据库迁移、服务启动或程序回退已经完成。
 
+### 显式按数据目标观察
+
+`@rental-os/core-host/postgres-deployment` 的 `createPostgresCoreDeploymentObservationByTarget` 接收原 v1 `lock`、与锁中 Core 完整对应的 `coreTargets`，以及 `databases: ReadonlyMap<CoreDataTarget, Pick<CoreHostSqlTransaction, "$queryRaw">>`。目标类型由 `@rental-os/core-contracts/deployment` 提供；宿主明确选择平台或该 Core 自身目标，不从 URL 自动切换。平台、Core 和能力的 `data` 必须与原锁一致，Core／能力迁移名沿原正式格式生成。
+
+```ts
+const observations = createPostgresCoreDeploymentObservationByTarget({
+  lock, coreTargets, databases,
+  platform: platformDataPlan,
+  cores: coreDataPlans,
+  dataCapabilities: capabilityDataPlans,
+});
+const current = await observations.read();
+```
+
+每次调用分别从所需目标读取完整 `_prisma_migrations`；同目标在该次调用内复用一次原账读取，不缓存跨调用的状态。每个 `readPhysical` 只收到自己的目标读取器，独立 Core 的物理检查只核它自己的表／列／约束，平台与公共能力始终使用平台来源。独立 Core 缺源、账读取失败、陌生或跨目标迁移、摘要失配或缺物理观察时省略该 Core，健康且无依赖的其他 Core 保留；平台缺源、坏账或缺物理观察则拒绝整个观察。未结束的原收据保持 `failed/unknown`，缺链或回退标记不会拼成 `ready`。
+
+原单读取器 `createPostgresCoreDeploymentObservation` 的 L1 行为保持。后置及存量安装锁仍由宿主原专用入口核定，不能扁平化传给这个 v1 入口。分目标观察不授予业务权，不建立跨库事务，也不表示 Rental 或任何 Core 已完成 L2/L3 的平台事实桥接、Outbox、移除和恢复核验。[分目标准备](../core-contracts/README.md#显式按数据目标准备迁移)
+
 ## 接原身份与事务
 
 [管理服务](src/access.ts)依赖`CoreManagementExecution`和`CoreDeploymentAvailability`。前者由当前宿主提供原管理权限、目标租户/成员核验和事务；后者读取真实部署/注册，不从本地源码目录推断已经安装。没有实现这两个适配不能将页面开放为可办理状态。
@@ -96,6 +114,14 @@ npm run build -w @rental-os/core-host
 [正式出口](src/index.ts) → [部署目录](src/deployment.ts) / [授权服务](src/access.ts) / [绑定服务](src/binding.ts) → [原账与结构观察](src/postgres-deployment.ts) / [授权PostgreSQL](src/postgres.ts) / [绑定PostgreSQL](src/postgres-bindings.ts) → [公共宿主迁移](../../apps/platform-api/prisma/migrations)。输入/输出复用[公共生命周期合同](../core-contracts/src/lifecycle.ts)，实际原身份与部署接线由所选宿主提供。
 
 验证输入应使用真实授权生产者、所选部署锁和原迁移名称；离线事务替身仅核参数、调用顺序和拒绝行为。真实数据库锁、HTTP/UI、绑定初始化与缓存通知分别验收，不能以离线授权替身证明生产准入。
+
+## Core 本地持久化 Outbox
+
+`@rental-os/core-host/postgres-outbox` 的 `createPostgresCoreOutbox` 在宿主原 Core 事务中追加受控事件。业务表、`<core>_operations` 原收据与 `<core>_outbox` 同一次本地提交；平台 OperationLog 和公共事件是异步目标。`postgresCoreOutboxMigration(coreId)` 提供固定有界标识符的显式迁移材料，不在请求期间建表，也不使用跨库两阶段提交。[实现](src/postgres-outbox.ts)
+
+事件包含原 `eventId`、租户/Core/操作键、`kind`、`itemKey`、安全 payload 与摘要、因果链和投递状态。唯一键为 `(tenantId, coreId, operationId, kind, itemKey)`：单项可取 `default` 或对象主键，批量/多 Mapping 扇出使用稳定对象或 `mappingId:stepId`，每项沿原键核对。payload 禁止凭据、完整文件正文和未授权跨租户数据，未知结果不能换键重做。
+
+领取、dispatch 与失败变更保留原 worker/fencing/租期检查。目标已返回合法不可变 `deliveryReceipt` 时，`delivered` 核原完整键、`payloadHash`、因果链与收据引用，即使租期刚过也单调收敛到 delivered；重复相同收据只读返回，不同收据冲突。目标不可达保持 pending/unknown，不能显示为跨库已完成。[原生 PG 回归](test/postgres-outbox.test.cjs) · [平台宿主桥接](../platform-core-host/README.md#分池平台事实与短时执行租约)
 
 ### 显式历史迁移账
 

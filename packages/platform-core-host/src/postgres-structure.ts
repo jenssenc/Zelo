@@ -67,6 +67,11 @@ export function postgresDefaultExpression(value: string): string {
   // 去除 PostgreSQL 显式类型转换后缀（如 'active'::"TenantStatus"、'enabled'::text、'0'::bigint）。
   const cast = /^((?:'(?:''|[^'])*'|[+-]?\d+(?:\.\d+)?|true|false|null))::(?:"[^"]+"|[a-z ]+(?:\([^)]*\))?(?:\[\])?)$/i.exec(text);
   if (cast) text = cast[1];
+  // pg_get_expr adds ::text to a literal timezone even when the original UTC
+  // default omitted it. Normalize only that exact text coercion; do not rewrite
+  // casts inside business strings or casts whose type changes the expression.
+  text = text.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"|(\bat\s+time\s+zone\s+)('(?:''|[^'])*')\s*::\s*(?:pg_catalog\.)?text\b/gi,
+    (match, clause: string | undefined, literal: string | undefined) => clause ? clause + literal : match);
   if (/^current_timestamp(?:\(\d+\))?$/i.test(text) || /^now\(\)$/i.test(text)) return "current_timestamp";
   if (/^null$/i.test(text)) return "null";
   if (/^true$/i.test(text)) return "true";
